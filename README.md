@@ -2,9 +2,9 @@
 
 **Get your microscopy publication-ready.**
 
-🏆 東京AIハッカソン2026 最優秀賞受賞
+<img src="docs/images/award-gold.svg" width="20" height="20" alt="" align="absmiddle"> 東京AIハッカソン2026 最優秀賞受賞
 
-🥈 技育展2026決勝大会 株式会社DeNA賞受賞
+<img src="docs/images/award-silver.svg" width="20" height="20" alt="" align="absmiddle"> 技育展2026決勝大会 株式会社DeNA賞受賞
 
 [![Cytellect](docs/images/readme-hero.webp)](https://cytellect.app/)
 
