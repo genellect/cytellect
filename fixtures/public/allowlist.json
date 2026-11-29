@@ -1804,5 +1804,15 @@
     "sha256": "4698297c1735c96cfa339286730a9a06bb90b61f2909cf0806455a7fa95691ed",
     "source": "https://bbbc.broadinstitute.org/BBBC007 ; BBBC007v1 A9 (A9/A9 p10d.tif), hand-drawn nuclear outlines, filled: a 264 px picture of one region for the workspace's start screen; processing and attribution in adjacent NOTICE.json",
     "license": "CC0-1.0"
+  },
+  "docs/images/award-gold.webp": {
+    "sha256": "e696ce72ba44eb055a67614d24a1737dc83dba6d3b319ff0df99c56fe76cdfdf",
+    "source": "Cytellect original: 3D render of a trophy modelled for this README (three.js), no third-party imagery",
+    "license": "Apache-2.0"
+  },
+  "docs/images/award-silver.webp": {
+    "sha256": "eda4e736a31f0eae9e300fb989aa4e0edcf92a25fc377fbc52089623e51744eb",
+    "source": "Cytellect original: 3D render of a trophy modelled for this README (three.js), no third-party imagery",
+    "license": "Apache-2.0"
   }
 }
