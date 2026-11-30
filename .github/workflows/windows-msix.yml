@@ -21,7 +21,27 @@ concurrency:
   group: msix-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  changes:
+    # The path filter above is coarse (any apps/web file). The same classification as the Verify
+    # workflow (scripts/ci_changes.py) leaves out landing-page-only and documentation-only changes:
+    # the landing page is not part of the package's workflow, and the lp job builds it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      package: ${{ steps.classify.outputs.python == 'true' || steps.classify.outputs.web == 'true' || steps.classify.outputs.fiji == 'true' || steps.classify.outputs.windows == 'true' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {fetch-depth: 0}
+      - name: Select whether the package is affected
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci_changes.py
   windows-msix:
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
     runs-on: windows-latest
     timeout-minutes: 120
     strategy:

@@ -40,7 +40,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from ci_changes import AREAS, REGISTRY, documentation_registry_change, select_changes
+from ci_changes import AREAS, REGISTRY, registry_change_areas, select_changes, web_sources
 from related_tests import related_tests
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -185,7 +185,7 @@ def changed_areas(paths: list[str], base: str = "origin/main") -> frozenset[str]
     """The pull-request CI areas for these files (scripts/ci_changes.py); none for no files or documentation only."""
     if not paths:
         return frozenset()
-    documentation_registry = False
+    registry_areas = None
     if REGISTRY in paths:
         merge_base = subprocess.run(["git", "merge-base", base, "HEAD"], cwd=ROOT, capture_output=True, text=True)
         old = _registry_at(merge_base.stdout.strip() or base)
@@ -193,8 +193,9 @@ def changed_areas(paths: list[str], base: str = "origin/main") -> frozenset[str]
             new = json.loads((ROOT / REGISTRY).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             new = None
-        documentation_registry = isinstance(old, dict) and isinstance(new, dict) and documentation_registry_change(old, new)
-    return select_changes(paths, documentation_registry)
+        if isinstance(old, dict) and isinstance(new, dict):
+            registry_areas = registry_change_areas(old, new)
+    return select_changes(paths, registry_areas, web_sources(str(ROOT)))
 
 
 def changed(args: argparse.Namespace) -> None:

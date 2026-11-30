@@ -80,9 +80,9 @@ jobs:
       - name: Report whether the public demo runtime matches the analysis sources
         if: github.event_name == 'push' && needs.changes.outputs.python == 'true'
         run: uv run python scripts/build_showcase_runtime.py --check --cache /tmp/cytellect-showcase-cache || echo "::warning::The public demo runtime is older than the analysis sources; rebuild it with scripts/build_showcase_runtime.py"
-      - name: Packaged documentation and change classification (Python suite not selected)
+      - name: Packaged documentation, typeface coverage and change classification (Python suite not selected)
         if: needs.changes.outputs.python != 'true'
-        run: uv run pytest tests/test_local_bundle.py tests/test_ci_changes.py
+        run: uv run pytest tests/test_local_bundle.py tests/test_ci_changes.py tests/test_web_font_subset.py
       - name: Scan complete history and tracked files with pinned Gitleaks
         id: secrets
         run: uv run python scripts/scan_secrets.py --repo . --cache-dir /tmp/cytellect-security-tools --output /tmp/cytellect-compliance/secrets.json

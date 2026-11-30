@@ -5,10 +5,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from ci_changes import (  # noqa: E402
     ALL,
     areas_for,
-    documentation_registry_change,
+    landing_only,
     normalize,
+    registry_change_areas,
     select,
     select_changes,
+    web_sources,
 )
 
 
@@ -76,16 +78,67 @@ def test_the_full_web_job_replaces_the_landing_page_job():
 
 def test_registering_a_documentation_image_is_a_documentation_change():
     old = {"docs/images/a.webp": {"sha256": "1"}, "apps/web/public/marketing/b.webp": {"sha256": "2"}}
-    assert documentation_registry_change(old, {**old, "docs/images/c.webp": {"sha256": "3"}})
-    assert documentation_registry_change(old, {**old, "docs/images/a.webp": {"sha256": "9"}})
-    assert not documentation_registry_change(old, {**old, "apps/web/public/marketing/b.webp": {"sha256": "9"}})
-    assert not documentation_registry_change(old, {**old, "docs/images/c.webp": {}, "fixtures/public/x.tif": {}})
-    assert not documentation_registry_change(old, dict(old))
+    assert registry_change_areas(old, {**old, "docs/images/c.webp": {"sha256": "3"}}) == frozenset()
+    assert registry_change_areas(old, {**old, "docs/images/a.webp": {"sha256": "9"}}) == frozenset()
+    assert registry_change_areas(old, {**old, "apps/web/public/marketing/b.webp": {"sha256": "9"}}) == {"python", "lp"}
+    assert registry_change_areas(old, {**old, "docs/images/c.webp": {}, "fixtures/public/x.tif": {}}) == ALL
+    assert registry_change_areas(old, dict(old)) is None
 
 
-def test_a_documentation_registry_change_alone_selects_nothing():
+def test_a_registry_change_selects_what_its_entries_select():
     registry = "fixtures/public/allowlist.json"
-    assert select_changes([registry], documentation_registry=True) == frozenset()
-    assert select_changes([registry, "README.md", "docs/images/a.webp"], documentation_registry=True) == frozenset()
-    assert select_changes([registry, "services/proposal-worker/src/a.ts"], documentation_registry=True) == {"web"}
-    assert select_changes([registry], documentation_registry=False) == {"python", "lp"}
+    assert select_changes([registry], frozenset()) == frozenset()
+    assert select_changes([registry, "README.md", "docs/images/a.webp"], frozenset()) == frozenset()
+    assert select_changes([registry, "services/proposal-worker/src/a.ts"], frozenset()) == {"web"}
+    # Regenerating the UI typeface registers only the font: the landing-page checks, not the full suite.
+    fonts = registry_change_areas({"apps/web/public/fonts/NotoSansJPVariable.woff2": {"sha256": "1"}},
+                                  {"apps/web/public/fonts/NotoSansJPVariable.woff2": {"sha256": "2"}})
+    assert select_changes([registry, "apps/web/public/fonts/NotoSansJPVariable.woff2"], fonts) == {"lp"}
+    # An unreadable registry falls back to the path rule.
+    assert select_changes([registry]) == {"python", "lp"}
+
+
+def test_the_scanner_lock_and_the_typeface_select_no_full_suite():
+    # The secret scan and its boundary tests, and the typeface coverage test, run on every change.
+    assert areas_for("scripts/security-tools.lock.json") == frozenset()
+    assert areas_for("apps/web/public/fonts/NotoSansJPVariable.woff2") == {"lp"}
+    assert areas_for("apps/web/public/fonts/subset-manifest.json") == {"lp"}
+
+
+LANDING = "apps/web/src/components/PublicLanding.tsx"
+
+
+def test_a_component_only_the_landing_page_imports_is_part_of_the_landing_page():
+    sources = {
+        LANDING: 'import { Trophy } from "./Trophy";\nimport { lib } from "@/lib/lp-only";\nimport { Shared } from "./Shared";',
+        "apps/web/src/components/Trophy.tsx": 'import styles from "./trophy.module.css";',
+        "apps/web/src/components/trophy.module.css": ".a{}",
+        "apps/web/src/components/Trophy.test.ts": 'import { Trophy } from "./Trophy";',
+        "apps/web/src/lib/lp-only.ts": "export const lib = 1;",
+        "apps/web/src/components/Shared.tsx": "export const Shared = 1;",
+        "apps/web/src/components/Workspace.tsx": 'import { Shared } from "./Shared";',
+        "apps/web/src/components/Unused.tsx": "export const Unused = 1;",
+        "apps/web/src/components/E2eOnly.tsx": "export const E2e = 1;",
+        "apps/web/src/components/LandingUsesE2e.tsx": 'import { E2e } from "./E2eOnly";',
+        "apps/web/tests/showcase.spec.ts": 'import { E2e } from "../src/components/E2eOnly";',
+    }
+    # Whatever its name: directly, through another landing-only file, a CSS module, and with its own unit test.
+    for path in ["apps/web/src/components/Trophy.tsx", "apps/web/src/components/trophy.module.css",
+                 "apps/web/src/lib/lp-only.ts"]:
+        assert select([path], sources) == {"lp"}, path
+    # Shared with another page, imported by a browser test the lp job does not run, or imported by nothing.
+    for path in ["apps/web/src/components/Shared.tsx", "apps/web/src/components/E2eOnly.tsx",
+                 "apps/web/src/components/Unused.tsx", "apps/web/src/components/Trophy.test.ts"]:
+        assert select([path], sources) == {"web", "fiji"}, path
+
+
+def test_landing_only_refuses_cycles_and_paths_outside_the_web_sources():
+    graph = {"apps/web/src/a.ts": {"apps/web/src/b.ts"}, "apps/web/src/b.ts": {"apps/web/src/a.ts"}}
+    assert not landing_only("apps/web/src/a.ts", graph)
+    assert not landing_only("apps/web/tests/marketing.spec.ts", {"apps/web/tests/marketing.spec.ts": {LANDING}})
+
+
+def test_the_real_landing_page_components_are_selected_by_their_imports():
+    sources = web_sources(str(Path(__file__).resolve().parents[1]))
+    assert select(["apps/web/src/components/AwardTrophy.tsx"], sources) == {"lp"}
+    assert select(["apps/web/src/components/workspace/WorkspaceScreen.tsx"], sources) == {"web", "fiji"}

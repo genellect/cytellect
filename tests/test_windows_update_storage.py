@@ -58,7 +58,9 @@ $paths=@(); $fijiPaths=@(); $storageTransitions=@()
 function Assert-StorageTransition([string]$Version,[string[]]$Expected) {
     $ledger=Get-Content -LiteralPath (Join-Path $InstallRoot 'setup-storage.json') -Raw | ConvertFrom-Json
     if (($ledger.order -join '|') -cne ($Expected -join '|')) {
-        throw ('storage_order_mismatch_after_'+$Version)
+        # Say why an old version stayed: no process inventory, a process using it, or a removal that failed.
+        $outcome=Get-Content -LiteralPath (Join-Path $InstallRoot 'setup-storage-result.json') -Raw
+        throw ('storage_order_mismatch_after_'+$Version+' order='+($ledger.order -join ',')+' pending='+(@($ledger.pending) -join ',')+' result='+$outcome)
     }
     $onDisk=@(Get-ChildItem -LiteralPath (Join-Path $InstallRoot 'apps') -Directory | ForEach-Object {'apps/'+$_.Name})
     if ((($onDisk | Sort-Object) -join '|') -cne (($Expected | Sort-Object) -join '|')) {
