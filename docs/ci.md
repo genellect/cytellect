@@ -41,7 +41,7 @@ PR では、`scripts/ci_changes.py` が、`main` との差分のファイルか�
 - LP だけの変更では `lp` だけを実行する。LP の素材（`apps/web/public/marketing`）は Windows 版にも含まれるため、そのときは `python` も実行する。
 - LP の部品かどうかは、名前ではなく読み込みの関係で決める。`apps/web/src` のファイルを読み込むのが LP のファイル（`PublicLanding.tsx` など）と、同じく LP だけが読み込むファイルだけなら、そのファイルも LP の変更にする。ほかの画面や Playwright の試験（`apps/web/tests`）が読み込むファイル、どこからも読み込まれないファイルは、Web の変更のまま。単体試験（`*.test.ts`）は `lp` でも実行するので、読み込み元に数えない。
 - UI の書体（`apps/web/public/fonts`）は `lp` だけを選ぶ。書体が UI の文字をすべて含むことの試験（`tests/test_web_font_subset.py`）と、Windows 版の配布物の境界の試験は、`python` のテスト一式を選ばない PR でも常に実行する。
-- 公開ファイルの登録簿（`fixtures/public/allowlist.json`）の変更は、変わった項目のパスが選ぶジョブを選ぶ。文書の画像の登録は何も選ばず、書体の登録は `lp` だけを選ぶ。
+- 公開ファイルの登録簿（`fixtures/public/allowlist.json`）の変更は、変わった項目のパスが選ぶジョブを選ぶ。文書の画像の登録は何も選ばず、書体の登録は `lp` だけを選ぶ。それ以外の公開ファイル（公開デモの場面、サンプル、試験の画像など）は Python の試験も読むため、`python` も選ぶ。
 - シークレット走査の固定と確認済みの値（`scripts/security-tools.lock.json`）は、走査とその試験がどの変更でも実行されるため、ほかのジョブを選ばない。
 - `windows-msix`（`windows-msix.yml`）も同じ選び方を使い、LP だけ・文書だけの変更では実行しない。LP は MSIX の解析の流れに含まれず、LP のビルドは `lp` が確かめる。
 - workflow、lockfile、パッケージの定義、規則にないパスでは、すべてのジョブを実行する。トップレベルのディレクトリを追加するときは、規則と試験も更新する。
