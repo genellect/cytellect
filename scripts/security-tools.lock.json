@@ -198,6 +198,18 @@
       "path": "apps/web/public/fonts/subset-manifest.json",
       "sha256": "4d4c8a3164cfcab1753a2d7e25104de569234ff96247f0f4629037e3763acb3d",
       "reason": "Font subset input SHA-256 independently matched to public apps/web/src/lib/workspace/api-adapter.ts at 1a190546 (unchanged on main c4b0bb60), recorded when the dark LP redesign regenerated the subset (aac76a4a). API in the filename triggers the generic rule. Exact checksum and manifest path only."
+    },
+    {
+      "rule_id": "generic-api-key",
+      "path": "apps/web/public/fonts/subset-manifest.json",
+      "sha256": "61b2155cb898ff27d3da719c57b52dac33c3b07eb77f839e2bd99348d0673c17",
+      "reason": "Font subset input SHA-256 independently matched to public apps/web/src/lib/api.ts at e7102f84 (unchanged on main a5320ace), recorded when the LP award display regenerated the subset (8c18fd38). API in the filename triggers the generic rule. Exact checksum and manifest path only."
+    },
+    {
+      "rule_id": "generic-api-key",
+      "path": "apps/web/public/fonts/subset-manifest.json",
+      "sha256": "4626fd6a87e3cdcacaeb4b58cd469cc332fde589c1561b93ea819b0611753564",
+      "reason": "Font subset input SHA-256 independently matched to public apps/web/src/lib/workspace/api-adapter.ts at e7102f84 (unchanged on main a5320ace), recorded when the LP award display regenerated the subset (8c18fd38). API in the filename triggers the generic rule. Exact checksum and manifest path only."
     }
   ],
   "gitleaks": {
