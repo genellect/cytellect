@@ -147,6 +147,30 @@ def web_sources(root: str = ".") -> dict[str, str]:
     return found
 
 
+def web_sources_at(revision: str) -> dict[str, str] | None:
+    """The same files at a commit (the pull request's head, not the merge checkout); None if unreadable."""
+    listed = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", revision, "--", *WEB_IMPORTERS],
+                            capture_output=True, check=False)
+    if listed.returncode:
+        return None
+    paths = [path for path in listed.stdout.decode().split("\0")
+             if path.endswith(SOURCE_SUFFIXES) and "/node_modules/" not in path]
+    batch = subprocess.run(["git", "cat-file", "--batch"], input="".join(f"{revision}:{path}\n" for path in paths).encode(),
+                           capture_output=True, check=False)
+    if batch.returncode:
+        return None
+    found, data = {}, batch.stdout
+    for path in paths:
+        header_end = data.index(b"\n")
+        header = data[:header_end].split()
+        if len(header) != 3 or header[1] != b"blob":
+            return None
+        size = int(header[2])
+        found[path] = data[header_end + 1:header_end + 1 + size].decode("utf-8", errors="replace")
+        data = data[header_end + 2 + size:]
+    return found
+
+
 def _resolve(importer: str, specifier: str, sources: dict[str, str]) -> str | None:
     if specifier.startswith("@/"):
         base = WEB_SOURCE + specifier[2:]
@@ -233,7 +257,9 @@ def main() -> None:
             merge_base = subprocess.run(["git", "merge-base", base, head], capture_output=True, text=True, check=False)
             old, new = _registry(merge_base.stdout.strip() or base), _registry(head)
             registry_areas = registry_change_areas(old, new) if old is not None and new is not None else None
-        selected = ALL if diff.returncode else select_changes(paths, registry_areas)
+        # The import graph of the pull request's own head: the checkout is the merge with main.
+        sources = web_sources_at(head) if any(path.startswith(WEB_SOURCE) for path in paths) else {}
+        selected = ALL if diff.returncode or sources is None else select_changes(paths, registry_areas, sources)
     lines = [f"{area}={'true' if area in selected else 'false'}" for area in AREAS]
     print("\n".join(lines))
     output = os.environ.get("GITHUB_OUTPUT")

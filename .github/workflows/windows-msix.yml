@@ -14,12 +14,29 @@ on:
       - 'uv.lock'
       - 'pyproject.toml'
       - 'pnpm-lock.yaml'
+  # A landing-page-only pull request skips the package; main still verifies it on every relevant push.
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-msix.yml'
+      - 'apps/web/**'
+      - 'engines/fiji/**'
+      - 'engines/python/**'
+      - 'fixtures/public/bbbc013/**'
+      - 'packages/**'
+      - 'services/**'
+      - 'packaging/windows/**'
+      - 'scripts/**'
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - 'pnpm-lock.yaml'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: msix-${{ github.ref }}
-  cancel-in-progress: true
+  # Each main push keeps its own run; pull requests replace their superseded run.
+  group: ${{ github.ref == 'refs/heads/main' && format('msix-main-{0}', github.run_id) || format('msix-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   changes:
     # The path filter above is coarse (any apps/web file). The same classification as the Verify

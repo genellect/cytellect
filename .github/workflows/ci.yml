@@ -240,7 +240,8 @@ jobs:
             sleep 1
           done
           curl --fail --silent http://127.0.0.1:3000 >/dev/null
-          pnpm --filter @cytellect/web exec playwright test tests/marketing.spec.ts tests/public-demo.spec.ts tests/lp-viewport-review.spec.ts tests/lp-analytics.spec.ts --grep-invert "published Windows asset downloads"
+          # workspace-layout renders the workspace screens in the same typeface, which an lp-only font change also ships.
+          pnpm --filter @cytellect/web exec playwright test tests/marketing.spec.ts tests/public-demo.spec.ts tests/lp-viewport-review.spec.ts tests/lp-analytics.spec.ts tests/workspace-layout.spec.ts --grep-invert "published Windows asset downloads"
   fiji-browser:
     needs: changes
     # Fiji, container and local-delivery checks run after merge (every push to main) and on manual runs (the

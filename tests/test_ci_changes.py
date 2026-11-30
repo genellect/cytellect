@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from ci_changes import (  # noqa: E402
     ALL,
+    IMPORT,
     areas_for,
     landing_only,
     normalize,
@@ -144,3 +145,31 @@ def test_the_real_landing_page_components_are_selected_by_their_imports():
     sources = web_sources(str(Path(__file__).resolve().parents[1]))
     assert select(["apps/web/src/components/AwardTrophy.tsx"], sources) == {"lp"}
     assert select(["apps/web/src/components/workspace/WorkspaceScreen.tsx"], sources) == {"web", "fiji"}
+
+
+def test_web_sources_are_reached_only_by_the_import_forms_the_graph_reads():
+    # landing_only trusts the import graph: a source reached any other way could look landing-only.
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    web = root / "apps/web"
+    sources = web_sources(str(root))
+    unread = re.compile(r"""\brequire\s*\(|\bimport\s*\(\s*`|@import\b""")
+    # Outside the graph's directories (configuration files), an import or URL of a source file.
+    outside_reference = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bURL\s*\(\s*)["'`](?:@/|(?:\./)?src/[^"'`]+\.(?:tsx?|css|m?js)["'`])""")
+    problems = []
+    for path in web.rglob("*"):
+        relative = path.relative_to(root).as_posix()
+        if (not path.is_file() or not path.name.endswith((".ts", ".tsx", ".css", ".js", ".mjs", ".cjs"))
+                or "/node_modules/" in relative or "/.next" in relative or relative.endswith(".d.ts")):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if relative in sources:
+            if unread.search(text):
+                problems.append(f"{relative}: require(), a template import() or @import")
+            # A ".js" specifier for a TypeScript file does not resolve in the graph.
+            problems += [f"{relative}: {specifier}" for specifier in IMPORT.findall(text)
+                         if specifier.endswith(".js") and specifier.startswith((".", "@/"))]
+        elif outside_reference.search(text):
+            problems.append(f"{relative}: references apps/web/src from outside the graph's directories")
+    assert not problems, problems
