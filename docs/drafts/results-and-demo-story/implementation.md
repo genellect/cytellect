@@ -182,7 +182,7 @@ WP5 設計・契約 ─────────────────► PR D�
 |---|---|
 | `python3 scripts/dev.py check web`（型検査、lint、単体試験） | — |
 | `uv run python scripts/build_marketing_media.py --fonts-only` の後に `uv run pytest tests/test_web_font_subset.py` | 画面の文に新しい文字が入ると、フォントの部分集合に足りなくなる |
-| `uv run python scripts/scan_secrets.py` | フォントの目録の SHA-256 が、秘密情報の検査に誤って検知されることがある。その場合は、値が公開ファイルと一致することを確かめ、`scripts/security-tools.lock.json` の `reviewed_non_secrets` に加える（#195 と同じ扱い） |
+| `uv run python scripts/scan_secrets.py` | フォントの目録は、2026-11-30 から元の文のパスとその SHA-256 を組にして記録しない（パスの一覧と、全体で 1 つの SHA-256）。組にしていた頃は、`api.ts` のように名前に API を含むパスで秘密情報の検査が誤って検知していた。履歴に残る値は `scripts/security-tools.lock.json` の `reviewed_non_secrets` にあり、新たに加える必要はない |
 | 公開ビルドのブラウザ試験（CI の `web` と同じ 7 ファイル） | — |
 | `uv run python scripts/check_public_tree.py`、`uv run python scripts/check_docs.py` | — |
 

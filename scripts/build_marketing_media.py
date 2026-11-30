@@ -16,6 +16,15 @@ import subprocess
 from pathlib import Path
 
 
+def sources_digest(root: Path, paths: list[Path]) -> str:
+    """One SHA-256 over each source's repository path and the SHA-256 of its bytes, in order."""
+    digest = hashlib.sha256()
+    for path in paths:
+        name = str(path.relative_to(root)).replace("\\", "/")
+        digest.update(f"{name}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\n".encode())
+    return digest.hexdigest()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ffmpeg", type=Path, required=True)
@@ -94,7 +103,10 @@ def main() -> None:
         # woff2 bytes depend on the Brotli encoder; retain the source timestamp too.
         "brotli_version": __import__("brotli").__version__,
         "requested_codepoints": sorted(codepoints),
-        "sources": {str(p.relative_to(root)).replace("\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_paths},
+        # The text sources by path, and one digest over every path and its bytes. A per-file
+        # "path": "digest" map trips the secret scanner's generic rule whenever a path names an API.
+        "sources": [str(p.relative_to(root)).replace("\\", "/") for p in source_paths],
+        "sources_sha256": sources_digest(root, source_paths),
         "output_sha256": hashlib.sha256((fonts / "NotoSansJPVariable.woff2").read_bytes()).hexdigest(),
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     registry = root / "fixtures/public/allowlist.json"

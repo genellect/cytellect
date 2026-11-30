@@ -17,7 +17,7 @@
 |---|---|---|
 | `python` | Linux でのテスト一式、lint と型、依存の監査、シークレット走査 | 常に（テスト一式は Python に関わる変更のとき） |
 | `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界 | Web・API に関わる変更 |
-| `lp` | LP のビルドとブラウザ試験 | LP だけの変更 |
+| `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | Windows 版に関わる変更 |
 | `windows-tests` → `python-windows-314` | Windows・Python 3.14 でのテスト一式を 4 つに分けて並列に実行し、1 回の完全な実行として照合する | Windows 版に関わる変更 |
 | `fiji-browser` | 実際の Fiji と ImageJ との照合、本番のコンテナ、ローカル版の配信 | `main` だけ |
@@ -26,7 +26,7 @@
 | `windows-installed` | 配布 ZIP の新規導入と、前の版からの更新 | `main` と手動実行だけ |
 | `windows-installer` | インストーラーの新規導入（ネットワークなし）、再実行、中断からの再開、アンインストール、0.1.0-local.20 からの更新、アプリ内の更新と失敗時の復帰（`packaging/windows/smoke.ps1`） | `main` と手動実行だけ |
 | `windows-sac-audit` | Smart App Control（SAC）が止めるはずのファイルの一覧（監査だけ。[下記](#smart-app-control-の監査)） | `main` と手動実行だけ。配布の条件ではない |
-| `windows-msix` | 現行の Windows ZIP から作った MSIX を開発用の署名で入れ、公開実画像の解析・保存・削除・再導入を確認する。[MSIX の受入](windows-msix.md#受入) | 関連ファイルの PR と手動実行 |
+| `windows-msix` | 現行の Windows ZIP から作った MSIX を開発用の署名で入れ、公開実画像の解析・保存・削除・再導入を確認する。[MSIX の受入](windows-msix.md#受入) | 関連ファイルの PR（LP だけ・文書だけの変更を除く。`scripts/ci_changes.py` で選ぶ）、関連ファイルを変えた `main` への push、手動実行 |
 | `CodeQL`（`codeql.yml`） | GitHub Actions、JavaScript・TypeScript、Python の静的解析。結果は Security タブの Code scanning に出る。週 1 回の定期実行もある | 常に |
 
 ジョブは並行して走り、PR の待ちは最も長いジョブで決まる。Windows のテスト一式は 1 つのジョブで約 34 分かかっていたため、テストのモジュール単位で 4 つに分けた。分けた結果は `scripts/merge_test_shards.py` が、同じ収集のすべての分割がそろい、合わせて全テストになることを確かめてから 1 回の実行にまとめ、科学的な回帰試験のレシートを作る（[独立した確認](scientific-review.md)）。分け方は、モジュールごとの所要時間の記録（`tests/shard_weights.json`）で均す。記録にない新しいモジュールは、1 テストあたりの平均で見積もる。偏りが出たら、`scripts/merge_test_shards.py weights` で記録を作り直す。今の記録は、2026-11-20 に Linux の開発環境で 4 つの分割を同時に実行して測った（196 モジュール）。それまでの記録は 166 モジュール分で、Windows の分割のジョブの所要が 7〜18 分に偏っていた。
@@ -38,7 +38,13 @@ Linux の `python` ジョブは、同じ分割を 1 つのランナーの中で�
 PR では、`scripts/ci_changes.py` が、`main` との差分のファイルからジョブを選ぶ。規則の正本はこのスクリプトで、試験は `tests/test_ci_changes.py` にある。
 
 - 文書だけの変更（`docs/**`、ルートの Markdown、PR・Issue のテンプレート、Claude Code のスキル（`.claude/skills` の Markdown）、`LICENSE`、`NOTICE`）では、重いジョブを実行しない。
-- LP だけの変更では `lp` だけを実行する。LP の素材は Windows 版にも含まれるため、`python` も実行する。
+- LP だけの変更では `lp` だけを実行する。LP の素材（`apps/web/public/marketing`）は Windows 版にも含まれるため、そのときは `python` も実行する。
+- LP の部品かどうかは、名前ではなく読み込みの関係で決める。`apps/web/src` のファイルを読み込むのが LP のファイル（`PublicLanding.tsx` など）と、同じく LP だけが読み込むファイルだけなら、そのファイルも LP の変更にする。ほかの画面や Playwright の試験（`apps/web/tests`）が読み込むファイル、どこからも読み込まれないファイルは、Web の変更のまま。単体試験（`*.test.ts`）は `lp` でも実行するので、読み込み元に数えない。
+- UI の書体（`apps/web/public/fonts`）は `lp` だけを選ぶ。書体が UI の文字をすべて含むことの試験（`tests/test_web_font_subset.py`）と、Windows 版の配布物の境界の試験は、`python` のテスト一式を選ばない PR でも常に実行する。
+- 公開ファイルの登録簿（`fixtures/public/allowlist.json`）の変更は、変わった項目のパスが選ぶジョブを選ぶ。文書の画像の登録は何も選ばず、書体の登録は `lp` だけを選ぶ。それ以外の公開ファイル（公開デモの場面、サンプル、試験の画像など）は Python の試験も読むため、`python` も選ぶ。
+- シークレット走査の固定と確認済みの値（`scripts/security-tools.lock.json`）は、走査とその試験がどの変更でも実行されるため、ほかのジョブを選ばない。
+- `windows-msix`（`windows-msix.yml`）も同じ選び方を使い、LP だけ・文書だけの PR では実行しない。LP は MSIX の解析の流れに含まれず、LP のビルドは `lp` が確かめる。MSIX の作成と導入は、関連ファイルを変えた `main` への push で必ず確かめる。
+- 読み込みの関係は、PR の head のファイル（CI の checkout は `main` との合成なので、その中身ではない）から作る。ES の `import`・`export ... from` だけを読むため、`apps/web/src` を `require()`、テンプレートの `import()`、CSS の `@import`、`.js` の指定、設定ファイルから読み込むと、`tests/test_ci_changes.py` が失敗する。
 - workflow、lockfile、パッケージの定義、規則にないパスでは、すべてのジョブを実行する。トップレベルのディレクトリを追加するときは、規則と試験も更新する。
 
 公開ツリー・文書のリンク・シークレット走査は、どの変更でも実行する。公開ツリーの検査（`scripts/check_public_tree.py`）は、公開デモのファイル（`apps/web/public/showcase` の追跡ファイル）の合計が 1,300 MiB（1,300 × 1024 × 1024 バイト、DM-10）以下であることも確かめる。実行しなかったジョブは、ブランチ保護には成功として報告される。
