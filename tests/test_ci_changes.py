@@ -81,6 +81,8 @@ def test_registering_a_documentation_image_is_a_documentation_change():
     assert registry_change_areas(old, {**old, "docs/images/c.webp": {"sha256": "3"}}) == frozenset()
     assert registry_change_areas(old, {**old, "docs/images/a.webp": {"sha256": "9"}}) == frozenset()
     assert registry_change_areas(old, {**old, "apps/web/public/marketing/b.webp": {"sha256": "9"}}) == {"python", "lp"}
+    # The demo scenes are read by the Python suite (test_showcase_*), so their registration selects python too.
+    assert registry_change_areas({}, {"apps/web/public/showcase/scene.json": {"sha256": "1"}}) == {"python", "web", "fiji"}
     assert registry_change_areas(old, {**old, "docs/images/c.webp": {}, "fixtures/public/x.tif": {}}) == ALL
     assert registry_change_areas(old, dict(old)) is None
 

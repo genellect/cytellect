@@ -103,11 +103,21 @@ IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"']+)["
 
 
 def registry_change_areas(old: dict, new: dict) -> frozenset[str] | None:
-    """The areas the changed registry entries select; None when no entry changed."""
+    """The areas the changed registry entries select; None when no entry changed.
+
+    A documentation image selects nothing and the UI typeface only lp (its coverage test runs on
+    every change). Any other registered public file (the demo scenes, samples, fixtures) is also
+    read by the Python suite, so it adds python to what its own path selects.
+    """
     changed = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
     if not changed:
         return None
-    return frozenset().union(*(areas_for(key) for key in changed))
+    selected: set[str] = set()
+    for key in changed:
+        if key.startswith("docs/"):
+            continue
+        selected |= areas_for(key) if key.startswith("apps/web/public/fonts/") else areas_for(key) | {"python"}
+    return frozenset(selected)
 
 
 def _registry(revision: str) -> dict | None:
@@ -184,7 +194,7 @@ def normalize(selected: frozenset[str]) -> frozenset[str]:
     return selected - {"lp"} if "web" in selected else selected
 
 
-def select(paths: list[str], sources: dict[str, str] | None = None) -> frozenset[str]:
+def select(paths: list[str], sources: dict[str, str] | None = None, root: str = ".") -> frozenset[str]:
     if not paths:
         return ALL
     graph: dict[str, set[str]] | None = None
@@ -193,7 +203,7 @@ def select(paths: list[str], sources: dict[str, str] | None = None) -> frozenset
         areas = areas_for(path)
         if path.startswith(WEB_SOURCE) and areas == {"web", "fiji"}:
             if graph is None:
-                graph = importers(web_sources() if sources is None else sources)
+                graph = importers(web_sources(root) if sources is None else sources)
             if landing_only(path, graph):
                 areas = frozenset({"lp"})
         selected |= areas
@@ -201,12 +211,12 @@ def select(paths: list[str], sources: dict[str, str] | None = None) -> frozenset
 
 
 def select_changes(paths: list[str], registry_areas: frozenset[str] | None = None,
-                   sources: dict[str, str] | None = None) -> frozenset[str]:
+                   sources: dict[str, str] | None = None, root: str = ".") -> frozenset[str]:
     """Select areas for a readable diff; a registry change selects what its changed entries select."""
     if registry_areas is not None and REGISTRY in paths:
         rest = [path for path in paths if path != REGISTRY]
-        return normalize(frozenset(registry_areas) | (select(rest, sources) if rest else frozenset()))
-    return select(paths, sources)
+        return normalize(frozenset(registry_areas) | (select(rest, sources, root) if rest else frozenset()))
+    return select(paths, sources, root)
 
 
 def main() -> None:

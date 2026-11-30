@@ -40,7 +40,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from ci_changes import AREAS, REGISTRY, registry_change_areas, select_changes, web_sources
+from ci_changes import AREAS, REGISTRY, registry_change_areas, select_changes
 from related_tests import related_tests
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -195,7 +195,8 @@ def changed_areas(paths: list[str], base: str = "origin/main") -> frozenset[str]
             new = None
         if isinstance(old, dict) and isinstance(new, dict):
             registry_areas = registry_change_areas(old, new)
-    return select_changes(paths, registry_areas, web_sources(str(ROOT)))
+    # The import graph is read from this checkout only when a web source changed.
+    return select_changes(paths, registry_areas, root=str(ROOT))
 
 
 def changed(args: argparse.Namespace) -> None:
