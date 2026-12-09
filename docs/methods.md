@@ -448,7 +448,7 @@ containment do not prove biological identity. Local CPU jobs load the model in
 their isolated process; the remote CUDA service reuses the loaded network within
 its process, keyed by model path and device. Both use the official `cpsam_v2`
 weights with Cellpose 4.2.1.1 in the default runtime manifest. Cytellect also
-publishes NCL-specific fine-tuned checkpoints; their identities and adoption
+supports NCL-specific fine-tuned checkpoints; their identities and adoption
 records are documented in the [model strategy](segmentation-models.ja.md).
 The NCL protocol version identifies preprocessing and refinement separately
 from the model checkpoint. The runner

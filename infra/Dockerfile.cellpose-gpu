@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 RUN pip install --no-cache-dir uv==0.12.2
 COPY engines/cellpose/gpu.lock.json engines/cellpose/requirements-cuda.lock /app/engines/cellpose/
 COPY scripts/cellpose_setup.py /app/scripts/cellpose_setup.py
-RUN python /app/scripts/cellpose_setup.py /opt/cellpose-runtime --model-cache /opt/cellpose-models --runtime-only --variant cuda --all-models
+RUN python /app/scripts/cellpose_setup.py /opt/cellpose-runtime --model-cache /opt/cellpose-models --runtime-only --variant cuda
 
 FROM python:3.12.14-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*

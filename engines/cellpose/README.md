@@ -208,20 +208,24 @@ selects the checkpoint under detection settings. Its ID and SHA-256 are saved
 with the recipe and execution receipt. Existing recipes retain their model;
 AI proposals cannot introduce or replace the selected checkpoint.
 
-The CPU, provisioning and GPU manifests pin the same public revision, byte size,
+The CPU, provisioning and GPU manifests pin the same revision, byte size,
 SHA-256 and BSD-3-Clause attribution. Fine-tuned state dictionaries are loaded
 with `weights_only=True` and strict tensor-key matching. Missing or mismatched
 weights stop the request rather than selecting another model.
 
-For a CPU installation, add the selected checkpoint at setup time:
+For a CPU installation, supply a read-only Hugging Face token scoped to
+`Genellect/Cytellect` as `CYTELLECT_HF_TOKEN` in the setup process, then add the
+selected checkpoint to the existing model cache:
 
 ```sh
 python scripts/cellpose_setup.py /opt/cellpose-runtime --model-cache /opt/cellpose-models --model-only --model ncl-r1-step0750
 ```
 
-Use `--all-models` to provision all three checkpoints. The GPU image does so at
-build time. It also copies the exact baseline runner and locks from the previous
-digest-pinned GPU image into `baseline/`. Requests for `cpsam_v2` execute that
-unchanged runner and return its actual hash, preserving installed clients.
+Use `--all-models` to provision all three checkpoints. A verified cached weight
+can be reused without a token. New public GPU images ship the official baseline.
+The private Modal image build provisions both R1 checkpoints with the build
+secret. The GPU image also copies the exact baseline runner and locks from the
+previous digest-pinned GPU image into `baseline/`. Requests for `cpsam_v2` use
+that runner and report its hash, preserving installed clients.
 Additional checkpoints execute the current runner. Both share one serialized
 request slot and release the previous network when switching models.

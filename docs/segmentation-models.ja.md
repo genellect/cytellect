@@ -6,7 +6,7 @@ Cytellect は、対象の生物学的な特徴に合うモデルを選び、検�
 
 ## 解析基盤と追加学習モデル
 
-核の検出に StarDist、核小体・細胞領域の検出に Cellpose-SAM を用いる。核小体向けには Cellpose-SAM を追加学習し、`ncl-r1-step0750` と `ncl-r1-step0375` を [Genellect/Cytellect](https://huggingface.co/Genellect/Cytellect/tree/7670daa1edbfcb3d4611c9e053766d91f6125e74) で公開している。プロダクトでは核小体の検出条件から追加学習モデルを選択できる。既定は公式の `cpsam_v2` とし、保存済みの解析条件を維持する（[モデルの受入記録](#モデルの受入記録)）。基盤モデル、追加学習した重み、解析プロトコルは、それぞれ別に版管理する。
+核の検出に StarDist、核小体・細胞領域の検出に Cellpose-SAM を用いる。核小体向けには Cellpose-SAM を追加学習し、`ncl-r1-step0750` と `ncl-r1-step0375` を [Genellect/Cytellect](https://huggingface.co/Genellect/Cytellect/tree/7670daa1edbfcb3d4611c9e053766d91f6125e74) で版管理する。重みは [認証付きで取得する](../engines/cellpose/README.md#cytellect-nucleolar-checkpoints)。プロダクトでは核小体の検出条件から追加学習モデルを選択できる。既定は公式の `cpsam_v2` とし、保存済みの解析条件を維持する（[モデルの受入記録](#モデルの受入記録)）。基盤モデル、追加学習した重み、解析プロトコルは、それぞれ別に版管理する。
 
 次の表は、リポジトリの `main` に固定されている実行構成を示す。
 
@@ -33,13 +33,13 @@ Cytellect の `cellpose-sam-ncl-parent/4.3.0` は、親核による条件付け�
 
 現在の入力は 2D の uint8/uint16 検出面で、runner は `do_3D=False` を指定する。検出用の正規化はコピーに適用し、測定は原画素から行う。採用した整数ラベルと研究者の修正を保存し、モデルの再実行に依存せず測定を再現する。細胞領域と核の関連付けは重なりを記録し、1 細胞 1 核を一律に仮定しない。
 
-### 公開している追加学習モデル
+### 追加学習モデル
 
 | 項目 | 内容 |
 |---|---|
 | 対象 | NCL 染色による核小体のインスタンス分割 |
 | 基盤 | 上記の固定版 `cpsam_v2` |
-| 公開 revision | `7670daa1edbfcb3d4611c9e053766d91f6125e74` |
+| 来歴資料の revision | `7670daa1edbfcb3d4611c9e053766d91f6125e74` |
 | モデル | `ncl/r1-step0750.pt`（750 更新）、`ncl/r1-step0375.pt`（375 更新） |
 | 750 更新版 SHA-256 | `9d2c2ec06aa1aa71f36695b49b0828f82fd3cb633da2832c99a9f194d0bd4099` |
 | 375 更新版 SHA-256 | `bc5ea7f25ce9a9f96e9ff510cee20587e1328ac834a0f7f82aee0bc06156d906` |
