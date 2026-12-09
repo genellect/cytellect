@@ -22,6 +22,11 @@ The authenticated AI availability read exposes only state and configuration sour
 
 ## Remote Cellpose inference
 
+The private Modal image build fetches the two R1 checkpoints using a read-only
+Hugging Face token scoped to `Genellect/Cytellect`. The token is available only
+to the build step. The setup script sends it to the pinned Hub request and omits
+it on storage redirects. Public GPU images ship the official `cpsam_v2` weight.
+
 An operator may point an installation at a remote GPU inference service
 (`settings/cellpose-remote.json` on Windows; the client reads
 `CYTELLECT_CELLPOSE_REMOTE_URL` and `CYTELLECT_CELLPOSE_REMOTE_TOKEN`); see

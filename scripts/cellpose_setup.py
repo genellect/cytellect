@@ -28,12 +28,18 @@ def digest(path: Path) -> str:
 # Rate limits, gateway errors and dropped connections are retried with backoff;
 # any other HTTP status stops provisioning.
 TRANSIENT_HTTP = frozenset({408, 425, 429, 500, 502, 503, 504})
+NCL_DOWNLOAD_PREFIX = "https://huggingface.co/Genellect/Cytellect/resolve/"
 
 
-def transfer(url: str, partial: Path, attempt: int) -> bool:
+def transfer(url: str, partial: Path, attempt: int, *, token: str | None = None) -> bool:
     """Write one response to partial, resuming it; False after a transient failure."""
     offset = partial.stat().st_size if partial.exists() else 0
     request = urllib.request.Request(url, headers={"Range": f"bytes={offset}-"} if offset else {})
+    if token is not None:
+        if not url.startswith(NCL_DOWNLOAD_PREFIX):
+            raise RuntimeError("cellpose_ncl_download_url_invalid")
+        # The Hub redirects to signed storage URLs. Keep the token on the Hub request only.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=120) as response:
             append = offset > 0 and response.status == 206
@@ -41,6 +47,8 @@ def transfer(url: str, partial: Path, attempt: int) -> bool:
                 shutil.copyfileobj(response, stream, 1024 * 1024)
         return True
     except urllib.error.HTTPError as error:
+        if token is not None and error.code in (401, 403, 404):
+            raise RuntimeError("cellpose_ncl_download_access_denied") from None
         if error.code not in TRANSIENT_HTTP:
             raise
         wait = error.headers.get("Retry-After", "")
@@ -50,18 +58,20 @@ def transfer(url: str, partial: Path, attempt: int) -> bool:
     return False
 
 
-def provision_model(model_cache: Path, artifact: dict) -> Path:
+def provision_model(model_cache: Path, artifact: dict, *, restricted: bool = False, token: str = "") -> Path:
     model_cache.mkdir(parents=True, exist_ok=True)
     target = model_cache / artifact["id"]
     if target.exists():
         if target.stat().st_size != artifact["size"] or digest(target) != artifact["sha256"]:
             raise RuntimeError("cellpose_cached_model_integrity_failed")
         return target
+    if restricted and (not token or not token.isascii() or any(c.isspace() or not c.isprintable() for c in token)):
+        raise RuntimeError("cellpose_ncl_download_requires_CYTELLECT_HF_TOKEN")
     # Fixed URL supplied by the repository manifest, never by a submitted job.
     partial = model_cache / (artifact["id"] + ".partial")
     try:
         for attempt in range(6):
-            if not transfer(artifact["url"], partial, attempt):
+            if not transfer(artifact["url"], partial, attempt, token=token if restricted else None):
                 continue
             if partial.stat().st_size == artifact["size"] and digest(partial) == artifact["sha256"]:
                 os.replace(partial, target)
@@ -112,12 +122,15 @@ def main():
         raise RuntimeError("cellpose_adapter_integrity_failed")
     if digest(requirements) != lock["requirements_sha256"]:
         raise RuntimeError("cellpose_package_lock_integrity_failed")
-    profiles = {lock["model"]["id"]: lock["model"], **lock.get("ncl_candidates", {})}
+    candidates = lock.get("ncl_candidates", {})
+    profiles = {lock["model"]["id"]: lock["model"], **candidates}
+    # Keep the token out of venv and package installation child processes.
+    token = os.environ.pop("CYTELLECT_HF_TOKEN", "").strip()
     selected = list(profiles) if args.all_models else [args.model]
     for model_id in selected:
         if model_id not in profiles:
             raise RuntimeError("cellpose_model_identity_mismatch")
-        provision_model(cache, profiles[model_id])
+        provision_model(cache, profiles[model_id], restricted=model_id in candidates, token=token)
     artifact = profiles[args.model]
     model = cache / artifact["id"]
     if args.model_only:

@@ -59,7 +59,7 @@ Modal の Starter プラン（月額 0 円）を使う。
 
 GitHub の Actions で「Cellpose GPU image」を `main` から実行する（`main` にマージした版の公開は、マージの許可で承認済み。[チーム開発ルール §7](team-development.md#7-本番公開と配布)）。完了すると、実行結果の概要にイメージの場所（`ghcr.io/genellect/cytellect-cellpose-gpu@sha256:…`）が表示される。`infra/modal_cellpose.py` の `IMAGE` を、この値にする。
 
-中身は、公開しているコード、公開ライブラリ、公開モデル（BSD-3-Clause）だけ。パッケージは公開（Public）にする。
+新しくビルドする公開イメージには、公開コード、公開ライブラリ、公式の `cpsam_v2` を含める。R1 / 375 と R1 / 750 は Modal のワークスペース内でビルドするイメージに追加する。
 
 ### 2. Modal のアカウントを作る
 
@@ -69,6 +69,8 @@ GitHub の Actions で「Cellpose GPU image」を `main` から実行する（`m
 4. Settings の Proxy Auth Tokens で接続用のトークン（`wk-…` と `ws-…`）を作る。研究室の PC は、これで GPU を呼び出す。
 
 ### 3. GitHub に登録してデプロイする
+
+事前に Modal の Secrets で `cytellect-hf-read` を作り、Hugging Face の `Genellect/Cytellect` に限定した読み取りトークンを `CYTELLECT_HF_TOKEN` として登録する。このシークレットは Modal のイメージビルドで使う。推論コンテナや GitHub Actions への登録は不要。
 
 1. デプロイ用のトークンを、`main` に限定した環境 `modal-deploy` のシークレットに登録する（オーナーが GitHub の設定で行う）。
    1. リポジトリの Settings → Environments → New environment で `modal-deploy` を作る。**最初のデプロイより前に作る。** workflow が存在しない環境を参照すると、保護のない環境が自動で作られる。
@@ -179,8 +181,7 @@ L4 と A10 の結果が同等かどうかは、まだ確かめていない（[�
 モデル選択に対応したアプリでは、核小体の「検出条件」→「核小体の検出モデル」から
 「Cytellect 核小体モデル R1 / 750」「R1 / 375」「Cellpose-SAM（標準）」を選べる。
 選択は解析条件と一緒に保存される。既存の解析条件は変わらず、標準モデルにも戻せる。
-GPU イメージには 3 つの重みをビルド時に取得し、固定 revision・サイズ・SHA-256 を照合する。
-解析中のダウンロードは行わない。
+Modal 用のイメージでは、公開 GPU イメージの公式モデルを再利用し、追加の 2 つを認証付きで取得する。取得した重みは固定 revision・サイズ・SHA-256 を照合する。解析中のダウンロードは行わない。
 
 旧版アプリからの標準モデルの要求には、従来の digest 固定イメージから取り出した
 runner をそのまま使い、そのハッシュを返す。追加学習モデルには新しい runner を使う。
@@ -200,6 +201,8 @@ ghcr.io/genellect/cytellect-cellpose-gpu@sha256:beaf5218535e20e18fda78cad406bf2c
 
 標準モデルと R1 / 375・R1 / 750 の重みを含む。Modal への反映と公開画像での実行確認は、
 この固定をマージしてから行う。公開済みという記録だけで、GPU での実行成功とはしない。
+
+Hugging Face のアクセスを制限する前に、公式モデルだけの新しい公開イメージをビルドして `IMAGE` の digest を更新し、追加 2 モデルを Modal 内で取得できることと、標準モデルの互換性を受入確認する。R1 が入ったイメージを参照すると、新しい Modal ビルドは停止する。上記の旧 digest は Hugging Face の設定変更後も GHCR から取得できる。旧版の提供停止を検討する場合は、利用状況と切り戻し経路を確認する。
 
 配備後の確認は GitHub に登録済みの Modal API 認証を `modal curl` で使う。
 旧版クライアントのコードは、0.1.0-local.21 の公開済みソースコミット

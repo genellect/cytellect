@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from pathlib import Path
 
 import modal
 
@@ -27,7 +28,18 @@ SCALEDOWN_SECONDS = 20
 # client's request deadline; this is a shutdown grace, not an always-warm period.
 EXIT_GRACE_SECONDS = 1800
 
-image = modal.Image.from_registry(IMAGE, setup_dockerfile_commands=["USER root"])
+SETUP_SCRIPT = Path(__file__).resolve().parents[1] / "scripts/cellpose_setup.py"
+image = (
+    modal.Image.from_registry(IMAGE, setup_dockerfile_commands=["USER root"])
+    .add_local_file(SETUP_SCRIPT, "/app/scripts/cellpose_setup.py", copy=True)
+    .run_commands(
+        "test ! -e /opt/cellpose-models/ncl-r1-step0375 && "
+        "test ! -e /opt/cellpose-models/ncl-r1-step0750 && "
+        "python /app/scripts/cellpose_setup.py /opt/cellpose-runtime "
+        "--model-cache /opt/cellpose-models --model-only --runtime-only --variant cuda --all-models",
+        secrets=[modal.Secret.from_name("cytellect-hf-read", required_keys=["CYTELLECT_HF_TOKEN"])],
+    )
+)
 app = modal.App("cytellect-cellpose")
 
 
