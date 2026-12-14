@@ -43,7 +43,7 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 - [核・核小体の測定と比較：実装案（練り直し）](drafts/nucleolar-measurement/implementation.md)：genellect/cytellect#257 の実装案。最初の実装（genellect/cytellect#258）の却下を受けて、画面の案・公開実画像での検証・PR の分け方を決め直した。判断の必要な点は 2026-11-21 に決定済みで、次は画面の案。[独立レビューの記録](drafts/nucleolar-measurement/review-pr258.md)
 - [論文の図：目的の再検討と実装案](drafts/publication-figures/plan.md)：保存した比較から、代表画像・定量・統計の注釈・凡例がそろった図を既定で出す計画。本番とデモを同じ部品で変える。2026-11-19 にオーナーが承認し、実装中
 - [LP の刷新：実装方針と実装](drafts/lp-renewal/implementation.md)：2026-11-13 に承認された実装方針と、今のページを土台にページ全体を作り替えた実装（タブと 3D の空間、実写）。オーナーの判定待ち
-- [製品紹介のデモ動画：目的と要件（案）](drafts/demo-video/plan.md)：プレゼンで見せる 1〜2 分のデモ動画の目的・構成・使う技術と、撮影で見つかった不具合・改善点の記録。オーナーの承認待ち
+- [製品紹介のデモ動画：目的と構成（案）](drafts/demo-video/plan.md)：LP の約束を実際の製品でひと続きに見せる 1〜2 分のデモ動画の考え方・構成・素材の撮り方と、撮影で見つかった不具合・改善点の記録
 - [クラウド開発環境：実装計画（案）](drafts/cloud-development/plan.md)：オーナーの承認待ち
 - [本番構成での動作確認と研究者 UX 評価：実施計画（案）](drafts/cloud-development/verification.md)：オーナーの承認待ち
 - [エージェントによる画面の評価：2026-10-27](drafts/cloud-development/agent-evaluation-2026-10-27.md)：研究者による評価ではない
