@@ -22,6 +22,13 @@ from .proposal_contracts import (
 )
 
 NCL_STAINS = frozenset({"ncl", "nucleolin"})
+# Recorded stains that may define nucleoli by marker (requirement A02). UBF and FBL mark the fibrillar centre and the
+# dense fibrillar component; NPM1 marks the granular component and, like NCL, can leave the nucleolus under stress,
+# so marker-defined regions follow the marker (the methods text says both).
+NUCLEOLAR_MARKER_STAINS = frozenset({"ubf", "fbl", "fibrillarin", "npm1", "nucleophosmin"})
+# Area fraction and count describe the nucleolar definition, not a channel's signal (methods: channel-neutral), so
+# they need a nucleolar definition and a measured channel, not NCL. The log2 ratio is NCL relocation itself.
+CHANNEL_NEUTRAL_NUCLEOLAR_METRICS = frozenset({"nucleolar_area_fraction", "nucleolar_count"})
 # Text fields are explanations only; anything executable or remote is refused.
 FORBIDDEN_TEXT = re.compile(
     r"(https?://|www\.|```|<\s*script|\beval\s*\(|\bexec\s*\(|\bimport\s+\w|\bdef\s+\w+\s*\(|run\s*\(\s*\"|"
@@ -298,7 +305,11 @@ def validate_draft(context: ProposalContext, raw: object, *, model: str, prompt_
     ncl = {token for token, channel in known.items() if channel.stain and channel.stain.casefold() in NCL_STAINS}
     if draft.recipe in ("nuclear-intensity", "nuclear-ncl") and len(nuclear) != 1:
         codes.append("proposal_one_nuclear_channel_required")
-    if draft.recipe == "nuclear-ncl" and not any(roles.get(token) == "measure" for token in ncl):
+    # Nucleoli the run will use: the draft's own definition, or the current one when the draft keeps processing.
+    nucleoli_defined = (draft.processing.nucleoli is not None if draft.processing is not None
+                        else bool(context.current_processing and context.current_processing.nucleoli))
+    ncl_measured = any(roles.get(token) == "measure" for token in ncl)
+    if draft.recipe == "nuclear-ncl" and not ncl_measured and not nucleoli_defined:
         codes.append("proposal_ncl_channel_not_acquired")
     cell_processing = bool(draft.processing and draft.processing.cells)
     if draft.recipe == "supplied-regions" and not context.supplied_regions and not cell_processing:
@@ -343,7 +354,7 @@ def validate_draft(context: ProposalContext, raw: object, *, model: str, prompt_
             elif source == "ncl" and candidate.channel not in ncl:
                 codes.append("proposal_processing_ncl_channel_invalid")
             elif source == "marker" and (actual is None or not actual.stain
-                    or actual.stain.casefold() not in {"ubf", "fbl", "fibrillarin"}):
+                    or actual.stain.casefold() not in NUCLEOLAR_MARKER_STAINS):
                 codes.append("proposal_processing_marker_not_established")
         if processing.signal is not None and roles.get(processing.signal.channel) != "measure":
             codes.append("proposal_processing_signal_channel_invalid")
@@ -389,7 +400,10 @@ def validate_draft(context: ProposalContext, raw: object, *, model: str, prompt_
             if metric.metric.endswith("_corrected") and not background_ready:
                 codes.append("proposal_background_not_available")
         elif metric.metric in NCL_METRICS:
-            if draft.recipe != "nuclear-ncl" or metric.channel not in ncl:
+            measured = metric.channel in ncl or (metric.metric in CHANNEL_NEUTRAL_NUCLEOLAR_METRICS
+                                                 and metric.channel is not None
+                                                 and roles.get(metric.channel) == "measure" and nucleoli_defined)
+            if draft.recipe != "nuclear-ncl" or not measured:
                 codes.append("proposal_ncl_metric_invalid")
             if metric.metric == "ncl_log2_nucleoplasm_over_nucleoli" and not background_ready:
                 codes.append("proposal_background_not_available")
