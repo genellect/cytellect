@@ -78,7 +78,7 @@ def test_dapi_poor_uses_nuclear_channel_and_marker_requires_actual_identity():
 
 # Images without NCL (the public demo's Hoechst, NPM1 and 5-EU scene): the researcher names NPM1 as the nucleolar
 # definition and asks for the area fraction, which describes that definition rather than NCL's signal.
-MARKER_CONTEXT = ProposalContext(field_count=18, condition_count=2, units_known=True, units_per_condition=[3, 3],
+MARKER_CONTEXT = ProposalContext(goal="NPM1 で核小体を決めて、核小体の面積割合を比べたい", field_count=18, condition_count=2, units_known=True, units_per_condition=[3, 3],
                                  pairing_known=True, complete_pair_count=3,
                                  channels=[{"token": "c1", "stain": "Hoechst", "role": "nuclear"},
                                            {"token": "c2", "stain": "NPM1"}, {"token": "c3", "stain": "5-EU"}])
@@ -129,6 +129,37 @@ def test_a_stain_that_is_not_a_nucleolar_marker_never_defines_nucleoli():
     raw["channels"][2]["role"] = "measure"
     raw["processing"]["nucleoli"]["channel"] = "c3"
     assert "proposal_processing_marker_not_established" in codes(raw, MARKER_CONTEXT)
+
+
+def test_npm1_defines_nucleoli_only_when_the_researcher_chose_it():
+    # NPM1 can leave nucleoli under stress, so the model may not pick it as the definition on its own.
+    unasked = MARKER_CONTEXT.model_copy(update={"goal": "核小体の面積割合を比べたい"})
+    assert "proposal_processing_marker_not_established" in codes(marker_draft(), unasked)
+    asked_before = unasked.model_copy(update={"previous_goal": "核小体は nucleophosmin で決めてください"})
+    assert validate_draft(asked_before, marker_draft(), model="m", prompt_version="p").draft.processing is not None
+    saved = validate_draft(MARKER_CONTEXT, marker_draft(), model="m", prompt_version="p").draft.processing
+    follow_up = unasked.model_copy(update={"current_processing": saved})
+    assert validate_draft(follow_up, marker_draft(), model="m", prompt_version="p").draft.processing is not None
+    # A UBF or FBL marker keeps its earlier rule: a recorded stain is enough.
+    fbl = ProposalContext(goal="核小体の面積割合を比べたい", field_count=18, condition_count=2, units_known=True,
+                          units_per_condition=[3, 3], pairing_known=True, complete_pair_count=3,
+                          channels=[{"token": "c1", "stain": "Hoechst", "role": "nuclear"},
+                                    {"token": "c2", "stain": "FBL"}, {"token": "c3", "stain": "5-EU"}])
+    raw = marker_draft()
+    raw["channels"][1]["stain"] = "FBL"
+    assert validate_draft(fbl, raw, model="m", prompt_version="p").draft.processing is not None
+
+
+def test_an_ncl_metric_needs_its_ncl_channel_measured():
+    # NCL acquired but marked unused: the plan measures no NCL, so the NCL log2 ratio cannot be proposed on it.
+    context = MARKER_CONTEXT.model_copy(update={"background_available": True, "channels": [
+        *MARKER_CONTEXT.channels, ContextChannel(token="c4", stain="NCL")]})
+    raw = marker_draft(metrics=[{"metric": "ncl_log2_nucleoplasm_over_nucleoli", "channel": "c4"}],
+                       figures=[{"kind": "paired", "metric": "ncl_log2_nucleoplasm_over_nucleoli", "channel": "c4"}])
+    raw["channels"].append({"token": "c4", "stain": "NCL", "role": "unused", "reason": "今回は測らない"})
+    assert "proposal_ncl_metric_invalid" in codes(raw, context)
+    raw["channels"][3]["role"] = "measure"
+    assert validate_draft(context, raw, model="m", prompt_version="p").draft.metrics[0].channel == "c4"
 
 
 def test_legacy_ncl_definition_is_explicit_not_silently_upgraded():

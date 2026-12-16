@@ -130,6 +130,17 @@ describe("intent prompt version (#284 W7)", () => {
     expect(schema.required).toEqual(expect.arrayContaining(["intent", "answer", "scope", "choices", "assignments"]));
   });
 
+  it("lets the researcher's NPM1 define nucleoli and asks nothing of NCL for the area fraction and count", () => {
+    const prompt = String(requestPayload({ ...SETTINGS, promptVersion: INTENT_PROMPT_VERSION }, {}, []).input[0].content[0].text);
+    expect(prompt).toContain("or a recorded NPM1 (nucleophosmin) marker, only when the instruction or saved definition selects that marker");
+    expect(prompt).toContain("nucleolar_area_fraction and nucleolar_count describe the nucleolar definition, need no NCL");
+    expect(prompt).toContain("without NCL it still gives nucleolar_area_fraction and nucleolar_count");
+    expect(prompt).not.toContain("Prefer a recorded UBF/FBL/fibrillarin marker");
+    // The figure version keeps its own rules: installed clients that send it see no change.
+    const figure = String(requestPayload({ ...SETTINGS, promptVersion: FIGURE_PROMPT_VERSION }, {}, []).input[0].content[0].text);
+    expect(figure).not.toContain("NPM1");
+  });
+
   it("checks the intent draft's shape and keeps the figure version's", () => {
     expect(hasDraftShape(ANSWER, INTENT_PROMPT_VERSION)).toBe(true);
     const { intent: _intent, answer: _answer, scope: _scope, choices: _choices, assignments: _assignments, ...figureDraft } = ANSWER;

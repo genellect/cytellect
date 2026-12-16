@@ -311,6 +311,12 @@ export function requestPayload(settings: ModelSettings, context: unknown, previe
       "- For intent settings and run, channels lists every channel token of the context exactly once, with its stain, role and reason, also when recipe is none")
     .replace("A label or name may suggest a stain or a role: suggest it with the reason and list it for confirmation.",
       "A label or name may suggest a stain or a role: suggest it with the reason and list it for confirmation (for intent answer, in answer and choices; never in channels).")
+    .replace("- nuclear-ncl: nuclear stain plus an acquired NCL (nucleolin) channel; nucleolar definition is selected in processing independently of the measured NCL channel.",
+      "- nuclear-ncl: nuclear stain plus a nucleolar definition selected in processing (processing.nucleoli). With an acquired NCL (nucleolin) channel it also measures NCL; without NCL it still gives nucleolar_area_fraction and nucleolar_count from that definition.")
+    .replace("For nuclear-ncl, the NCL channel is measured, but does NOT have to define nucleoli.",
+      "For nuclear-ncl, an acquired NCL channel is measured but does NOT have to define nucleoli. The NCL log2 ratio needs a measured NCL channel; nucleolar_area_fraction and nucleolar_count describe the nucleolar definition, need no NCL and take channel null.")
+    .replace("Use a recorded UBF/FBL/fibrillarin marker only when the instruction or saved definition selects that marker.",
+      "Use a recorded UBF/FBL/fibrillarin marker, or a recorded NPM1 (nucleophosmin) marker, only when the instruction or saved definition selects that marker. NPM1 marks the granular component and can leave nucleoli under stress, so the rationale says that NPM1-defined nucleoli follow NPM1.")
     + "\n" + INTENT_INSTRUCTION;
   const schema = intent ? contract.intent_draft_schema : figure ? contract.figure_draft_schema : current ? contract.draft_schema : processing ? contract.processing_draft_schema : contract.legacy_draft_schema;
   return {

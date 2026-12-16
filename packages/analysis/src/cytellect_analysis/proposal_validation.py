@@ -26,6 +26,10 @@ NCL_STAINS = frozenset({"ncl", "nucleolin"})
 # dense fibrillar component; NPM1 marks the granular component and, like NCL, can leave the nucleolus under stress,
 # so marker-defined regions follow the marker (the methods text says both).
 NUCLEOLAR_MARKER_STAINS = frozenset({"ubf", "fbl", "fibrillarin", "npm1", "nucleophosmin"})
+# NPM1 defines nucleoli only when the researcher chose it: its region follows NPM1 under stress, so the model may not
+# pick it on its own. The researcher's message names it, or the saved definition already uses that channel.
+RESEARCHER_NAMED_MARKER_STAINS = frozenset({"npm1", "nucleophosmin"})
+RESEARCHER_MARKER_NAMES = ("npm1", "nucleophosmin", "ヌクレオフォスミン")
 # Area fraction and count describe the nucleolar definition, not a channel's signal (methods: channel-neutral), so
 # they need a nucleolar definition and a measured channel, not NCL. The log2 ratio is NCL relocation itself.
 CHANNEL_NEUTRAL_NUCLEOLAR_METRICS = frozenset({"nucleolar_area_fraction", "nucleolar_count"})
@@ -266,6 +270,15 @@ def _strings(draft: ProposalDraft) -> list[str]:
     return found
 
 
+def _marker_chosen_by_researcher(context: ProposalContext, channel: str, stain: str) -> bool:
+    """Whether the researcher chose this marker: the saved definition uses it, or their message names it."""
+    saved = context.current_processing.nucleoli if context.current_processing else None
+    if saved is not None and saved.channel == channel and getattr(saved.detector, "source", None) == "marker":
+        return True
+    said = f"{context.goal}\n{context.previous_goal}".casefold()
+    return any(name in said for name in (*RESEARCHER_MARKER_NAMES, stain.casefold()))
+
+
 def validate_draft(context: ProposalContext, raw: object, *, model: str, prompt_version: str) -> ValidatedProposal:
     try:
         draft = ProposalDraft.model_validate(raw)
@@ -354,7 +367,9 @@ def validate_draft(context: ProposalContext, raw: object, *, model: str, prompt_
             elif source == "ncl" and candidate.channel not in ncl:
                 codes.append("proposal_processing_ncl_channel_invalid")
             elif source == "marker" and (actual is None or not actual.stain
-                    or actual.stain.casefold() not in NUCLEOLAR_MARKER_STAINS):
+                    or actual.stain.casefold() not in NUCLEOLAR_MARKER_STAINS
+                    or (actual.stain.casefold() in RESEARCHER_NAMED_MARKER_STAINS
+                        and not _marker_chosen_by_researcher(context, candidate.channel, actual.stain))):
                 codes.append("proposal_processing_marker_not_established")
         if processing.signal is not None and roles.get(processing.signal.channel) != "measure":
             codes.append("proposal_processing_signal_channel_invalid")
@@ -401,8 +416,10 @@ def validate_draft(context: ProposalContext, raw: object, *, model: str, prompt_
                 codes.append("proposal_background_not_available")
         elif metric.metric in NCL_METRICS:
             # A channel-neutral metric may name no channel (the workspace treats it as channel-free) or a measured one.
-            measured = metric.channel in ncl or (metric.metric in CHANNEL_NEUTRAL_NUCLEOLAR_METRICS and nucleoli_defined
-                                                 and (metric.channel is None or roles.get(metric.channel) == "measure"))
+            # Every NCL metric on a channel needs that channel measured; the log2 ratio is only ever NCL's.
+            measured = (metric.channel in ncl and roles.get(metric.channel) == "measure") or (
+                metric.metric in CHANNEL_NEUTRAL_NUCLEOLAR_METRICS and nucleoli_defined
+                and (metric.channel is None or roles.get(metric.channel) == "measure"))
             if draft.recipe != "nuclear-ncl" or not measured:
                 codes.append("proposal_ncl_metric_invalid")
             if metric.metric == "ncl_log2_nucleoplasm_over_nucleoli" and not background_ready:
