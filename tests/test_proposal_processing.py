@@ -107,6 +107,9 @@ def test_a_recorded_npm1_marker_defines_nucleoli_for_the_area_fraction_without_n
     count = marker_draft(metrics=[{"metric": "nucleolar_count", "channel": "c2"}],
                          figures=[{"kind": "paired", "metric": "nucleolar_count", "channel": "c2"}])
     assert validate_draft(MARKER_CONTEXT, count, model="m", prompt_version="p").draft.metrics[0].metric == "nucleolar_count"
+    unnamed = marker_draft(metrics=[{"metric": "nucleolar_area_fraction", "channel": None}],
+                           figures=[{"kind": "paired", "metric": "nucleolar_area_fraction", "channel": None}])
+    assert validate_draft(MARKER_CONTEXT, unnamed, model="m", prompt_version="p").draft.metrics[0].channel is None
 
 
 def test_without_ncl_the_nucleolar_metrics_still_need_a_definition_and_ncl_for_the_ratio():

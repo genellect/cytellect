@@ -400,9 +400,9 @@ def validate_draft(context: ProposalContext, raw: object, *, model: str, prompt_
             if metric.metric.endswith("_corrected") and not background_ready:
                 codes.append("proposal_background_not_available")
         elif metric.metric in NCL_METRICS:
-            measured = metric.channel in ncl or (metric.metric in CHANNEL_NEUTRAL_NUCLEOLAR_METRICS
-                                                 and metric.channel is not None
-                                                 and roles.get(metric.channel) == "measure" and nucleoli_defined)
+            # A channel-neutral metric may name no channel (the workspace treats it as channel-free) or a measured one.
+            measured = metric.channel in ncl or (metric.metric in CHANNEL_NEUTRAL_NUCLEOLAR_METRICS and nucleoli_defined
+                                                 and (metric.channel is None or roles.get(metric.channel) == "measure"))
             if draft.recipe != "nuclear-ncl" or not measured:
                 codes.append("proposal_ncl_metric_invalid")
             if metric.metric == "ncl_log2_nucleoplasm_over_nucleoli" and not background_ready:
