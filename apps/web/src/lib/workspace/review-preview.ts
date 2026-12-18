@@ -96,7 +96,8 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
   let links:import("./api-adapter").FieldLinks={version:0,entries:[]};
   try{links=await adapter.getFieldLinks(workspaceId);}catch{data.warnings!.push("補助画像の対応を取得できません。");}
   // Fields, their saved results and their channel previews load concurrently; the order of
-  // fields, channels and warnings stays the registered order. `limit` loads only the first fields.
+  // fields, channels and warnings stays the registered order (the workspace lists fields by group, run and name,
+  // orderedFields). `limit` loads only the first fields.
   const inputs = [...saved.fields.entries()].filter(([, input]) => !fieldIds || fieldIds.includes(input.id)).slice(0, options.limit);
   const loaded: Array<{field: ReviewField; channels: ReviewField["channels"]}> = [];
   async function loadField(index: number, input: (typeof saved.fields)[number]) {

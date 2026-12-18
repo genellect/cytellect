@@ -45,7 +45,7 @@ import {ConnectionNotice,useLocalConnection} from "./ConnectionNotice";
 import {outcomeLine} from "@/lib/workspace/intake-record";
 import {PairStage,pairDisplayText,pairRuns,type Historical,type PairDisplay} from "./PairStage";
 import {progressText} from "@/lib/workspace/run-progress";
-import {fieldsIn,type ExperimentDesign} from "@/lib/workspace/experiment-design";
+import {fieldsIn,orderedFields,type ExperimentDesign} from "@/lib/workspace/experiment-design";
 import {centre,densestPoint,imageStageLayout} from "./image-stage-layout";
 import {emptyMetadata} from "./connected-results-model";
 import {experimentSetupShown,initialPanelState,panelReducer} from "./panel-state";
@@ -109,7 +109,10 @@ function WorkspaceRoute(){
 
 function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoStep}){
   const aiAccess=useAi();
-  const data=r.data;const fields=useMemo(()=>data?.fields||[],[data]);
+  // Experiment design (requirements E-01–E-08): saving never runs or changes analyses.
+  const experiment=r.experiment();
+  // Listed by group, run and name, whatever order the images were chosen or registered in (GD-07, #317 B10).
+  const data=r.data;const fields=useMemo(()=>orderedFields(data?.fields||[],experiment),[data,experiment]);
   const showcase=useShowcaseUi(),demo=showcase.enabled;
   const intro=useSceneIntro(demo?showcase.scene?.id:undefined);
   // The demo offers the region sets it recorded (no cell ROI); production offers every region set.
@@ -433,8 +436,6 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
     if(demo){if(list instanceof Promise)void act(async()=>r.importFiles(await list));else if(list)void act(()=>r.importFiles(list));return;}
     void (list instanceof Promise?list:Promise.resolve(list?Array.from(list):[])).then(files=>{if(files.length){intakeList.add(files);setIntakeShown(true);if(mode!=="image"&&mode!=="experiment")setMode("image");}else void act(()=>r.importFiles([]));});
   }
-  // Experiment design (requirements E-01–E-08): saving never runs or changes analyses.
-  const experiment=r.experiment();
   // The demo classifies nuclei only by the stains its scene names (positive and negative must mean something).
   // A scene that names none (or could not be read) classifies by no stain, and its metrics leave positivity out.
   const sceneGate=demo?showcase.dataset?.gateChannels??[]:null;
