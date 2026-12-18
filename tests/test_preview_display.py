@@ -17,7 +17,8 @@ from test_region_api import tiff_bytes
 
 
 def pixels(png):
-    return np.asarray(Image.open(io.BytesIO(png)))
+    # A single-channel preview is a grayscale PNG (#317 A7); as a browser draws it, R = G = B.
+    return np.asarray(Image.open(io.BytesIO(png)).convert("RGB"))
 
 
 @pytest.mark.parametrize("gain", [0.1, 1, 2, 10])

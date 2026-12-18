@@ -137,6 +137,10 @@ class GfpGateRequest(BaseModel):
         return self
 
 
+# The version of render_preview_with_display's output; a change of the rendered pixels or format changes it.
+PREVIEW_RENDERER = "grayscale-png/2"
+
+
 def register_region_routes(api, store, settings, owner, workspace, revision,
                            field_record, result_root, queue, touch, child_revision):
     Owner = Annotated[str, Depends(owner)]
@@ -348,13 +352,27 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
         path = store.safe_path("workspaces", f["workspace_id"], "fields", fid, f"channel-{channel_id}.npy")
-        pixels = np.load(path, allow_pickle=False)
-        png, display = render_preview_with_display(
-            {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False,
-        )
-        return Response(png, media_type="image/png", headers={
-            PREVIEW_DISPLAY_HEADER: json.dumps(display.model_dump(), ensure_ascii=True, separators=(",", ":")),
-        })
+        # Rendered previews are kept next to the field's own planes (#317 A7): reopening a workspace with large
+        # images rendered each plane again. The key holds the plane's identity, the display settings and the
+        # renderer's version; the folder goes with the field when the workspace is deleted.
+        key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, channel_id, low, high, gain, path.stat().st_size,
+                                         path.stat().st_mtime_ns]).encode("ascii")).hexdigest()[:32]
+        cache = store.safe_path("workspaces", f["workspace_id"], "fields", fid, "previews")
+        png_path, display_path = cache / f"{key}.png", cache / f"{key}.json"
+        if png_path.is_file() and display_path.is_file():
+            png, header = png_path.read_bytes(), display_path.read_text(encoding="ascii")
+        else:
+            pixels = np.load(path, allow_pickle=False)
+            png, display = render_preview_with_display(
+                {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False,
+            )
+            header = json.dumps(display.model_dump(), ensure_ascii=True, separators=(",", ":"))
+            cache.mkdir(exist_ok=True)
+            for target, content in ((display_path, header.encode("ascii")), (png_path, png)):
+                partial = target.with_suffix(target.suffix + ".partial")
+                partial.write_bytes(content)
+                partial.replace(target)
+        return Response(png, media_type="image/png", headers={PREVIEW_DISPLAY_HEADER: header})
 
     @api.post("/v1/workspaces/{wid}/region-analyses", status_code=202)
     def start(wid: str, body: RegionAnalysisRequest, who: Owner):
