@@ -16,7 +16,7 @@ import {loadReviewPreview, newestWorkspaceId, releaseReviewPreview, type ReviewD
 import {validTargetResults, type TargetResult} from "./target-results";
 import {tiffInputMode,tiffHasOmeMetadata} from "./tiff-intake";
 import {assignFields,labelProblem,openingPair,type ExperimentDesign} from "./experiment-design";
-import {completedFields,fieldProgress,progressLine,type FieldProgress} from "./run-progress";
+import {completedFields,fieldProgress,fieldStages,progressLine,readableSteps,type FieldProgress} from "./run-progress";
 
 export interface RuntimeSettings {
   nuclearMaxSide: number | null; nuclearProbability: number; nuclearNms: number;
@@ -42,6 +42,8 @@ export interface RuntimeSnapshot {
   messages: AssistantMessage[];
   /** Each field's state in the current or last analysis run (#284 W8); absent for fields outside it. */
   progress: Record<string, FieldProgress>;
+  /** While a run is followed, what each of its unfinished fields is doing (「核小体を検出中」, 「待機 · 核 済」; #317 A3). */
+  stages: Record<string, string>;
   /** Run and group suggestions from the latest AI answer that made any (#284 W7). Shown in the experiment table and
    * saved only by the researcher's 「案を適用」; nothing here changes the design. */
   assignmentSuggestions: Suggestion[];
@@ -91,6 +93,8 @@ export const MASK_CANDIDATE_CODE="region_image_bit_depth_unsupported";
 /** The browser could not read a chosen file when it was added (it was moved or deleted after it was chosen). */
 export const FILE_UNREADABLE_CODE="file_unreadable";
 const FIELD_FILE_LIMIT=256*1024*1024,LEDGER_LIMIT=100;
+/** How many results of a run are read at once while it goes on (#317 A2). */
+const READ_LIMIT=4;
 const emptyOutcome=():IntakeOutcome=>({registered:[],rejected:[],held:[],duplicates:[],skipped:[]});
 const hex=(digest:ArrayBuffer)=>Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
 /** A refusal of this item only: the next field can still be sent. Anything else stops the addition. */
@@ -199,7 +203,7 @@ export function runtimeProposalProcessing(channel:ChannelDefinition,settings:Run
 }
 export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const adapter=dependencies.adapter ?? createApiAdapter(), loadPreview=dependencies.loadPreview ?? loadReviewPreview, releasePreview=dependencies.releasePreview ?? releaseReviewPreview;
-  let state:RuntimeSnapshot={data:null,busy:false,loading:false,operation:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,importIssues:[],intakeRows:[],intake:null,messages:[],progress:{},assignmentSuggestions:[]};
+  let state:RuntimeSnapshot={data:null,busy:false,loading:false,operation:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,importIssues:[],intakeRows:[],intake:null,messages:[],progress:{},stages:{},assignmentSuggestions:[]};
   const readSpecification=dependencies.readSpecification ?? ((id:string)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`));
   // Only the version and the spec are written: read-only fields of the response (e.g. experiment_sha256) are never sent back.
   const writeSpecification=dependencies.writeSpecification ?? ((id:string,value:RuntimeSpecification)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`,{method:"PUT",body:JSON.stringify({version:value.version,spec:value.spec})}));
@@ -263,7 +267,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   async function refresh(id?:string,restoreSettings=false,limit?:number,fieldIds?:readonly string[]){
     const ticket=++epoch;let next:ReviewData;
     // Previews already shown are kept: a field's image does not change, only its results do.
-    try{next=await loadPreview(id || state.data?.workspaceId || undefined,fieldIds,{...(limit===undefined?{}:{limit}),reuse:state.data});}catch(error){if(error instanceof Error && error.message==="no_saved_workspace"){replaceData(emptyData());return;}throw error;}
+    try{next=await loadPreview(id || state.data?.workspaceId || undefined,fieldIds,{...(limit===undefined?{}:{limit}),reuse:state.data,read:resultOf});}catch(error){if(error instanceof Error && error.message==="no_saved_workspace"){replaceData(emptyData());return;}throw error;}
     if(closed || ticket!==epoch){releasePreview(next,state.data);return;}
     try{
       const saved=await adapter.restore(next.workspaceId),assignments=await adapter.getChannelAssignments(next.workspaceId);
@@ -354,12 +358,65 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(existing&&sameRuntimeRecipe(existing.recipe,recipe)&&(target!=="nucleoplasm"||(existing.result.protocol==="4.0.0")===(state.settings.background==="automatic")))return;
     await perform(target,recipe);
   }
-  function rememberRunAdoption(run:WorkspaceRun){for(const step of run.steps){const previous=currentTargets.get(step.field_id)?.[step.target];if(previous&&previous.result.revision!==step.revision_id){history(step.field_id,step.target).undo.push(previous);history(step.field_id,step.target).redo=[];}}}
-  async function readCandidates(run:WorkspaceRun,signatures?:Map<string,string>){
-    for(const step of run.steps){if(!step.revision_id||!step.recipe||!["succeeded","reused"].includes(step.state))continue;
-      const result=await adapter.readResult(step.revision_id,step.field_id,step.recipe),values={...candidateStore.get(step.field_id)};
-      values[step.target]={result,recipe:step.recipe,settingsFingerprint:signatures?.get(step.field_id)??candidateSignature(step.field_id),runId:run.id,runState:run.state,backgroundPending:step.background_pending};candidateStore.set(step.field_id,values);
+  // A saved result never changes: a revision's measurements and contours of a field are read once (#317 A4). An adopted
+  // candidate and a field reloaded after another change are then shown without reading them again.
+  const resultCache=new Map<string,Promise<SavedResult>>();
+  function resultOf(revision:string,field:string,recipe?:Recipe){
+    const key=`${revision}\u0000${field}`;let value=resultCache.get(key);
+    if(!value){value=adapter.readResult(revision,field,recipe);resultCache.set(key,value);value.catch(()=>{if(resultCache.get(key)===value)resultCache.delete(key);});}
+    return value;
+  }
+  // The fields on screen: their results are read first while a run goes on (#317 A2).
+  let displayed:ReadonlySet<string>=new Set();
+  type RunStep=WorkspaceRun["steps"][number];
+  const childTargets:Partial<Record<ReviewTarget,ReviewTarget[]>>={nuclei:["nucleoli","nucleoplasm"],nucleoli:["nucleoplasm"]};
+  /** Reads the results of a run's finished steps as candidates while it goes on (#317 A2): each time the run is read,
+   * the steps finished since are read, the fields on screen first, at most READ_LIMIT at a time, and shown at once.
+   * Nothing is read twice; `settle` reads what is left once the run has ended and gives each candidate its final state. */
+  function resultReader(signatures?:Map<string,string>){
+    const known=new Map<string,Promise<void>>(),queue:Array<{step:RunStep;run:WorkspaceRun;settle:(error?:unknown)=>void}>=[];let active=0;
+    const keyOf=(step:RunStep)=>`${step.field_id}\u0000${step.target}\u0000${step.revision_id}`;
+    function store(step:RunStep,run:WorkspaceRun,result:SavedResult){
+      const values={...candidateStore.get(step.field_id)};
+      // A child from an earlier run does not stay beside the new parent it was not detected in.
+      for(const child of childTargets[step.target]??[])if(values[child]&&values[child]!.runId!==run.id)delete values[child];
+      values[step.target]={result,recipe:step.recipe!,settingsFingerprint:signatures?.get(step.field_id)??candidateSignature(step.field_id),runId:run.id,runState:run.state,backgroundPending:step.background_pending};
+      candidateStore.set(step.field_id,values);
     }
+    function pump(){
+      // Stable: the fields on screen move ahead, the others keep the run's order.
+      queue.sort((a,b)=>Number(displayed.has(b.step.field_id))-Number(displayed.has(a.step.field_id)));
+      while(active<READ_LIMIT&&queue.length){
+        const item=queue.shift()!;active++;
+        resultOf(item.step.revision_id!,item.step.field_id,item.step.recipe!)
+          .then(result=>{if(!closed){store(item.step,item.run,result);publish({});}item.settle();},error=>item.settle(error))
+          .finally(()=>{active--;pump();});
+      }
+    }
+    /** Queues the steps of `run` finished since it was last offered. */
+    function offer(run:WorkspaceRun){
+      for(const step of readableSteps(run,displayed)){const key=keyOf(step);if(known.has(key))continue;
+        const done=new Promise<void>((resolve,reject)=>queue.push({step,run,settle:error=>error===undefined?resolve():reject(error)}));
+        done.catch(()=>{if(known.get(key)===done)known.delete(key);});known.set(key,done);}
+      pump();
+    }
+    /** Reads what the ended run still has, again for a read that failed while it ran, and records its final state. */
+    async function settle(run:WorkspaceRun){
+      for(let attempt=0;;attempt++){
+        offer(run);
+        const reads=readableSteps(run,displayed).map(step=>known.get(keyOf(step))!);
+        const outcomes=await Promise.allSettled(reads),failed=outcomes.find(value=>value.status==="rejected");
+        if(!failed)break;
+        if(attempt)throw (failed as PromiseRejectedResult).reason;
+      }
+      for(const step of readableSteps(run,displayed)){const value=candidateStore.get(step.field_id)?.[step.target];
+        if(value?.runId===run.id){value.runState=run.state;value.backgroundPending=step.background_pending;}}
+    }
+    return {offer,settle};
+  }
+  function rememberRunAdoption(run:WorkspaceRun){for(const step of run.steps){const previous=currentTargets.get(step.field_id)?.[step.target];if(previous&&previous.result.revision!==step.revision_id){history(step.field_id,step.target).undo.push(previous);history(step.field_id,step.target).redo=[];}}}
+  async function readCandidates(run:WorkspaceRun,signatures?:Map<string,string>,reader=resultReader(signatures)){
+    await reader.settle(run);
     if(state.data){const included=new Set(run.steps.map(step=>step.field_id));publish({data:{...state.data,fields:state.data.fields.map(field=>{
       if(!included.has(field.id))return field;
       const failures=run.steps.filter(step=>step.field_id===field.id&&(step.state==="failed"||step.state==="blocked")).map(step=>`解析処理：${labels[step.target]} — ${step.error?errorCodeMessage(step.error):"依存する領域の処理が完了しませんでした。"}`);
@@ -375,22 +432,25 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const latest=runs.filter(run=>run.spec_version===specification.version||run.spec_current===true).sort((a,b)=>b.created-a.created)[0];
     if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return;
     activeRunId=latest.id;
-    try{const run=!["queued","running"].includes(latest.state)?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>publish({operation:`保存した処理を再開中 · ${progressLine(value,fieldName,targetName)}`,progress:{...state.progress,...fieldProgress(value)}}),attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));publish({progress:{...state.progress,...fieldProgress(run)}});await readCandidates(run);}
-    finally{activeRunId=null;}
+    const reader=resultReader();
+    try{const run=!["queued","running"].includes(latest.state)?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{publish({operation:`保存した処理を再開中 · ${progressLine(value,fieldName,targetName)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});reader.offer(value);},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
+    finally{activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
   }
   const fieldName=(id:string)=>names.get(id)||state.data?.fields.find(value=>value.id===id)?.label||"視野";
   const targetName=(value:string)=>labels[value as keyof typeof labels]??value;
   const progressOf=(ids:readonly string[],value:FieldProgress)=>({...state.progress,...Object.fromEntries(ids.map(id=>[id,value]))});
   /** Starts a run for the fields and follows it per field; a lost connection while following is retried, not failed. */
-  async function followRun(target:ReviewTarget,ids:string[],preview:boolean){
+  async function followRun(target:ReviewTarget,ids:string[],preview:boolean,signatures:Map<string,string>){
     const key=fingerprint({workspace:workspace(),version:specification.version,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,signature:candidateSignature(id)}))});
     if(!runRequests.has(key))runRequests.set(key,crypto.randomUUID());
     const created=await adapter.startWorkspaceRun(workspace(),{request_id:runRequests.get(key)!,spec_version:specification.version,target,field_ids:ids,purpose:preview?"preview":"measurement"});
-    activeRunId=created.id;publish({progress:{...state.progress,...fieldProgress(created)}});
-    const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>publish({operation:progressLine(value,fieldName,targetName),progress:{...state.progress,...fieldProgress(value)}}),
+    activeRunId=created.id;publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
+    // Each reading of the run shows what it finished since, field by field (#317 A2).
+    const reader=resultReader(signatures);reader.offer(created);
+    const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>{publish({operation:progressLine(value,fieldName,targetName),progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});reader.offer(value);},
       attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt} · ${Object.values(state.progress).filter(value=>value==="候補を確認"||value==="保存済み").length} 視野 完了`}));
-    publish({progress:{...state.progress,...fieldProgress(run)}});
-    return {run,key};
+    publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});
+    return {run,key,reader};
   }
   async function runServer(target:ReviewTarget,fieldId?:string,preview=false){
     const chosen=state.data!.fields.filter(field=>!field.exclusionReason&&(!fieldId||field.id===fieldId));if(!chosen.length)throw new Error("解析する画像を選択してください。");
@@ -402,8 +462,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     try{await persistSpecification(target);}catch(error){const progress={...state.progress};for(const field of chosen)if(progress[field.id]==="準備中")delete progress[field.id];publish({progress});throw error;}
     if(!preview)publish({activeTarget:target});stopped=false;
     const signatures=new Map(chosen.map(field=>[field.id,candidateSignature(field.id)]));
-    try{let {run,key}=await followRun(target,chosen.map(field=>field.id),preview);
-      await readCandidates(run,signatures);
+    try{let {run,key,reader}=await followRun(target,chosen.map(field=>field.id),preview,signatures);
+      await readCandidates(run,signatures,reader);
       if(run.state==="cancelled"){runRequests.delete(key);throw new Error("処理を中止しました。採用済みの領域は保持されています。");}
       // A field without a nuclear stain fails its nuclear detection for that reason, not for its settings' values.
       const unstained=(field:string)=>{if(target!=="nuclei")return false;try{nuclearChannel(field);return false;}catch{return true;}};
@@ -413,8 +473,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         // their finished steps, and its fields are adopted. The failed fields keep 「失敗」 and their reason.
         const done=completedFields(run).filter(id=>signatures.has(id));
         if(preview||!done.length)throw new Error(failure());
-        const failed=failure(),again=await followRun(target,done,preview);run=again.run;key=again.key;
-        await readCandidates(run,signatures);
+        const failed=failure(),again=await followRun(target,done,preview,signatures);run=again.run;key=again.key;reader=again.reader;
+        await readCandidates(run,signatures,reader);
         if(run.state!=="succeeded"){runRequests.delete(key);throw new Error(failed);}
         publish({error:failed});
       }
@@ -427,7 +487,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     }catch(error){
       // A field still marked 準備中 or 待機 did not start: the request itself failed.
       const progress={...state.progress};for(const field of chosen)if(progress[field.id]==="準備中")delete progress[field.id];publish({progress});throw error;
-    }finally{activeRunId=null;}
+    }finally{activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
   }
   async function runInternal(target:ReviewTarget,fieldId?:string,preview=false){
     await checkCurrent();
@@ -667,7 +727,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** Hide the last message (used for demo notices, which need no reload). */
     dismissError(){if(state.error)publish({error:""});},
-    newWorkspace(){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");++epoch;beforeProposal=null;runRequests.clear();added.length=0;omeFiles.clear();files.clear();uploadKeys.clear();sentPaths.clear();uploaded.clear();names.clear();hashes.clear();copies.clear();histories.clear();candidateStore.clear();currentTargets.clear();registered.clear();specification={version:0,spec:null};publish({assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),processing:null,proposal:null,error:"",importIssues:[],intakeRows:[],intake:null,messages:[],progress:{},assignmentSuggestions:[]});answers.clear();lastApplicable=null;replaceData(emptyData());},
+    newWorkspace(){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");++epoch;beforeProposal=null;runRequests.clear();added.length=0;omeFiles.clear();files.clear();uploadKeys.clear();sentPaths.clear();uploaded.clear();names.clear();hashes.clear();copies.clear();histories.clear();candidateStore.clear();currentTargets.clear();registered.clear();specification={version:0,spec:null};publish({assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),processing:null,proposal:null,error:"",importIssues:[],intakeRows:[],intake:null,messages:[],progress:{},stages:{},assignmentSuggestions:[]});answers.clear();resultCache.clear();lastApplicable=null;replaceData(emptyData());},
     dispose(){closed=true;++epoch;if(state.data)releasePreview(state.data);},
     nclDetector(field:string){
       try {const recipe=runtimeNucleolarRecipe(nuclearChannel(field),state.settings,currentTargets.get(field)??{},state.processing);return recipe.detector?.engine==="cytellect-ncl-objects"?recipe.detector:undefined;}catch{return undefined;}
@@ -830,6 +890,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     });},
     /** A field's run state, without a 候補を確認 whose candidates were since discarded or adopted (#284 W8). */
     progressOf(field:string,target:ReviewTarget){const value=state.progress[field];return value==="候補を確認"&&!candidate(field,target)?undefined:value;},
+    /** What a field of the followed run is doing (「核小体を検出中」), in the words of the header (#317 A3). */
+    stageOf(field:string):string|undefined{return state.stages[field];},
+    /** The fields on screen, whose results a run reads first (#317 A2). */
+    showFields(ids:readonly string[]){displayed=new Set(ids);},
     /** Shows 準備中 on fields whose preview or measurement is about to be requested (#284 W8). */
     markPreparing(ids:string[]){if(!state.busy)publish({progress:progressOf(ids,"準備中")});},
     /** Removes 準備中 that no request followed (a preview that did not start, or one that ran without a server run). */

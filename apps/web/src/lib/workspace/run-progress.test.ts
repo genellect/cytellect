@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import type {WorkspaceRun} from "./api-adapter";
-import {completedFields, fieldProgress, fieldStages, progressLine, readableSteps} from "./run-progress";
+import {completedFields, fieldProgress, fieldStages, progressLine, progressText, readableSteps} from "./run-progress";
 
 type Step = WorkspaceRun["steps"][number];
 const step = (field_id: string, target: Step["target"], state: Step["state"], extra: Partial<Step> = {}): Step =>
@@ -43,6 +43,13 @@ describe("the step a worker executes and the stages done (#317 A3)", () => {
     expect(fieldProgress(run)).toEqual({a9: "検出中", f9620: "検出中", b1: "検出中"});
     // A finished or failed field is said by its state alone.
     expect(fieldStages({steps: [step("a9", "nuclei", "succeeded"), step("b1", "nuclei", "failed")]}, targets)).toEqual({});
+  });
+  it("words a field's state for the list, the image and a pane", () => {
+    expect(progressText("検出中", "核小体を検出中")).toBe("核小体を検出中");
+    expect(progressText("待機")).toBe("待機");
+    expect(progressText("候補を確認", "x")).toBe("検出候補");
+    expect(progressText("保存済み")).toBe("");
+    expect(progressText("失敗", "x")).toBe("失敗");
   });
   it("reads finished steps with a revision, the fields on screen first", () => {
     const recipe = {id: "region-2d"} as unknown as Step["recipe"];

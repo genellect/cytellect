@@ -77,8 +77,10 @@ export async function newestWorkspaceId(): Promise<string | undefined> {
 }
 
 /** `reuse`: data already shown for this workspace; a field's channel preview found there is kept
- * instead of fetched again (a field's image never changes; its results are always read again). */
-export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonly string[], options: {limit?: number; reuse?: ReviewData | null} = {}): Promise<ReviewData> {
+ * instead of fetched again (a field's image never changes). `read`: how a saved result is read (the workspace keeps
+ * the results it has read, since a revision's result never changes, #317 A4); by default it is read again. */
+export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonly string[], options: {limit?: number; reuse?: ReviewData | null;
+  read?: (revision: string, field: string, recipe?: Recipe) => Promise<SavedResult>} = {}): Promise<ReviewData> {
   await ensureSession();
   if (!workspaceId) {
     workspaceId = await newestWorkspaceId();
@@ -127,7 +129,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
         if (mapped && mapped !== id) return;
         if (revision.state !== "succeeded") {errors.push("採用した解析版が未完了です。"); return;}
         try {
-          field.results[target] = await adapter.readResult(id, input.id, revision.config.recipe);
+          field.results[target] = await (options.read ?? adapter.readResult)(id, input.id, revision.config.recipe);
           recipes[target] = revision.config.recipe;
         } catch {errors.push("採用した領域または測定値を読み込めません。");}
       });

@@ -72,6 +72,15 @@ export function completedFields(run: Pick<WorkspaceRun, "steps">): string[] {
   return Object.keys(states).filter(field => states[field] === "候補を確認");
 }
 
+/** A field's run state as the list, the image and a pane show it (#284 W8, #317 A3): candidates keep the screen's term
+ * 「検出候補」, a saved field shows its saved count instead (nothing here), and a field the run is working on says
+ * which stage, as the header does. */
+export function progressText(progress: FieldProgress | undefined, stage?: string): string {
+  if (!progress || progress === "保存済み") return "";
+  if (progress === "候補を確認") return "検出候補";
+  return (progress === "検出中" || progress === "待機") && stage ? stage : progress;
+}
+
 /** The finished steps whose results can be read (a revision and its recipe), in the order they should be read: the
  * fields on screen first, then the run's order (#317 A2). */
 export function readableSteps(run: Pick<WorkspaceRun, "steps">, shown: ReadonlySet<string>): Step[] {

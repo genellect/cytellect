@@ -514,7 +514,7 @@ describe("functional workspace runtime",()=>{
     const again:Run={...first,id:"f1-only",state:"succeeded",steps:[step("f1","reused")]};
     const seen:Array<Record<string,string>>=[];
     const startWorkspaceRun=vi.fn(async(_w:string,body:{field_ids:string[]})=>body.field_ids.length===2?{...first,state:"running" as const,steps:[step("f1","queued"),step("f2","pending")]}:again);
-    const waitWorkspaceRun=vi.fn(async(_w:string,id:string,onState?:(run:Run)=>void)=>{const run=id==="both"?first:again;if(id==="both"){onState?.({...run,state:"running",steps:[step("f1","succeeded"),step("f2","queued")]});seen.push({...runtime.getSnapshot().progress});}return run;});
+    const waitWorkspaceRun=vi.fn(async(_w:string,id:string,onState?:(run:Run)=>void)=>{const run=id==="both"?first:again;if(id==="both"){onState?.({...run,state:"running",steps:[step("f1","succeeded"),step("f2","running",{started:1})]});seen.push({...runtime.getSnapshot().progress});}return run;});
     const acceptWorkspaceRun=vi.fn(async()=>({...again,state:"adopted" as const}));
     Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun,acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async(revision:string,field:string)=>result(revision,field))});
     await runtime.load("w");
@@ -532,6 +532,40 @@ describe("functional workspace runtime",()=>{
     await runtime.reload();
     expect(readResult).not.toHaveBeenCalled();
     expect(Object.values(runtime.getSnapshot().progress)).not.toContain("候補を確認");
+  });
+  it("shows each field's result as its step finishes, the field on screen first, and reads nothing twice (#317 A2, A4)",async()=>{
+    const {runtime,adapter,recipe,loadPreview}=fixture(false);
+    const preview=loadPreview.getMockImplementation()!;
+    loadPreview.mockImplementation(async(...args:Parameters<typeof preview>)=>{const value=await preview(...args);return {...value,fields:[value.fields[0],{...value.fields[0],id:"f2",label:"View 2"}]};});
+    const restore=adapter.restore.getMockImplementation()!;
+    adapter.restore.mockImplementation(async(...args:Parameters<typeof restore>)=>{const value=await restore(...args);return {...value,fields:[...value.fields,{...value.fields[0],id:"f2"}],selection:{version:1,entries:[...value.selection.entries,{id:"f2",field_id:"f2",revision_id:null}]}} as unknown as typeof value;});
+    type Run=import("./api-adapter").WorkspaceRun;type Step=Run["steps"][number];
+    const step=(field_id:string,state:Step["state"],extra:Partial<Step>={}):Step=>({field_id,target:"nuclei",state,revision_id:`rev-${field_id}`,job_id:null,recipe,error:null,...extra});
+    const done:Run={id:"run",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[step("f1","succeeded"),step("f2","succeeded")]};
+    const during:Array<{operation:string;stages:Record<string,string>;f2:boolean}>=[];
+    const readResult=vi.fn(async(revision:string,field:string)=>result(revision,field));
+    const waitWorkspaceRun=vi.fn(async(_w:string,_id:string,onState?:(run:Run)=>void)=>{
+      // f2's step has finished while f1's is still running: f2 is shown before the run ends.
+      onState?.({...done,state:"running",steps:[step("f1","running",{started:5}),step("f2","succeeded")]});
+      await vi.waitFor(()=>expect(runtime.candidateResult("f2","nuclei")?.revision).toBe("rev-f2"));
+      const snapshot=runtime.getSnapshot();during.push({operation:snapshot.operation,stages:snapshot.stages,f2:!!runtime.candidateResult("f2","nuclei")});
+      onState?.({...done,state:"running"});
+      return done;});
+    const acceptWorkspaceRun=vi.fn(async()=>({...done,state:"adopted" as const}));
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>({...done,state:"queued" as const,steps:[step("f1","queued"),step("f2","queued")]})),waitWorkspaceRun,acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult});
+    await runtime.load("w");
+    runtime.showFields(["f2"]);
+    readResult.mockClear();loadPreview.mockClear();
+    await runtime.run("nuclei");
+    expect(during).toEqual([{operation:"核 1/2 · View：核",stages:{f1:"核を検出中"},f2:true}]);
+    // Each finished step is read once: while the run goes on, and not again when it ends or after adoption.
+    expect(readResult.mock.calls.map(call=>call[1])).toEqual(["f2","f1"]);
+    expect(acceptWorkspaceRun).toHaveBeenCalledWith("w","run");
+    expect(runtime.getSnapshot().stages).toEqual({});
+    // The reload after adoption reads the adopted results from what was already read.
+    const read=(loadPreview.mock.calls.at(-1) as unknown as [string,undefined,{read:(revision:string,field:string)=>Promise<SavedResult>}])[2].read;
+    expect((await read("rev-f1","f1")).revision).toBe("rev-f1");
+    expect(readResult).toHaveBeenCalledTimes(2);
   });
   it("keeps following a run while the connection is lost for a moment, and reports a longer loss",async()=>{
     const {createApiAdapter}=await import("./api-adapter");
