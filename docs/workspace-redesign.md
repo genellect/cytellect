@@ -232,9 +232,12 @@ an expected version; stale writes return a conflict; resubmitting the same run
 request never runs twice.
 
 Design target (an assumption, not a measured result): 1,000 fields with paged
-lists, virtual scrolling, streamed or chunked upload, worker concurrency 1,
-per-field result commitment, resume from unfinished fields, per-field limits
-separate from batch state, Fiji bridge reuse per environment hash and capacity
+lists, virtual scrolling, streamed or chunked upload, worker concurrency set by
+the installation (1 on a hosted server; on a researcher's own PC up to 4 from its
+memory and cores, #317), per-field result commitment, resume from unfinished
+fields, per-field limits separate from batch state, Fiji bridge reuse per
+environment hash (implemented 2026-12-18: one compile per version and one JVM per
+analysis session) and capacity
 checks that include masks and temporary data. The automatic-nucleus limit
 (≤2,048 px per side, ≤2.7 Mpx) stays until memory and region agreement are
 measured for larger images.

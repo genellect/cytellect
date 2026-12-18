@@ -45,8 +45,24 @@ The fixed Java bridge calls Fiji's ImageJ services directly. It uses Java 21,
 `java.awt.headless=true`, explicit legacy preinitialization and
 `--add-opens=java.base/java.lang=ALL-UNNAMED`. It needs no display/Xvfb for the
 tested operations. CPU TensorFlow 1.15 comes from its pinned JNI jar; CUDA is
-disabled. The source bridge is compiled from repository-controlled Java files in
-the attempt directory. Submitted macros/code/URLs are not accepted.
+disabled. The source bridge is compiled from repository-controlled Java files: a
+worker compiles it once per installed version into `engine-cache/` in the private
+data directory (named after the runtime lock, the bridge sources and the Java
+executable, moved into place only when complete); without a worker cache it is
+compiled in the attempt directory, as before. The Store package ships it compiled.
+Submitted macros/code/URLs are not accepted.
+
+**Bridge session (#317 A1).** A worker's analysis session keeps one JVM for its
+successive bridge requests: `CytellectEngine --session` reads one request.json path
+per line and answers `ok` or `error`, with one ImageJ context, so the context and
+the StarDist model are set up once instead of for every field. The requests,
+parameters, model and outputs are those of a one-shot run. A failed request, a
+timeout or a change of runtime ends the JVM; it also ends after 100 requests or five
+minutes unused. Its model and Java scratch is one owned temporary directory under
+`runs/`, released when the JVM ends and reaped after a crash like any other.
+Equality with one-shot runs is a real-Fiji test on registered public images
+(`test_real_bridge_session_matches_one_shot_runs_on_public_images`). Installation
+checks (`install_check`) keep one-shot runs.
 
 **Compatibility pin:** StarDist 0.3.0 / CSBDeep 0.6.0 use TensorFlow 1.15 generated
 protobuf classes. Fiji's protobuf 4.28.2 caused `NoSuchMethodError` during real

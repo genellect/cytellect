@@ -99,7 +99,7 @@ by renewing a lease after the workspace deadline. The supervisor stops and reaps
 the process tree before releasing its lease; cleanup retains active files until
 then. This also applies when an operator configures a shorter retention period.
 
-Run `cytellect cleanup` manually if the worker was offline. Durable leases recover interrupted jobs with at most two automatic attempts; old workers cannot commit. A failed retry starts a fresh attempt; it does not overwrite a previous result. Inspect sanitized job error codes, not raw engine stderr.
+Run `cytellect cleanup` manually if the worker was offline. Durable leases recover interrupted jobs with at most two automatic attempts; old workers cannot commit. The worker runs `CYTELLECT_WORKER_CONCURRENCY` jobs at once (default 1; `auto` on a researcher's own installation chooses 1–4 from memory, cores and a container's memory limit). Each slot keeps one analysis child for successive jobs of one workspace and starts a new one for another workspace; every job keeps its own lease, heartbeat, time and memory limit, and a job that fails, times out, exceeds memory or is cancelled stops the child's whole process tree (#317). A failed retry starts a fresh attempt; it does not overwrite a previous result. Inspect sanitized job error codes, not raw engine stderr.
 
 Alembic upgrades execute under the SQLite write lock at startup, including adoption of the initial unversioned checkpoint. Deploy code/schema changes with API and worker stopped together. Do not automatically downgrade or copy live WAL files. Before any operator-approved schema recovery, use an offline, private, short-lived metadata snapshot and follow the workspace retention policy. Research-file backups are outside this PoC.
 
