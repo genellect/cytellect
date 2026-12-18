@@ -280,3 +280,24 @@ def test_live_workspace_record_is_unchanged_by_claims(tmp_path):
     add_job(app.state.store, wid, 1)
     assert app.state.store.claim(capacity=2) is not None
     assert app.state.store.one(workspaces, id=wid) == before
+
+
+def test_a_cold_slot_leaves_run_steps_while_another_warms_up(tmp_path):
+    import threading
+
+    client, app, _ = authenticated(tmp_path)
+    store = app.state.store
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "warming"}).json()["id"]
+    add_job(store, wid, 10, step(0, 0))
+    other = add_job(store, wid, 20)
+    assert store.claim(capacity=3, run_steps=False)["id"] == other
+    assert store.claim(capacity=3, run_steps=False) is None
+    assert run_step(store.claim(capacity=3)["payload"]) is not None
+    session = AnalysisSession()
+    assert not session.warm()
+    session.process = object()
+    session.warmed()
+    assert session.warm()
+    lock = threading.Lock()
+    assert lock.acquire(blocking=False)
+    lock.release()

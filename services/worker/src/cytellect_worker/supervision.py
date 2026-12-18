@@ -85,6 +85,9 @@ class AnalysisSession:
     """
 
     MAX_JOBS = 200
+    # A little under the engine's own idle limit (BridgeSession.idle_seconds), so a slot never counts a JVM that
+    # has just ended as warm.
+    WARM_SECONDS = 240
 
     def __init__(self):
         self.process = None
@@ -92,6 +95,16 @@ class AnalysisSession:
         self.workspace = None
         self.jobs = 0
         self._answers = None
+        self._analysed = None
+
+    def warm(self):
+        """Whether this session ran an analysis recently, so its engine is likely started."""
+        return (self.process is not None and self._analysed is not None
+                and time.monotonic() - self._analysed < self.WARM_SECONDS)
+
+    def warmed(self):
+        if self.process is not None:
+            self._analysed = time.monotonic()
 
     def start(self):
         process = subprocess.Popen(
@@ -115,6 +128,7 @@ class AnalysisSession:
 
         threading.Thread(target=read, daemon=True).start()
         self.process, self._answers, self.observed, self.jobs, self.workspace = process, answers, {}, 0, None
+        self._analysed = None
 
     def submit(self, workspace_id, descriptor):
         if self.process is not None and (self.process.poll() is not None or self.jobs >= self.MAX_JOBS

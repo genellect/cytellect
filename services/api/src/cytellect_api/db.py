@@ -410,13 +410,14 @@ class Store:
             )
         return token
 
-    def claim(self, capacity=1):
+    def claim(self, capacity=1, run_steps=True):
         """Lease the next queued job when fewer than `capacity` jobs are live across all worker processes.
 
         Order (#317 A1, A2): a job that is not a step of a workspace run (statistics, figures, a correction, a single
         field) comes first, in creation order, so it does not wait behind a batch. Run steps follow by run, then by the
         field's position and the step's position in the run, so one field's nuclei, nucleoli and nucleoplasm finish
         before the next field starts. With three or more slots, run steps leave one slot for other jobs.
+        `run_steps=False` leaves run steps to other slots (a slot whose engine is cold while another one warms up).
         """
         now = time.time()
         with self.transaction() as c:
@@ -458,7 +459,8 @@ class Store:
                 .mappings()
                 .all()
             )
-            candidates = [job for job in queued if not (steps_full and run_step(job["payload"]))]
+            candidates = [job for job in queued
+                          if not ((steps_full or not run_steps) and run_step(job["payload"]))]
             if not candidates:
                 return None
 
