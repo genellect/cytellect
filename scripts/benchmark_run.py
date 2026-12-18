@@ -39,8 +39,9 @@ def outside_checkout(path: Path) -> Path:
     return resolved
 
 
-def summarise(run: dict, started: float, polled: list[tuple[float, int]]) -> dict:
-    steps = run["steps"]
+def summarise(run: dict, started: float, polled: list[tuple[float, int]], seen: dict[int, float]) -> dict:
+    # A worker that does not record step times (before #317) is timed by when each step was first seen done.
+    steps = [{**step, "finished": step.get("finished") or seen.get(index)} for index, step in enumerate(run["steps"])]
     finished = sorted(step["finished"] for step in steps if step.get("finished"))
     by_field: dict[str, list[float]] = {}
     for step in steps:
@@ -111,15 +112,20 @@ def main() -> None:
         started = time.time()
         run = api.post(f"/v1/workspaces/{space.wid}/runs", body)
         polled: list[tuple[float, int]] = []
+        seen: dict[int, float] = {}
         while run["state"] in ("queued", "running"):
             if worker.poll() is not None:
                 raise SystemExit("the worker stopped")
             time.sleep(0.25)
             run = api.get(f"/v1/workspaces/{space.wid}/runs/{run['id']}")
-            polled.append((time.time(), sum(step["state"] in ("succeeded", "reused") for step in run["steps"])))
+            now = time.time()
+            for index, step in enumerate(run["steps"]):
+                if step["state"] in ("succeeded", "reused"):
+                    seen.setdefault(index, now)
+            polled.append((now, len(seen)))
         summary = {"commit": subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
                                             text=True).stdout.strip(),
-                   "concurrency": args.concurrency, "cpu_count": os.cpu_count(), **summarise(run, started, polled)}
+                   "concurrency": args.concurrency, "cpu_count": os.cpu_count(), **summarise(run, started, polled, seen)}
         if args.steps:
             fields = list(dict.fromkeys(step["field_id"] for step in run["steps"]))
             summary["timeline"] = [

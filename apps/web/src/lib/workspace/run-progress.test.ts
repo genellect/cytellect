@@ -58,3 +58,16 @@ describe("the step a worker executes and the stages done (#317 A3)", () => {
     expect(readableSteps(finished, new Set(["b1"])).map(value => value.revision_id)).toEqual(["r2", "r1"]);
   });
 });
+
+
+describe("elapsed time of the running step (#317 A3)", () => {
+  const run = {state: "running" as const, steps: [
+    {field_id: "a", target: "nuclei" as const, state: "running" as const, started: 100, revision_id: null, job_id: "j", recipe: null, error: null},
+    {field_id: "a", target: "nucleoli" as const, state: "pending" as const, revision_id: null, job_id: null, recipe: null, error: null},
+  ]};
+  it("shows the seconds a step has run from 3 seconds on, and nothing without a clock", () => {
+    expect(progressLine(run, () => "A01", value => value === "nuclei" ? "核" : "核小体", 108.6)).toBe("核 0/1 · 核小体 0/1 · A01：核 · 8 秒");
+    expect(progressLine(run, () => "A01", value => value === "nuclei" ? "核" : "核小体", 102)).toBe("核 0/1 · 核小体 0/1 · A01：核");
+    expect(progressLine(run, () => "A01", value => value === "nuclei" ? "核" : "核小体")).toBe("核 0/1 · 核小体 0/1 · A01：核");
+  });
+});
