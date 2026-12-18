@@ -696,6 +696,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/revisions/{rid}/region-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Region Result
+         * @description One field of a revision in one request (#317 A4): its validated report, as `region-measurements`
+         *     returns it, the field's contours, as `region-masks` returns them, and the measurement settings the
+         *     revision recorded. A failed field has its failure in the report and no contours.
+         */
+        get: operations["region_result_v1_revisions__rid__region_result_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/revisions/{rid}/region-edits": {
         parameters: {
             query?: never;
@@ -9098,6 +9120,39 @@ export interface operations {
         };
     };
     masks_v1_revisions__rid__region_masks_get: {
+        parameters: {
+            query: {
+                field_id: string;
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    region_result_v1_revisions__rid__region_result_get: {
         parameters: {
             query: {
                 field_id: string;

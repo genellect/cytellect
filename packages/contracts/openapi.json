@@ -2016,6 +2016,53 @@
         }
       }
     },
+    "/v1/revisions/{rid}/region-result": {
+      "get": {
+        "summary": "Region Result",
+        "description": "One field of a revision in one request (#317 A4): its validated report, as `region-measurements`\nreturns it, the field's contours, as `region-masks` returns them, and the measurement settings the\nrevision recorded. A failed field has its failure in the report and no contours.",
+        "operationId": "region_result_v1_revisions__rid__region_result_get",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rid"
+            }
+          },
+          {
+            "name": "field_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Field Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/revisions/{rid}/region-edits": {
       "post": {
         "summary": "Edit",

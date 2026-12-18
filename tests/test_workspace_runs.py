@@ -325,3 +325,54 @@ def test_changed_adoption_ledger_refuses_complete_candidate(tmp_path):
     assert client.post(f"/v1/workspaces/{wid}/selection", headers=HEADERS, json=selection).status_code == 200
     response = client.post(f"{path}/{run['id']}/accept", headers=HEADERS)
     assert response.status_code == 409 and response.json()["detail"] == "workspace_selection_changed"
+
+
+def test_claimed_step_reads_running_with_its_start_and_records_its_finish(tmp_path):
+    """#317 A3: the run shows the step a worker is executing, not the first queued one."""
+    import time
+
+    from cytellect_api.db import attempts
+    from cytellect_api.storage import read_json
+    from cytellect_worker.regions import run_region_analysis
+
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    run_id = client.post(path, headers=HEADERS, json=body).json()["id"]
+    store = app.state.store
+    assert advance_workspace_runs(store, settings)
+    assert client.get(f"{path}/{run_id}").json()["steps"][0]["state"] == "queued"
+    claimed = store.claim()
+    started = time.time()
+    with store.transaction() as conn:
+        conn.execute(attempts.insert().values(id=claimed["lease"], workspace_id=wid, job_id=claimed["id"],
+                                              created=started))
+    running = client.get(f"{path}/{run_id}").json()
+    assert running["steps"][0]["state"] == "running"
+    assert running["steps"][0]["started"] == started
+    assert client.get(path).json()[0]["steps"][0]["state"] == "running"
+    output = store.safe_path("results", claimed["id"])
+    run_region_analysis(store, settings, claimed, output)
+    assert store.finish(claimed, store.relative_path(output))
+    assert read_json(output / "measurements.json")["field_tables"][fid]
+    assert advance_workspace_runs(store, settings)
+    done = client.get(f"{path}/{run_id}").json()["steps"][0]
+    assert done["state"] == "succeeded"
+    assert done["started"] == started and done["finished"] >= started
+
+
+def test_region_result_is_the_report_masks_and_settings_in_one_request(tmp_path):
+    """#317 A4: one request per finished step returns what the three separate reads return."""
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    run_id = client.post(path, headers=HEADERS, json=body).json()["id"]
+    complete(app, settings)
+    step = client.get(f"{path}/{run_id}").json()["steps"][0]
+    rid = step["revision_id"]
+    combined = client.get(f"/v1/revisions/{rid}/region-result", params={"field_id": fid})
+    assert combined.status_code == 200, combined.text
+    value = combined.json()
+    assert value["report"] == client.get(f"/v1/revisions/{rid}/region-measurements").json()
+    assert value["masks"] == client.get(f"/v1/revisions/{rid}/region-masks", params={"field_id": fid}).json()
+    config = client.get(f"/v1/revisions/{rid}").json()["config"]
+    assert value["config"] == {"recipe": config["recipe"], "measurement": config.get("measurement"),
+                               "backgrounds": config.get("backgrounds", {}),
+                               "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}
+    assert client.get(f"/v1/revisions/{rid}/region-result", params={"field_id": "other"}).status_code == 404

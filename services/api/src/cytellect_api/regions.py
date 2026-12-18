@@ -451,6 +451,27 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         return {"regions": contours(np.load(path, allow_pickle=False)),
                 "metadata": report.get("field_masks", {}).get(field_id)}
 
+    @api.get("/v1/revisions/{rid}/region-result")
+    def region_result(rid: str, field_id: str, who: Owner):
+        """One field of a revision in one request (#317 A4): its validated report, as `region-measurements`
+        returns it, the field's contours, as `region-masks` returns them, and the measurement settings the
+        revision recorded. A failed field has its failure in the report and no contours."""
+        rev = region_revision(rid, who)
+        if field_id not in rev["config"]["field_ids"]:
+            raise HTTPException(404, "field_not_found")
+        root = result_root(rev)
+        report = read_json(root / "measurements.json")
+        typed = region_report_from_json(json.dumps(report))
+        validate_region_report_policy(typed, rev["config"])
+        path = root / field_id / "labels.npy"
+        masks = ({"regions": contours(np.load(path, allow_pickle=False)),
+                  "metadata": report.get("field_masks", {}).get(field_id)} if path.is_file() else None)
+        config = rev["config"]
+        return {"report": json.loads(typed.model_dump_json()), "masks": masks,
+                "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
+                           "backgrounds": config.get("backgrounds", {}),
+                           "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}}
+
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
     def edit(rid: str, body: RegionMaskEdit, who: Owner):
         parent = region_revision(rid, who)

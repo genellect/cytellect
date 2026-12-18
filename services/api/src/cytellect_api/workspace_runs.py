@@ -13,7 +13,7 @@ from sqlalchemy import select, update
 
 from .analysis_spec import analysis_spec_at
 from .channel_assignments import assignments_at, effective_assignments
-from .db import fields, jobs, revisions, uid, workspace_analysis_runs, workspace_selections, workspaces
+from .db import attempts, fields, jobs, revisions, uid, workspace_analysis_runs, workspace_selections, workspaces
 from .mask_dependencies import can_rebind_compartment
 from .region_enqueue import enqueue_region
 from .storage import read_json
@@ -37,11 +37,29 @@ class WorkspaceRunRequest(RegionModel):
         return self
 
 
-def run_view(row):
-    return {
+def run_view(row, conn=None):
+    """The run as the API returns it. With a connection, a queued step whose job a worker has claimed reads
+    `running`, with the time its attempt started (#317 A3): the stored steps change only when the worker
+    advances the run, which it cannot do while it executes the step."""
+    view = {
         key: row[key]
         for key in ("id", "workspace_id", "spec_version", "target", "state", "steps", "created", "updated")
     }
+    if conn is None:
+        return view
+    queued = {step["job_id"]: index for index, step in enumerate(view["steps"])
+              if step["state"] == "queued" and step.get("job_id")}
+    if not queued:
+        return view
+    steps = deepcopy(view["steps"])
+    claimed = conn.execute(
+        select(jobs.c.id, attempts.c.created)
+        .join(attempts, attempts.c.id == jobs.c.lease)
+        .where(jobs.c.id.in_(list(queued)), jobs.c.state == "running")
+    ).all()
+    for job_id, started in claimed:
+        steps[queued[job_id]].update(state="running", started=started)
+    return {**view, "steps": steps}
 
 
 def same_detection_spec(current, snapshot):
@@ -135,6 +153,13 @@ def advance_workspace_runs(store, settings):
                 if step["state"] == "queued":
                     job = conn.execute(select(jobs).where(jobs.c.id == step["job_id"])).mappings().first()
                     if job and job["state"] in ("succeeded", "failed", "cancelled"):
+                        attempt = (
+                            conn.execute(select(attempts.c.created).where(attempts.c.id == job["lease"])).first()
+                            if job.get("lease") else None
+                        )
+                        if attempt:
+                            step["started"] = attempt[0]
+                        step["finished"] = time.time()
                         step["state"] = "failed" if job["state"] == "cancelled" else job["state"]
                         step["error"] = job.get("error") or (
                             "analysis_run_cancelled" if job["state"] == "cancelled" else None
@@ -336,17 +361,19 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
         workspace(wid, who)
         with store.engine.connect() as conn:
             current = analysis_spec_at(conn, wid)
-        # `spec_current`: the run answers the saved specification (same version, or same content apart from the
-        # declaration), so its candidates can be recovered and adopted after a reload.
-        return [
-            {**run_view(row), "spec_current": row["spec_version"] == current["version"]
-             or same_detection_spec(current["spec"], row["spec_snapshot"])}
-            for row in store.rows(workspace_analysis_runs, workspace_id=wid)
-        ]
+            # `spec_current`: the run answers the saved specification (same version, or same content apart from
+            # the declaration), so its candidates can be recovered and adopted after a reload.
+            return [
+                {**run_view(row, conn), "spec_current": row["spec_version"] == current["version"]
+                 or same_detection_spec(current["spec"], row["spec_snapshot"])}
+                for row in store.rows(workspace_analysis_runs, workspace_id=wid)
+            ]
 
     @api.get("/v1/workspaces/{wid}/runs/{run_id}")
     def get_run(wid: str, run_id: str, who: Owner):
-        return run_view(owned_run(wid, run_id, who))
+        row = owned_run(wid, run_id, who)
+        with store.engine.connect() as conn:
+            return run_view(row, conn)
 
     @api.post("/v1/workspaces/{wid}/runs", status_code=202)
     def start_run(wid: str, body: WorkspaceRunRequest, who: Owner):
