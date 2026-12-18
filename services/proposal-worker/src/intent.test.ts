@@ -2,7 +2,7 @@
  * here is a fake response. */
 import { describe, expect, it, vi } from "vitest";
 import { CLAUDE_PROMPT_VERSIONS, checkRequest, handle, type Env } from "./index";
-import { FIGURE_PROMPT_VERSION, hasDraftShape, INTENT_INSTRUCTION, INTENT_PROMPT_VERSION, requestPayload } from "./openai";
+import { CONCLUSION_INSTRUCTION, CONCLUSION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, hasDraftShape, INTENT_INSTRUCTION, INTENT_PROMPT_VERSION, requestPayload } from "./openai";
 import { MemoryStore } from "./store";
 import { redeemSupport } from "./test-support";
 
@@ -186,6 +186,50 @@ describe("intent prompt version (#284 W7)", () => {
     const fetcher = vi.fn(async () => modelReply(missing));
     const response = await handle(post({ context: CONTEXT, prompt_version: INTENT_PROMPT_VERSION }, token), ENV, store, { fetcher });
     expect([response.status, await response.json()]).toEqual([502, { code: "model_output_invalid" }]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});
+
+// SHA-256 of the intent version's system prompt (2026-11-26.1, as #314 left it), recorded 2026-12-18: installed
+// clients that send it see no change when the conclusion-first version is added.
+const INTENT_PROMPT_SHA256 = "cb1b2e300f1e86dcf7b64ddc835c5dd6ccb7e1a15e87ea63f348245d1f24296d";
+
+describe("conclusion-first prompt version (#317 B3, B4)", () => {
+  const text = (version: string) => String(requestPayload({ ...SETTINGS, promptVersion: version }, {}, []).input[0].content[0].text);
+  it("asks for the conclusion in the first paragraph and a run proposal for a request to measure", () => {
+    const prompt = text(CONCLUSION_PROMPT_VERSION);
+    expect(prompt.endsWith(`\n${CONCLUSION_INSTRUCTION}`)).toBe(true);
+    expect(prompt).toContain("Write that first paragraph as the conclusion in one or two short sentences");
+    expect(prompt).toContain("Write each reason, caveat and detail after it, as its own paragraph on its own line.");
+    expect(prompt).toContain('A message that asks to measure, count, detect, quantify or compare something on the images is intent "run"');
+    expect(prompt).toContain("These never turn a run request into a question: return the run proposal");
+    // An ambiguous request to measure is a run; an ambiguous settings request stays a question with choices.
+    expect(prompt).toContain('When the message could be either a question or a request to measure, choose "run"');
+    expect(prompt).not.toContain('When the message could be either a question or a request, choose "answer" and ask in choices.');
+    // Everything else of the intent version stays: the kinds of request, the workspace's words, the NPM1 rule.
+    expect(prompt).toContain("Kinds of request (context 1.3.0)");
+    expect(prompt).toContain('A message that says not to measure yet is never "run".');
+    expect(prompt).toContain("or a recorded NPM1 (nucleophosmin) marker, only when the instruction or saved definition selects that marker");
+    const schema = requestPayload({ ...SETTINGS, promptVersion: CONCLUSION_PROMPT_VERSION }, {}, []).text.format.schema;
+    expect(schema).toEqual(requestPayload({ ...SETTINGS, promptVersion: INTENT_PROMPT_VERSION }, {}, []).text.format.schema);
+    expect(hasDraftShape(ANSWER, CONCLUSION_PROMPT_VERSION)).toBe(true);
+    expect(CLAUDE_PROMPT_VERSIONS.has(CONCLUSION_PROMPT_VERSION)).toBe(true);
+  });
+  it("leaves the prompt of the intent version and of every earlier version byte for byte", async () => {
+    expect(await sha256(text(INTENT_PROMPT_VERSION))).toBe(INTENT_PROMPT_SHA256);
+    expect(text(INTENT_PROMPT_VERSION)).not.toContain("Conclusion first");
+    const digests = Object.fromEntries(await Promise.all(Object.keys(EARLIER_PROMPTS).map(async version => [version, await sha256(text(version))])));
+    expect(digests).toEqual(EARLIER_PROMPTS);
+  });
+  it("answers the new version with context 1.3.0 and keeps answering the intent version", async () => {
+    const store = new MemoryStore(), token = await device(store);
+    const fetcher = vi.fn(async () => modelReply(ANSWER));
+    for (const version of [CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION]) {
+      const answered = await handle(post({ context: CONTEXT, prompt_version: version }, token), ENV, store, { fetcher });
+      expect([answered.status, await answered.json()]).toEqual([200, { draft: ANSWER, model: "gpt-6.1-sol", prompt_version: version }]);
+    }
+    const sent = JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(sent.input[0].content[0].text).toContain("Conclusion first and run requests:");
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 });
