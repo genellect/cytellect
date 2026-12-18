@@ -17,6 +17,8 @@ import {validTargetResults, type TargetResult} from "./target-results";
 import {tiffInputMode,tiffHasOmeMetadata} from "./tiff-intake";
 import {assignFields,labelProblem,openingPair,type ExperimentDesign} from "./experiment-design";
 import {completedFields,fieldProgress,progressLine,type FieldProgress} from "./run-progress";
+import {measureLabel} from "./metric-catalog";
+import type {SetupChoice} from "./setup-confirmation";
 
 export interface RuntimeSettings {
   nuclearMaxSide: number | null; nuclearProbability: number; nuclearNms: number;
@@ -48,8 +50,9 @@ export interface RuntimeSnapshot {
 }
 /** What an answer received in this session offers (#284 W7, plan 5.6): the kind of request, the fields a run covers,
  * the items to confirm, and how many assignment suggestions it made. `intent` null is an earlier draft. */
-/** `applies`: the answer carries an analysis or processing settings (something 「設定を適用」 would apply). */
-export interface AnswerView {intent: "answer" | "settings" | "run" | null; scope: "selected" | "all" | null; choices: Array<{question: string; options: string[]}>; assignments: number; applies: boolean}
+/** `applies`: the answer carries an analysis or processing settings (something 「設定を適用」 would apply). `metric`: the
+ * first metric it proposes, as the screen names it (「核小体の面積割合」), or null. */
+export interface AnswerView {intent: "answer" | "settings" | "run" | null; scope: "selected" | "all" | null; choices: Array<{question: string; options: string[]}>; assignments: number; applies: boolean; metric?: string | null}
 /** The fields 「適用して実行」 runs: the selected one, or every registered field the researcher has not excluded. */
 /** A channel an answer proposes as the nuclear stain, awaiting the researcher's own choice. */
 export interface ChannelConfirmation {channel: string; label: string}
@@ -247,6 +250,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     return proposal.needs_confirmation.flatMap(token=>{const channel=field?.channels.find(value=>value.id===token);
       return channel&&channel.role!=="nuclear"?[{channel:token,label:channel.stain||channel.label||token}]:[];});
   }
+  /** The answer of a message held in this session proposes settings (not a question's answer), whatever is left to confirm.
+   * An answer without an analysis (recipe none, no processing) has no settings: applying it would only clear the saved
+   * measurements. What it settles (a stain's role) is recorded by the confirmation. */
+  function applicableAnswer(messageId:string){const message=state.messages.find(value=>value.id===messageId),draft=answers.get(messageId)?.draft;
+    return !!draft&&message?.applicable!==false&&draft.intent!=="answer"&&(draft.recipe!=="none"||!!draft.processing);}
   const withMessage=(message:AssistantMessage)=>state.messages.some(value=>value.id===message.id)?state.messages.map(value=>value.id===message.id?message:value):[...state.messages,message];
   async function readMessages(id:string){try{return await adapter.listMessages(id);}catch{return state.messages;}}
   const candidateStore=new Map<string,Partial<Record<ReviewTarget,RuntimeCandidate>>>();
@@ -838,10 +846,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
      * kind of request (#284 W7) offers 「設定を適用」 or 「適用して実行」 instead. */
     canTry(messageId:string,selectedFieldId?:string){return this.canApply(messageId,selectedFieldId)&&intentOf(messageId)===null&&!!state.data?.fields.length&&answers.get(messageId)?.draft.recipe!=="none";},
     /** True when this session holds the applicable answer of the message and it proposes settings (not a question's answer). */
-    canApply(messageId:string,selectedFieldId?:string){const message=state.messages.find(value=>value.id===messageId),draft=answers.get(messageId)?.draft;
-      // An answer without an analysis (recipe none, no processing) has no settings: applying it would only clear the
-      // saved measurements. What it settles (a stain's role) is recorded by 「核染色に … を指定」.
-      return !!draft&&message?.applicable!==false&&draft.intent!=="answer"&&(draft.recipe!=="none"||!!draft.processing)&&!pendingConfirmation(messageId,selectedFieldId).length;},
+    canApply(messageId:string,selectedFieldId?:string){return applicableAnswer(messageId)&&!pendingConfirmation(messageId,selectedFieldId).length;},
+    /** True when the answer could be applied once the nuclear stain it proposes is confirmed (the confirmation, #317 B2). */
+    canApplyAfterConfirmation(messageId:string){return applicableAnswer(messageId);},
     /** The nuclear channels the answer proposes that the researcher has not set yet; applying and running wait for them. */
     confirmationOf(messageId:string,selectedFieldId?:string):ChannelConfirmation[]{const message=state.messages.find(value=>value.id===messageId);
       return message?.applicable===false||message?.effect!=="none"||intentOf(messageId)==="answer"?[]:pendingConfirmation(messageId,selectedFieldId);},
@@ -860,7 +867,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     });},
     /** What the answer of a message received in this session offers; null when it is not held (a reload, a failure). */
     answerOf(messageId:string):AnswerView|null{const proposal=answers.get(messageId);if(!proposal)return null;const draft=proposal.draft;
-      return {intent:draft.intent??null,scope:draft.scope??null,choices:draft.choices??[],assignments:(draft.assignments??[]).length,applies:draft.intent!=="answer"&&(draft.recipe!=="none"||!!draft.processing)};},
+      const first=draft.intent==="answer"?undefined:draft.metrics[0],stain=first?.channel?draft.channels.find(value=>value.token===first.channel)?.stain??state.data?.channels.find(value=>value.id===first.channel)?.stain:null;
+      return {intent:draft.intent??null,scope:draft.scope??null,choices:draft.choices??[],assignments:(draft.assignments??[]).length,applies:draft.intent!=="answer"&&(draft.recipe!=="none"||!!draft.processing),
+        metric:first?measureLabel(first.metric,first.region,stain):null};},
     /** The fields a run request covers: the selected field, or every registered field that is not excluded. A row
      * without a field (an image that was not registered) is not a field and is never among them. */
     runTargets(messageId:string,selectedFieldId?:string):RunTargets|null{
@@ -872,6 +881,29 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** True when the message's applicable run request has an analysis and fields to run it on. */
     canRun(messageId:string,selectedFieldId?:string){return this.canApply(messageId,selectedFieldId)&&answers.get(messageId)?.draft.recipe!=="none"&&!!this.runTargets(messageId,selectedFieldId)?.fields.length;},
+    /** True when the run request could run once the nuclear stain it proposes is confirmed (「確認して実行」, #317 B2). */
+    canRunAfterConfirmation(messageId:string,selectedFieldId?:string){return applicableAnswer(messageId)&&answers.get(messageId)?.draft.intent==="run"&&answers.get(messageId)?.draft.recipe!=="none"&&!!this.runTargets(messageId,selectedFieldId)?.fields.length;},
+    /** The field an answer is about (its proposed nuclear stain belongs to that field's channel configuration). */
+    confirmationField(messageId:string,selectedFieldId?:string){return answerField(messageId,selectedFieldId);},
+    /** Saves the one confirmation (#317 B1, B2): each configuration's nuclear stain, as 染色対応 records it, then the
+     * experiment design with the suggested runs and groups and the control the researcher chose. The researcher's own
+     * action; it applies no AI settings and runs nothing (a run follows only from 「確認して実行」). */
+    confirmSetup(choice:SetupChoice){return exclusive("確認を保存中",async()=>{
+      await checkCurrent();
+      for(const item of choice.nuclear){const field=state.data?.fields.find(value=>value.id===item.fieldId);
+        if(!field||!field.channels.some(value=>value.id===item.channel))throw new Error("登録した画像が見つかりません。");
+        // Only the chosen channel's role is the researcher's choice here: the others keep theirs, and one without a role
+        // is measured, as when the nuclear stain is chosen in 染色対応.
+        await storeAssignments(field.channels.map(value=>({channel_id:value.id,stain:value.stain,role:value.id===item.channel?"nuclear":value.role==="unused"?"unused":"measure"})),field.id);}
+      // An answer's proposed nuclear channel that is now the nuclear stain of its field is confirmed (as 「核染色に … を指定」).
+      for(const [id,proposal] of answers){const field=state.data?.fields.find(value=>value.id===answerField(id));
+        const left=proposal.needs_confirmation.filter(token=>field?.channels.find(value=>value.id===token)?.role!=="nuclear");
+        if(left.length===proposal.needs_confirmation.length)continue;
+        const next={...proposal,needs_confirmation:left};answers.set(id,next);if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:next};}
+      if(choice.design){const spec={...currentSpecification(specification.spec?.target??state.activeTarget),experiment:choice.design};
+        specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;}
+      publish({});
+    });},
     /** Applies the answer's settings and, with `trial`, previews them on the selected field (the researcher's action). */
     applyAnswer(messageId:string,trial:boolean,selectedFieldId?:string){return exclusive(trial?"AIの解析案を試行中":"AIの解析案を適用中",async()=>{
       const proposal=answers.get(messageId),message=state.messages.find(value=>value.id===messageId);
