@@ -129,10 +129,20 @@ that run and group, also in 実験. Notes on registered fields (a stain one fiel
 apart (チャンネルの構成の違い) and not counted. Choosing and judging go on while images register or an analysis runs;
 追加 waits for them. Development builds log the counts a choice delivered (no names or paths).
 
-Analysis progress is counted in fields ([#284](https://github.com/genellect/cytellect/issues/284) W8). Each field in the
-run has one state, shown the same way in the field list and beside the image: 準備中 (from a settings change or 測定 until
-the run is accepted), 待機, 検出中, 検出候補 (candidates to review), 採用中 and 失敗; once adopted the field shows its saved count. The header reads
-「視野 1/2 · BBBC007-a9：核小体を検出中」. The run continues in the API, so a lost connection while following it is retried
+The field list is ordered by group (the control first), run and name, comparing the numbers in names as numbers;
+fields without a run and group follow by name ([#317](https://github.com/genellect/cytellect/issues/317) B10). The order
+in which files were chosen or registered does not decide it.
+
+Analysis progress is shown per field ([#284](https://github.com/genellect/cytellect/issues/284) W8,
+[#317](https://github.com/genellect/cytellect/issues/317) A3). Each field in the run has one state, shown the same way in
+the field list, beside the image and in each pane side by side: 準備中 (from a settings change or 測定 until the run is
+accepted), 待機 (with the stages already done, 「待機 · 核 済」), the stage a worker is executing (「核小体を検出中」),
+検出候補 (candidates to review), 採用中 and 失敗; once adopted the field shows its saved count. A step only queued is
+waiting, not detecting. The header counts the finished steps of each stage and names the step that is running:
+「核 12/18 · 核小体 11/18 · 核質 11/18 · A01：核小体」 (開始待ち while none runs). Nothing is estimated. While the run goes
+on (read every 0.5 s), the result of each step that finished is read once, the fields on screen first and four at a time,
+and its candidate outlines and values show at once (A2); a field's result is one request (`region-result`, A4), and
+neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
 (「接続：確認中」) and never starts the same run again. When one field fails, the same run without it is requested
 again (its finished steps are reused, not recomputed) and the fields that succeeded are adopted; the failed field keeps
 「失敗」, its reason and 「再試行」. A nuclear detection asked for while no chosen field has a nuclear
@@ -192,7 +202,8 @@ review route `/workspace-review` (the workspace without its session gate) redire
   the error banner. Unrecorded detection conditions, unrecorded AI instructions and uploads are
   notices too.
 - The same as in production: several stains open as a colour merge (重ねて表示: the nuclear stain blue,
-  each other used stain the colour of its channel position, so assigning the nuclear stain recolours only that channel; choosing one stain shows it alone); nucleoli and nucleoplasm
+  each other used stain the colour of its channel position, so assigning the nuclear stain recolours only that channel; choosing one stain shows it alone;
+  side by side too, each stain on the range the two images share, #317 B7); nucleoli and nucleoplasm
   open on the nucleolar marker with the adopted nuclei outlined faintly (in the nucleolar view a click
   inside a nucleus, outside its nucleoli, selects the nucleolus of that nucleus nearest to the click and
   marks the nucleus with 「核 12：核小体 3」; a nucleus without one is marked 「核 12：核小体 0」 and leaves no

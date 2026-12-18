@@ -202,3 +202,9 @@ metric), with target and reference named. The table under each image names per w
 stain and which values; adopted nuclei open on the nucleus table. One next step beside the
 table opens statistics with the same metric, and for positivity states that the compared
 fields are judged again by the same rule, once per click and only when the decision is not current; that decision stays with the comparison and its saved result, while the workspace keeps the decision made on the image's fields, which colours the image again after a reload. Exploratory thresholds are named on the image legend too. The view only draws saved API values.
+The measure the researcher asked for (an AI proposal applied or run, or a measure chosen; [#317](https://github.com/genellect/cytellect/issues/317) B6,
+`requested_metric` in the analysis settings) is display state apart from the primary-measure declaration: saving it
+changes no detection or measurement, so candidates stay adoptable. Its column leads the table (the nucleus table for a
+value of each nucleus, also for candidates), the selected and the pointed nucleus show its value beside them, side by
+side each group's nuclei are dots on one range, and the next step compares it. No intensity colour scale is drawn on the
+image (owner decision 2026-11-11).
