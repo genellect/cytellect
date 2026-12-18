@@ -12,7 +12,7 @@ import {SubjectMetricSelect} from "./SubjectMetricSelect";
 import {NucleolarStressList} from "./NucleolarStressList";
 import {rowVariants,type ThemeRow} from "@/lib/workspace/research-themes";
 import {primaryOutcome,samePrimary,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
-import type {ChannelAssignment,MeasurementRow,GfpGateResult,Recipe,SavedResult,RevisionRecord} from "@/lib/workspace/api-adapter";
+import type {ChannelAssignment,CompartmentSummaryFile,CompartmentSummaryRow,MeasurementRow,GfpGateResult,Recipe,SavedResult,RevisionRecord} from "@/lib/workspace/api-adapter";
 import {API_CONFIGURED,ApiError,errorCodeMessage,errorMessage,request} from "@/lib/api";
 import {activateShowcase,closestExample,isShowcaseNotice,loadShowcaseExtras,type ProposalExample,type RecordedStatistic,type ShowcaseDataset,type ShowcaseScene} from "@/lib/showcase";
 import {droppedFiles} from "@/lib/workspace/dropped-files";
@@ -209,11 +209,16 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     const candidateNuclei=r.candidateResult(id,"nuclei"),nuclei=candidateNuclei??r.currentResult(id,"nuclei");
     if(!nuclei)return undefined;
     const nucleoli=r.candidateResult(id,"nucleoli")??(candidateNuclei?undefined:r.currentResult(id,"nucleoli"));
-    return {nuclearRevision:nuclei.revision,nucleolarRevision:nucleoli?.revision};
+    return {nuclearRevision:nuclei.revision,nucleolarRevision:nucleoli?.revision,adoption:adoptionOf(id,nuclei.revision,nucleoli?.revision)};
   }
-  const tableFrom=field&&!historicResult?nucleusRequest?tableRevisions(field.id):nuclearResult?{nuclearRevision:nuclearResult.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision}:undefined:undefined;
+  /** Whether a table's nuclei and nucleoli are the adopted ones (nucleusTableKey). */
+  function adoptionOf(id:string,nuclear:string,nucleolar?:string){
+    return `${r.currentResult(id,"nuclei")?.revision===nuclear?"a":"c"}${nucleolar?r.currentResult(id,"nucleoli")?.revision===nucleolar?"a":"c":"-"}`;
+  }
+  const tableFrom=field&&!historicResult?nucleusRequest?tableRevisions(field.id):nuclearResult?{nuclearRevision:nuclearResult.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,
+    adoption:adoptionOf(field.id,nuclearResult.revision,r.currentResult(field.id,"nucleoli")?.revision)}:undefined:undefined;
   const nucleusTableSource:NucleusTableSource|undefined=field&&tableFrom?{shown:nucleusView,onShow:setNucleusView,load:r.adapter.nucleusTable,request:requested,save:r.adapter.saveNucleusTable,field:field.id,caption:field.label,exclusion:field.exclusionReason,
-    nuclearRevision:tableFrom.nuclearRevision,nucleolarRevision:tableFrom.nucleolarRevision,channels:field.channels}:undefined;
+    nuclearRevision:tableFrom.nuclearRevision,nucleolarRevision:tableFrom.nucleolarRevision,adoption:tableFrom.adoption,channels:field.channels}:undefined;
   const planes=fields.flatMap(value=>value.channels.map(ch=>({field:value,channel:ch,key:`${value.id}:${ch.id}`})));
   const visible=compare?planes.filter(value=>picked.includes(value.key)):planes.filter(value=>value.field.id===field?.id&&value.channel.id===actualChannel);
   // The table beside one image lists `rows` (the selected field in the selected channel), which a comparison may not show:
@@ -574,11 +579,27 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
   // The requested measure's values of the fields on screen (#317 B6): the nucleus tables they are read from (once each).
   const requestTables=useNucleusTables(r.adapter.nucleusTable,nucleusRequest?(JSON.parse(shownKey) as string[]).flatMap(id=>{const from=tableRevisions(id);
     return from?[{field:id,...from,exclusion:fields.find(value=>value.id===id)?.exclusionReason}]:[];}):[]);
-  const requestName=requested?requestLabel(requested,stainName):"";
+  // While the results are candidates, the nucleus table leaves unadopted nucleoli without values (a saved table
+  // holds confirmed nucleoli only). The requested measure of each nucleus is then shown on the image and the dots from
+  // the candidate run's per-nucleus summary, computed by the worker and named as candidates (M23's identified preview),
+  // so the value asked for appears as soon as a field is measured (#317 B6).
+  const summaryValue=requested&&nucleusRequest?CANDIDATE_SUMMARY[requested.metric]:undefined;
+  const summarySources=summaryValue?(JSON.parse(shownKey) as string[]).flatMap(id=>{const plasm=r.candidateResult(id,"nucleoplasm");
+    return plasm&&r.currentResult(id,"nucleoplasm")?.revision!==plasm.revision?[{field:id,revision:plasm.revision}]:[];}):[];
+  const summaries=useCandidateSummaries(r.adapter.compartmentSummary,summarySources);
+  /** The requested measure of each candidate nucleus of a field, from its summary; none without one. */
+  function candidateValues(id:string):RequestedValues|undefined{
+    const summary=summaryValue&&summaries[id];
+    return summary?new Map(summary.map(row=>{const value=summaryValue.value(row);return [row.nucleus_id,{value,text:value===null?"—":summaryValue.text(value),excluded:false}];})):undefined;
+  }
+  if(nucleusTableSource&&field)nucleusTableSource.candidates=candidateValues(field.id);
+  const requestName=requested?`${requestLabel(requested,stainName)}${summarySources.length?"（候補）":""}`:"";
   /** Each nucleus's (or region's) value of the requested measure, as its table shows it; none when the image cannot
    * show it (another region, a saved version of a figure). Values come from the API; nothing is computed here. */
   function requestedValues(id:string):RequestedValues|undefined{
     if(!requested||historical)return undefined;
+    const candidates=candidateValues(id);
+    if(candidates)return candidates;
     if(nucleusRequest){const table=requestTables[id]?.table,value=fields.find(item=>item.id===id);if(!table)return undefined;
       const view=nucleusTableView(table,(value?.channels??[]).map(ch=>({id:ch.id,stain:ch.stain})),undefined,requested);
       return view.requested?new Map(view.rows.map(row=>[row.id,{...row.requested!,excluded:row.excluded}])):undefined;}
@@ -589,7 +610,7 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
       return [row.region_id,{value,text:value===null?"—":shownRegionValue(value),excluded:excluded.has(row.region_id)}];}));
   }
   const requestFirst=requested&&!nucleusMeasure(requested)&&requested.region_set_id===target&&(!requested.channel_id||requested.channel_id===actualChannel)?regionColumn(requested.metric):null;
-  const pairRequest=requested&&requestName?{request:requested,label:requestName,nucleus:nucleusRequest,first:requestFirst,values:requestedValues,revisions:tableRevisions}:undefined;
+  const pairRequest=requested&&requestName?{request:requested,label:requestName,nucleus:nucleusRequest,first:requestFirst,values:requestedValues,candidates:candidateValues,revisions:tableRevisions}:undefined;
   useEffect(()=>{showFields(JSON.parse(shownKey) as string[]);},[showFields,shownKey]);
   // The selected field decides what the pair shows (V-02): its run, in its group's pane. Choosing a run
   // selects that run's first field; selecting a field (the list, a pane, a figure's source) shows its run.
@@ -820,6 +841,32 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
 }
 
 
+/** The requested measures a nucleoplasm run's per-nucleus summary holds, as each nucleus's value and its text. */
+const CANDIDATE_SUMMARY:Record<string,{value:(row:CompartmentSummaryRow)=>number|null;text:(value:number)=>string}>={
+  nucleolar_area_fraction:{value:row=>row.nucleolar_area_fraction,text:value=>`${(value*100).toLocaleString("ja-JP",{maximumFractionDigits:1,minimumFractionDigits:1})}%`},
+  nucleolar_count:{value:row=>row.nucleolar_count,text:value=>String(value)},
+};
+
+/** The per-nucleus summaries of candidate nucleoplasm runs on screen, read once per field and revision. */
+function useCandidateSummaries(load:(revision:string,field:string)=>Promise<CompartmentSummaryFile>,sources:Array<{field:string;revision:string}>){
+  const wanted=JSON.stringify(sources);
+  const [state,setState]=useState<Record<string,{revision:string;rows:CompartmentSummaryRow[]}>>({});
+  const loader=useRef(load);
+  useEffect(()=>{loader.current=load;},[load]);
+  useEffect(()=>{
+    let current=true;
+    for(const source of JSON.parse(wanted) as Array<{field:string;revision:string}>){
+      loader.current(source.revision,source.field).then(file=>{
+        // Areas and counts are the same in every channel's rows; the first channel's are read.
+        const rows=Object.values(file.channels)[0]?.rows??[];
+        if(current)setState(previous=>({...previous,[source.field]:{revision:source.revision,rows}}));
+      },()=>{/* Without the summary the table's values (or 「—」 and its reason) are shown. */});
+    }
+    return()=>{current=false;};
+  },[wanted]);
+  return Object.fromEntries(sources.flatMap(source=>{const value=state[source.field];return value?.revision===source.revision?[[source.field,value.rows]]:[];}));
+}
+
 function importIssueText(issue:GroupingIssue){
   switch(issue.kind){
     case "channel_range_reference":return `${issue.path}：チャンネル合成画像`;
@@ -943,7 +990,7 @@ function MeasurementsPanel({heading,mode,gate,next,rows,rowsField,region,onRegio
     </TableHeading>
     {mode==="compartments"?partition
     :<>
-    {nucleusRows&&nucleusTable?<ConnectedNucleusTable load={nucleusTable.load} save={nucleusTable.save} field={nucleusTable.field} nuclearRevision={nucleusTable.nuclearRevision} request={nucleusTable.request} nucleolarRevision={nucleusTable.nucleolarRevision} channels={nucleusTable.channels} exclusion={nucleusTable.exclusion} gate={mode==="positivity"?gate:undefined} selected={region} onSelect={onRegion} aside={next?<NextStep next={next}/>:undefined}/>
+    {nucleusRows&&nucleusTable?<ConnectedNucleusTable load={nucleusTable.load} save={nucleusTable.save} field={nucleusTable.field} nuclearRevision={nucleusTable.nuclearRevision} request={nucleusTable.request} nucleolarRevision={nucleusTable.nucleolarRevision} adoption={nucleusTable.adoption} candidates={nucleusTable.candidates} channels={nucleusTable.channels} exclusion={nucleusTable.exclusion} gate={mode==="positivity"?gate:undefined} selected={region} onSelect={onRegion} aside={next?<NextStep next={next}/>:undefined}/>
     :mode==="positivity"?<p>核ごとの判定には、核の検出と採用が必要です。</p>
     :rows.length?<MeasurementTable rows={rows} selected={region} onSelect={onRegion} first={first}/>:<p>測定値なし</p>}</>}
     {editing&&<p>描画を保存するか、取り消してください。</p>}

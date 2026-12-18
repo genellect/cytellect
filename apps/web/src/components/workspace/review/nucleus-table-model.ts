@@ -25,11 +25,12 @@ const number=(value:number|null|undefined,digits:number,reason?:string|null):Cel
 const percent=(value:number|null|undefined,reason?:string|null):Cell=>
   value===null||value===undefined?missing(reason):{text:`${(value*100).toLocaleString("ja-JP",{maximumFractionDigits:1,minimumFractionDigits:1})}%`};
 
-/** Everything the served table depends on: the field, both revisions and the field's exclusion on the
- * workspace's selection screen. Excluding or restoring a field changes no revision but changes the table,
- * so a table loaded under another key is never shown and the screen states what the saved CSV states. */
-export const nucleusTableKey=(field:string,nuclearRevision?:string,nucleolarRevision?:string,exclusion?:string|null)=>
-  JSON.stringify([field,nuclearRevision??"",nucleolarRevision??"",exclusion||null]);
+/** Everything the served table depends on: the field, both revisions, the field's exclusion on the
+ * workspace's selection screen and whether the revisions are adopted. Excluding or restoring a field, or adopting
+ * candidates, changes no revision but changes the table (unadopted nucleoli have no values in it), so a table loaded
+ * under another key is never shown and the screen states what the saved CSV states. */
+export const nucleusTableKey=(field:string,nuclearRevision?:string,nucleolarRevision?:string,exclusion?:string|null,adoption?:string)=>
+  JSON.stringify([field,nuclearRevision??"",nucleolarRevision??"",exclusion||null,adoption??""]);
 
 /** A saved channel-gate decision shown in the table (MV-07): each nucleus's state, its judged value and the
  * threshold of its acquisition date, as the API saved them. */
@@ -70,7 +71,11 @@ function columnValue(row:Row,key:string,calibrated:boolean):number|null{
 
 /** Columns, rows and the nucleus ledger of a nucleus table, in the order the API returned them. A requested measure's
  * column (#317 B6) comes first after the nucleus, and each row carries its value and text. */
-export function nucleusTableView(table:NucleusTableData,channels:NucleusTableChannel[],gate?:NucleusTableGate,request?:RequestedMetric|null){
+/** `candidates`: the requested measure of each nucleus from a candidate run's per-nucleus summary (#317 B6). The table
+ * holds confirmed nucleoli only; while the nucleoli are candidates, the requested column shows these values, named as
+ * candidates in the cell's title, instead of 「—」. */
+export function nucleusTableView(table:NucleusTableData,channels:NucleusTableChannel[],gate?:NucleusTableGate,request?:RequestedMetric|null,
+  candidates?:ReadonlyMap<number,{value:number|null;text:string}>){
   const name=(id:string)=>channels.find(channel=>channel.id===id)?.stain||id;
   const calibrated=table.calibration!==null;
   const order=table.rows[0]?.channels.map(item=>({id:item.channel_id,role:item.role}))??[];
@@ -118,8 +123,10 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
   const key=requestedColumn(table,request),position=key?columns.findIndex(column=>column.key===key):-1;
   if(key&&position>0){
     columns.splice(1,0,{...columns.splice(position,1)[0],requested:true});
-    table.rows.forEach((source,index)=>{const row=rows[index],cell=row.cells.splice(position-1,1)[0];row.cells.unshift(cell);
-      row.requested={value:columnValue(source,key,calibrated),text:cell.text};});
+    table.rows.forEach((source,index)=>{const row=rows[index],removed=row.cells.splice(position-1,1)[0],candidate=candidates?.get(row.id);
+      const cell=candidate&&candidate.value!==null&&columnValue(source,key,calibrated)===null?{text:candidate.text,title:"採用前の候補の値（核小体を採用すると確定）"}:removed;
+      row.cells.unshift(cell);
+      row.requested={value:candidate&&cell!==removed?candidate.value:columnValue(source,key,calibrated),text:cell.text};});
   }
   return {columns,rows,ledger:ledger(table,nucleoli,order.map(({id})=>({id,name:name(id)}))),requested:key&&position>0?columns[1]:null};
 }

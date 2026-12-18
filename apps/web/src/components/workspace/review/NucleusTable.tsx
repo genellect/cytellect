@@ -8,14 +8,15 @@ import styles from "./nucleus-table.module.css";
 /** Every nucleus of one field in one row: area, each stain's signal and the nucleus's confirmed nucleoli.
  * The values come from the API; a row selects the nucleus on the image, and a nucleus chosen on the
  * image brings its row into view. Missing values show their reason, never a zero. */
-export function NucleusTable({table,channels,gate,request,selected,onSelect,onSave,aside}:{table:NucleusTableData;channels:NucleusTableChannel[];gate?:NucleusTableGate;selected?:number;onSelect:(n:number)=>void;onSave?:()=>Promise<void>;
+export function NucleusTable({table,channels,gate,request,candidates,selected,onSelect,onSave,aside}:{table:NucleusTableData;channels:NucleusTableChannel[];gate?:NucleusTableGate;selected?:number;onSelect:(n:number)=>void;onSave?:()=>Promise<void>;
+  /** The requested measure of each candidate nucleus (nucleusTableView). */candidates?:ReadonlyMap<number,{value:number|null;text:string}>;
   /** The measure asked for (#317 B6): its column comes first. */request?:RequestedMetric|null;
   /** A control that shares the summary line (the next step), so the rows keep their room. */aside?:ReactNode}){
   const body=useRef<HTMLTableSectionElement>(null);
   const [saving,setSaving]=useState(""),[saveError,setSaveError]=useState("");
   async function save(){if(!onSave||saving)return;setSaving("保存中…");setSaveError("");try{await onSave();}catch(error){setSaveError(error instanceof Error?error.message:String(error));}finally{setSaving("");}}
   useEffect(()=>{if(selected!==undefined)body.current?.querySelector("tr[aria-selected=true]")?.scrollIntoView({block:"nearest"});},[selected]);
-  const view=nucleusTableView(table,channels,gate,request);
+  const view=nucleusTableView(table,channels,gate,request,candidates);
   return <>
     {/* The ledger accounts for every nucleus; it is one line that opens to its full text, beside the ZIP of the saved
         table (CSV with each column's unit and definition, and the JSON it was copied from), so the rows keep their room. */}
@@ -40,11 +41,12 @@ function readTable(load:TableLoader,key:string,field:string,nuclearRevision:stri
   return pending;
 }
 /** A field's nucleus table as one source: the field, its nuclei and nucleoli (candidates or adopted) and its exclusion. */
-export interface NucleusTableRequest {field:string;nuclearRevision?:string;nucleolarRevision?:string;exclusion?:string|null}
+export interface NucleusTableRequest {field:string;nuclearRevision?:string;nucleolarRevision?:string;exclusion?:string|null;
+  /** Whether the nuclei and nucleoli are adopted (nucleusTableKey): adopting candidates changes the table. */adoption?:string}
 /** The nucleus tables of several fields (each read once while on screen); a field's entry is absent until its table
  * is read, and an error is kept by field. */
 export function useNucleusTables(load:TableLoader,sources:NucleusTableRequest[]):Record<string,{table?:NucleusTableData;error?:string}>{
-  const keys=sources.map(source=>nucleusTableKey(source.field,source.nuclearRevision,source.nucleolarRevision,source.exclusion));
+  const keys=sources.map(source=>nucleusTableKey(source.field,source.nuclearRevision,source.nucleolarRevision,source.exclusion,source.adoption));
   // What the tables depend on, as one value: the effect reads its sources from it.
   const wanted=JSON.stringify(sources.map((source,index)=>({...source,key:keys[index]})));
   const [state,setState]=useState<Record<string,{key:string;table?:NucleusTableData;error?:string}>>({});
@@ -63,15 +65,17 @@ export function useNucleusTables(load:TableLoader,sources:NucleusTableRequest[])
 }
 
 /** Loads the nucleus table of the adopted nuclei (and nucleoli, when adopted) of one field. */
-export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolarRevision,exclusion,channels,gate,request,selected,onSelect,aside}:{
+export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolarRevision,exclusion,adoption,channels,gate,request,candidates,selected,onSelect,aside}:{
   load:(revision:string,field:string,nucleolarRevision?:string)=>Promise<NucleusTableData>;save?:(revision:string,field:string,nucleolarRevision?:string)=>Promise<void>;
   field:string;nuclearRevision?:string;nucleolarRevision?:string;
   /** The field's exclusion on the workspace's selection screen (its reason, or none). The table repeats
    * it, and excluding or restoring a field changes no revision, so it is part of what the table shows. */
   exclusion?:string|null;
+  /** Whether the revisions are adopted (nucleusTableKey). */adoption?:string;
+  /** The requested measure of each candidate nucleus (nucleusTableView). */candidates?:ReadonlyMap<number,{value:number|null;text:string}>;
   channels:NucleusTableChannel[];gate?:NucleusTableGate;request?:RequestedMetric|null;selected?:number;onSelect:(n:number)=>void;aside?:ReactNode}){
   const [state,setState]=useState<{key:string;table?:NucleusTableData;error?:string}>({key:""});
-  const key=nucleusTableKey(field,nuclearRevision,nucleolarRevision,exclusion);
+  const key=nucleusTableKey(field,nuclearRevision,nucleolarRevision,exclusion,adoption);
   // The loader may be a new function on every render; only what the table depends on decides a new request.
   const loader=useRef(load);
   useEffect(()=>{loader.current=load;},[load]);
@@ -85,7 +89,7 @@ export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolar
   if(!nuclearRevision)return <p>核ごとの表には、核の検出と採用が必要です。</p>;
   if(state.key!==key)return <p>核ごとの表を読み込み中…</p>;
   if(state.error)return <p role="alert">核ごとの表を読み込めませんでした（{state.error}）。</p>;
-  return <NucleusTable table={state.table!} channels={channels} gate={gate} request={request} aside={aside} selected={selected} onSelect={onSelect}
+  return <NucleusTable table={state.table!} channels={channels} gate={gate} request={request} candidates={candidates} aside={aside} selected={selected} onSelect={onSelect}
     onSave={save?()=>save(nuclearRevision,field,nucleolarRevision):undefined}/>;
 }
 
@@ -93,6 +97,7 @@ export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolar
 export interface NucleusTableSource {
   shown:boolean;onShow:(shown:boolean)=>void;load:(revision:string,field:string,nucleolarRevision?:string)=>Promise<NucleusTableData>;
   save:(revision:string,field:string,nucleolarRevision?:string)=>Promise<void>;
-  field:string;caption:string;nuclearRevision:string;nucleolarRevision?:string;exclusion?:string|null;channels:NucleusTableChannel[];
+  field:string;caption:string;nuclearRevision:string;nucleolarRevision?:string;exclusion?:string|null;adoption?:string;channels:NucleusTableChannel[];
+  /** The requested measure of each candidate nucleus (nucleusTableView). */candidates?:ReadonlyMap<number,{value:number|null;text:string}>;
   /** The measure asked for (#317 B6): its column comes first. */request?:RequestedMetric|null;
 }

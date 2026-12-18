@@ -392,20 +392,22 @@ def run_export(store, job, output):
     return output
 
 
-def process_one(store, settings, session=None, capacity=1, warming=None):
+def process_one(store, settings, session=None, capacity=1, warming=None, enough_warm=None):
     """Advance the workspace runs, then run one job if fewer than `capacity` are running. With a session, the job
     runs in that analysis session (#317 A1); without one, in a new child process, as before.
 
     `warming` (a lock shared by a worker's slots) lets one slot at a time start a cold analysis engine on a run
     step: Fiji's JVMs and models starting together on every slot slowed one another and the first field waited
-    for all of them. A cold slot that does not hold it takes other jobs meanwhile.
+    for all of them. A cold slot that does not hold it takes other jobs meanwhile. `enough_warm()` says that as many
+    slots are warm as run steps may run at once; a cold slot then leaves run steps to them, as a warm slot takes the
+    next step within moments, while a cold one would start an engine for it.
     """
     from cytellect_api.workspace_runs import advance_workspace_runs
 
     from .supervision import execute
     advanced = advance_workspace_runs(store, settings)
     warm = session is None or warming is None or session.warm()
-    holding = not warm and warming.acquire(blocking=False)
+    holding = not warm and not (enough_warm is not None and enough_warm()) and warming.acquire(blocking=False)
     try:
         job = store.claim(capacity, run_steps=warm or holding)
         if job is None:
@@ -434,14 +436,20 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
     capacity = settings.worker_concurrency
     failures = []
     warming = threading.Lock()
+    sessions = []
+    run_slots = capacity - 1 if capacity >= 3 else capacity
+
+    def enough_warm():
+        return sum(1 for value in sessions if value.warm()) >= run_slots
 
     def slot():
         session = AnalysisSession()
+        sessions.append(session)
         try:
             # The session imports the analysis code now, so the first job does not wait for it.
             session.start()
             while not stopped.is_set():
-                if not process_one(store, settings, session, capacity, warming):
+                if not process_one(store, settings, session, capacity, warming, enough_warm):
                     stopped.wait(poll_seconds)
         except BaseException as error:
             failures.append(error)

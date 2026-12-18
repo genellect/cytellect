@@ -561,6 +561,8 @@ describe("functional workspace runtime",()=>{
     // Each finished step is read once: while the run goes on, and not again when it ends or after adoption.
     expect(readResult.mock.calls.map(call=>call[1])).toEqual(["f2","f1"]);
     expect(acceptWorkspaceRun).toHaveBeenCalledWith("w","run");
+    // The worker runs the field on screen first.
+    expect((adapter as unknown as {startWorkspaceRun:{mock:{calls:Array<[string,{field_ids:string[]}]>}}}).startWorkspaceRun.mock.calls[0][1].field_ids).toEqual(["f2","f1"]);
     expect(runtime.getSnapshot().stages).toEqual({});
     // The reload after adoption reads the adopted results from what was already read.
     const read=(loadPreview.mock.calls.at(-1) as unknown as [string,undefined,{read:(revision:string,field:string)=>Promise<SavedResult>}])[2].read;

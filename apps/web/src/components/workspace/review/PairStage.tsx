@@ -42,7 +42,7 @@ interface Props {
 /** The requested measure as the panes show it (#317 B6). `nucleus`: a value of each nucleus, read from the nucleus table
  * of the nuclei and nucleoli on screen (`revisions`, candidates included); otherwise the region table's `first` column. */
 export interface PairRequest {request:RequestedMetric;label:string;nucleus:boolean;first:ReturnType<typeof regionColumn>;
-  values:(fieldId:string)=>RequestedValues|undefined;revisions:(fieldId:string)=>{nuclearRevision:string;nucleolarRevision?:string}|undefined}
+  values:(fieldId:string)=>RequestedValues|undefined;candidates?:(fieldId:string)=>RequestedValues|undefined;revisions:(fieldId:string)=>{nuclearRevision:string;nucleolarRevision?:string;adoption?:string}|undefined}
 
 /** Runs in which at least one group has a field, in the design's order. */
 export const pairRuns=(design:ExperimentDesign)=>(design.runs??[]).filter(run=>design.groups.some(group=>fieldsIn(design,group.id,run.id).length));
@@ -118,7 +118,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       // The nucleus table: of the adopted nuclei, or, for a requested measure of each nucleus, of the nuclei on screen
       // (candidates too) when the image shows nuclei or their nucleoplasm, whose regions are numbered by nucleus.
       const nuclear=!field||saved?undefined:requested?.nucleus&&(target==="nuclei"||target==="nucleoplasm")?requested.revisions(field.id)
-        :target==="nuclei"&&!candidate&&r.currentResult(field.id,"nuclei")?{nuclearRevision:r.currentResult(field.id,"nuclei")!.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision}:undefined;
+        :target==="nuclei"&&!candidate&&r.currentResult(field.id,"nuclei")?{nuclearRevision:r.currentResult(field.id,"nuclei")!.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,adoption:"aa"}:undefined;
       const values=paneValues[index];
       const label=`${pane.group.label}${pane.group.id===design.control_group_id?"（対照）":""}`;
       // The run's state of the field, as the header and the field list say it (#317 A3).
@@ -163,7 +163,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           {colorBy==="compartments"?partition?.(field)
           :<>
           {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request}
-            nucleolarRevision={nuclear.nucleolarRevision} exclusion={field.exclusionReason} channels={field.channels} gate={colorBy==="positivity"?gateTable(field.id):undefined} selected={shown} onSelect={select}
+            nucleolarRevision={nuclear.nucleolarRevision} adoption={nuclear.adoption} candidates={requested?.candidates?.(field.id)} exclusion={field.exclusionReason} channels={field.channels} gate={colorBy==="positivity"?gateTable(field.id):undefined} selected={shown} onSelect={select}
             aside={index===panes.length-1&&next?<NextStep next={next}/>:undefined}/>
           :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{value?"この染色の測定値はありません。":"未測定"}</p>}</>}</div>}
         </div>

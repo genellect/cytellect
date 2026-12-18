@@ -16,7 +16,7 @@ import {applicableProcessing, preserveNclModelSelection, savedProcessing, withPr
 import {loadReviewPreview, newestWorkspaceId, releaseReviewPreview, type ReviewData, type ReviewTarget} from "./review-preview";
 import {validTargetResults, type TargetResult} from "./target-results";
 import {tiffInputMode,tiffHasOmeMetadata} from "./tiff-intake";
-import {assignFields,labelProblem,openingPair,type ExperimentDesign} from "./experiment-design";
+import {assignFields,labelProblem,openingPair,orderedFields,type ExperimentDesign} from "./experiment-design";
 import {completedFields,fieldProgress,fieldStages,progressLine,readableSteps,type FieldProgress} from "./run-progress";
 import {measureLabel} from "./metric-catalog";
 import type {SetupChoice} from "./setup-confirmation";
@@ -475,7 +475,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     return {run,key,reader};
   }
   async function runServer(target:ReviewTarget,fieldId?:string,preview=false){
-    const chosen=state.data!.fields.filter(field=>!field.exclusionReason&&(!fieldId||field.id===fieldId));if(!chosen.length)throw new Error("解析する画像を選択してください。");
+    // The worker runs the fields in this order, one field's regions together (#317 A2): the fields on screen first,
+    // then the field list's order (group, run, name), so the results the researcher looks at come first.
+    const listed=orderedFields(state.data!.fields,specification.spec?.experiment??null).map(field=>field.id);
+    const chosen=state.data!.fields.filter(field=>!field.exclusionReason&&(!fieldId||field.id===fieldId))
+      .sort((a,b)=>Number(displayed.has(b.id))-Number(displayed.has(a.id))||listed.indexOf(a.id)-listed.indexOf(b.id));
+    if(!chosen.length)throw new Error("解析する画像を選択してください。");
     if(!preview&&chosen.length===1&&candidate(chosen[0].id,target)?.runId&&candidate(chosen[0].id,target)?.runState==="succeeded"&&!candidate(chosen[0].id,target)?.backgroundPending){await acceptPrepared(chosen[0].id,target);return;}
     // Without a nuclear stain on any chosen field the detection cannot start: said here, by its cause.
     if(target==="nuclei"&&chosen.every(field=>{try{nuclearChannel(field.id);return false;}catch{return true;}}))throw new Error(NUCLEAR_STAIN_REQUIRED);

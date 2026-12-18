@@ -128,3 +128,20 @@ describe("the requested measure in the nucleus table (#317 B6)",()=>{
     expect(nucleusTableView(table,channels,undefined,null).requested).toBeNull();
   });
 });
+
+
+describe("candidate values of the requested measure (#317 B6)", () => {
+  it("fills the requested column from a candidate run's summary only where the table has no confirmed value", () => {
+    const request = {version: "1.0.0" as const, metric: "nucleolar_area_fraction", region_set_id: "nucleoplasm" as const, channel_id: null};
+    const candidates = new Map([[1, {value: 0.134, text: "13.4%"}]]);
+    const unconfirmed: NucleusTableData = {...table, nucleolar_source: {...table.nucleolar_source!, adopted: false},
+      rows: [row(1, missing("nucleolar_revision_not_adopted")), row(2, measured)]};
+    const plain = nucleusTableView(unconfirmed, channels, undefined, request);
+    const view = nucleusTableView(unconfirmed, channels, undefined, request, new Map([...candidates, [2, {value: 0.5, text: "50.0%"}]]));
+    expect(plain.rows[0].cells[0].text).toBe("—");
+    expect(view.rows[0].cells[0]).toEqual({text: "13.4%", title: "採用前の候補の値（核小体を採用すると確定）"});
+    expect(view.rows[0].requested).toEqual({value: 0.134, text: "13.4%"});
+    // A confirmed value is never replaced.
+    expect(view.rows[1].cells[0]).toEqual(plain.rows[1].cells[0]);
+  });
+});

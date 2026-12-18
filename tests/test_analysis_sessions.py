@@ -301,3 +301,22 @@ def test_a_cold_slot_leaves_run_steps_while_another_warms_up(tmp_path):
     lock = threading.Lock()
     assert lock.acquire(blocking=False)
     lock.release()
+
+
+def test_a_cold_slot_leaves_run_steps_when_enough_slots_are_warm(tmp_path, monkeypatch):
+    import threading
+
+    from cytellect_worker import main
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "enough"}).json()["id"]
+    add_job(store, wid, 10, step(0, 0))
+    claims = []
+    monkeypatch.setattr(store, "claim", lambda capacity, run_steps=True: claims.append(run_steps))
+    monkeypatch.setattr("cytellect_api.workspace_runs.advance_workspace_runs", lambda *args: False)
+    session = AnalysisSession()
+    lock = threading.Lock()
+    main.process_one(store, settings, session, 3, lock, lambda: True)
+    main.process_one(store, settings, session, 3, lock, lambda: False)
+    assert claims == [False, True]
