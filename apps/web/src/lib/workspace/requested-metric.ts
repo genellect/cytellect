@@ -3,7 +3,7 @@ import type {ReviewTarget} from "./review-preview";
 
 /** The measure the researcher asked for (#317 B6, GD-05, analysis spec `requested_metric` 1.0.0): set by an AI proposal
  * the researcher applied or ran, or by choosing a measure. The image screen shows it per nucleus. Display state only:
- * it is not the primary-measure declaration (★), and it changes no detection or measurement. */
+ * it is not the primary-measure declaration, and it changes no detection or measurement. */
 export interface RequestedMetric {version?: "1.0.0"; metric: string; region_set_id: ReviewTarget; channel_id: string | null}
 
 const NUCLEAR = ["solidity", "axis_ratio", "eccentricity", "nucleus_count", "nucleus_density_per_mm2"];

@@ -96,6 +96,8 @@ export const FILE_UNREADABLE_CODE="file_unreadable";
 const FIELD_FILE_LIMIT=256*1024*1024,LEDGER_LIMIT=100;
 /** How many results of a run are read at once while it goes on (#317 A2). */
 const READ_LIMIT=4;
+/** How many results the workspace keeps after reading them (#317 A4): a few runs of a hundred fields with three regions. */
+const RESULT_CACHE_LIMIT=1200;
 const emptyOutcome=():IntakeOutcome=>({registered:[],rejected:[],held:[],duplicates:[],skipped:[]});
 const hex=(digest:ArrayBuffer)=>Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
 /** A refusal of this item only: the next field can still be sent. Anything else stops the addition. */
@@ -372,7 +374,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const resultCache=new Map<string,Promise<SavedResult>>();
   function resultOf(revision:string,field:string,recipe?:Recipe){
     const key=`${revision}\u0000${field}`;let value=resultCache.get(key);
-    if(!value){value=adapter.readResult(revision,field,recipe);resultCache.set(key,value);value.catch(()=>{if(resultCache.get(key)===value)resultCache.delete(key);});}
+    if(!value){value=adapter.readResult(revision,field,recipe);resultCache.set(key,value);value.catch(()=>{if(resultCache.get(key)===value)resultCache.delete(key);});
+      // The oldest results leave first; one read again is read from the API.
+      while(resultCache.size>RESULT_CACHE_LIMIT)resultCache.delete(resultCache.keys().next().value!);}
     return value;
   }
   // The fields on screen: their results are read first while a run goes on (#317 A2).
@@ -398,7 +402,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       while(active<READ_LIMIT&&queue.length){
         const item=queue.shift()!;active++;
         resultOf(item.step.revision_id!,item.step.field_id,item.step.recipe!)
-          .then(result=>{if(!closed){store(item.step,item.run,result);publish({});}item.settle();},error=>item.settle(error))
+          .then(result=>{if(!closed){store(item.step,item.run,result);publish({});}})
+          .then(()=>item.settle(),error=>item.settle(error))
           .finally(()=>{active--;pump();});
       }
     }
