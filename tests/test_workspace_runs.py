@@ -1,9 +1,12 @@
 """Durable job orchestration, private ownership and explicit adoption only."""
 
+import pytest
+from cytellect_api.analysis_spec import RequestedMetric
 from cytellect_api.app import create_app
 from cytellect_api.db import Store, jobs, workspace_analysis_runs
 from cytellect_api.workspace_runs import advance_workspace_runs
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field
 from test_region_cohorts import finish_analysis
@@ -152,6 +155,33 @@ def test_declaring_only_the_primary_measure_keeps_candidate_adoption(tmp_path):
     assert accepted.status_code == 200, accepted.text
     candidate = client.get(f"{path}/{run['id']}").json()["steps"][0]["revision_id"]
     assert client.get(f"/v1/workspaces/{wid}/selection").json()["entries"][0]["target_revisions"]["cell"] == candidate
+
+
+def test_the_requested_metric_is_shown_without_changing_candidates(tmp_path):
+    """genellect/cytellect#317 B6 (GD-05): the measure the image screen shows is saved with the analysis settings, apart
+    from the primary-measure declaration; choosing another one keeps a run's candidates adoptable and current."""
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    run = client.post(path, headers=HEADERS, json=body).json()
+    complete(app, settings)
+    saved = client.get(f"/v1/workspaces/{wid}/analysis-spec").json()
+    requested = {"metric": "area_px", "region_set_id": "cell", "channel_id": None}
+    saved["spec"]["requested_metric"] = requested
+    response = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json=saved)
+    assert response.status_code == 200, response.text
+    assert response.json()["spec"]["requested_metric"] == {**requested, "version": "1.0.0"}
+    assert "primary_outcome" not in response.json()["spec"]
+    assert [run["spec_current"] for run in client.get(path).json()] == [True]
+    accepted = client.post(f"{path}/{run['id']}/accept", headers=HEADERS)
+    assert accepted.status_code == 200, accepted.text
+    # A measure no result can have is refused, as a declaration is.
+    saved = client.get(f"/v1/workspaces/{wid}/analysis-spec").json()
+    saved["spec"]["requested_metric"] = {"metric": "nucleolar_area_fraction", "region_set_id": "nuclei", "channel_id": None}
+    assert client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json=saved).status_code == 422
+    with pytest.raises(ValidationError, match="requested_metric_region_mismatch"):
+        RequestedMetric(metric="nucleolar_area_fraction", region_set_id="nuclei")
+    with pytest.raises(ValidationError, match="requested_metric_channel_mismatch"):
+        RequestedMetric(metric="mean", region_set_id="nucleoplasm")
+    assert RequestedMetric(metric="mean", region_set_id="nucleoplasm", channel_id="c2").channel_id == "c2"
 
 
 def test_declaration_with_a_detection_change_refuses_candidate_adoption(tmp_path):

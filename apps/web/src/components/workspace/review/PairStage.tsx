@@ -9,7 +9,9 @@ import {fieldsIn,pairPanes,paneKey,stratumLabel,type ExperimentDesign,type Field
 import {decodedPreview,percentileRange,planeRange,redrawnPreview,remapTable,sharedRange} from "@/lib/shared-display";
 import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
 import {compositeLayers} from "./composite-layers";
-import {MeasurementTable} from "./MeasurementTable";
+import {RequestedStrip,stripDomain,type RequestedValues} from "./RequestedStrip";
+import {MeasurementTable,regionColumn} from "./MeasurementTable";
+import type {RequestedMetric} from "@/lib/workspace/requested-metric";
 import {ConnectedNucleusTable} from "./NucleusTable";
 import {pairPaneLayout} from "./image-stage-layout";
 import {NextStep,TableHeading,type ColorView} from "./ColorView";
@@ -30,9 +32,17 @@ interface Props {
   runId:string;linked:boolean;tables:boolean;onDisplay?:(value:PairDisplay|null)=>void;
   /** Both panes show the colour merge of their stains (重ねて表示, #317 B7), display only. */
   composite?:boolean;
+  /** The measure asked for (#317 B6): its column first in each pane's table, its values beside the selected and the
+   *  pointed nucleus, and each pane's nuclei on one range shared by the panes. */
+  requested?:PairRequest;
   /** The partition table of a pane's field, in the nucleolus-and-nucleoplasm colour mode (MV-05). */
   partition?:(field:ReviewField)=>ReactNode;
 }
+
+/** The requested measure as the panes show it (#317 B6). `nucleus`: a value of each nucleus, read from the nucleus table
+ * of the nuclei and nucleoli on screen (`revisions`, candidates included); otherwise the region table's `first` column. */
+export interface PairRequest {request:RequestedMetric;label:string;nucleus:boolean;first:ReturnType<typeof regionColumn>;
+  values:(fieldId:string)=>RequestedValues|undefined;revisions:(fieldId:string)=>{nuclearRevision:string;nucleolarRevision?:string}|undefined}
 
 /** Runs in which at least one group has a field, in the design's order. */
 export const pairRuns=(design:ExperimentDesign)=>(design.runs??[]).filter(run=>design.groups.some(group=>fieldsIn(design,group.id,run.id).length));
@@ -45,7 +55,7 @@ export const pairRuns=(design:ExperimentDesign)=>(design.runs??[]).filter(run=>d
  * that version's structures, with its nucleus (`nucleus`) outlined among the nuclei of the same analysis (`context`). */
 export interface Historical {target:ReviewTarget;result:SavedResult;context?:SavedResult["masks"]["regions"];nucleus?:number}
 
-export function PairStage({design,fields,runtime:r,target,channel,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,
+export function PairStage({design,fields,runtime:r,target,channel,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,requested,
   colorBy,states,legend,fills,gateTable,heading,next,partition}:Props&ColorView){
   const runs=pairRuns(design);
   const run=runs.find(value=>value.id===runId)??runs[0];
@@ -88,6 +98,9 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
 
   // Each pane shows its field's nucleus table (every stain and the confirmed nucleoli per nucleus) by default.
   const [nucleusView,setNucleusView]=useState(true);
+  // The requested measure's nuclei of both panes on one range (#317 B6).
+  const paneValues=panes.map(pane=>pane.field&&!(historical?.target===target&&historical.result.field===pane.field.id)?requested?.values(pane.field.id):undefined);
+  const domain=stripDomain(paneValues);
   if(!run)return <p className={styles.empty}>2 つの群に画像がある実験回がありません。「実験」で群と実験回に画像を割り当ててください。</p>;
   return <div className={styles.pair} data-placement={layout.placement}>
     {panes.map((pane,index)=>{
@@ -102,11 +115,15 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       const rows=value?.rows.filter(row=>row.channel_id===channel)??[];
       const count=value?new Set(value.masks.regions.map(region=>region.id)).size:null;
       const select=(n:number)=>{if(field)onSelect(field.id,channel,n);};
-      const nuclear=target==="nuclei"&&!saved&&!candidate&&field?r.currentResult(field.id,"nuclei"):undefined;
+      // The nucleus table: of the adopted nuclei, or, for a requested measure of each nucleus, of the nuclei on screen
+      // (candidates too) when the image shows nuclei or their nucleoplasm, whose regions are numbered by nucleus.
+      const nuclear=!field||saved?undefined:requested?.nucleus&&(target==="nuclei"||target==="nucleoplasm")?requested.revisions(field.id)
+        :target==="nuclei"&&!candidate&&r.currentResult(field.id,"nuclei")?{nuclearRevision:r.currentResult(field.id,"nuclei")!.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision}:undefined;
+      const values=paneValues[index];
       const label=`${pane.group.label}${pane.group.id===design.control_group_id?"（対照）":""}`;
       // The run's state of the field, as the header and the field list say it (#317 A3).
       const progress=field?progressText(r.progressOf(field.id,target),r.stageOf(field.id)):"";
-      return <section key={pane.group.id} className={styles.pane} aria-label={label}>
+      return <section key={pane.group.id} className={styles.pane} aria-label={label} data-strip={domain&&requested?"":undefined}>
         <header className={styles.paneHead}>
           <strong title={pane.group.label}>{pane.group.label}</strong>{pane.group.id===design.control_group_id&&<span className={styles.badge}>対照</span>}
           {stratumName&&<span className={styles.badge} title="この実験回・この層の視野のみ表示">層：{stratumName}</span>}
@@ -116,9 +133,11 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
             {pane.ids.map((id,position)=>{const known=fields.find(item=>item.id===id);return <option key={id} value={id} disabled={!known}>{known?.label??`視野 ${position+1}（読み込み中）`}</option>;})}</select>}
           <small>{pane.ids.length} 視野 · {count===null?"未測定":`${targets[target]} ${count}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
         </header>
+        {domain&&requested&&(values?<RequestedStrip label={requested.label} values={values} domain={domain} selected={shown} onSelect={select}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requested.label}</span><span>{field?"値なし":""}</span></div>)}
         <div className={styles.paneBody} ref={index===0?body:undefined}>
         <div className={styles.paneImage}>{!field?<p className={styles.empty}>{layoutPanes.unassigned?"選択した視野は層が未設定のため、並べて表示しません。「実験」で層を設定してください。":stratumName?`この実験回の層「${stratumName}」には、この群の画像がありません。`:"この実験回の画像がありません。"}</p>:urls[index]&&layout.scale>0?<ReviewImageCanvas
           src={urls[index]!} width={field.width} height={field.height} contours={value?.masks.regions||[]}
+          values={values&&requested?{label:requested.label,text:id=>values.get(id)?.text}:undefined}
           layers={merged&&compositeLayers(field).length>1?layersOf(field,index):undefined}
           // The colour mode applies to both panes, so the two groups are read the same way (MV-01, MV-03).
           classification={saved||candidate?undefined:states(field.id)} colorBy={colorBy} legend={saved||candidate?undefined:legend(field.id)} fills={saved||candidate?undefined:fills(field.id)}
@@ -143,10 +162,10 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           </TableHeading>
           {colorBy==="compartments"?partition?.(field)
           :<>
-          {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.revision}
-            nucleolarRevision={r.currentResult(field.id,"nucleoli")?.revision} exclusion={field.exclusionReason} channels={field.channels} gate={colorBy==="positivity"?gateTable(field.id):undefined} selected={shown} onSelect={select}
+          {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request}
+            nucleolarRevision={nuclear.nucleolarRevision} exclusion={field.exclusionReason} channels={field.channels} gate={colorBy==="positivity"?gateTable(field.id):undefined} selected={shown} onSelect={select}
             aside={index===panes.length-1&&next?<NextStep next={next}/>:undefined}/>
-          :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select}/>:<p className={styles.tableEmpty}>{value?"この染色の測定値はありません。":"未測定"}</p>}</>}</div>}
+          :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{value?"この染色の測定値はありません。":"未測定"}</p>}</>}</div>}
         </div>
       </section>;
     })}

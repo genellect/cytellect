@@ -567,6 +567,30 @@ describe("functional workspace runtime",()=>{
     expect((await read("rev-f1","f1")).revision).toBe("rev-f1");
     expect(readResult).toHaveBeenCalledTimes(2);
   });
+  it("saves the measure the image shows apart from the declaration, and keeps candidates adoptable (#317 B6)",async()=>{
+    const {runtime,writeSpecification}=fixture();await runtime.load("w");runtime.setSettings(value=>({...value,nuclearProbability:.7}));
+    await runtime.preview("f1","nuclei");
+    const candidate=runtime.candidateResult("f1","nuclei");expect(candidate).toBeDefined();
+    const request={version:"1.0.0" as const,metric:"nucleolar_area_fraction",region_set_id:"nucleoplasm" as const,channel_id:null};
+    await runtime.requestMetric(request);
+    expect(writeSpecification.mock.calls.at(-1)![1].spec).toMatchObject({requested_metric:request});
+    expect(writeSpecification.mock.calls.at(-1)![1].spec).not.toHaveProperty("primary_outcome");
+    expect(runtime.requestedMetric()).toEqual(request);
+    expect(runtime.candidateResult("f1","nuclei")).toBe(candidate);
+    // The same request writes nothing; the saved one is read back after a reload.
+    const writes=writeSpecification.mock.calls.length;
+    await runtime.requestMetric({...request});expect(writeSpecification).toHaveBeenCalledTimes(writes);
+    await runtime.reload();expect(runtime.requestedMetric()).toEqual(request);
+  });
+  it("shows the measure an applied proposal asks for (#317 B6)",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");
+    const original=await adapter.draft();
+    adapter.draft.mockResolvedValueOnce({...original,proposal:{...original.proposal,draft:{...original.proposal.draft,metrics:[{metric:"mean_raw",channel:"c4",region:"nucleus"}]}}} as never);
+    await ask(runtime,"核の平均輝度","f1",false);
+    expect(runtime.requestedMetric()).toEqual({version:"1.0.0",metric:"mean",region_set_id:"nuclei",channel_id:"c4"});
+    expect(runtime.specification().spec?.requested_metric).toEqual(runtime.requestedMetric());
+    await runtime.undoProposal();expect(runtime.requestedMetric()).toBeNull();
+  });
   it("keeps following a run while the connection is lost for a moment, and reports a longer loss",async()=>{
     const {createApiAdapter}=await import("./api-adapter");
     const run={id:"r",state:"succeeded",steps:[]};let calls=0;

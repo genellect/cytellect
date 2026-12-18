@@ -71,15 +71,20 @@ def run_view(row, conn=None):
     return {**view, "steps": steps}
 
 
+# What is read, not how it is detected or measured: the primary-measure declaration (genellect/cytellect#257 RP-04) and
+# the measure the image screen shows (genellect/cytellect#317 B6).
+READING_ONLY = ("primary_outcome", "requested_metric")
+
+
 def same_detection_spec(current, snapshot):
-    """Whether two saved specifications agree in content apart from the primary-measure declaration
-    (genellect/cytellect#257 RP-04). Declaring what will be read leaves detection and measurement unchanged, so a run's
-    candidates stay adoptable and reusable after it; a difference in any other item refuses them. Content decides,
-    not the version number: a save that changes nothing else keeps them too."""
+    """Whether two saved specifications agree in content apart from what is read (READING_ONLY). Declaring or showing
+    a measure leaves detection and measurement unchanged, so a run's candidates stay adoptable and reusable after it;
+    a difference in any other item refuses them. Content decides, not the version number: a save that changes
+    nothing else keeps them too."""
     if not current or not snapshot:
         return False
-    return {k: v for k, v in current.items() if k != "primary_outcome"} == {
-        k: v for k, v in snapshot.items() if k != "primary_outcome"
+    return {k: v for k, v in current.items() if k not in READING_ONLY} == {
+        k: v for k, v in snapshot.items() if k not in READING_ONLY
     }
 
 
