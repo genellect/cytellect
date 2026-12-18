@@ -13,7 +13,16 @@ from sqlalchemy import select, update
 
 from .analysis_spec import analysis_spec_at
 from .channel_assignments import assignments_at, effective_assignments
-from .db import attempts, fields, jobs, revisions, uid, workspace_analysis_runs, workspace_selections, workspaces
+from .db import (
+    attempts,
+    fields,
+    jobs,
+    revisions,
+    uid,
+    workspace_analysis_runs,
+    workspace_selections,
+    workspaces,
+)
 from .mask_dependencies import can_rebind_compartment
 from .region_enqueue import enqueue_region
 from .storage import read_json
