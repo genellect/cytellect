@@ -206,18 +206,19 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const requestKey=JSON.stringify(requested);
   useEffect(()=>{if(!requested)return;explicitMetric.current=true;setMetric(requested.metric);if(requested.channel_id)setChannel(requested.channel_id);},[requestKey]);// eslint-disable-line react-hooks/exhaustive-deps -- the request decides, by its content
   const nucleusRequest=!!requested&&nucleusMeasure(requested)&&(target==="nuclei"||target==="nucleoplasm")&&!historical;
-  /** The nuclei and nucleoli a field's nucleus table is read from: the candidates when the field has them. */
+  /** The nuclei and nucleoli a field's nucleus table is read from: the candidates when the field has them. The demo
+   * answers only the tables its recording read, those of the adopted results. */
   function tableRevisions(id:string){
-    const candidateNuclei=r.candidateResult(id,"nuclei"),nuclei=candidateNuclei??r.currentResult(id,"nuclei");
+    const candidateNuclei=demo?undefined:r.candidateResult(id,"nuclei"),nuclei=candidateNuclei??r.currentResult(id,"nuclei");
     if(!nuclei)return undefined;
-    const nucleoli=r.candidateResult(id,"nucleoli")??(candidateNuclei?undefined:r.currentResult(id,"nucleoli"));
+    const nucleoli=(demo?undefined:r.candidateResult(id,"nucleoli"))??(candidateNuclei?undefined:r.currentResult(id,"nucleoli"));
     return {nuclearRevision:nuclei.revision,nucleolarRevision:nucleoli?.revision,adoption:adoptionOf(id,nuclei.revision,nucleoli?.revision)};
   }
   /** Whether a table's nuclei and nucleoli are the adopted ones (nucleusTableKey). */
   function adoptionOf(id:string,nuclear:string,nucleolar?:string){
     return `${r.currentResult(id,"nuclei")?.revision===nuclear?"a":"c"}${nucleolar?r.currentResult(id,"nucleoli")?.revision===nucleolar?"a":"c":"-"}`;
   }
-  const tableFrom=field&&!historicResult?nucleusRequest?tableRevisions(field.id):nuclearResult?{nuclearRevision:nuclearResult.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,
+  const tableFrom=field&&!historicResult?nucleusRequest&&!demo?tableRevisions(field.id):nuclearResult?{nuclearRevision:nuclearResult.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,
     adoption:adoptionOf(field.id,nuclearResult.revision,r.currentResult(field.id,"nucleoli")?.revision)}:undefined:undefined;
   const nucleusTableSource:NucleusTableSource|undefined=field&&tableFrom?{shown:nucleusView,onShow:setNucleusView,load:r.adapter.nucleusTable,request:requested,save:r.adapter.saveNucleusTable,field:field.id,caption:field.label,exclusion:field.exclusionReason,
     nuclearRevision:tableFrom.nuclearRevision,nucleolarRevision:tableFrom.nucleolarRevision,adoption:tableFrom.adoption,channels:field.channels}:undefined;
