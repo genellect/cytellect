@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import psutil
 from cytellect_api.config import Settings
@@ -140,7 +141,7 @@ def session(parent_pid):
     os.close(devnull)
     parent = psutil.Process(parent_pid)
     parent_started = parent.create_time()
-    current = {"store": None, "job": None}
+    current: dict[str, Any] = {"store": None, "job": None}
     # The job is checked and switched under one lock: a job answered "done" is never checked again, so the
     # publication of a finished job cannot read as a lost lease and stop the session during the next job.
     switching = threading.Lock()
@@ -170,7 +171,9 @@ def session(parent_pid):
 
     threading.Thread(target=read, daemon=True).start()
     from cytellect_analysis import engine
-    settings = store = bridge = None
+    settings: Settings | None = None
+    store: Store | None = None
+    bridge = None
     try:
         while True:
             try:

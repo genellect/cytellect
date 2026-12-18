@@ -90,12 +90,12 @@ class AnalysisSession:
     WARM_SECONDS = 240
 
     def __init__(self):
-        self.process = None
-        self.observed = {}
-        self.workspace = None
+        self.process: subprocess.Popen[str] | None = None
+        self.observed: dict[int, psutil.Process] = {}
+        self.workspace: str | None = None
         self.jobs = 0
-        self._answers = None
-        self._analysed = None
+        self._answers: queue.Queue[str | None] | None = None
+        self._analysed: float | None = None
 
     def warm(self):
         """Whether this session ran an analysis recently, so its engine is likely started."""
@@ -119,9 +119,10 @@ class AnalysisSession:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
             start_new_session=sys.platform != "win32",
         )
-        answers = queue.Queue()
+        answers: queue.Queue[str | None] = queue.Queue()
 
         def read():
+            assert process.stdout is not None
             for line in process.stdout:
                 answers.put(line.strip())
             answers.put(None)
@@ -140,11 +141,14 @@ class AnalysisSession:
         self.jobs += 1
         # Only processes that are still running are watched; a finished JVM's entry is dropped.
         self.observed = {pid: child for pid, child in self.observed.items() if child.is_running()}
+        assert self.process is not None and self.process.stdin is not None
         self.process.stdin.write(str(descriptor) + "\n")
         self.process.stdin.flush()
 
     def answer(self):
         """The session's answer to the job it runs: "done", None at its end, or "" while it works."""
+        if self._answers is None:
+            return None
         try:
             return self._answers.get_nowait()
         except queue.Empty:

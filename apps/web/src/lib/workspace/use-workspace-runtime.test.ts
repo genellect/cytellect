@@ -546,7 +546,7 @@ describe("functional workspace runtime",()=>{
     const readResult=vi.fn(async(revision:string,field:string)=>result(revision,field));
     const waitWorkspaceRun=vi.fn(async(_w:string,_id:string,onState?:(run:Run)=>void)=>{
       // f2's step has finished while f1's is still running: f2 is shown before the run ends.
-      onState?.({...done,state:"running",steps:[step("f1","running",{started:5}),step("f2","succeeded")]});
+      onState?.({...done,state:"running",steps:[step("f1","running",{started:Date.now()/1000}),step("f2","succeeded")]});
       await vi.waitFor(()=>expect(runtime.candidateResult("f2","nuclei")?.revision).toBe("rev-f2"));
       const snapshot=runtime.getSnapshot();during.push({operation:snapshot.operation,stages:snapshot.stages,f2:!!runtime.candidateResult("f2","nuclei")});
       onState?.({...done,state:"running"});
