@@ -8,6 +8,7 @@ import type {useWorkspaceRuntime} from "@/lib/workspace/use-workspace-runtime";
 import {fieldsIn,pairPanes,paneKey,stratumLabel,type ExperimentDesign,type FieldAssignment} from "@/lib/workspace/experiment-design";
 import {decodedPreview,percentileRange,planeRange,redrawnPreview,remapTable,sharedRange} from "@/lib/shared-display";
 import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
+import {compositeLayers} from "./composite-layers";
 import {MeasurementTable} from "./MeasurementTable";
 import {ConnectedNucleusTable} from "./NucleusTable";
 import {pairPaneLayout} from "./image-stage-layout";
@@ -15,8 +16,9 @@ import {NextStep,TableHeading,type ColorView} from "./ColorView";
 import styles from "./pair-stage.module.css";
 
 type Runtime=ReturnType<typeof useWorkspaceRuntime>;
-/** How the two panes are drawn: one shared brightness range, or each image's own when that fails. */
-export type PairDisplay={shared:boolean;black?:number;white?:number;fields?:string[]};
+/** How the two panes are drawn: one shared brightness range, or each image's own when that fails or the stains are
+ * merged (`composite`: each stain in its own preview's range). */
+export type PairDisplay={shared:boolean;black?:number;white?:number;fields?:string[];composite?:boolean;stains?:Array<{name:string;black:number;white:number}>};
 interface Props {
   design:ExperimentDesign;fields:ReviewField[];runtime:Runtime;target:ReviewTarget;channel:string;
   /** The selected field shows in its group's pane, with the selected region (the workspace's one selection). */
@@ -26,6 +28,8 @@ interface Props {
   onEditing:(value:boolean)=>void;
   /** The run shown (the toolbar chooses it), whether zoom is linked and whether each pane lists its measurements. */
   runId:string;linked:boolean;tables:boolean;onDisplay?:(value:PairDisplay|null)=>void;
+  /** Both panes show the colour merge of their stains (重ねて表示, #317 B7), display only. */
+  composite?:boolean;
   /** The partition table of a pane's field, in the nucleolus-and-nucleoplasm colour mode (MV-05). */
   partition?:(field:ReviewField)=>ReactNode;
 }
@@ -41,7 +45,7 @@ export const pairRuns=(design:ExperimentDesign)=>(design.runs??[]).filter(run=>d
  * that version's structures, with its nucleus (`nucleus`) outlined among the nuclei of the same analysis (`context`). */
 export interface Historical {target:ReviewTarget;result:SavedResult;context?:SavedResult["masks"]["regions"];nucleus?:number}
 
-export function PairStage({design,fields,runtime:r,target,channel,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,
+export function PairStage({design,fields,runtime:r,target,channel,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,
   colorBy,states,legend,fills,gateTable,heading,next,partition}:Props&ColorView){
   const runs=pairRuns(design);
   const run=runs.find(value=>value.id===runId)??runs[0];
@@ -62,14 +66,18 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   const stratumName=layoutPanes.stratumId?stratumLabel(design,layoutPanes.stratumId):null;
   const panes=layoutPanes.panes.map(pane=>({group:design.groups.find(value=>value.id===pane.groupId)!,ids:pane.ids,key:pane.key,
     field:fields.find(value=>value.id===pane.fieldId)}));
-  const receipts=panes.map(pane=>pane.field?.previewDisplay?.[channel]);
-  const shared=sharedRange(receipts);
-  // What is shown: the same fields, channel and display ranges are the same images, even when the
-  // runtime re-creates their preview URLs (for example when the remaining fields have loaded).
-  const displayKey=JSON.stringify([panes.map(pane=>pane.field?.id??null),channel,shared,receipts.map(planeRange)]);
-  const {urls,failed,range,own}=useSharedPreviews(panes.map(pane=>pane.field?.previews[channel]),receipts.map(planeRange),shared.status==="shared",displayKey);
+  const {urls,failed,range,own,shared}=usePairChannel(panes,channel);
   const shownFields=panes.flatMap(pane=>pane.field?[pane.field.id]:[]);
-  const display:PairDisplay|null=!run?null:shared.status==="shared"&&!failed&&!own?{shared:true,black:(range??shared).black,white:(range??shared).white,fields:shownFields}:{shared:false,fields:shownFields};
+  // The colour merge (重ねて表示, #317 B7): each stain of both panes is drawn on that stain's range shared by the two
+  // images (V-03), as the single stain is; a stain without a shared range is drawn on each image's own.
+  const merged=composite&&panes.some(pane=>pane.field&&compositeLayers(pane.field).length>1);
+  const stains=merged?[...new Set(panes.flatMap(pane=>pane.field?compositeLayers(pane.field).map(layer=>layer.channel):[]))]:[];
+  const layerSlots=[usePairChannel(panes,stains[0]),usePairChannel(panes,stains[1]),usePairChannel(panes,stains[2]),usePairChannel(panes,stains[3])];
+  const layersOf=(field:ReviewField,index:number)=>compositeLayers(field).map(layer=>{const slot=layerSlots[stains.indexOf(layer.channel)];return {...layer,src:slot?.urls[index]??layer.src};});
+  const layerRanges=stains.map((id,position)=>{const slot=layerSlots[position];return slot&&slot.shared.status==="shared"&&!slot.failed&&!slot.own?{channel:id,black:(slot.range??slot.shared).black,white:(slot.range??slot.shared).white}:null;});
+  const display:PairDisplay|null=!run?null:merged?{shared:stains.length<=4&&layerRanges.every(Boolean),composite:true,fields:shownFields,
+      stains:layerRanges.flatMap(value=>value?[{name:panes.flatMap(pane=>pane.field?.channels??[]).find(item=>item.id===value.channel)?.stain||value.channel,black:value.black,white:value.white}]:[])}
+    :shared.status==="shared"&&!failed&&!own?{shared:true,black:(range??shared).black,white:(range??shared).white,fields:shownFields}:{shared:false,fields:shownFields};
   const displayValue=JSON.stringify(display);
   // Both panes have the same size; the first one's body is measured for the shared layout.
   const body=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:0,height:0}),stacked=useNarrow();
@@ -111,6 +119,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
         <div className={styles.paneBody} ref={index===0?body:undefined}>
         <div className={styles.paneImage}>{!field?<p className={styles.empty}>{layoutPanes.unassigned?"選択した視野は層が未設定のため、並べて表示しません。「実験」で層を設定してください。":stratumName?`この実験回の層「${stratumName}」には、この群の画像がありません。`:"この実験回の画像がありません。"}</p>:urls[index]&&layout.scale>0?<ReviewImageCanvas
           src={urls[index]!} width={field.width} height={field.height} contours={value?.masks.regions||[]}
+          layers={merged&&compositeLayers(field).length>1?layersOf(field,index):undefined}
           // The colour mode applies to both panes, so the two groups are read the same way (MV-01, MV-03).
           classification={saved||candidate?undefined:states(field.id)} colorBy={colorBy} legend={saved||candidate?undefined:legend(field.id)} fills={saved||candidate?undefined:fills(field.id)}
           selected={shown} label={`${pane.group.label} ${field.label}`}
@@ -146,6 +155,16 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
 
 const targets:Record<ReviewTarget,string>={nuclei:"核",nucleoli:"核小体",nucleoplasm:"核質",cell:"細胞ROI"};
 
+/** One stain of both panes, redrawn on the range the two previews share (V-03); with no stain, nothing is redrawn.
+ * What is shown: the same fields, channel and display ranges are the same images, even when the runtime re-creates
+ * their preview URLs (for example when the remaining fields have loaded). */
+function usePairChannel(panes:Array<{field?:ReviewField}>,channel:string|undefined){
+  const receipts=panes.map(pane=>channel?pane.field?.previewDisplay?.[channel]:undefined);
+  const shared=sharedRange(receipts);
+  const displayKey=JSON.stringify([panes.map(pane=>pane.field?.id??null),channel??null,shared,receipts.map(planeRange)]);
+  return {...useSharedPreviews(panes.map(pane=>channel?pane.field?.previews[channel]:undefined),receipts.map(planeRange),!!channel&&shared.status==="shared",displayKey),shared};
+}
+
 /** Phones stack the panes and scroll (the stylesheet's narrow layout). */
 function useNarrow(){
   const query="(max-width:620px)";
@@ -156,6 +175,9 @@ function useNarrow(){
 
 /** Pair toolbar text for the brightness transform (V-03): the shared range, or why each image uses its own. */
 export function pairDisplayText(value:PairDisplay):{label:string;detail:string}{
+  if(value.composite)return value.shared
+    ?{label:"共通の表示範囲（染色ごと）",detail:`重ね表示の各染色を、2 画像に共通の表示範囲（${(value.stains??[]).map(stain=>`${stain.name} ${format(stain.black)}–${format(stain.white)}`).join("、")}。各染色の 2 画像の画素の 0.5〜99.5 パーセンタイル）で描画しています。範囲外の値は黒または白で表示するため、その差と表示の階調による差は、この表示では比較できません。露光・ゲインなど撮影条件の差は補正していません。`}
+    :{label:"表示範囲：画像ごと",detail:"重ね表示の一部の染色は表示範囲を揃えられないため、各画像の範囲で描画しています。明るさではなく測定値で比較してください。"};
   return value.shared
     ?{label:"共通の表示範囲",detail:`2 画像を共通の表示範囲（保存値 ${format(value.black!)}–${format(value.white!)}、2 画像の画素の 0.5〜99.5 パーセンタイル）で描画しています。範囲外の値は黒または白で表示するため、その差と表示の階調による差は、この表示では比較できません。露光・ゲインなど撮影条件の差は補正していません。拡大は画素単位で揃えています。`}
     :{label:"表示範囲：画像ごと",detail:"表示範囲を揃えられないため、各画像の範囲で描画しています。明るさではなく測定値で比較してください。"};
