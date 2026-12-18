@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { comparisonDefaults, declareStrata, emptyDesign, fieldMetadata, labelProblem, newId, readiness, removeStrata, withAcquisition, type PlainExperimentDesign as ExperimentDesign } from "./experiment-design";
+import { comparisonDefaults, declareStrata, emptyDesign, fieldMetadata, labelProblem, newId, orderedFields, readiness, removeStrata, withAcquisition, type PlainExperimentDesign as ExperimentDesign } from "./experiment-design";
 
 // The same cases as tests/test_experiment_design.py, so both derivations agree.
 const design = (overrides: Partial<ExperimentDesign> = {}): ExperimentDesign => ({
@@ -104,5 +104,22 @@ describe("editing an experiment design", () => {
     expect(fieldMetadata(pair).f1.pair).toBe("2026-10-01");
     expect(fieldsIn(pair, "group-1", "2026-10-01").map(([id]) => id)).toEqual(["f1", "f2"]);
     expect(Object.keys(unassignField(pair, "f1").fields!)).toEqual(["f2"]);
+  });
+});
+
+describe("the order of the field list (#317 B10)", () => {
+  it("lists by group (control first), run and name with numbers compared as numbers, then unassigned fields by name", () => {
+    const value: ExperimentDesign = {version: "1.0.0", layout: "pair", independence_confirmed: false,
+      groups: [{id: "actd", label: "ActD"}, {id: "dmso", label: "DMSO"}], control_group_id: "dmso",
+      runs: [{id: "rep1", label: "Rep1"}, {id: "rep2", label: "Rep2"}],
+      fields: {a: {group_id: "actd", run_id: "rep2"}, b: {group_id: "dmso", run_id: "rep2"}, c: {group_id: "dmso", run_id: "rep1"},
+        d: {group_id: "actd", run_id: "rep1"}, e: {group_id: "dmso", run_id: "rep1"}}};
+    const fields = [{id: "a", label: "ActD_Rep2_1"}, {id: "x", label: "extra 10"}, {id: "b", label: "DMSO_Rep2_1"}, {id: "c", label: "DMSO_Rep1_10"},
+      {id: "y", label: "extra 9"}, {id: "d", label: "ActD_Rep1_1"}, {id: "e", label: "DMSO_Rep1_2"}];
+    expect(orderedFields(fields, value).map(field => field.label)).toEqual(
+      ["DMSO_Rep1_2", "DMSO_Rep1_10", "DMSO_Rep2_1", "ActD_Rep1_1", "ActD_Rep2_1", "extra 9", "extra 10"]);
+    // Without a design, by name; the list itself is left as it was.
+    expect(orderedFields(fields, null).map(field => field.id)).toEqual(["d", "a", "e", "c", "b", "y", "x"]);
+    expect(fields[0].id).toBe("a");
   });
 });

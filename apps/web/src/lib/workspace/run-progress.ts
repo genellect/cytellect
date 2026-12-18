@@ -1,37 +1,67 @@
-/** Per-field progress of an analysis run (#284 W8, Issue 「測定中の表示」). A run's steps are field × target; the
- * researcher reads fields, so progress is counted in fields and each field has one state, shown the same way in the
- * field list and beside the image. Every value comes from the run's own steps; nothing is estimated. */
+/** Per-field progress of an analysis run (#284 W8, #317 A3). A run's steps are field × target; the researcher reads
+ * fields, so each field has one state, shown the same way in the header, the field list and beside the image. The
+ * header counts the finished steps of each stage and names the step a worker is executing. Every value comes from
+ * the run's own steps; nothing is estimated. */
 import type {WorkspaceRun} from "./api-adapter";
 
-/** 準備中: requested, the run not yet accepted by the API. 待機: accepted, its steps not started. 検出中: a step started.
- * 候補を確認: every step done, the candidates wait for the researcher. 採用中: being adopted. 保存済み: adopted.
- * 失敗: a step failed or could not start because one it depends on failed. */
+/** 準備中: requested, the run not yet accepted by the API. 待機: accepted, no step of the field running or done.
+ * 検出中: a step of the field is running, or some are done and the others wait. 候補を確認: every step done, the
+ * candidates wait for the researcher. 採用中: being adopted. 保存済み: adopted. 失敗: a step failed or could not start
+ * because one it depends on failed. */
 export type FieldProgress = "準備中" | "待機" | "検出中" | "候補を確認" | "採用中" | "保存済み" | "失敗";
 
-const DONE = new Set(["succeeded", "reused"]);
+type Step = WorkspaceRun["steps"][number];
+const DONE = new Set<Step["state"]>(["succeeded", "reused"]);
+const WAITING = new Set<Step["state"]>(["pending", "queued"]);
+/** The order of the stages in a run (parents first). */
+const STAGES: Step["target"][] = ["nuclei", "nucleoli", "nucleoplasm", "cell"];
+
+function byField(steps: readonly Step[]) {
+  const fields = new Map<string, Step[]>();
+  for (const step of steps) fields.set(step.field_id, [...(fields.get(step.field_id) ?? []), step]);
+  return fields;
+}
 
 /** The state of each field in the run (fields outside the run are absent). */
 export function fieldProgress(run: Pick<WorkspaceRun, "state" | "steps">): Record<string, FieldProgress> {
-  const byField = new Map<string, WorkspaceRun["steps"]>();
-  for (const step of run.steps) byField.set(step.field_id, [...(byField.get(step.field_id) ?? []), step]);
   const result: Record<string, FieldProgress> = {};
-  for (const [field, steps] of byField) {
+  for (const [field, steps] of byField(run.steps)) {
     if (steps.some(step => step.state === "failed" || step.state === "blocked")) result[field] = "失敗";
     else if (steps.every(step => DONE.has(step.state))) result[field] = run.state === "adopted" ? "保存済み" : "候補を確認";
-    else if (steps.every(step => step.state === "pending")) result[field] = "待機";
+    else if (steps.every(step => WAITING.has(step.state))) result[field] = "待機";
     else result[field] = "検出中";
   }
   return result;
 }
 
-/** The header line: fields done of the run's fields, then what is running and where (「視野 1/2 · BBBC007-a9：核を検出中」). */
+/** What a field of an unfinished run is doing, in the words of the header (PG-03): the stage a worker is executing
+ * for it (「核小体を検出中」), or, while it waits, the stages already done (「待機 · 核 済」). Finished, failed and
+ * untouched fields have no entry: their state says it. */
+export function fieldStages(run: Pick<WorkspaceRun, "steps">, targetLabel: (target: string) => string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [field, steps] of byField(run.steps)) {
+    if (steps.some(step => step.state === "failed" || step.state === "blocked") || steps.every(step => DONE.has(step.state))) continue;
+    const running = steps.find(step => step.state === "running");
+    if (running) {result[field] = `${targetLabel(running.target)}を検出中`; continue;}
+    const done = STAGES.filter(stage => steps.some(step => step.target === stage && DONE.has(step.state)));
+    if (done.length) result[field] = `待機 · ${done.map(targetLabel).join("・")} 済`;
+  }
+  return result;
+}
+
+/** The header line (PG-01): finished steps of each stage, then the step a worker is executing and where
+ * (「核 12/18 · 核小体 11/18 · 核質 11/18 · A01：核小体」). Several running steps name the one that started first and
+ * count the others. No step running yet: 開始待ち. */
 export function progressLine(run: Pick<WorkspaceRun, "state" | "steps">, label: (field: string) => string, targetLabel: (target: string) => string): string {
-  const states = fieldProgress(run), fields = Object.keys(states);
-  const done = fields.filter(field => states[field] !== "待機" && states[field] !== "検出中").length;
-  const failed = fields.filter(field => states[field] === "失敗").length;
-  const running = run.steps.find(step => step.state === "queued");
-  const parts = [`視野 ${done}/${fields.length}`];
-  if (running) parts.push(`${label(running.field_id)}：${targetLabel(running.target)}を検出中`);
+  const stages = STAGES.filter(stage => run.steps.some(step => step.target === stage));
+  const parts = stages.map(stage => {
+    const steps = run.steps.filter(step => step.target === stage);
+    return `${targetLabel(stage)} ${steps.filter(step => DONE.has(step.state)).length}/${steps.length}`;
+  });
+  const running = run.steps.filter(step => step.state === "running").sort((a, b) => (a.started ?? Infinity) - (b.started ?? Infinity));
+  if (running.length) parts.push(`${label(running[0].field_id)}：${targetLabel(running[0].target)}${running.length > 1 ? `（ほか ${running.length - 1}）` : ""}`);
+  else if (run.steps.some(step => WAITING.has(step.state)) && (run.state === "queued" || run.state === "running")) parts.push("開始待ち");
+  const failed = Object.values(fieldProgress(run)).filter(state => state === "失敗").length;
   if (failed) parts.push(`失敗：${failed} 視野`);
   return parts.join(" · ");
 }
@@ -40,4 +70,20 @@ export function progressLine(run: Pick<WorkspaceRun, "state" | "steps">, label: 
 export function completedFields(run: Pick<WorkspaceRun, "steps">): string[] {
   const states = fieldProgress({state: "failed", steps: run.steps});
   return Object.keys(states).filter(field => states[field] === "候補を確認");
+}
+
+/** A field's run state as the list, the image and a pane show it (#284 W8, #317 A3): candidates keep the screen's term
+ * 「検出候補」, a saved field shows its saved count instead (nothing here), and a field the run is working on says
+ * which stage, as the header does. */
+export function progressText(progress: FieldProgress | undefined, stage?: string): string {
+  if (!progress || progress === "保存済み") return "";
+  if (progress === "候補を確認") return "検出候補";
+  return (progress === "検出中" || progress === "待機") && stage ? stage : progress;
+}
+
+/** The finished steps whose results can be read (a revision and its recipe), in the order they should be read: the
+ * fields on screen first, then the run's order (#317 A2). */
+export function readableSteps(run: Pick<WorkspaceRun, "steps">, shown: ReadonlySet<string>): Step[] {
+  const ready = run.steps.filter(step => DONE.has(step.state) && !!step.revision_id && !!step.recipe);
+  return [...ready.filter(step => shown.has(step.field_id)), ...ready.filter(step => !shown.has(step.field_id))];
 }

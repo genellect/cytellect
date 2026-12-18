@@ -1530,6 +1530,7 @@ export interface components {
             /** Experiment */
             experiment?: (components["schemas"]["ExperimentDesign"] | components["schemas"]["StratifiedExperimentDesign"]) | null;
             primary_outcome?: components["schemas"]["PrimaryOutcome"] | null;
+            requested_metric?: components["schemas"]["RequestedMetric"] | null;
         };
         /** AnalysisSpecView */
         AnalysisSpecView: {
@@ -6600,6 +6601,29 @@ export interface components {
             sha256: string;
             /** Bytes */
             bytes: number;
+        };
+        /**
+         * RequestedMetric
+         * @description The measure the researcher asked for (an AI run proposal that was run, or a measure chosen), which the image
+         *     screen shows per nucleus (genellect/cytellect#317 B6, GD-05). Display state only: it is not the primary-measure
+         *     declaration, and it changes no detection or measurement, so saving it keeps a run's candidates adoptable.
+         */
+        RequestedMetric: {
+            /**
+             * Version
+             * @default 1.0.0
+             * @constant
+             */
+            version: "1.0.0";
+            /** Metric */
+            metric: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity") | ("ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release") | ("nucleus_count" | "nucleus_density_per_mm2" | "positive_count" | "positive_fraction") | ("nucleolar_area_px" | "nucleolar_area_um2" | "nucleolar_eccentricity" | "largest_nucleolus_fraction");
+            /**
+             * Region Set Id
+             * @enum {string}
+             */
+            region_set_id: "nuclei" | "nucleoli" | "nucleoplasm" | "cell";
+            /** Channel Id */
+            channel_id?: string | null;
         };
         /** ResegmentInput */
         ResegmentInput: {

@@ -7,7 +7,15 @@ const channel: ChannelDefinition = {token: "channel2", stain: null, role: "nucle
 const result: SavedResult = {revision: "r1", field: "f1", rows: [], masks: {regions: [], metadata: {mask_revision_id: "m1"}}, exclusions: []};
 function fake(handler: (path: string, options?: RequestInit) => Promise<unknown>, postHandler?: (path: string, body?: unknown) => Promise<unknown>) {
   let selection = {version: 0, entries: [{id: "f1", field_id: "f1", revision_id: "r1", exclusion_reason: null}]};
-  const request = vi.fn((path: string, options?: RequestInit) => path.endsWith("/selection") ? Promise.resolve(selection) : handler(path, options)) as unknown as Transport["request"];
+  // `region-result` answers what the three reads it replaces answer for the same revision and field (#317 A4).
+  const combined = async (path: string) => {
+    const [, revision, field] = /^\/v1\/revisions\/([^/]+)\/region-result\?field_id=(.+)$/.exec(path)!;
+    const report = await handler(`/v1/revisions/${revision}/region-measurements`);
+    const masks = await handler(`/v1/revisions/${revision}/region-masks?field_id=${field}`).catch(() => null);
+    const record = await handler(`/v1/revisions/${revision}`).catch(() => null) as {config?: object} | null;
+    return {report, masks, config: {recipe: null, ...(record?.config ?? {})}};
+  };
+  const request = vi.fn((path: string, options?: RequestInit) => path.endsWith("/selection") ? Promise.resolve(selection) : path.includes("/region-result?") ? combined(path) : handler(path, options)) as unknown as Transport["request"];
   const action = postHandler ?? (async () => ({job_id: "j1", revision_id: "r1"}));
   const post = vi.fn((path: string, body?: unknown) => {if (path.endsWith("/selection")) {const next = body as typeof selection; selection = {...next, version: next.version + 1}; return Promise.resolve(selection);} return action(path, body);}) as unknown as Transport["post"];
   return {adapter: createApiAdapter({request, post, wait: async () => {}}), request, post};
@@ -54,6 +62,26 @@ describe("real workspace transport boundaries", () => {
     expect(saved.channelProvenance).toEqual(provenance);
     await adapter.correct("w1",saved,"exclude",17,nuclearRecipe(channel));
     expect(post).toHaveBeenCalledWith("/v1/revisions/r1/region-reconfigure",expect.objectContaining({measurement:null,backgrounds,confirmed_channel_ids:["channel2"]}));
+  });
+  it("reads one field of a revision in one request, with the same result and refusals as before (#317 A4)", async () => {
+    const report = {revision_id: "r1", protocol_version: "3.0.0", field_tables: {f1: {rows: [{region_id: 1, channel_id: "channel2", area_px: 4, area_um2: null, mean: 2, median: 2, integrated: 8}]}}, field_failures: [{field_id: "f2", reason: "no_nuclei"}], exclusions: []};
+    const config = {recipe: {...nuclearRecipe(channel), region_set_id: "nucleoli"}, measurement: {version: "1.1.0", mode: "raw_intensity"}, backgrounds: {}, confirmed_channel_ids: []};
+    const request = vi.fn(async (path: string) => path.includes("field_id=f1") ? {report, masks: result.masks, config} : {report, masks: null, config}) as unknown as Transport["request"];
+    const adapter = createApiAdapter({request, wait: async () => {}});
+    expect(await adapter.readResult("r1", "f1")).toEqual({regionSet: "nucleoli", revision: "r1", field: "f1", rows: report.field_tables.f1.rows, masks: result.masks,
+      exclusions: [], protocol: "3.0.0", measurement: config.measurement, backgrounds: {}, confirmedChannelIds: []});
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("/v1/revisions/r1/region-result?field_id=f1", undefined);
+    await expect(adapter.readResult("r1", "f2")).rejects.toThrow("この視野の解析に失敗しました（no_nuclei）");
+    await expect(adapter.readResult("r1", "f3")).rejects.toThrow("この視野の測定値がありません");
+    await expect(adapter.readResult("r2", "f1")).rejects.toThrow("解析版");
+  });
+  it("reads a followed run every half second, and waits longer only to retry a lost connection", async () => {
+    const waits: Array<number | undefined> = [];let calls = 0;
+    const request = vi.fn(async () => {calls++;if (calls === 2) throw new TypeError("Failed to fetch");return {id: "run", state: calls < 4 ? "running" : "succeeded", steps: []};}) as unknown as Transport["request"];
+    const adapter = createApiAdapter({request, wait: async (ms?: number) => {waits.push(ms);}});
+    await adapter.waitWorkspaceRun("w1", "run");
+    expect(waits).toEqual([500, undefined, 500]);
   });
   it("reads a preview candidate without changing the adoption ledger", async () => {
     const {adapter,post}=fake(async path=>path.endsWith("/jobs")?[{id:"j1",state:"succeeded"}]:path.includes("region-masks")?result.masks:{revision_id:"r1",field_tables:{f1:{rows:[]}},field_failures:[],exclusions:[]});

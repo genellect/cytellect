@@ -229,7 +229,10 @@ New `/v1` endpoints (Pydantic/OpenAPI source, generated TypeScript):
 `POST /workspaces/{id}/runs`, `GET /workspaces/{id}/runs/{run_id}`,
 `POST /workspaces/{id}/runs/{run_id}/issues/{issue_id}/resolve`. Updates carry
 an expected version; stale writes return a conflict; resubmitting the same run
-request never runs twice.
+request never runs twice. A run's step reads `running` while a worker executes its job, with the time it started, and a
+finished step keeps when it started and ended ([#317](https://github.com/genellect/cytellect/issues/317) A3).
+`GET /v1/revisions/{rid}/region-result?field_id=` returns one field's report, contours and measurement settings in
+one request (A4): the workspace shows each step's candidates as the step finishes, reading the fields on screen first.
 
 Design target (an assumption, not a measured result): 1,000 fields with paged
 lists, virtual scrolling, streamed or chunked upload, worker concurrency set by
