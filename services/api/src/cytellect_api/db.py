@@ -293,6 +293,18 @@ def run_step(payload):
     return step if isinstance(step, dict) else None
 
 
+DIRECT_JOBS_WAITING = 10
+"""Queued and running jobs a direct request is refused behind (`queue_full`)."""
+
+
+def direct_jobs_waiting(conn):
+    """The queued and running jobs a direct request waits behind. A step of a workspace run is not counted: the run
+    bounds its queued steps on its own (`workspace_runs.RUN_STEPS_PER_WORKSPACE`, `RUN_STEPS_IN_ALL`), and the claim
+    keeps a slot for direct requests, so a run never refuses a correction, a statistic or a figure (#317 A1)."""
+    live = conn.execute(select(jobs.c.payload).where(jobs.c.state.in_(["queued", "running"]))).all()
+    return sum(1 for (payload,) in live if run_step(payload) is None)
+
+
 class Store:
     def __init__(self, root: Path, *, workspace_retention_mode: str = "ttl"):
         if workspace_retention_mode not in {"ttl", "manual"}:

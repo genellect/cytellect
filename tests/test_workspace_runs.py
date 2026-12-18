@@ -429,3 +429,28 @@ def test_queued_run_steps_are_bounded_and_the_rest_wait_in_field_order(tmp_path,
         conn.execute(update(jobs).where(jobs.c.id == steps[0]["job_id"]).values(state="failed", error="x"))
     assert advance_workspace_runs(store, settings)
     assert [step["state"] for step in client.get(f"{path}/{run_id}").json()["steps"]] == ["failed", "queued", "queued"]
+
+
+def test_run_steps_do_not_hold_back_the_researchers_own_requests(tmp_path):
+    """#317 A1: while a run's steps wait or run, a direct request (an analysis, a statistic, a figure) is still
+    accepted; ten direct jobs refuse the next one (`queue_full`). The run bounds its own steps (above)."""
+    from cytellect_api.db import DIRECT_JOBS_WAITING, direct_jobs_waiting
+    from cytellect_api.region_enqueue import enqueue_region_job
+    from fastapi import HTTPException
+
+    _client, app, settings, wid, _fid, _path, _body = setup(tmp_path)
+    with app.state.store.transaction() as conn:
+        for index in range(12):
+            conn.execute(jobs.insert().values(
+                id=f"step-{index}", workspace_id=wid, revision_id="r", kind="analysis",
+                state="queued" if index % 2 else "running", created=float(index), attempts=0,
+                payload={"run_step": {"run": "run", "created": 0.0, "field": index, "step": 0}}))
+        assert direct_jobs_waiting(conn) == 0
+        for _ in range(DIRECT_JOBS_WAITING):
+            enqueue_region_job(conn, settings, wid, "r")
+        assert direct_jobs_waiting(conn) == DIRECT_JOBS_WAITING
+        with pytest.raises(HTTPException) as refused:
+            enqueue_region_job(conn, settings, wid, "r")
+        assert refused.value.detail == "queue_full"
+        # A run's step is never refused by the cap of direct requests.
+        enqueue_region_job(conn, settings, wid, "r", run_step={"run": "run", "created": 0.0, "field": 12, "step": 0})

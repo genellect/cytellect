@@ -48,7 +48,20 @@ from .channel_assignments import register_channel_assignment_routes
 from .channel_gates import register_channel_gate_routes
 from .common_statistics import register_common_statistics_routes
 from .config import Settings, configure_private_tmp
-from .db import Store, digest, fields, invitations, jobs, revisions, sessions, tables, uid, workspaces
+from .db import (
+    DIRECT_JOBS_WAITING,
+    Store,
+    digest,
+    direct_jobs_waiting,
+    fields,
+    invitations,
+    jobs,
+    revisions,
+    sessions,
+    tables,
+    uid,
+    workspaces,
+)
 from .descriptive import register_descriptive_routes
 from .discussions import register_discussion_routes
 from .field_links import register_field_link_routes
@@ -192,10 +205,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             )
 
     def queue(conn, wid, rid, kind, payload):
-        count = conn.execute(
-            select(func.count()).select_from(jobs).where(jobs.c.state.in_(["queued", "running"]))
-        ).scalar_one()
-        if count >= 10:
+        # The steps of a workspace run are bounded on their own and do not hold statistics or figures back (#317 A1).
+        if direct_jobs_waiting(conn) >= DIRECT_JOBS_WAITING:
             raise HTTPException(429, "queue_full")
         jid = uid()
         conn.execute(

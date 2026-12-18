@@ -14,7 +14,7 @@ from cytellect_analysis.region_contracts import (
 )
 from cytellect_analysis.region_metadata import channel_pixel_identity
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from .channel_assignments import (
     apply_channel_assignments,
@@ -22,20 +22,20 @@ from .channel_assignments import (
     effective_assignments,
     validate_assigned_roles,
 )
-from .db import fields, jobs, revisions, uid, workspaces
+from .db import DIRECT_JOBS_WAITING, direct_jobs_waiting, fields, jobs, revisions, uid, workspaces
 from .mask_dependencies import can_rebind_compartment
 from .planning import bind_revision_plan, inherit_plan_resolution
 from .storage import read_json
 
 
 def enqueue_region_job(conn, settings, wid, rid, run_step=None):
-    """Queue an analysis job. A direct request is refused while ten jobs wait; a step of a workspace run is not
-    (#317 A1): the cap would otherwise order a run by stage instead of by field, and `advance_workspace_runs` bounds
-    queued run steps per workspace and in all (RUN_STEPS_PER_WORKSPACE, RUN_STEPS_IN_ALL). `run_step` records the step's position for the claim order."""
-    if run_step is None:
-        count = conn.execute(select(func.count()).select_from(jobs).where(jobs.c.state.in_(["queued", "running"]))).scalar_one()
-        if count >= 10:
-            raise HTTPException(429, "queue_full")
+    """Queue an analysis job. A direct request is refused while ten other direct jobs wait (`direct_jobs_waiting`); a
+    step of a workspace run is not refused and does not count (#317 A1): the cap would otherwise order a run by stage
+    instead of by field, and refuse the researcher's own requests while a run is under way. `advance_workspace_runs`
+    bounds queued run steps per workspace and in all (RUN_STEPS_PER_WORKSPACE, RUN_STEPS_IN_ALL). `run_step` records
+    the step's position for the claim order."""
+    if run_step is None and direct_jobs_waiting(conn) >= DIRECT_JOBS_WAITING:
+        raise HTTPException(429, "queue_full")
     jid = uid()
     payload = {"run_step": run_step} if run_step is not None else {}
     conn.execute(jobs.insert().values(id=jid, workspace_id=wid, revision_id=rid, kind="analysis", state="queued", payload=payload, created=time.time(), attempts=0))
