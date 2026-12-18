@@ -13,6 +13,7 @@ def version_payloads(proposal_prompt: str | None = None, discussion_prompt: str 
         DISCUSSION_PROMPT_VERSION,
         DiscussionContext,
         DiscussionResult,
+        discussion_protocol,
     )
     from cytellect_analysis.proposal_contracts import (
         PROPOSAL_PROMPT_VERSION,
@@ -25,7 +26,7 @@ def version_payloads(proposal_prompt: str | None = None, discussion_prompt: str 
     proposal = ProposalContext.model_validate({
         "protocol": context_protocol(proposal_prompt or PROPOSAL_PROMPT_VERSION),
         "goal": "Release compatibility probe", "channels": [], "field_count": 0})
-    discussion = DiscussionContext(result=DiscussionResult(
+    discussion = DiscussionContext(protocol=discussion_protocol(discussion_prompt or DISCUSSION_PROMPT_VERSION), result=DiscussionResult(
         metric="area_px", scale="difference", control="probe-control", treatment="probe-treatment",
         design="independent", test="none", n_control=0, n_treatment=0, groups=[]))
     return [{"route": "/v1/proposals", "prompt_version": proposal_prompt or PROPOSAL_PROMPT_VERSION,

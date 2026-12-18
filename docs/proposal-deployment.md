@@ -333,6 +333,18 @@ proposal keyed by the prompt version, the context and the workspace's state (`pr
 already asked the same request in the same state returns the earlier answer without a model call: evaluate the new
 text on a new workspace.
 
+The short discussion of [#317](https://github.com/genellect/cytellect/issues/317) (B9, owner decision 2026-12-18) adds
+discussion prompt `2026-12-18.1` with discussion context `result-discussion/1.2.0` (the same context as 1.1.0; the
+prompt asks for 1–3 interpretations, 1–2 limitations and 1–3 further checks of one sentence each, and the Worker asks
+once for a correction of the counts and lengths). A Worker without it answers the updated client with HTTP 400
+`prompt_version_unsupported`, so every discussion would fail: **deploy and check the Worker before the change reaches
+`main`**, as for W7 above. The new Worker keeps answering `2026-11-16.1` with context 1.1.0 and `2026-11-12.2` with
+1.0.0 for clients already distributed, refuses context 1.2.0 with any other prompt version (400 `request_invalid`, before
+admission), and routes `2026-12-18.1` to Claude when it is configured. Until it is deployed, an operator can keep an
+updated client working by setting `CYTELLECT_DISCUSSION_PROMPT_VERSION=2026-11-16.1`: the local API then sends context
+1.1.0 and the earlier, longer discussions. `doctor --proposal-version` checks the discussion route with the version and
+context the client sends.
+
 ### Required prompt-version check before distribution
 
 Run `uv run python scripts/dev.py doctor --proposal-version` from the exact client commit to distribute, with `CYTELLECT_PROPOSAL_URL` and an operator-issued device token (`CYTELLECT_PROPOSAL_TOKEN` or `CYTELLECT_PROPOSAL_TOKEN_FILE`) configured privately. The proposal/discussion prompt overrides in that environment are checked too. Compose inherits the installed package's prompt defaults instead of pinning another version in YAML. For Windows distribution add `--packaged-client`: it checks the compiled prompt defaults and refuses a preflight URL different from `cloud_account.DEFAULT_CLOUD_URL`, the connection bundled in the client. This mode checks only the AI service; it does not run normal doctor checks or contact/start the GPU. It sends validated public protocol sentinels **without Idempotency-Key**. Only HTTP 400 `request_id_required` passes: version and provider selection happened, but request admission, usage count, reservation and model calls did not. Unsupported versions, invalid context, unavailable service, authentication failures and unexpected successes fail closed. There is no retry or fallback.

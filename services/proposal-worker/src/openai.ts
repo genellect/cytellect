@@ -347,20 +347,34 @@ export async function draftProposal(settings: ModelSettings, context: unknown, p
 }
 
 /** The Responses API loop shared by every drafting route: one call and at most one repair call,
- * usage bounded by `ceiling` input tokens and `maxOutputTokens`, output accepted only when `valid`. */
+ * usage bounded by `ceiling` input tokens and `maxOutputTokens`, output accepted only when `valid`.
+ * `form`, when given, names what a valid draft misses of the requested form (counts, lengths); such a draft is asked
+ * to be corrected once, and when the correction fails or is still off, the draft received is returned as it is: the
+ * form is asked for, never a reason to refuse an answer (result discussions, plan B9). */
 export async function structuredCall(settings: ModelSettings, payload: (repair?: string) => unknown, ceiling: number,
-  valid: (value: unknown) => boolean): Promise<ModelResult & { calls: number }> {
+  valid: (value: unknown) => boolean, form?: (value: unknown) => string | null): Promise<ModelResult & { calls: number }> {
   const fetcher = settings.fetcher ?? fetch;
   let inputTokens = 0;
   let outputTokens = 0;
   let cachedInputTokens = 0;
   let usageComplete = true;
   let repair: string | undefined;
+  // A valid draft that missed the form, kept while its correction is asked for.
+  let received: unknown;
+  const kept = () => ({ draft: received, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: 2 });
   for (let call = 1; call <= 2; call += 1) {
     await settings.beforeCall?.();
-    const reply = settings.provider === "anthropic"
-      ? await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload)
-      : await openaiReply(fetcher, settings.apiKey, payload(repair));
+    let reply: Reply;
+    try {
+      reply = settings.provider === "anthropic"
+        ? await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload)
+        : await openaiReply(fetcher, settings.apiKey, payload(repair));
+    } catch (error) {
+      // The correction could not be had: the paid draft is returned, its correction's usage unknown.
+      if (received === undefined) throw error;
+      usageComplete = false;
+      return kept();
+    }
     if (!reply.usage) {
       usageComplete = false;
     } else {
@@ -370,7 +384,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
       if (reply.usage.input > ceiling || reply.usage.output > settings.maxOutputTokens) {
         // Stop repairs, but preserve a completed schema-valid draft for the relay
         // to return only after the accounting incident has been committed.
-        let usable: unknown;
+        let usable: unknown = received;
         if (reply.status === "completed") {
           try { const value = JSON.parse(reply.text()); if (valid(value)) usable = value; } catch { /* Invalid/refused output stays rejected. */ }
         }
@@ -379,6 +393,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
     }
     // An incomplete answer can consume its entire reasoning budget without JSON.
     // Repeating the same budget cannot fix it: return a classified error, no hidden retry.
+    if (reply.status !== "completed" && received !== undefined) return kept();
     if (reply.status === "incomplete") throw new ModelError("model_output_incomplete");
     if (reply.status === "refused") throw new ModelError("model_refused");
     if (reply.status !== "completed") throw new ModelError("model_unavailable");
@@ -386,11 +401,19 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
     try {
       draft = JSON.parse(reply.text());
     } catch (error) {
+      if (received !== undefined) return kept();
       if (error instanceof ModelError && error.code === "model_refused") throw error;
       repair = "output was not valid JSON";
       continue;
     }
-    if (valid(draft)) return { draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call };
+    if (valid(draft)) {
+      const missed = call === 1 && form ? form(draft) : null;
+      if (!missed) return { draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call };
+      received = draft;
+      repair = missed;
+      continue;
+    }
+    if (received !== undefined) return kept();
     repair = "output did not satisfy the registered schema";
   }
   throw new ModelError("model_output_invalid");

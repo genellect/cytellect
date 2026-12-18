@@ -2875,16 +2875,17 @@ export interface components {
         };
         /**
          * DiscussionDraft
-         * @description The three headings of the discussion (AC-04). How many points and how long is the model's choice; a draft
-         *     with no interpretation at all is not a discussion.
+         * @description The three headings of the discussion (AC-04). How many points and how long are asked for by the prompt and the
+         *     proposal service (protocol 1.2.0) and never checked here; a draft with no interpretation at all is not a
+         *     discussion.
          */
         DiscussionDraft: {
             /**
              * Protocol
-             * @default result-discussion/1.1.0
+             * @default result-discussion/1.2.0
              * @enum {string}
              */
-            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0";
+            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0" | "result-discussion/1.2.0";
             /** Implications */
             implications: string[];
             /** Alternatives */
@@ -7102,10 +7103,10 @@ export interface components {
         ValidatedDiscussion: {
             /**
              * Protocol
-             * @default result-discussion/1.1.0
+             * @default result-discussion/1.2.0
              * @enum {string}
              */
-            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0";
+            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0" | "result-discussion/1.2.0";
             /**
              * Origin
              * @default model
@@ -7116,7 +7117,7 @@ export interface components {
             context_sha256: string;
             /**
              * Prompt Version
-             * @default 2026-11-16.1
+             * @default 2026-12-18.1
              */
             prompt_version: string;
             /** Model */

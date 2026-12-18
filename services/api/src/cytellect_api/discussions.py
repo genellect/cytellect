@@ -15,7 +15,7 @@ import uuid
 from typing import Annotated
 
 from cytellect_analysis.discussion_context import DiscussionUnsupported, discussion_context
-from cytellect_analysis.discussion_contracts import DISCUSSION_PROTOCOL, ExperimentNote, ValidatedDiscussion
+from cytellect_analysis.discussion_contracts import ExperimentNote, ValidatedDiscussion, discussion_protocol
 from cytellect_analysis.discussion_validation import DiscussionRejected, context_sha256, validate_discussion
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
@@ -72,10 +72,13 @@ def _saved_result(store, job) -> dict:
     return json.loads(store.safe_path(job["result_dir"], "result.json").read_text(encoding="utf-8"))
 
 
-def _context(store, job, experiment: ExperimentNote, summary: ShownSummary | None = None):
+def _context(store, job, experiment: ExperimentNote, summary: ShownSummary | None = None, prompt_version: str | None = None):
+    """The context the prompt version sent reads: protocol 1.2.0 for the short form's prompt, 1.1.0 for an earlier one
+    an operator pins."""
     try:
         return discussion_context(_saved_result(store, job), experiment,
-                                  heading=summary.heading if summary else None, points=summary.points if summary else None)
+                                  heading=summary.heading if summary else None, points=summary.points if summary else None,
+                                  **({"protocol": discussion_protocol(prompt_version)} if prompt_version else {}))
     except (DiscussionUnsupported, ValidationError, KeyError, TypeError):
         raise HTTPException(409, "discussion_result_unsupported") from None
 
@@ -141,7 +144,7 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
         wid = job["workspace_id"]
         if body.transmission_confirmed is not True:
             raise HTTPException(428, "proposal_transmission_not_confirmed")
-        context = _context(store, job, body.experiment, body.summary)
+        context = _context(store, job, body.experiment, body.summary, settings.discussion_prompt_version)
         service = effective_settings(settings, credentials)
         try:
             if service_url(service) is None:
@@ -149,7 +152,7 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
                 raise HTTPException(503, "proposal_service_disabled")
         except ValueError:
             raise HTTPException(503, "proposal_service_misconfigured") from None
-        identity = {"context": context_sha256(context), "protocol": DISCUSSION_PROTOCOL, "job": jid,
+        identity = {"context": context_sha256(context), "protocol": context.protocol, "job": jid,
                     "model": settings.proposal_model, "prompt": settings.discussion_prompt_version,
                     "service": service.proposal_url}
         key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
