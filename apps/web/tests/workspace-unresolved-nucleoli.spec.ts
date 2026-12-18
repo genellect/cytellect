@@ -58,11 +58,15 @@ async function nucleolarWorkspace(context:BrowserContext,page:Page){
     if(path.endsWith("/review")){review=body;return json({reviewed:true});}
     if(path.endsWith("/common-statistics")){if(method==="POST"){statistics=body;posted.push(body);return json({job_id:"stats"},202);}
       return json({revision_id:"cohort",source_kind:"region-2d",analysis_kind:"region-comparison",region_comparison_version:"2.0.0",spec:statistics,comparisons:[],counts:[],warnings:["compartment_missing_rate_differs"],source_fields:[],estimates:null,compartment_missing:missing,figure:{source_files:[]}});}
-    if(path.endsWith("/region-measurements")){const rid=path.split("/")[3],fid=rid.endsWith("2")?"f2":"f1";return json({revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].map(region_id=>({region_id,channel_id:"c2",area_px:region_id*10,area_um2:null,mean:30,median:29,integrated:300}))}}});}
+    // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
+    const measured=(path:string)=>{const rid=path.split("/")[3],fid=rid.endsWith("2")?"f2":"f1";return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].map(region_id=>({region_id,channel_id:"c2",area_px:region_id*10,area_um2:null,mean:30,median:29,integrated:300}))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:[1,2].map(id=>({id,points:id===1?[[3,3],[12,3],[12,12],[3,12]]:[[18,18],[28,18],[28,28],[18,28]]})),metadata:{mask_revision_id:`mask-${rid}`}};};
+    if(path.endsWith("/region-result")){const base=path.replace(/\/region-result$/,""),rid=base.split("/")[3],config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined=revisions.find(value=>value.id===rid)?.config;
+      return json({report:measured(`${base}/region-measurements`),masks:outlined(`${base}/region-masks`),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
+    if(path.endsWith("/region-measurements"))return json(measured(path));
     // Adopted nuclei open on their nucleus table before the statistics tab is chosen (MV-07); whether that request
     // is sent before the switch depends on timing, so the fixture always answers it.
     if(path.endsWith("/nucleus-table")){const fid=url.searchParams.get("field_id")??"f1";return json(nucleusTableFixture({fieldId:fid,revision:path.split("/")[3],channels:fields[0].image_info.channels,nuclei:[1,2]}));}
-    if(path.endsWith("/region-masks")){const rid=path.split("/")[3];return json({regions:[1,2].map(id=>({id,points:id===1?[[3,3],[12,3],[12,12],[3,12]]:[[18,18],[28,18],[28,28],[18,28]]})),metadata:{mask_revision_id:`mask-${rid}`}});}
+    if(path.endsWith("/region-masks"))return json(outlined(path));
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#869fff"/></svg>'});
     const record=revisions.find(value=>path.endsWith(`/revisions/${value.id}`));if(record)return json(record);
     // A comparison saved without a workspace selection (#284 W1: the n breakdown reads it when present).

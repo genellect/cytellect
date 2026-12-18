@@ -1,27 +1,53 @@
 import {describe, expect, it} from "vitest";
 import type {WorkspaceRun} from "./api-adapter";
-import {completedFields, fieldProgress, progressLine} from "./run-progress";
+import {completedFields, fieldProgress, fieldStages, progressLine, readableSteps} from "./run-progress";
 
 type Step = WorkspaceRun["steps"][number];
 const step = (field_id: string, target: Step["target"], state: Step["state"], extra: Partial<Step> = {}): Step =>
   ({field_id, target, state, revision_id: null, job_id: null, recipe: null, error: null, ...extra});
 const labels = (id: string) => ({a9: "BBBC007-a9", f9620: "BBBC007-f9620"})[id] ?? id;
-const targets = (target: string) => ({nuclei: "核", nucleoli: "核小体"})[target] ?? target;
+const targets = (target: string) => ({nuclei: "核", nucleoli: "核小体", nucleoplasm: "核質"})[target] ?? target;
 
 describe("per-field progress of a run (#284 W8)", () => {
-  it("counts fields, not steps: two fields with nuclei and nucleoli are 2, not 4", () => {
-    const run = {state: "running" as const, steps: [step("a9", "nuclei", "succeeded"), step("a9", "nucleoli", "queued"), step("f9620", "nuclei", "pending"), step("f9620", "nucleoli", "pending")]};
+  it("counts fields, not steps, and a queued step is waiting, not detecting", () => {
+    const run = {state: "running" as const, steps: [step("a9", "nuclei", "succeeded"), step("a9", "nucleoli", "queued"), step("f9620", "nuclei", "queued"), step("f9620", "nucleoli", "pending")]};
     expect(fieldProgress(run)).toEqual({a9: "検出中", f9620: "待機"});
-    expect(progressLine(run, labels, targets)).toBe("視野 0/2 · BBBC007-a9：核小体を検出中");
+    expect(progressLine(run, labels, targets)).toBe("核 1/2 · 核小体 0/2 · 開始待ち");
   });
   it("shows candidates to review, saved fields, reused steps and failures with their dependants", () => {
     const run = {state: "failed" as const, steps: [step("a9", "nuclei", "reused"), step("a9", "nucleoli", "succeeded"),
       step("f9620", "nuclei", "failed", {error: "x"}), step("f9620", "nucleoli", "blocked")]};
     expect(fieldProgress(run)).toEqual({a9: "候補を確認", f9620: "失敗"});
-    expect(progressLine(run, labels, targets)).toBe("視野 2/2 · 失敗：1 視野");
+    expect(progressLine(run, labels, targets)).toBe("核 1/2 · 核小体 1/2 · 失敗：1 視野");
     expect(completedFields(run)).toEqual(["a9"]);
     expect(fieldProgress({...run, state: "adopted", steps: run.steps.slice(0, 2)})).toEqual({a9: "保存済み"});
     // A step waiting for its background is done computing; adoption checks the background separately.
     expect(fieldProgress({state: "succeeded", steps: [step("a9", "nuclei", "succeeded", {background_pending: true})]})).toEqual({a9: "候補を確認"});
+  });
+});
+
+describe("the step a worker executes and the stages done (#317 A3)", () => {
+  // Issue 317: the first field's nucleoli wait behind nine other fields' nuclei. The header names what runs, not the
+  // first queued step, and counts each stage, so it changes as the nuclei finish.
+  const run = {state: "running" as const, steps: [
+    step("a9", "nuclei", "succeeded"), step("a9", "nucleoli", "queued"), step("a9", "nucleoplasm", "pending"),
+    step("f9620", "nuclei", "running", {started: 20}), step("f9620", "nucleoli", "pending"), step("f9620", "nucleoplasm", "pending"),
+    step("b1", "nuclei", "running", {started: 10}), step("b1", "nucleoli", "pending"), step("b1", "nucleoplasm", "pending"),
+  ]};
+  it("counts every stage and names the step that started first", () => {
+    expect(progressLine(run, labels, targets)).toBe("核 1/3 · 核小体 0/3 · 核質 0/3 · b1：核（ほか 1）");
+    expect(progressLine({...run, steps: run.steps.filter(value => value.field_id !== "b1")}, labels, targets)).toBe("核 1/2 · 核小体 0/2 · 核質 0/2 · BBBC007-f9620：核");
+  });
+  it("says the same per field in the list and on the image", () => {
+    expect(fieldStages(run, targets)).toEqual({a9: "待機 · 核 済", f9620: "核を検出中", b1: "核を検出中"});
+    expect(fieldProgress(run)).toEqual({a9: "検出中", f9620: "検出中", b1: "検出中"});
+    // A finished or failed field is said by its state alone.
+    expect(fieldStages({steps: [step("a9", "nuclei", "succeeded"), step("b1", "nuclei", "failed")]}, targets)).toEqual({});
+  });
+  it("reads finished steps with a revision, the fields on screen first", () => {
+    const recipe = {id: "region-2d"} as unknown as Step["recipe"];
+    const finished = {steps: [step("a9", "nuclei", "succeeded", {revision_id: "r1", recipe}), step("b1", "nuclei", "reused", {revision_id: "r2", recipe}),
+      step("b1", "nucleoli", "running", {revision_id: "r3", recipe}), step("f9620", "nuclei", "succeeded")]};
+    expect(readableSteps(finished, new Set(["b1"])).map(value => value.revision_id)).toEqual(["r2", "r1"]);
   });
 });
