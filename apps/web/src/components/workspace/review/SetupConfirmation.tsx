@@ -13,7 +13,7 @@ interface Props {
   busy: boolean;
   /** Saves the choice; under a run request it then applies the answer's settings and runs it. */
   onConfirm: (choice: SetupChoice) => void;
-  /** Where each item is changed beyond the card: 染色対応 and 実験. */
+  /** Where each item is changed beyond the card: 染色対応 and 実験 (named apart from the toolbar's own buttons). */
   onPlace?: (place: "channels" | "experiment") => void;
   /** Hides the card for now (right after adding images); the experiment table still offers the suggestions. */
   onLater?: () => void;
@@ -82,8 +82,8 @@ export function SetupConfirmation({nuclear, grouping, design, run = null, busy, 
     {missing && <p role="status">{missing}</p>}
     <div className={styles.messageActions}>
       <button type="button" disabled={busy || !choice} onClick={() => choice && onConfirm(choice)}>{confirmLabel(!!run)}</button>
-      {onPlace && nuclear.length > 0 && <button type="button" disabled={busy} onClick={() => onPlace("channels")}>染色対応</button>}
-      {onPlace && grouping && <button type="button" disabled={busy} onClick={() => onPlace("experiment")}>実験</button>}
+      {onPlace && nuclear.length > 0 && <button type="button" disabled={busy} onClick={() => onPlace("channels")}>染色対応で変える</button>}
+      {onPlace && grouping && <button type="button" disabled={busy} onClick={() => onPlace("experiment")}>実験で変える</button>}
       {onLater && <button type="button" disabled={busy} onClick={onLater}>後で</button>}
     </div>
   </div>;

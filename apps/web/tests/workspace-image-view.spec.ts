@@ -477,7 +477,8 @@ test("the newest message of a long conversation and a confirmation are in view w
   // The panel opens on the newest message: its request, state and action, not the top of the earlier answer.
   await expect(newest.getByText("核の面積を測りたい",{exact:true})).toBeInViewport();
   await expect(newest.getByText("状態：失敗",{exact:true})).toBeInViewport();
-  await expect(conversation.getByText("段落 1：記録されたチャンネルと染色の説明。",{exact:true})).not.toBeInViewport();
+  // An earlier answer reads as its conclusion; the rest of it is folded under 「詳細」 (#317 B4), not spread above.
+  await expect(conversation.getByText("段落 2：記録されたチャンネルと染色の説明。",{exact:true})).toBeHidden();
   // The confirmation sits above the conversation and comes into view when it opens.
   await newest.getByRole("button",{name:"再送",exact:true}).click();
   await expect(page.getByRole("group",{name:/^AI(への再送|に送る内容)の確認$/})).toBeInViewport();

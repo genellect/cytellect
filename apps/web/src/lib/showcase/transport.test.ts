@@ -855,6 +855,12 @@ describe("figures drawn from the recorded results", () => {
     expect(calculationBody("/v1/workspaces/w/selection", "{\"plot\":1}")).toBe("{\"plot\":1}");
   });
 
+  it("matches a recorded run whatever order its fields are sent in (#317 A2)", () => {
+    const run = (field_ids: string[]) => calculationBody("/v1/workspaces/w/runs", JSON.stringify({request_id: "*", target: "nucleoli", field_ids}));
+    expect(journalBodyMatches(run(["a", "b", "c"]), run(["c", "a", "b"]))).toBe(true);
+    expect(journalBodyMatches(run(["a", "b", "c"]), run(["a", "b"]))).toBe(false);
+  });
+
   it("calculates from the tour and shows the result with the figure drawn for it", async () => {
     const subject = figures();
     const accepted = await subject.fetch(`/v1/revisions/${R}/common-statistics`, {method: "POST", body: JSON.stringify({mode: "m", plot: base})});

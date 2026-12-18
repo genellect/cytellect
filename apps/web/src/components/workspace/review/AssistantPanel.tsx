@@ -67,8 +67,9 @@ interface Props {
   /** The one confirmation under an answer (#317 B1, B2), or null when nothing is left to confirm or the answer does
    * not offer it. When shown, its 「確認して実行」 or 「確認して適用」 is the answer's action. */
   confirmation?: (id: string) => ReactNode | null;
-  /** The text of the request being sent, while it is sent (#317 A6): shown with the seconds since it was sent. */
-  sending?: string | null;
+  /** The request being sent, while it is sent (#317 A6), shown with the seconds since it was sent: a new request as its
+   * own line, a resend on the message it sends again (`message`). */
+  sending?: {text: string; message: string | null} | null;
 }
 
 /** An answer as the screen orders it (#317 B4): its first paragraph is the conclusion, the rest the details. Only
@@ -148,9 +149,10 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
         const {conclusion, details} = answerParts(message.reply);
         // Request → conclusion → target → confirmation → actions → 詳細 (#317 B4). With the confirmation shown, its
         // button is the answer's action, and it names the target itself.
-        return <li key={message.id} data-message={message.id} className={styles.message} data-state={message.state}>
+        const resending = sending?.message === message.id;
+        return <li key={message.id} data-message={message.id} className={styles.message} data-state={resending ? "pending" : message.state}>
           <p className={styles.userMessage}>{message.text || "画像からの解析案"}</p>
-          <p className={styles.messageState}>状態：{messageState(message)}</p>
+          {resending ? <Waiting/> : <p className={styles.messageState}>状態：{messageState(message)}</p>}
           {conclusion && <p className={styles.conclusion}>{conclusion}</p>}
           {reasons.length > 0 && <ul className={styles.messageReasons} aria-label={message.applicable === false ? "適用できない理由" : "失敗の理由"}>
             {reasons.map((reason, index) => <li key={index}>
@@ -192,8 +194,8 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
           </details>}
         </li>;
       })}
-      {sending !== null && <li className={styles.message} data-state="pending">
-        <p className={styles.userMessage}>{sending || "画像からの解析案"}</p>
+      {sending && !(sending.message && messages.some(message => message.id === sending.message)) && <li className={styles.message} data-state="pending">
+        <p className={styles.userMessage}>{sending.text || "画像からの解析案"}</p>
         <Waiting/>
       </li>}
     </ol>

@@ -81,6 +81,14 @@ export function journalBodyMatches(recorded: string | null, actual: string | nul
  * `figures.json`: a recorded calculation answers whatever figure the request names. */
 const CALCULATION = /\/(?:descriptive|common-statistics)$/;
 export function calculationBody(path: string, text: string | null): string | null {
+  if (text !== null && RUNS.test(path)) {
+    // A run's fields are sent with those on screen first (#317 A2); the recorded run is the same set of fields.
+    try {
+      const value = JSON.parse(text) as {field_ids?: unknown};
+      if (value && Array.isArray(value.field_ids)) return JSON.stringify({...value, field_ids: [...value.field_ids].map(String).sort()});
+    } catch {return text;}
+    return text;
+  }
   if (text === null || !CALCULATION.test(path)) return text;
   try {
     const value = JSON.parse(text) as unknown;

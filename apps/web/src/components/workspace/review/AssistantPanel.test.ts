@@ -131,9 +131,16 @@ describe("an answer reads conclusion first (#317 B4, A6)", () => {
     expect(html).toMatch(/<details aria-label="選択した視野の情報"[^>]*><summary>視野：A01 · 核染色：Hoechst<\/summary>/);
   });
   it("shows the request being sent with the seconds since it was sent", () => {
-    const html = renderToStaticMarkup(createElement(AssistantPanel, {...base, sending: "全視野で測って"}));
+    const html = renderToStaticMarkup(createElement(AssistantPanel, {...base, sending: {text: "全視野で測って", message: null}}));
     expect(html).toContain("全視野で測って");
     expect(html).toContain("状態：送信中 · 0 秒");
+    // A resend counts on the message it sends again, not on a second line with the same request.
+    const failed = {id: "m1", field_id: "f1", created: 1, text: "核の面積を測りたい", state: "failed" as const, reply: null, applicable: null,
+      reasons: ["proposal_service_unavailable"], stage: null, effect: "none" as const};
+    const resent = renderToStaticMarkup(createElement(AssistantPanel, {...base, messages: [failed], sending: {text: failed.text, message: "m1"}}));
+    expect(resent.match(/核の面積を測りたい/g)).toHaveLength(1);
+    expect(resent).toContain('data-state="pending"');
+    expect(resent).toContain("状態：送信中 · 0 秒");
     expect(waitingText(12.7)).toBe("状態：送信中 · 12 秒");
     expect(waitingText(-1)).toBe("状態：送信中 · 0 秒");
   });

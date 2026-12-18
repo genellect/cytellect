@@ -41,7 +41,7 @@ describe("the requested measure on the region table and the image (#317 B6)", ()
   const row = {region_id: 7, channel_id: "c2", area_px: 40, area_um2: null, mean: 12.5, median: 12, integrated: 500};
   it("lists the requested column first", () => {
     const page = renderToStaticMarkup(createElement(MeasurementTable, {rows: [row], onSelect: () => undefined, first: "integrated"}));
-    expect(page.match(/<th[^>]*>([^<]*)<\/th>/g)!.map(cell => cell.replace(/<[^>]+>/g, ""))).toEqual(["番号", "積算輝度", "面積 / px²", "平均輝度"]);
+    expect([...page.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map(cell => cell[1])).toEqual(["番号", "積算輝度", "面積 / px²", "平均輝度"]);
   });
   it("writes the selected region's value beside it and says what it is", () => {
     const page = renderToStaticMarkup(createElement(ReviewImageCanvas, {src: "blob:x", width: 20, height: 20, label: "A01", selected: 7, onSelect: () => undefined,
