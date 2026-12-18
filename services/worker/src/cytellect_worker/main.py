@@ -392,17 +392,53 @@ def run_export(store, job, output):
     return output
 
 
-def process_one(store, settings):
+def process_one(store, settings, session=None, capacity=1):
+    """Advance the workspace runs, then run one job if fewer than `capacity` are running. With a session, the job
+    runs in that analysis session (#317 A1); without one, in a new child process, as before."""
     from cytellect_api.workspace_runs import advance_workspace_runs
 
     from .supervision import execute
     advanced = advance_workspace_runs(store, settings)
-    job = store.claim()
+    job = store.claim(capacity)
     if job is None:
         return advanced
-    execute(store, settings, job)
+    execute(store, settings, job, session)
     advance_workspace_runs(store, settings)
     return True
+
+
+def start_slots(store, settings, stopped, poll_seconds=0.25):
+    """Run `settings.worker_concurrency` slots, each with its own analysis session (#317 A1, requirement SP-05).
+
+    Each slot claims a job when one waits and fewer than the configured number run (Store.claim), so jobs of several
+    fields run at once and other jobs go first. A slot's unexpected error stops every slot: the caller re-raises it,
+    as the single loop did. Returns the threads and the list that receives an error.
+    """
+    import threading
+
+    from .supervision import AnalysisSession
+
+    capacity = settings.worker_concurrency
+    failures = []
+
+    def slot():
+        session = AnalysisSession()
+        try:
+            # The session imports the analysis code now, so the first job does not wait for it.
+            session.start()
+            while not stopped.is_set():
+                if not process_one(store, settings, session, capacity):
+                    stopped.wait(poll_seconds)
+        except BaseException as error:
+            failures.append(error)
+            stopped.set()
+        finally:
+            session.stop()
+
+    threads = [threading.Thread(target=slot, daemon=True, name=f"cytellect-slot-{index}") for index in range(capacity)]
+    for thread in threads:
+        thread.start()
+    return threads, failures
 
 
 def cleanup(store):
@@ -473,19 +509,30 @@ def cleanup(store):
 
 
 def main():
+    import threading
+
     parser = argparse.ArgumentParser(prog="cytellect-worker")
     parser.add_argument("--once", action="store_true")
-    parser.add_argument("--poll-seconds", type=float, default=2)
+    parser.add_argument("--poll-seconds", type=float, default=0.25)
     args = parser.parse_args()
     settings = Settings.from_env()
     store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
-    while True:
+    if args.once:
         cleanup(store)
-        worked = process_one(store, settings)
-        if args.once:
-            return
-        if not worked:
-            time.sleep(max(args.poll_seconds, 0.1))
+        process_one(store, settings)
+        return
+    stopped = threading.Event()
+    threads, failures = start_slots(store, settings, stopped, max(args.poll_seconds, 0.05))
+    try:
+        while not stopped.is_set():
+            cleanup(store)
+            stopped.wait(2)
+    finally:
+        stopped.set()
+        for thread in threads:
+            thread.join(timeout=30)
+    if failures:
+        raise failures[0]
 
 
 if __name__ == "__main__":

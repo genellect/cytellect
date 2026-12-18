@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -299,3 +300,129 @@ def test_real_public_hoechst_exactly_matches_old_nuclear_command(tmp_path, param
     assert info["operation"] == "nuclear-only" and info["headless"] is True
     assert info["model_sha256"] == "b0eb820e455db0ec8326d3b6f456a1b2d4aff8d7dd818a71481f8041958309e3"
     assert not (tmp_path / "new" / "nucleoli.tif").exists()
+
+
+FAKE_BRIDGE = """
+import json, os, pathlib, sys
+assert sys.argv[-1] == "--session"
+for line in sys.stdin:
+    request = pathlib.Path(line.strip())
+    body = json.loads(request.read_text())
+    if body.get("fail"):
+        print("error", flush=True)
+        break
+    (request.parent / "answered").write_text(str(os.getpid()))
+    print("ok", flush=True)
+"""
+
+
+def fake_session(tmp_path, monkeypatch, **options):
+    script = tmp_path / "fake_bridge.py"
+    script.write_text(FAKE_BRIDGE)
+    monkeypatch.setattr(engine, "_java_command", lambda *args: [sys.executable, str(script)])
+    return engine.BridgeSession(tmp_path / "runs", **options)
+
+
+def request(tmp_path, name, **body):
+    folder = tmp_path / name
+    folder.mkdir()
+    (folder / "request.json").write_text(json.dumps(body))
+    return folder / "request.json"
+
+
+LAUNCH = (Path("runtime"), Path("java"), Path("classes"), {}, [])
+
+
+def test_bridge_session_answers_successive_requests_in_one_jvm(tmp_path, monkeypatch):
+    session = fake_session(tmp_path, monkeypatch)
+    try:
+        for name in ("a", "b", "c"):
+            session.run(request(tmp_path, name), LAUNCH, 30)
+        pids = {(tmp_path / name / "answered").read_text() for name in ("a", "b", "c")}
+        assert len(pids) == 1 and session.running
+    finally:
+        session.close()
+    assert not session.running
+
+
+def test_bridge_session_failure_ends_the_jvm_and_the_next_request_starts_a_new_one(tmp_path, monkeypatch):
+    session = fake_session(tmp_path, monkeypatch)
+    try:
+        session.run(request(tmp_path, "a"), LAUNCH, 30)
+        with pytest.raises(engine.EngineUnavailable, match="fiji_execution_failed"):
+            session.run(request(tmp_path, "b", fail=True), LAUNCH, 30)
+        assert not session.running
+        session.run(request(tmp_path, "c"), LAUNCH, 30)
+        assert (tmp_path / "a" / "answered").read_text() != (tmp_path / "c" / "answered").read_text()
+    finally:
+        session.close()
+
+
+def test_bridge_session_timeout_and_limits_restart_the_jvm(tmp_path, monkeypatch):
+    script = tmp_path / "slow.py"
+    script.write_text("import sys, time\nsys.stdin.readline()\ntime.sleep(30)\n")
+    monkeypatch.setattr(engine, "_java_command", lambda *args: [sys.executable, str(script)])
+    slow = engine.BridgeSession(tmp_path / "runs")
+    with pytest.raises(engine.EngineUnavailable, match="fiji_timeout"):
+        slow.run(request(tmp_path, "slow"), LAUNCH, 0.5)
+    assert not slow.running
+    session = fake_session(tmp_path, monkeypatch, max_requests=2, idle_seconds=0)
+    try:
+        for name in ("a", "b", "c"):
+            session.run(request(tmp_path, name), LAUNCH, 30)
+        assert (tmp_path / "b" / "answered").read_text() != (tmp_path / "c" / "answered").read_text()
+        session.close_if_idle()
+        assert not session.running
+    finally:
+        session.close()
+
+
+def test_bridge_is_compiled_once_per_version_into_the_cache(tmp_path, monkeypatch):
+    compiled = []
+
+    def compile_bridge(runtime, java, assets, target, env):
+        target.mkdir()  # as compile_fiji_bridge: the parent must exist
+        (target / "CytellectEngine.class").write_bytes(b"class")
+        compiled.append(target)
+
+    monkeypatch.setattr(engine, "compile_fiji_bridge", compile_bridge)
+    engine.configure_bridge_cache(tmp_path / "cache")
+    try:
+        first = engine._compiled_bridge(Path("runtime"), Path("java"), engine._assets(), tmp_path / "out1", {})
+        second = engine._compiled_bridge(Path("runtime"), Path("java"), engine._assets(), tmp_path / "out2", {})
+        assert first == second and len(compiled) == 1 and (first / "CytellectEngine.class").is_file()
+        assert first.parent == tmp_path / "cache" and not list((tmp_path / "cache").glob(".compile-*"))
+        other = engine._compiled_bridge(Path("runtime"), Path("other-java"), engine._assets(), tmp_path / "out3", {})
+        assert other != first and len(compiled) == 2
+    finally:
+        engine.configure_bridge_cache(None)
+    (tmp_path / "out4").mkdir()  # detect_nuclei creates its output before the bridge runs
+    assert engine._compiled_bridge(Path("runtime"), Path("java"), engine._assets(), tmp_path / "out4", {}) == \
+        tmp_path / "out4" / "classes"
+
+
+@pytest.mark.fiji
+def test_real_bridge_session_matches_one_shot_runs_on_public_images(tmp_path):
+    """A session's labels equal a fresh JVM's for different public images in a row (#317 A1, SP-02)."""
+    executable = os.environ.get("CYTELLECT_FIJI_EXECUTABLE")
+    if not executable:
+        pytest.skip("Actual Fiji not configured; the bridge session has NOT passed")
+    root = Path(__file__).resolve().parents[1]
+    images = [tifffile.imread(root / f"fixtures/public/bbbc013/{name}-dapi.tif") for name in ("A01", "A06", "A12")]
+    images.append(np.ascontiguousarray(images[0][100:420, 60:380]))
+    expected = []
+    for index, image in enumerate(images):
+        labels, _ = engine.detect_nuclei(image, NuclearDetectorSpec(), tmp_path / f"one-shot-{index}", executable,
+                                         scratch_root=tmp_path)
+        expected.append(labels)
+    session = engine.enable_bridge_session(tmp_path / "runs")
+    try:
+        for index, image in enumerate(images):
+            labels, info = engine.detect_nuclei(image, NuclearDetectorSpec(), tmp_path / f"session-{index}",
+                                                executable, scratch_root=tmp_path)
+            np.testing.assert_array_equal(labels, expected[index])
+            assert labels.max() > 0 and info["model"] == NuclearDetectorSpec().model
+        assert session.running
+    finally:
+        engine.close_bridge_session()
+    assert not session.running

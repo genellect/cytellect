@@ -1,9 +1,11 @@
 """Bounded child execution with durable lease fencing and sanitized diagnostics."""
 
 import os
+import queue
 import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import asdict
 
@@ -71,7 +73,82 @@ def _stop_attempt_processes(process, observed):
     return True
 
 
-def execute(store, settings, job):
+class AnalysisSession:
+    """One analysis child kept for the successive jobs of one workspace (#317 A1, requirement SP-01).
+
+    The child imports the analysis code, verifies the Fiji runtime and starts its JVM once instead of for every job.
+    Every job keeps its own attempt directory, descriptor, status file, lease and heartbeat, and the same time and
+    memory limits as a one-shot child (`execute`). A job that fails, times out, exceeds memory, loses its lease or
+    is cancelled stops the session's whole process tree, as a one-shot child is stopped; the next job starts a new
+    session. A session serves one workspace: a job of another workspace starts a new one. One session per worker
+    thread.
+    """
+
+    MAX_JOBS = 200
+
+    def __init__(self):
+        self.process = None
+        self.observed = {}
+        self.workspace = None
+        self.jobs = 0
+        self._answers = None
+
+    def start(self):
+        process = subprocess.Popen(
+            [sys.executable, *interpreter_flags(), "-m", "cytellect_worker.child", "--session",
+             str(psutil.Process().pid)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
+            start_new_session=sys.platform != "win32",
+        )
+        answers = queue.Queue()
+
+        def read():
+            for line in process.stdout:
+                answers.put(line.strip())
+            answers.put(None)
+
+        threading.Thread(target=read, daemon=True).start()
+        self.process, self._answers, self.observed, self.jobs, self.workspace = process, answers, {}, 0, None
+
+    def submit(self, workspace_id, descriptor):
+        if self.process is not None and (self.process.poll() is not None or self.jobs >= self.MAX_JOBS
+                                         or self.workspace not in (None, workspace_id)):
+            self.stop()
+        if self.process is None:
+            self.start()
+        self.workspace = workspace_id
+        self.jobs += 1
+        # Only processes that are still running are watched; a finished JVM's entry is dropped.
+        self.observed = {pid: child for pid, child in self.observed.items() if child.is_running()}
+        self.process.stdin.write(str(descriptor) + "\n")
+        self.process.stdin.flush()
+
+    def answer(self):
+        """The session's answer to the job it runs: "done", None at its end, or "" while it works."""
+        try:
+            return self._answers.get_nowait()
+        except queue.Empty:
+            return ""
+
+    def stop(self):
+        process, self.process = self.process, None
+        if process is None:
+            return True
+        try:
+            if process.stdin is not None:
+                process.stdin.close()
+        except OSError:
+            pass
+        return _stop_attempt_processes(process, self.observed)
+
+
+def execute(store, settings, job, session=None):
     # Every attempt owns a distinct directory; a stale attempt cannot delete a successor.
     attempt = store.safe_path("runs", job["lease"])
     descriptor = attempt / "request.json"
@@ -81,6 +158,7 @@ def execute(store, settings, job):
     relative = None
     committed = False
     stopped = True
+    answered = None
     try:
         with store.transaction() as conn:
             conn.execute(attempts.insert().values(
@@ -90,18 +168,31 @@ def execute(store, settings, job):
         configuration = asdict(settings)
         configuration["data_dir"] = str(settings.data_dir)
         write_json(descriptor, {"settings": configuration, "job": job})
-        process = subprocess.Popen(
-            [sys.executable, *interpreter_flags(), "-m", "cytellect_worker.child", str(descriptor),
-             str(psutil.Process().pid)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
-            start_new_session=sys.platform != "win32",
-        )
+        if session is None:
+            process = subprocess.Popen(
+                [sys.executable, *interpreter_flags(), "-m", "cytellect_worker.child", str(descriptor),
+                 str(psutil.Process().pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
+                start_new_session=sys.platform != "win32",
+            )
+        else:
+            session.submit(job["workspace_id"], descriptor)
+            process, observed = session.process, session.observed
+
+        def running():
+            nonlocal answered
+            if session is not None and answered is None:
+                answer = session.answer()
+                if answer != "":
+                    answered = answer
+            return process.poll() is None and (session is None or answered is None)
+
         started = time.monotonic()
         heartbeat = 0.0
-        while process.poll() is None:
+        while running():
             now = time.monotonic()
             if now - heartbeat >= 1:
                 if not store.heartbeat(job):
@@ -136,7 +227,8 @@ def execute(store, settings, job):
             error = (child_error if isinstance(child_error, str) and child_error in ERROR_CODES | SAFE_ERRORS
                      else "worker_process_failed") if child_error is not None else None
             output = attempt / "output"
-            if not error and (process.returncode != 0 or not output.is_dir()):
+            ended = process.returncode != 0 if session is None else answered != "done"
+            if not error and (ended or not output.is_dir()):
                 error = "worker_process_failed"
             if not error:
                 relative = store.relative_path(output)
@@ -146,9 +238,15 @@ def execute(store, settings, job):
     finally:
         try:
             if process is not None:
-                if process.poll() is None and error is None:
-                    error = "job_cancelled_or_lease_lost"
-                stopped = _stop_attempt_processes(process, observed)
+                if session is None:
+                    if process.poll() is None and error is None:
+                        error = "job_cancelled_or_lease_lost"
+                    stopped = _stop_attempt_processes(process, observed)
+                elif error is not None or answered != "done":
+                    # Only a job the session answered and that succeeded keeps the session for the next job.
+                    if error is None:
+                        error = "job_cancelled_or_lease_lost"
+                    stopped = session.stop()
         except Exception:
             stopped = False
             error = "worker_process_stop_failed"

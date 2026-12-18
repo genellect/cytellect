@@ -321,14 +321,16 @@ def advance_workspace_runs(store, settings):
                                 "exclusions": existing["config"].get("exclusions", []),
                             }
                         )
-                    submitted = enqueue_region(store, settings, wid, request, conn=conn, activate=False)
+                    fields_in_order = list(dict.fromkeys(value["field_id"] for value in steps))
+                    position = {"run": run["id"], "created": run["created"],
+                                "field": fields_in_order.index(step["field_id"]), "step": len(preceding)}
+                    submitted = enqueue_region(store, settings, wid, request, conn=conn, activate=False,
+                                               run_step=position)
                     step.update(
                         state="queued", **submitted, recipe=request.recipe.model_dump(mode="json"), error=None
                     )
                     changed = True
                 except HTTPException as error:
-                    if error.status_code == 429:
-                        continue
                     step.update(state="failed", error=str(error.detail))
                     changed = True
                 except ValueError as error:

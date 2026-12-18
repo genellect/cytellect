@@ -287,6 +287,12 @@ def recorded_retention_mode(root: Path) -> str | None:
     return row[0] if row else None
 
 
+def run_step(payload):
+    """The position of a workspace run's step that a job executes, or None for any other job."""
+    step = payload.get("run_step") if isinstance(payload, dict) else None
+    return step if isinstance(step, dict) else None
+
+
 class Store:
     def __init__(self, root: Path, *, workspace_retention_mode: str = "ttl"):
         if workspace_retention_mode not in {"ttl", "manual"}:
@@ -404,7 +410,14 @@ class Store:
             )
         return token
 
-    def claim(self):
+    def claim(self, capacity=1):
+        """Lease the next queued job when fewer than `capacity` jobs are live across all worker processes.
+
+        Order (#317 A1, A2): a job that is not a step of a workspace run (statistics, figures, a correction, a single
+        field) comes first, in creation order, so it does not wait behind a batch. Run steps follow by run, then by the
+        field's position and the step's position in the run, so one field's nuclei, nucleoli and nucleoplasm finish
+        before the next field starts. With three or more slots, run steps leave one slot for other jobs.
+        """
         now = time.time()
         with self.transaction() as c:
             expired = (
@@ -425,12 +438,15 @@ class Store:
                     c.execute(
                         update(revisions).where(revisions.c.id == job["revision_id"]).values(state="failed")
                     )
-            # Exactly one live scientific task across multiple accidental worker processes.
-            if c.execute(
-                select(jobs.c.id).where(jobs.c.lease_until > now, jobs.c.state.in_(["running", "cancelled"]))
-            ).first():
+            # At most `capacity` live scientific tasks across multiple accidental worker processes.
+            live = c.execute(
+                select(jobs.c.payload).where(jobs.c.lease_until > now, jobs.c.state.in_(["running", "cancelled"]))
+            ).all()
+            if len(live) >= capacity:
                 return None
-            job = (
+            run_slots = capacity - 1 if capacity >= 3 else capacity
+            steps_full = sum(1 for (payload,) in live if run_step(payload)) >= run_slots
+            queued = (
                 c.execute(
                     select(jobs)
                     .join(workspaces, jobs.c.workspace_id == workspaces.c.id)
@@ -438,13 +454,21 @@ class Store:
                         jobs.c.state == "queued", workspaces.c.deleted.is_(False), ~self.workspace_expired_filter(now)
                     )
                     .order_by(jobs.c.created)
-                    .limit(1)
                 )
                 .mappings()
-                .first()
+                .all()
             )
-            if job is None:
+            candidates = [job for job in queued if not (steps_full and run_step(job["payload"]))]
+            if not candidates:
                 return None
+
+            def order(job):
+                step = run_step(job["payload"])
+                if step is None:
+                    return (0, job["created"], 0, 0)
+                return (1, step["created"], step["field"], step["step"])
+
+            job = min(candidates, key=order)
             lease = uid()
             c.execute(
                 update(jobs)

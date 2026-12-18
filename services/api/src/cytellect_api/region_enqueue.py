@@ -28,12 +28,17 @@ from .planning import bind_revision_plan, inherit_plan_resolution
 from .storage import read_json
 
 
-def enqueue_region_job(conn, settings, wid, rid):
-    count = conn.execute(select(func.count()).select_from(jobs).where(jobs.c.state.in_(["queued", "running"]))).scalar_one()
-    if count >= 10:
-        raise HTTPException(429, "queue_full")
+def enqueue_region_job(conn, settings, wid, rid, run_step=None):
+    """Queue an analysis job. A direct request is refused while ten jobs wait; a step of a workspace run is not
+    (#317 A1): a run holds at most 100 fields and is queued step by step, and the cap otherwise orders a run by
+    stage instead of by field. `run_step` records the step's position for the claim order."""
+    if run_step is None:
+        count = conn.execute(select(func.count()).select_from(jobs).where(jobs.c.state.in_(["queued", "running"]))).scalar_one()
+        if count >= 10:
+            raise HTTPException(429, "queue_full")
     jid = uid()
-    conn.execute(jobs.insert().values(id=jid, workspace_id=wid, revision_id=rid, kind="analysis", state="queued", payload={}, created=time.time(), attempts=0))
+    payload = {"run_step": run_step} if run_step is not None else {}
+    conn.execute(jobs.insert().values(id=jid, workspace_id=wid, revision_id=rid, kind="analysis", state="queued", payload=payload, created=time.time(), attempts=0))
     if settings.workspace_retention_mode == "ttl":
         conn.execute(update(workspaces).where(workspaces.c.id == wid).values(expires=time.time() + settings.retention_seconds))
     return jid
@@ -97,7 +102,7 @@ def validate_region_request(store, body, selected, reused_masks=()):
         for bg in backgrounds.values():
             polygon_mask(info.shape, bg.polygon)
 
-def enqueue_region(store, settings, wid, body, *, conn=None, activate=True):
+def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_step=None):
     workspace_record = store.one(workspaces, id=wid)
     if not store.workspace_is_live(workspace_record):
         raise HTTPException(404, "workspace_not_found")
@@ -191,7 +196,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True):
         w = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
         if activate and parent is not None and w["active_revision"] != parent["id"]:
             raise HTTPException(409, "stale_revision")
-        jid = enqueue_region_job(conn, settings, wid, rid)
+        jid = enqueue_region_job(conn, settings, wid, rid, run_step)
         conn.execute(revisions.insert().values(id=rid, workspace_id=wid, parent_id=w["active_revision"],
                      config=config, state="queued", reviewed=False, created=time.time()))
         if activate:
