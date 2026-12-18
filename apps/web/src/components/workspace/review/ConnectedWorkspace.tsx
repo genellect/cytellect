@@ -35,7 +35,10 @@ import type {RegionClassification} from "./ReviewImageCanvas";
 import type {NucleusTableGate} from "./nucleus-table-model";
 import {NextStep,TableHeading,type ColorView,type NextAction} from "./ColorView";
 import {UnfinishedImports} from "./UnfinishedImports";
-import {AssistantPanel} from "./AssistantPanel";
+import {AssistantPanel,targetValue} from "./AssistantPanel";
+import {SetupConfirmation,confirmationNeeded} from "./SetupConfirmation";
+import {groupingItem,nuclearItems,type SetupChoice,type SetupField} from "@/lib/workspace/setup-confirmation";
+import {fitComposer} from "./composer";
 import {EmptyStart} from "./EmptyStart";
 import {IntakeList} from "./IntakeList";
 import {additions,createIntakeList,listedFields} from "@/lib/workspace/intake-list";
@@ -159,7 +162,12 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // Several stains open as a colour merge; choosing one stain shows it alone.
   const [composite,setComposite]=useState(true);
   const ai=panelState.view==="ai",panel=panelState.view==="settings";
+  // The request being sent (#317 A6), and the confirmation put off for now right after adding images (#317 B1).
+  const [sending,setSending]=useState<string|null>(null),[setupLater,setSetupLater]=useState(false);
+  // The input grows with the text from one to six lines (#317 B5).
+  const composer=useRef<HTMLTextAreaElement>(null);
   const [instruction,setInstruction]=useState(""),[assignments,setAssignments]=useState(false),[editing,setEditing]=useState(false),[search,setSearch]=useState(""),[returnMode,setReturnMode]=useState<Mode|null>(null);
+  useEffect(()=>{if(composer.current)fitComposer(composer.current);},[instruction]);
   const sourceReturn=useRef<{mode:Mode;field:string;channel:string;target:ReviewTarget;metric:string;region:number|undefined;historical:Historical|null}|null>(null);
   const [localError,setLocalError]=useState(""),[viewport,setViewport]=useState<Record<string,ReviewImageViewport|null>>({});
   // While the local service is unreachable, its session ended or the origin is wrong, ConnectionNotice speaks instead (#284 W9).
@@ -404,6 +412,7 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
     // reached the API, or one waiting for the resend confirmation, keeps what was typed.
     const known=new Set(r.messages.map(item=>item.id));
     const kept=()=>{if(r.getSnapshot().messages.some(item=>!known.has(item.id)||item.id===message))setInstruction(current=>current===value?"":current);};
+    setSending(value);
     await act(()=>r.requestProposal(value,field?.id,retry,message).then(kept).catch(error=>{
       if(error instanceof ApiError&&error.code==="proposal_explicit_retry_required"){r.dismissError();setRetryPending({value,message,retry:true,answered:false});return;}
       kept();
@@ -414,7 +423,7 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
       // reached the API leaves an earlier failure under the message, and is reported above.
       const codes=error instanceof ApiError?[error.code,...(error.reasons??[])]:[];
       if(recorded?.state==="failed"&&recorded.reasons.some(reason=>codes.includes(reason))){r.dismissError();return;}
-      throw error;}));
+      throw error;})).finally(()=>setSending(null));
   }
   // The message whose settings were applied offers the undo, also when a field then failed (the failure is reported after).
   const applied=(id:string)=>{if(r.getSnapshot().messages.find(item=>item.id===id)?.effect!=="none")setAppliedMessage(id);};
@@ -619,6 +628,35 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
   // The saved rows and last outcome of W1 belong to the same list (W5 change 6).
   // Notes on registered fields (a stain one field has and another lacks) are not images that failed: listed apart.
   const intakeNotes=r.importIssues.length>0;
+  // The one confirmation (#317 B1, B2): what is still unconfirmed among the nuclear stain, the runs and groups and the
+  // control group. The same card stands right after adding images and under an AI answer; once saved it is not shown.
+  const setupFields:SetupField[]=fields.map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],
+    nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference"}));
+  const setupGrouping=demo||r.loading?null:groupingItem(experiment,setupFields,r.assignmentSuggestions);
+  const setupNuclear=demo||r.loading?[]:nuclearItems(setupFields);
+  const confirmAndThen=(choice:SetupChoice,then?:()=>Promise<unknown>)=>void act(async()=>{await r.confirmSetup(choice);if(then)await then();});
+  /** The confirmation under the latest answer: with 「確認して実行」 under a run request that could run once confirmed,
+   * with 「確認して適用」 under a settings request (it then applies the settings) or an answer with run and group
+   * suggestions or a nuclear stain to confirm. */
+  function answerSetup(id:string){
+    if(demo||r.loading||id!==r.messages.at(-1)?.id)return null;
+    const message=r.messages.find(value=>value.id===id),view=r.answerOf(id);
+    if(!message||!view||message.effect!=="none"||message.applicable===false)return null;
+    const pending=r.confirmationOf(id,field?.id).map(value=>value.channel);
+    const nuclear=nuclearItems(setupFields,pending.length?{fieldId:r.confirmationField(id,field?.id)??"",channels:pending}:undefined);
+    if(!confirmationNeeded(nuclear,setupGrouping))return null;
+    const targets=r.runTargets(id,field?.id);
+    if(view.intent==="run"&&targets&&r.canRunAfterConfirmation(id,field?.id))return {nuclear,run:{target:targetValue(targets),metric:view.metric},then:()=>r.runAnswer(id,field?.id).finally(()=>applied(id))};
+    if(view.intent!=="answer"&&r.canApplyAfterConfirmation(id))return {nuclear,run:null,then:()=>r.applyAnswer(id,false,field?.id).finally(()=>applied(id))};
+    return view.assignments>0||pending.length?{nuclear,run:null,then:undefined}:null;
+  }
+  const confirmationFor=(id:string)=>{const setup=answerSetup(id);if(!setup)return null;
+    return <SetupConfirmation key={id} nuclear={setup.nuclear} grouping={setupGrouping} design={experiment} run={setup.run} busy={busy}
+      onConfirm={choice=>confirmAndThen(choice,setup.then)} onPlace={placeOf}/>;};
+  const latest=r.messages.at(-1);
+  const stageConfirmation=!demo&&!setupLater&&!(ai&&latest&&answerSetup(latest.id))&&confirmationNeeded(setupNuclear,setupGrouping)
+    ?<div className={styles.stageConfirmation}><SetupConfirmation key="stage" nuclear={setupNuclear} grouping={setupGrouping} design={experiment} busy={busy}
+      onConfirm={choice=>confirmAndThen(choice)} onPlace={placeOf} onLater={()=>setSetupLater(true)}/></div>:null;
   const intakeSaved=r.intakeRows.length+(r.intake?r.intake.held.length+r.intake.duplicates.length+r.intake.skipped.length+r.intake.rejected.filter(item=>!item.entry).length:0)>0;
   const intakeView=<IntakeList items={intakeItems} registered={r.registeredFacts().fields} busy={busy} targetLabel={targetLabel}
     onAdd={addListed} onMore={()=>chooseFiles()} onUndoLast={()=>intakeList.undoLast()} onRemove={ids=>intakeList.clear(ids)}
@@ -659,6 +697,7 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
       <section hidden={mode!=="image"||setupShown} className={styles.imageWork}>
         {/* While a workspace is being read there is no field yet: the start (「画像を追加」) waits for the first answer
             (also in the prerendered page), so a workspace with fields never opens on it. */}
+        {!(intakeShown&&(intakeItems.length>0||intakeSaved||intakeNotes))&&!!field&&stageConfirmation}
         {!demo&&intakeShown&&(intakeItems.length>0||intakeSaved||intakeNotes)?intakeView:!field&&!fields.length&&!r.error&&(demo||r.loading||!opened)?<div className={styles.start}><p role="status">読み込み中…</p></div>:!field&&!demo?<EmptyStart disabled={intakeDisabled} onFiles={()=>chooseFiles()} onFolder={()=>chooseFiles(true)} onExperiment={()=>changeMode("experiment")} onMeasured={()=>changeMode("statistics")}/>:!field?<div className={styles.start}><h1>画像解析</h1><div className={styles.startActions}><button className={styles.primary} disabled={intakeDisabled} onClick={()=>chooseFiles()}>画像を追加</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダーを追加</button></div><p>TIFF・OME-TIFF</p><button onClick={()=>changeMode("statistics")}>測定済みデータを使用</button></div>:<>
           {/* What the image shows on the left (region, stain, colour mode), how it is laid out on the right (MV-08). */}
           <div className={styles.channelBar} role="toolbar" aria-label="画像の表示">
@@ -708,7 +747,7 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
           onUndo={()=>void act(()=>r.undoProposal())} onResend={message=>setRetryPending({value:message.text,message:message.id,retry:message.state!=="answered"||message.applicable===false,answered:message.state==="answered"})}
           onPropose={fields.length&&aiAccess.available?()=>void sendInstruction(""):undefined}
           answerOf={id=>r.answerOf(id)} runTargets={id=>r.runTargets(id,field?.id)} canRun={id=>r.canRun(id,field?.id)} onRun={runAnswer}
-          onChoose={option=>void sendInstruction(option)}/>
+          onChoose={option=>void sendInstruction(option)} confirmation={confirmationFor} sending={sending}/>
         {!demo&&r.messages.some(message=>message.reply)&&<GeneratedContentReportLink/>}
         {demo&&<ProposalExamples examples={showcase.examples} disabled={busy} onChoose={value=>{setInstruction(value);void sendInstruction(value);}}/>}
       </>:<>
@@ -726,7 +765,7 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
         <section><h3>測定</h3><MetricSelect value={metric} onChange={setMetric} calibrated={calibrated} offered={metricOffered}/><label>背景補正<select value={r.settings.background} disabled={busy} onChange={e=>setSetting("background",e.target.value as RuntimeSettings["background"])}><option value="raw">なし（原値）</option><option value="automatic">自動推定</option><option value="confirmed_roi">背景ROI</option></select></label>{r.settings.background==="confirmed_roi"&&field&&<ConnectedBackground fieldId={field.id} fieldLabel={field.label} channels={field.channels.map(ch=>({...ch,role:ch.role||undefined}))} backgrounds={backgrounds} confirmedChannelIds={storedSpec?.confirmed_channel_ids||[]} disabled={r.busy} drawing={!!backgroundDraw} onDraw={channels=>{setCompare(false);setBackgroundDraw({field:field.id,channels,id:crypto.randomUUID()});}} onRemove={async channels=>{const updated={...backgrounds,[field.id]:{...backgrounds[field.id]}};for(const ch of channels)delete updated[field.id][ch];await r.saveBackgrounds(updated,storedSpec?.confirmed_channel_ids||[]);}}/>}</section>
       </>}
     </div></aside>}
-    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(intakeCount>0||r.importIssues.length>0)&&<button type="button" className={styles.importIssues} aria-expanded={intakeShown} onClick={()=>{setIntakeShown(!intakeShown);if(mode!=="image"&&mode!=="experiment")setMode("image");}}>{intakeCount>0?`取込 ${intakeCount}件`:"取込"}</button>}{intakeLine&&<p role="status" className={styles.intakeResult}>{intakeLine}</p>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>setInstruction(e.target.value)} rows={1}/><button className={styles.send} aria-label="AIへ送信" disabled={busy||!aiAccess.available||!instruction.trim()} onClick={()=>void send()}><Icon name="send"/></button></footer>
+    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(intakeCount>0||r.importIssues.length>0)&&<button type="button" className={styles.importIssues} aria-expanded={intakeShown} onClick={()=>{setIntakeShown(!intakeShown);if(mode!=="image"&&mode!=="experiment")setMode("image");}}>{intakeCount>0?`取込 ${intakeCount}件`:"取込"}</button>}{intakeLine&&<p role="status" className={styles.intakeResult}>{intakeLine}</p>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>setInstruction(e.target.value)} rows={1}/><button className={styles.send} aria-label="AIへ送信" disabled={busy||!aiAccess.available||!instruction.trim()} onClick={()=>void send()}><Icon name="send"/></button></footer>
     {demo&&<DemoGuide open={guide} onClose={closeGuide} onStep={guideStep} dataset={showcase.dataset}/>}
     <input hidden type="file" multiple accept=".tif,.tiff" ref={fileInput} data-testid="file-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/><input hidden type="file" multiple ref={folderInput} data-testid="folder-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/>
   </main>;

@@ -3,7 +3,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import type {AssistantMessage} from "@/lib/workspace/api-adapter";
 import type {AnswerView, RunTargets} from "@/lib/workspace/use-workspace-runtime";
-import {AssistantPanel, resendable, targetText} from "./AssistantPanel";
+import {AssistantPanel, answerParts, resendable, targetText, waitingText} from "./AssistantPanel";
 
 const message = (id: string): AssistantMessage => ({id, field_id: "f1", created: 1, text: "依頼", state: "answered", reply: "回答", applicable: true, reasons: [], stage: null, effect: "none"});
 const none = () => undefined;
@@ -95,5 +95,46 @@ describe("the actions of an answer follow its kind of request (#284 W7, plan 5.6
   it("states the selected target as one value", () => {
     expect(targetText({scope: "selected", fields: [{id: "a", label: "A01"}], excluded: 0})).toBe("対象：選択した視野 · A01");
     expect(targetText({scope: "all", fields: [{id: "a", label: "A01"}], excluded: 0})).toBe("対象：全視野 · 1 視野");
+  });
+});
+
+describe("an answer reads conclusion first (#317 B4, A6)", () => {
+  const view: AnswerView = {intent: "run", scope: "all", choices: [], assignments: 0, applies: true};
+  const targets: RunTargets = {scope: "all", fields: [{id: "a", label: "A01"}], excluded: 0};
+  const reply = "全視野で核小体の面積割合を測ります。\nNPM1 で核小体を決めます。\n核染色は Hoechst です。";
+  const base = {messages: [{...message("m"), reply}], busy: false, demo: false, undoable: null, canApply: () => true, canTry: () => false,
+    canRun: () => true, answerOf: () => view, runTargets: () => targets, onApply: none, onResend: none, onUndo: none, onShowSettings: none, onPlace: none, onRun: none};
+  it("orders request, conclusion, target, actions and 「詳細」 by paragraphs alone", () => {
+    const html = renderToStaticMarkup(createElement(AssistantPanel, base));
+    const at = (text: string) => html.indexOf(text);
+    expect(at("依頼")).toBeLessThan(at("全視野で核小体の面積割合を測ります。"));
+    expect(at("全視野で核小体の面積割合を測ります。")).toBeLessThan(at("対象：全視野 · 1 視野"));
+    expect(at("対象：全視野 · 1 視野")).toBeLessThan(at("適用して実行"));
+    expect(at("適用して実行")).toBeLessThan(at("<summary>詳細</summary>"));
+    expect(at("<summary>詳細</summary>")).toBeLessThan(at("NPM1 で核小体を決めます。"));
+    expect(answerParts(reply)).toEqual({conclusion: "全視野で核小体の面積割合を測ります。", details: ["NPM1 で核小体を決めます。", "核染色は Hoechst です。"]});
+    expect(answerParts("一文だけ。")).toEqual({conclusion: "一文だけ。", details: []});
+    expect(answerParts(null)).toEqual({conclusion: "", details: []});
+    expect(renderToStaticMarkup(createElement(AssistantPanel, {...base, messages: [{...message("m"), reply: "一文だけ。"}]}))).not.toContain("詳細");
+  });
+  it("puts the confirmation in place of the target and the run button when something is unconfirmed", () => {
+    const html = renderToStaticMarkup(createElement(AssistantPanel, {...base, confirmation: () => createElement("div", null, "確認して実行")}));
+    expect(html).toContain("確認して実行");
+    expect(html).not.toContain("適用して実行");
+    expect(html).not.toContain("対象：全視野");
+    expect(html.indexOf("確認して実行")).toBeLessThan(html.indexOf("<summary>詳細</summary>"));
+  });
+  it("keeps the field's facts folded above the conversation", () => {
+    const field = {id: "f1", label: "A01", width: 640, height: 640, previews: {}, results: {},
+      channels: [{id: "c1", label: "Hoechst", stain: "Hoechst", role: "nuclear" as const, stainSource: "ome_metadata" as const}]};
+    const html = renderToStaticMarkup(createElement(AssistantPanel, {...base, field}));
+    expect(html).toMatch(/<details aria-label="選択した視野の情報"[^>]*><summary>視野：A01 · 核染色：Hoechst<\/summary>/);
+  });
+  it("shows the request being sent with the seconds since it was sent", () => {
+    const html = renderToStaticMarkup(createElement(AssistantPanel, {...base, sending: "全視野で測って"}));
+    expect(html).toContain("全視野で測って");
+    expect(html).toContain("状態：送信中 · 0 秒");
+    expect(waitingText(12.7)).toBe("状態：送信中 · 12 秒");
+    expect(waitingText(-1)).toBe("状態：送信中 · 0 秒");
   });
 });

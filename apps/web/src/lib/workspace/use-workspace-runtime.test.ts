@@ -730,6 +730,36 @@ describe("the kind of request (#284 W7)",()=>{
     expect(adapter.run).toHaveBeenCalledTimes(1);expect(adapter.recordEffect).toHaveBeenCalledWith("w",id,"run");
     await expect(runtime.confirmNuclear(id,"c9","f1")).rejects.toThrow();
   });
+  it("saves the one confirmation, then runs the run request it stands under (#317 B1, B2: 「確認して実行」)",async()=>{
+    // Hoechst's stain is recorded (OME), its role is not; the answer proposes it as the nuclear stain.
+    const context=fixture();let role:"nuclear"|null=null;
+    const channels=()=>[{id:"c4",label:"Hoechst",stain:"Hoechst",role,stainSource:"ome_metadata" as const},{id:"c5",label:"NPM1",stain:"NPM1",role:role?"measure" as const:null}];
+    context.loadPreview.mockImplementation(async()=>({workspaceId:"w",title:"fixture",channels:channels(),fields:[{id:"f1",label:"View",width:10,height:10,channels:channels(),previews:{},results:{}}]}) as never);
+    const saved:unknown[]=[];
+    (context.adapter as unknown as {saveChannelAssignments:unknown}).saveChannelAssignments=vi.fn(async(_workspace:string,body:unknown)=>{saved.push(body);role="nuclear";});
+    await context.runtime.load("w");
+    const base=(await (context.adapter.draft.getMockImplementation() as unknown as ()=>Promise<{proposal:ValidatedProposal}>)()).proposal;
+    const proposal={...base,needs_confirmation:["c4"],draft:{...base.draft,intent:"run" as const,scope:"all" as const,channels:[{token:"c4",stain:"Hoechst",role:"nuclear"},{token:"c5",stain:"NPM1",role:"measure"}]}} as ValidatedProposal;
+    context.adapter.draft.mockResolvedValueOnce({proposal,message:message("m-run"),fields:[]} as never);
+    const {runtime,adapter,writeSpecification}=context,id=(await runtime.requestProposal("全視野で核を数えて","f1")).message.id;
+    // Not runnable yet, but runnable once confirmed: the confirmation stands in place of 「適用して実行」.
+    expect([runtime.canRun(id,"f1"),runtime.canRunAfterConfirmation(id,"f1"),runtime.confirmationField(id,"f1")]).toEqual([false,true,"f1"]);
+    const design={version:"1.0.0",layout:"single",groups:[{id:"group-1",label:"ActD"}],control_group_id:null,runs:[{id:"Rep1",label:"Rep1",performed_on:null,acquired_on:null}],independence_confirmed:false,
+      fields:{f1:{group_id:"group-1",run_id:"Rep1",sample:null,acquired_on:null}}} as const;
+    await runtime.confirmSetup({nuclear:[{fieldId:"f1",channel:"c4"}],design:design as never});
+    // The stain's role as 染色対応 records it (the other channel is measured), and the design with its runs and groups.
+    expect(saved).toEqual([expect.objectContaining({assignments:[{channel_id:"c4",stain:"Hoechst",role:"nuclear"},{channel_id:"c5",stain:"NPM1",role:"measure"}]})]);
+    expect(writeSpecification.mock.calls.at(-1)?.[1].spec).toMatchObject({experiment:design});
+    expect(runtime.experiment()).toEqual(design);
+    // Confirming applies no AI settings and runs nothing; the run follows only from the same button's next step.
+    expect(adapter.run).not.toHaveBeenCalled();expect(adapter.recordEffect).not.toHaveBeenCalled();
+    expect(runtime.canRun(id,"f1")).toBe(true);
+    await runtime.runAnswer(id,"f1");
+    expect(adapter.run).toHaveBeenCalledTimes(1);expect(adapter.recordEffect).toHaveBeenCalledWith("w",id,"run");
+    // A channel the field does not have is refused before anything is saved.
+    await expect(runtime.confirmSetup({nuclear:[{fieldId:"f1",channel:"c9"}],design:null})).rejects.toThrow();
+    expect(saved).toHaveLength(1);
+  });
   it("judges an answer by the field it was made for, also while a field of other channels is selected",async()=>{
     // f1 holds DRAQ (no role yet); f2 is another acquisition with other channels.
     const context=fixture();let role:"nuclear"|null=null;
