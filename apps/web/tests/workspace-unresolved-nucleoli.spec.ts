@@ -106,13 +106,14 @@ test("unresolved nucleoli stay as missing without a confirmation of their own, c
   await expect(status.getByRole("listitem").filter({hasText:/^撮影条件：/})).toHaveText("撮影条件：確認済み");
   await expect(status.getByRole("listitem").filter({hasText:/^撮影条件：/}).getByRole("img",{name:"完了"})).toBeVisible();
   await setup.getByRole("button",{name:"統計で比べる →",exact:true}).click();
-  // Chosen, the comparison is described at once (D-5): the cohort names the policy and the review sends the ledger's
+  // Chosen, the comparison is calculated at once (D-5), and with the independence declared in 実験 the declared design
+  // determines the test: one request, tested (#317 A5). The cohort names the policy and the review sends the ledger's
   // own per-field list, never a list typed or ticked in 統計.
   await expect.poll(()=>fixture.review()).not.toBeNull();
   expect(fixture.cohort()).toMatchObject({compartment_missing:"unresolved-as-missing/1.0.0"});
   expect(fixture.review()).toEqual({accept_invalidated_fields:[],compartment_missing:{policy:"unresolved-as-missing/1.0.0",confirmed:{f1:{no_candidate:1}}}});
   await expect.poll(()=>fixture.posted.length).toBe(1);
-  expect(fixture.posted[0]).toMatchObject({test:"none",design:{kind:"paired",confirmed:true},acquisition_review:{confirmed:true,basis:"same-settings",spatial_sampling_confirmed:true},missingness_confirmed:true});
+  expect(fixture.posted[0]).toMatchObject({test:"paired-t",design:{kind:"paired",confirmed:true},acquisition_review:{confirmed:true,basis:"same-settings",spatial_sampling_confirmed:true},missingness_confirmed:true});
   // Beside the result: all missing over all nuclei, in the basis line of a comparison (RS-07), and the
   // within-run warning; the same card lists every group and unit.
   const summary=page.getByRole("region",{name:"結果のまとめ"}).or(page.getByRole("region",{name:"測定結果の統計解析"})).first();
@@ -121,9 +122,7 @@ test("unresolved nucleoli stay as missing without a confirmation of their own, c
   const shown=page.getByRole("group",{name:"核小体を確定できない核の内訳"});
   await expect(shown.getByRole("row").filter({hasText:"unit-0"})).toContainText("1 / 3（33.3%）");
   await expect(shown.getByRole("row").filter({hasText:"unit-1"})).toContainText("0 / 2（0%）");
-  // The test waits for 計算, with the independence declared in 実験.
-  await panel.getByRole("button",{name:"計算",exact:true}).click();
-  await expect.poll(()=>fixture.posted.length).toBe(2);
-  expect(fixture.posted[1]).toMatchObject({test:"paired-t",design:{kind:"paired",confirmed:true}});
+  // No second request: the test was the first and only calculation.
+  expect(fixture.posted).toHaveLength(1);
   expect(fixture.unexpected).toEqual([]);
 });

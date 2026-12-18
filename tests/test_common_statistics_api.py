@@ -83,6 +83,49 @@ def test_common_statistics_pixel_job_download_and_replay(tmp_path, association):
     assert client.get(f"/v1/jobs/{jid}/files/figure.pdf").status_code == 404
 
 
+@pytest.mark.parametrize("kind", ["box", "superplot"])
+def test_the_workspace_draws_the_screens_figure_first_and_the_other_formats_when_saved(tmp_path, kind):
+    """``figure=screen`` (#317 SP-08): the statistics job draws the SVG the screen shows; the same statistics are saved,
+    the SVG is the one every-format drawing makes, and a figure-render of the result draws PDF and PNG for saving."""
+    client, app, settings = authenticated(tmp_path)
+    _, rid, _ = reviewed_units(client, app, settings)
+    request = {**common_request(), "plot": {**common_request()["plot"], "kind": kind}}
+    jobs_by_figure = {}
+    for figure in ("screen", "all"):
+        response = client.post(f"/v1/revisions/{rid}/common-statistics?figure={figure}", headers=HEADERS, json=request)
+        assert response.status_code == 202, response.text
+        jobs_by_figure[figure] = response.json()["job_id"]
+        process_one(app.state.store, settings)
+    assert client.post(f"/v1/revisions/{rid}/common-statistics?figure=pdf", headers=HEADERS, json=request).status_code == 422
+    from cytellect_analysis.common_statistics_figures import render_common_statistics
+    for formats in (("pdf",), ("png", "svg"), ("svg", "svg"), ("svg", "tiff"), ()):
+        with pytest.raises(ValueError, match="common_statistics_figure_formats_invalid"):
+            render_common_statistics({}, tmp_path / "formats", formats=formats)
+    screen, full = (client.get(f"/v1/jobs/{jobs_by_figure[name]}/common-statistics").json() for name in ("screen", "all"))
+    assert screen["figure"]["formats"] == ["svg"] and full["figure"]["formats"] == ["svg", "pdf", "png"]
+    assert not {"figure.pdf", "figure.png", "fields.pdf", "fields.png"} & set(screen["figure"]["source_files"])
+    assert "figure.svg" in screen["figure"]["source_files"]
+    for filename in screen["figure"]["source_files"]:
+        assert client.get(f"/v1/jobs/{jobs_by_figure['screen']}/files/{filename}").status_code == 200, filename
+    assert client.get(f"/v1/jobs/{jobs_by_figure['screen']}/files/figure.pdf").status_code == 404
+    # Only the drawing differs: the saved statistics and request are the same, and so is the SVG.
+    assert {key: value for key, value in screen.items() if key != "figure"} == {key: value for key, value in full.items() if key != "figure"}
+    assert (client.get(f"/v1/jobs/{jobs_by_figure['screen']}/files/figure.svg").content
+            == client.get(f"/v1/jobs/{jobs_by_figure['all']}/files/figure.svg").content)
+    # Saving draws every format from the saved result (the figure-render job the workspace sends before a download).
+    response = client.post(f"/v1/jobs/{jobs_by_figure['screen']}/figure-render", headers=HEADERS,
+                           json={"request_id": "save", "plot": {}})
+    assert response.status_code == 202, response.text
+    rendered = response.json()["job_id"]
+    process_one(app.state.store, settings)
+    drawn = client.get(f"/v1/jobs/{rendered}/figure-render").json()
+    assert drawn["figure"]["formats"] == ["svg", "pdf", "png"]
+    assert client.get(f"/v1/jobs/{rendered}/files/figure.pdf").content.startswith(b"%PDF")
+    assert client.get(f"/v1/jobs/{rendered}/files/figure.png").content.startswith(b"\x89PNG")
+    assert (client.get(f"/v1/jobs/{rendered}/files/figure.svg").content
+            == client.get(f"/v1/jobs/{jobs_by_figure['all']}/files/figure.svg").content)
+
+
 @pytest.mark.parametrize("test", ["welch-t", "none"])
 def test_common_statistics_estimate_tables_download_with_the_figure_sources(tmp_path, test):
     client, app, settings = authenticated(tmp_path)

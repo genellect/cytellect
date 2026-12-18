@@ -112,7 +112,8 @@ export function comparisonRequest(choices: ComparisonChoices): CommonComparisonR
   };
 }
 export function createComparisonAdapter(overrides: Partial<Transport> = {}) {
-  const client = {request, post, blob: fetchBlob, wait: () => new Promise<void>(resolve => setTimeout(resolve, 1200)), ...overrides};
+  // A statistics job ends within seconds: its completion is checked every 0.5 s (genellect/cytellect#317 A5).
+  const client = {request, post, blob: fetchBlob, wait: () => new Promise<void>(resolve => setTimeout(resolve, 500)), ...overrides};
   const pending = new Map<string, {job_id: string; revision_id?: string} | "uncertain">();
   const check = () => {if (typeof window !== "undefined") assertWorkspaceConnection(window.location.hostname, API);};
   async function accepted(workspace: string, path: string, body: unknown, identity: unknown = body) {

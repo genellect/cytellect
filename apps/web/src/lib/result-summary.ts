@@ -44,6 +44,21 @@ export function formatNumber(value: number): string {
   return String(Number(value.toPrecision(3)));
 }
 
+/** The metrics saved as fractions (the analysis package's scale "fraction"): the screen shows them as percents. */
+export const FRACTION_METRICS: readonly string[] = ["positive_fraction", "nucleolar_area_fraction", "largest_nucleolus_fraction"];
+export const isFractionMetric = (metric: string | null | undefined) => !!metric && FRACTION_METRICS.includes(metric);
+
+/** One value of a metric as every place on the statistics screen writes it (GD-08, genellect/cytellect#317 B8): a
+ * fraction as a percent (0.134 → 13.4%), a difference of fractions in percentage points (saved so, written as it is,
+ * with ポイント beside it), anything else as saved; three significant digits and the minus sign. Only the text changes:
+ * saved values and CSV keep the fraction. */
+export function metricText(value: number | null | undefined, fraction: boolean, {difference = false, signed = false} = {}): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  const shown = fraction && !difference ? value * 100 : value;
+  const sign = shown < 0 ? "−" : signed && shown > 0 ? "+" : "";
+  return `${sign}${formatNumber(Math.abs(shown))}${fraction && !difference ? "%" : ""}`;
+}
+
 export function formatP(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return "p は計算できません";
   return value < 0.001 ? "p < 0.001" : `p = ${Number(value.toPrecision(2))}`;
@@ -152,7 +167,7 @@ export function summarize(estimates: ComparisonEstimates, comparison: SavedCompa
       : [`${runs.length} 回中 ${down} 回で${lower}`, up ? `${up} 回で${higher}` : "", same ? `${same} 回で変化なし` : ""].filter(Boolean).join("、"));
   }
   if (means[control] != null && means[treatment] != null) {
-    const value = (mean: number) => fraction ? `${formatNumber(mean * 100)}%` : formatNumber(mean);
+    const value = (mean: number) => metricText(mean, fraction);
     points.push(`平均：${value(means[control]!)} → ${value(means[treatment]!)}${!fraction && unit ? ` ${unit}` : ""}`);
   }
   if (difference.estimate != null && difference.ci_low != null && difference.ci_high != null) {

@@ -50,8 +50,10 @@ def columns(canonical: dict[str, Any], order: list[str]) -> list[dict[str, Any]]
 
 
 def render_field_check(canonical: dict[str, Any], order: list[str], output: Path, *, font_size: float = 7.0,
-                       series_colors: dict[str, str] | None = None) -> dict[str, Any] | None:
-    """Write ``fields.svg``/``.pdf``/``.png``; None when the comparison has no field to show."""
+                       series_colors: dict[str, str] | None = None,
+                       formats: tuple[str, ...] = ("svg", "pdf", "png")) -> dict[str, Any] | None:
+    """Write ``fields.svg``/``.pdf``/``.png`` (``formats``: the SVG alone for the screen's first drawing); None when the
+    comparison has no field to show."""
     from .common_statistics_figures import _write_svg_font_stack
     from .publication_figure import _full_title, _scale, axis_title, bind_fonts, natural_order
 
@@ -162,7 +164,7 @@ def render_field_check(canonical: dict[str, Any], order: list[str], output: Path
                 drawn.append({"field_id": column["field_id"], "number": column["number"], "condition": column["group"],
                               "run": column["run"], "observations": len(field_values), "median": median})
             _validate_text_layout(fig, ax)
-            for suffix in ("svg", "pdf", "png"):
+            for suffix in formats:
                 metadata: dict[str, str | None] = {"Creator": "Cytellect field check 1.0.0"}
                 if suffix == "svg":
                     metadata["Date"] = None
@@ -175,4 +177,5 @@ def render_field_check(canonical: dict[str, Any], order: list[str], output: Path
         finally:
             plt.close(fig)
     return {"version": "1.0.0", "width_mm": width_mm, "height_mm": HEIGHT_MM, "order": "group, run, field",
-            "numbered": bool(numbered), "runs_labelled": bool(run_keys), "fields": drawn, "files": list(FILES)}
+            "numbered": bool(numbered), "runs_labelled": bool(run_keys), "fields": drawn,
+            "files": [name for name in FILES if name.rsplit(".", 1)[1] in formats]}

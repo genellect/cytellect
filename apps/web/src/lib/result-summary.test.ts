@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { breakdown, formatNumber, formatP, summarize, tidy, type ComparisonEstimates } from "./result-summary";
+import { breakdown, formatNumber, formatP, isFractionMetric, metricText, summarize, tidy, type ComparisonEstimates } from "./result-summary";
 
 // Saved-result shapes (comparison-estimates/1.0.0); the numbers are illustrative inputs to the text only.
 const interval = (estimate: number | null, low: number | null, high: number | null, reason: string | null = null) =>
@@ -185,3 +185,31 @@ describe("result breakdown", () => {
     expect(breakdown([], [], "核小体", {rows: [], perNucleus: false}).exclusions).toEqual([]);
   });
 });
+
+describe("one way to write a metric's value on the statistics screen (#317 B8, GD-08)", () => {
+  it("writes a fraction as a percent and its saved differences as percentage points", () => {
+    expect(metricText(0.132, true)).toBe("13.2%");
+    expect(metricText(0.0535, true)).toBe("5.35%");
+    // Differences of a fraction are saved in percentage points; ポイント is written beside them.
+    expect(metricText(-8.9, true, {difference: true, signed: true})).toBe("−8.9");
+    expect(metricText(2.5, true, {difference: true, signed: true})).toBe("+2.5");
+  });
+  it("writes other metrics as saved, with the minus sign, and a missing value as a dash", () => {
+    expect(metricText(623.84, false)).toBe("624");
+    expect(metricText(-96.7, false, {difference: true, signed: true})).toBe("−96.7");
+    expect(metricText(null, true)).toBe("—");
+    expect(metricText(Number.NaN, false)).toBe("—");
+  });
+  it("knows the metrics saved as fractions", () => {
+    for (const metric of ["positive_fraction", "nucleolar_area_fraction", "largest_nucleolus_fraction"]) expect(isFractionMetric(metric)).toBe(true);
+    for (const metric of ["nucleolar_area_px", "mean", "log2_nucleoplasm_over_nucleolus", "", null]) expect(isFractionMetric(metric)).toBe(false);
+  });
+  it("gives the summary's means of a fraction in the same form as the run table", () => {
+    const summary = summarize(base({metric: "nucleolar_area_fraction", scale: "fraction", difference: interval(-9.5, -12, -7), ratio: interval(null, null, null, "ratio_not_applicable"),
+      groups: [{condition: "DMSO", n: 3, mean: 0.134, sd: .01, ci_low: .12, ci_high: .15, unavailable_reason: null}, {condition: "Drug", n: 3, mean: 0.0391, sd: .01, ci_low: .03, ci_high: .05, unavailable_reason: null}],
+      runs: [{pair: "r1", control: 0.132, treatment: 0.0535, difference: -7.85, ratio: null}]}), {method: "paired t-test", p_value: 0.01}, "核小体面積割合", "");
+    expect(summary.points).toContain(`平均：${metricText(0.134, true)} → ${metricText(0.0391, true)}`);
+    expect(summary.points).toContain("平均：13.4% → 3.91%");
+  });
+});
+

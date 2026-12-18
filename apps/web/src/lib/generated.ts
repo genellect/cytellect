@@ -916,7 +916,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Calculate */
+        /**
+         * Calculate
+         * @description ``figure=screen``: draw only the SVG the workspace shows first; the PDF and PNG are drawn when the figure is
+         *     saved (``figure-render``), from the same saved result (genellect/cytellect#317 SP-08). The statistics and the
+         *     saved request are the same either way.
+         */
         post: operations["calculate_v1_revisions__rid__common_statistics_post"];
         delete?: never;
         options?: never;
@@ -9547,7 +9552,9 @@ export interface operations {
     };
     calculate_v1_revisions__rid__common_statistics_post: {
         parameters: {
-            query?: never;
+            query?: {
+                figure?: "all" | "screen";
+            };
             header?: never;
             path: {
                 rid: string;

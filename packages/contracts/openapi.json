@@ -2698,6 +2698,7 @@
     "/v1/revisions/{rid}/common-statistics": {
       "post": {
         "summary": "Calculate",
+        "description": "``figure=screen``: draw only the SVG the workspace shows first; the PDF and PNG are drawn when the figure is\nsaved (``figure-render``), from the same saved result (genellect/cytellect#317 SP-08). The statistics and the\nsaved request are the same either way.",
         "operationId": "calculate_v1_revisions__rid__common_statistics_post",
         "parameters": [
           {
@@ -2707,6 +2708,20 @@
             "schema": {
               "type": "string",
               "title": "Rid"
+            }
+          },
+          {
+            "name": "figure",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "screen"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Figure"
             }
           }
         ],
