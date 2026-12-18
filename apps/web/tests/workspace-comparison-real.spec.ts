@@ -80,12 +80,15 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   // genellect/cytellect#273, 2026-11-21). The regions and fields are those adopted in 画像 (decision 11): no tick for them.
   await expect(panel.getByRole("checkbox", {name:"測定領域と採用する視野を確認済み"})).toHaveCount(0);
   expect(writes.filter(value => value.endsWith("/common-statistics"))).toHaveLength(0);
-  await panel.getByLabel("独立実験単位、撮影・画素条件、採否と欠測の扱いを確認済み", {exact:true}).check();
-  // Chosen, the comparison is described at once (D-5); the Welch test runs on 計算.
+  // Ticked, the typed groups and independent units determine the test: Welch's test is calculated at once, one job and
+  // one saved result, without a description first (#317 A5). The job draws the SVG the screen shows (SP-08).
   const tested = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/common-statistics")
     && (response.request().postDataJSON() as {test?: string}).test === "welch-t", {timeout: 300_000});
-  await panel.getByRole("button", {name:"計算", exact:true}).click();
-  const testedJob = ((await (await tested).json()) as {job_id: string}).job_id;
+  await panel.getByLabel("独立実験単位、撮影・画素条件、採否と欠測の扱いを確認済み", {exact:true}).check();
+  const testedResponse = await tested;
+  expect(new URL(testedResponse.url()).searchParams.get("figure")).toBe("screen");
+  const testedJob = ((await testedResponse.json()) as {job_id: string}).job_id;
+  expect(writes.filter(value => value.endsWith("/common-statistics"))).toHaveLength(1);
   // Include operation errors rather than reporting only a missing-table timeout.
   await expect.poll(async()=>{
     const errors=await panel.getByRole("alert").allTextContents();
@@ -108,13 +111,15 @@ test("synthetic fields reach real independent-unit comparison and editable expor
     expect(field.value ?? field.median ?? field.field_median).toBeCloseTo(median, 10);
   }
   const sizes: Record<string, number> = {};
-  for (const name of ["figure.svg", "figure.pdf", "experimental-units.csv", "comparisons.csv", "methods.md"]) {
+  for (const name of ["figure.svg", "experimental-units.csv", "comparisons.csv", "methods.md"]) {
     const response = await page.request.get(`${api}/v1/jobs/${job.id}/files/${name}`); expect(response.ok()).toBeTruthy();
     const bytes = await response.body(); sizes[name] = bytes.length;
     if (name === "figure.svg") expect(bytes.toString()).toContain("<text");
-    if (name === "figure.pdf") expect(bytes.subarray(0,5).toString()).toBe("%PDF-");
     await writeFile(path.join(output, name), bytes);
   }
+  // The PDF and PNG are drawn when the figure is saved, not by the statistics job (SP-08).
+  expect(result.figure.formats).toEqual(["svg"]);
+  expect((await page.request.get(`${api}/v1/jobs/${job.id}/files/figure.pdf`)).status()).toBe(404);
   await page.screenshot({path:path.join(output,"comparison.png"),fullPage:true});
   const statisticsPosts=()=>writes.filter(value=>value.endsWith("/common-statistics")||value.endsWith("/descriptive"));
   const beforeFigure=statisticsPosts().length;
@@ -128,9 +133,14 @@ test("synthetic fields reach real independent-unit comparison and editable expor
     return plot.presentation?.size === "custom" && Math.abs(plot.width_inches * 25.4 - 120) < 0.001;
   }, {timeout:120000});
   await figurePanel.getByLabel("幅 / mm", {exact:true}).fill("120");
-  expect((await resized).status()).toBe(202);
+  const resizedResponse = await resized;
+  expect(resizedResponse.status()).toBe(202);
   const save = figurePanel.getByRole("button", {name:"保存", exact:true});
   await expect(save).toBeEnabled({timeout:120000});
+  // A redrawn figure has every format, from the same saved result.
+  const redrawn = ((await resizedResponse.json()) as {job_id: string}).job_id;
+  const pdf = await page.request.get(`${api}/v1/jobs/${redrawn}/files/figure.pdf`); expect(pdf.ok()).toBeTruthy();
+  expect((await pdf.body()).subarray(0,5).toString()).toBe("%PDF-"); sizes["figure.pdf"] = (await pdf.body()).length;
   await expect(figurePanel.getByRole("alert")).toHaveCount(0);
   expect(statisticsPosts()).toHaveLength(beforeFigure);
   await expect(figurePanel.getByLabel("元画像を含める",{exact:true})).not.toBeChecked();

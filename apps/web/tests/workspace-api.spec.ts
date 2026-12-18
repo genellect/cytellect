@@ -154,10 +154,9 @@ test("without a declared design, the typed groups and units are confirmed in 統
   await expect(panel.getByRole("button",{name:"計算",exact:true})).toBeDisabled();
   expect(fixture.cohort()).toBeNull();
   await panel.getByLabel("独立実験単位、撮影・画素条件、採否と欠測の扱いを確認済み",{exact:true}).check();
-  // Ticked, the comparison is described at once (D-5) and 計算 tests it with the typed independent units.
+  // Ticked, the typed groups and independent units determine the test: the comparison is tested at once, without a
+  // description first (#317 A5).
   await expect.poll(()=>fixture.cohort()).not.toBeNull();
-  await expect.poll(()=>fixture.statistics()?.test).toBe("none");
-  await panel.getByRole("button",{name:"計算",exact:true}).click();
   await expect.poll(()=>fixture.statistics()?.test).toBe("welch-t");
   expect(fixture.statistics()).toMatchObject({design:{kind:"independent",confirmed:true,unit_definition:"Transport independent units"},acquisition_review:{confirmed:true,spatial_sampling_confirmed:true},missingness_confirmed:true});
   expect(fixture.cohort()).toMatchObject({sources:[{field_id:"f1",revision_id:"r1"},{field_id:"f2",revision_id:"r2"}],workspace_selection:{entries:fixture.selection().entries}});

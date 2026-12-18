@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { handle, type Env } from "./index";
-import { DISCUSSION_LEGACY_PROMPT_VERSION, DISCUSSION_LEGACY_SYSTEM_PROMPT, DISCUSSION_PROMPT_VERSION, DISCUSSION_SYSTEM_PROMPT,
-  discussionPayload, hasDiscussionShape } from "./discussion";
+import { DISCUSSION_LEGACY_PROMPT_VERSION, DISCUSSION_LEGACY_SYSTEM_PROMPT, DISCUSSION_PREVIOUS_PROMPT_VERSION,
+  DISCUSSION_PREVIOUS_SYSTEM_PROMPT, DISCUSSION_PROMPT_VERSION, DISCUSSION_SYSTEM_PROMPT, discussionFormIssue, discussionPayload,
+  discussionTokenCeiling, hasDiscussionShape } from "./discussion";
 import { MemoryStore } from "./store";
 import { redeemSupport } from "./test-support";
 
@@ -29,6 +30,12 @@ const CLAUDE: Partial<Env> = {
   ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK: "20", ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK: "0.2", ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK: "5",
 };
 const DRAFT = { implications: ["核小体が小さくなる可能性がある。"], alternatives: [], next_steps: ["視野を増やして確かめる。"] };
+// The short form of prompt 2026-12-18.1 (plan B9): 1–3, 1–2 and 1–3 points of one sentence each.
+const SHORT = { implications: ["処理で核小体が縮小し、rRNA 合成の低下と整合する。"], alternatives: ["視野の細胞密度の違いでも説明できる。"],
+  next_steps: ["5-EU の取り込みで rRNA 合成を確かめる。"] };
+const CONTEXT_1_2 = { ...CONTEXT, protocol: "result-discussion/1.2.0", result: { ...CONTEXT.result, metric_label: "核小体の総面積" } };
+// SHA-256 of the long form's prompt (2026-11-16.1) as installed clients were answered with it; it must not change.
+const PREVIOUS_PROMPT_SHA256 = "80ca0580456377dc74ae00e0f1682352eae79bfa568d6165aa0bd9a047204661";
 
 function modelReply(text: string) {
   return new Response(JSON.stringify({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }],
@@ -53,10 +60,10 @@ async function device(store: MemoryStore) {
 describe("result discussion route", () => {
   it("relays the saved result only, with store:false and the strict three-heading schema", async () => {
     const store = new MemoryStore(), token = await device(store);
-    const fetcher = vi.fn(async () => modelReply(JSON.stringify(DRAFT)));
-    const response = await handle(post("/v1/discussions", { context: CONTEXT, prompt_version: DISCUSSION_PROMPT_VERSION }, token), ENV, store, { fetcher });
+    const fetcher = vi.fn(async () => modelReply(JSON.stringify(SHORT)));
+    const response = await handle(post("/v1/discussions", { context: CONTEXT_1_2, prompt_version: DISCUSSION_PROMPT_VERSION }, token), ENV, store, { fetcher });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ draft: DRAFT, model: "gpt-6.1-sol", prompt_version: DISCUSSION_PROMPT_VERSION });
+    expect(await response.json()).toEqual({ draft: SHORT, model: "gpt-6.1-sol", prompt_version: DISCUSSION_PROMPT_VERSION });
     expect(fetcher).toHaveBeenCalledTimes(1);
     const sent = JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
     expect(sent.store).toBe(false);
@@ -65,7 +72,72 @@ describe("result discussion route", () => {
     expect(sent.input[0].content[0].text).toBe(DISCUSSION_SYSTEM_PROMPT);
     expect(DISCUSSION_SYSTEM_PROMPT).toContain("heading and summary_points");
     expect(DISCUSSION_SYSTEM_PROMPT).not.toMatch(/checked after|Do not write citations|never say/);
-    expect(JSON.parse(sent.input[1].content[0].text)).toEqual({ context: CONTEXT });
+    expect(JSON.parse(sent.input[1].content[0].text)).toEqual({ context: CONTEXT_1_2 });
+  });
+
+  it("asks for the public demo's short form and keeps what a point may name (owner decision, 2026-12-18)", () => {
+    for (const asked of ["implications (1 to 3)", "alternatives (1 to 2)", "next_steps (1 to 3)", "one sentence of about 60 Japanese characters",
+      "genes, proteins, pathways, drugs", "known in the field", "である調"]) expect(DISCUSSION_SYSTEM_PROMPT).toContain(asked);
+    expect(DISCUSSION_SYSTEM_PROMPT).not.toContain("as much as the result deserves");
+  });
+
+  it("asks once for the short form and returns the corrected draft", async () => {
+    const store = new MemoryStore(), token = await device(store);
+    const long = { ...SHORT, implications: ["a。", "b。", "c。", "d。"], alternatives: [] };
+    const fetcher = vi.fn().mockResolvedValueOnce(modelReply(JSON.stringify(long))).mockResolvedValueOnce(modelReply(JSON.stringify(SHORT)));
+    const response = await handle(post("/v1/discussions", { context: CONTEXT_1_2, prompt_version: DISCUSSION_PROMPT_VERSION }, token), ENV, store, { fetcher });
+    expect(await response.json()).toEqual({ draft: SHORT, model: "gpt-6.1-sol", prompt_version: DISCUSSION_PROMPT_VERSION });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const repair = JSON.parse((fetcher.mock.calls[1] as unknown as [string, RequestInit])[1].body as string).input[1].content[1].text as string;
+    expect(repair).toContain("implications 1 to 3, alternatives 1 to 2 and next_steps 1 to 3");
+    expect(repair).toContain("(implications, alternatives did not)");
+    // Both calls are settled in the ledger.
+    expect([...store.usage.values()].reduce((sum, value) => sum + value.calls, 0)).toBe(2);
+  });
+
+  it("returns what it received when the correction is still off or unusable: the form is never a refusal (L08)", async () => {
+    for (const second of [{ ...SHORT, next_steps: ["x".repeat(130)] }, { implications: "not a list" }, null]) {
+      const store = new MemoryStore(), token = await device(store);
+      const first = { ...SHORT, alternatives: ["一つ目。", "二つ目。", "三つ目。"] };
+      const fetcher = vi.fn().mockResolvedValueOnce(modelReply(JSON.stringify(first)))
+        .mockResolvedValueOnce(second === null ? new Response("{}", { status: 500 }) : modelReply(JSON.stringify(second)));
+      const response = await handle(post("/v1/discussions", { context: CONTEXT_1_2, prompt_version: DISCUSSION_PROMPT_VERSION }, token), ENV, store, { fetcher });
+      expect(response.status).toBe(200);
+      // A schema-valid correction is the answer even when still long; an unusable one leaves the first draft.
+      expect((await response.json()).draft).toEqual(second && Array.isArray(second.implications) ? second : first);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("names what a draft misses of the short form, counting characters as shown", () => {
+    expect(discussionFormIssue(SHORT)).toBeNull();
+    expect(discussionFormIssue({ ...SHORT, implications: ["あ".repeat(120)] })).toBeNull();
+    expect(discussionFormIssue({ ...SHORT, implications: ["あ".repeat(121)] })).toContain("one sentence of about 60 characters");
+    // Characters outside the basic plane count once, as the researcher sees them.
+    expect(discussionFormIssue({ ...SHORT, implications: ["𠮷".repeat(120)] })).toBeNull();
+    expect(discussionFormIssue({ ...SHORT, alternatives: [] })).toContain("(alternatives did not)");
+    expect(discussionFormIssue({ ...SHORT, next_steps: ["1", "2", "3", "4"] })).toContain("(next_steps did not)");
+    // The longest message fits the repair message the token ceiling allows for.
+    const worst = discussionFormIssue({ implications: [], alternatives: [], next_steps: ["x".repeat(500)] })!;
+    expect(worst.length).toBeLessThanOrEqual(256);
+    expect(discussionTokenCeiling({ apiKey: "k", model: "m", maxOutputTokens: 2000, promptVersion: DISCUSSION_PROMPT_VERSION }, CONTEXT_1_2))
+      .toBeGreaterThanOrEqual(new TextEncoder().encode(JSON.stringify(discussionPayload({ apiKey: "k", model: "m", maxOutputTokens: 2000,
+        promptVersion: DISCUSSION_PROMPT_VERSION }, CONTEXT_1_2, worst))).byteLength);
+  });
+
+  it("keeps installed clients of the long form on their prompt, without the form's correction", async () => {
+    const store = new MemoryStore(), token = await device(store);
+    const context = { ...CONTEXT, protocol: "result-discussion/1.1.0" };
+    const long = { implications: ["一", "二", "三", "四"], alternatives: [], next_steps: ["x".repeat(300)] };
+    const fetcher = vi.fn(async () => modelReply(JSON.stringify(long)));
+    const response = await handle(post("/v1/discussions", { context, prompt_version: DISCUSSION_PREVIOUS_PROMPT_VERSION }, token), ENV, store, { fetcher });
+    expect(await response.json()).toEqual({ draft: long, model: "gpt-6.1-sol", prompt_version: DISCUSSION_PREVIOUS_PROMPT_VERSION });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const text = JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).input[0].content[0].text as string;
+    expect(text).toBe(DISCUSSION_PREVIOUS_SYSTEM_PROMPT);
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))),
+      (byte) => byte.toString(16).padStart(2, "0")).join("");
+    expect(digest).toBe(PREVIOUS_PROMPT_SHA256);
   });
 
   it("refuses before any call: no token, a context with extra fields, an unknown prompt version", async () => {
@@ -77,6 +149,9 @@ describe("result discussion route", () => {
     expect((await handle(post("/v1/discussions", { context: CONTEXT, previews: [] , prompt_version: DISCUSSION_PROMPT_VERSION}, token), ENV, store, { fetcher })).status).toBe(400);
     expect((await handle(post("/v1/discussions", { context: CONTEXT, prompt_version: "2026-10-09.1" }, token), ENV, store, { fetcher })).status).toBe(400);
     expect((await handle(post("/v1/discussions", { context: CONTEXT }, token), ENV, store, { fetcher })).status).toBe(400);
+    // Context 1.2.0 asks for the short form: only the prompt written for it is sent it.
+    const earlier = await handle(post("/v1/discussions", { context: CONTEXT_1_2, prompt_version: DISCUSSION_PREVIOUS_PROMPT_VERSION }, token), ENV, store, { fetcher });
+    expect([earlier.status, await earlier.json()]).toEqual([400, { code: "request_invalid" }]);
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -124,13 +199,14 @@ describe("result discussion route", () => {
   it("sends the redesigned context to Claude with the new prompt", async () => {
     const store = new MemoryStore(), token = await device(store);
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ type: "message", stop_reason: "end_turn",
-      usage: { input_tokens: 1000, output_tokens: 200 }, content: [{ type: "text", text: JSON.stringify(DRAFT) }] }), { status: 200 }));
-    const context = { ...CONTEXT, protocol: "result-discussion/1.1.0", result: { ...CONTEXT.result,
+      usage: { input_tokens: 1000, output_tokens: 200 }, content: [{ type: "text", text: JSON.stringify(SHORT) }] }), { status: 200 }));
+    const context = { ...CONTEXT_1_2, result: { ...CONTEXT.result,
       metric: "positive_fraction", metric_label: "判定可能な核の陽性率", unit: "fraction of evaluable nuclei", scale: "fraction",
       metric_definition: "positive / all evaluable positive and negative nuclei before subset selection",
       channel_label: "GFP (488)", runs: [{ ...CONTEXT.result.runs[0], run: "Rep1 2021-12-01" }] } };
     const response = await handle(post("/v1/discussions", { context, prompt_version: DISCUSSION_PROMPT_VERSION }, token), { ...ENV, ...CLAUDE }, store, { fetcher });
-    expect(await response.json()).toEqual({ draft: DRAFT, model: "claude-opus-5-5", prompt_version: DISCUSSION_PROMPT_VERSION });
+    expect(await response.json()).toEqual({ draft: SHORT, model: "claude-opus-5-5", prompt_version: DISCUSSION_PROMPT_VERSION });
+    expect(fetcher).toHaveBeenCalledTimes(1);
     const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://api.anthropic.com/v1/messages");
     const sent = JSON.parse(init.body as string);
@@ -138,5 +214,16 @@ describe("result discussion route", () => {
     expect(sent.system).toContain("Answer format: reply with exactly one JSON object");
     expect(JSON.parse(sent.messages[0].content[0].text)).toEqual({ context });
     expect(sent.output_config).toEqual({ effort: "medium" });
+  });
+
+  it("keeps the long form's prompt on Claude for installed clients", async () => {
+    const store = new MemoryStore(), token = await device(store);
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ type: "message", stop_reason: "end_turn",
+      usage: { input_tokens: 1000, output_tokens: 200 }, content: [{ type: "text", text: JSON.stringify(DRAFT) }] }), { status: 200 }));
+    const context = { ...CONTEXT, protocol: "result-discussion/1.1.0" };
+    const response = await handle(post("/v1/discussions", { context, prompt_version: DISCUSSION_PREVIOUS_PROMPT_VERSION }, token), { ...ENV, ...CLAUDE }, store, { fetcher });
+    expect(await response.json()).toEqual({ draft: DRAFT, model: "claude-opus-5-5", prompt_version: DISCUSSION_PREVIOUS_PROMPT_VERSION });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).system.startsWith(DISCUSSION_PREVIOUS_SYSTEM_PROMPT)).toBe(true);
   });
 });

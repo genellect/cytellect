@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,excludedRegions,fieldAssignment,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,gateKey,measureLabel,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,sameSources,type ResultCondition,type SavedResultLike} from "./result-choice";
+import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,gateKey,measureLabel,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,sameSources,type ResultCondition,type SavedResultLike} from "./result-choice";
 
 const npm1={channel_id:"npm1",label:"NPM1",stain:"NPM1"};
 const sources=[{field:"f1",mask:"m1",protocol:"4.0.0",mode:"automatic_background"},{field:"f2",mask:"m2",protocol:"4.0.0",mode:"automatic_background"}];
@@ -256,6 +256,12 @@ describe("a saved result answers only the method now chosen (#257 review)",()=>{
     // The pairing still has to match.
     expect(sameMethod("comparison",{test:"none",design:{kind:"independent"}},chosen)).toBe(false);
   });
+  it("no longer takes a description as the answer once the declared design determines the test (#317 A5)",()=>{
+    expect(sameMethod("comparison",{test:"none",design:{kind:"paired"}},{...chosen,testable:true})).toBe(false);
+    expect(sameMethod("comparison",{test:"paired-t",design:{kind:"paired"}},{...chosen,testable:true})).toBe(true);
+    // A design that cannot be tested yet is still answered by its description.
+    expect(sameMethod("comparison",{test:"none",design:{kind:"paired"}},{...chosen,inference:false,testable:false})).toBe(true);
+  });
   it("tells Pearson from Spearman, and takes a result without a recorded method as it was",()=>{
     expect(sameMethod("association",{method:"spearman"},chosen)).toBe(false);
     expect(sameMethod("association",{method:"pearson"},chosen)).toBe(true);
@@ -268,3 +274,27 @@ describe("a saved result answers only the method now chosen (#257 review)",()=>{
     expect(savedMethod("association",{method:"spearman"})).toEqual({rank:true});
   });
 });
+
+describe("one tab per saved question (#317 B8)",()=>{
+  const saved=(job:string,test:string,kind="paired",result:SavedResultLike=meanNucleoli)=>({job,operation:"comparison" as const,result:{...result,spec:{...result.spec,test,design:{kind}}}});
+  it("drops the description that a later test of the same condition answered, and keeps the newest of each method",()=>{
+    // Newest first: the test (計算) after the description (opening statistics), and an older test of the same method.
+    const tabs=distinctResults([saved("t2","paired-t"),saved("d1","none"),saved("t1","paired-t")]);
+    expect(tabs.map(tab=>[tab.entry.job,tab.kind])).toEqual([["t2",null]]);
+  });
+  it("names the kind when two different results of one condition remain",()=>{
+    // A description calculated after the test (independence withdrawn), and a rank test.
+    const tabs=distinctResults([saved("d2","none"),saved("w1","wilcoxon"),saved("t1","paired-t")]);
+    expect(tabs.map(tab=>[tab.entry.job,tab.kind])).toEqual([["d2","記述統計・対応あり"],["w1","Wilcoxon 符号付き順位検定"],["t1","対応のある t 検定"]]);
+  });
+  it("keeps results of other conditions apart, without a kind",()=>{
+    const tabs=distinctResults([saved("t2","paired-t","paired",eccentricity),saved("t1","paired-t")]);
+    expect(tabs.map(tab=>[tab.entry.job,tab.kind])).toEqual([["t2",null],["t1",null]]);
+  });
+  it("names a kind by its test and design",()=>{
+    expect(resultKind("comparison",{test:"welch-t",design:{kind:"independent"}})).toBe("Welch の t 検定");
+    expect(resultKind("comparison",{test:"none",design:{kind:"independent"}})).toBe("記述統計・対応なし");
+    expect(resultKind("association",{method:"spearman"})).toBe("Spearman");
+  });
+});
+

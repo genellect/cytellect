@@ -333,7 +333,7 @@ proposal keyed by the prompt version, the context and the workspace's state (`pr
 already asked the same request in the same state returns the earlier answer without a model call: evaluate the new
 text on a new workspace.
 
-[#317](https://github.com/genellect/cytellect/issues/317) B3 and B4 add prompt `2026-12-18.1`: the intent prompt
+[#317](https://github.com/genellect/cytellect/issues/317) B3 and B4 add analysis-proposal prompt `2026-12-18.1`: the intent prompt
 with the conclusion as the first paragraph of the answer and a run proposal for a message that asks to measure, with the
 same schema and the same context 1.3.0. The client's default (`PROPOSAL_PROMPT_VERSION`) becomes `2026-12-18.1`, and a
 Worker without it answers `prompt_version_unsupported`, so **the Worker that accepts `2026-12-18.1` must be deployed and
@@ -343,6 +343,18 @@ answers as before. Until the Worker is deployed, an operator can keep an updated
 `CYTELLECT_PROPOSAL_PROMPT_VERSION=2026-11-26.1`; the local API still sends context 1.3.0 for it, and the screen's
 conclusion-first layout and confirmation work with either version (the layout follows the answer's paragraphs). The new
 text has not been evaluated on public cases: that is a paid evaluation and needs the owner's permission.
+
+The short discussion of [#317](https://github.com/genellect/cytellect/issues/317) (B9, owner decision 2026-12-18) adds
+discussion prompt `2026-12-18.1` with discussion context `result-discussion/1.2.0` (the same context as 1.1.0; the
+prompt asks for 1–3 interpretations, 1–2 limitations and 1–3 further checks of one sentence each, and the Worker asks
+once for a correction of the counts and lengths). A Worker without it answers the updated client with HTTP 400
+`prompt_version_unsupported`, so every discussion would fail: **deploy and check the Worker before the change reaches
+`main`**, as for W7 above. The new Worker keeps answering `2026-11-16.1` with context 1.1.0 and `2026-11-12.2` with
+1.0.0 for clients already distributed, refuses context 1.2.0 with any other prompt version (400 `request_invalid`, before
+admission), and routes `2026-12-18.1` to Claude when it is configured. Until it is deployed, an operator can keep an
+updated client working by setting `CYTELLECT_DISCUSSION_PROMPT_VERSION=2026-11-16.1`: the local API then sends context
+1.1.0 and the earlier, longer discussions. `doctor --proposal-version` checks the discussion route with the version and
+context the client sends.
 
 ### Required prompt-version check before distribution
 

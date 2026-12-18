@@ -2745,6 +2745,7 @@
     "/v1/revisions/{rid}/common-statistics": {
       "post": {
         "summary": "Calculate",
+        "description": "``figure=screen``: draw only the SVG the workspace shows first; the PDF and PNG are drawn when the figure is\nsaved (``figure-render``), from the same saved result (genellect/cytellect#317 SP-08). The statistics and the\nsaved request are the same either way.",
         "operationId": "calculate_v1_revisions__rid__common_statistics_post",
         "parameters": [
           {
@@ -2754,6 +2755,20 @@
             "schema": {
               "type": "string",
               "title": "Rid"
+            }
+          },
+          {
+            "name": "figure",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "screen"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Figure"
             }
           }
         ],
@@ -8016,10 +8031,11 @@
             "type": "string",
             "enum": [
               "result-discussion/1.0.0",
-              "result-discussion/1.1.0"
+              "result-discussion/1.1.0",
+              "result-discussion/1.2.0"
             ],
             "title": "Protocol",
-            "default": "result-discussion/1.1.0"
+            "default": "result-discussion/1.2.0"
           },
           "implications": {
             "items": {
@@ -8053,7 +8069,7 @@
           "implications"
         ],
         "title": "DiscussionDraft",
-        "description": "The three headings of the discussion (AC-04). How many points and how long is the model's choice; a draft\nwith no interpretation at all is not a discussion."
+        "description": "The three headings of the discussion (AC-04). How many points and how long are asked for by the prompt and the\nproposal service (protocol 1.2.0) and never checked here; a draft with no interpretation at all is not a\ndiscussion."
       },
       "DiscussionHistory": {
         "properties": {
@@ -19948,10 +19964,11 @@
             "type": "string",
             "enum": [
               "result-discussion/1.0.0",
-              "result-discussion/1.1.0"
+              "result-discussion/1.1.0",
+              "result-discussion/1.2.0"
             ],
             "title": "Protocol",
-            "default": "result-discussion/1.1.0"
+            "default": "result-discussion/1.2.0"
           },
           "origin": {
             "type": "string",
@@ -19970,7 +19987,7 @@
           "prompt_version": {
             "type": "string",
             "title": "Prompt Version",
-            "default": "2026-11-16.1"
+            "default": "2026-12-18.1"
           },
           "model": {
             "type": "string",
