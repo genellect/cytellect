@@ -406,3 +406,26 @@ def test_region_result_is_the_report_masks_and_settings_in_one_request(tmp_path)
                                "backgrounds": config.get("backgrounds", {}),
                                "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}
     assert client.get(f"/v1/revisions/{rid}/region-result", params={"field_id": "other"}).status_code == 404
+
+
+def test_queued_run_steps_are_bounded_and_the_rest_wait_in_field_order(tmp_path, monkeypatch):
+    """#317 A1 (合成の 12×12 画像): run steps skip the cap of direct requests, so the coordinator bounds them per
+    workspace; a step over the bound stays pending and is queued when an earlier one finishes."""
+    from cytellect_api import workspace_runs
+    from sqlalchemy import update
+
+    monkeypatch.setattr(workspace_runs, "RUN_STEPS_PER_WORKSPACE", 2)
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    others = [make_field(client, wid, labels=False).json()["id"] for _ in range(2)]
+    run_id = client.post(path, headers=HEADERS, json={**body, "field_ids": [fid, *others]}).json()["id"]
+    store = app.state.store
+    assert advance_workspace_runs(store, settings)
+    steps = client.get(f"{path}/{run_id}").json()["steps"]
+    assert [step["state"] for step in steps] == ["queued", "queued", "pending"]
+    assert len(store.rows(jobs, workspace_id=wid)) == 2
+    advance_workspace_runs(store, settings)
+    assert len(store.rows(jobs, workspace_id=wid)) == 2
+    with store.transaction() as conn:
+        conn.execute(update(jobs).where(jobs.c.id == steps[0]["job_id"]).values(state="failed", error="x"))
+    assert advance_workspace_runs(store, settings)
+    assert [step["state"] for step in client.get(f"{path}/{run_id}").json()["steps"]] == ["failed", "queued", "queued"]

@@ -132,18 +132,28 @@ class AnalysisSession:
         self._analysed = None
 
     def submit(self, workspace_id, descriptor):
-        if self.process is not None and (self.process.poll() is not None or self.jobs >= self.MAX_JOBS
-                                         or self.workspace not in (None, workspace_id)):
-            self.stop()
-        if self.process is None:
-            self.start()
-        self.workspace = workspace_id
-        self.jobs += 1
-        # Only processes that are still running are watched; a finished JVM's entry is dropped.
-        self.observed = {pid: child for pid, child in self.observed.items() if child.is_running()}
-        assert self.process is not None and self.process.stdin is not None
-        self.process.stdin.write(str(descriptor) + "\n")
-        self.process.stdin.flush()
+        # A session that ended after the check below (a crash, or its watchdog) refuses the descriptor; the job is
+        # then sent once to a fresh session instead of failing.
+        for last in (False, True):
+            if self.process is not None and (self.process.poll() is not None or self.jobs >= self.MAX_JOBS
+                                             or self.workspace not in (None, workspace_id)):
+                self.stop()
+            if self.process is None:
+                self.start()
+            # Only processes that are still running are watched; a finished JVM's entry is dropped.
+            self.observed = {pid: child for pid, child in self.observed.items() if child.is_running()}
+            assert self.process is not None and self.process.stdin is not None
+            try:
+                self.process.stdin.write(str(descriptor) + "\n")
+                self.process.stdin.flush()
+            except OSError:
+                self.stop()
+                if last:
+                    raise
+                continue
+            self.workspace = workspace_id
+            self.jobs += 1
+            return
 
     def answer(self):
         """The session's answer to the job it runs: "done", None at its end, or "" while it works."""

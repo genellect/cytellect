@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import secrets
 import shutil
 from typing import Annotated, Literal
 
@@ -369,9 +370,14 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             header = json.dumps(display.model_dump(), ensure_ascii=True, separators=(",", ":"))
             cache.mkdir(exist_ok=True)
             for target, content in ((display_path, header.encode("ascii")), (png_path, png)):
-                partial = target.with_suffix(target.suffix + ".partial")
-                partial.write_bytes(content)
-                partial.replace(target)
+                # Each request writes its own file: two requests for the same preview must not rename a file the
+                # other is still writing.
+                partial = target.with_name(f"{target.name}.{secrets.token_hex(8)}.partial")
+                try:
+                    partial.write_bytes(content)
+                    partial.replace(target)
+                finally:
+                    partial.unlink(missing_ok=True)
         return Response(png, media_type="image/png", headers={PREVIEW_DISPLAY_HEADER: header})
 
     @api.post("/v1/workspaces/{wid}/region-analyses", status_code=202)

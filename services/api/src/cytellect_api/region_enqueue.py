@@ -30,8 +30,8 @@ from .storage import read_json
 
 def enqueue_region_job(conn, settings, wid, rid, run_step=None):
     """Queue an analysis job. A direct request is refused while ten jobs wait; a step of a workspace run is not
-    (#317 A1): a run holds at most 100 fields and is queued step by step, and the cap otherwise orders a run by
-    stage instead of by field. `run_step` records the step's position for the claim order."""
+    (#317 A1): the cap would otherwise order a run by stage instead of by field, and `advance_workspace_runs` bounds
+    queued run steps per workspace and in all (RUN_STEPS_PER_WORKSPACE, RUN_STEPS_IN_ALL). `run_step` records the step's position for the claim order."""
     if run_step is None:
         count = conn.execute(select(func.count()).select_from(jobs).where(jobs.c.state.in_(["queued", "running"]))).scalar_one()
         if count >= 10:

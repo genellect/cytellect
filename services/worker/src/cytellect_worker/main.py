@@ -436,18 +436,23 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
     capacity = settings.worker_concurrency
     failures = []
     warming = threading.Lock()
-    sessions = []
+    sessions: list[AnalysisSession] = []
     run_slots = capacity - 1 if capacity >= 3 else capacity
 
     def enough_warm():
-        return sum(1 for value in sessions if value.warm()) >= run_slots
+        return len([value for value in sessions if value.warm()]) >= run_slots
 
     def slot():
         session = AnalysisSession()
         sessions.append(session)
         try:
-            # The session imports the analysis code now, so the first job does not wait for it.
-            session.start()
+            # The session imports the analysis code now, so the first job does not wait for it. A child that cannot
+            # start now is started again for the first job, whose failure stays that job's own, as with one-shot
+            # children.
+            try:
+                session.start()
+            except OSError:
+                session.stop()
             while not stopped.is_set():
                 if not process_one(store, settings, session, capacity, warming, enough_warm):
                     stopped.wait(poll_seconds)

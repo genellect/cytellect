@@ -320,3 +320,57 @@ def test_a_cold_slot_leaves_run_steps_when_enough_slots_are_warm(tmp_path, monke
     main.process_one(store, settings, session, 3, lock, lambda: True)
     main.process_one(store, settings, session, 3, lock, lambda: False)
     assert claims == [False, True]
+
+
+def test_a_session_that_ended_after_the_check_gets_the_job_on_a_fresh_session(tmp_path):
+    """合成の 12×12 画像: a session child that exits between the liveness check and the descriptor write does not
+    fail the job; the descriptor goes once to a new session."""
+    client, app, settings = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "ended"}).json()["id"]
+    run_id = manual_run(client, wid, [make_field(client, wid, labels=False).json()["id"]])
+    session = AnalysisSession()
+    try:
+        session.start()
+        dead = session.process
+        assert dead is not None
+        dead.kill()
+        dead.wait(timeout=30)
+        dead.poll = lambda: None  # the check saw it alive
+        drain(app.state.store, settings, session)
+        assert session.process is not dead
+        assert client.get(f"/v1/workspaces/{wid}/runs/{run_id}").json()["state"] == "succeeded"
+    finally:
+        session.stop()
+
+
+def test_a_slot_whose_warm_up_cannot_start_keeps_the_worker_running(tmp_path, monkeypatch):
+    """合成の 12×12 画像: a child that cannot start at warm-up is started again for the first job."""
+    import threading
+
+    from cytellect_worker.main import start_slots
+
+    client, app, settings = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "warm-up"}).json()["id"]
+    run_id = manual_run(client, wid, [make_field(client, wid, labels=False).json()["id"]])
+    original, calls = AnalysisSession.start, []
+
+    def start(self):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("blocked")
+        original(self)
+
+    monkeypatch.setattr(AnalysisSession, "start", start)
+    stopped = threading.Event()
+    threads, failures = start_slots(app.state.store, settings, stopped, 0.05)
+    try:
+        deadline = time.monotonic() + 120
+        while client.get(f"/v1/workspaces/{wid}/runs/{run_id}").json()["state"] in ("queued", "running"):
+            assert time.monotonic() < deadline and not failures
+            time.sleep(0.1)
+    finally:
+        stopped.set()
+        for thread in threads:
+            thread.join(timeout=30)
+    assert not failures and len(calls) >= 2
+    assert client.get(f"/v1/workspaces/{wid}/runs/{run_id}").json()["state"] == "succeeded"

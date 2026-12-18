@@ -30,6 +30,12 @@ from .workspace_selection import revision_target, selection_at, update_target_ad
 
 Target = Literal["nuclei", "nucleoli", "nucleoplasm", "cell"]
 DONE = {"succeeded", "reused", "failed", "blocked"}
+# Queued run steps are bounded per workspace and in all (#317 A1): run steps skip the 10-job cap of direct requests, so
+# that a run is ordered by field rather than by stage, and these bounds keep one user from filling the worker's queue.
+# A step over a bound stays pending and is queued once an earlier step finishes. The per-workspace bound is above the
+# largest number of parallel slots (4), so it does not slow a run.
+RUN_STEPS_PER_WORKSPACE = 8
+RUN_STEPS_IN_ALL = 32
 
 
 class WorkspaceRunRequest(RegionModel):
@@ -150,6 +156,11 @@ def advance_workspace_runs(store, settings):
             .mappings()
             .all()
         )
+        queued: dict[str, int] = {}
+        for record in active:
+            for value in record["steps"]:
+                if value["state"] == "queued":
+                    queued[record["workspace_id"]] = queued.get(record["workspace_id"], 0) + 1
         for record in active:
             run = dict(record)
             wid = run["workspace_id"]
@@ -174,6 +185,7 @@ def advance_workspace_runs(store, settings):
                         if attempt:
                             step["started"] = attempt[0]
                         step["finished"] = time.time()
+                        queued[wid] = queued.get(wid, 1) - 1
                         step["state"] = "failed" if job["state"] == "cancelled" else job["state"]
                         step["error"] = job.get("error") or (
                             "analysis_run_cancelled" if job["state"] == "cancelled" else None
@@ -199,6 +211,8 @@ def advance_workspace_runs(store, settings):
                     changed = True
                     continue
                 if any(value["state"] not in ("reused", "succeeded") for value in preceding):
+                    continue
+                if queued.get(wid, 0) >= RUN_STEPS_PER_WORKSPACE or sum(queued.values()) >= RUN_STEPS_IN_ALL:
                     continue
                 if assignments_at(conn, wid) != run["assignments_snapshot"]:
                     step.update(state="failed", error="channel_assignments_changed")
@@ -334,6 +348,7 @@ def advance_workspace_runs(store, settings):
                     step.update(
                         state="queued", **submitted, recipe=request.recipe.model_dump(mode="json"), error=None
                     )
+                    queued[wid] = queued.get(wid, 0) + 1
                     changed = True
                 except HTTPException as error:
                     step.update(state="failed", error=str(error.detail))
