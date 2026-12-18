@@ -606,7 +606,9 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
     if(candidates)return candidates;
     if(nucleusRequest){const table=requestTables[id]?.table,value=fields.find(item=>item.id===id);if(!table)return undefined;
       const view=nucleusTableView(table,(value?.channels??[]).map(ch=>({id:ch.id,stain:ch.stain})),undefined,requested);
-      return view.requested?new Map(view.rows.map(row=>[row.id,{...row.requested!,excluded:row.excluded}])):undefined;}
+      // A measure the nucleus table has no column for (an area in pixels on a calibrated image, the mean of the nuclear
+      // stain) is read from the region measurements below, which hold it.
+      if(view.requested)return new Map(view.rows.map(row=>[row.id,{...row.requested!,excluded:row.excluded}]));}
     const column=requested.region_set_id===target?regionColumn(requested.metric):null,result=column?r.candidateResult(id,target)??r.currentResult(id,target):undefined;
     if(!column||!result)return undefined;
     const excluded=new Set(result.exclusions.filter(item=>item.field_id===id&&item.region_id!==null).map(item=>item.region_id));
