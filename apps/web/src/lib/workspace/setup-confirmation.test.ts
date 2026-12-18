@@ -107,4 +107,14 @@ describe("the choice the confirmation saves", () => {
     // Nothing to group: only the nuclear stain is saved.
     expect(setupChoice(nuclear, {}, null, null, "")?.design).toBeNull();
   });
+  it("states independence and the acquisition only when the researcher ticks them", () => {
+    const nuclear = nuclearItems(fields()), grouping = groupingItem(null, fields());
+    const plain = setupChoice(nuclear, {}, null, grouping, "未処理")!.design!;
+    expect(plain.independence_confirmed).toBe(false);
+    expect("acquisition_confirmed" in plain).toBe(false);
+    const stated = setupChoice(nuclear, {}, null, grouping, "未処理", {independence: true, acquisition: true})!.design!;
+    expect(stated.independence_confirmed).toBe(true);
+    expect(stated.acquisition_confirmed).toBe(true);
+    expect({...stated, independence_confirmed: false, acquisition_confirmed: undefined}).toEqual({...plain, acquisition_confirmed: undefined});
+  });
 });

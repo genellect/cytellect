@@ -44,7 +44,8 @@ export function missingText(nuclear: readonly NuclearItem[], chosen: Readonly<Re
  */
 export function SetupConfirmation({nuclear, grouping, design, run = null, busy, onConfirm, onPlace, onLater}: Props) {
   const [chosen, setChosen] = useState<Record<string, string>>({}), [control, setControl] = useState("");
-  const choice = setupChoice(nuclear, chosen, design, grouping, control);
+  const [statements, setStatements] = useState({independence: false, acquisition: false});
+  const choice = setupChoice(nuclear, chosen, design, grouping, control, statements);
   const missing = missingText(nuclear, chosen, grouping, control, !!run);
   return <div className={styles.setupConfirmation} role="group" aria-label="確認">
     <h3>確認</h3>
@@ -68,6 +69,13 @@ export function SetupConfirmation({nuclear, grouping, design, run = null, busy, 
           <option value="">未選択</option>
           {grouping.controlChoice.map(label => <option key={label} value={label}>{label}</option>)}
         </select></dd></div>}
+      {/* The two statements a comparison needs (S10), as 実験 words and explains them; unticked by default. */}
+      {grouping && <div><dt>宣言</dt><dd className={styles.setupStatements}>
+        <label title="別々に播種・処理・染色した実験回。日付やプレートの違いだけでは独立とは限りません。"><input type="checkbox" disabled={busy} checked={statements.independence}
+          onChange={event => setStatements(previous => ({...previous, independence: event.target.checked}))}/>各実験回は独立に行った</label>
+        <label title="輝度と画素数：全視野で同じ撮影設定（露光・ゲイン・対物レンズ・画素の大きさ）。面積（µm²）：画素の大きさを較正済み。"><input type="checkbox" disabled={busy} checked={statements.acquisition}
+          onChange={event => setStatements(previous => ({...previous, acquisition: event.target.checked}))}/>群の間で撮影・画素条件を比べられる</label>
+      </dd></div>}
       {run && <div><dt>対象</dt><dd>{run.target}</dd></div>}
       {run?.metric && <div><dt>指標</dt><dd>{run.metric}</dd></div>}
     </dl>

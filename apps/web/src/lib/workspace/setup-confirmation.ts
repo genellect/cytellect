@@ -8,7 +8,7 @@
  *  - Runs and groups come from the existing suggestions (`suggestAssignments`, `mergeSuggestions`, `applySuggestions`).
  *  - The control group is never guessed (`planSuggestions` `controlChoice`, I11): the card waits for the researcher. */
 import {applySuggestions, mergeSuggestions, planSuggestions, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
-import {emptyDesign, type ExperimentDesign} from "./experiment-design";
+import {emptyDesign, type ExperimentDesign, withAcquisition} from "./experiment-design";
 import {stainOf} from "./grouping";
 
 export interface SetupChannel {id: string; label: string; stain: string | null; role: "nuclear" | "measure" | "unused" | null; stainSource?: string}
@@ -117,12 +117,18 @@ export function groupingText(item: GroupingItem): string {
 /** What the card saves once every choice is made: the nuclear channel of each configuration and the design. */
 export interface SetupChoice {nuclear: Array<{fieldId: string; channel: string}>; design: ExperimentDesign | null}
 
+/** The researcher's statements the comparison needs (S10), stated on the card as in 実験 (#317): never inferred, and
+ * an unticked box leaves the design as it was (a comparison then stays descriptive or asks for it, as before). */
+export interface SetupStatements {independence: boolean; acquisition: boolean}
+
 /** The choice to save, or null while a nuclear channel or the control group is still unchosen. */
 export function setupChoice(items: readonly NuclearItem[], chosen: Readonly<Record<string, string>>, design: ExperimentDesign | null,
-  grouping: GroupingItem | null, control: string): SetupChoice | null {
+  grouping: GroupingItem | null, control: string, statements: SetupStatements = {independence: false, acquisition: false}): SetupChoice | null {
   const nuclear = items.map(item => ({fieldId: item.fieldId, channel: item.fixed ? item.proposed : chosen[item.fieldId] ?? item.proposed}));
   if (nuclear.some(value => !value.channel)) return null;
-  const next = grouping ? confirmedDesign(design, grouping, control) : null;
+  let next = grouping ? confirmedDesign(design, grouping, control) : null;
   if (grouping && !next) return null;
+  if (next && statements.independence) next = {...next, independence_confirmed: true};
+  if (next && statements.acquisition) next = withAcquisition(next, true);
   return {nuclear, design: next};
 }
