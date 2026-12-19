@@ -538,3 +538,8 @@ workspaces (15 proposals, USD 0.9632; the ledger then held 115 settlements and U
 | 「NPM1 の核小体が核に占める割合を全部の視野で測って、処理群と対照群で検定して」 | 5 of 5: the same run answer (Hoechst nuclei, NPM1-defined nucleoli, all 18 fields, nucleolar area fraction) |
 | 「Hoechst で核を取って、NPM1 で核小体を決め、面積割合を群間で比べてください」 | 5 of 5: the same run answer |
 | 「核小体の面積割合を ActD と未処理で比較したい」 (no nucleolar definition named) | 3 of 5: a run answer with nucleoli defined by the Hoechst-poor region; 2 of 5: nucleoli defined by NPM1, which the local validation refuses (`proposal_processing_marker_not_established`: NPM1 defines nucleoli only when the researcher chose it), so nothing could be run |
+
+All passes of the whole flow above were timed right after another workspace had been analysed in the same server, where
+a slot first replaces the previous workspace's child process before it starts the engine. Three more passes were timed
+as the first workspace of a freshly started server, which is the flow of the Issue (warm disk; six requests):
+47.5, 51.6 and 54.0 s, with the run at 14.2–15.8 s and the first values 3.0–5.3 s after starting it.
