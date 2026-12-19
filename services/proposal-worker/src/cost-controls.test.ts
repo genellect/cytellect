@@ -52,7 +52,10 @@ const DISCUSSION_CONTEXT = {
 class FakeMailer implements Mailer {
   sent: MailMessage[] = [];
   failing = false;
+  /** Every call to the provider, failed or not. */
+  attempts = 0;
   async send(message: MailMessage) {
+    this.attempts += 1;
     if (this.failing) throw new MailError();
     this.sent.push(message);
   }
@@ -351,20 +354,68 @@ describe("owner notices", () => {
     expect(await t.count("reservations")).toBe(0);
   });
 
-  it("retries a notice whose mail failed, and never fails the request for it", async () => {
+  it("retries a notice whose mail failed after the claim goes stale, and never fails the request for it", async () => {
     const t = await setup();
     const token = await t.legacy();
     await t.store.reserve("other", MONTH, 0.5, 1, t.time.now);
     t.mailer.failing = true;
+    const failedAt = t.time.now;
     expect((await t.call(t.post(token))).status).toBe(200);
     await t.afterResponse();
-    expect(await t.db.prepare("SELECT threshold, sent_at FROM budget_notices").first()).toEqual({ threshold: "50", sent_at: null });
+    expect(t.mailer.attempts).toBe(1);
+    // The failed claim is kept, not released.
+    expect(await t.db.prepare("SELECT threshold, attempted_at, sent_at FROM budget_notices").first())
+      .toEqual({ threshold: "50", attempted_at: failedAt, sent_at: null });
+    // Within NOTICE_STALE_MS, further requests do not call the provider again, even once it works.
+    t.time.now = failedAt + NOTICE_STALE_MS - 1;
+    expect((await t.call(t.post(token))).status).toBe(200);
     t.mailer.failing = false;
+    expect((await t.call(t.post(token))).status).toBe(200);
+    await t.afterResponse();
+    expect(t.mailer.attempts).toBe(1);
+    expect(t.mailer.sent).toEqual([]);
+    // Once the claim is stale, the next occasion sends it, and never again after success.
+    t.time.now = failedAt + NOTICE_STALE_MS;
     expect((await t.call(t.post(token))).status).toBe(200);
     await t.afterResponse();
     expect(sent(t)).toEqual(["Cytellect 解析提案：今月の予算の 50% に達しました"]);
     expect(await t.db.prepare("SELECT sent_at FROM budget_notices").first()).toEqual({ sent_at: t.time.now });
-    expect(NOTICE_STALE_MS).toBeGreaterThan(0);
+    t.time.now += 2 * NOTICE_STALE_MS;
+    expect((await t.call(t.post(token))).status).toBe(200);
+    await t.afterResponse();
+    expect(t.mailer.attempts).toBe(2);
+  });
+
+  it("calls a failing mail provider for an open incident at most once per stale interval, however many requests are stopped", async () => {
+    const t = await setup();
+    const token = await t.legacy();
+    expect(await t.store.reserve("over", MONTH, 0.1, 1, t.time.now)).toBe(true);
+    await t.store.settle("over", MONTH, 0.1, undefined, true, t.time.now);
+    t.mailer.failing = true;
+    const firstAt = t.time.now;
+    for (let index = 0; index < 5; index += 1) {
+      const stopped = await t.call(t.post(token));
+      expect([stopped.status, await stopped.json()]).toEqual([503, { code: "budget_reconciliation_required", billed: false }]);
+      t.time.now += 60_000;
+    }
+    await t.afterResponse();
+    expect(t.mailer.attempts).toBe(1);
+    expect(await t.db.prepare("SELECT attempted_at, sent_at FROM budget_notices").first()).toEqual({ attempted_at: firstAt, sent_at: null });
+    // Stale: tried again once, and still failing it waits another interval.
+    t.time.now = firstAt + NOTICE_STALE_MS;
+    for (let index = 0; index < 3; index += 1) expect((await t.call(t.post(token))).status).toBe(503);
+    await t.afterResponse();
+    expect(t.mailer.attempts).toBe(2);
+    // Working again after the next interval: sent once, then never repeated.
+    t.mailer.failing = false;
+    t.time.now = firstAt + 2 * NOTICE_STALE_MS;
+    for (let index = 0; index < 3; index += 1) expect((await t.call(t.post(token))).status).toBe(503);
+    await t.afterResponse();
+    expect(sent(t)).toEqual(["Cytellect 解析提案：見積もりを超えた使用を検出し、依頼を止めています"]);
+    t.time.now += 2 * NOTICE_STALE_MS;
+    expect((await t.call(t.post(token))).status).toBe(503);
+    await t.afterResponse();
+    expect(t.mailer.attempts).toBe(3);
   });
 
   it("sends nothing and claims nothing without mail, an owner address or waitUntil", async () => {

@@ -116,7 +116,7 @@ D1 の移行 `0005`：
 - `reservations` に `device`（端末トークンのハッシュ）を加え、`(device, month)` の索引を付ける。精算は確保の行から写すので、端末は確保のときに記録する。
 - `settlements` に `device`、`requested_at`（確保の時刻）、`created_at`（精算の時刻。どちらも UTC のミリ秒）、`cache_write_tokens` を加え、`(device, month)` の索引を付ける。既存の行は NULL のまま。
 - 端末ごとの精算済みの額は、`settlements` を `(device, month)` で合計して出す。精算のトリガー（`settle_reservation`）は書き換えない。
-- `budget_notices(month, threshold, attempted_at, sent_at)`：通知を各 1 回にするための記録。割合（`50`、`80`、`100`）は月ごとに 1 行、見積もりを超えた使用は事案ごとに 1 行（`incident:` と事案の精算の ID。月はその精算の月）。`sent_at` が空の行は、次の機会に送り直す。`attempted_at` は、送り直しを同時に 2 つ始めないための印。
+- `budget_notices(month, threshold, attempted_at, sent_at)`：通知を各 1 回にするための記録。割合（`50`、`80`、`100`）は月ごとに 1 行、見積もりを超えた使用は事案ごとに 1 行（`incident:` と事案の精算の ID。月はその精算の月）。`sent_at` が空の行は、次の機会に送り直す。`attempted_at` は、送り直しを同時に 2 つ始めないための印で、送信に失敗しても戻さない。失敗した通知は、試みから 10 分以上たった次の機会に送り直す（メールの失敗が続いても、送信の試みは通知ごとに 10 分に 1 回まで）。
 
 移行は列・索引・表の追加だけで、既存の値を書き換えない。新しいコードは新しい列に書くので、**移行をデプロイの前に適用する**。デプロイをまたいで進行中だった依頼は、端末が空のまま精算される（端末ごとの額がわずかに少なく出るだけで、全体と利用者の合計は正しい）。前の版のコードは、新しい列があっても動く（[ロールバックの決まり](../../proposal-deployment.md#rollback-and-enablement-gates)）。
 

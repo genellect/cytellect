@@ -265,7 +265,8 @@ several are open, the oldest unresolved one first; the id never appears in the m
 or in `dev.py costs`). A reservation refused while an incident opened after the
 request's own check is answered as the incident (503), not as the budget (429). The
 row is claimed before sending and marked sent afterwards, so concurrent requests
-cannot send it twice, and a failed send is retried on a later occasion. Mail is sent
+cannot send it twice, and a failed send keeps its claim, so it is tried again on a
+later occasion 10 minutes after the attempt at the earliest. Mail is sent
 after the response; a failure or a missing mail configuration never fails or delays a
 request. The mail states only the month, the spent and held amounts, the budget and
 what happens next: no research content, device hashes or users' addresses. Notices

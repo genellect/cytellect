@@ -79,13 +79,11 @@ export interface Store {
   monthUsage(month: string): Promise<{ spent: number; held: number }>;
   /**
    * Claims the month's notice for one threshold: true for the first claim, and again for a
-   * notice whose mail was never sent once its claim was released or is older than `staleMs`.
-   * Concurrent callers cannot both receive true.
+   * notice whose mail was never sent once its claim is older than `staleMs` (a failed send keeps
+   * its claim, so retries are spaced by `staleMs`). Concurrent callers cannot both receive true.
    */
   claimNotice(month: string, threshold: NoticeThreshold, now: number, staleMs: number): Promise<boolean>;
   noticeSent(month: string, threshold: NoticeThreshold, now: number): Promise<void>;
-  /** After a failed send: the next occasion claims the notice again (attempted_at 0 marks a released claim). */
-  releaseNotice(month: string, threshold: NoticeThreshold): Promise<void>;
 }
 
 
@@ -215,19 +213,13 @@ export class D1Store implements Store {
       .bind(month, threshold, now).run();
     if (first.meta.changes === 1) return true;
     const retry = await this.db.prepare(
-      "UPDATE budget_notices SET attempted_at = ? WHERE month = ? AND threshold = ? AND sent_at IS NULL "
-      + "AND (attempted_at = 0 OR attempted_at <= ?)",
+      "UPDATE budget_notices SET attempted_at = ? WHERE month = ? AND threshold = ? AND sent_at IS NULL AND attempted_at <= ?",
     ).bind(now, month, threshold, now - staleMs).run();
     return retry.meta.changes === 1;
   }
 
   async noticeSent(month: string, threshold: NoticeThreshold, now: number) {
     await this.db.prepare("UPDATE budget_notices SET sent_at = ? WHERE month = ? AND threshold = ?").bind(now, month, threshold).run();
-  }
-
-  async releaseNotice(month: string, threshold: NoticeThreshold) {
-    await this.db.prepare("UPDATE budget_notices SET attempted_at = 0 WHERE month = ? AND threshold = ? AND sent_at IS NULL")
-      .bind(month, threshold).run();
   }
 }
 
@@ -326,7 +318,7 @@ export class MemoryStore implements Store {
 
   async claimNotice(month: string, threshold: NoticeThreshold, now: number, staleMs: number) {
     const key = `${month}:${threshold}`, notice = this.notices.get(key);
-    if (notice && (notice.sentAt !== null || (notice.attemptedAt !== 0 && notice.attemptedAt > now - staleMs))) return false;
+    if (notice && (notice.sentAt !== null || notice.attemptedAt > now - staleMs)) return false;
     this.notices.set(key, { attemptedAt: now, sentAt: null });
     return true;
   }
@@ -334,10 +326,5 @@ export class MemoryStore implements Store {
   async noticeSent(month: string, threshold: NoticeThreshold, now: number) {
     const notice = this.notices.get(`${month}:${threshold}`);
     if (notice) notice.sentAt = now;
-  }
-
-  async releaseNotice(month: string, threshold: NoticeThreshold) {
-    const notice = this.notices.get(`${month}:${threshold}`);
-    if (notice && notice.sentAt === null) notice.attemptedAt = 0;
   }
 }

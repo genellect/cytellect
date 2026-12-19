@@ -184,15 +184,12 @@ describe("D1Store SQL", () => {
     const db = await database(), a = new D1Store(db), b = new D1Store(db);
     const claims = await Promise.all([a.claimNotice("2026-10", "50", 1, 600_000), b.claimNotice("2026-10", "50", 1, 600_000)]);
     expect(claims.sort()).toEqual([false, true]);
-    // In flight: not claimed again until released or stale.
+    // In flight or failed: not claimed again until stale.
     expect(await a.claimNotice("2026-10", "50", 2, 600_000)).toBe(false);
-    await a.releaseNotice("2026-10", "50");
-    expect(await a.claimNotice("2026-10", "50", 3, 600_000)).toBe(true);
+    expect(await a.claimNotice("2026-10", "50", 600_001, 600_000)).toBe(true);
     await a.noticeSent("2026-10", "50", 4);
     expect(await a.claimNotice("2026-10", "50", 10_000_000, 600_000)).toBe(false);
-    await a.releaseNotice("2026-10", "50");
-    expect(await a.claimNotice("2026-10", "50", 10_000_000, 600_000)).toBe(false);
-    // A claim whose send never finished is taken again once stale.
+    // A claim whose send failed or never finished is taken again once stale.
     expect(await a.claimNotice("2026-10", "80", 5, 600_000)).toBe(true);
     expect(await a.claimNotice("2026-10", "80", 600_004, 600_000)).toBe(false);
     expect(await a.claimNotice("2026-10", "80", 600_005, 600_000)).toBe(true);

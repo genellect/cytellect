@@ -12,7 +12,10 @@
 import type { Mailer } from "./mail";
 import type { NoticeThreshold, Store } from "./store";
 
-/** A claim whose mail never finished (the Worker stopped mid-send) is taken again after this. */
+/**
+ * A claim without `sent_at` is taken again after this: a send that failed, or one that never
+ * finished (the Worker stopped mid-send). It also spaces the retries of a failing mail provider.
+ */
 export const NOTICE_STALE_MS = 10 * 60_000;
 export const NOTICE_SHARES: readonly (readonly [NoticeThreshold, number])[] = [["50", 0.5], ["80", 0.8]];
 
@@ -67,8 +70,8 @@ export async function sendNotice(ctx: NoticeContext, threshold: NoticeThreshold,
     const { spent, held } = await ctx.store.monthUsage(ctx.month);
     await ctx.mailer.send({ to: ctx.owner, ...noticeMessage(threshold, ctx.month, spent, held, ctx.budget) });
   } catch {
-    // Left unsent: the next occasion claims it again. Fixed text only.
-    await ctx.store.releaseNotice(keyMonth, threshold).catch(() => undefined);
+    // Left unsent and still claimed: the claim goes stale after NOTICE_STALE_MS, so a failing mail
+    // provider is called at most once per notice in that time, however many requests come.
     return false;
   }
   await ctx.store.noticeSent(keyMonth, threshold, ctx.now);
