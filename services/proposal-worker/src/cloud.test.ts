@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { D1AuthStore } from "./auth-store";
 import { ipBucket } from "./cloud";
 import { handle, type Env } from "./index";
+import { sha256 } from "./http";
 import { configuredMailer, MailError, RESEND_ENDPOINT, type MailMessage, type Mailer } from "./mail";
 import { D1Store, type D1Database } from "./store";
 import { sqliteDatabase } from "./test-support";
@@ -28,7 +29,7 @@ const BASE_ENV: Env = {
   DB: undefined as never, OWNER_EMAIL: " Owner@Example.org ", ADMIN_SIGNING_KEY: "s".repeat(48),
   MODAL_URL: MODAL, MODAL_PROXY_TOKEN: MODAL_TOKEN, GPU_MONTHLY_SECONDS: "7200",
   OPENAI_API_KEY: "sk-test", OPENAI_MODEL: "gpt-6.1-sol", ADMIN_TOKEN: "admin-token-0123456789abcdef",
-  MONTHLY_BUDGET_USD: "1", DEVICE_MONTHLY_REQUESTS: "10", PRICE_INPUT_USD_PER_MTOK: "2", PRICE_OUTPUT_USD_PER_MTOK: "10",
+  MONTHLY_BUDGET_USD: "1", PRICE_INPUT_USD_PER_MTOK: "2", PRICE_OUTPUT_USD_PER_MTOK: "10",
   PRICE_CACHED_INPUT_USD_PER_MTOK: "0.10", PRICE_CACHE_WRITE_USD_PER_MTOK: "2.50",
 };
 
@@ -101,7 +102,7 @@ async function setup(env: Env = BASE_ENV, upstream?: Upstream) {
 
 async function dump(db: D1Database) {
   const tables = ["users", "login_codes", "user_devices", "admin_sessions", "approval_links", "rate_limits", "user_usage",
-    "reservations", "settlements", "proposal_requests", "device_usage", "devices", "invitations"];
+    "reservations", "settlements", "proposal_requests", "device_usage", "devices", "invitations", "budget_notices"];
   const rows: Record<string, unknown> = {};
   for (const table of tables) rows[table] = (await db.prepare(`SELECT * FROM ${table}`).all()).results;
   return JSON.stringify(rows);
@@ -600,6 +601,38 @@ describe("admin page", () => {
     // Changing the owner address invalidates existing admin sessions.
     t.setEnv({ ...BASE_ENV, OWNER_EMAIL: "next-owner@example.org" });
     expect((await t.send("GET", "/v1/admin/users", undefined, { cookie })).status).toBe(401);
+  });
+
+  it("shows the month's proposal spending against the budget, per model and per legacy device", async () => {
+    const t = await setup();
+    await t.auth.allow(USER, t.time.now);
+    const bound = await t.login(USER);
+    const invited = await (await t.call(new Request(`${ORIGIN}/v1/admin/invitations`, { method: "POST", headers: t.bearer(BASE_ENV.ADMIN_TOKEN!) }))).json() as { invitation: string };
+    const { device_token: legacy } = await (await t.call(new Request(`${ORIGIN}/v1/devices`, { method: "POST", body: JSON.stringify(invited) }))).json() as { device_token: string };
+    for (const token of [bound, legacy, legacy]) expect((await t.call(proposal(token))).status).toBe(200);
+    await t.store.reserve("in-flight", "2026-10", 0.25, 1, t.time.now);
+    const cookie = await t.adminLogin();
+    const data = await (await t.send("GET", "/v1/admin/users", undefined, { cookie })).json() as { proposals: Record<string, unknown> };
+    const spent = (1000 * 2.5 + 200 * 10) / 1e6;
+    const legacyHash = await sha256(legacy);
+    expect(data.proposals).toEqual({
+      budget_usd: 1, spent_usd: expect.closeTo(3 * spent), held_usd: 0.25, percent: Math.round((3 * spent + 0.25) * 1000) / 10,
+      settled_requests: 3, settled_calls: 3,
+      models: [{ model: "gpt-6.1-sol", requests: 3, calls: 3, spent_usd: expect.closeTo(3 * spent) }],
+      // Only legacy (invitation) devices, by the first 8 characters of their hash and their registration time.
+      legacy_devices: [{ device: legacyHash.slice(0, 8), created_at: "2026-10-15T12:00:00.000Z", spent_usd: expect.closeTo(2 * spent), held_usd: 0, requests: 2 }],
+      notices_configured: true,
+    });
+    expect(JSON.stringify(data.proposals)).not.toContain(legacyHash);
+    expect(JSON.stringify(data.proposals)).not.toContain(await sha256(bound));
+    const unconfigured = await (await t.call(new Request(`${ORIGIN}/v1/admin/users`, { headers: { cookie } }), null)).json() as { proposals: { notices_configured: boolean } };
+    expect(unconfigured.proposals.notices_configured).toBe(false);
+    // Without a valid budget the percentage is not given.
+    t.setEnv({ ...BASE_ENV, MONTHLY_BUDGET_USD: "" });
+    expect((await (await t.send("GET", "/v1/admin/users", undefined, { cookie })).json() as { proposals: unknown }).proposals)
+      .toMatchObject({ budget_usd: 0, percent: null });
+    const page = await (await t.send("GET", "/admin")).text();
+    for (const id of ["cost-summary", "cost-notices", "models", "devices"]) expect(page).toContain(`id="${id}"`);
   });
 
   it("refuses cross-site and form submissions, pre-registers and logs out", async () => {

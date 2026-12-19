@@ -20,6 +20,15 @@ migrations_dir = "migrations"
 # Billable calls stay disabled until every value below and OPENAI_API_KEY are set.
 OPENAI_MODEL = "gpt-6.1-sol"
 MONTHLY_BUDGET_USD = ""
+# Monthly USD allowance of each device not bound to a user (legacy invitation tokens). Devices
+# from the e-mail login count against their user's limit (USER_PROPOSAL_USD_MONTH) only.
+# Empty uses 5; a malformed value refuses those devices' requests.
+DEVICE_PROPOSAL_USD_MONTH = ""
+# Proposal and discussion requests per device and hour, against runaway clients. Empty uses 60;
+# a malformed value refuses every request.
+DEVICE_HOURLY_REQUESTS = ""
+# Read only by the previous Worker version (a monthly request count, without which it disables
+# the service). This version ignores it. Keep it while a rollback to that version is possible.
 DEVICE_MONTHLY_REQUESTS = ""
 PRICE_INPUT_USD_PER_MTOK = ""
 PRICE_OUTPUT_USD_PER_MTOK = ""
@@ -43,6 +52,8 @@ LOW_EFFORT_EVALUATED = "false"
 MAX_OUTPUT_TOKENS = "8000"
 # Cloud access (e-mail login, owner approval, GPU gateway). Empty OWNER_EMAIL or
 # MAIL_FROM keeps login closed; GPU_MONTHLY_SECONDS="0" keeps the GPU gateway closed.
+# OWNER_EMAIL with MAIL_FROM and RESEND_API_KEY also sends the owner's budget notices
+# (50%, 80%, 100% of MONTHLY_BUDGET_USD and budget incidents); they are optional.
 OWNER_EMAIL = ""
 # Origin that alone serves /admin and /v1/admin/* (for example "https://api.example.org");
 # other origins such as workers.dev answer 404 there. Empty serves admin on every origin.

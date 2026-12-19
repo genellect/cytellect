@@ -21,7 +21,7 @@ Browser → local API POST /v1/workspaces/{id}/proposal-drafts   {"goal": "…"}
 | Contract | `packages/analysis/src/cytellect_analysis/proposal_contracts.py` | `ProposalContext` (what leaves the PC), `ProposalDraft` (what the model may return), strict output schema. Recipes, metrics, tests and references are closed enumerations; the exploratory clustered regression is not representable. |
 | Validation | `proposal_validation.py` | For prompt `2026-11-26.1` ([#284](https://github.com/genellect/cytellect/issues/284) W7), an answer of `intent: answer` is valid whatever the workspace lacks, as long as it has text. A question's answer has no way to apply a setting, so validation leaves out any setting it carries instead of refusing the answer: the recipe becomes `none`; metrics, figures, analyses, processing, background, gate and figure presentation are emptied; each channel it lists keeps only the stain and role the workspace records (`unused` without a recorded role), and a channel the workspace does not have is dropped. Its text, `choices` and `assignments` are kept and checked as for any answer, and the text check reads the answer as the model wrote it. `run` needs a `scope` and an analysis; `choices` are at most 4 items of a question (≤200 characters) and 2–6 distinct one-line options (≤80); `assignments` name the context's field identifiers once each, with run and group names valid as design labels (1–24 characters, no `·`, no surrounding spaces or control characters) and at most as many groups as the design has (two without one). Otherwise it rejects unknown or unacquired channels, stains asserted for index-only tokens, changed stains, NCL metrics without a measured NCL channel (the channel-neutral nucleolar area fraction and count need a nucleolar definition instead), an NPM1 nucleolar marker the researcher did not name or save, corrected intensity without background, inference without independent units, paired tests without pairing, missing omnibus for ≥3 independent conditions, figures of unproposed metrics, duplicate references and any URL/code/macro text. The explanation (`rationale`, channel `reason`, `missing_information`) has no length or count limit since 2026-11-17 ([redesign §8](drafts/llm-assistant/plan.md)). Lists tokens whose suggested role still needs the researcher's confirmation. |
 | Local route | `services/api/src/cytellect_api/proposals.py` | Owner-checked `POST /v1/workspaces/{id}/proposal-drafts`. Inputs are an optional goal sentence and `transmission_confirmed`, which must be `true` (428 otherwise): the UI shows what is sent and asks once, and the API refuses to send anything without it. Redirects from the service are refused so the device credential is never re-sent elsewhere; channel tokens, recorded stains, field and condition counts and the unit/pairing/region/table/background flags are derived from the workspace. Returns the validated draft and the token → channel mapping; 409 without images; 503 `proposal_service_disabled` unless configured; reuses an identical validated draft (durable, private, per workspace) without another call; returns rejection codes only. |
-| Service | `services/proposal-worker/` | E-mail login → user-bound device token ([cloud access](#cloud-access-e-mail-login-approval-and-gpu-gateway)), invitation tokens during migration, per-device monthly request quota, per-user and monthly budget reservation before every call, one repair call at most, `store: false`, no logging of bodies. The same Worker relays GPU inference to Modal. |
+| Service | `services/proposal-worker/` | E-mail login → user-bound device token ([cloud access](#cloud-access-e-mail-login-approval-and-gpu-gateway)), invitation tokens during migration, an hourly request limit per device, monthly cost limits (per user, per invitation device, and the monthly budget) reserved before every call, one repair call at most, `store: false`, no logging of bodies. The same Worker relays GPU inference to Modal. |
 | Result discussion | `discussion_contracts.py`, `discussion_context.py`, `discussion_validation.py`, `services/api/src/cytellect_api/discussions.py` | Protocol `result-discussion/1.1.0`, prompt `2026-11-16.1` (protocol 1.0.0 from installed clients keeps its prompt `2026-11-12.2`) ([requirements AC-01–AC-09](drafts/results-and-demo-story/requirements.md#c-考察ac), L07, L08). Owner-checked `POST /v1/jobs/{job}/discussion` on one saved two-group comparison with estimates, and `GET` of the stored discussion. Sends the context the discussion needs, as the workspace shows it: the summary's heading and points (`summary`, sent by the page), the metric with its name and definition, the region and its name, stain and channel label, the researcher's group and run names, values, intervals, n with its breakdown (`counts`), the recorded method (`method`), test, p value, warning codes, and the researcher's purpose (by default the goal last written to the AI in the workspace), cells and stain names. Images, file names and paths are not sent. `transmission_confirmed` is required (428). The draft is shown as written once it has the three headings; its numbers, wording, references and length are not checked and no note is added (2026-11-17, [redesign §8](drafts/llm-assistant/plan.md)). It is stored with the result job, model and prompt version. Same service, credential, reuse, explicit retry and failure codes as proposals. The service route `POST /v1/discussions` (`services/proposal-worker/src/discussion.ts`) uses the same device token, per-device and per-user quotas, budget reservation, one repair call at most and `store: false`; its schema is generated into `contract.json` (strict output for OpenAI; described in the prompt for Claude). The public demo never calls it: it shows mock discussions marked as examples (AC-08). Production calls the model since 2026-11-16 (AC-09), when the owner permitted deploying and enabling it; since 2026-11-17 the 2026-11-16.1 prompt is answered by Claude Sonnet 5.5 ([deployment record](proposal-deployment.md#production-deployment-record)). |
 | Shared schema | `services/proposal-worker/src/contract.json` | Generated by `uv run python scripts/proposal_schema.py`; CI fails when stale. |
 
@@ -210,7 +210,48 @@ both the monthly budget and the user's monthly limit (settled cost plus the user
 outstanding reservations); otherwise 429 `{"code":"quota_exceeded","resets_at"}`.
 Settlement adds the accounted cost to the user's usage in the same transaction.
 Invitation tokens keep working while `LEGACY_INVITATIONS` is not `"false"`;
-they are bound to no user and count only against the global budget.
+they are bound to no user and have a monthly allowance per device instead
+(see [usage limits](#usage-limits)).
+
+<a id="usage-limits"></a>**Usage limits for proposals and discussions.** What a
+researcher can use in a month is set in US dollars, not in requests
+([cost controls](drafts/cost-controls/plan.md)). Every limit is checked before any
+model call; a refused request calls no model and is not added to any monthly amount.
+
+| Limit | Applies to | Value | Refusal |
+|---|---|---|---|
+| Hourly requests (`DEVICE_HOURLY_REQUESTS`) | Every device token | 60 per device and hour by default; a malformed value refuses every request | 429 `{"code":"rate_limited","retry_after_seconds"}` |
+| User's monthly cost (`USER_PROPOSAL_USD_MONTH`, or the user's own limit on `/admin`) | Login tokens, summed over the user's devices | 5 USD by default | 429 `{"code":"quota_exceeded","resets_at"}` |
+| Device's monthly cost (`DEVICE_PROPOSAL_USD_MONTH`) | Invitation tokens only, each device on its own | 5 USD by default; a malformed value is 0, so that device's requests are refused | 429 `{"code":"quota_exceeded","resets_at"}` |
+| Monthly budget (`MONTHLY_BUDGET_USD`) | Everyone | Required; the service is disabled without it | 429 `{"code":"monthly_budget_exhausted","resets_at"}` |
+| Budget incident (usage beyond the reserved worst case) | Everyone | Until the operator resolves it | 503 `{"code":"budget_reconciliation_required"}` |
+
+The hourly limit stops runaway or abusive clients; normal use stays far below it, so
+a researcher reaches a cost limit first. It is a fixed window per device that starts
+at its first request, kept in the `rate_limits` table. It counts only well-formed
+requests, after the `Idempotency-Key` check and before the request ID is recorded:
+the release checks (no `Idempotency-Key`, or an empty body) are never counted, and a
+refused request adds no request record. Failed model calls count, because the limit
+guards against runaway clients rather than cost.
+
+A device's monthly cost is its settled cost in `settlements` plus its outstanding
+reservations, checked together with the budget in the same single statement as a
+user's. A login token is never limited per device: only its user's limit applies.
+`resets_at` is the first instant of the next UTC month. The local API currently shows
+one message for every 429 from the service; telling these refusals apart on the
+researcher's screen is planned separately ([cost controls §6.4](drafts/cost-controls/plan.md)).
+
+<a id="budget-notices"></a>**Budget notices.** When `OWNER_EMAIL` and the mail
+sender (`RESEND_API_KEY`, `MAIL_FROM`) are set, the owner gets an e-mail when settled
+plus held spending first reaches 50% and 80% of `MONTHLY_BUDGET_USD`, when a request
+is first refused by the budget (100%), and when a budget incident stops every
+request. Each is sent at most once per month and threshold (`budget_notices`): the
+row is claimed before sending and marked sent afterwards, so concurrent requests
+cannot send it twice, and a failed send is retried on a later occasion. Mail is sent
+after the response; a failure or a missing mail configuration never fails or delays a
+request. The mail states only the month, the spent and held amounts, the budget and
+what happens next: no research content, device hashes or users' addresses. Notices
+are optional: without the mail settings, `/admin` says that they are not configured.
 
 Months are UTC calendar months. Revocation takes effect on the next request of
 every device that logged in with that address; re-allowing a user requires a new
@@ -262,7 +303,11 @@ Access without `ADMIN_ORIGIN`, answers 503 `access_config_invalid` there
 While Access is not configured, the owner opens `/admin`, enters `OWNER_EMAIL` and the
 code sent there (a 12-hour session cookie; codes for other addresses are never sent).
 The page lists users with state, monthly usage and limits; it approves requests,
-pre-registers addresses, revokes, and sets per-user limits (blank = default).
+pre-registers addresses, revokes, and sets per-user limits (blank = default). It
+also shows the month's proposal cost against the budget (settled, held and the
+percentage), settled requests and model calls, cost per model, cost per invitation
+device (only the first 8 characters of the token hash and its registration time),
+and whether budget notices can be sent.
 An approval e-mail links to `GET /v1/admin/approve?t=…`: a signed (HMAC with
 `ADMIN_SIGNING_KEY`), single-use token valid for 7 days. Opening the link shows
 the address and one **承認する** button, so mail scanners that follow links cannot
@@ -286,7 +331,7 @@ Requires the operator's Cloudflare account and a model-provider account (Anthrop
 1. `cd services/proposal-worker && cp wrangler.toml.example wrangler.toml`.
 2. `wrangler d1 create cytellect-proposal`; put its ID in `wrangler.toml`; `wrangler d1 migrations apply cytellect-proposal --remote`.
 3. `wrangler secret put OPENAI_API_KEY`, `wrangler secret put ANTHROPIC_API_KEY` (for redesigned prompt versions) and `wrangler secret put ADMIN_TOKEN` (random, ≥20 URL-safe characters).
-4. Keep `OPENAI_MODEL=gpt-6.1-sol` and `REASONING_EFFORT=medium`. For Claude, set `ANTHROPIC_MODEL` (`claude-opus-5-5` or `claude-sonnet-5-5`) and its four tariffs (`ANTHROPIC_PRICE_INPUT_USD_PER_MTOK`, `ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK`, `ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK`, `ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK`), each at least the model's standard tariff; without them redesigned versions also use the OpenAI model. `ANTHROPIC_MAX_OUTPUT_TOKENS` (1,024–16,000) sets Claude's own output ceiling, which includes its thinking; empty uses `MAX_OUTPUT_TOKENS`. Each model call times out after 120 seconds, so an initial and a repair call fit the local API's 300-second request. After explicit operator budget approval, set all four tariffs (`PRICE_INPUT_USD_PER_MTOK`, `PRICE_OUTPUT_USD_PER_MTOK`, `PRICE_CACHED_INPUT_USD_PER_MTOK`, `PRICE_CACHE_WRITE_USD_PER_MTOK`), `MONTHLY_BUDGET_USD` and `DEVICE_MONTHLY_REQUESTS`. Missing values keep billable calls disabled (503). `low` requires `LOW_EFFORT_EVALUATED=true` after equivalent evaluation; it is not the default. The example output ceiling is 8,000 tokens including reasoning and visible JSON, subject to public-case evaluation rather than a quality guarantee.
+4. Keep `OPENAI_MODEL=gpt-6.1-sol` and `REASONING_EFFORT=medium`. For Claude, set `ANTHROPIC_MODEL` (`claude-opus-5-5` or `claude-sonnet-5-5`) and its four tariffs (`ANTHROPIC_PRICE_INPUT_USD_PER_MTOK`, `ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK`, `ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK`, `ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK`), each at least the model's standard tariff; without them redesigned versions also use the OpenAI model. `ANTHROPIC_MAX_OUTPUT_TOKENS` (1,024–16,000) sets Claude's own output ceiling, which includes its thinking; empty uses `MAX_OUTPUT_TOKENS`. Each model call times out after 120 seconds, so an initial and a repair call fit the local API's 300-second request. After explicit operator budget approval, set all four tariffs (`PRICE_INPUT_USD_PER_MTOK`, `PRICE_OUTPUT_USD_PER_MTOK`, `PRICE_CACHED_INPUT_USD_PER_MTOK`, `PRICE_CACHE_WRITE_USD_PER_MTOK`) and `MONTHLY_BUDGET_USD`. Missing values keep billable calls disabled (503). `DEVICE_PROPOSAL_USD_MONTH` and `DEVICE_HOURLY_REQUESTS` may stay empty for their defaults (5 USD per invitation device and month, 60 requests per device and hour; [usage limits](#usage-limits)). Keep `DEVICE_MONTHLY_REQUESTS` set as well while a rollback to a Worker version from before migration `0005` is possible: that version requires it, and this one ignores it. `low` requires `LOW_EFFORT_EVALUATED=true` after equivalent evaluation; it is not the default. The example output ceiling is 8,000 tokens including reasoning and visible JSON, subject to public-case evaluation rather than a quality guarantee.
 5. `wrangler deploy`. Keep Workers observability/log persistence off for request bodies.
 6. Issue an invitation: `POST /v1/admin/invitations?hours=24` with `Authorization: Bearer <ADMIN_TOKEN>`. Give it privately to the installation owner, who redeems it once with `POST /v1/devices {"invitation": "…"}` to obtain a device token.
 7. On the PC, set `CYTELLECT_PROPOSAL_URL=https://…` and `CYTELLECT_PROPOSAL_TOKEN=<device token>` for the local API. HTTPS is required except for `127.0.0.1`/`localhost` testing.
@@ -303,13 +348,17 @@ remain distinct from service unavailability.
 
 Budget control reserves a conservative input/output ceiling for up to two calls
 only if `spent + unsettled reservations + reservation ≤ budget` in one statement.
-Usage settlement records model, prompt version, input/cached-input/output tokens
-and calls. Noncached input is provisionally priced at the higher cache-write tariff
+Usage settlement records model, prompt version, input/cached-input/output tokens,
+calls, the device (token hash), the request and settlement times (UTC milliseconds),
+and the cache-write tokens where the provider reports them (stored apart; they stay
+priced inside input). Noncached input is provisionally priced at the higher cache-write tariff
 until its actual billing breakdown is confirmed: this ledger is conservative and
 is not an invoice. Failures or absent usage are retained at the reserved amount.
 Unsettled reservations continue counting after interruption and require reconciliation
 with provider billing; do not routinely delete them to restore quota. D1 migration
-`0002_usage_integrity.sql` adds request idempotency and usage evidence. The same
+`0002_usage_integrity.sql` adds request idempotency and usage evidence;
+`0005_cost_controls.sql` adds the device and times to the ledger and the
+`budget_notices` table, without changing existing rows or the settlement trigger. The same
 device/request UUID returns 409 rather than initiate another paid request; no research
 prompt or answer is stored remotely. D1 SQL is tested locally using `node:sqlite`;
 remote D1 execution remains a separate deployment check.
@@ -333,8 +382,9 @@ is enrolled like any installation, with its own device token:
    an authenticated empty-request check; `400 request_invalid` there does not prove
    prompt compatibility.
 
-Each development environment counts against the same monthly budget and its own
-`DEVICE_MONTHLY_REQUESTS`. Test proposals use registered public images only. To
+Each development environment counts against the same monthly budget, its own
+monthly allowance (`DEVICE_PROPOSAL_USD_MONTH`) and its own hourly limit
+(`DEVICE_HOURLY_REQUESTS`). Test proposals use registered public images only. To
 stop an environment, the operator sets `revoked_at` on its device record in D1
 (there is no revocation endpoint for invitation tokens; login tokens are revoked on
 `/admin`); deleting the environment variable alone leaves the token valid.

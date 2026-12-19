@@ -14,9 +14,10 @@ import { checkDiscussionRequest, discussionTokenCeiling, draftDiscussion, DISCUS
 import contract from "./contract.json";
 import { matchesSchema } from "./schema";
 import { D1AuthStore } from "./auth-store";
-import { accessOwner, adminAccess, adminOriginRefusal, handleCloud, isCloudPath, legacyRedeemRefusal, lookupDevice, normalizeEmail, type CloudEnv } from "./cloud";
+import { accessOwner, adminAccess, adminOriginRefusal, DEFAULT_LIMITS, handleCloud, isCloudPath, legacyRedeemRefusal, lookupDevice, nonNegative, normalizeEmail, type CloudEnv } from "./cloud";
 import { bearer, equal, json, month, nextMonth, readObject, sha256, token } from "./http";
 import { configuredMailer, type Mailer } from "./mail";
+import { noticesAfterSettlement, sendNotice, type NoticeContext } from "./budget-notices";
 
 export interface Env extends CloudEnv {
   DB: D1Database;
@@ -33,7 +34,13 @@ export interface Env extends CloudEnv {
   ANTHROPIC_MAX_OUTPUT_TOKENS?: string;
   ADMIN_TOKEN?: string;
   MONTHLY_BUDGET_USD?: string;
+  /** Read only by the previous Worker version (a monthly request count). Kept in the operator's
+   * configuration so a rollback finds it; this version neither reads nor counts it. */
   DEVICE_MONTHLY_REQUESTS?: string;
+  /** Monthly USD allowance of a device not bound to a user (legacy invitation token). Empty: 5; malformed: 0. */
+  DEVICE_PROPOSAL_USD_MONTH?: string;
+  /** Proposal and discussion requests per device and hour. Empty: 60; malformed: 0 (every request refused). */
+  DEVICE_HOURLY_REQUESTS?: string;
   PRICE_INPUT_USD_PER_MTOK?: string;
   PRICE_OUTPUT_USD_PER_MTOK?: string;
   MAX_OUTPUT_TOKENS?: string;
@@ -78,7 +85,10 @@ interface Config {
   /** Every configured provider; the flat fields above repeat the default one (OpenAI when configured). */
   providers: { openai?: ProviderConfig; anthropic?: ProviderConfig };
   budget: number;
-  deviceRequests: number;
+  /** Monthly allowance of a legacy device (not bound to a user); 0 refuses its requests. */
+  deviceUsd: number;
+  /** Requests per device and hour; 0 refuses every request. */
+  hourlyRequests: number;
   priceIn: number;
   priceOut: number;
   maxOutputTokens: number;
@@ -88,6 +98,15 @@ interface Config {
 }
 
 const failure = (status: number, code: string) => json(status, { code });
+
+export const DEFAULT_HOURLY_REQUESTS = 60;
+
+/** Requests per device and hour: empty uses the default; anything but a non-negative integer closes (0). */
+export function hourlyRequests(value: string | undefined): number {
+  if (value === undefined || value.trim() === "") return DEFAULT_HOURLY_REQUESTS;
+  const number = Number(value);
+  return Number.isInteger(number) && number >= 0 ? number : 0;
+}
 
 function positive(value: string | undefined): number | null {
   const number = Number(value);
@@ -126,18 +145,20 @@ function anthropicConfig(env: Env): ProviderConfig | null {
 /** Billable calls are disabled unless every limit and at least one provider are configured (requirement L05). */
 export function readConfig(env: Env): Config | null {
   const budget = positive(env.MONTHLY_BUDGET_USD);
-  const deviceRequests = positive(env.DEVICE_MONTHLY_REQUESTS);
   const reasoningEffort = env.REASONING_EFFORT ?? "medium";
   const maxOutputTokens = env.MAX_OUTPUT_TOKENS === undefined || env.MAX_OUTPUT_TOKENS === "" ? 8000 : Number(env.MAX_OUTPUT_TOKENS);
   const openai = openaiConfig(env) ?? undefined;
   const anthropic = anthropicConfig(env) ?? undefined;
   const fallback = openai ?? anthropic;
-  if (!fallback || !budget || !deviceRequests || !Number.isInteger(deviceRequests)
+  if (!fallback || !budget
     || !Number.isInteger(maxOutputTokens) || maxOutputTokens < 1024 || maxOutputTokens > 16000
     || !["low", "medium"].includes(reasoningEffort)
     || (reasoningEffort === "low" && env.LOW_EFFORT_EVALUATED !== "true")) return null;
   return {
-    ...fallback, providers: { openai, anthropic }, budget, deviceRequests: Math.floor(deviceRequests),
+    ...fallback, providers: { openai, anthropic }, budget,
+    // Not conditions for enabling the service: a malformed value refuses requests (fails closed) instead.
+    deviceUsd: nonNegative(env.DEVICE_PROPOSAL_USD_MONTH, DEFAULT_LIMITS.proposalUsd),
+    hourlyRequests: hourlyRequests(env.DEVICE_HOURLY_REQUESTS),
     maxOutputTokens, reasoningEffort: reasoningEffort as ReasoningEffort,
   };
 }
@@ -202,13 +223,13 @@ export interface HandleOptions {
   now?: () => number;
   /** Account store; defaults to D1 when the binding is present. */
   auth?: D1AuthStore;
-  /** Mail sender; defaults to Resend when configured. null forces "not configured". */
+  /** Mail sender (login codes, owner notices); defaults to Resend when configured. null forces "not configured". */
   mailer?: Mailer | null;
   /** Upstream for the GPU gateway (tests substitute a fake Modal server). */
   gpuFetcher?: typeof fetch;
   /** Wall clock for GPU elapsed time. */
   clock?: () => number;
-  /** ExecutionContext.waitUntil in Workers. */
+  /** ExecutionContext.waitUntil in Workers. Owner notices about the budget are sent only through it. */
   waitUntil?: (promise: Promise<unknown>) => void;
   /** Fetches the Cloudflare Access signing keys (tests substitute a fake). */
   accessFetcher?: typeof fetch;
@@ -222,13 +243,23 @@ export async function handle(request: Request, env: Env, store: Store, options: 
   const now = options.now?.() ?? Date.now();
   const url = new URL(request.url);
   const auth = options.auth ?? (env.DB ? new D1AuthStore(env.DB) : undefined);
+  const mailer = () => "mailer" in options ? options.mailer ?? null : configuredMailer(env);
   if (isCloudPath(url.pathname)) {
     if (!auth) return json(503, { error: "auth_unavailable" });
     return handleCloud(request, {
       env, auth, now, clock: options.clock ?? Date.now, waitUntil: options.waitUntil, healthTimeoutMs: options.healthTimeoutMs, accessFetcher: options.accessFetcher, gpuFetcher: options.gpuFetcher ?? ((input, init) => fetch(input, init)),
-      mailer: "mailer" in options ? options.mailer ?? null : configuredMailer(env),
+      mailer: mailer(),
     });
   }
+  /** Owner notices run after the response, only where the runtime can keep them alive (waitUntil). */
+  const notify = (budget: number, task: (ctx: NoticeContext) => Promise<unknown>) => {
+    if (!options.waitUntil) return;
+    const ctx: NoticeContext = { store, mailer: mailer(), owner: normalizeEmail(env.OWNER_EMAIL), budget, month: month(now), now };
+    options.waitUntil(task(ctx).catch(() => {
+      // Fixed text only: a notice never fails or delays the researcher's request.
+      console.error("budget_notice_failed");
+    }));
+  };
   // The legacy invitation route is an admin path too: closed outside ADMIN_ORIGIN.
   const refused = adminOriginRefusal(url, env);
   if (refused) return refused;
@@ -281,7 +312,11 @@ export async function handle(request: Request, env: Env, store: Store, options: 
     }
     const config = readConfig(env);
     if (!config) return failure(503, "proposal_service_disabled");
-    if (await store.budgetBlocked()) return failure(503, "budget_reconciliation_required");
+    if (await store.budgetBlocked()) {
+      // An incident stops every request until resolved: also an occasion for its notice (once per month).
+      notify(config.budget, (ctx) => sendNotice(ctx, "incident"));
+      return failure(503, "budget_reconciliation_required");
+    }
     const body = await readJson(request);
     const discussed = discussion && body ? checkDiscussionRequest(body) : null;
     const checked = discussion ? (discussed ? { context: discussed, previews: [] as Preview[] } : null) : body && checkRequest(body);
@@ -300,16 +335,24 @@ export async function handle(request: Request, env: Env, store: Store, options: 
     const modelConfig = {...selected, promptVersion};
     const requestId = request.headers.get("idempotency-key");
     if (!requestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) return failure(400, "request_id_required");
+    // The hourly limit stops runaway or abusive clients. It counts only well-formed requests (so the release
+    // probes without an Idempotency-Key or with an empty body are never counted), before the request ID is
+    // recorded, so a client that keeps sending cannot keep adding request rows.
+    const wait = await store.countHourlyRequest(deviceHash, now, config.hourlyRequests);
+    if (wait !== null) return json(429, { code: "rate_limited", retry_after_seconds: wait });
     if (!(await store.claimRequest(deviceHash, requestId.toLowerCase(), now))) return failure(409, "duplicate_request");
     const period = month(now);
-    if (!(await store.countDeviceRequest(deviceHash, period, config.deviceRequests))) return failure(429, "device_quota_exhausted");
     const reservation = crypto.randomUUID();
     const amount = discussion ? discussionWorstCaseUsd(modelConfig, checked.context) : worstCaseUsd(modelConfig, checked.context, checked.previews);
-    if (user.kind === "ok") {
-      const admitted = await store.reserveForUser(reservation, period, amount, config.budget, now, user.email, user.limits.proposal_usd_month);
-      if (admitted === "user") return json(429, { code: "quota_exceeded", resets_at: nextMonth(now) });
-      if (admitted === "budget") return failure(429, "monthly_budget_exhausted");
-    } else if (!(await store.reserve(reservation, period, amount, config.budget, now))) return failure(429, "monthly_budget_exhausted");
+    // A user-bound device counts against its user's limit only; a legacy device against its own allowance.
+    const admitted = user.kind === "ok"
+      ? await store.reserveForUser(reservation, period, amount, config.budget, now, user.email, user.limits.proposal_usd_month, deviceHash)
+      : await store.reserveForDevice(reservation, period, amount, config.budget, now, deviceHash, config.deviceUsd);
+    if (admitted === "user" || admitted === "device") return json(429, { code: "quota_exceeded", resets_at: nextMonth(now) });
+    if (admitted === "budget") {
+      notify(config.budget, (ctx) => sendNotice(ctx, "100"));
+      return json(429, { code: "monthly_budget_exhausted", resets_at: nextMonth(now) });
+    }
     try {
       const settings = { ...modelConfig, fetcher: options.fetcher, beforeCall: async () => {
         if (await store.budgetBlocked()) throw new ModelError("budget_reconciliation_required");
@@ -323,7 +366,9 @@ export async function handle(request: Request, env: Env, store: Store, options: 
       await store.settle(reservation, period, spent, result.usageComplete ? {
         model: modelConfig.model, promptVersion, inputTokens: result.inputTokens,
         cachedInputTokens: result.cachedInputTokens, outputTokens: result.outputTokens, calls: result.calls,
-      } : undefined);
+        ...(result.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: result.cacheWriteTokens }),
+      } : undefined, false, options.now?.() ?? Date.now());
+      notify(config.budget, noticesAfterSettlement);
       return json(200, { draft: result.draft, model: modelConfig.model, prompt_version: promptVersion });
     } catch (error) {
       // Usage of a failed call is unknown here: settle conservatively at the reserved amount.
@@ -332,7 +377,8 @@ export async function handle(request: Request, env: Env, store: Store, options: 
         ? Math.max(amount, observedCost(usage, modelConfig.priceCacheWrite, modelConfig.priceCachedIn, modelConfig.priceOut,
           modelConfig.provider === "openai")) : amount,
       usage ? { ...usage, model: modelConfig.model, promptVersion } : undefined,
-      error instanceof ModelError && error.code === "model_usage_exceeded");
+      error instanceof ModelError && error.code === "model_usage_exceeded", options.now?.() ?? Date.now());
+      notify(config.budget, noticesAfterSettlement);
       if (error instanceof ModelError && error.validatedDraft !== undefined) {
         return json(200, { draft: error.validatedDraft, model: modelConfig.model, prompt_version: promptVersion });
       }

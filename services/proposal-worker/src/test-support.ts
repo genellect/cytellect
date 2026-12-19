@@ -5,7 +5,7 @@ import type { D1Database } from "./store";
 const sqliteModule = "node:sqlite";
 const fsModule = "node:fs";
 
-export const MIGRATIONS = ["0001_init.sql", "0002_usage_integrity.sql", "0003_budget_reconciliation.sql", "0004_cloud_access.sql"];
+export const MIGRATIONS = ["0001_init.sql", "0002_usage_integrity.sql", "0003_budget_reconciliation.sql", "0004_cloud_access.sql", "0005_cost_controls.sql"];
 
 export async function sqliteDatabase(migrations = MIGRATIONS): Promise<D1Database> {
   const { DatabaseSync } = await import(sqliteModule);

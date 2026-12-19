@@ -122,8 +122,9 @@ export interface ModelSettings {
 
 export interface Preview { channel: string; png_base64: string }
 
-export interface ModelResult { draft: unknown; inputTokens: number; outputTokens: number; cachedInputTokens: number; usageComplete: boolean }
-export interface ObservedUsage { inputTokens: number; outputTokens: number; cachedInputTokens: number; calls: number }
+/** `cacheWriteTokens` is set only when the provider reports cache writes (Anthropic); they are part of `inputTokens`. */
+export interface ModelResult { draft: unknown; inputTokens: number; outputTokens: number; cachedInputTokens: number; usageComplete: boolean; cacheWriteTokens?: number }
+export interface ObservedUsage { inputTokens: number; outputTokens: number; cachedInputTokens: number; calls: number; cacheWriteTokens?: number }
 /** `longContext` applies OpenAI's long-context tariff above 272k input tokens; Anthropic has none. */
 export function observedCost(usage: ObservedUsage, inputRate: number, cachedRate: number, outputRate: number,
   longContext = true): number {
@@ -354,6 +355,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
   let inputTokens = 0;
   let outputTokens = 0;
   let cachedInputTokens = 0;
+  let cacheWriteTokens: number | undefined;
   let usageComplete = true;
   let repair: string | undefined;
   for (let call = 1; call <= 2; call += 1) {
@@ -367,6 +369,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
       inputTokens += reply.usage.input;
       outputTokens += reply.usage.output;
       cachedInputTokens += reply.usage.cached;
+      if (reply.usage.written !== undefined) cacheWriteTokens = (cacheWriteTokens ?? 0) + reply.usage.written;
       if (reply.usage.input > ceiling || reply.usage.output > settings.maxOutputTokens) {
         // Stop repairs, but preserve a completed schema-valid draft for the relay
         // to return only after the accounting incident has been committed.
@@ -374,7 +377,8 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
         if (reply.status === "completed") {
           try { const value = JSON.parse(reply.text()); if (valid(value)) usable = value; } catch { /* Invalid/refused output stays rejected. */ }
         }
-        throw new ModelError("model_usage_exceeded", undefined, { inputTokens, outputTokens, cachedInputTokens, calls: call }, usable);
+        throw new ModelError("model_usage_exceeded", undefined, { inputTokens, outputTokens, cachedInputTokens, calls: call,
+          ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) }, usable);
       }
     }
     // An incomplete answer can consume its entire reasoning budget without JSON.
@@ -390,7 +394,8 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
       repair = "output was not valid JSON";
       continue;
     }
-    if (valid(draft)) return { draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call };
+    if (valid(draft)) return { draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call,
+      ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) };
     repair = "output did not satisfy the registered schema";
   }
   throw new ModelError("model_output_invalid");
@@ -398,7 +403,8 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
 
 interface Reply {
   status: "completed" | "incomplete" | "refused" | "other";
-  usage: { input: number; output: number; cached: number } | null;
+  /** `written`: cache writes, when the provider reports them separately. */
+  usage: { input: number; output: number; cached: number; written?: number } | null;
   /** The answer's JSON text; throws ModelError("model_refused") or a parse error. */
   text: () => string;
 }
