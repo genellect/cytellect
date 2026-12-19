@@ -1,4 +1,5 @@
-import {describe, expect, it, vi} from "vitest";
+import {afterEach, describe, expect, it, vi} from "vitest";
+import {ApiError} from "../api";
 import {assertWorkspaceConnection, automaticBackground, channelSpecification, createApiAdapter, displayNameOf, figureIdentity, nuclearRecipe, type SavedResult, type Transport} from "./api-adapter";
 import {setIncludePreviews} from "./ai-settings";
 import type {ChannelDefinition} from "./grouping";
@@ -212,5 +213,39 @@ describe("real workspace transport boundaries", () => {
       await adapter.draft("w1", "核面積を確認", true);
       expect(post).toHaveBeenLastCalledWith("/v1/workspaces/w1/proposal-drafts", {goal: "核面積を確認", transmission_confirmed: true, include_previews: false, retry_failed: true});
     } finally {setIncludePreviews(true); vi.unstubAllGlobals();}
+  });
+});
+
+describe("engine warm-up hint (#317 SP-10)", () => {
+  afterEach(() => {vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.resetModules();});
+  it("posts the hint once and swallows any refusal or lost connection", async () => {
+    const {adapter, request} = fake(async () => {throw new ApiError("workspace_not_found", 404);});
+    await expect(adapter.warmEngine("w")).resolves.toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("/v1/workspaces/w/engine/warm", {method: "POST"});
+    await expect(adapter.warmEngine("")).resolves.toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it("reads a 204 answer without a body", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_ORIGIN", "http://localhost:8000");
+    vi.resetModules();
+    const fetcher = vi.fn(async () => new Response(null, {status: 204}));
+    vi.stubGlobal("fetch", fetcher);
+    const api = await import("../api");
+    await expect(api.request("/v1/workspaces/w/engine/warm", {method: "POST"})).resolves.toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("is not sent in the public demo, which answers recorded reads only", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_ORIGIN", "");
+    vi.resetModules();
+    const fetcher = vi.fn(async () => new Response("missing", {status: 404}));
+    vi.stubGlobal("fetch", fetcher);
+    const showcase = await import("../showcase");
+    const adapters = await import("./api-adapter");
+    showcase.activateShowcase();
+    const request = vi.fn() as unknown as Transport["request"];
+    await expect(adapters.createApiAdapter({request}).warmEngine("w")).resolves.toBeUndefined();
+    expect(request).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

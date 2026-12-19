@@ -1,13 +1,16 @@
 """Bounded child execution with durable lease fencing and sanitized diagnostics."""
 
+import json
 import os
 import queue
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import asdict
+from pathlib import Path
 
 import psutil
 from cytellect_api.db import attempts, jobs
@@ -157,6 +160,51 @@ class AnalysisSession:
             self.workspace = workspace_id
             self.jobs += 1
             return
+
+    def prepare(self, workspace_id, settings, store, timeout):
+        """Start the analysis engine for `workspace_id` before its first job (#317, requirement SP-10). Returns whether
+        the child answered within `timeout`; the caller stops the session otherwise.
+
+        As for a job, a child that served another workspace (or ended, or reached its job limit) is replaced first. The
+        child receives a warm descriptor (settings, no job) and starts its engine on the bundled public image
+        (`engine.warm_up`); nothing of the workspace is read. The descriptor holds the settings, the proposal token
+        included, and belongs to no attempt, so it is removed here whatever happens.
+        """
+        if self.process is not None and (self.process.poll() is not None or self.jobs >= self.MAX_JOBS
+                                         or self.workspace not in (None, workspace_id)):
+            self.stop()
+        if self.process is None:
+            self.start()
+        assert self.process is not None and self.process.stdin is not None and self._answers is not None
+        runs = store.safe_path("runs")
+        runs.mkdir(parents=True, exist_ok=True)
+        configuration = asdict(settings)
+        configuration["data_dir"] = str(settings.data_dir)
+        handle, name = tempfile.mkstemp(prefix=".warm-", suffix=".json", dir=runs)
+        descriptor = Path(name)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                json.dump({"settings": configuration, "warm": True}, stream)
+            self.process.stdin.write(str(descriptor) + "\n")
+            self.process.stdin.flush()
+            self.workspace = workspace_id
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    # The JVM is watched as a job's would be, so a stop reaches it even after the child ended.
+                    self.observed.update({child.pid: child for child in
+                                          psutil.Process(self.process.pid).children(recursive=True)})
+                except psutil.Error:
+                    pass
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                try:
+                    return self._answers.get(timeout=min(remaining, 0.5)) == "done"
+                except queue.Empty:
+                    continue
+        finally:
+            descriptor.unlink(missing_ok=True)
 
     def answer(self):
         """The session's answer to the job it runs: "done", None at its end, or "" while it works."""

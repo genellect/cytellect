@@ -393,6 +393,29 @@ def close_bridge_session() -> None:
     _verified_runtimes.clear()
 
 
+def warm_up(executable: str, scratch_root: Path) -> bool:
+    """Start this process's bridge session ahead of a run: the JVM, its ImageJ context and the StarDist model (#317,
+    requirement SP-10). Returns whether the engine answered.
+
+    One ordinary nuclear-only detection runs on the bundled public installation-check image through the same path as
+    a real request (`runtime_info`, `_bridge_launch`, `BridgeSession.run`), so the JVM is keyed and timed as the next
+    real request expects and is not restarted for it. Its output goes to an owned temporary directory under
+    `scratch_root` and is discarded: no researcher image is read and nothing is saved. Without a bridge session (a
+    one-shot JVM would end at once) or without a usable Fiji, it does nothing.
+    """
+    if _session is None or not executable:
+        return False
+    from .install_check import FIXTURE
+
+    try:
+        image = tifffile.imread(FIXTURE)
+        with owned_temporary_directory(prefix="warm-", directory=scratch_root) as temporary:
+            detect_nuclei(image, NuclearDetectorSpec(), temporary / "engine", executable, scratch_root=temporary)
+    except (EngineUnavailable, NativeCheckFailure, ScratchCapacityExceeded, OSError, ValueError):
+        return False
+    return True
+
+
 def _engine_identity(assets: Path, java: Path, lock: dict, *, automatic: bool) -> dict:
     return {
         "model_sha256": lock["model"]["sha256"],

@@ -130,8 +130,10 @@ def session(parent_pid):
     Fiji JVM are set up once instead of for every job.
 
     Each stdin line names a job descriptor, as the one-shot child's argument does; the job runs as it would there
-    and writes the same status file, then the session answers "done" on its own stdout line. Library output goes
-    to devnull, so stdout carries only answers. While a job runs, the watchdog applies the one-shot child's rule
+    and writes the same status file, then the session answers "done" on its own stdout line. A warm descriptor
+    (`{"settings": ..., "warm": true}`, no job) starts the engine ahead of a run and is answered "done" too, also
+    when the engine could not start (`AnalysisSession.prepare`). Library output goes to devnull, so stdout carries
+    only answers. While a job runs, the watchdog applies the one-shot child's rule
     (the job's lease, its workspace and this worker); between jobs it watches the worker alone. Either way a failed
     check stops this process and its children, and the supervisor starts a new session for the next job.
     """
@@ -194,6 +196,20 @@ def session(parent_pid):
                 engine.configure_bridge_cache(store.safe_path("engine-cache"))
                 bridge = engine.enable_bridge_session(store.safe_path("runs"))
                 current["store"] = store
+            if data.get("warm") is True:
+                # Start the engine ahead of a run (#317, SP-10): no job, no image of the workspace, nothing saved. A
+                # failure is not an error of anyone's job: the session answers as usual and the first job starts the
+                # engine as before. Between jobs the watchdog watches the worker alone.
+                assert settings is not None
+                try:
+                    from cytellect_analysis.temporary_storage import scratch_ownership_scope
+                    with scratch_ownership_scope(store.safe_path("runs")):
+                        engine.warm_up(settings.fiji_executable, store.safe_path("runs"))
+                except Exception:
+                    pass
+                answers.write("done\n")
+                answers.flush()
+                continue
             job = data["job"]
             with switching:
                 current["job"] = job

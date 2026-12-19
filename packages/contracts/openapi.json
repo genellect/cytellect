@@ -258,6 +258,39 @@
         }
       }
     },
+    "/v1/workspaces/{wid}/engine/warm": {
+      "post": {
+        "summary": "Warm Engine",
+        "description": "Ask the worker to start this workspace's analysis engine before a run (#317, requirement SP-10).\n\nOnly records the request: a worker with two or more slots may start the engine on an idle slot; nothing is\nread from the workspace and nothing is computed or saved. Without Fiji there is no engine to start.",
+        "operationId": "warm_engine_v1_workspaces__wid__engine_warm_post",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{wid}/fields": {
       "get": {
         "summary": "List Fields",

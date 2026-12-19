@@ -40,6 +40,9 @@ workspaces = Table(
     Column("active_revision", String),
     Column("bytes", Integer, default=0, nullable=False),
     Column("analysis_plan", JSON),
+    # When the screen last asked to start this workspace's analysis engine ahead of a run (#317, SP-10); the worker
+    # clears it when it takes the request (Store.take_engine_warm_request).
+    Column("engine_warm_requested", Float),
 )
 # One installation-wide row. Once manual retention is recorded, a later TTL start
 # is refused even if the marker file beside the database is lost.
@@ -498,6 +501,42 @@ class Store:
                     update(revisions).where(revisions.c.id == job["revision_id"]).values(state="running")
                 )
             return {**dict(job), "lease": lease, "attempts": job["attempts"] + 1}
+
+    # A request older than this is dropped: the researcher has had time to start the run, which warms the engine.
+    ENGINE_WARM_REQUEST_SECONDS = 120
+
+    def request_engine_warm(self, workspace_id, now=None):
+        """Record that the screen asks to start the workspace's analysis engine ahead of a run (#317, SP-10)."""
+        with self.transaction() as c:
+            c.execute(update(workspaces).where(workspaces.c.id == workspace_id)
+                      .values(engine_warm_requested=time.time() if now is None else now))
+
+    def take_engine_warm_request(self, now=None):
+        """The workspace of the newest fresh warm request, whose request is cleared, or None.
+
+        One transaction (BEGIN IMMEDIATE) reads and clears, so one slot takes each request once. Stale requests and
+        those of deleted or expired workspaces are cleared without being taken; other fresh requests stay for the
+        next idle slot.
+        """
+        now = time.time() if now is None else now
+        with self.transaction() as c:
+            pending = (
+                c.execute(select(workspaces).where(workspaces.c.engine_warm_requested.is_not(None))
+                          .order_by(workspaces.c.engine_warm_requested.desc()))
+                .mappings()
+                .all()
+            )
+            taken, cleared = None, []
+            for record in pending:
+                fresh = (now - record["engine_warm_requested"] <= self.ENGINE_WARM_REQUEST_SECONDS
+                         and self.workspace_is_live(record, now))
+                if fresh and taken is None:
+                    taken = record["id"]
+                if not fresh or record["id"] == taken:
+                    cleared.append(record["id"])
+            if cleared:
+                c.execute(update(workspaces).where(workspaces.c.id.in_(cleared)).values(engine_warm_requested=None))
+            return taken
 
     def heartbeat(self, job):
         with self.transaction() as c:

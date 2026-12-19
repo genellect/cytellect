@@ -444,12 +444,60 @@ def warm_workspaces(sessions, run_slots):
     return {workspace for workspace, count in warm.items() if count >= run_slots}
 
 
+# How long an idle slot waits for an engine started ahead of a run (#317, SP-10) before it stops the session.
+WARM_AHEAD_SECONDS = 120
+
+
+def warm_ahead(store, settings, session, warming, sessions, timeout=WARM_AHEAD_SECONDS):
+    """On an idle slot, start the analysis engine for a workspace whose screen asked for it (#317, requirement SP-10):
+    images were added or a message went to the AI, so a run is likely soon. Returns whether an engine was started.
+
+    Only with two or more slots: the only slot stays free for jobs. The request is taken once
+    (`Store.take_engine_warm_request`); nothing happens when a session is already warm for the workspace or another
+    slot holds `warming` (it starts an engine for a run step, or warms ahead), so one slot at most warms ahead and jobs
+    keep the others. The slot cannot claim while it warms. A failure or a timeout stops the session, is not retried,
+    and never stops the slot: the first job then starts the engine, as it did before.
+    """
+    if (session is None or warming is None or settings.worker_concurrency < 2 or not settings.fiji_executable
+            or warming.locked()):
+        return False
+    try:
+        workspace_id = store.take_engine_warm_request()
+        if workspace_id is None or any(value.warm_for() == workspace_id for value in sessions):
+            return False
+    except Exception:
+        return False
+    if not warming.acquire(blocking=False):
+        return False
+    try:
+        if session.prepare(workspace_id, settings, store, timeout):
+            session.warmed()
+            return True
+        session.stop()
+    except Exception:
+        try:
+            session.stop()
+        except Exception:
+            pass
+    finally:
+        warming.release()
+    return False
+
+
+def slot_step(store, settings, session, capacity, warming, enough_warm, sessions):
+    """One poll of a slot: a job when one can be taken; otherwise, on an idle poll, an engine started ahead of a run
+    (`warm_ahead`). Returns whether the slot did either; jobs always come first."""
+    return (process_one(store, settings, session, capacity, warming, enough_warm)
+            or warm_ahead(store, settings, session, warming, sessions))
+
+
 def start_slots(store, settings, stopped, poll_seconds=0.25):
     """Run `settings.worker_concurrency` slots, each with its own analysis session (#317 A1, requirement SP-05).
 
     Each slot claims a job when one waits and fewer than the configured number run (Store.claim), so jobs of several
-    fields run at once and other jobs go first. A slot's unexpected error stops every slot: the caller re-raises it,
-    as the single loop did. Returns the threads and the list that receives an error.
+    fields run at once and other jobs go first. An idle slot may start an engine ahead of a run (`warm_ahead`). A
+    slot's unexpected error stops every slot: the caller re-raises it, as the single loop did. Returns the threads and
+    the list that receives an error.
     """
     import threading
 
@@ -476,7 +524,7 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
             except OSError:
                 session.stop()
             while not stopped.is_set():
-                if not process_one(store, settings, session, capacity, warming, enough_warm):
+                if not slot_step(store, settings, session, capacity, warming, enough_warm, sessions):
                     stopped.wait(poll_seconds)
         except BaseException as error:
             failures.append(error)
@@ -500,6 +548,14 @@ def cleanup(store):
             # Live engine owners hold OS locks. Finished/crashed jobs leave only
             # creation journals; original inputs and result trees have none.
             reap_owned_temporaries(store.safe_path("runs"), recursive=True)
+        except (OSError, ValueError):
+            pass
+        # A warm descriptor (settings, the proposal token included) left by a worker that stopped while warming
+        # ahead (#317 SP-10); a live one is removed by its slot within WARM_AHEAD_SECONDS.
+        try:
+            for descriptor in store.safe_path("runs").glob(".warm-*.json"):
+                if descriptor.stat().st_mtime < now - 5 * WARM_AHEAD_SECONDS:
+                    descriptor.unlink(missing_ok=True)
         except (OSError, ValueError):
             pass
         # Inspection copies of a process that stopped mid-inspection belong to no workspace (#284 W4).

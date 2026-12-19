@@ -361,6 +361,18 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             touch(c, wid)
         return {"expires": store.workspace_view(store.one(workspaces, id=wid))["expires"]}
 
+    @api.post("/v1/workspaces/{wid}/engine/warm", status_code=204, response_class=Response)
+    def warm_engine(wid: str, who: Owner):
+        """Ask the worker to start this workspace's analysis engine before a run (#317, requirement SP-10).
+
+        Only records the request: a worker with two or more slots may start the engine on an idle slot; nothing is
+        read from the workspace and nothing is computed or saved. Without Fiji there is no engine to start.
+        """
+        workspace(wid, who)
+        if settings.fiji_executable:
+            store.request_engine_warm(wid)
+        return Response(status_code=204)
+
     @api.get("/v1/workspaces/{wid}/fields", response_model=list[FieldView])
     def list_fields(wid: str, who: Owner):
         workspace(wid, who)

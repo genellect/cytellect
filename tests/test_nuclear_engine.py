@@ -426,3 +426,112 @@ def test_real_bridge_session_matches_one_shot_runs_on_public_images(tmp_path):
     finally:
         engine.close_bridge_session()
     assert not session.running
+
+
+WARM_BRIDGE = """
+import json, os, pathlib, sys
+import numpy as np, tifffile
+assert sys.argv[-1] == "--session"
+for line in sys.stdin:
+    request = pathlib.Path(line.strip())
+    body = json.loads(request.read_text())
+    folder = request.parent
+    image = tifffile.imread(folder / "nuclear.tif")
+    tifffile.imwrite(folder / "nuclei.tif", np.zeros(image.shape, dtype=np.float32), photometric="minisblack")
+    (folder / "engine-result.json").write_text(json.dumps({
+        "operation": "nuclear-only", "model": body["detector"]["model"], "parameters": body["detector"]}))
+    (pathlib.Path(os.environ["WARM_LOG"])).open("a").write(f"{os.getpid()} {image.shape}\\n")
+    print("ok", flush=True)
+"""
+
+
+def test_warm_up_starts_the_session_jvm_as_a_real_request_would(tmp_path, monkeypatch):
+    """#317 SP-10: the warm-up runs one public-image detection through runtime_info, _bridge_launch and the bridge
+    session, so the JVM counts as running, keyed and freshly used, and the next request is not restarted."""
+    import time
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    java = runtime / "java"
+    java.write_bytes(b"fixed test executable")
+    script = tmp_path / "warm_bridge.py"
+    script.write_text(WARM_BRIDGE)
+    log = tmp_path / "warm.log"
+    calls = []
+
+    def info(executable):
+        calls.append(("runtime_info", executable))
+        return runtime, java, {"model": {"sha256": "a" * 64}, "plugins": []}
+
+    monkeypatch.setattr(engine, "runtime_info", info)
+    environment = {**os.environ, "WARM_LOG": str(log)}
+
+    def launch(actual_runtime, actual_java, output):
+        calls.append(("launch", actual_runtime))
+        return engine._assets(), tmp_path / "classes", environment, []
+
+    monkeypatch.setattr(engine, "_bridge_launch", launch)
+    monkeypatch.setattr(engine, "_java_command", lambda *args: [sys.executable, str(script)])
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    assert not engine.warm_up("fiji", runs)  # without a bridge session a JVM would end at once: nothing runs
+    assert calls == [] and not log.exists()
+    session = engine.enable_bridge_session(runs)
+    try:
+        assert engine.warm_up("fiji", runs)
+        assert calls == [("runtime_info", "fiji"), ("launch", runtime)]
+        assert session.running and session._key == (str(runtime), str(java), str(tmp_path / "classes"), ())
+        assert time.monotonic() - session._last < 30 and session._requests == 1
+        session.close_if_idle()
+        assert session.running
+        # The bundled public install-check image, nothing else; its output is discarded.
+        assert log.read_text().split("\n")[0].endswith("(640, 640)")
+        assert not list(runs.glob("warm-*"))
+        engine.detect_nuclei(np.zeros((16, 16), dtype=np.uint16), NuclearDetectorSpec(), tmp_path / "next", "fiji")
+        pids = {line.split()[0] for line in log.read_text().splitlines()}
+        assert len(pids) == 1 and session._requests == 2
+    finally:
+        engine.close_bridge_session()
+
+
+def test_warm_up_returns_quietly_without_fiji(tmp_path):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    engine.enable_bridge_session(runs)
+    try:
+        assert not engine.warm_up("", runs)
+        assert not engine.warm_up(str(tmp_path / "missing-fiji"), runs)
+        assert not list(runs.glob("warm-*"))
+    finally:
+        engine.close_bridge_session()
+
+
+@pytest.mark.fiji
+def test_real_warm_up_keeps_the_jvm_for_the_next_detection(tmp_path):
+    """#317 SP-10: after the warm-up, a real detection on a public image runs in the same JVM."""
+    import time
+
+    executable = os.environ.get("CYTELLECT_FIJI_EXECUTABLE")
+    if not executable:
+        pytest.skip("Actual Fiji not configured; the warm-up has NOT passed")
+    root = Path(__file__).resolve().parents[1]
+    image = tifffile.imread(root / "fixtures/public/bbbc013/A06-dapi.tif")
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    engine.configure_bridge_cache(tmp_path / "cache")
+    session = engine.enable_bridge_session(runs)
+    try:
+        started = time.monotonic()
+        assert engine.warm_up(executable, runs)
+        warmed = time.monotonic() - started
+        process = session._process
+        assert session.running and process is not None
+        started = time.monotonic()
+        labels, info = engine.detect_nuclei(image, NuclearDetectorSpec(), tmp_path / "after", executable,
+                                            scratch_root=tmp_path)
+        detected = time.monotonic() - started
+        assert session._process is process and session.running and labels.max() > 0
+        print(f"warm-up {warmed:.1f} s, next detection {detected:.1f} s")
+    finally:
+        engine.close_bridge_session()
+        engine.configure_bridge_cache(None)

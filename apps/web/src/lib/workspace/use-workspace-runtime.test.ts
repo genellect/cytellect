@@ -23,6 +23,7 @@ function fixture(withResult=true,initialSpecification:import("./use-workspace-ru
     selectRevision:vi.fn(async(_workspace:string,id:string)=>{const saved=result(id);adopted.set(target(revisions.get(id)!),saved);return saved;}),
     draft:vi.fn(async()=>({proposal:{draft:{recipe:"nuclear-intensity",channels:[],metrics:[],statistics:{kind:"descriptive",test:null,omnibus:null,association:null},figures:[],missing_information:[],reference_ids:[],rationale:"fixture",processing:{version:"1.0.0",nuclei:{channel:"c4",detection_max_side_px:null,detector:{engine:"fiji-stardist-2d",model:"Versatile (fluorescent nuclei)",probability:.65,nms:.3,percentile_low:1,percentile_high:99.8}},nucleoli:null,signal:null}},needs_confirmation:[]} as ValidatedProposal,message:message()})),
     registerImport:vi.fn<(workspace:string,id:string,intake?:IntakeRecord)=>Promise<void>>(),recordImport:vi.fn<(workspace:string,id:string,intake:Partial<IntakeRecord>)=>Promise<void>>(),removeImport:vi.fn<(workspace:string,id:string)=>Promise<void>>(),clearTargets:vi.fn<(workspace:string,ids:string[])=>Promise<void>>(),excludeField:vi.fn<(workspace:string,id:string,reason:string|null)=>Promise<void>>(),uploadOme:vi.fn(async()=>input),upload:vi.fn<(workspace:string,field:{key:string},channels?:unknown,files?:unknown,entry?:string)=>Promise<ImportedField>>(async()=>input),create:vi.fn(async()=>({id:"w",title:"fixture"})),recordEffect:vi.fn<(workspace:string,id:string,effect:string)=>Promise<null>>(async()=>null),listMessages:vi.fn<(workspace:string)=>Promise<AssistantMessage[]>>(async()=>[]),selection:vi.fn(():{version:number;entries:SelectionEntry[]}|null=>({version:1,entries:[]})),
+    warmEngine:vi.fn<(workspace:string)=>Promise<void>>(async()=>undefined),
   };
   let spec=initialSpecification;
   const writeSpecification=vi.fn(async(_id:string,value:import("./use-workspace-runtime").RuntimeSpecification)=>{spec={...value,version:spec.version+1};return spec;});
@@ -207,6 +208,26 @@ describe("functional workspace runtime",()=>{
     await runtime.editMask("f1","nuclei","corrected","add",[[1,1],[2,1],[2,2]]);expect(runtime.canUndo("f1","nuclei")).toBe(true);
     await runtime.undo("f1","nuclei");expect(adapter.selectRevision).toHaveBeenLastCalledWith("w","corrected","f1");expect(runtime.canRedo("f1","nuclei")).toBe(true);
     await runtime.redo("f1","nuclei");expect(adapter.selectRevision).toHaveBeenLastCalledWith("w","edit1","f1");
+  });
+  it("asks the worker to start the engine after images are added and when a message goes to the AI (#317 SP-10)",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");expect(adapter.warmEngine).not.toHaveBeenCalled();
+    await runtime.importFiles([new File([new Uint8Array(4)],"view_c4.tif")]);
+    expect(adapter.warmEngine).toHaveBeenCalledTimes(1);expect(adapter.warmEngine).toHaveBeenLastCalledWith("w");
+    await runtime.requestProposal("measure the nuclei","f1");expect(adapter.warmEngine).toHaveBeenCalledTimes(2);
+    // A hint only: its failure (refused, unreachable, or not even a promise) is never shown and stops nothing.
+    adapter.warmEngine.mockRejectedValueOnce(new ApiError("request_failed",404));
+    await runtime.requestProposal("again","f1");expect(adapter.warmEngine).toHaveBeenCalledTimes(3);
+    adapter.warmEngine.mockImplementationOnce(()=>{throw new TypeError("not available");});
+    await runtime.importFiles([new File([new Uint8Array(5)],"other_c4.tif")]);
+    expect(adapter.warmEngine).toHaveBeenCalledTimes(4);
+    await new Promise(resolve=>setTimeout(resolve,0));
+    expect(runtime.getSnapshot().error).toBe("");expect(adapter.draft).toHaveBeenCalledTimes(2);expect(adapter.run).not.toHaveBeenCalled();
+  });
+  it("does not ask for an engine when nothing was registered",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");
+    adapter.upload.mockRejectedValueOnce(new ApiError("unsupported_image",422));
+    await runtime.importFiles([new File([new Uint8Array(4)],"view_c4.tif")]).catch(()=>undefined);
+    expect(adapter.warmEngine).not.toHaveBeenCalled();
   });
   it("never requests AI or starts analysis on import, but explicitly sent empty text applies and previews",async()=>{
     const {runtime,adapter,loadPreview}=fixture();await runtime.load("w");await runtime.importFiles([new File([new Uint8Array(4)],"view_c4.tif")]);expect(adapter.draft).not.toHaveBeenCalled();expect(adapter.run).not.toHaveBeenCalled();expect(loadPreview).toHaveBeenCalledWith("w",["f1"]);

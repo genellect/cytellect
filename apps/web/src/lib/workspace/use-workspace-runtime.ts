@@ -266,6 +266,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   function applicableAnswer(messageId:string){const message=state.messages.find(value=>value.id===messageId),draft=answers.get(messageId)?.draft;
     return !!draft&&message?.applicable!==false&&draft.intent!=="answer"&&(draft.recipe!=="none"||!!draft.processing);}
   const withMessage=(message:AssistantMessage)=>state.messages.some(value=>value.id===message.id)?state.messages.map(value=>value.id===message.id?message:value):[...state.messages,message];
+  /** Asks the worker to start this workspace's analysis engine before a run (#317 SP-10). Not awaited; nothing about
+   * it reaches the screen. */
+  function warmEngine(){try{const id=state.data?.workspaceId;if(id)void adapter.warmEngine(id).catch(()=>undefined);}catch{/* a hint only */}}
   async function readMessages(id:string){try{return await adapter.listMessages(id);}catch{return state.messages;}}
   const candidateStore=new Map<string,Partial<Record<ReviewTarget,RuntimeCandidate>>>();
   const histories=new Map<string,{undo:TargetResult[];redo:TargetResult[]}>(),listeners=new Set<()=>void>();
@@ -724,6 +727,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       await refresh(workspace());await applyTargets();await refresh(workspace());
       outcome.stopped=true;publish({intake:outcome});throw new IntakeInterrupted(outcome,new Error(ADD_STOPPED));
     }
+    if(outcome.registered.length)warmEngine();
     await refresh(workspace());await applyTargets();await refresh(workspace());
     // Refused, held and copied files have left the record: the grouping notes describe what remains.
     publish({intake:outcome,importIssues:groupFiles(added,mode).issues.filter(issue=>issue.kind!=="duplicate_content"&&issue.kind!=="duplicate_channel").map(shownIssue)});
@@ -911,6 +915,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     requestProposal(goal:string,selectedFieldId?:string,retryFailed=false,messageId?:string){return exclusive("AIに送信中",async()=>{
       if(!state.data?.fields.length&&!goal.trim())throw new Error("AI への送信には、画像または指示が必要です。");
       if(!state.data?.workspaceId){const created=await adapter.create();replaceData({...emptyData(),workspaceId:created.id,title:created.title});}
+      if(state.data?.fields.length)warmEngine();
       await checkCurrent();await persistSpecification(state.activeTarget);
       const field=selectedFieldId||state.data?.fields.find(value=>!value.exclusionReason)?.id;let currentProcessing:ProposalProcessing|null=null;
       if(field){try{currentProcessing=runtimeProposalProcessing(nuclearChannel(field),state.settings,currentTargets.get(field)??{},state.processing);}catch{const cell=state.settings.cellDefinition?.channel;const channel=definitions(field).find(ch=>ch.token===cell);currentProcessing=channel&&state.settings.cellDefinition?.source==="cellpose"?savedProcessing(undefined,undefined,undefined,runtimeRecipe("cell",channel,state.settings,currentTargets.get(field)??{},state.processing)):null;}}
