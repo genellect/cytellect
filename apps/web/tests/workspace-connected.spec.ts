@@ -35,6 +35,8 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
     const headers = {"Access-Control-Allow-Origin": new URL(page.url()).origin, "Access-Control-Allow-Credentials": "true", "Access-Control-Allow-Headers": "content-type,x-cytellect-request", "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS"};
     const json = (body: unknown, status = 200) => route.fulfill({status, headers, contentType: "application/json", body: JSON.stringify(body)});
     if (method === "OPTIONS") return route.fulfill({status: 204, headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added and on AI send: 204 without a body, as the API answers.
+    if (method === "POST" && /^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path)) return route.fulfill({status: 204, headers});
     if (method !== "GET") writes.push(`${method} ${path}`);
     if (path === "/v1/session") return json({authenticated: true, retention_hours: 24, demo: false});
     if (path === "/v1/workspaces") {if (method === "POST") {created = true; return json(workspace, 201);} workspaceReads++; return json(created ? [...(newerWorkspace?[{...workspace,id:"different-workspace",title:"別の作業"}]:[]),workspace] : []);}

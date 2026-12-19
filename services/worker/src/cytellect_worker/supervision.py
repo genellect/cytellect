@@ -161,14 +161,17 @@ class AnalysisSession:
             self.jobs += 1
             return
 
-    def prepare(self, workspace_id, settings, store, timeout):
+    def prepare(self, workspace_id, settings, store, timeout, stopped=None):
         """Start the analysis engine for `workspace_id` before its first job (#317, requirement SP-10). Returns whether
-        the child answered within `timeout`; the caller stops the session otherwise.
+        the engine started: the child answered "done" within `timeout`.
 
         As for a job, a child that served another workspace (or ended, or reached its job limit) is replaced first. The
         child receives a warm descriptor (settings, no job) and starts its engine on the bundled public image
         (`engine.warm_up`); nothing of the workspace is read. The descriptor holds the settings, the proposal token
-        included, and belongs to no attempt, so it is removed here whatever happens.
+        included, and belongs to no attempt: it is removed as soon as the child answers "read", and here whatever
+        happens. An engine that could not start ("cold") leaves the healthy child for the next job. A timeout, a child
+        that ended or answered otherwise, and the worker stopping (`stopped`, an event) stop the session, so no late
+        answer reaches the next job.
         """
         if self.process is not None and (self.process.poll() is not None or self.jobs >= self.MAX_JOBS
                                          or self.workspace not in (None, workspace_id)):
@@ -189,7 +192,8 @@ class AnalysisSession:
             self.process.stdin.flush()
             self.workspace = workspace_id
             deadline = time.monotonic() + timeout
-            while True:
+            answer = None
+            while stopped is None or not stopped.is_set():
                 try:
                     # The JVM is watched as a job's would be, so a stop reaches it even after the child ended.
                     self.observed.update({child.pid: child for child in
@@ -198,11 +202,20 @@ class AnalysisSession:
                     pass
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    return False
+                    break
                 try:
-                    return self._answers.get(timeout=min(remaining, 0.5)) == "done"
+                    line = self._answers.get(timeout=min(remaining, 0.5))
                 except queue.Empty:
                     continue
+                if line == "read":
+                    descriptor.unlink(missing_ok=True)
+                    continue
+                if line in ("done", "cold"):
+                    answer = line
+                break
+            if answer is None:
+                self.stop()
+            return answer == "done"
         finally:
             descriptor.unlink(missing_ok=True)
 

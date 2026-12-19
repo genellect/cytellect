@@ -15,7 +15,7 @@ function uploaded(request:Request){
 async function serve(page:Page,context:BrowserContext,options:{existing?:boolean}={}){
   const workspace={id:"w",title:"画像解析",active_revision:null,created:1,expires:9999999999,deleted:false};
   const state={fields:[] as ImportedField[],selection:{version:0,entries:[]} as WorkspaceSelection,
-    specification:{version:0,spec:null} as {version:number;spec:{experiment?:ExperimentDesign}|null},created:!!options.existing,unexpected:[] as string[],pageErrors:[] as string[]};
+    specification:{version:0,spec:null} as {version:number;spec:{experiment?:ExperimentDesign}|null},created:!!options.existing,unexpected:[] as string[],pageErrors:[] as string[],warms:[] as string[]};
   page.on("pageerror",error=>state.pageErrors.push(error.message));
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
@@ -23,6 +23,8 @@ async function serve(page:Page,context:BrowserContext,options:{existing?:boolean
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added: 204 without a body, as the API answers.
+    if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path)){state.warms.push(path);return route.fulfill({status:204,headers});}
     if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
     if(path==="/v1/workspaces"){if(method==="POST"){state.created=true;return json(workspace,201);}return json(state.created?[workspace]:[]);}
     if(path==="/v1/workspaces/w")return json(workspace);
@@ -86,6 +88,8 @@ test("a refused image never stops the others, keeps its name and reason after a 
   await list.getByRole("button",{name:"追加",exact:true}).click();
   // The line counts the whole 追加, once the unreadable file has its row.
   await expect(page.getByRole("status").filter({hasText:"登録：1 視野 · 読み取れない：1 件"})).toBeVisible();
+  // One warm-up hint after the import (#317 SP-10).
+  await expect.poll(()=>state.warms).toEqual(["/v1/workspaces/w/engine/warm"]);
   await expect(page.getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);
   await expect(page.getByLabel(/除外の理由/)).toHaveCount(0);
   await expect(page.getByText(/import-[0-9a-f]/)).toHaveCount(0);

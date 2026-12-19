@@ -41,6 +41,8 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added and on AI send: 204 without a body, as the API answers.
+    if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path))return route.fulfill({status:204,headers});
     if(path==="/v1/ai/check"&&method==="POST"){checks.push(req.postDataJSON());return json({state:options.serviceCheck??"compatible"});}
     if(path==="/v1/ai/status"&&options.aiState)return json({state:options.aiState,source:"none"});
     if(path.endsWith("/discussion-history")&&options.previous)return json({current:null,previous:{job_id:"previous-mean",created:1,

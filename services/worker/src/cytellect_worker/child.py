@@ -131,9 +131,9 @@ def session(parent_pid):
 
     Each stdin line names a job descriptor, as the one-shot child's argument does; the job runs as it would there
     and writes the same status file, then the session answers "done" on its own stdout line. A warm descriptor
-    (`{"settings": ..., "warm": true}`, no job) starts the engine ahead of a run and is answered "done" too, also
-    when the engine could not start (`AnalysisSession.prepare`). Library output goes to devnull, so stdout carries
-    only answers. While a job runs, the watchdog applies the one-shot child's rule
+    (`{"settings": ..., "warm": true}`, no job) starts the engine ahead of a run: the session answers "read" once it
+    has read the descriptor (the supervisor then removes it), then "done" when the engine started or "cold" when it
+    could not (`AnalysisSession.prepare`). Library output goes to devnull, so stdout carries only answers. While a job runs, the watchdog applies the one-shot child's rule
     (the job's lease, its workspace and this worker); between jobs it watches the worker alone. Either way a failed
     check stops this process and its children, and the supervisor starts a new session for the next job.
     """
@@ -190,24 +190,30 @@ def session(parent_pid):
                 continue
             descriptor = Path(line)
             data = read_json(descriptor)
+            warm = data.get("warm") is True
+            if warm:
+                # The descriptor holds the settings: the supervisor removes it as soon as it has been read.
+                answers.write("read\n")
+                answers.flush()
             if store is None:
                 settings = _settings(data)
                 store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
                 engine.configure_bridge_cache(store.safe_path("engine-cache"))
                 bridge = engine.enable_bridge_session(store.safe_path("runs"))
                 current["store"] = store
-            if data.get("warm") is True:
+            if warm:
                 # Start the engine ahead of a run (#317, SP-10): no job, no image of the workspace, nothing saved. A
-                # failure is not an error of anyone's job: the session answers as usual and the first job starts the
-                # engine as before. Between jobs the watchdog watches the worker alone.
+                # failure is not an error of anyone's job: the session answers "cold", stays for the next job, and
+                # that job starts the engine as before. Between jobs the watchdog watches the worker alone.
                 assert settings is not None
+                started = False
                 try:
                     from cytellect_analysis.temporary_storage import scratch_ownership_scope
                     with scratch_ownership_scope(store.safe_path("runs")):
-                        engine.warm_up(settings.fiji_executable, store.safe_path("runs"))
+                        started = engine.warm_up(settings.fiji_executable, store.safe_path("runs")) is True
                 except Exception:
-                    pass
-                answers.write("done\n")
+                    started = False
+                answers.write("done\n" if started else "cold\n")
                 answers.flush()
                 continue
             job = data["job"]

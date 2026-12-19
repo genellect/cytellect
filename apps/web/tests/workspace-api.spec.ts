@@ -22,6 +22,8 @@ async function savedWorkspace(context:BrowserContext,page:Page,failed=false,expe
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added and on AI send: 204 without a body, as the API answers.
+    if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path))return route.fulfill({status:204,headers});
     const body=method==="POST"||method==="PUT"?req.postDataJSON()||{}:{};
     if(method!=="GET")writes.push({path,body});
     if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});

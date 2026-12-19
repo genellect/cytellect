@@ -392,7 +392,7 @@ def run_export(store, job, output):
     return output
 
 
-def process_one(store, settings, session=None, capacity=1, warming=None, enough_warm=None):
+def process_one(store, settings, session=None, capacity=1, warming=None, enough_warm=None, being_warmed=None):
     """Advance the workspace runs, then run one job if fewer than `capacity` are running. With a session, the job
     runs in that analysis session (#317 A1); without one, in a new child process, as before.
 
@@ -401,9 +401,9 @@ def process_one(store, settings, session=None, capacity=1, warming=None, enough_
     for all of them. Warmth is per workspace: a session is warm only for the workspace it analysed last, as a job of
     another workspace restarts its child. A slot takes the run steps of the workspace it is warm for freely, and
     those of another workspace only while it holds the lock; otherwise it takes other jobs. `enough_warm()` gives
-    the workspaces for which as many slots are warm as run steps may run at once; a cold slot leaves their run
-    steps to those slots, as a warm slot takes the next step within moments, while a cold one would start an engine
-    for it.
+    the workspaces for which as many slots are warm as run steps may run at once, and `being_warmed()` the workspace
+    whose engine another slot starts ahead of a run (`warm_ahead`); a cold slot leaves their run steps to those
+    slots, as they take the next step within moments, while a cold one would start an engine for it.
     """
     from cytellect_api.db import run_step
     from cytellect_api.workspace_runs import advance_workspace_runs
@@ -414,6 +414,7 @@ def process_one(store, settings, session=None, capacity=1, warming=None, enough_
     if session is not None and warming is not None:
         mine = session.warm_for()
         enough = set(enough_warm()) if enough_warm is not None else set()
+        enough |= set(being_warmed()) if being_warmed is not None else set()
         holding = warming.acquire(blocking=False)
 
     def run_steps(workspace_id, starts=holding):
@@ -445,50 +446,120 @@ def warm_workspaces(sessions, run_slots):
 
 
 # How long an idle slot waits for an engine started ahead of a run (#317, SP-10) before it stops the session.
-WARM_AHEAD_SECONDS = 120
+WARM_AHEAD_SECONDS = 60
 
 
-def warm_ahead(store, settings, session, warming, sessions, timeout=WARM_AHEAD_SECONDS):
+class Slots:
+    """What a worker's slots share (#317 A1, requirements SP-05 and SP-10): their sessions, the lock for starting a
+    cold engine on a run step (`warming`, see `process_one`), the guard that lets one slot at a time start an engine
+    ahead of a run (`ahead`), the workspace it warms, and how many slots are busy (running a job, or warming ahead).
+    """
+
+    def __init__(self, count, sessions=None):
+        import threading
+
+        self.count = count
+        self.sessions = [] if sessions is None else sessions
+        self.run_slots = count - 1 if count >= 3 else count
+        self.warming = threading.Lock()
+        self.ahead = threading.Lock()
+        self._state = threading.Lock()
+        self._busy = 0
+        self._warming_ahead: str | None = None
+
+    def enough_warm(self):
+        return warm_workspaces(self.sessions, self.run_slots)
+
+    def being_warmed(self):
+        """The workspace whose engine a slot starts ahead of a run, as a set (empty when none)."""
+        with self._state:
+            return set() if self._warming_ahead is None else {self._warming_ahead}
+
+    def busy(self):
+        """Counts the calling slot busy while the returned context is open (a poll that may claim and run a job)."""
+        from contextlib import contextmanager
+
+        @contextmanager
+        def counted():
+            with self._state:
+                self._busy += 1
+            try:
+                yield
+            finally:
+                with self._state:
+                    self._busy -= 1
+        return counted()
+
+    def reserve(self):
+        """Counts the calling (idle) slot busy for a warm-ahead if another slot stays idle; returns whether it did."""
+        with self._state:
+            if self.count - self._busy - 1 < 1:
+                return False
+            self._busy += 1
+            return True
+
+    def warm(self, workspace_id):
+        with self._state:
+            self._warming_ahead = workspace_id
+
+    def release(self):
+        """Ends a reservation: the slot is idle again and no workspace is being warmed ahead."""
+        with self._state:
+            self._busy -= 1
+            self._warming_ahead = None
+
+
+def warm_ahead(store, settings, session, slots, stopped=None, timeout=WARM_AHEAD_SECONDS):
     """On an idle slot, start the analysis engine for a workspace whose screen asked for it (#317, requirement SP-10):
     images were added or a message went to the AI, so a run is likely soon. Returns whether an engine was started.
 
-    Only with two or more slots: the only slot stays free for jobs. The request is taken once
-    (`Store.take_engine_warm_request`); nothing happens when a session is already warm for the workspace or another
-    slot holds `warming` (it starts an engine for a run step, or warms ahead), so one slot at most warms ahead and jobs
-    keep the others. The slot cannot claim while it warms. A failure or a timeout stops the session, is not retried,
-    and never stops the slot: the first job then starts the engine, as it did before.
+    Only with two or more slots, one slot at a time (`Slots.ahead`) and only while another slot stays idle, so a
+    waiting job (statistics, a correction) always finds a free slot; the warming slot cannot claim. The lock for
+    cold engine starts on run steps (`warming`) is not taken: runs of other workspaces start as before, and only the
+    run steps of the workspace being warmed are left to this slot (`process_one`'s `being_warmed`). The request is
+    taken once (`Store.take_engine_warm_request`), after those checks, so a busy worker leaves it for a later poll;
+    nothing starts when a session is already warm for the workspace. Only an engine that answered counts as warm. A
+    failure, a timeout or the worker stopping (`stopped`) is not retried and never stops the slot: the first job
+    then starts the engine, as it did before.
     """
-    if (session is None or warming is None or settings.worker_concurrency < 2 or not settings.fiji_executable
-            or warming.locked()):
+    if (session is None or slots is None or settings.worker_concurrency < 2 or slots.count < 2
+            or not settings.fiji_executable):
+        return False
+    if not slots.ahead.acquire(blocking=False):
         return False
     try:
-        workspace_id = store.take_engine_warm_request()
-        if workspace_id is None or any(value.warm_for() == workspace_id for value in sessions):
+        if not slots.reserve():
             return False
-    except Exception:
-        return False
-    if not warming.acquire(blocking=False):
-        return False
-    try:
-        if session.prepare(workspace_id, settings, store, timeout):
-            session.warmed()
-            return True
-        session.stop()
-    except Exception:
         try:
-            session.stop()
+            workspace_id = store.take_engine_warm_request()
+            if workspace_id is None or any(value.warm_for() == workspace_id for value in slots.sessions):
+                return False
+            slots.warm(workspace_id)
+            try:
+                if session.prepare(workspace_id, settings, store, timeout, stopped):
+                    session.warmed()
+                    return True
+            except Exception:
+                try:
+                    session.stop()
+                except Exception:
+                    pass
+            return False
         except Exception:
-            pass
+            return False
+        finally:
+            slots.release()
     finally:
-        warming.release()
-    return False
+        slots.ahead.release()
 
 
-def slot_step(store, settings, session, capacity, warming, enough_warm, sessions):
+def slot_step(store, settings, session, slots, stopped=None):
     """One poll of a slot: a job when one can be taken; otherwise, on an idle poll, an engine started ahead of a run
     (`warm_ahead`). Returns whether the slot did either; jobs always come first."""
-    return (process_one(store, settings, session, capacity, warming, enough_warm)
-            or warm_ahead(store, settings, session, warming, sessions))
+    with slots.busy():
+        if process_one(store, settings, session, slots.count, slots.warming, slots.enough_warm, slots.being_warmed):
+            return True
+    return warm_ahead(store, settings, session, slots, stopped)
 
 
 def start_slots(store, settings, stopped, poll_seconds=0.25):
@@ -505,16 +576,11 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
 
     capacity = settings.worker_concurrency
     failures = []
-    warming = threading.Lock()
-    sessions: list[AnalysisSession] = []
-    run_slots = capacity - 1 if capacity >= 3 else capacity
-
-    def enough_warm():
-        return warm_workspaces(sessions, run_slots)
+    slots = Slots(capacity)
 
     def slot():
         session = AnalysisSession()
-        sessions.append(session)
+        slots.sessions.append(session)
         try:
             # The session imports the analysis code now, so the first job does not wait for it. A child that cannot
             # start now is started again for the first job, whose failure stays that job's own, as with one-shot
@@ -524,7 +590,7 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
             except OSError:
                 session.stop()
             while not stopped.is_set():
-                if not slot_step(store, settings, session, capacity, warming, enough_warm, sessions):
+                if not slot_step(store, settings, session, slots, stopped):
                     stopped.wait(poll_seconds)
         except BaseException as error:
             failures.append(error)
@@ -551,7 +617,8 @@ def cleanup(store):
         except (OSError, ValueError):
             pass
         # A warm descriptor (settings, the proposal token included) left by a worker that stopped while warming
-        # ahead (#317 SP-10); a live one is removed by its slot within WARM_AHEAD_SECONDS.
+        # ahead (#317 SP-10); a live one is removed by its slot once the child has read it, or at the latest after
+        # WARM_AHEAD_SECONDS.
         try:
             for descriptor in store.safe_path("runs").glob(".warm-*.json"):
                 if descriptor.stat().st_mtime < now - 5 * WARM_AHEAD_SECONDS:
