@@ -11,7 +11,7 @@ export const PUBLIC_SHOWCASE = !API_CONFIGURED;
 export const LOCAL_UNREACHABLE_TEXT = "Cytellect に接続できません。小さな「Cytellect」の画面が閉じている場合は、デスクトップの「Cytellect」をもう一度開いてください。";
 /** Local mode: the PC reaches no cloud service. University networks often restrict it; name the host to allow. */
 export const CLOUD_NETWORK_HINT = "大学や研究室のネットワークでは、接続が制限されている場合があります。続く場合は、ネットワーク管理者に api.cytellect.app への接続の許可を依頼してください。";
-/** What a refusal says beside its code: when a stopped AI resumes (docs/drafts/cost-controls/plan.md §6.4). */
+/** What a refusal says beside its code: when a stopped AI resumes (docs/drafts/cost-controls/plan.md, section 6.4). */
 export type ErrorDetails = {resets_at?: string; retry_after_seconds?: number};
 /** `reasons`: the machine-readable reasons a refusal carries (for example a refused AI draft, #284 W2). */
 export class ApiError extends Error { constructor(public code: string, public status: number, public reasons: string[] = [], public details: ErrorDetails = {}) { super(code); } }
@@ -444,7 +444,7 @@ export function formatDate(value: string | number | null | undefined, timeZone?:
  if (Number.isNaN(date.getTime())) return "";
  return date.toLocaleString("ja-JP", {month: "long", day: "numeric", ...(withTime ? {hour: "2-digit", minute: "2-digit"} : {}), timeZone});
 }
-/** Why the AI stopped and when it resumes, for the relay's limits (docs/drafts/cost-controls/plan.md §6.4). */
+/** Why the AI stopped and when it resumes, for the relay's limits (docs/drafts/cost-controls/plan.md, section 6.4). */
 export const AI_LIMIT_CODES: ReadonlySet<string> = new Set(["proposal_allowance_exhausted", "proposal_service_budget_exhausted", "proposal_rate_limited",
  "proposal_quota_exhausted", "proposal_budget_reconciliation_required"]);
 export function aiLimitMessage(code: string, details: ErrorDetails = {}, timeZone?: string): string | undefined {

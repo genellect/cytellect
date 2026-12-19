@@ -413,7 +413,7 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
       // Only when this attempt is what the message records (its reasons name this error): an attempt that never
       // reached the API leaves an earlier failure under the message, and is reported above.
       const codes=error instanceof ApiError?[error.code,...(error.reasons??[])]:[];
-      // A stopped AI (a limit or the operator's check) also says, above, why and when it resumes (plan cost-controls §6.4).
+      // A stopped AI (a limit or the operator's check) also says, above, why and when it resumes (docs/drafts/cost-controls/plan.md, section 6.4).
       if(recorded?.state==="failed"&&recorded.reasons.some(reason=>codes.includes(reason))&&!(error instanceof ApiError&&AI_LIMIT_CODES.has(error.code))){r.dismissError();return;}
       throw error;}));
   }
