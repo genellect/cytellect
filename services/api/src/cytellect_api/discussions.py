@@ -187,7 +187,7 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
                                              prompt_version=payload["prompt_version"])
         except ProposalServiceError as error:
             unbilled = not error.may_have_charged
-            raise HTTPException(error.status, error.code) from None
+            raise HTTPException(error.status, error.detail) from None
         except DiscussionRejected as error:
             # Only an answer without the three headings; codes only, the text is never echoed into logs.
             raise HTTPException(502, {"code": "discussion_rejected", "reasons": error.codes}) from None

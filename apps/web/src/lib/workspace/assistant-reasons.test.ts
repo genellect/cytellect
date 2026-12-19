@@ -25,6 +25,10 @@ describe("AI answer reasons (#284 W2)", () => {
       expect(reasonView(code).text, code).not.toBe(reasonView("unknown_code").text);
     expect(reasonView("proposal_assignment_group_invalid")).toEqual({kind: "researcher", text: "割付の案の群：実験デザインより多い", place: "experiment"});
   });
+  it("names why the AI stopped under the failed message (cost-controls §6.4)", () => {
+    for (const code of ["proposal_allowance_exhausted", "proposal_service_budget_exhausted", "proposal_rate_limited", "proposal_budget_reconciliation_required"])
+      expect(reasonView(code).text, code).not.toBe(reasonView("unknown_code").text);
+  });
   it("tells the researcher where to change what is theirs, and treats the model's errors as the service's", () => {
     expect(reasonView("proposal_one_nuclear_channel_required")).toEqual({kind: "researcher", text: "核染色のチャンネル：未指定", place: "channels"});
     expect(reasonView("proposal_shape_invalid")).toEqual({kind: "service", text: "AI の応答の形式の不備"});

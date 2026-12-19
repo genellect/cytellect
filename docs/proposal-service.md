@@ -237,9 +237,20 @@ guards against runaway clients rather than cost.
 A device's monthly cost is its settled cost in `settlements` plus its outstanding
 reservations, checked together with the budget in the same single statement as a
 user's. A login token is never limited per device: only its user's limit applies.
-`resets_at` is the first instant of the next UTC month. The local API currently shows
-one message for every 429 from the service; telling these refusals apart on the
-researcher's screen is planned separately ([cost controls §6.4](drafts/cost-controls/plan.md)).
+`resets_at` is the first instant of the next UTC month.
+
+The local API (`proposals.py`, shared by proposals and discussions) tells these
+refusals apart for the researcher ([cost controls §6.4](drafts/cost-controls/plan.md)):
+429 `quota_exceeded` becomes `proposal_allowance_exhausted`, `monthly_budget_exhausted`
+becomes `proposal_service_budget_exhausted` and `rate_limited` becomes
+`proposal_rate_limited`. The error detail is then `{"code", "resets_at"}` or
+`{"code", "retry_after_seconds"}`; a `resets_at` that is not a short ISO-8601 time, or
+a wait that is not an integer from 0 to 86,400 seconds, is left out. Any other 429
+(an older service, or a body it cannot read) keeps `proposal_quota_exhausted`, and the
+503 incident is `proposal_budget_reconciliation_required`. None of these is billed, so
+sending again needs no paid-retry confirmation. The AI panel shows the reason with the
+date or minutes, and a signed-in researcher sees one line once the month's AI use
+reaches 80% of their limit (from the account view; no extra request).
 
 <a id="budget-notices"></a>**Budget notices.** When `OWNER_EMAIL` and the mail
 sender (`RESEND_API_KEY`, `MAIL_FROM`) are set, the owner gets an e-mail when settled

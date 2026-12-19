@@ -1,8 +1,8 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {
-  AccountRequestError, restartGpuAfterSignIn, accountErrorText, accountLabel, accountNotice, formatDate, gpuNotice, gpuQuotaReached, gpuQuotaText, inferencePhase,
+  aiAllowanceNotice, AccountRequestError, restartGpuAfterSignIn, accountErrorText, accountLabel, accountNotice, formatDate, gpuNotice, gpuQuotaReached, gpuQuotaText, inferencePhase,
   followUpdate, pendingNotice, plausibleCode, plausibleEmail, resendWait, safeNotesUrl, updateBannerLine, updateErrorDetail, updateLaterHides, updateNotice,
-  updateRefusal, updateSignature, usageText, UPDATE_LATER_KEY, UPDATE_RECONNECT_LIMIT,
+  updateRefusal, updateSignature, usageText, UPDATE_LATER_KEY, UPDATE_RECONNECT_LIMIT, type Account,
 } from "./cloud-account";
 
 afterEach(() => {vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetModules();});
@@ -292,5 +292,25 @@ describe("update banner", () => {
     const cancelled = followUpdate(poll, {sleep: async () => {controller.abort();}, pollMs: 1000, limitMs: 60_000, signal: controller.signal});
     expect(await cancelled).toBe("cancelled");
     expect(poll).not.toHaveBeenCalled();
+  });
+});
+
+describe("AI allowance notice (CO-08)", () => {
+  const at = (used: number | null, limit: number | null, state: Account["state"] = "allowed") =>
+    aiAllowanceNotice({state, limits: {gpu_seconds_month: 3600, proposal_usd_month: limit}, usage: {gpu_seconds: 0, proposal_usd: used}});
+  it("shows one line from 8 割 of a positive limit until it is used up", () => {
+    expect(at(3.995, 5)).toBeNull();
+    expect(at(4, 5)).toBe("今月の AI（解析提案・考察）の利用枠の 8 割を使いました（4.00 / 5.00 ドル）。");
+    expect(at(4.1, 5)).toBe("今月の AI（解析提案・考察）の利用枠の 8 割を使いました（4.10 / 5.00 ドル）。");
+    expect(at(5, 5)).toBeNull();
+    expect(at(6, 5)).toBeNull();
+  });
+  it("shows nothing without a limit, usage or sign-in", () => {
+    expect(at(4.5, null)).toBeNull();
+    expect(at(0, 0)).toBeNull();
+    expect(at(null, 5)).toBeNull();
+    expect(at(4.5, 5, "revoked")).toBeNull();
+    expect(aiAllowanceNotice({state: "allowed"})).toBeNull();
+    expect(aiAllowanceNotice(null)).toBeNull();
   });
 });

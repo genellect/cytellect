@@ -633,7 +633,7 @@ def test_proposal_failures_for_a_revoked_user_and_a_monthly_quota(tmp_path, monk
     for status, body, expected in [(403, {"code": "revoked"}, (503, "proposal_access_revoked")),
                                    (403, {}, (503, "proposal_service_unauthorized")),
                                    (429, {"code": "quota_exceeded", "resets_at": "2026-11-01T00:00:00Z"},
-                                    (429, "proposal_quota_exhausted"))]:
+                                    (429, "proposal_allowance_exhausted"))]:
         monkeypatch.setattr(proposals._OPENER, "open", failing(status, body))
         with pytest.raises(proposals.ProposalServiceError) as error:
             proposals.request_draft(settings, CONTEXT)

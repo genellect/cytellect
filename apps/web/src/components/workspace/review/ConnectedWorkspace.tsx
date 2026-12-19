@@ -13,7 +13,7 @@ import {NucleolarStressList} from "./NucleolarStressList";
 import {rowVariants,type ThemeRow} from "@/lib/workspace/research-themes";
 import {primaryOutcome,samePrimary,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
 import type {ChannelAssignment,MeasurementRow,GfpGateResult,Recipe,SavedResult,RevisionRecord} from "@/lib/workspace/api-adapter";
-import {API_CONFIGURED,ApiError,errorCodeMessage,errorMessage,request} from "@/lib/api";
+import {AI_LIMIT_CODES,API_CONFIGURED,ApiError,errorCodeMessage,errorMessage,request} from "@/lib/api";
 import {activateShowcase,closestExample,isShowcaseNotice,loadShowcaseExtras,type ProposalExample,type RecordedStatistic,type ShowcaseDataset,type ShowcaseScene} from "@/lib/showcase";
 import {droppedFiles} from "@/lib/workspace/dropped-files";
 import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
@@ -413,7 +413,8 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
       // Only when this attempt is what the message records (its reasons name this error): an attempt that never
       // reached the API leaves an earlier failure under the message, and is reported above.
       const codes=error instanceof ApiError?[error.code,...(error.reasons??[])]:[];
-      if(recorded?.state==="failed"&&recorded.reasons.some(reason=>codes.includes(reason))){r.dismissError();return;}
+      // A stopped AI (a limit or the operator's check) also says, above, why and when it resumes (plan cost-controls §6.4).
+      if(recorded?.state==="failed"&&recorded.reasons.some(reason=>codes.includes(reason))&&!(error instanceof ApiError&&AI_LIMIT_CODES.has(error.code))){r.dismissError();return;}
       throw error;}));
   }
   // The message whose settings were applied offers the undo, also when a field then failed (the failure is reported after).

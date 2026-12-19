@@ -1,9 +1,11 @@
 "use client";
 import {useEffect, useRef} from "react";
 import type {AssistantMessage} from "@/lib/workspace/api-adapter";
+import {aiAllowanceNotice} from "@/lib/cloud-account";
 import {reasonView, type ReasonPlace} from "@/lib/workspace/assistant-reasons";
 import type {ReviewField} from "@/lib/workspace/review-preview";
 import type {AnswerView, ChannelConfirmation, RunTargets} from "@/lib/workspace/use-workspace-runtime";
+import {useCloudAccount} from "../CloudAccount";
 import styles from "./connected-workspace.module.css";
 
 const SOURCES: Record<string, string> = {filename: "ファイル名", ome_metadata: "OME メタデータ", user_entered: "入力", unresolved: "未確定", assignment: "染色対応"};
@@ -82,6 +84,8 @@ export function targetText(targets: RunTargets): string {
 export function AssistantPanel({field, messages, busy, demo, canApply, canTry, undoable, onApply, onResend, onUndo, onShowSettings, onPlace, onPropose,
   answerOf = () => null, runTargets = () => null, canRun = () => false, onRun, onChoose, confirmationOf = () => [], onConfirm}: Props) {
   const nuclear = field?.channels.find(channel => channel.id === field.nuclearChannelId) ?? field?.channels.find(channel => channel.role === "nuclear");
+  // The signed-in account's AI use at 8 割 of its monthly limit (CO-08); only a local installation has an account.
+  const cloud = useCloudAccount(), allowance = demo ? null : aiAllowanceNotice(cloud?.account);
   // The message whose state just changed (a new answer, or the answer or failure of a resend) starts at the top of the
   // panel, and the newest one when the panel opens: an answer of a few paragraphs otherwise leaves every later request
   // below the visible part, and a resend (confirmed above the conversation) would be answered out of sight. A message
@@ -108,6 +112,7 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
       </li>)}</ul>
       <p><strong>核染色のチャンネル：</strong>{nuclear ? nuclear.stain || nuclear.label : "未指定"}</p>
     </section>}
+    {allowance && <p className={styles.messageState} role="status">{allowance}</p>}
     {onPropose && !demo && <button type="button" disabled={busy} onClick={onPropose}>解析案を作る</button>}
     <ol ref={list} className={styles.messages} aria-label="AI との会話" aria-live="polite">
       {messages.map(message => {

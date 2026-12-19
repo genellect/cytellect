@@ -222,6 +222,55 @@ def test_route_rejects_invalid_drafts_and_maps_service_failures(tmp_path, monkey
     assert (response.status_code, response.json()["detail"]) == (429, "proposal_quota_exhausted")
 
 
+
+@pytest.mark.parametrize(("body", "detail"), [
+    # docs/drafts/cost-controls/plan.md §6.4: the relay's reason for a 429, with when the limit lifts.
+    (b'{"code": "quota_exceeded", "resets_at": "2027-01-01T00:00:00.000Z"}',
+     {"code": "proposal_allowance_exhausted", "resets_at": "2027-01-01T00:00:00.000Z"}),
+    (b'{"code": "monthly_budget_exhausted", "resets_at": "2027-01-01T00:00:00.000Z"}',
+     {"code": "proposal_service_budget_exhausted", "resets_at": "2027-01-01T00:00:00.000Z"}),
+    (b'{"code": "rate_limited", "retry_after_seconds": 1260}', {"code": "proposal_rate_limited", "retry_after_seconds": 1260}),
+    # A field that is not what the relay sends is dropped, never forwarded; the code stays.
+    (b'{"code": "quota_exceeded", "resets_at": "private-text"}', "proposal_allowance_exhausted"),
+    (b'{"code": "quota_exceeded", "resets_at": "2027-13-45T99:00:00Z"}', "proposal_allowance_exhausted"),
+    (b'{"code": "monthly_budget_exhausted", "resets_at": 1798761600}', "proposal_service_budget_exhausted"),
+    (b'{"code": "rate_limited", "retry_after_seconds": -5}', "proposal_rate_limited"),
+    (b'{"code": "rate_limited", "retry_after_seconds": 99999999}', "proposal_rate_limited"),
+    (b'{"code": "rate_limited", "retry_after_seconds": true}', "proposal_rate_limited"),
+    (b'{"code": "rate_limited", "retry_after_seconds": "60"}', "proposal_rate_limited"),
+    # An older or rolled-back relay, or no readable body: the generic monthly limit, as before.
+    (b'{"code": "device_quota_exhausted"}', "proposal_quota_exhausted"),
+    (b'{"code": ["quota_exceeded"]}', "proposal_quota_exhausted"),
+    (b"<html>private</html>", "proposal_quota_exhausted"),
+    (b"x" * 2049, "proposal_quota_exhausted"),
+    (b"", "proposal_quota_exhausted"),
+])
+def test_each_relay_limit_has_its_own_code_and_none_is_billed(tmp_path, monkeypatch, body, detail):
+    def limited(request):
+        raise urllib.error.HTTPError(request.full_url, 429, "limited", {}, io.BytesIO(body))
+    client, wid, calls = configured(tmp_path, monkeypatch, limited)
+    response = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json={"goal": "x", "transmission_confirmed": True}, headers=HEADERS)
+    assert (response.status_code, response.json()) == (429, {"detail": detail})
+    code = detail if isinstance(detail, str) else detail["code"]
+    failed = client.get(f"/v1/workspaces/{wid}/assistant-messages", headers=HEADERS).json()["messages"][-1]
+    assert (failed["state"], failed["reasons"], failed["stage"]) == ("failed", [code], "service")
+    # Unbilled: the same request is sent again without the explicit paid-retry confirmation.
+    again = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json={"goal": "x", "transmission_confirmed": True}, headers=HEADERS)
+    assert again.status_code == 429 and len(calls) == 2
+
+
+@pytest.mark.parametrize("body", [b'{"code": "quota_exceeded"}', b'{"code": "monthly_budget_exhausted"}',
+                                  b'{"code": "rate_limited", "retry_after_seconds": 5}', b'{"code": "other"}', b""])
+def test_every_relay_limit_is_unbilled_at_the_client(monkeypatch, body):
+    def limited(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 429, "limited", {}, io.BytesIO(body))
+    monkeypatch.setattr(proposals._OPENER, "open", limited)
+    settings = type("Service", (), {"proposal_url": "https://proposal.example", "proposal_token": "t", "proposal_timeout_seconds": 1})()
+    with pytest.raises(proposals.ProposalServiceError) as raised:
+        proposals.post_to_service(settings, "/v1/discussions", {})
+    assert raised.value.status == 429 and raised.value.may_have_charged is False
+
+
 def test_a_refused_draft_still_answers_and_every_message_is_recorded_without_its_text_in_logs(tmp_path, monkeypatch, caplog):
     """#284 W2 (judgement 1 and 3, synthetic provider): a well-formed draft refused for its settings returns its
     answer with the reasons; a malformed one or a refused text keeps only the reasons. Nothing is applied."""

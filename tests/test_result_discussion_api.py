@@ -180,6 +180,21 @@ def test_service_failures_keep_their_codes_and_a_version_mismatch_is_refused(tmp
     assert response.status_code == 502 and response.json()["detail"] == "proposal_service_version_mismatch"
 
 
+
+def test_a_relay_limit_reaches_the_discussion_with_its_resume_date_and_is_unbilled(tmp_path, monkeypatch):
+    client, app = client_for(tmp_path)
+    job, store = saved_job(client, app)
+
+    def limited(settings, path, content, request_id=None):
+        raise ProposalServiceError(429, "proposal_service_budget_exhausted", may_have_charged=False,
+                                   extra={"resets_at": "2027-01-01T00:00:00.000Z"})
+
+    monkeypatch.setattr(discussions, "post_to_service", limited)
+    response = post(client, job)
+    assert response.status_code == 429
+    assert response.json()["detail"] == {"code": "proposal_service_budget_exhausted", "resets_at": "2027-01-01T00:00:00.000Z"}
+    assert store.rows(result_discussions)[0]["state"] == "unbilled"
+
 def test_known_pre_model_discussion_failure_does_not_require_a_paid_retry(tmp_path, monkeypatch):
     client, app = client_for(tmp_path)
     job, store = saved_job(client, app)

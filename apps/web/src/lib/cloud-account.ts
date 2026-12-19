@@ -5,7 +5,7 @@
  * token and calls the cloud service. Nothing here ever sees the token. Local analysis never
  * depends on these calls.
  */
-import {API, CLOUD_NETWORK_HINT, LOCAL_MODE, LOCAL_UNREACHABLE_TEXT} from "./api";
+import {API, CLOUD_NETWORK_HINT, LOCAL_MODE, LOCAL_UNREACHABLE_TEXT, formatDate} from "./api";
 
 export type AccountState = "signed_out" | "code_sent" | "pending_approval" | "allowed" | "revoked" | "expired" | "offline";
 export type Allowance = {gpu_seconds_month: number | null; proposal_usd_month: number | null};
@@ -75,13 +75,8 @@ export const accountApi = {
   reconnect: () => send<{authenticated: boolean}>("/v1/local/session"),
 };
 
-/** Japanese date of a reset or request, in the PC's time zone unless one is given (tests). */
-export function formatDate(value: string | number | null | undefined, timeZone?: string, withTime = false): string {
-  if (value === null || value === undefined || value === "") return "";
-  const date = new Date(typeof value === "number" ? value * 1000 : value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("ja-JP", {month: "long", day: "numeric", ...(withTime ? {hour: "2-digit", minute: "2-digit"} : {}), timeZone});
-}
+/** Japanese date of a reset or request (defined beside the API's messages, which show the AI's resume date too). */
+export {formatDate};
 
 export const normalizeEmail = (value: string) => value.trim().toLowerCase();
 export const plausibleEmail = (value: string) => /^[^@\s]{1,64}@[^@\s.][^@\s]*\.[^@\s.]{2,63}$/.test(normalizeEmail(value)) && normalizeEmail(value).length <= 254;
@@ -125,6 +120,15 @@ export function usageText(account: Account): string {
     parts.push(`AI（解析提案・考察） ${dollars(account.usage?.proposal_usd)} / ${dollars(account.limits?.proposal_usd_month)} ドル`);
   }
   return parts.join(" · ");
+}
+
+/** One line in the AI panel once this month's AI use reaches 8 割 of a positive limit, and is not used up yet (CO-08).
+ * Null below that, at or over the limit (the refusal says so), without a limit or usage, and when not signed in. */
+export function aiAllowanceNotice(account: Account | null | undefined): string | null {
+  const used = account?.usage?.proposal_usd, limit = account?.limits?.proposal_usd_month;
+  if (account?.state !== "allowed" || typeof used !== "number" || typeof limit !== "number" || !(limit > 0)) return null;
+  if (used * 10 < limit * 8 || used >= limit) return null;
+  return `今月の AI（解析提案・考察）の利用枠の 8 割を使いました（${used.toFixed(2)} / ${limit.toFixed(2)} ドル）。`;
 }
 
 const accountMessages: Record<string, string> = {
