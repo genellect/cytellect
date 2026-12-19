@@ -120,12 +120,24 @@ class AnalysisSession:
         return None if self._analysed is None else time.monotonic() - self._analysed
 
     def has_engine(self):
-        """Whether the child has a running descendant (a Fiji JVM, say), checked now. When that cannot be checked the
-        answer is True, so an engine is never stopped by mistake."""
+        """Whether the child has a running descendant of its own (a Fiji JVM, say), checked now. On Windows a virtual
+        environment's `python.exe` is a launcher whose child is the interpreter, with the same arguments, and a
+        console host may hang below it: neither is an engine. When the processes cannot be read the answer is True,
+        so an engine is never stopped by mistake."""
         if self.process is None:
             return False
         try:
-            return any(child.is_running() for child in psutil.Process(self.process.pid).children(recursive=True))
+            child = psutil.Process(self.process.pid)
+            arguments = child.cmdline()[1:]
+            for descendant in child.children(recursive=True):
+                try:
+                    if (not descendant.is_running() or descendant.name().lower() == "conhost.exe"
+                            or descendant.cmdline()[1:] == arguments):
+                        continue
+                except psutil.NoSuchProcess:
+                    continue
+                return True
+            return False
         except psutil.Error:
             return True
 
