@@ -302,6 +302,21 @@ incomplete model answer is classified separately and never automatically repeate
 with the same exhausted output ceiling. Provider refusal and invalid output also
 remain distinct from service unavailability.
 
+Responses of `/v1/proposals` and `/v1/discussions` say how the model calls went in
+headers; the bodies are unchanged, and installed clients ignore the headers. On
+HTTP 200, `Cytellect-Model-Calls` is `1` or `2`. When a correction was asked,
+`Cytellect-Correction` says why (`not_json`, `no_text`, `schema`, or, for a
+discussion of prompt `2026-12-18.1`, `form` with the first answer's numbers, such as
+`form; implications=4; alternatives=3; next_steps=3; long=2; longest=141`: the three
+list lengths, how many points exceeded 120 characters and the longest point's length)
+and `Cytellect-Correction-Result` whether the corrected answer was returned
+(`applied`) or the first one (`kept_first`). On HTTP 502 `model_output_invalid`,
+`Cytellect-Model-Calls` gives the calls made and `Cytellect-Failure` why the last
+answer was unusable (`unreadable_body`, `no_text`, `not_json`, `schema`). The values
+are codes and counts only, never text of the model, the prompt or the context, and
+nothing is logged; they exist to learn which rule the answers miss, so the prompts
+can be tuned. Responses stay `Cache-Control: no-store`.
+
 Budget control reserves a conservative input/output ceiling for up to two calls
 only if `spent + unsettled reservations + reservation ≤ budget` in one statement.
 Usage settlement records model, prompt version, input/cached-input/output tokens

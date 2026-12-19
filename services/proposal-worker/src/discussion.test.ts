@@ -227,3 +227,102 @@ describe("result discussion route", () => {
     expect(JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).system.startsWith(DISCUSSION_PREVIOUS_SYSTEM_PROMPT)).toBe(true);
   });
 });
+
+// The relay's diagnostic headers (docs/proposal-service.md): codes and counts only, never the model's text.
+describe("result discussion diagnostic headers", () => {
+  const MARKER = "MARKER-a7f3";
+  const marked = { implications: [`${MARKER} 核小体が縮小する。`], alternatives: [`${MARKER} 細胞密度でも説明できる。`],
+    next_steps: [`${MARKER} 5-EU で確かめる。`] };
+  const thinkingOnly = () => new Response(JSON.stringify({ type: "message", stop_reason: "end_turn",
+    usage: { input_tokens: 1000, output_tokens: 200 }, content: [{ type: "thinking", thinking: MARKER }] }), { status: 200 });
+  const claudeReply = (text: string) => new Response(JSON.stringify({ type: "message", stop_reason: "end_turn",
+    usage: { input_tokens: 1000, output_tokens: 200 }, content: [{ type: "text", text }] }), { status: 200 });
+
+  async function discuss(replies: Response[], options: { promptVersion?: string; context?: unknown; env?: Env } = {}) {
+    const store = new MemoryStore(), token = await device(store);
+    const fetcher = vi.fn();
+    for (const reply of replies) fetcher.mockResolvedValueOnce(reply);
+    const response = await handle(post("/v1/discussions", { context: options.context ?? CONTEXT_1_2,
+      prompt_version: options.promptVersion ?? DISCUSSION_PROMPT_VERSION }, token), options.env ?? ENV, store, { fetcher });
+    const headers = Object.fromEntries([...response.headers].filter(([name]) => name.startsWith("cytellect-")));
+    // No header carries the model's text, whatever the outcome.
+    expect(JSON.stringify([...response.headers])).not.toContain(MARKER);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    return { status: response.status, body: await response.json(), headers, fetcher };
+  }
+
+  it("reports one call and no correction when the first answer has the form", async () => {
+    const { status, body, headers } = await discuss([modelReply(JSON.stringify(marked))]);
+    expect([status, body]).toEqual([200, { draft: marked, model: "gpt-6.1-sol", prompt_version: DISCUSSION_PROMPT_VERSION }]);
+    expect(headers).toEqual({ "cytellect-model-calls": "1" });
+  });
+
+  it("names the form's correction with the first answer's counts, and the message sent to the model is unchanged", async () => {
+    const first = { implications: [`${MARKER}一。`, "二。", "三。", "四。"], alternatives: ["一。", `${MARKER}${"あ".repeat(130)}`, "三。"],
+      next_steps: ["一。", `${"𠮷".repeat(141)}`, "三。"] };
+    const { body, headers, fetcher } = await discuss([modelReply(JSON.stringify(first)), modelReply(JSON.stringify(marked))]);
+    expect(body).toEqual({ draft: marked, model: "gpt-6.1-sol", prompt_version: DISCUSSION_PROMPT_VERSION });
+    expect(headers).toEqual({ "cytellect-model-calls": "2",
+      "cytellect-correction": "form; implications=4; alternatives=3; next_steps=3; long=2; longest=141",
+      "cytellect-correction-result": "applied" });
+    const repair = JSON.parse((fetcher.mock.calls[1] as unknown as [string, RequestInit])[1].body as string).input[1].content[1].text;
+    expect(repair).toBe(`The previous output was rejected: ${discussionFormIssue(first)}. Return a corrected object.`);
+  });
+
+  it("reports kept_first when the form's correction fails or is unusable", async () => {
+    const first = { ...marked, alternatives: ["一。", "二。", "三。"] };
+    for (const second of [new Response("{}", { status: 500 }), modelReply(`${MARKER} not json`),
+      modelReply(JSON.stringify({ implications: MARKER })), thinkingOnly()]) {
+      const { status, body, headers } = await discuss([modelReply(JSON.stringify(first)), second]);
+      expect([status, body.draft]).toEqual([200, first]);
+      expect(headers).toEqual({ "cytellect-model-calls": "2",
+        "cytellect-correction": "form; implications=1; alternatives=3; next_steps=1; long=0; longest=23",
+        "cytellect-correction-result": "kept_first" });
+    }
+  });
+
+  it("names a first answer that is not JSON or misses the schema", async () => {
+    for (const [first, reason] of [[`${MARKER} no object`, "not_json"], [JSON.stringify({ implications: MARKER }), "schema"],
+      [JSON.stringify({ ...marked, implications: [] }), "schema"]]) {
+      const { body, headers } = await discuss([modelReply(first), modelReply(JSON.stringify(marked))]);
+      expect(body).toEqual({ draft: marked, model: "gpt-6.1-sol", prompt_version: DISCUSSION_PROMPT_VERSION });
+      expect(headers).toEqual({ "cytellect-model-calls": "2", "cytellect-correction": reason, "cytellect-correction-result": "applied" });
+    }
+  });
+
+  it("names the last unusable answer of a failure, with the calls made", async () => {
+    for (const [replies, reason, calls] of [
+      [[modelReply(`${MARKER} a`), modelReply(`${MARKER} b`)], "not_json", "2"],
+      [[modelReply(`${MARKER} a`), modelReply(JSON.stringify({ implications: MARKER }))], "schema", "2"],
+      [[new Response(`{"status":"completed","output":"${MARKER}`, { status: 200 })], "unreadable_body", "1"],
+      [[modelReply(`${MARKER} a`), new Response(`${MARKER}`, { status: 200 })], "unreadable_body", "2"],
+      [[new Response(JSON.stringify({ status: "completed", output: [], usage: { input_tokens: 1000, output_tokens: 200 } }), { status: 200 }),
+        modelReply(`${MARKER} b`)], "not_json", "2"],
+    ] as [Response[], string, string][]) {
+      const { status, body, headers } = await discuss(replies);
+      expect([status, body]).toEqual([502, { code: "model_output_invalid" }]);
+      expect(headers).toEqual({ "cytellect-model-calls": calls, "cytellect-failure": reason });
+    }
+  });
+
+  it("names an answer without a text block (Claude)", async () => {
+    const env = { ...ENV, ...CLAUDE };
+    const failed = await discuss([thinkingOnly(), thinkingOnly()], { env });
+    expect([failed.status, failed.body, failed.headers]).toEqual([502, { code: "model_output_invalid" },
+      { "cytellect-model-calls": "2", "cytellect-failure": "no_text" }]);
+    const corrected = await discuss([thinkingOnly(), claudeReply(JSON.stringify(marked))], { env });
+    expect(corrected.body).toEqual({ draft: marked, model: "claude-opus-5-5", prompt_version: DISCUSSION_PROMPT_VERSION });
+    expect(corrected.headers).toEqual({ "cytellect-model-calls": "2", "cytellect-correction": "no_text", "cytellect-correction-result": "applied" });
+  });
+
+  it("asks no form correction of the earlier prompt versions", async () => {
+    const long = { implications: ["一", "二", "三", "四"], alternatives: [], next_steps: [`${MARKER}${"x".repeat(300)}`] };
+    for (const promptVersion of [DISCUSSION_PREVIOUS_PROMPT_VERSION, DISCUSSION_LEGACY_PROMPT_VERSION]) {
+      const { body, headers, fetcher } = await discuss([modelReply(JSON.stringify(long))],
+        { promptVersion, context: { ...CONTEXT, protocol: "result-discussion/1.1.0" } });
+      expect(body).toEqual({ draft: long, model: "gpt-6.1-sol", prompt_version: promptVersion });
+      expect(headers).toEqual({ "cytellect-model-calls": "1" });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    }
+  });
+});

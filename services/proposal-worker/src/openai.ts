@@ -136,6 +136,34 @@ export interface ModelSettings {
 export interface Preview { channel: string; png_base64: string }
 
 export interface ModelResult { draft: unknown; inputTokens: number; outputTokens: number; cachedInputTokens: number; usageComplete: boolean }
+
+/** Why an answer could not be used (docs/proposal-service.md, the relay's diagnostic headers): codes only, never
+ * the model's text. `unreadable_body`: the provider's 200 body could not be read or parsed; `no_text`: the answer
+ * has no text block; `not_json`: its text is not JSON; `schema`: the JSON misses the schema. */
+export type OutputFailure = "unreadable_body" | "no_text" | "not_json" | "schema";
+const OUTPUT_FAILURES = new Set<string>(["unreadable_body", "no_text", "not_json", "schema"]);
+
+/** How a drafting call went, for the response's diagnostic headers. `correction`: why a correction was asked
+ * (an OutputFailure, or "form; " and the first answer's counts); `correctionResult`: whether its answer was returned. */
+export interface CallResult extends ModelResult {
+  calls: number;
+  correction?: string;
+  correctionResult?: "applied" | "kept_first";
+}
+
+/** What a draft misses of a requested form: the correction message sent to the model, and numbers that describe the
+ * draft without its content (list lengths, character counts) for the `form` correction header. */
+export interface FormCheck {
+  issue: (value: unknown) => string | null;
+  counts: (value: unknown) => Record<string, number>;
+}
+
+/** "form; key=value; …" from counts alone: keys are fixed identifiers and values non-negative integers. */
+function formCorrection(counts: Record<string, number>): string {
+  return ["form", ...Object.entries(counts)
+    .filter(([key, value]) => /^[a-z_]{1,32}$/.test(key) && Number.isSafeInteger(value) && value >= 0)
+    .map(([key, value]) => `${key}=${value}`)].join("; ");
+}
 export interface ObservedUsage { inputTokens: number; outputTokens: number; cachedInputTokens: number; calls: number }
 /** `longContext` applies OpenAI's long-context tariff above 272k input tokens; Anthropic has none. */
 export function observedCost(usage: ObservedUsage, inputRate: number, cachedRate: number, outputRate: number,
@@ -161,9 +189,13 @@ export class ModelError extends Error {
   get validatedDraft() { return this.#validatedDraft; }
   readonly providerHttpStatus?: number;
   readonly providerErrorCode?: string;
+  /** For model_output_invalid: why the last answer was unusable, and how many calls were made. */
+  readonly outputFailure?: OutputFailure;
+  readonly modelCalls?: 1 | 2;
 
   constructor(readonly code: "model_unavailable" | "model_refused" | "model_output_invalid" | "model_output_incomplete" | "model_usage_exceeded" | "budget_reconciliation_required",
-    diagnostics?: { status: unknown; code: unknown }, readonly observedUsage?: ObservedUsage, validatedDraft?: unknown) {
+    diagnostics?: { status: unknown; code: unknown }, readonly observedUsage?: ObservedUsage, validatedDraft?: unknown,
+    output?: { failure?: unknown; calls?: unknown }) {
     super(code);
     // Research content must not be serialized by error diagnostics/logging.
     this.#validatedDraft = validatedDraft;
@@ -172,6 +204,8 @@ export class ModelError extends Error {
     if (typeof diagnostics?.code === "string" && PROVIDER_ERROR_CODES.has(diagnostics.code)) {
       this.providerErrorCode = diagnostics.code;
     }
+    if (typeof output?.failure === "string" && OUTPUT_FAILURES.has(output.failure)) this.outputFailure = output.failure as OutputFailure;
+    if (output?.calls === 1 || output?.calls === 2) this.modelCalls = output.calls;
   }
 }
 
@@ -205,7 +239,7 @@ function outputText(body: { output?: { type: string; content?: { type: string; t
       if (part.type === "output_text" && typeof part.text === "string") texts.push(part.text);
     }
   }
-  if (texts.length !== 1) throw new ModelError("model_output_invalid");
+  if (texts.length !== 1) throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: "no_text" });
   return texts[0];
 }
 
@@ -357,7 +391,7 @@ export function inputTokenCeiling(settings: ModelSettings, context: unknown, pre
 }
 
 /** One call, plus at most one repair call for unusable output (requirement L05). */
-export async function draftProposal(settings: ModelSettings, context: unknown, previews: Preview[]): Promise<ModelResult & { calls: number }> {
+export async function draftProposal(settings: ModelSettings, context: unknown, previews: Preview[]): Promise<CallResult> {
   const version = settings.promptVersion ?? PROMPT_VERSION;
   return structuredCall(settings, (repair) => requestPayload(settings, context, previews, repair),
     inputTokenCeiling(settings, context, previews), (value) => hasDraftShape(value, version));
@@ -367,18 +401,28 @@ export async function draftProposal(settings: ModelSettings, context: unknown, p
  * usage bounded by `ceiling` input tokens and `maxOutputTokens`, output accepted only when `valid`.
  * `form`, when given, names what a valid draft misses of the requested form (counts, lengths); such a draft is asked
  * to be corrected once, and when the correction fails or is still off, the draft received is returned as it is: the
- * form is asked for, never a reason to refuse an answer (result discussions, plan B9). */
+ * form is asked for, never a reason to refuse an answer (result discussions, plan B9).
+ * The result says why a correction was asked and whether its answer was returned; a model_output_invalid error says why
+ * the last answer was unusable. Both are codes and counts only, for the response's diagnostic headers. */
 export async function structuredCall(settings: ModelSettings, payload: (repair?: string) => unknown, ceiling: number,
-  valid: (value: unknown) => boolean, form?: (value: unknown) => string | null): Promise<ModelResult & { calls: number }> {
+  valid: (value: unknown) => boolean, form?: FormCheck): Promise<CallResult> {
   const fetcher = settings.fetcher ?? fetch;
   let inputTokens = 0;
   let outputTokens = 0;
   let cachedInputTokens = 0;
   let usageComplete = true;
   let repair: string | undefined;
+  // Why the first answer was corrected, and why the last one was unusable.
+  let correction: string | undefined;
+  let failure: OutputFailure | undefined;
+  const unusable = (reason: OutputFailure, call: number) => {
+    failure = reason;
+    if (call === 1) correction = reason;
+  };
   // A valid draft that missed the form, kept while its correction is asked for.
   let received: unknown;
-  const kept = () => ({ draft: received, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: 2 });
+  const kept = (): CallResult => ({ draft: received, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: 2,
+    correction, correctionResult: "kept_first" });
   for (let call = 1; call <= 2; call += 1) {
     await settings.beforeCall?.();
     let reply: Reply;
@@ -388,7 +432,13 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
         : await openaiReply(fetcher, settings.apiKey, payload(repair));
     } catch (error) {
       // The correction could not be had: the paid draft is returned, its correction's usage unknown.
-      if (received === undefined) throw error;
+      if (received === undefined) {
+        // An unreadable body is reported with the number of calls made.
+        if (error instanceof ModelError && error.code === "model_output_invalid") {
+          throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: error.outputFailure, calls: call });
+        }
+        throw error;
+      }
       usageComplete = false;
       return kept();
     }
@@ -420,20 +470,26 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
     } catch (error) {
       if (received !== undefined) return kept();
       if (error instanceof ModelError && error.code === "model_refused") throw error;
+      unusable(error instanceof ModelError && error.outputFailure === "no_text" ? "no_text" : "not_json", call);
       repair = "output was not valid JSON";
       continue;
     }
     if (valid(draft)) {
-      const missed = call === 1 && form ? form(draft) : null;
-      if (!missed) return { draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call };
+      const missed = call === 1 && form ? form.issue(draft) : null;
+      if (!missed) {
+        return { draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call,
+          ...(correction === undefined ? {} : { correction, correctionResult: "applied" as const }) };
+      }
+      correction = formCorrection(form!.counts(draft));
       received = draft;
       repair = missed;
       continue;
     }
     if (received !== undefined) return kept();
+    unusable("schema", call);
     repair = "output did not satisfy the registered schema";
   }
-  throw new ModelError("model_output_invalid");
+  throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure, calls: 2 });
 }
 
 interface Reply {
@@ -465,7 +521,8 @@ async function openaiReply(fetcher: typeof fetch, apiKey: string, payload: unkno
     if (!body || typeof body !== "object") throw new Error("invalid_body");
   } catch (error) {
     const interrupted = error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name);
-    throw new ModelError(interrupted ? "model_unavailable" : "model_output_invalid");
+    throw interrupted ? new ModelError("model_unavailable")
+      : new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: "unreadable_body" });
   }
   const input = body.usage?.input_tokens;
   const output = body.usage?.output_tokens;
@@ -490,11 +547,14 @@ async function anthropicReply(fetcher: typeof fetch, apiKey: string, payload: Re
     body = await readMessages(response);
   } catch (error) {
     const interrupted = error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name);
-    throw new ModelError(interrupted ? "model_unavailable" : "model_output_invalid");
+    throw interrupted ? new ModelError("model_unavailable")
+      : new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: "unreadable_body" });
   }
   const status = body.stop_reason === "end_turn" ? "completed" : body.stop_reason === "max_tokens" ? "incomplete"
     : body.stop_reason === "refusal" ? "refused" : "other";
   return { status, usage: normalizedUsage(body.usage), text: () => {
-    try { return answerJson(messagesText(body)); } catch { throw new ModelError("model_output_invalid"); }
+    try { return answerJson(messagesText(body)); } catch {
+      throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: "no_text" });
+    }
   } };
 }

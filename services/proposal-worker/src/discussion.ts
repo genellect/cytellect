@@ -14,7 +14,7 @@
  */
 import contract from "./contract.json";
 import { matchesSchema } from "./schema";
-import { structuredCall, type ModelResult, type ModelSettings } from "./openai";
+import { structuredCall, type CallResult, type ModelSettings } from "./openai";
 
 export const DISCUSSION_PROMPT_VERSION = "2026-12-18.1";
 /** Protocol 1.1.0's prompt (installed clients before the short form); unchanged. */
@@ -100,6 +100,15 @@ export function discussionFormIssue(value: unknown): string | null {
     .filter(Boolean).join("; ");
 }
 
+/** The same draft in numbers, for the `form` correction header: the three list lengths, how many points exceed
+ * DISCUSSION_FORM.maxCharacters and the longest point's length, counted as discussionFormIssue counts. No text. */
+export function discussionFormCounts(value: unknown): Record<string, number> {
+  const draft = value as Record<"implications" | "alternatives" | "next_steps", string[]>;
+  const lengths = [...draft.implications, ...draft.alternatives, ...draft.next_steps].map((item) => [...item.trim()].length);
+  return { implications: draft.implications.length, alternatives: draft.alternatives.length, next_steps: draft.next_steps.length,
+    long: lengths.filter((length) => length > DISCUSSION_FORM.maxCharacters).length, longest: Math.max(0, ...lengths) };
+}
+
 export function checkDiscussionRequest(body: Record<string, unknown>): Record<string, unknown> | null {
   const extra = Object.keys(body).filter((key) => key !== "context" && key !== "prompt_version");
   if (extra.length || !matchesSchema(body.context, contract.discussion_context_schema)) return null;
@@ -130,8 +139,8 @@ export function discussionTokenCeiling(settings: ModelSettings, context: unknown
 
 /** One call and at most one correction: of an unusable answer, or of the short form (prompt 2026-12-18.1), whose draft
  * is returned as received when the correction does not bring it. */
-export async function draftDiscussion(settings: ModelSettings, context: unknown): Promise<ModelResult & { calls: number }> {
+export async function draftDiscussion(settings: ModelSettings, context: unknown): Promise<CallResult> {
   return structuredCall(settings, (repair) => discussionPayload(settings, context, repair),
     discussionTokenCeiling(settings, context), hasDiscussionShape,
-    settings.promptVersion === DISCUSSION_PROMPT_VERSION ? discussionFormIssue : undefined);
+    settings.promptVersion === DISCUSSION_PROMPT_VERSION ? { issue: discussionFormIssue, counts: discussionFormCounts } : undefined);
 }

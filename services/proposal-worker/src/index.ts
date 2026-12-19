@@ -7,7 +7,7 @@
  * and returns an unvalidated draft that the local API validates. Request bodies,
  * goals and images are never logged or stored.
  */
-import { ASSISTANT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, INTENT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, LEGACY_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, observedCost, type Preview, type Provider, type ReasoningEffort } from "./openai";
+import { ASSISTANT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, INTENT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, LEGACY_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, observedCost, type CallResult, type Preview, type Provider, type ReasoningEffort } from "./openai";
 import { ANTHROPIC_MODELS } from "./anthropic";
 import { D1Store, type D1Database, type Store } from "./store";
 import { checkDiscussionRequest, discussionTokenCeiling, draftDiscussion, DISCUSSION_PREVIOUS_PROMPT_VERSION, DISCUSSION_PROMPT_VERSION,
@@ -89,7 +89,21 @@ interface Config {
   priceCacheWrite: number;
 }
 
-const failure = (status: number, code: string) => json(status, { code });
+const failure = (status: number, code: string, headers?: Record<string, string>) => json(status, { code }, headers);
+
+/** Diagnostic headers of a drafting call (docs/proposal-service.md): how many model calls were made, why a correction
+ * was asked and whether its answer was returned. Codes and counts only; the bodies stay as installed clients read them. */
+function callHeaders(result: CallResult): Record<string, string> {
+  return { "Cytellect-Model-Calls": String(result.calls),
+    ...(result.correction === undefined ? {} : { "Cytellect-Correction": result.correction }),
+    ...(result.correctionResult === undefined ? {} : { "Cytellect-Correction-Result": result.correctionResult }) };
+}
+
+/** Why the last answer of a model_output_invalid failure was unusable, and the calls made. */
+function failureHeaders(error: ModelError): Record<string, string> {
+  return { ...(error.modelCalls === undefined ? {} : { "Cytellect-Model-Calls": String(error.modelCalls) }),
+    ...(error.outputFailure === undefined ? {} : { "Cytellect-Failure": error.outputFailure }) };
+}
 
 function positive(value: string | undefined): number | null {
   const number = Number(value);
@@ -328,7 +342,7 @@ export async function handle(request: Request, env: Env, store: Store, options: 
         model: modelConfig.model, promptVersion, inputTokens: result.inputTokens,
         cachedInputTokens: result.cachedInputTokens, outputTokens: result.outputTokens, calls: result.calls,
       } : undefined);
-      return json(200, { draft: result.draft, model: modelConfig.model, prompt_version: promptVersion });
+      return json(200, { draft: result.draft, model: modelConfig.model, prompt_version: promptVersion }, callHeaders(result));
     } catch (error) {
       // Usage of a failed call is unknown here: settle conservatively at the reserved amount.
       const usage = error instanceof ModelError ? error.observedUsage : undefined;
@@ -338,7 +352,8 @@ export async function handle(request: Request, env: Env, store: Store, options: 
       usage ? { ...usage, model: modelConfig.model, promptVersion } : undefined,
       error instanceof ModelError && error.code === "model_usage_exceeded");
       if (error instanceof ModelError && error.validatedDraft !== undefined) {
-        return json(200, { draft: error.validatedDraft, model: modelConfig.model, prompt_version: promptVersion });
+        return json(200, { draft: error.validatedDraft, model: modelConfig.model, prompt_version: promptVersion },
+          usage ? { "Cytellect-Model-Calls": String(usage.calls) } : {});
       }
       const code = error instanceof ModelError ? error.code : "model_unavailable";
       if (error instanceof ModelError && code === "model_unavailable") {
@@ -348,7 +363,8 @@ export async function handle(request: Request, env: Env, store: Store, options: 
           ...(error.providerErrorCode === undefined ? {} : { provider_error_code: error.providerErrorCode }),
         });
       }
-      return failure(code === "model_unavailable" || code === "budget_reconciliation_required" ? 503 : 502, code);
+      return failure(code === "model_unavailable" || code === "budget_reconciliation_required" ? 503 : 502, code,
+        error instanceof ModelError && code === "model_output_invalid" ? failureHeaders(error) : undefined);
     }
   }
   return failure(404, "not_found");
