@@ -4,8 +4,8 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { download, errorCodeMessage, errorMessage, post, request } from "@/lib/api";
-import { formatValue, type Job, type Operation, type Point, type Session, type Workspace } from "@/lib/types";
-import { regionFigureOptions, regionRecipe, type RegionConfig, type RegionField, type RegionMasks, type RegionReport, type RegionRevision } from "@/lib/region-types";
+import { formatValue, type Operation, type Point, type Session } from "@/lib/types";
+import { regionFigureOptions, regionRecipe, type RegionConfig, type RegionMasks, type RegionReport } from "@/lib/region-types";
 import { regionSubmission, sameRegionRecipe } from "@/lib/region-submission";
 import {changeRegionMeasurement,isAreaOnly,loadedRegionConfig,measurementMode,type RegionMeasurementMode} from "@/lib/region-measurement";
 import RegionUploadPanel from "./RegionUploadPanel";
@@ -17,6 +17,7 @@ import DraftNavigationDialog from "./DraftNavigationDialog";
 import {navigationLosses,type ComparisonDraft,type DraftAction} from "@/lib/draft-navigation";
 import PlanResolutionPanel,{planChanges} from "./PlanResolutionPanel";
 import {regionFieldTraceMismatch,regionTraceMismatch,traceDisplayChannel,type RegionFieldTraceTarget,type RegionTraceTarget} from "@/lib/region-trace";
+import {workbenchReads} from "@/lib/workbench-reads";
 import styles from "./workspace.module.css";
 
 const FieldCanvas=dynamic(()=>import("./FieldCanvas"),{ssr:false,loading:()=> <div className={styles.canvasLoading}>画像を準備中…</div>});
@@ -41,10 +42,12 @@ export default function GenericWorkbench({id,onBack,onError}:Props){
  const traceGuard=useRef(false);const draftRegion=polygon.length>0||coordinates.trim().length>0;
  const [reviewed,setReviewed]=useState(false);const [exclusionReason,setExclusionReason]=useState("");const [redoBranches,setRedoBranches]=useState<Record<string,string>>({});const [includeRaw,setIncludeRaw]=useState(false);const [deleteConfirmed,setDeleteConfirmed]=useState(false);
  const [nuclearConfirmed,setNuclearConfirmed]=useState(false);const [pendingScope,setPendingScope]=useState<"add"|"batch"|"redetect"|null>(null);const methodChosen=useRef(false);
- const space=useQuery({queryKey:["workspace",id],queryFn:({signal})=>request<Workspace>(`/v1/workspaces/${id}`,{signal})});
- const fields=useQuery({queryKey:["region-fields",id],queryFn:({signal})=>request<RegionField[]>(`/v1/workspaces/${id}/region-fields`,{signal})});
- const revisions=useQuery({queryKey:["revisions",id],queryFn:({signal})=>request<RegionRevision[]>(`/v1/workspaces/${id}/revisions`,{signal})});
- const jobs=useQuery({queryKey:["jobs",id],queryFn:({signal})=>request<Job[]>(`/v1/workspaces/${id}/jobs`,{signal}),refetchInterval:query=>query.state.data?.some(job=>["queued","running"].includes(job.state))?1500:false});
+ // A read that does not answer is sent again, and the job list is read again after a failed read (#317).
+ const reads=workbenchReads(id);
+ const space=useQuery(reads.workspace);
+ const fields=useQuery(reads.fields);
+ const revisions=useQuery(reads.revisions);
+ const jobs=useQuery(reads.jobs);
  const history=(revisions.data||[]).filter(revision=>revision.config.analysis_kind==="region-2d").toSorted((a,b)=>a.created-b.created);
  const active=history.find(revision=>revision.id===space.data?.active_revision);const index=history.findIndex(revision=>revision.id===active?.id);
  const effectiveFields=(fields.data||[]).map(item=>({...item,metadata:active?.config.field_snapshot?.[item.id]?.metadata||item.metadata}));
