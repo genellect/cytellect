@@ -154,7 +154,7 @@ In Claude Code or Codex cloud environments, register the setup script below in t
 
 ## License
 
-The code is open source under the [Apache License 2.0](LICENSE). Third-party components are subject to their own licenses.
+The code and our own images, figures, videos and 3D assets are open source under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). Anyone who distributes a modified version, or offers one over a network, must publish its source under the same license. Third-party components are subject to their own licenses.
 
 | Component | License | Handling |
 |---|---|---|
