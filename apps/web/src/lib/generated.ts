@@ -104,6 +104,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/engine/warm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Warm Engine
+         * @description Ask the worker to start this workspace's analysis engine before a run (#317, requirement SP-10).
+         *
+         *     Only records the request: a worker with two or more slots may start the engine on an idle slot; nothing is
+         *     read from the workspace and nothing is computed or saved. Without Fiji there is no engine to start.
+         */
+        post: operations["warm_engine_v1_workspaces__wid__engine_warm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/fields": {
         parameters: {
             query?: never;
@@ -696,6 +719,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/revisions/{rid}/region-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Region Result
+         * @description One field of a revision in one request (#317 A4): its validated report, as `region-measurements`
+         *     returns it, the field's contours, as `region-masks` returns them, and the measurement settings the
+         *     revision recorded. A failed field has its failure in the report and no contours.
+         */
+        get: operations["region_result_v1_revisions__rid__region_result_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/revisions/{rid}/region-edits": {
         parameters: {
             query?: never;
@@ -916,7 +961,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Calculate */
+        /**
+         * Calculate
+         * @description ``figure=screen``: draw only the SVG the workspace shows first; the PDF and PNG are drawn when the figure is
+         *     saved (``figure-render``), from the same saved result (genellect/cytellect#317 SP-08). The statistics and the
+         *     saved request are the same either way.
+         */
         post: operations["calculate_v1_revisions__rid__common_statistics_post"];
         delete?: never;
         options?: never;
@@ -1503,6 +1553,7 @@ export interface components {
             /** Experiment */
             experiment?: (components["schemas"]["ExperimentDesign"] | components["schemas"]["StratifiedExperimentDesign"]) | null;
             primary_outcome?: components["schemas"]["PrimaryOutcome"] | null;
+            requested_metric?: components["schemas"]["RequestedMetric"] | null;
         };
         /** AnalysisSpecView */
         AnalysisSpecView: {
@@ -2875,16 +2926,17 @@ export interface components {
         };
         /**
          * DiscussionDraft
-         * @description The three headings of the discussion (AC-04). How many points and how long is the model's choice; a draft
-         *     with no interpretation at all is not a discussion.
+         * @description The three headings of the discussion (AC-04). How many points and how long are asked for by the prompt and the
+         *     proposal service (protocol 1.2.0) and never checked here; a draft with no interpretation at all is not a
+         *     discussion.
          */
         DiscussionDraft: {
             /**
              * Protocol
-             * @default result-discussion/1.1.0
+             * @default result-discussion/1.2.0
              * @enum {string}
              */
-            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0";
+            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0" | "result-discussion/1.2.0";
             /** Implications */
             implications: string[];
             /** Alternatives */
@@ -6573,6 +6625,29 @@ export interface components {
             /** Bytes */
             bytes: number;
         };
+        /**
+         * RequestedMetric
+         * @description The measure the researcher asked for (an AI run proposal that was run, or a measure chosen), which the image
+         *     screen shows per nucleus (genellect/cytellect#317 B6, GD-05). Display state only: it is not the primary-measure
+         *     declaration, and it changes no detection or measurement, so saving it keeps a run's candidates adoptable.
+         */
+        RequestedMetric: {
+            /**
+             * Version
+             * @default 1.0.0
+             * @constant
+             */
+            version: "1.0.0";
+            /** Metric */
+            metric: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity") | ("ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release") | ("nucleus_count" | "nucleus_density_per_mm2" | "positive_count" | "positive_fraction") | ("nucleolar_area_px" | "nucleolar_area_um2" | "nucleolar_eccentricity" | "largest_nucleolus_fraction");
+            /**
+             * Region Set Id
+             * @enum {string}
+             */
+            region_set_id: "nuclei" | "nucleoli" | "nucleoplasm" | "cell";
+            /** Channel Id */
+            channel_id?: string | null;
+        };
         /** ResegmentInput */
         ResegmentInput: {
             recipe?: components["schemas"]["Recipe"] | null;
@@ -7102,10 +7177,10 @@ export interface components {
         ValidatedDiscussion: {
             /**
              * Protocol
-             * @default result-discussion/1.1.0
+             * @default result-discussion/1.2.0
              * @enum {string}
              */
-            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0";
+            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0" | "result-discussion/1.2.0";
             /**
              * Origin
              * @default model
@@ -7116,7 +7191,7 @@ export interface components {
             context_sha256: string;
             /**
              * Prompt Version
-             * @default 2026-11-16.1
+             * @default 2026-12-18.1
              */
             prompt_version: string;
             /** Model */
@@ -7883,6 +7958,35 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    warm_engine_v1_workspaces__wid__engine_warm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -9130,6 +9234,39 @@ export interface operations {
             };
         };
     };
+    region_result_v1_revisions__rid__region_result_get: {
+        parameters: {
+            query: {
+                field_id: string;
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     edit_v1_revisions__rid__region_edits_post: {
         parameters: {
             query?: never;
@@ -9546,7 +9683,9 @@ export interface operations {
     };
     calculate_v1_revisions__rid__common_statistics_post: {
         parameters: {
-            query?: never;
+            query?: {
+                figure?: "all" | "screen";
+            };
             header?: never;
             path: {
                 rid: string;

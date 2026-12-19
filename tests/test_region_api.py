@@ -245,3 +245,35 @@ def test_workspace_accepts_channel_subsets_without_discarding_or_renaming(tmp_pa
     assert separate.status_code == 201
     assert separate.json()["image_info"]["channels"][0]["stain"] == "different"
     assert len(client.get(f"/v1/workspaces/{wid}/region-fields").json()) == 3
+
+
+def test_preview_is_rendered_once_per_display_and_kept_with_the_field(tmp_path, monkeypatch):
+    """#317 A7: reopening a workspace serves each plane's preview without rendering it again."""
+    import io
+
+    from cytellect_api import regions
+    from PIL import Image
+
+    client, app, _ = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "preview"}).json()["id"]
+    fid = make_field(client, wid, labels=False).json()["id"]
+    url = f"/v1/region-fields/{fid}/preview?channel_id=actin&gain=1"
+    first = client.get(url)
+    assert first.status_code == 200
+    image = Image.open(io.BytesIO(first.content))
+    assert image.mode == "L" and image.size == (12, 12)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the preview was rendered again")
+
+    monkeypatch.setattr(regions, "render_preview_with_display", refuse)
+    again = client.get(url)
+    assert again.content == first.content
+    assert again.headers["x-cytellect-preview-display"] == first.headers["x-cytellect-preview-display"]
+    cached = app.state.store.safe_path("workspaces", wid, "fields", fid, "previews")
+    assert len(list(cached.glob("*.png"))) == 1 and not list(cached.glob("*.partial"))
+    # Other display settings are rendered for themselves.
+    monkeypatch.undo()
+    other = client.get(f"/v1/region-fields/{fid}/preview?channel_id=actin&gain=2")
+    assert other.status_code == 200 and other.content != first.content
+    assert len(list(cached.glob("*.png"))) == 2

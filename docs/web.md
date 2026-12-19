@@ -54,7 +54,7 @@ connection notice instead of that error and its 「再読み込み」, and the r
 service answers ([Packaged local browser workspace](#packaged-local-browser-workspace)).
 
 The AI panel ([#284](https://github.com/genellect/cytellect/issues/284) W2) first shows the selected field as the
-workspace records it, without a model call and also while the AI is not enabled: its name and size, each channel with
+workspace records it, folded into one line that opens on a click (#317 B4), without a model call and also while the AI is not enabled: its name and size, each channel with
 the origin of its name and its role, and the nuclear channel. Below are the workspace's messages, each with its state
 (送信中, 回答, 失敗, 設定を適用済み, 実行済み), its answer and, when its settings cannot be used, the reasons: a place the
 researcher changes (画像, 染色対応, 実験デザイン, 解析設定) or a service-side failure with its code and 「再送」. The
@@ -89,6 +89,27 @@ control group, 「案の対照の群」 is chosen first, and what changes beside
 (「群の名前の変更：対照 → 未処理、処理 → ActD · 実験回の名前の変更：2026-11-26 → Rep1」). An empty instruction is
 not sent; 「解析案を作る」 asks for a proposal from the images alone. A new workspace starts with an empty conversation and
 input, and reopening a workspace shows its messages again.
+
+Each answer reads conclusion first ([#317](https://github.com/genellect/cytellect/issues/317) B4): the request, its
+state, the answer's first paragraph (the conclusion; prompt `2026-12-18.1` writes it in one or two sentences), the target
+fields, the confirmation below, the actions, and the other paragraphs folded under 「詳細」. Only paragraphs (lines)
+decide the order; the text is never interpreted. The selected field's facts above the conversation are folded into one
+line (「視野：A01 · 核染色：Hoechst」). While a request is sent, it is listed with 「状態：送信中 · n 秒」, counted on this
+screen (A6; no streaming). The input grows with the text from one to six lines, then scrolls (B5).
+
+One confirmation (B1, B2; requirement L02) gathers what a run still needs: 「核染色」 for each channel configuration
+without one (proposed only from a recorded stain name known as a nuclear stain, DAPI, Hoechst or DRAQ, with its source,
+or fixed to the channel the answer proposes; otherwise a choice), 「群と実験回」 from the folder names or the answer
+(「2 群 × 実験回 3 · 18 視野 · フォルダー名」), 「対照の群」, which the researcher always chooses, and under a run request
+「対象」 and 「指標」. It is shown above the image right after images are added, with 「確認して適用」, 「後で」 and the
+places to change each item (染色対応, 実験), and under the latest answer that needs it: 「確認して実行」 under a run
+request (it saves, applies the settings and makes detection candidates), 「確認して適用」 under a settings request (it
+saves and applies the settings) or under an answer with run and group suggestions or a nuclear stain to confirm (it
+saves only). While shown under an answer, it replaces that answer's target line, 「割付の案」, 「核染色に … を指定」
+and its apply or run button, and the card above the image is not repeated. The stain is saved as 染色対応 saves it and
+the design as the experiment table's 「案を適用」 does (runs named by the folders, no date invented); once saved, nothing
+is left to confirm and the card is gone. A design with three or more suggested groups, or suggestions that place no field,
+are left to the experiment table.
 
 An empty workspace opens on adding images ([#284](https://github.com/genellect/cytellect/issues/284) W5): a panel on
 the workspace's own light surface (never an empty dark image stage, which reads as an image that failed to load)
@@ -129,10 +150,20 @@ that run and group, also in 実験. Notes on registered fields (a stain one fiel
 apart (チャンネルの構成の違い) and not counted. Choosing and judging go on while images register or an analysis runs;
 追加 waits for them. Development builds log the counts a choice delivered (no names or paths).
 
-Analysis progress is counted in fields ([#284](https://github.com/genellect/cytellect/issues/284) W8). Each field in the
-run has one state, shown the same way in the field list and beside the image: 準備中 (from a settings change or 測定 until
-the run is accepted), 待機, 検出中, 検出候補 (candidates to review), 採用中 and 失敗; once adopted the field shows its saved count. The header reads
-「視野 1/2 · BBBC007-a9：核小体を検出中」. The run continues in the API, so a lost connection while following it is retried
+The field list is ordered by group (the control first), run and name, comparing the numbers in names as numbers;
+fields without a run and group follow by name ([#317](https://github.com/genellect/cytellect/issues/317) B10). The order
+in which files were chosen or registered does not decide it.
+
+Analysis progress is shown per field ([#284](https://github.com/genellect/cytellect/issues/284) W8,
+[#317](https://github.com/genellect/cytellect/issues/317) A3). Each field in the run has one state, shown the same way in
+the field list, beside the image and in each pane side by side: 準備中 (from a settings change or 測定 until the run is
+accepted), 待機 (with the stages already done, 「待機 · 核 済」), the stage a worker is executing (「核小体を検出中」),
+検出候補 (candidates to review), 採用中 and 失敗; once adopted the field shows its saved count. A step only queued is
+waiting, not detecting. The header counts the finished steps of each stage and names the step that is running:
+「核 12/18 · 核小体 11/18 · 核質 11/18 · A01：核小体」 (開始待ち while none runs). Nothing is estimated. While the run goes
+on (read every 0.5 s), the result of each step that finished is read once, the fields on screen first and four at a time,
+and its candidate outlines and values show at once (A2); a field's result is one request (`region-result`, A4), and
+neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
 (「接続：確認中」) and never starts the same run again. When one field fails, the same run without it is requested
 again (its finished steps are reused, not recomputed) and the fields that succeeded are adopted; the failed field keeps
 「失敗」, its reason and 「再試行」. A nuclear detection asked for while no chosen field has a nuclear
@@ -192,7 +223,8 @@ review route `/workspace-review` (the workspace without its session gate) redire
   the error banner. Unrecorded detection conditions, unrecorded AI instructions and uploads are
   notices too.
 - The same as in production: several stains open as a colour merge (重ねて表示: the nuclear stain blue,
-  each other used stain the colour of its channel position, so assigning the nuclear stain recolours only that channel; choosing one stain shows it alone); nucleoli and nucleoplasm
+  each other used stain the colour of its channel position, so assigning the nuclear stain recolours only that channel; choosing one stain shows it alone;
+  side by side too, each stain on the range the two images share, #317 B7); nucleoli and nucleoplasm
   open on the nucleolar marker with the adopted nuclei outlined faintly (in the nucleolar view a click
   inside a nucleus, outside its nucleoli, selects the nucleolus of that nucleus nearest to the click and
   marks the nucleus with 「核 12：核小体 3」; a nucleus without one is marked 「核 12：核小体 0」 and leaves no

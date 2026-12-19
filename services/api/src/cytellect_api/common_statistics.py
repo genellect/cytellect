@@ -1,6 +1,6 @@
 """Explicit common statistics on an owned, reviewed region revision."""
 import time
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from cytellect_analysis.common_statistics_contracts import (
     CommonStatisticsRequest,
@@ -34,7 +34,11 @@ def register_common_statistics_routes(api, store, owner, revision, result_root, 
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/revisions/{rid}/common-statistics", status_code=202)
-    def calculate(rid: str, body: CommonStatisticsRequest, who: Owner):
+    def calculate(rid: str, body: CommonStatisticsRequest, who: Owner, figure: Literal["all", "screen"] = "all"):
+        """``figure=screen``: draw only the SVG the workspace shows first; the PDF and PNG are drawn when the figure is
+        saved (``figure-render``), from the same saved result (genellect/cytellect#317 SP-08). The statistics and the
+        saved request are the same either way."""
+        from cytellect_analysis.common_statistics_figures import SCREEN_FORMATS
         from cytellect_analysis.region_comparison import source_fingerprint
 
         rev = revision(rid, who)
@@ -70,7 +74,8 @@ def register_common_statistics_routes(api, store, owner, revision, result_root, 
             if config.get("workspace_selection"):
                 assert_selection(conn, rev["workspace_id"], config["workspace_selection"])
             jid = queue(conn, rev["workspace_id"], rid, "statistics",
-                        {**body.model_dump(mode="json"), "_source_review": accepted})
+                        {**body.model_dump(mode="json"), "_source_review": accepted,
+                         **({"_figure_formats": list(SCREEN_FORMATS)} if figure == "screen" else {})})
         return {"job_id": jid}
 
     @api.get("/v1/jobs/{jid}/common-statistics", response_model=CommonStatisticsView)

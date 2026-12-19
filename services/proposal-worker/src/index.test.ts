@@ -206,6 +206,48 @@ describe("proposal service", () => {
     expect(JSON.parse(fetcher.mock.calls[1][1].body).input[1].content.at(-1).text).toContain("rejected");
   });
 
+  it("reports the calls, the correction and the failure in content-free headers, bodies unchanged", async () => {
+    const marker = "MARKER-c41d";
+    const marked = { ...DRAFT, rationale: `${marker} 核面積を示す。` };
+    const diagnostics = (response: Response) => {
+      expect(JSON.stringify([...response.headers])).not.toContain(marker);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      return Object.fromEntries([...response.headers].filter(([name]) => name.startsWith("cytellect-")));
+    };
+    const run = async (...replies: Response[]) => {
+      const store = new MemoryStore(), token = await device(store);
+      const fetcher = vi.fn();
+      for (const reply of replies) fetcher.mockResolvedValueOnce(reply);
+      return handle(post("/v1/proposals", { context: CONTEXT }, token), ENV, store, { fetcher });
+    };
+    const once = await run(modelReply(JSON.stringify(marked)));
+    expect(diagnostics(once)).toEqual({ "cytellect-model-calls": "1" });
+    expect(await once.json()).toEqual({ draft: marked, model: "gpt-6.1-sol", prompt_version: "2026-10-06.1" });
+    for (const [first, reason] of [[`${marker} not json`, "not_json"], [JSON.stringify({ recipe: marker }), "schema"]]) {
+      const corrected = await run(modelReply(first), modelReply(JSON.stringify(marked)));
+      expect(diagnostics(corrected)).toEqual({ "cytellect-model-calls": "2", "cytellect-correction": reason, "cytellect-correction-result": "applied" });
+      // Proposals have no form check: a corrected answer is applied, with no -After header.
+      expect(await corrected.json()).toEqual({ draft: marked, model: "gpt-6.1-sol", prompt_version: "2026-10-06.1" });
+    }
+    for (const [second, reason] of [[`${marker} not json`, "not_json"], [JSON.stringify({ recipe: marker }), "schema"]]) {
+      const failed = await run(modelReply(JSON.stringify({ recipe: marker })), modelReply(second));
+      expect(diagnostics(failed)).toEqual({ "cytellect-model-calls": "2", "cytellect-failure": reason });
+      expect([failed.status, await failed.json()]).toEqual([502, { code: "model_output_invalid" }]);
+    }
+    const unreadable = await run(new Response(`{"status":"completed","output":[{"text":"${marker}`, { status: 200 }));
+    expect(diagnostics(unreadable)).toEqual({ "cytellect-model-calls": "1", "cytellect-failure": "unreadable_body" });
+    expect([unreadable.status, await unreadable.json()]).toEqual([502, { code: "model_output_invalid" }]);
+    // Two text parts are not one answer: no_text, as for an answer without text.
+    const split = () => new Response(JSON.stringify({ status: "completed", usage: { input_tokens: 1000, output_tokens: 200 },
+      output: [{ type: "message", content: [{ type: "output_text", text: marker }, { type: "output_text", text: marker }] }] }), { status: 200 });
+    const textless = await run(split(), split());
+    expect(diagnostics(textless)).toEqual({ "cytellect-model-calls": "2", "cytellect-failure": "no_text" });
+    // Other failures keep their bodies and carry no diagnostic header.
+    const unavailable = await run(new Response(marker, { status: 500 }));
+    expect(diagnostics(unavailable)).toEqual({});
+    expect(await unavailable.json()).toEqual({ code: "model_unavailable", provider_http_status: 500 });
+  });
+
   it("rejects missing action IDs before quota or a paid request", async () => {
     const store = new MemoryStore();
     const token = await device(store);
@@ -264,6 +306,7 @@ describe("proposal service", () => {
       const response = await handle(post("/v1/proposals", { context: CONTEXT }, token), ENV, store, { fetcher });
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ draft: DRAFT, model: ENV.OPENAI_MODEL, prompt_version: "2026-10-06.1" });
+      expect(response.headers.get("cytellect-model-calls")).toBe("1");
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect([...store.spent.values()][0]).toBe(Math.max(worstCaseUsd(Object.assign(readConfig(ENV)!, {promptVersion: "2026-10-06.1"}), CONTEXT, []),
         observedCost({ inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cachedInputTokens: 0, calls: 1 }, 2.5, 0.1, 10)));

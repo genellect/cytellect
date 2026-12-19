@@ -1,0 +1,22 @@
+import os, subprocess, sys, tempfile, shutil, time
+from pathlib import Path
+import numpy as np, tifffile
+from cytellect_analysis import engine
+from cytellect_analysis.engine import pinned_java_environment
+root, bench = Path(sys.argv[1]), Path(sys.argv[2]); runs = sys.argv[3]
+runtime, java, lock = engine.runtime_info(os.environ["CYTELLECT_FIJI_EXECUTABLE"])
+assets = engine._assets()
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp); compiled = tmp / "classes"; compiled.mkdir(); scratch = tmp / "s"; scratch.mkdir()
+    image = tifffile.imread(root / "fixtures/public/bbbc013/A01-dapi.tif")
+    tifffile.imwrite(tmp / "nuclear.tif", image)
+    env = pinned_java_environment(os.environ.copy()); env.update({"CUDA_VISIBLE_DEVICES": "-1", "TF_CPP_MIN_LOG_LEVEL": "3", "OMP_NUM_THREADS": "1"})
+    cp = engine._classpath(runtime, compiled)
+    subprocess.run([str(java.with_name("javac")), "-encoding", "UTF-8", "-cp", cp, "-d", str(compiled), str(assets / "CytellectPreferences.java"), str(bench / "SessionProbe.java")], check=True, env=env)
+    start = time.perf_counter()
+    done = subprocess.run([str(java), "--add-opens=java.base/java.lang=ALL-UNNAMED", "-Djava.awt.headless=true",
+        "-Djava.util.prefs.PreferencesFactory=CytellectPreferences", "-Djava.io.tmpdir=" + str(scratch), "-Duser.home=" + str(scratch),
+        "-Dimagej.tensorflow.models.dir=" + str(scratch / "models"), "-Dimagej.dir=" + str(runtime), "-Dscijava.log.level=error",
+        "-Xmx2g", "-cp", cp, "SessionProbe", str(tmp / "nuclear.tif"), runs, "4"], cwd=tmp, env=env, capture_output=True, text=True)
+    print(done.stdout.strip()); print("process wall", round(time.perf_counter() - start, 2), "s; exit", done.returncode)
+    if done.returncode: print(done.stderr[-1500:])

@@ -7,3 +7,7 @@
 .ledger p{display:none}
 .ledgerRow .save{flex:none;font-size:12px;padding:1px 8px;min-height:0;line-height:1.5;border:1px solid #d5dbe3;border-radius:5px;background:#fff}
 .ledgerRow>span{flex:none}
+
+/* The measure asked for (#317 B6): its column comes first and reads apart from the others (display only). */
+table th.requested{background:#eef4ff;color:#173f8a;font-weight:600}
+table td.requested{color:#173f8a;font-weight:600}

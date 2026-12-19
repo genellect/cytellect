@@ -57,6 +57,18 @@ describe("showcase transport", () => {
     expect(subject.state().engine).toBe("idle");
   });
 
+  it("answers one field of a revision from the three reads a recording made before region-result holds (#317 A4)", async () => {
+    const report = {revision_id: "r1", field_tables: {f1: {rows: []}}, field_failures: [], exclusions: []}, masks = {regions: [], metadata: {mask_revision_id: "m1"}};
+    const subject = transport({entries: {"/v1/revisions/r1/region-measurements": report, "/v1/revisions/r1/region-masks?field_id=f1": masks,
+      "/v1/revisions/r1": {config: {recipe: {region_set_id: "nuclei"}, measurement: null, backgrounds: {}, confirmed_channel_ids: ["c1"]}},
+      "/v1/revisions/r2/region-result?field_id=f1": {recorded: true}}});
+    expect(await (await subject.fetch("/v1/revisions/r1/region-result?field_id=f1")).json()).toEqual({report, masks,
+      config: {recipe: {region_set_id: "nuclei"}, measurement: null, backgrounds: {}, confirmed_channel_ids: ["c1"]}});
+    // A recording that holds the read answers it as recorded; a field without contours has none.
+    expect(await (await subject.fetch("/v1/revisions/r2/region-result?field_id=f1")).json()).toEqual({recorded: true});
+    expect((await (await subject.fetch("/v1/revisions/r1/region-result?field_id=f2")).json()).masks).toBeNull();
+    expect((await subject.fetch("/v1/revisions/r3/region-result?field_id=f1")).status).toBe(409);
+  });
   it("requests the files a workspace opens on once its settings are read, together and once each", async () => {
     const entries = {
       "/v1/session": {authenticated: true}, "/v1/workspaces/w/analysis-spec": {version: 0, spec: null},
@@ -841,6 +853,12 @@ describe("figures drawn from the recorded results", () => {
     expect(calculationBody("/v1/revisions/r/common-statistics", JSON.stringify({mode: "m", plot: {kind: "box"}})))
       .toBe(calculationBody("/v1/revisions/r/common-statistics", JSON.stringify({mode: "m", plot: {kind: "superplot", presentation: {}}})));
     expect(calculationBody("/v1/workspaces/w/selection", "{\"plot\":1}")).toBe("{\"plot\":1}");
+  });
+
+  it("matches a recorded run whatever order its fields are sent in (#317 A2)", () => {
+    const run = (field_ids: string[]) => calculationBody("/v1/workspaces/w/runs", JSON.stringify({request_id: "*", target: "nucleoli", field_ids}));
+    expect(journalBodyMatches(run(["a", "b", "c"]), run(["c", "a", "b"]))).toBe(true);
+    expect(journalBodyMatches(run(["a", "b", "c"]), run(["a", "b"]))).toBe(false);
   });
 
   it("calculates from the tour and shows the result with the figure drawn for it", async () => {

@@ -67,7 +67,7 @@ def main():
         settings = Settings.from_env()
         configure_private_tmp(settings)
         store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
-        from cytellect_worker.main import cleanup, process_one
+        from cytellect_worker.main import cleanup, start_slots
         from cytellect_worker.supervision import terminate_tree
 
         # Once initialized, retain normal graceful-then-forceful job/Fiji stop.
@@ -75,9 +75,10 @@ def main():
         initialized_stop_tree = terminate_tree
 
         threading.Thread(target=collect, daemon=True).start()
-        while not stopped.is_set():
-            if not process_one(store, settings):
-                stopped.wait(1)
+        threads, failures = start_slots(store, settings, stopped)
+        stopped.wait()
+        if failures:
+            raise failures[0]
     finally:
         stopped.set()
 

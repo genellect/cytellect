@@ -1,11 +1,16 @@
 """Bounded child execution with durable lease fencing and sanitized diagnostics."""
 
+import json
 import os
+import queue
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from dataclasses import asdict
+from pathlib import Path
 
 import psutil
 from cytellect_api.db import attempts, jobs
@@ -71,7 +76,202 @@ def _stop_attempt_processes(process, observed):
     return True
 
 
-def execute(store, settings, job):
+class AnalysisSession:
+    """One analysis child kept for the successive jobs of one workspace (#317 A1, requirement SP-01).
+
+    The child imports the analysis code, verifies the Fiji runtime and starts its JVM once instead of for every job.
+    Every job keeps its own attempt directory, descriptor, status file, lease and heartbeat, and the same time and
+    memory limits as a one-shot child (`execute`). A job that fails, times out, exceeds memory, loses its lease or
+    is cancelled stops the session's whole process tree, as a one-shot child is stopped; the next job starts a new
+    session. A session serves one workspace: a job of another workspace starts a new one. One session per worker
+    thread.
+    """
+
+    MAX_JOBS = 200
+    # A little under the engine's own idle limit (BridgeSession.idle_seconds), so a slot never counts a JVM that
+    # has just ended as warm.
+    WARM_SECONDS = 240
+
+    def __init__(self):
+        self.process: subprocess.Popen[str] | None = None
+        self.observed: dict[int, psutil.Process] = {}
+        self.workspace: str | None = None
+        self.jobs = 0
+        self._answers: queue.Queue[str | None] | None = None
+        self._analysed: float | None = None
+
+    def warm_for(self):
+        """The workspace this session ran an analysis for recently, so its engine is likely started, or None. The
+        session is cold for every other workspace: a job of another workspace restarts its child (`submit`)."""
+        if (self.process is not None and self._analysed is not None
+                and time.monotonic() - self._analysed < self.WARM_SECONDS):
+            return self.workspace
+        return None
+
+    def serves(self, workspace_id):
+        """Whether a job of `workspace_id` would run in the present child: it is running, below its job limit and has
+        served no other workspace. Otherwise `submit` and `prepare` replace it first. A stopped child keeps its
+        `workspace` but serves none."""
+        return (self.process is not None and self.process.poll() is None and self.jobs < self.MAX_JOBS
+                and self.workspace in (None, workspace_id))
+
+    def warm_age(self):
+        """Seconds since the session was last counted warm (an analysis or a warm-up that answered), or None."""
+        return None if self._analysed is None else time.monotonic() - self._analysed
+
+    def has_engine(self):
+        """Whether the child has a running descendant of its own (a Fiji JVM, say), checked now. On Windows a virtual
+        environment's `python.exe` is a launcher whose child is the interpreter, with the same arguments, and a
+        console host may hang below it: neither is an engine. When the processes cannot be read the answer is True,
+        so an engine is never stopped by mistake."""
+        if self.process is None:
+            return False
+        try:
+            child = psutil.Process(self.process.pid)
+            arguments = child.cmdline()[1:]
+            for descendant in child.children(recursive=True):
+                try:
+                    if (not descendant.is_running() or descendant.name().lower() == "conhost.exe"
+                            or descendant.cmdline()[1:] == arguments):
+                        continue
+                except psutil.NoSuchProcess:
+                    continue
+                return True
+            return False
+        except psutil.Error:
+            return True
+
+    def warmed(self):
+        if self.process is not None:
+            self._analysed = time.monotonic()
+
+    def start(self):
+        process = subprocess.Popen(
+            [sys.executable, *interpreter_flags(), "-m", "cytellect_worker.child", "--session",
+             str(psutil.Process().pid)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
+            start_new_session=sys.platform != "win32",
+        )
+        answers: queue.Queue[str | None] = queue.Queue()
+
+        def read():
+            assert process.stdout is not None
+            for line in process.stdout:
+                answers.put(line.strip())
+            answers.put(None)
+
+        threading.Thread(target=read, daemon=True).start()
+        self.process, self._answers, self.observed, self.jobs, self.workspace = process, answers, {}, 0, None
+        self._analysed = None
+
+    def submit(self, workspace_id, descriptor):
+        # A session that ended after the check below (a crash, or its watchdog) refuses the descriptor; the job is
+        # then sent once to a fresh session instead of failing.
+        for last in (False, True):
+            if self.process is not None and not self.serves(workspace_id):
+                self.stop()
+            if self.process is None:
+                self.start()
+            # Only processes that are still running are watched; a finished JVM's entry is dropped.
+            self.observed = {pid: child for pid, child in self.observed.items() if child.is_running()}
+            assert self.process is not None and self.process.stdin is not None
+            try:
+                self.process.stdin.write(str(descriptor) + "\n")
+                self.process.stdin.flush()
+            except OSError:
+                self.stop()
+                if last:
+                    raise
+                continue
+            self.workspace = workspace_id
+            self.jobs += 1
+            return
+
+    def prepare(self, workspace_id, settings, store, timeout, stopped=None):
+        """Start the analysis engine for `workspace_id` before its first job (#317, requirement SP-10). Returns whether
+        the engine started: the child answered "done" within `timeout`.
+
+        As for a job, a child that served another workspace (or ended, or reached its job limit) is replaced first. The
+        child receives a warm descriptor (settings, no job) and starts its engine on the bundled public image
+        (`engine.warm_up`); nothing of the workspace is read. The descriptor holds the settings, the proposal token
+        included, and belongs to no attempt: it is removed as soon as the child answers "read", and here whatever
+        happens. An engine that could not start ("cold") leaves the healthy child for the next job. A timeout, a child
+        that ended or answered otherwise, and the worker stopping (`stopped`, an event) stop the session, so no late
+        answer reaches the next job.
+        """
+        if self.process is not None and not self.serves(workspace_id):
+            self.stop()
+        if self.process is None:
+            self.start()
+        assert self.process is not None and self.process.stdin is not None and self._answers is not None
+        runs = store.safe_path("runs")
+        runs.mkdir(parents=True, exist_ok=True)
+        configuration = asdict(settings)
+        configuration["data_dir"] = str(settings.data_dir)
+        handle, name = tempfile.mkstemp(prefix=".warm-", suffix=".json", dir=runs)
+        descriptor = Path(name)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                json.dump({"settings": configuration, "warm": True}, stream)
+            self.process.stdin.write(str(descriptor) + "\n")
+            self.process.stdin.flush()
+            self.workspace = workspace_id
+            deadline = time.monotonic() + timeout
+            answer = None
+            while stopped is None or not stopped.is_set():
+                try:
+                    # The JVM is watched as a job's would be, so a stop reaches it even after the child ended.
+                    self.observed.update({child.pid: child for child in
+                                          psutil.Process(self.process.pid).children(recursive=True)})
+                except psutil.Error:
+                    pass
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    line = self._answers.get(timeout=min(remaining, 0.5))
+                except queue.Empty:
+                    continue
+                if line == "read":
+                    descriptor.unlink(missing_ok=True)
+                    continue
+                if line in ("done", "cold"):
+                    answer = line
+                break
+            if answer is None:
+                self.stop()
+            return answer == "done"
+        finally:
+            descriptor.unlink(missing_ok=True)
+
+    def answer(self):
+        """The session's answer to the job it runs: "done", None at its end, or "" while it works."""
+        if self._answers is None:
+            return None
+        try:
+            return self._answers.get_nowait()
+        except queue.Empty:
+            return ""
+
+    def stop(self):
+        process, self.process = self.process, None
+        if process is None:
+            return True
+        try:
+            if process.stdin is not None:
+                process.stdin.close()
+        except OSError:
+            pass
+        return _stop_attempt_processes(process, self.observed)
+
+
+def execute(store, settings, job, session=None):
     # Every attempt owns a distinct directory; a stale attempt cannot delete a successor.
     attempt = store.safe_path("runs", job["lease"])
     descriptor = attempt / "request.json"
@@ -81,6 +281,7 @@ def execute(store, settings, job):
     relative = None
     committed = False
     stopped = True
+    answered = None
     try:
         with store.transaction() as conn:
             conn.execute(attempts.insert().values(
@@ -90,18 +291,31 @@ def execute(store, settings, job):
         configuration = asdict(settings)
         configuration["data_dir"] = str(settings.data_dir)
         write_json(descriptor, {"settings": configuration, "job": job})
-        process = subprocess.Popen(
-            [sys.executable, *interpreter_flags(), "-m", "cytellect_worker.child", str(descriptor),
-             str(psutil.Process().pid)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
-            start_new_session=sys.platform != "win32",
-        )
+        if session is None:
+            process = subprocess.Popen(
+                [sys.executable, *interpreter_flags(), "-m", "cytellect_worker.child", str(descriptor),
+                 str(psutil.Process().pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
+                start_new_session=sys.platform != "win32",
+            )
+        else:
+            session.submit(job["workspace_id"], descriptor)
+            process, observed = session.process, session.observed
+
+        def running():
+            nonlocal answered
+            if session is not None and answered is None:
+                answer = session.answer()
+                if answer != "":
+                    answered = answer
+            return process.poll() is None and (session is None or answered is None)
+
         started = time.monotonic()
         heartbeat = 0.0
-        while process.poll() is None:
+        while running():
             now = time.monotonic()
             if now - heartbeat >= 1:
                 if not store.heartbeat(job):
@@ -136,7 +350,8 @@ def execute(store, settings, job):
             error = (child_error if isinstance(child_error, str) and child_error in ERROR_CODES | SAFE_ERRORS
                      else "worker_process_failed") if child_error is not None else None
             output = attempt / "output"
-            if not error and (process.returncode != 0 or not output.is_dir()):
+            ended = process.returncode != 0 if session is None else answered != "done"
+            if not error and (ended or not output.is_dir()):
                 error = "worker_process_failed"
             if not error:
                 relative = store.relative_path(output)
@@ -146,9 +361,15 @@ def execute(store, settings, job):
     finally:
         try:
             if process is not None:
-                if process.poll() is None and error is None:
-                    error = "job_cancelled_or_lease_lost"
-                stopped = _stop_attempt_processes(process, observed)
+                if session is None:
+                    if process.poll() is None and error is None:
+                        error = "job_cancelled_or_lease_lost"
+                    stopped = _stop_attempt_processes(process, observed)
+                elif error is not None or answered != "done":
+                    # Only a job the session answered and that succeeded keeps the session for the next job.
+                    if error is None:
+                        error = "job_cancelled_or_lease_lost"
+                    stopped = session.stop()
         except Exception:
             stopped = False
             error = "worker_process_stop_failed"

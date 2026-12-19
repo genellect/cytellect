@@ -154,8 +154,9 @@ test("demo: image, outline, measurement, statistics and figure features run with
   // The demo opens on nuclei, two groups side by side, each image with its outlines and measurements,
   // without starting the in-browser API. The comparison's sentence and figure are one tab away (統計).
   await expect(page.locator("[class*=channelBar]").getByRole("combobox", {name: "領域", exact: true})).toHaveValue("nuclei");
+  // Side by side offers the overlay (#317 B7) and opens one stain per pane.
   const merge = page.getByRole("button", {name: "重ねて表示", exact: true});
-  if (await merge.count()) await expect(merge).toHaveAttribute("aria-pressed", "true");
+  if (await merge.count()) await expect(merge).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByRole("button", {name: "2 画面", exact: true})).toHaveAttribute("aria-pressed", "true");
   const paneTables = page.getByRole("region", {name: /の測定値$/});
   await expect(paneTables).toHaveCount(2, {timeout: live});

@@ -160,9 +160,9 @@ test("the ActD nucleolar scene, opened by its id, shows side by side with the sa
   expect(await wrappedLabels(page)).toEqual([]);
   expect(await coveredControls(page)).toEqual([]);
   // It opens on the region its opening comparison measures (scenes.json target), one channel per pane:
-  // no overlay toggle side by side, and the shown channel reads as chosen.
+  // side by side offers the overlay (#317 B7) without opening on it, and the shown channel reads as chosen.
   await expect(page.locator("[class*=channelBar]").getByRole("combobox", {name: "領域", exact: true})).toHaveValue(scene!.target ?? "nuclei");
-  await expect(page.getByRole("button", {name: "重ねて表示", exact: true})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "重ねて表示", exact: true})).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("[class*=channelBar] button[data-channel][aria-pressed=true]")).toHaveCount(1);
   if (scene!.channel) await expect(page.locator(`[class*=channelBar] button[data-channel="${scene!.channel}"]`)).toHaveAttribute("aria-pressed", "true");
   for (const pane of await paneImages(page)) expect(pane.whole).toBe(true);

@@ -196,8 +196,11 @@ for (const [key, entry] of Object.entries({...entries})) {
   for (const field of record.config?.field_ids ?? []) {
     const source = pinned[field]?.revision_id ?? revision;
     if (await recordRead(`/v1/revisions/${source}`) !== 200) {report.alerts.push(`source revision ${source}`); continue;}
+    // The workspace reads a field's result in one request (region-result, #317 A4); the statistics view still reads
+    // the report and the contours apart.
     if (await recordRead(`/v1/revisions/${source}/region-measurements`) !== 200
-        || await recordRead(`/v1/revisions/${source}/region-masks?field_id=${encodeURIComponent(field)}`) !== 200) report.alerts.push(`source ${source} ${field}`);
+        || await recordRead(`/v1/revisions/${source}/region-masks?field_id=${encodeURIComponent(field)}`) !== 200
+        || await recordRead(`/v1/revisions/${source}/region-result?field_id=${encodeURIComponent(field)}`) !== 200) report.alerts.push(`source ${source} ${field}`);
     report.sources++;
   }
 }
@@ -220,9 +223,11 @@ for (const [key, entry] of Object.entries({...entries})) {
 // for any region a visitor chooses there: one read per shown revision and field, kept when the
 // revision has compartments (a nuclear one answers 409 and is never read).
 report.ledgers = 0;
+const ledgerKeys = new Set();
 for (const key of Object.keys(entries)) {
-  const shown = /^GET \/v1\/revisions\/([^/?]+)\/region-masks\?field_id=([^&]+)$/.exec(key);
-  if (!shown) continue;
+  const shown = /^GET \/v1\/revisions\/([^/?]+)\/region-(?:masks|result)\?field_id=([^&]+)$/.exec(key);
+  if (!shown || ledgerKeys.has(`${shown[1]}?${shown[2]}`)) continue;
+  ledgerKeys.add(`${shown[1]}?${shown[2]}`);
   const status = await recordRead(`/v1/revisions/${shown[1]}/compartment-ledger?field_id=${shown[2]}`);
   if (status === 200) report.ledgers++;
   else if (status !== 409) report.alerts.push(`ledger ${shown[1]} ${shown[2]}: ${status}`);

@@ -81,6 +81,14 @@ export function journalBodyMatches(recorded: string | null, actual: string | nul
  * `figures.json`: a recorded calculation answers whatever figure the request names. */
 const CALCULATION = /\/(?:descriptive|common-statistics)$/;
 export function calculationBody(path: string, text: string | null): string | null {
+  if (text !== null && RUNS.test(path)) {
+    // A run's fields are sent with those on screen first (#317 A2); the recorded run is the same set of fields.
+    try {
+      const value = JSON.parse(text) as {field_ids?: unknown};
+      if (value && Array.isArray(value.field_ids)) return JSON.stringify({...value, field_ids: [...value.field_ids].map(String).sort()});
+    } catch {return text;}
+    return text;
+  }
   if (text === null || !CALCULATION.test(path)) return text;
   try {
     const value = JSON.parse(text) as unknown;
@@ -129,6 +137,7 @@ const FIGURE_RENDER = /^\/v1\/jobs\/([^/?]+)\/figure-render$/;
 const JOB_FILE = /^\/v1\/jobs\/([^/?]+)\/files\/([^/?]+)$/;
 const PACKAGE = /^\/v1\/jobs\/([^/?]+)\/publication-package$/;
 const RESULT = /^\/v1\/jobs\/([^/?]+)\/(?:result|common-statistics)$/;
+const REGION_RESULT = /^\/v1\/revisions\/([^/?]+)\/region-result\?field_id=([^&]+)$/;
 const FILE_TYPES: Record<string, string> = {".svg": "image/svg+xml", ".png": "image/png", ".md": "text/markdown; charset=utf-8",
   ".zip": "application/zip", ".json": "application/json", ".pdf": "application/pdf", ".csv": "text/csv"};
 /** Statistics of an analysis version (a cohort): the request names what it calculates, so the same
@@ -231,11 +240,12 @@ export function createShowcaseTransport(dependencies: TransportDependencies) {
       for (const key of keys) {
         if (!key.includes(`/region-fields/${field}/preview?`) && !key.endsWith(`field_id=${field}`)) continue;
         keep(value, key);
-        const revision = /^GET \/v1\/revisions\/([^/?]+)\/region-masks\?/.exec(key)?.[1];
+        const revision = /^GET \/v1\/revisions\/([^/?]+)\/region-(?:masks|result)\?/.exec(key)?.[1];
         if (revision) revisions.add(revision);
       }
     }
-    for (const revision of revisions) keep(value, `GET /v1/revisions/${revision}/region-measurements`);
+    // A recording made before `region-result` answers it from these (regionResult).
+    for (const revision of revisions) for (const key of [`GET /v1/revisions/${revision}/region-measurements`, `GET /v1/revisions/${revision}`]) keep(value, key);
   }
   async function recorded(path: string): Promise<Response | null> {
     const later = await recordedLater(path);
@@ -735,6 +745,85 @@ export function createShowcaseTransport(dependencies: TransportDependencies) {
     return result;
   }
 
+  /**
+   * One field of a revision (`region-result`, #317 A4) from the three reads it replaced, for a recording made before the
+   * API had it: the report, the field's contours (none for a failed field) and the revision's measurement settings, each
+   * as this device would read it. Nothing is computed; null when the report itself was not recorded.
+   */
+  async function regionResult(path: string, init: RequestInit): Promise<Response | null> {
+    const [, revision, field] = REGION_RESULT.exec(path)!;
+    const base = `/v1/revisions/${revision}`;
+    const [report, masks, record] = await Promise.all([handle(`${base}/region-measurements`, init), handle(`${base}/region-masks?field_id=${field}`, init), handle(base, init)]);
+    if (!report.ok) return null;
+    const config = (record.ok ? ((await record.json()) as {config?: Record<string, unknown>}).config : undefined) ?? {};
+    return jsonResponse({report: await report.json(), masks: masks.ok ? await masks.json() : null,
+      config: {recipe: config.recipe ?? null, measurement: config.measurement ?? null, backgrounds: config.backgrounds ?? {}, confirmed_channel_ids: config.confirmed_channel_ids ?? []}});
+  }
+  async function handle(path: string, init: RequestInit = {}): Promise<Response> {
+    const signal = init.signal;
+    if (signal?.aborted) throw abortError();
+    const method = (init.method || "GET").toUpperCase();
+    if (typeof FormData !== "undefined" && init.body instanceof FormData) return noticeResponse("showcase_upload_disabled", 403);
+    const isRead = reading(method);
+    const text = async () => isRead || init.body === undefined || init.body === null ? null : new TextDecoder().decode((await bodyBytes(init.body)) ?? undefined);
+    if (!dependencies.record) {
+      // Decisions are taken in request order, so a read issued after a change sees that change. A read
+      // the opening snapshot answers is decided in order too, but its file (an image, masks) downloads
+      // alongside the next requests instead of holding them (the two opening images load together).
+      // A request counts as waiting until it is answered (the other scenes' parts are read only when none is, quiet()).
+      waiting++; lastBusy = Date.now();
+      try {
+        const workspace = SETTINGS.exec(path)?.[1];
+        if (isRead && workspace) void openingFields(workspace);
+        const opened = openWorkspace = WORKSPACE.exec(path)?.[1] ?? openWorkspace;
+        const decided = gate.then(async (): Promise<Response | null | (() => Promise<Response | null>)> => {
+          const body = await text();
+          // Figures are drawn from the recorded results (figures.json), not recorded with the tour.
+          const figured = await fromFigures(method, path, body);
+          if (figured !== undefined) return figured;
+          const journaled = await fromJournal(method, path, body, opened);
+          if (journaled || !isRead) return isRead ? withFigure(path, await withKnownJobs(path, journaled)) : journaled;
+          if (JOBS.test(path)) return withKnownJobs(path, await fromSnapshot(path));
+          if (RESULT.test(path)) return withFigure(path, await fromSnapshot(path));
+          const later = await recordedLater(path);
+          if (later) seen.set(path, "snapshot");
+          return later;
+        });
+        gate = decided.catch(() => null);
+        const decision = await decided;
+        const answered = typeof decision === "function" ? await decision() : decision;
+        if (signal?.aborted) throw abortError();
+        if (answered) return answered;
+        // Decided after this read's turn, so the reads it is made of keep their order.
+        const composed = method === "GET" && REGION_RESULT.test(path) ? await regionResult(path, init) : null;
+        if (composed) return composed;
+        return (await snapshot()) ? noticeResponse("showcase_action_not_recorded", 409) : noticeResponse("showcase_unavailable", 503);
+      } finally {waiting--; lastBusy = Date.now();}
+    }
+    // The recorder: the opening reads come from the snapshot, everything else from the API.
+    if (isRead && !live && !active) {
+      const hit = await recorded(path);
+      if (signal?.aborted) throw abortError();
+      if (hit) return hit;
+    }
+    if (!isRead) live = true;
+    // Queued at call time, so the engine sees requests in the order the client issued them.
+    const response = await serialized(async (): Promise<ShowcaseResponse | ShowcaseNoticeCode> => {
+      let running: ShowcaseEngine;
+      try {running = await ensureEngine();}
+      catch (error) {return (error as Error).message === "showcase_unavailable" ? "showcase_unavailable" : "showcase_engine_unavailable";}
+      const request: ShowcaseRequest = {method, url: path, headers: headerList(init.headers), body: isRead ? null : await bodyBytes(init.body)};
+      return running.handle(request);
+    }).catch(() => "showcase_engine_unavailable" as const);
+    if (typeof response === "string") return noticeResponse(response, 503);
+    if (dependencies.record) {
+      const body = isRead || init.body === undefined || init.body === null ? null : new TextDecoder().decode((await bodyBytes(init.body)) ?? undefined);
+      dependencies.record({method, path, body, status: response.status, headers: response.headers, bytes: response.body.slice(0)});
+    }
+    if (signal?.aborted) throw abortError();
+    return new Response(nullBody(response.status) ? null : response.body, {status: response.status, headers: response.headers});
+  }
+
   return {
     state: () => state,
     subscribe(listener: () => void) {listeners.add(listener); return () => {listeners.delete(listener);};},
@@ -745,67 +834,7 @@ export function createShowcaseTransport(dependencies: TransportDependencies) {
       // The opening images go first; a change before this loads the recording on demand.
       setTimeout(() => {void loadJournal(); void loadFigures();}, JOURNAL_DELAY_MS);
     },
-    async fetch(path: string, init: RequestInit = {}): Promise<Response> {
-      const signal = init.signal;
-      if (signal?.aborted) throw abortError();
-      const method = (init.method || "GET").toUpperCase();
-      if (typeof FormData !== "undefined" && init.body instanceof FormData) return noticeResponse("showcase_upload_disabled", 403);
-      const isRead = reading(method);
-      const text = async () => isRead || init.body === undefined || init.body === null ? null : new TextDecoder().decode((await bodyBytes(init.body)) ?? undefined);
-      if (!dependencies.record) {
-        // Decisions are taken in request order, so a read issued after a change sees that change. A read
-        // the opening snapshot answers is decided in order too, but its file (an image, masks) downloads
-        // alongside the next requests instead of holding them (the two opening images load together).
-        // A request counts as waiting until it is answered (the other scenes' parts are read only when none is, quiet()).
-        waiting++; lastBusy = Date.now();
-        try {
-          const workspace = SETTINGS.exec(path)?.[1];
-          if (isRead && workspace) void openingFields(workspace);
-          const opened = openWorkspace = WORKSPACE.exec(path)?.[1] ?? openWorkspace;
-          const decided = gate.then(async (): Promise<Response | null | (() => Promise<Response | null>)> => {
-            const body = await text();
-            // Figures are drawn from the recorded results (figures.json), not recorded with the tour.
-            const figured = await fromFigures(method, path, body);
-            if (figured !== undefined) return figured;
-            const journaled = await fromJournal(method, path, body, opened);
-            if (journaled || !isRead) return isRead ? withFigure(path, await withKnownJobs(path, journaled)) : journaled;
-            if (JOBS.test(path)) return withKnownJobs(path, await fromSnapshot(path));
-            if (RESULT.test(path)) return withFigure(path, await fromSnapshot(path));
-            const later = await recordedLater(path);
-            if (later) seen.set(path, "snapshot");
-            return later;
-          });
-          gate = decided.catch(() => null);
-          const decision = await decided;
-          const answered = typeof decision === "function" ? await decision() : decision;
-          if (signal?.aborted) throw abortError();
-          if (answered) return answered;
-          return (await snapshot()) ? noticeResponse("showcase_action_not_recorded", 409) : noticeResponse("showcase_unavailable", 503);
-        } finally {waiting--; lastBusy = Date.now();}
-      }
-      // The recorder: the opening reads come from the snapshot, everything else from the API.
-      if (isRead && !live && !active) {
-        const hit = await recorded(path);
-        if (signal?.aborted) throw abortError();
-        if (hit) return hit;
-      }
-      if (!isRead) live = true;
-      // Queued at call time, so the engine sees requests in the order the client issued them.
-      const response = await serialized(async (): Promise<ShowcaseResponse | ShowcaseNoticeCode> => {
-        let running: ShowcaseEngine;
-        try {running = await ensureEngine();}
-        catch (error) {return (error as Error).message === "showcase_unavailable" ? "showcase_unavailable" : "showcase_engine_unavailable";}
-        const request: ShowcaseRequest = {method, url: path, headers: headerList(init.headers), body: isRead ? null : await bodyBytes(init.body)};
-        return running.handle(request);
-      }).catch(() => "showcase_engine_unavailable" as const);
-      if (typeof response === "string") return noticeResponse(response, 503);
-      if (dependencies.record) {
-        const body = isRead || init.body === undefined || init.body === null ? null : new TextDecoder().decode((await bodyBytes(init.body)) ?? undefined);
-        dependencies.record({method, path, body, status: response.status, headers: response.headers, bytes: response.body.slice(0)});
-      }
-      if (signal?.aborted) throw abortError();
-      return new Response(nullBody(response.status) ? null : response.body, {status: response.status, headers: response.headers});
-    },
+    fetch: handle,
   };
 }
 export type ShowcaseTransport = ReturnType<typeof createShowcaseTransport>;

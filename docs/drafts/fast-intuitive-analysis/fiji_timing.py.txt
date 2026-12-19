@@ -1,0 +1,32 @@
+"""Timing of the Fiji bridge on a registered public image (BBBC013 A01, DAPI). Reads only; writes to a temp dir."""
+import os, sys, time, tempfile, statistics
+from pathlib import Path
+import numpy as np, tifffile
+from cytellect_analysis import engine
+from cytellect_analysis.region_contracts import NuclearDetectorSpec
+
+root = Path(sys.argv[1]); fiji = os.environ["CYTELLECT_FIJI_EXECUTABLE"]
+image = tifffile.imread(root / "fixtures/public/bbbc013/A01-dapi.tif")
+print("image", image.shape, image.dtype)
+records = []
+original = engine._run
+def timed(command, directory, timeout, env):
+    start = time.perf_counter(); original(command, directory, timeout, env)
+    records.append(("javac" if Path(command[0]).stem == "javac" else "java", time.perf_counter() - start))
+engine._run = timed
+def crop(side):
+    y = (image.shape[0] - side) // 2; x = (image.shape[1] - side) // 2
+    return np.ascontiguousarray(image[y:y + side, x:x + side])
+cases = {"64": crop(64), "320": crop(320), "640": crop(640)} if min(image.shape) >= 640 else {"64": crop(64), "full": image}
+for name, pixels in cases.items():
+    rows = []
+    for _ in range(3):
+        records.clear()
+        with tempfile.TemporaryDirectory() as tmp:
+            start = time.perf_counter()
+            labels, info = engine.detect_nuclei(pixels, NuclearDetectorSpec(), Path(tmp) / "out", fiji, scratch_root=Path(tmp))
+            total = time.perf_counter() - start
+        parts = dict(records)
+        rows.append((total, parts.get("javac", 0), parts.get("java", 0), int(labels.max())))
+    med = lambda i: statistics.median(row[i] for row in rows)
+    print(f"{name:>5} px: total {med(0):.2f} s | javac {med(1):.2f} s | java (JVM+ImageJ+model+inference) {med(2):.2f} s | python rest {med(0)-med(1)-med(2):.2f} s | nuclei {rows[0][3]}")

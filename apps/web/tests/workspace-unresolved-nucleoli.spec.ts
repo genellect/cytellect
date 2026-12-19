@@ -39,6 +39,8 @@ async function nucleolarWorkspace(context:BrowserContext,page:Page){
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added and on AI send: 204 without a body, as the API answers.
+    if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path))return route.fulfill({status:204,headers});
     const body=method==="POST"||method==="PUT"?req.postDataJSON()||{}:{};
     if(method!=="GET")writes.push({path,body});
     if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
@@ -58,11 +60,15 @@ async function nucleolarWorkspace(context:BrowserContext,page:Page){
     if(path.endsWith("/review")){review=body;return json({reviewed:true});}
     if(path.endsWith("/common-statistics")){if(method==="POST"){statistics=body;posted.push(body);return json({job_id:"stats"},202);}
       return json({revision_id:"cohort",source_kind:"region-2d",analysis_kind:"region-comparison",region_comparison_version:"2.0.0",spec:statistics,comparisons:[],counts:[],warnings:["compartment_missing_rate_differs"],source_fields:[],estimates:null,compartment_missing:missing,figure:{source_files:[]}});}
-    if(path.endsWith("/region-measurements")){const rid=path.split("/")[3],fid=rid.endsWith("2")?"f2":"f1";return json({revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].map(region_id=>({region_id,channel_id:"c2",area_px:region_id*10,area_um2:null,mean:30,median:29,integrated:300}))}}});}
+    // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
+    const measured=(path:string)=>{const rid=path.split("/")[3],fid=rid.endsWith("2")?"f2":"f1";return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].map(region_id=>({region_id,channel_id:"c2",area_px:region_id*10,area_um2:null,mean:30,median:29,integrated:300}))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:[1,2].map(id=>({id,points:id===1?[[3,3],[12,3],[12,12],[3,12]]:[[18,18],[28,18],[28,28],[18,28]]})),metadata:{mask_revision_id:`mask-${rid}`}};};
+    if(path.endsWith("/region-result")){const base=path.replace(/\/region-result$/,""),rid=base.split("/")[3],config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined=revisions.find(value=>value.id===rid)?.config;
+      return json({report:measured(`${base}/region-measurements`),masks:outlined(`${base}/region-masks`),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
+    if(path.endsWith("/region-measurements"))return json(measured(path));
     // Adopted nuclei open on their nucleus table before the statistics tab is chosen (MV-07); whether that request
     // is sent before the switch depends on timing, so the fixture always answers it.
     if(path.endsWith("/nucleus-table")){const fid=url.searchParams.get("field_id")??"f1";return json(nucleusTableFixture({fieldId:fid,revision:path.split("/")[3],channels:fields[0].image_info.channels,nuclei:[1,2]}));}
-    if(path.endsWith("/region-masks")){const rid=path.split("/")[3];return json({regions:[1,2].map(id=>({id,points:id===1?[[3,3],[12,3],[12,12],[3,12]]:[[18,18],[28,18],[28,28],[18,28]]})),metadata:{mask_revision_id:`mask-${rid}`}});}
+    if(path.endsWith("/region-masks"))return json(outlined(path));
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#869fff"/></svg>'});
     const record=revisions.find(value=>path.endsWith(`/revisions/${value.id}`));if(record)return json(record);
     // A comparison saved without a workspace selection (#284 W1: the n breakdown reads it when present).
@@ -106,13 +112,14 @@ test("unresolved nucleoli stay as missing without a confirmation of their own, c
   await expect(status.getByRole("listitem").filter({hasText:/^撮影条件：/})).toHaveText("撮影条件：確認済み");
   await expect(status.getByRole("listitem").filter({hasText:/^撮影条件：/}).getByRole("img",{name:"完了"})).toBeVisible();
   await setup.getByRole("button",{name:"統計で比べる →",exact:true}).click();
-  // Chosen, the comparison is described at once (D-5): the cohort names the policy and the review sends the ledger's
+  // Chosen, the comparison is calculated at once (D-5), and with the independence declared in 実験 the declared design
+  // determines the test: one request, tested (#317 A5). The cohort names the policy and the review sends the ledger's
   // own per-field list, never a list typed or ticked in 統計.
   await expect.poll(()=>fixture.review()).not.toBeNull();
   expect(fixture.cohort()).toMatchObject({compartment_missing:"unresolved-as-missing/1.0.0"});
   expect(fixture.review()).toEqual({accept_invalidated_fields:[],compartment_missing:{policy:"unresolved-as-missing/1.0.0",confirmed:{f1:{no_candidate:1}}}});
   await expect.poll(()=>fixture.posted.length).toBe(1);
-  expect(fixture.posted[0]).toMatchObject({test:"none",design:{kind:"paired",confirmed:true},acquisition_review:{confirmed:true,basis:"same-settings",spatial_sampling_confirmed:true},missingness_confirmed:true});
+  expect(fixture.posted[0]).toMatchObject({test:"paired-t",design:{kind:"paired",confirmed:true},acquisition_review:{confirmed:true,basis:"same-settings",spatial_sampling_confirmed:true},missingness_confirmed:true});
   // Beside the result: all missing over all nuclei, in the basis line of a comparison (RS-07), and the
   // within-run warning; the same card lists every group and unit.
   const summary=page.getByRole("region",{name:"結果のまとめ"}).or(page.getByRole("region",{name:"測定結果の統計解析"})).first();
@@ -121,9 +128,7 @@ test("unresolved nucleoli stay as missing without a confirmation of their own, c
   const shown=page.getByRole("group",{name:"核小体を確定できない核の内訳"});
   await expect(shown.getByRole("row").filter({hasText:"unit-0"})).toContainText("1 / 3（33.3%）");
   await expect(shown.getByRole("row").filter({hasText:"unit-1"})).toContainText("0 / 2（0%）");
-  // The test waits for 計算, with the independence declared in 実験.
-  await panel.getByRole("button",{name:"計算",exact:true}).click();
-  await expect.poll(()=>fixture.posted.length).toBe(2);
-  expect(fixture.posted[1]).toMatchObject({test:"paired-t",design:{kind:"paired",confirmed:true}});
+  // No second request: the test was the first and only calculation.
+  expect(fixture.posted).toHaveLength(1);
   expect(fixture.unexpected).toEqual([]);
 });
