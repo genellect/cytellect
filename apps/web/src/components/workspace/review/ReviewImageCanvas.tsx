@@ -120,6 +120,16 @@ export function reviewImageReveal(camera: Camera, anchor: {x:number;y:number}, i
   return boundedCamera({...camera,x:available.width/2-anchor.x*camera.scale,y:available.height/2-anchor.y*camera.scale},image,available);
 }
 
+/**
+ * Whether the canvas takes input (selection and the editing tools). A new image waits for its own load. A redraw of the
+ * image on screen, the same field, mask revision and size (`frame`) under another URL (the shared display range of the
+ * two panes replacing each image's own, a re-created preview), keeps the canvas usable while the new URL loads: the
+ * regions are the same, and a click at that moment is acted on instead of meeting a tool disabled for that instant.
+ * Without an editing identity (`frame` null), every new URL waits for its load.
+ */
+export function reviewImageReady(src: string, frame: string | null, loaded: {source: string | null; frame: string | null}, layers: ReadonlySet<string>): boolean {
+  return loaded.source === src || layers.has(src) || (frame !== null && loaded.frame === frame);
+}
 export function reviewImageSelection(ids: readonly number[], selected: number | undefined, direction: -1 | 1): number | undefined {
   const unique = [...new Set(ids)].sort((a, b) => a - b);
   if (!unique.length) return undefined;
@@ -138,10 +148,12 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const [manual, setManual] = useState<{source: string; camera: Camera} | null>(null);
   const [masksEnabled, setMasksEnabled] = useState(true);
   const [failedSource, setFailedSource] = useState<string | null>(null);
-  const [loadedSource, setLoadedSource] = useState<string | null>(null);
+  // The last image loaded, and the field, revision and size it showed (reviewImageReady).
+  const [loaded, setLoaded] = useState<{source: string | null; frame: string | null}>({source: null, frame: null});
   // Colour layers stay mounted when the measured channel changes, so each layer's load is remembered.
   const [loadedLayers, setLoadedLayers] = useState<ReadonlySet<string>>(new Set());
-  const ready = loadedSource === src || loadedLayers.has(src);
+  const frame = editingKey === undefined ? null : `${editingKey}:${width}:${height}`;
+  const ready = reviewImageReady(src, frame, loaded, loadedLayers);
   const [dragging, setDragging] = useState(false);
   const [draft, setDraft] = useState<EditDraft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -340,10 +352,10 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
             <defs>{layers.map((layer, index) => <filter key={layer.src} id={`tint-${index}-${layer.color.slice(1)}`} colorInterpolationFilters="sRGB"><feColorMatrix type="matrix" values={tint(layer.color)}/></filter>)}</defs>
             <rect width={width} height={height} fill="#000"/>
             {layers.map((layer, index) => <image key={layer.src} href={layer.src} width={width} height={height} preserveAspectRatio="xMidYMid meet" filter={`url(#tint-${index}-${layer.color.slice(1)})`} style={{mixBlendMode: "screen"}}
-              onLoad={() => {setLoadedLayers(previous => new Set(previous).add(layer.src)); if (layer.src === src) setFailedSource(null);}}
+              onLoad={() => {setLoadedLayers(previous => new Set(previous).add(layer.src)); if (layer.src === src) {setLoaded({source: src, frame}); setFailedSource(null);}}}
               onError={() => {if (layer.src === src) setFailedSource(src);}}/>)}
-            {!layers.some(layer => layer.src === src) && <image href={src} width={0} height={0} onLoad={() => {setLoadedSource(src); setFailedSource(null);}} onError={() => setFailedSource(src)}/>}
-          </> : <image href={src} width={width} height={height} preserveAspectRatio="xMidYMid meet" onLoad={() => {setLoadedSource(src);setFailedSource(null);}} onError={() => setFailedSource(src)}/>}
+            {!layers.some(layer => layer.src === src) && <image href={src} width={0} height={0} onLoad={() => {setLoaded({source: src, frame}); setFailedSource(null);}} onError={() => setFailedSource(src)}/>}
+          </> : <image href={src} width={width} height={height} preserveAspectRatio="xMidYMid meet" onLoad={() => {setLoaded({source: src, frame}); setFailedSource(null);}} onError={() => setFailedSource(src)}/>}
           {visible && context?.map(outline => <polygon key={`context-${outline.id}`} points={outline.points.map(point => point.join(",")).join(" ")} className={outline.id === contextSelected || outline.id === cell?.id ? styles.contextSelected : styles.context} data-context={outline.id === contextSelected ? "selected" : outline.id === cell?.id ? "cell" : undefined} vectorEffect="non-scaling-stroke"
             {...(contextNames && !draft ? {pointerEvents: "all", "data-context-pick": outline.id, onClick: (event: MouseEvent<SVGPolygonElement>) => chooseContext(event, outline.id)} : {pointerEvents: "none"})}/>)}
           {visible && regions.map(region => <path key={region.id} d={region.path} fillRule="evenodd" data-region={region.id} data-classification={classification?.[Number(region.id)]}
