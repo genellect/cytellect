@@ -567,11 +567,9 @@ async function refusedOnce(context:BrowserContext,page:Page,refusal:{status:numb
   return {fixture,errors,requests,input,send,conversation:page.getByRole("list",{name:"AI との会話"})};
 }
 
-// Screenshots for a PR, only when CYTELLECT_SHOTS names a directory outside the repository (stand-in data only).
-const shots=process.env.CYTELLECT_SHOTS;
 test.describe("an AI stopped by a limit says why under the message and, above, when it resumes",()=>{
   // Dates are shown in the PC's time zone; fix it so the expected text is stable.
-  test.use({timezoneId:"Asia/Tokyo",...(shots?{viewport:{width:1440,height:900},deviceScaleFactor:2}:{})});
+  test.use({timezoneId:"Asia/Tokyo"});
   const local="このPCでの解析は続けて使えます。";
   const cases=[
     {name:"allowance",title:"this device's allowance used up names the day it resumes",status:429,code:"proposal_allowance_exhausted",
@@ -603,7 +601,6 @@ test.describe("an AI stopped by a limit says why under the message and, above, w
     // A stopped AI is not something a reload fixes: the notice is closed instead.
     await expect(alert.getByRole("button",{name:"保存状態を再読み込み",exact:true})).toHaveCount(0);
     await expect(alert.getByRole("button",{name:"案内を閉じる",exact:true})).toBeVisible();
-    if(shots)await page.screenshot({path:`${shots}/${item.name}.png`});
     // The next answered instruction removes the alert.
     await input.fill("核を数えて");await send.click();
     await expect(conversation.getByRole("listitem").filter({hasText:"核を数えて"})).toHaveAttribute("data-state","answered");
