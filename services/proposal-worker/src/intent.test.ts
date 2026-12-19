@@ -2,7 +2,7 @@
  * here is a fake response. */
 import { describe, expect, it, vi } from "vitest";
 import { CLAUDE_PROMPT_VERSIONS, checkRequest, handle, type Env } from "./index";
-import { CONCLUSION_INSTRUCTION, CONCLUSION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, hasDraftShape, INTENT_INSTRUCTION, INTENT_PROMPT_VERSION, requestPayload } from "./openai";
+import { CONCLUSION_INSTRUCTION, CONCLUSION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, hasDraftShape, INTENT_INSTRUCTION, INTENT_PROMPT_VERSION, NPM1_DEFAULT_RULE, requestPayload } from "./openai";
 import { MemoryStore } from "./store";
 import { redeemSupport } from "./test-support";
 
@@ -210,6 +210,12 @@ describe("conclusion-first prompt version (#317 B3, B4)", () => {
     expect(prompt).toContain("Kinds of request (context 1.3.0)");
     expect(prompt).toContain('A message that says not to measure yet is never "run".');
     expect(prompt).toContain("or a recorded NPM1 (nucleophosmin) marker, only when the instruction or saved definition selects that marker");
+    // A recorded NPM1 channel the researcher did not name leaves nucleoli on the DNA-poor region, said in one sentence.
+    expect(prompt).toContain("follow NPM1. A recorded NPM1 channel by itself is not a reason to define nucleoli by it.");
+    expect(prompt.split(NPM1_DEFAULT_RULE)).toHaveLength(2);
+    expect(prompt).toContain("define nucleoli by dapi_poor on the nuclear channel even though an NPM1 channel is present");
+    expect(prompt).toContain("nucleoli can be defined by NPM1 instead if the researcher asks");
+    expect(text(INTENT_PROMPT_VERSION)).not.toContain("A recorded NPM1 channel by itself");
     const schema = requestPayload({ ...SETTINGS, promptVersion: CONCLUSION_PROMPT_VERSION }, {}, []).text.format.schema;
     expect(schema).toEqual(requestPayload({ ...SETTINGS, promptVersion: INTENT_PROMPT_VERSION }, {}, []).text.format.schema);
     expect(hasDraftShape(ANSWER, CONCLUSION_PROMPT_VERSION)).toBe(true);

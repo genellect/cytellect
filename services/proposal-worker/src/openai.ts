@@ -120,6 +120,12 @@ export const CONCLUSION_INSTRUCTION = `Conclusion first and run requests:
 - A message that asks to measure, count, detect, quantify or compare something on the images is intent "run", also without the words "now" or "run" (for example "核小体の面積割合を群間で比べて", "ActD で核小体が小さくなるか測って"). Only a message that says not to measure yet, or that only asks a question, is not "run". Answer the same message with the same kind of request each time.
 - Before a run, the workspace asks the researcher to confirm, in one step, the nuclear stain (for example a channel recorded as Hoechst, which you propose with role nuclear in channels), the runs and groups suggested from folder names, and the control group. These never turn a run request into a question: return the run proposal, and ask in choices only what neither the images, the records nor that confirmation settle.`;
 
+/** The nucleolar-marker rule of the intent and conclusion versions (#314). */
+const NPM1_RULE = "Use a recorded UBF/FBL/fibrillarin marker, or a recorded NPM1 (nucleophosmin) marker, only when the instruction or saved definition selects that marker. NPM1 marks the granular component and can leave nucleoli under stress, so the rationale says that NPM1-defined nucleoli follow NPM1.";
+/** Added after NPM1_RULE in the conclusion version only: a recorded NPM1 channel alone is not the researcher's choice,
+ * and the workspace refuses an NPM1 definition they did not choose (proposal_processing_marker_not_established). */
+export const NPM1_DEFAULT_RULE = "A recorded NPM1 channel by itself is not a reason to define nucleoli by it. When neither the goal text nor previous_goal names NPM1 or nucleophosmin and current_processing.nucleoli does not use that channel, define nucleoli by dapi_poor on the nuclear channel even though an NPM1 channel is present: the workspace refuses an NPM1 definition the researcher did not choose, which would leave them nothing to run. In that case, add one short sentence to answer, after the conclusion, saying that nucleoli can be defined by NPM1 instead if the researcher asks, and that the DNA-poor region of the nucleus is the default because NPM1 can leave nucleoli under stress.";
+
 export interface ModelSettings {
   promptVersion?: string;
   /** Defaults to "openai". */
@@ -367,11 +373,13 @@ export function requestPayload(settings: ModelSettings, context: unknown, previe
     .replace("For nuclear-ncl, the NCL channel is measured, but does NOT have to define nucleoli.",
       "For nuclear-ncl, an acquired NCL channel is measured but does NOT have to define nucleoli. The NCL log2 ratio needs a measured NCL channel; nucleolar_area_fraction and nucleolar_count describe the nucleolar definition, need no NCL and take channel null.")
     .replace("Use a recorded UBF/FBL/fibrillarin marker only when the instruction or saved definition selects that marker.",
-      "Use a recorded UBF/FBL/fibrillarin marker, or a recorded NPM1 (nucleophosmin) marker, only when the instruction or saved definition selects that marker. NPM1 marks the granular component and can leave nucleoli under stress, so the rationale says that NPM1-defined nucleoli follow NPM1.")
+      NPM1_RULE)
     + "\n" + (conclusion ? INTENT_INSTRUCTION
       .replace('  - When the message could be either a question or a request, choose "answer" and ask in choices.',
         '  - When the message could be either a question or a request to measure, choose "run"; when it could be either a question or a settings request, choose "answer" and ask in choices.')
       + "\n" + CONCLUSION_INSTRUCTION : INTENT_INSTRUCTION);
+  // Only the conclusion version; the intent version's text stays as installed clients have it.
+  if (conclusion) prompt = prompt.replace(NPM1_RULE, `${NPM1_RULE} ${NPM1_DEFAULT_RULE}`);
   const schema = intent ? contract.intent_draft_schema : figure ? contract.figure_draft_schema : current ? contract.draft_schema : processing ? contract.processing_draft_schema : contract.legacy_draft_schema;
   return {
     model: settings.model, store: false, service_tier: "default",
