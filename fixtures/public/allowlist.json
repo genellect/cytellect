@@ -32,27 +32,27 @@
   "apps/web/public/marketing/figure-caption.md": {
     "sha256": "f8c49f106fb19c5057ac1ae3e52edd7ae867b4eaaf8cb95cd3d521a716c61a76",
     "source": "https://bbbc.broadinstitute.org/BBBC013",
-    "license": "CC-BY-3.0 (public images/derived measurements); Apache-2.0 (Cytellect UI)"
+    "license": "CC-BY-3.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/figure-public-mobile.svg": {
     "sha256": "b3074c5756f307cb3d333397ef2e8582d450eab1572d6606de45cad30490c9ab",
     "source": "https://bbbc.broadinstitute.org/BBBC013",
-    "license": "CC-BY-3.0 (public images/derived measurements); Apache-2.0 (Cytellect UI)"
+    "license": "CC-BY-3.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/figure-public.csv": {
     "sha256": "92ef1e2ab074ab744a76f0b394baa25fdef83315b5b8fcc0a933b7fe71936ced",
     "source": "https://bbbc.broadinstitute.org/BBBC013",
-    "license": "CC-BY-3.0 (public images/derived measurements); Apache-2.0 (Cytellect UI)"
+    "license": "CC-BY-3.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/figure-public.svg": {
     "sha256": "c25e48d7b05e85eeca926f61db20845652b21172c562b0e9b535d2f35d46ed8a",
     "source": "https://bbbc.broadinstitute.org/BBBC013",
-    "license": "CC-BY-3.0 (public images/derived measurements); Apache-2.0 (Cytellect UI)"
+    "license": "CC-BY-3.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/figure-source.json": {
     "sha256": "3a297cd261d5ed63605e03050b537398d04bb0e0fc1b49219597f01b72343662",
     "source": "https://bbbc.broadinstitute.org/BBBC013",
-    "license": "CC-BY-3.0 (public images/derived measurements); Apache-2.0 (Cytellect UI)"
+    "license": "CC-BY-3.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/hero-film-poster.webp": {
     "sha256": "7b631a40c17183de7492e84fd8ac3b82b78e94639ecf30174e1490179d1dd645",
@@ -87,22 +87,22 @@
   "apps/web/public/marketing/optical-assembly.glb": {
     "sha256": "982e1809f9fec399d4b97ff0fe95ee2b60a3d8ad23e6b9c1326c2b3a6fdfcb63",
     "source": "https://github.com/genellect/cytellect/blob/main/scripts/create_optical_hero.py",
-    "license": "Apache-2.0"
+    "license": "AGPL-3.0"
   },
   "apps/web/public/marketing/optical-mobile-poster.webp": {
     "sha256": "3d50874d38f26a6f4735d8de1e2fb0d3161e75e5cc76df92e90deb915dfc129f",
     "source": "https://github.com/genellect/cytellect/blob/main/scripts/create_optical_hero.py",
-    "license": "Apache-2.0"
+    "license": "AGPL-3.0"
   },
   "apps/web/public/marketing/optical-poster.webp": {
     "sha256": "56c556fa2eeac403d52e8c37513f7615099a222726d071c609765cb2b61a569c",
     "source": "https://github.com/genellect/cytellect/blob/main/scripts/create_optical_hero.py",
-    "license": "Apache-2.0"
+    "license": "AGPL-3.0"
   },
   "apps/web/public/marketing/optical-provenance.json": {
-    "sha256": "047060a6136cf0d739e2e7b7ab00599b1979990f69072ade5ac189c7d3496f2d",
+    "sha256": "1ab811d4dfa74a124d2f0a1cc6239bcb03544a28aa41688f3f0dcc1e65b72aad",
     "source": "https://github.com/genellect/cytellect/blob/main/scripts/create_optical_hero.py",
-    "license": "Apache-2.0"
+    "license": "AGPL-3.0"
   },
   "apps/web/public/marketing/photo-lab-automation.webp": {
     "sha256": "9c637e664885ecae4b3e2ee580f26a2efcc8d976c707490f862708623aac9d13",
@@ -127,7 +127,7 @@
   "apps/web/public/marketing/planning-public.png": {
     "sha256": "5ec6dabd6210b872c46283022a17c3839557e623b8f4c2926b83c5e77292099e",
     "source": "https://github.com/genellect/cytellect",
-    "license": "Apache-2.0"
+    "license": "AGPL-3.0"
   },
   "apps/web/public/marketing/provenance.json": {
     "sha256": "8c60b1dd45be2e296ed18704695a8d592646e98ffa7750f65b6c68b7495ba861",
@@ -137,17 +137,17 @@
   "apps/web/public/marketing/workspace-public-mobile.png": {
     "sha256": "efad3c4ced45bec5d19454d359dcecbdd2e6820a39a3767da26344335636dbb7",
     "source": "https://bbbc.broadinstitute.org/BBBC013",
-    "license": "CC-BY-3.0 (public images/derived measurements); Apache-2.0 (Cytellect UI)"
+    "license": "CC-BY-3.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/workspace-public.mp4": {
     "sha256": "4dae1d449d32740eea360d3fca9a05472f7f0d81af581f6ae8541334a5dcc238",
     "source": "https://bbbc.broadinstitute.org/BBBC013",
-    "license": "CC-BY-3.0 (public images/derived measurements); Apache-2.0 (Cytellect UI)"
+    "license": "CC-BY-3.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/workspace-public.png": {
     "sha256": "425335df95a364f1f0b095f3f6f75d9d0e786511042eda69df7740ba756dbcb6",
     "source": "https://bbbc.broadinstitute.org/BBBC013",
-    "license": "CC-BY-3.0 (public images/derived measurements); Apache-2.0 (Cytellect UI)"
+    "license": "CC-BY-3.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI)"
   },
   "docs/images/4dn-ncl-preview.png": {
     "sha256": "ff7cb346f2509ed39231acf7c23a2fdc6814e88ea7428e41a1162db79cf84d6f",
@@ -157,7 +157,7 @@
   "docs/images/readme-hero.webp": {
     "sha256": "611da84e3be276f5cc5866ecc8bbf0e4fdbbe826867379be338bd2206685c9c6",
     "source": "Composed from apps/web/public/marketing/optical-poster.webp and photo-microscope.webp; the figure card is the actual output of common-statistics figure 2.0.0 (images and quantification) for the public demo's PLK1 scene (nuclear area, Non-targeting versus PLK1 KO, 3 runs), placed unchanged in the card on 2026-11-19",
-    "license": "Apache-2.0 (Cytellect layout, optical render and figure); Unsplash License (microscope photograph, https://unsplash.com/photos/white-and-black-microscope-on-white-surface-JdtUKqGdqw8); CC0-1.0 (images of the figure, JUMP Cell Painting cpg0016, https://github.com/broadinstitute/cellpainting-gallery)"
+    "license": "AGPL-3.0 (Cytellect layout, optical render and figure); Unsplash License (microscope photograph, https://unsplash.com/photos/white-and-black-microscope-on-white-surface-JdtUKqGdqw8); CC0-1.0 (images of the figure, JUMP Cell Painting cpg0016, https://github.com/broadinstitute/cellpainting-gallery)"
   },
   "fixtures/public/bbbc013/A01-dapi.tif": {
     "sha256": "06fbe48a163131acf02934765458b3a8f22c542b895ce607614e1e7b06afb21e",
@@ -242,87 +242,87 @@
   "docs/images/architecture.webp": {
     "sha256": "927eec52f8feb035ab8ffd1a1815b3f3a17d2a6bdd2382d456d00f2a4dc408ec",
     "source": "https://github.com/genellect/cytellect",
-    "license": "Apache-2.0 (Cytellect diagram); third-party logos are trademarks of their owners, used to identify the software (simple-icons CC0, devicon MIT, project logos)"
+    "license": "AGPL-3.0 (Cytellect diagram); third-party logos are trademarks of their owners, used to identify the software (simple-icons CC0, devicon MIT, project logos)"
   },
   "docs/images/pipeline.webp": {
     "sha256": "3191ba84e5d2bd4cc1b51e6f096d32fcd85f7cbda54ed6d13df7e0177fc774ce",
     "source": "https://github.com/genellect/cytellect",
-    "license": "Apache-2.0 (Cytellect diagram); third-party logos are trademarks of their owners, used to identify the software (simple-icons CC0, devicon MIT, project logos)"
+    "license": "AGPL-3.0 (Cytellect diagram); third-party logos are trademarks of their owners, used to identify the software (simple-icons CC0, devicon MIT, project logos)"
   },
   "docs/images/lp-impact-before-desktop.webp": {
     "sha256": "eef671021222d967ea3f941c7f73ee1c121aa47117da9b32d7c775968523fe18",
     "source": "Cytellect LP UI review; before: origin/main component and CSS rendered in isolation; after: local production build. No research images or personal data.",
-    "license": "Apache-2.0 (Cytellect UI); OFL-1.1 (Inter and Noto Sans JP)"
+    "license": "AGPL-3.0 (Cytellect UI); OFL-1.1 (Inter and Noto Sans JP)"
   },
   "docs/images/lp-impact-before-mobile.webp": {
     "sha256": "4afe659d4659570003f2a32bfce6c9cb229d801da63f0327b9ab23d4bbdbf192",
     "source": "Cytellect LP UI review; before: origin/main component and CSS rendered in isolation; after: local production build. No research images or personal data.",
-    "license": "Apache-2.0 (Cytellect UI); OFL-1.1 (Inter and Noto Sans JP)"
+    "license": "AGPL-3.0 (Cytellect UI); OFL-1.1 (Inter and Noto Sans JP)"
   },
   "docs/images/lp-impact-after-desktop.webp": {
     "sha256": "cf08361392e115cd9567fb762df7998066766da599590c70978ee06ba046e7d1",
     "source": "Cytellect LP UI review; before: origin/main component and CSS rendered in isolation; after: local production build of this PR. No research images or personal data.",
-    "license": "Apache-2.0 (Cytellect UI); OFL-1.1 (Inter and Noto Sans JP)"
+    "license": "AGPL-3.0 (Cytellect UI); OFL-1.1 (Inter and Noto Sans JP)"
   },
   "docs/images/lp-impact-after-mobile.webp": {
     "sha256": "684f30b632151217ed7a7a3f09bbc4eb6d2171947ea8a3451e9a5aa879ba5a36",
     "source": "Cytellect LP UI review; before: origin/main component and CSS rendered in isolation; after: local production build of this PR. No research images or personal data.",
-    "license": "Apache-2.0 (Cytellect UI); OFL-1.1 (Inter and Noto Sans JP)"
+    "license": "AGPL-3.0 (Cytellect UI); OFL-1.1 (Inter and Noto Sans JP)"
   },
   "apps/web/public/marketing/lp-screen-statistics.webp": {
     "sha256": "ca0dbe40fd678262e86d3ac0492d47d57f799e4e855fd40ea6622f26c9ee0062",
     "source": "https://github.com/broadinstitute/cellpainting-gallery",
-    "license": "CC0-1.0 (public images/derived outputs); Apache-2.0 (Cytellect UI)"
+    "license": "CC0-1.0 (public images/derived outputs); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/lp-focus-conclusion.webp": {
     "sha256": "faf1e182fb117c393cee56923afe5b40ef833f71ed0b9f79a2243c9fc8c2bf44",
     "source": "https://github.com/broadinstitute/cellpainting-gallery",
-    "license": "CC0-1.0 (public images/derived outputs); Apache-2.0 (Cytellect UI)"
+    "license": "CC0-1.0 (public images/derived outputs); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/lp-focus-discussion.webp": {
     "sha256": "bc8422799640ac186620cd08d4087ed832f667dc50455ee4dc5872bc2068d77b",
     "source": "https://github.com/broadinstitute/cellpainting-gallery",
-    "license": "CC0-1.0 (public images/derived outputs); Apache-2.0 (Cytellect UI)"
+    "license": "CC0-1.0 (public images/derived outputs); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/lp-focus-table.webp": {
     "sha256": "07494287a81d87d9319a20d6b843aa582b980da47a3f46b4c0dfbd5e6f00ea7e",
     "source": "https://zenodo.org/records/6643470",
-    "license": "CC-BY-4.0 (public images/derived outputs); Apache-2.0 (Cytellect UI)"
+    "license": "CC-BY-4.0 (public images/derived outputs); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/lp-screen-ai.webp": {
     "sha256": "d8ad632ae59278d22af1c892e74fb1225006699256a8986bdc23849b25e9695e",
     "source": "https://github.com/broadinstitute/cellpainting-gallery",
-    "license": "CC0-1.0 (public images/derived outputs); Apache-2.0 (Cytellect UI)"
+    "license": "CC0-1.0 (public images/derived outputs); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/lp-focus-ai.webp": {
     "sha256": "e1de37ba9df17238b66a372932be3d2038d3b25a9a310b4f802284ef465f2cad",
     "source": "https://github.com/broadinstitute/cellpainting-gallery",
-    "license": "CC0-1.0 (public images/derived outputs); Apache-2.0 (Cytellect UI)"
+    "license": "CC0-1.0 (public images/derived outputs); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/lp-screen-figure.webp": {
     "sha256": "0c0d5d69f0b8aa574da2cc4063cdd3907b4562756f6b9a6a0cc991928a038f28",
     "source": "https://github.com/broadinstitute/cellpainting-gallery",
-    "license": "CC0-1.0 (public images/derived outputs); Apache-2.0 (Cytellect UI)"
+    "license": "CC0-1.0 (public images/derived outputs); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/lp-focus-figure-layout.webp": {
     "sha256": "477a9895ec91933e331607372c4ebe11d1a7fc7cedf74ad7f152f91ebed174c1",
     "source": "https://github.com/broadinstitute/cellpainting-gallery",
-    "license": "CC0-1.0 (public images/derived outputs); Apache-2.0 (Cytellect UI)"
+    "license": "CC0-1.0 (public images/derived outputs); AGPL-3.0 (Cytellect UI)"
   },
   "apps/web/public/marketing/lp-focus-figure-size.webp": {
     "sha256": "61345285181a8518c5e75a71a9686307039cca30e182799f283c2db31db41017",
     "source": "https://github.com/broadinstitute/cellpainting-gallery",
-    "license": "CC0-1.0 (public images/derived outputs); Apache-2.0 (Cytellect UI)"
+    "license": "CC0-1.0 (public images/derived outputs); AGPL-3.0 (Cytellect UI)"
   },
   "docs/drafts/publication-figures/current.webp": {
     "sha256": "faf1497e93d83155371f34bd068a3eaa741744169055a646d5cdca6f96531b58",
     "source": "https://zenodo.org/records/6643470 (public demo scene zenodo-6643470-oxaliplatin; the figure recorded by the public demo, rendered to an image)",
-    "license": "CC-BY-4.0 (public images/derived measurements); Apache-2.0 (Cytellect figure)"
+    "license": "CC-BY-4.0 (public images/derived measurements); AGPL-3.0 (Cytellect figure)"
   },
   "docs/drafts/publication-figures/prototype.webp": {
     "sha256": "bdb2a721cd70b13e76688afac41dadfea92e8796b3e628fa7ae5194d446da6d8",
     "source": "https://zenodo.org/records/6643470 (public demo scene zenodo-6643470-oxaliplatin; docs/drafts/publication-figures/prototype.py.txt)",
-    "license": "CC-BY-4.0 (public images/derived measurements); Apache-2.0 (Cytellect figure)"
+    "license": "CC-BY-4.0 (public images/derived measurements); AGPL-3.0 (Cytellect figure)"
   },
   "packages/analysis/src/cytellect_analysis/assets/fonts/LiberationSans-Regular.ttf": {
     "sha256": "bade59d822652f76e6941aa87b40a87c13d1cc70db98ededb5011127efafd1d3",
@@ -342,12 +342,12 @@
   "docs/drafts/publication-figures/screen-graph.webp": {
     "sha256": "0c50013228584749928fa9286b1aad9bd17bae93bef00cf21799436a2fe70dbf",
     "source": "Screenshot of the グラフ view with the images-and-quantification figure and the legend draft, taken 2026-11-19 on the public demo's initial state (Zenodo 6643470 oxaliplatin scene) with the real API and web app; the development server's indicator cropped out",
-    "license": "CC-BY-4.0 (images: Schmidt HB, Rohatgi R, Brandman O 2022, https://zenodo.org/records/6643470); Apache-2.0 (Cytellect screen and figure)"
+    "license": "CC-BY-4.0 (images: Schmidt HB, Rohatgi R, Brandman O 2022, https://zenodo.org/records/6643470); AGPL-3.0 (Cytellect screen and figure)"
   },
   "docs/drafts/publication-figures/screen-statistics.webp": {
     "sha256": "01f163634bbd2e7b986b5fb02d7016673fa5ed824e44f2ffa65730e7d21d9e23",
     "source": "Screenshot of the 統計 view with the result summary and the publication figure, taken 2026-11-19 on the public demo's initial state (Zenodo 6643470 oxaliplatin scene) with the real API and web app; the development server's indicator cropped out",
-    "license": "CC-BY-4.0 (images: Schmidt HB, Rohatgi R, Brandman O 2022, https://zenodo.org/records/6643470); Apache-2.0 (Cytellect screen and figure)"
+    "license": "CC-BY-4.0 (images: Schmidt HB, Rohatgi R, Brandman O 2022, https://zenodo.org/records/6643470); AGPL-3.0 (Cytellect screen and figure)"
   },
   "fixtures/public/nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif": {
     "sha256": "68ab05b0efc42b14019f91af3fc0660a70928e6ed3bbce49abf104a85adfd3c5",
@@ -1770,9 +1770,9 @@
     "license": "PSF-2.0"
   },
   "apps/web/public/showcase/runtime/cytellect-0.1.0-py3-none-any.whl": {
-    "sha256": "ecf346b34fdeb54a28a630fe40e34fc95122915a24840caaf0c3d05a3f681604",
+    "sha256": "e4481a708146b05cdedb31fb0a5b486f74f63f41be07d07e430b57a9083daa5f",
     "source": "Built from this repository by scripts/build_showcase_runtime.py",
-    "license": "Apache-2.0"
+    "license": "AGPL-3.0"
   },
   "apps/web/public/showcase/runtime/NotoSansJP-Regular.ttf": {
     "sha256": "a66655d7b24ac6f793f73914c60ad44522b9fbd9e5f9b3706220b66c44fdaad2",
@@ -1786,9 +1786,9 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/showcase/runtime/THIRD_PARTY_NOTICES.txt": {
-    "sha256": "7a6d8036ec6e88c2646824a49bda95095f6829af6ddeafd24f8c17dabcb9dae3",
+    "sha256": "788effd32bfde71ea90a203b5e71400d943c95fdaad5f1afad1ccfb5ad39a4e6",
     "source": "Generated by scripts/build_showcase_runtime.py",
-    "license": "Apache-2.0 AND MIT AND BSD-3-Clause AND PSF-2.0 AND OFL-1.1"
+    "license": "AGPL-3.0 AND Apache-2.0 AND MIT AND BSD-3-Clause AND PSF-2.0 AND OFL-1.1"
   },
   "apps/web/public/samples/bbbc007-a9-dna.webp": {
     "sha256": "b2cb8d05973a7947161b0b5d7400ef47345c7bea91548a427f669c0edcb29691",
@@ -1808,11 +1808,11 @@
   "docs/images/award-gold.webp": {
     "sha256": "e696ce72ba44eb055a67614d24a1737dc83dba6d3b319ff0df99c56fe76cdfdf",
     "source": "Cytellect original: 3D render of a trophy modelled for this README (three.js), no third-party imagery",
-    "license": "Apache-2.0"
+    "license": "AGPL-3.0"
   },
   "docs/images/award-silver.webp": {
     "sha256": "eda4e736a31f0eae9e300fb989aa4e0edcf92a25fc377fbc52089623e51744eb",
     "source": "Cytellect original: 3D render of a trophy modelled for this README (three.js), no third-party imagery",
-    "license": "Apache-2.0"
+    "license": "AGPL-3.0"
   }
 }

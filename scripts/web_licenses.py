@@ -101,7 +101,7 @@ def collect_notices(root: Path) -> tuple[str, dict]:
               "This overinclusive inventory is not a production-only dependency graph.",
               "Bundled vendor license and notice files found inside packages are included.",
               "A declared SPDX identifier without a license file is listed as metadata only.",
-              "The package licenses remain separate from Cytellect's own Apache-2.0 license.", "",
+              "The package licenses remain separate from Cytellect's own AGPL-3.0 license.", "",
               "Installed inventory (name@version; declared license; included text files):"]
     for record in records:
         license_id = json.dumps(record["declared_license"], ensure_ascii=False, sort_keys=True)
