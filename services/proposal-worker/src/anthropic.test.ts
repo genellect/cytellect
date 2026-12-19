@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { answerFormat, answerJson, messagesText, normalizedUsage, toMessages, ANTHROPIC_URL } from "./anthropic";
-import { ASSISTANT_INSTRUCTION, ASSISTANT_PROMPT_VERSION, draftProposal, FIGURE_INSTRUCTION, FIGURE_PROMPT_VERSION, hasDraftShape, ModelError, PROMPT_VERSION, requestPayload } from "./openai";
+import { ASSISTANT_INSTRUCTION, ASSISTANT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, draftProposal, FIGURE_INSTRUCTION, FIGURE_PROMPT_VERSION, hasDraftShape, INTENT_PROMPT_VERSION, ModelError, PROMPT_VERSION, requestPayload } from "./openai";
 import { CLAUDE_PROMPT_VERSIONS, readConfig, selectProvider, type Env } from "./index";
 
 const DRAFT = {
@@ -36,9 +36,43 @@ describe("Anthropic request conversion", () => {
     expect(body).not.toHaveProperty("temperature");
   });
 
+  it("forces the format only when asked: the schema goes to output_config.format beside the effort, not into the prompt", () => {
+    const payload = requestPayload({ ...SETTINGS, reasoningEffort: "low", promptVersion: PROMPT_VERSION }, { goal: "g" }, []);
+    const body = toMessages(payload as never, "forced");
+    expect(body.system).toBe(payload.input[0].content[0].text);
+    expect(body.output_config).toEqual({ effort: "low", format: { type: "json_schema", schema: payload.text.format.schema } });
+    expect(toMessages(payload as never)).toEqual(toMessages(payload as never, "described"));
+  });
+
   it("rejects an image that is not an inline PNG or JPEG", () => {
     expect(() => toMessages({ model: "m", max_output_tokens: 1, text: { format: { schema: {} } },
       input: [{ role: "user", content: [{ type: "input_image", image_url: "https://example.invalid/x.png" }] }] })).toThrow();
+  });
+});
+
+// SHA-256 of the Messages body draftProposal sent before result discussions forced their format (2026-12-19): the
+// analysis proposal keeps the described format (2026-11-17), so its request must not change.
+const PROPOSAL_BODY_SHA256: Record<string, string> = {
+  [CONCLUSION_PROMPT_VERSION]: "bc9c3d1472454ac59b8d286a3b5618bcfe09407b1a0db36e8faf39f0aa801763",
+  [INTENT_PROMPT_VERSION]: "5e85e8445ad22eabf5d34dddcdb7a13c54c532a4f42845a552557eb101585014",
+};
+
+async function sha256(text: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+describe("Anthropic proposal request", () => {
+  it("is byte for byte the body sent before discussions forced their format", async () => {
+    for (const [promptVersion, expected] of Object.entries(PROPOSAL_BODY_SHA256)) {
+      const fetcher = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response("{}", { status: 500 }));
+      await draftProposal({ ...SETTINGS, promptVersion, fetcher: fetcher as unknown as typeof fetch }, { goal: "g" },
+        [{ channel: "dapi", png_base64: "iVBORw0KGgoAAAA" }]).catch(() => undefined);
+      const body = fetcher.mock.calls[0][1]?.body as string;
+      expect(JSON.parse(body).output_config).toEqual({ effort: "medium" });
+      expect(body).toContain("Answer format: reply with exactly one JSON object");
+      expect(await sha256(body)).toBe(expected);
+    }
   });
 });
 

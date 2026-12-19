@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { handle, type Env } from "./index";
 import { DISCUSSION_LEGACY_PROMPT_VERSION, DISCUSSION_LEGACY_SYSTEM_PROMPT, DISCUSSION_PREVIOUS_PROMPT_VERSION,
-  DISCUSSION_PREVIOUS_SYSTEM_PROMPT, DISCUSSION_PROMPT_VERSION, DISCUSSION_SYSTEM_PROMPT, discussionFormIssue, discussionPayload,
-  discussionTokenCeiling, hasDiscussionShape } from "./discussion";
+  DISCUSSION_PREVIOUS_SYSTEM_PROMPT, DISCUSSION_PROMPT_VERSION, DISCUSSION_PROMPT_VERSIONS, DISCUSSION_SYSTEM_PROMPT, discussionFormIssue,
+  discussionPayload, discussionTokenCeiling, draftDiscussion, hasDiscussionShape } from "./discussion";
 import { MemoryStore } from "./store";
+import contract from "./contract.json";
+import { draftProposal, PROMPT_VERSION } from "./openai";
 import { redeemSupport } from "./test-support";
 
 // A stand-in model: no request leaves the test.
@@ -210,10 +212,10 @@ describe("result discussion route", () => {
     const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://api.anthropic.com/v1/messages");
     const sent = JSON.parse(init.body as string);
-    expect(sent.system.startsWith(DISCUSSION_SYSTEM_PROMPT)).toBe(true);
-    expect(sent.system).toContain("Answer format: reply with exactly one JSON object");
+    // The format is forced with structured outputs (2026-12-19), not described in the prompt.
+    expect(sent.system).toBe(DISCUSSION_SYSTEM_PROMPT);
     expect(JSON.parse(sent.messages[0].content[0].text)).toEqual({ context });
-    expect(sent.output_config).toEqual({ effort: "medium" });
+    expect(sent.output_config).toEqual({ effort: "medium", format: { type: "json_schema", schema: contract.discussion_draft_schema } });
   });
 
   it("keeps the long form's prompt on Claude for installed clients", async () => {
@@ -343,5 +345,87 @@ describe("result discussion diagnostic headers", () => {
       expect(headers).toEqual({ "cytellect-model-calls": "1" });
       expect(fetcher).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+// Structured outputs on the Claude route (2026-12-19, the owner's decision; anthropic.ts). Fake fetchers only.
+describe("result discussion format on Claude", () => {
+  const SYSTEM: Record<string, string> = { [DISCUSSION_PROMPT_VERSION]: DISCUSSION_SYSTEM_PROMPT,
+    [DISCUSSION_PREVIOUS_PROMPT_VERSION]: DISCUSSION_PREVIOUS_SYSTEM_PROMPT, [DISCUSSION_LEGACY_PROMPT_VERSION]: DISCUSSION_LEGACY_SYSTEM_PROMPT };
+  const claude = (fetcher: unknown, promptVersion: string) => ({ apiKey: "test-only", provider: "anthropic" as const,
+    model: "claude-opus-5-5", maxOutputTokens: 8000, promptVersion, fetcher: fetcher as typeof fetch });
+  const claudeReply = (text: string) => new Response(JSON.stringify({ type: "message", stop_reason: "end_turn",
+    usage: { input_tokens: 1000, output_tokens: 200 }, content: [{ type: "thinking", thinking: "" }, { type: "text", text }] }), { status: 200 });
+  const sentBody = (fetcher: ReturnType<typeof vi.fn>, call: number) =>
+    JSON.parse((fetcher.mock.calls[call] as unknown as [string, RequestInit])[1].body as string);
+
+  it("forces the discussion schema beside the effort for every accepted prompt version", async () => {
+    for (const promptVersion of DISCUSSION_PROMPT_VERSIONS) {
+      const fetcher = vi.fn(async () => claudeReply(JSON.stringify(SHORT)));
+      const result = await draftDiscussion({ ...claude(fetcher, promptVersion), reasoningEffort: "low" }, CONTEXT_1_2);
+      expect(result).toMatchObject({ draft: SHORT, calls: 1 });
+      const sent = sentBody(fetcher, 0);
+      expect(sent.output_config).toEqual({ effort: "low", format: { type: "json_schema", schema: contract.discussion_draft_schema } });
+      // The researcher-facing prompt is unchanged; the prose description of the format is left out.
+      expect(sent.system).toBe(SYSTEM[promptVersion]);
+      expect(sent.system).not.toContain("Answer format");
+    }
+  });
+
+  it("sends a schema within the feature's documented limits, unchanged from the contract", () => {
+    // Supported: object, array, string; additionalProperties false on every object; no length or numeric constraints.
+    const allowed = new Set(["type", "properties", "required", "additionalProperties", "items"]);
+    const visit = (node: Record<string, unknown>) => {
+      for (const key of Object.keys(node)) expect(allowed.has(key)).toBe(true);
+      if (node.type === "object") expect(node.additionalProperties).toBe(false);
+      for (const child of Object.values((node.properties ?? {}) as Record<string, Record<string, unknown>>)) visit(child);
+      if (node.items) visit(node.items as Record<string, unknown>);
+    };
+    visit(contract.discussion_draft_schema as Record<string, unknown>);
+  });
+
+  it("parses a forced answer as before and forces the short form's correction too", async () => {
+    const first = { ...SHORT, alternatives: ["一。", "二。", "三。"] };
+    const fetcher = vi.fn().mockResolvedValueOnce(claudeReply(JSON.stringify(first))).mockResolvedValueOnce(claudeReply(JSON.stringify(SHORT)));
+    const result = await draftDiscussion(claude(fetcher, DISCUSSION_PROMPT_VERSION), CONTEXT_1_2);
+    expect(result).toMatchObject({ draft: SHORT, calls: 2, correctionResult: "applied",
+      correction: "form; implications=1; alternatives=3; next_steps=1; long=0; longest=27" });
+    for (const call of [0, 1]) {
+      expect(sentBody(fetcher, call).output_config.format).toEqual({ type: "json_schema", schema: contract.discussion_draft_schema });
+    }
+    expect(sentBody(fetcher, 1).messages[0].content.at(-1).text).toBe(`The previous output was rejected: ${discussionFormIssue(first)}. Return a corrected object.`);
+  });
+
+  it("keeps the route's diagnostic headers for a forced answer", async () => {
+    const store = new MemoryStore(), token = await device(store);
+    const first = { ...SHORT, implications: ["一。", "二。", "三。", "四。"] };
+    const fetcher = vi.fn().mockResolvedValueOnce(claudeReply(JSON.stringify(first))).mockResolvedValueOnce(claudeReply(JSON.stringify(SHORT)));
+    const response = await handle(post("/v1/discussions", { context: CONTEXT_1_2, prompt_version: DISCUSSION_PROMPT_VERSION }, token),
+      { ...ENV, ...CLAUDE }, store, { fetcher });
+    expect(await response.json()).toEqual({ draft: SHORT, model: "claude-opus-5-5", prompt_version: DISCUSSION_PROMPT_VERSION });
+    expect(Object.fromEntries([...response.headers].filter(([name]) => name.startsWith("cytellect-")))).toEqual({
+      "cytellect-model-calls": "2", "cytellect-correction": "form; implications=4; alternatives=1; next_steps=1; long=0; longest=25",
+      "cytellect-correction-result": "applied" });
+    expect(sentBody(fetcher, 1).output_config.format.type).toBe("json_schema");
+  });
+});
+
+// SHA-256 of the OpenAI Responses bodies before the Claude discussion route forced its format: they must not change.
+describe("OpenAI request bodies", () => {
+  it("are unchanged for discussions and proposals", async () => {
+    const fetcher = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response("{}", { status: 500 }));
+    const settings = { apiKey: "sk-test", model: "gpt-6.1-sol", maxOutputTokens: 8000, fetcher: fetcher as unknown as typeof fetch };
+    await draftProposal({ ...settings, promptVersion: PROMPT_VERSION }, { goal: "g" }, []).catch(() => undefined);
+    await draftDiscussion({ ...settings, promptVersion: DISCUSSION_PROMPT_VERSION }, { a: 1 }).catch(() => undefined);
+    const digests = await Promise.all(fetcher.mock.calls.map(async ([url, init]) => {
+      expect(url).toBe("https://api.openai.com/v1/responses");
+      const body = init?.body as string;
+      expect(JSON.parse(body)).not.toHaveProperty("output_config");
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+      return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    }));
+    expect(digests).toEqual(["c2136bd4fd7aa36c76b79478d0b86360d275caee2a276afed25c9f839962ed04",
+      "71cb3f75ccde9e67acfd13fac5913ed33069c9c52c132d693e6e89815e1058c4"]);
+    expect(JSON.parse(fetcher.mock.calls[1][1]?.body as string)).toEqual(discussionPayload(settings, { a: 1 }));
   });
 });

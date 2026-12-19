@@ -2,7 +2,7 @@
  * routed to Claude, the Anthropic Messages API (anthropic.ts). Prompts are built once, in Responses form. */
 import contract from "./contract.json";
 import { boundedJson, matchesSchema } from "./schema";
-import { answerJson, messagesText, normalizedUsage, postMessages, readMessages, type ResponsesPayload } from "./anthropic";
+import { answerJson, messagesText, normalizedUsage, postMessages, readMessages, type AnswerFormatMode, type ResponsesPayload } from "./anthropic";
 
 export const PROMPT_VERSION = "2026-10-09.1";
 /** The redesigned assistant (docs/drafts/llm-assistant/plan.md): PROMPT_VERSION's rules and schema, plus the
@@ -137,6 +137,10 @@ export interface ModelSettings {
   fetcher?: typeof fetch;
   /** Rechecked before initial and repair calls; already sent requests cannot be recalled. */
   beforeCall?: () => Promise<void>;
+  /** Claude only: force the payload's schema as the answer's format with structured outputs instead of describing
+   * it in the system prompt (anthropic.ts). Set by result discussions (2026-12-19); OpenAI requests already carry
+   * a strict json_schema format and do not read it. */
+  forceAnswerFormat?: boolean;
 }
 
 export interface Preview { channel: string; png_base64: string }
@@ -439,7 +443,8 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
     let reply: Reply;
     try {
       reply = settings.provider === "anthropic"
-        ? await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload)
+        ? await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload,
+          settings.forceAnswerFormat ? "forced" : "described")
         : await openaiReply(fetcher, settings.apiKey, payload(repair));
     } catch (error) {
       // The correction could not be had: the paid draft is returned, its correction's usage unknown.
@@ -549,10 +554,11 @@ async function openaiReply(fetcher: typeof fetch, apiKey: string, payload: unkno
   return { status, usage, text: () => outputText(body) };
 }
 
-async function anthropicReply(fetcher: typeof fetch, apiKey: string, payload: ResponsesPayload): Promise<Reply> {
+async function anthropicReply(fetcher: typeof fetch, apiKey: string, payload: ResponsesPayload,
+  format: AnswerFormatMode): Promise<Reply> {
   let response: Response;
   try {
-    response = await postMessages(fetcher, apiKey, payload);
+    response = await postMessages(fetcher, apiKey, payload, format);
   } catch {
     throw new ModelError("model_unavailable");
   }

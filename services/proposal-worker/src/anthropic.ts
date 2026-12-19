@@ -1,9 +1,14 @@
 /** Anthropic Messages API call (docs/drafts/llm-assistant/plan.md).
  *
- * The answer's format is described to Claude, not forced on it (2026-11-17, the owner's decision): the system prompt
- * carries the JSON Schema, and the relay checks the answer against it and asks once for a correction, as for any
- * answer. Grammar-constrained output is not used: it limits what the model may write, and the analysis proposal's
- * schema (47 union-typed fields) exceeds its compilation limits (16).
+ * Analysis proposals: the answer's format is described to Claude, not forced on it (2026-11-17, the owner's decision):
+ * the system prompt carries the JSON Schema, and the relay checks the answer against it and asks once for a correction,
+ * as for any answer. Grammar-constrained output is not used there: it limits what the model may write, and the
+ * proposal's schema (47 union-typed fields) exceeds its compilation limits (16).
+ * Result discussions: the format is forced (2026-12-19, the owner's decision) with structured outputs
+ * (`output_config.format`, type `json_schema`), because most second calls and the failures in production came from
+ * answers that were not the described JSON object. Their schema (three arrays of strings) is within the feature's
+ * limits, and the prose description is then left out of the system prompt. The answer is still parsed and checked
+ * as before, and the short-form correction is forced the same way.
  *
  * The prompts stay in one place: every route builds the Responses-API payload as before, and this module
  * converts it to a Messages request just before the call. Usage is normalized to the relay's ledger
@@ -34,10 +39,16 @@ export function answerFormat(schema: unknown): string {
     + "(every listed property present, no other properties):\n" + JSON.stringify(schema);
 }
 
-/** The same request as a Messages body: system prompt with the answer's format, one user turn and effort. */
-export function toMessages(payload: ResponsesPayload) {
-  const system = [...payload.input.filter((item) => item.role === "system")
-    .flatMap((item) => item.content.map((part) => part.text ?? "")), answerFormat(payload.text.format.schema)].join("\n\n");
+/** How the answer's format reaches Claude: `described` in the system prompt (analysis proposals, 2026-11-17) or
+ * `forced` with structured outputs (result discussions, 2026-12-19). */
+export type AnswerFormatMode = "described" | "forced";
+
+/** The same request as a Messages body: system prompt, one user turn and effort, and the answer's format either
+ * described at the end of the system prompt or forced as `output_config.format` (the schema is sent unchanged). */
+export function toMessages(payload: ResponsesPayload, format: AnswerFormatMode = "described") {
+  const forced = format === "forced";
+  const prompts = payload.input.filter((item) => item.role === "system").flatMap((item) => item.content.map((part) => part.text ?? ""));
+  const system = (forced ? prompts : [...prompts, answerFormat(payload.text.format.schema)]).join("\n\n");
   const content = payload.input.filter((item) => item.role === "user").flatMap((item) => item.content.map((part) => {
     if (part.type === "input_image" && typeof part.image_url === "string") {
       const match = /^data:(image\/(?:png|jpeg));base64,(.+)$/.exec(part.image_url);
@@ -46,12 +57,14 @@ export function toMessages(payload: ResponsesPayload) {
     }
     return { type: "text", text: part.text ?? "" };
   }));
+  const effort = payload.reasoning?.effort ? { effort: payload.reasoning.effort } : undefined;
   return {
     model: payload.model,
     max_tokens: payload.max_output_tokens,
     system,
     messages: [{ role: "user", content }],
-    ...(payload.reasoning?.effort ? { output_config: { effort: payload.reasoning.effort } } : {}),
+    ...(effort || forced ? { output_config: { ...effort,
+      ...(forced ? { format: { type: "json_schema", schema: payload.text.format.schema } } : {}) } } : {}),
   };
 }
 
@@ -91,8 +104,8 @@ export function messagesText(body: MessagesBody): string {
   return texts.join("");
 }
 
-/** The JSON object in an answer whose format was described, not forced: a Markdown fence or a sentence around the
- * object is set aside; what remains is parsed and checked against the schema by the caller. */
+/** The JSON object in an answer: a Markdown fence or a sentence around the object, possible when the format was
+ * described, is set aside; what remains (a forced answer as it is) is parsed and checked against the schema by the caller. */
 export function answerJson(text: string): string {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
   const body = (fenced ? fenced[1] : text).trim();
@@ -100,7 +113,8 @@ export function answerJson(text: string): string {
   return start >= 0 && end > start ? body.slice(start, end + 1) : body;
 }
 
-export async function postMessages(fetcher: typeof fetch, apiKey: string, payload: ResponsesPayload): Promise<Response> {
+export async function postMessages(fetcher: typeof fetch, apiKey: string, payload: ResponsesPayload,
+  format: AnswerFormatMode = "described"): Promise<Response> {
   return fetcher(ANTHROPIC_URL, {
     method: "POST",
     // Manual redirects are returned as non-OK responses without forwarding the key to Location.
@@ -108,7 +122,7 @@ export async function postMessages(fetcher: typeof fetch, apiKey: string, payloa
     // Two calls (initial and repair) must finish within the local API's 300 s request timeout.
     signal: AbortSignal.timeout(120_000),
     headers: { "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json" },
-    body: JSON.stringify(toMessages(payload)),
+    body: JSON.stringify(toMessages(payload, format)),
   });
 }
 

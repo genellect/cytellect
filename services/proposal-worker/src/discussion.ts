@@ -138,9 +138,10 @@ export function discussionTokenCeiling(settings: ModelSettings, context: unknown
 }
 
 /** One call and at most one correction: of an unusable answer, or of the short form (prompt 2026-12-18.1), whose draft
- * is returned as received when the correction does not bring it. */
+ * is returned as received when the correction does not bring it. On Claude the answer's format is forced with
+ * structured outputs for every prompt version, the correction included (2026-12-19, the owner's decision; anthropic.ts). */
 export async function draftDiscussion(settings: ModelSettings, context: unknown): Promise<CallResult> {
-  return structuredCall(settings, (repair) => discussionPayload(settings, context, repair),
+  return structuredCall({ ...settings, forceAnswerFormat: true }, (repair) => discussionPayload(settings, context, repair),
     discussionTokenCeiling(settings, context), hasDiscussionShape,
     settings.promptVersion === DISCUSSION_PROMPT_VERSION ? { issue: discussionFormIssue, counts: discussionFormCounts } : undefined);
 }
