@@ -97,10 +97,13 @@ class AnalysisSession:
         self._answers: queue.Queue[str | None] | None = None
         self._analysed: float | None = None
 
-    def warm(self):
-        """Whether this session ran an analysis recently, so its engine is likely started."""
-        return (self.process is not None and self._analysed is not None
-                and time.monotonic() - self._analysed < self.WARM_SECONDS)
+    def warm_for(self):
+        """The workspace this session ran an analysis for recently, so its engine is likely started, or None. The
+        session is cold for every other workspace: a job of another workspace restarts its child (`submit`)."""
+        if (self.process is not None and self._analysed is not None
+                and time.monotonic() - self._analysed < self.WARM_SECONDS):
+            return self.workspace
+        return None
 
     def warmed(self):
         if self.process is not None:

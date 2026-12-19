@@ -398,18 +398,32 @@ def process_one(store, settings, session=None, capacity=1, warming=None, enough_
 
     `warming` (a lock shared by a worker's slots) lets one slot at a time start a cold analysis engine on a run
     step: Fiji's JVMs and models starting together on every slot slowed one another and the first field waited
-    for all of them. A cold slot that does not hold it takes other jobs meanwhile. `enough_warm()` says that as many
-    slots are warm as run steps may run at once; a cold slot then leaves run steps to them, as a warm slot takes the
-    next step within moments, while a cold one would start an engine for it.
+    for all of them. Warmth is per workspace: a session is warm only for the workspace it analysed last, as a job of
+    another workspace restarts its child. A slot takes the run steps of the workspace it is warm for freely, and
+    those of another workspace only while it holds the lock; otherwise it takes other jobs. `enough_warm()` gives
+    the workspaces for which as many slots are warm as run steps may run at once; a cold slot leaves their run
+    steps to those slots, as a warm slot takes the next step within moments, while a cold one would start an engine
+    for it.
     """
+    from cytellect_api.db import run_step
     from cytellect_api.workspace_runs import advance_workspace_runs
 
     from .supervision import execute
     advanced = advance_workspace_runs(store, settings)
-    warm = session is None or warming is None or session.warm()
-    holding = not warm and not (enough_warm is not None and enough_warm()) and warming.acquire(blocking=False)
+    mine, holding, enough = None, False, set()
+    if session is not None and warming is not None:
+        mine = session.warm_for()
+        enough = set(enough_warm()) if enough_warm is not None else set()
+        holding = warming.acquire(blocking=False)
+
+    def run_steps(workspace_id, starts=holding):
+        return session is None or warming is None or workspace_id == mine or (starts and workspace_id not in enough)
     try:
-        job = store.claim(capacity, run_steps=warm or holding)
+        job = store.claim(capacity, run_steps=run_steps)
+        # The lock is kept only while this slot starts an engine for a run step; it is not needed for other jobs.
+        if holding and (job is None or run_step(job["payload"]) is None or job["workspace_id"] == mine):
+            holding = False
+            warming.release()
         if job is None:
             return advanced
         execute(store, settings, job, session)
@@ -420,6 +434,14 @@ def process_one(store, settings, session=None, capacity=1, warming=None, enough_
             warming.release()
     advance_workspace_runs(store, settings)
     return True
+
+
+def warm_workspaces(sessions, run_slots):
+    """The workspaces for which at least `run_slots` of the sessions are warm (`process_one`'s `enough_warm`)."""
+    from collections import Counter
+
+    warm = Counter(workspace for workspace in (value.warm_for() for value in sessions) if workspace is not None)
+    return {workspace for workspace, count in warm.items() if count >= run_slots}
 
 
 def start_slots(store, settings, stopped, poll_seconds=0.25):
@@ -440,7 +462,7 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
     run_slots = capacity - 1 if capacity >= 3 else capacity
 
     def enough_warm():
-        return len([value for value in sessions if value.warm()]) >= run_slots
+        return warm_workspaces(sessions, run_slots)
 
     def slot():
         session = AnalysisSession()

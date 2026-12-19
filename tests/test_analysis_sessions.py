@@ -294,10 +294,11 @@ def test_a_cold_slot_leaves_run_steps_while_another_warms_up(tmp_path):
     assert store.claim(capacity=3, run_steps=False) is None
     assert run_step(store.claim(capacity=3)["payload"]) is not None
     session = AnalysisSession()
-    assert not session.warm()
+    assert session.warm_for() is None
     session.process = object()
+    session.workspace = wid
     session.warmed()
-    assert session.warm()
+    assert session.warm_for() == wid
     lock = threading.Lock()
     assert lock.acquire(blocking=False)
     lock.release()
@@ -317,9 +318,142 @@ def test_a_cold_slot_leaves_run_steps_when_enough_slots_are_warm(tmp_path, monke
     monkeypatch.setattr("cytellect_api.workspace_runs.advance_workspace_runs", lambda *args: False)
     session = AnalysisSession()
     lock = threading.Lock()
-    main.process_one(store, settings, session, 3, lock, lambda: True)
-    main.process_one(store, settings, session, 3, lock, lambda: False)
-    assert claims == [False, True]
+    main.process_one(store, settings, session, 3, lock, lambda: {wid})
+    main.process_one(store, settings, session, 3, lock, lambda: set())
+    assert [accepts(wid) for accepts in claims] == [False, True]
+    assert not lock.locked()
+
+
+class Slot:
+    """A slot's session as `process_one` sees it, without a child: warm for the workspace of its last analysis."""
+
+    def __init__(self, workspace=None):
+        self.session = AnalysisSession()
+        if workspace is not None:
+            self.session.process = object()
+            self.session.workspace = workspace
+            self.session.warmed()
+
+
+def fake_execute(monkeypatch, store, during=None):
+    """Runs a claimed job as a session would: the session's workspace becomes the job's, the job succeeds."""
+    from sqlalchemy import update
+
+    executed = []
+
+    def execute(store_, settings, job, session=None):
+        executed.append(job["id"])
+        if session is not None:
+            session.process = session.process or object()
+            if session.workspace != job["workspace_id"]:
+                session._analysed = None  # a job of another workspace restarts the child
+            session.workspace = job["workspace_id"]
+        if during is not None:
+            during(job)
+        with store.transaction() as conn:
+            conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(state="succeeded", lease_until=None))
+
+    monkeypatch.setattr(supervision, "execute", execute)
+    monkeypatch.setattr("cytellect_api.workspace_runs.advance_workspace_runs", lambda *args: False)
+    return executed
+
+
+def two_workspaces(client):
+    return [client.post("/v1/workspaces", headers=HEADERS, json={"title": title}).json()["id"]
+            for title in ("first", "second")]
+
+
+def test_a_slot_warm_for_another_workspace_is_cold_for_this_one(tmp_path, monkeypatch):
+    """After a run in workspace A, a slot warm for A does not take B's run step without the warming lock; it still
+    takes B's other jobs."""
+    import threading
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    first, second = two_workspaces(client)
+    run = add_job(store, second, 10, step(0, 0))
+    executed = fake_execute(monkeypatch, store)
+    slot, lock = Slot(first), threading.Lock()
+    assert lock.acquire(blocking=False)  # another slot starts an engine
+    assert process_one(store, settings, slot.session, 3, lock, lambda: set()) is False
+    assert executed == [] and store.one(jobs, id=run)["state"] == "queued"
+    other = add_job(store, second, 20)
+    assert process_one(store, settings, slot.session, 3, lock, lambda: set())
+    assert executed == [other] and store.one(jobs, id=run)["state"] == "queued"
+    lock.release()
+    # A cold slot also takes other jobs while it cannot start an engine.
+    later = add_job(store, first, 30)
+    assert lock.acquire(blocking=False)
+    assert process_one(store, settings, Slot().session, 3, lock, lambda: set())
+    assert executed == [other, later]
+    assert store.one(jobs, id=run)["state"] == "queued"
+
+
+def test_slots_warm_for_another_workspace_start_a_new_workspace_one_at_a_time(tmp_path, monkeypatch):
+    """Two run slots both warm for A: B's engine starts on one of them while the other waits, then on the other."""
+    import threading
+
+    from cytellect_worker.main import warm_workspaces
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    first, second = two_workspaces(client)
+    steps = [add_job(store, second, 10 + field, step(field, 0)) for field in range(3)]
+    slots = [Slot(first), Slot(first)]
+    lock = threading.Lock()
+
+    def enough():
+        return warm_workspaces([value.session for value in slots], 2)
+
+    inside = []
+
+    def during(job):
+        if job["id"] == steps[0]:
+            # While the first slot starts B's engine, the second slot, warm for A only, does not start another.
+            inside.append(process_one(store, settings, slots[1].session, 3, lock, enough))
+
+    executed = fake_execute(monkeypatch, store, during)
+    assert process_one(store, settings, slots[0].session, 3, lock, enough)
+    assert inside == [False] and executed == [steps[0]] and not lock.locked()
+    assert slots[0].session.warm_for() == second
+    # After its first step the first slot is warm for B; the second slot may now start its engine.
+    assert process_one(store, settings, slots[1].session, 3, lock, enough)
+    assert executed == steps[:2] and not lock.locked()
+
+
+def test_a_slot_warm_for_the_workspace_takes_its_run_steps_without_the_lock(tmp_path, monkeypatch):
+    import threading
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    _, second = two_workspaces(client)
+    run = add_job(store, second, 10, step(0, 0))
+    executed = fake_execute(monkeypatch, store)
+    lock = threading.Lock()
+    assert lock.acquire(blocking=False)  # held by a slot that starts another engine
+    assert process_one(store, settings, Slot(second).session, 3, lock, lambda: {second})
+    assert executed == [run]
+    lock.release()
+    # Free, the lock is not kept for a step of the slot's own workspace.
+    again = add_job(store, second, 20, step(1, 0))
+    locked = []
+    fake_execute(monkeypatch, store, lambda job: locked.append(lock.locked()))
+    assert process_one(store, settings, Slot(second).session, 3, lock, lambda: set())
+    assert store.one(jobs, id=again)["state"] == "succeeded" and locked == [False]
+
+
+def test_without_a_session_any_run_step_is_taken_as_before(tmp_path, monkeypatch):
+    import threading
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    first, second = two_workspaces(client)
+    runs = [add_job(store, first, 10, step(0, 0)), add_job(store, second, 20, step(0, 0, created=2.0))]
+    executed = fake_execute(monkeypatch, store)
+    lock = threading.Lock()
+    assert process_one(store, settings, None, 3, lock, lambda: {first, second})
+    assert process_one(store, settings, None, 3)
+    assert executed == runs and not lock.locked()
 
 
 def test_a_session_that_ended_after_the_check_gets_the_job_on_a_fresh_session(tmp_path):
