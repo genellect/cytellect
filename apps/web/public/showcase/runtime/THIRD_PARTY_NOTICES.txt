@@ -1,7 +1,7 @@
 Cytellect showcase browser runtime — third-party licenses and notices
 
 This directory redistributes the wheels and font listed below. Each wheel also
-contains its own license files. Cytellect's own code is Apache-2.0.
+contains its own license files. Cytellect's own code is AGPL-3.0.
 
 Pyodide 314.0.7 (MPL-2.0) and its packages (numpy, scipy, pandas, scikit-image, statsmodels, matplotlib, pydantic, sqlalchemy, pillow, markupsafe, typing-inspection and their
 dependencies) are loaded from https://cdn.jsdelivr.net/pyodide/v314.0.7/full/ under their own licenses;

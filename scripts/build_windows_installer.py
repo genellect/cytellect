@@ -501,7 +501,7 @@ def write_notices(payload: Path, release: Path, artifacts: list[Artifact], wheel
     installed_notices = ("fiji/, python/Lib/site-packages/*.dist-info/" if source_in_package else
                          "runtimes/, apps/*/.venv/Lib/site-packages/*.dist-info/")
     lines = [f"Cytellect {package}: bundled third-party software", "",
-             "Cytellect's own code is licensed under Apache-2.0 (LICENSE). That license does not apply to the",
+             "Cytellect's own code is licensed under AGPL-3.0 (LICENSE). That license does not apply to the",
              "components below; each keeps its own license. The installed copies keep every notice that the",
              f"upstream archives and wheels contain ({installed_notices}).", ""]
     if corresponding:

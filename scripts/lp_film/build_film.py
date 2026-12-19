@@ -241,7 +241,7 @@ def main() -> None:
         [film, webm, still],
         "Edited by scripts/lp_film/build_film.py; sources in scripts/lp_film/sources.json",
         " AND ".join(f"{key.capitalize()} License" for key in licenses)
-        + ("; Apache-2.0 (Blender renders)" if any(r["kind"] == "render" for r in records) else ""),
+        + ("; AGPL-3.0 (Blender renders)" if any(r["kind"] == "render" for r in records) else ""),
     )
     sizes = ", ".join(f"{path.name} {path.stat().st_size / 1e6:.2f} MB" for path in (film, webm, still))
     print(f"{sizes}; {total:.2f}s; provenance written")
