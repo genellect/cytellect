@@ -529,3 +529,12 @@ status, the duration and these headers only:
 So the second call is mostly asked because the answer is not the described JSON object (not valid JSON, or not the
 three lists), not because of the short form; the answer's format is described to the model and not forced
 ([plan](drafts/llm-assistant/plan.md), the owner's decision of 2026-11-17).
+
+The same day, the answer's kind was measured for three other sentences on the same fields, five times each on new
+workspaces (15 proposals, USD 0.9632; the ledger then held 115 settlements and USD 5.8243 for the month):
+
+| Sentence | Result |
+|---|---|
+| 「NPM1 の核小体が核に占める割合を全部の視野で測って、処理群と対照群で検定して」 | 5 of 5: the same run answer (Hoechst nuclei, NPM1-defined nucleoli, all 18 fields, nucleolar area fraction) |
+| 「Hoechst で核を取って、NPM1 で核小体を決め、面積割合を群間で比べてください」 | 5 of 5: the same run answer |
+| 「核小体の面積割合を ActD と未処理で比較したい」 (no nucleolar definition named) | 3 of 5: a run answer with nucleoli defined by the Hoechst-poor region; 2 of 5: nucleoli defined by NPM1, which the local validation refuses (`proposal_processing_marker_not_established`: NPM1 defines nucleoli only when the researcher chose it), so nothing could be run |
