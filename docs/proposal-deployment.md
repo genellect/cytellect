@@ -543,3 +543,11 @@ All passes of the whole flow above were timed right after another workspace had 
 a slot first replaces the previous workspace's child process before it starts the engine. Three more passes were timed
 as the first workspace of a freshly started server, which is the flow of the Issue (warm disk; six requests):
 47.5, 51.6 and 54.0 s, with the run at 14.2–15.8 s and the first values 3.0–5.3 s after starting it.
+
+The answer's kind was also measured on two other registered public sets, five times each on new workspaces
+(10 proposals, USD 0.5638; the ledger then held 131 settlements and USD 6.6355 for the month, 13.3% of the budget):
+
+| Set and sentence | Result |
+|---|---|
+| BBBC013, three fields with DAPI and GFP recorded from the file names; 「核を検出して、GFP が陽性の核の割合を測って」 | 5 of 5: the same run answer (nuclei by DAPI, mean GFP intensity per nucleus), each saying that the positive fraction needs a criterion first (a threshold, a negative-control field or the acquisition date) |
+| BBBC007, added by the test script as four one-channel fields without a recorded stain (the DNA and actin files were not paired, which is not how the set is normally added); 「DNA のチャンネルで核を検出して、核の数を数えて」 | The answers split: 2 run answers, 2 proposals the local validation refused (`proposal_metric_channel_invalid`), and 1 answer that nothing can be set until the nuclear stain is confirmed. Every answer said that the stain is not recorded and that the actin fields are included. This shows the kind varying when the nuclear stain is not recorded; it is not a rate for normal use |
