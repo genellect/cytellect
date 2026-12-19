@@ -162,6 +162,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const ai=panelState.view==="ai",panel=panelState.view==="settings";
   const [instruction,setInstruction]=useState(""),[assignments,setAssignments]=useState(false),[editing,setEditing]=useState(false),[search,setSearch]=useState(""),[returnMode,setReturnMode]=useState<Mode|null>(null);
   const sourceReturn=useRef<{mode:Mode;field:string;channel:string;target:ReviewTarget;metric:string;region:number|undefined;historical:Historical|null}|null>(null);
+  // The notice of a stopped AI (a limit or the operator's check), as shown above: it is closed, not reloaded.
+  const [aiStopped,setAiStopped]=useState("");
   const [localError,setLocalError]=useState(""),[viewport,setViewport]=useState<Record<string,ReviewImageViewport|null>>({});
   // While the local service is unreachable, its session ended or the origin is wrong, ConnectionNotice speaks instead (#284 W9).
   const connected=useLocalConnection()==="connected";
@@ -417,6 +419,7 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
       const codes=error instanceof ApiError?[error.code,...(error.reasons??[])]:[];
       // A stopped AI (a limit or the operator's check) also says, above, why and when it resumes (docs/drafts/cost-controls/plan.md, section 6.4).
       if(recorded?.state==="failed"&&recorded.reasons.some(reason=>codes.includes(reason))&&!(error instanceof ApiError&&AI_LIMIT_CODES.has(error.code))){r.dismissError();return;}
+      if(error instanceof ApiError&&AI_LIMIT_CODES.has(error.code))setAiStopped(errorMessage(error));
       throw error;}));
   }
   // The message whose settings were applied offers the undo, also when a field then failed (the failure is reported after).
@@ -656,7 +659,7 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
       {demo&&showcase.scene&&<SceneIntro intro={intro} dataset={showcase.dataset}/>}
       <CloudNotices/>
       <ConnectionNotice onReconnected={()=>void act(()=>r.reconnected())}/>
-      {(r.error||localError)&&connected&&(isShowcaseNotice(localError||r.error)?<div className={`${styles.error} ${showcaseStyles.notice}`} role="status">{localError||r.error}<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button></div>:<div className={styles.error} role="alert">{localError||r.error}{((localError||r.error)===NUCLEAR_STAIN_REQUIRED||(localError||r.error).includes(NUCLEAR_STAIN_MISSING))&&<button disabled={busy} onClick={()=>{r.dismissError();setLocalError("");showSettings();}}>設定</button>}<button aria-label="保存状態を再読み込み" disabled={busy} onClick={()=>void act(()=>r.reload())}>再読み込み</button></div>)}
+      {(r.error||localError)&&connected&&(isShowcaseNotice(localError||r.error)?<div className={`${styles.error} ${showcaseStyles.notice}`} role="status">{localError||r.error}<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button></div>:<div className={styles.error} role="alert">{localError||r.error}{((localError||r.error)===NUCLEAR_STAIN_REQUIRED||(localError||r.error).includes(NUCLEAR_STAIN_MISSING))&&<button disabled={busy} onClick={()=>{r.dismissError();setLocalError("");showSettings();}}>設定</button>}{(localError||r.error)===aiStopped?<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button>:<button aria-label="保存状態を再読み込み" disabled={busy} onClick={()=>void act(()=>r.reload())}>再読み込み</button>}</div>)}
       {/* One instance for both views: the first save switches to the experiment view (E-01). */}
       <section hidden={!setupShown} className={styles.imageWork}>{setupShown&&!demo&&intakeShown&&(intakeItems.length>0||intakeSaved||intakeNotes)&&intakeView}{setupShown&&setup}</section>
       <section hidden={mode!=="image"||setupShown} className={styles.imageWork}>
