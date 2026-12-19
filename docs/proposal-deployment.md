@@ -489,3 +489,12 @@ slots waited, as the warming rule makes them), statistics 5.6 s, discussion 10.1
 workspace, so new engines) reached the test result in 48.0 s: answer 11.0 s, run 21.0 s, statistics 9.7 s; its
 discussion was refused by the device quota above, so the whole flow was not timed there. Three proposals of one
 sentence are a check of the answers' kind and form, not a measure of their stability.
+
+On 2026-12-19, with the owner's permission for this check (two Anthropic calls, estimated USD 0.08), the whole flow
+was timed once more on a warm disk (a new workspace after one free pass without the AI; the engine start ahead of a
+run was on one slot then). The ledger moved from 50 to 52 settlements and from USD 2.8682 to 2.9540 for the month
+(USD 0.0858: one proposal and one discussion); no reservation or budget incident remained. The discussion was reached
+66.8 s after adding the folder: import 5.3 s, answer 10.1 s (a run answer with the one confirmation), run 24.1 s
+(first values 3.3 s after starting it), statistics 11.8 s, discussion 12.5 s (2 interpretations, 2 limitations,
+3 further checks, one sentence each). The one-minute guide of the Issue was not met; the causes found in the job
+records and the changes made for them are in the [plan](drafts/fast-intuitive-analysis/plan.md#12-実装の記録).

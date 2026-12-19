@@ -115,6 +115,20 @@ class AnalysisSession:
         return (self.process is not None and self.process.poll() is None and self.jobs < self.MAX_JOBS
                 and self.workspace in (None, workspace_id))
 
+    def warm_age(self):
+        """Seconds since the session was last counted warm (an analysis or a warm-up that answered), or None."""
+        return None if self._analysed is None else time.monotonic() - self._analysed
+
+    def has_engine(self):
+        """Whether the child has a running descendant (a Fiji JVM, say), checked now. When that cannot be checked the
+        answer is True, so an engine is never stopped by mistake."""
+        if self.process is None:
+            return False
+        try:
+            return any(child.is_running() for child in psutil.Process(self.process.pid).children(recursive=True))
+        except psutil.Error:
+            return True
+
     def warmed(self):
         if self.process is not None:
             self._analysed = time.monotonic()

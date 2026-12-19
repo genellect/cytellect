@@ -99,7 +99,8 @@ export const FILE_UNREADABLE_CODE="file_unreadable";
 const FIELD_FILE_LIMIT=256*1024*1024,LEDGER_LIMIT=100;
 /** How many results of a run are read at once while it goes on (#317 A2). */
 const READ_LIMIT=4;
-/** An addition asks for the engine at its first registered field; one that took longer asks again at its end, as the
+/** An addition asks for the engine at its first registered field; one that took longer asks again at its end (also when
+ * stopped or interrupted), as the
  * engine started at the first field may have gone idle by then (a session counts as warm for 240 s). */
 const WARM_AGAIN_MS=60_000;
 /** How many results the workspace keeps after reading them (#317 A4): a few runs of a hundred fields with three regions. */
@@ -639,6 +640,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   async function intakeOnce(list:File[],mode:"automatic"|"single",target:IntakeTarget|null,options:{entry?:string;separate?:boolean}):Promise<IntakeOutcome>{
     stopped=false;const outcome=emptyOutcome();let halted=false,warmedAt:number|null=null;
+    // The engine asked for at the first registered field may have gone idle in a long addition: ask again at its end,
+    // also when it was stopped or interrupted, as its registered fields stay and can be run.
+    const warmAgain=()=>{if(warmedAt!==null&&Date.now()-warmedAt>WARM_AGAIN_MS)warmEngine();};
     if(!list.length){outcome.empty="nothing";publish({intake:outcome});return outcome;}
     // A batch has its own identity: names in a later drop cannot overwrite earlier pixels.
     const batch=`import-${crypto.randomUUID()}`,fresh:AddedFile[]=[],freshOme:string[]=[],oversized=new Set<string>();
@@ -725,15 +729,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       // pending row.
       dropUnsent();
       try{await refresh(workspace());await applyTargets();}catch{/* the interruption is what is reported */}
-      publish({intake:outcome});throw new IntakeInterrupted(outcome,error);
+      warmAgain();publish({intake:outcome});throw new IntakeInterrupted(outcome,error);
     }
     if(halted&&!closed){
       // 実行を中止: the fields not sent yet stay in the list of chosen files, never in this session's memory.
       dropUnsent();
       await refresh(workspace());await applyTargets();await refresh(workspace());
-      outcome.stopped=true;publish({intake:outcome});throw new IntakeInterrupted(outcome,new Error(ADD_STOPPED));
+      warmAgain();outcome.stopped=true;publish({intake:outcome});throw new IntakeInterrupted(outcome,new Error(ADD_STOPPED));
     }
-    if(warmedAt!==null&&Date.now()-warmedAt>WARM_AGAIN_MS)warmEngine();
+    warmAgain();
     await refresh(workspace());await applyTargets();await refresh(workspace());
     // Refused, held and copied files have left the record: the grouping notes describe what remains.
     publish({intake:outcome,importIssues:groupFiles(added,mode).issues.filter(issue=>issue.kind!=="duplicate_content"&&issue.kind!=="duplicate_channel").map(shownIssue)});

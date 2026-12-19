@@ -249,6 +249,23 @@ describe("functional workspace runtime",()=>{
     expect(failure).toBeInstanceOf(IntakeInterrupted);expect((failure as IntakeInterrupted).outcome.registered).toHaveLength(1);
     expect(interrupted.adapter.warmEngine).toHaveBeenCalledTimes(1);
   });
+  it("asks for the engine again when a stopped or interrupted addition took more than a minute",async()=>{
+    let now=1_000_000;const clock=vi.spyOn(Date,"now").mockImplementation(()=>now);
+    try{
+      const stoppedCase=fixture();await stoppedCase.runtime.load("w");const ledger=withLedger(stoppedCase.adapter);
+      let sent=0;stoppedCase.adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{if(++sent===2){now+=70_000;stoppedCase.runtime.stop();}return ledger.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+      const three=["A01_c1.tif","A06_c1.tif","A12_c1.tif"].map((name,index)=>new File([new Uint8Array([50+index])],name));
+      const stopped=await stoppedCase.runtime.importFiles(three).catch((error:unknown)=>error);
+      expect(stopped).toBeInstanceOf(IntakeInterrupted);expect((stopped as IntakeInterrupted).outcome.stopped).toBe(true);
+      expect((stopped as IntakeInterrupted).outcome.registered).toHaveLength(2);
+      expect(stoppedCase.adapter.warmEngine).toHaveBeenCalledTimes(2);
+      const interrupted=fixture();await interrupted.runtime.load("w");const rows=withLedger(interrupted.adapter);
+      let calls=0;interrupted.adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{if(++calls===2){now+=70_000;throw new TypeError("Failed to fetch");}return rows.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+      const failure=await interrupted.runtime.importFiles(bbbc007()).catch((error:unknown)=>error);
+      expect(failure).toBeInstanceOf(IntakeInterrupted);expect((failure as IntakeInterrupted).outcome.registered).toHaveLength(1);
+      expect(interrupted.adapter.warmEngine).toHaveBeenCalledTimes(2);
+    }finally{clock.mockRestore();}
+  });
   it("asks for the engine again at the end of an addition that took more than a minute",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");const ledger=withLedger(adapter);
     let now=1_000_000;const clock=vi.spyOn(Date,"now").mockImplementation(()=>now);

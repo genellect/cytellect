@@ -511,12 +511,15 @@ class Store:
             c.execute(update(workspaces).where(workspaces.c.id == workspace_id)
                       .values(engine_warm_requested=time.time() if now is None else now))
 
-    def take_engine_warm_request(self, now=None):
-        """The workspace of the newest fresh warm request, whose request is cleared, or None.
+    def take_engine_warm_request(self, now=None, wanted=None):
+        """The workspace of the newest fresh warm request that the caller takes, whose request is cleared, or None.
 
         One transaction (BEGIN IMMEDIATE) reads and clears, so one slot takes each request once. Stale requests and
-        those of deleted or expired workspaces are cleared without being taken; other fresh requests stay for the
-        next idle slot.
+        those of deleted or expired workspaces are cleared without being taken. `wanted(workspace_id)` is asked for
+        each fresh request, newest first: True takes it, False leaves it for another slot and goes on with the next,
+        None clears it without taking it (no slot needs to act on it). It runs inside the transaction, so it must only
+        read memory. Without `wanted` the newest fresh request is taken. Fresh requests that are not reached stay for
+        the next idle slot.
         """
         now = time.time() if now is None else now
         with self.transaction() as c:
@@ -530,19 +533,19 @@ class Store:
             for record in pending:
                 fresh = (now - record["engine_warm_requested"] <= self.ENGINE_WARM_REQUEST_SECONDS
                          and self.workspace_is_live(record, now))
-                if fresh and taken is None:
+                if not fresh:
+                    cleared.append(record["id"])
+                    continue
+                if taken is not None:
+                    continue
+                answer = True if wanted is None else wanted(record["id"])
+                if answer is True:
                     taken = record["id"]
-                if not fresh or record["id"] == taken:
+                if answer is not False:
                     cleared.append(record["id"])
             if cleared:
                 c.execute(update(workspaces).where(workspaces.c.id.in_(cleared)).values(engine_warm_requested=None))
             return taken
-
-    def has_unfinished_jobs(self, workspace_id):
-        """Whether a job of the workspace is queued or running (a run in progress, a statistics job that waits)."""
-        with self.engine.connect() as conn:
-            return conn.execute(select(jobs.c.id).where(
-                jobs.c.workspace_id == workspace_id, jobs.c.state.in_(["queued", "running"])).limit(1)).first() is not None
 
     def heartbeat(self, job):
         with self.transaction() as c:
