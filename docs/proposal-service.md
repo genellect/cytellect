@@ -364,7 +364,12 @@ calls, the device (token hash), the request and settlement times (UTC millisecon
 and the cache-write tokens where the provider reports them (stored apart; they stay
 priced inside input). Noncached input is provisionally priced at the higher cache-write tariff
 until its actual billing breakdown is confirmed: this ledger is conservative and
-is not an invoice. Failures or absent usage are retained at the reserved amount.
+is not an invoice. Failures whose billing is unknown (no response, an unreadable, refused,
+incomplete or invalid answer) and absent usage are retained at the reserved amount. A call the
+provider answered with an HTTP error, or one the budget hold stopped before it was sent, made no
+billable generation and is settled at USD 0; a request is never settled below the calls that
+completed before such a failure (their observed cost, or the reservation when they reported no
+usage). A zero settlement still records the model, prompt version, device and times.
 Unsettled reservations continue counting after interruption and require reconciliation
 with provider billing; do not routinely delete them to restore quota. D1 migration
 `0002_usage_integrity.sql` adds request idempotency and usage evidence;

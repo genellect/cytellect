@@ -351,3 +351,114 @@ describe("owner notices", () => {
       + "予算に達すると、翌月 1 日（UTC）まで新しい依頼を受け付けません。内訳は管理ページで確認できます。\n");
   });
 });
+
+describe("settlement of a failed model call (plan §9)", () => {
+  const providerError = (status: number) => async () => Response.json({ error: { type: "server_error", message: "private provider detail" } }, { status });
+  const row = (t: Awaited<ReturnType<typeof setup>>) => t.db.prepare(
+    "SELECT spent_usd, model, prompt_version, input_tokens, cached_input_tokens, output_tokens, calls, ceiling_exceeded, device, requested_at, created_at "
+    + "FROM settlements").all();
+  const ledger = async (t: Awaited<ReturnType<typeof setup>>) => [
+    ((await t.db.prepare("SELECT COALESCE(SUM(spent_usd), 0) AS usd FROM usage_months").first<{ usd: number }>())!).usd,
+    await t.count("reservations"), await t.count("budget_incidents")];
+
+  it.each([400, 429, 500, 529])("settles a provider's HTTP %i at 0, releases the hold and leaves the allowance", async (status) => {
+    const t = await setup({ ...ENV, DEVICE_PROPOSAL_USD_MONTH: String(WORST + 0.001) });
+    const legacy = await t.legacy(), bound = await t.userBound();
+    t.fetcher.mockImplementation(providerError(status));
+    for (const token of [legacy, legacy, bound]) {
+      const response = await t.call(t.post(token));
+      // The response is unchanged: 503 with the allowlisted diagnostics only.
+      expect([response.status, await response.json()]).toEqual([503, { code: "model_unavailable", provider_http_status: status, provider_error_code: "server_error" }]);
+    }
+    const settled = { spent_usd: 0, model: "gpt-6.1-sol", prompt_version: LEGACY_PROMPT_VERSION, input_tokens: 0, cached_input_tokens: 0,
+      output_tokens: 0, calls: 0, ceiling_exceeded: 0, requested_at: t.time.now, created_at: t.time.now };
+    expect((await row(t)).results).toEqual([
+      { ...settled, device: await sha256(legacy) }, { ...settled, device: await sha256(legacy) }, { ...settled, device: await sha256(bound) }]);
+    expect(await ledger(t)).toEqual([0, 0, 0]);
+    expect(await t.db.prepare("SELECT proposal_usd FROM user_usage WHERE email = ?").bind(USER).first()).toEqual({ proposal_usd: 0 });
+    // The device's allowance (one worst case) is untouched: the next request is admitted and billed.
+    t.fetcher.mockImplementation(async () => modelReply());
+    expect((await t.call(t.post(legacy))).status).toBe(200);
+    expect(await ledger(t)).toEqual([SPENT, 0, 0]);
+  });
+
+  it("settles Claude's HTTP error at 0 too", async () => {
+    const t = await setup({ ...ENV, ANTHROPIC_API_KEY: "test-only", ANTHROPIC_MODEL: "claude-sonnet-5-5",
+      ANTHROPIC_PRICE_INPUT_USD_PER_MTOK: "2", ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK: "10", ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK: "0.1",
+      ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK: "2.5" });
+    t.fetcher.mockImplementation(async () => Response.json({ type: "error", error: { type: "overloaded_error", message: "private" } }, { status: 529 }));
+    const response = await t.call(t.post(await t.legacy(), { context: DISCUSSION_CONTEXT, prompt_version: DISCUSSION_PROMPT_VERSION }, "/v1/discussions"));
+    expect([response.status, await response.json()]).toEqual([503, { code: "model_unavailable", provider_http_status: 529, provider_error_code: "overloaded_error" }]);
+    expect(await t.db.prepare("SELECT spent_usd, model, prompt_version, calls FROM settlements").first())
+      .toEqual({ spent_usd: 0, model: "claude-sonnet-5-5", prompt_version: DISCUSSION_PROMPT_VERSION, calls: 0 });
+    expect(await ledger(t)).toEqual([0, 0, 0]);
+  });
+
+  it.each([
+    ["a timeout", async () => { throw new DOMException("timed out", "TimeoutError"); }],
+    ["a network failure", async () => { throw new TypeError("network"); }],
+    ["an interrupted body", async () => new Response(new ReadableStream({ start(controller) { controller.error(new DOMException("aborted", "AbortError")); } }))],
+    ["an unreadable body", async () => new Response("not json", { status: 200 })],
+    ["an incomplete answer", async () => new Response(JSON.stringify({ status: "incomplete", output: [], usage: { input_tokens: 1000, output_tokens: 8000 } }))],
+  ] as const)("keeps the worst case after %s, where billing is unknown", async (_name, reply) => {
+    const t = await setup();
+    t.fetcher.mockImplementation(reply);
+    expect((await t.call(t.post(await t.legacy()))).status).toBeGreaterThanOrEqual(502);
+    expect(await t.db.prepare("SELECT spent_usd, model FROM settlements").first()).toEqual({ spent_usd: WORST, model: null });
+    expect(await ledger(t)).toEqual([WORST, 0, 0]);
+  });
+
+  it("never settles below a completed first call when the repair call gets an HTTP error", async () => {
+    const t = await setup();
+    t.fetcher.mockImplementationOnce(async () => new Response(JSON.stringify({ status: "completed",
+      output: [{ type: "message", content: [{ type: "output_text", text: "not JSON" }] }], usage: { input_tokens: 1000, output_tokens: 200 } })))
+      .mockImplementationOnce(providerError(500));
+    const response = await t.call(t.post(await t.legacy()));
+    expect([response.status, ((await response.json()) as { provider_http_status: number }).provider_http_status]).toEqual([503, 500]);
+    expect(t.fetcher).toHaveBeenCalledTimes(2);
+    expect(await t.db.prepare("SELECT spent_usd, input_tokens, output_tokens, calls FROM settlements").first())
+      .toEqual({ spent_usd: SPENT, input_tokens: 1000, output_tokens: 200, calls: 1 });
+    expect(await ledger(t)).toEqual([SPENT, 0, 0]);
+  });
+
+  it("keeps the worst case when the completed first call reported no usage", async () => {
+    const t = await setup();
+    t.fetcher.mockImplementationOnce(async () => new Response(JSON.stringify({ status: "completed",
+      output: [{ type: "message", content: [{ type: "output_text", text: "not JSON" }] }] })))
+      .mockImplementationOnce(providerError(500));
+    expect((await t.call(t.post(await t.legacy()))).status).toBe(503);
+    expect(await t.db.prepare("SELECT spent_usd, model FROM settlements").first()).toEqual({ spent_usd: WORST, model: null });
+  });
+
+  it("settles at 0 when the budget hold stops the first call, and at the first call's cost when it stops the repair", async () => {
+    const t = await setup();
+    const token = await t.legacy();
+    // The handler's own check passes; the hold appears before the first outbound call.
+    vi.spyOn(t.store, "budgetBlocked").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const first = await t.call(t.post(token));
+    expect([first.status, await first.json()]).toEqual([503, { code: "budget_reconciliation_required" }]);
+    expect(t.fetcher).not.toHaveBeenCalled();
+    expect(await t.db.prepare("SELECT spent_usd, calls FROM settlements").first()).toEqual({ spent_usd: 0, calls: 0 });
+    // Before the repair call: handler check, first call, then the hold.
+    vi.spyOn(t.store, "budgetBlocked").mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    t.fetcher.mockImplementationOnce(async () => new Response(JSON.stringify({ status: "completed",
+      output: [{ type: "message", content: [{ type: "output_text", text: "not JSON" }] }], usage: { input_tokens: 1000, output_tokens: 200 } })));
+    expect((await t.call(t.post(token))).status).toBe(503);
+    expect(t.fetcher).toHaveBeenCalledTimes(1);
+    expect((await t.db.prepare("SELECT spent_usd, calls FROM settlements ORDER BY spent_usd").all()).results)
+      .toEqual([{ spent_usd: 0, calls: 0 }, { spent_usd: SPENT, calls: 1 }]);
+    expect(await ledger(t)).toEqual([SPENT, 0, 0]);
+  });
+
+  it("does not count a zero settlement toward the 50% notice", async () => {
+    const t = await setup();
+    const token = await t.legacy();
+    // Held spend just below half of the budget: the old worst-case settlement would have crossed it.
+    expect(await t.store.reserve("other", MONTH, 0.5 - WORST / 2, 1, t.time.now)).toBe(true);
+    t.fetcher.mockImplementation(providerError(500));
+    expect((await t.call(t.post(token))).status).toBe(503);
+    await t.afterResponse();
+    expect(t.mailer.sent).toEqual([]);
+    expect(await t.count("budget_notices")).toBe(0);
+  });
+});

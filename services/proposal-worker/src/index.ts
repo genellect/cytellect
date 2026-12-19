@@ -7,7 +7,7 @@
  * and returns an unvalidated draft that the local API validates. Request bodies,
  * goals and images are never logged or stored.
  */
-import { ASSISTANT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, INTENT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, LEGACY_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, observedCost, type Preview, type Provider, type ReasoningEffort } from "./openai";
+import { ASSISTANT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, INTENT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, LEGACY_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, observedCost, type ObservedUsage, type Preview, type Provider, type ReasoningEffort } from "./openai";
 import { ANTHROPIC_MODELS } from "./anthropic";
 import { D1Store, type D1Database, type Store } from "./store";
 import { checkDiscussionRequest, discussionTokenCeiling, draftDiscussion, DISCUSSION_PROMPT_VERSION, DISCUSSION_PROMPT_VERSIONS } from "./discussion";
@@ -218,6 +218,27 @@ export function discussionWorstCaseUsd(config: Config, context: unknown): number
   return perCall * 2;
 }
 
+/**
+ * What a failed request is settled at (docs/drafts/cost-controls/plan.md §9; the owner's decision of 2026-12-19).
+ * - Usage observed beyond the ceiling: the larger of the reservation and that usage (a budget incident).
+ * - The provider answered the failing call with an HTTP error, or the budget hold stopped it before it was sent:
+ *   that call generated nothing billable. The request is settled at the calls that completed before it: 0 when
+ *   there were none, their observed cost when they reported usage, and the reservation when one did not.
+ * - Anything else (no response, an unreadable one, a refused, incomplete or invalid answer, an unexpected error):
+ *   whether and how much was billed is unknown, so the reservation stands.
+ * `usage` is what the settlement row records; a zero settlement records zero tokens and calls.
+ */
+export function failedSettlement(error: unknown, reserved: number,
+  config: Pick<ProviderConfig, "provider" | "priceCacheWrite" | "priceCachedIn" | "priceOut">): { spent: number; usage?: ObservedUsage } {
+  if (!(error instanceof ModelError)) return { spent: reserved };
+  const cost = (usage: ObservedUsage) => observedCost(usage, config.priceCacheWrite, config.priceCachedIn, config.priceOut,
+    config.provider === "openai");
+  if (error.observedUsage) return { spent: Math.max(reserved, cost(error.observedUsage)), usage: error.observedUsage };
+  if (error.providerHttpStatus === undefined && error.code !== "budget_reconciliation_required") return { spent: reserved };
+  if (!error.completed) return { spent: 0, usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, calls: 0 } };
+  return error.completed.usage ? { spent: cost(error.completed.usage), usage: error.completed.usage } : { spent: reserved };
+}
+
 export interface HandleOptions {
   fetcher?: typeof fetch;
   now?: () => number;
@@ -371,13 +392,11 @@ export async function handle(request: Request, env: Env, store: Store, options: 
       notify(config.budget, noticesAfterSettlement);
       return json(200, { draft: result.draft, model: modelConfig.model, prompt_version: promptVersion });
     } catch (error) {
-      // Usage of a failed call is unknown here: settle conservatively at the reserved amount.
-      const usage = error instanceof ModelError ? error.observedUsage : undefined;
-      await store.settle(reservation, period, usage
-        ? Math.max(amount, observedCost(usage, modelConfig.priceCacheWrite, modelConfig.priceCachedIn, modelConfig.priceOut,
-          modelConfig.provider === "openai")) : amount,
-      usage ? { ...usage, model: modelConfig.model, promptVersion } : undefined,
-      error instanceof ModelError && error.code === "model_usage_exceeded", options.now?.() ?? Date.now());
+      // A provider's HTTP error is settled at the calls completed before it (0 for none); billing that is
+      // unknown (no response, an unreadable or unusable answer) stays at the reserved amount.
+      const { spent, usage } = failedSettlement(error, amount, modelConfig);
+      await store.settle(reservation, period, spent, usage ? { ...usage, model: modelConfig.model, promptVersion } : undefined,
+        error instanceof ModelError && error.code === "model_usage_exceeded", options.now?.() ?? Date.now());
       notify(config.budget, noticesAfterSettlement);
       if (error instanceof ModelError && error.validatedDraft !== undefined) {
         return json(200, { draft: error.validatedDraft, model: modelConfig.model, prompt_version: promptVersion });

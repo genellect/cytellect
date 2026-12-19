@@ -286,7 +286,11 @@ per million tokens) for the redesigned prompt versions. These values are live si
 2026-11-17 deployment (record below). Neither budget replaces or resets the USD 5
 cumulative evaluation ledger. Before each request, the Worker atomically admits its two-call maximum
 only if settled costs plus all outstanding reservations fit the monthly budget.
-Unknown or interrupted billing retains its conservative reservation amount.
+Unknown or interrupted billing (no response, an unreadable or unusable answer) retains its
+conservative reservation amount. A call the provider answered with an HTTP error, or one
+the budget hold stopped before it was sent, is settled at USD 0 (the owner's decision of
+2026-12-19); when a repair call fails that way, the request is settled at the completed
+first call's observed cost, or at the reservation if that call reported no usage.
 
 Migration `0003_budget_reconciliation.sql` creates an operator-reconciliation
 hold when observed per-call token usage exceeds its admitted bound, or when a

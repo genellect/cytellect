@@ -8,6 +8,7 @@ Standard library only, so it runs before `uv sync` and on Windows:
     python3 scripts/dev.py contracts
     python3 scripts/dev.py audit [--out DIR]
     python3 scripts/dev.py doctor [--live | --proposal-version]
+    python3 scripts/dev.py costs [--month YYYY-MM] [--json]
     python3 scripts/dev.py serve [--data-dir DIR] [--skip-build]
     python3 scripts/dev.py public-inputs [DATASET ...] [--out DIR]
 
@@ -21,11 +22,13 @@ Browser, container and Windows-installer checks stay CI-only (see docs/ci.md).
 
 `serve` runs the analysis screen as installations do (API, worker, production web
 build) for testing with registered public images; `doctor` reports whether Fiji,
-the cloud GPU and the analysis-proposal service are ready for it.
+the cloud GPU and the analysis-proposal service are ready for it. `costs` (owner
+environment) prints the month's proposal-relay ledger and Cloudflare usage, read-only.
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -591,14 +594,19 @@ def github_api(path: str) -> object:
         return None
 
 
-def fetch_json(url: str, token: str, timeout: float = 20) -> tuple[int, object]:
-    """Status and JSON body of an authenticated GET; the token is never printed."""
-    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "User-Agent": USER_AGENT})
+def fetch_json(url: str, token: str, timeout: float = 20, payload: object = None,
+               limit: int = 65536) -> tuple[int, object]:
+    """Status and JSON body of an authenticated GET, or a POST of `payload` as JSON; the token is never printed."""
+    headers = {"Authorization": "Bearer " + token, "User-Agent": USER_AGENT}
+    data = None
+    if payload is not None:
+        data, headers["Content-Type"] = json.dumps(payload).encode(), "application/json"
+    request = urllib.request.Request(url, data=data, headers=headers, method="POST" if data else "GET")
     try:
         with urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout) as response:
-            status, body = response.status, response.read(65536)
+            status, body = response.status, response.read(limit)
     except urllib.error.HTTPError as error:
-        status, body = error.code, error.read(65536)
+        status, body = error.code, error.read(limit)
     except (urllib.error.URLError, OSError):
         return 0, None
     try:
@@ -699,6 +707,312 @@ def owner_checks() -> list[tuple[str, str, str]]:
         results.append(("ok" if expected in lines else "NG", tool, expected if expected in lines
                         else (lines[0] if lines else "not installed (`bash .claude/owner-tools.sh`)")))
     return results
+
+
+# `costs`: this month's spending of the proposal relay, read-only (docs/drafts/cost-controls/plan.md §6.5).
+CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
+PROPOSAL_WORKER = "cytellect-proposal"
+PROPOSAL_DATABASE = "cytellect-proposal"
+# Workers Free plan, per account and UTC day.
+FREE_PLAN_DAILY = {"requests": 100_000, "rows_read": 5_000_000, "rows_written": 100_000}
+# Worker variables that define the limits and tariffs; no other binding is ever printed.
+COST_VARIABLES = (
+    "MONTHLY_BUDGET_USD", "USER_PROPOSAL_USD_MONTH", "DEVICE_PROPOSAL_USD_MONTH", "DEVICE_HOURLY_REQUESTS",
+    "DEVICE_MONTHLY_REQUESTS", "OPENAI_MODEL", "PRICE_INPUT_USD_PER_MTOK", "PRICE_OUTPUT_USD_PER_MTOK",
+    "PRICE_CACHED_INPUT_USD_PER_MTOK", "PRICE_CACHE_WRITE_USD_PER_MTOK", "ANTHROPIC_MODEL",
+    "ANTHROPIC_PRICE_INPUT_USD_PER_MTOK", "ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK",
+    "ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK", "ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK",
+    "MAX_OUTPUT_TOKENS", "ANTHROPIC_MAX_OUTPUT_TOKENS", "REASONING_EFFORT", "GPU_MONTHLY_SECONDS",
+    "USER_GPU_SECONDS_MONTH",
+)
+_SAFE_VALUE = re.compile(r"[A-Za-z0-9._-]{0,64}")
+_SELECT = re.compile(r"\s*SELECT\s", re.I)
+_WRITE_WORDS = re.compile(r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|PRAGMA|VACUUM|REINDEX|"
+                          r"BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|TRUNCATE)\b", re.I)
+COST_CAVEATS = (
+    "Ledger USD is the Worker's own calculation, not an invoice, and is higher than the providers' bills: "
+    "non-cached input is counted at the cache-write tariff, and a failed call whose billing is unknown "
+    "stays at its worst case.",
+    "Not readable here: the providers' credit balances and spend limits (Anthropic, OpenAI, Modal) and the "
+    "Cloudflare plan; check them in each console.",
+)
+
+
+def select_only(sql: str) -> str:
+    """The D1 query API runs any SQL: only a single SELECT statement is ever sent."""
+    if not _SELECT.match(sql) or ";" in sql or _WRITE_WORDS.search(sql):
+        raise ValueError("costs sends SELECT statements only")
+    return sql
+
+
+class CloudflareReader:
+    """Read-only calls for one account: GET, a GraphQL query, and SELECT statements through the D1 query API."""
+
+    def __init__(self, account: str, token: str) -> None:
+        self.account, self.token = account, token
+
+    def get(self, path: str) -> tuple[int, object]:
+        return fetch_json(f"{CLOUDFLARE_API}/accounts/{self.account}{path}", self.token)
+
+    def select(self, database: str, sql: str, params: list[object]) -> tuple[list[dict] | None, str]:
+        """Rows, or None with the reason: "schema" for a table or column a migration has not added yet."""
+        status, body = fetch_json(f"{CLOUDFLARE_API}/accounts/{self.account}/d1/database/{database}/query",
+                                  self.token, payload={"sql": select_only(sql), "params": params}, limit=1 << 20)
+        results = body.get("result") if isinstance(body, dict) else None
+        if status == 200 and isinstance(body, dict) and body.get("success") and isinstance(results, list) and results \
+                and isinstance(results[0], dict) and isinstance(results[0].get("results"), list):
+            return results[0]["results"], ""
+        errors = body.get("errors") if isinstance(body, dict) else None
+        messages = " ".join(str(error.get("message", "")) for error in errors if isinstance(error, dict)) \
+            if isinstance(errors, list) else ""
+        return None, "schema" if re.search(r"no such (table|column)", messages) else f"HTTP {status or 'unreachable'}"
+
+    def graphql(self, query: str, variables: dict[str, object]) -> object:
+        status, body = fetch_json(f"{CLOUDFLARE_API}/graphql", self.token, payload={"query": query, "variables": variables},
+                                  limit=1 << 20)
+        if status != 200 or not isinstance(body, dict) or body.get("errors"):
+            return None
+        accounts = ((body.get("data") or {}).get("viewer") or {}).get("accounts")
+        return accounts[0] if isinstance(accounts, list) and accounts and isinstance(accounts[0], dict) else None
+
+
+USAGE_QUERY = """query Usage($account: string!, $start: Date!, $end: Date!) {
+  viewer { accounts(filter: {accountTag: $account}) {
+    workers: workersInvocationsAdaptive(limit: 10000, filter: {date_geq: $start, date_leq: $end}) {
+      sum { requests } dimensions { date scriptName } }
+    d1: d1AnalyticsAdaptiveGroups(limit: 10000, filter: {date_geq: $start, date_leq: $end}) {
+      sum { rowsRead rowsWritten } dimensions { date databaseId } }
+  } }
+}"""
+
+
+def _number(value: object) -> float:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+
+def _share(part: float, whole: float) -> float | None:
+    return round(100 * part / whole, 1) if whole > 0 else None
+
+
+def _month_range(month: str, today: datetime.date) -> tuple[str, str]:
+    year, number = (int(part) for part in month.split("-"))
+    first = datetime.date(year, number, 1)
+    following = datetime.date(year + number // 12, number % 12 + 1, 1)
+    last = min(following - datetime.timedelta(days=1), today)
+    return first.isoformat(), max(first, last).isoformat()
+
+
+def worker_settings(reader: CloudflareReader) -> tuple[dict[str, str], bool | None, str | None, str]:
+    """Allowlisted plain-text variables, whether owner notices are configured, the bound D1 database, a note."""
+    status, body = reader.get(f"/workers/scripts/{PROPOSAL_WORKER}/settings")
+    bindings = (body.get("result") or {}).get("bindings") if isinstance(body, dict) else None
+    if status != 200 or not isinstance(bindings, list):
+        return {}, None, None, f"Worker settings not readable (HTTP {status or 'unreachable'})"
+    plain = {item.get("name"): item.get("text") for item in bindings
+             if isinstance(item, dict) and item.get("type") == "plain_text"}
+    secrets = {item.get("name") for item in bindings if isinstance(item, dict) and item.get("type") == "secret_text"}
+    variables: dict[str, str] = {}
+    for name in COST_VARIABLES:
+        if name in plain:
+            value = plain[name]
+            text = value if isinstance(value, str) else ""
+            variables[name] = text if _SAFE_VALUE.fullmatch(text) else "(unexpected value, not shown)"
+    owner = bool(str(plain.get("OWNER_EMAIL") or "").strip()) or "OWNER_EMAIL" in secrets
+    notices = owner and bool(str(plain.get("MAIL_FROM") or "").strip()) and "RESEND_API_KEY" in secrets
+    database = next((str(item.get("id") or item.get("database_id")) for item in bindings
+                     if isinstance(item, dict) and item.get("type") == "d1" and item.get("name") == "DB"
+                     and (item.get("id") or item.get("database_id"))), None)
+    return variables, notices, database, ""
+
+
+def ledger_report(reader: CloudflareReader, database: str, month: str) -> tuple[dict, list[str]]:
+    notes: list[str] = []
+    ledger: dict[str, object] = {}
+
+    def rows(sql: str, params: list[object], what: str) -> list[dict] | None:
+        found, reason = reader.select(database, sql, params)
+        if found is None:
+            notes.append(f"{what}: not available before migration 0005" if reason == "schema"
+                         else f"{what}: query failed ({reason})")
+        return found
+
+    totals = rows("SELECT COUNT(*) AS requests, COALESCE(SUM(calls), 0) AS calls, "
+                  "COALESCE(SUM(CASE WHEN spent_usd = 0 THEN 1 ELSE 0 END), 0) AS zero, "
+                  "COALESCE((SELECT spent_usd FROM usage_months WHERE month = ?), 0) AS usd "
+                  "FROM settlements WHERE month = ?", [month, month], "settlements")
+    if totals:
+        ledger.update(settled_requests=int(_number(totals[0].get("requests"))), model_calls=int(_number(totals[0].get("calls"))),
+                      zero_settlements=int(_number(totals[0].get("zero"))), ledger_usd=_number(totals[0].get("usd")))
+    models = rows("SELECT model, COUNT(*) AS requests, COALESCE(SUM(calls), 0) AS calls, COALESCE(SUM(spent_usd), 0) AS usd "
+                  "FROM settlements WHERE month = ? GROUP BY model ORDER BY usd DESC", [month], "cost per model")
+    if models is not None:
+        ledger["models"] = [{"model": row.get("model") if isinstance(row.get("model"), str) else None,
+                             "requests": int(_number(row.get("requests"))), "calls": int(_number(row.get("calls"))),
+                             "usd": _number(row.get("usd"))} for row in models]
+    held = rows("SELECT COUNT(*) AS count, COALESCE(SUM(amount_usd), 0) AS usd FROM reservations WHERE month = ?",
+                [month], "reservations")
+    if held:
+        ledger["reservations"] = {"count": int(_number(held[0].get("count"))), "usd": _number(held[0].get("usd"))}
+    incidents = rows("SELECT COUNT(*) AS count FROM budget_incidents WHERE resolved_at IS NULL", [], "budget incidents")
+    if incidents:
+        ledger["open_incidents"] = int(_number(incidents[0].get("count")))
+    notices = rows("SELECT threshold, sent_at IS NOT NULL AS sent FROM budget_notices WHERE month = ? ORDER BY threshold",
+                   [month], "owner notices")
+    if notices is not None:
+        ledger["notices"] = [{"threshold": str(row.get("threshold")), "sent": bool(row.get("sent"))} for row in notices]
+    total = _number(ledger.get("ledger_usd"))
+    # Aggregates only: never a device hash or an address.
+    devices = rows("SELECT COUNT(*) AS count, COALESCE(MAX(usd), 0) AS top FROM (SELECT SUM(spent_usd) AS usd "
+                   "FROM settlements WHERE month = ? AND device IS NOT NULL GROUP BY device HAVING SUM(spent_usd) > 0)",
+                   [month], "spend per device")
+    if devices:
+        ledger["devices_with_spend"] = int(_number(devices[0].get("count")))
+        ledger["highest_device_share_percent"] = _share(_number(devices[0].get("top")), total)
+    users = rows("SELECT COUNT(*) AS count, COALESCE(MAX(proposal_usd), 0) AS top FROM user_usage "
+                 "WHERE month = ? AND proposal_usd > 0", [month], "spend per user")
+    if users:
+        ledger["users_with_spend"] = int(_number(users[0].get("count")))
+        ledger["highest_user_share_percent"] = _share(_number(users[0].get("top")), total)
+    return ledger, notes
+
+
+def cloudflare_usage(reader: CloudflareReader, database: str | None, month: str, today: datetime.date) -> dict | None:
+    start, end = _month_range(month, today)
+    account = reader.graphql(USAGE_QUERY, {"account": reader.account, "start": start, "end": end})
+    if not isinstance(account, dict):
+        return None
+    requests: dict[str, float] = {}
+    relay = 0.0
+    for group in account.get("workers") or []:
+        if not isinstance(group, dict):
+            continue
+        dimensions, count = group.get("dimensions") or {}, _number((group.get("sum") or {}).get("requests"))
+        day = str(dimensions.get("date", ""))
+        requests[day] = requests.get(day, 0.0) + count
+        if dimensions.get("scriptName") == PROPOSAL_WORKER:
+            relay += count
+    read: dict[str, float] = {}
+    written: dict[str, float] = {}
+    relay_rows = [0.0, 0.0]
+    for group in account.get("d1") or []:
+        if not isinstance(group, dict):
+            continue
+        dimensions, sums = group.get("dimensions") or {}, group.get("sum") or {}
+        day = str(dimensions.get("date", ""))
+        read[day] = read.get(day, 0.0) + _number(sums.get("rowsRead"))
+        written[day] = written.get(day, 0.0) + _number(sums.get("rowsWritten"))
+        if database and dimensions.get("databaseId") == database:
+            relay_rows[0] += _number(sums.get("rowsRead"))
+            relay_rows[1] += _number(sums.get("rowsWritten"))
+
+    def busiest(per_day: dict[str, float], limit: int) -> dict | None:
+        if not per_day:
+            return None
+        day = max(per_day, key=lambda key: (per_day[key], key))
+        return {"date": day, "count": int(per_day[day]), "free_plan_daily_limit": limit,
+                "share_percent": _share(per_day[day], limit)}
+
+    return {"from": start, "to": end, "relay_worker_requests": int(relay),
+            "busiest_day_requests": busiest(requests, FREE_PLAN_DAILY["requests"]),
+            "relay_d1_rows": {"read": int(relay_rows[0]), "written": int(relay_rows[1])},
+            "busiest_day_d1_rows_read": busiest(read, FREE_PLAN_DAILY["rows_read"]),
+            "busiest_day_d1_rows_written": busiest(written, FREE_PLAN_DAILY["rows_written"])}
+
+
+def cost_report(account: str, token: str, month: str, today: datetime.date) -> dict:
+    """Everything `costs` prints; SystemExit when the ledger cannot be read at all."""
+    reader = CloudflareReader(account, token)
+    variables, notices, database, note = worker_settings(reader)
+    notes = [note] if note else []
+    if database is None:
+        status, body = reader.get(f"/d1/database?name={PROPOSAL_DATABASE}")
+        listed = body.get("result") if isinstance(body, dict) else None
+        found = [item for item in listed or [] if isinstance(item, dict) and item.get("name") == PROPOSAL_DATABASE]
+        database = str(found[0].get("uuid")) if found and found[0].get("uuid") else None
+        if database is None:
+            sys.exit(f"Cannot find the D1 database {PROPOSAL_DATABASE} (HTTP {status or 'unreachable'}); "
+                     "check CLOUDFLARE_ACCOUNT_ID and the API token (CONTRIBUTING.md, オーナーの環境).")
+    ledger, ledger_notes = ledger_report(reader, database, month)
+    if "ledger_usd" not in ledger:
+        sys.exit("Cannot read the proposal ledger: " + "; ".join(ledger_notes))
+    usage = cloudflare_usage(reader, database, month, today)
+    if usage is None:
+        notes.append("Cloudflare usage not readable: the GraphQL Analytics API refused or failed "
+                     "(the API token may lack Account Analytics read)")
+    configured = variables.get("MONTHLY_BUDGET_USD", "")
+    budget = float(configured) if re.fullmatch(r"\d+(\.\d+)?", configured) else 0.0
+    reservations = ledger.get("reservations")
+    held = _number(reservations.get("usd")) if isinstance(reservations, dict) else 0.0
+    return {"month": month, "ledger": ledger,
+            "budget": {"monthly_usd": budget or None,
+                       "share_percent": _share(_number(ledger.get("ledger_usd")) + held, budget)},
+            "limits": variables, "owner_notices_configured": notices, "cloudflare": usage,
+            "notes": [*notes, *ledger_notes], "caveats": list(COST_CAVEATS)}
+
+
+def _usd(value: object) -> str:
+    return f"{_number(value):.2f} USD"
+
+
+def cost_text(report: dict) -> str:
+    ledger, lines = report["ledger"], [f"Proposal relay costs for {report['month']} (UTC), read-only"]
+    budget = report["budget"]
+    lines.append(f"Ledger: {ledger.get('settled_requests', 0)} settled requests, {ledger.get('model_calls', 0)} model calls, "
+                 f"{_usd(ledger.get('ledger_usd'))}" + (f" ({ledger['zero_settlements']} failed at 0 USD)"
+                                                        if ledger.get("zero_settlements") else ""))
+    if budget["monthly_usd"]:
+        lines.append(f"  budget {_usd(budget['monthly_usd'])}: {budget['share_percent']}% used, holds included")
+    for model in ledger.get("models", []):
+        name = model["model"] or "usage unknown (worst case)"
+        lines.append(f"  {name}: {model['requests']} requests, {model['calls']} calls, {_usd(model['usd'])}")
+    if "reservations" in ledger:
+        lines.append(f"  outstanding reservations: {ledger['reservations']['count']}, {_usd(ledger['reservations']['usd'])}")
+    if "open_incidents" in ledger:
+        lines.append(f"  unresolved budget incidents: {ledger['open_incidents']}")
+    if "notices" in ledger:
+        sent = [f"{item['threshold']}{'%' if item['threshold'].isdigit() else ''} "
+                f"{'sent' if item['sent'] else 'not sent yet'}" for item in ledger["notices"]]
+        lines.append("  owner notices this month: " + (", ".join(sent) or "none"))
+    if "devices_with_spend" in ledger:
+        lines.append(f"  devices with spend: {ledger['devices_with_spend']}, highest share of the month: "
+                     f"{ledger['highest_device_share_percent'] or 0}%")
+    if "users_with_spend" in ledger:
+        lines.append(f"  users with spend: {ledger['users_with_spend']}, highest share of the month: "
+                     f"{ledger['highest_user_share_percent'] or 0}%")
+    if report["limits"]:
+        lines.append("Limits (Worker variables): " + ", ".join(f"{name}={value or '(empty)'}"
+                                                                for name, value in report["limits"].items()))
+    if report["owner_notices_configured"] is not None:
+        lines.append("Owner notices by mail: " + ("configured" if report["owner_notices_configured"] else "not configured"))
+    usage = report["cloudflare"]
+    if usage:
+        lines.append(f"Cloudflare ({usage['from']} to {usage['to']}): relay Worker requests {usage['relay_worker_requests']:,}; "
+                     f"relay D1 rows read {usage['relay_d1_rows']['read']:,}, written {usage['relay_d1_rows']['written']:,}")
+        for label, key in (("Worker requests (account)", "busiest_day_requests"), ("D1 rows read (account)",
+                           "busiest_day_d1_rows_read"), ("D1 rows written (account)", "busiest_day_d1_rows_written")):
+            day = usage[key]
+            if day:
+                lines.append(f"  {label}, busiest day {day['date']}: {day['count']:,} = {day['share_percent']}% of the "
+                             f"free plan's daily limit ({day['free_plan_daily_limit']:,})")
+    lines += [f"Note: {note}" for note in report["notes"]]
+    lines += [f"Note: {caveat}" for caveat in report["caveats"]]
+    return "\n".join(lines)
+
+
+def costs(args: argparse.Namespace) -> None:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    month = args.month or now.strftime("%Y-%m")
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        sys.exit("--month takes YYYY-MM")
+    account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    if not re.fullmatch(r"[0-9a-f]{32}", account):
+        sys.exit("Set CLOUDFLARE_ACCOUNT_ID to the Cloudflare account ID (CONTRIBUTING.md, オーナーの環境).")
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    if not token:
+        sys.exit(f"Set CLOUDFLARE_API_TOKEN (in a cloud session, `{CREDENTIAL_PLACEHOLDER}` with the "
+                 "api.cloudflare.com network secret).")
+    report = cost_report(account, token, month, now.date())
+    print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else cost_text(report))
 
 
 def serve_env(base: dict[str, str], data_dir: Path) -> dict[str, str]:
@@ -825,6 +1139,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--owner", action="store_true",
                    help="Also check the owner's GitHub, Cloudflare, Hugging Face, Vercel and CLIs (read-only calls)")
     p.set_defaults(func=doctor)
+    p = sub.add_parser("costs", help="Print this month's proposal-relay spending and Cloudflare usage (owner, read-only)")
+    p.add_argument("--month", metavar="YYYY-MM", help="UTC month (default: the current one)")
+    p.add_argument("--json", action="store_true", help="Machine-readable output")
+    p.set_defaults(func=costs)
     p = sub.add_parser("serve", help="Run the API, worker and production web build like an installation")
     p.add_argument("--data-dir", type=Path, default=Path.home() / "cytellect-data", metavar="DIR",
                    help="Private runtime directory outside the checkout (default: ~/cytellect-data)")

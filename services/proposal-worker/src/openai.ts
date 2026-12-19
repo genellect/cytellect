@@ -149,6 +149,9 @@ export class ModelError extends Error {
   get validatedDraft() { return this.#validatedDraft; }
   readonly providerHttpStatus?: number;
   readonly providerErrorCode?: string;
+  /** Set when a later call of the same request failed: the calls that completed before it, with their summed usage
+   * (null when a completed call did not report usage). The relay never settles a failed request below their cost. */
+  completed?: { calls: number; usage: ObservedUsage | null };
 
   constructor(readonly code: "model_unavailable" | "model_refused" | "model_output_invalid" | "model_output_incomplete" | "model_usage_exceeded" | "budget_reconciliation_required",
     diagnostics?: { status: unknown; code: unknown }, readonly observedUsage?: ObservedUsage, validatedDraft?: unknown) {
@@ -359,10 +362,20 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
   let usageComplete = true;
   let repair: string | undefined;
   for (let call = 1; call <= 2; call += 1) {
-    await settings.beforeCall?.();
-    const reply = settings.provider === "anthropic"
-      ? await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload)
-      : await openaiReply(fetcher, settings.apiKey, payload(repair));
+    let reply: Reply;
+    try {
+      await settings.beforeCall?.();
+      reply = settings.provider === "anthropic"
+        ? await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload)
+        : await openaiReply(fetcher, settings.apiKey, payload(repair));
+    } catch (error) {
+      // A repair call that was refused (budget hold) or failed: the completed call's usage travels with the error.
+      if (error instanceof ModelError && call > 1) {
+        error.completed = { calls: call - 1, usage: usageComplete ? { inputTokens, outputTokens, cachedInputTokens, calls: call - 1,
+          ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) } : null };
+      }
+      throw error;
+    }
     if (!reply.usage) {
       usageComplete = false;
     } else {

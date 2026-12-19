@@ -306,7 +306,8 @@ describe("proposal service", () => {
     expect(await response.json()).toEqual({ code: "budget_reconciliation_required" });
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(store.reservations.size).toBe(0);
-    expect([...store.spent.values()].reduce((a, b) => a + b, 0)).toBeCloseTo(0.2 + worstCaseUsd(Object.assign(readConfig(ENV)!, {promptVersion: "2026-10-06.1"}), CONTEXT, []));
+    // The repair call was never sent: the completed first call's cost stands (plan §9), not the worst case.
+    expect([...store.spent.values()].reduce((a, b) => a + b, 0)).toBeCloseTo(0.2 + (1000 * 2.5 + 200 * 10) / 1e6, 10);
   });
 
   it("checks a hold raised between reservation and first outbound call", async () => {
@@ -321,6 +322,8 @@ describe("proposal service", () => {
     const response = await handle(post("/v1/proposals", { context: CONTEXT }, token), ENV, store, { fetcher });
     expect(response.status).toBe(503);
     expect(fetcher).not.toHaveBeenCalled();
+    // No call was made: settled at 0 and the hold released.
+    expect([store.reservations.size, [...store.spent.values()]]).toEqual([0, [0]]);
   });
 
   it("does not accept a text result accompanied by a refusal", async () => {
