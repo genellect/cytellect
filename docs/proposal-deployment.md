@@ -498,3 +498,15 @@ run was on one slot then). The ledger moved from 50 to 52 settlements and from U
 (first values 3.3 s after starting it), statistics 11.8 s, discussion 12.5 s (2 interpretations, 2 limitations,
 3 further checks, one sentence each). The one-minute guide of the Issue was not met; the causes found in the job
 records and the changes made for them are in the [plan](drafts/fast-intuitive-analysis/plan.md#12-実装の記録).
+
+Later on 2026-12-19, with the owner's permission to test within the monthly budget, the changed version (the engine
+started ahead on two slots, asked for at the first registered field) was timed 13 times through the same flow, each
+on a new workspace: 26 requests (13 proposals, 13 discussions). The ledger moved from 52 to 78 settlements and from
+USD 2.9540 to 4.2172 for the month (USD 1.2632; 8.4% of the monthly budget of USD 50); no reservation or budget
+incident remained.
+
+| Measure | Result |
+|---|---|
+| Whole flow (folder to discussion) | 12 passes reached the discussion in 50.9 to 60.7 s (median about 54 s); 11 within one minute, one at 60.7 s. Parts: import 5.2–7.3 s, answer 9.3–13.9 s, run 15.2–21.3 s (first values 3.2–9.5 s after starting it), statistics 6.2–11.8 s, discussion 6.5–13.0 s |
+| The answer's kind for the same sentence (B3) | 13 of 13: a run answer with the conclusion first and the one confirmation, each with the same nuclear stain (Hoechst), target (all 18 fields) and metric (nucleolar area fraction); one model call each |
+| Discussions | 12 of 13 returned the short form. 9 of those 12 took two model calls (the relay's check of the short form asked for a correction): 10–13 s against 6.5–7 s with one call. One was refused by the relay as `model_output_invalid` (HTTP 502); the response does not say which check failed, and the ledger counted it at its reservation (USD 0.1978, usage not recorded) |
