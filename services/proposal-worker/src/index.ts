@@ -96,7 +96,8 @@ const failure = (status: number, code: string, headers?: Record<string, string>)
 function callHeaders(result: CallResult): Record<string, string> {
   return { "Cytellect-Model-Calls": String(result.calls),
     ...(result.correction === undefined ? {} : { "Cytellect-Correction": result.correction }),
-    ...(result.correctionResult === undefined ? {} : { "Cytellect-Correction-Result": result.correctionResult }) };
+    ...(result.correctionResult === undefined ? {} : { "Cytellect-Correction-Result": result.correctionResult }),
+    ...(result.correctionAfter === undefined ? {} : { "Cytellect-Correction-After": result.correctionAfter }) };
 }
 
 /** Why the last answer of a model_output_invalid failure was unusable, and the calls made. */

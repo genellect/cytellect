@@ -310,7 +310,13 @@ discussion of prompt `2026-12-18.1`, `form` with the first answer's numbers, suc
 `form; implications=4; alternatives=3; next_steps=3; long=2; longest=141`: the three
 list lengths, how many points exceeded 120 characters and the longest point's length)
 and `Cytellect-Correction-Result` whether the corrected answer was returned
-(`applied`) or the first one (`kept_first`). On HTTP 502 `model_output_invalid`,
+(`applied`) or the first one (`kept_first`). For a discussion of that prompt the
+corrected answer is checked for the form too, without changing what is returned:
+when it still misses the form, the result is `applied_still_off` and
+`Cytellect-Correction-After` gives its numbers in the same format (for example
+`implications=5; alternatives=2; next_steps=3; long=1; longest=200`). A schema-valid
+draft returned after the usage ceiling was exceeded (HTTP 200 on the
+`model_usage_exceeded` path) gives only the call count. On HTTP 502 `model_output_invalid`,
 `Cytellect-Model-Calls` gives the calls made and `Cytellect-Failure` why the last
 answer was unusable (`unreadable_body`, `no_text`, `not_json`, `schema`). The values
 are codes and counts only, never text of the model, the prompt or the context, and

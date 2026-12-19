@@ -269,6 +269,25 @@ describe("result discussion diagnostic headers", () => {
     expect(repair).toBe(`The previous output was rejected: ${discussionFormIssue(first)}. Return a corrected object.`);
   });
 
+  it("reports applied_still_off with the returned answer's counts when the correction still misses the form", async () => {
+    const first = { ...marked, implications: ["一。", "二。", "三。", "四。"] };
+    const second = { implications: ["一。", "二。", "三。", "四。", `${MARKER}五。`], alternatives: ["一。", "二。"],
+      next_steps: ["一。", "𠮷".repeat(200), "三。"] };
+    const { body, headers } = await discuss([modelReply(JSON.stringify(first)), modelReply(JSON.stringify(second))]);
+    // The corrected answer is returned as before; only the headers say it is still off.
+    expect(body).toEqual({ draft: second, model: "gpt-6.1-sol", prompt_version: DISCUSSION_PROMPT_VERSION });
+    expect(headers).toEqual({ "cytellect-model-calls": "2",
+      "cytellect-correction": "form; implications=4; alternatives=1; next_steps=1; long=0; longest=24",
+      "cytellect-correction-result": "applied_still_off",
+      "cytellect-correction-after": "implications=5; alternatives=2; next_steps=3; long=1; longest=200" });
+    // An answer corrected for another reason is checked for the form too.
+    const after = await discuss([modelReply(`${MARKER} not json`), modelReply(JSON.stringify(second))]);
+    expect(after.body.draft).toEqual(second);
+    expect(after.headers).toEqual({ "cytellect-model-calls": "2", "cytellect-correction": "not_json",
+      "cytellect-correction-result": "applied_still_off",
+      "cytellect-correction-after": "implications=5; alternatives=2; next_steps=3; long=1; longest=200" });
+  });
+
   it("reports kept_first when the form's correction fails or is unusable", async () => {
     const first = { ...marked, alternatives: ["一。", "二。", "三。"] };
     for (const second of [new Response("{}", { status: 500 }), modelReply(`${MARKER} not json`),

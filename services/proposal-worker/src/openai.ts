@@ -144,11 +144,14 @@ export type OutputFailure = "unreadable_body" | "no_text" | "not_json" | "schema
 const OUTPUT_FAILURES = new Set<string>(["unreadable_body", "no_text", "not_json", "schema"]);
 
 /** How a drafting call went, for the response's diagnostic headers. `correction`: why a correction was asked
- * (an OutputFailure, or "form; " and the first answer's counts); `correctionResult`: whether its answer was returned. */
+ * (an OutputFailure, or "form; " and the first answer's counts); `correctionResult`: whether its answer was returned
+ * (`applied`, or `applied_still_off` when a route with a form check returned a second answer that still misses the form,
+ * whose counts are then `correctionAfter`) or the first one was kept (`kept_first`). */
 export interface CallResult extends ModelResult {
   calls: number;
   correction?: string;
-  correctionResult?: "applied" | "kept_first";
+  correctionResult?: "applied" | "applied_still_off" | "kept_first";
+  correctionAfter?: string;
 }
 
 /** What a draft misses of a requested form: the correction message sent to the model, and numbers that describe the
@@ -158,11 +161,11 @@ export interface FormCheck {
   counts: (value: unknown) => Record<string, number>;
 }
 
-/** "form; key=value; …" from counts alone: keys are fixed identifiers and values non-negative integers. */
-function formCorrection(counts: Record<string, number>): string {
-  return ["form", ...Object.entries(counts)
+/** "key=value; …" from counts alone: keys are fixed identifiers and values non-negative integers. */
+function formCounts(counts: Record<string, number>): string {
+  return Object.entries(counts)
     .filter(([key, value]) => /^[a-z_]{1,32}$/.test(key) && Number.isSafeInteger(value) && value >= 0)
-    .map(([key, value]) => `${key}=${value}`)].join("; ");
+    .map(([key, value]) => `${key}=${value}`).join("; ");
 }
 export interface ObservedUsage { inputTokens: number; outputTokens: number; cachedInputTokens: number; calls: number }
 /** `longContext` applies OpenAI's long-context tariff above 272k input tokens; Anthropic has none. */
@@ -475,12 +478,16 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
       continue;
     }
     if (valid(draft)) {
-      const missed = call === 1 && form ? form.issue(draft) : null;
-      if (!missed) {
-        return { draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call,
-          ...(correction === undefined ? {} : { correction, correctionResult: "applied" as const }) };
+      const missed = form ? form.issue(draft) : null;
+      if (call === 2 || !missed) {
+        // The corrected answer is returned whatever its form; whether it has the form is reported, not enforced.
+        const result: CallResult = { draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call };
+        if (correction === undefined) return result;
+        return { ...result, correction, ...(missed
+          ? { correctionResult: "applied_still_off", correctionAfter: formCounts(form!.counts(draft)) }
+          : { correctionResult: "applied" }) };
       }
-      correction = formCorrection(form!.counts(draft));
+      correction = `form; ${formCounts(form!.counts(draft))}`;
       received = draft;
       repair = missed;
       continue;

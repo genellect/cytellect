@@ -226,6 +226,7 @@ describe("proposal service", () => {
     for (const [first, reason] of [[`${marker} not json`, "not_json"], [JSON.stringify({ recipe: marker }), "schema"]]) {
       const corrected = await run(modelReply(first), modelReply(JSON.stringify(marked)));
       expect(diagnostics(corrected)).toEqual({ "cytellect-model-calls": "2", "cytellect-correction": reason, "cytellect-correction-result": "applied" });
+      // Proposals have no form check: a corrected answer is applied, with no -After header.
       expect(await corrected.json()).toEqual({ draft: marked, model: "gpt-6.1-sol", prompt_version: "2026-10-06.1" });
     }
     for (const [second, reason] of [[`${marker} not json`, "not_json"], [JSON.stringify({ recipe: marker }), "schema"]]) {
