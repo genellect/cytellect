@@ -13,12 +13,14 @@ ALTER TABLE settlements ADD COLUMN created_at INTEGER;
 -- priced there; this column only keeps them apart for the caching decision (§6.7).
 ALTER TABLE settlements ADD COLUMN cache_write_tokens INTEGER;
 CREATE INDEX settlements_device ON settlements (device, month);
--- Owner notices, at most one per month and threshold. A row is claimed before its mail is
--- sent (attempted_at) and completed by sent_at; a row without sent_at is sent again on a
--- later occasion once its claim is released or has gone stale.
+-- Owner notices: the shares of the budget ('50', '80', '100') at most once per month, and each
+-- budget incident at most once ('incident:' and the incident's settlement id, under that
+-- settlement's month). A row is claimed before its mail is sent (attempted_at) and completed
+-- by sent_at; a row without sent_at is sent again on a later occasion once its claim is
+-- released or has gone stale.
 CREATE TABLE budget_notices (
   month TEXT NOT NULL,
-  threshold TEXT NOT NULL CHECK (threshold IN ('50', '80', '100', 'incident')),
+  threshold TEXT NOT NULL CHECK (threshold IN ('50', '80', '100') OR (threshold GLOB 'incident:?*' AND length(threshold) <= 100)),
   attempted_at INTEGER NOT NULL DEFAULT 0,
   sent_at INTEGER,
   PRIMARY KEY (month, threshold)

@@ -286,11 +286,14 @@ per million tokens) for the redesigned prompt versions. These values are live si
 2026-11-17 deployment (record below). Neither budget replaces or resets the USD 5
 cumulative evaluation ledger. Before each request, the Worker atomically admits its two-call maximum
 only if settled costs plus all outstanding reservations fit the monthly budget.
-Unknown or interrupted billing (no response, an unreadable or unusable answer) retains its
-conservative reservation amount. A call the provider answered with an HTTP error, or one
-the budget hold stopped before it was sent, is settled at USD 0 (the owner's decision of
-2026-12-19); when a repair call fails that way, the request is settled at the completed
-first call's observed cost, or at the reservation if that call reported no usage.
+Unknown or interrupted billing (no response, a gateway's error or timeout, an unreadable or
+unusable answer) retains its conservative reservation amount. A call the provider refused before
+generating, or one the budget hold stopped before it was sent, is settled at USD 0 (the owner's
+decision of 2026-12-19). A refusal is any HTTP 4xx except 408, or a 500, 503 or 529 whose body is
+the provider's own JSON error object; 408, 502, 504, Cloudflare's 52x, redirects and a 5xx without
+that object may come from a gateway while the provider still generated, so they keep the worst
+case. When a repair call fails that way, the request is settled at the completed first call's
+observed cost, or at the reservation if that call reported no usage.
 
 Migration `0003_budget_reconciliation.sql` creates an operator-reconciliation
 hold when observed per-call token usage exceeds its admitted bound, or when a
@@ -324,7 +327,7 @@ budget, then confirm that settled plus outstanding costs still permit admission.
 <a id="budget-notices-and-limits"></a>**Budget notices and limits.** With
 `OWNER_EMAIL` and the mail settings, the owner is e-mailed at 50% and 80% of the
 monthly budget (settled plus held), on the first request refused by the budget
-(100%), and when an incident stops every request; each once a month
+(100%), and when an incident stops every request; each share once a month, each incident once
 ([proposal service](proposal-service.md#budget-notices)). `/admin` shows the month's
 spending against the budget, per model and per invitation device. After the 100%
 notice, requests are refused until the first day of the next UTC month. Raising

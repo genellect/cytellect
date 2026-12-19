@@ -27,8 +27,8 @@ export interface UsageRecord {
   cacheWriteTokens?: number;
 }
 
-/** Owner notice keys: shares of the monthly budget, and the budget incident. */
-export type NoticeThreshold = "50" | "80" | "100" | "incident";
+/** Owner notice keys: shares of the monthly budget, and one budget incident (`incident:<settlement id>`). */
+export type NoticeThreshold = "50" | "80" | "100" | `incident:${string}`;
 
 /** Length of a device's window for the hourly request limit. */
 export const HOUR_MS = 3_600_000;
@@ -71,6 +71,8 @@ export interface Store {
   unsettled(month: string): Promise<number>;
   /** Global hold persists across months until operator reconciliation. */
   budgetBlocked(): Promise<boolean>;
+  /** The oldest unresolved budget incident (its settlement and that settlement's month); null when none is open. */
+  oldestOpenIncident(): Promise<{ id: string; month: string } | null>;
   /** Releases the reservation and records the conservative accounted cost, settled at `now`. */
   settle(id: string, month: string, spentUsd: number, usage?: UsageRecord, ceilingExceeded?: boolean, now?: number): Promise<void>;
   /** Settled cost and outstanding holds of the month. */
@@ -179,6 +181,14 @@ export class D1Store implements Store {
     return (await this.db.prepare("SELECT 1 FROM budget_incidents WHERE resolved_at IS NULL LIMIT 1").first()) !== null;
   }
 
+  async oldestOpenIncident() {
+    // Incidents are only inserted (by the settlement trigger), so rowid is their order.
+    return await this.db.prepare(
+      "SELECT i.settlement_id AS id, s.month AS month FROM budget_incidents i JOIN settlements s ON s.id = i.settlement_id "
+      + "WHERE i.resolved_at IS NULL ORDER BY i.rowid LIMIT 1",
+    ).first<{ id: string; month: string }>();
+  }
+
   async settle(id: string, month: string, spentUsd: number, usage?: UsageRecord, ceilingExceeded = false, now = Date.now()) {
     // One insertion + migration trigger atomically adds usage and removes the hold.
     // Repeated settlement or a failure after a successful commit cannot double count.
@@ -237,6 +247,8 @@ export class MemoryStore implements Store {
   settlements = new Map<string, { month: string; spent: number; device?: string; requestedAt: number; createdAt: number }>();
   notices = new Map<string, { attemptedAt: number; sentAt: number | null }>();
   blocked = false;
+  /** Open budget incidents in the order they were recorded (settlement id and month). */
+  incidents: { id: string; month: string }[] = [];
 
   async createInvitation(hash: string, expiresAt: number) { this.invitations.set(hash, { expiresAt, redeemed: false }); }
 
@@ -292,12 +304,14 @@ export class MemoryStore implements Store {
     return [...this.reservations.values()].filter((item) => item.month === month).reduce((sum, item) => sum + item.amount, 0);
   }
 
-  async budgetBlocked() { return this.blocked; }
+  async budgetBlocked() { return this.blocked || this.incidents.length > 0; }
+
+  async oldestOpenIncident() { return this.incidents[0] ?? null; }
 
   async settle(id: string, month: string, spentUsd: number, usage?: UsageRecord, ceilingExceeded = false, now = Date.now()) {
     const reservation = this.reservations.get(id);
     if (reservation?.month !== month) return;
-    if (ceilingExceeded || spentUsd > reservation.amount) this.blocked = true;
+    if (ceilingExceeded || spentUsd > reservation.amount) this.incidents.push({ id, month });
     if (usage) this.usage.set(id, usage);
     this.spent.set(month, (this.spent.get(month) ?? 0) + spentUsd);
     if (reservation.user) this.userSpent.set(`${reservation.user}:${month}`, (this.userSpent.get(`${reservation.user}:${month}`) ?? 0) + spentUsd);

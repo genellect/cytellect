@@ -227,6 +227,10 @@ def post_to_service(settings, path: str, content: dict, request_id: str | None =
                 data = error.read(2049)
                 failure = json.loads(data) if len(data) <= 2048 else None
                 reason = failure.get("code") if isinstance(failure, dict) else None
+                # The relay says when no model call of the request was billed (a refusal before any call, or a
+                # provider's refusal settled at 0). Only exactly false counts; an older relay sends nothing.
+                if isinstance(failure, dict) and failure.get("billed") is False:
+                    unbilled = True
                 if error.code == 502 and reason in ("model_refused", "model_output_invalid", "model_output_incomplete", "model_usage_exceeded"):
                     code, status = f"proposal_{reason}", 502
                 elif error.code == 503 and reason in ("proposal_service_disabled", "budget_reconciliation_required", "model_unavailable"):

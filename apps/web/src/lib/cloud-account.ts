@@ -131,6 +131,15 @@ export function aiAllowanceNotice(account: Account | null | undefined): string |
   return `今月の AI（解析提案・考察）の利用枠の 8 割を使いました（${used.toFixed(2)} / ${limit.toFixed(2)} ドル）。`;
 }
 
+/** After an AI request (a proposal or a discussion) settles, answered, failed or refused by a limit, the account view is
+ * read again, so the AI panel's 8 割 line appears once this month's use reaches it and leaves once the allowance is used
+ * up (CO-08). The request's own result is returned unchanged; the read is not awaited and its failure is ignored (the
+ * last view stays). Only when signed in: otherwise the line never shows. */
+export function afterAiRequest<T>(request: Promise<T>, cloud: {account: Account | null; refresh: () => Promise<void>} | null | undefined): Promise<T> {
+  const refresh = () => {if (cloud?.account?.state === "allowed") cloud.refresh().catch(() => {});};
+  return request.finally(refresh);
+}
+
 const accountMessages: Record<string, string> = {
   account_email_invalid: "メールアドレスの形式を確認してください。",
   account_cloud_unreachable: `クラウドに接続できません。もう一度試してください。${CLOUD_NETWORK_HINT}`,

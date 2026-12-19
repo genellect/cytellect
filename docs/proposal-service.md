@@ -52,7 +52,8 @@ A service that does not accept the client's prompt version is reported as
 `proposal_service_version_mismatch`. A failed or timed-out instruction is not sent again automatically:
 an older service rejecting the current request schema reports `proposal_service_request_incompatible`,
 with the same service-update guidance. Known rejections before a model call (disabled or invalid local
-configuration, authentication, quota admission, unsupported prompt, invalid request schema) are stored
+configuration, authentication, quota admission, unsupported prompt, invalid request schema), and any
+failure whose relay body says `"billed": false` (see [the ledger](#budget-notices)), are stored
 as `unbilled`; a later user-initiated send after the cause is fixed does not require a paid retry.
 An unknown failure, timeout, malformed answer, or mismatched answer version remains potentially billed:
 the researcher may send the same instruction, read the cost notice, and explicitly choose to resend it
@@ -224,7 +225,7 @@ model call; a refused request calls no model and is not added to any monthly amo
 | User's monthly cost (`USER_PROPOSAL_USD_MONTH`, or the user's own limit on `/admin`) | Login tokens, summed over the user's devices | 5 USD by default | 429 `{"code":"quota_exceeded","resets_at"}` |
 | Device's monthly cost (`DEVICE_PROPOSAL_USD_MONTH`) | Invitation tokens only, each device on its own | 5 USD by default; a malformed value is 0, so that device's requests are refused | 429 `{"code":"quota_exceeded","resets_at"}` |
 | Monthly budget (`MONTHLY_BUDGET_USD`) | Everyone | Required; the service is disabled without it | 429 `{"code":"monthly_budget_exhausted","resets_at"}` |
-| Budget incident (usage beyond the reserved worst case) | Everyone | Until the operator resolves it | 503 `{"code":"budget_reconciliation_required"}` |
+| Budget incident (usage beyond the reserved worst case) | Everyone | Until the operator resolves it | 503 `{"code":"budget_reconciliation_required","billed":false}` |
 
 The hourly limit stops runaway or abusive clients; normal use stays far below it, so
 a researcher reaches a cost limit first. It is a fixed window per device that starts
@@ -247,8 +248,10 @@ becomes `proposal_service_budget_exhausted` and `rate_limited` becomes
 `{"code", "retry_after_seconds"}`; a `resets_at` that is not a short ISO-8601 time, or
 a wait that is not an integer from 0 to 86,400 seconds, is left out. Any other 429
 (an older service, or a body it cannot read) keeps `proposal_quota_exhausted`, and the
-503 incident is `proposal_budget_reconciliation_required`. None of these is billed, so
-sending again needs no paid-retry confirmation. The AI panel shows the reason with the
+503 incident is `proposal_budget_reconciliation_required`. No 429 is billed, so sending
+again needs no paid-retry confirmation. The 503 incident needs none either when the relay
+says `"billed": false`, as this version does for every refusal before a model call; from an
+older relay without the field it keeps the paid-retry confirmation. The AI panel shows the reason with the
 date or minutes, and a signed-in researcher sees one line once the month's AI use
 reaches 80% of their limit (from the account view; no extra request).
 
@@ -256,7 +259,11 @@ reaches 80% of their limit (from the account view; no extra request).
 sender (`RESEND_API_KEY`, `MAIL_FROM`) are set, the owner gets an e-mail when settled
 plus held spending first reaches 50% and 80% of `MONTHLY_BUDGET_USD`, when a request
 is first refused by the budget (100%), and when a budget incident stops every
-request. Each is sent at most once per month and threshold (`budget_notices`): the
+request. Each share is sent at most once per month, and each incident at most once,
+keyed by its settlement (`budget_notices`, threshold `incident:<settlement id>`; when
+several are open, the oldest unresolved one first; the id never appears in the mail
+or in `dev.py costs`). A reservation refused while an incident opened after the
+request's own check is answered as the incident (503), not as the budget (429). The
 row is claimed before sending and marked sent afterwards, so concurrent requests
 cannot send it twice, and a failed send is retried on a later occasion. Mail is sent
 after the response; a failure or a missing mail configuration never fails or delays a
@@ -364,12 +371,20 @@ calls, the device (token hash), the request and settlement times (UTC millisecon
 and the cache-write tokens where the provider reports them (stored apart; they stay
 priced inside input). Noncached input is provisionally priced at the higher cache-write tariff
 until its actual billing breakdown is confirmed: this ledger is conservative and
-is not an invoice. Failures whose billing is unknown (no response, an unreadable, refused,
-incomplete or invalid answer) and absent usage are retained at the reserved amount. A call the
-provider answered with an HTTP error, or one the budget hold stopped before it was sent, made no
-billable generation and is settled at USD 0; a request is never settled below the calls that
-completed before such a failure (their observed cost, or the reservation when they reported no
-usage). A zero settlement still records the model, prompt version, device and times.
+is not an invoice. Failures whose billing is unknown (no response, a gateway's error or timeout,
+an unreadable, refused, incomplete or invalid answer) and absent usage are retained at the reserved
+amount. A call the provider refused before generating, or one the budget hold stopped before it was
+sent, made no billable generation and is settled at USD 0. A refusal is any HTTP 4xx except 408, or
+a 500, 503 or 529 whose body is the provider's own JSON error object (`{"error": {...}}`, also inside
+Anthropic's `{"type": "error", ...}`; only that such an object was read is kept, never its message).
+408, 502, 504, Cloudflare's 520–524, redirects and a 5xx without that object can come from a
+gateway while the provider's origin still generated and billed, so they keep the worst case. A
+request is never settled below the calls that completed before such a failure (their observed
+cost, or the reservation when they reported no usage). A zero settlement still records the model,
+prompt version, device and times. A failure response for which no model call was billed (the
+refusal of an open incident before or during the request, before its first call, and a zero
+settlement) carries `"billed": false`; a response after which a call may have been billed carries
+no such field.
 Unsettled reservations continue counting after interruption and require reconciliation
 with provider billing; do not routinely delete them to restore quota. D1 migration
 `0002_usage_integrity.sql` adds request idempotency and usage evidence;

@@ -1,7 +1,9 @@
 /**
  * Owner notices about the month's proposal spending (docs/drafts/cost-controls/plan.md §6.3):
- * 50% and 80% of MONTHLY_BUDGET_USD, the first request refused by the budget (100%), and a
- * budget incident. Each is sent at most once per month and threshold.
+ * 50% and 80% of MONTHLY_BUDGET_USD, the first request refused by the budget (100%), and each
+ * budget incident. The shares are sent at most once per month; an incident at most once, keyed by its
+ * settlement (`incident:<settlement id>`, under that settlement's month), so a second incident in the
+ * same month is told too.
  *
  * The mail holds only the month, the spent and held amounts, the budget and what happens
  * next: never research content, device hashes or users' addresses. Sending runs after the
@@ -53,20 +55,31 @@ export function noticeMessage(threshold: NoticeThreshold, month: string, spent: 
   };
 }
 
-/** Sends one notice unless it was already sent (or is being sent) this month; true when this call sent it. */
-export async function sendNotice(ctx: NoticeContext, threshold: NoticeThreshold): Promise<boolean> {
+/**
+ * Sends one notice unless it was already sent (or is being sent) under its key; true when this call sent it.
+ * The key's month is the current month, or for an incident the month of its settlement. The figures are always
+ * the current month's.
+ */
+export async function sendNotice(ctx: NoticeContext, threshold: NoticeThreshold, keyMonth = ctx.month): Promise<boolean> {
   if (!ctx.mailer || !ctx.owner) return false;
-  if (!(await ctx.store.claimNotice(ctx.month, threshold, ctx.now, NOTICE_STALE_MS))) return false;
+  if (!(await ctx.store.claimNotice(keyMonth, threshold, ctx.now, NOTICE_STALE_MS))) return false;
   try {
     const { spent, held } = await ctx.store.monthUsage(ctx.month);
     await ctx.mailer.send({ to: ctx.owner, ...noticeMessage(threshold, ctx.month, spent, held, ctx.budget) });
   } catch {
     // Left unsent: the next occasion claims it again. Fixed text only.
-    await ctx.store.releaseNotice(ctx.month, threshold).catch(() => undefined);
+    await ctx.store.releaseNotice(keyMonth, threshold).catch(() => undefined);
     return false;
   }
-  await ctx.store.noticeSent(ctx.month, threshold, ctx.now);
+  await ctx.store.noticeSent(keyMonth, threshold, ctx.now);
   return true;
+}
+
+/** The notice of the oldest open budget incident, once per incident; false when none is open or it was sent. */
+export async function sendIncidentNotice(ctx: NoticeContext): Promise<boolean> {
+  if (!ctx.mailer || !ctx.owner) return false;
+  const incident = await ctx.store.oldestOpenIncident();
+  return incident ? sendNotice(ctx, `incident:${incident.id}`, incident.month) : false;
 }
 
 /** After a settlement: the shares reached by settled plus held spend, and an open incident. */
@@ -76,5 +89,5 @@ export async function noticesAfterSettlement(ctx: NoticeContext): Promise<void> 
   for (const [threshold, share] of NOTICE_SHARES) {
     if (spent + held >= share * ctx.budget) await sendNotice(ctx, threshold);
   }
-  if (await ctx.store.budgetBlocked()) await sendNotice(ctx, "incident");
+  await sendIncidentNotice(ctx);
 }

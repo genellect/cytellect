@@ -369,6 +369,43 @@ def test_sanitized_service_diagnostics_are_distinct_and_never_echo_raw_body(tmp_
     assert "private" not in response.text and len(calls) == 1
 
 
+@pytest.mark.parametrize(("status", "failure", "unbilled"), [
+    # The relay says no model call was billed: resent without the paid-retry confirmation.
+    (503, {"code": "budget_reconciliation_required", "billed": False}, True),
+    (503, {"code": "model_unavailable", "provider_http_status": 400, "billed": False}, True),
+    (502, {"code": "model_output_invalid", "billed": False}, True),
+    # An older relay, or anything but exactly false, keeps the conservative handling.
+    (503, {"code": "budget_reconciliation_required"}, False),
+    (503, {"code": "model_unavailable", "provider_http_status": 504}, False),
+    (503, {"code": "model_unavailable", "billed": "false"}, False),
+    (503, {"code": "model_unavailable", "billed": 0}, False),
+    (503, {"code": "model_unavailable", "billed": True}, False),
+])
+def test_a_failure_the_relay_says_was_not_billed_is_resent_without_confirmation(tmp_path, monkeypatch, status, failure, unbilled):
+    def fail(request):
+        raise urllib.error.HTTPError(request.full_url, status, "error", {}, io.BytesIO(json.dumps(failure).encode()))
+    client, wid, calls = configured(tmp_path, monkeypatch, fail)
+    first = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json={"goal": "x", "transmission_confirmed": True}, headers=HEADERS)
+    assert first.status_code == status
+    again = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json={"goal": "x", "transmission_confirmed": True}, headers=HEADERS)
+    if unbilled:
+        assert again.status_code == status and len(calls) == 2
+    else:
+        assert (again.status_code, again.json()["detail"]) == (409, "proposal_explicit_retry_required") and len(calls) == 1
+
+
+def test_post_to_service_reads_billed_false_only_from_the_relay(monkeypatch):
+    settings = type("Service", (), {"proposal_url": "https://proposal.example", "proposal_token": "t", "proposal_timeout_seconds": 1})()
+    for body, charged in [(b'{"code": "budget_reconciliation_required", "billed": false}', False),
+                          (b'{"code": "budget_reconciliation_required"}', True), (b"<html>billed: false</html>", True)]:
+        def fail(request, timeout, body=body):
+            raise urllib.error.HTTPError(request.full_url, 503, "error", {}, io.BytesIO(body))
+        monkeypatch.setattr(proposals._OPENER, "open", fail)
+        with pytest.raises(proposals.ProposalServiceError) as raised:
+            proposals.post_to_service(settings, "/v1/discussions", {})
+        assert raised.value.may_have_charged is charged
+
+
 @pytest.mark.parametrize("body", [b"<html>private upstream error</html>", b"x" * 2049])
 def test_malformed_or_oversized_service_diagnostics_are_discarded(tmp_path, monkeypatch, body):
     def fail(request):

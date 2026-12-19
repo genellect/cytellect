@@ -149,12 +149,15 @@ export class ModelError extends Error {
   get validatedDraft() { return this.#validatedDraft; }
   readonly providerHttpStatus?: number;
   readonly providerErrorCode?: string;
+  /** The failing response's body was the provider's own JSON error object (`{"error": {...}}`, also inside
+   * `{"type": "error", ...}`), whatever its code. Only this fact is kept, never the message. */
+  readonly providerErrorBody: boolean = false;
   /** Set when a later call of the same request failed: the calls that completed before it, with their summed usage
    * (null when a completed call did not report usage). The relay never settles a failed request below their cost. */
   completed?: { calls: number; usage: ObservedUsage | null };
 
   constructor(readonly code: "model_unavailable" | "model_refused" | "model_output_invalid" | "model_output_incomplete" | "model_usage_exceeded" | "budget_reconciliation_required",
-    diagnostics?: { status: unknown; code: unknown }, readonly observedUsage?: ObservedUsage, validatedDraft?: unknown) {
+    diagnostics?: { status: unknown; code: unknown; errorBody?: boolean }, readonly observedUsage?: ObservedUsage, validatedDraft?: unknown) {
     super(code);
     // Research content must not be serialized by error diagnostics/logging.
     this.#validatedDraft = validatedDraft;
@@ -163,18 +166,25 @@ export class ModelError extends Error {
     if (typeof diagnostics?.code === "string" && PROVIDER_ERROR_CODES.has(diagnostics.code)) {
       this.providerErrorCode = diagnostics.code;
     }
+    this.providerErrorBody = diagnostics?.errorBody === true;
   }
 }
 
 /** Never retain provider messages, parameter names, headers or arbitrary error codes. */
 async function providerFailure(response: Response): Promise<ModelError> {
   let code: unknown;
+  let errorBody = false;
   try {
-    const body = await boundedJson(response.body, 16 * 1024) as { error?: { code?: unknown; type?: unknown } } | null;
-    const candidate = body?.error?.code;
-    code = typeof candidate === "string" && PROVIDER_ERROR_CODES.has(candidate) ? candidate : body?.error?.type;
+    const body = await boundedJson(response.body, 16 * 1024) as { error?: { code?: unknown; type?: unknown; message?: unknown } } | null;
+    const error = body?.error;
+    // The provider's own error object (OpenAI and Anthropic both send one), as opposed to a gateway's page or an
+    // empty body: an object under `error` with a string type, code or message.
+    errorBody = typeof error === "object" && error !== null && !Array.isArray(error)
+      && [error.type, error.code, error.message].some((value) => typeof value === "string");
+    const candidate = error?.code;
+    code = typeof candidate === "string" && PROVIDER_ERROR_CODES.has(candidate) ? candidate : error?.type;
   } catch { /* HTTP status remains useful for malformed, oversized or interrupted errors. */ }
-  return new ModelError("model_unavailable", { status: response.status, code });
+  return new ModelError("model_unavailable", { status: response.status, code, errorBody });
 }
 
 function userContent(context: unknown, previews: Preview[], repair?: string) {

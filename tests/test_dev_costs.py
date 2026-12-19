@@ -25,6 +25,7 @@ TOKEN = "cf-secret-value"
 MONTH = "2026-12"
 DEVICE = "a" * 64
 OTHER_DEVICE = "b" * 64
+INCIDENT = "c0ffee00-1234-4abc-8def-0123456789ab"
 USER = "researcher@example.org"
 OWNER = "owner@example.org"
 MIGRATIONS = sorted((ROOT / "services/proposal-worker/migrations").glob("*.sql"))
@@ -52,6 +53,7 @@ def ledger_database(migrations: list[Path]) -> sqlite3.Connection:
     if current:
         db.execute("INSERT INTO budget_notices (month, threshold, attempted_at, sent_at) VALUES (?, '50', 1, 2)", (MONTH,))
         db.execute("INSERT INTO budget_notices (month, threshold, attempted_at, sent_at) VALUES (?, '80', 1, NULL)", (MONTH,))
+        db.execute("INSERT INTO budget_notices (month, threshold, attempted_at, sent_at) VALUES (?, ?, 1, 2)", (MONTH, f"incident:{INCIDENT}"))
     return db
 
 
@@ -145,7 +147,7 @@ def run_costs(capsys, *extra: str) -> str:
 
 
 def assert_private(output: str) -> None:
-    for private in (DEVICE[:8], OTHER_DEVICE[:8], USER, OWNER, "noreply@", "private-audience-tag", "ACCESS_AUD",
+    for private in (DEVICE[:8], OTHER_DEVICE[:8], INCIDENT[:8], USER, OWNER, "noreply@", "private-audience-tag", "ACCESS_AUD",
                     "OWNER_EMAIL", "MAIL_FROM", "example.invalid", TOKEN):
         assert private not in output
 
@@ -159,7 +161,7 @@ def test_costs_prints_the_month_in_aggregate_only(owner, capsys):
     assert "usage unknown (worst case): 1 requests, 0 calls, 0.35 USD" in output
     assert "outstanding reservations: 1, 0.35 USD" in output
     assert "unresolved budget incidents: 0" in output
-    assert "owner notices this month: 50% sent, 80% not sent yet" in output
+    assert "owner notices this month: 50% sent, 80% not sent yet, incident sent" in output
     # 0.35 of 0.47 on the busier device; 0.05 of 0.47 for the one user.
     assert "devices with spend: 2, highest share of the month: 74.5%" in output
     assert "users with spend: 1, highest share of the month: 10.6%" in output
@@ -185,7 +187,10 @@ def test_costs_json_is_valid_and_private(owner, capsys):
         output = run_costs(capsys, "--json")
     report = json.loads(output)
     assert report["ledger"]["settled_requests"] == 4
-    assert report["ledger"]["notices"] == [{"threshold": "50", "sent": True}, {"threshold": "80", "sent": False}]
+    # An incident's notice is reported by its kind only, never by its settlement's id.
+    assert report["ledger"]["notices"] == [{"threshold": "50", "sent": True}, {"threshold": "80", "sent": False},
+                                           {"threshold": "incident", "sent": True}]
+    assert INCIDENT not in output
     assert set(report["limits"]) <= set(dev.COST_VARIABLES)
     assert report["cloudflare"]["relay_d1_rows"] == {"read": 260_000, "written": 2_500}
     assert_private(output)

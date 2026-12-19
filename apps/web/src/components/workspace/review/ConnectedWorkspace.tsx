@@ -14,6 +14,7 @@ import {rowVariants,type ThemeRow} from "@/lib/workspace/research-themes";
 import {primaryOutcome,samePrimary,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
 import type {ChannelAssignment,MeasurementRow,GfpGateResult,Recipe,SavedResult,RevisionRecord} from "@/lib/workspace/api-adapter";
 import {AI_LIMIT_CODES,API_CONFIGURED,ApiError,errorCodeMessage,errorMessage,request} from "@/lib/api";
+import {afterAiRequest} from "@/lib/cloud-account";
 import {activateShowcase,closestExample,isShowcaseNotice,loadShowcaseExtras,type ProposalExample,type RecordedStatistic,type ShowcaseDataset,type ShowcaseScene} from "@/lib/showcase";
 import {droppedFiles} from "@/lib/workspace/dropped-files";
 import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
@@ -107,7 +108,7 @@ function WorkspaceRoute(){
 }
 
 function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoStep}){
-  const aiAccess=useAi();
+  const aiAccess=useAi(),cloud=useCloudAccount();
   const data=r.data;const fields=useMemo(()=>data?.fields||[],[data]);
   const showcase=useShowcaseUi(),demo=showcase.enabled;
   const intro=useSceneIntro(demo?showcase.scene?.id:undefined);
@@ -404,7 +405,8 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
     // reached the API, or one waiting for the resend confirmation, keeps what was typed.
     const known=new Set(r.messages.map(item=>item.id));
     const kept=()=>{if(r.getSnapshot().messages.some(item=>!known.has(item.id)||item.id===message))setInstruction(current=>current===value?"":current);};
-    await act(()=>r.requestProposal(value,field?.id,retry,message).then(kept).catch(error=>{
+    // The account view follows the request, so the AI panel's allowance line is current (CO-08).
+    await act(()=>afterAiRequest(r.requestProposal(value,field?.id,retry,message),cloud).then(kept).catch(error=>{
       if(error instanceof ApiError&&error.code==="proposal_explicit_retry_required"){r.dismissError();setRetryPending({value,message,retry:true,answered:false});return;}
       kept();
       // A request the API recorded as failed says why under its own message, with 「再送」; the banner above is for

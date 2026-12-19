@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {
-  aiAllowanceNotice, AccountRequestError, restartGpuAfterSignIn, accountErrorText, accountLabel, accountNotice, formatDate, gpuNotice, gpuQuotaReached, gpuQuotaText, inferencePhase,
+  afterAiRequest, aiAllowanceNotice, AccountRequestError, restartGpuAfterSignIn, accountErrorText, accountLabel, accountNotice, formatDate, gpuNotice, gpuQuotaReached, gpuQuotaText, inferencePhase,
   followUpdate, pendingNotice, plausibleCode, plausibleEmail, resendWait, safeNotesUrl, updateBannerLine, updateErrorDetail, updateLaterHides, updateNotice,
   updateRefusal, updateSignature, usageText, UPDATE_LATER_KEY, UPDATE_RECONNECT_LIMIT, type Account,
 } from "./cloud-account";
@@ -312,5 +312,41 @@ describe("AI allowance notice (CO-08)", () => {
     expect(at(4.5, 5, "revoked")).toBeNull();
     expect(aiAllowanceNotice({state: "allowed"})).toBeNull();
     expect(aiAllowanceNotice(null)).toBeNull();
+  });
+});
+
+describe("account view after an AI request (CO-08)", () => {
+  const signedIn = (refresh = vi.fn(async () => {})) => ({account: {state: "allowed"} as Account, refresh});
+  it("reads the account again once an answered request settles, returning its result unchanged", async () => {
+    const cloud = signedIn();
+    let settle!: (value: string) => void;
+    const pending = afterAiRequest(new Promise<string>(resolve => {settle = resolve;}), cloud);
+    expect(cloud.refresh).not.toHaveBeenCalled();
+    settle("answer");
+    expect(await pending).toBe("answer");
+    expect(cloud.refresh).toHaveBeenCalledTimes(1);
+  });
+  it("reads it again after a failure or a limit's refusal too, and rethrows that error", async () => {
+    const cloud = signedIn(), refused = new Error("proposal_quota_exhausted");
+    await expect(afterAiRequest(Promise.reject(refused), cloud)).rejects.toBe(refused);
+    expect(cloud.refresh).toHaveBeenCalledTimes(1);
+  });
+  it("does not wait for the read, and ignores its failure", async () => {
+    let finish!: () => void;
+    const slow = signedIn(vi.fn(() => new Promise<void>(resolve => {finish = resolve;})));
+    expect(await afterAiRequest(Promise.resolve(1), slow)).toBe(1);
+    finish();
+    const failing = signedIn(vi.fn(async () => {throw new Error("offline");}));
+    expect(await afterAiRequest(Promise.resolve(2), failing)).toBe(2);
+    await Promise.resolve();
+    expect(failing.refresh).toHaveBeenCalledTimes(1);
+  });
+  it("reads nothing when not signed in, in the public demo, or outside the account provider", async () => {
+    const refresh = vi.fn(async () => {});
+    await afterAiRequest(Promise.resolve(1), {account: {state: "signed_out"}, refresh});
+    await afterAiRequest(Promise.resolve(1), {account: null, refresh});
+    await afterAiRequest(Promise.resolve(1), null);
+    await afterAiRequest(Promise.resolve(1), undefined);
+    expect(refresh).not.toHaveBeenCalled();
   });
 });

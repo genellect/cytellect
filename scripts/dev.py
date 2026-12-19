@@ -856,10 +856,13 @@ def ledger_report(reader: CloudflareReader, database: str, month: str) -> tuple[
     incidents = rows("SELECT COUNT(*) AS count FROM budget_incidents WHERE resolved_at IS NULL", [], "budget incidents")
     if incidents:
         ledger["open_incidents"] = int(_number(incidents[0].get("count")))
-    notices = rows("SELECT threshold, sent_at IS NOT NULL AS sent FROM budget_notices WHERE month = ? ORDER BY threshold",
+    # An incident's notice is keyed by its settlement ("incident:<id>"); only the kind is reported, never the id.
+    notices = rows("SELECT CASE WHEN threshold LIKE 'incident%' THEN 'incident' ELSE threshold END AS threshold, "
+                   "sent_at IS NOT NULL AS sent FROM budget_notices WHERE month = ? ORDER BY threshold, attempted_at",
                    [month], "owner notices")
     if notices is not None:
-        ledger["notices"] = [{"threshold": str(row.get("threshold")), "sent": bool(row.get("sent"))} for row in notices]
+        ledger["notices"] = [{"threshold": "incident" if str(row.get("threshold")).startswith("incident") else str(row.get("threshold")),
+                              "sent": bool(row.get("sent"))} for row in notices]
     total = _number(ledger.get("ledger_usd"))
     # Aggregates only: never a device hash or an address.
     devices = rows("SELECT COUNT(*) AS count, COALESCE(MAX(usd), 0) AS top FROM (SELECT SUM(spent_usd) AS usd "

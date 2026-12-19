@@ -6,6 +6,8 @@ import {ApiError, errorMessage} from "@/lib/api";
 import type {ApiAdapter, DiscussionView} from "@/lib/workspace/api-adapter";
 import {DISCUSSION_SCOPE, discussionScopeSeen, markDiscussionScopeSeen, rememberedGoal, subscribeAiSettings} from "@/lib/workspace/ai-settings";
 import {AiAvailabilityHint,useAi} from "../AiSettings";
+import {useCloudAccount} from "../CloudAccount";
+import {afterAiRequest} from "@/lib/cloud-account";
 import {GeneratedContentReportLink} from "./GeneratedContentReportLink";
 import styles from "./discussion.module.css";
 
@@ -22,7 +24,7 @@ export function DiscussionPanel({adapter, job, demo, workspace = "", summary}: {
   workspace?: string; summary?: {heading: string; points: string[]}}) {
   const [view, setView] = useState<DiscussionView | null | undefined>(undefined);
   const [previous, setPrevious] = useState<DiscussionView|null>(null);
-  const generation = useRef(0),access=useAi();
+  const generation = useRef(0),access=useAi(),cloud=useCloudAccount();
   const scopeSeen=useSyncExternalStore(subscribeAiSettings,discussionScopeSeen,()=>false);
   const [purpose, setPurpose] = useState(() => rememberedGoal(workspace));
   const [busy, setBusy] = useState(false);
@@ -46,8 +48,9 @@ export function DiscussionPanel({adapter, job, demo, workspace = "", summary}: {
     const ticket=generation.current;
     setBusy(true); setFailure(null);
     try {
-      const result=await adapter.draftDiscussion(job, purpose.trim() ? {purpose: purpose.trim(), stains: []} : {stains: []}, retry,
-        summary ? {heading: summary.heading, points: summary.points} : undefined);
+      // The account view follows the request, so the AI panel's allowance line is current (CO-08).
+      const result=await afterAiRequest(adapter.draftDiscussion(job, purpose.trim() ? {purpose: purpose.trim(), stains: []} : {stains: []}, retry,
+        summary ? {heading: summary.heading, points: summary.points} : undefined), demo ? null : cloud);
       markDiscussionScopeSeen();
       if(ticket===generation.current)setView(result);
     } catch (error) {

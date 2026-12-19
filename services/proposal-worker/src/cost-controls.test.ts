@@ -269,24 +269,86 @@ describe("owner notices", () => {
     expect(await t.count("settlements")).toBe(0);
   });
 
-  it("sends the incident notice once a month when a budget incident stops every request", async () => {
+  it("sends the incident notice once per incident when a budget incident stops every request", async () => {
     const t = await setup();
     const token = await t.legacy();
+    const subject = "Cytellect 解析提案：見積もりを超えた使用を検出し、依頼を止めています";
     t.fetcher.mockImplementation(async () => modelReply({ input_tokens: 1000, output_tokens: 8001 }));
     // The valid draft is still returned, but the over-ceiling usage records an incident.
     expect((await t.call(t.post(token))).status).toBe(200);
     await t.afterResponse();
-    expect(sent(t)).toEqual(["Cytellect 解析提案：見積もりを超えた使用を検出し、依頼を止めています"]);
+    expect(sent(t)).toEqual([subject]);
     const stopped = await t.call(t.post(token));
-    expect([stopped.status, await stopped.json()]).toEqual([503, { code: "budget_reconciliation_required" }]);
+    expect([stopped.status, await stopped.json()]).toEqual([503, { code: "budget_reconciliation_required", billed: false }]);
     await t.afterResponse();
     expect(t.mailer.sent).toHaveLength(1);
-    // The incident persists across months until resolved: the next month is told again.
+    // The same incident persists across months until resolved, and is not told again.
     t.time.now = Date.UTC(2026, 10, 2);
     expect((await t.call(t.post(token))).status).toBe(503);
     await t.afterResponse();
-    expect(t.mailer.sent).toHaveLength(2);
+    expect(t.mailer.sent).toHaveLength(1);
+    // Resolved, then a second incident in the same month: it is told too.
+    await t.db.prepare("UPDATE budget_incidents SET resolved_at = ?").bind(t.time.now).run();
+    expect((await t.call(t.post(token))).status).toBe(200);
+    await t.afterResponse();
+    expect(sent(t)).toEqual([subject, subject]);
     expect(t.mailer.sent[1].text).toContain("2026-11");
+    expect((await t.call(t.post(token))).status).toBe(503);
+    await t.afterResponse();
+    expect(t.mailer.sent).toHaveLength(2);
+    // Each row is keyed by its incident's settlement; the mails themselves name no identifier.
+    const incidents = (await t.db.prepare("SELECT settlement_id AS id, s.month AS month FROM budget_incidents JOIN settlements s ON s.id = settlement_id ORDER BY budget_incidents.rowid").all<{ id: string; month: string }>()).results;
+    expect((await t.db.prepare("SELECT month, threshold FROM budget_notices ORDER BY month").all()).results)
+      .toEqual(incidents.map((incident) => ({ month: incident.month, threshold: `incident:${incident.id}` })));
+    for (const message of t.mailer.sent) for (const incident of incidents) expect(message.text).not.toContain(incident.id);
+  });
+
+  it("tells two incidents open in one month one after the other, oldest first", async () => {
+    const t = await setup();
+    const token = await t.legacy();
+    // Two requests that were in flight together both settled over their ceiling.
+    for (const id of ["first", "second"]) expect(await t.store.reserve(id, MONTH, 0.1, 1, t.time.now)).toBe(true);
+    for (const id of ["first", "second"]) await t.store.settle(id, MONTH, 0.1, undefined, true, t.time.now);
+    expect(await t.count("budget_incidents")).toBe(2);
+    expect((await t.call(t.post(token))).status).toBe(503);
+    await t.afterResponse();
+    expect(t.mailer.sent).toHaveLength(1);
+    expect(await t.db.prepare("SELECT threshold FROM budget_notices").first()).toEqual({ threshold: "incident:first" });
+    expect((await t.call(t.post(token))).status).toBe(503);
+    await t.afterResponse();
+    expect(t.mailer.sent).toHaveLength(1);
+    await t.db.prepare("UPDATE budget_incidents SET resolved_at = 1 WHERE settlement_id = 'first'").run();
+    expect((await t.call(t.post(token))).status).toBe(503);
+    await t.afterResponse();
+    expect(t.mailer.sent).toHaveLength(2);
+    expect(await t.count("budget_notices")).toBe(2);
+  });
+
+  it("refuses a malformed notice key in the ledger", async () => {
+    const t = await setup();
+    for (const threshold of ["incident", "incident:", "90", "Incident:x"]) {
+      await expect(t.db.prepare("INSERT INTO budget_notices (month, threshold) VALUES (?, ?)").bind(MONTH, threshold).run()).rejects.toThrow();
+    }
+  });
+
+  it("answers an incident opened between its check and the reservation as the operator's check, not the budget", async () => {
+    const t = await setup();
+    const token = await t.legacy();
+    // An earlier request recorded an incident; this request's own check ran before it.
+    t.fetcher.mockImplementationOnce(async () => modelReply({ input_tokens: 1000, output_tokens: 8001 }));
+    expect((await t.call(t.post(token))).status).toBe(200);
+    await t.afterResponse();
+    t.mailer.sent = [];
+    await t.db.prepare("DELETE FROM budget_notices").run();
+    const check = vi.spyOn(t.store, "budgetBlocked").mockResolvedValueOnce(false);
+    const raced = await t.call(t.post(token));
+    expect([raced.status, await raced.json()]).toEqual([503, { code: "budget_reconciliation_required", billed: false }]);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(t.fetcher).toHaveBeenCalledTimes(1);
+    await t.afterResponse();
+    // The incident's notice, never the "budget reached" one.
+    expect(sent(t)).toEqual(["Cytellect 解析提案：見積もりを超えた使用を検出し、依頼を止めています"]);
+    expect(await t.count("reservations")).toBe(0);
   });
 
   it("retries a notice whose mail failed, and never fails the request for it", async () => {
@@ -361,14 +423,14 @@ describe("settlement of a failed model call (plan §9)", () => {
     ((await t.db.prepare("SELECT COALESCE(SUM(spent_usd), 0) AS usd FROM usage_months").first<{ usd: number }>())!).usd,
     await t.count("reservations"), await t.count("budget_incidents")];
 
-  it.each([400, 429, 500, 529])("settles a provider's HTTP %i at 0, releases the hold and leaves the allowance", async (status) => {
+  it.each([400, 401, 403, 404, 413, 429, 500, 503, 529])("settles a provider's refusal (HTTP %i with its error object) at 0, releases the hold and leaves the allowance", async (status) => {
     const t = await setup({ ...ENV, DEVICE_PROPOSAL_USD_MONTH: String(WORST + 0.001) });
     const legacy = await t.legacy(), bound = await t.userBound();
     t.fetcher.mockImplementation(providerError(status));
     for (const token of [legacy, legacy, bound]) {
       const response = await t.call(t.post(token));
-      // The response is unchanged: 503 with the allowlisted diagnostics only.
-      expect([response.status, await response.json()]).toEqual([503, { code: "model_unavailable", provider_http_status: status, provider_error_code: "server_error" }]);
+      // 503 with the allowlisted diagnostics only, and that nothing was billed.
+      expect([response.status, await response.json()]).toEqual([503, { code: "model_unavailable", provider_http_status: status, provider_error_code: "server_error", billed: false }]);
     }
     const settled = { spent_usd: 0, model: "gpt-6.1-sol", prompt_version: LEGACY_PROMPT_VERSION, input_tokens: 0, cached_input_tokens: 0,
       output_tokens: 0, calls: 0, ceiling_exceeded: 0, requested_at: t.time.now, created_at: t.time.now };
@@ -382,19 +444,29 @@ describe("settlement of a failed model call (plan §9)", () => {
     expect(await ledger(t)).toEqual([SPENT, 0, 0]);
   });
 
-  it("settles Claude's HTTP error at 0 too", async () => {
+  it("settles Claude's overload refusal (HTTP 529 with its error object) at 0 too", async () => {
     const t = await setup({ ...ENV, ANTHROPIC_API_KEY: "test-only", ANTHROPIC_MODEL: "claude-sonnet-5-5",
       ANTHROPIC_PRICE_INPUT_USD_PER_MTOK: "2", ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK: "10", ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK: "0.1",
       ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK: "2.5" });
     t.fetcher.mockImplementation(async () => Response.json({ type: "error", error: { type: "overloaded_error", message: "private" } }, { status: 529 }));
     const response = await t.call(t.post(await t.legacy(), { context: DISCUSSION_CONTEXT, prompt_version: DISCUSSION_PROMPT_VERSION }, "/v1/discussions"));
-    expect([response.status, await response.json()]).toEqual([503, { code: "model_unavailable", provider_http_status: 529, provider_error_code: "overloaded_error" }]);
+    expect([response.status, await response.json()]).toEqual([503, { code: "model_unavailable", provider_http_status: 529, provider_error_code: "overloaded_error", billed: false }]);
     expect(await t.db.prepare("SELECT spent_usd, model, prompt_version, calls FROM settlements").first())
       .toEqual({ spent_usd: 0, model: "claude-sonnet-5-5", prompt_version: DISCUSSION_PROMPT_VERSION, calls: 0 });
     expect(await ledger(t)).toEqual([0, 0, 0]);
   });
 
   it.each([
+    ["a relay's timeout (HTTP 408)", async () => Response.json({ error: { type: "timeout_error", message: "private" } }, { status: 408 })],
+    ["a gateway's timeout (HTTP 504)", async () => new Response("<html>Gateway Timeout</html>", { status: 504 })],
+    ["a gateway's timeout with an error object (HTTP 504)", async () => Response.json({ error: { type: "timeout_error", message: "private" } }, { status: 504 })],
+    ["a bad gateway (HTTP 502)", async () => Response.json({ error: { type: "api_error", message: "private" } }, { status: 502 })],
+    ["Cloudflare's origin timeout (HTTP 524)", async () => new Response("<html>A timeout occurred</html>", { status: 524 })],
+    ["Cloudflare's 520 with an error object", async () => Response.json({ error: { type: "api_error", message: "private" } }, { status: 520 })],
+    ["a server error with an HTML body (HTTP 500)", async () => new Response("<html>Internal Server Error</html>", { status: 500 })],
+    ["an overload without a body (HTTP 529)", async () => new Response(null, { status: 529 })],
+    ["a 503 whose error is not an object", async () => Response.json({ error: "private" }, { status: 503 })],
+    ["a redirect (HTTP 302)", async () => new Response(null, { status: 302, headers: { location: "https://elsewhere.example/" } })],
     ["a timeout", async () => { throw new DOMException("timed out", "TimeoutError"); }],
     ["a network failure", async () => { throw new TypeError("network"); }],
     ["an interrupted body", async () => new Response(new ReadableStream({ start(controller) { controller.error(new DOMException("aborted", "AbortError")); } }))],
@@ -403,18 +475,23 @@ describe("settlement of a failed model call (plan §9)", () => {
   ] as const)("keeps the worst case after %s, where billing is unknown", async (_name, reply) => {
     const t = await setup();
     t.fetcher.mockImplementation(reply);
-    expect((await t.call(t.post(await t.legacy()))).status).toBeGreaterThanOrEqual(502);
+    const response = await t.call(t.post(await t.legacy()));
+    expect(response.status).toBeGreaterThanOrEqual(502);
+    // A response after which a call may have been billed never says it was not.
+    expect(await response.json()).not.toHaveProperty("billed");
     expect(await t.db.prepare("SELECT spent_usd, model FROM settlements").first()).toEqual({ spent_usd: WORST, model: null });
     expect(await ledger(t)).toEqual([WORST, 0, 0]);
   });
 
-  it("never settles below a completed first call when the repair call gets an HTTP error", async () => {
+  it("never settles below a completed first call when the provider refuses the repair call", async () => {
     const t = await setup();
     t.fetcher.mockImplementationOnce(async () => new Response(JSON.stringify({ status: "completed",
       output: [{ type: "message", content: [{ type: "output_text", text: "not JSON" }] }], usage: { input_tokens: 1000, output_tokens: 200 } })))
       .mockImplementationOnce(providerError(500));
     const response = await t.call(t.post(await t.legacy()));
-    expect([response.status, ((await response.json()) as { provider_http_status: number }).provider_http_status]).toEqual([503, 500]);
+    const body = await response.json() as { provider_http_status: number };
+    expect([response.status, body.provider_http_status]).toEqual([503, 500]);
+    expect(body).not.toHaveProperty("billed");
     expect(t.fetcher).toHaveBeenCalledTimes(2);
     expect(await t.db.prepare("SELECT spent_usd, input_tokens, output_tokens, calls FROM settlements").first())
       .toEqual({ spent_usd: SPENT, input_tokens: 1000, output_tokens: 200, calls: 1 });
@@ -436,14 +513,16 @@ describe("settlement of a failed model call (plan §9)", () => {
     // The handler's own check passes; the hold appears before the first outbound call.
     vi.spyOn(t.store, "budgetBlocked").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const first = await t.call(t.post(token));
-    expect([first.status, await first.json()]).toEqual([503, { code: "budget_reconciliation_required" }]);
+    expect([first.status, await first.json()]).toEqual([503, { code: "budget_reconciliation_required", billed: false }]);
     expect(t.fetcher).not.toHaveBeenCalled();
     expect(await t.db.prepare("SELECT spent_usd, calls FROM settlements").first()).toEqual({ spent_usd: 0, calls: 0 });
     // Before the repair call: handler check, first call, then the hold.
     vi.spyOn(t.store, "budgetBlocked").mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     t.fetcher.mockImplementationOnce(async () => new Response(JSON.stringify({ status: "completed",
       output: [{ type: "message", content: [{ type: "output_text", text: "not JSON" }] }], usage: { input_tokens: 1000, output_tokens: 200 } })));
-    expect((await t.call(t.post(token))).status).toBe(503);
+    const repair = await t.call(t.post(token));
+    // The first call was billed: the refusal does not say otherwise.
+    expect([repair.status, await repair.json()]).toEqual([503, { code: "budget_reconciliation_required" }]);
     expect(t.fetcher).toHaveBeenCalledTimes(1);
     expect((await t.db.prepare("SELECT spent_usd, calls FROM settlements ORDER BY spent_usd").all()).results)
       .toEqual([{ spent_usd: 0, calls: 0 }, { spent_usd: SPENT, calls: 1 }]);

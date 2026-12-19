@@ -17,7 +17,7 @@ import { D1AuthStore } from "./auth-store";
 import { accessOwner, adminAccess, adminOriginRefusal, DEFAULT_LIMITS, handleCloud, isCloudPath, legacyRedeemRefusal, lookupDevice, nonNegative, normalizeEmail, type CloudEnv } from "./cloud";
 import { bearer, equal, json, month, nextMonth, readObject, sha256, token } from "./http";
 import { configuredMailer, type Mailer } from "./mail";
-import { noticesAfterSettlement, sendNotice, type NoticeContext } from "./budget-notices";
+import { noticesAfterSettlement, sendIncidentNotice, sendNotice, type NoticeContext } from "./budget-notices";
 
 export interface Env extends CloudEnv {
   DB: D1Database;
@@ -98,6 +98,9 @@ interface Config {
 }
 
 const failure = (status: number, code: string) => json(status, { code });
+/** A refusal or failure for which no model call was billed says so (`billed: false`), so the local API resends it
+ * without the paid-retry confirmation. A response after which a call may have been billed carries no such field. */
+const unbilledFailure = (status: number, code: string) => json(status, { code, billed: false });
 
 export const DEFAULT_HOURLY_REQUESTS = 60;
 
@@ -218,25 +221,41 @@ export function discussionWorstCaseUsd(config: Config, context: unknown): number
   return perCall * 2;
 }
 
+/** Gateway answers (408, 502, 504, Cloudflare's 52x) and redirects can arrive while the provider's origin still
+ * generated and billed; only these prove the provider refused the request before generation. */
+const PROVIDER_REFUSALS_WITH_BODY = new Set([500, 503, 529]);
+
+/** The failing call was refused by the provider before it generated anything (plan §9): any 4xx but 408, or a
+ * 500, 503 or 529 whose body is the provider's own JSON error object. */
+export function refusedBeforeGeneration(error: ModelError): boolean {
+  const status = error.providerHttpStatus;
+  if (status === undefined) return false;
+  if (status >= 400 && status <= 499) return status !== 408;
+  return PROVIDER_REFUSALS_WITH_BODY.has(status) && error.providerErrorBody;
+}
+
 /**
  * What a failed request is settled at (docs/drafts/cost-controls/plan.md §9; the owner's decision of 2026-12-19).
  * - Usage observed beyond the ceiling: the larger of the reservation and that usage (a budget incident).
- * - The provider answered the failing call with an HTTP error, or the budget hold stopped it before it was sent:
- *   that call generated nothing billable. The request is settled at the calls that completed before it: 0 when
- *   there were none, their observed cost when they reported usage, and the reservation when one did not.
- * - Anything else (no response, an unreadable one, a refused, incomplete or invalid answer, an unexpected error):
- *   whether and how much was billed is unknown, so the reservation stands.
- * `usage` is what the settlement row records; a zero settlement records zero tokens and calls.
+ * - The provider refused the failing call before generating (refusedBeforeGeneration), or the budget hold stopped
+ *   it before it was sent: that call generated nothing billable. The request is settled at the calls that
+ *   completed before it: 0 when there were none, their observed cost when they reported usage, and the
+ *   reservation when one did not.
+ * - Anything else (no response, a gateway's error or timeout, a 5xx without the provider's error object, an
+ *   unreadable answer, a refused, incomplete or invalid answer, an unexpected error): whether and how much was
+ *   billed is unknown, so the reservation stands.
+ * `usage` is what the settlement row records; a zero settlement records zero tokens and calls. `billed` is false
+ * only when no model call of the request can have been billed (the zero settlement).
  */
 export function failedSettlement(error: unknown, reserved: number,
-  config: Pick<ProviderConfig, "provider" | "priceCacheWrite" | "priceCachedIn" | "priceOut">): { spent: number; usage?: ObservedUsage } {
-  if (!(error instanceof ModelError)) return { spent: reserved };
+  config: Pick<ProviderConfig, "provider" | "priceCacheWrite" | "priceCachedIn" | "priceOut">): { spent: number; usage?: ObservedUsage; billed: boolean } {
+  if (!(error instanceof ModelError)) return { spent: reserved, billed: true };
   const cost = (usage: ObservedUsage) => observedCost(usage, config.priceCacheWrite, config.priceCachedIn, config.priceOut,
     config.provider === "openai");
-  if (error.observedUsage) return { spent: Math.max(reserved, cost(error.observedUsage)), usage: error.observedUsage };
-  if (error.providerHttpStatus === undefined && error.code !== "budget_reconciliation_required") return { spent: reserved };
-  if (!error.completed) return { spent: 0, usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, calls: 0 } };
-  return error.completed.usage ? { spent: cost(error.completed.usage), usage: error.completed.usage } : { spent: reserved };
+  if (error.observedUsage) return { spent: Math.max(reserved, cost(error.observedUsage)), usage: error.observedUsage, billed: true };
+  if (!refusedBeforeGeneration(error) && error.code !== "budget_reconciliation_required") return { spent: reserved, billed: true };
+  if (!error.completed) return { spent: 0, usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, calls: 0 }, billed: false };
+  return error.completed.usage ? { spent: cost(error.completed.usage), usage: error.completed.usage, billed: true } : { spent: reserved, billed: true };
 }
 
 export interface HandleOptions {
@@ -334,9 +353,9 @@ export async function handle(request: Request, env: Env, store: Store, options: 
     const config = readConfig(env);
     if (!config) return failure(503, "proposal_service_disabled");
     if (await store.budgetBlocked()) {
-      // An incident stops every request until resolved: also an occasion for its notice (once per month).
-      notify(config.budget, (ctx) => sendNotice(ctx, "incident"));
-      return failure(503, "budget_reconciliation_required");
+      // An incident stops every request until resolved: also an occasion for its notice (once per incident).
+      notify(config.budget, sendIncidentNotice);
+      return unbilledFailure(503, "budget_reconciliation_required");
     }
     const body = await readJson(request);
     const discussed = discussion && body ? checkDiscussionRequest(body) : null;
@@ -371,6 +390,11 @@ export async function handle(request: Request, env: Env, store: Store, options: 
       : await store.reserveForDevice(reservation, period, amount, config.budget, now, deviceHash, config.deviceUsd);
     if (admitted === "user" || admitted === "device") return json(429, { code: "quota_exceeded", resets_at: nextMonth(now) });
     if (admitted === "budget") {
+      // The hold also fails when a budget incident opened after the check above: that is not a reached budget.
+      if (await store.budgetBlocked()) {
+        notify(config.budget, sendIncidentNotice);
+        return unbilledFailure(503, "budget_reconciliation_required");
+      }
       notify(config.budget, (ctx) => sendNotice(ctx, "100"));
       return json(429, { code: "monthly_budget_exhausted", resets_at: nextMonth(now) });
     }
@@ -392,9 +416,9 @@ export async function handle(request: Request, env: Env, store: Store, options: 
       notify(config.budget, noticesAfterSettlement);
       return json(200, { draft: result.draft, model: modelConfig.model, prompt_version: promptVersion });
     } catch (error) {
-      // A provider's HTTP error is settled at the calls completed before it (0 for none); billing that is
-      // unknown (no response, an unreadable or unusable answer) stays at the reserved amount.
-      const { spent, usage } = failedSettlement(error, amount, modelConfig);
+      // A provider's refusal before generation is settled at the calls completed before it (0 for none); billing
+      // that is unknown (no response, a gateway's error, an unreadable or unusable answer) stays at the reserved amount.
+      const { spent, usage, billed } = failedSettlement(error, amount, modelConfig);
       await store.settle(reservation, period, spent, usage ? { ...usage, model: modelConfig.model, promptVersion } : undefined,
         error instanceof ModelError && error.code === "model_usage_exceeded", options.now?.() ?? Date.now());
       notify(config.budget, noticesAfterSettlement);
@@ -407,9 +431,11 @@ export async function handle(request: Request, env: Env, store: Store, options: 
         return json(503, { code,
           ...(error.providerHttpStatus === undefined ? {} : { provider_http_status: error.providerHttpStatus }),
           ...(error.providerErrorCode === undefined ? {} : { provider_error_code: error.providerErrorCode }),
+          ...(billed ? {} : { billed: false }),
         });
       }
-      return failure(code === "model_unavailable" || code === "budget_reconciliation_required" ? 503 : 502, code);
+      const status = code === "model_unavailable" || code === "budget_reconciliation_required" ? 503 : 502;
+      return billed ? failure(status, code) : unbilledFailure(status, code);
     }
   }
   return failure(404, "not_found");

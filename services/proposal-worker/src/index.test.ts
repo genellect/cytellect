@@ -65,7 +65,7 @@ describe("proposal service", () => {
     expect(response.status).toBe(503);
     const body = await response.json();
     expect(body).toEqual({ code: "model_unavailable", provider_http_status: 400,
-      ...(providerCode === "private-unknown-code" ? {} : { provider_error_code: providerCode }) });
+      ...(providerCode === "private-unknown-code" ? {} : { provider_error_code: providerCode }), billed: false });
     expect(JSON.stringify(body)).not.toContain("private");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
@@ -281,7 +281,7 @@ describe("proposal service", () => {
       expect([...store.usage.values()][0].inputTokens).toBe(usage.input_tokens);
       const next = await handle(post("/v1/proposals", { context: CONTEXT }, token), ENV, store, { fetcher });
       expect(next.status).toBe(503);
-      expect(await next.json()).toEqual({ code: "budget_reconciliation_required" });
+      expect(await next.json()).toEqual({ code: "budget_reconciliation_required", billed: false });
       expect(fetcher).toHaveBeenCalledTimes(1);
     });
 
