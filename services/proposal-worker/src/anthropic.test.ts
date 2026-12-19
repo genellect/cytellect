@@ -38,10 +38,11 @@ describe("Anthropic request conversion", () => {
 
   it("forces the format only when asked: the schema goes to output_config.format beside the effort, not into the prompt", () => {
     const payload = requestPayload({ ...SETTINGS, reasoningEffort: "low", promptVersion: PROMPT_VERSION }, { goal: "g" }, []);
-    const body = toMessages(payload as never, "forced");
+    const body = toMessages(payload as never, { schema: { type: "object" } });
     expect(body.system).toBe(payload.input[0].content[0].text);
-    expect(body.output_config).toEqual({ effort: "low", format: { type: "json_schema", schema: payload.text.format.schema } });
-    expect(toMessages(payload as never)).toEqual(toMessages(payload as never, "described"));
+    expect(body.output_config).toEqual({ effort: "low", format: { type: "json_schema", schema: { type: "object" } } });
+    expect(toMessages(payload as never)).toEqual(toMessages(payload as never, undefined));
+    expect(toMessages(payload as never).output_config).toEqual({ effort: "low" });
   });
 
   it("rejects an image that is not an inline PNG or JPEG", () => {
@@ -73,6 +74,15 @@ describe("Anthropic proposal request", () => {
       expect(body).toContain("Answer format: reply with exactly one JSON object");
       expect(await sha256(body)).toBe(expected);
     }
+  });
+
+  it("is not retried described after a 400 and reports no answer format", async () => {
+    const fetcher = vi.fn(async () => reply({ type: "error", error: { type: "invalid_request_error", message: "x" } }, 400));
+    const error = await draftProposal({ ...SETTINGS, fetcher: fetcher as unknown as typeof fetch }, {}, []).catch((value: unknown) => value) as ModelError;
+    expect([error.code, error.providerHttpStatus]).toEqual(["model_unavailable", 400]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const result = await draftProposal({ ...SETTINGS, fetcher: vi.fn(async () => message(JSON.stringify(DRAFT))) as unknown as typeof fetch }, {}, []);
+    expect(result).not.toHaveProperty("answerFormat");
   });
 });
 

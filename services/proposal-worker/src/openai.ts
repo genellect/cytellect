@@ -2,7 +2,7 @@
  * routed to Claude, the Anthropic Messages API (anthropic.ts). Prompts are built once, in Responses form. */
 import contract from "./contract.json";
 import { boundedJson, matchesSchema } from "./schema";
-import { answerJson, messagesText, normalizedUsage, postMessages, readMessages, type AnswerFormatMode, type ResponsesPayload } from "./anthropic";
+import { answerJson, messagesText, normalizedUsage, postMessages, readMessages, type ForcedFormat, type ResponsesPayload } from "./anthropic";
 
 export const PROMPT_VERSION = "2026-10-09.1";
 /** The redesigned assistant (docs/drafts/llm-assistant/plan.md): PROMPT_VERSION's rules and schema, plus the
@@ -137,10 +137,10 @@ export interface ModelSettings {
   fetcher?: typeof fetch;
   /** Rechecked before initial and repair calls; already sent requests cannot be recalled. */
   beforeCall?: () => Promise<void>;
-  /** Claude only: force the payload's schema as the answer's format with structured outputs instead of describing
-   * it in the system prompt (anthropic.ts). Set by result discussions (2026-12-19); OpenAI requests already carry
-   * a strict json_schema format and do not read it. */
-  forceAnswerFormat?: boolean;
+  /** Claude only: force this schema as the answer's format with structured outputs instead of describing the
+   * payload's schema in the system prompt (anthropic.ts). Set by result discussions (2026-12-19); OpenAI requests
+   * already carry a strict json_schema format and do not read it. */
+  forcedFormat?: ForcedFormat;
 }
 
 export interface Preview { channel: string; png_base64: string }
@@ -151,6 +151,8 @@ export interface ModelResult { draft: unknown; inputTokens: number; outputTokens
  * the model's text. `unreadable_body`: the provider's 200 body could not be read or parsed; `no_text`: the answer
  * has no text block; `not_json`: its text is not JSON; `schema`: the JSON misses the schema. */
 export type OutputFailure = "unreadable_body" | "no_text" | "not_json" | "schema";
+/** How the answer's format reached Claude on a route that forces it (the `Cytellect-Answer-Format` header). */
+export type AnswerFormat = "forced" | "described_fallback";
 const OUTPUT_FAILURES = new Set<string>(["unreadable_body", "no_text", "not_json", "schema"]);
 
 /** How a drafting call went, for the response's diagnostic headers. `correction`: why a correction was asked
@@ -159,6 +161,9 @@ const OUTPUT_FAILURES = new Set<string>(["unreadable_body", "no_text", "not_json
  * whose counts are then `correctionAfter`) or the first one was kept (`kept_first`). */
 export interface CallResult extends ModelResult {
   calls: number;
+  /** Set only where the format is forced on Claude: `forced`, or `described_fallback` when the provider rejected the
+   * forced request with HTTP 400 and the format was described from then on. */
+  answerFormat?: AnswerFormat;
   correction?: string;
   correctionResult?: "applied" | "applied_still_off" | "kept_first";
   correctionAfter?: string;
@@ -205,10 +210,11 @@ export class ModelError extends Error {
   /** For model_output_invalid: why the last answer was unusable, and how many calls were made. */
   readonly outputFailure?: OutputFailure;
   readonly modelCalls?: 1 | 2;
+  readonly answerFormat?: AnswerFormat;
 
   constructor(readonly code: "model_unavailable" | "model_refused" | "model_output_invalid" | "model_output_incomplete" | "model_usage_exceeded" | "budget_reconciliation_required",
     diagnostics?: { status: unknown; code: unknown }, readonly observedUsage?: ObservedUsage, validatedDraft?: unknown,
-    output?: { failure?: unknown; calls?: unknown }) {
+    output?: { failure?: unknown; calls?: unknown; answerFormat?: AnswerFormat }) {
     super(code);
     // Research content must not be serialized by error diagnostics/logging.
     this.#validatedDraft = validatedDraft;
@@ -219,6 +225,7 @@ export class ModelError extends Error {
     }
     if (typeof output?.failure === "string" && OUTPUT_FAILURES.has(output.failure)) this.outputFailure = output.failure as OutputFailure;
     if (output?.calls === 1 || output?.calls === 2) this.modelCalls = output.calls;
+    if (output?.answerFormat === "forced" || output?.answerFormat === "described_fallback") this.answerFormat = output.answerFormat;
   }
 }
 
@@ -434,24 +441,38 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
     failure = reason;
     if (call === 1) correction = reason;
   };
+  // The format forced on Claude, until the provider rejects it (HTTP 400): from then on it is described.
+  const anthropic = settings.provider === "anthropic";
+  let forced = anthropic ? settings.forcedFormat : undefined;
+  let answerFormat: AnswerFormat | undefined = forced ? "forced" : undefined;
+  const withFormat = (result: CallResult): CallResult => answerFormat ? { ...result, answerFormat } : result;
   // A valid draft that missed the form, kept while its correction is asked for.
   let received: unknown;
-  const kept = (): CallResult => ({ draft: received, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: 2,
-    correction, correctionResult: "kept_first" });
+  const kept = (): CallResult => withFormat({ draft: received, inputTokens, outputTokens, cachedInputTokens, usageComplete,
+    calls: 2, correction, correctionResult: "kept_first" });
   for (let call = 1; call <= 2; call += 1) {
     await settings.beforeCall?.();
     let reply: Reply;
     try {
-      reply = settings.provider === "anthropic"
-        ? await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload,
-          settings.forceAnswerFormat ? "forced" : "described")
-        : await openaiReply(fetcher, settings.apiKey, payload(repair));
+      try {
+        reply = anthropic
+          ? await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload, forced)
+          : await openaiReply(fetcher, settings.apiKey, payload(repair));
+      } catch (error) {
+        // A forced format the provider rejects before generating (HTTP 400: an unsupported model or schema) would fail
+        // every request: the same call is sent once more with the format described, as for proposals. No usage.
+        if (!(forced && error instanceof ModelError && error.code === "model_unavailable" && error.providerHttpStatus === 400)) throw error;
+        forced = undefined;
+        answerFormat = "described_fallback";
+        await settings.beforeCall?.();
+        reply = await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload, undefined);
+      }
     } catch (error) {
       // The correction could not be had: the paid draft is returned, its correction's usage unknown.
       if (received === undefined) {
         // An unreadable body is reported with the number of calls made.
         if (error instanceof ModelError && error.code === "model_output_invalid") {
-          throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: error.outputFailure, calls: call });
+          throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: error.outputFailure, calls: call, answerFormat });
         }
         throw error;
       }
@@ -494,7 +515,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
       const missed = form ? form.issue(draft) : null;
       if (call === 2 || !missed) {
         // The corrected answer is returned whatever its form; whether it has the form is reported, not enforced.
-        const result: CallResult = { draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call };
+        const result: CallResult = withFormat({ draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call });
         if (correction === undefined) return result;
         return { ...result, correction, ...(missed
           ? { correctionResult: "applied_still_off", correctionAfter: formCounts(form!.counts(draft)) }
@@ -509,7 +530,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
     unusable("schema", call);
     repair = "output did not satisfy the registered schema";
   }
-  throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure, calls: 2 });
+  throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure, calls: 2, answerFormat });
 }
 
 interface Reply {
@@ -555,10 +576,10 @@ async function openaiReply(fetcher: typeof fetch, apiKey: string, payload: unkno
 }
 
 async function anthropicReply(fetcher: typeof fetch, apiKey: string, payload: ResponsesPayload,
-  format: AnswerFormatMode): Promise<Reply> {
+  forcedFormat: ForcedFormat | undefined): Promise<Reply> {
   let response: Response;
   try {
-    response = await postMessages(fetcher, apiKey, payload, format);
+    response = await postMessages(fetcher, apiKey, payload, forcedFormat);
   } catch {
     throw new ModelError("model_unavailable");
   }

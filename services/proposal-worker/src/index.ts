@@ -92,18 +92,21 @@ interface Config {
 const failure = (status: number, code: string, headers?: Record<string, string>) => json(status, { code }, headers);
 
 /** Diagnostic headers of a drafting call (docs/proposal-service.md): how many model calls were made, why a correction
- * was asked and whether its answer was returned. Codes and counts only; the bodies stay as installed clients read them. */
+ * was asked and whether its answer was returned, and, where the format is forced on Claude, how it reached the model. Codes and counts only; the bodies stay as installed clients read them. */
 function callHeaders(result: CallResult): Record<string, string> {
   return { "Cytellect-Model-Calls": String(result.calls),
     ...(result.correction === undefined ? {} : { "Cytellect-Correction": result.correction }),
     ...(result.correctionResult === undefined ? {} : { "Cytellect-Correction-Result": result.correctionResult }),
-    ...(result.correctionAfter === undefined ? {} : { "Cytellect-Correction-After": result.correctionAfter }) };
+    ...(result.correctionAfter === undefined ? {} : { "Cytellect-Correction-After": result.correctionAfter }),
+    ...(result.answerFormat === undefined ? {} : { "Cytellect-Answer-Format": result.answerFormat }) };
 }
 
-/** Why the last answer of a model_output_invalid failure was unusable, and the calls made. */
+/** Why the last answer of a model_output_invalid failure was unusable, the calls made and, where the format is forced on
+ * Claude, how it reached the model. */
 function failureHeaders(error: ModelError): Record<string, string> {
   return { ...(error.modelCalls === undefined ? {} : { "Cytellect-Model-Calls": String(error.modelCalls) }),
-    ...(error.outputFailure === undefined ? {} : { "Cytellect-Failure": error.outputFailure }) };
+    ...(error.outputFailure === undefined ? {} : { "Cytellect-Failure": error.outputFailure }),
+    ...(error.answerFormat === undefined ? {} : { "Cytellect-Answer-Format": error.answerFormat }) };
 }
 
 function positive(value: string | undefined): number | null {

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { handle, type Env } from "./index";
 import { DISCUSSION_LEGACY_PROMPT_VERSION, DISCUSSION_LEGACY_SYSTEM_PROMPT, DISCUSSION_PREVIOUS_PROMPT_VERSION,
   DISCUSSION_PREVIOUS_SYSTEM_PROMPT, DISCUSSION_PROMPT_VERSION, DISCUSSION_PROMPT_VERSIONS, DISCUSSION_SYSTEM_PROMPT, discussionFormIssue,
-  discussionPayload, discussionTokenCeiling, draftDiscussion, hasDiscussionShape } from "./discussion";
+  discussionPayload, discussionTokenCeiling, DISCUSSION_FORCED_FORMAT, DISCUSSION_HEADING_ORDER, draftDiscussion, hasDiscussionShape,
+  orderedDiscussionSchema } from "./discussion";
 import { MemoryStore } from "./store";
 import contract from "./contract.json";
 import { draftProposal, PROMPT_VERSION } from "./openai";
@@ -330,10 +331,11 @@ describe("result discussion diagnostic headers", () => {
     const env = { ...ENV, ...CLAUDE };
     const failed = await discuss([thinkingOnly(), thinkingOnly()], { env });
     expect([failed.status, failed.body, failed.headers]).toEqual([502, { code: "model_output_invalid" },
-      { "cytellect-model-calls": "2", "cytellect-failure": "no_text" }]);
+      { "cytellect-model-calls": "2", "cytellect-failure": "no_text", "cytellect-answer-format": "forced" }]);
     const corrected = await discuss([thinkingOnly(), claudeReply(JSON.stringify(marked))], { env });
     expect(corrected.body).toEqual({ draft: marked, model: "claude-opus-5-5", prompt_version: DISCUSSION_PROMPT_VERSION });
-    expect(corrected.headers).toEqual({ "cytellect-model-calls": "2", "cytellect-correction": "no_text", "cytellect-correction-result": "applied" });
+    expect(corrected.headers).toEqual({ "cytellect-model-calls": "2", "cytellect-correction": "no_text", "cytellect-correction-result": "applied",
+      "cytellect-answer-format": "forced" });
   });
 
   it("asks no form correction of the earlier prompt versions", async () => {
@@ -366,6 +368,9 @@ describe("result discussion format on Claude", () => {
       expect(result).toMatchObject({ draft: SHORT, calls: 1 });
       const sent = sentBody(fetcher, 0);
       expect(sent.output_config).toEqual({ effort: "low", format: { type: "json_schema", schema: contract.discussion_draft_schema } });
+      // Interpretations first, as the researcher reads them; contract.json keeps its sorted keys.
+      expect(Object.keys(sent.output_config.format.schema.properties)).toEqual(["implications", "alternatives", "next_steps"]);
+      expect(sent.output_config.format.schema.required).toEqual(["implications", "alternatives", "next_steps"]);
       // The researcher-facing prompt is unchanged; the prose description of the format is left out.
       expect(sent.system).toBe(SYSTEM[promptVersion]);
       expect(sent.system).not.toContain("Answer format");
@@ -382,6 +387,22 @@ describe("result discussion format on Claude", () => {
       if (node.items) visit(node.items as Record<string, unknown>);
     };
     visit(contract.discussion_draft_schema as Record<string, unknown>);
+  });
+
+  it("orders the forced schema's headings as the researcher reads them and is otherwise the contract's schema", () => {
+    const schema = DISCUSSION_FORCED_FORMAT.schema;
+    // Fails when the contract gains or loses a heading and DISCUSSION_HEADING_ORDER is not updated.
+    expect(Object.keys(schema.properties)).toEqual([...DISCUSSION_HEADING_ORDER]);
+    expect(schema.required).toEqual([...DISCUSSION_HEADING_ORDER]);
+    expect(new Set(Object.keys(contract.discussion_draft_schema.properties))).toEqual(new Set(DISCUSSION_HEADING_ORDER));
+    expect(JSON.stringify(Object.keys(schema))).toBe(JSON.stringify(Object.keys(contract.discussion_draft_schema)));
+    expect(schema).toEqual(contract.discussion_draft_schema);
+    expect(Object.keys(contract.discussion_draft_schema.properties)).toEqual(["alternatives", "implications", "next_steps"]);
+    // A heading the list does not name is kept after the named ones, never dropped.
+    const grown = orderedDiscussionSchema({ properties: { a_new: {}, alternatives: {}, implications: {}, next_steps: {} },
+      required: ["a_new", "alternatives", "implications", "next_steps"] });
+    expect(Object.keys(grown.properties)).toEqual(["implications", "alternatives", "next_steps", "a_new"]);
+    expect(grown.required).toEqual(["implications", "alternatives", "next_steps", "a_new"]);
   });
 
   it("parses a forced answer as before and forces the short form's correction too", async () => {
@@ -405,7 +426,7 @@ describe("result discussion format on Claude", () => {
     expect(await response.json()).toEqual({ draft: SHORT, model: "claude-opus-5-5", prompt_version: DISCUSSION_PROMPT_VERSION });
     expect(Object.fromEntries([...response.headers].filter(([name]) => name.startsWith("cytellect-")))).toEqual({
       "cytellect-model-calls": "2", "cytellect-correction": "form; implications=4; alternatives=1; next_steps=1; long=0; longest=25",
-      "cytellect-correction-result": "applied" });
+      "cytellect-correction-result": "applied", "cytellect-answer-format": "forced" });
     expect(sentBody(fetcher, 1).output_config.format.type).toBe("json_schema");
   });
 });
@@ -427,5 +448,82 @@ describe("OpenAI request bodies", () => {
     expect(digests).toEqual(["c2136bd4fd7aa36c76b79478d0b86360d275caee2a276afed25c9f839962ed04",
       "71cb3f75ccde9e67acfd13fac5913ed33069c9c52c132d693e6e89815e1058c4"]);
     expect(JSON.parse(fetcher.mock.calls[1][1]?.body as string)).toEqual(discussionPayload(settings, { a: 1 }));
+  });
+});
+
+// The provider rejects a forced format with HTTP 400: the same call is sent once more with the format described.
+describe("result discussion fallback to the described format", () => {
+  const claudeReply = (text: string) => new Response(JSON.stringify({ type: "message", stop_reason: "end_turn",
+    usage: { input_tokens: 1000, output_tokens: 200 }, content: [{ type: "text", text }] }), { status: 200 });
+  const providerError = (status: number, type: string) =>
+    new Response(JSON.stringify({ type: "error", error: { type, message: "private detail" } }), { status });
+  const bodyOf = (fetcher: ReturnType<typeof vi.fn>, call: number) =>
+    JSON.parse((fetcher.mock.calls[call] as unknown as [string, RequestInit])[1].body as string);
+
+  async function discuss(replies: Response[]) {
+    const store = new MemoryStore(), token = await device(store);
+    const fetcher = vi.fn();
+    for (const reply of replies) fetcher.mockResolvedValueOnce(reply);
+    const response = await handle(post("/v1/discussions", { context: CONTEXT_1_2, prompt_version: DISCUSSION_PROMPT_VERSION }, token),
+      { ...ENV, ...CLAUDE }, store, { fetcher });
+    const headers = Object.fromEntries([...response.headers].filter(([name]) => name.startsWith("cytellect-")));
+    expect(JSON.stringify([...response.headers])).not.toContain("private");
+    return { status: response.status, body: await response.json(), headers, fetcher };
+  }
+
+  it("sends the same call described after a 400 and reports described_fallback", async () => {
+    const { status, body, headers, fetcher } = await discuss([providerError(400, "invalid_request_error"), claudeReply(JSON.stringify(SHORT))]);
+    expect([status, body]).toEqual([200, { draft: SHORT, model: "claude-opus-5-5", prompt_version: DISCUSSION_PROMPT_VERSION }]);
+    expect(headers).toEqual({ "cytellect-model-calls": "1", "cytellect-answer-format": "described_fallback" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(bodyOf(fetcher, 0).output_config.format.type).toBe("json_schema");
+    const described = bodyOf(fetcher, 1);
+    expect(described.system).toContain("Answer format: reply with exactly one JSON object");
+    expect(described.output_config).toEqual({ effort: "medium" });
+    expect(described.messages).toEqual(bodyOf(fetcher, 0).messages);
+  });
+
+  it("keeps the present failure when the described retry is rejected too, without a loop", async () => {
+    const { status, body, headers, fetcher } = await discuss([providerError(400, "invalid_request_error"), providerError(400, "invalid_request_error"),
+      claudeReply(JSON.stringify(SHORT))]);
+    expect([status, body]).toEqual([503, { code: "model_unavailable", provider_http_status: 400, provider_error_code: "invalid_request_error" }]);
+    expect(headers).toEqual({});
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry other provider failures", async () => {
+    for (const [status, type] of [[500, "api_error"], [529, "overloaded_error"], [429, "rate_limit_error"]] as [number, string][]) {
+      const result = await discuss([providerError(status, type), claudeReply(JSON.stringify(SHORT))]);
+      expect([result.status, result.body]).toEqual([503, { code: "model_unavailable", provider_http_status: status, provider_error_code: type }]);
+      expect(result.fetcher).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("sends the correction described after a fallback, and reports it on a model_output_invalid failure", async () => {
+    const first = { ...SHORT, implications: ["一。", "二。", "三。", "四。"] };
+    const corrected = await discuss([providerError(400, "invalid_request_error"), claudeReply(JSON.stringify(first)),
+      claudeReply(JSON.stringify(SHORT))]);
+    expect(corrected.body.draft).toEqual(SHORT);
+    expect(corrected.headers).toEqual({ "cytellect-model-calls": "2",
+      "cytellect-correction": "form; implications=4; alternatives=1; next_steps=1; long=0; longest=25",
+      "cytellect-correction-result": "applied", "cytellect-answer-format": "described_fallback" });
+    expect(corrected.fetcher).toHaveBeenCalledTimes(3);
+    const correction = bodyOf(corrected.fetcher, 2);
+    expect(correction.output_config).toEqual({ effort: "medium" });
+    expect(correction.system).toContain("Answer format");
+    expect(correction.messages[0].content.at(-1).text).toContain("The previous output was rejected");
+
+    const failed = await discuss([providerError(400, "invalid_request_error"), claudeReply("not json"), claudeReply("still not json")]);
+    expect([failed.status, failed.body]).toEqual([502, { code: "model_output_invalid" }]);
+    expect(failed.headers).toEqual({ "cytellect-model-calls": "2", "cytellect-failure": "not_json", "cytellect-answer-format": "described_fallback" });
+  });
+
+  it("reports forced on a forced success, and nothing on the proposal or OpenAI routes", async () => {
+    const forced = await discuss([claudeReply(JSON.stringify(SHORT))]);
+    expect(forced.headers).toEqual({ "cytellect-model-calls": "1", "cytellect-answer-format": "forced" });
+    const openai = vi.fn(async () => modelReply(JSON.stringify(SHORT)));
+    const result = await draftDiscussion({ apiKey: "sk-test", model: "gpt-6.1-sol", maxOutputTokens: 8000,
+      promptVersion: DISCUSSION_PROMPT_VERSION, fetcher: openai as unknown as typeof fetch }, CONTEXT_1_2);
+    expect(result).not.toHaveProperty("answerFormat");
   });
 });

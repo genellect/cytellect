@@ -7,8 +7,10 @@
  * Result discussions: the format is forced (2026-12-19, the owner's decision) with structured outputs
  * (`output_config.format`, type `json_schema`), because most second calls and the failures in production came from
  * answers that were not the described JSON object. Their schema (three arrays of strings) is within the feature's
- * limits, and the prose description is then left out of the system prompt. The answer is still parsed and checked
- * as before, and the short-form correction is forced the same way.
+ * limits; it is sent with its properties in the order the researcher reads them (interpretations first), and the prose
+ * description is then left out of the system prompt. The answer is still parsed and checked as before, and the
+ * short-form correction is forced the same way. When the provider rejects a forced request with HTTP 400, the same call
+ * is sent once more with the format described, and so is the rest of that drafting call (`described_fallback`).
  *
  * The prompts stay in one place: every route builds the Responses-API payload as before, and this module
  * converts it to a Messages request just before the call. Usage is normalized to the relay's ledger
@@ -39,14 +41,15 @@ export function answerFormat(schema: unknown): string {
     + "(every listed property present, no other properties):\n" + JSON.stringify(schema);
 }
 
-/** How the answer's format reaches Claude: `described` in the system prompt (analysis proposals, 2026-11-17) or
- * `forced` with structured outputs (result discussions, 2026-12-19). */
-export type AnswerFormatMode = "described" | "forced";
+/** The answer's format, when it is forced (result discussions, 2026-12-19): the JSON Schema sent as
+ * `output_config.format`. Without it the format is described at the end of the system prompt (analysis proposals,
+ * 2026-11-17, and a discussion whose forced request the provider rejected). */
+export interface ForcedFormat { schema: unknown }
 
 /** The same request as a Messages body: system prompt, one user turn and effort, and the answer's format either
- * described at the end of the system prompt or forced as `output_config.format` (the schema is sent unchanged). */
-export function toMessages(payload: ResponsesPayload, format: AnswerFormatMode = "described") {
-  const forced = format === "forced";
+ * described at the end of the system prompt or forced as `output_config.format`. */
+export function toMessages(payload: ResponsesPayload, forcedFormat?: ForcedFormat) {
+  const forced = forcedFormat !== undefined;
   const prompts = payload.input.filter((item) => item.role === "system").flatMap((item) => item.content.map((part) => part.text ?? ""));
   const system = (forced ? prompts : [...prompts, answerFormat(payload.text.format.schema)]).join("\n\n");
   const content = payload.input.filter((item) => item.role === "user").flatMap((item) => item.content.map((part) => {
@@ -64,7 +67,7 @@ export function toMessages(payload: ResponsesPayload, format: AnswerFormatMode =
     system,
     messages: [{ role: "user", content }],
     ...(effort || forced ? { output_config: { ...effort,
-      ...(forced ? { format: { type: "json_schema", schema: payload.text.format.schema } } : {}) } } : {}),
+      ...(forced ? { format: { type: "json_schema", schema: forcedFormat.schema } } : {}) } } : {}),
   };
 }
 
@@ -114,7 +117,7 @@ export function answerJson(text: string): string {
 }
 
 export async function postMessages(fetcher: typeof fetch, apiKey: string, payload: ResponsesPayload,
-  format: AnswerFormatMode = "described"): Promise<Response> {
+  forcedFormat?: ForcedFormat): Promise<Response> {
   return fetcher(ANTHROPIC_URL, {
     method: "POST",
     // Manual redirects are returned as non-OK responses without forwarding the key to Location.
@@ -122,7 +125,7 @@ export async function postMessages(fetcher: typeof fetch, apiKey: string, payloa
     // Two calls (initial and repair) must finish within the local API's 300 s request timeout.
     signal: AbortSignal.timeout(120_000),
     headers: { "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json" },
-    body: JSON.stringify(toMessages(payload, format)),
+    body: JSON.stringify(toMessages(payload, forcedFormat)),
   });
 }
 

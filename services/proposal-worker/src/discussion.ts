@@ -74,6 +74,24 @@ Rules, all checked after your answer:
 
 const SCHEMA = contract.discussion_draft_schema;
 
+/** The order the researcher reads the headings in (the prompt and the screen): a forced answer is written in its
+ * schema's property order, and contract.json is generated with sorted keys. */
+export const DISCUSSION_HEADING_ORDER = ["implications", "alternatives", "next_steps"] as const;
+
+/** The contract's schema with `properties` and `required` in DISCUSSION_HEADING_ORDER; a property the list does not name
+ * follows in the contract's order, so none is dropped. Sent to Claude only; contract.json and OpenAI keep the original. */
+export function orderedDiscussionSchema(schema: { properties: Record<string, unknown>; required: string[] } = SCHEMA) {
+  const order = [...DISCUSSION_HEADING_ORDER as readonly string[]];
+  const rank = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
+  const sorted = (keys: string[]) => keys.map((key, index) => ({ key, index }))
+    .sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map((item) => item.key);
+  return { ...schema, properties: Object.fromEntries(sorted(Object.keys(schema.properties)).map((key) => [key, schema.properties[key]])),
+    required: sorted(schema.required) };
+}
+
+/** The format forced on Claude for every discussion prompt version (2026-12-19, the owner's decision; anthropic.ts). */
+export const DISCUSSION_FORCED_FORMAT = { schema: orderedDiscussionSchema() };
+
 /** The schema plus what strict mode cannot state: at least one interpretation and no empty point. The local API reads a
  * draft the same way, so an empty answer is repaired here once instead of being billed and then rejected there. */
 export function hasDiscussionShape(value: unknown): boolean {
@@ -139,9 +157,10 @@ export function discussionTokenCeiling(settings: ModelSettings, context: unknown
 
 /** One call and at most one correction: of an unusable answer, or of the short form (prompt 2026-12-18.1), whose draft
  * is returned as received when the correction does not bring it. On Claude the answer's format is forced with
- * structured outputs for every prompt version, the correction included (2026-12-19, the owner's decision; anthropic.ts). */
+ * structured outputs for every prompt version, the correction included, unless the provider rejects it (2026-12-19, the
+ * owner's decision; anthropic.ts). */
 export async function draftDiscussion(settings: ModelSettings, context: unknown): Promise<CallResult> {
-  return structuredCall({ ...settings, forceAnswerFormat: true }, (repair) => discussionPayload(settings, context, repair),
+  return structuredCall({ ...settings, forcedFormat: DISCUSSION_FORCED_FORMAT }, (repair) => discussionPayload(settings, context, repair),
     discussionTokenCeiling(settings, context), hasDiscussionShape,
     settings.promptVersion === DISCUSSION_PROMPT_VERSION ? { issue: discussionFormIssue, counts: discussionFormCounts } : undefined);
 }
