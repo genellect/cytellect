@@ -182,6 +182,75 @@ function formCounts(counts: Record<string, number>): string {
     .filter(([key, value]) => /^[a-z_]{1,32}$/.test(key) && Number.isSafeInteger(value) && value >= 0)
     .map(([key, value]) => `${key}=${value}`).join("; ");
 }
+
+/** The local validation's limits on `choices` (proposal_validation.py `_request_codes`: CHOICE_LIMIT, OPTION_LIMIT,
+ * QUESTION_CHARS, OPTION_CHARS), as the intent prompt states them. A draft that breaks one is refused there
+ * (`proposal_choice_invalid`) and leaves the researcher nothing to run, so the relay asks the model once to correct it. */
+export const CHOICE_FORM = { choices: 4, questionCharacters: 200, options: [2, 6], optionCharacters: 80 } as const;
+/** The correction request for a draft whose `choices` break those limits: the rule only, never the draft's text. At most
+ * 256 characters, the repair message inputTokenCeiling allows for. */
+export const CHOICE_FORM_REPAIR = "choices: give at most 4 choices, each with a non-blank question of at most 200 characters and 2 to 6 "
+  + "non-blank options of at most 80 characters on one line, distinct ignoring case and surrounding spaces";
+
+interface DraftChoice { question: string; options: string[] }
+
+/** A schema-valid draft's choices (intent_draft_schema); anything else reads as none. */
+function draftChoices(value: unknown): DraftChoice[] {
+  const choices = value && typeof value === "object" ? (value as { choices?: unknown }).choices : undefined;
+  return Array.isArray(choices) ? choices.filter((choice): choice is DraftChoice => !!choice && typeof choice === "object"
+    && typeof choice.question === "string" && Array.isArray(choice.options)
+    && choice.options.every((option: unknown) => typeof option === "string")) : [];
+}
+
+/** Characters as Python's `len` counts them: code points. */
+const characters = (text: string) => [...text].length;
+/** Python's `.strip()` and `.casefold()` as closely as JS allows. trim() and Python's strip() differ only on rare
+ * characters (strip also removes U+001C–U+001F and U+0085, trim also U+FEFF), and toLowerCase() is not full case folding
+ * (casefold maps ß to ss and a final ς to σ): a few duplicates Python finds may pass here, and the local check then
+ * refuses the draft as it did before this check. */
+const blank = (text: string) => text.trim().length === 0;
+const folded = (text: string) => text.trim().toLowerCase();
+const repeats = (choice: DraftChoice) => choice.options.length - new Set(choice.options.map(folded)).size;
+
+/** CHOICE_FORM_REPAIR when a draft's choices break the local validation's rule, otherwise null. Mirrors
+ * `_request_codes`: lengths of the question and options as written (not trimmed), blankness and duplicates after trimming,
+ * and a line feed in an option. */
+export function choiceFormIssue(value: unknown): string | null {
+  const choices = draftChoices(value);
+  const off = choices.length > CHOICE_FORM.choices || choices.some((choice) => blank(choice.question)
+    || characters(choice.question) > CHOICE_FORM.questionCharacters
+    || choice.options.length < CHOICE_FORM.options[0] || choice.options.length > CHOICE_FORM.options[1]
+    || choice.options.some((option) => blank(option) || characters(option) > CHOICE_FORM.optionCharacters || option.includes("\n"))
+    || repeats(choice) > 0);
+  return off ? CHOICE_FORM_REPAIR : null;
+}
+
+/** The same draft in numbers, for the `form` correction header: how many choices, the fewest and most options of a
+ * choice, the longest option and question (code points), and how many questions or options are blank, options hold a
+ * line feed and options repeat an earlier one of their choice. No text. */
+export function choiceFormCounts(value: unknown): Record<string, number> {
+  const choices = draftChoices(value);
+  const options = choices.flatMap((choice) => choice.options);
+  const optionCounts = choices.map((choice) => choice.options.length);
+  return {
+    choices: choices.length,
+    options_min: optionCounts.length ? Math.min(...optionCounts) : 0,
+    options_max: Math.max(0, ...optionCounts),
+    option_longest: Math.max(0, ...options.map(characters)),
+    question_longest: Math.max(0, ...choices.map((choice) => characters(choice.question))),
+    blank: choices.filter((choice) => blank(choice.question)).length + options.filter(blank).length,
+    newline: options.filter((option) => option.includes("\n")).length,
+    duplicate: choices.reduce((sum, choice) => sum + repeats(choice), 0),
+  };
+}
+
+/** The form check of a proposal prompt version: the choices' limits for the versions whose schema has `choices`
+ * (contract.intent_draft_schema: the intent and conclusion versions), none for the others. */
+export function proposalFormCheck(version: string): FormCheck | undefined {
+  return version === INTENT_PROMPT_VERSION || version === CONCLUSION_PROMPT_VERSION
+    ? { issue: choiceFormIssue, counts: choiceFormCounts } : undefined;
+}
+
 export interface ObservedUsage { inputTokens: number; outputTokens: number; cachedInputTokens: number; calls: number }
 /** `longContext` applies OpenAI's long-context tariff above 272k input tokens; Anthropic has none. */
 export function observedCost(usage: ObservedUsage, inputRate: number, cachedRate: number, outputRate: number,
@@ -412,18 +481,19 @@ export function inputTokenCeiling(settings: ModelSettings, context: unknown, pre
   return new TextEncoder().encode(JSON.stringify(payload)).byteLength + 1024 + previews.length * 2048;
 }
 
-/** One call, plus at most one repair call for unusable output (requirement L05). */
+/** One call, plus at most one repair call for unusable output (requirement L05) or, for the versions whose schema has
+ * `choices`, for choices that break the local validation's limits (proposalFormCheck). */
 export async function draftProposal(settings: ModelSettings, context: unknown, previews: Preview[]): Promise<CallResult> {
   const version = settings.promptVersion ?? PROMPT_VERSION;
   return structuredCall(settings, (repair) => requestPayload(settings, context, previews, repair),
-    inputTokenCeiling(settings, context, previews), (value) => hasDraftShape(value, version));
+    inputTokenCeiling(settings, context, previews), (value) => hasDraftShape(value, version), proposalFormCheck(version));
 }
 
 /** The Responses API loop shared by every drafting route: one call and at most one repair call,
  * usage bounded by `ceiling` input tokens and `maxOutputTokens`, output accepted only when `valid`.
  * `form`, when given, names what a valid draft misses of the requested form (counts, lengths); such a draft is asked
  * to be corrected once, and when the correction fails or is still off, the draft received is returned as it is: the
- * form is asked for, never a reason to refuse an answer (result discussions, plan B9).
+ * form is asked for, never a reason to refuse an answer (result discussions, plan B9; the choices of a proposal).
  * The result says why a correction was asked and whether its answer was returned; a model_output_invalid error says why
  * the last answer was unusable. Both are codes and counts only, for the response's diagnostic headers. */
 export async function structuredCall(settings: ModelSettings, payload: (repair?: string) => unknown, ceiling: number,

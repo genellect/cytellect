@@ -306,7 +306,8 @@ Responses of `/v1/proposals` and `/v1/discussions` say how the model calls went 
 headers; the bodies are unchanged, and installed clients ignore the headers. On
 HTTP 200, `Cytellect-Model-Calls` is `1` or `2`. When a correction was asked,
 `Cytellect-Correction` says why (`not_json`, `no_text`, `schema`, or, for a
-discussion of prompt `2026-12-18.1`, `form` with the first answer's numbers, such as
+discussion of prompt `2026-12-18.1` and a proposal whose `choices` break their limits
+(below), `form` with the first answer's numbers, such as
 `form; implications=4; alternatives=3; next_steps=3; long=2; longest=141`: the three
 list lengths, how many points exceeded 120 characters and the longest point's length)
 and `Cytellect-Correction-Result` whether the corrected answer was returned
@@ -314,8 +315,29 @@ and `Cytellect-Correction-Result` whether the corrected answer was returned
 corrected answer is checked for the form too, without changing what is returned:
 when it still misses the form, the result is `applied_still_off` and
 `Cytellect-Correction-After` gives its numbers in the same format (for example
-`implications=5; alternatives=2; next_steps=3; long=1; longest=200`). A schema-valid
-draft returned after the usage ceiling was exceeded (HTTP 200 on the
+`implications=5; alternatives=2; next_steps=3; long=1; longest=200`).
+
+Proposals of prompts `2026-12-18.1` and `2026-11-26.1`, whose schema has `choices`,
+are checked the same way against the limits the local validation puts on them, which
+would otherwise refuse the draft with `proposal_choice_invalid` and leave the
+researcher nothing to run: at most 4 choices, each with a non-blank question of at
+most 200 characters and 2 to 6 non-blank options of at most 80 characters without a
+line feed, distinct after trimming and lower-casing. Characters are code points, as
+Python counts them. A draft that breaks one is asked once to be corrected with a
+message that names the rule, never the draft's text, and
+`Cytellect-Correction` is, for example,
+`form; choices=5; options_min=1; options_max=7; option_longest=94; question_longest=210; blank=0; newline=1; duplicate=1`:
+the number of choices, the fewest and most options of a choice, the longest option and
+question, and how many questions or options are blank, options hold a line feed and
+options repeat an earlier one of their choice. `Cytellect-Correction-Result` and
+`Cytellect-Correction-After` mean what they mean for a discussion: a schema-valid
+correction is returned (`applied`, or `applied_still_off` with its numbers), an
+unusable or failed one leaves the first draft (`kept_first`), and the local API then
+validates whichever draft it receives as before. JavaScript's `toLowerCase()` is not
+Python's `casefold()`, so a rare duplicate such as ß and ss passes the relay and is
+still refused locally. Proposals of every other prompt version have no form check.
+
+A schema-valid draft returned after the usage ceiling was exceeded (HTTP 200 on the
 `model_usage_exceeded` path) gives only the call count. On HTTP 502 `model_output_invalid`,
 `Cytellect-Model-Calls` gives the calls made and `Cytellect-Failure` why the last
 answer was unusable (`unreadable_body`, `no_text`, `not_json`, `schema`). On both,
