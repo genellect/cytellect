@@ -566,3 +566,11 @@ adds (USD 0.1685, USD 0.009–0.010 each; the ledger then held 148 settlements a
 Every forced answer reported `Cytellect-Answer-Format: forced` (the real API accepts the format with the effort
 setting; no fallback was taken), listed the headings in the order interpretations, limitations, further checks, and
 kept the short form: 2–3 interpretations, 2 limitations, 3 further checks, the longest point 62–82 characters.
+
+On the same version, through the workspace's screen (USD 1.5786 for 26 requests; the ledger then held 174 settlements
+and USD 8.3826 for the month, 16.8% of the budget):
+
+| Measure | Result |
+|---|---|
+| 「核小体の面積割合を ActD と未処理で比較したい」 (no nucleolar definition named), 20 times on new workspaces | 18 run answers with nucleoli defined by the DNA-poor region of the Hoechst channel, each saying that NPM1 can define them if the researcher asks; no answer chose NPM1 on its own (before the prompt change: 2 of 5). 2 answers were refused by the local validation as `proposal_choice_invalid` (an item to confirm outside the size rules); which rule they broke was not recorded |
+| The whole flow as the first workspace of a freshly started server, three times | 47.4, 48.6 and 50.4 s: import 6.8–6.9 s, answer 11.9–12.9 s, run 13.7–14.8 s (first values 2.9–3.7 s), statistics 6.5–7.4 s, discussion 7.5–8.3 s (forced format, one call) |
