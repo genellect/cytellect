@@ -538,6 +538,12 @@ class Store:
                 c.execute(update(workspaces).where(workspaces.c.id.in_(cleared)).values(engine_warm_requested=None))
             return taken
 
+    def has_unfinished_jobs(self, workspace_id):
+        """Whether a job of the workspace is queued or running (a run in progress, a statistics job that waits)."""
+        with self.engine.connect() as conn:
+            return conn.execute(select(jobs.c.id).where(
+                jobs.c.workspace_id == workspace_id, jobs.c.state.in_(["queued", "running"])).limit(1)).first() is not None
+
     def heartbeat(self, job):
         with self.transaction() as c:
             workspace = (

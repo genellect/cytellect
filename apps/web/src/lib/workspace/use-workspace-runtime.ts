@@ -99,6 +99,9 @@ export const FILE_UNREADABLE_CODE="file_unreadable";
 const FIELD_FILE_LIMIT=256*1024*1024,LEDGER_LIMIT=100;
 /** How many results of a run are read at once while it goes on (#317 A2). */
 const READ_LIMIT=4;
+/** An addition asks for the engine at its first registered field; one that took longer asks again at its end, as the
+ * engine started at the first field may have gone idle by then (a session counts as warm for 240 s). */
+const WARM_AGAIN_MS=60_000;
 /** How many results the workspace keeps after reading them (#317 A4): a few runs of a hundred fields with three regions. */
 const RESULT_CACHE_LIMIT=1200;
 const emptyOutcome=():IntakeOutcome=>({registered:[],rejected:[],held:[],duplicates:[],skipped:[]});
@@ -635,7 +638,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     }
   }
   async function intakeOnce(list:File[],mode:"automatic"|"single",target:IntakeTarget|null,options:{entry?:string;separate?:boolean}):Promise<IntakeOutcome>{
-    stopped=false;const outcome=emptyOutcome();let halted=false;
+    stopped=false;const outcome=emptyOutcome();let halted=false,warmedAt:number|null=null;
     if(!list.length){outcome.empty="nothing";publish({intake:outcome});return outcome;}
     // A batch has its own identity: names in a later drop cannot overwrite earlier pixels.
     const batch=`import-${crypto.randomUUID()}`,fresh:AddedFile[]=[],freshOme:string[]=[],oversized=new Set<string>();
@@ -705,6 +708,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         // Counted as registered once the upload answered, whatever fails after it (reading the preview, a re-read).
         for(const path of paths)sentPaths.add(path);
         outcome.registered.push({fieldId:saved.id,names:shown});
+        // The first registered field asks the worker to start the engine (#317 SP-10) while the others are still
+        // sent: a run is likely soon. A stopped or interrupted addition has then asked too.
+        if(outcome.registered.length===1){warmedAt=Date.now();warmEngine();}
         await showImported(saved,key);
       };
       for(const field of batchFields){if(stopped||closed){halted=true;break;}
@@ -727,7 +733,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       await refresh(workspace());await applyTargets();await refresh(workspace());
       outcome.stopped=true;publish({intake:outcome});throw new IntakeInterrupted(outcome,new Error(ADD_STOPPED));
     }
-    if(outcome.registered.length)warmEngine();
+    if(warmedAt!==null&&Date.now()-warmedAt>WARM_AGAIN_MS)warmEngine();
     await refresh(workspace());await applyTargets();await refresh(workspace());
     // Refused, held and copied files have left the record: the grouping notes describe what remains.
     publish({intake:outcome,importIssues:groupFiles(added,mode).issues.filter(issue=>issue.kind!=="duplicate_content"&&issue.kind!=="duplicate_channel").map(shownIssue)});

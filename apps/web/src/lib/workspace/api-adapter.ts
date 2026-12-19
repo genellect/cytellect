@@ -506,8 +506,9 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         state: "answered", reply: proposal ? [proposal.draft.rationale, ...(proposal.draft.missing_information ?? [])].join("\n") : null, applicable: !!proposal, reasons: [], stage: null, effect: "none"};
       return {proposal, message, fields: response.fields ?? []};
     },
-    /** Asks the worker to start the workspace's analysis engine before a run (#317 SP-10): sent after images are added
-     * and when a message goes to the AI. A hint only: never awaited for anything, its failure is ignored and never
+    /** Asks the worker to start the workspace's analysis engine before a run (#317 SP-10): sent when the first field of
+     * an addition is registered (and again at its end when the addition took more than a minute) and when a message
+     * goes to the AI. A hint only: never awaited for anything, its failure is ignored and never
      * shown, and the public demo (which answers recorded reads only) does not send it. */
     async warmEngine(workspace: string): Promise<void> {
       if (!workspace || (!API_CONFIGURED && showcaseActive())) return;

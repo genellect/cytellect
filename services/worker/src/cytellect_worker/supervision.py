@@ -108,6 +108,13 @@ class AnalysisSession:
             return self.workspace
         return None
 
+    def serves(self, workspace_id):
+        """Whether a job of `workspace_id` would run in the present child: it is running, below its job limit and has
+        served no other workspace. Otherwise `submit` and `prepare` replace it first. A stopped child keeps its
+        `workspace` but serves none."""
+        return (self.process is not None and self.process.poll() is None and self.jobs < self.MAX_JOBS
+                and self.workspace in (None, workspace_id))
+
     def warmed(self):
         if self.process is not None:
             self._analysed = time.monotonic()
@@ -141,8 +148,7 @@ class AnalysisSession:
         # A session that ended after the check below (a crash, or its watchdog) refuses the descriptor; the job is
         # then sent once to a fresh session instead of failing.
         for last in (False, True):
-            if self.process is not None and (self.process.poll() is not None or self.jobs >= self.MAX_JOBS
-                                             or self.workspace not in (None, workspace_id)):
+            if self.process is not None and not self.serves(workspace_id):
                 self.stop()
             if self.process is None:
                 self.start()
@@ -173,8 +179,7 @@ class AnalysisSession:
         that ended or answered otherwise, and the worker stopping (`stopped`, an event) stop the session, so no late
         answer reaches the next job.
         """
-        if self.process is not None and (self.process.poll() is not None or self.jobs >= self.MAX_JOBS
-                                         or self.workspace not in (None, workspace_id)):
+        if self.process is not None and not self.serves(workspace_id):
             self.stop()
         if self.process is None:
             self.start()

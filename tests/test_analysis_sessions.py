@@ -577,14 +577,18 @@ class Warmable:
 
     def __init__(self, slots=None, warm=None, answer=True, during=None):
         self.slots, self.warm, self.answer, self.during = slots, warm, answer, during
-        self.prepared, self.seen, self.stops = [], [], 0
+        self.prepared, self.seen, self.stops, self.timeouts = [], [], 0, []
         self.process = self.workspace = self._analysed = None  # as `fake_execute` sets them for a job
 
     def warm_for(self):
         return self.warm
 
+    def serves(self, workspace_id):
+        return True
+
     def prepare(self, workspace_id, settings, store, timeout, stopped=None):
         self.prepared.append(workspace_id)
+        self.timeouts.append(timeout)
         if self.slots is not None:
             self.seen.append({"warming": self.slots.warming.locked(), "ahead": self.slots.ahead.locked(),
                               "being_warmed": self.slots.being_warmed()})
@@ -614,8 +618,8 @@ def test_an_idle_slot_warms_one_workspace_ahead_without_the_engine_lock(tmp_path
     slots.sessions.extend([session, Warmable(warm=first)])
     store.request_engine_warm(second)
     assert warm_ahead(store, warm_settings(settings), session, slots)
-    # While it warms, the slot holds the warm-ahead guard, not the lock for cold engine starts on run steps.
-    assert session.seen == [{"warming": False, "ahead": True, "being_warmed": {second}}]
+    # While it warms, the slot holds neither the short decision lock nor the lock for cold engine starts on run steps.
+    assert session.seen == [{"warming": False, "ahead": False, "being_warmed": {second}}]
     assert session.prepared == [second] and session.warm_for() == second and session.stops == 0
     assert not slots.ahead.locked() and slots.being_warmed() == set() and slots.reserve()
     slots.release()
@@ -642,7 +646,8 @@ def test_no_warm_ahead_with_one_slot_without_fiji_or_when_already_warm(tmp_path)
     assert not warm_ahead(store, warm_settings(settings, fiji=""), session, slots)
     assert not warm_ahead(store, warm_settings(settings), None, slots)
     assert store.one(workspaces, id=wid)["engine_warm_requested"] is not None
-    # A session already warm for the workspace: the request is used up, nothing starts.
+    # With two slots one may warm ahead (the other stays idle); a session already warm for the workspace is enough:
+    # the request is used up, nothing starts.
     slots.sessions.append(Warmable(warm=wid))
     assert not warm_ahead(store, warm_settings(settings), session, slots)
     assert session.prepared == [] and store.one(workspaces, id=wid)["engine_warm_requested"] is None
@@ -659,7 +664,7 @@ def test_a_warm_request_waits_while_the_guard_is_busy_or_no_other_slot_is_idle(t
     slots = Slots(2)
     session = Warmable(slots)
     slots.sessions.extend([session, Warmable()])
-    # Another slot warms ahead (it holds the guard): the request stays.
+    # Another slot is deciding whether to warm ahead (it holds the short decision lock): the request stays.
     assert slots.ahead.acquire(blocking=False)
     assert not warm_ahead(store, configured, session, slots)
     slots.ahead.release()
@@ -974,3 +979,338 @@ def test_cleanup_removes_a_warm_descriptor_left_by_a_stopped_worker(tmp_path):
     os.utime(old, (stale, stale))
     cleanup(store)
     assert not old.exists() and recent.exists()
+
+
+# Several slots warming one workspace ahead, and a fresh child for an idle slot afterwards (#317, SP-10).
+
+def counted_takes(monkeypatch, store):
+    takes = []
+    original = store.take_engine_warm_request
+
+    def take(*args, **kwargs):
+        taken = original(*args, **kwargs)
+        takes.append(taken)
+        return taken
+
+    monkeypatch.setattr(store, "take_engine_warm_request", take)
+    return takes
+
+
+def test_with_three_slots_two_warm_the_same_workspace_ahead_and_the_third_stays_idle(tmp_path, monkeypatch):
+    from cytellect_worker.main import Slots, warm_ahead
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "two"}).json()["id"]
+    takes = counted_takes(monkeypatch, store)
+    configured = warm_settings(settings, concurrency=3)
+    slots = Slots(3)
+    first, second, third = Warmable(slots), Warmable(slots), Warmable(slots)
+    slots.sessions.extend([first, second, third])
+    after_second = []
+
+    def during(workspace_id):
+        # The second slot joins the workspace the first one warms, without taking a request.
+        assert warm_ahead(store, configured, second, slots)
+        after_second.append(slots.being_warmed())
+        # The third stays idle for other jobs.
+        assert not warm_ahead(store, configured, third, slots)
+
+    first.during = during
+    store.request_engine_warm(wid)
+    assert warm_ahead(store, configured, first, slots)
+    assert first.prepared == second.prepared == [wid] and third.prepared == []
+    assert takes == [wid]
+    # The second slot ended first: the workspace stays being warmed until the first one ends too.
+    assert second.seen[0]["being_warmed"] == {wid} and after_second == [{wid}]
+    assert slots.being_warmed() == set() and slots.enough_warm() == {wid}
+    assert not slots.ahead.locked() and slots.reserve() and slots.reserve() and not slots.reserve()
+
+
+def test_a_cold_slot_leaves_the_run_steps_until_the_last_warming_slot_ends(tmp_path, monkeypatch):
+    """Slots 1 and 2 warm W ahead; slot 2 ends first and takes W's run step at once, while cold slot 3 leaves it
+    until slot 1 has ended too; then enough slots are warm for W and slot 3 still leaves its run steps."""
+    from cytellect_worker.main import Slots, warm_ahead
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "last"}).json()["id"]
+    first_step = add_job(store, wid, 10, step(0, 0))
+    second_step = add_job(store, wid, 20, step(1, 0))
+    executed = fake_execute(monkeypatch, store)
+    configured = warm_settings(settings, concurrency=3)
+    slots = Slots(3)
+    cold = Slot().session
+    polls = []
+
+    def during(workspace_id):
+        assert warm_ahead(store, configured, joined, slots)
+        assert slots.being_warmed() == {wid}
+        polls.append(process_one(store, configured, cold, 3, slots.warming, slots.enough_warm, slots.being_warmed))
+        polls.append(process_one(store, configured, joined, 3, slots.warming, slots.enough_warm,
+                                 slots.being_warmed))
+
+    warming, joined = Prepared(during=during), Prepared()
+    slots.sessions.extend([warming, joined, cold])
+    store.request_engine_warm(wid)
+    assert warm_ahead(store, configured, warming, slots)
+    assert polls == [False, True] and executed == [first_step]
+    assert slots.being_warmed() == set() and slots.enough_warm() == {wid}
+    assert not process_one(store, configured, cold, 3, slots.warming, slots.enough_warm, slots.being_warmed)
+    assert store.one(jobs, id=second_step)["state"] == "queued"
+
+
+@pytest.mark.parametrize("count", [4, 5])
+def test_one_workspace_is_warmed_ahead_at_a_time_by_at_most_two_slots(tmp_path, monkeypatch, count):
+    from cytellect_worker.main import WARM_AHEAD_AT_ONCE, Slots, warm_ahead
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    first, second = two_workspaces(client)
+    takes = counted_takes(monkeypatch, store)
+    configured = warm_settings(settings, concurrency=count)
+    slots = Slots(count)
+    sessions = [Warmable(slots) for _ in range(count)]
+    slots.sessions.extend(sessions)
+    assert slots.ahead_limit == WARM_AHEAD_AT_ONCE == 2
+
+    def during(workspace_id):
+        store.request_engine_warm(second)
+        assert warm_ahead(store, configured, sessions[1], slots)
+        # A third slot neither joins (two already warm the workspace) nor takes the other workspace's request.
+        for session in sessions[2:-1]:
+            assert not warm_ahead(store, configured, session, slots)
+        assert store.one(workspaces, id=second)["engine_warm_requested"] is not None
+
+    sessions[0].during = during
+    store.request_engine_warm(first)
+    assert warm_ahead(store, configured, sessions[0], slots)
+    assert [session.prepared for session in sessions] == [[first], [first]] + [[]] * (count - 2)
+    assert takes == [first]
+    # Once the warm-ahead has ended, the other workspace's request is taken.
+    assert warm_ahead(store, configured, sessions[2], slots)
+    assert sessions[2].prepared == [second] and takes == [first, second]
+
+
+def test_a_slot_warm_for_the_workspace_does_not_warm_it_again(tmp_path, monkeypatch):
+    from cytellect_worker.main import Slots, warm_ahead
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "warm"}).json()["id"]
+    takes = counted_takes(monkeypatch, store)
+    configured = warm_settings(settings, concurrency=4)
+    slots = Slots(4)
+    warming, warm, cold = Warmable(slots), Warmable(slots, warm=wid), Warmable(slots)
+    slots.sessions.extend([warming, warm, cold, Warmable(slots)])
+
+    def during(workspace_id):
+        # The warm slot has nothing to start; one warm and one warming slot reach the limit of two.
+        assert not warm_ahead(store, configured, warm, slots)
+        assert not warm_ahead(store, configured, cold, slots)
+
+    warming.during = during
+    store.request_engine_warm(wid)
+    assert warm_ahead(store, configured, warming, slots)
+    assert warming.prepared == [wid] and warm.prepared == cold.prepared == []
+    # Two sessions are now warm: a new request is used up and starts nothing.
+    store.request_engine_warm(wid)
+    assert not warm_ahead(store, configured, cold, slots)
+    assert cold.prepared == [] and takes == [wid, wid]
+    assert store.one(workspaces, id=wid)["engine_warm_requested"] is None
+
+
+def test_a_joining_slot_shares_the_first_slot_deadline(tmp_path):
+    from cytellect_worker.main import Slots, warm_ahead
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "deadline"}).json()["id"]
+    configured = warm_settings(settings, concurrency=3)
+    slots = Slots(3)
+    first, second = Warmable(slots), Warmable(slots)
+    slots.sessions.extend([first, second, Warmable(slots)])
+
+    def during(workspace_id):
+        time.sleep(0.2)
+        assert warm_ahead(store, configured, second, slots)  # its own limit would be WARM_AHEAD_SECONDS
+
+    first.during = during
+    store.request_engine_warm(wid)
+    assert warm_ahead(store, configured, first, slots, timeout=30)
+    assert first.timeouts[0] <= 30 and 0 < second.timeouts[0] <= first.timeouts[0] - 0.2
+
+    # A slot that would join when no time is left starts nothing, and is idle again.
+    late = Warmable(slots)
+
+    def expired(workspace_id):
+        time.sleep(0.3)
+        assert not warm_ahead(store, configured, late, slots)
+        assert slots.being_warmed() == {wid}
+
+    first.during, first.warm = expired, None
+    store.request_engine_warm(wid)
+    slots.sessions[:] = [first, late, Warmable(slots)]
+    assert warm_ahead(store, configured, first, slots, timeout=0.2)
+    assert late.prepared == [] and slots.reserve() and slots.reserve() and not slots.reserve()
+
+
+@pytest.mark.parametrize("answer", [False, RuntimeError("child failed")])
+def test_a_failed_joining_slot_does_not_uncount_the_other(tmp_path, monkeypatch, answer):
+    from cytellect_worker.main import Slots, warm_ahead
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "one fails"}).json()["id"]
+    run = add_job(store, wid, 10, step(0, 0))
+    executed = fake_execute(monkeypatch, store)
+    configured = warm_settings(settings, concurrency=3)
+    slots = Slots(3)
+    cold = Slot().session
+    failing = Warmable(slots, answer=answer)
+    seen = []
+
+    def during(workspace_id):
+        assert not warm_ahead(store, configured, failing, slots)
+        seen.append(slots.being_warmed())
+        seen.append(process_one(store, configured, cold, 3, slots.warming, slots.enough_warm, slots.being_warmed))
+
+    warming = Prepared(during=during)
+    slots.sessions.extend([warming, failing, cold])
+    store.request_engine_warm(wid)
+    assert warm_ahead(store, configured, warming, slots)
+    assert failing.prepared == [wid] and failing.warm_for() is None
+    assert seen == [{wid}, False] and executed == []
+    assert slots.being_warmed() == set() and warming.warm_for() == wid
+    # Not retried: the failed slot's next idle poll starts nothing.
+    assert not warm_ahead(store, configured, failing, slots) and failing.prepared == [wid]
+    assert process_one(store, configured, warming, 3, slots.warming, slots.enough_warm, slots.being_warmed)
+    assert executed == [run]
+
+
+class Child:
+    """A child process as `AnalysisSession.serves` sees it: running, or ended with `code`."""
+
+    def __init__(self, code=None):
+        self.code = code
+
+    def poll(self):
+        return self.code
+
+
+def test_a_session_serves_a_workspace_exactly_when_a_job_of_it_keeps_the_child():
+    session = AnalysisSession()
+    assert not session.serves("w1")  # no child
+    session.process = Child()
+    assert session.serves("w1") and session.serves("w2")  # a fresh child serves any workspace
+    session.workspace = "w1"
+    assert session.serves("w1") and not session.serves("w2")
+    session.jobs = AnalysisSession.MAX_JOBS
+    assert not session.serves("w1")
+    session.jobs, session.process = 0, Child(3)
+    assert not session.serves("w1")  # ended
+    session.process = None  # stopped: `stop` leaves the workspace set
+    assert session.workspace == "w1" and not session.serves("w1")
+
+
+class Restartable(AnalysisSession):
+    """An analysis session whose child is a `Child`; it records starts and stops."""
+
+    def __init__(self, workspace=None, fails=False):
+        super().__init__()
+        self.starts, self.stops, self.fails = 0, 0, fails
+        if workspace is not None:
+            self.process, self.workspace = Child(), workspace
+
+    def start(self):
+        self.starts += 1
+        if self.fails:
+            raise OSError("blocked")
+        self.process, self.workspace, self.jobs, self._analysed = Child(), None, 0, None
+
+    def stop(self):
+        self.stops += 1
+        self.process = None
+        return True
+
+
+def test_after_a_warm_ahead_an_idle_slot_bound_to_another_workspace_gets_a_fresh_child_once(tmp_path, monkeypatch):
+    from cytellect_worker.main import Slots, refresh_idle, slot_step, warm_ahead
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    target, other = two_workspaces(client)
+    executed = fake_execute(monkeypatch, store)
+    configured = warm_settings(settings, concurrency=4)
+    slots = Slots(4)
+    bound, serving, broken = Restartable(other), Restartable(target), Restartable(other, fails=True)
+    assert not refresh_idle(store, bound, slots)  # nothing was warmed ahead
+
+    def during(workspace_id):
+        assert not refresh_idle(store, bound, slots)  # not while a slot warms ahead
+
+    warming = Prepared(during=during)
+    slots.sessions.extend([warming, bound, serving, broken])
+    store.request_engine_warm(target)
+    assert warm_ahead(store, configured, warming, slots)
+    assert bound.starts == 0
+    # A waiting job goes first, even of another workspace.
+    job = add_job(store, other, 10)
+    assert slot_step(store, configured, bound, slots)
+    assert executed == [job] and bound.starts == 0 and bound.workspace == other
+    # The next idle poll replaces the child with an unbound one, once.
+    assert slot_step(store, configured, bound, slots)
+    assert bound.stops == bound.starts == 1 and bound.workspace is None and bound.serves(target)
+    assert not slot_step(store, configured, bound, slots) and bound.starts == 1
+    # A slot that serves the workspace is left alone; one whose child cannot start keeps polling.
+    assert not refresh_idle(store, serving, slots) and serving.starts == serving.stops == 0
+    assert refresh_idle(store, broken, slots) and broken.starts == 1 and broken.stops == 2 and broken.process is None
+    assert not refresh_idle(store, broken, slots)
+    # A slot whose workspace still has a job waiting keeps its child (a run in progress on other slots).
+    kept = Restartable(other)
+    add_job(store, other, 11)
+    assert store.has_unfinished_jobs(other) and not store.has_unfinished_jobs(target)
+    assert not refresh_idle(store, kept, slots) and kept.starts == kept.stops == 0
+
+
+def test_three_slot_threads_warm_one_workspace_ahead_on_two_of_them(tmp_path, monkeypatch):
+    """Real slot threads with a fake child that answers a warm descriptor after a moment."""
+    import threading
+
+    from cytellect_worker import main
+
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "threads"}).json()["id"]
+    fake_child(tmp_path, monkeypatch, """
+        import sys, time
+        for line in sys.stdin:
+            print("read", flush=True)
+            time.sleep(1)
+            print("done", flush=True)
+    """)
+    created = []
+
+    class Recorded(main.Slots):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            created.append(self)
+
+    monkeypatch.setattr(main, "Slots", Recorded)
+    store.request_engine_warm(wid)
+    stopped = threading.Event()
+    threads, failures = main.start_slots(store, warm_settings(settings, concurrency=3), stopped, 0.05)
+    try:
+        deadline = time.monotonic() + 30
+        while not (created and sum(session.warm_for() == wid for session in created[0].sessions) == 2
+                   and not created[0].being_warmed()):
+            assert time.monotonic() < deadline and not failures
+            time.sleep(0.05)
+        time.sleep(0.5)
+        assert sum(session.warm_for() == wid for session in created[0].sessions) == 2 and not failures
+        assert len(created[0].sessions) == 3
+    finally:
+        stopped.set()
+        for thread in threads:
+            thread.join(timeout=30)
+    assert not list(store.safe_path("runs").glob(".warm-*"))

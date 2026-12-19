@@ -229,6 +229,37 @@ describe("functional workspace runtime",()=>{
     await runtime.importFiles([new File([new Uint8Array(4)],"view_c4.tif")]).catch(()=>undefined);
     expect(adapter.warmEngine).not.toHaveBeenCalled();
   });
+  it("asks for the engine once, when the first field of an addition is registered, before the next is sent (#317 SP-10)",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");const ledger=withLedger(adapter);
+    const warmedBefore:number[]=[];
+    adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{warmedBefore.push(adapter.warmEngine.mock.calls.length);return ledger.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+    const outcome=await runtime.importFiles(bbbc007());
+    expect(outcome.registered).toHaveLength(2);expect(warmedBefore).toEqual([0,1]);
+    expect(adapter.warmEngine).toHaveBeenCalledTimes(1);expect(adapter.warmEngine).toHaveBeenLastCalledWith("w");
+  });
+  it("has asked for the engine when an addition that registered a field is stopped or interrupted",async()=>{
+    const stoppedCase=fixture();await stoppedCase.runtime.load("w");const ledger=withLedger(stoppedCase.adapter);
+    stoppedCase.adapter.upload.mockImplementationOnce(async(_workspace,field,_channels,_files,entry)=>{stoppedCase.runtime.stop();return ledger.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+    const stopped=await stoppedCase.runtime.importFiles(bbbc007()).catch((error:unknown)=>error);
+    expect(stopped).toBeInstanceOf(IntakeInterrupted);expect((stopped as IntakeInterrupted).outcome.registered).toHaveLength(1);
+    expect(stoppedCase.adapter.warmEngine).toHaveBeenCalledTimes(1);
+    const interrupted=fixture();await interrupted.runtime.load("w");const rows=withLedger(interrupted.adapter);
+    let calls=0;interrupted.adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{if(++calls===2)throw new TypeError("Failed to fetch");return rows.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+    const failure=await interrupted.runtime.importFiles(bbbc007()).catch((error:unknown)=>error);
+    expect(failure).toBeInstanceOf(IntakeInterrupted);expect((failure as IntakeInterrupted).outcome.registered).toHaveLength(1);
+    expect(interrupted.adapter.warmEngine).toHaveBeenCalledTimes(1);
+  });
+  it("asks for the engine again at the end of an addition that took more than a minute",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");const ledger=withLedger(adapter);
+    let now=1_000_000;const clock=vi.spyOn(Date,"now").mockImplementation(()=>now);
+    try{
+      adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{now+=40_000;return ledger.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+      await runtime.importFiles(bbbc007());
+      expect(adapter.warmEngine).toHaveBeenCalledTimes(1);  // 40 s after the first field
+      await runtime.importFiles([new File([new Uint8Array([31])],"long-a_c1.tif"),new File([new Uint8Array([32])],"long-b_c1.tif"),new File([new Uint8Array([33])],"long-c_c1.tif")]);
+      expect(adapter.warmEngine).toHaveBeenCalledTimes(3);  // its first field, and again 80 s later at its end
+    }finally{clock.mockRestore();}
+  });
   it("never requests AI or starts analysis on import, but explicitly sent empty text applies and previews",async()=>{
     const {runtime,adapter,loadPreview}=fixture();await runtime.load("w");await runtime.importFiles([new File([new Uint8Array(4)],"view_c4.tif")]);expect(adapter.draft).not.toHaveBeenCalled();expect(adapter.run).not.toHaveBeenCalled();expect(loadPreview).toHaveBeenCalledWith("w",["f1"]);
     // Sending changes nothing and runs nothing; the researcher's 「適用して試行」 applies and previews (#284 W2).
