@@ -575,3 +575,11 @@ and USD 8.3826 for the month, 16.8% of the budget):
 |---|---|
 | 「核小体の面積割合を ActD と未処理で比較したい」 (no nucleolar definition named), 20 times on new workspaces | 18 run answers with nucleoli defined by the DNA-poor region of the Hoechst channel, each saying that NPM1 can define them if the researcher asks; no answer chose NPM1 on its own (before the prompt change: 2 of 5). 2 answers were refused by the local validation as `proposal_choice_invalid` (an item to confirm outside the size rules); which rule they broke was not recorded |
 | The whole flow as the first workspace of a freshly started server, three times | 47.4, 48.6 and 50.4 s: import 6.8–6.9 s, answer 11.9–12.9 s, run 13.7–14.8 s (first values 2.9–3.7 s), statistics 6.5–7.4 s, discussion 7.5–8.3 s (forced format, one call) |
+
+On relay `d075c98f` (choices corrected by the relay), the same ambiguous sentence through the screen, 2026-12-19: 11
+answers before the evaluation device reached the interim `DEVICE_MONTHLY_REQUESTS` (200, about USD 10 of the USD 50
+budget). All 11 were run answers with the DNA-poor nucleolar definition (answer 11.1–18.5 s); none chose NPM1 on its
+own and none was refused as `proposal_choice_invalid` (before: 2 of 20). The remaining 9 were refused locally as
+`proposal_quota_exhausted` (relay `device_quota_exhausted`) and made no model call. 11 answers are too few to show the
+refusal rate fell from about 1 in 20; the correction itself is covered by the relay's tests. The ledger then held 200
+settlements and USD 10.159 for the month (20.3% of the budget), no reservation and no open incident.
