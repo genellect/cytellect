@@ -4,7 +4,7 @@
 
 ## 日本語
 
-Cytellect 独自のコードは Apache-2.0 で公開している。このライセンスは、Fiji、Java、プラグイン、モデルの重み、依存パッケージ、データセットのライセンスを置き換えない。各コンポーネントには、それぞれのライセンスが適用される。
+Cytellect 独自のコードと、自作の画像・図・動画・3D 素材は、AGPL-3.0 で公開している。このライセンスは、Fiji、Java、プラグイン、モデルの重み、依存パッケージ、データセットのライセンスを置き換えない。各コンポーネントには、それぞれのライセンスが適用される。
 
 ### 配布物ごとの構成
 
@@ -175,7 +175,7 @@ CI でインストーラーを試すだけのビルド（`ci.yml` の `windows-i
 
 ## English
 
-Cytellect's own code is licensed under Apache-2.0. That license does not replace the licenses of Fiji, Java, plugins, model weights, dependencies or datasets; each component keeps its own license.
+Cytellect's own code and our own images, figures, videos and 3D assets are licensed under AGPL-3.0. That license does not replace the licenses of Fiji, Java, plugins, model weights, dependencies or datasets; each component keeps its own license.
 
 ### Distribution contents
 

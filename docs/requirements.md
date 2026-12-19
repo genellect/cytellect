@@ -4,7 +4,7 @@ This contract summarizes the user-approved plan. Implementation status and remai
 
 ## Product
 
-P01: Public genellect/cytellect; own code Apache-2.0; Japanese UI and bilingual README. Clearly separate planned, implemented, tested and scientifically validated.
+P01: Public genellect/cytellect; own code AGPL-3.0; Japanese UI and bilingual README. Clearly separate planned, implemented, tested and scientifically validated.
 P02: Free invite-only PoC; no registration, Supabase, billing or paid contracts as initial requirements. An optional LLM analysis proposal follows L01–L06.
 P03: DAPI nuclei + NCL nucleolar candidates, manual correction, GFP selection, NCL quantification, group comparisons, GFP association, figures. Group labels are configuration, never private study constants.
 P04: Manual ROIs for extranuclear/whole-cell GFP. DAPI does not define cell boundaries. Numeric CSV import supports previously measured RNA/DNA assays.

@@ -20,7 +20,7 @@ The supplied TIFF is 2D. The publication describes z-stack acquisition and analy
 
 ## Access and publication of derived results
 
-The [official 4DN AWS Open Data registry](https://registry.opendata.aws/4dnucleome/) permits anonymous download, analysis and publication of results. The file metadata supplies an open_data_url in that documented public bucket. The source is not relabeled Apache-2.0 or CC0. The [4DN use guidance](https://data.4dnucleome.org/help/user-guide/faq) requests attribution and coordination for scientific publications; no paper or abstract is being submitted by this software check.
+The [official 4DN AWS Open Data registry](https://registry.opendata.aws/4dnucleome/) permits anonymous download, analysis and publication of results. The file metadata supplies an open_data_url in that documented public bucket. The source is not relabeled AGPL-3.0 or CC0. The [4DN use guidance](https://data.4dnucleome.org/help/user-guide/faq) requests attribution and coordination for scientific publications; no paper or abstract is being submitted by this software check.
 
 Only source-attributed derived display images, object contours and calculated measurements may be included in the public demonstration. The original TIFF remains outside the repository. The data-use statement is distinct from the article's CC BY 4.0 text license.
 
