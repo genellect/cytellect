@@ -29,6 +29,8 @@ export interface CloudEnv extends AccessEnv {
   GPU_MONTHLY_SECONDS?: string;
   USER_GPU_SECONDS_MONTH?: string;
   USER_PROPOSAL_USD_MONTH?: string;
+  /** The proposal relay's monthly budget; read here for the admin page. */
+  MONTHLY_BUDGET_USD?: string;
 }
 
 export interface CloudContext {
@@ -116,7 +118,7 @@ function authConfig(env: CloudEnv): AuthConfig | null {
   return owner && key.length >= 32 ? { owner, key } : null;
 }
 
-function nonNegative(value: string | undefined, fallback: number): number {
+export function nonNegative(value: string | undefined, fallback: number): number {
   if (value === undefined || value.trim() === "") return fallback;
   const number = Number(value);
   // A malformed operator value closes the feature rather than granting a default.
@@ -627,6 +629,7 @@ async function adminUsers(ctx: CloudContext, cfg: AuthConfig) {
       gpu_seconds: await ctx.auth.globalGpuSeconds(period), gpu_seconds_month: gpuConfig(ctx.env)?.cap ?? 0,
       proposal_usd: await ctx.auth.globalProposalUsd(period),
     },
+    proposals: await proposalSummary(ctx, period),
     users: users.map((user) => ({
       email: user.email, state: user.email === cfg.owner ? "allowed" : user.state,
       requested_at: iso(user.requested_at), approved_at: iso(user.approved_at), revoked_at: iso(user.revoked_at),
@@ -634,6 +637,22 @@ async function adminUsers(ctx: CloudContext, cfg: AuthConfig) {
       usage: { gpu_seconds: user.gpu_seconds, proposal_usd: user.proposal_usd },
     })),
   });
+}
+
+/** The month's proposal spending against the budget, for the owner only: no addresses, no full hashes. */
+async function proposalSummary(ctx: CloudContext, period: string) {
+  const ledger = await ctx.auth.proposalLedger(period);
+  const value = Number(ctx.env.MONTHLY_BUDGET_USD);
+  const budget = ctx.env.MONTHLY_BUDGET_USD && Number.isFinite(value) && value > 0 ? value : 0;
+  return {
+    budget_usd: budget, spent_usd: ledger.spent_usd, held_usd: ledger.held_usd,
+    percent: budget ? Math.round((ledger.spent_usd + ledger.held_usd) / budget * 1000) / 10 : null,
+    settled_requests: ledger.settled_requests, settled_calls: ledger.settled_calls,
+    models: ledger.models,
+    legacy_devices: ledger.legacy_devices.map((device) => ({ ...device, created_at: iso(device.created_at) })),
+    // Budget notices need the owner's address (set whenever this page works) and a mail sender.
+    notices_configured: ctx.mailer !== null,
+  };
 }
 
 function limitValue(value: unknown, integer: boolean, max: number): number | null | undefined {

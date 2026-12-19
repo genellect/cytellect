@@ -35,6 +35,17 @@ export interface Usage { gpu_seconds: number; proposal_usd: number }
 
 export interface UserListing extends UserRecord { gpu_seconds: number; proposal_usd: number }
 
+export interface ProposalLedger {
+  spent_usd: number;
+  held_usd: number;
+  /** Settled requests; each made one or two model calls. */
+  settled_requests: number;
+  settled_calls: number;
+  /** model is null for settlements whose usage was unknown (settled at the worst case). */
+  models: { model: string | null; requests: number; calls: number; spent_usd: number }[];
+  legacy_devices: { device: string; created_at: number; spent_usd: number; held_usd: number; requests: number }[];
+}
+
 export class D1AuthStore {
   constructor(private readonly db: D1Database) {}
 
@@ -248,6 +259,37 @@ export class D1AuthStore {
       + "COALESCE((SELECT SUM(amount_usd) FROM reservations WHERE month = ?), 0) AS usd",
     ).bind(month, month).first<{ usd: number }>();
     return row?.usd ?? 0;
+  }
+
+  /**
+   * The month's proposal ledger for the owner's admin page: settled and held cost, settled
+   * requests and model calls, cost per model, and cost per legacy (invitation) device. A device
+   * is identified only by the first 8 characters of its token hash and its registration time.
+   */
+  async proposalLedger(month: string): Promise<ProposalLedger> {
+    const totals = await this.db.prepare(
+      "SELECT COALESCE((SELECT spent_usd FROM usage_months WHERE month = ?), 0) AS spent_usd, "
+      + "COALESCE((SELECT SUM(amount_usd) FROM reservations WHERE month = ?), 0) AS held_usd, "
+      + "(SELECT COUNT(*) FROM settlements WHERE month = ?) AS settled_requests, "
+      + "(SELECT COALESCE(SUM(calls), 0) FROM settlements WHERE month = ?) AS settled_calls",
+    ).bind(month, month, month, month).first<Omit<ProposalLedger, "models" | "legacy_devices">>();
+    const models = await this.db.prepare(
+      "SELECT model, COUNT(*) AS requests, COALESCE(SUM(calls), 0) AS calls, SUM(spent_usd) AS spent_usd "
+      + "FROM settlements WHERE month = ? GROUP BY model ORDER BY spent_usd DESC, model",
+    ).bind(month).all<ProposalLedger["models"][number]>();
+    const devices = await this.db.prepare(
+      "SELECT substr(d.hash, 1, 8) AS device, d.created_at, "
+      + "COALESCE((SELECT SUM(s.spent_usd) FROM settlements s WHERE s.device = d.hash AND s.month = ?), 0) AS spent_usd, "
+      + "COALESCE((SELECT SUM(r.amount_usd) FROM reservations r WHERE r.device = d.hash AND r.month = ?), 0) AS held_usd, "
+      + "(SELECT COUNT(*) FROM settlements s WHERE s.device = d.hash AND s.month = ?) AS requests "
+      + "FROM devices d WHERE d.revoked_at IS NULL "
+      + "OR EXISTS (SELECT 1 FROM settlements s WHERE s.device = d.hash AND s.month = ?) "
+      + "ORDER BY spent_usd + held_usd DESC, d.created_at LIMIT 200",
+    ).bind(month, month, month, month).all<ProposalLedger["legacy_devices"][number]>();
+    return {
+      ...(totals ?? { spent_usd: 0, held_usd: 0, settled_requests: 0, settled_calls: 0 }),
+      models: models.results, legacy_devices: devices.results,
+    };
   }
 
   async globalGpuSeconds(month: string) {

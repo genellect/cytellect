@@ -55,8 +55,8 @@ describe("Anthropic answers", () => {
 describe("Anthropic usage", () => {
   it("counts cache writes and reads as input and reports reads as cached", () => {
     expect(normalizedUsage({ input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 400, cache_read_input_tokens: 500 }))
-      .toEqual({ input: 1000, output: 50, cached: 500 });
-    expect(normalizedUsage({ input_tokens: 100, output_tokens: 50 })).toEqual({ input: 100, output: 50, cached: 0 });
+      .toEqual({ input: 1000, output: 50, cached: 500, written: 400 });
+    expect(normalizedUsage({ input_tokens: 100, output_tokens: 50 })).toEqual({ input: 100, output: 50, cached: 0, written: 0 });
   });
   it("treats missing or malformed counts as unknown", () => {
     expect(normalizedUsage(undefined)).toBeNull();

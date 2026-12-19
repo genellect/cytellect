@@ -59,6 +59,7 @@ async function load() {
   $("summary").textContent = data.month + "（UTC）の全体の利用：GPU " + data.global.gpu_seconds + " / " + data.global.gpu_seconds_month + " 秒、解析提案 "
     + data.global.proposal_usd.toFixed(2) + " USD。既定の上限は 1 人あたり GPU " + data.defaults.gpu_seconds_month + " 秒、解析提案 "
     + data.defaults.proposal_usd_month + " USD。" + when(data.resets_at) + " にリセット。";
+  showCost(data.proposals);
   const body = $("users"); body.replaceChildren();
   $("empty").hidden = data.users.length > 0;
   for (const user of data.users) {
@@ -88,6 +89,31 @@ async function load() {
       }
     }));
   }
+}
+const usd = (value) => Number(value).toFixed(2) + " USD";
+function showCost(cost) {
+  if (!cost) return;
+  const total = cost.spent_usd + cost.held_usd;
+  $("cost-summary").textContent = "精算済み " + usd(cost.spent_usd) + "、確保中 " + usd(cost.held_usd) + "、合計 " + usd(total)
+    + (cost.budget_usd ? "（月の予算 " + usd(cost.budget_usd) + " の " + cost.percent + "%）" : "（月の予算が設定されていません）")
+    + "。精算済みの依頼 " + cost.settled_requests + " 件、モデルの呼び出し " + cost.settled_calls + " 回。";
+  $("cost-notices").textContent = cost.notices_configured
+    ? "予算の 50%・80%・100% に達したときと、見積もりを超えた使用を検出したときに、オーナーにメールで知らせます（各月 1 回）。"
+    : "通知は未設定です。メールの送信（RESEND_API_KEY と MAIL_FROM）が設定されていないため、予算の通知は送られません。";
+  const models = $("models"); models.replaceChildren();
+  for (const item of cost.models) {
+    const row = models.insertRow();
+    cell(row, item.model || "使用量の記録なし（最大見積もりで精算）");
+    cell(row, item.requests + " 件"); cell(row, item.calls + " 回"); cell(row, usd(item.spent_usd));
+  }
+  $("models-empty").hidden = cost.models.length > 0;
+  const devices = $("devices"); devices.replaceChildren();
+  for (const item of cost.legacy_devices) {
+    const row = devices.insertRow();
+    cell(row, item.device); cell(row, when(item.created_at)); cell(row, item.requests + " 件");
+    cell(row, usd(item.spent_usd) + (item.held_usd ? "（確保中 " + usd(item.held_usd) + "）" : ""));
+  }
+  $("devices-empty").hidden = cost.legacy_devices.length > 0;
 }
 $("send").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -138,6 +164,13 @@ export function adminPage(access = false): Response {
 <form id="verify" hidden><label for="code">メールで届いた 6 桁のコード</label><div class="row"><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" required><button>ログイン</button></div></form></section>
 <section id="dashboard" hidden><div class="row"><p class="muted">ログイン中：<span id="owner"></span></p><button id="logout" type="button" class="secondary">ログアウト</button></div>
 <p id="summary"></p>
+<div class="panel"><h2>解析提案の費用（今月）</h2><p id="cost-summary"></p><p id="cost-notices" class="muted"></p>
+<p class="muted">金額は台帳の値（トークン数 × 設定した単価）で、請求額より高めに出ます。確保中は、応答を待つ依頼の最大見積もりです。</p>
+<div class="scroll"><table><thead><tr><th>モデル</th><th>依頼</th><th>呼び出し</th><th>精算済み</th></tr></thead><tbody id="models"></tbody></table></div>
+<p id="models-empty" class="muted" hidden>今月の精算はまだありません。</p>
+<p class="muted">招待コードで登録した端末（利用者に結びつかない端末）。端末はトークンのハッシュの先頭 8 文字で示します。</p>
+<div class="scroll"><table><thead><tr><th>端末</th><th>登録日時</th><th>依頼（今月）</th><th>精算済み（今月）</th></tr></thead><tbody id="devices"></tbody></table></div>
+<p id="devices-empty" class="muted" hidden>招待コードで登録した端末はありません。</p></div>
 <div class="panel"><h2>メールアドレスを許可する</h2><form id="allow" class="row"><input id="new-email" type="email" aria-label="許可するメールアドレス" required><button>許可する</button></form>
 <p class="muted">許可した人には、利用できるようになったことをメールで知らせます。</p></div>
 <div class="panel"><h2>利用者</h2><p class="muted">上限の空欄は既定値です。取り消すと、その人がログインしたすべての端末で GPU と解析提案がすぐに止まります。移行期間の招待トークンは利用者に結びついていないため止まりません（LEGACY_INVITATIONS="false" で止めます）。</p>

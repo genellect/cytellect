@@ -19,7 +19,7 @@ const CONTEXT = { protocol: "1.1.0", goal: "核面積", channels: [{ token: "dap
 
 const ENV: Env = {
   DB: undefined as never, OPENAI_API_KEY: "sk-test", OPENAI_MODEL: "gpt-6.1-sol", ADMIN_TOKEN: "admin-token-0123456789abcdef",
-  MONTHLY_BUDGET_USD: "1", DEVICE_MONTHLY_REQUESTS: "3", PRICE_INPUT_USD_PER_MTOK: "2", PRICE_OUTPUT_USD_PER_MTOK: "10", PRICE_CACHED_INPUT_USD_PER_MTOK: "0.10", PRICE_CACHE_WRITE_USD_PER_MTOK: "2.50",
+  MONTHLY_BUDGET_USD: "1", PRICE_INPUT_USD_PER_MTOK: "2", PRICE_OUTPUT_USD_PER_MTOK: "10", PRICE_CACHED_INPUT_USD_PER_MTOK: "0.10", PRICE_CACHE_WRITE_USD_PER_MTOK: "2.50",
 };
 
 function modelReply(text: string, usage = { input_tokens: 1000, output_tokens: 200 }) {
@@ -65,7 +65,7 @@ describe("proposal service", () => {
     expect(response.status).toBe(503);
     const body = await response.json();
     expect(body).toEqual({ code: "model_unavailable", provider_http_status: 400,
-      ...(providerCode === "private-unknown-code" ? {} : { provider_error_code: providerCode }) });
+      ...(providerCode === "private-unknown-code" ? {} : { provider_error_code: providerCode }), billed: false });
     expect(JSON.stringify(body)).not.toContain("private");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
@@ -86,7 +86,7 @@ describe("proposal service", () => {
     expect([...store.spent.values()]).toEqual([(1000 * 2.5 + 200 * 10) / 1e6]);
     expect(store.reservations.size).toBe(0);
     expect(log).not.toHaveBeenCalled();
-    expect(JSON.stringify([...store.invitations, ...store.devices, ...store.requests])).not.toContain("核面積");
+    expect(JSON.stringify([...store.invitations, ...store.devices, ...store.hourly, ...store.settlements])).not.toContain("核面積");
   });
 
   it("is disabled without a complete operator configuration and rejects unknown devices", async () => {
@@ -101,20 +101,23 @@ describe("proposal service", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("enforces the per-device quota and the monthly budget before calling the model", async () => {
+  it("enforces the device's allowance and the monthly budget, not a monthly request count, before calling the model", async () => {
     const store = new MemoryStore();
     const token = await device(store);
     const fetcher = vi.fn(async () => modelReply(JSON.stringify(DRAFT)));
-    for (let index = 0; index < 3; index += 1) {
-      expect((await handle(post("/v1/proposals", { context: CONTEXT }, token), ENV, store, { fetcher })).status).toBe(200);
+    // The previous monthly count (DEVICE_MONTHLY_REQUESTS) is neither required nor applied.
+    const counted = { ...ENV, DEVICE_MONTHLY_REQUESTS: "3" };
+    for (let index = 0; index < 5; index += 1) {
+      expect((await handle(post("/v1/proposals", { context: CONTEXT }, token), counted, store, { fetcher })).status).toBe(200);
     }
-    const over = await handle(post("/v1/proposals", { context: CONTEXT }, token), ENV, store, { fetcher });
-    expect([over.status, (await over.json() as { code: string }).code]).toEqual([429, "device_quota_exhausted"]);
+    const now = Date.UTC(2026, 9, 15, 12);
     const tight = { ...ENV, MONTHLY_BUDGET_USD: "0.0001" };
     const second = await device(store, tight);
-    const budget = await handle(post("/v1/proposals", { context: CONTEXT }, second), tight, store, { fetcher });
-    expect([budget.status, (await budget.json() as { code: string }).code]).toEqual([429, "monthly_budget_exhausted"]);
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    const budget = await handle(post("/v1/proposals", { context: CONTEXT }, second), tight, store, { fetcher, now: () => now });
+    expect([budget.status, await budget.json()]).toEqual([429, { code: "monthly_budget_exhausted", resets_at: "2026-11-01T00:00:00.000Z" }]);
+    expect(budget.headers.get("cache-control")).toBe("no-store");
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    expect(store.settlements.size).toBe(5);
   });
 
   it("concurrent reservations cannot together exceed the budget, and unsettled ones keep counting", async () => {
@@ -165,8 +168,16 @@ describe("proposal service", () => {
     expect(readConfig(ENV)?.maxOutputTokens).toBe(8000);
     for (const changed of [
       { OPENAI_MODEL: "another-model" }, { PRICE_INPUT_USD_PER_MTOK: "1" }, { PRICE_CACHE_WRITE_USD_PER_MTOK: "2" },
-      { REASONING_EFFORT: "low" }, { REASONING_EFFORT: "high" }, { MAX_OUTPUT_TOKENS: "0" }, { MAX_OUTPUT_TOKENS: "16001" }, { DEVICE_MONTHLY_REQUESTS: "0.1" },
+      { REASONING_EFFORT: "low" }, { REASONING_EFFORT: "high" }, { MAX_OUTPUT_TOKENS: "0" }, { MAX_OUTPUT_TOKENS: "16001" },
     ]) expect(readConfig({ ...ENV, ...changed })).toBeNull();
+    // The per-device limits never disable the service: a malformed value refuses requests instead.
+    expect(readConfig({ ...ENV, DEVICE_MONTHLY_REQUESTS: "0.1" })).not.toBeNull();
+    expect(readConfig(ENV)).toMatchObject({ deviceUsd: 5, hourlyRequests: 60 });
+    expect(readConfig({ ...ENV, DEVICE_PROPOSAL_USD_MONTH: "", DEVICE_HOURLY_REQUESTS: " " })).toMatchObject({ deviceUsd: 5, hourlyRequests: 60 });
+    expect(readConfig({ ...ENV, DEVICE_PROPOSAL_USD_MONTH: "2.5", DEVICE_HOURLY_REQUESTS: "10" })).toMatchObject({ deviceUsd: 2.5, hourlyRequests: 10 });
+    for (const [usd, hourly] of [["five", "1.5"], ["-1", "-3"], ["NaN", "ten"]]) {
+      expect(readConfig({ ...ENV, DEVICE_PROPOSAL_USD_MONTH: usd, DEVICE_HOURLY_REQUESTS: hourly })).toMatchObject({ deviceUsd: 0, hourlyRequests: 0 });
+    }
     expect(readConfig({ ...ENV, REASONING_EFFORT: "low", LOW_EFFORT_EVALUATED: "true" })?.reasoningEffort).toBe("low");
   });
 
@@ -190,7 +201,7 @@ describe("proposal service", () => {
     const response = await handle(duplicate, ENV, store, { fetcher });
     expect([response.status, await response.json()]).toEqual([409, { code: "duplicate_request" }]);
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect([...store.requests.values()]).toEqual([1]);
+    expect(store.settlements.size).toBe(1);
   });
 
   it("accounts for both responses when a structural repair succeeds", async () => {
@@ -214,7 +225,7 @@ describe("proposal service", () => {
     request.headers.delete("idempotency-key");
     const response = await handle(request, ENV, store, { fetcher });
     expect([response.status, await response.json()]).toEqual([400, { code: "request_id_required" }]);
-    expect(store.requests.size).toBe(0);
+    expect(store.hourly.size + store.claimedRequests.size).toBe(0);
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -270,7 +281,7 @@ describe("proposal service", () => {
       expect([...store.usage.values()][0].inputTokens).toBe(usage.input_tokens);
       const next = await handle(post("/v1/proposals", { context: CONTEXT }, token), ENV, store, { fetcher });
       expect(next.status).toBe(503);
-      expect(await next.json()).toEqual({ code: "budget_reconciliation_required" });
+      expect(await next.json()).toEqual({ code: "budget_reconciliation_required", billed: false });
       expect(fetcher).toHaveBeenCalledTimes(1);
     });
 
@@ -295,7 +306,8 @@ describe("proposal service", () => {
     expect(await response.json()).toEqual({ code: "budget_reconciliation_required" });
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(store.reservations.size).toBe(0);
-    expect([...store.spent.values()].reduce((a, b) => a + b, 0)).toBeCloseTo(0.2 + worstCaseUsd(Object.assign(readConfig(ENV)!, {promptVersion: "2026-10-06.1"}), CONTEXT, []));
+    // The repair call was never sent: the completed first call's cost stands (plan §9), not the worst case.
+    expect([...store.spent.values()].reduce((a, b) => a + b, 0)).toBeCloseTo(0.2 + (1000 * 2.5 + 200 * 10) / 1e6, 10);
   });
 
   it("checks a hold raised between reservation and first outbound call", async () => {
@@ -310,6 +322,8 @@ describe("proposal service", () => {
     const response = await handle(post("/v1/proposals", { context: CONTEXT }, token), ENV, store, { fetcher });
     expect(response.status).toBe(503);
     expect(fetcher).not.toHaveBeenCalled();
+    // No call was made: settled at 0 and the hold released.
+    expect([store.reservations.size, [...store.spent.values()]]).toEqual([0, [0]]);
   });
 
   it("does not accept a text result accompanied by a refusal", async () => {

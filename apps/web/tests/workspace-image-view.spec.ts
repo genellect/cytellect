@@ -533,3 +533,79 @@ test("a resend confirmed above the conversation is answered in view; cancelling 
   await expect(first.getByText("回答 m1 1：記録されたチャンネルと染色の説明。",{exact:true})).toBeInViewport();
   expect(sent).toEqual(["m3","m1"]);
 });
+
+/** The AI stopped by a limit or by the operator's check (docs/drafts/cost-controls/plan.md, section 6.4): the first
+ * instruction is refused as the local API reports the relay's refusal, and the API records the message as failed with
+ * that code; later instructions are answered. No model is called. */
+async function refusedOnce(context:BrowserContext,page:Page,refusal:{status:number;detail:unknown;code:string}){
+  await context.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true",
+    "Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PATCH,OPTIONS"});
+  const requests:string[]=[],messages:Array<Record<string,unknown>>=[],errors:string[]=[];
+  const draft={channels:[],metrics:[],statistics:{kind:"descriptive",test:null,omnibus:null,association:null},figures:[],missing_information:[],reference_ids:[],
+    recipe:"none",rationale:"回答。",intent:"answer",answer:"回答。",choices:[]};
+  await page.route("**/v1/workspaces/w/assistant-messages",async route=>{
+    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:headers()});
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify({messages})});
+  });
+  await page.route("**/v1/workspaces/w/proposal-drafts",async route=>{
+    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:headers()});
+    const goal=route.request().postDataJSON().goal as string;requests.push(goal);
+    const base={id:`m${requests.length}`,field_id:"f1",created:requests.length,text:goal,applicable:null,effect:"none"};
+    if(requests.length===1){messages.push({...base,state:"failed",reply:null,reasons:[refusal.code],stage:"service"});
+      return route.fulfill({status:refusal.status,headers:headers(),contentType:"application/json",body:JSON.stringify({detail:refusal.detail})});}
+    const message={...base,state:"answered",reply:"回答。",reasons:[],stage:null};messages.push(message);
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify({proposal:{draft,needs_confirmation:[]},
+      channels:[{token:"ch1",channel_id:"c1",label:"DAPI"},{token:"ch2",channel_id:"c2",label:"NPM1"}],message,fields:[{token:"f1",field_id:"f1"},{token:"f2",field_id:"f2"}]})});
+  });
+  const fixture=await imageWorkspace(context,page);
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.goto("/workspace?id=w");
+  const input=page.getByRole("textbox",{name:"AIへの指示"}),send=page.getByRole("button",{name:"AIへ送信",exact:true});
+  await input.fill("核の面積を測りたい");await send.click();
+  await expect.poll(()=>requests.length).toBe(1);
+  return {fixture,errors,requests,input,send,conversation:page.getByRole("list",{name:"AI との会話"})};
+}
+
+test.describe("an AI stopped by a limit says why under the message and, above, when it resumes",()=>{
+  // Dates are shown in the PC's time zone; fix it so the expected text is stable.
+  test.use({timezoneId:"Asia/Tokyo"});
+  const local="このPCでの解析は続けて使えます。";
+  const cases=[
+    {name:"allowance",title:"this device's allowance used up names the day it resumes",status:429,code:"proposal_allowance_exhausted",
+      detail:{code:"proposal_allowance_exhausted",resets_at:"2027-01-01T00:00:00Z"},reason:"今月の AI の利用枠の使い切り",
+      alert:`この端末の今月の AI（解析提案・考察）の利用枠を使い切りました。1月1日から再び使えます。${local}`},
+    {name:"service-budget",title:"the service-wide budget names the day it resumes",status:429,code:"proposal_service_budget_exhausted",
+      detail:{code:"proposal_service_budget_exhausted",resets_at:"2027-01-01T00:00:00Z"},reason:"サービス全体の今月の AI の上限",
+      alert:`今月は、サービス全体で AI（解析提案・考察）の利用が上限に達しました。1月1日から再び使えます。${local}`},
+    {name:"rate-limited",title:"too many requests in a short time names the minutes to wait",status:429,code:"proposal_rate_limited",
+      detail:{code:"proposal_rate_limited",retry_after_seconds:125},reason:"短い時間の依頼の集中",
+      alert:"AI への依頼が短い時間に続いています。3 分後にもう一度送ってください。"},
+    {name:"older-relay",title:"an older relay's limit keeps today's message",status:429,code:"proposal_quota_exhausted",
+      detail:"proposal_quota_exhausted",reason:"今月の利用の上限",
+      alert:`今月の AI（解析提案・考察）の利用上限に達しました。上限は毎月リセットされます。${local}`},
+    {name:"incident",title:"the operator's check says the AI is stopped",status:503,code:"proposal_budget_reconciliation_required",
+      detail:"proposal_budget_reconciliation_required",reason:"AI の点検による停止",
+      alert:`AI（解析提案・考察）は点検のため止まっています。${local}`},
+  ];
+  for(const item of cases)test(item.title,async({context,page})=>{
+    const {fixture,errors,conversation,input,send}=await refusedOnce(context,page,item);
+    // Under the message: its state and the short reason, with the code.
+    const message=conversation.getByRole("listitem").filter({hasText:"核の面積を測りたい"});
+    await expect(message.getByText("状態：失敗",{exact:true})).toBeVisible();
+    await expect(message.getByRole("list",{name:"失敗の理由"}).getByRole("listitem")).toHaveText(`${item.reason} ${item.code}`);
+    // Above the workspace: why the AI stopped and when it resumes; analysis on this PC goes on.
+    const alert=appAlerts(page);
+    await expect(alert).toHaveCount(1);
+    await expect(alert).toContainText(item.alert);
+    // A stopped AI is not something a reload fixes: the notice is closed instead.
+    await expect(alert.getByRole("button",{name:"保存状態を再読み込み",exact:true})).toHaveCount(0);
+    await expect(alert.getByRole("button",{name:"案内を閉じる",exact:true})).toBeVisible();
+    // The next answered instruction removes the alert.
+    await input.fill("核を数えて");await send.click();
+    await expect(conversation.getByRole("listitem").filter({hasText:"核を数えて"})).toHaveAttribute("data-state","answered");
+    await expect(alert).toHaveCount(0);
+    expect(errors).toEqual([]);
+    expect(fixture.unexpected).toEqual([]);
+  });
+});
