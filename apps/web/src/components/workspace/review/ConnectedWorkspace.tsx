@@ -208,10 +208,11 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // A demo scene opens on the measure its opening comparison reads, until the visitor asks for another (D1, display only):
   // only a value of each nucleus, which the opening images of nuclei can show (not the count of a field, nor a nucleolus's).
   const sceneRequest=demo&&showcase.scene?.requested&&nucleusMeasure(showcase.scene.requested)?showcase.scene.requested:null;
-  const requested=r.requestedMetric()??sceneRequest;
+  const asked=r.requestedMetric(),requested=asked??sceneRequest;
   // The measure asked for is the one the workspace reads: the statistics and the next step compare it (#317 B6).
-  const requestKey=JSON.stringify(requested);
-  useEffect(()=>{if(!requested)return;explicitMetric.current=true;setMetric(requested.metric);if(requested.channel_id)setChannel(requested.channel_id);},[requestKey]);// eslint-disable-line react-hooks/exhaustive-deps -- the request decides, by its content
+  // Only a measure asked for: the scene's opening measure is shown on the images and leaves the statistics to the story.
+  const askedKey=JSON.stringify(asked),requestKey=JSON.stringify(requested);
+  useEffect(()=>{if(!asked)return;explicitMetric.current=true;setMetric(asked.metric);if(asked.channel_id)setChannel(asked.channel_id);},[askedKey]);// eslint-disable-line react-hooks/exhaustive-deps -- the request decides, by its content
   const nucleusRequest=!!requested&&nucleusMeasure(requested)&&(target==="nuclei"||target==="nucleoplasm")&&!historical;
   /** The nuclei and nucleoli a field's nucleus table is read from: the candidates when the field has them. The demo
    * answers only the tables its recording read, those of the adopted results. */
@@ -654,7 +655,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   }
   const requestFirst=requested&&!nucleusMeasure(requested)&&requested.region_set_id===target&&(!requested.channel_id||requested.channel_id===actualChannel)?regionColumn(requested.metric):null;
   // The scene's own opening measure keeps the full nucleus table (DM-03: the opening shows every value of each nucleus).
-  const pairRequest=requested&&requestName?{request:requested,label:requestName,opening:!!sceneRequest&&!r.requestedMetric(),base:requestLabel(requested,stainName),nucleus:nucleusRequest,first:requestFirst,values:requestedValues,candidates:candidateValues,revisions:tableRevisions}:undefined;
+  const pairRequest=requested&&requestName?{request:requested,label:requestName,opening:!asked,base:requestLabel(requested,stainName),nucleus:nucleusRequest,first:requestFirst,values:requestedValues,candidates:candidateValues,revisions:tableRevisions}:undefined;
   useEffect(()=>{showFields(JSON.parse(shownKey) as string[]);},[showFields,shownKey]);
   // The selected field decides what the pair shows (V-02): its run, in its group's pane. Choosing a run
   // selects that run's first field; selecting a field (the list, a pane, a figure's source) shows its run.

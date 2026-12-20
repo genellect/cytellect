@@ -47,7 +47,7 @@ interface Props {
 export interface PairRequest {request:RequestedMetric;label:string;
   /** The measure's name without 「（候補）」: each pane names its own values candidates (#317 B6). */
   base?:string;
-  /** The demo scene's opening measure, which keeps the full nucleus table (DM-03). */
+  /** The demo scene's opening measure: shown on the images only, with the full nucleus table (DM-03) and no dot strip. */
   opening?:boolean;nucleus:boolean;first:ReturnType<typeof regionColumn>;
   values:(fieldId:string)=>RequestedValues|undefined;candidates?:(fieldId:string)=>RequestedValues|undefined;revisions:(fieldId:string)=>{nuclearRevision:string;nucleolarRevision?:string;adoption?:string}|undefined}
 
@@ -141,7 +141,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       const label=`${pane.group.label}${pane.group.id===design.control_group_id?"（対照）":""}`;
       // The run's state of the field, as the header and the field list say it (#317 A3).
       const progress=field?progressText(r.progressOf(field.id,target),r.stageOf(field.id)):"";
-      return <section key={pane.group.id} className={styles.pane} aria-label={label} data-strip={domain&&requested?"":undefined}>
+      return <section key={pane.group.id} className={styles.pane} aria-label={label} data-strip={domain&&requested&&!requested.opening?"":undefined}>
         <header className={styles.paneHead}>
           <strong title={pane.group.label}>{pane.group.label}</strong>{pane.group.id===design.control_group_id&&<span className={styles.badge}>対照</span>}
           {stratumName&&<span className={styles.badge} title="この実験回・この層の視野のみ表示">層：{stratumName}</span>}
@@ -151,7 +151,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
             {pane.ids.map((id,position)=>{const known=fields.find(item=>item.id===id);return <option key={id} value={id} disabled={!known}>{known?.label??`視野 ${position+1}（読み込み中）`}</option>;})}</select>}
           <small>{pane.ids.length} 視野 · {count===null?"未測定":`${targets[target]} ${count}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
         </header>
-        {domain&&requested&&(values?<RequestedStrip label={requestName} values={values} domain={domain} selected={shown} onSelect={select}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requestName}</span><span>{field?"値なし":""}</span></div>)}
+        {domain&&requested&&!requested.opening&&(values?<RequestedStrip label={requestName} values={values} domain={domain} selected={shown} onSelect={select}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requestName}</span><span>{field?"値なし":""}</span></div>)}
         <div className={styles.paneBody} ref={index===0?body:undefined}>
         <div className={styles.paneImage}>{!field?<p className={styles.empty}>{layoutPanes.unassigned?"選択した視野は層が未設定のため、並べて表示しません。「実験」で層を設定してください。":stratumName?`この実験回の層「${stratumName}」には、この群の画像がありません。`:"この実験回の画像がありません。"}</p>:urls[index]&&layout.scale>0?<ReviewImageCanvas
           src={urls[index]!} width={field.width} height={field.height} contours={value?.masks.regions||[]}
