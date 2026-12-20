@@ -7,7 +7,7 @@
  * and returns an unvalidated draft that the local API validates. Request bodies,
  * goals and images are never logged or stored.
  */
-import { ASSISTANT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, INTENT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, LEGACY_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, observedCost, type CallResult, type ObservedUsage, type Preview, type Provider, type ReasoningEffort } from "./openai";
+import { ASSISTANT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, INTENT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, LEGACY_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, observedCost, type CallResult, type ObservedUsage, type Preview, type Provider, type ReasoningEffort } from "./openai";
 import { ANTHROPIC_MODELS } from "./anthropic";
 import { D1Store, type D1Database, type Store } from "./store";
 import { checkDiscussionRequest, discussionTokenCeiling, draftDiscussion, DISCUSSION_PREVIOUS_PROMPT_VERSION, DISCUSSION_PROMPT_VERSION,
@@ -77,7 +77,7 @@ interface ProviderConfig {
 /** Prompt versions written for the redesigned assistant (docs/drafts/llm-assistant/plan.md). They use Claude
  * when it is configured and otherwise the OpenAI model; every other version came from an installed client that
  * accepts only the OpenAI model, so it never moves. */
-export const CLAUDE_PROMPT_VERSIONS = new Set<string>([CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION,
+export const CLAUDE_PROMPT_VERSIONS = new Set<string>([CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION,
   DISCUSSION_PROMPT_VERSION, DISCUSSION_PREVIOUS_PROMPT_VERSION]);
 
 interface Config {
@@ -385,11 +385,13 @@ export async function handle(request: Request, env: Env, store: Store, options: 
     if (typeof requested !== "string") return failure(400, "prompt_version_unsupported");
     const promptVersion: string = requested;
     if (discussion ? !DISCUSSION_PROMPT_VERSIONS.includes(promptVersion)
-      : ![CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, LEGACY_PROMPT_VERSION].includes(promptVersion)) return failure(400, "prompt_version_unsupported");
+      : ![CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, LEGACY_PROMPT_VERSION].includes(promptVersion)) return failure(400, "prompt_version_unsupported");
     if (!discussion && checked.context.field_count === 0 && promptVersion === LEGACY_PROMPT_VERSION) return failure(400, "prompt_version_unsupported");
     // Context 1.3.0 (field identifiers, folder-relative names, the design's names) goes only to the prompts that say
-    // how to read it as data (#284 W7, and #317's conclusion-first version); an earlier prompt keeps its earlier context.
-    if (!discussion && checked.context.protocol === "1.3.0" && promptVersion !== INTENT_PROMPT_VERSION && promptVersion !== CONCLUSION_PROMPT_VERSION) return failure(400, "request_invalid");
+    // how to read it as data (#284 W7, #317's conclusion-first version and the confirmation version of plan §13.4 D2);
+    // an earlier prompt keeps its earlier context.
+    if (!discussion && checked.context.protocol === "1.3.0" && ![INTENT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION]
+      .includes(promptVersion)) return failure(400, "request_invalid");
     // A discussion context 1.2.0 asks for the short form; only the prompt written for it (2026-12-18.1) is sent it.
     if (discussion && checked.context.protocol === DISCUSSION_PROTOCOL && promptVersion !== DISCUSSION_PROMPT_VERSION) return failure(400, "request_invalid");
     const selected = selectProvider(config, promptVersion);
