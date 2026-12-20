@@ -70,10 +70,17 @@ interface Props {
    * not offer it. When shown, its 「確認して実行」 or 「確認して適用」 is the answer's action. */
   confirmation?: (id: string) => ReactNode | null;
   /** The request being sent, while it is sent (#317 A6), shown with the seconds since it was sent: a new request as its
-   * own line, a resend on the message it sends again (`message`). `known` is each message's state when it was sent: once
-   * the conversation holds the request's answer (a message not known then, or the resent one in another state), the
-   * answer is shown, not the waiting line, even before the sender has finished. */
+   * own line, a resend on the message it sends again (`message`). `known` is each message as it was when the request was
+   * sent (`messageVersion`): once the conversation holds the request's answer (a message not known then, or the resent
+   * one rewritten), the answer is shown, not the waiting line, even before the sender has finished. */
   sending?: {text: string; message: string | null; known?: Readonly<Record<string, string>>} | null;
+}
+
+/** A message as recorded, to tell whether a resend has rewritten it: an answer that replaces an answer keeps its state
+ * but not its reply, reasons or stage. Identical content (a resend refused again for the same reason) is told apart only
+ * when the sender finishes, as before. */
+export function messageVersion(message: AssistantMessage): string {
+  return JSON.stringify(message);
 }
 
 /** An answer as the screen orders it (#317 B4): its first paragraph is the conclusion, the rest the details. Only
@@ -156,7 +163,7 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
         const {conclusion, details} = answerParts(message.reply);
         // Request → conclusion → target → confirmation → actions → 詳細 (#317 B4). With the confirmation shown, its
         // button is the answer's action, and it names the target itself.
-        const resending = sending?.message === message.id && (!sending.known || sending.known[message.id] === message.state);
+        const resending = sending?.message === message.id && (!sending.known || sending.known[message.id] === messageVersion(message));
         return <li key={message.id} data-message={message.id} className={styles.message} data-state={resending ? "pending" : message.state}>
           <p className={styles.userMessage}>{message.text || "画像からの解析案"}</p>
           {resending ? <Waiting/> : <p className={styles.messageState}>状態：{messageState(message)}</p>}

@@ -39,7 +39,7 @@ import type {RegionClassification} from "./ReviewImageCanvas";
 import type {NucleusTableGate} from "./nucleus-table-model";
 import {NextStep,TableHeading,type ColorView,type NextAction} from "./ColorView";
 import {UnfinishedImports} from "./UnfinishedImports";
-import {AssistantPanel,targetValue} from "./AssistantPanel";
+import {AssistantPanel,messageVersion,targetValue} from "./AssistantPanel";
 import {SetupConfirmation,confirmationNeeded} from "./SetupConfirmation";
 import {groupingItem,nuclearItems,type SetupChoice,type SetupField} from "@/lib/workspace/setup-confirmation";
 import {fitComposer} from "./composer";
@@ -445,7 +445,7 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
     // reached the API, or one waiting for the resend confirmation, keeps what was typed.
     const known=new Set(r.messages.map(item=>item.id));
     const kept=()=>{if(r.getSnapshot().messages.some(item=>!known.has(item.id)||item.id===message))setInstruction(current=>current===value?"":current);};
-    setSending({text:value,message:message??null,known:Object.fromEntries(r.messages.map(item=>[item.id,item.state]))});
+    setSending({text:value,message:message??null,known:Object.fromEntries(r.messages.map(item=>[item.id,messageVersion(item)]))});
     // The account view follows the request, so the AI panel's allowance line is current (CO-08).
     await act(()=>afterAiRequest(r.requestProposal(value,field?.id,retry,message),cloud).then(kept).catch(error=>{
       if(error instanceof ApiError&&error.code==="proposal_explicit_retry_required"){r.dismissError();setRetryPending({value,message,retry:true,answered:false});return;}
