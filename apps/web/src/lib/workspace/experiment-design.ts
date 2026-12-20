@@ -193,6 +193,19 @@ export function issueText(design:ExperimentDesign, issue:ReadinessIssue, fieldLa
   }
 }
 
+const names=new Intl.Collator("ja",{numeric:true,sensitivity:"base"});
+/** The order fields are listed in (GD-07, #317 B10): assigned fields by group (the control first, then the design's
+ * order), run (the design's order), then name; unassigned fields after them, by name. Names compare their numbers as
+ * numbers (Rep2 before Rep10), whatever order the files were chosen or registered in. */
+export function orderedFields<T extends {id:string;label:string}>(fields:readonly T[], design:ExperimentDesign|null|undefined):T[]{
+  const groups=design?[...design.groups].sort((a,b)=>Number(b.id===design.control_group_id)-Number(a.id===design.control_group_id)).map(group=>group.id):[];
+  const runs=(design?.runs??[]).map(run=>run.id);
+  const rank=(field:T)=>{const assigned=design?.fields?.[field.id],group=assigned?groups.indexOf(assigned.group_id):-1,run=assigned?runs.indexOf(assigned.run_id):-1;
+    return group<0||run<0?[groups.length,0]:[group,run];};
+  return fields.map(field=>({field,rank:rank(field)})).sort((a,b)=>a.rank[0]-b.rank[0]||a.rank[1]-b.rank[1]||names.compare(a.field.label,b.field.label))
+    .map(value=>value.field);
+}
+
 /** The fields a two-group design shows first: the first run's first field of each group, control first
  * (the order PairStage opens on). Empty for other designs. */
 export function openingPair(design:ExperimentDesign|null):string[]{

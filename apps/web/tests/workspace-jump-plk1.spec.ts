@@ -355,17 +355,16 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   await expect(setup.getByRole("checkbox", {name: /各実験回は独立に行った/})).toBeChecked();
   await expect(status.getByRole("listitem").filter({hasText: /^独立性：/})).toHaveText("独立性：確認済み");
   await expect(status.getByRole("listitem").filter({hasText: /^独立性：/}).getByRole("img", {name: "完了"})).toBeVisible();
+  // With the independence declared, the declared paired design determines the test: back in 統計 the description no
+  // longer answers the choice, and the paired t test is calculated at once, without 計算 (#317 A5, S09).
+  const accepted = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/common-statistics"), {timeout: 300_000});
   await page.getByRole("navigation", {name: "作業の切替"}).getByRole("button", {name: "統計", exact: true}).click();
   await expect(method).toHaveValue("parametric");
   await expect(method).toBeEnabled();
   await expect(panel.getByRole("combobox", {name: "解析", exact: true})).toHaveValue("comparison");
-  // The description stays the answer to the choice; the test waits for 計算 (D-5), and the basis says so.
-  await descriptive.locator("summary").filter({hasText: /^記述統計 · n = 3 回/}).click();
-  await expect(descriptive.getByText("検定は「計算」で行います。", {exact: true})).toBeVisible();
-  await expect(panel.getByRole("button", {name: "計算", exact: true})).toBeEnabled();
-  const accepted = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/common-statistics"), {timeout: 300_000});
-  await panel.getByRole("button", {name: "計算", exact: true}).click();
-  const jobId = ((await (await accepted).json()) as {job_id: string}).job_id;
+  const acceptedResponse = await accepted;
+  expect((acceptedResponse.request().postDataJSON() as {test: string}).test).toBe("paired-t");
+  const jobId = ((await acceptedResponse.json()) as {job_id: string}).job_id;
 
   // The result sentence: PLK1 KO − control, a negative difference with its 95% CI, and the superplot.
   const summary = panel.getByRole("region", {name: "結果のまとめ"});

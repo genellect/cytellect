@@ -374,6 +374,29 @@ proposal keyed by the prompt version, the context and the workspace's state (`pr
 already asked the same request in the same state returns the earlier answer without a model call: evaluate the new
 text on a new workspace.
 
+[#317](https://github.com/genellect/cytellect/issues/317) B3 and B4 add analysis-proposal prompt `2026-12-18.1`: the intent prompt
+with the conclusion as the first paragraph of the answer and a run proposal for a message that asks to measure, with the
+same schema and the same context 1.3.0. The client's default (`PROPOSAL_PROMPT_VERSION`) becomes `2026-12-18.1`, and a
+Worker without it answers `prompt_version_unsupported`, so **the Worker that accepts `2026-12-18.1` must be deployed and
+checked (`doctor --proposal-version` from the client commit) before the change reaches `main`**, as for W7. The text of
+`2026-11-26.1` is unchanged (a test keeps its digest): clients already distributed keep sending it and get the same
+answers as before. Until the Worker is deployed, an operator can keep an updated client working by setting
+`CYTELLECT_PROPOSAL_PROMPT_VERSION=2026-11-26.1`; the local API still sends context 1.3.0 for it, and the screen's
+conclusion-first layout and confirmation work with either version (the layout follows the answer's paragraphs). The new
+text has not been evaluated on public cases: that is a paid evaluation and needs the owner's permission.
+
+The short discussion of [#317](https://github.com/genellect/cytellect/issues/317) (B9, owner decision 2026-12-18) adds
+discussion prompt `2026-12-18.1` with discussion context `result-discussion/1.2.0` (the same context as 1.1.0; the
+prompt asks for 1–3 interpretations, 1–2 limitations and 1–3 further checks of one sentence each, and the Worker asks
+once for a correction of the counts and lengths). A Worker without it answers the updated client with HTTP 400
+`prompt_version_unsupported`, so every discussion would fail: **deploy and check the Worker before the change reaches
+`main`**, as for W7 above. The new Worker keeps answering `2026-11-16.1` with context 1.1.0 and `2026-11-12.2` with
+1.0.0 for clients already distributed, refuses context 1.2.0 with any other prompt version (400 `request_invalid`, before
+admission), and routes `2026-12-18.1` to Claude when it is configured. Until it is deployed, an operator can keep an
+updated client working by setting `CYTELLECT_DISCUSSION_PROMPT_VERSION=2026-11-16.1`: the local API then sends context
+1.1.0 and the earlier, longer discussions. `doctor --proposal-version` checks the discussion route with the version and
+context the client sends.
+
 ### Required prompt-version check before distribution
 
 Run `uv run python scripts/dev.py doctor --proposal-version` from the exact client commit to distribute, with `CYTELLECT_PROPOSAL_URL` and an operator-issued device token (`CYTELLECT_PROPOSAL_TOKEN` or `CYTELLECT_PROPOSAL_TOKEN_FILE`) configured privately. The proposal/discussion prompt overrides in that environment are checked too. Compose inherits the installed package's prompt defaults instead of pinning another version in YAML. For Windows distribution add `--packaged-client`: it checks the compiled prompt defaults and refuses a preflight URL different from `cloud_account.DEFAULT_CLOUD_URL`, the connection bundled in the client. This mode checks only the AI service; it does not run normal doctor checks or contact/start the GPU. It sends validated public protocol sentinels **without Idempotency-Key**. Only HTTP 400 `request_id_required` passes: version and provider selection happened, but request admission, usage count, reservation and model calls did not. Unsupported versions, invalid context, unavailable service, authentication failures and unexpected successes fail closed. There is no retry or fallback.
@@ -410,6 +433,11 @@ in the first seconds after a deploy can still reach the previous version.
 | 2026-11-17 | `main` 1932f7af (#237) | `c7236078-3fa6-4238-bfca-7acc4cb9adfa`; previous `177d9093-24c7-4c83-a8ea-e326e0225453` | The proposal prompt asks for every channel also when the recipe is `none` (#237), with the owner's permission. Variables and secrets unchanged. Before: `main` tree equal to the PR head, `pnpm test` (156 passed, 1 skipped). After, on `api.cytellect.app`: unauthenticated POST 401 and authenticated `{}` 400 `request_invalid` on both routes. One paid re-run of the public `unsupported-frap` scenario: HTTP 200 from `claude-sonnet-5-5` in 7.8 s, recipe `none` with `ch1` as `unused`, accepted by the local validation, so all 12 public scenarios now pass it. Windows 0.1.0-local.24 (source 1a775ab2, published by the owner on 2026-11-17) is the first client on the Claude prompt versions. |
 | 2026-11-26 | PR [#303](https://github.com/genellect/cytellect/pull/303) head 518074a6 (before the merge, as the order above requires) | `801eb4b6-1ceb-48e0-9cc9-98b2786859b1`; previous `4fd496b6-6c7a-4d6f-adef-93551593a0b9` (2026-11-20, `main` 95471999, #245, by Cloudflare's deployment list; it has no row here) | Accepts prompt `2026-11-26.1` with proposal context 1.3.0 (#284 W7), with the owner's permission. The Worker's runtime sources on `main` equalled the previous deployment, so the change is `contract.json`, `index.ts` and `openai.ts` of this PR. No new migration (`0001`–`0004` applied; `migrations list --remote` reported none to apply). The operator file was generated from the live settings; live variables equal it before and after, and the secret names, the D1 binding, the compatibility date and flag are unchanged. Before: `pnpm check`, `pnpm test` (168 passed, 1 skipped), `test:deployment` (4), a dry run; `doctor --proposal-version` from the PR head was refused for `/v1/proposals` (`request_invalid`), as expected of the previous Worker. After, on `api.cytellect.app` and workers.dev: unauthenticated POST 401 with `no-store` and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` (no Idempotency-Key, so no admission, usage count or model call) accepted `2026-11-26.1` with context 1.3.0 from the PR head, `2026-11-19.1` with context 1.2.0 from `main` 401cb2f4 (the clients already distributed), and discussions `2026-11-16.1`. No paid request was made at the deployment (the evaluation followed, below). The check also showed that the client's probe sent context 1.3.0 for a pinned earlier prompt and reported that working pair as incompatible; the probe now sends the context the checked prompt reads (fixed in the same PR). |
 | 2026-11-27 | PR [#303](https://github.com/genellect/cytellect/pull/303) head e8b91219 (before the merge; its Worker source equals 43a6649e) | `7fec9a42-6f20-47de-8727-87ed2fa6d587`; previous `801eb4b6-1ceb-48e0-9cc9-98b2786859b1` | The text of prompt `2026-11-26.1` asks for the workspace's words in what the researcher reads (`359d4ef7`, `6d97c148`), with the owner's permission. The source also carries `main`'s #302 Worker changes (legacy invitation redemption limited per client address, login attempts claimed before comparison); their secrets (`ADMIN_TOKEN`, `ADMIN_SIGNING_KEY`) and the D1 binding were already live. No new migration (`migrations list --remote`: none to apply). Live variables, secret names, the D1 binding, the compatibility date and flag equal the operator file and the 2026-11-26 deployment. Before: `pnpm check`, `pnpm test` (171 passed, 1 skipped), `test:deployment` (4), a dry run whose bundle holds the new text. After, on `api.cytellect.app` and workers.dev: unauthenticated POST 401 with `no-store` and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` accepted `2026-11-26.1` and discussions `2026-11-16.1` (no model call or usage count). The paid evaluation follows below. |
+| 2026-12-18 | PR [#318](https://github.com/genellect/cytellect/pull/318) head 08b26ea2 (before the merge, as the order above requires) | `67061dde-7f09-400a-b714-0336285eca89`; previous `5559a668-b782-4af2-ba3b-a2360ae19116` (2026-12-17, `main` bb06cbcd, #314, by Cloudflare's deployment list; it has no row here) | Accepts analysis-proposal and discussion prompts `2026-12-18.1` (#317 B3, B4, B9), with the owner's permission. The Worker's changes since bb06cbcd are `contract.json`, `discussion.ts`, `index.ts` and `openai.ts` of this PR. No new migration (`migrations list --remote`: none to apply). The operator file was generated outside the checkout from the live settings; after the deploy the live variables, secret names, the D1 binding, the compatibility date and flag equal those before it. Before: `pnpm check`, `pnpm test` (181 passed, 1 skipped), `test:deployment` (4), a dry run whose bundle holds `2026-12-18.1`; `doctor --proposal-version` from the PR head was refused on both routes, as expected of the previous Worker. After, on `api.cytellect.app` and workers.dev: unauthenticated POST 401 with `no-store` and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` (no model call or usage count) accepted `2026-12-18.1` on both routes, and the versions of distributed clients: proposals `2026-11-26.1` and `2026-11-19.1`, discussions `2026-11-16.1` and `2026-11-12.2`. The paid evaluation follows below. |
+| 2026-12-19 | PR [#318](https://github.com/genellect/cytellect/pull/318) head 08b26ea2 (the same code; the bundle equals the 2026-12-18 one) | `add6872a-bfed-4e5a-a3d6-dfa28d05b4e4`; previous `67061dde-7f09-400a-b714-0336285eca89` | `DEVICE_MONTHLY_REQUESTS` 50 → 200, on the owner's instruction, until the cost-controls change ([#319](https://github.com/genellect/cytellect/pull/319)) replaces the monthly count with a monthly amount per device. The count was set when the budget was USD 5 a month and stopped a device at about USD 3 of the USD 50 budget (it stopped the 2026-12-18 evaluation). No other variable, secret name, binding or migration changed (live settings compared before and after). After, on `api.cytellect.app` and workers.dev: unauthenticated POST 401 with `no-store` and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` accepted `2026-12-18.1` on both routes, proposals `2026-11-26.1` and discussions `2026-11-16.1`. No model call. To undo: redeploy with the value 50. |
+| 2026-12-19 | PR [#318](https://github.com/genellect/cytellect/pull/318) head 97d29b77 (before the merge) | `3afbb231-d593-4f9a-a4b4-74d83a6ae865`; previous `add6872a-bfed-4e5a-a3d6-dfa28d05b4e4` | Diagnostic response headers of the drafting calls (`Cytellect-Model-Calls`, `Cytellect-Correction`, `Cytellect-Correction-Result`, `Cytellect-Correction-After`, `Cytellect-Failure`; codes and counts only, [proposal service](proposal-service.md)), with the owner's permission, to find why discussions take a second model call. Bodies, status codes, prompts, prompt versions and accounting are unchanged; the Worker's changes are `discussion.ts`, `index.ts` and `openai.ts`. No new migration. The operator file is the one of the previous deployment; the live settings were read before and after and equal it (32 bindings: variables, secret names, the D1 binding). Before: `pnpm check`, `pnpm test` (191 passed, 1 skipped), `test:deployment` (4), a dry run. After, on `api.cytellect.app` and workers.dev: unauthenticated POST 401 with `no-store` and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` (no model call or usage count) accepted `2026-12-18.1` on both routes, proposals `2026-11-26.1` and `2026-11-19.1`, discussions `2026-11-16.1` and `2026-11-12.2`; the settlement count did not move. The measurement follows below. To undo: redeploy the previous source (08b26ea2) with the same operator file. |
+| 2026-12-19 | PR [#318](https://github.com/genellect/cytellect/pull/318) head eb992302 (before the merge) | `4c23c034-783c-4cd9-b0d3-250209265b82`; previous `3afbb231-d593-4f9a-a4b4-74d83a6ae865` | With the owner's permission: result discussions force their answer format with structured outputs (`output_config.format`, the owner's decision of 2026-12-19; the schema is sent with the headings in the order interpretations, limitations, further checks; a forced request the provider rejects with HTTP 400 is sent once more with the format described; the header `Cytellect-Answer-Format` says which was used), and the text of analysis-proposal prompt `2026-12-18.1` gains the rule that a recorded NPM1 channel alone does not define nucleoli. Analysis-proposal requests are otherwise unchanged (their Messages body is pinned by tests), as are the OpenAI requests, the response bodies and accounting. No new migration. The operator file is the one of the previous deployments; the live settings were read before and after and equal it (32 bindings). Before: `pnpm check`, `pnpm test` (205 passed, 1 skipped), `test:deployment` (4), a dry run. After, on `api.cytellect.app` and workers.dev: unauthenticated POST 401 with `no-store` and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` accepted `2026-12-18.1` on both routes, proposals `2026-11-26.1` and `2026-11-19.1`, discussions `2026-11-16.1` and `2026-11-12.2`; the settlement count did not move. The measurement follows below. To undo: redeploy the source 97d29b77 with the same operator file. |
+| 2026-12-19 | PR [#318](https://github.com/genellect/cytellect/pull/318) head 4e8bdd93 (before the merge) | `d075c98f-e644-4f5d-a0d2-c0f78231a4c8`; previous `4c23c034-783c-4cd9-b0d3-250209265b82` | With the owner's permission: an analysis proposal whose `choices` break the local size rules (at most 4, questions of at most 200 characters, 2 to 6 distinct options of at most 80 characters on one line) is corrected once by the relay, as a schema miss is, for the prompt versions whose schema has `choices` (`2026-12-18.1`, `2026-11-26.1`); the diagnostic header `Cytellect-Correction` then carries counts only. Prompts, schemas, the local validation, response bodies and accounting are unchanged. No new migration; the live settings were read before and after and equal the operator file (32 bindings). Before: `pnpm check`, `pnpm test` (217 passed, 1 skipped), `test:deployment` (4). After, on `api.cytellect.app` and workers.dev: unauthenticated POST 401 with `no-store` and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` accepted `2026-12-18.1` on both routes, proposals `2026-11-26.1` and `2026-11-19.1`, discussions `2026-11-16.1` and `2026-11-12.2`; the settlement count did not move. To undo: redeploy the source eb992302 with the same operator file. |
 
 #### Evaluation of prompt `2026-11-26.1` on public cases (2026-11-26)
 
@@ -480,3 +508,121 @@ matches its suggestions; the request outside the recipes came back as `answer` t
 fix: the prompt's rule for it did not change); group names still follow the folder names `control`/`treated` when the
 request asks for folder names, with an option to rename them. Seven requests are a check of the answers' character, not
 of accuracy.
+
+#### Evaluation of prompts `2026-12-18.1` on the public ActD fields (2026-12-18)
+
+Six paid requests, with the owner's permission, through the workspace's own screen of PR
+[#318](https://github.com/genellect/cytellect/pull/318) (`dev.py serve`, Chromium) to the Worker deployed above
+(`claude-sonnet-5-5`). Inputs: the 18 registered public ActD fields of [#317](https://github.com/genellect/cytellect/issues/317)
+(Zenodo 6643470, CC BY 4.0, 640 x 640, two groups x three runs) as OME-TIFF in run and group folders. The ledger moved
+from 44 to 50 settlements and from USD 2.5201 to 2.8682 for the month (USD 0.3481: five proposals and one discussion);
+no reservation or budget incident remained. A seventh request (a discussion) was refused with HTTP 429
+`device_quota_exhausted`: the evaluation device had reached `DEVICE_MONTHLY_REQUESTS` (50) for the month. It made no
+model call, and the evaluation stopped there.
+
+| Request | Inputs | Result |
+|---|---|---|
+| 「ActD と Untreated で、NPM1 で決めた核小体が核に占める面積の割合を、全視野で比べて」, three times on new workspaces | Channels named Hoechst, NPM1 and 5-EU as in the Issue (the OME channel names were rewritten; pixel values unchanged) | Three of three: a run answer with the conclusion as its first sentence, then the one confirmation (核染色 Hoechst, 2 群 × 実験回 3, 対照の群, the two declarations, 全視野 · 18 視野, 核小体面積割合) and 「確認して実行」. Answers 10.8, 11.0 and 12.7 s after sending; the panel showed 「送信中 · N 秒」 meanwhile |
+| 「核は DAPI、TRITC が NPM1。NPM1 で核小体を決めて、…比べて」 | The same fields with the filter names (DAPI, TRITC, Cy5) as channel names | The answer named NPM1 (TRITC) as the definition, but the local validation refused the nucleoli as `proposal_processing_marker_not_established`: no channel has the recorded stain NPM1, and the researcher's sentence does not record one. The screen showed 「マーカーのチャンネル：未指定」 with 「染色対応」 and nothing to run |
+| One proposal in a workspace that by a mistake of the test script held both copies (36 fields) | — | Not counted |
+| Discussion of the saved comparison (first pass) | — | 10.1 s; one sentence a point: 2 interpretations, 2 limitations, 3 further checks; no number outside the result |
+
+The whole flow, timed from adding the folder: the first pass after the container's start (cold disk) reached the
+discussion in 91.7 s: answer 10.8 s, run 59.3 s (the first field's engine start took 44 s, during which the other
+slots waited, as the warming rule makes them), statistics 5.6 s, discussion 10.1 s. A second pass (warm disk, a new
+workspace, so new engines) reached the test result in 48.0 s: answer 11.0 s, run 21.0 s, statistics 9.7 s; its
+discussion was refused by the device quota above, so the whole flow was not timed there. Three proposals of one
+sentence are a check of the answers' kind and form, not a measure of their stability.
+
+On 2026-12-19, with the owner's permission for this check (two Anthropic calls, estimated USD 0.08), the whole flow
+was timed once more on a warm disk (a new workspace after one free pass without the AI; the engine start ahead of a
+run was on one slot then). The ledger moved from 50 to 52 settlements and from USD 2.8682 to 2.9540 for the month
+(USD 0.0858: one proposal and one discussion); no reservation or budget incident remained. The discussion was reached
+66.8 s after adding the folder: import 5.3 s, answer 10.1 s (a run answer with the one confirmation), run 24.1 s
+(first values 3.3 s after starting it), statistics 11.8 s, discussion 12.5 s (2 interpretations, 2 limitations,
+3 further checks, one sentence each). The one-minute guide of the Issue was not met; the causes found in the job
+records and the changes made for them are in the [plan](drafts/fast-intuitive-analysis/plan.md#12-実装の記録).
+
+Later on 2026-12-19, with the owner's permission to test within the monthly budget, the changed version (the engine
+started ahead on two slots, asked for at the first registered field) was timed 13 times through the same flow, each
+on a new workspace: 26 requests (13 proposals, 13 discussions). The ledger moved from 52 to 78 settlements and from
+USD 2.9540 to 4.2172 for the month (USD 1.2632; 8.4% of the monthly budget of USD 50); no reservation or budget
+incident remained.
+
+| Measure | Result |
+|---|---|
+| Whole flow (folder to discussion) | 12 passes reached the discussion in 50.9 to 60.7 s (median about 54 s); 11 within one minute, one at 60.7 s. Parts: import 5.2–7.3 s, answer 9.3–13.9 s, run 15.2–21.3 s (first values 3.2–9.5 s after starting it), statistics 6.2–11.8 s, discussion 6.5–13.0 s |
+| The answer's kind for the same sentence (B3) | 13 of 13: a run answer with the conclusion first and the one confirmation, each with the same nuclear stain (Hoechst), target (all 18 fields) and metric (nucleolar area fraction); one model call each |
+| Discussions | 12 of 13 returned the short form. 9 of those 12 took two model calls (the relay's check of the short form asked for a correction): 10–13 s against 6.5–7 s with one call. One was refused by the relay as `model_output_invalid` (HTTP 502); the response does not say which check failed, and the ledger counted it at its reservation (USD 0.1978, usage not recorded) |
+
+After the deployment of the diagnostic headers on 2026-12-19, three more passes of the whole flow on the PR's head
+(54.8, 58.7 and 59.7 s; six requests, USD 0.2456) and 16 discussions of the saved comparison, each with a different
+purpose sentence, were sent (USD 0.3983; the ledger then held 100 settlements and USD 4.8611 for the month, no
+reservation or incident). The headers of 15 of those discussions were recorded by a local pass-through that keeps the
+status, the duration and these headers only:
+
+| Outcome | Count | Seconds |
+|---|---|---|
+| One model call | 10 | 5.5–6.5 |
+| Two calls, corrected: `schema` | 2 | 9.7–9.8 |
+| Two calls, corrected: `not_json` | 1 | 11.8 |
+| Two calls, corrected: `form` (three alternatives, where one or two are asked; no point over the length) | 1 | 11.1 |
+| Failed, HTTP 502 `model_output_invalid`: `not_json` on both calls | 1 | 12.8 |
+
+So the second call is mostly asked because the answer is not the described JSON object (not valid JSON, or not the
+three lists), not because of the short form; the answer's format is described to the model and not forced
+([plan](drafts/llm-assistant/plan.md), the owner's decision of 2026-11-17).
+
+The same day, the answer's kind was measured for three other sentences on the same fields, five times each on new
+workspaces (15 proposals, USD 0.9632; the ledger then held 115 settlements and USD 5.8243 for the month):
+
+| Sentence | Result |
+|---|---|
+| 「NPM1 の核小体が核に占める割合を全部の視野で測って、処理群と対照群で検定して」 | 5 of 5: the same run answer (Hoechst nuclei, NPM1-defined nucleoli, all 18 fields, nucleolar area fraction) |
+| 「Hoechst で核を取って、NPM1 で核小体を決め、面積割合を群間で比べてください」 | 5 of 5: the same run answer |
+| 「核小体の面積割合を ActD と未処理で比較したい」 (no nucleolar definition named) | 3 of 5: a run answer with nucleoli defined by the Hoechst-poor region; 2 of 5: nucleoli defined by NPM1, which the local validation refuses (`proposal_processing_marker_not_established`: NPM1 defines nucleoli only when the researcher chose it), so nothing could be run |
+
+All passes of the whole flow above were timed right after another workspace had been analysed in the same server, where
+a slot first replaces the previous workspace's child process before it starts the engine. Three more passes were timed
+as the first workspace of a freshly started server, which is the flow of the Issue (warm disk; six requests):
+47.5, 51.6 and 54.0 s, with the run at 14.2–15.8 s and the first values 3.0–5.3 s after starting it.
+
+The answer's kind was also measured on two other registered public sets, five times each on new workspaces
+(10 proposals, USD 0.5638; the ledger then held 131 settlements and USD 6.6355 for the month, 13.3% of the budget):
+
+| Set and sentence | Result |
+|---|---|
+| BBBC013, three fields with DAPI and GFP recorded from the file names; 「核を検出して、GFP が陽性の核の割合を測って」 | 5 of 5: the same run answer (nuclei by DAPI, mean GFP intensity per nucleus), each saying that the positive fraction needs a criterion first (a threshold, a negative-control field or the acquisition date) |
+| BBBC007, added by the test script as four one-channel fields without a recorded stain (the DNA and actin files were not paired, which is not how the set is normally added); 「DNA のチャンネルで核を検出して、核の数を数えて」 | The answers split: 2 run answers, 2 proposals the local validation refused (`proposal_metric_channel_invalid`), and 1 answer that nothing can be set until the nuclear stain is confirmed. Every answer said that the stain is not recorded and that the actin fields are included. This shows the kind varying when the nuclear stain is not recorded; it is not a rate for normal use |
+
+After the deployment of the forced discussion format on 2026-12-19 (version `4c23c034`), 17 discussions of the saved
+comparison were sent straight to the relay, each with a different purpose sentence and without the summary the screen
+adds (USD 0.1685, USD 0.009–0.010 each; the ledger then held 148 settlements and USD 6.8040 for the month):
+
+| Outcome | Before (15, format described) | After (17, format forced) |
+|---|---|---|
+| One model call | 10 (5.5–6.5 s) | 17 (6.9–9.6 s) |
+| Two calls, corrected | 4 (9.7–11.8 s) | 0 |
+| Failed, `model_output_invalid` | 1 | 0 |
+
+Every forced answer reported `Cytellect-Answer-Format: forced` (the real API accepts the format with the effort
+setting; no fallback was taken), listed the headings in the order interpretations, limitations, further checks, and
+kept the short form: 2–3 interpretations, 2 limitations, 3 further checks, the longest point 62–82 characters.
+
+On the same version, through the workspace's screen (USD 1.5786 for 26 requests; the ledger then held 174 settlements
+and USD 8.3826 for the month, 16.8% of the budget):
+
+| Measure | Result |
+|---|---|
+| 「核小体の面積割合を ActD と未処理で比較したい」 (no nucleolar definition named), 20 times on new workspaces | 18 run answers with nucleoli defined by the DNA-poor region of the Hoechst channel, each saying that NPM1 can define them if the researcher asks; no answer chose NPM1 on its own (before the prompt change: 2 of 5). 2 answers were refused by the local validation as `proposal_choice_invalid` (an item to confirm outside the size rules); which rule they broke was not recorded |
+| The whole flow as the first workspace of a freshly started server, three times | 47.4, 48.6 and 50.4 s: import 6.8–6.9 s, answer 11.9–12.9 s, run 13.7–14.8 s (first values 2.9–3.7 s), statistics 6.5–7.4 s, discussion 7.5–8.3 s (forced format, one call) |
+
+On relay `d075c98f` (choices corrected by the relay), the same ambiguous sentence through the screen, 2026-12-19: 11
+answers before the evaluation device reached the interim `DEVICE_MONTHLY_REQUESTS` (200, about USD 10 of the USD 50
+budget). All 11 were run answers with the DNA-poor nucleolar definition (answer 11.1–18.5 s); none chose NPM1 on its
+own and none was refused as `proposal_choice_invalid` (before: 2 of 20). The remaining 9 were refused locally as
+`proposal_quota_exhausted` (relay `device_quota_exhausted`) and made no model call. 11 answers are too few to show the
+refusal rate fell from about 1 in 20; the correction itself is covered by the relay's tests. The ledger then held 200
+settlements and USD 10.159 for the month (20.3% of the budget), no reservation and no open incident. The interim count
+was not raised again: the rest of this measurement waits for the limit by amount
+([#319](https://github.com/genellect/cytellect/pull/319)), under which the monthly count no longer exists.

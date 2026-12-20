@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import secrets
 import shutil
 from typing import Annotated, Literal
 
@@ -135,6 +136,10 @@ class GfpGateRequest(BaseModel):
         if self.method != "negative_control" and any(item.control for item in self.fields):
             raise ValueError("gfp_exploratory_gate_has_no_control_fields")
         return self
+
+
+# The version of render_preview_with_display's output; a change of the rendered pixels or format changes it.
+PREVIEW_RENDERER = "grayscale-png/2"
 
 
 def register_region_routes(api, store, settings, owner, workspace, revision,
@@ -348,13 +353,32 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
         path = store.safe_path("workspaces", f["workspace_id"], "fields", fid, f"channel-{channel_id}.npy")
-        pixels = np.load(path, allow_pickle=False)
-        png, display = render_preview_with_display(
-            {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False,
-        )
-        return Response(png, media_type="image/png", headers={
-            PREVIEW_DISPLAY_HEADER: json.dumps(display.model_dump(), ensure_ascii=True, separators=(",", ":")),
-        })
+        # Rendered previews are kept next to the field's own planes (#317 A7): reopening a workspace with large
+        # images rendered each plane again. The key holds the plane's identity, the display settings and the
+        # renderer's version; the folder goes with the field when the workspace is deleted.
+        key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, channel_id, low, high, gain, path.stat().st_size,
+                                         path.stat().st_mtime_ns]).encode("ascii")).hexdigest()[:32]
+        cache = store.safe_path("workspaces", f["workspace_id"], "fields", fid, "previews")
+        png_path, display_path = cache / f"{key}.png", cache / f"{key}.json"
+        if png_path.is_file() and display_path.is_file():
+            png, header = png_path.read_bytes(), display_path.read_text(encoding="ascii")
+        else:
+            pixels = np.load(path, allow_pickle=False)
+            png, display = render_preview_with_display(
+                {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False,
+            )
+            header = json.dumps(display.model_dump(), ensure_ascii=True, separators=(",", ":"))
+            cache.mkdir(exist_ok=True)
+            for target, content in ((display_path, header.encode("ascii")), (png_path, png)):
+                # Each request writes its own file: two requests for the same preview must not rename a file the
+                # other is still writing.
+                partial = target.with_name(f"{target.name}.{secrets.token_hex(8)}.partial")
+                try:
+                    partial.write_bytes(content)
+                    partial.replace(target)
+                finally:
+                    partial.unlink(missing_ok=True)
+        return Response(png, media_type="image/png", headers={PREVIEW_DISPLAY_HEADER: header})
 
     @api.post("/v1/workspaces/{wid}/region-analyses", status_code=202)
     def start(wid: str, body: RegionAnalysisRequest, who: Owner):
@@ -450,6 +474,27 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         report = read_json(root / "measurements.json")
         return {"regions": contours(np.load(path, allow_pickle=False)),
                 "metadata": report.get("field_masks", {}).get(field_id)}
+
+    @api.get("/v1/revisions/{rid}/region-result")
+    def region_result(rid: str, field_id: str, who: Owner):
+        """One field of a revision in one request (#317 A4): its validated report, as `region-measurements`
+        returns it, the field's contours, as `region-masks` returns them, and the measurement settings the
+        revision recorded. A failed field has its failure in the report and no contours."""
+        rev = region_revision(rid, who)
+        if field_id not in rev["config"]["field_ids"]:
+            raise HTTPException(404, "field_not_found")
+        root = result_root(rev)
+        report = read_json(root / "measurements.json")
+        typed = region_report_from_json(json.dumps(report))
+        validate_region_report_policy(typed, rev["config"])
+        path = root / field_id / "labels.npy"
+        masks = ({"regions": contours(np.load(path, allow_pickle=False)),
+                  "metadata": report.get("field_masks", {}).get(field_id)} if path.is_file() else None)
+        config = rev["config"]
+        return {"report": json.loads(typed.model_dump_json()), "masks": masks,
+                "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
+                           "backgrounds": config.get("backgrounds", {}),
+                           "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}}
 
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
     def edit(rid: str, body: RegionMaskEdit, who: Owner):

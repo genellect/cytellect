@@ -229,12 +229,18 @@ New `/v1` endpoints (Pydantic/OpenAPI source, generated TypeScript):
 `POST /workspaces/{id}/runs`, `GET /workspaces/{id}/runs/{run_id}`,
 `POST /workspaces/{id}/runs/{run_id}/issues/{issue_id}/resolve`. Updates carry
 an expected version; stale writes return a conflict; resubmitting the same run
-request never runs twice.
+request never runs twice. A run's step reads `running` while a worker executes its job, with the time it started, and a
+finished step keeps when it started and ended ([#317](https://github.com/genellect/cytellect/issues/317) A3).
+`GET /v1/revisions/{rid}/region-result?field_id=` returns one field's report, contours and measurement settings in
+one request (A4): the workspace shows each step's candidates as the step finishes, reading the fields on screen first.
 
 Design target (an assumption, not a measured result): 1,000 fields with paged
-lists, virtual scrolling, streamed or chunked upload, worker concurrency 1,
-per-field result commitment, resume from unfinished fields, per-field limits
-separate from batch state, Fiji bridge reuse per environment hash and capacity
+lists, virtual scrolling, streamed or chunked upload, worker concurrency set by
+the installation (1 on a hosted server; on a researcher's own PC up to 4 from its
+memory and cores, #317), per-field result commitment, resume from unfinished
+fields, per-field limits separate from batch state, Fiji bridge reuse per
+environment hash (implemented 2026-12-18: one compile per version and one JVM per
+analysis session) and capacity
 checks that include masks and temporary data. The automatic-nucleus limit
 (≤2,048 px per side, ≤2.7 Mpx) stays until memory and region agreement are
 measured for larger images.

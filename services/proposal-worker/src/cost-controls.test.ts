@@ -163,7 +163,8 @@ describe("monthly allowance per device", () => {
     const t = await setup({ ...ENV, ANTHROPIC_API_KEY: "test-only", ANTHROPIC_MODEL: "claude-sonnet-5-5",
       ANTHROPIC_PRICE_INPUT_USD_PER_MTOK: "2", ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK: "10", ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK: "0.1",
       ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK: "2.5" });
-    const answer = { implications: ["核小体が小さくなる可能性がある。"], alternatives: [], next_steps: ["視野を増やして確かめる。"] };
+    // The short form the discussion prompt asks for, so that no correction call is made.
+    const answer = { implications: ["核小体が小さくなる可能性がある。"], alternatives: ["固定の影響かもしれない。"], next_steps: ["視野を増やして確かめる。"] };
     t.fetcher.mockImplementation(async () => new Response(JSON.stringify({ type: "message", stop_reason: "end_turn",
       content: [{ type: "text", text: JSON.stringify(answer) }],
       usage: { input_tokens: 100, output_tokens: 200, cache_creation_input_tokens: 400, cache_read_input_tokens: 500 } })));

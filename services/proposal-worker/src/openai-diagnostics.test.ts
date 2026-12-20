@@ -18,6 +18,16 @@ describe("sanitized provider diagnostics", () => {
     expect(error.validatedDraft).toEqual(draft);
     expect(JSON.stringify(error)).not.toContain("private research context");
   });
+  it("keeps only allowlisted output failures and call counts", () => {
+    const kept = new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: "schema", calls: 2 });
+    expect([kept.outputFailure, kept.modelCalls]).toEqual(["schema", 2]);
+    for (const output of [{ failure: "private research context", calls: 3 }, { failure: { toString: () => "schema" }, calls: "2" },
+      { failure: "SCHEMA", calls: 1.5 }]) {
+      const error = new ModelError("model_output_invalid", undefined, undefined, undefined, output);
+      expect([error.outputFailure, error.modelCalls]).toEqual([undefined, undefined]);
+      expect(JSON.stringify(error)).not.toContain("private");
+    }
+  });
   it("retains HTTP status and allowlisted code without private messages or headers", async () => {
     const error = await failed(Response.json({ error: { code: "model_not_found", message: "private-key secret context", param: "private-field" } },
       { status: 404, headers: { "x-request-id": "private-id" } }));

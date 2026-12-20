@@ -1,9 +1,12 @@
 """Durable job orchestration, private ownership and explicit adoption only."""
 
+import pytest
+from cytellect_api.analysis_spec import RequestedMetric
 from cytellect_api.app import create_app
 from cytellect_api.db import Store, jobs, workspace_analysis_runs
 from cytellect_api.workspace_runs import advance_workspace_runs
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field
 from test_region_cohorts import finish_analysis
@@ -152,6 +155,33 @@ def test_declaring_only_the_primary_measure_keeps_candidate_adoption(tmp_path):
     assert accepted.status_code == 200, accepted.text
     candidate = client.get(f"{path}/{run['id']}").json()["steps"][0]["revision_id"]
     assert client.get(f"/v1/workspaces/{wid}/selection").json()["entries"][0]["target_revisions"]["cell"] == candidate
+
+
+def test_the_requested_metric_is_shown_without_changing_candidates(tmp_path):
+    """genellect/cytellect#317 B6 (GD-05): the measure the image screen shows is saved with the analysis settings, apart
+    from the primary-measure declaration; choosing another one keeps a run's candidates adoptable and current."""
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    run = client.post(path, headers=HEADERS, json=body).json()
+    complete(app, settings)
+    saved = client.get(f"/v1/workspaces/{wid}/analysis-spec").json()
+    requested = {"metric": "area_px", "region_set_id": "cell", "channel_id": None}
+    saved["spec"]["requested_metric"] = requested
+    response = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json=saved)
+    assert response.status_code == 200, response.text
+    assert response.json()["spec"]["requested_metric"] == {**requested, "version": "1.0.0"}
+    assert "primary_outcome" not in response.json()["spec"]
+    assert [run["spec_current"] for run in client.get(path).json()] == [True]
+    accepted = client.post(f"{path}/{run['id']}/accept", headers=HEADERS)
+    assert accepted.status_code == 200, accepted.text
+    # A measure no result can have is refused, as a declaration is.
+    saved = client.get(f"/v1/workspaces/{wid}/analysis-spec").json()
+    saved["spec"]["requested_metric"] = {"metric": "nucleolar_area_fraction", "region_set_id": "nuclei", "channel_id": None}
+    assert client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json=saved).status_code == 422
+    with pytest.raises(ValidationError, match="requested_metric_region_mismatch"):
+        RequestedMetric(metric="nucleolar_area_fraction", region_set_id="nuclei")
+    with pytest.raises(ValidationError, match="requested_metric_channel_mismatch"):
+        RequestedMetric(metric="mean", region_set_id="nucleoplasm")
+    assert RequestedMetric(metric="mean", region_set_id="nucleoplasm", channel_id="c2").channel_id == "c2"
 
 
 def test_declaration_with_a_detection_change_refuses_candidate_adoption(tmp_path):
@@ -325,3 +355,102 @@ def test_changed_adoption_ledger_refuses_complete_candidate(tmp_path):
     assert client.post(f"/v1/workspaces/{wid}/selection", headers=HEADERS, json=selection).status_code == 200
     response = client.post(f"{path}/{run['id']}/accept", headers=HEADERS)
     assert response.status_code == 409 and response.json()["detail"] == "workspace_selection_changed"
+
+
+def test_claimed_step_reads_running_with_its_start_and_records_its_finish(tmp_path):
+    """#317 A3: the run shows the step a worker is executing, not the first queued one."""
+    import time
+
+    from cytellect_api.db import attempts
+    from cytellect_api.storage import read_json
+    from cytellect_worker.regions import run_region_analysis
+
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    run_id = client.post(path, headers=HEADERS, json=body).json()["id"]
+    store = app.state.store
+    assert advance_workspace_runs(store, settings)
+    assert client.get(f"{path}/{run_id}").json()["steps"][0]["state"] == "queued"
+    claimed = store.claim()
+    started = time.time()
+    with store.transaction() as conn:
+        conn.execute(attempts.insert().values(id=claimed["lease"], workspace_id=wid, job_id=claimed["id"],
+                                              created=started))
+    running = client.get(f"{path}/{run_id}").json()
+    assert running["steps"][0]["state"] == "running"
+    assert running["steps"][0]["started"] == started
+    assert client.get(path).json()[0]["steps"][0]["state"] == "running"
+    output = store.safe_path("results", claimed["id"])
+    run_region_analysis(store, settings, claimed, output)
+    assert store.finish(claimed, store.relative_path(output))
+    assert read_json(output / "measurements.json")["field_tables"][fid]
+    assert advance_workspace_runs(store, settings)
+    done = client.get(f"{path}/{run_id}").json()["steps"][0]
+    assert done["state"] == "succeeded"
+    assert done["started"] == started and done["finished"] >= started
+
+
+def test_region_result_is_the_report_masks_and_settings_in_one_request(tmp_path):
+    """#317 A4: one request per finished step returns what the three separate reads return."""
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    run_id = client.post(path, headers=HEADERS, json=body).json()["id"]
+    complete(app, settings)
+    step = client.get(f"{path}/{run_id}").json()["steps"][0]
+    rid = step["revision_id"]
+    combined = client.get(f"/v1/revisions/{rid}/region-result", params={"field_id": fid})
+    assert combined.status_code == 200, combined.text
+    value = combined.json()
+    assert value["report"] == client.get(f"/v1/revisions/{rid}/region-measurements").json()
+    assert value["masks"] == client.get(f"/v1/revisions/{rid}/region-masks", params={"field_id": fid}).json()
+    config = client.get(f"/v1/revisions/{rid}").json()["config"]
+    assert value["config"] == {"recipe": config["recipe"], "measurement": config.get("measurement"),
+                               "backgrounds": config.get("backgrounds", {}),
+                               "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}
+    assert client.get(f"/v1/revisions/{rid}/region-result", params={"field_id": "other"}).status_code == 404
+
+
+def test_queued_run_steps_are_bounded_and_the_rest_wait_in_field_order(tmp_path, monkeypatch):
+    """#317 A1 (合成の 12×12 画像): run steps skip the cap of direct requests, so the coordinator bounds them per
+    workspace; a step over the bound stays pending and is queued when an earlier one finishes."""
+    from cytellect_api import workspace_runs
+    from sqlalchemy import update
+
+    monkeypatch.setattr(workspace_runs, "RUN_STEPS_PER_WORKSPACE", 2)
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    others = [make_field(client, wid, labels=False).json()["id"] for _ in range(2)]
+    run_id = client.post(path, headers=HEADERS, json={**body, "field_ids": [fid, *others]}).json()["id"]
+    store = app.state.store
+    assert advance_workspace_runs(store, settings)
+    steps = client.get(f"{path}/{run_id}").json()["steps"]
+    assert [step["state"] for step in steps] == ["queued", "queued", "pending"]
+    assert len(store.rows(jobs, workspace_id=wid)) == 2
+    advance_workspace_runs(store, settings)
+    assert len(store.rows(jobs, workspace_id=wid)) == 2
+    with store.transaction() as conn:
+        conn.execute(update(jobs).where(jobs.c.id == steps[0]["job_id"]).values(state="failed", error="x"))
+    assert advance_workspace_runs(store, settings)
+    assert [step["state"] for step in client.get(f"{path}/{run_id}").json()["steps"]] == ["failed", "queued", "queued"]
+
+
+def test_run_steps_do_not_hold_back_the_researchers_own_requests(tmp_path):
+    """#317 A1: while a run's steps wait or run, a direct request (an analysis, a statistic, a figure) is still
+    accepted; ten direct jobs refuse the next one (`queue_full`). The run bounds its own steps (above)."""
+    from cytellect_api.db import DIRECT_JOBS_WAITING, direct_jobs_waiting
+    from cytellect_api.region_enqueue import enqueue_region_job
+    from fastapi import HTTPException
+
+    _client, app, settings, wid, _fid, _path, _body = setup(tmp_path)
+    with app.state.store.transaction() as conn:
+        for index in range(12):
+            conn.execute(jobs.insert().values(
+                id=f"step-{index}", workspace_id=wid, revision_id="r", kind="analysis",
+                state="queued" if index % 2 else "running", created=float(index), attempts=0,
+                payload={"run_step": {"run": "run", "created": 0.0, "field": index, "step": 0}}))
+        assert direct_jobs_waiting(conn) == 0
+        for _ in range(DIRECT_JOBS_WAITING):
+            enqueue_region_job(conn, settings, wid, "r")
+        assert direct_jobs_waiting(conn) == DIRECT_JOBS_WAITING
+        with pytest.raises(HTTPException) as refused:
+            enqueue_region_job(conn, settings, wid, "r")
+        assert refused.value.detail == "queue_full"
+        # A run's step is never refused by the cap of direct requests.
+        enqueue_region_job(conn, settings, wid, "r", run_step={"run": "run", "created": 0.0, "field": 12, "step": 0})

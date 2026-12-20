@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
 import type {NucleusTableData} from "@/lib/workspace/api-adapter";
-import {nucleusTableKey,nucleusTableView,sizeBreakdown} from "./nucleus-table-model";
+import {nucleusTableKey,nucleusTableView,requestedColumn,sizeBreakdown} from "./nucleus-table-model";
 
 const values=(channel_id:string,role:"nuclear_stain"|"measure",mean:number,integrated:number,corrected:number|null,saturation=0)=>({
   channel_id,role,mean,integrated,mean_corrected:corrected,integrated_corrected:corrected===null?null:corrected*4,
@@ -100,5 +100,48 @@ describe("nucleolar size breakdown",()=>{
   });
   it("shows nothing for tables saved before object areas were recorded",()=>{
     expect(nucleusTableView(table,channels).ledger).not.toContain("核小体の大きさ");
+  });
+});
+
+describe("the requested measure in the nucleus table (#317 B6)",()=>{
+  const fraction={metric:"nucleolar_area_fraction",region_set_id:"nucleoplasm" as const,channel_id:null};
+  it("puts the requested column first, with each nucleus's value and its text as the table shows it",()=>{
+    const view=nucleusTableView(table,channels,undefined,fraction);
+    expect(view.columns.slice(0,3).map(column=>column.label)).toEqual(["核","核小体の面積 / 核","核面積 / µm²"]);
+    expect(view.requested).toMatchObject({key:"fraction",requested:true});
+    expect(view.rows[0].cells.slice(0,2).map(cell=>cell.text)).toEqual(["20.0%","6.3"]);
+    expect(view.rows.map(row=>row.requested)).toEqual([{value:0.2,text:"20.0%"},{value:null,text:"—"},{value:null,text:"—"}]);
+    // The other columns keep their order and values.
+    expect(view.rows[0].cells.slice(1).map(cell=>cell.text)).toEqual(nucleusTableView(table,channels).rows[0].cells.filter(cell=>cell.text!=="20.0%").map(cell=>cell.text));
+  });
+  it("finds a stain's column by its role and the area in the table's unit, and nothing the table does not show",()=>{
+    expect(requestedColumn(table,{metric:"mean",region_set_id:"nuclei",channel_id:"npm1"})).toBe("npm1:mean");
+    expect(requestedColumn(table,{metric:"mean_corrected",region_set_id:"nuclei",channel_id:"npm1"})).toBe("npm1:mean:corrected");
+    expect(requestedColumn(table,{metric:"integrated",region_set_id:"nuclei",channel_id:"dna"})).toBe("dna:integrated");
+    expect(requestedColumn(table,{metric:"area_um2",region_set_id:"nuclei",channel_id:null})).toBe("area");
+    expect(requestedColumn(table,{metric:"area_px",region_set_id:"nuclei",channel_id:null})).toBeNull();
+    expect(requestedColumn(table,{metric:"nucleolar_area_um2",region_set_id:"nucleoplasm",channel_id:null})).toBe("union");
+    // A nucleoplasm's own intensity is not a column of this table; neither is a field's count.
+    expect(requestedColumn(table,{metric:"mean",region_set_id:"nucleoplasm",channel_id:"npm1"})).toBeNull();
+    expect(requestedColumn(table,{metric:"nucleus_count",region_set_id:"nuclei",channel_id:null})).toBeNull();
+    expect(requestedColumn({...table,nucleolar_source:null},fraction)).toBeNull();
+    expect(nucleusTableView(table,channels,undefined,null).requested).toBeNull();
+  });
+});
+
+
+describe("candidate values of the requested measure (#317 B6)", () => {
+  it("fills the requested column from a candidate run's summary only where the table has no confirmed value", () => {
+    const request = {version: "1.0.0" as const, metric: "nucleolar_area_fraction", region_set_id: "nucleoplasm" as const, channel_id: null};
+    const candidates = new Map([[1, {value: 0.134, text: "13.4%"}]]);
+    const unconfirmed: NucleusTableData = {...table, nucleolar_source: {...table.nucleolar_source!, adopted: false},
+      rows: [row(1, missing("nucleolar_revision_not_adopted")), row(2, measured)]};
+    const plain = nucleusTableView(unconfirmed, channels, undefined, request);
+    const view = nucleusTableView(unconfirmed, channels, undefined, request, new Map([...candidates, [2, {value: 0.5, text: "50.0%"}]]));
+    expect(plain.rows[0].cells[0].text).toBe("—");
+    expect(view.rows[0].cells[0]).toEqual({text: "13.4%", title: "採用前の候補の値（核小体を採用すると確定）"});
+    expect(view.rows[0].requested).toEqual({value: 0.134, text: "13.4%"});
+    // A confirmed value is never replaced.
+    expect(view.rows[1].cells[0]).toEqual(plain.rows[1].cells[0]);
   });
 });

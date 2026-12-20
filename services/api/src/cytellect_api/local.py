@@ -391,6 +391,8 @@ class WorkerSupervisor:
                    CYTELLECT_DEMO=str(self.settings.demo).lower(),
                    CYTELLECT_FIJI_EXECUTABLE=self.settings.fiji_executable,
                    CYTELLECT_WORKER_MEMORY_MB=str(self.settings.worker_memory_mb),
+                   # A researcher's own PC runs several fields at once within its memory and cores (#317 A1).
+                   CYTELLECT_WORKER_CONCURRENCY="auto",
                    CYTELLECT_JOB_TIMEOUT_SECONDS=str(self.settings.job_timeout_seconds),
                    CYTELLECT_RETENTION_SECONDS=str(self.settings.retention_seconds),
                    CYTELLECT_WORKSPACE_RETENTION_MODE=self.settings.workspace_retention_mode)

@@ -1021,7 +1021,9 @@ def costs(args: argparse.Namespace) -> None:
 def serve_env(base: dict[str, str], data_dir: Path) -> dict[str, str]:
     """The installation's settings on loopback; cloud GPU and proposal settings pass through unchanged."""
     return {**base, "CYTELLECT_DATA_DIR": str(data_dir), "CYTELLECT_APP_ORIGIN": APP_ORIGIN,
-            "CYTELLECT_SECURE_COOKIES": "false", "NEXT_PUBLIC_API_ORIGIN": API_ORIGIN, "NEXT_TELEMETRY_DISABLED": "1"}
+            "CYTELLECT_SECURE_COOKIES": "false", "NEXT_PUBLIC_API_ORIGIN": API_ORIGIN, "NEXT_TELEMETRY_DISABLED": "1",
+            # As the Windows launcher: several fields at once within this machine's memory and cores (#317 A1).
+            "CYTELLECT_WORKER_CONCURRENCY": base.get("CYTELLECT_WORKER_CONCURRENCY", "auto")}
 
 
 def responding(url: str) -> bool:

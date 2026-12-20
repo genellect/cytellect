@@ -5,9 +5,14 @@ import hashlib
 import json
 import math
 import os
+import queue
+import shutil
 import subprocess
+import threading
+import time
+import uuid
 import zipfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -80,9 +85,23 @@ def _sha(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+# A process that keeps a bridge session (#317 A1) verifies the pinned runtime once, not for every field: the
+# check reads every plugin jar. Keyed by the runtime and the lock file, and only kept while a session is enabled.
+_verified_runtimes: dict[tuple[str, str], tuple[Path, Path, dict]] = {}
+
+
 def runtime_info(executable: str) -> tuple[Path, Path, dict]:
     if not executable:
         raise EngineUnavailable("fiji_not_configured")
+    if _session is not None:
+        key = (str(Path(executable).resolve()), _sha(_assets() / "runtime.lock.json"))
+        if key not in _verified_runtimes:
+            _verified_runtimes[key] = _verify_runtime(executable)
+        return _verified_runtimes[key]
+    return _verify_runtime(executable)
+
+
+def _verify_runtime(executable: str) -> tuple[Path, Path, dict]:
     location = Path(executable).resolve()
     runtime = location if location.is_dir() else location.parent
     lock = json.loads((_assets() / "runtime.lock.json").read_text(encoding="utf-8"))
@@ -168,34 +187,233 @@ def compile_fiji_bridge(runtime: Path, java: Path, assets: Path, compiled: Path,
          policy.compile_seconds if policy is not None else 300, env)
 
 
+# Where a worker keeps the compiled bridge (#317 A1, requirement SP-03); None compiles into each output.
+_bridge_cache: Path | None = None
+
+
+def configure_bridge_cache(directory: Path | None) -> None:
+    """Compile the bridge once per installed version into `directory` instead of into every output."""
+    global _bridge_cache
+    _bridge_cache = directory
+
+
+def _compiled_bridge(runtime: Path, java: Path, assets: Path, output: Path, env: dict) -> Path:
+    """The compiled bridge for this runtime, Java and bridge source.
+
+    With a cache, the classes are compiled once into a directory named after the runtime lock, the bridge sources
+    and the Java executable, and moved into place only when complete, so a concurrent compile or an interrupted one
+    never leaves partial classes in use. Without one, each output compiles its own copy, as before.
+    """
+    if _bridge_cache is None:
+        compiled = output / "classes"
+        compile_fiji_bridge(runtime, java, assets, compiled, env)
+        return compiled
+    identity = hashlib.sha256()
+    for path in (assets / "runtime.lock.json", assets / "CytellectPreferences.java", assets / "CytellectEngine.java"):
+        identity.update(_sha(path).encode("ascii"))
+    identity.update(str(runtime).encode("utf-8"))
+    identity.update(str(java).encode("utf-8"))
+    compiled = _bridge_cache / f"bridge-{identity.hexdigest()[:24]}"
+    if (compiled / "CytellectEngine.class").is_file():
+        return compiled
+    _bridge_cache.mkdir(parents=True, exist_ok=True)
+    staging = _bridge_cache / f".compile-{uuid.uuid4().hex[:12]}"
+    staging.mkdir()
+    try:
+        compile_fiji_bridge(runtime, java, assets, staging / "classes", env)
+        try:
+            os.rename(staging / "classes", compiled)
+        except OSError:
+            if not (compiled / "CytellectEngine.class").is_file():
+                raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return compiled
+
+
+def _bridge_launch(runtime: Path, java: Path, output: Path) -> tuple[Path, Path, dict, list[str]]:
+    packaged = (runtime.parent / "store-package.json").is_file()
+    assets = _assets()
+    env = pinned_java_environment(os.environ.copy())
+    env.update({"CUDA_VISIBLE_DEVICES": "-1", "TF_CPP_MIN_LOG_LEVEL": "3", "OMP_NUM_THREADS": "1"})
+    native_args = []
+    if packaged:
+        compiled = runtime / "cytellect-classes"
+        natives = runtime / "cytellect-natives"
+        if not (natives / "tensorflow_jni.dll").is_file() or not (compiled / "CytellectEngine.class").is_file():
+            raise EngineUnavailable("fiji_package_incomplete")
+        native_args = ["-Djava.library.path=" + str(natives), "-Dcytellect.packaged=true"]
+    else:
+        compiled = _compiled_bridge(runtime, java, assets, output, env)
+    return assets, compiled, env, native_args
+
+
+def _java_command(runtime: Path, java: Path, compiled: Path, scratch: Path, native_args: list[str]) -> list[str]:
+    return [
+        str(java), "--add-opens=java.base/java.lang=ALL-UNNAMED", "-Djava.awt.headless=true",
+        "-Djava.util.prefs.PreferencesFactory=CytellectPreferences",
+        "-Djava.io.tmpdir=" + str(scratch), "-Duser.home=" + str(scratch),
+        "-Dimagej.tensorflow.models.dir=" + str(scratch / "models"),
+        "-Dimagej.dir=" + str(runtime), "-Dscijava.log.level=error",
+        *native_args, "-Xmx2g", "-cp", _classpath(runtime, compiled), "CytellectEngine",
+    ]
+
+
 def _execute_bridge(output: Path, runtime: Path, java: Path, scratch_root: Path | None) -> Path:
     """One locked process path for the legacy and nuclear-only operations."""
-    packaged = (runtime.parent / "store-package.json").is_file()
-    compiled = runtime / "cytellect-classes" if packaged else output / "classes"
-    assets = _assets()
+    assets, compiled, env, native_args = _bridge_launch(runtime, java, output)
+    policy = current_policy()
+    timeout = policy.execution_seconds if policy is not None else 1800
+    if _session is not None and policy is None:
+        _session.run(output / "request.json", (runtime, java, compiled, env, native_args), timeout)
+        return assets
     with _private_java_scratch(output, scratch_root) as scratch:
-        env = pinned_java_environment(os.environ.copy())
-        env.update({"CUDA_VISIBLE_DEVICES": "-1", "TF_CPP_MIN_LOG_LEVEL": "3", "OMP_NUM_THREADS": "1"})
-        native_args = []
-        if packaged:
-            natives = runtime / "cytellect-natives"
-            if not (natives / "tensorflow_jni.dll").is_file() or not (compiled / "CytellectEngine.class").is_file():
-                raise EngineUnavailable("fiji_package_incomplete")
-            native_args = ["-Djava.library.path=" + str(natives), "-Dcytellect.packaged=true"]
-        else:
-            compile_fiji_bridge(runtime, java, assets, compiled, env)
-        policy = current_policy()
-        command = [
-            str(java), "--add-opens=java.base/java.lang=ALL-UNNAMED", "-Djava.awt.headless=true",
-            "-Djava.util.prefs.PreferencesFactory=CytellectPreferences",
-            "-Djava.io.tmpdir=" + str(scratch), "-Duser.home=" + str(scratch),
-            "-Dimagej.tensorflow.models.dir=" + str(scratch / "models"),
-            "-Dimagej.dir=" + str(runtime), "-Dscijava.log.level=error",
-            *native_args, "-Xmx2g", "-cp", _classpath(runtime, compiled), "CytellectEngine",
-            str(output / "request.json"),
-        ]
-        _run(command, output, policy.execution_seconds if policy is not None else 1800, env)
+        _run([*_java_command(runtime, java, compiled, scratch, native_args), str(output / "request.json")],
+             output, timeout, env)
     return assets
+
+
+class BridgeSession:
+    """One JVM that runs the fixed bridge for the successive requests of one worker process (#317 A1).
+
+    The JVM, its ImageJ context and the loaded StarDist model stay warm between requests, so a field costs its
+    detection instead of a JVM start and a model load. Each request is the request.json a one-shot run reads, in its
+    own output directory, with the same command line apart from the session flag. Any failure, a timeout or a change
+    of runtime ends the JVM, and the next request starts a new one. The JVM's scratch (model files, temporary files)
+    is an owned temporary directory under `scratch_root`, released when the JVM ends. A JVM unused for
+    `idle_seconds` (five minutes: a researcher's next run in the same sitting starts warm) or after `max_requests`
+    requests is ended, which returns its memory and bounds what a long session can accumulate. Used by one thread.
+    """
+
+    def __init__(self, scratch_root: Path, *, idle_seconds: float = 300, max_requests: int = 100):
+        self.scratch_root = scratch_root
+        self.idle_seconds = idle_seconds
+        self.max_requests = max_requests
+        self._process: subprocess.Popen[str] | None = None
+        self._answers: queue.Queue[str | None] | None = None
+        self._stack: ExitStack | None = None
+        self._key: tuple | None = None
+        self._requests = 0
+        self._last = 0.0
+
+    @property
+    def running(self) -> bool:
+        return self._process is not None and self._process.poll() is None
+
+    def _start(self, runtime: Path, java: Path, compiled: Path, env: dict, native_args: list[str]) -> None:
+        stack = ExitStack()
+        try:
+            scratch = stack.enter_context(_private_java_scratch(self.scratch_root, self.scratch_root))
+            process = subprocess.Popen(
+                [*_java_command(runtime, java, compiled, scratch, native_args), "--session"], cwd=scratch, env=env,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                encoding="utf-8", bufsize=1,
+            )
+        except OSError as exc:
+            stack.close()
+            raise EngineUnavailable("fiji_process_unavailable") from exc
+        except BaseException:
+            stack.close()
+            raise
+        answers: queue.Queue[str | None] = queue.Queue()
+
+        def read() -> None:
+            assert process.stdout is not None
+            for line in process.stdout:
+                answers.put(line.strip())
+            answers.put(None)
+
+        threading.Thread(target=read, daemon=True).start()
+        self._process, self._answers, self._stack, self._requests = process, answers, stack, 0
+
+    def run(self, request: Path, launch: tuple, timeout: float) -> None:
+        runtime, java, compiled, env, native_args = launch
+        key = (str(runtime), str(java), str(compiled), tuple(native_args))
+        if not self.running or self._key != key or self._requests >= self.max_requests:
+            self.close()
+            self._start(runtime, java, compiled, env, native_args)
+            self._key = key
+        assert self._process is not None and self._process.stdin is not None and self._answers is not None
+        try:
+            self._process.stdin.write(str(request) + "\n")
+            self._process.stdin.flush()
+        except OSError as exc:
+            self.close()
+            raise EngineUnavailable("fiji_execution_failed") from exc
+        try:
+            answer = self._answers.get(timeout=timeout)
+        except queue.Empty:
+            self.close(force=True)
+            raise EngineUnavailable("fiji_timeout") from None
+        if answer != "ok":
+            self.close()
+            raise EngineUnavailable("fiji_execution_failed")
+        self._requests += 1
+        self._last = time.monotonic()
+
+    def close_if_idle(self) -> None:
+        if self._process is not None and time.monotonic() - self._last >= self.idle_seconds:
+            self.close()
+
+    def close(self, *, force: bool = False) -> None:
+        """End the JVM: it ends its session when its input closes; a JVM that timed out is killed at once."""
+        process, self._process = self._process, None
+        if process is not None:
+            try:
+                if force:
+                    raise subprocess.TimeoutExpired(process.args, 0)
+                if process.stdin is not None:
+                    process.stdin.close()
+                process.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                process.kill()
+                process.wait(timeout=10)
+        stack, self._stack = self._stack, None
+        if stack is not None:
+            stack.close()
+        self._answers = None
+
+
+_session: BridgeSession | None = None
+
+
+def enable_bridge_session(scratch_root: Path, **options) -> BridgeSession:
+    """Run the bridge in one JVM for this process's later requests (a worker's analysis session)."""
+    global _session
+    if _session is None:
+        _session = BridgeSession(scratch_root, **options)
+    return _session
+
+
+def close_bridge_session() -> None:
+    global _session
+    session, _session = _session, None
+    if session is not None:
+        session.close()
+    _verified_runtimes.clear()
+
+
+def warm_up(executable: str, scratch_root: Path) -> bool:
+    """Start this process's bridge session ahead of a run: the JVM, its ImageJ context and the StarDist model (#317,
+    requirement SP-10). Returns whether the engine answered.
+
+    One ordinary nuclear-only detection runs on the bundled public installation-check image through the same path as
+    a real request (`runtime_info`, `_bridge_launch`, `BridgeSession.run`), so the JVM is keyed and timed as the next
+    real request expects and is not restarted for it. Its output goes to an owned temporary directory under
+    `scratch_root` and is discarded: no researcher image is read and nothing is saved. Without a bridge session (a
+    one-shot JVM would end at once) or without a usable Fiji, it does nothing.
+    """
+    if _session is None or not executable:
+        return False
+    from .install_check import FIXTURE
+
+    try:
+        image = tifffile.imread(FIXTURE)
+        with owned_temporary_directory(prefix="warm-", directory=scratch_root) as temporary:
+            detect_nuclei(image, NuclearDetectorSpec(), temporary / "engine", executable, scratch_root=temporary)
+    except (EngineUnavailable, NativeCheckFailure, ScratchCapacityExceeded, OSError, ValueError):
+        return False
+    return True
 
 
 def _engine_identity(assets: Path, java: Path, lock: dict, *, automatic: bool) -> dict:

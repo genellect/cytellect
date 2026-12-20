@@ -40,6 +40,10 @@ from .regions import RegionModel
 # 2.0.0: publication figures (docs/drafts/publication-figures/plan.md). 1.0.0 and 1.0.1 replay saved figures.
 FIGURE_VERSION = "2.0.0"
 FIGURE_VERSIONS = ("1.0.0", "1.0.1", "2.0.0")
+# Every format a saved figure is drawn in, and the one the workspace shows first (SP-08): SVG, PDF and PNG are
+# drawn from one figure, so a format drawn later is the same drawing.
+FIGURE_FORMATS = ("svg", "pdf", "png")
+SCREEN_FORMATS = ("svg",)
 
 
 class CommonStatisticsMethodsTemplate(RegionModel):
@@ -318,11 +322,19 @@ RUN_VALUE_KINDS = frozenset({"box", "violin", "histogram", "paired", "distributi
 
 
 def render_common_statistics(result, output: Path, *, methods_template=None, figure_version=FIGURE_VERSION,
-                             images=None):
+                             images=None, formats=FIGURE_FORMATS):
     """``images``: original channel arrays and saved labels of the fields a 2.0.0 figure may show
-    (``{field_id: {"channels": {...}, "labels": ...}}``), loaded by the worker."""
+    (``{field_id: {"channels": {...}, "labels": ...}}``), loaded by the worker.
+
+    ``formats``: the files drawn, SVG first. The statistics job of the workspace draws ``SCREEN_FORMATS`` (the SVG the
+    screen shows), and the PDF and PNG are drawn from the same saved result when the figure is saved (a figure-render
+    job, which draws every format), so the result appears sooner (genellect/cytellect#317 SP-08). Every format is
+    drawn from the same figure; nothing else changes with them."""
     if figure_version not in FIGURE_VERSIONS:
         raise ValueError("common_statistics_figure_version_unsupported")
+    formats = tuple(formats)
+    if not formats or formats[0] != "svg" or len(set(formats)) != len(formats) or not set(formats) <= set(FIGURE_FORMATS):
+        raise ValueError("common_statistics_figure_formats_invalid")
     template = CommonStatisticsMethodsTemplate.model_validate(
         CURRENT_COMMON_METHODS_TEMPLATE if methods_template is None else methods_template)
     canonical: dict[str, Any] = TypeAdapter(CommonStatisticsResult).validate_python(
@@ -348,9 +360,9 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
             nearest = {"box": "box", "violin": "violin"}.get(plot["kind"], "points")
             plot = canonical["spec"]["plot"] = {**plot, "kind": "superplot",
                                                 "presentation": {**plot["presentation"], "observations": nearest}}
-        return _render_publication(canonical, output, template, order, images)
+        return _render_publication(canonical, output, template, order, images, formats)
     if figure_version == "2.0.0" and not ja and (association or plot["kind"] in ("superplot", "unit-mean-bar")):
-        return _render_publication(canonical, output, template, order, images)
+        return _render_publication(canonical, output, template, order, images, formats)
     if figure_version == "2.0.0" and plot.get("presentation"):
         # Run-value forms keep their drawing at the chosen publication size; a request naming no
         # presentation keeps the width and height it asked for.
@@ -478,7 +490,7 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
                 item.set_fontproperties(properties)
             apply_plot_controls(ax, plot)
             _validate_text_layout(fig, ax)
-            for suffix in ("svg", "pdf", "png"):
+            for suffix in formats:
                 file_metadata: dict[str, str | None] = {"Creator": "Cytellect common statistics " + figure_version}
                 if suffix == "svg":
                     file_metadata["Date"] = None
@@ -514,8 +526,8 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
     source = {**canonical, **metadata, "unit_glyphs": glyphs, "graphical_summary": graphical_summary,
               "jitter_seed": 0, "source_hashes": {n: hashlib.sha256((output / n).read_bytes()).hexdigest() for n in csv_files}}
     (output / "figure-data.json").write_text(json.dumps(source, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-    return {**metadata, "figure_version": figure_version, "formats": ["svg", "pdf", "png"], "svg_text": "editable",
-            "source_files": ["figure.svg", "figure.pdf", "figure.png", *csv_files, "figure-data.json", "figure-caption.md", "methods.md"]}
+    return {**metadata, "figure_version": figure_version, "formats": list(formats), "svg_text": "editable",
+            "source_files": [*(f"figure.{suffix}" for suffix in formats), *csv_files, "figure-data.json", "figure-caption.md", "methods.md"]}
 
 
 def _write_svg_font_stack(path: Path):
@@ -527,7 +539,7 @@ def _write_svg_font_stack(path: Path):
     path.write_text(text, encoding="utf-8")
 
 
-def _render_publication(canonical, output: Path, template, order, images=None):
+def _render_publication(canonical, output: Path, template, order, images=None, formats=FIGURE_FORMATS):
     """Common-statistics figure 2.0.0: the publication layout of plan.md (FS, FQ, FA, FL)."""
     from .figure_forms import figure_forms
     from .figure_legend import association_legend, comparison_legend
@@ -618,7 +630,7 @@ def _render_publication(canonical, output: Path, template, order, images=None):
                 shown.remove()
             bind_fonts(fig)
             _validate_text_layout(fig, ax)
-            for suffix in ("svg", "pdf", "png"):
+            for suffix in formats:
                 file_metadata: dict[str, str | None] = {"Creator": "Cytellect common statistics 2.0.0"}
                 if suffix == "svg":
                     file_metadata["Date"] = None
@@ -638,7 +650,7 @@ def _render_publication(canonical, output: Path, template, order, images=None):
         # A check that cannot be laid out is left out (with its reason); it never fails the comparison's own figure.
         try:
             fields = render_field_check(canonical, order, output, font_size=size.font_size,
-                                        series_colors=(plot.get("style") or {}).get("series_colors"))
+                                        series_colors=(plot.get("style") or {}).get("series_colors"), formats=formats)
         except ValueError as error:
             if str(error) not in ("figure_labels_overlap", "figure_text_outside_canvas", "figure_font_glyphs_unavailable"):
                 raise
@@ -688,8 +700,8 @@ def _render_publication(canonical, output: Path, template, order, images=None):
               "source_hashes": {n: hashlib.sha256((output / n).read_bytes()).hexdigest()
                                 for n in [*csv_files, *((fields or {}).get("files") or [])]}}
     (output / "figure-data.json").write_text(json.dumps(source, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-    return {**metadata, "figure_version": "2.0.0", "formats": ["svg", "pdf", "png"], "svg_text": "editable",
-            "source_files": ["figure.svg", "figure.pdf", "figure.png", *csv_files, "figure-data.json",
+    return {**metadata, "figure_version": "2.0.0", "formats": list(formats), "svg_text": "editable",
+            "source_files": [*(f"figure.{suffix}" for suffix in formats), *csv_files, "figure-data.json",
                              "figure-legend.md", "figure-caption.md", "methods.md",
                              *(["figure-images.npz"] if image_figure is not None else []),
                              *((fields or {}).get("files") or [])]}

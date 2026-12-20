@@ -89,6 +89,7 @@ def test_additional_import_uses_corrected_identity_and_retention_removes_assignm
 def test_upgrade_from_previous_schema(tmp_path):
     store = Store(tmp_path)
     with store.transaction() as conn:
+        conn.exec_driver_sql("ALTER TABLE workspaces DROP COLUMN engine_warm_requested")
         conn.exec_driver_sql("ALTER TABLE fields DROP COLUMN display_name")
         conn.exec_driver_sql("DROP TABLE result_discussions")
         conn.exec_driver_sql("DROP TABLE assistant_messages")
@@ -101,7 +102,7 @@ def test_upgrade_from_previous_schema(tmp_path):
     store.engine.dispose()
     upgraded = Store(tmp_path)
     with upgraded.engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0013"
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
         assert conn.exec_driver_sql("SELECT count(*) FROM workspace_channel_assignments").scalar_one() == 0
 
 

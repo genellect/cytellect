@@ -1,0 +1,36 @@
+import de.csbdresden.stardist.StarDist2D;
+import java.util.*;
+import net.imagej.Dataset;
+import net.imagej.ImageJ;
+import net.imglib2.RandomAccess;
+import net.imglib2.type.numeric.RealType;
+
+/** Scratch probe (not product code): one ImageJ context, StarDist run N times on the same public image. */
+public class SessionProbe {
+    static { net.imagej.patcher.LegacyInjector.preinit(); }
+    public static void main(String[] args) throws Exception {
+        long t0=System.nanoTime();
+        ImageJ ij=new ImageJ();
+        System.out.printf("context %.2f s%n",(System.nanoTime()-t0)/1e9);
+        try {
+            for(int i=0;i<Integer.parseInt(args[1]);i++) {
+                long t=System.nanoTime();
+                Dataset image=(Dataset)ij.io().open(args[0]);
+                Map<String,Object> params=new HashMap<>();
+                params.put("input",image);params.put("modelChoice","Versatile (fluorescent nuclei)");
+                params.put("normalizeInput",true);params.put("percentileBottom",1.0);params.put("percentileTop",99.8);
+                params.put("probThresh",0.5);params.put("nmsThresh",0.3);params.put("outputType","Label Image");
+                params.put("nTiles",Integer.parseInt(args[2]));params.put("excludeBoundary",0);params.put("roiPosition","Automatic");
+                params.put("showCsbdeepProgress",false);params.put("showProbAndDist",false);params.put("verbose",false);
+                Dataset result=(Dataset)ij.command().run(StarDist2D.class,false,params).get().getOutput("label");
+                long w=result.dimension(0),h=result.dimension(1);double max=0,sum=0;
+                RandomAccess<?> access=result.getImgPlus().randomAccess();
+                for(int y=0;y<h;y++) for(int x=0;x<w;x++) {access.setPosition(x,0);access.setPosition(y,1);
+                    double v=((RealType<?>)access.get()).getRealFloat();max=Math.max(max,v);sum+=v;}
+                System.out.printf("run %d: %.2f s, labels %d, checksum %.0f%n",i+1,(System.nanoTime()-t)/1e9,(int)max,sum);
+            }
+        } finally { ij.context().dispose(); }
+        System.out.printf("total %.2f s%n",(System.nanoTime()-t0)/1e9);
+        System.exit(0);
+    }
+}

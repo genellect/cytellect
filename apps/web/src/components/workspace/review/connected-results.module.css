@@ -29,7 +29,13 @@
 /* The sentence and its figure side by side when there is room; the figure never needs a scroll to be seen. */
 .output{container:results/inline-size}
 .resultGrid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;margin-bottom:12px}
-@container results (min-width:760px){.resultGrid[data-columns="2"]{grid-template-columns:minmax(min-content,.8fr) minmax(0,1.2fr)}}
+/* The figure column keeps a readable width (#317 B8, GD-08); the text column wraps its tabs, lines and tables instead of
+   widening to them, so the figure is never squeezed to a sliver. */
+@container results (min-width:760px){.resultGrid[data-columns="2"]{grid-template-columns:minmax(0,.8fr) minmax(360px,1.2fr)}}
+.resultGrid>div{min-width:0}
+.resultGrid .summary{overflow-wrap:break-word}.summary.summary td{white-space:normal}
+/* A run table wider than the text column scrolls inside its card; the figure column keeps its width (#317 B8). */
+.resultGrid .summary table{display:block;max-width:100%;overflow-x:auto}
 .resultGrid .figure{max-height:70vh;object-fit:contain;margin:0}
 .resultGrid .summary{margin:0}
 .summary td{font-variant-numeric:tabular-nums}

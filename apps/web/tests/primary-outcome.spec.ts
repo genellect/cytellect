@@ -33,6 +33,8 @@ async function workspace(context:BrowserContext,page:Page,{declaredAt,calculated
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added and on AI send: 204 without a body, as the API answers.
+    if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path))return route.fulfill({status:204,headers});
     if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
     if(path==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
     if(path==="/v1/workspaces/w")return json({id:"w",title:"Transport records",active_revision:"r1"});
@@ -57,10 +59,14 @@ async function workspace(context:BrowserContext,page:Page,{declaredAt,calculated
       if(path===`/v1/jobs/${job.id}/files/figure.svg`)return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="500" height="300"><rect width="500" height="300" fill="white"/><text x="40" y="60">Saved figure</text></svg>'});
     }
     if(path.endsWith("/current"))return json({});
-    if(path.endsWith("/region-measurements"))return json({revision_id:"r1",protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],
-      field_tables:{f1:{rows:[1,2].flatMap(region_id=>channels.map(ch=>({region_id,channel_id:ch.channel_id,area_px:region_id===1?120:40,area_um2:null,mean:30,median:29,integrated:300})))}}});
+    // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
+    const measured=()=>({revision_id:"r1",protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],
+      field_tables:{f1:{rows:[1,2].flatMap(region_id=>channels.map(ch=>({region_id,channel_id:ch.channel_id,area_px:region_id===1?120:40,area_um2:null,mean:30,median:29,integrated:300})))}}}),outlined=()=>({regions:[1,2].map(id=>({id,points:id===1?[[3,3],[14,3],[14,14],[3,14]]:[[18,18],[24,18],[24,24],[18,24]]})),metadata:{mask_revision_id:"mask-r1"}});
+    if(path.endsWith("/region-result")){const config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined=revision.config;
+      return json({report:measured(),masks:outlined(),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
+    if(path.endsWith("/region-measurements"))return json(measured());
     if(path.endsWith("/nucleus-table"))return json(nucleusTableFixture({fieldId:"f1",revision:"r1",channels,nuclei:[1,2]}));
-    if(path.endsWith("/region-masks"))return json({regions:[1,2].map(id=>({id,points:id===1?[[3,3],[14,3],[14,14],[3,14]]:[[18,18],[24,18],[24,24],[18,24]]})),metadata:{mask_revision_id:"mask-r1"}});
+    if(path.endsWith("/region-masks"))return json(outlined());
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#869fff"/></svg>'});
     if(path.endsWith("/revisions/r1"))return json(revision);
     // A comparison saved without a workspace selection (#284 W1: the n breakdown reads it when present).
