@@ -639,7 +639,9 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   const savedChips=<div className={styles.recorded} role="group" aria-label="保存した比較">{tabNames.map(({tab,name})=><button key={tab.entry.job} aria-pressed={!pending&&saved?.job===tab.entry.job} onClick={()=>showRecorded(tab.entry)}>{tabName(tab,name)}{roleMark(roleOf(tab.entry))}</button>)}</div>;
   if(csv)return <ConnectedCsvResults workspace={workspace} mode={mode} onImages={()=>setCsv(false)}/>;
   return <section className={styles.root} aria-label={mode==="figure"?"図の作成・保存":"測定結果の統計解析"}>
-    <div className={styles.settings} onBlur={event=>{if(event.currentTarget.contains(event.relatedTarget)||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!saved?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
+    {/* Leaving the settings saves them, but not while another operation runs (an adoption started here takes the focus
+        from its button): the save would only be refused, and the settings are saved with the calculation anyway. */}
+    <div className={styles.settings} onBlur={event=>{if(event.currentTarget.contains(event.relatedTarget)||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!saved?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
       <header><h2>{mode==="figure"?"グラフ":"統計解析"}</h2><span>{sources.length} 視野{excludedCount?` · 除外 ${excludedCount}`:""}</span></header>
       {stratifiedDesign&&<div className={styles.stratumPick}>
         <label>比べる層<select aria-label="比べる層" value={stratumChoice} disabled={!!busy} onChange={event=>setStratumChoice(event.target.value)}>
