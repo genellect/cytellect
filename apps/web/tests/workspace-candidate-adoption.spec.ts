@@ -1,0 +1,140 @@
+import {aiReadFixture} from "./ai-read-fixture";
+import {nucleusTableFixture} from "./nucleus-table-fixture";
+import {expect,test,type BrowserContext,type Page} from "@playwright/test";
+import type {Recipe,WorkspaceRun,WorkspaceSelection} from "../src/lib/workspace/api-adapter";
+
+/** #326 D4: 統計 names the candidates of a run apart from the fields never measured, and only the researcher adopts them.
+ * Transport/UI contract only: fixed response records, not microscopy acceptance. */
+const design={version:"1.0.0",layout:"pair",groups:[{id:"a",label:"Control"},{id:"b",label:"Treatment"}],control_group_id:"a",
+  runs:[{id:"r1",label:"Run1",performed_on:null,acquired_on:null}],independence_confirmed:false,acquisition_confirmed:true,
+  fields:{f1:{group_id:"a",run_id:"r1",sample:null,acquired_on:null},f2:{group_id:"b",run_id:"r1",sample:null,acquired_on:null},
+    f3:{group_id:"a",run_id:"r1",sample:null,acquired_on:null},f4:{group_id:"b",run_id:"r1",sample:null,acquired_on:null}}};
+
+/** Four fields, none adopted. The saved run of 「適用して実行」 holds candidates on f1 and f2 (and failed f3 when `failed`);
+ * f4 was never run. A measurement run started from 統計 answers the fields it is asked for. */
+async function candidateWorkspace(context:BrowserContext,page:Page,failed=false){
+  const fieldIds=["f1","f2","f3","f4"];
+  const fields=fieldIds.map((id,index)=>({id,workspace_id:"w",metadata:{display_name:`視野 ${index+1}`},image_info:{shape:[32,32],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}]}}));
+  let selection:WorkspaceSelection={version:1,entries:fieldIds.map(id=>({id,field_id:id,revision_id:null,exclusion_reason:null}))};
+  // The specification as the workspace saves it: showing a measure (requested_metric) leaves the run's candidates current.
+  const settings={nuclearMaxSide:null,nuclearProbability:.5,nuclearNms:.3,nucleolarDefinition:{source:"dapi_poor",marker:"",pixelUm:null,relative:.7,algorithm:null},cellDefinition:{source:"manual",channel:""},nucleolarSigma:null,nucleolarRim:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null,background:"raw"};
+  let spec:{version:number;spec:Record<string,unknown>|null}={version:1,spec:{schema_version:"1.0.0",channel_assignment_version:1,target:"nuclei",settings,experiment:design,processing:null,measurement:{version:"1.1.0",mode:"raw_intensity"}}};
+  const recipe:Recipe={id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:"c1",nuclear_role_source:"recorded_stain"};
+  const step=(field_id:string,revision:string,state:WorkspaceRun["steps"][number]["state"]="succeeded")=>({field_id,target:"nuclei" as const,state,revision_id:state==="failed"?null:revision,job_id:null,recipe:state==="failed"?null:recipe,error:state==="failed"?"field_image_unreadable":null});
+  const runs:Record<string,WorkspaceRun>={preview:{id:"preview",workspace_id:"w",spec_version:1,target:"nuclei",state:failed?"failed":"succeeded",created:1,updated:1,
+    steps:[step("f1","c-f1"),step("f2","c-f2"),...(failed?[step("f3","","failed")]:[])]}};
+  const started:Array<Record<string,unknown>>=[],accepted:string[]=[],unexpected:string[]=[];
+  const revisions=()=>Object.values(runs).flatMap(run=>run.steps.filter(value=>value.revision_id).map(value=>({id:value.revision_id!,state:"succeeded",created:run.created,config:{recipe,field_ids:[value.field_id],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}})));
+  await context.route("**/v1/**",async route=>{
+    if(await aiReadFixture(route))return;
+    const req=route.request(),path=new URL(req.url()).pathname,method=req.method();
+    const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
+    const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
+    if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path))return route.fulfill({status:204,headers});
+    const body=method==="POST"||method==="PUT"?req.postDataJSON()||{}:{};
+    if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
+    if(path==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
+    if(path==="/v1/workspaces/w")return json({id:"w",title:"Transport records",active_revision:null});
+    if(path.endsWith("/region-fields"))return json(fields);
+    if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:fieldIds,groups:[]});
+    if(path.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(path.endsWith("/analysis-spec")){if(method==="PUT")spec={version:spec.version+1,spec:body.spec};return json(spec);}
+    if(path.endsWith("/selection")){if(method==="POST"){if(body.version!==selection.version)return json({detail:"workspace_selection_changed"},409);selection={...body,version:selection.version+1};}return json(selection);}
+    if(path.endsWith("/revisions"))return json(revisions());
+    // The saved run is read back when the workspace opens; a run's specification stays current (only the measure shown is saved).
+    if(path.endsWith("/workspaces/w/runs")){
+      if(method==="POST"){started.push(body);const ids=body.field_ids as string[];
+        const run:WorkspaceRun={id:"measure",workspace_id:"w",spec_version:body.spec_version,target:"nuclei",state:"succeeded",created:2,updated:2,steps:ids.map(id=>step(id,`m-${id}`))};
+        runs.measure=run;return json(run,202);}
+      return json(Object.values(runs).map(run=>({...run,spec_current:true})));
+    }
+    const accept=path.match(/\/runs\/([^/]+)\/accept$/);
+    if(accept){const run=runs[accept[1]];
+      // The API refuses what cannot be adopted: a run that did not succeed.
+      if(run.state!=="succeeded")return json({detail:"analysis_run_not_complete"},409);
+      accepted.push(run.id);runs[run.id]={...run,state:"adopted"};
+      selection={version:selection.version+1,entries:selection.entries.map(entry=>{const value=run.steps.find(item=>item.field_id===entry.field_id);return value?{...entry,revision_id:value.revision_id,target_revisions:{nuclei:value.revision_id!}}:entry;})};
+      return json(runs[run.id]);}
+    const run=path.match(/\/workspaces\/w\/runs\/([^/]+)$/);if(run)return json(runs[run[1]]);
+    if(path.endsWith("/jobs"))return json([]);
+    if(path.endsWith("/current"))return json({});
+    if(path.endsWith("/region-cohorts"))return json({job_id:"cohortjob",revision_id:"cohort"},202);
+    if(path.endsWith("/review"))return json({});
+    if(path.endsWith("/common-statistics")){if(method==="POST")return json({job_id:"stats"},202);return json({revision_id:"cohort",source_kind:"region-2d",analysis_kind:"region-comparison",region_comparison_version:"2.0.0",spec:{},comparisons:[],counts:[],warnings:[],source_fields:[],figure:{source_files:[]}});}
+    if(path.endsWith("/region-result")){const rid=path.split("/")[3],fid=new URL(req.url()).searchParams.get("field_id")??rid.slice(2);
+      return json({report:{revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].map(region_id=>({region_id,channel_id:"c1",area_px:region_id*10,area_um2:null,mean:30,median:29,integrated:300}))}}},
+        masks:{regions:[1,2].map(id=>({id,points:id===1?[[3,3],[12,3],[12,12],[3,12]]:[[18,18],[28,18],[28,28],[18,28]]})),metadata:{mask_revision_id:`mask-${rid}`}},config:{recipe,measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{},confirmed_channel_ids:[]}});}
+    if(path.endsWith("/nucleus-table")){const rid=path.split("/")[3];return json(nucleusTableFixture({fieldId:new URL(req.url()).searchParams.get("field_id")??"f1",revision:rid,channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}],nuclei:[1,2]}));}
+    if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#869fff"/></svg>'});
+    const record=revisions().find(value=>path.endsWith(`/revisions/${value.id}`));if(record)return json(record);
+    if(path.endsWith("/workspace-selection"))return json({detail:"workspace_selection_not_found"},404);
+    // The answer whose 「適用して実行」 made the candidates (#284 W7).
+    if(path.endsWith("/assistant-messages"))return json({messages:[{id:"m1",field_id:null,created:1,text:"核の面積を比べて",state:"answered",reply:"核の面積を群で比べます。",applicable:true,reasons:[],stage:null,effect:"run"}]});
+    unexpected.push(`${method} ${path}`);return json({detail:"unexpected_transport_route"},404);
+  });
+  return {started,accepted,unexpected,selection:()=>selection};
+}
+
+async function openStatistics(page:Page){
+  const navigation=page.getByRole("navigation",{name:"作業の切替"});
+  await navigation.getByRole("button",{name:"統計",exact:true}).click();
+  await page.getByRole("complementary",{name:"解析対象"}).getByRole("combobox",{name:"指標",exact:true}).selectOption("area_px");
+  return page.getByRole("region",{name:"測定結果の統計解析"});
+}
+
+test("統計 names a run's candidates apart from unmeasured fields; adopting them is the researcher's action, and 「必要な測定値を計算」 measures only the others",async({page,context})=>{
+  const fixture=await candidateWorkspace(context,page);await page.goto("/workspace?id=w");
+  // The image says how many fields its adoption covers (all the run's fields, not only the one on screen).
+  await expect(page.getByRole("button",{name:"2 視野の候補を採用",exact:true})).toBeVisible();
+  // The same action under the AI answer that made the candidates.
+  await page.getByRole("button",{name:"AIの会話を開く",exact:true}).click();
+  await expect(page.getByRole("list",{name:"AI との会話"}).getByRole("group",{name:"候補の採用"}).getByRole("button",{name:"2 視野の候補を採用",exact:true})).toBeVisible();
+  const panel=await openStatistics(page);
+  const candidates=panel.getByRole("group",{name:"未採用の候補"});
+  await expect(candidates.getByText("未採用の候補 2 視野",{exact:true})).toBeVisible();
+  await expect(panel.getByRole("button",{name:"画像：未採用の候補 2 視野",exact:true})).toBeVisible();
+  // Measuring the others first would change what the run was made from: the candidates are adopted first.
+  await expect(panel.getByText("2 視野の測定が未完了です。候補を採用してから計算できます。",{exact:true})).toBeVisible();
+  await expect(panel.getByRole("button",{name:"必要な測定値を計算",exact:true})).toHaveCount(0);
+  expect(fixture.accepted).toEqual([]);
+  await candidates.getByRole("button",{name:"2 視野の候補を採用",exact:true}).click();
+  await expect.poll(()=>fixture.accepted).toEqual(["preview"]);
+  await expect(candidates).toHaveCount(0);
+  await expect(panel.getByRole("button",{name:"画像：未測定 2 視野",exact:true})).toBeVisible();
+  await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toBeVisible();
+  await panel.getByRole("button",{name:"必要な測定値を計算",exact:true}).click();
+  await expect.poll(()=>fixture.started.length).toBe(1);
+  expect(fixture.started[0]).toMatchObject({field_ids:["f3","f4"],purpose:"measurement"});
+  await expect.poll(()=>fixture.accepted).toEqual(["preview","measure"]);
+  await expect(panel.getByText(/視野の測定が未完了です/)).toHaveCount(0);
+  expect(fixture.selection().entries.map(entry=>entry.revision_id)).toEqual(["c-f1","c-f2","m-f3","m-f4"]);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test("a run with a failed field offers no adoption: 統計 and the image say why and what to do, and 「必要な測定値を計算」 adopts no candidate",async({page,context})=>{
+  const fixture=await candidateWorkspace(context,page,true);await page.goto("/workspace?id=w");
+  const reason="1 視野の解析に失敗したため、候補を採用できません。失敗した視野を除外するか、もう一度実行してください。";
+  await expect(page.getByText(reason,{exact:true}).filter({visible:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:/候補を採用$/})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"もう一度実行",exact:true})).toBeVisible();
+  const panel=await openStatistics(page);
+  const candidates=panel.getByRole("group",{name:"未採用の候補"});
+  await expect(candidates.getByText("未採用の候補 2 視野",{exact:true})).toBeVisible();
+  await expect(candidates.getByText(reason,{exact:true})).toBeVisible();
+  await expect(candidates.getByRole("button",{name:"失敗した視野を表示",exact:true})).toBeVisible();
+  await expect(panel.getByRole("button",{name:/候補を採用$/})).toHaveCount(0);
+  // The failed field and the field never run have neither a result nor a candidate: only they are measured.
+  await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toBeVisible();
+  await panel.getByRole("button",{name:"必要な測定値を計算",exact:true}).click();
+  await expect.poll(()=>fixture.started.length).toBe(1);
+  expect(fixture.started[0]).toMatchObject({field_ids:["f3","f4"],purpose:"measurement"});
+  await expect.poll(()=>fixture.accepted).toEqual(["measure"]);
+  expect(fixture.selection().entries.map(entry=>entry.revision_id)).toEqual([null,null,"m-f3","m-f4"]);
+  // 「失敗した視野を表示」 opens the failed field in 画像, where it is excluded or tried again.
+  await candidates.getByRole("button",{name:"失敗した視野を表示",exact:true}).click();
+  await expect(page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true})).toHaveAttribute("aria-current","page");
+  await expect(page.getByRole("complementary",{name:"視野一覧"}).getByRole("button",{name:/^視野 3 /})).toHaveAttribute("aria-pressed","true");
+  expect(fixture.accepted).toEqual(["measure"]);
+  expect(fixture.unexpected).toEqual([]);
+});

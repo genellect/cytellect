@@ -110,8 +110,17 @@ const hex=(digest:ArrayBuffer)=>Array.from(new Uint8Array(digest),value=>value.t
 /** A refusal of this item only: the next field can still be sent. Anything else stops the addition. */
 const itemRefusal=(error:unknown):error is ApiError=>error instanceof ApiError&&(error.status===422||error.status===413||error.code==="region_upload_id_conflict"||error.code==="unregistered_upload");
 type Adapter = ReturnType<typeof createApiAdapter>;
-export interface RuntimeCandidate {result:SavedResult;recipe:Recipe;settingsFingerprint:string;runId?:string;runState?:WorkspaceRun["state"];backgroundPending?:boolean}
+/** `selection`: the version of the workspace selection the run started from; a later change (an exclusion, another
+ * adoption) makes the server refuse to adopt the run. Unknown for a run read back after a reload. */
+export interface RuntimeCandidate {result:SavedResult;recipe:Recipe;settingsFingerprint:string;runId?:string;runState?:WorkspaceRun["state"];backgroundPending?:boolean;selection?:number}
+/** The candidates one action adopts together (one run), and why it cannot when it cannot (#326 D4): the run is still
+ * going, a field failed, a field waits for its background region, or what is analysed changed after the run (the
+ * server refuses each). `blocking` names the fields concerned: failed, waiting for their background, or excluded since. */
+export interface CandidateAdoption {fields:string[];state:"ready"|"running"|"failed"|"background"|"changed";blocking:string[]}
 type RuntimeTargets = Partial<Record<ReviewTarget, TargetResult>>;
+/** The fields a run covers: one, a list, or (undefined) every included field. */
+type FieldChoice = string | readonly string[];
+const picked = (id:string, choice?:FieldChoice) => choice===undefined || (typeof choice==="string" ? id===choice : choice.includes(id));
 export interface RuntimeSpecification {version:number; experiment_sha256?:string; spec:({channel_assignment_version:number;target:ReviewTarget;settings:RuntimeSettings;processing:ProposalProcessing|null;measurement:typeof rawMeasurement|null;selection?:unknown;statistics?:unknown;figure?:unknown;metrics?:unknown[];additional_analyses?:unknown[];figure_proposals?:unknown[];figure_presentation?:unknown;experiment?:ExperimentDesign|null;requested_metric?:RequestedMetric|null;backgrounds?:Record<string,Record<string,{polygon:Point[];confirmed:true}>>;confirmed_channel_ids?:string[]})|null}
 
 type Dependencies = {adapter?:Adapter; loadPreview?:typeof loadReviewPreview; releasePreview?:typeof releaseReviewPreview;
@@ -275,6 +284,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   function warmEngine(){try{const id=state.data?.workspaceId;if(id)void adapter.warmEngine(id).catch(()=>undefined);}catch{/* a hint only */}}
   async function readMessages(id:string){try{return await adapter.listMessages(id);}catch{return state.messages;}}
   const candidateStore=new Map<string,Partial<Record<ReviewTarget,RuntimeCandidate>>>();
+  // The fields each run read here could not analyse (failed or blocked steps), by run.
+  const runFailures=new Map<string,string[]>();
   const histories=new Map<string,{undo:TargetResult[];redo:TargetResult[]}>(),listeners=new Set<()=>void>();
   function publish(patch:Partial<RuntimeSnapshot>){if(closed)return;state={...state,...patch};for(const listener of listeners)listener();}
   function replaceData(data:ReviewData){const previous=state.data;publish({data});if(previous && previous!==data)releasePreview(previous,data);}
@@ -360,9 +371,31 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // (workspace_runs.same_detection_spec); any other change does not.
   function candidateSignature(field:string){const detection:Record<string,unknown>={...specification.spec};delete detection.primary_outcome;delete detection.requested_metric;return fingerprint({settings:state.settings,processing:state.processing,spec:detection,assignments:state.assignments.version,adopted:Object.fromEntries(Object.entries(currentTargets.get(field)??{}).map(([target,value])=>[target,value?.result.revision]))});}
   function candidate(field:string,target:ReviewTarget){const value=candidateStore.get(field)?.[target];return value?.settingsFingerprint===candidateSignature(field)?value:undefined;}
+  /** The candidates of `target` one action adopts together: the run holding the most of them (a run is adopted whole),
+   * or the fields' own candidates when they were made without a run. */
+  function adoptionOf(target:ReviewTarget):CandidateAdoption|null{
+    const fields=state.data?.fields??[],runs=new Map<string,string[]>();
+    for(const field of fields){const value=candidate(field.id,target);if(value)runs.set(value.runId??"",[...runs.get(value.runId??"")??[],field.id]);}
+    const [runId,ids]=[...runs].sort((a,b)=>b[1].length-a[1].length)[0]??[];
+    if(!ids)return null;
+    if(!runId)return {fields:ids,state:"ready",blocking:[]};
+    const values=ids.map(id=>candidate(id,target)!),runState=values[0].runState;
+    if(runState==="queued"||runState==="running")return {fields:ids,state:"running",blocking:[]};
+    if(runState!=="succeeded"&&runState!=="adopted")return {fields:ids,state:"failed",blocking:runFailures.get(runId)??[]};
+    const waiting=ids.filter(id=>[...Object.values(candidateStore.get(id)??{})].some(value=>value?.runId===runId&&value.backgroundPending));
+    if(waiting.length)return {fields:ids,state:"background",blocking:waiting};
+    // An exclusion or another adoption since the run changed the selection it was made from: the server refuses it.
+    const excluded=[...candidateStore].filter(([id,value])=>Object.values(value).some(item=>item?.runId===runId)&&!!fields.find(field=>field.id===id)?.exclusionReason).map(([id])=>id);
+    const version=adapter.selection?.()?.version;
+    if(excluded.length||values.some(value=>value.selection!==undefined&&version!==undefined&&value.selection!==version))return {fields:ids,state:"changed",blocking:excluded};
+    return {fields:ids,state:"ready",blocking:[]};
+  }
   async function acceptPrepared(field:string,target:ReviewTarget){
     if(!candidate(field,target))return false;
-    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;await adapter.acceptWorkspaceRun(workspace(),serverRun);rememberRunAdoption(run);candidateStore.delete(field);await refresh(workspace());return true;}
+    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;await adapter.acceptWorkspaceRun(workspace(),serverRun);rememberRunAdoption(run);
+      // The run adopts all its fields: none of them keeps its candidates on screen (#326 D4).
+      for(const [id,values] of [...candidateStore])if(id===field||Object.values(values).some(value=>value?.runId===serverRun))candidateStore.delete(id);
+      await refresh(workspace());return true;}
     const ordered:ReviewTarget[]=target==="cell"?["cell"]:target==="nuclei"?["nuclei"]:target==="nucleoli"?["nuclei","nucleoli"]:["nuclei","nucleoli","nucleoplasm"];
     const prepared=ordered.flatMap(key=>{const value=candidate(field,key);return value?[{key,value}]:[];});
     for(const {key,value} of prepared){const previous=currentTargets.get(field)?.[key];const result=await adapter.selectRevision(workspace(),value.result.revision,field);if(previous){history(field,key).undo.push(previous);history(field,key).redo=[];}adopted(field,key,result,value.recipe);}
@@ -409,14 +442,14 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** Reads the results of a run's finished steps as candidates while it goes on (#317 A2): each time the run is read,
    * the steps finished since are read, the fields on screen first, at most READ_LIMIT at a time, and shown at once.
    * Nothing is read twice; `settle` reads what is left once the run has ended and gives each candidate its final state. */
-  function resultReader(signatures?:Map<string,string>){
+  function resultReader(signatures?:Map<string,string>,selection?:number){
     const known=new Map<string,Promise<void>>(),queue:Array<{step:RunStep;run:WorkspaceRun;settle:(error?:unknown)=>void}>=[];let active=0;
     const keyOf=(step:RunStep)=>`${step.field_id}\u0000${step.target}\u0000${step.revision_id}`;
     function store(step:RunStep,run:WorkspaceRun,result:SavedResult){
       const values={...candidateStore.get(step.field_id)};
       // A child from an earlier run does not stay beside the new parent it was not detected in.
       for(const child of childTargets[step.target]??[])if(values[child]&&values[child]!.runId!==run.id)delete values[child];
-      values[step.target]={result,recipe:step.recipe!,settingsFingerprint:signatures?.get(step.field_id)??candidateSignature(step.field_id),runId:run.id,runState:run.state,backgroundPending:step.background_pending};
+      values[step.target]={result,recipe:step.recipe!,settingsFingerprint:signatures?.get(step.field_id)??candidateSignature(step.field_id),runId:run.id,runState:run.state,backgroundPending:step.background_pending,selection};
       candidateStore.set(step.field_id,values);
     }
     function pump(){
@@ -454,6 +487,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   function rememberRunAdoption(run:WorkspaceRun){for(const step of run.steps){const previous=currentTargets.get(step.field_id)?.[step.target];if(previous&&previous.result.revision!==step.revision_id){history(step.field_id,step.target).undo.push(previous);history(step.field_id,step.target).redo=[];}}}
   async function readCandidates(run:WorkspaceRun,signatures?:Map<string,string>,reader=resultReader(signatures)){
     await reader.settle(run);
+    runFailures.set(run.id,run.steps.filter(step=>step.state==="failed"||step.state==="blocked").map(step=>step.field_id).filter((id,index,all)=>all.indexOf(id)===index));
     if(state.data){const included=new Set(run.steps.map(step=>step.field_id));publish({data:{...state.data,fields:state.data.fields.map(field=>{
       if(!included.has(field.id))return field;
       const failures=run.steps.filter(step=>step.field_id===field.id&&(step.state==="failed"||step.state==="blocked")).map(step=>`解析処理：${labels[step.target]} — ${step.error?errorCodeMessage(step.error):"依存する領域の処理が完了しませんでした。"}`);
@@ -480,20 +514,21 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   async function followRun(target:ReviewTarget,ids:string[],preview:boolean,signatures:Map<string,string>){
     const key=fingerprint({workspace:workspace(),version:specification.version,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,signature:candidateSignature(id)}))});
     if(!runRequests.has(key))runRequests.set(key,crypto.randomUUID());
+    const selection=adapter.selection?.()?.version;
     const created=await adapter.startWorkspaceRun(workspace(),{request_id:runRequests.get(key)!,spec_version:specification.version,target,field_ids:ids,purpose:preview?"preview":"measurement"});
     activeRunId=created.id;publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
     // Each reading of the run shows what it finished since, field by field (#317 A2).
-    const reader=resultReader(signatures);reader.offer(created);
+    const reader=resultReader(signatures,selection);reader.offer(created);
     const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>{publish({operation:progressLine(value,fieldName,targetName,Date.now()/1000),progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});reader.offer(value);},
       attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt} · ${Object.values(state.progress).filter(value=>value==="候補を確認"||value==="保存済み").length} 視野 完了`}));
     publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});
     return {run,key,reader};
   }
-  async function runServer(target:ReviewTarget,fieldId?:string,preview=false){
+  async function runServer(target:ReviewTarget,fieldId?:FieldChoice,preview=false){
     // The worker runs the fields in this order, one field's regions together (#317 A2): the fields on screen first,
     // then the field list's order (group, run, name), so the results the researcher looks at come first.
     const listed=orderedFields(state.data!.fields,specification.spec?.experiment??null).map(field=>field.id);
-    const chosen=state.data!.fields.filter(field=>!field.exclusionReason&&(!fieldId||field.id===fieldId))
+    const chosen=state.data!.fields.filter(field=>!field.exclusionReason&&picked(field.id,fieldId))
       .sort((a,b)=>Number(displayed.has(b.id))-Number(displayed.has(a.id))||listed.indexOf(a.id)-listed.indexOf(b.id));
     if(!chosen.length)throw new Error("解析する画像を選択してください。");
     if(!preview&&chosen.length===1&&candidate(chosen[0].id,target)?.runId&&candidate(chosen[0].id,target)?.runState==="succeeded"&&!candidate(chosen[0].id,target)?.backgroundPending){await acceptPrepared(chosen[0].id,target);return;}
@@ -531,14 +566,14 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       const progress={...state.progress};for(const field of chosen)if(progress[field.id]==="準備中")delete progress[field.id];publish({progress});throw error;
     }finally{activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
   }
-  async function runInternal(target:ReviewTarget,fieldId?:string,preview=false){
+  async function runInternal(target:ReviewTarget,fieldId?:FieldChoice,preview=false){
     await checkCurrent();
     if(target==="cell"&&state.settings.cellDefinition?.source==="cellpose"){
       const defining=state.settings.cellDefinition.channel;if(!defining)throw new Error("analysis_run_cell_channel_required");
-      if(state.data!.fields.filter(field=>!field.exclusionReason&&(!fieldId||field.id===fieldId)).some(field=>!field.channels.some(ch=>ch.id===defining&&ch.role!=="unused")))throw new Error("analysis_run_cell_channel_unknown");
+      if(state.data!.fields.filter(field=>!field.exclusionReason&&picked(field.id,fieldId)).some(field=>!field.channels.some(ch=>ch.id===defining&&ch.role!=="unused")))throw new Error("analysis_run_cell_channel_unknown");
     }
     if(target==="nucleoli"||target==="nucleoplasm"){
-      const chosen=state.data!.fields.filter(field=>!field.exclusionReason&&(!fieldId||field.id===fieldId));
+      const chosen=state.data!.fields.filter(field=>!field.exclusionReason&&picked(field.id,fieldId));
       for(const field of chosen){
         const definition=state.settings.nucleolarDefinition;
         const channel=nuclearChannel(field.id);
@@ -555,7 +590,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     }
     if("startWorkspaceRun" in adapter){await runServer(target,fieldId,preview);return;}
     await persistSpecification(target);if(!preview)publish({activeTarget:target});stopped=false;
-    const fields=state.data!.fields.filter(field=>!field.exclusionReason&&(!fieldId||field.id===fieldId));if(!fields.length)throw new Error("解析する画像を選択してください。");
+    const fields=state.data!.fields.filter(field=>!field.exclusionReason&&picked(field.id,fieldId));if(!fields.length)throw new Error("解析する画像を選択してください。");
     const failures:string[]=[];for(const field of fields){if(stopped||closed)break;try{await runField(field.id,target,preview);}catch(error){failures.push(`${field.label}：${message(error)}`);}}
     if(!preview)await refresh(workspace());if(failures.length)throw new Error(failures.join("\n"));
   }
@@ -922,7 +957,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     candidates:candidate, candidateResult(field:string,target:ReviewTarget){return candidate(field,target)?.result;},
     preview(field:string,target:ReviewTarget){return exclusive("候補をプレビュー中",()=>runInternal(target,field,true));},
     acceptCandidates(field:string,target:ReviewTarget){return exclusive("候補を採用中",async()=>{await checkCurrent();if(!await acceptPrepared(field,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());});},
-    run(target:ReviewTarget,fieldId?:string){return exclusive(`${labels[target]}を解析中`,()=>runInternal(target,fieldId));},
+    /** Measures and adopts the fields (one, a list, or every included field), as 「測定」 and 「必要な測定値を計算」 do. */
+    run(target:ReviewTarget,fieldId?:FieldChoice){return exclusive(`${labels[target]}を解析中`,()=>runInternal(target,fieldId));},
+    /** The candidates of `target` that one action adopts together, or null when there are none (#326 D4). */
+    adoption:adoptionOf,
+    /** 「N 視野の候補を採用」 (#326 D4): adopts the run's candidates, only from the researcher's action (U05, L02). */
+    acceptRun(target:ReviewTarget){return exclusive("候補を採用中",async()=>{await checkCurrent();const value=adoptionOf(target);if(value?.state!=="ready")throw new Error("採用できる候補がありません。");
+      for(const id of value.fields)if(candidate(id,target)&&!await acceptPrepared(id,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());});},
+    /** 「もう一度実行」 (#326 D4): new candidates on the run's fields that are still included, for a run that cannot be adopted. */
+    rerun(target:ReviewTarget){return exclusive(`${labels[target]}を解析中`,async()=>{const value=adoptionOf(target);if(!value)throw new Error("採用できる候補がありません。");await runInternal(target,[...value.fields,...value.blocking],true);});},
     editMask(field:string,target:ReviewTarget,expectedRevision:string,operation:MaskOperation,polygon:Point[],region?:number,merged:number[]=[]){return exclusive("領域を保存・再測定中",async()=>{if(target==="nucleoplasm")throw new Error("核質は核と核小体から計算するため、直接編集できません。");await checkCurrent();const source=bound(field,target,expectedRevision),result=await adapter.editMask(workspace(),source.result,source.recipe,operation,polygon,region,merged);history(field,target).undo.push(source);history(field,target).redo=[];adopted(field,target,result,source.recipe);await refresh(workspace());});},
     correct(field:string,target:ReviewTarget,expectedRevision:string,kind:"delete"|"exclude",region:number){return exclusive("領域を更新中",async()=>{if(target==="nucleoplasm"&&kind==="delete")throw new Error("核質のマスクは直接変更できません。");await checkCurrent();const source=bound(field,target,expectedRevision),result=await adapter.correct(workspace(),source.result,kind,region,source.recipe);history(field,target).undo.push(source);history(field,target).redo=[];adopted(field,target,result,source.recipe);await refresh(workspace());});},
     undo(field:string,target:ReviewTarget){return travel(field,target,"undo");},redo(field:string,target:ReviewTarget){return travel(field,target,"redo");},

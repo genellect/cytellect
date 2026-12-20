@@ -944,3 +944,67 @@ describe("the kind of request (#284 W7)",()=>{
     runtime.newWorkspace();expect(runtime.getSnapshot().assignmentSuggestions).toEqual([]);
   });
 });
+describe("adopting a run's candidates (#326 D4)",()=>{
+  type Run=import("./api-adapter").WorkspaceRun;type Step=Run["steps"][number];
+  /** Three fields: f1 adopted, f2 and f3 never measured. A preview run makes candidates; a measurement run adopts. */
+  function three(steps:(recipe:Recipe)=>Step[],state:Run["state"]="succeeded"){
+    const base=fixture(),{adapter,recipe}=base;
+    const preview=base.loadPreview.getMockImplementation()!;
+    base.loadPreview.mockImplementation(async(...args:Parameters<typeof preview>)=>{const value=await preview(...args);return {...value,fields:["f1","f2","f3"].map((id,index)=>({...value.fields[0],id,label:`View ${index+1}`,results:index?{}:value.fields[0].results}))};});
+    const restore=adapter.restore.getMockImplementation()!;
+    adapter.restore.mockImplementation(async(...args:Parameters<typeof restore>)=>{const value=await restore(...args);return {...value,fields:["f1","f2","f3"].map(id=>({...value.fields[0],id})),selection:{version:1,entries:["f1","f2","f3"].map(id=>({id,field_id:id,revision_id:id==="f1"?"corrected":null}))}} as unknown as typeof value;});
+    const candidates:Run={id:"preview",workspace_id:"w",spec_version:1,target:"nuclei",state,created:1,updated:1,steps:steps(recipe)};
+    const measured:Run={id:"measure",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:2,updated:2,steps:[{field_id:"f3",target:"nuclei",state:"succeeded",revision_id:"rev-measured",job_id:null,recipe,error:null}]};
+    const startWorkspaceRun=vi.fn(async(_w:string,body:{purpose:string;field_ids:string[]})=>body.purpose==="preview"?candidates:measured);
+    const acceptWorkspaceRun=vi.fn(async(_w:string,id:string)=>({...(id==="preview"?candidates:measured),state:"adopted" as const}));
+    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async(_w:string,id:string)=>id==="preview"?candidates:measured),acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async(revision:string,field:string)=>result(revision,field))});
+    return {...base,startWorkspaceRun,acceptWorkspaceRun};
+  }
+  const step=(recipe:Recipe,field_id:string,state:Step["state"]="succeeded",extra:Partial<Step>={}):Step=>({field_id,target:"nuclei",state,revision_id:state==="failed"?null:`rev-${field_id}`,job_id:null,recipe:state==="failed"?null:recipe,error:state==="failed"?"field_image_unreadable":null,...extra});
+  it("offers the whole run once it is done and adopts it only from the researcher's action, leaving no candidate behind",async()=>{
+    const {runtime,acceptWorkspaceRun}=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id)));
+    await runtime.load("w");
+    expect(runtime.adoption("nuclei")).toBeNull();
+    // The candidates of every field come from one run, as 「適用して実行」 makes them; nothing is adopted yet.
+    await runtime.preview("f1","nuclei");
+    expect(acceptWorkspaceRun).not.toHaveBeenCalled();
+    expect(runtime.adoption("nuclei")).toEqual({fields:["f1","f2","f3"],state:"ready",blocking:[]});
+    await runtime.acceptRun("nuclei");
+    expect(acceptWorkspaceRun).toHaveBeenCalledTimes(1);expect(acceptWorkspaceRun).toHaveBeenCalledWith("w","preview");
+    // The fields not on screen do not keep their candidates (candidateStore) after the run was adopted.
+    for(const id of ["f1","f2","f3"])expect(runtime.candidateResult(id,"nuclei")).toBeUndefined();
+    expect(runtime.adoption("nuclei")).toBeNull();
+  });
+  it("measures only the fields it is given and never adopts the candidates of the others",async()=>{
+    const {runtime,startWorkspaceRun,acceptWorkspaceRun}=three(recipe=>[step(recipe,"f1"),step(recipe,"f2")]);
+    await runtime.load("w");await runtime.preview("f2","nuclei");
+    expect(runtime.adoption("nuclei")?.fields).toEqual(["f1","f2"]);
+    await runtime.run("nuclei",["f3"]);
+    expect(startWorkspaceRun).toHaveBeenLastCalledWith("w",expect.objectContaining({field_ids:["f3"],purpose:"measurement"}));
+    expect(acceptWorkspaceRun.mock.calls.map(call=>call[1])).toEqual(["measure"]);
+    expect(runtime.candidateResult("f2","nuclei")?.revision).toBe("rev-f2");
+  });
+  it("says why a run cannot be adopted instead of offering it: a failed field, a background region, a change since",async()=>{
+    const failed=three(recipe=>[step(recipe,"f1"),step(recipe,"f2"),step(recipe,"f3","failed")],"failed");
+    await failed.runtime.load("w");await failed.runtime.preview("f1","nuclei").catch(()=>undefined);
+    expect(failed.runtime.adoption("nuclei")).toEqual({fields:["f1","f2"],state:"failed",blocking:["f3"]});
+    await expect(failed.runtime.acceptRun("nuclei")).rejects.toThrow("採用できる候補がありません。");
+    expect(failed.acceptWorkspaceRun).not.toHaveBeenCalled();
+    // 「もう一度実行」 makes new candidates on the run's fields, the failed one included; it adopts nothing.
+    await failed.runtime.rerun("nuclei").catch(()=>undefined);
+    expect(failed.startWorkspaceRun).toHaveBeenLastCalledWith("w",expect.objectContaining({field_ids:expect.arrayContaining(["f1","f2","f3"]),purpose:"preview"}));
+    expect(failed.acceptWorkspaceRun).not.toHaveBeenCalled();
+
+    const background=three(recipe=>[step(recipe,"f1"),step(recipe,"f2",undefined,{background_pending:true})]);
+    await background.runtime.load("w");await background.runtime.preview("f1","nuclei");
+    expect(background.runtime.adoption("nuclei")).toEqual({fields:["f1","f2"],state:"background",blocking:["f2"]});
+
+    // An exclusion or another adoption after the run changes the selection it was made from: the server would refuse it.
+    const changed=three(recipe=>[step(recipe,"f1"),step(recipe,"f2")]);
+    await changed.runtime.load("w");await changed.runtime.preview("f1","nuclei");
+    expect(changed.runtime.adoption("nuclei")?.state).toBe("ready");
+    changed.adapter.selection.mockImplementation(()=>({version:2,entries:[]}));
+    expect(changed.runtime.adoption("nuclei")).toEqual({fields:["f1","f2"],state:"changed",blocking:[]});
+    await expect(changed.runtime.acceptRun("nuclei")).rejects.toThrow("採用できる候補がありません。");
+  });
+});

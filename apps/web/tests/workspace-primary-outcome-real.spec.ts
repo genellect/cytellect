@@ -87,7 +87,7 @@ test("#257 RP-04: a declaration before the result marks it 主要, one after it 
   // A: the area is chosen while 画像 still holds its candidates, so it has no result yet, and is declared at once.
   await modes.getByRole("button", {name: "統計", exact: true}).click();
   await options.getByRole("combobox", {name: "指標", exact: true}).selectOption("area_px");
-  await expect(card.getByRole("button", {name: "画像：未測定 1 視野", exact: true})).toBeVisible();
+  await expect(card.getByRole("button", {name: "画像：未採用の候補 1 視野", exact: true})).toBeVisible();
   await expect(panel.locator("[data-outcome-role]")).toHaveCount(0);
   await expect(star).toHaveAttribute("aria-pressed", "false");
   await star.click();
@@ -98,7 +98,7 @@ test("#257 RP-04: a declaration before the result marks it 主要, one after it 
   expect(described).toEqual([]);
   // The declaration changes neither detection nor measurement, so the candidates detected before it stay and are adopted
   // in 画像 as they are; the area is described when 統計 is shown again.
-  await card.getByRole("button", {name: "画像：未測定 1 視野", exact: true}).click();
+  await card.getByRole("button", {name: "画像：未採用の候補 1 視野", exact: true}).click();
   await expect(modes.getByRole("button", {name: "画像", exact: true})).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("核 · 検出候補", {exact: true})).toBeVisible();
   const accepted = page.waitForResponse(response => /\/runs\/[^/]+\/accept$/.test(new URL(response.url()).pathname));
