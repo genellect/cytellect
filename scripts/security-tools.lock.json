@@ -230,5 +230,23 @@
         "format": "zip"
       }
     }
+  },
+  "osv_scanner": {
+    "version": "2.8.0",
+    "license": "Apache-2.0",
+    "source": "https://github.com/google/osv-scanner/tree/v2.8.0",
+    "source_commit": "5c1b03db0f3b2748c69987dccbe5b360ed0135f7",
+    "image": "ghcr.io/google/osv-scanner:v2.8.0",
+    "image_index_digest": "sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e",
+    "platforms": {
+      "linux-x86_64": {
+        "registry": "ghcr.io",
+        "repository": "google/osv-scanner",
+        "manifest_digest": "sha256:50fc3820dc8119bb4475c8d2ae4a0c9483b66335595a9e0efa4dad230faa5b90",
+        "layer_digest": "sha256:443635470140ecb826c732fe89bbef92e7d55598bb4078aca739172f7bbbec62",
+        "executable": "osv-scanner",
+        "executable_sha256": "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494"
+      }
+    }
   }
 }

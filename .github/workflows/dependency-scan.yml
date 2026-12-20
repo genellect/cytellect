@@ -1,0 +1,33 @@
+name: Dependency scan
+# A version locked earlier can be reported malicious after it was merged, so main is scanned again
+# every week. Pull requests and main pushes run the same scan in Verify (ci.yml). The scan uses the
+# OSV offline databases and sends no package names or versions (scripts/scan_dependencies.py).
+on:
+  schedule:
+    - cron: "37 3 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dependency-scan
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Actions are pinned to commit SHAs; the comment names the tag they were taken from.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # Standard library only: the runner's Python runs it without installing the project.
+      - name: Scan locked dependencies for reported malicious packages with pinned OSV-Scanner
+        run: python3 scripts/scan_dependencies.py --repo . --cache-dir "$RUNNER_TEMP/security-tools" --output "$RUNNER_TEMP/compliance/dependencies.json"
+      - name: Retain aggregate dependency scan receipt only
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: dependency-scan-summary
+          path: ${{ runner.temp }}/compliance/dependencies.json
+          if-no-files-found: ignore
+          retention-days: 30

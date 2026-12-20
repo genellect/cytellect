@@ -197,7 +197,7 @@ python3 scripts/dev.py check --changed   # 変更に応じて python・web の�
 python3 scripts/dev.py check             # python と web のすべて（python や web に絞ることもできる）
 python3 scripts/dev.py check --fiji      # 解析エンジンを変えたとき、実際の Fiji での試験も
 python3 scripts/dev.py contracts         # API を変えたとき（OpenAPI、既定レシピ、TypeScript の型を一緒にコミット）
-python3 scripts/dev.py audit             # 依存パッケージを変えたとき（結果は checkout の外に保存）
+python3 scripts/dev.py audit             # 依存パッケージを変えたとき：部品表、脆弱性、悪性パッケージ（Linux だけ）、秘密情報（結果は checkout の外に保存）
 ```
 
 作業中は `check --related` で確かめ、全体は PR の CI に任せてよい。`--related` は、変更したファイルをほかのモジュール経由でだけ使う試験を選ばない（[scripts/related_tests.py](scripts/related_tests.py)）。Python の試験の全体は、CPU の数（最大 4）に分けて並列に実行する（[scripts/run_test_shards.py](scripts/run_test_shards.py)）。
