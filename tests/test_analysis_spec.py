@@ -144,6 +144,7 @@ def test_exploratory_gfp_intent_saved_without_control_fields(tmp_path, method, t
 def test_migration_creates_empty_spec_table(tmp_path):
     store = Store(tmp_path)
     with store.transaction() as conn:
+        conn.exec_driver_sql("ALTER TABLE workspaces DROP COLUMN engine_warm_requested")
         conn.exec_driver_sql("ALTER TABLE fields DROP COLUMN display_name")
         conn.exec_driver_sql("DROP TABLE result_discussions")
         conn.exec_driver_sql("DROP TABLE assistant_messages")
@@ -158,4 +159,4 @@ def test_migration_creates_empty_spec_table(tmp_path):
     migrated = Store(tmp_path)
     assert migrated.one(workspace_analysis_specs, workspace_id="absent") is None
     with migrated.engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0013"
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"

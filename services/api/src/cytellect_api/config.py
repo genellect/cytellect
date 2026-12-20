@@ -54,6 +54,41 @@ def _proposal_token_from_env() -> str:
         raise ValueError("proposal_token_file_invalid") from None
 
 
+def _cgroup_memory_limit() -> int | None:
+    """The container's memory limit, which /proc/meminfo does not show (Docker's mem_limit)."""
+    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            value = Path(path).read_text(encoding="ascii").strip()
+        except OSError:
+            continue
+        if value.isdigit() and int(value) < 1 << 60:
+            return int(value)
+    return None
+
+
+def automatic_worker_concurrency(memory_mb: int) -> int:
+    """Jobs at once on a researcher's own PC: one core is left for the screen and the API, 2 GiB of memory for the
+    system, and each job may use its whole memory limit (`memory_mb`, the Fiji JVM included). Between 1 and 4."""
+    import psutil
+
+    total = psutil.virtual_memory().total
+    limit = _cgroup_memory_limit()
+    if limit is not None:
+        total = min(total, limit)
+    by_memory = (total - 2 * 1024**3) // (memory_mb * 1024**2)
+    by_cores = (os.cpu_count() or 1) - 1
+    return max(1, min(4, by_memory, by_cores))
+
+
+def worker_concurrency(value: str, memory_mb: int) -> int:
+    if value.strip().lower() == "auto":
+        return automatic_worker_concurrency(memory_mb)
+    count = int(value)
+    if not 1 <= count <= 16:
+        raise ValueError("worker_concurrency_invalid")
+    return count
+
+
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
@@ -66,6 +101,9 @@ class Settings:
     max_upload_bytes: int = 2 * 1024**3
     max_fields: int = 100
     worker_memory_mb: int = 4096
+    # Jobs the worker runs at once (#317 A1, requirement T05 as revised 2026-12-18). A hosted server keeps 1 until its
+    # own acceptance; a researcher's own installation sets "auto" (automatic_worker_concurrency).
+    worker_concurrency: int = 1
     proposal_url: str = ""
     proposal_token: str = ""
     proposal_timeout_seconds: int = 300
@@ -120,6 +158,8 @@ class Settings:
             max_upload_bytes=int(os.environ.get("CYTELLECT_MAX_UPLOAD_BYTES", str(2 * 1024**3))),
             max_fields=int(os.environ.get("CYTELLECT_MAX_FIELDS", "100")),
             worker_memory_mb=int(os.environ.get("CYTELLECT_WORKER_MEMORY_MB", "4096")),
+            worker_concurrency=worker_concurrency(os.environ.get("CYTELLECT_WORKER_CONCURRENCY", "1"),
+                                                  int(os.environ.get("CYTELLECT_WORKER_MEMORY_MB", "4096"))),
             proposal_url=os.environ.get("CYTELLECT_PROPOSAL_URL", ""),
             proposal_token=_proposal_token_from_env(),
             proposal_timeout_seconds=int(os.environ.get("CYTELLECT_PROPOSAL_TIMEOUT_SECONDS", "300")),

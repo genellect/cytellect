@@ -23,6 +23,7 @@ function fixture(withResult=true,initialSpecification:import("./use-workspace-ru
     selectRevision:vi.fn(async(_workspace:string,id:string)=>{const saved=result(id);adopted.set(target(revisions.get(id)!),saved);return saved;}),
     draft:vi.fn(async()=>({proposal:{draft:{recipe:"nuclear-intensity",channels:[],metrics:[],statistics:{kind:"descriptive",test:null,omnibus:null,association:null},figures:[],missing_information:[],reference_ids:[],rationale:"fixture",processing:{version:"1.0.0",nuclei:{channel:"c4",detection_max_side_px:null,detector:{engine:"fiji-stardist-2d",model:"Versatile (fluorescent nuclei)",probability:.65,nms:.3,percentile_low:1,percentile_high:99.8}},nucleoli:null,signal:null}},needs_confirmation:[]} as ValidatedProposal,message:message()})),
     registerImport:vi.fn<(workspace:string,id:string,intake?:IntakeRecord)=>Promise<void>>(),recordImport:vi.fn<(workspace:string,id:string,intake:Partial<IntakeRecord>)=>Promise<void>>(),removeImport:vi.fn<(workspace:string,id:string)=>Promise<void>>(),clearTargets:vi.fn<(workspace:string,ids:string[])=>Promise<void>>(),excludeField:vi.fn<(workspace:string,id:string,reason:string|null)=>Promise<void>>(),uploadOme:vi.fn(async()=>input),upload:vi.fn<(workspace:string,field:{key:string},channels?:unknown,files?:unknown,entry?:string)=>Promise<ImportedField>>(async()=>input),create:vi.fn(async()=>({id:"w",title:"fixture"})),recordEffect:vi.fn<(workspace:string,id:string,effect:string)=>Promise<null>>(async()=>null),listMessages:vi.fn<(workspace:string)=>Promise<AssistantMessage[]>>(async()=>[]),selection:vi.fn(():{version:number;entries:SelectionEntry[]}|null=>({version:1,entries:[]})),
+    warmEngine:vi.fn<(workspace:string)=>Promise<void>>(async()=>undefined),
   };
   let spec=initialSpecification;
   const writeSpecification=vi.fn(async(_id:string,value:import("./use-workspace-runtime").RuntimeSpecification)=>{spec={...value,version:spec.version+1};return spec;});
@@ -207,6 +208,74 @@ describe("functional workspace runtime",()=>{
     await runtime.editMask("f1","nuclei","corrected","add",[[1,1],[2,1],[2,2]]);expect(runtime.canUndo("f1","nuclei")).toBe(true);
     await runtime.undo("f1","nuclei");expect(adapter.selectRevision).toHaveBeenLastCalledWith("w","corrected","f1");expect(runtime.canRedo("f1","nuclei")).toBe(true);
     await runtime.redo("f1","nuclei");expect(adapter.selectRevision).toHaveBeenLastCalledWith("w","edit1","f1");
+  });
+  it("asks the worker to start the engine after images are added and when a message goes to the AI (#317 SP-10)",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");expect(adapter.warmEngine).not.toHaveBeenCalled();
+    await runtime.importFiles([new File([new Uint8Array(4)],"view_c4.tif")]);
+    expect(adapter.warmEngine).toHaveBeenCalledTimes(1);expect(adapter.warmEngine).toHaveBeenLastCalledWith("w");
+    await runtime.requestProposal("measure the nuclei","f1");expect(adapter.warmEngine).toHaveBeenCalledTimes(2);
+    // A hint only: its failure (refused, unreachable, or not even a promise) is never shown and stops nothing.
+    adapter.warmEngine.mockRejectedValueOnce(new ApiError("request_failed",404));
+    await runtime.requestProposal("again","f1");expect(adapter.warmEngine).toHaveBeenCalledTimes(3);
+    adapter.warmEngine.mockImplementationOnce(()=>{throw new TypeError("not available");});
+    await runtime.importFiles([new File([new Uint8Array(5)],"other_c4.tif")]);
+    expect(adapter.warmEngine).toHaveBeenCalledTimes(4);
+    await new Promise(resolve=>setTimeout(resolve,0));
+    expect(runtime.getSnapshot().error).toBe("");expect(adapter.draft).toHaveBeenCalledTimes(2);expect(adapter.run).not.toHaveBeenCalled();
+  });
+  it("does not ask for an engine when nothing was registered",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");
+    adapter.upload.mockRejectedValueOnce(new ApiError("unsupported_image",422));
+    await runtime.importFiles([new File([new Uint8Array(4)],"view_c4.tif")]).catch(()=>undefined);
+    expect(adapter.warmEngine).not.toHaveBeenCalled();
+  });
+  it("asks for the engine once, when the first field of an addition is registered, before the next is sent (#317 SP-10)",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");const ledger=withLedger(adapter);
+    const warmedBefore:number[]=[];
+    adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{warmedBefore.push(adapter.warmEngine.mock.calls.length);return ledger.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+    const outcome=await runtime.importFiles(bbbc007());
+    expect(outcome.registered).toHaveLength(2);expect(warmedBefore).toEqual([0,1]);
+    expect(adapter.warmEngine).toHaveBeenCalledTimes(1);expect(adapter.warmEngine).toHaveBeenLastCalledWith("w");
+  });
+  it("has asked for the engine when an addition that registered a field is stopped or interrupted",async()=>{
+    const stoppedCase=fixture();await stoppedCase.runtime.load("w");const ledger=withLedger(stoppedCase.adapter);
+    stoppedCase.adapter.upload.mockImplementationOnce(async(_workspace,field,_channels,_files,entry)=>{stoppedCase.runtime.stop();return ledger.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+    const stopped=await stoppedCase.runtime.importFiles(bbbc007()).catch((error:unknown)=>error);
+    expect(stopped).toBeInstanceOf(IntakeInterrupted);expect((stopped as IntakeInterrupted).outcome.registered).toHaveLength(1);
+    expect(stoppedCase.adapter.warmEngine).toHaveBeenCalledTimes(1);
+    const interrupted=fixture();await interrupted.runtime.load("w");const rows=withLedger(interrupted.adapter);
+    let calls=0;interrupted.adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{if(++calls===2)throw new TypeError("Failed to fetch");return rows.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+    const failure=await interrupted.runtime.importFiles(bbbc007()).catch((error:unknown)=>error);
+    expect(failure).toBeInstanceOf(IntakeInterrupted);expect((failure as IntakeInterrupted).outcome.registered).toHaveLength(1);
+    expect(interrupted.adapter.warmEngine).toHaveBeenCalledTimes(1);
+  });
+  it("asks for the engine again when a stopped or interrupted addition took more than a minute",async()=>{
+    let now=1_000_000;const clock=vi.spyOn(Date,"now").mockImplementation(()=>now);
+    try{
+      const stoppedCase=fixture();await stoppedCase.runtime.load("w");const ledger=withLedger(stoppedCase.adapter);
+      let sent=0;stoppedCase.adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{if(++sent===2){now+=70_000;stoppedCase.runtime.stop();}return ledger.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+      const three=["A01_c1.tif","A06_c1.tif","A12_c1.tif"].map((name,index)=>new File([new Uint8Array([50+index])],name));
+      const stopped=await stoppedCase.runtime.importFiles(three).catch((error:unknown)=>error);
+      expect(stopped).toBeInstanceOf(IntakeInterrupted);expect((stopped as IntakeInterrupted).outcome.stopped).toBe(true);
+      expect((stopped as IntakeInterrupted).outcome.registered).toHaveLength(2);
+      expect(stoppedCase.adapter.warmEngine).toHaveBeenCalledTimes(2);
+      const interrupted=fixture();await interrupted.runtime.load("w");const rows=withLedger(interrupted.adapter);
+      let calls=0;interrupted.adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{if(++calls===2){now+=70_000;throw new TypeError("Failed to fetch");}return rows.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+      const failure=await interrupted.runtime.importFiles(bbbc007()).catch((error:unknown)=>error);
+      expect(failure).toBeInstanceOf(IntakeInterrupted);expect((failure as IntakeInterrupted).outcome.registered).toHaveLength(1);
+      expect(interrupted.adapter.warmEngine).toHaveBeenCalledTimes(2);
+    }finally{clock.mockRestore();}
+  });
+  it("asks for the engine again at the end of an addition that took more than a minute",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");const ledger=withLedger(adapter);
+    let now=1_000_000;const clock=vi.spyOn(Date,"now").mockImplementation(()=>now);
+    try{
+      adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{now+=40_000;return ledger.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+      await runtime.importFiles(bbbc007());
+      expect(adapter.warmEngine).toHaveBeenCalledTimes(1);  // 40 s after the first field
+      await runtime.importFiles([new File([new Uint8Array([31])],"long-a_c1.tif"),new File([new Uint8Array([32])],"long-b_c1.tif"),new File([new Uint8Array([33])],"long-c_c1.tif")]);
+      expect(adapter.warmEngine).toHaveBeenCalledTimes(3);  // its first field, and again 80 s later at its end
+    }finally{clock.mockRestore();}
   });
   it("never requests AI or starts analysis on import, but explicitly sent empty text applies and previews",async()=>{
     const {runtime,adapter,loadPreview}=fixture();await runtime.load("w");await runtime.importFiles([new File([new Uint8Array(4)],"view_c4.tif")]);expect(adapter.draft).not.toHaveBeenCalled();expect(adapter.run).not.toHaveBeenCalled();expect(loadPreview).toHaveBeenCalledWith("w",["f1"]);
@@ -514,7 +583,7 @@ describe("functional workspace runtime",()=>{
     const again:Run={...first,id:"f1-only",state:"succeeded",steps:[step("f1","reused")]};
     const seen:Array<Record<string,string>>=[];
     const startWorkspaceRun=vi.fn(async(_w:string,body:{field_ids:string[]})=>body.field_ids.length===2?{...first,state:"running" as const,steps:[step("f1","queued"),step("f2","pending")]}:again);
-    const waitWorkspaceRun=vi.fn(async(_w:string,id:string,onState?:(run:Run)=>void)=>{const run=id==="both"?first:again;if(id==="both"){onState?.({...run,state:"running",steps:[step("f1","succeeded"),step("f2","queued")]});seen.push({...runtime.getSnapshot().progress});}return run;});
+    const waitWorkspaceRun=vi.fn(async(_w:string,id:string,onState?:(run:Run)=>void)=>{const run=id==="both"?first:again;if(id==="both"){onState?.({...run,state:"running",steps:[step("f1","succeeded"),step("f2","running",{started:1})]});seen.push({...runtime.getSnapshot().progress});}return run;});
     const acceptWorkspaceRun=vi.fn(async()=>({...again,state:"adopted" as const}));
     Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun,acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async(revision:string,field:string)=>result(revision,field))});
     await runtime.load("w");
@@ -532,6 +601,66 @@ describe("functional workspace runtime",()=>{
     await runtime.reload();
     expect(readResult).not.toHaveBeenCalled();
     expect(Object.values(runtime.getSnapshot().progress)).not.toContain("候補を確認");
+  });
+  it("shows each field's result as its step finishes, the field on screen first, and reads nothing twice (#317 A2, A4)",async()=>{
+    const {runtime,adapter,recipe,loadPreview}=fixture(false);
+    const preview=loadPreview.getMockImplementation()!;
+    loadPreview.mockImplementation(async(...args:Parameters<typeof preview>)=>{const value=await preview(...args);return {...value,fields:[value.fields[0],{...value.fields[0],id:"f2",label:"View 2"}]};});
+    const restore=adapter.restore.getMockImplementation()!;
+    adapter.restore.mockImplementation(async(...args:Parameters<typeof restore>)=>{const value=await restore(...args);return {...value,fields:[...value.fields,{...value.fields[0],id:"f2"}],selection:{version:1,entries:[...value.selection.entries,{id:"f2",field_id:"f2",revision_id:null}]}} as unknown as typeof value;});
+    type Run=import("./api-adapter").WorkspaceRun;type Step=Run["steps"][number];
+    const step=(field_id:string,state:Step["state"],extra:Partial<Step>={}):Step=>({field_id,target:"nuclei",state,revision_id:`rev-${field_id}`,job_id:null,recipe,error:null,...extra});
+    const done:Run={id:"run",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[step("f1","succeeded"),step("f2","succeeded")]};
+    const during:Array<{operation:string;stages:Record<string,string>;f2:boolean}>=[];
+    const readResult=vi.fn(async(revision:string,field:string)=>result(revision,field));
+    const waitWorkspaceRun=vi.fn(async(_w:string,_id:string,onState?:(run:Run)=>void)=>{
+      // f2's step has finished while f1's is still running: f2 is shown before the run ends.
+      onState?.({...done,state:"running",steps:[step("f1","running",{started:Date.now()/1000}),step("f2","succeeded")]});
+      await vi.waitFor(()=>expect(runtime.candidateResult("f2","nuclei")?.revision).toBe("rev-f2"));
+      const snapshot=runtime.getSnapshot();during.push({operation:snapshot.operation,stages:snapshot.stages,f2:!!runtime.candidateResult("f2","nuclei")});
+      onState?.({...done,state:"running"});
+      return done;});
+    const acceptWorkspaceRun=vi.fn(async()=>({...done,state:"adopted" as const}));
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>({...done,state:"queued" as const,steps:[step("f1","queued"),step("f2","queued")]})),waitWorkspaceRun,acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult});
+    await runtime.load("w");
+    runtime.showFields(["f2"]);
+    readResult.mockClear();loadPreview.mockClear();
+    await runtime.run("nuclei");
+    expect(during).toEqual([{operation:"核 1/2 · View：核",stages:{f1:"核を検出中"},f2:true}]);
+    // Each finished step is read once: while the run goes on, and not again when it ends or after adoption.
+    expect(readResult.mock.calls.map(call=>call[1])).toEqual(["f2","f1"]);
+    expect(acceptWorkspaceRun).toHaveBeenCalledWith("w","run");
+    // The worker runs the field on screen first.
+    expect((adapter as unknown as {startWorkspaceRun:{mock:{calls:Array<[string,{field_ids:string[]}]>}}}).startWorkspaceRun.mock.calls[0][1].field_ids).toEqual(["f2","f1"]);
+    expect(runtime.getSnapshot().stages).toEqual({});
+    // The reload after adoption reads the adopted results from what was already read.
+    const read=(loadPreview.mock.calls.at(-1) as unknown as [string,undefined,{read:(revision:string,field:string)=>Promise<SavedResult>}])[2].read;
+    expect((await read("rev-f1","f1")).revision).toBe("rev-f1");
+    expect(readResult).toHaveBeenCalledTimes(2);
+  });
+  it("saves the measure the image shows apart from the declaration, and keeps candidates adoptable (#317 B6)",async()=>{
+    const {runtime,writeSpecification}=fixture();await runtime.load("w");runtime.setSettings(value=>({...value,nuclearProbability:.7}));
+    await runtime.preview("f1","nuclei");
+    const candidate=runtime.candidateResult("f1","nuclei");expect(candidate).toBeDefined();
+    const request={version:"1.0.0" as const,metric:"nucleolar_area_fraction",region_set_id:"nucleoplasm" as const,channel_id:null};
+    await runtime.requestMetric(request);
+    expect(writeSpecification.mock.calls.at(-1)![1].spec).toMatchObject({requested_metric:request});
+    expect(writeSpecification.mock.calls.at(-1)![1].spec).not.toHaveProperty("primary_outcome");
+    expect(runtime.requestedMetric()).toEqual(request);
+    expect(runtime.candidateResult("f1","nuclei")).toBe(candidate);
+    // The same request writes nothing; the saved one is read back after a reload.
+    const writes=writeSpecification.mock.calls.length;
+    await runtime.requestMetric({...request});expect(writeSpecification).toHaveBeenCalledTimes(writes);
+    await runtime.reload();expect(runtime.requestedMetric()).toEqual(request);
+  });
+  it("shows the measure an applied proposal asks for (#317 B6)",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");
+    const original=await adapter.draft();
+    adapter.draft.mockResolvedValueOnce({...original,proposal:{...original.proposal,draft:{...original.proposal.draft,metrics:[{metric:"mean_raw",channel:"c4",region:"nucleus"}]}}} as never);
+    await ask(runtime,"核の平均輝度","f1",false);
+    expect(runtime.requestedMetric()).toEqual({version:"1.0.0",metric:"mean",region_set_id:"nuclei",channel_id:"c4"});
+    expect(runtime.specification().spec?.requested_metric).toEqual(runtime.requestedMetric());
+    await runtime.undoProposal();expect(runtime.requestedMetric()).toBeNull();
   });
   it("keeps following a run while the connection is lost for a moment, and reports a longer loss",async()=>{
     const {createApiAdapter}=await import("./api-adapter");
@@ -729,6 +858,36 @@ describe("the kind of request (#284 W7)",()=>{
     await runtime.runAnswer(id,"f1");
     expect(adapter.run).toHaveBeenCalledTimes(1);expect(adapter.recordEffect).toHaveBeenCalledWith("w",id,"run");
     await expect(runtime.confirmNuclear(id,"c9","f1")).rejects.toThrow();
+  });
+  it("saves the one confirmation, then runs the run request it stands under (#317 B1, B2: 「確認して実行」)",async()=>{
+    // Hoechst's stain is recorded (OME), its role is not; the answer proposes it as the nuclear stain.
+    const context=fixture();let role:"nuclear"|null=null;
+    const channels=()=>[{id:"c4",label:"Hoechst",stain:"Hoechst",role,stainSource:"ome_metadata" as const},{id:"c5",label:"NPM1",stain:"NPM1",role:role?"measure" as const:null}];
+    context.loadPreview.mockImplementation(async()=>({workspaceId:"w",title:"fixture",channels:channels(),fields:[{id:"f1",label:"View",width:10,height:10,channels:channels(),previews:{},results:{}}]}) as never);
+    const saved:unknown[]=[];
+    (context.adapter as unknown as {saveChannelAssignments:unknown}).saveChannelAssignments=vi.fn(async(_workspace:string,body:unknown)=>{saved.push(body);role="nuclear";});
+    await context.runtime.load("w");
+    const base=(await (context.adapter.draft.getMockImplementation() as unknown as ()=>Promise<{proposal:ValidatedProposal}>)()).proposal;
+    const proposal={...base,needs_confirmation:["c4"],draft:{...base.draft,intent:"run" as const,scope:"all" as const,channels:[{token:"c4",stain:"Hoechst",role:"nuclear"},{token:"c5",stain:"NPM1",role:"measure"}]}} as ValidatedProposal;
+    context.adapter.draft.mockResolvedValueOnce({proposal,message:message("m-run"),fields:[]} as never);
+    const {runtime,adapter,writeSpecification}=context,id=(await runtime.requestProposal("全視野で核を数えて","f1")).message.id;
+    // Not runnable yet, but runnable once confirmed: the confirmation stands in place of 「適用して実行」.
+    expect([runtime.canRun(id,"f1"),runtime.canRunAfterConfirmation(id,"f1"),runtime.confirmationField(id,"f1")]).toEqual([false,true,"f1"]);
+    const design={version:"1.0.0",layout:"single",groups:[{id:"group-1",label:"ActD"}],control_group_id:null,runs:[{id:"Rep1",label:"Rep1",performed_on:null,acquired_on:null}],independence_confirmed:false,
+      fields:{f1:{group_id:"group-1",run_id:"Rep1",sample:null,acquired_on:null}}} as const;
+    await runtime.confirmSetup({nuclear:[{fieldId:"f1",channel:"c4"}],design:design as never});
+    // The stain's role as 染色対応 records it (the other channel is measured), and the design with its runs and groups.
+    expect(saved).toEqual([expect.objectContaining({assignments:[{channel_id:"c4",stain:"Hoechst",role:"nuclear"},{channel_id:"c5",stain:"NPM1",role:"measure"}]})]);
+    expect(writeSpecification.mock.calls.at(-1)?.[1].spec).toMatchObject({experiment:design});
+    expect(runtime.experiment()).toEqual(design);
+    // Confirming applies no AI settings and runs nothing; the run follows only from the same button's next step.
+    expect(adapter.run).not.toHaveBeenCalled();expect(adapter.recordEffect).not.toHaveBeenCalled();
+    expect(runtime.canRun(id,"f1")).toBe(true);
+    await runtime.runAnswer(id,"f1");
+    expect(adapter.run).toHaveBeenCalledTimes(1);expect(adapter.recordEffect).toHaveBeenCalledWith("w",id,"run");
+    // A channel the field does not have is refused before anything is saved.
+    await expect(runtime.confirmSetup({nuclear:[{fieldId:"f1",channel:"c9"}],design:null})).rejects.toThrow();
+    expect(saved).toHaveLength(1);
   });
   it("judges an answer by the field it was made for, also while a field of other channels is selected",async()=>{
     // f1 holds DRAQ (no role yet); f2 is another acquisition with other channels.

@@ -14,12 +14,14 @@ import WindowsDownload from "./WindowsDownload";
 
 import PlanAdoptionCard,{type ProposedPlan} from "./PlanAdoptionCard";
 import {usePlanMemory} from "./PlanMemory";
+import {workbenchReads} from "@/lib/workbench-reads";
 const NavigationLink=LOCAL_MODE?"a":Link;
 type Workflow="regions"|"nuclear";
 
 function WorkspaceRouter({id,session,onBack,onError,initialWorkflow}:{id:string;session:Session;onBack:()=>void;onError:(value:string)=>void;initialWorkflow?:Workflow}){
  const [choice,setChoice]=useState<Workflow|undefined>(initialWorkflow);
- const regionFields=useQuery({queryKey:["region-fields",id],queryFn:()=>request<{id:string}[]>(`/v1/workspaces/${id}/region-fields`)});
+ // The same query as GenericWorkbench's field list, so both read it the same way (workbenchReads, #317).
+ const regionFields=useQuery(workbenchReads(id).fields);
  const legacyFields=useQuery({queryKey:["fields",id],queryFn:()=>request<{id:string}[]>(`/v1/workspaces/${id}/fields`)});
  if(regionFields.isPending||legacyFields.isPending)return <main className={styles.loading}>読み込み中…</main>;
  if(regionFields.error||legacyFields.error)return <main className={styles.home}><p role="alert">{errorMessage(regionFields.error||legacyFields.error)}</p><button className={styles.secondary} onClick={onBack}>作業一覧へ</button></main>;

@@ -61,6 +61,9 @@ export interface ReviewImageCanvasProps {
   active?: boolean;
   /** The enclosing structure a per-structure value belongs to (a nucleus whose nucleoli were measured), outlined apart. */
   contextSelected?: number;
+  /** The measure asked for (#317 B6): each region's value as the table shows it, written beside the selected region and
+   *  the region under the pointer. Display only: the values come from the API, and nothing is coloured by them (M24). */
+  values?: {label: string; text: (region: number) => string | undefined};
   /** Initial magnification relative to the whole-image fit (display only). */
   initialZoom?: number;
   /** Image point (source pixels) the initial magnification centres on; the image centre when absent. */
@@ -117,6 +120,16 @@ export function reviewImageReveal(camera: Camera, anchor: {x:number;y:number}, i
   return boundedCamera({...camera,x:available.width/2-anchor.x*camera.scale,y:available.height/2-anchor.y*camera.scale},image,available);
 }
 
+/**
+ * Whether the canvas takes input (selection and the editing tools). A new image waits for its own load. A redraw of the
+ * image on screen, the same field, mask revision and size (`frame`) under another URL (the shared display range of the
+ * two panes replacing each image's own, a re-created preview), keeps the canvas usable while the new URL loads: the
+ * regions are the same, and a click at that moment is acted on instead of meeting a tool disabled for that instant.
+ * Without an editing identity (`frame` null), every new URL waits for its load.
+ */
+export function reviewImageReady(src: string, frame: string | null, loaded: {source: string | null; frame: string | null}, layers: ReadonlySet<string>): boolean {
+  return loaded.source === src || layers.has(src) || (frame !== null && loaded.frame === frame);
+}
 export function reviewImageSelection(ids: readonly number[], selected: number | undefined, direction: -1 | 1): number | undefined {
   const unique = [...new Set(ids)].sort((a, b) => a - b);
   if (!unique.length) return undefined;
@@ -129,16 +142,18 @@ function Icon({kind}: {kind: keyof typeof iconPaths}) {
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPaths[kind]}/></svg>;
 }
 
-export function ReviewImageCanvas({src, width, height, contours, selected, classification, colorBy, fills, legend, onSelect, label, showMasks = true, onOpen, className, style, editingKey, loading = false, outlineTone, editDisabled = false, onEdit, onDelete, onUndo, onRedo, canUndo = false, canRedo = false, onEditingChange, viewport: sharedViewport, onViewportChange, backgroundPolygon, backgroundEdit, layers, context, contextSelected, contextNames, onDeselect, active = true, initialZoom, initialFocus}: ReviewImageCanvasProps) {
+export function ReviewImageCanvas({src, width, height, contours, selected, classification, colorBy, fills, legend, onSelect, label, showMasks = true, onOpen, className, style, editingKey, loading = false, outlineTone, editDisabled = false, onEdit, onDelete, onUndo, onRedo, canUndo = false, canRedo = false, onEditingChange, viewport: sharedViewport, onViewportChange, backgroundPolygon, backgroundEdit, layers, context, contextSelected, contextNames, onDeselect, active = true, initialZoom, initialFocus, values}: ReviewImageCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState<Size>({width: 0, height: 0});
   const [manual, setManual] = useState<{source: string; camera: Camera} | null>(null);
   const [masksEnabled, setMasksEnabled] = useState(true);
   const [failedSource, setFailedSource] = useState<string | null>(null);
-  const [loadedSource, setLoadedSource] = useState<string | null>(null);
+  // The last image loaded, and the field, revision and size it showed (reviewImageReady).
+  const [loaded, setLoaded] = useState<{source: string | null; frame: string | null}>({source: null, frame: null});
   // Colour layers stay mounted when the measured channel changes, so each layer's load is remembered.
   const [loadedLayers, setLoadedLayers] = useState<ReadonlySet<string>>(new Set());
-  const ready = loadedSource === src || loadedLayers.has(src);
+  const frame = editingKey === undefined ? null : `${editingKey}:${width}:${height}`;
+  const ready = reviewImageReady(src, frame, loaded, loadedLayers);
   const [dragging, setDragging] = useState(false);
   const [draft, setDraft] = useState<EditDraft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -175,6 +190,10 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const outlines = useMemo(() => contours.map(contour => ({outline: {id: String(contour.id), points: contour.points}, state: "included" as const})), [contours]);
   const regions = useMemo(() => compoundOutlines(outlines), [outlines]);
   const selectedAnchor = useMemo(() => selected === undefined ? undefined : regionAnnotations(outlines.filter(value => Number(value.outline.id) === selected))[0], [outlines, selected]);
+  // The region under the pointer, whose requested value is written beside it as the selected region's is.
+  const [hovered, setHovered] = useState<number>();
+  const hoveredAnchor = useMemo(() => hovered === undefined || hovered === selected || !values ? undefined : regionAnnotations(outlines.filter(value => Number(value.outline.id) === hovered))[0], [outlines, hovered, selected, values]);
+  const valueOf = (id: number | undefined) => id === undefined ? undefined : values?.text(id);
   // The cell the view states: the outline the visitor clicked while its selection stands (also one that encloses
   // none, with nothing selected), else the enclosing outline of the selected region (a nucleolus chosen directly or
   // from the table). Only in the image of the field that holds the selection.
@@ -333,25 +352,30 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
             <defs>{layers.map((layer, index) => <filter key={layer.src} id={`tint-${index}-${layer.color.slice(1)}`} colorInterpolationFilters="sRGB"><feColorMatrix type="matrix" values={tint(layer.color)}/></filter>)}</defs>
             <rect width={width} height={height} fill="#000"/>
             {layers.map((layer, index) => <image key={layer.src} href={layer.src} width={width} height={height} preserveAspectRatio="xMidYMid meet" filter={`url(#tint-${index}-${layer.color.slice(1)})`} style={{mixBlendMode: "screen"}}
-              onLoad={() => {setLoadedLayers(previous => new Set(previous).add(layer.src)); if (layer.src === src) setFailedSource(null);}}
+              onLoad={() => {setLoadedLayers(previous => new Set(previous).add(layer.src)); if (layer.src === src) {setLoaded({source: src, frame}); setFailedSource(null);}}}
               onError={() => {if (layer.src === src) setFailedSource(src);}}/>)}
-            {!layers.some(layer => layer.src === src) && <image href={src} width={0} height={0} onLoad={() => {setLoadedSource(src); setFailedSource(null);}} onError={() => setFailedSource(src)}/>}
-          </> : <image href={src} width={width} height={height} preserveAspectRatio="xMidYMid meet" onLoad={() => {setLoadedSource(src);setFailedSource(null);}} onError={() => setFailedSource(src)}/>}
+            {!layers.some(layer => layer.src === src) && <image href={src} width={0} height={0} onLoad={() => {setLoaded({source: src, frame}); setFailedSource(null);}} onError={() => setFailedSource(src)}/>}
+          </> : <image href={src} width={width} height={height} preserveAspectRatio="xMidYMid meet" onLoad={() => {setLoaded({source: src, frame}); setFailedSource(null);}} onError={() => setFailedSource(src)}/>}
           {visible && context?.map(outline => <polygon key={`context-${outline.id}`} points={outline.points.map(point => point.join(",")).join(" ")} className={outline.id === contextSelected || outline.id === cell?.id ? styles.contextSelected : styles.context} data-context={outline.id === contextSelected ? "selected" : outline.id === cell?.id ? "cell" : undefined} vectorEffect="non-scaling-stroke"
             {...(contextNames && !draft ? {pointerEvents: "all", "data-context-pick": outline.id, onClick: (event: MouseEvent<SVGPolygonElement>) => chooseContext(event, outline.id)} : {pointerEvents: "none"})}/>)}
           {visible && regions.map(region => <path key={region.id} d={region.path} fillRule="evenodd" data-region={region.id} data-classification={classification?.[Number(region.id)]}
             className={(draft?.operation === "merge" ? draft.merged.includes(Number(region.id)) : Number(region.id) === selected) ? styles.selected : styles.outline} vectorEffect="non-scaling-stroke"
-            role="button" tabIndex={0} aria-label={`領域 ${region.id}`} aria-pressed={Number(region.id) === selected}
+            role="button" tabIndex={0} aria-label={`領域 ${region.id}${valueOf(Number(region.id)) !== undefined ? ` · ${values!.label}：${valueOf(Number(region.id))}` : ""}`} aria-pressed={Number(region.id) === selected}
+            onPointerEnter={values ? () => setHovered(Number(region.id)) : undefined} onPointerLeave={values ? () => setHovered(current => current === Number(region.id) ? undefined : current) : undefined}
             onClick={event => {event.stopPropagation(); chooseRegion(Number(region.id));}}
             onKeyDown={event => {if ((!draft && event.key === "Enter") || (event.key === " " && (!draft || draft.operation === "merge"))) {event.preventDefault(); event.stopPropagation(); chooseRegion(Number(region.id));}}}/>) }
           {visible && fills?.map(fill => <polygon key={`fill-${fill.id}-${fill.points.length}-${fill.points[0]?.join(",")}`} points={fill.points.map(point => point.join(",")).join(" ")} className={styles.fill} vectorEffect="non-scaling-stroke" pointerEvents="none"/>)}
-          {visible && selectedAnchor && <text x={selectedAnchor.x} y={selectedAnchor.y} className={styles.number} fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central">{selected}</text>}
+          {visible && selectedAnchor && <text x={selectedAnchor.x} y={selectedAnchor.y} className={styles.number} fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central">{selected}{valueOf(selected) !== undefined ? ` · ${valueOf(selected)}` : ""}</text>}
+          {visible && hoveredAnchor && valueOf(hovered) !== undefined && <text x={hoveredAnchor.x} y={hoveredAnchor.y} className={styles.number} fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" pointerEvents="none">{hovered} · {valueOf(hovered)}</text>}
           {backgroundPolygon && !backgroundEdit && <polygon points={backgroundPolygon.map(point=>point.join(",")).join(" ")} fill="rgba(255,204,64,0.12)" stroke="#ffcc40" strokeWidth="1.5" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
           {draft && !stale && draft.operation !== "merge" && <polygon points={draft.polygon.map(point => point.join(",")).join(" ")} className={styles.draft} vectorEffect="non-scaling-stroke"/>}
         </g>
       </svg>
       {visible && !!legend?.length && <ul className={styles.legend} aria-label={`${label}の色分け`}>{legend.map(item => <li key={item.key} data-legend={item.key}><span aria-hidden="true"/>{item.label}{item.count !== undefined ? ` ${item.count}` : ""}</li>)}</ul>}
       {contextNames && <p className={styles.notice} role="status" data-cell={cell?.id}>{cell ? contextLabel(contextNames, cell.id, cell.regions) : ""}</p>}
+      {/* What the number beside a region is: 「核 12 · 核小体面積割合：13.4%」 (#317 B6). */}
+      {values && !contextNames && visible && <p className={styles.notice} role="status">{(() => {const id = hoveredAnchor && valueOf(hovered) !== undefined ? hovered : valueOf(selected) !== undefined ? selected : undefined;
+        return id === undefined ? "" : `${id} · ${values.label}：${valueOf(id)}`;})()}</p>}
       {failedSource === src && <p className={styles.error} role="alert">画像を読み込めませんでした</p>}
       {(error || stale) && <p className={styles.error} role="alert">{stale ? "画像または領域が更新されました。描画を取り消してから再編集してください。" : error}</p>}
     </div>

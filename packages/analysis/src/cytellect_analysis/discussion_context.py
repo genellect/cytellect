@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .discussion_contracts import DiscussionContext, ExperimentNote
+from .discussion_contracts import DISCUSSION_PROTOCOL, DiscussionContext, ExperimentNote, Protocol
 
 _COUNT_KEYS = ("observations", "input_fields", "selected_fields", "samples", "experimental_units",
                "explicitly_excluded_units", "complete_pairs")
@@ -103,11 +103,13 @@ def _interval(value: dict[str, Any] | None) -> dict[str, float] | None:
 
 
 def discussion_context(result: dict[str, Any], experiment: ExperimentNote | None = None, *,
-                       heading: str | None = None, points: list[str] | None = None) -> DiscussionContext:
+                       heading: str | None = None, points: list[str] | None = None,
+                       protocol: Protocol = DISCUSSION_PROTOCOL) -> DiscussionContext:
     """Build the context from a saved `region-comparison` 2.0.0 result (`result.json` as stored).
 
     `heading` and `points`: the summary the workspace shows above this result (its conclusion in one line and
     the lines of values), so that the discussion starts from the same reading as the researcher.
+    `protocol`: the one the prompt version sent reads (`discussion_protocol`); 1.1.0 and 1.2.0 carry the same context.
     """
     estimates = result.get("estimates")
     if result.get("analysis_kind") != "region-comparison" or not estimates:
@@ -133,6 +135,7 @@ def discussion_context(result: dict[str, Any], experiment: ExperimentNote | None
     region_record: dict[str, Any] = recorded_region if isinstance(recorded_region, dict) else {}
     method = _method(result, comparison)
     return DiscussionContext.model_validate({
+        "protocol": protocol,
         "experiment": (experiment or ExperimentNote()).model_dump(),
         "result": {
             "metric": estimates["metric"],

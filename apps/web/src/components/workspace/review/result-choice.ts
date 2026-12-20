@@ -272,7 +272,10 @@ export function automaticOperation({operation, comparable, canAssociate, unconfi
 }
 
 /** The analysis settings that change a result beyond its condition: the test, the pairing and the rank method. */
-export interface ChosenMethod {paired: boolean; rank: boolean; inference: boolean}
+export interface ChosenMethod {paired: boolean; rank: boolean; inference: boolean;
+  /** The declared design determines the test (independence declared, no exploratory threshold): opening statistics
+   * tests it at once, and a description no longer answers it (genellect/cytellect#317 A5, owner's delegate, S09). */
+  testable?: boolean}
 /** Whether a saved result was calculated with the method now chosen (genellect/cytellect#257 review, 2026-11-21): a
  * p value of a paired t test is not shown under a choice of a rank test, nor a test under a choice of a description.
  * A result that records no method (an older format) is taken as it was. */
@@ -282,9 +285,10 @@ export function sameMethod(operation: ResultOperation, spec: SavedResultLike["sp
   const kind = spec.design?.kind;
   if (kind && kind !== (chosen.paired ? "paired" : "independent")) return false;
   if (!spec.test) return true;
-  // A description answers a choice that could be tested as well: chosen without 計算, a comparison is described, and
-  // 計算 tests it (D-5, genellect/cytellect#257 decision 11). A test never answers a choice that cannot be tested.
-  if (spec.test === "none") return true;
+  // A description answers a choice the design cannot test yet; once the design determines the test, the result is the
+  // test (#317 A5). In the demo (testable unset) a description answers a choice that could be tested, as recorded
+  // (D-5, genellect/cytellect#257 decision 11). A test never answers a choice that cannot be tested.
+  if (spec.test === "none") return !chosen.testable;
   const expected = !chosen.inference ? "none" : chosen.paired ? (chosen.rank ? "wilcoxon" : "paired-t") : (chosen.rank ? "mann-whitney-u" : "welch-t");
   return spec.test === expected;
 }
@@ -294,4 +298,35 @@ export function savedMethod(operation: ResultOperation, spec: SavedResultLike["s
   if (operation === "association") return spec.method ? {rank: spec.method === "spearman"} : {};
   return {...(spec.design?.kind ? {paired: spec.design.kind === "paired"} : {}),
     ...(spec.test && spec.test !== "none" ? {rank: spec.test === "wilcoxon" || spec.test === "mann-whitney-u"} : {})};
+}
+
+const testNames: Record<string, string> = {"none": "記述統計", "paired-t": "対応のある t 検定", "welch-t": "Welch の t 検定",
+  "mann-whitney-u": "Mann–Whitney U 検定", "wilcoxon": "Wilcoxon 符号付き順位検定", "pearson": "Pearson", "spearman": "Spearman"};
+/** The kind of a saved result, by its test and design, as its tab names it when two results of one condition remain. */
+export function resultKind(operation: ResultOperation, spec: SavedResultLike["spec"]): string {
+  const test = operation === "association" ? spec?.method : spec?.test;
+  const name = test ? testNames[test] ?? test : "";
+  const design = spec?.design?.kind === "paired" ? "対応あり" : spec?.design?.kind === "independent" ? "対応なし" : "";
+  return test === "none" && design ? `${name}・${design}` : name;
+}
+
+/**
+ * The saved results as tabs, one per question (genellect/cytellect#317 B8, plan GD-08). Entries come newest first. Of
+ * results answering the same condition with the same test and design, the newest is kept; a description is dropped
+ * when a test of the same condition and design was calculated after it (it was the step before that test). When two
+ * genuinely different results of one condition remain (another test or design), each tab names its kind.
+ */
+export function distinctResults<T extends {job: string; operation: ResultOperation; result: SavedResultLike}>(entries: T[]): Array<{entry: T; kind: string | null}> {
+  const kept: T[] = [];
+  const method = (entry: T) => JSON.stringify([entry.result.spec?.design?.kind ?? null, entry.result.spec?.test ?? entry.result.spec?.method ?? null]);
+  const key = (entry: T) => conditionKey(savedCondition(entry.operation, entry.result)) || `job:${entry.job}`;
+  for (const entry of entries) {
+    const same = kept.filter(other => key(other) === key(entry));
+    if (same.some(other => method(other) === method(entry))) continue;
+    if (entry.operation === "comparison" && entry.result.spec?.test === "none"
+      && same.some(other => other.result.spec?.test && other.result.spec.test !== "none"
+        && (other.result.spec.design?.kind ?? null) === (entry.result.spec?.design?.kind ?? null))) continue;
+    kept.push(entry);
+  }
+  return kept.map(entry => ({entry, kind: kept.filter(other => key(other) === key(entry)).length > 1 ? resultKind(entry.operation, entry.result.spec) : null}));
 }

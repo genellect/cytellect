@@ -38,8 +38,10 @@ def validate_discussion(raw: object, context: DiscussionContext, *, model: str,
                         origin: Literal["model", "example"] = "model") -> ValidatedDiscussion:
     """Read a draft as the three headings; raise `DiscussionRejected` only when it does not have that structure."""
     try:
-        draft = raw if isinstance(raw, DiscussionDraft) else DiscussionDraft.model_validate(raw)
+        # The draft is recorded under the protocol of the context it answers (1.1.0 for a pinned earlier prompt).
+        draft = raw if isinstance(raw, DiscussionDraft) else DiscussionDraft.model_validate(
+            {"protocol": context.protocol, **raw} if isinstance(raw, dict) else raw)
     except ValidationError:
         raise DiscussionRejected(["discussion_schema_invalid"]) from None
-    return ValidatedDiscussion(context_sha256=context_sha256(context), prompt_version=prompt_version, model=model,
-                               origin=origin, draft=draft)
+    return ValidatedDiscussion(protocol=context.protocol, context_sha256=context_sha256(context), prompt_version=prompt_version,
+                               model=model, origin=origin, draft=draft)

@@ -71,6 +71,7 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
  const send = () => fetch(API + path, {...options, headers, credentials: "include", cache: "no-store"});
  const result = showcase ? await showcaseTransport()!.fetch(path, {...options, headers}) : LOCAL_MODE ? await localExchange(send, path, (options.method || "GET").toUpperCase()) : await sent(send);
  if (!result.ok) throw new ApiError(await detailCode(result, "request_failed"), result.status, await detailReasons(result));
+ if (result.status === 204) return undefined as T; // No content (e.g. the engine warm-up hint).
  return result.json() as Promise<T>;
 }
 export const post = <T,>(path: string, body?: unknown) => request<T>(path, {method:"POST",body:body === undefined ? undefined : JSON.stringify(body)});

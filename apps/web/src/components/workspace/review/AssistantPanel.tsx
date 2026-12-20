@@ -1,5 +1,5 @@
 "use client";
-import {useEffect, useRef} from "react";
+import {useEffect, useRef, useState, type ReactNode} from "react";
 import type {AssistantMessage} from "@/lib/workspace/api-adapter";
 import {reasonView, type ReasonPlace} from "@/lib/workspace/assistant-reasons";
 import type {ReviewField} from "@/lib/workspace/review-preview";
@@ -64,23 +64,54 @@ interface Props {
   confirmationOf?: (id: string) => ChannelConfirmation[];
   /** 「核染色に … を指定」: the researcher's own record of the nuclear stain (as in 染色対応); applies nothing. */
   onConfirm?: (id: string, channel: string) => void;
+  /** The one confirmation under an answer (#317 B1, B2), or null when nothing is left to confirm or the answer does
+   * not offer it. When shown, its 「確認して実行」 or 「確認して適用」 is the answer's action. */
+  confirmation?: (id: string) => ReactNode | null;
+  /** The request being sent, while it is sent (#317 A6), shown with the seconds since it was sent: a new request as its
+   * own line, a resend on the message it sends again (`message`). */
+  sending?: {text: string; message: string | null} | null;
 }
 
-/** The fields a run request covers, as one state: 「対象：選択した視野 · A01」 or 「対象：全視野 · 2 視野 · 対象外 1」. */
-export function targetText(targets: RunTargets): string {
-  if (targets.scope === "selected") return `対象：選択した視野 · ${targets.fields[0]?.label ?? "未選択"}`;
-  return `対象：全視野 · ${targets.fields.length} 視野${targets.excluded ? ` · 対象外 ${targets.excluded}` : ""}`;
+/** An answer as the screen orders it (#317 B4): its first paragraph is the conclusion, the rest the details. Only
+ * paragraphs (lines) are used; the text is never interpreted. */
+export function answerParts(reply: string | null | undefined): {conclusion: string; details: string[]} {
+  const paragraphs = (reply ?? "").split("\n").map(line => line.trim()).filter(Boolean);
+  return {conclusion: paragraphs[0] ?? "", details: paragraphs.slice(1)};
 }
+
+/** 「状態：送信中 · 12 秒」 (#317 A6): the seconds since the request was sent, counted on this screen. */
+export function waitingText(seconds: number): string {
+  return `状態：送信中 · ${Math.max(0, Math.floor(seconds))} 秒`;
+}
+
+/** The seconds since this request started to be sent, updated each second. */
+function Waiting() {
+  const [start] = useState(() => Date.now()), [now, setNow] = useState(start);
+  useEffect(() => {const timer = setInterval(() => setNow(Date.now()), 1000);return () => clearInterval(timer);}, []);
+  // The count is not read out each second: the list announces the answer when it arrives.
+  return <p className={styles.messageState} aria-live="off">{waitingText((now - start) / 1000)}</p>;
+}
+
+/** The fields a run request covers: 「選択した視野 · A01」 or 「全視野 · 2 視野 · 対象外 1」. */
+export function targetValue(targets: RunTargets): string {
+  if (targets.scope === "selected") return `選択した視野 · ${targets.fields[0]?.label ?? "未選択"}`;
+  return `全視野 · ${targets.fields.length} 視野${targets.excluded ? ` · 対象外 ${targets.excluded}` : ""}`;
+}
+/** The same as one state: 「対象：全視野 · 2 視野」. */
+export const targetText = (targets: RunTargets) => `対象：${targetValue(targets)}`;
 
 /**
  * The AI conversation of this workspace (#284 W2, W7). The facts of the selected field come from the workspace, not the
  * model. Every message keeps its own state, answer, reasons and actions. The answer's kind of request only chooses the
  * actions (plan 5.6): a question shows its answer and the items to confirm, a settings request 「設定を適用」, a run
- * request its target fields and 「適用して実行」. Nothing changes settings or runs an analysis until the researcher
- * chooses one (decision 4).
+ * request its target fields and 「適用して実行」. While the nuclear stain, the runs and groups or the control group are
+ * unconfirmed, the one confirmation (#317 B1, B2) stands in their place with 「確認して実行」 or 「確認して適用」. Each
+ * answer reads conclusion first (#317 B4): its first paragraph, the target, the confirmation and the actions, then the
+ * other paragraphs under 「詳細」. Nothing changes settings or runs an analysis until the researcher chooses one
+ * (decision 4).
  */
 export function AssistantPanel({field, messages, busy, demo, canApply, canTry, undoable, onApply, onResend, onUndo, onShowSettings, onPlace, onPropose,
-  answerOf = () => null, runTargets = () => null, canRun = () => false, onRun, onChoose, confirmationOf = () => [], onConfirm}: Props) {
+  answerOf = () => null, runTargets = () => null, canRun = () => false, onRun, onChoose, confirmationOf = () => [], onConfirm, confirmation = () => null, sending = null}: Props) {
   const nuclear = field?.channels.find(channel => channel.id === field.nuclearChannelId) ?? field?.channels.find(channel => channel.role === "nuclear");
   // The message whose state just changed (a new answer, or the answer or failure of a resend) starts at the top of the
   // panel, and the newest one when the panel opens: an answer of a few paragraphs otherwise leaves every later request
@@ -101,23 +132,28 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
     }
   }, [messages]);
   return <div className={styles.assistant}>
-    {field && <section aria-label="選択した視野の情報" className={styles.assistantFacts}>
-      <p><strong>視野：</strong>{field.label} · {field.width} × {field.height} px</p>
+    {/* The facts stay one click away (#317 B4): the conversation comes first. */}
+    {field && <details aria-label="選択した視野の情報" className={styles.assistantFacts}>
+      <summary>視野：{field.label} · 核染色：{nuclear ? nuclear.stain || nuclear.label : "未指定"}</summary>
+      <p>{field.width} × {field.height} px</p>
       <ul>{field.channels.map(channel => <li key={channel.id}>
         {channel.stain || channel.label}（{channel.id}）：由来 {SOURCES[channel.stainSource ?? "unresolved"] ?? "未確定"} · 役割 {channel.role ? ROLES[channel.role] ?? "未指定" : "未指定"}
       </li>)}</ul>
-      <p><strong>核染色のチャンネル：</strong>{nuclear ? nuclear.stain || nuclear.label : "未指定"}</p>
-    </section>}
+    </details>}
     {onPropose && !demo && <button type="button" disabled={busy} onClick={onPropose}>解析案を作る</button>}
     <ol ref={list} className={styles.messages} aria-label="AI との会話" aria-live="polite">
       {messages.map(message => {
         const reasons = message.reasons.map(reasonView);
         const view = answerOf(message.id), intent = view?.intent ?? null, targets = intent === "run" ? runTargets(message.id) : null;
-        const confirmation = demo ? [] : confirmationOf(message.id);
-        return <li key={message.id} data-message={message.id} className={styles.message} data-state={message.state}>
+        const pending = demo ? [] : confirmationOf(message.id), card = demo ? null : confirmation(message.id);
+        const {conclusion, details} = answerParts(message.reply);
+        // Request → conclusion → target → confirmation → actions → 詳細 (#317 B4). With the confirmation shown, its
+        // button is the answer's action, and it names the target itself.
+        const resending = sending?.message === message.id;
+        return <li key={message.id} data-message={message.id} className={styles.message} data-state={resending ? "pending" : message.state}>
           <p className={styles.userMessage}>{message.text || "画像からの解析案"}</p>
-          <p className={styles.messageState}>状態：{messageState(message)}</p>
-          {message.reply && message.reply.split("\n").map((line, index) => <p key={index}>{line}</p>)}
+          {resending ? <Waiting/> : <p className={styles.messageState}>状態：{messageState(message)}</p>}
+          {conclusion && <p className={styles.conclusion}>{conclusion}</p>}
           {reasons.length > 0 && <ul className={styles.messageReasons} aria-label={message.applicable === false ? "適用できない理由" : "失敗の理由"}>
             {reasons.map((reason, index) => <li key={index}>
               {reason.text}
@@ -125,35 +161,43 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
               {reason.kind === "service" && <> <code>{message.reasons[index]}</code></>}
             </li>)}
           </ul>}
+          {targets && !card && <p className={styles.messageState}>{targetText(targets)}</p>}
+          {targets && !targets.fields.length && message.effect === "none" && <p className={styles.messageState}>実行には、対象の視野が必要です。</p>}
+          {card}
           {view && view.choices.length > 0 && !demo && message.id === messages.at(-1)?.id && <div className={styles.messageChoices}>
             {view.choices.map((choice, index) => <div key={index} role="group" aria-label={choice.question}>
               <p>{choice.question}</p>
               {choice.options.map(option => <button key={option} type="button" disabled={busy || !onChoose} onClick={() => onChoose?.(option)}>{option}</button>)}
             </div>)}
           </div>}
-          {view && view.assignments > 0 && <p className={styles.messageState}>割付の案：{view.assignments} 視野 <button type="button" disabled={busy} onClick={() => onPlace("experiment")}>実験</button></p>}
-          {targets && <p className={styles.messageState}>{targetText(targets)}</p>}
-          {targets && !targets.fields.length && message.effect === "none" && <p className={styles.messageState}>実行には、対象の視野が必要です。</p>}
-          {confirmation.length > 0 && <div className={styles.messageChoices} role="group" aria-label="核染色の指定">
+          {view && view.assignments > 0 && !card && <p className={styles.messageState}>割付の案：{view.assignments} 視野 <button type="button" disabled={busy} onClick={() => onPlace("experiment")}>実験</button></p>}
+          {pending.length > 0 && !card && <div className={styles.messageChoices} role="group" aria-label="核染色の指定">
             <p>{view?.applies === false ? "核染色：未指定" : "設定の適用には、核染色の指定が必要です。"}</p>
-            {confirmation.map(item => <button key={item.channel} type="button" disabled={busy || !onConfirm} onClick={() => onConfirm?.(message.id, item.channel)}>核染色に {item.label} を指定</button>)}
+            {pending.map(item => <button key={item.channel} type="button" disabled={busy || !onConfirm} onClick={() => onConfirm?.(message.id, item.channel)}>核染色に {item.label} を指定</button>)}
           </div>}
           <div className={styles.messageActions}>
-            {message.effect === "none" && intent === null && canApply(message.id) && <>
+            {message.effect === "none" && intent === null && canApply(message.id) && !card && <>
               <button type="button" disabled={busy} onClick={() => onApply(message.id, false)}>設定を適用</button>
               {canTry(message.id) && <button type="button" disabled={busy} onClick={() => onApply(message.id, true)}>適用して試行</button>}
             </>}
-            {message.effect === "none" && intent === "settings" && canApply(message.id) &&
+            {message.effect === "none" && intent === "settings" && canApply(message.id) && !card &&
               <button type="button" disabled={busy} onClick={() => onApply(message.id, false)}>設定を適用</button>}
-            {message.effect === "none" && intent === "run" && canRun(message.id) && onRun &&
+            {message.effect === "none" && intent === "run" && canRun(message.id) && onRun && !card &&
               <button type="button" disabled={busy} onClick={() => onRun(message.id)}>適用して実行</button>}
             {message.effect !== "none" && <button type="button" disabled={busy} onClick={onShowSettings}>解析設定を表示</button>}
             {message.effect !== "none" && undoable === message.id && <button type="button" disabled={busy} onClick={onUndo}>AIによる設定変更を戻す</button>}
             {resendable(message, reasons.some(reason => reason.kind === "service"), !!view, busy, demo, message.id === messages.at(-1)?.id) &&
               <button type="button" disabled={busy} onClick={() => onResend(message)}>再送</button>}
           </div>
+          {details.length > 0 && <details className={styles.messageDetails}><summary>詳細</summary>
+            {details.map((line, index) => <p key={index}>{line}</p>)}
+          </details>}
         </li>;
       })}
+      {sending && !(sending.message && messages.some(message => message.id === sending.message)) && <li className={styles.message} data-state="pending">
+        <p className={styles.userMessage}>{sending.text || "画像からの解析案"}</p>
+        <Waiting/>
+      </li>}
     </ol>
   </div>;
 }

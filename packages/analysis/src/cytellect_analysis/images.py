@@ -196,11 +196,14 @@ def render_preview_with_display(
     if merge:
         zero = np.zeros_like(next(iter(channels.values())), dtype=float)
         rgb = np.stack([scale(c) if c in channels else zero for c in ("ncl", "gfp", "dapi")], axis=-1)
+        image = Image.fromarray((rgb * 255).astype(np.uint8))
     else:
-        v = scale(channel)
-        rgb = np.stack([v, v, v], axis=-1)
+        # One gray plane: the same display values as three equal RGB planes, a third of the data to encode
+        # (#317 A7). A browser draws a grayscale PNG with R = G = B.
+        image = Image.fromarray((scale(channel) * 255).astype(np.uint8), mode="L")
     stream = io.BytesIO()
-    Image.fromarray((rgb * 255).astype(np.uint8)).save(stream, format="PNG")
+    # Fast compression: previews travel over loopback or a LAN; encoding time, not size, made opening slow.
+    image.save(stream, format="PNG", compress_level=1)
     return stream.getvalue(), PreviewDisplayMetadata(
         field_id=field_id, requested_channel=channel, composite=merge,
         low_percentile=low, high_percentile=high, gain=gain, planes=planes,

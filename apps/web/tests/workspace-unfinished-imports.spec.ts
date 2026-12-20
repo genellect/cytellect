@@ -1,15 +1,21 @@
 import {aiReadFixture} from "./ai-read-fixture";
-import {expect,test,type BrowserContext,type Page} from "@playwright/test";
+import {expect,test,type BrowserContext,type Page,type Request} from "@playwright/test";
 import type {ImportedField,WorkspaceSelection} from "../src/lib/workspace/api-adapter";
 import type {ExperimentDesign} from "../src/lib/workspace/experiment-design";
 
 /** Transport/UI contract only: the bytes are not microscopy images (#284 W1). The API stand-in mirrors its rules: the
  * version check, a field's row never disappears, a row without a field may be removed, and an upload sent again under
  * the same row key resolves that row. Bytes "BAD" are refused as unreadable; a name with "labels" as a 32-bit mask. */
+/** The file part of a multipart upload, its name and bytes. The whole body is not searched: its boundary is random
+ * and can itself contain "BAD" or "labels", which refused a readable image now and then. */
+function uploaded(request:Request){
+  const body=request.postDataBuffer()!.toString(),file=/filename="([^"]*)"\r\n(?:[^\r\n]+\r\n)*\r\n([\s\S]*?)\r\n--/.exec(body);
+  return {body,name:file?.[1]??"",content:file?.[2]??""};
+}
 async function serve(page:Page,context:BrowserContext,options:{existing?:boolean}={}){
   const workspace={id:"w",title:"画像解析",active_revision:null,created:1,expires:9999999999,deleted:false};
   const state={fields:[] as ImportedField[],selection:{version:0,entries:[]} as WorkspaceSelection,
-    specification:{version:0,spec:null} as {version:number;spec:{experiment?:ExperimentDesign}|null},created:!!options.existing,unexpected:[] as string[],pageErrors:[] as string[]};
+    specification:{version:0,spec:null} as {version:number;spec:{experiment?:ExperimentDesign}|null},created:!!options.existing,unexpected:[] as string[],pageErrors:[] as string[],warms:[] as string[]};
   page.on("pageerror",error=>state.pageErrors.push(error.message));
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
@@ -17,6 +23,8 @@ async function serve(page:Page,context:BrowserContext,options:{existing?:boolean
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added: 204 without a body, as the API answers.
+    if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path)){state.warms.push(path);return route.fulfill({status:204,headers});}
     if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
     if(path==="/v1/workspaces"){if(method==="POST"){state.created=true;return json(workspace,201);}return json(state.created?[workspace]:[]);}
     if(path==="/v1/workspaces/w")return json(workspace);
@@ -31,10 +39,10 @@ async function serve(page:Page,context:BrowserContext,options:{existing?:boolean
     }
     if(path.endsWith("/region-fields")){
       if(method==="POST"){
-        const upload=request.postDataBuffer()!.toString();
-        if(upload.includes("labels"))return json({detail:"region_image_bit_depth_unsupported"},422);
-        if(upload.includes("BAD"))return json({detail:"unsupported_or_invalid_region_image"},422);
-        const key=/"client_upload_id":"([^"]+)"/.exec(upload)?.[1];
+        const upload=uploaded(request);
+        if(upload.name.includes("labels"))return json({detail:"region_image_bit_depth_unsupported"},422);
+        if(upload.content==="BAD")return json({detail:"unsupported_or_invalid_region_image"},422);
+        const key=/"client_upload_id":"([^"]+)"/.exec(upload.body)?.[1];
         const field:ImportedField={id:`field-${state.fields.length+1}`,workspace_id:"w",metadata:{},image_info:{shape:[32,32],input_mode:"native",channels:[{channel_id:"c1",label:"c1",stain:null}]}};
         state.fields=[...state.fields,field];
         // The API joins a field to the row whose key it was sent under (selection_at).
@@ -48,9 +56,9 @@ async function serve(page:Page,context:BrowserContext,options:{existing?:boolean
       return json(state.specification);
     }
     // The judgement before adding (W4): the same refusals as registration, read from the file's bytes and name.
-    if(path==="/v1/intake/inspect"){const upload=request.postDataBuffer()!.toString();
-      if(upload.includes("labels"))return json({kind:"native",role:"label",code:"region_image_bit_depth_unsupported",sha256:"1".repeat(64),bytes:4,shape:[32,32],dtype:"int32",channel_names:null,thumbnail_png:null});
-      if(upload.includes("BAD"))return json({kind:"native",role:"unreadable",code:"unsupported_or_invalid_region_image",sha256:"2".repeat(64),bytes:3,shape:null,dtype:null,channel_names:null,thumbnail_png:null});
+    if(path==="/v1/intake/inspect"){const upload=uploaded(request);
+      if(upload.name.includes("labels"))return json({kind:"native",role:"label",code:"region_image_bit_depth_unsupported",sha256:"1".repeat(64),bytes:4,shape:[32,32],dtype:"int32",channel_names:null,thumbnail_png:null});
+      if(upload.content==="BAD")return json({kind:"native",role:"unreadable",code:"unsupported_or_invalid_region_image",sha256:"2".repeat(64),bytes:3,shape:null,dtype:null,channel_names:null,thumbnail_png:null});
       return json({kind:"native",role:"image",code:null,sha256:"3".repeat(64),bytes:4,shape:[32,32],dtype:"uint16",channel_names:null,thumbnail_png:null});}
     if(path.endsWith("/assistant-messages"))return json({messages:[]});
     if(path.endsWith("/channel-assignments"))return json({version:0,assignments:[],global_field_ids:[],groups:[]});
@@ -80,6 +88,8 @@ test("a refused image never stops the others, keeps its name and reason after a 
   await list.getByRole("button",{name:"追加",exact:true}).click();
   // The line counts the whole 追加, once the unreadable file has its row.
   await expect(page.getByRole("status").filter({hasText:"登録：1 視野 · 読み取れない：1 件"})).toBeVisible();
+  // One warm-up hint after the import (#317 SP-10).
+  await expect.poll(()=>state.warms).toEqual(["/v1/workspaces/w/engine/warm"]);
   await expect(page.getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);
   await expect(page.getByLabel(/除外の理由/)).toHaveCount(0);
   await expect(page.getByText(/import-[0-9a-f]/)).toHaveCount(0);

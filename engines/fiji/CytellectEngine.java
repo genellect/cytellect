@@ -30,10 +30,37 @@ public class CytellectEngine {
                 // TurboJPEG library outside the package while ImageJ enumerates available readers.
                 loci.formats.ImageReader.getDefaultReaderClasses().removeClass(loci.formats.in.NDPIReader.class);
             }
+            if (args.length == 1 && args[0].equals("--session")) { System.exit(session()); }
             execute(Path.of(args[0]));
             System.exit(0);
         }
         catch (Throwable failure) { failure.printStackTrace(); System.exit(2); }
+    }
+    /** The ImageJ context of a session; null for a one-shot run, which makes and disposes its own. */
+    static ImageJ shared;
+    /**
+     * Session mode (#317 A1): the same requests as one-shot runs, one request.json path per stdin line, in one JVM
+     * with one ImageJ context, so the context and the StarDist model are set up once instead of for every field.
+     * Each request answers one line, "ok" or "error". A failed request ends the session (the caller starts a new
+     * JVM), so no request runs after an error in a possibly damaged JVM. Library output goes to stderr: stdout
+     * carries only the answers.
+     */
+    static int session() throws Exception {
+        java.io.PrintStream answers = System.out;
+        System.setOut(System.err);
+        java.io.BufferedReader requests = new java.io.BufferedReader(
+            new java.io.InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
+        shared = new ImageJ();
+        try {
+            for (String line; (line = requests.readLine()) != null;) {
+                if (line.isEmpty()) continue;
+                try { execute(Path.of(line)); }
+                catch (Throwable failure) { failure.printStackTrace(); answers.println("error"); answers.flush(); return 2; }
+                answers.println("ok");
+                answers.flush();
+            }
+            return 0;
+        } finally { shared.context().dispose(); }
     }
     static void verifyRois(JsonObject root) throws Exception {
         try(java.util.zip.ZipFile zip=new java.util.zip.ZipFile(root.get("roi_zip").getAsString())) {
@@ -133,7 +160,7 @@ public class CytellectEngine {
         float[] nuclei;
         if (root.get("reuse_nuclei").getAsBoolean()) nuclei=pixels(IJ.openImage(out.resolve("nuclei-input.tif").toString()));
         else {
-            ImageJ ij=new ImageJ();
+            ImageJ ij=shared!=null?shared:new ImageJ();
             try {
                 Dataset image=(Dataset)ij.io().open(out.resolve(nuclearInput).toString());
                 Map<String,Object> params=new HashMap<>();
@@ -160,7 +187,7 @@ public class CytellectEngine {
                     access.setPosition(x,0);access.setPosition(y,1);
                     nuclei[y*w+x]=((RealType<?>)access.get()).getRealFloat();
                 }
-            } finally { ij.context().dispose(); }
+            } finally { if(ij!=shared) ij.context().dispose(); }
         }
         if(nuclearOnly) {
             save(nuclei,w,h,out.resolve("nuclei.tif"));

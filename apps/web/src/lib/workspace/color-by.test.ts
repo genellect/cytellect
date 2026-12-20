@@ -89,6 +89,9 @@ describe("next step (MV-09)", () => {
       .toMatchObject({label: "核の積算輝度（Hoechst）を群間で比較", metric: "integrated", target: "nuclei", channel: "dna"});
     expect(nextComparison({...nuclei, metric: "nucleolar_count", nucleusTable: {nuclearStain: false, calibrated: true, nucleoli: false}}))
       .toMatchObject({metric: "mean", target: "nuclei"});
+    // #317 B6: the measure asked for leads the nucleus table, so the step compares it.
+    expect(nextComparison({...nuclei, metric: "nucleolar_area_fraction", nucleusTable: {nuclearStain: false, calibrated: true, nucleoli: true}}))
+      .toMatchObject({label: "核小体面積割合を群間で比較", metric: "nucleolar_area_fraction", target: "nucleoplasm", channel: null});
     // Positivity says that the compared fields are judged again by the same rule (M22).
     const positivity = nextComparison({...view, colorBy: "positivity"});
     expect(positivity).toMatchObject({label: "陽性率を群間で比較", metric: "positive_fraction", target: "nuclei", channel: null, reclassify: true});

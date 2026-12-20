@@ -7,10 +7,11 @@
  * and returns an unvalidated draft that the local API validates. Request bodies,
  * goals and images are never logged or stored.
  */
-import { ASSISTANT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, INTENT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, LEGACY_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, observedCost, type Preview, type Provider, type ReasoningEffort } from "./openai";
+import { ASSISTANT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, INTENT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, LEGACY_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, observedCost, type CallResult, type Preview, type Provider, type ReasoningEffort } from "./openai";
 import { ANTHROPIC_MODELS } from "./anthropic";
 import { D1Store, type D1Database, type Store } from "./store";
-import { checkDiscussionRequest, discussionTokenCeiling, draftDiscussion, DISCUSSION_PROMPT_VERSION, DISCUSSION_PROMPT_VERSIONS } from "./discussion";
+import { checkDiscussionRequest, discussionTokenCeiling, draftDiscussion, DISCUSSION_PREVIOUS_PROMPT_VERSION, DISCUSSION_PROMPT_VERSION,
+  DISCUSSION_PROMPT_VERSIONS, DISCUSSION_PROTOCOL } from "./discussion";
 import contract from "./contract.json";
 import { matchesSchema } from "./schema";
 import { D1AuthStore } from "./auth-store";
@@ -69,7 +70,8 @@ interface ProviderConfig {
 /** Prompt versions written for the redesigned assistant (docs/drafts/llm-assistant/plan.md). They use Claude
  * when it is configured and otherwise the OpenAI model; every other version came from an installed client that
  * accepts only the OpenAI model, so it never moves. */
-export const CLAUDE_PROMPT_VERSIONS = new Set<string>([INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION, DISCUSSION_PROMPT_VERSION]);
+export const CLAUDE_PROMPT_VERSIONS = new Set<string>([CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION,
+  DISCUSSION_PROMPT_VERSION, DISCUSSION_PREVIOUS_PROMPT_VERSION]);
 
 interface Config {
   provider: Provider;
@@ -87,7 +89,25 @@ interface Config {
   priceCacheWrite: number;
 }
 
-const failure = (status: number, code: string) => json(status, { code });
+const failure = (status: number, code: string, headers?: Record<string, string>) => json(status, { code }, headers);
+
+/** Diagnostic headers of a drafting call (docs/proposal-service.md): how many model calls were made, why a correction
+ * was asked and whether its answer was returned, and, where the format is forced on Claude, how it reached the model. Codes and counts only; the bodies stay as installed clients read them. */
+function callHeaders(result: CallResult): Record<string, string> {
+  return { "Cytellect-Model-Calls": String(result.calls),
+    ...(result.correction === undefined ? {} : { "Cytellect-Correction": result.correction }),
+    ...(result.correctionResult === undefined ? {} : { "Cytellect-Correction-Result": result.correctionResult }),
+    ...(result.correctionAfter === undefined ? {} : { "Cytellect-Correction-After": result.correctionAfter }),
+    ...(result.answerFormat === undefined ? {} : { "Cytellect-Answer-Format": result.answerFormat }) };
+}
+
+/** Why the last answer of a model_output_invalid failure was unusable, the calls made and, where the format is forced on
+ * Claude, how it reached the model. */
+function failureHeaders(error: ModelError): Record<string, string> {
+  return { ...(error.modelCalls === undefined ? {} : { "Cytellect-Model-Calls": String(error.modelCalls) }),
+    ...(error.outputFailure === undefined ? {} : { "Cytellect-Failure": error.outputFailure }),
+    ...(error.answerFormat === undefined ? {} : { "Cytellect-Answer-Format": error.answerFormat }) };
+}
 
 function positive(value: string | undefined): number | null {
   const number = Number(value);
@@ -290,11 +310,13 @@ export async function handle(request: Request, env: Env, store: Store, options: 
     if (typeof requested !== "string") return failure(400, "prompt_version_unsupported");
     const promptVersion: string = requested;
     if (discussion ? !DISCUSSION_PROMPT_VERSIONS.includes(promptVersion)
-      : ![INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, LEGACY_PROMPT_VERSION].includes(promptVersion)) return failure(400, "prompt_version_unsupported");
+      : ![CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, LEGACY_PROMPT_VERSION].includes(promptVersion)) return failure(400, "prompt_version_unsupported");
     if (!discussion && checked.context.field_count === 0 && promptVersion === LEGACY_PROMPT_VERSION) return failure(400, "prompt_version_unsupported");
-    // Context 1.3.0 (field identifiers, folder-relative names, the design's names) goes only to the prompt that says
-    // how to read it as data (#284 W7); an earlier prompt keeps its earlier context.
-    if (!discussion && checked.context.protocol === "1.3.0" && promptVersion !== INTENT_PROMPT_VERSION) return failure(400, "request_invalid");
+    // Context 1.3.0 (field identifiers, folder-relative names, the design's names) goes only to the prompts that say
+    // how to read it as data (#284 W7, and #317's conclusion-first version); an earlier prompt keeps its earlier context.
+    if (!discussion && checked.context.protocol === "1.3.0" && promptVersion !== INTENT_PROMPT_VERSION && promptVersion !== CONCLUSION_PROMPT_VERSION) return failure(400, "request_invalid");
+    // A discussion context 1.2.0 asks for the short form; only the prompt written for it (2026-12-18.1) is sent it.
+    if (discussion && checked.context.protocol === DISCUSSION_PROTOCOL && promptVersion !== DISCUSSION_PROMPT_VERSION) return failure(400, "request_invalid");
     const selected = selectProvider(config, promptVersion);
     if (!selected) return failure(503, "proposal_service_disabled");
     const modelConfig = {...selected, promptVersion};
@@ -324,7 +346,7 @@ export async function handle(request: Request, env: Env, store: Store, options: 
         model: modelConfig.model, promptVersion, inputTokens: result.inputTokens,
         cachedInputTokens: result.cachedInputTokens, outputTokens: result.outputTokens, calls: result.calls,
       } : undefined);
-      return json(200, { draft: result.draft, model: modelConfig.model, prompt_version: promptVersion });
+      return json(200, { draft: result.draft, model: modelConfig.model, prompt_version: promptVersion }, callHeaders(result));
     } catch (error) {
       // Usage of a failed call is unknown here: settle conservatively at the reserved amount.
       const usage = error instanceof ModelError ? error.observedUsage : undefined;
@@ -334,7 +356,8 @@ export async function handle(request: Request, env: Env, store: Store, options: 
       usage ? { ...usage, model: modelConfig.model, promptVersion } : undefined,
       error instanceof ModelError && error.code === "model_usage_exceeded");
       if (error instanceof ModelError && error.validatedDraft !== undefined) {
-        return json(200, { draft: error.validatedDraft, model: modelConfig.model, prompt_version: promptVersion });
+        return json(200, { draft: error.validatedDraft, model: modelConfig.model, prompt_version: promptVersion },
+          usage ? { "Cytellect-Model-Calls": String(usage.calls) } : {});
       }
       const code = error instanceof ModelError ? error.code : "model_unavailable";
       if (error instanceof ModelError && code === "model_unavailable") {
@@ -344,7 +367,8 @@ export async function handle(request: Request, env: Env, store: Store, options: 
           ...(error.providerErrorCode === undefined ? {} : { provider_error_code: error.providerErrorCode }),
         });
       }
-      return failure(code === "model_unavailable" || code === "budget_reconciliation_required" ? 503 : 502, code);
+      return failure(code === "model_unavailable" || code === "budget_reconciliation_required" ? 503 : 502, code,
+        error instanceof ModelError && code === "model_output_invalid" ? failureHeaders(error) : undefined);
     }
   }
   return failure(404, "not_found");
