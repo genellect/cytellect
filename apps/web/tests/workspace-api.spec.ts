@@ -146,7 +146,10 @@ test("without a declared design, the typed groups and units are confirmed in 統
     await page.getByRole("button",{name:"この視野を除外",exact:true}).click();
     await expect.poll(()=>fixture.selection().entries[number-1].exclusion_reason).toBe("利用者が解析対象から除外");
   }
-  await page.reload();await expect(page.getByRole("button",{name:"領域 1",exact:true})).toBeVisible();await navigation.getByRole("button",{name:"統計",exact:true}).click();
+  // The measure chosen in 統計 is the one the image shows (#317 B6): once it is saved, a region's name carries its value
+  // (「領域 1 · 核の面積（px²）：144」). It is saved at once when nothing else runs, otherwise with the next save, so either
+  // name means the field's regions are drawn again after the reload.
+  await page.reload();await expect(page.getByRole("button",{name:/^領域 1(?: · .+)?$/})).toBeVisible();await navigation.getByRole("button",{name:"統計",exact:true}).click();
   await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toHaveCount(0);
   await panel.getByRole("combobox",{name:"解析",exact:true}).selectOption("comparison");
   await page.getByRole("complementary",{name:"解析対象"}).getByRole("combobox",{name:"指標",exact:true}).selectOption("area_px");
