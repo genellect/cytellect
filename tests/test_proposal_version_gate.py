@@ -194,8 +194,6 @@ def test_the_store_route_submits_only_the_selected_verified_commit_without_a_rev
     # The receipt keeps the Store from going back; it outlives a package (14 days).
     assert "retention-days: 90" in receipt
     # Store credentials reach the submission only; every third-party action is pinned to a commit.
-    # A local action (./.github/actions) comes from the checked-out source commit itself.
     assert [name for name, job in store.items() if "STORE_CLIENT_SECRET" in job] == ["submit"]
-    assert all(re.fullmatch(r"[\w-]+/[\w-]+@[0-9a-f]{40}", use) or re.fullmatch(r"\./\.github/actions/[\w-]+", use)
-               for use in re.findall(r"uses: (\S+)", body))
+    assert all(re.fullmatch(r"[\w-]+/[\w-]+@[0-9a-f]{40}", use) for use in re.findall(r"uses: (\S+)", body))
     assert "contents: write" not in text and "id-token" not in text

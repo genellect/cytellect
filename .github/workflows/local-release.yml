@@ -1,7 +1,5 @@
 name: Prepare Windows release
 on:
-  # zizmor: ignore[dangerous-triggers] the source job runs only for a successful Verify of a push to
-  # main in this repository (conditions below), so a pull request or fork cannot start a release.
   workflow_run:
     workflows: [Verify]
     branches: [main]
@@ -200,12 +198,12 @@ jobs:
         with: {python-version: "3.12"}
       - run: python -m pip install uv==0.12.2
       - run: uv sync --locked --group build
-      - uses: ./.github/actions/setup-pnpm
+      - run: npm install --global pnpm@11.19.0
       - run: pnpm install --frozen-lockfile
       - run: node apps/web/node_modules/@playwright/test/cli.js install chromium
       - name: Build immutable source and static UI package
         shell: pwsh
-        run: | # zizmor: ignore[github-env] writes runner paths and the checked release version only
+        run: |
           $releaseDir = Join-Path $env:RUNNER_TEMP 'release'
           New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
           $archive = Join-Path $releaseDir "Cytellect-$env:RELEASE_VERSION-windows-x64.zip"
@@ -233,7 +231,7 @@ jobs:
           key: windows-installer-${{ hashFiles('engines/fiji/runtime.lock.json', 'engines/fiji/corresponding-source.lock.json', 'engines/fiji/source-exceptions.json', 'engines/python/windows-runtime.lock.json', 'uv.lock', 'scripts/local_setup.ps1', 'scripts/build_windows_installer.py', 'scripts/corresponding_source.py') }}
       - name: Build the per-user installer and its corresponding-source asset from the same ZIP
         shell: pwsh
-        run: | # zizmor: ignore[github-env] writes runner paths and the checked release version only
+        run: |
           $python = (Resolve-Path '.venv/Scripts/python.exe').Path
           $cache = Join-Path $env:RUNNER_TEMP 'installer-cache'
           $inno = Join-Path $env:RUNNER_TEMP 'inno'
@@ -263,7 +261,7 @@ jobs:
           Write-Output "Corresponding source: $($receipt.corresponding_source.attached) attached, $($receipt.corresponding_source.not_attached) listed with their upstream source only, $((Get-Item -LiteralPath $asset).Length) bytes"
       - name: Fresh silent installation without network, with bundled Python and actual Fiji
         shell: pwsh
-        run: | # zizmor: ignore[github-env] writes runner paths and the checked release version only
+        run: |
           $install = Join-Path $env:RUNNER_TEMP 'installed-cytellect'
           $env:HTTP_PROXY = 'http://127.0.0.1:9'; $env:HTTPS_PROXY = 'http://127.0.0.1:9'
           $process = Start-Process -FilePath $env:CYTELLECT_RELEASE_INSTALLER -PassThru -Wait -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$install`"")
@@ -289,7 +287,7 @@ jobs:
           Remove-Item -LiteralPath $install -Recurse -Force
       - name: Installed image, planning and registration workflows with numerical replay
         shell: pwsh
-        run: | # zizmor: ignore[github-env] writes runner paths and the checked release version only
+        run: |
           $completed = @(Get-ChildItem -LiteralPath "$env:CYTELLECT_INSTALL_ROOT\apps" -Filter setup-complete.json -Recurse)
           if ($completed.Count -ne 1) { throw 'Expected exactly one installed application' }
           $setup = Get-Content -LiteralPath $completed[0].FullName -Raw | ConvertFrom-Json

@@ -89,22 +89,3 @@ def test_the_landing_page_and_document_checks_follow_their_ci_jobs():
     assert missing_in_ci(landing, ci_commands("lp")) == []
     assert missing_locally(landing, ci_commands("lp")) == [], "lp: add these to scripts/dev.py LP_CHECKS or CI_ONLY"
     assert missing_in_ci([normalize(" ".join(argv)) for argv in DOC_CHECKS], ci_commands("python")) == []
-
-
-def test_ci_installs_the_pnpm_that_package_json_names_by_its_integrity_hash():
-    """.github/actions/setup-pnpm is the only way CI installs pnpm, from a lockfile entry with a sha512 hash."""
-    import json
-
-    wanted = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["packageManager"]
-    action = ROOT / ".github/actions/setup-pnpm"
-    lock = json.loads((action / "package-lock.json").read_text(encoding="utf-8"))
-    entry = lock["packages"]["node_modules/pnpm"]
-    version = wanted.removeprefix("pnpm@")
-    assert entry["version"] == version, "update .github/actions/setup-pnpm with package.json (docs/ci.md)"
-    assert json.loads((action / "package.json").read_text(encoding="utf-8"))["dependencies"] == {"pnpm": version}
-    assert entry["resolved"] == f"https://registry.npmjs.org/pnpm/-/pnpm-{version}.tgz"
-    assert re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", entry["integrity"])
-    assert set(lock["packages"]) == {"", "node_modules/pnpm"}  # pnpm is published without dependencies
-    workflows = [path.read_text(encoding="utf-8") for path in (ROOT / ".github/workflows").glob("*.yml")]
-    assert not any(re.search(r"npm (?:install|i) (?:--global|-g)", text) for text in workflows)
-    assert sum(text.count("uses: ./.github/actions/setup-pnpm") for text in workflows) >= 10

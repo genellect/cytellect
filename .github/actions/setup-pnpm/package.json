@@ -1,7 +1,0 @@
-{
-  "private": true,
-  "description": "The pnpm that CI installs, verified against the integrity hash in package-lock.json",
-  "dependencies": {
-    "pnpm": "11.19.0"
-  }
-}

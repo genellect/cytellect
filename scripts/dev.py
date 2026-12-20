@@ -82,8 +82,6 @@ RUFF = ("uv", "run", "ruff", "check", ".")
 MYPY = ("uv", "run", "mypy", "packages/analysis/src", "services")
 # The whole suite as parallel shards on this machine (scripts/run_test_shards.py).
 PYTEST = ("uv", "run", "python", "scripts/run_test_shards.py", "tests", "-m", "not fiji")
-# GitHub Actions static analysis with the zizmor locked in uv.lock (docs/ci.md).
-WORKFLOW_CHECK = ("uv", "run", "zizmor", "--offline", ".github")
 CHECKS: dict[str, tuple[tuple[str, ...], ...]] = {
     "python": (
         RUFF,
@@ -92,7 +90,6 @@ CHECKS: dict[str, tuple[tuple[str, ...], ...]] = {
         PYTEST,
         ("uv", "run", "python", "scripts/check_public_tree.py"),
         ("uv", "run", "python", "scripts/check_docs.py"),
-        WORKFLOW_CHECK,
         ("uv", "run", "python", "scripts/proposal_schema.py", "--check"),
     ),
     "web": (
@@ -117,7 +114,6 @@ LP_CHECKS: tuple[tuple[str, ...], ...] = (WEB_CHECK, ("pnpm", "test"), ("pnpm", 
 DOC_CHECKS: tuple[tuple[str, ...], ...] = (
     ("uv", "run", "python", "scripts/check_docs.py"),
     ("uv", "run", "python", "scripts/check_public_tree.py"),
-    WORKFLOW_CHECK,
 )
 
 

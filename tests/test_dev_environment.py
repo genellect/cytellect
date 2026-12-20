@@ -454,7 +454,7 @@ def test_related_tests_that_all_need_fiji_are_not_a_failure(monkeypatch):
     monkeypatch.setattr(dev, "changed_paths", lambda base: ["engines/fiji/CytellectEngine.java"])
     monkeypatch.setattr(dev, "related_tests", lambda root, paths: ["tests/test_fiji_engine.py"])
     _check(dev, related=True)
-    assert accepted == [(0,), (0, 5), *[(0,)] * len(dev.DOC_CHECKS)]  # lint, the related tests, then DOC_CHECKS
+    assert accepted == [(0,), (0, 5), (0,), (0,)]  # lint, the related tests, then the two document checks
     with pytest.raises(SystemExit, match="--base needs"):
         _check(dev, base="origin/release")
 

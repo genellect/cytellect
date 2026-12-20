@@ -94,3 +94,18 @@ def test_every_workflow_action_is_pinned_to_a_commit():
     assert len(references) > 50
     unpinned = [item for item in references if not item[1].startswith("./") and not re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", item[1])]
     assert unpinned == []
+
+
+def test_checkouts_leave_no_repository_token_behind():
+    """Later steps (dependencies, build scripts) cannot read a token left in .git/config.
+
+    The one exception pushes the website's release record with a GitHub App token limited to it.
+    """
+    import re
+
+    steps = [(path.name, match.group(0)) for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+             for match in re.finditer(r"(?m)^( *)- uses: actions/checkout@.*\n(?:\1  .*\n)*", path.read_text(encoding="utf-8"))]
+    assert len(steps) > 30
+    kept = [(name, step) for name, step in steps if "persist-credentials: false" not in step]
+    assert [(name, "token: ${{ steps.channel-token.outputs.token }}" in step and "persist-credentials: true" in step)
+            for name, step in kept] == [("local-release.yml", True)]
