@@ -35,7 +35,7 @@ cytellect = "cytellect_api.cli:main"
 cytellect-worker = "cytellect_worker.main:main"
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "httpx>=0.28,<1", "ruff>=0.12,<1", "mypy>=1.15,<2", "pip-audit>=2.9,<3"]
+dev = ["pytest>=8,<10", "httpx>=0.28,<1", "ruff>=0.12,<1", "mypy>=1.15,<2", "pip-audit>=2.9,<3", "zizmor>=1.33,<2"]
 build = ["hatchling==1.32.4", "trove-classifiers==2026.9.21.13", "tomlkit==0.15.1",
          "pluggy==1.6.0", "pathspec==1.1.1", "packaging==26.3"]
 

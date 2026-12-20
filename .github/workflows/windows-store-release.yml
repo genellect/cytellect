@@ -3,6 +3,8 @@ name: Windows Store release
 # job waits for a reviewer. The source is the newest main commit whose `Verify` run for the push
 # passed with every required job; a commit that failed CI is never built or submitted.
 on:
+  # zizmor: ignore[dangerous-triggers] the source job runs only for a successful Verify of a push to
+  # main in this repository (conditions below), so a pull request or fork cannot start a release.
   workflow_run:
     workflows: [Verify]
     branches: [main]
@@ -131,7 +133,7 @@ jobs:
         if: steps.built.outputs.artifact-run == ''
       - run: uv sync --locked --group build
         if: steps.built.outputs.artifact-run == ''
-      - run: npm install --global pnpm@11.19.0
+      - uses: ./.github/actions/setup-pnpm
         if: steps.built.outputs.artifact-run == ''
       - run: pnpm install --frozen-lockfile
         if: steps.built.outputs.artifact-run == ''

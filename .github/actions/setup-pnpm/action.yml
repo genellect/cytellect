@@ -1,0 +1,30 @@
+name: Set up pnpm
+description: >-
+  Installs the pnpm version that package.json names, verified by npm against the sha512 integrity
+  hash in this folder's package-lock.json. Run it after actions/setup-node.
+runs:
+  using: composite
+  steps:
+    - name: Install pnpm from the locked tarball
+      shell: bash
+      run: | # zizmor: ignore[adhoc-packages] the global install links the folder npm ci verified
+        set -euo pipefail
+        # The version must match package.json's packageManager, which pnpm itself checks.
+        wanted="$(node -p "require('./package.json').packageManager")"
+        locked="pnpm@$(node -p "require(process.argv[1]).packages['node_modules/pnpm'].version" "$GITHUB_ACTION_PATH/package-lock.json")"
+        if [ "$wanted" != "$locked" ]; then
+          echo "::error::package.json asks for $wanted but .github/actions/setup-pnpm locks $locked"
+          exit 1
+        fi
+        # Outside the checkout, so builds and git status never see the bootstrap folder.
+        bootstrap="$RUNNER_TEMP/setup-pnpm"
+        mkdir -p "$bootstrap"
+        cp "$GITHUB_ACTION_PATH/package.json" "$GITHUB_ACTION_PATH/package-lock.json" "$bootstrap/"
+        # npm ci installs exactly the lockfile and fails if the tarball does not match its integrity.
+        npm ci --prefix "$bootstrap" --ignore-scripts --no-audit --no-fund
+        # Link the verified folder into npm's global prefix, which setup-node already put on PATH,
+        # so this action does not write to GITHUB_PATH.
+        npm install --global --ignore-scripts --no-audit --no-fund "$bootstrap/node_modules/pnpm"
+    - name: Check the installed pnpm
+      shell: bash
+      run: test "pnpm@$(pnpm --version)" = "$(node -p "require('./package.json').packageManager")"

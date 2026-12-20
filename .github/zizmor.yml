@@ -1,0 +1,7 @@
+# zizmor (GitHub Actions static analysis) runs in CI on every pull request: docs/ci.md.
+# Findings that are accepted are ignored where they occur, with the reason beside them.
+rules:
+  # The `$/` self-repository syntax for local actions dates from 2026-07. The release workflows keep
+  # `./.github/actions/...` until it is confirmed on every runner image they use.
+  self-repository:
+    disable: true

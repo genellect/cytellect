@@ -15,7 +15,7 @@
 
 | ジョブ | 確かめること | PR で実行する条件 |
 |---|---|---|
-| `python` | Linux でのテスト一式、lint と型、依存の監査、悪性パッケージの照合、シークレット走査 | 常に（テスト一式は Python に関わる変更のとき） |
+| `python` | Linux でのテスト一式、lint と型、依存の監査、悪性パッケージの照合、シークレット走査、ワークフローの静的解析 | 常に（テスト一式は Python に関わる変更のとき） |
 | `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界 | Web・API に関わる変更 |
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | Windows 版に関わる変更 |
@@ -48,7 +48,7 @@ PR では、`scripts/ci_changes.py` が、`main` との差分のファイルか�
 - 読み込みの関係は、PR の head のファイル（CI の checkout は `main` との合成なので、その中身ではない）から作る。ES の `import`・`export ... from` だけを読むため、`apps/web/src` を `require()`、テンプレートの `import()`、CSS の `@import`、`.js` の指定、設定ファイルから読み込むと、`tests/test_ci_changes.py` が失敗する。
 - workflow、lockfile、パッケージの定義、規則にないパスでは、すべてのジョブを実行する。トップレベルのディレクトリを追加するときは、規則と試験も更新する。
 
-公開ツリー・文書のリンク・シークレット走査・悪性パッケージの照合は、どの変更でも実行する。公開ツリーの検査（`scripts/check_public_tree.py`）は、公開デモのファイル（`apps/web/public/showcase` の追跡ファイル）の合計が 1,300 MiB（1,300 × 1024 × 1024 バイト、DM-10）以下であることも確かめる。実行しなかったジョブは、ブランチ保護には成功として報告される。
+公開ツリー・文書のリンク・シークレット走査・悪性パッケージの照合・ワークフローの静的解析は、どの変更でも実行する。公開ツリーの検査（`scripts/check_public_tree.py`）は、公開デモのファイル（`apps/web/public/showcase` の追跡ファイル）の合計が 1,300 MiB（1,300 × 1024 × 1024 バイト、DM-10）以下であることも確かめる。実行しなかったジョブは、ブランチ保護には成功として報告される。
 
 ## マージ前に境界を確かめる
 
@@ -98,6 +98,12 @@ Windows 版は、配布する `main` のコミットで次の 9 つのジョブ�
 ## 依存パッケージの記録とシークレット走査
 
 workflow が使うアクションは、すべてコミットの SHA で固定する（`uses: actions/checkout@<40 桁の SHA> # v5.1.0`）。タグは付け替えられるため、タグの指定では、シークレットと書き込み権限のあるジョブで動くコードが、リポジトリの変更なしに変わりうる。タグ指定のアクションを足すと `tests/test_cellpose_modal.py` の試験が失敗する。更新するときは、新しい版のタグが指すコミットを確かめて、SHA とコメントの版を一緒に書き換える。
+
+チェックアウトは、すべて `persist-credentials: false` にする。後の工程で動く依存パッケージやスクリプトが、`.git` に残ったリポジトリのトークンを読めないようにするため。例外は、Web サイトの配布の記録を push する `local-release.yml` の 1 か所だけで、そこで残すのは、このリポジトリの内容の書き込みに限った GitHub App のトークン。
+
+CI は pnpm を、ローカルのアクション [`.github/actions/setup-pnpm`](../.github/actions/setup-pnpm/action.yml) で入れる。そのフォルダーのロックファイルにある sha512 のハッシュと、`npm ci` が照合してから入れる。`npm install --global pnpm@…` は照合しないため使わない。pnpm の版を上げるときは、`package.json` の `packageManager` と、このフォルダーの `package.json` を書き換える。そのうえで、このフォルダーで `npm install --package-lock-only --ignore-scripts` を実行し、ロックファイルを更新する。版がずれると、`tests/test_dev_commands.py` とアクション自身が失敗する。
+
+ワークフローとアクションは、`uv.lock` で固定した zizmor で静的解析する（`uv run zizmor --offline .github`）。`python` ジョブがどの変更でも実行し、`dev.py check` にも含まれる。指摘が 1 件でもあれば失敗する。オフラインで実行するので、結果は固定した版だけで決まる。指摘は、まず直す。危険がないと確かめた指摘だけを、その場所に理由を添えた `# zizmor: ignore[規則]` で抑止する。いま抑止しているのは、Windows 版のリリースの `workflow_run` での起動と、`GITHUB_ENV` への書き込み、照合済みの pnpm の導入。規則ごとの設定は `.github/zizmor.yml` にある。
 
 シークレット走査は、固定版の gitleaks を検証してから、検査するコミットから到達できる Git の全履歴と、追跡中のファイルを調べる。そのため CI は `fetch-depth: 0` で checkout し、保存するのは件数と規則 ID だけ。ほかのブランチのコミットは、そのブランチの PR の実行が調べる。PR の結果は、その PR のツリーにある確認済みの例外（`scripts/security-tools.lock.json`）だけで決まり、未マージの別ブランチの内容には左右されない。`main` は push のたびに全履歴を調べる。
 
