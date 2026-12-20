@@ -582,4 +582,6 @@ budget). All 11 were run answers with the DNA-poor nucleolar definition (answer 
 own and none was refused as `proposal_choice_invalid` (before: 2 of 20). The remaining 9 were refused locally as
 `proposal_quota_exhausted` (relay `device_quota_exhausted`) and made no model call. 11 answers are too few to show the
 refusal rate fell from about 1 in 20; the correction itself is covered by the relay's tests. The ledger then held 200
-settlements and USD 10.159 for the month (20.3% of the budget), no reservation and no open incident.
+settlements and USD 10.159 for the month (20.3% of the budget), no reservation and no open incident. The interim count
+was not raised again: the rest of this measurement waits for the limit by amount
+([#319](https://github.com/genellect/cytellect/pull/319)), under which the monthly count no longer exists.
