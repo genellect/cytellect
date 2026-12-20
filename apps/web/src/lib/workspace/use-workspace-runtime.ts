@@ -515,9 +515,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const progressOf=(ids:readonly string[],value:FieldProgress)=>({...state.progress,...Object.fromEntries(ids.map(id=>[id,value]))});
   /** Starts a run for the fields and follows it per field; a lost connection while following is retried, not failed. */
   async function followRun(target:ReviewTarget,ids:string[],preview:boolean,signatures:Map<string,string>){
-    const key=fingerprint({workspace:workspace(),version:specification.version,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,signature:candidateSignature(id)}))});
-    if(!runRequests.has(key))runRequests.set(key,crypto.randomUUID());
+    // The selection version is part of the key: after another field is adopted or excluded, the same fields and settings
+    // start a new run instead of reading back the one made under the earlier selection, which can no longer be adopted.
     const selection=adapter.selection?.()?.version;
+    const key=fingerprint({workspace:workspace(),version:specification.version,selection:selection??null,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,signature:candidateSignature(id)}))});
+    if(!runRequests.has(key))runRequests.set(key,crypto.randomUUID());
     const created=await adapter.startWorkspaceRun(workspace(),{request_id:runRequests.get(key)!,spec_version:specification.version,target,field_ids:ids,purpose:preview?"preview":"measurement"});
     activeRunId=created.id;publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
     // Each reading of the run shows what it finished since, field by field (#317 A2).

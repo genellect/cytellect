@@ -176,7 +176,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           context={savedView?.context??(target==="nucleoli"||target==="nucleoplasm"?r.currentResult(field.id,"nuclei")?.masks.regions:undefined)}
           contextSelected={savedView?.nucleus} contextNames={target==="nucleoli"?NUCLEOLUS_CONTEXT:undefined} onDeselect={()=>{if(field)onSelect(field.id,channel,undefined);}} active={!!field&&field.id===selectedField}/>:<p className={styles.empty}>画像を読み込み中…</p>}</div>
         {tables&&field&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>
-          {narrowTable&&requested?<><RequestedTable label={requestName} values={values} selected={shown} onSelect={select} onExpand={()=>setFullTable(true)} empty={value?"値なし":"未測定"}/>
+          {narrowTable&&requested?<><RequestedTable label={requestName} idLabel={requested.nucleus?"核":"番号"} values={values} selected={shown} onSelect={select} onExpand={()=>setFullTable(true)} empty={value?"値なし":"未測定"}/>
             {index===panes.length-1&&next?<div className={styles.requestedNext}><NextStep next={next}/></div>:null}</>:<>
           {/* Each table names what it lists; the next step sits once, beside the last group's table (MV-06, MV-09). */}
           {/* The next step sits once, beside the last group's table: on its summary line when the nucleus table is shown. */}

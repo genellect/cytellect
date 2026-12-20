@@ -131,6 +131,18 @@ describe("functional workspace runtime",()=>{
     await runtime.load("w");await expect(runtime.preview("f1","nucleoli")).rejects.toThrow("synthetic_failure");
     expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");expect(adopted.get("nuclei")?.revision).toBe("corrected");expect(acceptWorkspaceRun).not.toHaveBeenCalled();expect(runtime.getSnapshot().activeTarget).toBe("nuclei");expect(runtime.getSnapshot().data?.fields[0].error).toContain("synthetic_failure");
   });
+  it("starts a new run, not the earlier one, when only the selection version changed (#326 D4 rerun)",async()=>{
+    const {runtime,adapter,recipe}=fixture();
+    const run:import("./api-adapter").WorkspaceRun={id:"preview",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
+    const startWorkspaceRun=vi.fn(async(_w:string,_body:{request_id:string})=>run);
+    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun:vi.fn(),listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
+    await runtime.load("w");
+    await runtime.preview("f1","nuclei");await runtime.preview("f1","nuclei");
+    adapter.selection.mockImplementation(()=>({version:2,entries:[]}));
+    await runtime.preview("f1","nuclei");
+    const ids=startWorkspaceRun.mock.calls.map(call=>call[1].request_id);
+    expect(ids[1]).toBe(ids[0]);expect(ids[2]).not.toBe(ids[0]);
+  });
   it("uses one persistent server run and accepts previews without a browser dependency loop",async()=>{
     const {runtime,adapter,recipe,revisions,adopted}=fixture();
     const run:import("./api-adapter").WorkspaceRun={id:"durable",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"server1",job_id:"job",recipe,error:null}]};
