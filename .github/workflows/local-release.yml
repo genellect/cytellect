@@ -185,7 +185,7 @@ jobs:
       CYTELLECT_TEST_API_ORIGIN: http://127.0.0.1:8765
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with: {ref: "${{ needs.source.outputs.commit }}"}
+        with: {ref: "${{ needs.source.outputs.commit }}", persist-credentials: false}
       - name: Build only the resolved commit
         shell: pwsh
         run: |
@@ -407,7 +407,7 @@ jobs:
       RELEASE_COMMIT: ${{ needs.source.outputs.commit }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with: {fetch-depth: 0, ref: "${{ needs.source.outputs.commit }}"}
+        with: {fetch-depth: 0, ref: "${{ needs.source.outputs.commit }}", persist-credentials: false}
       - name: Sign and tag only the resolved commit, and only while it is on main
         shell: bash
         run: |
