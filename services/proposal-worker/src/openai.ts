@@ -21,6 +21,10 @@ export const INTENT_PROMPT_VERSION = "2026-11-26.1";
  * sentences, and a message that asks to measure, count, detect or compare on the images is a run request. Same schema
  * and context (1.3.0) as INTENT_PROMPT_VERSION, whose text installed clients keep. */
 export const CONCLUSION_PROMPT_VERSION = "2026-12-18.1";
+/** The conclusion-first prompt plus one rule (fast-intuitive-analysis plan §13.4 D2): the control group and the two
+ * declarations (independent runs, comparable acquisition) belong to the workspace's confirmation, and the model never
+ * asks about them. Same schema and context (1.3.0) as CONCLUSION_PROMPT_VERSION, whose text installed clients keep. */
+export const CONFIRMATION_PROMPT_VERSION = "2026-12-20.1";
 export const NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION = "2026-10-08.5";
 export const PARENT_PREVIOUS_PROMPT_VERSION = "2026-10-08.4";
 export const CELLPOSE_PREVIOUS_PROMPT_VERSION = "2026-10-08.3";
@@ -119,6 +123,14 @@ export const CONCLUSION_INSTRUCTION = `Conclusion first and run requests:
 - The workspace shows the first paragraph of answer (up to its first line break) as the conclusion, directly above the target fields and the buttons, and folds every later paragraph and rationale under 詳細. Write that first paragraph as the conclusion in one or two short sentences: for intent "run", what will be measured on which fields; for "settings", what would change; for "answer", the direct answer. Write each reason, caveat and detail after it, as its own paragraph on its own line. answer is never empty. Do not repeat the conclusion in rationale.
 - A message that asks to measure, count, detect, quantify or compare something on the images is intent "run", also without the words "now" or "run" (for example "核小体の面積割合を群間で比べて", "ActD で核小体が小さくなるか測って"). Only a message that says not to measure yet, or that only asks a question, is not "run". Answer the same message with the same kind of request each time.
 - Before a run, the workspace asks the researcher to confirm, in one step, the nuclear stain (for example a channel recorded as Hoechst, which you propose with role nuclear in channels), the runs and groups suggested from folder names, and the control group. These never turn a run request into a question: return the run proposal, and ask in choices only what neither the images, the records nor that confirmation settle.`;
+
+/** What CONFIRMATION_PROMPT_VERSION adds after CONCLUSION_INSTRUCTION (plan §13.4 D2). The analysis proposal has no
+ * field for the control group or the declarations, and an option pressed only sends a new request (another paid call)
+ * without changing the saved design, so asking about them never helps, whether or not they are set yet. The context
+ * does not say whether they are set (it stays 1.3.0). */
+export const CONFIRMATION_INSTRUCTION = `Control group and declarations:
+- The control group and the two declarations, that the runs were done independently (各実験回は独立に行った) and that acquisition and pixel conditions can be compared between the groups (群の間で撮影・画素条件を比べられる), are set by the researcher in the workspace's confirmation. No proposal field holds them, and the context does not say whether they are set yet.
+- Never ask about them, whether or not they are already set: not in choices (no question or option about which group is the control, whether the runs are independent or whether the acquisition is comparable), and not in answer, rationale or missing_information. A run request stays a run proposal without them. When the researcher's message itself asks about them, say in answer that the workspace's confirmation sets them.`;
 
 /** The nucleolar-marker rule of the intent and conclusion versions (#314). */
 const NPM1_RULE = "Use a recorded UBF/FBL/fibrillarin marker, or a recorded NPM1 (nucleophosmin) marker, only when the instruction or saved definition selects that marker. NPM1 marks the granular component and can leave nucleoli under stress, so the rationale says that NPM1-defined nucleoli follow NPM1.";
@@ -246,9 +258,9 @@ export function choiceFormCounts(value: unknown): Record<string, number> {
 }
 
 /** The form check of a proposal prompt version: the choices' limits for the versions whose schema has `choices`
- * (contract.intent_draft_schema: the intent and conclusion versions), none for the others. */
+ * (contract.intent_draft_schema: the intent, conclusion and confirmation versions), none for the others. */
 export function proposalFormCheck(version: string): FormCheck | undefined {
-  return version === INTENT_PROMPT_VERSION || version === CONCLUSION_PROMPT_VERSION
+  return version === INTENT_PROMPT_VERSION || version === CONCLUSION_PROMPT_VERSION || version === CONFIRMATION_PROMPT_VERSION
     ? { issue: choiceFormIssue, counts: choiceFormCounts } : undefined;
 }
 
@@ -348,7 +360,8 @@ function outputText(body: { output?: { type: string; content?: { type: string; t
 
 /** Closed structural validation; the local API additionally checks scientific semantics. */
 export function hasDraftShape(value: unknown, requestedVersion?: string): boolean {
-  if (requestedVersion === INTENT_PROMPT_VERSION || requestedVersion === CONCLUSION_PROMPT_VERSION) return matchesSchema(value, contract.intent_draft_schema);
+  if (requestedVersion === INTENT_PROMPT_VERSION || requestedVersion === CONCLUSION_PROMPT_VERSION
+    || requestedVersion === CONFIRMATION_PROMPT_VERSION) return matchesSchema(value, contract.intent_draft_schema);
   if (requestedVersion === FIGURE_PROMPT_VERSION) return matchesSchema(value, contract.figure_draft_schema);
   const promptVersion = requestedVersion === ASSISTANT_PROMPT_VERSION ? PROMPT_VERSION : requestedVersion;
   const compatible = value && typeof value === "object" && !Array.isArray(value)
@@ -423,7 +436,8 @@ function schemaForClient(schema: unknown, version: string): unknown {
 
 export function requestPayload(settings: ModelSettings, context: unknown, previews: Preview[], repair?: string) {
   const requested = settings.promptVersion ?? PROMPT_VERSION;
-  const conclusion = requested === CONCLUSION_PROMPT_VERSION;
+  const confirmation = requested === CONFIRMATION_PROMPT_VERSION;
+  const conclusion = requested === CONCLUSION_PROMPT_VERSION || confirmation;
   const intent = requested === INTENT_PROMPT_VERSION || conclusion;
   const figure = requested === FIGURE_PROMPT_VERSION || intent;
   const assistant = requested === ASSISTANT_PROMPT_VERSION || figure;
@@ -474,6 +488,8 @@ export function requestPayload(settings: ModelSettings, context: unknown, previe
       + "\n" + CONCLUSION_INSTRUCTION : INTENT_INSTRUCTION);
   // Only the conclusion version; the intent version's text stays as installed clients have it.
   if (conclusion) prompt = prompt.replace(NPM1_RULE, `${NPM1_RULE} ${NPM1_DEFAULT_RULE}`);
+  // Only the confirmation version: the conclusion version's text stays as installed clients have it.
+  if (confirmation) prompt += "\n" + CONFIRMATION_INSTRUCTION;
   const schema = intent ? contract.intent_draft_schema : figure ? contract.figure_draft_schema : current ? contract.draft_schema : processing ? contract.processing_draft_schema : contract.legacy_draft_schema;
   return {
     model: settings.model, store: false, service_tier: "default",

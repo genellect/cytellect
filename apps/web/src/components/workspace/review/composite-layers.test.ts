@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {compositeLayers} from "./composite-layers";
+import {compositeLayers, overlayChannels} from "./composite-layers";
 import type {ReviewChannel} from "@/lib/workspace/review-preview";
 
 const channel = (id: string, role: ReviewChannel["role"]): ReviewChannel => ({id, label: id, stain: id.toUpperCase(), role});
@@ -29,3 +29,30 @@ describe("colour merge", () => {
     expect(layers.map(layer => layer.channel)).toEqual(["dapi", "gfp"]);
   });
 });
+
+describe("the stains merged for a requested measure (#317 D5)", () => {
+  const channels = [channel("hoechst", "nuclear"), channel("npm1", "measure"), channel("eu5", "measure")];
+  const field = {channels, previews: previews("hoechst", "npm1", "eu5"), nuclearChannelId: "hoechst"};
+  const merged = (only: string[] | null) => compositeLayers(field, only).map(layer => layer.channel);
+  it("merges the nuclear stain and the stain an intensity reads", () => {
+    expect(merged(overlayChannels(field, {metric: "mean", region_set_id: "nuclei", channel_id: "npm1"}))).toEqual(["hoechst", "npm1"]);
+  });
+  it("merges the nucleolar stain for a nucleolar measure when the nucleoli are defined on it", () => {
+    expect(merged(overlayChannels(field, {metric: "nucleolar_area_fraction", region_set_id: "nucleoplasm", channel_id: null}, "npm1"))).toEqual(["hoechst", "npm1"]);
+  });
+  it("merges the nuclear stain only for a measure that reads no stain", () => {
+    expect(merged(overlayChannels(field, {metric: "area_px", region_set_id: "nuclei", channel_id: null}))).toEqual(["hoechst"]);
+    // Nucleoli found as the dim regions of the nuclear stain read no other stain.
+    expect(merged(overlayChannels(field, {metric: "nucleolar_count", region_set_id: "nucleoplasm", channel_id: null}, ""))).toEqual(["hoechst"]);
+  });
+  it("merges every stain without a requested measure, and keeps the colours of the full merge", () => {
+    expect(overlayChannels(field, null)).toBeNull();
+    expect(merged(null)).toEqual(["hoechst", "npm1", "eu5"]);
+    const all = compositeLayers(field);
+    expect(compositeLayers(field, ["eu5"])[0].color).toBe(all[2].color);
+  });
+  it("falls back to every stain when none of the chosen stains is shown", () => {
+    expect(merged(["missing"])).toEqual(["hoechst", "npm1", "eu5"]);
+  });
+});
+

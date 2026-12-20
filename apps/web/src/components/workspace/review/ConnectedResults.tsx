@@ -55,7 +55,11 @@ export interface ConnectedResultsProps {
   compareRequest?:number;
   /** The opening result's region, applied once the statistics view is shown (DM-04); defaults to onAnalysisTargetChange. */
   onOpeningTarget?:(target:ReviewTarget)=>void;
-  onPrepareMissing?:()=>Promise<unknown>;
+  /** 「必要な測定値を計算」: measures and adopts the fields given, those with neither a result nor a candidate (#326 D4). */
+  onPrepareMissing?:(fieldIds:string[])=>Promise<unknown>;
+  /** The fields with candidates not adopted yet (#326 D4), apart from 未測定: `adoptable` while their adoption is offered
+   * or still running (measuring other fields first would change what the run was made from), and its actions. */
+  candidates?:{fields:readonly string[];adoptable:boolean;actions:ReactNode}|null;
   /** The declared experiment design; its derived metadata replaces per-field typing (E-08). */
   experiment?:ExperimentDesign|null;
   /** Hash of the saved stratified design, from the API; a stratum's cohort is bound to it. */
@@ -142,7 +146,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,experiment=null,experimentSha256=null,onEditExperiment,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null}:ConnectedResultsProps) {
+function WorkspaceResults({adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -288,11 +292,14 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   useEffect(()=>{if(xStain!==xChannel)setXChannel(xStain);},[xStain,xChannel]);
   // Fields included in the comparison without an adopted measurement of this region (画像's work, not done yet).
   const missing=items.filter(item=>!item.excluded&&!item.result).length;
+  // Of those, and of the adopted ones, the fields with candidates wait for 「候補を採用」, not for a measurement (#326 D4).
+  const candidateIds=new Set(candidates?.fields??[]),unadopted=items.filter(item=>!item.excluded&&candidateIds.has(item.fieldId));
+  const unmeasured=items.filter(item=>!item.excluded&&!item.result&&!candidateIds.has(item.fieldId));
   // 統計 asks for no confirmation (genellect/cytellect#257 decision 11): what a request states comes from 画像 and 実験.
   const stated=statisticsDeclarations({demo,experiment,unmeasured:missing,typedConfirmed});
   // A comparison or an association states its design: declared in 実験, or confirmed here for typed groups.
   const designStated=demo||operation==="distribution"||!!experiment||typedConfirmed;
-  const remaining=remainingWork({demo,experiment,unmeasured:missing,operation});
+  const remaining=remainingWork({demo,experiment,unmeasured:missing,candidates:unadopted.filter(item=>!item.result).length,operation});
   const openRemaining=(work:RemainingWork)=>{(work.screen==="image"?onImages:onEditExperiment)?.();};
   // The declared design determines the test (independence declared or the typed units confirmed, no exploratory
   // threshold): the comparison is tested when it is chosen, without a description first (#317 A5, S09).
@@ -634,7 +641,7 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
       {stratifiedDesign&&<div className={styles.stratumPick}>
         <label>比べる層<select aria-label="比べる層" value={stratumChoice} disabled={!!busy} onChange={event=>setStratumChoice(event.target.value)}>
           <option value="">層を選ぶ…</option>{strata.map(value=><option key={value.id} value={value.id}>{value.label}（{value.fieldIds.length} 視野）</option>)}</select></label>
-        <p role="status">{stratum?`層「${stratum.label}」の視野だけで計算します（${sources.length} 視野${excludedCount?`、除外 ${excludedCount}`:""}${missing?`、未測定 ${missing}`:""}）。層の統合・層間の比較はしません。`
+        <p role="status">{stratum?`層「${stratum.label}」の視野だけで計算します（${sources.length} 視野${excludedCount?`、除外 ${excludedCount}`:""}${unadopted.length?`、未採用の候補 ${unadopted.length}`:""}${unmeasured.length?`、未測定 ${unmeasured.length}`:""}）。層の統合・層間の比較はしません。`
           :"計算には層の選択が必要です。選んだ層の 2 群を比較し、層の統合・層間の比較はしません。"}{strata.length>1?` 宣言した層：${strata.length}。層ごとに検定し、層の数に対する多重性の補正はしません。`:""}</p>
         {!!unstratified&&<p role="alert">層が決まっていない視野：{unstratified} 件。計算には、「実験」での層の割り当てか、理由を付けた除外が必要です。</p>}
       </div>}
@@ -694,7 +701,9 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
         {!saved&&<p>図の編集には、統計での計算結果が必要です。</p>}
       </>}
       {savedNote&&<p role="status" className={styles.demoNote}>{savedNote}</p>}
-      {missing>0&&<><p role="status">{missing} 視野の測定が未完了です。</p>{onPrepareMissing&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing().catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
+      {!demo&&unadopted.length>0&&<div className={styles.candidates} role="group" aria-label="未採用の候補"><p role="status">未採用の候補 {unadopted.length} 視野</p>{candidates?.actions}</div>}
+      {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
+      {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。{onPrepareMissing&&candidates?.adoptable?"候補を採用してから計算できます。":""}</p>{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
       {stale&&!pending&&<p role="status">測定結果または解析条件が変わりました。再計算してください。</p>}
       {error&&<ErrorText text={error}/>}
       {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&(saved.figure.source_files.includes("figure.png")||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!saved.figure.source_files.includes("figure.png"))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}

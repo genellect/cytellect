@@ -79,7 +79,22 @@ def run_view(row, conn=None):
 
 # What is read, not how it is detected or measured: the primary-measure declaration (genellect/cytellect#257 RP-04) and
 # the measure the image screen shows (genellect/cytellect#317 B6).
-READING_ONLY = ("primary_outcome", "requested_metric")
+# What is read from results and changes no detection or measurement (build_run_request reads settings, processing,
+# the channel assignments and the backgrounds): the primary-measure declaration, the measure the image shows, and the
+# statistics and figure conditions with the experiment design they compare. Saving them keeps a run's candidates
+# adoptable, so the researcher can set up statistics before adopting (#317 D4, U05).
+READING_ONLY = (
+    "primary_outcome",
+    "requested_metric",
+    "metrics",
+    "selection",
+    "statistics",
+    "additional_analyses",
+    "figure_proposals",
+    "figure",
+    "figure_presentation",
+    "experiment",
+)
 
 
 def same_detection_spec(current, snapshot):
