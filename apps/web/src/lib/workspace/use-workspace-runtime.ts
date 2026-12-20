@@ -331,7 +331,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       publish({assignments,settings,processing,activeTarget:recordedSpecification.spec?.target??state.activeTarget,intakeRows:intakeRows(saved.selection?.entries??[])});replaceData(next);
     }catch(error){releasePreview(next);throw error;}
   }
-  async function exclusive<T>(operation:string,task:()=>Promise<T>){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");publish({busy:true,error:"",operation});try{return await task();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,operation:""});}}
+  async function exclusive<T>(operation:string,task:()=>Promise<T>){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");publish({busy:true,error:"",operation});try{return await task();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,operation:""});saveDeferredRequest();}}
+  // A measure chosen while another operation ran (#317 B6) is saved as soon as that operation ends, unless it saved the
+  // settings itself; it no longer waits for the next save of the settings, so a reload does not lose it.
+  let requestDeferred=false;
+  function saveDeferredRequest(){
+    if(!requestDeferred||state.busy)return;requestDeferred=false;
+    if(requestedChoice===undefined||!state.data?.workspaceId||sameRequest(requestedChoice,specification.spec?.requested_metric))return;
+    void exclusive("表示する指標を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);}).catch(()=>undefined);
+  }
   async function checkCurrent(){const id=workspace();if(!await adapter.isSelectionCurrent(id))throw new Error("別の画面で採用状態が変わりました。再読み込みしてください。");if((await adapter.getChannelAssignments(id)).version!==state.assignments.version)throw new Error("染色設定が変更されています。再読み込みしてください。");}
   function currentSpecification(target:ReviewTarget){
     const saved:Record<string,unknown>={...specification.spec};
@@ -893,11 +901,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     requestedMetric():RequestedMetric|null{return requestedChoice!==undefined?requestedChoice:specification.spec?.requested_metric??null;},
     /** Records the measure the researcher chose as the one the image shows (#317 B6, GD-05). It is display state, apart
      * from the primary-measure declaration, and keeps every candidate adoptable. Saved now when nothing else runs,
-     * otherwise with the next save of the settings. */
+     * otherwise as soon as the running operation ends. */
     requestMetric(request:RequestedMetric|null){
       if(sameRequest(request,runtime.requestedMetric()))return Promise.resolve();
       requestedChoice=request;publish({});
-      if(state.busy||!state.data?.workspaceId)return Promise.resolve();
+      if(!state.data?.workspaceId)return Promise.resolve();
+      if(state.busy){requestDeferred=true;return Promise.resolve();}
       return exclusive("表示する指標を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);}).catch(()=>undefined);
     },
     /** Declares the primary measure (#257 RP-04), or removes the declaration with null; the server records the time. */

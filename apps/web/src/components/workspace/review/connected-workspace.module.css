@@ -61,3 +61,14 @@
 .stageConfirmation{margin:0 0 10px;max-width:640px}
 .intakeSaved{list-style:disc;margin:12px 0 0;padding-left:22px;font-size:13px}.intakeSaved li{margin:6px 0;overflow-wrap:anywhere}button.importIssues{font:inherit;font-size:14px;background:none;border:0;padding:0 4px;cursor:pointer;white-space:nowrap}
 .setupStatements{display:flex;flex-direction:column;gap:2px}.setupStatements label{display:flex;flex-direction:row;align-items:center;gap:6px;margin:0;font-size:inherit}
+/* 重ねる染色 (#317 D5): which stains the colour merge shows, display only. */
+.overlayPick{position:relative;display:inline-block}
+.overlayPick>summary{list-style:none;cursor:pointer;font-size:12px;line-height:17px;padding:4px 7px;border:1px solid #c9d1dc;border-radius:6px;background:#fff;font-variant-numeric:tabular-nums}
+.overlayPick>summary::-webkit-details-marker{display:none}
+.overlayPick>summary::after{content:" ▾"}
+.overlayPick fieldset{position:absolute;z-index:20;top:calc(100% + 4px);left:0;display:grid;gap:6px;min-width:180px;margin:0;padding:10px 12px;border:1px solid #c9d1dc;border-radius:8px;background:#fff;box-shadow:0 6px 18px #0002}
+.overlayPick legend{float:left;width:100%;padding:0;font-weight:600;font-size:13px}
+.overlayPick label{display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
+.overlayPick small{color:#5b6573;font-size:12px;white-space:normal}
+.overlaySwatch{display:inline-block;width:10px;height:10px;border-radius:2px}
+@media(max-width:600px){.overlayPick fieldset{left:auto;right:0}}
