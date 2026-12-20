@@ -91,7 +91,7 @@ not sent; 「解析案を作る」 asks for a proposal from the images alone. A 
 input, and reopening a workspace shows its messages again.
 
 Each answer reads conclusion first ([#317](https://github.com/genellect/cytellect/issues/317) B4): the request, its
-state, the answer's first paragraph (the conclusion; prompt `2026-12-18.1` writes it in one or two sentences), the target
+state, the answer's first paragraph (the conclusion; prompts `2026-12-18.1` and later write it in one or two sentences), the target
 fields, the confirmation below, the actions, and the other paragraphs folded under 「詳細」. Only paragraphs (lines)
 decide the order; the text is never interpreted. The selected field's facts above the conversation are folded into one
 line (「視野：A01 · 核染色：Hoechst」). While a request is sent, it is listed with 「状態：送信中 · n 秒」, counted on this
@@ -108,8 +108,10 @@ saves and applies the settings) or under an answer with run and group suggestion
 saves only). While shown under an answer, it replaces that answer's target line, 「割付の案」, 「核染色に … を指定」
 and its apply or run button, and the card above the image is not repeated. The stain is saved as 染色対応 saves it and
 the design as the experiment table's 「案を適用」 does (runs named by the folders, no date invented); once saved, nothing
-is left to confirm and the card is gone. A design with three or more suggested groups, or suggestions that place no field,
-are left to the experiment table.
+is left to confirm and the card is gone. The AI leaves the control group and the two declarations (independent runs,
+comparable acquisition) to this confirmation: from prompt `2026-12-20.1` it never asks about them, in its choices or its
+text (requirement L01). A design with three or more suggested groups, or suggestions that place no field, are left to
+the experiment table.
 
 An empty workspace opens on adding images ([#284](https://github.com/genellect/cytellect/issues/284) W5): a panel on
 the workspace's own light surface (never an empty dark image stage, which reads as an image that failed to load)

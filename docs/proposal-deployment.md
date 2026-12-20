@@ -397,6 +397,30 @@ updated client working by setting `CYTELLECT_DISCUSSION_PROMPT_VERSION=2026-11-1
 1.1.0 and the earlier, longer discussions. `doctor --proposal-version` checks the discussion route with the version and
 context the client sends.
 
+D2 of the [fast-intuitive analysis plan](drafts/fast-intuitive-analysis/plan.md) (§13.4) adds analysis-proposal prompt
+`2026-12-20.1`: the text of `2026-12-18.1` plus one rule, that the control group and the two declarations (the runs
+were done independently; acquisition and pixel conditions can be compared between the groups) belong to the screen's
+confirmation, so the model never asks about them, in choices or in the answer's text, whether or not they are set. The
+schema and the context (1.3.0) are the same; the context does not say whether they are set. The client's default
+(`PROPOSAL_PROMPT_VERSION`) becomes `2026-12-20.1`. Unlike W7 and #317, the Worker change and the client change ship in
+one pull request with the screen changes (owner decision, 2026-12-20), and nothing is deployed before the merge. After
+the merge, in this order:
+
+1. Deploy the Worker from `main` right away ([Deploy and verify](#deploy-and-verify-without-paid-requests); permission
+   to merge covers it), record it below, and check it with `doctor --proposal-version` from the merged commit.
+2. Start the release workflows again from Actions: **Prepare Windows release** with `automatic`, and **Windows Store
+   release** ([automatic EXE distribution](release-signing.md#exe-の自動配布), [Store submission](windows-msix.md#main-から提出する)).
+
+Until step 1, the automatic EXE release and the Store submission that the merge starts stop at their prompt check:
+`doctor --proposal-version --packaged-client` sends `2026-12-20.1` to the production Worker, which answers
+`prompt_version_unsupported`, so no client that sends the new version is packaged. The scheduled runs do not rebuild a
+candidate that failed, so step 2 is needed. A source checkout or a Docker build of the merged `main` also gets
+`prompt_version_unsupported` for every proposal until step 1; an operator can set
+`CYTELLECT_PROPOSAL_PROMPT_VERSION=2026-12-18.1` meanwhile (the local API still sends context 1.3.0 for it). The text of
+`2026-12-18.1` is unchanged (a test keeps its digest): clients already distributed keep sending it, get the same answers
+as before, and may still ask which group is the control. The discussion prompt does not change. The new text has not
+been evaluated on public cases: that is a paid evaluation and needs the owner's permission.
+
 ### Required prompt-version check before distribution
 
 Run `uv run python scripts/dev.py doctor --proposal-version` from the exact client commit to distribute, with `CYTELLECT_PROPOSAL_URL` and an operator-issued device token (`CYTELLECT_PROPOSAL_TOKEN` or `CYTELLECT_PROPOSAL_TOKEN_FILE`) configured privately. The proposal/discussion prompt overrides in that environment are checked too. Compose inherits the installed package's prompt defaults instead of pinning another version in YAML. For Windows distribution add `--packaged-client`: it checks the compiled prompt defaults and refuses a preflight URL different from `cloud_account.DEFAULT_CLOUD_URL`, the connection bundled in the client. This mode checks only the AI service; it does not run normal doctor checks or contact/start the GPU. It sends validated public protocol sentinels **without Idempotency-Key**. Only HTTP 400 `request_id_required` passes: version and provider selection happened, but request admission, usage count, reservation and model calls did not. Unsupported versions, invalid context, unavailable service, authentication failures and unexpected successes fail closed. There is no retry or fallback.
