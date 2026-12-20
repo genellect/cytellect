@@ -43,7 +43,9 @@
 .requestedHead{display:flex;justify-content:flex-end;padding:4px 6px 0}
 .requestedHead button{font-size:12px;border:1px solid #c9d1dc;background:#fff;border-radius:12px;padding:2px 9px;cursor:pointer}
 .requestedTable table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-.requestedTable th{position:sticky;top:0;background:#fff;text-align:left;font-weight:600;border-bottom:1px solid #dfe3e8}
+.requestedTable th{position:sticky;top:0;background:#fff;text-align:left;font-weight:600;border-bottom:1px solid #dfe3e8;white-space:normal;vertical-align:bottom}
+.requestedTable td{white-space:nowrap}
+.paneTable .requestedTable th,.paneTable .requestedTable td{padding:4px 6px}
 .requestedTable td:last-child,.requestedTable th:last-child{text-align:right}
 .requestedTable tbody tr{cursor:pointer}
 .requestedTable tbody tr:hover{background:#f3f6fa}

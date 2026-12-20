@@ -204,7 +204,10 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const nuclearResult=target==="nuclei"&&!historicResult&&!candidate&&field?r.currentResult(field.id,"nuclei"):undefined;
   // The measure asked for (#317 B6, GD-04): a value of each nucleus is read from the nucleus table of the nuclei and
   // nucleoli on screen, candidates included, when the image shows nuclei or their nucleoplasm (numbered by nucleus).
-  const requested=r.requestedMetric();
+  // A demo scene opens on the measure its opening comparison reads, until the visitor asks for another (D1, display only):
+  // only a value of each nucleus, which the opening images of nuclei can show (not the count of a field, nor a nucleolus's).
+  const sceneRequest=demo&&showcase.scene?.requested&&nucleusMeasure(showcase.scene.requested)?showcase.scene.requested:null;
+  const requested=r.requestedMetric()??sceneRequest;
   // The measure asked for is the one the workspace reads: the statistics and the next step compare it (#317 B6).
   const requestKey=JSON.stringify(requested);
   useEffect(()=>{if(!requested)return;explicitMetric.current=true;setMetric(requested.metric);if(requested.channel_id)setChannel(requested.channel_id);},[requestKey]);// eslint-disable-line react-hooks/exhaustive-deps -- the request decides, by its content

@@ -205,6 +205,14 @@ fields are judged again by the same rule, once per click and only when the decis
 The measure the researcher asked for (an AI proposal applied or run, or a measure chosen; [#317](https://github.com/genellect/cytellect/issues/317) B6,
 `requested_metric` in the analysis settings) is display state apart from the primary-measure declaration: saving it
 changes no detection or measurement, so candidates stay adoptable. Its column leads the table (the nucleus table for a
-value of each nucleus, also for candidates), the selected and the pointed nucleus show its value beside them, side by
-side each group's nuclei are dots on one range, and the next step compares it. No intensity colour scale is drawn on the
+value of each nucleus, also for candidates), every nucleus with a value shows it on the image (the selected and the
+pointed nucleus with their number too), side by side each group's nuclei are dots on one range, and the next step
+compares it. A value whose text would overlap another is omitted until the image is magnified, and the number shown is
+capped by the displayed size of the image; the selected and the pointed nucleus are always shown, and the toolbar says
+when values are omitted ("n/N 核") beside the 値 toggle, which starts on. Values of each nucleus are placed at the
+nuclei of the same run (candidates or adopted), excluded nuclei are written apart, and the values take no click
+([#326](https://github.com/genellect/cytellect/pull/326) D1, owner decision 2026-12-20). Side by side, each pane's
+table lists the nucleus number and the requested measure beside its image, and 「すべての列」 opens the full table (D3,
+option B). The colour merge shows, by default, the nuclear stain and the stains the requested measure reads; a
+display-only choice beside 重ねて表示 changes which stains are merged (D5). No intensity colour scale is drawn on the
 image (owner decision 2026-11-11).

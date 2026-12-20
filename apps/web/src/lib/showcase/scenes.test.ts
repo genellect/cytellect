@@ -25,4 +25,19 @@ describe("demo scenes", () => {
     expect(kept.channel).toBe("eu5");
     expect(dropped.channel).toBeUndefined();
   });
+  it("keeps the opening measure only as a measure a result can have (D1)", () => {
+    const scene = (id: string, requested: unknown) => ({id, label: id, workspaceId: id, ...dataset, requested});
+    const [summary, stain, stainless, unknownRegion, positive] = validScenes({version: 1, scenes: [
+      scene("a", {metric: "nucleolar_eccentricity", region: "nucleoplasm", channel: null}),
+      scene("b", {metric: "mean", region: "nucleoli", channel: "eu5"}),
+      scene("c", {metric: "mean", region: "nucleoli", channel: null}),
+      scene("d", {metric: "area_px", region: "<svg>", channel: null}),
+      scene("e", {metric: "positive_fraction:npm1", region: "nuclei", channel: "npm1"}),
+    ]});
+    expect(summary.requested).toEqual({version: "1.0.0", metric: "nucleolar_eccentricity", region_set_id: "nucleoplasm", channel_id: null});
+    expect(stain.requested).toEqual({version: "1.0.0", metric: "mean", region_set_id: "nucleoli", channel_id: "eu5"});
+    expect(stainless.requested).toBeUndefined();
+    expect(unknownRegion.requested).toBeUndefined();
+    expect(positive.requested).toBeUndefined();
+  });
 });

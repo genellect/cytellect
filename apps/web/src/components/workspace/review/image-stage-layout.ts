@@ -27,7 +27,7 @@ export function imageStageLayout(images: Array<{width:number;height:number}>, av
 /** Smallest readable measurement table beside an image (CSS px) and the rows kept below one. */
 export const PAIR_TABLE={sideWidth:260,rows:8,row:33,head:38,
   /** The narrow table of the requested measure (nucleus number and one value, #317 D3): always beside the image. */
-  narrowWidth:150};
+  narrowWidth:190};
 
 export type PairPlacement="side"|"below"|"none";
 /** Two groups side by side (requirements V-01, N-08). Both images use one scale, so the same channel is

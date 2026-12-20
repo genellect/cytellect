@@ -4,6 +4,8 @@ import {createWorkerEngine} from "./engine";
 import type {RuntimeConfig, ShowcaseNoticeCode} from "./protocol";
 import {SHOWCASE_NOTICE_CODES} from "./protocol";
 import {createShowcaseTransport, type RecordedExchange, type ShowcaseTransport} from "./transport";
+import {requestedMetric, type RequestedMetric} from "../workspace/requested-metric";
+import type {ReviewTarget} from "../workspace/review-preview";
 
 /** Loopback-only development forwarder (scripts/dev_showcase_backend.py); unset in every published build. */
 export const DEV_BACKEND = (() => {
@@ -112,9 +114,21 @@ export interface ShowcaseScene {id: string; label: string; workspaceId: string; 
   /** What visitors can ask of this scene's images, for a request the recordings do not cover. */
   assistantScope?: string;
   /** The channel the opening comparison measures; the images open on it (scenario.final_target sets the region). */
-  channel?: string}
+  channel?: string;
+  /** The measure the opening comparison reads: the images show it on every nucleus until the visitor asks for
+   * another (#317 B6, plan §13.3 D1). Display only; kept only where it is a measure a result can have. */
+  requested?: RequestedMetric}
 const validExamplesOf = (value: unknown): ProposalExample[] => Array.isArray(value) ? value.filter((item): item is ProposalExample =>
   !!item && typeof item.label === "string" && typeof item.instruction === "string" && !!item.instruction.trim()).slice(0, 8) : [];
+const OPENING_REGIONS: readonly ReviewTarget[] = ["nuclei", "nucleoli", "nucleoplasm", "cell"];
+/** A scene's opening measure, as the image screen requests one (requestedMetric); none for anything else. */
+function openingRequest(value: unknown): RequestedMetric | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const {metric, region, channel} = value as Record<string, unknown>;
+  if (typeof metric !== "string" || !/^[a-z0-9_]{1,64}$/.test(metric) || !OPENING_REGIONS.includes(region as ReviewTarget)) return undefined;
+  const stain = typeof channel === "string" && /^[\w.-]{1,64}$/.test(channel) ? channel : null;
+  return requestedMetric(metric, region as ReviewTarget, stain) ?? undefined;
+}
 export function validScenes(value: unknown): ShowcaseScene[] {
   const list = value && typeof value === "object" && Array.isArray((value as {scenes?: unknown}).scenes) ? (value as {scenes: unknown[]}).scenes : [];
   return list.flatMap(item => {
@@ -125,7 +139,8 @@ export function validScenes(value: unknown): ShowcaseScene[] {
     const workspaceId = typeof record.workspaceId === "string" ? record.workspaceId : "";
     const assistantScope = typeof record.assistantScope === "string" && record.assistantScope.trim() ? record.assistantScope.trim().slice(0, 400) : undefined;
     const channel = typeof record.channel === "string" && /^[\w.-]{1,64}$/.test(record.channel) ? record.channel : undefined;
-    return dataset && id && label && workspaceId ? [{id, label, workspaceId, dataset, examples: validExamplesOf(record.examples), ...(assistantScope ? {assistantScope} : {}), ...(channel ? {channel} : {})}] : [];
+    const requested = openingRequest(record.requested);
+    return dataset && id && label && workspaceId ? [{id, label, workspaceId, dataset, examples: validExamplesOf(record.examples), ...(assistantScope ? {assistantScope} : {}), ...(channel ? {channel} : {}), ...(requested ? {requested} : {})}] : [];
   });
 }
 /** One statistics calculation the demo tour recorded: what the side panel chooses for it (`snapshot/recorded-statistics.json`). */

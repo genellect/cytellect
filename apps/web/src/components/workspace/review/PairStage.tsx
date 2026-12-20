@@ -99,7 +99,9 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   // With a requested measure, each pane's table lists the nucleus number and that measure only, beside the image, so the
   // images stay large (#317 D3, option B); 「すべての列」 shows the full table, 「頼んだ指標だけ」 returns.
   const [fullTable,setFullTable]=useState(false);
-  const narrowTable=tables&&!!requested&&!fullTable&&colorBy==="outline";
+  // Only a measure the panes show per nucleus or per region gets the narrow table; a value of the field (the count) or of
+  // another region keeps the full table, which has something to list.
+  const narrowTable=tables&&!!requested&&(!!requested.nucleus||!!requested.first)&&!fullTable&&colorBy==="outline";
   useEffect(()=>{const node=body.current;if(!node)return;const observer=new ResizeObserver(entries=>{const {width,height}=entries[0].contentRect;setSize({width,height});});observer.observe(node);return()=>observer.disconnect();},[run?.id]);
   const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tables,stacked,narrowTable);
   useEffect(()=>{onDisplay?.(display);},[displayValue]);// eslint-disable-line react-hooks/exhaustive-deps

@@ -57,6 +57,11 @@
    "gateChannels": [
     "eu5"
    ],
+   "requested": {
+    "metric": "nucleolar_eccentricity",
+    "region": "nucleoplasm",
+    "channel": null
+   },
    "examples": [
     {
      "label": "核の 5-EU の分布",
@@ -294,6 +299,11 @@
    "gateChannels": [
     "eu5"
    ],
+   "requested": {
+    "metric": "nucleolar_eccentricity",
+    "region": "nucleoplasm",
+    "channel": null
+   },
    "examples": [
     {
      "label": "核の 5-EU の分布",
@@ -531,6 +541,11 @@
     "eu5"
    ],
    "channel": "eu5",
+   "requested": {
+    "metric": "mean",
+    "region": "nucleoli",
+    "channel": "eu5"
+   },
    "examples": [
     {
      "label": "核の 5-EU の分布",
@@ -758,6 +773,11 @@
    ],
    "target": "nuclei",
    "gateChannels": [],
+   "requested": {
+    "metric": "nucleus_count",
+    "region": "nuclei",
+    "channel": null
+   },
    "examples": [
     {
      "label": "核の数と面積の分布",
