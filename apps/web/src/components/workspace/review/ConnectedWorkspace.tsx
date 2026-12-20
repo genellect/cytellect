@@ -241,7 +241,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // requested measure reads; the researcher's choice stands until another measure is requested.
   const nucleolarMarker=r.settings.nucleolarDefinition.source!=="dapi_poor"?r.settings.nucleolarDefinition.marker||null:null;
   const [overlayChoice,setOverlayChoice]=useState<{key:string;ids:string[]}|null>(null);
-  const overlay=field?overlayChoice?.key===requestKey?overlayChoice.ids:overlayChannels(field,requested,nucleolarMarker):null;
+  // Only a measure the researcher asked for narrows the merge; a demo scene's opening measure keeps every stain (plan §13.5 D5).
+  const overlay=field?overlayChoice?.key===requestKey?overlayChoice.ids:overlayChannels(field,asked,nucleolarMarker):null;
   const overlayShown=field?compositeLayers(field,overlay).map(layer=>layer.channel):[];
   function chooseOverlay(id:string,on:boolean){const next=on?[...new Set([...overlayShown,id])]:overlayShown.filter(value=>value!==id);if(next.length)setOverlayChoice({key:requestKey,ids:next});}
   const transportAvailable=API_CONFIGURED||demo;

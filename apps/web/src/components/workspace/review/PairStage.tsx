@@ -100,12 +100,12 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   const body=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:0,height:0}),stacked=useNarrow();
   // With a requested measure, each pane's table lists the nucleus number and that measure only, beside the image, so the
   // images stay large (#317 D3, option B); 「すべての列」 shows the full table, 「頼んだ指標だけ」 returns.
-  // Null until the researcher chooses: the narrow table, except at a demo scene's opening (DM-03).
   const [fullChoice,setFullTable]=useState<boolean|null>(null);
-  const fullTable=fullChoice??!!requested?.opening;
+  const fullTable=fullChoice??false;
   // Only a measure the panes show per nucleus or per region gets the narrow table; a value of the field (the count) or of
   // another region keeps the full table, which has something to list.
-  const narrowable=tables&&!!requested&&(!!requested.nucleus||!!requested.first)&&colorBy==="outline";
+  // A demo scene's opening keeps the full nucleus table without the switch (DM-03), so the table keeps its rows.
+  const narrowable=tables&&!!requested&&!requested.opening&&(!!requested.nucleus||!!requested.first)&&colorBy==="outline";
   const narrowTable=narrowable&&!fullTable;
   useEffect(()=>{const node=body.current;if(!node)return;const observer=new ResizeObserver(entries=>{const {width,height}=entries[0].contentRect;setSize({width,height});});observer.observe(node);return()=>observer.disconnect();},[run?.id]);
   const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tables,stacked,narrowTable);
