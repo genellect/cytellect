@@ -74,6 +74,8 @@ interface Props {
    * sent (`messageVersion`): once the conversation holds the request's answer (a message not known then, or the resent
    * one rewritten), the answer is shown, not the waiting line, even before the sender has finished. */
   sending?: {text: string; message: string | null; known?: Readonly<Record<string, string>>} | null;
+  /** The adoption of the candidates the latest 「適用して実行」 made (#326 D4), shown under that answer as on the image. */
+  adoption?: ReactNode;
 }
 
 /** A message as recorded, to tell whether a resend has rewritten it: an answer that replaces an answer keeps its state
@@ -122,7 +124,7 @@ export const targetText = (targets: RunTargets) => `対象：${targetValue(targe
  * (decision 4).
  */
 export function AssistantPanel({field, messages, busy, demo, canApply, canTry, undoable, onApply, onResend, onUndo, onShowSettings, onPlace, onPropose,
-  answerOf = () => null, runTargets = () => null, canRun = () => false, onRun, onChoose, confirmationOf = () => [], onConfirm, confirmation = () => null, sending = null}: Props) {
+  answerOf = () => null, runTargets = () => null, canRun = () => false, onRun, onChoose, confirmationOf = () => [], onConfirm, confirmation = () => null, sending = null, adoption = null}: Props) {
   const nuclear = field?.channels.find(channel => channel.id === field.nuclearChannelId) ?? field?.channels.find(channel => channel.role === "nuclear");
   // The signed-in account's AI use at 8 割 of its monthly limit (CO-08); only a local installation has an account.
   const cloud = useCloudAccount(), allowance = demo ? null : aiAllowanceNotice(cloud?.account);
@@ -144,6 +146,7 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
       return;
     }
   }, [messages]);
+  const lastRun = messages.findLast(message => message.effect === "run")?.id;
   return <div className={styles.assistant}>
     {/* The facts stay one click away (#317 B4): the conversation comes first. */}
     {field && <details aria-label="選択した視野の情報" className={styles.assistantFacts}>
@@ -203,6 +206,7 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
             {resendable(message, reasons.some(reason => reason.kind === "service"), !!view, busy, demo, message.id === messages.at(-1)?.id) &&
               <button type="button" disabled={busy} onClick={() => onResend(message)}>再送</button>}
           </div>
+          {adoption && message.id === lastRun && <div className={styles.messageActions} role="group" aria-label="候補の採用">{adoption}</div>}
           {details.length > 0 && <details className={styles.messageDetails}><summary>詳細</summary>
             {details.map((line, index) => <p key={index}>{line}</p>)}
           </details>}

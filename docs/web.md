@@ -250,7 +250,12 @@ review route `/workspace-review` (the workspace without its session gate) redire
   独立性), pairing follows the declared layout, and nuclei without an established nucleolus are kept as missing
   under `unresolved-as-missing/1.0.0` and counted in the result's n. A request states exactly these
   declarations. While earlier work is missing, the result's place shows that one item in one line that opens its
-  screen (「実験：撮影条件 未確認 →」, 「画像：未測定 3 視野 →」). The statement covers both cases of S10: the same
+  screen (「実験：撮影条件 未確認 →」, 「画像：未採用の候補 3 視野 →」, 「画像：未測定 3 視野 →」). Candidates not yet
+  adopted are named apart from fields not yet measured, and first (requirement U05, genellect/cytellect#326 D4):
+  「未採用の候補 N 視野」 carries the run's adoption (「N 視野の候補を採用」, or the reason it cannot be adopted and
+  the next step), and 「必要な測定値を計算」 measures only the fields with neither a candidate nor a result, never
+  adopting candidates; while candidates can be adopted it waits for them, as measuring other fields first would change
+  what their run was made from. The statement covers both cases of S10: the same
   settings, or a calibrated pixel size for areas in µm² (sent as `calibrated-area`; otherwise `same-settings`). A
   workspace registered without a design has no place to declare them, so it keeps one confirmation in 統計 for its
   typed groups, units and acquisition (owner decision on genellect/cytellect#273, 2026-11-21). The demo shows no such line and no

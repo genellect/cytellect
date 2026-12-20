@@ -62,11 +62,11 @@ test("#257 SR-06: the chosen condition's own result opens in 統計 and グラ�
   // Decision 11 and SR-02: the candidates are not adopted yet. The result's place keeps the condition's name and names the
   // one piece of earlier work; there is no confirmation to tick, no figure and no request.
   await expect(card.getByRole("heading", {level: 3})).toContainText("面積");
-  await expect(card.getByRole("button", {name: "画像：未測定 1 視野", exact: true})).toBeVisible();
+  await expect(card.getByRole("button", {name: "画像：未採用の候補 1 視野", exact: true})).toBeVisible();
   await expect(panel.getByRole("checkbox", {name: /確認済み|欠測として残して計算する/})).toHaveCount(0);
   await expect(figure).toHaveCount(0);
   expect(described).toEqual([]);
-  await card.getByRole("button", {name: "画像：未測定 1 視野", exact: true}).click();
+  await card.getByRole("button", {name: "画像：未採用の候補 1 視野", exact: true}).click();
   await expect(modes.getByRole("button", {name: "画像", exact: true})).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", {name: "候補を採用", exact: true}).click();
   await expect(page.getByText("核 · 検出候補", {exact: true})).toHaveCount(0);
