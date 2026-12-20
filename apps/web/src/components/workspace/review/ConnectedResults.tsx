@@ -599,8 +599,11 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   const autoDescribed=useRef("");
   const autoEligible=resultMode&&shown&&!busy&&historyLoaded&&ready&&pending&&!available.current&&!!choiceKey&&recordedChoice(condition)
     &&(demo||operation==="distribution"||operation==="comparison"&&!!unit.trim());
-  // Once per choice and per set of measurements and settings: measuring again describes the choice again.
-  const autoKey=autoEligible?`${choiceKey}\n${identity}\n${requestIdentity}`:"";
+  // Once per choice and per set of measurements and settings: measuring again describes the choice again. The request
+  // identity leaves the declarations out, so whether the design determines the test is part of the key: a choice
+  // described before independence was declared is tested at once after it (#317 A5), and one tested before it was
+  // withdrawn is described at once, as a choice without a result is (D-5).
+  const autoKey=autoEligible?`${choiceKey}\n${identity}\n${requestIdentity}\n${testable?"tested":"described"}`:"";
   const autoNow=useRef(""),autoRun=useRef(()=>{});
   useLayoutEffect(()=>{autoNow.current=autoKey;autoRun.current=()=>void calculate(true);});
   // The effects that settle a choice (the analysis, the axis, the declared design) run in the same commit as the
