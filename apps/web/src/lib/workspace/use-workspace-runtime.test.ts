@@ -175,13 +175,15 @@ describe("functional workspace runtime",()=>{
     runtime.setSettings(value=>({...value,nuclearProbability:.8}));expect(runtime.candidateResult("f1","nuclei")).toBeUndefined();
     await expect(runtime.acceptCandidates("f1","nuclei")).rejects.toThrow("一致する候補");expect(adapter.selectRevision).not.toHaveBeenCalled();
   });
-  it("keeps a candidate when a save only declares the primary measure, and drops it on any other saved change",async()=>{
-    // #257 RP-04: the declaration leaves detection and measurement unchanged (as the server's same_detection_spec).
+  it("keeps a candidate when a save only declares the primary measure or sets the statistics, and drops it when detection changes",async()=>{
+    // #257 RP-04, #317 D4: the declaration and the statistics and figure conditions leave detection and measurement
+    // unchanged (as the server's same_detection_spec); a detection setting does not.
     const {runtime,adapter}=fixture();await runtime.load("w");runtime.setSettings(value=>({...value,nuclearProbability:.7}));await runtime.preview("f1","nuclei");
     await runtime.savePrimaryOutcome({version:"1.0.0",metric:"area_px",region_set_id:"nuclei",channel_id:null});
     expect((runtime.specification().spec as {primary_outcome?:unknown}|null)?.primary_outcome).toMatchObject({metric:"area_px"});expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("run1");
     await runtime.savePrimaryOutcome(null);expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("run1");
-    await runtime.saveResultDraft({figure:{metric:"area_px"}});expect(runtime.candidateResult("f1","nuclei")).toBeUndefined();
+    await runtime.saveResultDraft({figure:{metric:"area_px"},statistics:{metric:"area_px"}});expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("run1");
+    runtime.setSettings(value=>({...value,nuclearProbability:.6}));expect(runtime.candidateResult("f1","nuclei")).toBeUndefined();
     await expect(runtime.acceptCandidates("f1","nuclei")).rejects.toThrow("一致する候補");expect(adapter.selectRevision).not.toHaveBeenCalled();
   });
   it("recovers an earlier version's run after a reload only when the server reports its specification current",async()=>{
