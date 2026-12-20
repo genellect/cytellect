@@ -98,6 +98,23 @@ jobs:
         env:
           CYTELLECT_GITLEAKS_TEST_CACHE: /tmp/cytellect-security-tools
         run: uv run pytest tests/test_scan_secrets.py
+      # Every pull request and main push, whatever changed: a version locked earlier can be reported
+      # malicious later. dependency-scan.yml repeats the scan weekly on main.
+      - name: Scan locked dependencies for reported malicious packages with pinned OSV-Scanner
+        id: dependencies
+        run: uv run python scripts/scan_dependencies.py --repo . --cache-dir /tmp/cytellect-security-tools --output /tmp/cytellect-compliance/dependencies.json
+      - name: Retain aggregate dependency scan receipt only
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: dependency-scan-summary
+          path: /tmp/cytellect-compliance/dependencies.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Verify dependency scanner boundaries with the pinned tool
+        env:
+          CYTELLECT_OSV_TEST_CACHE: /tmp/cytellect-security-tools
+        run: uv run pytest tests/test_scan_dependencies.py
       - name: Audit Python dependencies and emit CycloneDX SBOM
         if: needs.changes.outputs.python == 'true'
         run: |

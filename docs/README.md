@@ -44,7 +44,7 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 - [論文の図：目的の再検討と実装案](drafts/publication-figures/plan.md)：保存した比較から、代表画像・定量・統計の注釈・凡例がそろった図を既定で出す計画。本番とデモを同じ部品で変える。2026-11-19 にオーナーが承認し、実装中
 - [LP の刷新：実装方針と実装](drafts/lp-renewal/implementation.md)：2026-11-13 に承認された実装方針と、今のページを土台にページ全体を作り替えた実装（タブと 3D の空間、実写）。オーナーの判定待ち
 - [費用の制限と可視化：現状・要件・設計（案）](drafts/cost-controls/plan.md)：2026-12-19 にオーナーが方針を承認。実装はまだ
-- [悪性パッケージの遮断と検出：開発案（案）](drafts/supply-chain-scanning/plan.md)：デメリットのない対策（OSV による悪性パッケージの照合、CI の認証情報とツールの照合）を先に入れ、3 日の待機期間とセキュリティ修正の除外、Windows の成果物の走査へ進める。オーナーの承認待ち
+- [悪性パッケージの遮断と検出：開発案（案）](drafts/supply-chain-scanning/plan.md)：デメリットのない対策（OSV による悪性パッケージの照合、CI の認証情報とツールの照合）を先に入れ、3 日の待機期間とセキュリティ修正の除外、Windows の成果物の走査へ進める。悪性パッケージの照合は実装済み（genellect/cytellect#323）。計画はオーナーの承認待ち
 - [クラウド開発環境：実装計画（案）](drafts/cloud-development/plan.md)：オーナーの承認待ち
 - [本番構成での動作確認と研究者 UX 評価：実施計画（案）](drafts/cloud-development/verification.md)：オーナーの承認待ち
 - [エージェントによる画面の評価：2026-10-27](drafts/cloud-development/agent-evaluation-2026-10-27.md)：研究者による評価ではない

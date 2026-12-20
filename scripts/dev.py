@@ -346,6 +346,8 @@ def audit(args: argparse.Namespace) -> None:
     run(("pnpm", "audit", "--prod", "--audit-level", "high"))
     run(("uv", "run", "python", "scripts/scan_secrets.py", "--repo", ".", "--cache-dir", str(cache),
          "--output", str(out / "secrets.json")))
+    run(("uv", "run", "python", "scripts/scan_dependencies.py", "--repo", ".", "--cache-dir", str(cache),
+         "--output", str(out / "dependencies.json")))
     print(f"Audit reports: {out}")
 
 
@@ -1128,7 +1130,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=changed)
     p = sub.add_parser("contracts", help="Regenerate OpenAPI, default recipe and TypeScript contracts")
     p.set_defaults(func=contracts)
-    p = sub.add_parser("audit", help="Dependency inventory, vulnerability audits and full-history secret scan")
+    p = sub.add_parser("audit", help="Dependency inventory, vulnerability audits, malicious-package scan and full-history secret scan")
     p.add_argument("--out", type=Path, metavar="DIR", help="Report directory outside the checkout (default: temp)")
     p.set_defaults(func=audit)
     p = sub.add_parser("doctor", help="Report whether tools, Fiji, the cloud GPU and proposals are ready")
