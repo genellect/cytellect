@@ -1,4 +1,5 @@
 "use client";
+import {useEffect,useRef} from "react";
 import type {RequestedValues} from "./RequestedStrip";
 import styles from "./pair-stage.module.css";
 
@@ -8,12 +9,15 @@ import styles from "./pair-stage.module.css";
 export function RequestedTable({label,values,selected,onSelect,onExpand,empty}:{label:string;values:RequestedValues|undefined;selected?:number;
   onSelect:(id:number)=>void;onExpand:()=>void;empty:string}){
   const rows=values?[...values].sort((a,b)=>a[0]-b[0]):[];
+  // The selected row stays in view, as in the full table (an image click selects a nucleus far down the list).
+  const body=useRef<HTMLTableSectionElement>(null);
+  useEffect(()=>{if(selected!==undefined)body.current?.querySelector("tr[aria-selected=true]")?.scrollIntoView({block:"nearest"});},[selected]);
   return <div className={styles.requestedTable}>
     <div className={styles.requestedHead}><button type="button" onClick={onExpand} title="ほかの測定値の列も表示します">すべての列</button></div>
     {rows.length?<table aria-label={label}>
       <thead><tr><th scope="col">核</th><th scope="col">{label}</th></tr></thead>
-      <tbody>{rows.map(([id,value])=><tr key={id} data-excluded={value.excluded} aria-selected={id===selected} data-selected={id===selected} onClick={()=>onSelect(id)}>
-        <td>{id}</td><td>{value.text}{value.excluded?<span className={styles.excludedMark}>（除外）</span>:null}</td></tr>)}</tbody>
+      <tbody ref={body}>{rows.map(([id,value])=><tr key={id} data-excluded={value.excluded} aria-selected={id===selected} data-selected={id===selected} onClick={()=>onSelect(id)}>
+        <td><button type="button" onClick={event=>{event.stopPropagation();onSelect(id);}}>{id}</button></td><td>{value.text}{value.excluded?<span className={styles.excludedMark}>（除外）</span>:null}</td></tr>)}</tbody>
     </table>:<p className={styles.tableEmpty}>{empty}</p>}
   </div>;
 }

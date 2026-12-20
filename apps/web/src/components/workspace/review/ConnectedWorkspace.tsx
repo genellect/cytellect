@@ -653,7 +653,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
       return [row.region_id,{value,text:value===null?"—":shownRegionValue(value),excluded:excluded.has(row.region_id)}];}));
   }
   const requestFirst=requested&&!nucleusMeasure(requested)&&requested.region_set_id===target&&(!requested.channel_id||requested.channel_id===actualChannel)?regionColumn(requested.metric):null;
-  const pairRequest=requested&&requestName?{request:requested,label:requestName,base:requestLabel(requested,stainName),nucleus:nucleusRequest,first:requestFirst,values:requestedValues,candidates:candidateValues,revisions:tableRevisions}:undefined;
+  // The scene's own opening measure keeps the full nucleus table (DM-03: the opening shows every value of each nucleus).
+  const pairRequest=requested&&requestName?{request:requested,label:requestName,opening:!!sceneRequest&&!r.requestedMetric(),base:requestLabel(requested,stainName),nucleus:nucleusRequest,first:requestFirst,values:requestedValues,candidates:candidateValues,revisions:tableRevisions}:undefined;
   useEffect(()=>{showFields(JSON.parse(shownKey) as string[]);},[showFields,shownKey]);
   // The selected field decides what the pair shows (V-02): its run, in its group's pane. Choosing a run
   // selects that run's first field; selecting a field (the list, a pane, a figure's source) shows its run.

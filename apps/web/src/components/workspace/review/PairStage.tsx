@@ -46,7 +46,9 @@ interface Props {
  * of the nuclei and nucleoli on screen (`revisions`, candidates included); otherwise the region table's `first` column. */
 export interface PairRequest {request:RequestedMetric;label:string;
   /** The measure's name without 「（候補）」: each pane names its own values candidates (#317 B6). */
-  base?:string;nucleus:boolean;first:ReturnType<typeof regionColumn>;
+  base?:string;
+  /** The demo scene's opening measure, which keeps the full nucleus table (DM-03). */
+  opening?:boolean;nucleus:boolean;first:ReturnType<typeof regionColumn>;
   values:(fieldId:string)=>RequestedValues|undefined;candidates?:(fieldId:string)=>RequestedValues|undefined;revisions:(fieldId:string)=>{nuclearRevision:string;nucleolarRevision?:string;adoption?:string}|undefined}
 
 /** Runs in which at least one group has a field, in the design's order. */
@@ -98,10 +100,13 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   const body=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:0,height:0}),stacked=useNarrow();
   // With a requested measure, each pane's table lists the nucleus number and that measure only, beside the image, so the
   // images stay large (#317 D3, option B); 「すべての列」 shows the full table, 「頼んだ指標だけ」 returns.
-  const [fullTable,setFullTable]=useState(false);
+  // Null until the researcher chooses: the narrow table, except at a demo scene's opening (DM-03).
+  const [fullChoice,setFullTable]=useState<boolean|null>(null);
+  const fullTable=fullChoice??!!requested?.opening;
   // Only a measure the panes show per nucleus or per region gets the narrow table; a value of the field (the count) or of
   // another region keeps the full table, which has something to list.
-  const narrowTable=tables&&!!requested&&(!!requested.nucleus||!!requested.first)&&!fullTable&&colorBy==="outline";
+  const narrowable=tables&&!!requested&&(!!requested.nucleus||!!requested.first)&&colorBy==="outline";
+  const narrowTable=narrowable&&!fullTable;
   useEffect(()=>{const node=body.current;if(!node)return;const observer=new ResizeObserver(entries=>{const {width,height}=entries[0].contentRect;setSize({width,height});});observer.observe(node);return()=>observer.disconnect();},[run?.id]);
   const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tables,stacked,narrowTable);
   useEffect(()=>{onDisplay?.(display);},[displayValue]);// eslint-disable-line react-hooks/exhaustive-deps
@@ -177,7 +182,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           {/* The next step sits once, beside the last group's table: on its summary line when the nucleus table is shown. */}
           <TableHeading heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows)} next={index===panes.length-1&&!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity"))?next:null}>
             {colorBy==="outline"&&nuclear&&<div className={styles.tableViews} role="group" aria-label={`${pane.group.label} の表の切り替え`}><button aria-pressed={!nucleusView} onClick={()=>setNucleusView(false)}>このチャンネル</button><button aria-pressed={nucleusView} onClick={()=>setNucleusView(true)}>核ごとの表</button></div>}
-            {requested&&colorBy==="outline"&&<div className={styles.tableViews}><button type="button" onClick={()=>setFullTable(false)} title="頼んだ指標の列だけにして、画像を大きくします">頼んだ指標だけ</button></div>}
+            {narrowable&&<div className={styles.tableViews}><button type="button" onClick={()=>setFullTable(false)} title="頼んだ指標の列だけにして、画像を大きくします">頼んだ指標だけ</button></div>}
           </TableHeading>
           {colorBy==="compartments"?partition?.(field)
           :<>
