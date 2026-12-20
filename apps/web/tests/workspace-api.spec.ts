@@ -172,7 +172,7 @@ test("without a declared design, the typed groups and units are confirmed in 統
   expect(fixture.unexpected).toEqual([]);
 });
 
-test("a preview queued before 測定 does not run after the measurement",async({page,context})=>{
+for(const outcome of ["succeeds","fails"] as const)test(`a preview queued before 測定 ${outcome==="succeeds"?"does not run after the measurement":"still runs when the measurement fails"}`,async({page,context})=>{
   const fixture=await savedWorkspace(context,page);
   // The run endpoints, as the API answers them: a run of the one field that finishes at once.
   const purposes:string[]=[];let run:Record<string,unknown>|null=null;
@@ -182,6 +182,9 @@ test("a preview queued before 測定 does not run after the measurement",async({
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
     if(path.endsWith("/runs")&&method==="POST"){const body=req.postDataJSON();purposes.push(body.purpose);
+      // A measurement whose step fails, as the API records it (the run ends failed, with the step's error code).
+      if(outcome==="fails"&&body.purpose==="measurement"){run={id:"run1",workspace_id:"w",spec_version:body.spec_version,target:"nuclei",state:"failed",created:2,updated:2,
+        steps:[{field_id:"f1",target:"nuclei",state:"failed",revision_id:null,job_id:"job1",recipe:null,error:"analysis_run_settings_invalid"}]};return json(run,202);}
       run={id:"run1",workspace_id:"w",spec_version:body.spec_version,target:"nuclei",state:"succeeded",created:2,updated:2,
         steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"r1",job_id:"job1",recipe:{id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:"c1",nuclear_role_source:"recorded_stain"},error:null}]};
       return json(run,202);}
@@ -198,6 +201,12 @@ test("a preview queued before 測定 does not run after the measurement",async({
   await page.getByRole("combobox",{name:"背景補正",exact:true}).selectOption("automatic");
   await page.getByRole("button",{name:"測定",exact:true}).click();
   await expect.poll(()=>purposes).toContain("measurement");
+  if(outcome==="fails"){
+    // The changed setting is still previewed: the queued preview starts once the failed measurement is over.
+    await expect.poll(()=>purposes).toEqual(["measurement","preview"]);
+    expect(fixture.unexpected).toEqual([]);
+    return;
+  }
   await expect.poll(()=>(run as {state?:string}|null)?.state).toBe("adopted");
   // Longer than the preview's delay: the measurement replaced the queued preview, so none starts now.
   await page.waitForTimeout(1500);
