@@ -32,7 +32,7 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 - [ロードマップ](roadmap.md)：現在の提供状況と今後の計画
 - [解析機能の概要（2026 年 10 月）](implementation-overview.ja.md)
 - [解析モデルの選定と発展方針](segmentation-models.ja.md)：採用モデル、3D・細胞内構造への展開、SaaS の設計方針
-- [解析基盤の費用と制約](hosting-costs.ja.md)
+- [費用と上限の一覧](hosting-costs.ja.md)：費用が出るサービス、無料の範囲、上限、当面の枠。2026-10-03 の構成の比較は経緯として残す
 - [要件](requirements.md)（英語）
 - [研究者の作業の流れと改善の進め方](research-workflow.md)（英語）
 - [研究パラメータの拡張計画](drafts/research-measurements/plan.md)：設計レビューを反映した共通測定・層別・受入・並行作業の計画。4 方針は採用済み、具体的な契約は M0 で確定
@@ -43,6 +43,7 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 - [核・核小体の測定と比較：実装案（練り直し）](drafts/nucleolar-measurement/implementation.md)：genellect/cytellect#257 の実装案。最初の実装（genellect/cytellect#258）の却下を受けて、画面の案・公開実画像での検証・PR の分け方を決め直した。判断の必要な点は 2026-11-21 に決定済みで、次は画面の案。[独立レビューの記録](drafts/nucleolar-measurement/review-pr258.md)
 - [論文の図：目的の再検討と実装案](drafts/publication-figures/plan.md)：保存した比較から、代表画像・定量・統計の注釈・凡例がそろった図を既定で出す計画。本番とデモを同じ部品で変える。2026-11-19 にオーナーが承認し、実装中
 - [LP の刷新：実装方針と実装](drafts/lp-renewal/implementation.md)：2026-11-13 に承認された実装方針と、今のページを土台にページ全体を作り替えた実装（タブと 3D の空間、実写）。オーナーの判定待ち
+- [費用の制限と可視化：現状・要件・設計（案）](drafts/cost-controls/plan.md)：2026-12-19 にオーナーが方針を承認。実装はまだ
 - [クラウド開発環境：実装計画（案）](drafts/cloud-development/plan.md)：オーナーの承認待ち
 - [本番構成での動作確認と研究者 UX 評価：実施計画（案）](drafts/cloud-development/verification.md)：オーナーの承認待ち
 - [エージェントによる画面の評価：2026-10-27](drafts/cloud-development/agent-evaluation-2026-10-27.md)：研究者による評価ではない

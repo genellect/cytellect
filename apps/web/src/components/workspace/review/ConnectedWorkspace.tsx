@@ -13,7 +13,8 @@ import {NucleolarStressList} from "./NucleolarStressList";
 import {rowVariants,type ThemeRow} from "@/lib/workspace/research-themes";
 import {primaryOutcome,samePrimary,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
 import type {ChannelAssignment,CompartmentSummaryFile,CompartmentSummaryRow,MeasurementRow,GfpGateResult,Recipe,SavedResult,RevisionRecord} from "@/lib/workspace/api-adapter";
-import {API_CONFIGURED,ApiError,errorCodeMessage,errorMessage,request} from "@/lib/api";
+import {AI_LIMIT_CODES,API_CONFIGURED,ApiError,errorCodeMessage,errorMessage,request} from "@/lib/api";
+import {afterAiRequest} from "@/lib/cloud-account";
 import {activateShowcase,closestExample,isShowcaseNotice,loadShowcaseExtras,type ProposalExample,type RecordedStatistic,type ShowcaseDataset,type ShowcaseScene} from "@/lib/showcase";
 import {droppedFiles} from "@/lib/workspace/dropped-files";
 import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
@@ -114,7 +115,7 @@ function WorkspaceRoute(){
 }
 
 function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoStep}){
-  const aiAccess=useAi();
+  const aiAccess=useAi(),cloud=useCloudAccount();
   // Experiment design (requirements E-01–E-08): saving never runs or changes analyses.
   const experiment=r.experiment();
   // Listed by group, run and name, whatever order the images were chosen or registered in (GD-07, #317 B10).
@@ -178,6 +179,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const [instruction,setInstruction]=useState(""),[assignments,setAssignments]=useState(false),[editing,setEditing]=useState(false),[search,setSearch]=useState(""),[returnMode,setReturnMode]=useState<Mode|null>(null);
   useEffect(()=>{if(composer.current)fitComposer(composer.current);},[instruction]);
   const sourceReturn=useRef<{mode:Mode;field:string;channel:string;target:ReviewTarget;metric:string;region:number|undefined;historical:Historical|null}|null>(null);
+  // The notice of a stopped AI (a limit or the operator's check), as shown above: it is closed, not reloaded.
+  const [aiStopped,setAiStopped]=useState("");
   const [localError,setLocalError]=useState(""),[viewport,setViewport]=useState<Record<string,ReviewImageViewport|null>>({});
   // While the local service is unreachable, its session ended or the origin is wrong, ConnectionNotice speaks instead (#284 W9).
   const connected=useLocalConnection()==="connected";
@@ -443,7 +446,8 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
     const known=new Set(r.messages.map(item=>item.id));
     const kept=()=>{if(r.getSnapshot().messages.some(item=>!known.has(item.id)||item.id===message))setInstruction(current=>current===value?"":current);};
     setSending({text:value,message:message??null});
-    await act(()=>r.requestProposal(value,field?.id,retry,message).then(kept).catch(error=>{
+    // The account view follows the request, so the AI panel's allowance line is current (CO-08).
+    await act(()=>afterAiRequest(r.requestProposal(value,field?.id,retry,message),cloud).then(kept).catch(error=>{
       if(error instanceof ApiError&&error.code==="proposal_explicit_retry_required"){r.dismissError();setRetryPending({value,message,retry:true,answered:false});return;}
       kept();
       // A request the API recorded as failed says why under its own message, with 「再送」; the banner above is for
@@ -452,7 +456,9 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
       // Only when this attempt is what the message records (its reasons name this error): an attempt that never
       // reached the API leaves an earlier failure under the message, and is reported above.
       const codes=error instanceof ApiError?[error.code,...(error.reasons??[])]:[];
-      if(recorded?.state==="failed"&&recorded.reasons.some(reason=>codes.includes(reason))){r.dismissError();return;}
+      // A stopped AI (a limit or the operator's check) also says, above, why and when it resumes (docs/drafts/cost-controls/plan.md, section 6.4).
+      if(recorded?.state==="failed"&&recorded.reasons.some(reason=>codes.includes(reason))&&!(error instanceof ApiError&&AI_LIMIT_CODES.has(error.code))){r.dismissError();return;}
+      if(error instanceof ApiError&&AI_LIMIT_CODES.has(error.code))setAiStopped(errorMessage(error));
       throw error;})).finally(()=>setSending(null));
   }
   // The message whose settings were applied offers the undo, also when a field then failed (the failure is reported after).
@@ -765,7 +771,7 @@ await act(()=>r.run(target,range==="selected"?field?.id:undefined));}
       {demo&&showcase.scene&&<SceneIntro intro={intro} dataset={showcase.dataset}/>}
       <CloudNotices/>
       <ConnectionNotice onReconnected={()=>void act(()=>r.reconnected())}/>
-      {(r.error||localError)&&connected&&(isShowcaseNotice(localError||r.error)?<div className={`${styles.error} ${showcaseStyles.notice}`} role="status">{localError||r.error}<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button></div>:<div className={styles.error} role="alert">{localError||r.error}{((localError||r.error)===NUCLEAR_STAIN_REQUIRED||(localError||r.error).includes(NUCLEAR_STAIN_MISSING))&&<button disabled={busy} onClick={()=>{r.dismissError();setLocalError("");showSettings();}}>設定</button>}<button aria-label="保存状態を再読み込み" disabled={busy} onClick={()=>void act(()=>r.reload())}>再読み込み</button></div>)}
+      {(r.error||localError)&&connected&&(isShowcaseNotice(localError||r.error)?<div className={`${styles.error} ${showcaseStyles.notice}`} role="status">{localError||r.error}<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button></div>:<div className={styles.error} role="alert">{localError||r.error}{((localError||r.error)===NUCLEAR_STAIN_REQUIRED||(localError||r.error).includes(NUCLEAR_STAIN_MISSING))&&<button disabled={busy} onClick={()=>{r.dismissError();setLocalError("");showSettings();}}>設定</button>}{(localError||r.error)===aiStopped?<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button>:<button aria-label="保存状態を再読み込み" disabled={busy} onClick={()=>void act(()=>r.reload())}>再読み込み</button>}</div>)}
       {/* One instance for both views: the first save switches to the experiment view (E-01). */}
       <section hidden={!setupShown} className={styles.imageWork}>{setupShown&&!demo&&intakeShown&&(intakeItems.length>0||intakeSaved||intakeNotes)&&intakeView}{setupShown&&setup}</section>
       <section hidden={mode!=="image"||setupShown} className={styles.imageWork}>

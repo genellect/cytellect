@@ -1,6 +1,6 @@
 import { afterEach,describe,expect,it,vi } from "vitest";
 import {readFileSync} from "node:fs";
-import { ApiError,errorCodeMessage,post,request } from "./api";
+import { ApiError,aiLimitMessage,errorCodeMessage,errorMessage,post,request } from "./api";
 afterEach(()=>vi.unstubAllGlobals());
 it("keeps a structured rejection code and its reason codes, without putting them in the message (#284 W2)",async()=>{
  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({detail:{code:"proposal_rejected",reasons:["proposal_shape_invalid",3]}}),{status:502})));
@@ -37,4 +37,29 @@ it("has a readable message for every proposal/discussion service failure (LP-04)
  expect([...codes].filter(code=>errorCodeMessage(code)===code)).toEqual([]);
  for(const code of codes)expect(errorCodeMessage(code),code).not.toMatch(/OpenAI|Anthropic/);
  expect(errorCodeMessage("proposal_provider_http_503")).not.toContain("OpenAI");
+});
+describe("AI limits (docs/drafts/cost-controls/plan.md §6.4)",()=>{
+ it("keeps when a limit lifts beside its code, and drops fields that are not what the API sends",async()=>{
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({detail:{code:"proposal_allowance_exhausted",resets_at:"2027-01-01T00:00:00.000Z",retry_after_seconds:-1}}),{status:429})));
+  const error=await post("/v1/probe",{}).catch((value:unknown)=>value) as ApiError;
+  expect([error.code,error.status,error.details]).toEqual(["proposal_allowance_exhausted",429,{resets_at:"2027-01-01T00:00:00.000Z"}]);
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({detail:{code:"proposal_rate_limited",retry_after_seconds:1260}}),{status:429})));
+  expect(((await post("/v1/probe",{}).catch((value:unknown)=>value)) as ApiError).details).toEqual({retry_after_seconds:1260});
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({detail:"proposal_quota_exhausted"}),{status:429})));
+  expect(await post("/v1/probe",{}).catch((value:unknown)=>value)).toEqual(new ApiError("proposal_quota_exhausted",429));
+ });
+ it("says whose limit it is, when it resumes, and that analysis on this PC continues",()=>{
+  const reset={resets_at:"2027-01-01T00:00:00.000Z"};
+  expect(aiLimitMessage("proposal_allowance_exhausted",reset,"UTC")).toMatch(/^この(端末|アカウント)の今月の AI（解析提案・考察）の利用枠を使い切りました。1月1日から再び使えます。このPCでの解析は続けて使えます。$/);
+  expect(aiLimitMessage("proposal_allowance_exhausted",{},"UTC")).toContain("来月から再び使えます。");
+  expect(aiLimitMessage("proposal_service_budget_exhausted",reset,"UTC")).toBe("今月は、サービス全体で AI（解析提案・考察）の利用が上限に達しました。1月1日から再び使えます。このPCでの解析は続けて使えます。");
+  expect(aiLimitMessage("proposal_service_budget_exhausted",{resets_at:"not a date"},"UTC")).toContain("来月から再び使えます。");
+  expect(aiLimitMessage("proposal_rate_limited",{retry_after_seconds:1260})).toBe("AI への依頼が短い時間に続いています。21 分後にもう一度送ってください。");
+  expect(aiLimitMessage("proposal_rate_limited",{retry_after_seconds:0})).toContain("1 分後に");
+  expect(aiLimitMessage("proposal_rate_limited")).toBe("AI への依頼が短い時間に続いています。しばらくしてからもう一度送ってください。");
+  // An older relay's 429, and the operator's check, keep their fixed sentences.
+  expect(errorMessage(new ApiError("proposal_quota_exhausted",429))).toBe("今月の AI（解析提案・考察）の利用上限に達しました。上限は毎月リセットされます。このPCでの解析は続けて使えます。");
+  expect(errorMessage(new ApiError("proposal_budget_reconciliation_required",503))).toBe("AI（解析提案・考察）は点検のため止まっています。このPCでの解析は続けて使えます。");
+  expect(errorMessage(new ApiError("proposal_rate_limited",429,[],{retry_after_seconds:60}))).toContain("1 分後に");
+ });
 });

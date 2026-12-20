@@ -3,13 +3,15 @@
 The proposal service is replaced by a stand-in; no model is called. The saved result comes from the
 minimal pixel fixture of test_region_comparison (synthetic numbers for wiring only).
 """
+import io
 import json
 import time
+import urllib.error
 
 import pytest
 from cytellect_analysis.common_statistics import analyze_region_comparison
 from cytellect_analysis.discussion_contracts import DISCUSSION_PROMPT_VERSION
-from cytellect_api import discussions
+from cytellect_api import discussions, proposals
 from cytellect_api.app import create_app
 from cytellect_api.config import Settings
 from cytellect_api.db import jobs, result_discussions
@@ -182,6 +184,21 @@ def test_service_failures_keep_their_codes_and_a_version_mismatch_is_refused(tmp
     assert response.status_code == 502 and response.json()["detail"] == "proposal_service_version_mismatch"
 
 
+
+def test_a_relay_limit_reaches_the_discussion_with_its_resume_date_and_is_unbilled(tmp_path, monkeypatch):
+    client, app = client_for(tmp_path)
+    job, store = saved_job(client, app)
+
+    def limited(settings, path, content, request_id=None):
+        raise ProposalServiceError(429, "proposal_service_budget_exhausted", may_have_charged=False,
+                                   extra={"resets_at": "2027-01-01T00:00:00.000Z"})
+
+    monkeypatch.setattr(discussions, "post_to_service", limited)
+    response = post(client, job)
+    assert response.status_code == 429
+    assert response.json()["detail"] == {"code": "proposal_service_budget_exhausted", "resets_at": "2027-01-01T00:00:00.000Z"}
+    assert store.rows(result_discussions)[0]["state"] == "unbilled"
+
 def test_known_pre_model_discussion_failure_does_not_require_a_paid_retry(tmp_path, monkeypatch):
     client, app = client_for(tmp_path)
     job, store = saved_job(client, app)
@@ -193,6 +210,24 @@ def test_known_pre_model_discussion_failure_does_not_require_a_paid_retry(tmp_pa
     monkeypatch.setattr(discussions, "post_to_service", lambda *args, **kwargs:
                         {"model": MODEL, "prompt_version": DISCUSSION_PROMPT_VERSION, "draft": DRAFT})
     assert post(client, job).status_code == 200
+
+
+def test_a_relay_refusal_before_any_model_call_does_not_require_a_paid_retry(tmp_path, monkeypatch):
+    client, app = client_for(tmp_path)
+    job, store = saved_job(client, app)
+    replies = iter([b'{"code": "budget_reconciliation_required", "billed": false}', b'{"code": "budget_reconciliation_required"}'])
+
+    def refused(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 503, "error", {}, io.BytesIO(next(replies)))
+
+    monkeypatch.setattr(proposals._OPENER, "open", refused)
+    response = post(client, job)
+    assert (response.status_code, response.json()["detail"]) == (503, "proposal_budget_reconciliation_required")
+    assert store.rows(result_discussions)[0]["state"] == "unbilled"
+    # An older relay without the field: the failure may have been billed, so the next resend needs the confirmation.
+    assert post(client, job).status_code == 503
+    assert store.rows(result_discussions)[0]["state"] == "failed"
+    assert post(client, job).json()["detail"] == "proposal_explicit_retry_required"
 
 
 def test_only_a_saved_two_group_comparison_can_be_discussed(tmp_path, service):

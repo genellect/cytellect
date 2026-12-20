@@ -78,9 +78,10 @@ export interface MessagesUsage {
   cache_read_input_tokens?: number | null;
 }
 
-/** Ledger usage: every input token (uncached, cache writes and cache reads) and the cache reads alone. */
+/** Ledger usage: every input token (uncached, cache writes and cache reads), the cache reads alone, and the
+ * cache writes alone (recorded for the caching decision; the ledger prices them inside `input`). */
 export function normalizedUsage(usage: MessagesUsage | undefined):
-  { input: number; output: number; cached: number } | null {
+  { input: number; output: number; cached: number; written: number } | null {
   const fresh = usage?.input_tokens;
   const output = usage?.output_tokens;
   const written = usage?.cache_creation_input_tokens ?? 0;
@@ -89,7 +90,7 @@ export function normalizedUsage(usage: MessagesUsage | undefined):
   if (counts.some((value) => typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)) return null;
   const input = (fresh as number) + written + read;
   if (input <= 0 || (output as number) <= 0) return null;
-  return { input, output: output as number, cached: read };
+  return { input, output: output as number, cached: read, written };
 }
 
 export type MessagesBody = {

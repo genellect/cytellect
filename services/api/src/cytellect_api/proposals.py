@@ -18,6 +18,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal
 
 import numpy as np
@@ -91,11 +92,46 @@ _OPENER = _LazyOpener()
 
 
 class ProposalServiceError(Exception):
-    def __init__(self, status: int, code: str, *, may_have_charged: bool = True):
+    def __init__(self, status: int, code: str, *, may_have_charged: bool = True, extra: dict | None = None):
         super().__init__(code)
         self.status = status
         self.code = code
         self.may_have_charged = may_have_charged
+        # Checked fields the browser shows with the code (when a limit resumes); never the service's raw body.
+        self.extra = extra or {}
+
+    @property
+    def detail(self) -> str | dict:
+        """The HTTP error detail: the code alone, or ``{"code": ..., **extra}`` when the failure carries fields."""
+        return {"code": self.code, **self.extra} if self.extra else self.code
+
+
+# The relay's 429 reasons (docs/drafts/cost-controls/plan.md §6.4). Any other 429 (an older relay, or no
+# readable body) keeps the generic ``proposal_quota_exhausted``.
+LIMIT_CODES = {"quota_exceeded": "proposal_allowance_exhausted",
+               "monthly_budget_exhausted": "proposal_service_budget_exhausted",
+               "rate_limited": "proposal_rate_limited"}
+_RESETS_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})")
+MAX_RETRY_AFTER_SECONDS = 24 * 60 * 60
+
+
+def _limit_failure(failure) -> tuple[str, dict]:
+    """The local code and checked fields of a 429 from the relay."""
+    reason = failure.get("code") if isinstance(failure, dict) else None
+    if not isinstance(reason, str) or reason not in LIMIT_CODES:
+        return "proposal_quota_exhausted", {}
+    extra: dict = {}
+    resets_at = failure.get("resets_at")
+    if isinstance(resets_at, str) and _RESETS_AT.fullmatch(resets_at):
+        try:
+            datetime.fromisoformat(resets_at.replace("Z", "+00:00"))
+            extra["resets_at"] = resets_at
+        except ValueError:
+            pass
+    wait = failure.get("retry_after_seconds")
+    if type(wait) is int and 0 <= wait <= MAX_RETRY_AFTER_SECONDS:
+        extra["retry_after_seconds"] = wait
+    return LIMIT_CODES[reason], extra
 
 
 def service_url(settings) -> str | None:
@@ -156,6 +192,14 @@ def post_to_service(settings, path: str, content: dict, request_id: str | None =
         code = {401: "proposal_service_unauthorized", 403: "proposal_service_unauthorized",
                 409: "proposal_request_already_sent", 429: "proposal_quota_exhausted"}.get(error.code, "proposal_service_unavailable")
         status = error.code if error.code in (409, 429) else 503
+        extra: dict = {}
+        if error.code == 429:
+            # Which limit applies, and when it lifts; every 429 stays unbilled (the relay refuses before the model).
+            try:
+                data = error.read(2049)
+                code, extra = _limit_failure(json.loads(data) if len(data) <= 2048 else None)
+            except (ValueError, OSError, AttributeError):
+                pass
         if error.code == 403:
             # The cloud service ends a revoked user's access; say so instead of a key problem.
             try:
@@ -183,6 +227,10 @@ def post_to_service(settings, path: str, content: dict, request_id: str | None =
                 data = error.read(2049)
                 failure = json.loads(data) if len(data) <= 2048 else None
                 reason = failure.get("code") if isinstance(failure, dict) else None
+                # The relay says when no model call of the request was billed (a refusal before any call, or a
+                # provider's refusal settled at 0). Only exactly false counts; an older relay sends nothing.
+                if isinstance(failure, dict) and failure.get("billed") is False:
+                    unbilled = True
                 if error.code == 502 and reason in ("model_refused", "model_output_invalid", "model_output_incomplete", "model_usage_exceeded"):
                     code, status = f"proposal_{reason}", 502
                 elif error.code == 503 and reason in ("proposal_service_disabled", "budget_reconciliation_required", "model_unavailable"):
@@ -198,7 +246,7 @@ def post_to_service(settings, path: str, content: dict, request_id: str | None =
                             code = f"proposal_provider_http_{provider_status}"
             except (ValueError, OSError, AttributeError):
                 pass
-        raise ProposalServiceError(status, code, may_have_charged=not unbilled) from None
+        raise ProposalServiceError(status, code, may_have_charged=not unbilled, extra=extra) from None
     except (urllib.error.URLError, TimeoutError, OSError):
         raise ProposalServiceError(503, "proposal_service_unavailable") from None
     if len(data) > MAX_RESPONSE_BYTES:
@@ -856,7 +904,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
         except ProposalServiceError as error:
             unbilled = not error.may_have_charged
             close_message(mid, state="failed", reasons=[error.code], stage="service")
-            raise HTTPException(error.status, error.code) from None
+            raise HTTPException(error.status, error.detail) from None
         except ProposalRejected as error:
             # Codes only: the draft text itself is never echoed into logs.
             if error.rationale is None:

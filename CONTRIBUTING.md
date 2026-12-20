@@ -175,6 +175,7 @@ fi
 | 解析提案の Worker | デプロイの履歴と、いまの版 | `cf deployments list --name cytellect-proposal`、`cf versions list --name cytellect-proposal` | 読み取り |
 | | 版の設定（変数、D1 の結び付け、秘密の値の名前） | `cf versions view <版の ID> --name cytellect-proposal` | 読み取り |
 | | ログ | `cf tail cytellect-proposal --format pretty`。依頼ごとにメソッド・URL・結果が出る。本文は出ない | 読み取り |
+| | 月の使用額 | `python3 scripts/dev.py costs [--month YYYY-MM] [--json]`。台帳（D1 への SELECT だけ）の呼び出しの数・モデルごとの額・確保中の額・未解消の事案・予算の通知、制限の変数、Cloudflare の使用量（無料プランの 1 日の上限に対する割合）を出す。集計だけで、端末のハッシュとメールアドレスは出さない。使用量の読み取りには、API トークンに **Account Analytics** の読み取りの権限が要る。ないときは、その旨を出して台帳だけを示す | 読み取り |
 | | デプロイ | [解析提案のデプロイ](docs/proposal-deployment.md)の手順。運用者の `wrangler.toml` はリポジトリに入れないため、クラウドセッションでは、いまの版の設定（`cf versions view`）から checkout の外に作り直す | `main` にマージした版は承認済み。マージ前の版は指示があったとき |
 | | ロールバック | `cf rollback <版の ID> --name cytellect-proposal`。戻す先の版の予算の設定を、先に `cf versions view` で確かめる | 指示があったとき |
 | Vercel（Web） | 本番のデプロイの履歴と状態 | claude.ai の Vercel コネクタ（デプロイの一覧と詳細）。本番は `main` から自動で公開される | 読み取り |

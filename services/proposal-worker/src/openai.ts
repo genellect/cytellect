@@ -145,7 +145,8 @@ export interface ModelSettings {
 
 export interface Preview { channel: string; png_base64: string }
 
-export interface ModelResult { draft: unknown; inputTokens: number; outputTokens: number; cachedInputTokens: number; usageComplete: boolean }
+/** `cacheWriteTokens` is set only when the provider reports cache writes (Anthropic); they are part of `inputTokens`. */
+export interface ModelResult { draft: unknown; inputTokens: number; outputTokens: number; cachedInputTokens: number; usageComplete: boolean; cacheWriteTokens?: number }
 
 /** Why an answer could not be used (docs/proposal-service.md, the relay's diagnostic headers): codes only, never
  * the model's text. `unreadable_body`: the provider's 200 body could not be read or parsed; `no_text`: the answer
@@ -251,7 +252,7 @@ export function proposalFormCheck(version: string): FormCheck | undefined {
     ? { issue: choiceFormIssue, counts: choiceFormCounts } : undefined;
 }
 
-export interface ObservedUsage { inputTokens: number; outputTokens: number; cachedInputTokens: number; calls: number }
+export interface ObservedUsage { inputTokens: number; outputTokens: number; cachedInputTokens: number; calls: number; cacheWriteTokens?: number }
 /** `longContext` applies OpenAI's long-context tariff above 272k input tokens; Anthropic has none. */
 export function observedCost(usage: ObservedUsage, inputRate: number, cachedRate: number, outputRate: number,
   longContext = true): number {
@@ -276,13 +277,19 @@ export class ModelError extends Error {
   get validatedDraft() { return this.#validatedDraft; }
   readonly providerHttpStatus?: number;
   readonly providerErrorCode?: string;
+  /** The failing response's body was the provider's own JSON error object (`{"error": {...}}`, also inside
+   * `{"type": "error", ...}`), whatever its code. Only this fact is kept, never the message. */
+  readonly providerErrorBody: boolean = false;
+  /** Set when a later call of the same request failed: the calls that completed before it, with their summed usage
+   * (null when a completed call did not report usage). The relay never settles a failed request below their cost. */
+  completed?: { calls: number; usage: ObservedUsage | null };
   /** For model_output_invalid: why the last answer was unusable, and how many calls were made. */
   readonly outputFailure?: OutputFailure;
   readonly modelCalls?: 1 | 2;
   readonly answerFormat?: AnswerFormat;
 
   constructor(readonly code: "model_unavailable" | "model_refused" | "model_output_invalid" | "model_output_incomplete" | "model_usage_exceeded" | "budget_reconciliation_required",
-    diagnostics?: { status: unknown; code: unknown }, readonly observedUsage?: ObservedUsage, validatedDraft?: unknown,
+    diagnostics?: { status: unknown; code: unknown; errorBody?: boolean }, readonly observedUsage?: ObservedUsage, validatedDraft?: unknown,
     output?: { failure?: unknown; calls?: unknown; answerFormat?: AnswerFormat }) {
     super(code);
     // Research content must not be serialized by error diagnostics/logging.
@@ -292,6 +299,7 @@ export class ModelError extends Error {
     if (typeof diagnostics?.code === "string" && PROVIDER_ERROR_CODES.has(diagnostics.code)) {
       this.providerErrorCode = diagnostics.code;
     }
+    this.providerErrorBody = diagnostics?.errorBody === true;
     if (typeof output?.failure === "string" && OUTPUT_FAILURES.has(output.failure)) this.outputFailure = output.failure as OutputFailure;
     if (output?.calls === 1 || output?.calls === 2) this.modelCalls = output.calls;
     if (output?.answerFormat === "forced" || output?.answerFormat === "described_fallback") this.answerFormat = output.answerFormat;
@@ -301,12 +309,18 @@ export class ModelError extends Error {
 /** Never retain provider messages, parameter names, headers or arbitrary error codes. */
 async function providerFailure(response: Response): Promise<ModelError> {
   let code: unknown;
+  let errorBody = false;
   try {
-    const body = await boundedJson(response.body, 16 * 1024) as { error?: { code?: unknown; type?: unknown } } | null;
-    const candidate = body?.error?.code;
-    code = typeof candidate === "string" && PROVIDER_ERROR_CODES.has(candidate) ? candidate : body?.error?.type;
+    const body = await boundedJson(response.body, 16 * 1024) as { error?: { code?: unknown; type?: unknown; message?: unknown } } | null;
+    const error = body?.error;
+    // The provider's own error object (OpenAI and Anthropic both send one), as opposed to a gateway's page or an
+    // empty body: an object under `error` with a string type, code or message.
+    errorBody = typeof error === "object" && error !== null && !Array.isArray(error)
+      && [error.type, error.code, error.message].some((value) => typeof value === "string");
+    const candidate = error?.code;
+    code = typeof candidate === "string" && PROVIDER_ERROR_CODES.has(candidate) ? candidate : error?.type;
   } catch { /* HTTP status remains useful for malformed, oversized or interrupted errors. */ }
-  return new ModelError("model_unavailable", { status: response.status, code });
+  return new ModelError("model_unavailable", { status: response.status, code, errorBody });
 }
 
 function userContent(context: unknown, previews: Preview[], repair?: string) {
@@ -502,6 +516,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
   let inputTokens = 0;
   let outputTokens = 0;
   let cachedInputTokens = 0;
+  let cacheWriteTokens: number | undefined;
   let usageComplete = true;
   let repair: string | undefined;
   // Why the first answer was corrected, and why the last one was unusable.
@@ -519,11 +534,11 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
   // A valid draft that missed the form, kept while its correction is asked for.
   let received: unknown;
   const kept = (): CallResult => withFormat({ draft: received, inputTokens, outputTokens, cachedInputTokens, usageComplete,
-    calls: 2, correction, correctionResult: "kept_first" });
+    calls: 2, correction, correctionResult: "kept_first", ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) });
   for (let call = 1; call <= 2; call += 1) {
-    await settings.beforeCall?.();
     let reply: Reply;
     try {
+      await settings.beforeCall?.();
       try {
         reply = anthropic
           ? await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload, forced)
@@ -538,13 +553,20 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
         reply = await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload, undefined);
       }
     } catch (error) {
-      // The correction could not be had: the paid draft is returned, its correction's usage unknown.
-      if (received === undefined) {
+      // The operator's hold stops the request whatever was received; any other failure of a form correction
+      // returns the paid draft, its correction's usage unknown.
+      const held = error instanceof ModelError && error.code === "budget_reconciliation_required";
+      if (received === undefined || held) {
         // An unreadable body is reported with the number of calls made.
-        if (error instanceof ModelError && error.code === "model_output_invalid") {
-          throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: error.outputFailure, calls: call, answerFormat });
+        const thrown = error instanceof ModelError && error.code === "model_output_invalid"
+          ? new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: error.outputFailure, calls: call, answerFormat })
+          : error;
+        // A second call that was refused (budget hold) or failed: the completed call's usage travels with the error.
+        if (thrown instanceof ModelError && call > 1) {
+          thrown.completed = { calls: call - 1, usage: usageComplete ? { inputTokens, outputTokens, cachedInputTokens, calls: call - 1,
+            ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) } : null };
         }
-        throw error;
+        throw thrown;
       }
       usageComplete = false;
       return kept();
@@ -555,6 +577,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
       inputTokens += reply.usage.input;
       outputTokens += reply.usage.output;
       cachedInputTokens += reply.usage.cached;
+      if (reply.usage.written !== undefined) cacheWriteTokens = (cacheWriteTokens ?? 0) + reply.usage.written;
       if (reply.usage.input > ceiling || reply.usage.output > settings.maxOutputTokens) {
         // Stop repairs, but preserve a completed schema-valid draft for the relay
         // to return only after the accounting incident has been committed.
@@ -562,7 +585,8 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
         if (reply.status === "completed") {
           try { const value = JSON.parse(reply.text()); if (valid(value)) usable = value; } catch { /* Invalid/refused output stays rejected. */ }
         }
-        throw new ModelError("model_usage_exceeded", undefined, { inputTokens, outputTokens, cachedInputTokens, calls: call }, usable);
+        throw new ModelError("model_usage_exceeded", undefined, { inputTokens, outputTokens, cachedInputTokens, calls: call,
+          ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) }, usable);
       }
     }
     // An incomplete answer can consume its entire reasoning budget without JSON.
@@ -585,7 +609,8 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
       const missed = form ? form.issue(draft) : null;
       if (call === 2 || !missed) {
         // The corrected answer is returned whatever its form; whether it has the form is reported, not enforced.
-        const result: CallResult = withFormat({ draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call });
+        const result: CallResult = withFormat({ draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call,
+          ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) });
         if (correction === undefined) return result;
         return { ...result, correction, ...(missed
           ? { correctionResult: "applied_still_off", correctionAfter: formCounts(form!.counts(draft)) }
@@ -605,7 +630,8 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
 
 interface Reply {
   status: "completed" | "incomplete" | "refused" | "other";
-  usage: { input: number; output: number; cached: number } | null;
+  /** `written`: cache writes, when the provider reports them separately. */
+  usage: { input: number; output: number; cached: number; written?: number } | null;
   /** The answer's JSON text; throws ModelError("model_refused") or a parse error. */
   text: () => string;
 }

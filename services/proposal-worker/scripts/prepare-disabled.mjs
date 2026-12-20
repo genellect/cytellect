@@ -14,7 +14,10 @@ const config = {
   compatibility_date: "2026-09-25", compatibility_flags: ["enable_request_signal"], workers_dev: true,
   d1_databases: [{ binding: "DB", database_name: "cytellect-proposal", database_id: databaseId, migrations_dir: "migrations" }],
   vars: {
-    OPENAI_MODEL: "gpt-6.1-sol", MONTHLY_BUDGET_USD: "0", DEVICE_MONTHLY_REQUESTS: "0",
+    // A zero budget disables billable calls. The per-device allowance and hourly limit are zero too;
+    // DEVICE_MONTHLY_REQUESTS is read only by the previous Worker version, and "0" keeps that one disabled.
+    OPENAI_MODEL: "gpt-6.1-sol", MONTHLY_BUDGET_USD: "0", DEVICE_PROPOSAL_USD_MONTH: "0", DEVICE_HOURLY_REQUESTS: "0",
+    DEVICE_MONTHLY_REQUESTS: "0",
     PRICE_INPUT_USD_PER_MTOK: "", PRICE_OUTPUT_USD_PER_MTOK: "",
     PRICE_CACHED_INPUT_USD_PER_MTOK: "", PRICE_CACHE_WRITE_USD_PER_MTOK: "",
     REASONING_EFFORT: "medium", LOW_EFFORT_EVALUATED: "false", MAX_OUTPUT_TOKENS: "8000",
@@ -26,7 +29,7 @@ const config = {
 };
 try {
   writeFileSync(fileURLToPath(new URL("../wrangler.disabled.json", import.meta.url)), `${JSON.stringify(config, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-  console.info("Created wrangler.disabled.json; provider budget, device quota and GPU cap are zero. No remote changes made.");
+  console.info("Created wrangler.disabled.json; the provider budget, device allowance, hourly limit and GPU cap are zero. No remote changes made.");
 } catch {
   console.error("Configuration not created; check permissions or review the existing file. Existing configuration was not overwritten.");
   process.exitCode = 1;

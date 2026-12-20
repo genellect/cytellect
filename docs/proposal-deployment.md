@@ -65,21 +65,33 @@ pnpm cf d1 migrations list cytellect-proposal --remote --config wrangler.disable
 Replace the two uppercase IDs with confirmed identifiers, never credentials.
 The generator refuses to overwrite `wrangler.disabled.json`; inspect an existing
 file rather than silently replacing it. Check `account_id`, Worker name, D1 ID,
-`MONTHLY_BUDGET_USD="0"`, `DEVICE_MONTHLY_REQUESTS="0"`, empty tariffs, empty
+`MONTHLY_BUDGET_USD="0"`, `DEVICE_PROPOSAL_USD_MONTH="0"`, `DEVICE_HOURLY_REQUESTS="0"`,
+`DEVICE_MONTHLY_REQUESTS="0"` (read only by Worker versions before migration `0005`, so that
+a rollback stays disabled too), empty tariffs, empty
 `OWNER_EMAIL` and `MAIL_FROM`, `GPU_MONTHLY_SECONDS="0"`,
 `compatibility_flags = ["enable_request_signal"]` (the GPU gateway relies on it to
 release a disconnected client's slot) and disabled observability. No scheduled jobs, analytics sinks or research-data storage are added.
 
 All of `0001_init.sql`, `0002_usage_integrity.sql`,
-`0003_budget_reconciliation.sql` and `0004_cloud_access.sql` must be applied before
-enabling calls. Apply `0004` **before** deploying code that includes cloud access:
+`0003_budget_reconciliation.sql`, `0004_cloud_access.sql` and `0005_cost_controls.sql`
+must be applied before enabling calls. Apply `0004` **before** deploying code that includes cloud access:
 that code looks up login tokens and records the user on every reservation and
 settlement. Deployed first, every `/v1/proposals` request fails with HTTP 500
 (`no such table: user_devices`) for every installation, including invitation
 tokens, until the migration is applied. Immediately before `pnpm cf deploy`, run
 `pnpm cf d1 migrations list cytellect-proposal --remote --config wrangler.disabled.json`
 and deploy only when it reports no unapplied migration. Code without cloud access
-keeps working on a database with `0004`. On an existing
+keeps working on a database with `0004`.
+
+Likewise, apply `0005` **before** deploying code that includes the cost controls (the
+per-device allowance and hourly limit, the device and times in the ledger, and budget
+notices): that code writes the device on every reservation and settlement, and
+deployed first, every `/v1/proposals` and `/v1/discussions` request fails with HTTP 500
+until the migration is applied. `0005` only adds columns, indexes and the
+`budget_notices` table; it changes no existing row and not the settlement trigger, so
+the previous code keeps working on a database with `0005`. Requests in flight across
+the deployment are settled without a device: per-device amounts read slightly low for
+that month, while the user and global totals stay correct. On an existing
 database, retain a private D1 export before migration (`d1 export --remote` with
 an output path outside the checkout). It contains access/usage records; do not
 publish it. Never clear reservations to make a budget check pass.
@@ -134,17 +146,20 @@ Modal's own spend limit stays in place as the outer bound.
 
 | Name | Kind | Purpose |
 |---|---|---|
-| `OWNER_EMAIL` | variable | The only address that can open `/admin` (through Cloudflare Access, or with the e-mail code while Access is not configured); always allowed |
+| `OWNER_EMAIL` | variable | The only address that can open `/admin` (through Cloudflare Access, or with the e-mail code while Access is not configured); always allowed. Also receives the [budget notices](proposal-service.md#budget-notices) |
 | `ADMIN_ORIGIN` | variable | The only origin that serves `/admin` and `/v1/admin/*`, including the legacy `/v1/admin/invitations` (production: `https://api.cytellect.app`); other origins of the Worker, such as `workers.dev`, answer 404 there and approval links point to this origin. Empty serves them on every origin; required when the Access values below are set |
 | `ACCESS_TEAM_DOMAIN` | variable | Cloudflare Access team domain, `<team>.cloudflareaccess.com`. Set together with `ACCESS_AUD` and `ADMIN_ORIGIN`: the Worker then verifies the owner's Access token on every admin path and turns off the e-mail code login for `/admin`. Both empty keeps the e-mail code login |
 | `ACCESS_AUD` | variable | Application Audience (AUD) tag of the Access application for the admin paths (`<AUD tag>`) |
 | `ADMIN_SIGNING_KEY` | secret | At least 32 random characters. Keys the hashes of login codes and rate-limit entries and signs approval links. Rotating it voids pending codes, links, rate-limit counters and address locks, not device tokens |
-| `RESEND_API_KEY` | secret | Resend API key. Without it, code requests fail with `mail_unavailable`; nothing is sent |
+| `RESEND_API_KEY` | secret | Resend API key. Without it, code requests fail with `mail_unavailable`, no budget notice is sent (`/admin` shows that notices are not configured), and nothing else is sent; proposals keep working |
 | `MAIL_FROM` | variable | Sender, for example `Cytellect <noreply@…>` on a domain verified in Resend (SPF/DKIM) |
 | `MODAL_URL` | secret | HTTPS origin of the Modal Cellpose server |
 | `MODAL_PROXY_TOKEN` | secret | Modal proxy-auth token, ID and secret joined by `.` ([cloud GPU](cloud-gpu.ja.md)) |
 | `GPU_MONTHLY_SECONDS` | variable | Global monthly GPU seconds; `0` or empty closes the gateway |
 | `USER_GPU_SECONDS_MONTH`, `USER_PROPOSAL_USD_MONTH` | variables | Per-user monthly defaults (3600 and 5 when empty). A malformed value means 0 |
+| `DEVICE_PROPOSAL_USD_MONTH` | variable | Monthly proposal USD of each invitation device, which is bound to no user (5 when empty). A malformed value means 0: that device's requests are refused. Login devices count against their user's limit only |
+| `DEVICE_HOURLY_REQUESTS` | variable | Proposal and discussion requests per device and hour, for every device (60 when empty). A malformed value means 0: every request is refused |
+| `DEVICE_MONTHLY_REQUESTS` | variable | Read only by Worker versions before migration `0005`, which disable the service without it. Keep it while a rollback to such a version is possible; the current version ignores it and no longer counts requests |
 | `LEGACY_INVITATIONS` | variable | `"false"` closes `/v1/admin/invitations`, `/v1/devices` and invitation tokens after installations have moved to login |
 
 Until `OWNER_EMAIL` and `ADMIN_SIGNING_KEY` are set, the login and admin APIs
@@ -247,6 +262,11 @@ call with a token starts a GPU container and counts as GPU time.
   configuration; rollback must not restore an earlier enabled version. Repeat the
   disabled smoke check. Do not downgrade or restore D1 casually: that can revive
   revoked credentials or erase paid-usage accounting. Prefer a forward code fix.
+- A version from before migration `0005` runs on a database with `0005` (the
+  migration only adds). It needs `DEVICE_MONTHLY_REQUESTS` in the configuration and
+  counts its monthly requests in `device_usage` again. The current version does not
+  increment those counters, so after a rollback each device starts from its count
+  at the time `0005` was deployed, not from the requests made since.
 - For actual model enablement, require the live public-case report, confirmed model
   access, production monthly budget, per-device allowance, current pricing, secret
   provisioning and reviewed nonzero configuration. Use a separately reviewed
@@ -266,7 +286,14 @@ per million tokens) for the redesigned prompt versions. These values are live si
 2026-11-17 deployment (record below). Neither budget replaces or resets the USD 5
 cumulative evaluation ledger. Before each request, the Worker atomically admits its two-call maximum
 only if settled costs plus all outstanding reservations fit the monthly budget.
-Unknown or interrupted billing retains its conservative reservation amount.
+Unknown or interrupted billing (no response, a gateway's error or timeout, an unreadable or
+unusable answer) retains its conservative reservation amount. A call the provider refused before
+generating, or one the budget hold stopped before it was sent, is settled at USD 0 (the owner's
+decision of 2026-12-19). A refusal is any HTTP 4xx except 408, or a 500, 503 or 529 whose body is
+the provider's own JSON error object; 408, 502, 504, Cloudflare's 52x, redirects and a 5xx without
+that object may come from a gateway while the provider still generated, so they keep the worst
+case. When a repair call fails that way, the request is settled at the completed first call's
+observed cost, or at the reservation if that call reported no usage.
 
 Migration `0003_budget_reconciliation.sql` creates an operator-reconciliation
 hold when observed per-call token usage exceeds its admitted bound, or when a
@@ -296,6 +323,20 @@ containing no research information. There is no public endpoint or automatic
 monthly reset for this action. Never delete incidents, clear reservations or
 reduce recorded spending to unblock calls. Re-enable only within the approved
 budget, then confirm that settled plus outstanding costs still permit admission.
+
+<a id="budget-notices-and-limits"></a>**Budget notices and limits.** With
+`OWNER_EMAIL` and the mail settings, the owner is e-mailed at 50% and 80% of the
+monthly budget (settled plus held), on the first request refused by the budget
+(100%), and when an incident stops every request; each share once a month, each incident once
+([proposal service](proposal-service.md#budget-notices)). `/admin` shows the month's
+spending against the budget, per model and per invitation device. After the 100%
+notice, requests are refused until the first day of the next UTC month. Raising
+`MONTHLY_BUDGET_USD` before then changes a production variable and a cost ceiling,
+so it needs the owner's explicit instruction; never clear reservations or settlements
+instead. After the incident notice, follow the reconciliation above. Per-researcher
+limits are in US dollars (`USER_PROPOSAL_USD_MONTH`, `DEVICE_PROPOSAL_USD_MONTH`);
+`DEVICE_HOURLY_REQUESTS` only stops runaway clients
+([usage limits](proposal-service.md#usage-limits)).
 
 References: [local Wrangler installation](https://developers.cloudflare.com/workers/wrangler/install-and-update/),
 [Worker commands](https://developers.cloudflare.com/workers/wrangler/commands/workers/),

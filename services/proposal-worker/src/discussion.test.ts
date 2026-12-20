@@ -486,7 +486,8 @@ describe("result discussion fallback to the described format", () => {
   it("keeps the present failure when the described retry is rejected too, without a loop", async () => {
     const { status, body, headers, fetcher } = await discuss([providerError(400, "invalid_request_error"), providerError(400, "invalid_request_error"),
       claudeReply(JSON.stringify(SHORT))]);
-    expect([status, body]).toEqual([503, { code: "model_unavailable", provider_http_status: 400, provider_error_code: "invalid_request_error" }]);
+    // The provider refused before generating, so the relay says no call was billed (cost controls).
+    expect([status, body]).toEqual([503, { code: "model_unavailable", provider_http_status: 400, provider_error_code: "invalid_request_error", billed: false }]);
     expect(headers).toEqual({});
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
@@ -494,7 +495,7 @@ describe("result discussion fallback to the described format", () => {
   it("does not retry other provider failures", async () => {
     for (const [status, type] of [[500, "api_error"], [529, "overloaded_error"], [429, "rate_limit_error"]] as [number, string][]) {
       const result = await discuss([providerError(status, type), claudeReply(JSON.stringify(SHORT))]);
-      expect([result.status, result.body]).toEqual([503, { code: "model_unavailable", provider_http_status: status, provider_error_code: type }]);
+      expect([result.status, result.body]).toEqual([503, { code: "model_unavailable", provider_http_status: status, provider_error_code: type, billed: false }]);
       expect(result.fetcher).toHaveBeenCalledTimes(1);
     }
   });
