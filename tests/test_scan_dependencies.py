@@ -141,7 +141,10 @@ def test_the_executable_is_taken_only_from_the_verified_layer():
         scanner.executable_bytes(blob, entry_for(blob, b"another"))
 
 
-@pytest.mark.parametrize("blob", [layer({}, links=("osv-scanner",)), layer({"osv-scanner": b"a", "./osv-scanner": b"b"})])
+# Fixed ids: pytest would otherwise name each case after the archive bytes, which hold the gzip
+# timestamp, and sharded runs would then collect different test identities.
+@pytest.mark.parametrize("blob", [layer({}, links=("osv-scanner",)), layer({"osv-scanner": b"a", "./osv-scanner": b"b"})],
+                         ids=["link", "two-entries"])
 def test_links_and_ambiguous_entries_are_rejected(blob):
     with pytest.raises(scanner.ScanError, match="invalid_executable_entry"):
         scanner.executable_bytes(blob, entry_for(blob, b"a"))
