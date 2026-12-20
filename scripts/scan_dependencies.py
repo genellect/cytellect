@@ -2,7 +2,9 @@
 
 The pinned OSV-Scanner is taken from its official container image layer, verified by
 the layer digest and the executable's SHA-256 before it runs. Vulnerability data comes
-from the OSV offline databases, so no package name or version leaves the machine.
+from the OSV offline databases, so no package name or version leaves the machine. The
+databases are downloaded on every run; when the download fails, OSV-Scanner exits with an
+error instead of using an older cached copy (tested), so a stale database never passes.
 A repository-local ``osv-scanner.toml`` is never read: an empty configuration is forced,
 so a change under review cannot ignore a malicious record. Known vulnerabilities
 (non-malicious records) are counted only; ``pnpm audit`` and ``pip-audit`` judge them.

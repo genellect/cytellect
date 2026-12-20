@@ -216,6 +216,21 @@ def test_the_pinned_tool_is_a_content_addressed_official_image_layer():
     assert re.fullmatch(r"[0-9a-f]{40}", lock["source_commit"])
 
 
+def test_real_osv_scanner_never_falls_back_to_a_stale_database(tmp_path, monkeypatch):
+    cache_value = os.environ.get("CYTELLECT_OSV_TEST_CACHE")
+    if not cache_value:
+        pytest.skip("set CYTELLECT_OSV_TEST_CACHE to test the pinned external tool")
+    repo = tmp_path / "repo"
+    write_lockfiles(repo)
+    cache = Path(cache_value)
+    scanner.get_tool(cache)  # Fetch and verify the tool while the network is reachable.
+    scanner.scan(repo, cache)  # Leaves a cached database behind.
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    with pytest.raises(scanner.ScanError, match="scanner_execution_failed"):
+        scanner.scan(repo, cache)
+
+
 def test_real_osv_scanner_finds_public_malicious_records_despite_repository_ignores(tmp_path):
     cache_value = os.environ.get("CYTELLECT_OSV_TEST_CACHE")
     if not cache_value:

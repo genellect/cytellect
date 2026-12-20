@@ -346,8 +346,12 @@ def audit(args: argparse.Namespace) -> None:
     run(("pnpm", "audit", "--prod", "--audit-level", "high"))
     run(("uv", "run", "python", "scripts/scan_secrets.py", "--repo", ".", "--cache-dir", str(cache),
          "--output", str(out / "secrets.json")))
-    run(("uv", "run", "python", "scripts/scan_dependencies.py", "--repo", ".", "--cache-dir", str(cache),
-         "--output", str(out / "dependencies.json")))
+    if sys.platform.startswith("linux"):
+        run(("uv", "run", "python", "scripts/scan_dependencies.py", "--repo", ".", "--cache-dir", str(cache),
+             "--output", str(out / "dependencies.json")))
+    else:
+        # The pinned OSV-Scanner is a Linux build; CI runs the scan on every pull request.
+        print("Malicious-package scan skipped: Linux only (it runs in CI on every pull request)")
     print(f"Audit reports: {out}")
 
 
