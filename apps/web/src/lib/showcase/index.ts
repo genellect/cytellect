@@ -116,7 +116,7 @@ export interface ShowcaseScene {id: string; label: string; workspaceId: string; 
   /** The channel the opening comparison measures; the images open on it (scenario.final_target sets the region). */
   channel?: string;
   /** The measure the opening comparison reads: the images show it on every nucleus until the visitor asks for
-   * another (#317 B6, plan §13.3 D1). Display only; kept only where it is a measure a result can have. */
+   * another (#317 B6, plan 13.3, D1). Display only; kept only where it is a measure a result can have. */
   requested?: RequestedMetric}
 const validExamplesOf = (value: unknown): ProposalExample[] => Array.isArray(value) ? value.filter((item): item is ProposalExample =>
   !!item && typeof item.label === "string" && typeof item.instruction === "string" && !!item.instruction.trim()).slice(0, 8) : [];
