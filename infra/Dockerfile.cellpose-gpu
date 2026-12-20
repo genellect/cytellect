@@ -3,11 +3,19 @@
 # build of Torch. The service keeps no request content and has no other routes.
 FROM ghcr.io/genellect/cytellect-cellpose-gpu@sha256:cf061eb495f418732d31868180d6880b4101b5b9c1d445997d38606fdccfa934 AS baseline
 
+# The fine-tuned nucleolar checkpoints come from the published image that first carried them
+# (docs/cloud-gpu.ja.md, 2026-11-01): their Hugging Face repository is private, so an anonymous
+# build cannot download them. cellpose_setup.py still checks each file's size and SHA-256 against
+# gpu.lock.json before the build goes on, so a missing or different file fails the build. A new or
+# changed checkpoint has to be published in an image first; the standard model is still downloaded.
+FROM ghcr.io/genellect/cytellect-cellpose-gpu@sha256:beaf5218535e20e18fda78cad406bf2c0fc6273bf5afaf6ae401f006ced306c5 AS models
+
 FROM python:3.12.14-slim-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir uv==0.12.2
 COPY engines/cellpose/gpu.lock.json engines/cellpose/requirements-cuda.lock /app/engines/cellpose/
 COPY scripts/cellpose_setup.py /app/scripts/cellpose_setup.py
+COPY --from=models /opt/cellpose-models/ncl-r1-step0375 /opt/cellpose-models/ncl-r1-step0750 /opt/cellpose-models/
 RUN python /app/scripts/cellpose_setup.py /opt/cellpose-runtime --model-cache /opt/cellpose-models --runtime-only --variant cuda --all-models
 
 FROM python:3.12.14-slim-bookworm

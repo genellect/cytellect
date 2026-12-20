@@ -133,7 +133,7 @@ fi
 | GitHub | セッションの GitHub 接続（オーナーのアカウント） | REST の API と GitHub のコネクタ。GraphQL はクラウドセッションで使えないため、`gh pr list`・`gh pr merge` などは REST で行う（[マージ](docs/team-development.md#2-開発の流れ)） |
 | Cloudflare（解析提案の Worker） | API トークン（`api.cloudflare.com` 宛てのネットワークシークレット）と、環境変数 `CLOUDFLARE_ACCOUNT_ID` | `pnpm --filter @cytellect/proposal-worker cf <wrangler の引数>`。wrangler はロックファイルの固定版 |
 | Vercel | claude.ai の Vercel コネクタ（接続済み） | デプロイの状態・ログ・ロールバックはコネクタで行う。Vercel CLI を使う場合だけ、トークンを `api.vercel.com` 宛てのネットワークシークレットに登録する |
-| Hugging Face | モデルを公開するときだけ、書き込みのトークン（`huggingface.co` 宛てのネットワークシークレット）。公開モデルの取得には要らない | `hf` CLI |
+| Hugging Face | 独自の重みのリポジトリ（非公開）を更新するときだけ、書き込みのトークン（`huggingface.co` 宛てのネットワークシークレット）。公式の公開モデルの取得には要らない | `hf` CLI |
 | Modal（GPU サーバー） | `MODAL_TOKEN_ID`・`MODAL_TOKEN_SECRET` は GitHub の `modal-deploy` 環境（`main` 限定）のシークレット | Actions の「Cellpose Modal deploy」を `main` から起動する。Modal の CLI は gRPC がプロキシを通らないため、クラウドセッションから接続できない |
 | OpenAI、`ADMIN_TOKEN`（解析提案の Worker） | Worker の secret（`cf secret put`） | セッションに置く必要はない |
 
@@ -146,7 +146,7 @@ fi
 | GitHub | `gh api` で、オーナーのアカウントと管理者の権限 | ― |
 | Modal のデプロイ | `modal-deploy` 環境のシークレットの名前と、リポジトリ全体に同じ名前が残っていないこと。クラウドセッションからは読めないため、最後に成功したデプロイの日を示す | 秘密の値を、ここからは読めない |
 | Cloudflare | API トークンの検証 | ― |
-| Hugging Face | アカウントの照会 | 鍵がない（モデルを公開するときだけ要る） |
+| Hugging Face | アカウントの照会 | 鍵がない（独自の重みのリポジトリを更新するときだけ要る） |
 | Vercel | アカウントの照会 | 鍵がない（コネクタを使う） |
 | Vercel CLI、Hugging Face CLI | `owner-tools.sh` の固定版と一致するか | ― |公開画像の一部は AWS Open Data にあるが、匿名の HTTPS で取得するため、アカウントも CLI も要らない。
 
@@ -160,7 +160,7 @@ fi
    3. 解析提案の Worker は D1 を使うため、権限に **D1** の編集を加える。
    4. 対象のアカウントは Cytellect のアカウントだけ、ゾーンは `cytellect.app` だけにする。
    5. **Continue to summary** → **Create Token** を選び、表示されたトークンをコピーする。トークンは一度しか表示されない。
-2. モデルを公開する場合だけ、Hugging Face のトークンを作る。`https://huggingface.co/settings/tokens` で **New token** を選び、**Fine-grained** で `Genellect/Cytellect` への書き込みだけを許可する。
+2. 独自の重みのリポジトリ（非公開）を更新する場合だけ、Hugging Face のトークンを作る。`https://huggingface.co/settings/tokens` で **New token** を選び、**Fine-grained** で `Genellect/Cytellect` への書き込みだけを許可する。
 3. claude.ai で、オーナーの環境（`cytellect`）に登録する。次のどちらかで行う。
    - セッションで Claude に登録を頼む。Claude が出す入力欄に貼る。接続先は入力済みになる。
    - セッションのタイトルバーのクラウド環境のメニュー → **Edit** → **Network secrets** に、接続先（`api.cloudflare.com`、`huggingface.co`）と値を加える。ヘッダーは `Authorization`、接頭辞は `Bearer`。

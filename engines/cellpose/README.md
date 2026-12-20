@@ -208,19 +208,28 @@ selects the checkpoint under detection settings. Its ID and SHA-256 are saved
 with the recipe and execution receipt. Existing recipes retain their model;
 AI proposals cannot introduce or replace the selected checkpoint.
 
-The CPU, provisioning and GPU manifests pin the same public revision, byte size,
-SHA-256 and BSD-3-Clause attribution. Fine-tuned state dictionaries are loaded
+The CPU, provisioning and GPU manifests pin the same revision, byte size,
+SHA-256 and BSD-3-Clause attribution. The `Genellect/Cytellect` repository is
+private: Cytellect does not publish its own fine-tuned weights (owner decision,
+2026-12-20), so an anonymous download of these checkpoints is refused. Fine-tuned state dictionaries are loaded
 with `weights_only=True` and strict tensor-key matching. Missing or mismatched
 weights stop the request rather than selecting another model.
 
-For a CPU installation, add the selected checkpoint at setup time:
+For a CPU installation, add the selected checkpoint at setup time. The download
+needs access to the private repository, which `cellpose_setup.py` does not
+send; place the checkpoint file in the model cache first (it is then verified
+against the manifest, not downloaded), or use the cloud GPU:
 
 ```sh
 python scripts/cellpose_setup.py /opt/cellpose-runtime --model-cache /opt/cellpose-models --model-only --model ncl-r1-step0750
 ```
 
 Use `--all-models` to provision all three checkpoints. The GPU image does so at
-build time. It also copies the exact baseline runner and locks from the previous
+build time: it copies the two nucleolar checkpoints from the published image
+pinned in `infra/Dockerfile.cellpose-gpu` and downloads only `cpsam_v2`; every
+file's size and SHA-256 are checked against `gpu.lock.json`, and a missing or
+different file fails the build. A new or changed checkpoint must be published
+in an image before the Dockerfile can take it. It also copies the exact baseline runner and locks from the previous
 digest-pinned GPU image into `baseline/`. Requests for `cpsam_v2` execute that
 unchanged runner and return its actual hash, preserving installed clients.
 Additional checkpoints execute the current runner. Both share one serialized
