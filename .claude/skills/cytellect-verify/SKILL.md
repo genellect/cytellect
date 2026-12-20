@@ -27,7 +27,7 @@ python3 scripts/dev.py check --related
 | 変更 | 足すもの |
 |---|---|
 | API | `python3 scripts/dev.py contracts`。生成したファイルを同じコミットに入れる |
-| 依存パッケージ・lockfile | `python3 scripts/dev.py audit`。秘密情報の走査は件数だけを報告する |
+| 依存パッケージ・lockfile | `python3 scripts/dev.py audit`。悪性パッケージの照合で記録があれば失敗する。秘密情報の走査は件数だけを報告する |
 | 解析エンジン | `python3 scripts/dev.py check --fiji` |
 | 画面 | `cytellect-screen-check` |
 
