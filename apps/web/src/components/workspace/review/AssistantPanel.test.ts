@@ -3,7 +3,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import type {AssistantMessage} from "@/lib/workspace/api-adapter";
 import type {AnswerView, RunTargets} from "@/lib/workspace/use-workspace-runtime";
-import {AssistantPanel, answerParts, resendable, targetText, waitingText} from "./AssistantPanel";
+import {AssistantPanel, answerParts, resendable, targetText, waitingText, messageVersion} from "./AssistantPanel";
 
 const message = (id: string): AssistantMessage => ({id, field_id: "f1", created: 1, text: "依頼", state: "answered", reply: "回答", applicable: true, reasons: [], stage: null, effect: "none"});
 const none = () => undefined;
@@ -142,6 +142,31 @@ describe("an answer reads conclusion first (#317 B4, A6)", () => {
     expect(resent).toContain('data-state="pending"');
     expect(resent).toContain("状態：送信中 · 0 秒");
     expect(waitingText(12.7)).toBe("状態：送信中 · 12 秒");
+    // Once the conversation holds the answer, the answer is shown and not the waiting line, even while the sender is
+    // still finishing (main browser-e2e, 2026-12-20: both rows were on screen at once).
+    const answered = {...failed, id: "m2", text: "全視野で測って", state: "answered" as const, reply: "回答。", reasons: []};
+    const known = {m1: messageVersion(failed)};
+    const arrived = renderToStaticMarkup(createElement(AssistantPanel, {...base, messages: [failed, answered],
+      sending: {text: "全視野で測って", message: null, known}}));
+    expect(arrived.match(/全視野で測って/g)).toHaveLength(1);
+    expect(arrived).not.toContain("送信中");
+    const waiting = renderToStaticMarkup(createElement(AssistantPanel, {...base, messages: [failed],
+      sending: {text: "全視野で測って", message: null, known}}));
+    expect(waiting).toContain("状態：送信中 · 0 秒");
+    // A resend: the message shows its new state as soon as it has one.
+    const resentAnswered = renderToStaticMarkup(createElement(AssistantPanel, {...base, messages: [{...failed, state: "answered" as const, reply: "回答。", reasons: []}],
+      sending: {text: failed.text, message: "m1", known}}));
+    expect(resentAnswered).not.toContain("送信中");
+    expect(resentAnswered).toContain('data-state="answered"');
+    // An answer resent and answered again keeps its state; its new reply still replaces the waiting line.
+    const earlier = {...failed, state: "answered" as const, reply: "前の回答。", reasons: []};
+    const reanswered = renderToStaticMarkup(createElement(AssistantPanel, {...base, messages: [{...earlier, reply: "新しい回答。"}],
+      sending: {text: failed.text, message: "m1", known: {m1: messageVersion(earlier)}}}));
+    expect(reanswered).not.toContain("送信中");
+    expect(reanswered).toContain("新しい回答。");
+    const stillSending = renderToStaticMarkup(createElement(AssistantPanel, {...base, messages: [earlier],
+      sending: {text: failed.text, message: "m1", known: {m1: messageVersion(earlier)}}}));
+    expect(stillSending).toContain("状態：送信中 · 0 秒");
     expect(waitingText(-1)).toBe("状態：送信中 · 0 秒");
   });
 });
