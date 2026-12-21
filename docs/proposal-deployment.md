@@ -421,6 +421,17 @@ candidate that failed, so step 2 is needed. A source checkout or a Docker build 
 as before, and may still ask which group is the control. The discussion prompt does not change. The new text has not
 been evaluated on public cases: that is a paid evaluation and needs the owner's permission.
 
+§13.14 of the [fast-intuitive analysis plan](drafts/fast-intuitive-analysis/plan.md) adds discussion prompt
+`2026-12-21.1` with the same context (`result-discussion/1.2.0`): the public demo's five points, 1–2 interpretations,
+1 limitation or alternative explanation and 1–2 further checks, and the Worker's correction asks for those counts. The
+Worker keeps answering `2026-12-18.1` (its text is unchanged; a test keeps its digest) and the earlier versions for
+clients already distributed. The client's default (`DISCUSSION_PROMPT_VERSION` of `discussion_contracts.py`) becomes
+`2026-12-21.1`. As for D2 above, the Worker change ships with the client change in one pull request and nothing is
+deployed before the merge; after the merge, deploy the Worker from `main` first and restart the release workflows (steps
+1 and 2 above). Until the Worker is deployed, a client of the merged `main` gets `prompt_version_unsupported` for every
+discussion; an operator can set `CYTELLECT_DISCUSSION_PROMPT_VERSION=2026-12-18.1` meanwhile. The new text has not been
+evaluated on public cases: that is a paid evaluation and needs the owner's permission.
+
 ### Required prompt-version check before distribution
 
 Run `uv run python scripts/dev.py doctor --proposal-version` from the exact client commit to distribute, with `CYTELLECT_PROPOSAL_URL` and an operator-issued device token (`CYTELLECT_PROPOSAL_TOKEN` or `CYTELLECT_PROPOSAL_TOKEN_FILE`) configured privately. The proposal/discussion prompt overrides in that environment are checked too. Compose inherits the installed package's prompt defaults instead of pinning another version in YAML. For Windows distribution add `--packaged-client`: it checks the compiled prompt defaults and refuses a preflight URL different from `cloud_account.DEFAULT_CLOUD_URL`, the connection bundled in the client. This mode checks only the AI service; it does not run normal doctor checks or contact/start the GPU. It sends validated public protocol sentinels **without Idempotency-Key**. Only HTTP 400 `request_id_required` passes: version and provider selection happened, but request admission, usage count, reservation and model calls did not. Unsupported versions, invalid context, unavailable service, authentication failures and unexpected successes fail closed. There is no retry or fallback.

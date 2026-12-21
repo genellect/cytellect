@@ -20310,7 +20310,7 @@
           "prompt_version": {
             "type": "string",
             "title": "Prompt Version",
-            "default": "2026-12-18.1"
+            "default": "2026-12-21.1"
           },
           "model": {
             "type": "string",

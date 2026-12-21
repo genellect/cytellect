@@ -7245,7 +7245,7 @@ export interface components {
             context_sha256: string;
             /**
              * Prompt Version
-             * @default 2026-12-18.1
+             * @default 2026-12-21.1
              */
             prompt_version: string;
             /** Model */
