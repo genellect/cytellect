@@ -150,7 +150,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
             // The chosen field is also the selected one, so measuring and candidates act on what is shown.
             onSelect(id,channel);}}>
             {pane.ids.map((id,position)=>{const known=fields.find(item=>item.id===id);return <option key={id} value={id} disabled={!known}>{known?.label??`視野 ${position+1}（読み込み中）`}</option>;})}</select>}
-          <small>{pane.ids.length} 視野 · {count===null?"未測定":`${targets[target]} ${count}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
+          <small>{pane.ids.length} 視野{count===null?progress?"":" · 未測定":` · ${targets[target]} ${count}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
         </header>
         {domain&&requested&&(values?<RequestedStrip label={requestName} values={values} domain={domain} selected={shown} onSelect={select}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requestName}</span><span>{field?"値なし":""}</span></div>)}
         <div className={styles.paneBody} ref={index===0?body:undefined}>
