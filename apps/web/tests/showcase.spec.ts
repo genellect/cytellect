@@ -14,7 +14,7 @@ const PUBLISHED = fs.existsSync(path.resolve("public/showcase/seed.zip"));
 const live = 240_000;
 
 /** The published scenes (snapshot/scenes.json); a single-scene demo reads as one scene without an id. */
-interface Scene {id: string; label: string; workspaceId: string; regions: string[]; assistantScope?: string; fields: unknown[]; gateChannels?: string[]; requested?: {metric: string; region: string}}
+interface Scene {id: string; label: string; workspaceId: string; regions: string[]; assistantScope?: string; fields: unknown[]; gateChannels?: string[]}
 const SCENES: Scene[] = (() => {
   try {return (JSON.parse(fs.readFileSync(path.resolve("public/showcase/snapshot/scenes.json"), "utf8")) as {scenes: Scene[]}).scenes;}
   catch {return [];}
@@ -317,12 +317,6 @@ test("the demo opens on a scene of several stains, its nuclei side by side with 
   // Each nucleus's row holds three stains and its nucleoli.
   for (const stain of ["Hoechst", "NPM1", "5-EU"]) expect(heads).toContain(stain);
   for (const column of ["核小体数", "核小体の面積", "離心率"]) expect(heads).toContain(column);
-  // The opening comparison's measure shows on the nuclei of both panes, with the full table kept (#317 D1, DM-03).
-  if (OPENING?.requested) {
-    const panes = page.locator("section[aria-label]").filter({has: page.locator("[data-review-frame]")});
-    await expect(panes).toHaveCount(2, {timeout: live});
-    for (const pane of await panes.all()) await expect.poll(() => pane.locator("text[data-value]").count(), {timeout: live}).toBeGreaterThan(3);
-  }
   // Statistics still open on the scene's story.
   await page.locator("header").getByRole("button", {name: "統計", exact: true}).click();
   await expect(page.getByRole("region", {name: "結果のまとめ"}).getByRole("heading", {level: 3})).toContainText("核小体", {timeout: live});

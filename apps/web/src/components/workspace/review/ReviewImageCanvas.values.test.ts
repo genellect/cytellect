@@ -9,11 +9,14 @@ import {ReviewImageCanvas, type ReviewImageCanvasProps} from "./ReviewImageCanva
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class {observe() {} unobserve() {} disconnect() {}});
+  // The view is 400 × 400 CSS px: the values are placed in the view as it is shown.
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
 });
-afterEach(() => {act(() => root.unmount()); host.remove(); vi.unstubAllGlobals();});
+afterEach(() => {act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks();});
 
 const square = (x: number, y = 0, side = 10): [number, number][] => [[x, y], [x + side, y], [x + side, y + side], [x, y + side]];
 const texts: Record<number, string> = {1: "9.8%", 2: "12.1%", 3: "—", 4: "7.0%"};
@@ -53,19 +56,36 @@ describe("the requested measure on the image (#317 B6, M24)", () => {
     act(() => toggle.click());
     expect(written()).toHaveLength(3);
   });
-  it("places each value at its nucleus when the outlines on screen miss it", () => {
+  it("places each value beside its nucleus when the outlines on screen miss it", () => {
     // The nucleoplasm of nucleus 4 is empty: its value is written at the nucleus of the same run.
     draw({contours: [{id: 1, points: square(0)}, {id: 2, points: square(100)}], anchors: [{id: 1, points: square(0)}, {id: 2, points: square(100)}, {id: 4, points: square(300)}]});
     expect(written().map(text => text.dataset.value)).toEqual(["1", "2", "4"]);
     expect(Number(written()[2].getAttribute("x"))).toBeCloseTo(305);
+  });
+  it("writes each value beside its nucleus, not over it, and inside the image", () => {
+    draw({contours: [{id: 1, points: square(0, 0, 40)}, {id: 2, points: square(100, 100, 40)}], values: {label: "核小体面積割合", text: id => texts[id]}});
+    const [first, second] = written().map(text => ({x: Number(text.getAttribute("x")), y: Number(text.getAttribute("y"))}));
+    // Nucleus 2 (100–140): its value stands above the outline; nucleus 1 touches the top edge, so its value is below.
+    expect(second.y).toBeLessThan(100);
+    expect(first.y).toBeGreaterThan(40);
+    expect(first.x).toBeGreaterThan(0);
   });
   it("says how many values it shows when some are omitted", () => {
     const many = Array.from({length: 40}, (_, index) => ({id: index + 1, points: square((index % 8) * 12, Math.floor(index / 8) * 12, 10)}));
     draw({contours: many, values: {label: "核の面積", text: id => `${id * 10} px²`}});
     const count = host.querySelector("[data-value-count]")!;
     expect(written().length).toBeLessThan(40);
-    expect(count.textContent).toBe(`${written().length}/40 核`);
-    expect(count.getAttribute("aria-label")).toContain("拡大するとすべて出ます");
+    expect(count.textContent).toBe(`${written().length}/40`);
+    expect(host.querySelector('button[aria-label^="核の面積の値を画像に表示"]')!.getAttribute("aria-label")).toContain("拡大するとすべて出ます");
+  });
+  it("in the public demo, writes the value at the selected nucleus only, as recorded (no 値)", () => {
+    draw({selected: 2, values: {label: "核小体面積割合", text: id => texts[id], every: false}});
+    expect(written()).toHaveLength(0);
+    expect(host.querySelector('button[aria-label$="の値を画像に表示"]')).toBeNull();
+    const label = [...host.querySelectorAll("text")].find(text => text.textContent === "2 · 12.1%")!;
+    // At the region, as before: the middle of its widest interior span.
+    expect(Number(label.getAttribute("x"))).toBeCloseTo(105);
+    expect(Number(label.getAttribute("y"))).toBeCloseTo(5);
   });
   it("shows no 値 without a requested measure", () => {
     draw({values: undefined});

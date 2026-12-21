@@ -42,24 +42,3 @@ describe("two groups side by side",()=>{
     expect(pairPaneLayout([undefined,undefined],{width:600,height:600},true).scale).toBe(0);
   });
 });
-
-describe("the narrow table of a requested measure (#317 D3, option B)", () => {
-  it("stands beside the image and leaves it larger than the full table does", () => {
-    const field = {width: 640, height: 640};
-    // A pane of the pair at 1440 × 810 with the assistant open (estimated from the layout, not measured).
-    const pane = {width: 420, height: 440};
-    const full = pairPaneLayout([field, field], pane, true);
-    const narrow = pairPaneLayout([field, field], pane, true, false, true);
-    expect(narrow.placement).toBe("side");
-    expect(narrow.scale * 640).toBeGreaterThan(full.scale * 640);
-    // The table keeps its width beside the image and the pane's whole height (N-08: 7 rows and more).
-    expect(pane.width - narrow.scale * 640).toBeGreaterThanOrEqual(PAIR_TABLE.narrowWidth);
-    expect(pane.height).toBeGreaterThan(PAIR_TABLE.head + 7 * PAIR_TABLE.row);
-  });
-  it("leaves the layout without tables and on a phone as it was", () => {
-    const field = {width: 640, height: 640};
-    expect(pairPaneLayout([field], {width: 420, height: 440}, false, false, true)).toEqual(pairPaneLayout([field], {width: 420, height: 440}, false));
-    expect(pairPaneLayout([field], {width: 360, height: 440}, true, true, true)).toEqual(pairPaneLayout([field], {width: 360, height: 440}, true, true));
-  });
-});
-

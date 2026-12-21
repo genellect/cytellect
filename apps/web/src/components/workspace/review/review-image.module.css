@@ -57,4 +57,9 @@
 .legend [data-legend=exploratory]{opacity:.85}
 .legend [data-legend=exploratory] span{display:none}
 @media(max-width:600px){.legend{max-width:calc(100% - 150px);top:5px;left:5px}}
+/* With 値 the toolbar is wider (about 210–250 px): the legend keeps clear of it, and on a narrow image it moves below
+   it rather than under it (the values also keep clear of both). Images without 値 (the public demo) are as before. */
+.frame:has(.valueToggle){container-type:inline-size}
+.frame:has(.valueToggle) .legend{max-width:calc(100% - 270px)}
+@container (max-width:540px){.frame:has(.valueToggle) .legend{top:46px;max-width:calc(100% - 16px)}}
 
