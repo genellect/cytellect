@@ -78,3 +78,4 @@
 .designLine button{margin-left:auto;border:0;background:none;padding:0;color:#2468cc;cursor:pointer;font-size:14px}
 .outcomeRole{display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;font-size:12px;line-height:18px;vertical-align:1px;border:1px solid #9aa6b5;color:#3b4654}.outcomeRole[data-outcome-role=primary]{border-color:#1757b6;background:#1757b6;color:#fff}
 .resultGrid[data-wide][data-columns]{grid-template-columns:minmax(0,1fr)}.resultGrid[data-wide]>div:last-child{order:-1;position:static}.resultGrid[data-wide] .figure{height:44vh;width:auto;max-width:100%;object-fit:contain;object-position:left top}
+.csvEntry{margin-top:16px;align-self:flex-start}
