@@ -82,6 +82,13 @@ describe("values written on the image (#317 B6, M24)", () => {
     expect(magnified.placed.length).toBeGreaterThan(fitted.placed.length/2);
     expect(magnified.placed.length/magnified.shown).toBeGreaterThan(fitted.placed.length/fitted.shown);
   });
+  it("spreads the values the cap allows over the whole image in a dense field, not its top first", () => {
+    const dense = Array.from({length:450},(_,index) => at(index+1,(index%25)*20,Math.floor(index/25)*20,"13.4%",16));
+    const {placed} = placeValueLabels(dense,camera(1),{width:500,height:360},[],60);
+    const lower = placed.filter(label => label.y > 180).length;
+    expect(placed.length).toBeGreaterThan(30);
+    expect(lower/placed.length).toBeGreaterThan(0.3);
+  });
   it("writes every value of a sparse field (the ActD fields: up to 23 nuclei) on a 276 px image", () => {
     const scale = 276/640, sparse = Array.from({length:23},(_,index) => at(index+1,40+(index%6)*100,40+Math.floor(index/6)*140,"13.4%",50));
     const shownSize = {width:276,height:276};

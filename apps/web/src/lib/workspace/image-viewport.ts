@@ -84,6 +84,8 @@ export function valueLabelCap(shownWidth: number, shownHeight: number) {
 }
 
 const LABEL_GAP = 2, LABEL_MARGIN = 2;
+/** A scattered but fixed rank of a region identity (Knuth's multiplicative hash). */
+const spread = (id: number) => Math.imul(id >>> 0, 2654435761) >>> 0;
 const overlaps = (a: ScreenRect, b: ScreenRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
 /**
@@ -100,6 +102,9 @@ export function placeValueLabels(items: readonly ValueLabelItem[], camera: {scal
   const screen = items.map(item => ({item, rect: {left: item.box.left * scale + dx, top: item.box.top * scale + dy, right: item.box.right * scale + dx, bottom: item.box.bottom * scale + dy}}))
     .filter(({rect}) => rect.right > 0 && rect.left < view.width && rect.bottom > 0 && rect.top < view.height)
     .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left || a.item.id - b.item.id);
+  // With more regions in view than the cap allows, a fixed scattered order (by region identity) spreads the values over
+  // the whole image rather than filling its top first; the same regions are written whenever the view is the same.
+  if (screen.length > cap) screen.sort((a, b) => spread(a.item.id) - spread(b.item.id) || a.item.id - b.item.id);
   const taken: ScreenRect[] = [], placed: PlacedValueLabel[] = [];
   for (const {item, rect} of screen) {
     if (placed.length >= cap) break;
@@ -115,7 +120,7 @@ export function placeValueLabels(items: readonly ValueLabelItem[], camera: {scal
       break;
     }
   }
-  return {placed, shown: screen.length};
+  return {placed: placed.sort((a, b) => a.id - b.id), shown: screen.length};
 }
 
 export function scrollToRegion(anchor: RegionAnnotation, zoom: number, viewport: {width:number;height:number;left:number;top:number}, image: {width:number;height:number}) {
