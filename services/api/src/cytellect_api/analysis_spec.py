@@ -152,10 +152,10 @@ def _now() -> float:
 
 def _measure_exists(metric, region_set_id, channel_id, code):
     """A measure a result can have: its region set and whether it reads a stain (`code`: the refusal's prefix)."""
-    nuclear = ("solidity", "axis_ratio", "eccentricity", "nucleus_count", "nucleus_density_per_mm2")
+    nuclear = ("solidity", "axis_ratio", "eccentricity", "circularity", "nucleus_count", "nucleus_density_per_mm2")
     summaries = ("nucleolar_count", "nucleolar_area_fraction", "nucleolar_area_px", "nucleolar_area_um2",
-                 "nucleolar_eccentricity", "largest_nucleolus_fraction")
-    if metric in ("solidity", "axis_ratio", "eccentricity") and region_set_id != "nuclei":
+                 "nucleolar_eccentricity", "largest_nucleolus_fraction", "nucleolar_circularity")
+    if metric in ("solidity", "axis_ratio", "eccentricity", "circularity") and region_set_id != "nuclei":
         # Nuclear shape metrics describe nuclei only (nuclear-features/1.0.0).
         raise ValueError("nuclear_features_nuclei_only")
     if ((metric in nuclear and region_set_id != "nuclei")

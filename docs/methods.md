@@ -825,7 +825,8 @@ or another source is refused (`nuclear_features_nuclei_only`). Nucleolar shape p
 recomputed when statistics run from each field's adopted, hash-checked labels and bound to the measured nuclei by
 region identity and pixel area; nothing is stored in the measurement table.
 
-- Shape (region selection metrics `solidity`, `axis_ratio`, `eccentricity`; any measurement mode; no channel):
+- Shape (region selection metrics `solidity`, `axis_ratio`, `eccentricity` and, from 2026-12-21, `circularity` (see
+  Circularity below); any measurement mode; no channel):
   solidity = pixel area / convex-hull pixel area; axis ratio = major / minor axis of the ellipse with the nucleus's
   second moments; eccentricity = `sqrt(1 − λmin/λmax)` of its pixel-centre covariance (scikit-image `regionprops`).
   A nucleus touching the image border (`touches_border`), below 96 px (`below_minimum_area`; set from the
@@ -844,6 +845,32 @@ region identity and pixel area; nothing is stored in the measurement table.
   for every stain ([record](public-nuclear-signal-validation.md)): the measurable fraction differed between
   treatment conditions, mainly through saturated NPM1 and border-touching nuclei. Region selections and
   `require_region_metric` refuse `cv_corrected` and `positive_area_fraction`.
+
+### Circularity (2026-12-21)
+
+Researchers read roundness as circularity, so the nucleus and its nucleoli have one (`shape_circularity.py`):
+`4π·A / P²`, clipped to 1 (1 = circle; smaller = elongated or a more complex outline). `A` is the object's pixel
+count. `P` is the length of its outer outline traced at sub-pixel precision (marching squares at the half level of the
+binary mask) and smoothed along the outline by a Gaussian whose standard deviation is 0.1 of the object's equivalent
+radius `sqrt(A/π)`, so the definition is the same at any pixel size. Pixel values are never read.
+
+- Nuclear `circularity` is a nuclear-features shape metric (statistics, nuclei only), with the same exclusions as the
+  other shapes: border-touching, below 96 px or degenerate nuclei have no value and keep their reason. It is compared
+  as a difference. The protocol label stays `nuclear-features/1.0.0` so that saved records remain readable.
+- `nucleolar_circularity` (compartment-summary selection 1.1.0, as eccentricity, and the nucleus table) is the
+  area-weighted mean over the nucleus's adopted nucleoli of 64 px or more. A nucleus whose nucleoli are all smaller has
+  no value (`nucleoli_below_minimum_area`); it is never zero. The nucleus table carries it (with its reason) in the
+  tables computed since; tables saved before have no such field and show no column.
+- Why this perimeter (checked on the public nucleus and nucleolus masks of the demo seed, DS6a and JUMP, 4,125 nuclei
+  and 969 nucleoli; keep every second pixel and compare, 90th percentile of |Δ| by area bin): the pixel-edge
+  perimeter (scikit-image `perimeter` / `perimeter_crofton`) gave 0.03–0.07 for nuclei of 96–1,536 px but 0.16–0.17
+  for larger nuclei, whose outline staircase lengthens the perimeter; the smoothed outline gave 0.07 (96–384 px),
+  0.034 (384–1,536 px) and 0.009 or less (larger). For nucleoli it gave 0.49 (16–32 px), 0.20 (32–64 px) and 0.05–0.10
+  (64 px or more), so nucleoli below 64 px are left out. A smoothing fixed in pixels instead (1 or 2 px) changed with the
+  resolution (up to 0.13 for nuclei). The check is a digitisation check on masks, not a re-detection at another
+  resolution; nucleolar shape per nucleolus did not pass the re-detection check of
+  [the public validation](public-nucleolar-shape-validation.md), so nucleolar circularity, like eccentricity, is read as
+  a per-nucleus summary.
 
 ### Primary outcome declaration 1.0.0 (2026-11-21)
 

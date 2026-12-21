@@ -7776,7 +7776,8 @@
                   "nucleolar_area_px",
                   "nucleolar_area_um2",
                   "nucleolar_eccentricity",
-                  "largest_nucleolus_fraction"
+                  "largest_nucleolus_fraction",
+                  "nucleolar_circularity"
                 ],
                 "type": "string"
               }
@@ -9605,7 +9606,8 @@
                   "integrated_corrected",
                   "solidity",
                   "axis_ratio",
-                  "eccentricity"
+                  "eccentricity",
+                  "circularity"
                 ]
               },
               {
@@ -9663,7 +9665,8 @@
                   "nucleolar_area_px",
                   "nucleolar_area_um2",
                   "nucleolar_eccentricity",
-                  "largest_nucleolus_fraction"
+                  "largest_nucleolus_fraction",
+                  "nucleolar_circularity"
                 ]
               }
             ],
@@ -11821,6 +11824,32 @@
               }
             ],
             "title": "Object Areas Px"
+          },
+          "circularity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Circularity"
+          },
+          "circularity_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "pattern": "^[a-z0-9_]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Circularity Missing Reason"
           }
         },
         "additionalProperties": false,
@@ -13646,7 +13675,8 @@
                   "integrated_corrected",
                   "solidity",
                   "axis_ratio",
-                  "eccentricity"
+                  "eccentricity",
+                  "circularity"
                 ]
               },
               {
@@ -13704,7 +13734,8 @@
                   "nucleolar_area_px",
                   "nucleolar_area_um2",
                   "nucleolar_eccentricity",
-                  "largest_nucleolus_fraction"
+                  "largest_nucleolus_fraction",
+                  "nucleolar_circularity"
                 ]
               }
             ],
@@ -18052,7 +18083,8 @@
               "integrated_corrected",
               "solidity",
               "axis_ratio",
-              "eccentricity"
+              "eccentricity",
+              "circularity"
             ],
             "title": "Metric",
             "type": "string"
@@ -18247,7 +18279,8 @@
                   "integrated_corrected",
                   "solidity",
                   "axis_ratio",
-                  "eccentricity"
+                  "eccentricity",
+                  "circularity"
                 ]
               },
               {
@@ -18305,7 +18338,8 @@
                   "nucleolar_area_px",
                   "nucleolar_area_um2",
                   "nucleolar_eccentricity",
-                  "largest_nucleolus_fraction"
+                  "largest_nucleolus_fraction",
+                  "nucleolar_circularity"
                 ]
               }
             ],
@@ -18778,7 +18812,8 @@
                   "integrated_corrected",
                   "solidity",
                   "axis_ratio",
-                  "eccentricity"
+                  "eccentricity",
+                  "circularity"
                 ]
               },
               {
@@ -19345,7 +19380,8 @@
                   "integrated_corrected",
                   "solidity",
                   "axis_ratio",
-                  "eccentricity"
+                  "eccentricity",
+                  "circularity"
                 ]
               },
               {
@@ -19403,7 +19439,8 @@
                   "nucleolar_area_px",
                   "nucleolar_area_um2",
                   "nucleolar_eccentricity",
-                  "largest_nucleolus_fraction"
+                  "largest_nucleolus_fraction",
+                  "nucleolar_circularity"
                 ]
               }
             ],
@@ -19439,7 +19476,8 @@
                   "integrated_corrected",
                   "solidity",
                   "axis_ratio",
-                  "eccentricity"
+                  "eccentricity",
+                  "circularity"
                 ]
               },
               {

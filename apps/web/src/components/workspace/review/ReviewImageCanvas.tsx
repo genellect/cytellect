@@ -5,7 +5,7 @@ import type {Point} from "@/lib/types";
 import type {MaskOperation} from "@/lib/workspace/api-adapter";
 import {compoundOutlines} from "../../../lib/workspace/compound-outlines";
 import {contextLabel, enclosedRegions, enclosingOutline, outerRings, pickEnclosedRegion, type ContextNames} from "../../../lib/workspace/context-pick";
-import {regionAnnotations} from "../../../lib/workspace/image-viewport";
+import {placeValueLabels, regionAnnotations, regionBoxes, valueLabelCap, valueLabelSize, VALUE_FONT_PX, type ScreenRect} from "../../../lib/workspace/image-viewport";
 import styles from "./review-image.module.css";
 import {isShowcaseNoticeError} from "./showcase-ui";
 
@@ -61,9 +61,17 @@ export interface ReviewImageCanvasProps {
   active?: boolean;
   /** The enclosing structure a per-structure value belongs to (a nucleus whose nucleoli were measured), outlined apart. */
   contextSelected?: number;
-  /** The measure asked for (#317 B6): each region's value as the table shows it, written beside the selected region and
-   *  the region under the pointer. Display only: the values come from the API, and nothing is coloured by them (M24). */
-  values?: {label: string; text: (region: number) => string | undefined};
+  /** The measure asked for (#317 B6, M24): each region's value as the table shows it. With `every` (the default), every
+   *  value is written on the image just above its region's outline (below it when there is no room), never over the
+   *  region, under the view's controls or across the image's edge; a value that would overlap another is omitted until
+   *  the image is magnified. The selected region and the region under the pointer show their number with the value.
+   *  Without `every` (the public demo, as recorded), only those two show it, at the region. Display only: the values
+   *  come from the API, and nothing is coloured by them. `excluded` regions are written apart, as their outlines are. */
+  values?: {label: string; text: (region: number) => string | undefined; excluded?: (region: number) => boolean; every?: boolean};
+  /** Where each region's value is written: outlines of the regions the values belong to (the nuclei of the same run,
+   *  candidates or adopted), when the outlines on screen are another structure or miss some (a nucleus without
+   *  nucleoplasm). Display only: never drawn, never selected. The outlines on screen are used when absent. */
+  anchors?: Array<{id: number; points: Point[]}>;
   /** Initial magnification relative to the whole-image fit (display only). */
   initialZoom?: number;
   /** Image point (source pixels) the initial magnification centres on; the image centre when absent. */
@@ -142,7 +150,7 @@ function Icon({kind}: {kind: keyof typeof iconPaths}) {
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPaths[kind]}/></svg>;
 }
 
-export function ReviewImageCanvas({src, width, height, contours, selected, classification, colorBy, fills, legend, onSelect, label, showMasks = true, onOpen, className, style, editingKey, loading = false, outlineTone, editDisabled = false, onEdit, onDelete, onUndo, onRedo, canUndo = false, canRedo = false, onEditingChange, viewport: sharedViewport, onViewportChange, backgroundPolygon, backgroundEdit, layers, context, contextSelected, contextNames, onDeselect, active = true, initialZoom, initialFocus, values}: ReviewImageCanvasProps) {
+export function ReviewImageCanvas({src, width, height, contours, selected, classification, colorBy, fills, legend, onSelect, label, showMasks = true, onOpen, className, style, editingKey, loading = false, outlineTone, editDisabled = false, onEdit, onDelete, onUndo, onRedo, canUndo = false, canRedo = false, onEditingChange, viewport: sharedViewport, onViewportChange, backgroundPolygon, backgroundEdit, layers, context, contextSelected, contextNames, onDeselect, active = true, initialZoom, initialFocus, values, anchors}: ReviewImageCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState<Size>({width: 0, height: 0});
   const [manual, setManual] = useState<{source: string; camera: Camera} | null>(null);
@@ -194,6 +202,57 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const [hovered, setHovered] = useState<number>();
   const hoveredAnchor = useMemo(() => hovered === undefined || hovered === selected || !values ? undefined : regionAnnotations(outlines.filter(value => Number(value.outline.id) === hovered))[0], [outlines, hovered, selected, values]);
   const valueOf = (id: number | undefined) => id === undefined ? undefined : values?.text(id);
+  // Every value of the requested measure, beside its region (#317 B6, M24). Placed in the view as shown, clear of the
+  // regions, of the view's controls and of each other; the selected and the pointed region show theirs with their number.
+  const [valuesEnabled, setValuesEnabled] = useState(true);
+  const everyValue = !!values && values.every !== false;
+  const valueItems = useMemo(() => {
+    if (!everyValue || !values) return [];
+    return [...regionBoxes(anchors ?? contours)].flatMap(([id, box]) => {const text = values.text(id); return text !== undefined && text !== "—" ? [{id, text, excluded: !!values.excluded?.(id), box}] : [];});
+  }, [everyValue, values, anchors, contours]);
+  const valueBoxes = useMemo(() => everyValue ? regionBoxes(anchors ?? contours) : new Map<number, {left: number; top: number; right: number; bottom: number}>(), [everyValue, anchors, contours]);
+  // The view's own controls, which no value lies under: the two toolbars and the legend, measured where they are drawn.
+  const toolbarRef = useRef<HTMLDivElement>(null), editToolbarRef = useRef<HTMLDivElement>(null), legendRef = useRef<HTMLUListElement>(null);
+  const [avoid, setAvoid] = useState<ScreenRect[]>([]);
+  const legendCount = legend?.length ?? 0, drafting = !!draft, editable = !!(onEdit || onDelete || onUndo || onRedo || backgroundEdit);
+  useEffect(() => {
+    const view = viewportRef.current;
+    if (!view || !everyValue) return;
+    const measure = () => {
+      const origin = view.getBoundingClientRect();
+      const next = [toolbarRef.current, editToolbarRef.current, legendRef.current].flatMap(node => {
+        if (!node) return [];
+        const rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 ? [{left: rect.left - origin.left - 2, top: rect.top - origin.top - 2, right: rect.right - origin.left + 2, bottom: rect.bottom - origin.top + 2}] : [];
+      });
+      setAvoid(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const node of [view, toolbarRef.current, editToolbarRef.current, legendRef.current]) if (node) observer.observe(node);
+    return () => observer.disconnect();
+  // The controls change size on their own (observed); they appear or go with the legend, editing and the values.
+  }, [everyValue, legendCount, showMasks, masksEnabled, drafting, editable]);
+  const shownWidth = Math.min(available.width, width * camera.scale), shownHeight = Math.min(available.height, height * camera.scale);
+  const valueCap = valueLabelCap(shownWidth, shownHeight);
+  const valuePlacement = useMemo(() => placeValueLabels(valueItems, {scale: camera.scale, x: camera.x, y: camera.y}, available, avoid, valueCap),
+    [valueItems, camera.scale, camera.x, camera.y, available, avoid, valueCap]);
+  const valuesShown = everyValue && valuesEnabled && showMasks && !draft && valueItems.length > 0;
+  const omitted = valuesShown ? valuePlacement.shown - valuePlacement.placed.length : 0;
+  /** Where the selected or the pointed region's 「番号 · 値」 is written: above its outline when every value is shown (so
+   *  it does not cover the region), else at the region as before. Source pixels. */
+  const besideRegion = (id: number | undefined, anchor: {x: number; y: number} | undefined, text: string) => {
+    const box = id === undefined ? undefined : valueBoxes.get(id);
+    if (!anchor || !box || !everyValue || !(camera.scale > 0)) return anchor;
+    const size = valueLabelSize(text), scale = camera.scale;
+    const cx = Math.min(Math.max(((box.left + box.right) / 2) * scale + camera.x, size.width / 2 + 2), available.width - size.width / 2 - 2);
+    const above = box.top * scale + camera.y - 2 - size.height / 2, below = box.bottom * scale + camera.y + 2 + size.height / 2;
+    // Above, else below, else (a region magnified past the view) at the region, kept inside the view.
+    const inside = (y: number) => y - size.height / 2 >= 2 && y + size.height / 2 <= available.height - 2;
+    const cy = inside(above) ? above : inside(below) ? below
+      : Math.min(Math.max(anchor.y * scale + camera.y, size.height / 2 + 2), available.height - size.height / 2 - 2);
+    return {x: (cx - camera.x) / scale, y: (cy - camera.y) / scale};
+  };
   // The cell the view states: the outline the visitor clicked while its selection stands (also one that encloses
   // none, with nothing selected), else the enclosing outline of the selected region (a nucleolus chosen directly or
   // from the table). Only in the image of the field that holds the selection.
@@ -365,13 +424,16 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
             onClick={event => {event.stopPropagation(); chooseRegion(Number(region.id));}}
             onKeyDown={event => {if ((!draft && event.key === "Enter") || (event.key === " " && (!draft || draft.operation === "merge"))) {event.preventDefault(); event.stopPropagation(); chooseRegion(Number(region.id));}}}/>) }
           {visible && fills?.map(fill => <polygon key={`fill-${fill.id}-${fill.points.length}-${fill.points[0]?.join(",")}`} points={fill.points.map(point => point.join(",")).join(" ")} className={styles.fill} vectorEffect="non-scaling-stroke" pointerEvents="none"/>)}
-          {visible && selectedAnchor && <text x={selectedAnchor.x} y={selectedAnchor.y} className={styles.number} fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central">{selected}{valueOf(selected) !== undefined ? ` · ${valueOf(selected)}` : ""}</text>}
-          {visible && hoveredAnchor && valueOf(hovered) !== undefined && <text x={hoveredAnchor.x} y={hoveredAnchor.y} className={styles.number} fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" pointerEvents="none">{hovered} · {valueOf(hovered)}</text>}
+          {valuesShown && valuePlacement.placed.map(label => label.id === selected || label.id === hovered ? null : <text key={`value-${label.id}`} x={label.x} y={label.y} className={label.excluded ? styles.valueExcluded : styles.value} data-value={label.id} fontSize={VALUE_FONT_PX / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" pointerEvents="none">{label.text}</text>)}
+          {visible && selectedAnchor && (() => {const text = `${selected}${valueOf(selected) !== undefined ? ` · ${valueOf(selected)}` : ""}`, at = valueOf(selected) !== undefined ? besideRegion(selected, selectedAnchor, text) : selectedAnchor;
+            return at && <text x={at.x} y={at.y} className={styles.number} pointerEvents="none" fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" data-selected-value={valueOf(selected) !== undefined ? "" : undefined}>{text}</text>;})()}
+          {visible && hoveredAnchor && valueOf(hovered) !== undefined && (() => {const text = `${hovered} · ${valueOf(hovered)}`, at = besideRegion(hovered, hoveredAnchor, text);
+            return at && <text x={at.x} y={at.y} className={styles.number} fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" pointerEvents="none">{text}</text>;})()}
           {backgroundPolygon && !backgroundEdit && <polygon points={backgroundPolygon.map(point=>point.join(",")).join(" ")} fill="rgba(255,204,64,0.12)" stroke="#ffcc40" strokeWidth="1.5" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
           {draft && !stale && draft.operation !== "merge" && <polygon points={draft.polygon.map(point => point.join(",")).join(" ")} className={styles.draft} vectorEffect="non-scaling-stroke"/>}
         </g>
       </svg>
-      {visible && !!legend?.length && <ul className={styles.legend} aria-label={`${label}の色分け`}>{legend.map(item => <li key={item.key} data-legend={item.key}><span aria-hidden="true"/>{item.label}{item.count !== undefined ? ` ${item.count}` : ""}</li>)}</ul>}
+      {visible && !!legend?.length && <ul ref={legendRef} className={styles.legend} aria-label={`${label}の色分け`}>{legend.map(item => <li key={item.key} data-legend={item.key}><span aria-hidden="true"/>{item.label}{item.count !== undefined ? ` ${item.count}` : ""}</li>)}</ul>}
       {contextNames && <p className={styles.notice} role="status" data-cell={cell?.id}>{cell ? contextLabel(contextNames, cell.id, cell.regions) : ""}</p>}
       {/* What the number beside a region is: 「核 12 · 核小体面積割合：13.4%」 (#317 B6). */}
       {values && !contextNames && visible && <p className={styles.notice} role="status">{(() => {const id = hoveredAnchor && valueOf(hovered) !== undefined ? hovered : valueOf(selected) !== undefined ? selected : undefined;
@@ -379,15 +441,21 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       {failedSource === src && <p className={styles.error} role="alert">画像を読み込めませんでした</p>}
       {(error || stale) && <p className={styles.error} role="alert">{stale ? "画像または領域が更新されました。描画を取り消してから再編集してください。" : error}</p>}
     </div>
-    <div className={styles.toolbar} role="toolbar" aria-label={`${label}の表示操作`}>
+    <div ref={toolbarRef} className={styles.toolbar} role="toolbar" aria-label={`${label}の表示操作`}>
       <button type="button" title="縮小" aria-label="縮小" disabled={!measured || camera.scale <= whole.scale} onClick={() => changeZoom(1 / 1.5)}>−</button>
       <span className={styles.zoom}>{zoomLabel ?? "–"}</span>
       <button type="button" title="拡大" aria-label="拡大" disabled={!measured} onClick={() => changeZoom(1.5)}>＋</button>
       <button type="button" title="画像全体を表示" aria-label="画像全体を表示" onClick={() => {setWholeView(true); publishCamera(null);}}><Icon kind="fit"/></button>
       <button type="button" title="輪郭の表示" aria-label="輪郭の表示" aria-pressed={visible} disabled={!showMasks || regions.length === 0} onClick={() => setMasksEnabled(value => !value)}><Icon kind="layers"/></button>
+      {/* 値 (#317 B6): every value on the image, on by default; when some are omitted it says how many are written of
+          those in view, which magnifying brings back. One control, so the toolbar keeps its width. */}
+      {everyValue && valueItems.length > 0 && <button type="button" className={styles.valueToggle}
+        title={omitted > 0 ? `${values!.label}の値を画像に表示（${valuePlacement.placed.length} / ${valuePlacement.shown}。拡大するとすべて出ます）` : `${values!.label}の値を画像に表示`}
+        aria-label={omitted > 0 ? `${values!.label}の値を画像に表示。表示中 ${valuePlacement.placed.length} / ${valuePlacement.shown}。拡大するとすべて出ます` : `${values!.label}の値を画像に表示`}
+        aria-pressed={valuesShown} disabled={!showMasks || !!draft} onClick={() => setValuesEnabled(value => !value)}>値{omitted > 0 && <span className={styles.valueCount} data-value-count="">{valuePlacement.placed.length}/{valuePlacement.shown}</span>}</button>}
       {onOpen && <button type="button" title="この画像を大きく表示" aria-label="この画像を大きく表示" disabled={!!draft} onClick={onOpen}><Icon kind="open"/></button>}
     </div>
-    {(onEdit || onDelete || onUndo || onRedo || backgroundEdit) && <div className={[styles.toolbar, styles.editToolbar].join(" ")} role="toolbar" aria-label={`${label}の領域編集`}>
+    {(onEdit || onDelete || onUndo || onRedo || backgroundEdit) && <div ref={editToolbarRef} className={[styles.toolbar, styles.editToolbar].join(" ")} role="toolbar" aria-label={`${label}の領域編集`}>
       {draft ? <>
         <span className={styles.mode}>{stale ? "描画の取り消し" : draft.operation === "background" ? "背景を囲む" : draft.operation === "merge" ? `結合 · ${draft.merged.length} 領域` : draft.operation === "split" ? "切り離す部分を囲む" : draft.operation === "replace" ? "輪郭を再描画" : "領域を描画"}</span>
         {draft.operation !== "merge" && <button type="button" title="1点戻す" aria-label="1点戻す" disabled={blocked || !draft.polygon.length} onClick={() => setDraft({...draft, polygon: draft.polygon.slice(0, -1)})}><Icon kind="undo"/></button>}

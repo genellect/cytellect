@@ -32,6 +32,10 @@ interface Props {
   runId:string;linked:boolean;tables:boolean;onDisplay?:(value:PairDisplay|null)=>void;
   /** Both panes show the colour merge of their stains (重ねて表示, #317 B7), display only. */
   composite?:boolean;
+  /** The stains of the merge (重ねる染色, #317 D5); every stain when null. */
+  overlay?:string[]|null;
+  /** The public demo: its images show the requested value at the selected and the pointed nucleus only, as recorded. */
+  demo?:boolean;
   /** The measure asked for (#317 B6): its column first in each pane's table, its values beside the selected and the
    *  pointed nucleus, and each pane's nuclei on one range shared by the panes. */
   requested?:PairRequest;
@@ -41,7 +45,10 @@ interface Props {
 
 /** The requested measure as the panes show it (#317 B6). `nucleus`: a value of each nucleus, read from the nucleus table
  * of the nuclei and nucleoli on screen (`revisions`, candidates included); otherwise the region table's `first` column. */
-export interface PairRequest {request:RequestedMetric;label:string;nucleus:boolean;first:ReturnType<typeof regionColumn>;
+export interface PairRequest {request:RequestedMetric;label:string;
+  /** The measure's name without 「（候補）」: each pane names its own values candidates (#317 B6). */
+  base?:string;
+  nucleus:boolean;first:ReturnType<typeof regionColumn>;
   values:(fieldId:string)=>RequestedValues|undefined;candidates?:(fieldId:string)=>RequestedValues|undefined;revisions:(fieldId:string)=>{nuclearRevision:string;nucleolarRevision?:string;adoption?:string}|undefined}
 
 /** Runs in which at least one group has a field, in the design's order. */
@@ -55,7 +62,7 @@ export const pairRuns=(design:ExperimentDesign)=>(design.runs??[]).filter(run=>d
  * that version's structures, with its nucleus (`nucleus`) outlined among the nuclei of the same analysis (`context`). */
 export interface Historical {target:ReviewTarget;result:SavedResult;context?:SavedResult["masks"]["regions"];nucleus?:number}
 
-export function PairStage({design,fields,runtime:r,target,channel,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,requested,
+export function PairStage({design,fields,runtime:r,target,channel,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,overlay=null,demo=false,requested,
   colorBy,states,legend,fills,gateTable,heading,next,partition}:Props&ColorView){
   const runs=pairRuns(design);
   const run=runs.find(value=>value.id===runId)??runs[0];
@@ -81,9 +88,9 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   // The colour merge (重ねて表示, #317 B7): each stain of both panes is drawn on that stain's range shared by the two
   // images (V-03), as the single stain is; a stain without a shared range is drawn on each image's own.
   const merged=composite&&panes.some(pane=>pane.field&&compositeLayers(pane.field).length>1);
-  const stains=merged?[...new Set(panes.flatMap(pane=>pane.field?compositeLayers(pane.field).map(layer=>layer.channel):[]))]:[];
+  const stains=merged?[...new Set(panes.flatMap(pane=>pane.field?compositeLayers(pane.field,overlay).map(layer=>layer.channel):[]))]:[];
   const layerSlots=[usePairChannel(panes,stains[0]),usePairChannel(panes,stains[1]),usePairChannel(panes,stains[2]),usePairChannel(panes,stains[3])];
-  const layersOf=(field:ReviewField,index:number)=>compositeLayers(field).map(layer=>{const slot=layerSlots[stains.indexOf(layer.channel)];return {...layer,src:slot?.urls[index]??layer.src};});
+  const layersOf=(field:ReviewField,index:number)=>compositeLayers(field,overlay).map(layer=>{const slot=layerSlots[stains.indexOf(layer.channel)];return {...layer,src:slot?.urls[index]??layer.src};});
   const layerRanges=stains.map((id,position)=>{const slot=layerSlots[position];return slot&&slot.shared.status==="shared"&&!slot.failed&&!slot.own?{channel:id,black:(slot.range??slot.shared).black,white:(slot.range??slot.shared).white}:null;});
   const display:PairDisplay|null=!run?null:merged?{shared:stains.length<=4&&layerRanges.every(Boolean),composite:true,fields:shownFields,
       stains:layerRanges.flatMap(value=>value?[{name:panes.flatMap(pane=>pane.field?.channels??[]).find(item=>item.id===value.channel)?.stain||value.channel,black:value.black,white:value.white}]:[])}
@@ -120,6 +127,8 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       const nuclear=!field||saved?undefined:requested?.nucleus&&(target==="nuclei"||target==="nucleoplasm")?requested.revisions(field.id)
         :target==="nuclei"&&!candidate&&r.currentResult(field.id,"nuclei")?{nuclearRevision:r.currentResult(field.id,"nuclei")!.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,adoption:"aa"}:undefined;
       const values=paneValues[index];
+      // Each pane says whether its own values are candidates (the two panes may differ).
+      const requestName=requested?requested.base!==undefined&&field?`${requested.base}${requested.candidates?.(field.id)?"（候補）":""}`:requested.label:"";
       const label=`${pane.group.label}${pane.group.id===design.control_group_id?"（対照）":""}`;
       // The run's state of the field, as the header and the field list say it (#317 A3).
       const progress=field?progressText(r.progressOf(field.id,target),r.stageOf(field.id)):"";
@@ -133,11 +142,14 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
             {pane.ids.map((id,position)=>{const known=fields.find(item=>item.id===id);return <option key={id} value={id} disabled={!known}>{known?.label??`視野 ${position+1}（読み込み中）`}</option>;})}</select>}
           <small>{pane.ids.length} 視野 · {count===null?"未測定":`${targets[target]} ${count}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
         </header>
-        {domain&&requested&&(values?<RequestedStrip label={requested.label} values={values} domain={domain} selected={shown} onSelect={select}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requested.label}</span><span>{field?"値なし":""}</span></div>)}
+        {domain&&requested&&(values?<RequestedStrip label={requestName} values={values} domain={domain} selected={shown} onSelect={select}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requestName}</span><span>{field?"値なし":""}</span></div>)}
         <div className={styles.paneBody} ref={index===0?body:undefined}>
         <div className={styles.paneImage}>{!field?<p className={styles.empty}>{layoutPanes.unassigned?"選択した視野は層が未設定のため、並べて表示しません。「実験」で層を設定してください。":stratumName?`この実験回の層「${stratumName}」には、この群の画像がありません。`:"この実験回の画像がありません。"}</p>:urls[index]&&layout.scale>0?<ReviewImageCanvas
           src={urls[index]!} width={field.width} height={field.height} contours={value?.masks.regions||[]}
-          values={values&&requested?{label:requested.label,text:id=>values.get(id)?.text}:undefined}
+          values={values&&requested?{label:requestName,text:id=>values.get(id)?.text,excluded:id=>!!values.get(id)?.excluded,every:!demo}:undefined}
+          // Values of each nucleus are written at the nuclei of the same run (candidates or adopted), also where the
+          // nucleoplasm on screen has no region (#317 B6).
+          anchors={requested?.nucleus&&target==="nucleoplasm"?(r.candidateResult(field.id,"nuclei")??r.currentResult(field.id,"nuclei"))?.masks.regions:undefined}
           layers={merged&&compositeLayers(field).length>1?layersOf(field,index):undefined}
           // The colour mode applies to both panes, so the two groups are read the same way (MV-01, MV-03).
           classification={saved||candidate?undefined:states(field.id)} colorBy={colorBy} legend={saved||candidate?undefined:legend(field.id)} fills={saved||candidate?undefined:fills(field.id)}

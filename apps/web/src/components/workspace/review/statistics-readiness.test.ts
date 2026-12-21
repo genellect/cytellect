@@ -51,6 +51,15 @@ describe("remaining work",()=>{
   it("does not depend on independence: an unconfirmed design is described, never sent to 実験 first (E-05)",()=>{
     expect(remainingWork({demo:false,experiment:withAcquisition(pair(),true),unmeasured:0,operation:"comparison"})).toBeNull();
   });
+  it("names candidates not adopted apart from fields never measured, the candidates first (#326 D4)",()=>{
+    // 18 fields without an adopted measurement, all with candidates of 「適用して実行」: they wait for 「候補を採用」.
+    expect(remainingWork({demo:false,experiment:declared,unmeasured:18,candidates:18,operation:"comparison"})).toEqual({screen:"image",label:"画像：未採用の候補 18 視野"});
+    expect(remainingWork({demo:false,experiment:declared,unmeasured:5,candidates:3,operation:"comparison"})?.label).toBe("画像：未採用の候補 3 視野");
+    expect(remainingWork({demo:false,experiment:declared,unmeasured:2,candidates:0,operation:"comparison"})?.label).toBe("画像：未測定 2 視野");
+    // 実験 still comes first, and the demo is never asked.
+    expect(remainingWork({demo:false,experiment:pair(),unmeasured:3,candidates:3,operation:"comparison"})?.label).toBe("実験：撮影条件 未確認");
+    expect(remainingWork({demo:true,experiment:declared,unmeasured:3,candidates:3,operation:"comparison"})).toBeNull();
+  });
   it("never asks the demo's visitor for anything (decision 2)",()=>{
     expect(remainingWork({demo:true,experiment:pair(),unmeasured:4,operation:"comparison"})).toBeNull();
     expect(remainingWork({demo:true,experiment:null,unmeasured:0,operation:"association"})).toBeNull();

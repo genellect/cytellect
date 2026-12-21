@@ -146,7 +146,10 @@ test("without a declared design, the typed groups and units are confirmed in 統
     await page.getByRole("button",{name:"この視野を除外",exact:true}).click();
     await expect.poll(()=>fixture.selection().entries[number-1].exclusion_reason).toBe("利用者が解析対象から除外");
   }
-  await page.reload();await expect(page.getByRole("button",{name:"領域 1",exact:true})).toBeVisible();await navigation.getByRole("button",{name:"統計",exact:true}).click();
+  // The measure chosen in 統計 is the one the image shows (#317 B6): once it is saved, a region's name carries its value
+  // (「領域 1 · 核の面積（px²）：144」). It is saved at once when nothing else runs, otherwise with the next save, so either
+  // name means the field's regions are drawn again after the reload.
+  await page.reload();await expect(page.getByRole("button",{name:/^領域 1(?: · .+)?$/})).toBeVisible();await navigation.getByRole("button",{name:"統計",exact:true}).click();
   await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toHaveCount(0);
   await panel.getByRole("combobox",{name:"解析",exact:true}).selectOption("comparison");
   await page.getByRole("complementary",{name:"解析対象"}).getByRole("combobox",{name:"指標",exact:true}).selectOption("area_px");
@@ -166,5 +169,49 @@ test("without a declared design, the typed groups and units are confirmed in 統
   await expect.poll(()=>fixture.statistics()?.test).toBe("welch-t");
   expect(fixture.statistics()).toMatchObject({design:{kind:"independent",confirmed:true,unit_definition:"Transport independent units"},acquisition_review:{confirmed:true,spatial_sampling_confirmed:true},missingness_confirmed:true});
   expect(fixture.cohort()).toMatchObject({sources:[{field_id:"f1",revision_id:"r1"},{field_id:"f2",revision_id:"r2"}],workspace_selection:{entries:fixture.selection().entries}});
+  expect(fixture.unexpected).toEqual([]);
+});
+
+for(const outcome of ["succeeds","fails"] as const)test(`a preview queued before 測定 ${outcome==="succeeds"?"does not run after the measurement":"still runs when the measurement fails"}`,async({page,context})=>{
+  const fixture=await savedWorkspace(context,page);
+  // The run endpoints, as the API answers them: a run of the one field that finishes at once.
+  const purposes:string[]=[];let run:Record<string,unknown>|null=null;
+  await context.route("**/v1/workspaces/w/runs**",async route=>{
+    const req=route.request(),path=new URL(req.url()).pathname,method=req.method();
+    const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
+    const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
+    if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    if(path.endsWith("/runs")&&method==="POST"){const body=req.postDataJSON();purposes.push(body.purpose);
+      // A measurement whose step fails, as the API records it (the run ends failed, with the step's error code).
+      if(outcome==="fails"&&body.purpose==="measurement"){run={id:"run1",workspace_id:"w",spec_version:body.spec_version,target:"nuclei",state:"failed",created:2,updated:2,
+        steps:[{field_id:"f1",target:"nuclei",state:"failed",revision_id:null,job_id:"job1",recipe:null,error:"analysis_run_settings_invalid"}]};return json(run,202);}
+      run={id:"run1",workspace_id:"w",spec_version:body.spec_version,target:"nuclei",state:"succeeded",created:2,updated:2,
+        steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"r1",job_id:"job1",recipe:{id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:"c1",nuclear_role_source:"recorded_stain"},error:null}]};
+      return json(run,202);}
+    if(path.endsWith("/runs"))return json(run?[run]:[]);
+    if(path.endsWith("/runs/run1/accept")){run={...run!,state:"adopted"};return json(run);}
+    if(path.endsWith("/runs/run1"))return json(run);
+    return route.fallback();
+  });
+  await page.goto("/workspace?id=w");
+  const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:"視野 1"});
+  await expect(listed).toContainText(/核\s+\d/);
+  // Changing a detection setting queues a preview of the shown field; 測定 is pressed before it starts.
+  await page.getByRole("button",{name:"設定パネル",exact:true}).click();
+  await page.getByRole("combobox",{name:"背景補正",exact:true}).selectOption("automatic");
+  await page.getByRole("button",{name:"測定",exact:true}).click();
+  await expect.poll(()=>purposes).toContain("measurement");
+  if(outcome==="fails"){
+    // The changed setting is still previewed: the queued preview starts once the failed measurement is over.
+    await expect.poll(()=>purposes).toEqual(["measurement","preview"]);
+    expect(fixture.unexpected).toEqual([]);
+    return;
+  }
+  await expect.poll(()=>(run as {state?:string}|null)?.state).toBe("adopted");
+  // Longer than the preview's delay: the measurement replaced the queued preview, so none starts now.
+  await page.waitForTimeout(1500);
+  expect(purposes).toEqual(["measurement"]);
+  await expect(listed).toContainText(/核\s+\d/);
+  await expect(page.getByText("核 · 検出候補",{exact:true})).toHaveCount(0);
   expect(fixture.unexpected).toEqual([]);
 });

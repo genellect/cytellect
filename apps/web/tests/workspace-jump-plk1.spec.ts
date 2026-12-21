@@ -23,12 +23,18 @@ const CHANNELS = [{id: "c01", suffix: "A01Z01C01", stain: "Hoechst", role: "nucl
 const imagesOf = (inputs: string, run: (typeof RUNS)[number], well: string) =>
   SITES.flatMap(site => CHANNELS.map(channel => path.join(inputs, `${PLATES[run]}_${well}_T0001F${String(site).padStart(3, "0")}L01${channel.suffix}.tif`)));
 
+// The comparison's figure, and the fields behind it as a folded check inside the result (fields.svg, #291).
 async function expectComparisonFigures(panel: Locator) {
-  const figures = panel.getByRole("img", {name: "保存された解析結果のグラフ", exact: true});
-  await expect(figures).toHaveCount(2, {timeout: 120_000});
-  for (const figure of await figures.all()) await expect(figure).toBeVisible();
-  await expect.poll(() => figures.evaluateAll(images => images.filter(image => (image as HTMLImageElement).naturalWidth > 0).length),
-    {timeout: 60_000}).toBe(2);
+  const loaded = (image: Locator) => expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth), {timeout: 60_000}).toBeGreaterThan(0);
+  const figure = panel.getByRole("img", {name: "保存された解析結果のグラフ", exact: true});
+  await expect(figure).toHaveCount(1, {timeout: 120_000});
+  await expect(figure).toBeVisible();
+  await loaded(figure);
+  const check = panel.locator("details").filter({has: panel.page().getByText("視野ごとの分布", {exact: true})});
+  if (!await check.evaluate(element => (element as HTMLDetailsElement).open)) await check.getByText("視野ごとの分布", {exact: true}).click();
+  const fields = check.getByRole("img", {name: "視野ごとの測定値と中央値", exact: true});
+  await expect(fields).toBeVisible();
+  await loaded(fields);
 }
 
 test("C1: two groups × three runs of public JUMP images reach a paired comparison with real Fiji", async ({page}) => {

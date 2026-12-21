@@ -157,6 +157,30 @@ def test_declaring_only_the_primary_measure_keeps_candidate_adoption(tmp_path):
     assert client.get(f"/v1/workspaces/{wid}/selection").json()["entries"][0]["target_revisions"]["cell"] == candidate
 
 
+def test_statistics_conditions_keep_candidate_adoption(tmp_path):
+    """genellect/cytellect#317 D4 (U05): the statistics and figure conditions and the experiment design are read from
+    results, so saving them before adopting keeps a run's candidates adoptable and current; a detection setting does not."""
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    run = client.post(path, headers=HEADERS, json=body).json()
+    complete(app, settings)
+    saved = client.get(f"/v1/workspaces/{wid}/analysis-spec").json()
+    before = saved["spec"]
+    from cytellect_api.workspace_runs import READING_ONLY, same_detection_spec
+    changed = {**before, **{key: f"changed {key}" for key in READING_ONLY}}
+    assert same_detection_spec(changed, before)
+    assert not same_detection_spec({**changed, "settings": {**before["settings"], "nuclearProbability": 0.7}}, before)
+    assert not same_detection_spec({**changed, "processing": {"changed": True}}, before)
+    saved["spec"]["figure_presentation"] = None
+    saved["spec"]["additional_analyses"] = []
+    saved["spec"]["metrics"] = []
+    response = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json=saved)
+    assert response.status_code == 200, response.text
+    assert response.json()["version"] == 2
+    assert [value["spec_current"] for value in client.get(path).json()] == [True]
+    accepted = client.post(f"{path}/{run['id']}/accept", headers=HEADERS)
+    assert accepted.status_code == 200, accepted.text
+
+
 def test_the_requested_metric_is_shown_without_changing_candidates(tmp_path):
     """genellect/cytellect#317 B6 (GD-05): the measure the image screen shows is saved with the analysis settings, apart
     from the primary-measure declaration; choosing another one keeps a run's candidates adoptable and current."""
