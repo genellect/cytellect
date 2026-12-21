@@ -104,7 +104,7 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
     {key:"eccentricity",label:"離心率",title:"核小体ごとの離心率を面積で重み付けした平均。0 が円、1 に近いほど細長い"});
   // Nucleolar circularity (2026-12-21) is in the tables computed since; a table saved before it has no such column.
   const roundness=nucleoli&&circularityIn(table);
-  if(roundness)columns.push({key:"circularity",label:"核小体の円形度",title:"64 px 以上の核小体の円形度（4π × 面積 ÷ 周長²）を面積で重み付けした平均。1 が円、小さいほど細長いか輪郭が複雑"});
+  if(roundness)columns.push({key:"circularity",label:"核小体の円形度",title:"64 px 以上の核小体の円形度（面積と輪郭の長さで決める丸さ）を面積で重み付けした平均。1 が円、小さいほど細長いか輪郭が複雑"});
   columns.push({key:"state",label:"状態"});
   const rows=table.rows.map(row=>{
     const byChannel=new Map(row.channels.map(item=>[item.channel_id,item]));

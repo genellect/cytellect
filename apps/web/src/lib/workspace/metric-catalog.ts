@@ -53,7 +53,7 @@ export const METRIC_QUESTIONS: MetricQuestion[] = [
     {id: "nucleolar_eccentricity", label: "核小体の離心率", target: "nucleoplasm", structure: "nucleoli", channel: false,
       definition: "核ごとの、核小体の離心率（0 = 円、1 に近いほど細長い）を面積で重みづけた平均。1 画素の核小体は測りません。比較では差で示します。"},
     {id: "nucleolar_circularity", label: "核小体の円形度", target: "nucleoplasm", structure: "nucleoli", channel: false,
-      definition: "核ごとの、核小体の円形度（4π × 面積 ÷ 周長²。1 = 円、小さいほど細長いか輪郭が複雑）を面積で重みづけた平均。周長はなめらかにした輪郭で測ります。64 px 未満の核小体は形を測れないため含めず、すべてが小さい核は欠測です。比較では差で示します。"},
+      definition: "核ごとの、核小体の円形度（面積と輪郭の長さで決める丸さ。1 = 円、小さいほど細長いか輪郭が複雑）を面積で重みづけた平均。輪郭はなめらかにして長さを測ります。64 px 未満の核小体は形を測れないため含めず、すべてが小さい核は欠測です。比較では差で示します。"},
     {id: "nucleolar_count", label: "核小体数", target: "nucleoplasm", structure: "nucleoli", channel: false,
       definition: "採用した核小体がある核ごとの、核小体の数。候補がない核は 0 ではなく欠測として扱います。"},
     {id: "nucleolar_area_fraction", label: "核小体面積割合", target: "nucleoplasm", structure: "nucleoli", channel: false,
@@ -69,7 +69,7 @@ export const METRIC_QUESTIONS: MetricQuestion[] = [
     {id: "eccentricity", label: "核の離心率", target: "nuclei", channel: false,
       definition: "核ごとの離心率（0 = 円、1 に近いほど細長い）。96 px 未満の核と画像の端にかかる核は測りません。比較では差で示します。"},
     {id: "circularity", label: "核の円形度", target: "nuclei", channel: false,
-      definition: "核ごとの円形度（4π × 面積 ÷ 周長²。1 = 円、小さいほど細長いか輪郭が複雑）。周長はなめらかにした輪郭で測ります。96 px 未満の核と画像の端にかかる核は測りません。比較では差で示します。"},
+      definition: "核ごとの円形度（面積と輪郭の長さで決める丸さ。1 = 円、小さいほど細長いか輪郭が複雑）。輪郭はなめらかにして長さを測ります。96 px 未満の核と画像の端にかかる核は測りません。比較では差で示します。"},
   ]},
   {question: "核小体と核質への分配", metrics: [
     {id: "log2_nucleoplasm_over_nucleolus", label: "核質／核小体 log₂ 比", target: "nucleoplasm", channel: true,
