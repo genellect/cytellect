@@ -169,7 +169,8 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
         const resending = sending?.message === message.id && (!sending.known || sending.known[message.id] === messageVersion(message));
         return <li key={message.id} data-message={message.id} className={styles.message} data-state={resending ? "pending" : message.state}>
           <p className={styles.userMessage}>{message.text || "画像からの解析案"}</p>
-          {resending ? <Waiting/> : <p className={styles.messageState}>状態：{messageState(message)}</p>}
+          {/* An ordinary answer needs no state line (#326 U15): only sending, failed and applied states are said. */}
+          {resending ? <Waiting/> : messageState(message) === "回答" ? null : <p className={styles.messageState}>状態：{messageState(message)}</p>}
           {conclusion && <p className={styles.conclusion}>{conclusion}</p>}
           {reasons.length > 0 && <ul className={styles.messageReasons} aria-label={message.applicable === false ? "適用できない理由" : "失敗の理由"}>
             {reasons.map((reason, index) => <li key={index}>

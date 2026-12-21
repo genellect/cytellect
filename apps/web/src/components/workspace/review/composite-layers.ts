@@ -24,11 +24,18 @@ export function compositeLayers(field: Pick<ReviewField, "channels" | "previews"
  * so a stain the measure does not use does not brighten the background (the merge is a screen blend). A stain's
  * intensity: that stain. A nucleolar measure with nucleoli defined on a stain (`nucleolarMarker`): that stain. A
  * measure that reads no stain (an area, a shape, nucleoli found as the dim regions of the nuclear stain): the nuclear
- * stain only. Without a requested measure: null, every stain (as before). Roles and measurements are not changed.
+ * stain only. Without a requested measure: the nuclear stain and the first other stain in use (null with fewer than two).
+ * Roles and measurements are not changed.
  */
 export function overlayChannels(field: Pick<ReviewField, "channels" | "nuclearChannelId">, request: {metric: string; region_set_id: string; channel_id: string | null} | null | undefined, nucleolarMarker?: string | null): string[] | null {
-  if (!request) return null;
   const nuclear = field.nuclearChannelId ?? field.channels.find(channel => channel.role === "nuclear")?.id;
+  // Without a requested measure (#326 U07): the nuclear stain and one other stain, the first in channel order that is not
+  // set aside, not every stain (three or more stains brightened the background); 重ねる染色 adds the others.
+  if (!request) {
+    const other = field.channels.find(channel => channel.id !== nuclear && channel.role !== "unused")?.id;
+    const ids = [nuclear, other].filter((id): id is string => !!id);
+    return ids.length > 1 ? ids : null;
+  }
   const nucleolar = request.region_set_id === "nucleoli" || request.region_set_id === "nucleoplasm";
   const read = request.channel_id ?? (nucleolar && nucleolarMarker ? nucleolarMarker : null);
   const ids = [nuclear, read].filter((id, index, all): id is string => !!id && all.indexOf(id) === index && field.channels.some(channel => channel.id === id));

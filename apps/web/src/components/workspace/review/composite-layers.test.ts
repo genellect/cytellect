@@ -45,8 +45,8 @@ describe("the stains merged for a requested measure (#317 D5)", () => {
     // Nucleoli found as the dim regions of the nuclear stain read no other stain.
     expect(merged(overlayChannels(field, {metric: "nucleolar_count", region_set_id: "nucleoplasm", channel_id: null}, ""))).toEqual(["hoechst"]);
   });
-  it("merges every stain without a requested measure, and keeps the colours of the full merge", () => {
-    expect(overlayChannels(field, null)).toBeNull();
+  it("merges the nuclear stain and the first other stain without a requested measure, in the colours of the full merge (#326 U07)", () => {
+    expect(overlayChannels(field, null)).toEqual(["hoechst", "npm1"]);
     expect(merged(null)).toEqual(["hoechst", "npm1", "eu5"]);
     const all = compositeLayers(field);
     expect(compositeLayers(field, ["eu5"])[0].color).toBe(all[2].color);

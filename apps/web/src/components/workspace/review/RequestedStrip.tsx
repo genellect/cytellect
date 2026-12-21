@@ -14,7 +14,7 @@ export function stripDomain(panes: Array<RequestedValues | undefined>): {low: Re
   return {low, high};
 }
 
-const WIDTH = 300, BINS = 60, RADIUS = 2.2, STEP = 4.6, ROWS = 6, HEIGHT = ROWS * STEP + 4;
+const WIDTH = 300, BINS = 50, RADIUS = 3, STEP = 6.2, ROWS = 5, HEIGHT = ROWS * STEP + 4;
 /** Each nucleus's dot: across by its value on the shared range, stacked upward with the dots of the same column, so
  * the two groups' nuclei are read side by side on one scale (the Issue's prototype). Nuclei without a value are left
  * out (the table says why); excluded nuclei are drawn hollow. */
