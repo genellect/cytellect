@@ -43,7 +43,7 @@ def read_region_ome(path):
     return stack, names
 
 
-_UNITS_UM = {"µm": 1.0, "um": 1.0, "\u00b5m": 1.0, "micron": 1.0, "nm": 1e-3, "mm": 1e3}
+_UNITS_UM = {"µm": 1.0, "um": 1.0, "\u03bcm": 1.0, "micron": 1.0, "nm": 1e-3, "mm": 1e3}
 
 
 def ome_pixel_size(path):

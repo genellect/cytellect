@@ -41,9 +41,9 @@ from .region_policy import (
     RawIntensityPolicy,
 )
 from .regions import (
-    CalibrationProposal,
     BackgroundSpec,
     Calibration2D,
+    CalibrationProposal,
     ChannelSpec,
     ChannelSpecType,
     Id,
