@@ -559,6 +559,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/region-fields/{fid}/calibration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Confirm Calibration
+         * @description The researcher confirms a field's pixel size (plan §13.14 of fast and intuitive analysis; requirement M-02).
+         *     Only before the field has any analysis: a saved result keeps the calibration it was measured with, so a
+         *     calibration never changes under one. Areas in µm² follow from it; pixel values and masks are unchanged.
+         */
+        put: operations["confirm_calibration_v1_workspaces__wid__region_fields__fid__calibration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/region-fields/ome": {
         parameters: {
             query?: never;
@@ -2011,6 +2033,33 @@ export interface components {
              * @constant
              */
             confirmed: true;
+        };
+        /**
+         * CalibrationConfirmation
+         * @description The pixel size the researcher confirmed for a registered field (µm per pixel along X and Y).
+         */
+        CalibrationConfirmation: {
+            /** Pixel Size X Um */
+            pixel_size_x_um: number;
+            /** Pixel Size Y Um */
+            pixel_size_y_um: number;
+        };
+        /**
+         * CalibrationProposal
+         * @description A pixel size recorded in the file (OME PhysicalSizeX/Y), not yet confirmed by the researcher. It never enters a
+         *     measurement: areas stay in pixels until the researcher confirms it, which sets the field's Calibration2D.
+         */
+        CalibrationProposal: {
+            /** Pixel Size X Um */
+            pixel_size_x_um: number;
+            /** Pixel Size Y Um */
+            pixel_size_y_um: number;
+            /**
+             * Source
+             * @default ome_metadata
+             * @constant
+             */
+            source: "ome_metadata";
         };
         /** CellDefinitionDraft */
         CellDefinitionDraft: {
@@ -5857,6 +5906,7 @@ export interface components {
             };
             labels_array?: components["schemas"]["RegionStoredFile"] | null;
             calibration?: components["schemas"]["Calibration2D"] | null;
+            calibration_proposal?: components["schemas"]["CalibrationProposal"] | null;
         };
         /** RegionMaskEdit */
         RegionMaskEdit: {
@@ -8886,6 +8936,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_calibration_v1_workspaces__wid__region_fields__fid__calibration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalibrationConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegionFieldView"];
                 };
             };
             /** @description Validation Error */

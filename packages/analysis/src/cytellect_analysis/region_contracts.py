@@ -41,6 +41,7 @@ from .region_policy import (
     RawIntensityPolicy,
 )
 from .regions import (
+    CalibrationProposal,
     BackgroundSpec,
     Calibration2D,
     ChannelSpec,
@@ -140,6 +141,9 @@ class RegionImageInfo(RegionModel):
     channel_arrays: dict[Id, RegionStoredFile]
     labels_array: RegionStoredFile | None = None
     calibration: Calibration2D | None = None
+    # The pixel size an OME file records, offered for confirmation (fast and intuitive analysis, plan §13.14); never used
+    # by a measurement until confirmed into `calibration`.
+    calibration_proposal: CalibrationProposal | None = None
 
     @model_validator(mode="after")
     def stored_channel_mapping(self):
