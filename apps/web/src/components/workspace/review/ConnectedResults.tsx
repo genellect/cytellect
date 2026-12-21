@@ -599,8 +599,11 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   const autoDescribed=useRef("");
   const autoEligible=resultMode&&shown&&!busy&&historyLoaded&&ready&&pending&&!available.current&&!!choiceKey&&recordedChoice(condition)
     &&(demo||operation==="distribution"||operation==="comparison"&&!!unit.trim());
-  // Once per choice and per set of measurements and settings: measuring again describes the choice again.
-  const autoKey=autoEligible?`${choiceKey}\n${identity}\n${requestIdentity}`:"";
+  // Once per choice and per set of measurements and settings: measuring again describes the choice again. The request
+  // identity leaves the declarations out, so whether the design determines the test is part of the key: a choice
+  // described before independence was declared is tested at once after it (#317 A5), and one tested before it was
+  // withdrawn is described at once, as a choice without a result is (D-5).
+  const autoKey=autoEligible?`${choiceKey}\n${identity}\n${requestIdentity}\n${testable?"tested":"described"}`:"";
   const autoNow=useRef(""),autoRun=useRef(()=>{});
   useLayoutEffect(()=>{autoNow.current=autoKey;autoRun.current=()=>void calculate(true);});
   // The effects that settle a choice (the analysis, the axis, the declared design) run in the same commit as the
@@ -636,7 +639,9 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   const savedChips=<div className={styles.recorded} role="group" aria-label="保存した比較">{tabNames.map(({tab,name})=><button key={tab.entry.job} aria-pressed={!pending&&saved?.job===tab.entry.job} onClick={()=>showRecorded(tab.entry)}>{tabName(tab,name)}{roleMark(roleOf(tab.entry))}</button>)}</div>;
   if(csv)return <ConnectedCsvResults workspace={workspace} mode={mode} onImages={()=>setCsv(false)}/>;
   return <section className={styles.root} aria-label={mode==="figure"?"図の作成・保存":"測定結果の統計解析"}>
-    <div className={styles.settings} onBlur={event=>{if(event.currentTarget.contains(event.relatedTarget)||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!saved?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
+    {/* Leaving the settings saves them, but not while another operation runs (an adoption started here takes the focus
+        from its button): the save would only be refused, and the settings are saved with the calculation anyway. */}
+    <div className={styles.settings} onBlur={event=>{if(event.currentTarget.contains(event.relatedTarget)||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!saved?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
       <header><h2>{mode==="figure"?"グラフ":"統計解析"}</h2><span>{sources.length} 視野{excludedCount?` · 除外 ${excludedCount}`:""}</span></header>
       {stratifiedDesign&&<div className={styles.stratumPick}>
         <label>比べる層<select aria-label="比べる層" value={stratumChoice} disabled={!!busy} onChange={event=>setStratumChoice(event.target.value)}>
