@@ -2316,16 +2316,6 @@ def opening_channel(manifest: dict) -> dict:
     return {"channel": channel} if channel and plan.get("final_target") else {}
 
 
-def opening_request(manifest: dict) -> dict:
-    """The measure the opening comparison reads, which the images show on every nucleus until a visitor asks for
-    another (#317 B6, plan §13.3 D1). Display only: the web keeps it only where it is a measure a result can have."""
-    plan = manifest["scenario"]
-    item = plan.get("statistics", {}).get(plan.get("opening", "distribution")) or {}
-    if not item.get("metric") or not item.get("target"):
-        return {}
-    return {"requested": {"metric": item["metric"], "region": item["target"], "channel": item.get("channel")}}
-
-
 def scene_note(manifest: dict, scene: dict, examples: list[dict]) -> dict:
     """What the demo shows about one scene's public images (snapshot/scenes.json, dataset.json)."""
     dataset = manifest.get("dataset", {})
@@ -2338,7 +2328,7 @@ def scene_note(manifest: dict, scene: dict, examples: list[dict]) -> dict:
             "caveats": dataset.get("caveats", []), "reportedChange": dataset.get("reported_change"), "explainer": dataset.get("explainer"),
             "regions": scene_regions(manifest), "target": manifest["scenario"].get("final_target", "nuclei"),
             "gateChannels": manifest["scenario"].get("gate_channels", []),
-            **opening_channel(manifest), **opening_request(manifest), "examples": examples, "assistantScope": manifest.get("assistant_scope"),
+            **opening_channel(manifest), "examples": examples, "assistantScope": manifest.get("assistant_scope"),
             "fields": [{"field": f"視野 {index + 1}", "source_file": item["id"], **item["metadata"]}
                        for index, item in enumerate(scene.get("prepared", []))]}
 

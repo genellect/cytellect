@@ -11,7 +11,6 @@ import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
 import {compositeLayers} from "./composite-layers";
 import {RequestedStrip,stripDomain,type RequestedValues} from "./RequestedStrip";
 import {MeasurementTable,regionColumn} from "./MeasurementTable";
-import {RequestedTable} from "./RequestedTable";
 import type {RequestedMetric} from "@/lib/workspace/requested-metric";
 import {ConnectedNucleusTable} from "./NucleusTable";
 import {pairPaneLayout} from "./image-stage-layout";
@@ -35,6 +34,8 @@ interface Props {
   composite?:boolean;
   /** The stains of the merge (重ねる染色, #317 D5); every stain when null. */
   overlay?:string[]|null;
+  /** The public demo: its images show the requested value at the selected and the pointed nucleus only, as recorded. */
+  demo?:boolean;
   /** The measure asked for (#317 B6): its column first in each pane's table, its values beside the selected and the
    *  pointed nucleus, and each pane's nuclei on one range shared by the panes. */
   requested?:PairRequest;
@@ -47,8 +48,7 @@ interface Props {
 export interface PairRequest {request:RequestedMetric;label:string;
   /** The measure's name without 「（候補）」: each pane names its own values candidates (#317 B6). */
   base?:string;
-  /** The demo scene's opening measure: shown on the images only, with the full nucleus table (DM-03) and no dot strip. */
-  opening?:boolean;nucleus:boolean;first:ReturnType<typeof regionColumn>;
+  nucleus:boolean;first:ReturnType<typeof regionColumn>;
   values:(fieldId:string)=>RequestedValues|undefined;candidates?:(fieldId:string)=>RequestedValues|undefined;revisions:(fieldId:string)=>{nuclearRevision:string;nucleolarRevision?:string;adoption?:string}|undefined}
 
 /** Runs in which at least one group has a field, in the design's order. */
@@ -62,7 +62,7 @@ export const pairRuns=(design:ExperimentDesign)=>(design.runs??[]).filter(run=>d
  * that version's structures, with its nucleus (`nucleus`) outlined among the nuclei of the same analysis (`context`). */
 export interface Historical {target:ReviewTarget;result:SavedResult;context?:SavedResult["masks"]["regions"];nucleus?:number}
 
-export function PairStage({design,fields,runtime:r,target,channel,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,overlay=null,requested,
+export function PairStage({design,fields,runtime:r,target,channel,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,overlay=null,demo=false,requested,
   colorBy,states,legend,fills,gateTable,heading,next,partition}:Props&ColorView){
   const runs=pairRuns(design);
   const run=runs.find(value=>value.id===runId)??runs[0];
@@ -98,17 +98,8 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   const displayValue=JSON.stringify(display);
   // Both panes have the same size; the first one's body is measured for the shared layout.
   const body=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:0,height:0}),stacked=useNarrow();
-  // With a requested measure, each pane's table lists the nucleus number and that measure only, beside the image, so the
-  // images stay large (#317 D3, option B); 「すべての列」 shows the full table, 「頼んだ指標だけ」 returns.
-  const [fullChoice,setFullTable]=useState<boolean|null>(null);
-  const fullTable=fullChoice??false;
-  // Only a measure the panes show per nucleus or per region gets the narrow table; a value of the field (the count) or of
-  // another region keeps the full table, which has something to list.
-  // A demo scene's opening keeps the full nucleus table without the switch (DM-03), so the table keeps its rows.
-  const narrowable=tables&&!!requested&&!requested.opening&&(!!requested.nucleus||!!requested.first)&&colorBy==="outline";
-  const narrowTable=narrowable&&!fullTable;
   useEffect(()=>{const node=body.current;if(!node)return;const observer=new ResizeObserver(entries=>{const {width,height}=entries[0].contentRect;setSize({width,height});});observer.observe(node);return()=>observer.disconnect();},[run?.id]);
-  const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tables,stacked,narrowTable);
+  const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tables,stacked);
   useEffect(()=>{onDisplay?.(display);},[displayValue]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>()=>onDisplay?.(null),[]);// eslint-disable-line react-hooks/exhaustive-deps
 
@@ -141,7 +132,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       const label=`${pane.group.label}${pane.group.id===design.control_group_id?"（対照）":""}`;
       // The run's state of the field, as the header and the field list say it (#317 A3).
       const progress=field?progressText(r.progressOf(field.id,target),r.stageOf(field.id)):"";
-      return <section key={pane.group.id} className={styles.pane} aria-label={label} data-strip={domain&&requested&&!requested.opening?"":undefined}>
+      return <section key={pane.group.id} className={styles.pane} aria-label={label} data-strip={domain&&requested?"":undefined}>
         <header className={styles.paneHead}>
           <strong title={pane.group.label}>{pane.group.label}</strong>{pane.group.id===design.control_group_id&&<span className={styles.badge}>対照</span>}
           {stratumName&&<span className={styles.badge} title="この実験回・この層の視野のみ表示">層：{stratumName}</span>}
@@ -151,11 +142,11 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
             {pane.ids.map((id,position)=>{const known=fields.find(item=>item.id===id);return <option key={id} value={id} disabled={!known}>{known?.label??`視野 ${position+1}（読み込み中）`}</option>;})}</select>}
           <small>{pane.ids.length} 視野 · {count===null?"未測定":`${targets[target]} ${count}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
         </header>
-        {domain&&requested&&!requested.opening&&(values?<RequestedStrip label={requestName} values={values} domain={domain} selected={shown} onSelect={select}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requestName}</span><span>{field?"値なし":""}</span></div>)}
+        {domain&&requested&&(values?<RequestedStrip label={requestName} values={values} domain={domain} selected={shown} onSelect={select}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requestName}</span><span>{field?"値なし":""}</span></div>)}
         <div className={styles.paneBody} ref={index===0?body:undefined}>
         <div className={styles.paneImage}>{!field?<p className={styles.empty}>{layoutPanes.unassigned?"選択した視野は層が未設定のため、並べて表示しません。「実験」で層を設定してください。":stratumName?`この実験回の層「${stratumName}」には、この群の画像がありません。`:"この実験回の画像がありません。"}</p>:urls[index]&&layout.scale>0?<ReviewImageCanvas
           src={urls[index]!} width={field.width} height={field.height} contours={value?.masks.regions||[]}
-          values={values&&requested?{label:requestName,text:id=>values.get(id)?.text,excluded:id=>!!values.get(id)?.excluded}:undefined}
+          values={values&&requested?{label:requestName,text:id=>values.get(id)?.text,excluded:id=>!!values.get(id)?.excluded,every:!demo}:undefined}
           // Values of each nucleus are written at the nuclei of the same run (candidates or adopted), also where the
           // nucleoplasm on screen has no region (#317 B6).
           anchors={requested?.nucleus&&target==="nucleoplasm"?(r.candidateResult(field.id,"nuclei")??r.currentResult(field.id,"nuclei"))?.masks.regions:undefined}
@@ -176,20 +167,17 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           context={savedView?.context??(target==="nucleoli"||target==="nucleoplasm"?r.currentResult(field.id,"nuclei")?.masks.regions:undefined)}
           contextSelected={savedView?.nucleus} contextNames={target==="nucleoli"?NUCLEOLUS_CONTEXT:undefined} onDeselect={()=>{if(field)onSelect(field.id,channel,undefined);}} active={!!field&&field.id===selectedField}/>:<p className={styles.empty}>画像を読み込み中…</p>}</div>
         {tables&&field&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>
-          {narrowTable&&requested?<><RequestedTable label={requestName} idLabel={requested.nucleus?"核":"番号"} values={values} selected={shown} onSelect={select} onExpand={()=>setFullTable(true)} empty={value?"値なし":"未測定"}/>
-            {index===panes.length-1&&next?<div className={styles.requestedNext}><NextStep next={next}/></div>:null}</>:<>
           {/* Each table names what it lists; the next step sits once, beside the last group's table (MV-06, MV-09). */}
           {/* The next step sits once, beside the last group's table: on its summary line when the nucleus table is shown. */}
           <TableHeading heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows)} next={index===panes.length-1&&!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity"))?next:null}>
             {colorBy==="outline"&&nuclear&&<div className={styles.tableViews} role="group" aria-label={`${pane.group.label} の表の切り替え`}><button aria-pressed={!nucleusView} onClick={()=>setNucleusView(false)}>このチャンネル</button><button aria-pressed={nucleusView} onClick={()=>setNucleusView(true)}>核ごとの表</button></div>}
-            {narrowable&&<div className={styles.tableViews}><button type="button" onClick={()=>setFullTable(false)} title="頼んだ指標の列だけにして、画像を大きくします">頼んだ指標だけ</button></div>}
           </TableHeading>
           {colorBy==="compartments"?partition?.(field)
           :<>
           {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request}
             nucleolarRevision={nuclear.nucleolarRevision} adoption={nuclear.adoption} candidates={requested?.candidates?.(field.id)} exclusion={field.exclusionReason} channels={field.channels} gate={colorBy==="positivity"?gateTable(field.id):undefined} selected={shown} onSelect={select}
             aside={index===panes.length-1&&next?<NextStep next={next}/>:undefined}/>
-          :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{value?"この染色の測定値はありません。":"未測定"}</p>}</>}</>}</div>}
+          :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{value?"この染色の測定値はありません。":"未測定"}</p>}</>}</div>}
         </div>
       </section>;
     })}

@@ -61,8 +61,9 @@ _SCALES: dict[str, MetricScale] = {
     "positive_fraction": "fraction",
     "nucleolar_count": "ratio", "nucleolar_area_px": "ratio", "nucleolar_area_um2": "ratio",
     "nucleolar_area_fraction": "fraction", "nucleolar_eccentricity": "difference", "largest_nucleolus_fraction": "fraction",
+    "nucleolar_circularity": "difference",
     # nuclear-features/1.0.0 (#257): nuclear shape is compared as a difference.
-    "solidity": "difference", "axis_ratio": "difference", "eccentricity": "difference",
+    "solidity": "difference", "axis_ratio": "difference", "eccentricity": "difference", "circularity": "difference",
     "log2_nucleoplasm_over_nucleolus": "log2",
 }
 

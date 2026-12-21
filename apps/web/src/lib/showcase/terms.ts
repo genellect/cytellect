@@ -20,6 +20,7 @@ export const TERMS: Record<string, string> = {
 /** The metric's definition, shown under the result heading in the demo. */
 export const METRIC_HINTS: Record<string, string> = {
   nucleolar_eccentricity: "離心率：形の細長さ。0 で円、1 に近いほど細長い。",
+  nucleolar_circularity: "円形度：形の丸さ。1 で円、小さいほど細長いか輪郭が複雑。",
   nucleolar_area_px: "核小体の総面積：1 核あたりの核小体の面積の合計。",
   nucleolar_area_um2: "核小体の総面積：1 核あたりの核小体の面積の合計。",
   nucleolar_count: "核小体数：1 核あたりの核小体の数。",

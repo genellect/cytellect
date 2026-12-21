@@ -22,8 +22,8 @@
 .toolbar button[aria-pressed=true]{background:#ffffff22}
 .toolbar button:disabled{color:#8c9094;cursor:default}
 .toolbar button:focus-visible{outline:2px solid #9bcaff;outline-offset:1px}
-.toolbar .valueToggle{width:auto;min-width:30px;padding:0 6px;font-size:13px;font-weight:600}
-.valueCount{padding:0 4px;font:12px/1.2 ui-monospace,SFMono-Regular,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;color:#d5d8dc}
+.toolbar .valueToggle{display:inline-flex;align-items:center;gap:4px;width:auto;min-width:30px;padding:0 6px;font-size:13px;font-weight:600;white-space:nowrap}
+.valueCount{font:11px/1 ui-monospace,SFMono-Regular,monospace;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap;color:#d5d8dc}
 .zoom{min-width:38px;text-align:center;font:12px/1.2 ui-monospace,SFMono-Regular,monospace;font-variant-numeric:tabular-nums}
 .editToolbar{top:auto;right:auto;bottom:8px;left:8px;max-width:calc(100% - 16px);flex-wrap:wrap}
 .mode{font-size:12px;padding:0 5px;line-height:1.4;color:#fff}
@@ -57,4 +57,9 @@
 .legend [data-legend=exploratory]{opacity:.85}
 .legend [data-legend=exploratory] span{display:none}
 @media(max-width:600px){.legend{max-width:calc(100% - 150px);top:5px;left:5px}}
+/* With 値 the toolbar is wider (about 210–250 px): the legend keeps clear of it, and on a narrow image it moves below
+   it rather than under it (the values also keep clear of both). Images without 値 (the public demo) are as before. */
+.frame:has(.valueToggle){container-type:inline-size}
+.frame:has(.valueToggle) .legend{max-width:calc(100% - 270px)}
+@container (max-width:540px){.frame:has(.valueToggle) .legend{top:46px;max-width:calc(100% - 16px)}}
 

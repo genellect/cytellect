@@ -18,6 +18,7 @@ export const NUCLEOLAR_STRESS: ResearchTheme = {id: "nucleolar-stress", label: "
   {metric: "nucleolar_area_fraction", subject: "nucleoli", stains: MARKERS, region: "核小体"},
   {metric: "largest_nucleolus_fraction", subject: "nucleoli", stains: MARKERS, region: "核小体"},
   {metric: "nucleolar_eccentricity", subject: "nucleoli", stains: MARKERS, region: "核小体"},
+  {metric: "nucleolar_circularity", subject: "nucleoli", stains: MARKERS, region: "核小体"},
   {metric: "log2_nucleoplasm_over_nucleolus", subject: "nucleoplasm", stains: MARKERS, region: "核質と核小体"},
   {metric: "mean", subject: "nucleoli", stains: NASCENT_RNA, region: "核小体"},
 ]};

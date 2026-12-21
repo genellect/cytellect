@@ -207,12 +207,20 @@ The measure the researcher asked for (an AI proposal applied or run, or a measur
 changes no detection or measurement, so candidates stay adoptable. Its column leads the table (the nucleus table for a
 value of each nucleus, also for candidates), every nucleus with a value shows it on the image (the selected and the
 pointed nucleus with their number too), side by side each group's nuclei are dots on one range, and the next step
-compares it. A value whose text would overlap another is omitted until the image is magnified, and the number shown is
-capped by the displayed size of the image; the selected and the pointed nucleus are always shown, and the toolbar says
-when values are omitted ("n/N 核") beside the 値 toggle, which starts on. Values of each nucleus are placed at the
-nuclei of the same run (candidates or adopted), excluded nuclei are written apart, and the values take no click
-([#326](https://github.com/genellect/cytellect/pull/326) D1, owner decision 2026-12-20). Side by side, each pane's
-table lists the nucleus number and the requested measure beside its image, and 「すべての列」 opens the full table (D3,
-option B). The colour merge shows, by default, the nuclear stain and the stains the requested measure reads; a
-display-only choice beside 重ねて表示 changes which stains are merged (D5). No intensity colour scale is drawn on the
-image (owner decision 2026-11-11).
+compares it. Each value is written just above its nucleus's outline (below it when there is no room), never over the
+nucleus (its nucleoli stay visible), under the image's toolbars or legend, or across the image's edge; a value whose
+text would overlap another is omitted until the image is magnified, and the number shown is capped by the size of the
+image in view. The selected and the pointed nucleus show their number with the value, and the 値 toggle (on by
+default) says how many of the values in view are written when some are omitted ("値 n/N"). In the single view the row
+under the image names the measure (「画像の値：…」); side by side, each pane's dot strip names it. Values of each nucleus
+are placed at the nuclei of the same run (candidates or adopted), excluded nuclei are written apart, and the values take
+no click ([#326](https://github.com/genellect/cytellect/pull/326) D1, owner decision 2026-12-20; placement revised
+2026-12-21 after values covered nucleoli, sat under the toolbar and were cut at the image edge). Side by side, each
+pane's table is the full table of every computed value with the requested column first: the narrow table of D3 option
+B hid the other values and was withdrawn (2026-12-21, owner: every computed value is shown, as in the public demo).
+After 「適用して実行」 the AI panel closes so the images keep the public demo's size (two panes at 1440 px: 350 px each);
+the answer and its adoption are one click away, and the adoption is also on the image's own row. The colour merge
+shows, by default, the nuclear stain and the stains the requested measure reads; a display-only choice beside
+重ねて表示 changes which stains are merged (D5). The public demo keeps its recorded display: values at the selected and
+the pointed nucleus only, every stain merged, and no 値 or stain choice (2026-12-21, owner: the demo is not changed
+without approval). No intensity colour scale is drawn on the image (owner decision 2026-11-11).

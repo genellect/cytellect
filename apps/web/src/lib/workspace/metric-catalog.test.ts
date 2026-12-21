@@ -38,9 +38,10 @@ describe("metrics by subject (M-01)", () => {
       nucleus_count: ["nuclei/field/数"], nucleus_density_per_mm2: ["nuclei/field/密度（mm² あたり）"],
       positive_count: ["nuclei/field/陽性核数"], positive_fraction: ["nuclei/field/陽性率"],
       nucleolar_count: ["nucleoli/nucleus/数"], nucleolar_area_px: ["nucleoli/nucleus/総面積"], nucleolar_area_um2: ["nucleoli/nucleus/総面積"],
-      nucleolar_area_fraction: ["nucleoli/nucleus/面積割合"], nucleolar_eccentricity: ["nucleoli/nucleus/離心率"],
+      nucleolar_area_fraction: ["nucleoli/nucleus/面積割合"], nucleolar_eccentricity: ["nucleoli/nucleus/離心率"], nucleolar_circularity: ["nucleoli/nucleus/円形度"],
       largest_nucleolus_fraction: ["nucleoli/nucleus/最大の核小体の割合"],
       solidity: ["nuclei/nucleus/ソリディティ"], axis_ratio: ["nuclei/nucleus/長短軸比"], eccentricity: ["nuclei/nucleus/離心率"],
+      circularity: ["nuclei/nucleus/円形度"],
       log2_nucleoplasm_over_nucleolus: ["nucleoplasm/nucleus/核質／核小体 log₂ 比"],
     };
     for (const [id, where] of Object.entries(expected)) expect(placements(id), id).toEqual(where);
@@ -49,9 +50,9 @@ describe("metrics by subject (M-01)", () => {
   it("lists the nucleoli as agreed: per nucleolus, then per nucleus", () => {
     expect(SUBJECT_METRICS.nucleoli.map(group => [group.unit, group.metrics.map(metric => metric.label)])).toEqual([
       ["nucleolus", ["面積", "平均輝度", "中央値", "積算輝度"]],
-      ["nucleus", ["数", "総面積", "面積割合", "離心率", "最大の核小体の割合"]],
+      ["nucleus", ["数", "総面積", "面積割合", "離心率", "円形度", "最大の核小体の割合"]],
     ]);
-    expect(SUBJECT_METRICS.nuclei.flatMap(group => group.metrics)).toHaveLength(11);
+    expect(SUBJECT_METRICS.nuclei.flatMap(group => group.metrics)).toHaveLength(12);
     expect(SUBJECT_METRICS.nucleoplasm.flatMap(group => group.metrics)).toHaveLength(5);
   });
   it("switches only between the variants of one quantity: px² / µm² and 原値 / 背景補正", () => {
@@ -93,7 +94,7 @@ describe("metrics by subject (M-01)", () => {
     expect(metricForSubject("mean", "nucleoplasm", id => id !== "mean")).toBe("area_px");
   });
   it("offers nuclear shape on the nuclei only, without a stain, and no pixel CV or positive-area fraction", () => {
-    for (const id of ["solidity", "axis_ratio", "eccentricity"]) {
+    for (const id of ["solidity", "axis_ratio", "eccentricity", "circularity"]) {
       expect(metricTarget(id, "nucleoli"), id).toBe("nuclei");
       expect(metricUsesChannel(id), id).toBe(false);
       expect(metricSubject(id, "nucleoli"), id).toBe("nuclei");
