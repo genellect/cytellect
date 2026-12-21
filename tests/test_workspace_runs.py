@@ -240,12 +240,25 @@ def test_declaration_keeps_a_preview_reusable_and_listed_current_but_a_detection
     steps = client.get(f"{path}/{measured['id']}").json()["steps"]
     assert [(step["state"], step["revision_id"]) for step in steps] == [("reused", candidate)]
 
+    # A change of settings this step's request does not read (the nuclear detector, for a manual cell set) leaves
+    # its earlier result reusable, though the earlier runs are no longer current for adoption (plan §13.14).
     saved = client.get(f"/v1/workspaces/{wid}/analysis-spec").json()
     saved["spec"]["settings"]["nuclearProbability"] = 0.7
     assert client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json=saved).status_code == 200
     assert {run["id"]: run["spec_current"] for run in client.get(path).json()} == {
         preview["id"]: False, measured["id"]: False}
-    changed = client.post(path, headers=HEADERS, json={**body, "request_id": "changed", "spec_version": 3}).json()
+    unrelated = client.post(path, headers=HEADERS, json={**body, "request_id": "unrelated", "spec_version": 3}).json()
+    advance_workspace_runs(app.state.store, settings)
+    assert [(step["state"], step["revision_id"]) for step in client.get(f"{path}/{unrelated['id']}").json()["steps"]] == [
+        ("reused", candidate)]
+
+    # A change the step's request reads (its measurement policy) measures again.
+    saved = client.get(f"/v1/workspaces/{wid}/analysis-spec").json()
+    saved["spec"]["measurement"] = {"version": "1.2.0", "mode": "automatic_background"}
+    saved["spec"]["settings"]["background"] = "automatic"
+    response = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json=saved)
+    assert response.status_code == 200, response.text
+    changed = client.post(path, headers=HEADERS, json={**body, "request_id": "changed", "spec_version": 4}).json()
     advance_workspace_runs(app.state.store, settings)
     assert client.get(f"{path}/{changed['id']}").json()["steps"][0]["state"] != "reused"
 
