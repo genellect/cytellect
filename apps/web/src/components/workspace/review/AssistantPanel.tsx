@@ -200,7 +200,7 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
             {message.effect === "none" && intent === "settings" && canApply(message.id) && !card &&
               <button type="button" disabled={busy} onClick={() => onApply(message.id, false)}>設定を適用</button>}
             {message.effect === "none" && intent === "run" && canRun(message.id) && onRun && !card &&
-              <button type="button" disabled={busy} onClick={() => onRun(message.id)}>適用して実行</button>}
+              <button type="button" className={styles.primary} disabled={busy} onClick={() => onRun(message.id)}>適用して実行</button>}
             {message.effect !== "none" && <button type="button" disabled={busy} onClick={onShowSettings}>解析設定を表示</button>}
             {message.effect !== "none" && undoable === message.id && <button type="button" disabled={busy} onClick={onUndo}>AIによる設定変更を戻す</button>}
             {resendable(message, reasons.some(reason => reason.kind === "service"), !!view, busy, demo, message.id === messages.at(-1)?.id) &&

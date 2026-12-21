@@ -144,8 +144,12 @@ function ledger(table:NucleusTableData,nucleoli:boolean,channels:Array<{id:strin
   if(nucleoli){
     const kept=rows.filter(row=>!row.excluded),measured=kept.filter(row=>row.nucleoli.status==="measured").length;
     const counts=new Map<string,number>();
-    for(const row of kept)if(row.nucleoli.status==="missing")counts.set(reasonText(row.nucleoli.reason),(counts.get(reasonText(row.nucleoli.reason))??0)+1);
-    parts.push(`核小体を確定 ${measured}`);
+    // Nucleoli not adopted yet are candidates, not missing observations: counted apart, so a table of candidates does
+    // not read 「確定 0 · 欠測 n」 while their values are shown (#326 U18).
+    const pending=kept.filter(row=>row.nucleoli.status==="missing"&&row.nucleoli.reason==="nucleolar_revision_not_adopted").length;
+    for(const row of kept)if(row.nucleoli.status==="missing"&&row.nucleoli.reason!=="nucleolar_revision_not_adopted")counts.set(reasonText(row.nucleoli.reason),(counts.get(reasonText(row.nucleoli.reason))??0)+1);
+    if(measured||!pending)parts.push(`核小体を確定 ${measured}`);
+    if(pending)parts.push(`核小体は採用前の候補 ${pending}`);
     if(counts.size)parts.push(`欠測 ${[...counts.values()].reduce((a,b)=>a+b,0)}（${[...counts].map(([text,n])=>`${text} ${n}`).join("、")}）`);
     const sizes=sizeBreakdown(table);
     if(sizes)parts.push(sizes);

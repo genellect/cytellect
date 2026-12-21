@@ -961,6 +961,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     candidates:candidate, candidateResult(field:string,target:ReviewTarget){return candidate(field,target)?.result;},
     preview(field:string,target:ReviewTarget){return exclusive("候補をプレビュー中",()=>runInternal(target,field,true));},
+    /** Whether a field's nuclear stain is settled enough to detect its nuclei (one channel has the nuclear role). */
+    canDetectNuclei(field:string){try{nuclearChannel(field);return true;}catch{return false;}},
+    /** Nuclear detection of newly registered fields (requirements IN-05, owner decision 2026-12-21): candidates on the
+     * fields whose nuclear stain is settled, so outlines and each nucleus's values show as soon as a field is detected.
+     * Nothing is adopted here; adopting stays the researcher's action (U05, L02). Returns the fields it ran on. */
+    detectNuclei(ids:readonly string[]){
+      const ready=ids.filter(id=>{const field=state.data?.fields.find(value=>value.id===id);return !!field&&!field.exclusionReason&&field.kind!=="reference"&&!currentTargets.get(id)?.nuclei&&!candidate(id,"nuclei")&&runtime.canDetectNuclei(id);});
+      return ready.length?exclusive("核を検出中",()=>runInternal("nuclei",ready,true)).then(()=>ready):Promise.resolve([] as string[]);
+    },
     acceptCandidates(field:string,target:ReviewTarget){return exclusive("候補を採用中",async()=>{await checkCurrent();if(!await acceptPrepared(field,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());});},
     /** Measures and adopts the fields (one, a list, or every included field), as 「測定」 and 「必要な測定値を計算」 do. */
     run(target:ReviewTarget,fieldId?:FieldChoice){return exclusive(`${labels[target]}を解析中`,()=>runInternal(target,fieldId));},

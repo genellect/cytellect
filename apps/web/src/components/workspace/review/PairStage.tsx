@@ -99,7 +99,11 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   // Both panes have the same size; the first one's body is measured for the shared layout.
   const body=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:0,height:0}),stacked=useNarrow();
   useEffect(()=>{const node=body.current;if(!node)return;const observer=new ResizeObserver(entries=>{const {width,height}=entries[0].contentRect;setSize({width,height});});observer.observe(node);return()=>observer.disconnect();},[run?.id]);
-  const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tables,stacked);
+  // A table is shown only where it has something to list (owner decision 2026-12-21, plan C; V-04): while no pane
+  // has a result yet (registered, nuclei still being detected), the images take the whole pane.
+  const listed=(field?:ReviewField)=>!!field&&(historical?.target===target&&historical.result.field===field.id||!!r.candidateResult(field.id,target)||!!r.currentResult(field.id,target));
+  const tablesShown=tables&&panes.some(pane=>listed(pane.field));
+  const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tablesShown,stacked);
   useEffect(()=>{onDisplay?.(display);},[displayValue]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>()=>onDisplay?.(null),[]);// eslint-disable-line react-hooks/exhaustive-deps
 
@@ -125,7 +129,10 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       // The nucleus table: of the adopted nuclei, or, for a requested measure of each nucleus, of the nuclei on screen
       // (candidates too) when the image shows nuclei or their nucleoplasm, whose regions are numbered by nucleus.
       const nuclear=!field||saved?undefined:requested?.nucleus&&(target==="nuclei"||target==="nucleoplasm")?requested.revisions(field.id)
-        :target==="nuclei"&&!candidate&&r.currentResult(field.id,"nuclei")?{nuclearRevision:r.currentResult(field.id,"nuclei")!.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,adoption:"aa"}:undefined;
+        :target==="nuclei"&&!candidate&&r.currentResult(field.id,"nuclei")?{nuclearRevision:r.currentResult(field.id,"nuclei")!.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,adoption:"aa"}
+        // Candidate nuclei (detected right after registration, U03) list every stain per nucleus too, as the public demo
+        // opens (owner, 2026-12-21: every calculated value is shown as in the demo); they say they are candidates.
+        :target==="nuclei"&&candidate&&!demo?{nuclearRevision:candidate.revision,adoption:"c-"}:undefined;
       const values=paneValues[index];
       // Each pane says whether its own values are candidates (the two panes may differ).
       const requestName=requested?requested.base!==undefined&&field?`${requested.base}${requested.candidates?.(field.id)?"（候補）":""}`:requested.label:"";
@@ -166,7 +173,8 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           style={{width:field.width*layout.scale,height:field.height*layout.scale,flex:"none"}}
           context={savedView?.context??(target==="nucleoli"||target==="nucleoplasm"?r.currentResult(field.id,"nuclei")?.masks.regions:undefined)}
           contextSelected={savedView?.nucleus} contextNames={target==="nucleoli"?NUCLEOLUS_CONTEXT:undefined} onDeselect={()=>{if(field)onSelect(field.id,channel,undefined);}} active={!!field&&field.id===selectedField}/>:<p className={styles.empty}>画像を読み込み中…</p>}</div>
-        {tables&&field&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>
+        {tablesShown&&field&&!value&&<div className={styles.paneTable}><p className={styles.tableEmpty}>{progress||"未測定"}</p></div>}
+        {tablesShown&&field&&!!value&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>
           {/* Each table names what it lists; the next step sits once, beside the last group's table (MV-06, MV-09). */}
           {/* The next step sits once, beside the last group's table: on its summary line when the nucleus table is shown. */}
           <TableHeading heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows)} next={index===panes.length-1&&!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity"))?next:null}>

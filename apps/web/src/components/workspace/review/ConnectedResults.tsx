@@ -681,7 +681,8 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
         {independenceMissing&&<p role="status">相関には、実験回の独立性の確認が必要です。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}
         {/* Without a result, 計算 is on the condition's card; with one, here (to test or calculate again). Work left in an
             earlier screen takes its place (decision 11). */}
-        {!demo&&!pending&&(remaining&&!busy?<RemainingLine work={remaining} onOpen={openRemaining}/>:<button className={styles.primary} disabled={!ready} onClick={()=>void calculate()}>{busy||"計算"}</button>)}
+        {/* With the result of this condition on screen, calculating again is a secondary action (#326 U24). */}
+        {!demo&&!pending&&(remaining&&!busy?<RemainingLine work={remaining} onOpen={openRemaining}/>:<button className={saved&&!stale?undefined:styles.primary} disabled={!ready} onClick={()=>void calculate()}>{busy||"計算"}</button>)}
       </>:pending?null:<>
         <nav className={styles.figureParts} aria-label="図の設定対象">{([["figure","図"],["x","横軸"],["y","縦軸"],["series","系列"]] as const).map(([key,label])=><button key={key} aria-pressed={part===key} onClick={()=>setPart(key)}>{label}</button>)}</nav>
         {part==="figure"&&<>
@@ -694,7 +695,7 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
             :<label>図の幅<select value={width===89?"89":width===183?"183":"custom"} onChange={event=>{if(event.target.value!=="custom"){setWidth(Number(event.target.value));setHeight(Math.min(height,170));setFont(previous=>Math.min(previous,7));}}}><option value="89">1段幅 · 89 mm</option><option value="183">2段幅 · 183 mm</option><option value="custom">カスタム</option></select></label>}
           {publication&&layered&&saved?.operation==="comparison"&&<label>注釈<select value={annotation} onChange={event=>setAnnotation(event.target.value as typeof annotation)}><option value="value">{descriptiveResult?"実験回ごとの変化":"効果と P 値"}</option>{!descriptiveResult&&<option value="stars">P 値（アスタリスク）</option>}<option value="none">なし</option></select></label>}
           {publication&&layered&&saved?.operation==="comparison"&&pairedRuns&&<label>色分け<select value={colorBy||"run"} onChange={event=>setColorBy(event.target.value as "run"|"group")}><option value="run">実験回</option><option value="group">群</option></select></label>}
-          {(!publication||size==="custom")&&<div className={styles.row}><label>幅 / mm<input type="number" min={30} max={406.4} value={width} onChange={event=>setWidth(Number(event.target.value))}/></label><label>高さ / mm<input type="number" min={25.4} max={170} value={height} onChange={event=>setHeight(Number(event.target.value))}/></label></div>}
+          {(!publication||size==="custom")&&<div className={styles.row}><label>幅 / mm<input type="number" min={30} max={406.4} value={shownMm(width)} onChange={event=>setWidth(Number(event.target.value))}/></label><label>高さ / mm<input type="number" min={25.4} max={170} value={shownMm(height)} onChange={event=>setHeight(Number(event.target.value))}/></label></div>}
           <label>文字 / pt<input type="number" min={5} max={24} value={font} onChange={event=>setFont(Number(event.target.value))}/></label>
           <label className={styles.check}><input type="checkbox" checked={legend} onChange={event=>setLegend(event.target.checked)}/>凡例を表示</label>
           {saved?.operation==="comparison"&&<p className={styles.figureHint}>{descriptiveResult?"記述統計のため、信頼区間は描きません。":"群の平均に 95% 信頼区間を付けます。"}</p>}
@@ -768,6 +769,8 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
 }
 
 /** A figure at the proportions of its printed size: a 50 mm panel is not stretched to a page width (FU-05). */
+/** A size in millimetres as its field shows it, to 0.1 mm (7 in is 177.8, not 177.79999999999998); the size itself is kept. */
+const shownMm=(value:number)=>Math.round(value*10)/10;
 function VectorFigure({path,widthMm,alt="保存された解析結果のグラフ"}:{path:string;widthMm?:number;alt?:string}){const url=usePrivateImage(path);return url?<img className={styles.figure} style={widthMm?{maxWidth:`${Math.round(widthMm*6)}px`}:undefined} src={url} alt={alt}/>:<p role="status">図を読み込み中…</p>;}
 /** The paper's figure legend, drafted from the saved result (FL-03). Bracketed gaps are facts the workspace does not
  * record (FL-05); the researcher fills them here before copying. The draft is Markdown (a bold title); the box and
