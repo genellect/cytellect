@@ -247,7 +247,10 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
     const size = valueLabelSize(text), scale = camera.scale;
     const cx = Math.min(Math.max(((box.left + box.right) / 2) * scale + camera.x, size.width / 2 + 2), available.width - size.width / 2 - 2);
     const above = box.top * scale + camera.y - 2 - size.height / 2, below = box.bottom * scale + camera.y + 2 + size.height / 2;
-    const cy = above - size.height / 2 >= 2 ? above : below;
+    // Above, else below, else (a region magnified past the view) at the region, kept inside the view.
+    const inside = (y: number) => y - size.height / 2 >= 2 && y + size.height / 2 <= available.height - 2;
+    const cy = inside(above) ? above : inside(below) ? below
+      : Math.min(Math.max(anchor.y * scale + camera.y, size.height / 2 + 2), available.height - size.height / 2 - 2);
     return {x: (cx - camera.x) / scale, y: (cy - camera.y) / scale};
   };
   // The cell the view states: the outline the visitor clicked while its selection stands (also one that encloses

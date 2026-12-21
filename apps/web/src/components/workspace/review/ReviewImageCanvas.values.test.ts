@@ -78,6 +78,14 @@ describe("the requested measure on the image (#317 B6, M24)", () => {
     expect(count.textContent).toBe(`${written().length}/40`);
     expect(host.querySelector('button[aria-label^="核の面積の値を画像に表示"]')!.getAttribute("aria-label")).toContain("拡大するとすべて出ます");
   });
+  it("keeps the selected nucleus's number and value in view when the nucleus spans the view", () => {
+    // A nucleus from top to bottom of the 400 px view: no room above or below, so the label stays at the nucleus.
+    draw({selected: 1, contours: [{id: 1, points: square(100, 0, 398)}], values: {label: "核の面積", text: () => "12.1%"}});
+    const label = [...host.querySelectorAll("text")].find(text => text.textContent === "1 · 12.1%")!;
+    const y = Number(label.getAttribute("y"));
+    expect(y).toBeGreaterThan(0);
+    expect(y).toBeLessThan(400);
+  });
   it("in the public demo, writes the value at the selected nucleus only, as recorded (no 値)", () => {
     draw({selected: 2, values: {label: "核小体面積割合", text: id => texts[id], every: false}});
     expect(written()).toHaveLength(0);
