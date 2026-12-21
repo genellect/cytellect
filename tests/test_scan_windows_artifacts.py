@@ -136,3 +136,18 @@ def test_release_and_package_workflows_scan_without_blocking():
         text = (ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
         step = text[text.index("scripts/scan_windows_artifacts.py") - 600:text.index("scripts/scan_windows_artifacts.py") + 300]
         assert "continue-on-error: true" in step and needle in step and "--lift-runner-exclusions" in step
+
+
+def test_a_spent_time_budget_ends_commands_so_the_receipt_is_still_written(monkeypatch):
+    monkeypatch.setattr(defender, "DEADLINE", defender.time.monotonic() - 1)
+    assert defender.run([sys.executable, "-c", "pass"], 60) == (-1, "time budget exhausted")
+
+
+def test_the_workflow_budgets_end_before_the_step_timeouts():
+    import re
+    for workflow in ("windows-msix.yml", "local-release.yml"):
+        text = (ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
+        step = text[text.index("Microsoft Defender (report-only)"):text.index("scripts/scan_windows_artifacts.py") + 400]
+        timeout = int(re.search(r"timeout-minutes: (\d+)", step).group(1))
+        budget = float(re.search(r"--budget-minutes (\d+)", step).group(1))
+        assert budget <= timeout - 3

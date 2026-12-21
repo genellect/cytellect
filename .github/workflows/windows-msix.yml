@@ -118,7 +118,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 30
         shell: pwsh
-        run: python -B scripts/scan_windows_artifacts.py $env:CYTELLECT_MSIX --lift-runner-exclusions --output (Join-Path $env:RUNNER_TEMP 'msix-verification/defender-scan.json')
+        run: python -B scripts/scan_windows_artifacts.py $env:CYTELLECT_MSIX --lift-runner-exclusions --budget-minutes 27 --output (Join-Path $env:RUNNER_TEMP 'msix-verification/defender-scan.json')
       - name: Sign only the development package and trust it on this runner
         shell: pwsh
         run: |

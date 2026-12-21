@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -28,18 +29,32 @@ from pathlib import Path
 EICAR = base64.b64decode(
     "WDVPIVAlQEFQWzRcUFpYNTQoUF4pN0NDKTd9JEVJQ0FSLVNUQU5EQVJELUFOVElWSVJVUy1URVNULUZJTEUhJEgrSCo=")
 CLEAN, THREATS = 0, 2
-UPDATE_TIMEOUT, SCAN_TIMEOUT = 600, 1800
+UPDATE_TIMEOUT, SCAN_TIMEOUT = 300, 1200
 CANARY_NAME = "eicar-test-file.txt"
 THREAT_LINE = re.compile(r"^\s*Threat\s*:\s*(.+?)\s*$", re.MULTILINE)
 
 Runner = Callable[[list[str], int], tuple[int, str]]
 
 
+# Set by main from --budget-minutes: every command stops in time for the receipt to be written
+# before the workflow step's own timeout, so a slow scan is reported, not cut off.
+DEADLINE: float | None = None
+
+
 def run(argv: list[str], timeout: int) -> tuple[int, str]:
+    if DEADLINE is not None:
+        timeout = min(timeout, int(DEADLINE - time.monotonic()))
+        if timeout <= 0:
+            return -1, "time budget exhausted"
+    action = " ".join(arg for arg in argv[1:3] if arg.startswith("-")) or argv[-1][:60]
+    started = time.monotonic()
+    print(f"{ntpath.basename(argv[0])} {action}: started (limit {timeout} s)", flush=True)
     try:
         result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, errors="replace")
     except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"  stopped after {time.monotonic() - started:.0f} s: {type(error).__name__}", flush=True)
         return -1, f"{type(error).__name__}: {error}"
+    print(f"  exit {result.returncode} after {time.monotonic() - started:.0f} s", flush=True)
     return result.returncode, result.stdout + result.stderr
 
 
@@ -193,7 +208,12 @@ def main() -> None:
     parser.add_argument("--output", type=Path, help="aggregate receipt (JSON)")
     parser.add_argument("--lift-runner-exclusions", action="store_true",
                         help="remove Defender exclusions that cover the artifacts (disposable runners only)")
+    parser.add_argument("--budget-minutes", type=float, default=None,
+                        help="finish within this time, leaving room to write the receipt (set below the step timeout)")
     args = parser.parse_args()
+    global DEADLINE
+    if args.budget_minutes:
+        DEADLINE = time.monotonic() + args.budget_minutes * 60
     try:
         receipt = scan(args.files, lift_exclusions=args.lift_runner_exclusions)
     except Exception as error:  # Report-only: a bug here must not stop a build.

@@ -263,9 +263,9 @@ jobs:
       # the result is in the job summary. The receipt stays outside the release directory.
       - name: Scan the installer and the setup ZIP with Microsoft Defender (report-only)
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 45
         shell: pwsh
-        run: python -B scripts/scan_windows_artifacts.py $env:CYTELLECT_RELEASE_INSTALLER $env:CYTELLECT_RELEASE_ZIP --lift-runner-exclusions --output (Join-Path $env:RUNNER_TEMP 'defender-scan.json')
+        run: python -B scripts/scan_windows_artifacts.py $env:CYTELLECT_RELEASE_INSTALLER $env:CYTELLECT_RELEASE_ZIP --lift-runner-exclusions --budget-minutes 42 --output (Join-Path $env:RUNNER_TEMP 'defender-scan.json')
       - name: Fresh silent installation without network, with bundled Python and actual Fiji
         shell: pwsh
         run: |
