@@ -11,3 +11,7 @@
 /* The measure asked for (#317 B6): its column comes first and reads apart from the others (display only). */
 table th.requested{background:#eef4ff;color:#173f8a;font-weight:600}
 table td.requested{color:#173f8a;font-weight:600}
+/* The nucleus number and the requested measure stay in view while the other columns scroll sideways (#326 U17). */
+.cells th:first-child,.cells td:first-child{position:sticky;left:0;z-index:1;background:#fff;min-width:2.6em;width:2.6em}
+.cells th.requested,.cells td.requested{position:sticky;left:2.6em;z-index:1;background:#fff;box-shadow:2px 0 0 #e8ebef}
+.cells th.requested{background:#eef4ff}

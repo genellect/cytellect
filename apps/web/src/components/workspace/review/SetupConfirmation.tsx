@@ -1,7 +1,7 @@
 "use client";
 import {useState} from "react";
 import type {ExperimentDesign} from "@/lib/workspace/experiment-design";
-import {groupingText, setupChoice, type GroupingItem, type NuclearItem, type SetupChoice} from "@/lib/workspace/setup-confirmation";
+import {groupingText, pixelSizeText, setupChoice, type CalibrationItem, type GroupingItem, type NuclearItem, type SetupChoice} from "@/lib/workspace/setup-confirmation";
 import styles from "./connected-workspace.module.css";
 
 interface Props {
@@ -17,6 +17,8 @@ interface Props {
   onPlace?: (place: "channels" | "experiment") => void;
   /** Hides the card for now (right after adding images); the experiment table still offers the suggestions. */
   onLater?: () => void;
+  /** The pixel size the files record, offered for confirmation (plan section 13.14); unticked by default. */
+  calibration?: CalibrationItem | null;
 }
 
 /** Whether anything is left to confirm: the card is shown only then (#317 B1, B2). */
@@ -42,10 +44,12 @@ export function missingText(nuclear: readonly NuclearItem[], chosen: Readonly<Re
  * under an AI run request (「確認して実行」); once saved, nothing is left to confirm and it is not shown again. It saves
  * nothing by itself: the proposals are shown, and only the researcher's button saves them.
  */
-export function SetupConfirmation({nuclear, grouping, design, run = null, busy, onConfirm, onPlace, onLater}: Props) {
+export function SetupConfirmation({nuclear, grouping, design, run = null, busy, onConfirm, onPlace, onLater, calibration = null}: Props) {
   const [chosen, setChosen] = useState<Record<string, string>>({}), [control, setControl] = useState("");
   const [statements, setStatements] = useState({independence: false, acquisition: false});
-  const choice = setupChoice(nuclear, chosen, design, grouping, control, statements);
+  const [pixelSize, setPixelSize] = useState(false);
+  const base = setupChoice(nuclear, chosen, design, grouping, control, statements);
+  const choice = base && {...base, calibration: pixelSize ? calibration : null};
   const missing = missingText(nuclear, chosen, grouping, control, !!run);
   return <div className={styles.setupConfirmation} role="group" aria-label="確認">
     <h3>確認</h3>
@@ -76,6 +80,10 @@ export function SetupConfirmation({nuclear, grouping, design, run = null, busy, 
         <label title="輝度と画素数：全視野で同じ撮影設定（露光・ゲイン・対物レンズ・画素の大きさ）。面積（µm²）：画素の大きさを較正済み。"><input type="checkbox" disabled={busy} checked={statements.acquisition}
           onChange={event => setStatements(previous => ({...previous, acquisition: event.target.checked}))}/>群の間で撮影・画素条件を比べられる</label>
       </dd></div>}
+      {/* Areas read in µm² once the pixel size is confirmed (M-02); unticked, they stay in pixels. */}
+      {calibration && <div><dt>画素の大きさ</dt><dd className={styles.setupStatements}>
+        <label title="撮影の記録（顕微鏡のソフトや撮影条件の記録）と照合してください。確認すると、面積を µm² で示します。"><input type="checkbox" disabled={busy} checked={pixelSize}
+          onChange={event => setPixelSize(event.target.checked)}/>{pixelSizeText(calibration)}（OME の記録）を撮影の記録で確認した</label></dd></div>}
       {run && <div><dt>対象</dt><dd>{run.target}</dd></div>}
       {run?.metric && <div><dt>指標</dt><dd>{run.metric}</dd></div>}
     </dl>

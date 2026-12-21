@@ -23,7 +23,11 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 Protocol = Literal["result-discussion/1.0.0", "result-discussion/1.1.0", "result-discussion/1.2.0"]
 DISCUSSION_PROTOCOL: Protocol = "result-discussion/1.2.0"
-DISCUSSION_PROMPT_VERSION = "2026-12-18.1"
+# 2026-12-21.1 (fast and intuitive analysis plan §13.14): the public demo's five points, 1–2 interpretations, 1
+# limitation or alternative explanation and 1–2 further checks; same protocol and context as 2026-12-18.1.
+DISCUSSION_PROMPT_VERSION = "2026-12-21.1"
+# The short form's first prompt (1–3, 1–2, 1–3 points), still answered by the service for installed clients.
+DISCUSSION_SHORT_PROMPT_VERSION = "2026-12-18.1"
 # The prompt of protocol 1.1.0 (the long form), still answered by the service for installed clients.
 DISCUSSION_PREVIOUS_PROTOCOL: Protocol = "result-discussion/1.1.0"
 DISCUSSION_PREVIOUS_PROMPT_VERSION = "2026-11-16.1"
@@ -34,7 +38,8 @@ DISCUSSION_LEGACY_PROMPT_VERSION = "2026-11-12.2"
 def discussion_protocol(prompt_version: str) -> Protocol:
     """The protocol a prompt version was written for: 1.2.0 for the short form's prompt, 1.1.0 for any earlier one an
     operator pins (a service not yet updated), so the context sent is the one that prompt reads."""
-    return DISCUSSION_PROTOCOL if prompt_version == DISCUSSION_PROMPT_VERSION else DISCUSSION_PREVIOUS_PROTOCOL
+    return DISCUSSION_PROTOCOL if prompt_version in (DISCUSSION_PROMPT_VERSION, DISCUSSION_SHORT_PROMPT_VERSION) \
+        else DISCUSSION_PREVIOUS_PROTOCOL
 
 Label = Annotated[str, Field(min_length=1, max_length=80)]
 Note = Annotated[str, Field(min_length=1, max_length=500)]

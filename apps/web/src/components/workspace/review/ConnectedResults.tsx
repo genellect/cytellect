@@ -650,7 +650,6 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
           :"計算には層の選択が必要です。選んだ層の 2 群を比較し、層の統合・層間の比較はしません。"}{strata.length>1?` 宣言した層：${strata.length}。層ごとに検定し、層の数に対する多重性の補正はしません。`:""}</p>
         {!!unstratified&&<p role="alert">層が決まっていない視野：{unstratified} 件。計算には、「実験」での層の割り当てか、理由を付けた除外が必要です。</p>}
       </div>}
-      <button type="button" onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
       <p className={styles.current}>{mode==="figure"&&saved?(saved.historical?resultMetricLabel(saved.result,shownMetric,stainName):measureLabel(shownMetric,shownTarget,stainOf(shownChannel))):choiceLabel}{roleMark(shownRole)}</p>
       {positivityMissing&&<p role="status">陽性核数・陽性率には核の分類が必要です。「画像」で色分けを「陽性・陰性」にし、染色を選んで分類してください。</p>}
       {channelGate&&<div><p>{currentGate?`${channelGateName(currentGate.result)}の分類記録：確認済み。` :"集計対象・実験情報の変更後は、分類記録の確認が必要です。"}</p>
@@ -681,7 +680,8 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
         {independenceMissing&&<p role="status">相関には、実験回の独立性の確認が必要です。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}
         {/* Without a result, 計算 is on the condition's card; with one, here (to test or calculate again). Work left in an
             earlier screen takes its place (decision 11). */}
-        {!demo&&!pending&&(remaining&&!busy?<RemainingLine work={remaining} onOpen={openRemaining}/>:<button className={styles.primary} disabled={!ready} onClick={()=>void calculate()}>{busy||"計算"}</button>)}
+        {/* With the result of this condition on screen, calculating again is a secondary action (#326 U24). */}
+        {!demo&&!pending&&(remaining&&!busy?<RemainingLine work={remaining} onOpen={openRemaining}/>:<button className={saved&&!stale?undefined:styles.primary} disabled={!ready} onClick={()=>void calculate()}>{busy||"計算"}</button>)}
       </>:pending?null:<>
         <nav className={styles.figureParts} aria-label="図の設定対象">{([["figure","図"],["x","横軸"],["y","縦軸"],["series","系列"]] as const).map(([key,label])=><button key={key} aria-pressed={part===key} onClick={()=>setPart(key)}>{label}</button>)}</nav>
         {part==="figure"&&<>
@@ -694,7 +694,7 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
             :<label>図の幅<select value={width===89?"89":width===183?"183":"custom"} onChange={event=>{if(event.target.value!=="custom"){setWidth(Number(event.target.value));setHeight(Math.min(height,170));setFont(previous=>Math.min(previous,7));}}}><option value="89">1段幅 · 89 mm</option><option value="183">2段幅 · 183 mm</option><option value="custom">カスタム</option></select></label>}
           {publication&&layered&&saved?.operation==="comparison"&&<label>注釈<select value={annotation} onChange={event=>setAnnotation(event.target.value as typeof annotation)}><option value="value">{descriptiveResult?"実験回ごとの変化":"効果と P 値"}</option>{!descriptiveResult&&<option value="stars">P 値（アスタリスク）</option>}<option value="none">なし</option></select></label>}
           {publication&&layered&&saved?.operation==="comparison"&&pairedRuns&&<label>色分け<select value={colorBy||"run"} onChange={event=>setColorBy(event.target.value as "run"|"group")}><option value="run">実験回</option><option value="group">群</option></select></label>}
-          {(!publication||size==="custom")&&<div className={styles.row}><label>幅 / mm<input type="number" min={30} max={406.4} value={width} onChange={event=>setWidth(Number(event.target.value))}/></label><label>高さ / mm<input type="number" min={25.4} max={170} value={height} onChange={event=>setHeight(Number(event.target.value))}/></label></div>}
+          {(!publication||size==="custom")&&<div className={styles.row}><label>幅 / mm<input type="number" min={30} max={406.4} value={shownMm(width)} onChange={event=>setWidth(Number(event.target.value))}/></label><label>高さ / mm<input type="number" min={25.4} max={170} value={shownMm(height)} onChange={event=>setHeight(Number(event.target.value))}/></label></div>}
           <label>文字 / pt<input type="number" min={5} max={24} value={font} onChange={event=>setFont(Number(event.target.value))}/></label>
           <label className={styles.check}><input type="checkbox" checked={legend} onChange={event=>setLegend(event.target.checked)}/>凡例を表示</label>
           {saved?.operation==="comparison"&&<p className={styles.figureHint}>{descriptiveResult?"記述統計のため、信頼区間は描きません。":"群の平均に 95% 信頼区間を付けます。"}</p>}
@@ -712,6 +712,8 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
       {stale&&!pending&&<p role="status">測定結果または解析条件が変わりました。再計算してください。</p>}
       {error&&<ErrorText text={error}/>}
       {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&(saved.figure.source_files.includes("figure.png")||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!saved.figure.source_files.includes("figure.png"))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
+      {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
+      <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
     <div className={styles.output} ref={outputRef}>
       {mode==="figure"&&figureChoices.length>0&&<label className={styles.figureHistory}>保存した図<select value={pending?"":saved?.job||""} onChange={event=>{const selected=savedResults.find(value=>value.job===event.target.value);if(selected)showRecorded(selected);}}><option value="" disabled>結果を選ぶ</option>{figureChoices.map(entry=><option key={entry.job} value={entry.job}>{savedFigureName(entry)}</option>)}</select></label>}
@@ -725,11 +727,14 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
               // 計算 saves the settings itself. Pressing it leaves the settings without the save on leaving them, which
               // would hold the workspace busy (and the button disabled) while the click lands.
               <button className={styles.primary} data-calculate="" disabled={!ready} onMouseDown={event=>event.preventDefault()} onClick={()=>void calculate()}>計算</button>:onStatistics&&<button type="button" onClick={onStatistics}>統計で計算</button>}</section>
-          <div className={styles.pendingFrame} aria-hidden="true"/>
+          <div className={styles.pendingFrame} aria-hidden="true">{busy?<span>図を描いています…</span>:null}</div>
         </div>
       </>:saved?<>
         {saved.result.stratum&&<p className={styles.current}>層：{saved.result.stratum.label}（{saved.result.stratum.levels.map(value=>`${value.factor}：${value.level}`).join("、")}）· 割り当て {saved.result.stratum.field_ids.length} 視野のうち解析 {saved.result.stratum.analysed_field_ids.length}{saved.result.stratum.excluded_fields.length?`、除外 ${saved.result.stratum.excluded_fields.length}`:""}。ほかの層は含みません。{saved.result.stratum.declared_stratum_count&&saved.result.stratum.declared_stratum_count>1?`宣言した層：${saved.result.stratum.declared_stratum_count}。層ごとに検定し、層の数に対する多重性の補正はしていません。`:""}</p>}
-        {mode==="statistics"?<div className={styles.resultGrid} data-columns={(!!saved.result.estimates||saved.operation==="distribution"&&!!experiment)&&svgFiles.length>0?2:1}>
+        {/* A figure much wider than tall (a custom size such as 178 × 76 mm from an AI proposal) is shown above the summary at
+            the full width, so its text reads as large as the public demo's panel; in the column beside the summary it was drawn
+            at about half that size (#326 U23). Display only: the saved figure and its size are unchanged. */}
+        {mode==="statistics"?<div className={styles.resultGrid} data-wide={saved.plot.width_inches>2*saved.plot.height_inches||undefined} data-columns={(!!saved.result.estimates||saved.operation==="distribution"&&!!experiment)&&svgFiles.length>0?2:1}>
           <div>
             {recorded.length>1&&savedChips}
             {mode==="statistics"&&saved.result.estimates&&<ResultSummaryCard estimates={saved.result.estimates} comparison={(saved.result.comparisons?.[0]??{}) as SavedComparison} metricLabel={resultMetricLabel(saved.result,saved.result.estimates.metric,stainName)} unit={unitLabel(saved.result.unit)} warnings={saved.result.warnings||[]} onEditExperiment={onEditExperiment} testable={testable}
@@ -768,6 +773,8 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
 }
 
 /** A figure at the proportions of its printed size: a 50 mm panel is not stretched to a page width (FU-05). */
+/** A size in millimetres as its field shows it, to 0.1 mm (7 in is 177.8, not 177.79999999999998); the size itself is kept. */
+const shownMm=(value:number)=>Math.round(value*10)/10;
 function VectorFigure({path,widthMm,alt="保存された解析結果のグラフ"}:{path:string;widthMm?:number;alt?:string}){const url=usePrivateImage(path);return url?<img className={styles.figure} style={widthMm?{maxWidth:`${Math.round(widthMm*6)}px`}:undefined} src={url} alt={alt}/>:<p role="status">図を読み込み中…</p>;}
 /** The paper's figure legend, drafted from the saved result (FL-03). Bracketed gaps are facts the workspace does not
  * record (FL-05); the researcher fills them here before copying. The draft is Markdown (a bold title); the box and

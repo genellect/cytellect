@@ -91,7 +91,7 @@ def test_sends_the_saved_result_and_stores_the_draft(tmp_path, service):
     result = call["content"]["context"]["result"]
     # The short form's prompt reads protocol 1.2.0 (plan B9); the draft is stored under it.
     assert call["content"]["context"]["protocol"] == "result-discussion/1.2.0" == saved["protocol"] == saved["draft"]["protocol"]
-    assert call["content"]["prompt_version"] == "2026-12-18.1"
+    assert call["content"]["prompt_version"] == "2026-12-21.1"
     assert [run["run"] for run in result["runs"]] == [run["pair"] for run in saved_result["estimates"]["runs"]]
     assert result["channel_label"] == "Actin" and result["metric_label"]
     assert result["stain"] == "phalloidin" and result["heading"] is None and result["region_label"] == "Cell interiors"

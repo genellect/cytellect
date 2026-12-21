@@ -1532,6 +1532,65 @@
         }
       }
     },
+    "/v1/workspaces/{wid}/region-fields/{fid}/calibration": {
+      "put": {
+        "summary": "Confirm Calibration",
+        "description": "The researcher confirms a field's pixel size (plan \u00a713.14 of fast and intuitive analysis; requirement M-02).\nOnly before the field has any analysis: a saved result keeps the calibration it was measured with, so a\ncalibration never changes under one. Areas in \u00b5m\u00b2 follow from it; pixel values and masks are unchanged.",
+        "operationId": "confirm_calibration_v1_workspaces__wid__region_fields__fid__calibration_put",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "fid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Fid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalibrationConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegionFieldView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{wid}/region-fields/ome": {
       "post": {
         "summary": "Upload Ome",
@@ -5750,6 +5809,58 @@
           "confirmed"
         ],
         "title": "Calibration2D"
+      },
+      "CalibrationConfirmation": {
+        "properties": {
+          "pixel_size_x_um": {
+            "type": "number",
+            "exclusiveMaximum": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Pixel Size X Um"
+          },
+          "pixel_size_y_um": {
+            "type": "number",
+            "exclusiveMaximum": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Pixel Size Y Um"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pixel_size_x_um",
+          "pixel_size_y_um"
+        ],
+        "title": "CalibrationConfirmation",
+        "description": "The pixel size the researcher confirmed for a registered field (\u00b5m per pixel along X and Y)."
+      },
+      "CalibrationProposal": {
+        "properties": {
+          "pixel_size_x_um": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Pixel Size X Um"
+          },
+          "pixel_size_y_um": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Pixel Size Y Um"
+          },
+          "source": {
+            "type": "string",
+            "const": "ome_metadata",
+            "title": "Source",
+            "default": "ome_metadata"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pixel_size_x_um",
+          "pixel_size_y_um"
+        ],
+        "title": "CalibrationProposal",
+        "description": "A pixel size recorded in the file (OME PhysicalSizeX/Y), not yet confirmed by the researcher. It never enters a\nmeasurement: areas stay in pixels until the researcher confirms it, which sets the field's Calibration2D."
       },
       "CellDefinitionDraft": {
         "properties": {
@@ -15886,6 +15997,16 @@
                 "type": "null"
               }
             ]
+          },
+          "calibration_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalibrationProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -20189,7 +20310,7 @@
           "prompt_version": {
             "type": "string",
             "title": "Prompt Version",
-            "default": "2026-12-18.1"
+            "default": "2026-12-21.1"
           },
           "model": {
             "type": "string",

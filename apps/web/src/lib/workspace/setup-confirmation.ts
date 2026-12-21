@@ -14,7 +14,11 @@ import {stainOf} from "./grouping";
 export interface SetupChannel {id: string; label: string; stain: string | null; role: "nuclear" | "measure" | "unused" | null; stainSource?: string}
 export interface SetupField {id: string; label: string; channels: SetupChannel[]; paths: string[];
   /** The channel of adopted nuclei saved before channel assignments existed (counts as a recorded nuclear stain). */
-  nuclearChannelId?: string; excluded?: boolean; reference?: boolean}
+  nuclearChannelId?: string; excluded?: boolean; reference?: boolean;
+  /** The confirmed pixel size and the one the file records (plan section 13.14). */
+  pixelSizeUm?: {x: number; y: number} | null; pixelSizeProposal?: {x: number; y: number} | null;
+  /** Not offered: the field is analysed (the API then keeps its pixel size) or the researcher already answered the card. */
+  calibrationClosed?: boolean}
 
 /** Where a recorded stain name came from, as the card names it. */
 const SOURCES: Record<string, string> = {ome_metadata: "OME の名前", filename: "ファイル名", user_entered: "入力", assignment: "染色対応"};
@@ -115,7 +119,22 @@ export function groupingText(item: GroupingItem): string {
 }
 
 /** What the card saves once every choice is made: the nuclear channel of each configuration and the design. */
-export interface SetupChoice {nuclear: Array<{fieldId: string; channel: string}>; design: ExperimentDesign | null}
+export interface SetupChoice {nuclear: Array<{fieldId: string; channel: string}>; design: ExperimentDesign | null;
+  /** The pixel size the researcher confirmed for these fields (µm per pixel), or none. */
+  calibration?: CalibrationItem | null}
+
+/** The pixel size the registered fields' files record, offered for confirmation (requirement M-02, plan section 13.14): one
+ * size for every field that has a proposal and no confirmed size; none when they disagree (each is then set apart). */
+export interface CalibrationItem {fieldIds: string[]; x: number; y: number}
+export function calibrationItem(fields: readonly SetupField[]): CalibrationItem | null {
+  const open = fields.filter(field => !field.reference && !field.excluded && !field.calibrationClosed && !field.pixelSizeUm && field.pixelSizeProposal);
+  if (!open.length) return null;
+  const first = open[0].pixelSizeProposal!;
+  if (open.some(field => field.pixelSizeProposal!.x !== first.x || field.pixelSizeProposal!.y !== first.y)) return null;
+  return {fieldIds: open.map(field => field.id), x: first.x, y: first.y};
+}
+/** 「0.1625 µm」, or 「0.1625 × 0.2 µm」 when X and Y differ. */
+export const pixelSizeText = (item: {x: number; y: number}) => item.x === item.y ? `${item.x} µm` : `${item.x} × ${item.y} µm`;
 
 /** The researcher's statements the comparison needs (S10), stated on the card as in 実験 (#317): never inferred, and
  * an unticked box leaves the design as it was (a comparison then stays descriptive or asks for it, as before). */

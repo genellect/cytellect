@@ -25,6 +25,6 @@ export function CandidateAdoptionActions({adoption, busy, onAction}: {adoption: 
   const view = adoptionView(adoption);
   return <>
     {view.text && <small role="status">{view.text}</small>}
-    {view.actions.map(action => <button key={action.kind} type="button" disabled={busy} onClick={() => onAction(action.kind)}>{action.label}</button>)}
+    {view.actions.map(action => <button key={action.kind} type="button" data-primary={action.kind === "adopt" || undefined} disabled={busy} onClick={() => onAction(action.kind)}>{action.label}</button>)}
   </>;
 }

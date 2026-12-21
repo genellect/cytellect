@@ -96,7 +96,7 @@ test.describe("#284 W1, W4, W5 intake against the real API", () => {
     // The conflict is shown before anything is added: the field, its channel and the two files by name.
     const a9 = list(page).getByRole("row").filter({hasText:"BBBC007-a9"}).first();
     await expect(a9).toContainText("要確認");
-    await expect(a9).toContainText("同じチャンネルに 2 枚 · C01：BBBC007-a9-C01.tif、BBBC007-a9_c01.tif");
+    await expect(a9).toContainText("同じチャンネルに 2 枚 · c01：BBBC007-a9-C01.tif、BBBC007-a9_c01.tif");
     // The other field is added; the field in conflict waits in the list, unsent.
     await addListed(page);
     await expect(status(page, "登録：1 視野")).toBeVisible({timeout:120000});

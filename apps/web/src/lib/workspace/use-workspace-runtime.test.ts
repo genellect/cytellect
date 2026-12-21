@@ -143,6 +143,39 @@ describe("functional workspace runtime",()=>{
     const ids=startWorkspaceRun.mock.calls.map(call=>call[1].request_id);
     expect(ids[1]).toBe(ids[0]);expect(ids[2]).not.toBe(ids[0]);
   });
+  it("detects the nuclei of registered fields as candidates, never adopting them, and skips fields that have nuclei (U03)",async()=>{
+    const {runtime,adapter,recipe}=fixture(false);
+    const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
+    const startWorkspaceRun=vi.fn(async(_w:string,_body:{field_ids:string[];purpose:string})=>run),acceptWorkspaceRun=vi.fn();
+    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
+    await runtime.load("w");
+    expect(await runtime.detectNuclei(["f1","unknown"])).toEqual(["f1"]);
+    expect(startWorkspaceRun).toHaveBeenCalledWith("w",expect.objectContaining({target:"nuclei",field_ids:["f1"],purpose:"preview"}));
+    expect(acceptWorkspaceRun).not.toHaveBeenCalled();
+    expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
+    // A field with nuclear candidates (or adopted nuclei) is not detected again.
+    expect(await runtime.detectNuclei(["f1"])).toEqual([]);expect(startWorkspaceRun).toHaveBeenCalledTimes(1);
+  });
+  it("lets an action started during the detection after registration wait for it instead of refusing it (#333 review)",async()=>{
+    const {runtime,adapter,recipe}=fixture(false);
+    const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
+    let finish:()=>void=()=>undefined;const finished=new Promise<void>(resolve=>{finish=resolve;});
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>{await finished;return run;}),acceptWorkspaceRun:vi.fn(),listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
+    await runtime.load("w");
+    const detection=runtime.detectNuclei(["f1"]);
+    await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
+    let confirmed=false;const confirming=runtime.confirmSetup({nuclear:[],design:null}).then(()=>{confirmed=true;});
+    await new Promise(resolve=>setTimeout(resolve,10));expect(confirmed).toBe(false);
+    finish();await detection;await confirming;
+    expect(confirmed).toBe(true);expect(runtime.detecting).toBe(false);expect(runtime.getSnapshot().error).toBe("");
+  });
+  it("leaves a workspace that works on another region as it is: no automatic nuclear detection (U03)",async()=>{
+    const settings=defaultRuntimeSettings();
+    const {runtime,adapter}=fixture(false,{version:1,spec:{channel_assignment_version:1,target:"nucleoli",settings,processing:null,measurement:null}});
+    const startWorkspaceRun=vi.fn();Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(),acceptWorkspaceRun:vi.fn(),listWorkspaceRuns:vi.fn(async()=>[])});
+    await runtime.load("w");
+    expect(await runtime.detectNuclei(["f1"])).toEqual([]);expect(startWorkspaceRun).not.toHaveBeenCalled();
+  });
   it("uses one persistent server run and accepts previews without a browser dependency loop",async()=>{
     const {runtime,adapter,recipe,revisions,adopted}=fixture();
     const run:import("./api-adapter").WorkspaceRun={id:"durable",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"server1",job_id:"job",recipe,error:null}]};

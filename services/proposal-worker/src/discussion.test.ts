@@ -3,7 +3,7 @@ import { handle, type Env } from "./index";
 import { DISCUSSION_LEGACY_PROMPT_VERSION, DISCUSSION_LEGACY_SYSTEM_PROMPT, DISCUSSION_PREVIOUS_PROMPT_VERSION,
   DISCUSSION_PREVIOUS_SYSTEM_PROMPT, DISCUSSION_PROMPT_VERSION, DISCUSSION_PROMPT_VERSIONS, DISCUSSION_SYSTEM_PROMPT, discussionFormIssue,
   discussionPayload, discussionTokenCeiling, DISCUSSION_FORCED_FORMAT, DISCUSSION_HEADING_ORDER, draftDiscussion, hasDiscussionShape,
-  orderedDiscussionSchema } from "./discussion";
+  orderedDiscussionSchema, DISCUSSION_SHORT_FORM, DISCUSSION_SHORT_PROMPT_VERSION, DISCUSSION_SHORT_SYSTEM_PROMPT } from "./discussion";
 import { MemoryStore } from "./store";
 import contract from "./contract.json";
 import { draftProposal, PROMPT_VERSION } from "./openai";
@@ -78,10 +78,12 @@ describe("result discussion route", () => {
     expect(JSON.parse(sent.input[1].content[0].text)).toEqual({ context: CONTEXT_1_2 });
   });
 
-  it("asks for the public demo's short form and keeps what a point may name (owner decision, 2026-12-18)", () => {
-    for (const asked of ["implications (1 to 3)", "alternatives (1 to 2)", "next_steps (1 to 3)", "one sentence of about 60 Japanese characters",
+  it("asks for the public demo's five points and keeps what a point may name (plan §13.14, 2026-12-21)", () => {
+    for (const asked of ["implications (1 to 2)", "alternatives (1)", "next_steps (1 to 2)", "one sentence of about 60 Japanese characters",
       "genes, proteins, pathways, drugs", "known in the field", "である調"]) expect(DISCUSSION_SYSTEM_PROMPT).toContain(asked);
     expect(DISCUSSION_SYSTEM_PROMPT).not.toContain("as much as the result deserves");
+    // Prompt 2026-12-18.1 is unchanged for installed clients.
+    for (const asked of ["implications (1 to 3)", "alternatives (1 to 2)", "next_steps (1 to 3)"]) expect(DISCUSSION_SHORT_SYSTEM_PROMPT).toContain(asked);
   });
 
   it("asks once for the short form and returns the corrected draft", async () => {
@@ -92,7 +94,7 @@ describe("result discussion route", () => {
     expect(await response.json()).toEqual({ draft: SHORT, model: "gpt-6.1-sol", prompt_version: DISCUSSION_PROMPT_VERSION });
     expect(fetcher).toHaveBeenCalledTimes(2);
     const repair = JSON.parse((fetcher.mock.calls[1] as unknown as [string, RequestInit])[1].body as string).input[1].content[1].text as string;
-    expect(repair).toContain("implications 1 to 3, alternatives 1 to 2 and next_steps 1 to 3");
+    expect(repair).toContain("implications 1 to 2, alternatives 1 and next_steps 1 to 2");
     expect(repair).toContain("(implications, alternatives did not)");
     // Both calls are settled in the ledger.
     expect([...store.usage.values()].reduce((sum, value) => sum + value.calls, 0)).toBe(2);
@@ -119,7 +121,9 @@ describe("result discussion route", () => {
     // Characters outside the basic plane count once, as the researcher sees them.
     expect(discussionFormIssue({ ...SHORT, implications: ["𠮷".repeat(120)] })).toBeNull();
     expect(discussionFormIssue({ ...SHORT, alternatives: [] })).toContain("(alternatives did not)");
-    expect(discussionFormIssue({ ...SHORT, next_steps: ["1", "2", "3", "4"] })).toContain("(next_steps did not)");
+    expect(discussionFormIssue({ ...SHORT, next_steps: ["1", "2", "3"] })).toContain("(next_steps did not)");
+    // Prompt 2026-12-18.1 keeps its own form: three further checks are within it.
+    expect(discussionFormIssue({ ...SHORT, next_steps: ["1", "2", "3"] }, DISCUSSION_SHORT_FORM)).toBeNull();
     // The longest message fits the repair message the token ceiling allows for.
     const worst = discussionFormIssue({ implications: [], alternatives: [], next_steps: ["x".repeat(500)] })!;
     expect(worst.length).toBeLessThanOrEqual(256);
@@ -352,7 +356,7 @@ describe("result discussion diagnostic headers", () => {
 
 // Structured outputs on the Claude route (2026-12-19, the owner's decision; anthropic.ts). Fake fetchers only.
 describe("result discussion format on Claude", () => {
-  const SYSTEM: Record<string, string> = { [DISCUSSION_PROMPT_VERSION]: DISCUSSION_SYSTEM_PROMPT,
+  const SYSTEM: Record<string, string> = { [DISCUSSION_PROMPT_VERSION]: DISCUSSION_SYSTEM_PROMPT, [DISCUSSION_SHORT_PROMPT_VERSION]: DISCUSSION_SHORT_SYSTEM_PROMPT,
     [DISCUSSION_PREVIOUS_PROMPT_VERSION]: DISCUSSION_PREVIOUS_SYSTEM_PROMPT, [DISCUSSION_LEGACY_PROMPT_VERSION]: DISCUSSION_LEGACY_SYSTEM_PROMPT };
   const claude = (fetcher: unknown, promptVersion: string) => ({ apiKey: "test-only", provider: "anthropic" as const,
     model: "claude-opus-5-5", maxOutputTokens: 8000, promptVersion, fetcher: fetcher as typeof fetch });
@@ -437,7 +441,8 @@ describe("OpenAI request bodies", () => {
     const fetcher = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response("{}", { status: 500 }));
     const settings = { apiKey: "sk-test", model: "gpt-6.1-sol", maxOutputTokens: 8000, fetcher: fetcher as unknown as typeof fetch };
     await draftProposal({ ...settings, promptVersion: PROMPT_VERSION }, { goal: "g" }, []).catch(() => undefined);
-    await draftDiscussion({ ...settings, promptVersion: DISCUSSION_PROMPT_VERSION }, { a: 1 }).catch(() => undefined);
+    // Prompt 2026-12-18.1's body is unchanged for installed clients (the newer prompt has its own text).
+    await draftDiscussion({ ...settings, promptVersion: DISCUSSION_SHORT_PROMPT_VERSION }, { a: 1 }).catch(() => undefined);
     const digests = await Promise.all(fetcher.mock.calls.map(async ([url, init]) => {
       expect(url).toBe("https://api.openai.com/v1/responses");
       const body = init?.body as string;
@@ -447,7 +452,7 @@ describe("OpenAI request bodies", () => {
     }));
     expect(digests).toEqual(["c2136bd4fd7aa36c76b79478d0b86360d275caee2a276afed25c9f839962ed04",
       "71cb3f75ccde9e67acfd13fac5913ed33069c9c52c132d693e6e89815e1058c4"]);
-    expect(JSON.parse(fetcher.mock.calls[1][1]?.body as string)).toEqual(discussionPayload(settings, { a: 1 }));
+    expect(JSON.parse(fetcher.mock.calls[1][1]?.body as string)).toEqual(discussionPayload({ ...settings, promptVersion: DISCUSSION_SHORT_PROMPT_VERSION }, { a: 1 }));
   });
 });
 

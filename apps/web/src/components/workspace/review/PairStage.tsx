@@ -99,7 +99,14 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   // Both panes have the same size; the first one's body is measured for the shared layout.
   const body=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:0,height:0}),stacked=useNarrow();
   useEffect(()=>{const node=body.current;if(!node)return;const observer=new ResizeObserver(entries=>{const {width,height}=entries[0].contentRect;setSize({width,height});});observer.observe(node);return()=>observer.disconnect();},[run?.id]);
-  const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tables,stacked);
+  // A table is shown only where it has something to list (owner decision 2026-12-21, plan C; V-04): while no pane
+  // has a result yet (registered, nuclei still being detected), the images take the whole pane.
+  // A requested measure of each nucleus is read from the nuclei on screen (candidates or adopted), also on a region
+  // not measured yet (the nucleoplasm before its run): its per-nucleus table counts as values.
+  const perNucleus=(field:ReviewField)=>!!requested?.nucleus&&(target==="nuclei"||target==="nucleoplasm")&&!!requested.revisions(field.id);
+  const listed=(field?:ReviewField)=>!!field&&(historical?.target===target&&historical.result.field===field.id||!!r.candidateResult(field.id,target)||!!r.currentResult(field.id,target)||perNucleus(field));
+  const tablesShown=tables&&panes.some(pane=>listed(pane.field));
+  const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tablesShown,stacked);
   useEffect(()=>{onDisplay?.(display);},[displayValue]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>()=>onDisplay?.(null),[]);// eslint-disable-line react-hooks/exhaustive-deps
 
@@ -125,7 +132,10 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       // The nucleus table: of the adopted nuclei, or, for a requested measure of each nucleus, of the nuclei on screen
       // (candidates too) when the image shows nuclei or their nucleoplasm, whose regions are numbered by nucleus.
       const nuclear=!field||saved?undefined:requested?.nucleus&&(target==="nuclei"||target==="nucleoplasm")?requested.revisions(field.id)
-        :target==="nuclei"&&!candidate&&r.currentResult(field.id,"nuclei")?{nuclearRevision:r.currentResult(field.id,"nuclei")!.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,adoption:"aa"}:undefined;
+        :target==="nuclei"&&!candidate&&r.currentResult(field.id,"nuclei")?{nuclearRevision:r.currentResult(field.id,"nuclei")!.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,adoption:"aa"}
+        // Candidate nuclei (detected right after registration, U03) list every stain per nucleus too, as the public demo
+        // opens (owner, 2026-12-21: every calculated value is shown as in the demo); they say they are candidates.
+        :target==="nuclei"&&candidate&&!demo?{nuclearRevision:candidate.revision,adoption:"c-"}:undefined;
       const values=paneValues[index];
       // Each pane says whether its own values are candidates (the two panes may differ).
       const requestName=requested?requested.base!==undefined&&field?`${requested.base}${requested.candidates?.(field.id)?"（候補）":""}`:requested.label:"";
@@ -140,7 +150,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
             // The chosen field is also the selected one, so measuring and candidates act on what is shown.
             onSelect(id,channel);}}>
             {pane.ids.map((id,position)=>{const known=fields.find(item=>item.id===id);return <option key={id} value={id} disabled={!known}>{known?.label??`視野 ${position+1}（読み込み中）`}</option>;})}</select>}
-          <small>{pane.ids.length} 視野 · {count===null?"未測定":`${targets[target]} ${count}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
+          <small>{pane.ids.length} 視野{count===null?progress?"":" · 未測定":` · ${targets[target]} ${count}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
         </header>
         {domain&&requested&&(values?<RequestedStrip label={requestName} values={values} domain={domain} selected={shown} onSelect={select}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requestName}</span><span>{field?"値なし":""}</span></div>)}
         <div className={styles.paneBody} ref={index===0?body:undefined}>
@@ -166,7 +176,8 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           style={{width:field.width*layout.scale,height:field.height*layout.scale,flex:"none"}}
           context={savedView?.context??(target==="nucleoli"||target==="nucleoplasm"?r.currentResult(field.id,"nuclei")?.masks.regions:undefined)}
           contextSelected={savedView?.nucleus} contextNames={target==="nucleoli"?NUCLEOLUS_CONTEXT:undefined} onDeselect={()=>{if(field)onSelect(field.id,channel,undefined);}} active={!!field&&field.id===selectedField}/>:<p className={styles.empty}>画像を読み込み中…</p>}</div>
-        {tables&&field&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>
+        {tablesShown&&field&&!value&&!nuclear&&<div className={styles.paneTable}><p className={styles.tableEmpty}>{progress||"未測定"}</p></div>}
+        {tablesShown&&field&&(!!value||!!nuclear)&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>
           {/* Each table names what it lists; the next step sits once, beside the last group's table (MV-06, MV-09). */}
           {/* The next step sits once, beside the last group's table: on its summary line when the nucleus table is shown. */}
           <TableHeading heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows)} next={index===panes.length-1&&!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity"))?next:null}>

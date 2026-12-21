@@ -10,10 +10,10 @@ from cytellect_analysis.images import read_tiff, sha256
 from cytellect_analysis.region_contracts import DISPLAY_NAME, RegionFieldInput, RegionImageInfo
 from defusedxml import ElementTree
 from fastapi import Depends, File, Form, HTTPException, UploadFile
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select, update
 
-from .db import fields, uid, workspaces
+from .db import fields, revisions, uid, workspaces
 from .public_uploads import require_registered
 from .region_inputs import GENERIC_OME_CODE, RegionReadError
 
@@ -43,6 +43,43 @@ def read_region_ome(path):
     return stack, names
 
 
+_UNITS_UM = {"µm": 1.0, "um": 1.0, "\u03bcm": 1.0, "micron": 1.0, "nm": 1e-3, "mm": 1e3}
+
+
+def ome_pixel_size(path):
+    """The pixel size an OME file records (PhysicalSizeX/Y in µm, nm or mm; OME's default unit is µm), or None when
+    either is missing, not positive or in another unit. A proposal only: it is confirmed by the researcher."""
+    try:
+        with tifffile.TiffFile(path, _multifile=False) as tif:
+            xml = tif.ome_metadata
+        if not xml or len(xml) > 4 * 1024 * 1024:
+            return None
+        root = ElementTree.fromstring(xml)
+        pixels = [node for image in root if image.tag.rsplit("}", 1)[-1] == "Image"
+                  for node in image if node.tag.rsplit("}", 1)[-1] == "Pixels"]
+        if len(pixels) != 1:
+            return None
+        values = []
+        for axis in ("X", "Y"):
+            raw, unit = pixels[0].attrib.get(f"PhysicalSize{axis}"), pixels[0].attrib.get(f"PhysicalSize{axis}Unit", "µm")
+            if raw is None or unit not in _UNITS_UM:
+                return None
+            value = float(raw) * _UNITS_UM[unit]
+            if not (value > 0 and value < 1e6):
+                return None
+            values.append(value)
+        return {"pixel_size_x_um": values[0], "pixel_size_y_um": values[1], "source": "ome_metadata"}
+    except Exception:
+        return None
+
+
+class CalibrationConfirmation(BaseModel):
+    """The pixel size the researcher confirmed for a registered field (µm per pixel along X and Y)."""
+    model_config = ConfigDict(extra="forbid")
+    pixel_size_x_um: float = Field(gt=0, lt=1e6)
+    pixel_size_y_um: float = Field(gt=0, lt=1e6)
+
+
 def ome_channels(names):
     """The channel specifications registration derives from OME names; no stain or role is invented."""
     return [{"channel_id": f"c{i + 1}", "label": name or f"c{i + 1}", "stain": name,
@@ -64,6 +101,26 @@ def read_region_ome_channels(path):
 
 def register_region_ome_routes(api, store, settings, owner, workspace, touch, view_model, is_region):
     Owner = Annotated[str, Depends(owner)]
+
+    @api.put("/v1/workspaces/{wid}/region-fields/{fid}/calibration", response_model=view_model)
+    def confirm_calibration(wid: str, fid: str, body: CalibrationConfirmation, who: Owner):
+        """The researcher confirms a field's pixel size (plan §13.14 of fast and intuitive analysis; requirement M-02).
+        Only before the field has any analysis: a saved result keeps the calibration it was measured with, so a
+        calibration never changes under one. Areas in µm² follow from it; pixel values and masks are unchanged."""
+        workspace(wid, who)
+        with store.transaction() as conn:
+            row = conn.execute(select(fields).where(fields.c.id == fid, fields.c.workspace_id == wid)).mappings().first()
+            if row is None or not is_region(row):
+                raise HTTPException(404, "field_not_found")
+            analysed = any(fid in (rev["config"] or {}).get("field_ids", [])
+                           for rev in conn.execute(select(revisions).where(revisions.c.workspace_id == wid)).mappings())
+            if analysed:
+                raise HTTPException(409, "calibration_after_analysis")
+            info = RegionImageInfo.model_validate({**row["image_info"], "calibration": {
+                "pixel_size_x_um": body.pixel_size_x_um, "pixel_size_y_um": body.pixel_size_y_um, "confirmed": True}})
+            conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info.model_dump(mode="json")))
+            touch(conn, wid)
+            return dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
 
     @api.post("/v1/workspaces/{wid}/region-fields/ome", status_code=201, response_model=view_model)
     async def upload_ome(wid: str, who: Owner, ome: UploadFile = File(...), client_upload_id: str | None = Form(None),
@@ -120,7 +177,8 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 np.save(output, stack[index], allow_pickle=False)
                 arrays[channel.channel_id] = {"sha256": sha256(output), "bytes": output.stat().st_size}
             info = RegionImageInfo.model_validate({"shape": list(stack.shape[1:]), "channels": spec.channels,
-                "inputs": inputs, "channel_arrays": arrays, "labels_array": None, "calibration": None, "input_mode": "native"})
+                "inputs": inputs, "channel_arrays": arrays, "labels_array": None, "calibration": None,
+                "calibration_proposal": ome_pixel_size(path), "input_mode": "native"})
             with store.transaction() as conn:
                 touch(conn, wid)
                 prior = existing(conn)
