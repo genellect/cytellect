@@ -15,7 +15,7 @@ export interface SetupChannel {id: string; label: string; stain: string | null; 
 export interface SetupField {id: string; label: string; channels: SetupChannel[]; paths: string[];
   /** The channel of adopted nuclei saved before channel assignments existed (counts as a recorded nuclear stain). */
   nuclearChannelId?: string; excluded?: boolean; reference?: boolean;
-  /** The confirmed pixel size and the one the file records (plan §13.14). */
+  /** The confirmed pixel size and the one the file records (plan section 13.14). */
   pixelSizeUm?: {x: number; y: number} | null; pixelSizeProposal?: {x: number; y: number} | null}
 
 /** Where a recorded stain name came from, as the card names it. */
@@ -121,7 +121,7 @@ export interface SetupChoice {nuclear: Array<{fieldId: string; channel: string}>
   /** The pixel size the researcher confirmed for these fields (µm per pixel), or none. */
   calibration?: CalibrationItem | null}
 
-/** The pixel size the registered fields' files record, offered for confirmation (requirement M-02, plan §13.14): one
+/** The pixel size the registered fields' files record, offered for confirmation (requirement M-02, plan section 13.14): one
  * size for every field that has a proposal and no confirmed size; none when they disagree (each is then set apart). */
 export interface CalibrationItem {fieldIds: string[]; x: number; y: number}
 export function calibrationItem(fields: readonly SetupField[]): CalibrationItem | null {

@@ -753,7 +753,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",pixelSizeUm:value.pixelSizeUm,pixelSizeProposal:value.pixelSizeProposal}));
   const setupGrouping=demo||r.loading?null:groupingItem(experiment,setupFields,r.assignmentSuggestions);
   const setupNuclear=demo||r.loading?[]:nuclearItems(setupFields);
-  // The pixel size the files record, offered on the same card while it is shown (plan §13.14, M-02).
+  // The pixel size the files record, offered on the same card while it is shown (plan section 13.14, M-02).
   const setupCalibration=demo||r.loading?null:calibrationItem(setupFields);
   // Nuclear detection after registration (requirements IN-05, owner decision 2026-12-21, plan C): the fields just
   // registered get nuclear candidates, so their outlines and each nucleus's values show without another action, as in

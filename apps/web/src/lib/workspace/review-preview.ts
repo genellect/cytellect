@@ -26,7 +26,7 @@ export interface ReviewField {
   height: number;
   /** Confirmed XY pixel size in µm, or null when the field has none (I04). */
   pixelSizeUm?: {x: number; y: number} | null;
-  /** The pixel size the file records, not yet confirmed (plan §13.14); never used for a value. */
+  /** The pixel size the file records, not yet confirmed (plan section 13.14); never used for a value. */
   pixelSizeProposal?: {x: number; y: number} | null;
   channels: ReviewChannel[];
   previews: Record<string, string>;

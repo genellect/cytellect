@@ -1071,7 +1071,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
      * action; it applies no AI settings and runs nothing (a run follows only from 「確認して実行」). */
     confirmSetup(choice:SetupChoice){return exclusive("確認を保存中",async()=>{
       await checkCurrent();
-      // The pixel size the researcher confirmed (M-02, plan §13.14), before the fields are analysed: areas then read in µm².
+      // The pixel size the researcher confirmed (M-02, plan section 13.14), before the fields are analysed: areas then read in µm².
       if(choice.calibration){const {fieldIds,x,y}=choice.calibration;
         for(const id of fieldIds)await adapter.confirmCalibration(workspace(),id,x,y);
         if(state.data)publish({data:{...state.data,fields:state.data.fields.map(field=>fieldIds.includes(field.id)?{...field,pixelSizeUm:{x,y}}:field)}});}

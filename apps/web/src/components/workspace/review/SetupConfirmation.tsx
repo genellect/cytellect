@@ -17,7 +17,7 @@ interface Props {
   onPlace?: (place: "channels" | "experiment") => void;
   /** Hides the card for now (right after adding images); the experiment table still offers the suggestions. */
   onLater?: () => void;
-  /** The pixel size the files record, offered for confirmation (plan §13.14); unticked by default. */
+  /** The pixel size the files record, offered for confirmation (plan section 13.14); unticked by default. */
   calibration?: CalibrationItem | null;
 }
 
