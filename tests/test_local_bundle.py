@@ -349,10 +349,19 @@ def test_canonical_export_uses_pinned_offline_locked_source_without_user_overrid
     uv, calls = stub_export(tmp_path, monkeypatch)
     assert bundle.canonical_requirements(tmp_path) == CANONICAL_REQUIREMENTS
     assert calls[1][0] == [uv, "export", "--locked", "--no-dev", "--no-emit-project", "--no-header",
-                           "--no-config", "--offline", "--no-cache", "--no-python-downloads"]
+                           "--no-config", "--offline", "--no-cache", "--no-python-downloads",
+                           *bundle.cooldown_options((tmp_path / "pyproject.toml").read_bytes())]
     for _, options in calls:
         assert options["cwd"] == tmp_path and options["check"] is True and options["capture_output"] is True
         assert not any(key.upper().startswith(("UV_", "PIP_")) for key in options["env"])
+
+
+def test_the_export_keeps_the_project_cooldown_that_no_config_would_drop():
+    pyproject = b'[tool.uv]\nexclude-newer = "3 days"\nexclude-newer-package = { pillow = "2027-01-05T00:00:00Z" }\n'
+    assert bundle.cooldown_options(pyproject) == ["--exclude-newer", "3 days",
+                                                  "--exclude-newer-package", "pillow=2027-01-05T00:00:00Z"]
+    assert bundle.cooldown_options(b'[project]\nname = "x"\n') == []
+    assert bundle.cooldown_options((Path(__file__).resolve().parents[1] / "pyproject.toml").read_bytes()) == ["--exclude-newer", "3 days"]
 
 
 @pytest.mark.parametrize("version", [b"uv 0.12.3\n", b"uv 0.12.2-extra\n"])
