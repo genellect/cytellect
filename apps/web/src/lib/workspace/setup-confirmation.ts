@@ -16,7 +16,9 @@ export interface SetupField {id: string; label: string; channels: SetupChannel[]
   /** The channel of adopted nuclei saved before channel assignments existed (counts as a recorded nuclear stain). */
   nuclearChannelId?: string; excluded?: boolean; reference?: boolean;
   /** The confirmed pixel size and the one the file records (plan section 13.14). */
-  pixelSizeUm?: {x: number; y: number} | null; pixelSizeProposal?: {x: number; y: number} | null}
+  pixelSizeUm?: {x: number; y: number} | null; pixelSizeProposal?: {x: number; y: number} | null;
+  /** Not offered: the field is analysed (the API then keeps its pixel size) or the researcher already answered the card. */
+  calibrationClosed?: boolean}
 
 /** Where a recorded stain name came from, as the card names it. */
 const SOURCES: Record<string, string> = {ome_metadata: "OME の名前", filename: "ファイル名", user_entered: "入力", assignment: "染色対応"};
@@ -125,7 +127,7 @@ export interface SetupChoice {nuclear: Array<{fieldId: string; channel: string}>
  * size for every field that has a proposal and no confirmed size; none when they disagree (each is then set apart). */
 export interface CalibrationItem {fieldIds: string[]; x: number; y: number}
 export function calibrationItem(fields: readonly SetupField[]): CalibrationItem | null {
-  const open = fields.filter(field => !field.reference && !field.excluded && !field.pixelSizeUm && field.pixelSizeProposal);
+  const open = fields.filter(field => !field.reference && !field.excluded && !field.calibrationClosed && !field.pixelSizeUm && field.pixelSizeProposal);
   if (!open.length) return null;
   const first = open[0].pixelSizeProposal!;
   if (open.some(field => field.pixelSizeProposal!.x !== first.x || field.pixelSizeProposal!.y !== first.y)) return null;

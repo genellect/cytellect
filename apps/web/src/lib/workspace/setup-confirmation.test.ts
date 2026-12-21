@@ -130,4 +130,8 @@ describe("the pixel size a file records (plan §13.14, M-02)", () => {
     expect(calibrationItem([{...sized(0.1625), pixelSizeProposal: null}])).toBeNull();
     expect(calibrationItem([sized(0.1625), {...sized(0.2), id: "g"}])).toBeNull();
   });
+  it("leaves out a field already analysed or answered on the card (the API keeps a calibration once analysed)", () => {
+    expect(calibrationItem([sized(0.1625, {calibrationClosed: true}), {...sized(0.1625), id: "g"}])).toEqual({fieldIds: ["g"], x: 0.1625, y: 0.1625});
+    expect(calibrationItem([sized(0.1625, {calibrationClosed: true})])).toBeNull();
+  });
 });

@@ -244,6 +244,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   function chooseOverlay(id:string,on:boolean){const next=on?[...new Set([...overlayShown,id])]:overlayShown.filter(value=>value!==id);if(next.length)setOverlayChoice({key:requestKey,ids:next});}
   const transportAvailable=API_CONFIGURED||demo;
   const busy=r.busy||editing||!transportAvailable;
+  // The detection after registration runs behind the researcher's work: asking the AI, adopting and applying stay
+  // available and start once it ends (the runtime waits for it; #333 review).
+  const actionBusy=(r.busy&&!r.detecting)||editing||!transportAvailable;
   // Choosing and judging files go on while images register or an analysis runs; only 追加 waits (#284 W5 change 1).
   const intakeDisabled=!data||r.loading||!transportAvailable;
   // The first reading of the workspace has ended, with its data or with an error (a dismissed error does not undo it).
@@ -494,7 +497,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const adoptionAction=(of:ReviewTarget)=>(kind:AdoptionAction)=>{const value=r.adoption(of);if(!value)return;
     if(kind==="adopt")void act(()=>r.acceptRun(of));else if(kind==="rerun")void act(()=>r.rerun(of));
     else{changeMode("image");setSelected(value.blocking[0]);setTarget(of);if(kind==="background")dispatchPanel("settings");}};
-  const adoptionActions=(of:ReviewTarget)=>{const value=r.adoption(of);return value?<CandidateAdoptionActions adoption={value} busy={busy} onAction={adoptionAction(of)}/>:null;};
+  const adoptionActions=(of:ReviewTarget)=>{const value=r.adoption(of);return value?<CandidateAdoptionActions adoption={value} busy={actionBusy} onAction={adoptionAction(of)}/>:null;};
   // The demo's previews are of the field shown and adopted field by field, as before.
   const imageAdoption=candidate&&field&&!demo?r.adoption(target):null;
   const statisticsAdoption=demo?null:r.adoption(sourceTarget);
@@ -749,8 +752,11 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const intakeNotes=r.importIssues.length>0;
   // The one confirmation (#317 B1, B2): what is still unconfirmed among the nuclear stain, the runs and groups and the
   // control group. The same card stands right after adding images and under an AI answer; once saved it is not shown.
+  // Fields whose offered pixel size the researcher answered on the card (ticked or not): it is not offered again.
+  const [calibrationAnswered,setCalibrationAnswered]=useState<string[]>([]);
   const setupFields:SetupField[]=fields.map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],
-    nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",pixelSizeUm:value.pixelSizeUm,pixelSizeProposal:value.pixelSizeProposal}));
+    nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",pixelSizeUm:value.pixelSizeUm,pixelSizeProposal:value.pixelSizeProposal,
+    calibrationClosed:calibrationAnswered.includes(value.id)||r.hasAnalysis(value.id)}));
   const setupGrouping=demo||r.loading?null:groupingItem(experiment,setupFields,r.assignmentSuggestions);
   const setupNuclear=demo||r.loading?[]:nuclearItems(setupFields);
   // The pixel size the files record, offered on the same card while it is shown (plan section 13.14, M-02).
@@ -764,8 +770,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const [detectQueue,setDetectQueue]=useState<string[]>([]);
   function queueDetection(ids:string[]){if(!demo)setDetectQueue(previous=>[...new Set([...previous,...ids])]);}
   // A pixel size offered on the card is confirmed before any analysis of the fields (the API keeps a calibration once a
-  // field is analysed), so the detection also waits for the card while it offers one.
-  const detectionWaits=!setupLater&&(setupNuclear.length>0||!!setupCalibration&&confirmationNeeded(setupNuclear,setupGrouping));
+  // field is analysed), so the detection also waits for the card while it offers one, even with nothing else to confirm.
+  const detectionWaits=!setupLater&&(setupNuclear.length>0||!!setupCalibration);
   /** A field whose nuclei are detected once the nuclear stain is confirmed (the list says so instead of 未測定). */
   const waitingDetection=(id:string)=>detectionWaits&&detectQueue.includes(id);
   // Only the fields whose nuclear stain is settled leave the queue; the others wait for 染色対応 (or the confirmation).
@@ -783,7 +789,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
       // Any other failure is reported by the runtime's error line; each field is tried once.
     });
   },[demo,detectableKey,r.busy,r.loading,detectionWaits,researcherBusy,data?.workspaceId]);// eslint-disable-line react-hooks/exhaustive-deps -- started by the queue and the runtime's state
-  const confirmAndThen=(choice:SetupChoice,then?:()=>Promise<unknown>)=>void act(async()=>{await r.confirmSetup(choice);if(then)await then();});
+  const confirmAndThen=(choice:SetupChoice,then?:()=>Promise<unknown>)=>void act(async()=>{const offered=setupCalibration?.fieldIds??[];
+    try{await r.confirmSetup(choice);}finally{if(offered.length)setCalibrationAnswered(previous=>[...new Set([...previous,...offered])]);}if(then)await then();});
   /** The confirmation under the latest answer: with 「確認して実行」 under a run request that could run once confirmed,
    * with 「確認して適用」 under a settings request (it then applies the settings) or an answer with run and group
    * suggestions or a nuclear stain to confirm. */
@@ -803,7 +810,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     return <SetupConfirmation key={id} nuclear={setup.nuclear} grouping={setupGrouping} design={experiment} run={setup.run} busy={busy} calibration={setupCalibration}
       onConfirm={choice=>confirmAndThen(choice,setup.then)} onPlace={placeOf}/>;};
   const latest=r.messages.at(-1);
-  const stageConfirmation=!demo&&!setupLater&&!(ai&&latest&&answerSetup(latest.id))&&confirmationNeeded(setupNuclear,setupGrouping)
+  const stageConfirmation=!demo&&!setupLater&&!(ai&&latest&&answerSetup(latest.id))&&(confirmationNeeded(setupNuclear,setupGrouping)||!!setupCalibration)
     ?<div className={styles.stageConfirmation}><SetupConfirmation key="stage" nuclear={setupNuclear} grouping={setupGrouping} design={experiment} busy={busy} calibration={setupCalibration}
       onConfirm={choice=>confirmAndThen(choice)} onPlace={placeOf} onLater={()=>setSetupLater(true)}/></div>:null;
   // One field without values has the room a table would take: the confirmation stands there, beside the image, so the
@@ -888,14 +895,14 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
             demo keeps its recorded panel. */}
         {demo&&<><AiSettings/><button onClick={showSettings}>解析設定を表示</button></>}
         {scopePending!==null&&<section ref={reveal} tabIndex={-1} role="group" aria-label="AIに送る内容の確認"><p>{AI_SCOPE}</p>
-          <div><button disabled={busy} onClick={()=>{markProposalScopeSeen();void sendInstruction(scopePending.value,true,scopePending.retry,scopePending.message);}}>確認して送信</button>
-            <button disabled={busy} onClick={()=>{setIncludePreviews(false);markProposalScopeSeen();void sendInstruction(scopePending.value,true,scopePending.retry,scopePending.message);}}>縮小画像なしで送信</button>
+          <div><button disabled={actionBusy} onClick={()=>{markProposalScopeSeen();void sendInstruction(scopePending.value,true,scopePending.retry,scopePending.message);}}>確認して送信</button>
+            <button disabled={actionBusy} onClick={()=>{setIncludePreviews(false);markProposalScopeSeen();void sendInstruction(scopePending.value,true,scopePending.retry,scopePending.message);}}>縮小画像なしで送信</button>
             <button disabled={busy} onClick={()=>{setScopePending(null);returnFocus();}}>キャンセル</button></div></section>}
         {retryPending!==null&&<section ref={reveal} tabIndex={-1} role="group" aria-label="AIへの再送の確認"><p>{retryPending.answered?"記録済みの回答の取り直し。再送は課金の対象になり得ます。":"前回の依頼：未完了。再送は課金の対象になり得ます。"}</p>
           <div><button disabled={busy} onClick={()=>void sendInstruction(retryPending.value,false,retryPending.retry,retryPending.message)}>再送</button>
             <button disabled={busy} onClick={()=>{setRetryPending(null);returnFocus();}}>キャンセル</button></div></section>}
         {demoReply&&<p>{demoReply}</p>}
-        <AssistantPanel field={field} messages={r.messages} busy={busy} demo={demo} canApply={id=>r.canApply(id,field?.id)} canTry={id=>r.canTry(id,field?.id)}
+        <AssistantPanel field={field} messages={r.messages} busy={actionBusy} demo={demo} canApply={id=>r.canApply(id,field?.id)} canTry={id=>r.canTry(id,field?.id)}
           confirmationOf={id=>r.confirmationOf(id,field?.id)} onConfirm={(id,channel)=>void act(()=>r.confirmNuclear(id,channel,field?.id))}
           undoable={r.canUndoProposal()?appliedMessage:null} onApply={applyAnswer} onShowSettings={showSettings} onPlace={placeOf}
           onUndo={()=>void act(()=>r.undoProposal())} onResend={message=>setRetryPending({value:message.text,message:message.id,retry:message.state!=="answered"||message.applicable===false,answered:message.state==="answered"})}
@@ -920,7 +927,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
         <section><h3>測定</h3><MetricSelect value={metric} onChange={id=>{setMetric(id);ask(id,target);}} calibrated={calibrated} offered={metricOffered}/><label>背景補正<select value={r.settings.background} disabled={busy} onChange={e=>setSetting("background",e.target.value as RuntimeSettings["background"])}><option value="raw">なし（原値）</option><option value="automatic">自動推定</option><option value="confirmed_roi">背景ROI</option></select></label>{r.settings.background==="confirmed_roi"&&field&&<ConnectedBackground fieldId={field.id} fieldLabel={field.label} channels={field.channels.map(ch=>({...ch,role:ch.role||undefined}))} backgrounds={backgrounds} confirmedChannelIds={storedSpec?.confirmed_channel_ids||[]} disabled={r.busy} drawing={!!backgroundDraw} onDraw={channels=>{setCompare(false);setBackgroundDraw({field:field.id,channels,id:crypto.randomUUID()});}} onRemove={async channels=>{const updated={...backgrounds,[field.id]:{...backgrounds[field.id]}};for(const ch of channels)delete updated[field.id][ch];await r.saveBackgrounds(updated,storedSpec?.confirmed_channel_ids||[]);}}/>}</section>
       </>}
     </div></aside>}
-    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(intakeCount>0||r.importIssues.length>0)&&<button type="button" className={styles.importIssues} aria-expanded={intakeShown} onClick={()=>{setIntakeShown(!intakeShown);if(mode!=="image"&&mode!=="experiment")setMode("image");}}>{intakeCount>0?`取込 ${intakeCount}件`:"取込"}</button>}{intakeLine&&<p role="status" className={styles.intakeResult}>{intakeLine}</p>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>setInstruction(e.target.value)} rows={1}/><button className={styles.send} aria-label="AIへ送信" disabled={busy||!aiAccess.available||!instruction.trim()} onClick={()=>void send()}><Icon name="send"/></button></footer>
+    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(intakeCount>0||r.importIssues.length>0)&&<button type="button" className={styles.importIssues} aria-expanded={intakeShown} onClick={()=>{setIntakeShown(!intakeShown);if(mode!=="image"&&mode!=="experiment")setMode("image");}}>{intakeCount>0?`取込 ${intakeCount}件`:"取込"}</button>}{intakeLine&&<p role="status" className={styles.intakeResult}>{intakeLine}</p>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>setInstruction(e.target.value)} rows={1}/><button className={styles.send} aria-label="AIへ送信" disabled={actionBusy||!aiAccess.available||!instruction.trim()} onClick={()=>void send()}><Icon name="send"/></button></footer>
     {demo&&<DemoGuide open={guide} onClose={closeGuide} onStep={guideStep} dataset={showcase.dataset}/>}
     <input hidden type="file" multiple accept=".tif,.tiff" ref={fileInput} data-testid="file-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/><input hidden type="file" multiple ref={folderInput} data-testid="folder-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/>
   </main>;
