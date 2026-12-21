@@ -156,6 +156,13 @@ describe("functional workspace runtime",()=>{
     // A field with nuclear candidates (or adopted nuclei) is not detected again.
     expect(await runtime.detectNuclei(["f1"])).toEqual([]);expect(startWorkspaceRun).toHaveBeenCalledTimes(1);
   });
+  it("leaves a workspace that works on another region as it is: no automatic nuclear detection (U03)",async()=>{
+    const settings=defaultRuntimeSettings();
+    const {runtime,adapter}=fixture(false,{version:1,spec:{channel_assignment_version:1,target:"nucleoli",settings,processing:null,measurement:null}});
+    const startWorkspaceRun=vi.fn();Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(),acceptWorkspaceRun:vi.fn(),listWorkspaceRuns:vi.fn(async()=>[])});
+    await runtime.load("w");
+    expect(await runtime.detectNuclei(["f1"])).toEqual([]);expect(startWorkspaceRun).not.toHaveBeenCalled();
+  });
   it("uses one persistent server run and accepts previews without a browser dependency loop",async()=>{
     const {runtime,adapter,recipe,revisions,adopted}=fixture();
     const run:import("./api-adapter").WorkspaceRun={id:"durable",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"server1",job_id:"job",recipe,error:null}]};

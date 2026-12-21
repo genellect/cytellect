@@ -967,6 +967,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
      * fields whose nuclear stain is settled, so outlines and each nucleus's values show as soon as a field is detected.
      * Nothing is adopted here; adopting stays the researcher's action (U05, L02). Returns the fields it ran on. */
     detectNuclei(ids:readonly string[]){
+      // A run saves its target with the specification, which every candidate is bound to: in a workspace that works on
+      // another region, or holds other candidates (an AI run's nucleoli), detecting nuclei would make those stale.
+      const saved=specification.spec?.target;
+      if(saved&&saved!=="nuclei"||(state.data?.fields??[]).some(field=>(["nucleoli","nucleoplasm","cell"] as const).some(target=>candidate(field.id,target))))return Promise.resolve([] as string[]);
       const ready=ids.filter(id=>{const field=state.data?.fields.find(value=>value.id===id);return !!field&&!field.exclusionReason&&field.kind!=="reference"&&!currentTargets.get(id)?.nuclei&&!candidate(id,"nuclei")&&runtime.canDetectNuclei(id);});
       return ready.length?exclusive("核を検出中",()=>runInternal("nuclei",ready,true)).then(()=>ready):Promise.resolve([] as string[]);
     },
