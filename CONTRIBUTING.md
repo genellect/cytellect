@@ -186,6 +186,40 @@ fi
 | | モデルの公開 | `hf upload`。書き込みのトークンが要る（[鍵の登録](#鍵の登録)） | 指示があったとき |
 | GitHub | マージ | [チーム開発ルール](docs/team-development.md#2-開発の流れ)の手順 6（クラウドセッションでは REST） | 指示があったとき |
 
+## 依存パッケージの追加と更新
+
+pnpm と uv は、公開から 3 日たっていない版を入れない（`pnpm-workspace.yaml` の `minimumReleaseAge: 4320`、`pyproject.toml` の `exclude-newer = "3 days"`）。乗っ取られて公開された悪性の版は、多くが数時間から数日で見つかり取り下げられる。その間に取り込まないための待機期間である。ロックファイルに入った版も、`pnpm install --frozen-lockfile` と `uv sync --locked` のたびに確かめ直される。
+
+- 普段の追加と更新は、そのまま行う。3 日に満たない版は候補から外れ、その前の版が選ばれる。3 日に満たない版をちょうど指定したときだけ失敗する。
+- `infra/modal-requirements.txt` を作り直すときも、同じ待機期間を指定する。
+
+  ```bash
+  uv pip compile infra/modal-requirements.in --generate-hashes --python-version 3.12 --exclude-newer "3 days" --no-header -o infra/modal-requirements.txt
+  ```
+
+- 待たずに入れてよいのは、公開された脆弱性を直す版だけ。Dependabot のセキュリティ更新の PR が 3 日に満たない版を含むと CI が失敗するので、3 日待つか、次の例外の手順で入れる。
+
+**例外の手順。** 次の 3 つを同じ PR で行う。
+
+1. パッケージマネージャーの設定に例外を書く。
+   - npm：`pnpm-workspace.yaml` の `minimumReleaseAgeExclude` に、`名前@版` を 1 行に 1 つずつ書く。範囲（`^`、`~`）とワイルドカードは使わない。修正版と一緒に新しく入る依存の版も、それぞれ書く（pnpm の失敗のメッセージに一覧が出る）。
+   - Python：`pyproject.toml` の `[tool.uv] exclude-newer-package` に、`パッケージ名 = "修正版の公開より後の UTC 時刻"` を書く（例：`pillow = "2027-01-05T00:00:00Z"`）。その時刻より前に公開された版が入れられるようになる。
+2. [scripts/dependency-cooldown-exceptions.json](scripts/dependency-cooldown-exceptions.json) の `exceptions` に、同じ例外を勧告の ID とともに足す。要素の例：
+
+   ```json
+   {"ecosystem": "npm", "package": "next", "version": "16.6.1", "advisory": "GHSA-xxxx-xxxx-xxxx",
+    "remove_after": "2027-01-08", "reason": "開発サーバーの任意コード実行を直す"}
+   {"ecosystem": "pypi", "package": "pillow", "exclude_newer": "2027-01-05T00:00:00Z", "advisory": "CVE-2027-0001",
+    "remove_after": "2027-01-08", "reason": "TIFF の読み込みの境界外書き込みを直す"}
+   ```
+
+   `advisory` は `GHSA-`、`CVE-`、`PYSEC-` のいずれか。`remove_after` は、修正版の公開から 3 日たった日以降にする。
+3. PR の説明に勧告へのリンクを書き、オーナーのレビューを受ける。
+
+CI の `scripts/check_dependency_cooldown.py` は、設定と台帳が食い違うとき、勧告の ID がないとき、待機期間そのものを変えたときに失敗する。時間の経過では PR を失敗させない。`remove_after` を過ぎた例外は、PR では注意として表示し、週次の `Dependency scan` を失敗させてオーナーに知らせる。過ぎたら、設定と台帳の両方から消す。
+
+悪性パッケージが見つかったときの対応は、[悪性パッケージと配布物の汚染への対応](docs/supply-chain-incident.md)にある。
+
 ## PR を出す前に
 
 `check` は、PR の CI と同じ検査を手元で再現する。変更の内容に応じて、次のコマンドを実行する。

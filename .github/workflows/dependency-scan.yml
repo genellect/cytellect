@@ -1,7 +1,8 @@
 name: Dependency scan
 # A version locked earlier can be reported malicious after it was merged, so main is scanned again
 # every week. Pull requests and main pushes run the same scan in Verify (ci.yml). The scan uses the
-# OSV offline databases and sends no package names or versions (scripts/scan_dependencies.py).
+# OSV offline databases and sends no package names or versions (scripts/scan_dependencies.py). The
+# same run reports 3-day cooldown exceptions that are past their removal date (CONTRIBUTING.md).
 on:
   schedule:
     - cron: "37 3 * * 1"
@@ -23,6 +24,10 @@ jobs:
       # Standard library only: the runner's Python runs it without installing the project.
       - name: Scan locked dependencies for reported malicious packages with pinned OSV-Scanner
         run: python3 scripts/scan_dependencies.py --repo . --cache-dir "$RUNNER_TEMP/security-tools" --output "$RUNNER_TEMP/compliance/dependencies.json"
+      # Pull requests only note an exception past its removal date; the weekly run fails so the owner is told.
+      - name: Check that cooldown exceptions are still due
+        if: always()
+        run: python3 scripts/check_dependency_cooldown.py --fail-on-expired
       - name: Retain aggregate dependency scan receipt only
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
