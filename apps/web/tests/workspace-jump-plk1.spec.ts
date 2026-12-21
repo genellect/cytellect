@@ -228,7 +228,8 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   await page.getByLabel("測定する視野", {exact: true}).selectOption("all");
   const started = Date.now();
   await page.getByRole("button", {name: "測定", exact: true}).click();
-  await expect(sidebar.getByRole("button").filter({hasText: /核\s+\d/})).toHaveCount(registeredFields.length, {timeout: 3_000_000});
+  // 「核 N（候補）」 is the detection after registration (U03); measuring adopts it.
+  await expect(sidebar.getByRole("button").filter({hasText: /核\s+\d/, hasNotText: /候補/})).toHaveCount(registeredFields.length, {timeout: 3_000_000});
   const measuredSeconds = Math.round((Date.now() - started) / 1000);
   await expect(page.getByRole("button", {name: "測定", exact: true})).toBeEnabled({timeout: 300_000});
   await noAlerts();
