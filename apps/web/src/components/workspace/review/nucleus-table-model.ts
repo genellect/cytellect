@@ -101,7 +101,7 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
     {key:"union",label:calibrated?"核小体の面積 / µm²":"核小体の面積 / px²",title:"その核の確定した核小体の合計面積"},
     {key:"fraction",label:"核小体の面積 / 核",title:"核小体の合計面積を核の面積で割った値"},
     {key:"largest",label:"最大の核小体 / 核小体全体",title:"最も大きい核小体の面積を、その核の核小体の合計面積で割った値"},
-    {key:"eccentricity",label:"離心率",title:"核小体ごとの離心率を面積で重み付けした平均。0 が円、1 に近いほど細長い"});
+    {key:"eccentricity",label:"核小体の離心率",title:"核小体ごとの離心率を面積で重み付けした平均。0 が円、1 に近いほど細長い"});
   // Nucleolar circularity (2026-12-21) is in the tables computed since; a table saved before it has no such column.
   const roundness=nucleoli&&circularityIn(table);
   if(roundness)columns.push({key:"circularity",label:"核小体の円形度",title:"64 px 以上の核小体の円形度（面積と輪郭の長さで決める丸さ）を面積で重み付けした平均。1 が円、小さいほど細長いか輪郭が複雑"});
