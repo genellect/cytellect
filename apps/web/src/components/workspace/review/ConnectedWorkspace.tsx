@@ -485,8 +485,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // 「適用して実行」 of a run request (#284 W7): candidates on its target fields; adopting them stays the researcher's.
   // The run's results are read on the images, which the AI panel would narrow (two panes at 1440 px: about 210 px each
   // instead of 350): the panel closes as the run starts, and the answer and its adoption stay one click away (AI). The
-  // adoption is also on the image's own row. The public demo keeps its recorded layout.
-  const runAnswer=(id:string)=>{if(!demo)dispatchPanel("work");void act(async()=>{try{await r.runAnswer(id,field?.id);}finally{applied(id);}});};
+  // adoption is also on the image's own row; a run that does not start reopens the answer. The public demo keeps its
+  // recorded layout.
+  const runAnswer=(id:string)=>{if(!demo)dispatchPanel("work");void act(async()=>{try{await r.runAnswer(id,field?.id);}catch(error){if(!demo)dispatchPanel("open-ai");throw error;}finally{applied(id);}});};
   // The candidates one action adopts (#326 D4), on the image, under the AI answer and in 統計: adopting them stays the
   // researcher's action; a run that cannot be adopted leads to its failed field or to the background region to confirm.
   const adoptionAction=(of:ReviewTarget)=>(kind:AdoptionAction)=>{const value=r.adoption(of);if(!value)return;

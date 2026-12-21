@@ -214,6 +214,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   // The view's own controls, which no value lies under: the two toolbars and the legend, measured where they are drawn.
   const toolbarRef = useRef<HTMLDivElement>(null), editToolbarRef = useRef<HTMLDivElement>(null), legendRef = useRef<HTMLUListElement>(null);
   const [avoid, setAvoid] = useState<ScreenRect[]>([]);
+  const legendCount = legend?.length ?? 0, drafting = !!draft, editable = !!(onEdit || onDelete || onUndo || onRedo || backgroundEdit);
   useEffect(() => {
     const view = viewportRef.current;
     if (!view || !everyValue) return;
@@ -230,7 +231,8 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
     const observer = new ResizeObserver(measure);
     for (const node of [view, toolbarRef.current, editToolbarRef.current, legendRef.current]) if (node) observer.observe(node);
     return () => observer.disconnect();
-  });
+  // The controls change size on their own (observed); they appear or go with the legend, editing and the values.
+  }, [everyValue, legendCount, showMasks, masksEnabled, drafting, editable]);
   const shownWidth = Math.min(available.width, width * camera.scale), shownHeight = Math.min(available.height, height * camera.scale);
   const valueCap = valueLabelCap(shownWidth, shownHeight);
   const valuePlacement = useMemo(() => placeValueLabels(valueItems, {scale: camera.scale, x: camera.x, y: camera.y}, available, avoid, valueCap),
