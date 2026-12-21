@@ -39,9 +39,9 @@ RegionMetric = Literal[
     "mean_corrected", "median_corrected", "integrated_corrected",
     # nuclear-features/1.0.0 (nuclear_features.py), nuclei only. Shape reads no stain. The pixel CV and positive-area
     # fraction failed the public check (docs/public-nuclear-signal-validation.md) and are not offered.
-    "solidity", "axis_ratio", "eccentricity",
+    "solidity", "axis_ratio", "eccentricity", "circularity",
 ]
-NUCLEAR_SHAPE_METRICS = ("solidity", "axis_ratio", "eccentricity")
+NUCLEAR_SHAPE_METRICS = ("solidity", "axis_ratio", "eccentricity", "circularity")
 NUCLEAR_FEATURE_METRICS = NUCLEAR_SHAPE_METRICS
 
 
@@ -249,7 +249,8 @@ FIELD_SUMMARY_VERSION: Literal["1.0.0"] = "1.0.0"
 COMPARTMENT_SUMMARY_SELECTION_V11: Literal["1.1.0"] = "1.1.0"
 
 FieldSummaryMetric = Literal["nucleus_count", "nucleus_density_per_mm2", "positive_count", "positive_fraction"]
-NucleolarSummaryMetric = Literal["nucleolar_area_px", "nucleolar_area_um2", "nucleolar_eccentricity", "largest_nucleolus_fraction"]
+NucleolarSummaryMetric = Literal["nucleolar_area_px", "nucleolar_area_um2", "nucleolar_eccentricity", "largest_nucleolus_fraction",
+                                 "nucleolar_circularity"]
 
 
 class FieldSummarySelection(StrictModel):

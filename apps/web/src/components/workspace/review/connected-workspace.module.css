@@ -72,3 +72,5 @@
 .overlayPick small{color:#5b6573;font-size:12px;white-space:normal}
 .overlaySwatch{display:inline-block;width:10px;height:10px;border-radius:2px}
 @media(max-width:600px){.overlayPick fieldset{left:auto;right:0}}
+/* What the numbers on the image are (#317 B6), named under the single image as the two panes name it above theirs. */
+.measureToggle .valueCaption{margin-left:0;color:#1d2b45;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}

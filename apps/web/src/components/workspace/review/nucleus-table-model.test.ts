@@ -29,6 +29,21 @@ describe("nucleus table view",()=>{
     // The same nucleus's absolute nucleolar area and its fraction of the nucleus are both read.
     expect(view.rows[0].cells.map(cell=>cell.text)).toEqual(["6.3","2,500","40.3","30.0","2","1.25","20.0%","80.0%","0.500","除外した核小体 1"]);
   });
+  it("adds nucleolar circularity after eccentricity only to tables computed with it, and names why it is missing (2026-12-21)",()=>{
+    // A table saved before circularity (the public demo's recordings) keeps its columns as they were.
+    expect(nucleusTableView(table,channels).columns.map(column=>column.key)).not.toContain("circularity");
+    const round={...table,rows:[row(1,{...measured,circularity:0.912,circularity_missing_reason:null}),
+      row(2,{...measured,circularity:null,circularity_missing_reason:"nucleoli_below_minimum_area"}),row(3,missing("no_candidate"))]};
+    const view=nucleusTableView(round,channels);
+    const at=view.columns.findIndex(column=>column.key==="circularity");
+    expect(view.columns[at].label).toBe("核小体の円形度");
+    expect(view.columns[at-1].key).toBe("eccentricity");
+    expect(view.rows[0].cells[at-1].text).toBe("0.912");
+    expect(view.rows[1].cells[at-1]).toMatchObject({text:"—",title:"核小体がすべて 64 px 未満で、円形度を測れない"});
+    // The requested measure reads the same column.
+    expect(requestedColumn(round,{version:"1.0.0",metric:"nucleolar_circularity",region_set_id:"nucleoplasm",channel_id:null})).toBe("circularity");
+    expect(requestedColumn(table,{version:"1.0.0",metric:"nucleolar_circularity",region_set_id:"nucleoplasm",channel_id:null})).toBeNull();
+  });
   it("adds the saved decision, its judged value and threshold, and marks a nucleus the decision does not hold (MV-07)",()=>{
     const gate={stain:"NPM1",nuclei:{1:{status:"positive",value:40.25,threshold:35},2:{status:"unclassified",value:null,threshold:35,reason:"channel_value_missing"}}};
     const view=nucleusTableView(table,channels,gate);

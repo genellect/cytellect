@@ -3,7 +3,7 @@
 The table joins values the shared implementation has already measured; it never
 re-reads pixels for intensity. Nucleus area, raw/corrected intensities and
 saturation come from the nuclear revision's saved measurement rows. Nucleolar
-count, union area, area fraction, largest-object fraction and eccentricity come
+count, union area, area fraction, largest-object fraction, eccentricity and circularity come
 from the nucleolar revision's original-coordinate label images (definitions in
 docs/methods.md, "Nucleus table 1.0.0").
 
@@ -70,6 +70,10 @@ class NucleolarMorphology(RegionModel):
     # Areas (px) of the confirmed nucleoli, smallest first, for the size breakdown (owner decision 20, 2026-11-21).
     # Absent in tables saved before it; never a substitute for a missing nucleolus.
     object_areas_px: list[Annotated[int, Field(ge=1)]] | None = None
+    # Area-weighted mean circularity (4πA/P², smoothed outline) of the nucleus's nucleoli of 64 px or more, and why it
+    # is absent while the nucleoli are confirmed (added 2026-12-21; absent in tables saved before it).
+    circularity: Fraction01 | None = None
+    circularity_missing_reason: Reason | None = None
 
 
 class NucleusRow(RegionModel):
@@ -234,7 +238,8 @@ def nucleolar_morphology(nuclei: np.ndarray, nucleoli: np.ndarray, states: Mappi
                 area_fraction=union / nuclear_area[parent], largest_object_area_px=largest,
                 largest_object_fraction=largest / union, eccentricity=shape["nucleolar_eccentricity"],
                 eccentricity_missing_reason=shape["missing_reason"], excluded_objects=dropped,
-                object_areas_px=sorted(areas))
+                object_areas_px=sorted(areas), circularity=shape["nucleolar_circularity"],
+                circularity_missing_reason=shape["circularity_missing_reason"])
     return result
 
 
@@ -357,6 +362,8 @@ _NUCLEOLAR_COLUMNS = (
     ("largest_nucleolus_fraction", "ratio", "Largest nucleolus area / nucleolar union area"),
     ("nucleolar_eccentricity", "0–1", "Area-weighted mean eccentricity of the nucleolar objects (compartment-summary 1.1.0)"),
     ("nucleolar_eccentricity_missing_reason", "", "Why eccentricity is absent while the nucleoli are confirmed"),
+    ("nucleolar_circularity", "0–1", "Area-weighted mean circularity (4πA/P², smoothed outline; 1 = circle) of the nucleoli of 64 px or more"),
+    ("nucleolar_circularity_missing_reason", "", "Why circularity is absent while the nucleoli are confirmed (nucleoli_below_minimum_area: every nucleolus is below 64 px)"),
     ("excluded_nucleoli", "objects", "Nucleolar objects of this nucleus excluded by the researcher (not counted above)"),
 )
 
@@ -450,6 +457,8 @@ def nucleus_table_csv_rows(table: NucleusTable) -> tuple[list[str], list[dict], 
                        "nucleolar_area_fraction": m.area_fraction, "largest_nucleolus_area_px": m.largest_object_area_px,
                        "largest_nucleolus_fraction": m.largest_object_fraction, "nucleolar_eccentricity": m.eccentricity,
                        "nucleolar_eccentricity_missing_reason": m.eccentricity_missing_reason,
+                       "nucleolar_circularity": m.circularity,
+                       "nucleolar_circularity_missing_reason": m.circularity_missing_reason,
                        "excluded_nucleoli": m.excluded_objects})
         rows.append(record)
     names = [name for name, _, _ in columns]

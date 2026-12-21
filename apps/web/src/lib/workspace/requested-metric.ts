@@ -6,8 +6,8 @@ import type {ReviewTarget} from "./review-preview";
  * it is not the primary-measure declaration, and it changes no detection or measurement. */
 export interface RequestedMetric {version?: "1.0.0"; metric: string; region_set_id: ReviewTarget; channel_id: string | null}
 
-const NUCLEAR = ["solidity", "axis_ratio", "eccentricity", "nucleus_count", "nucleus_density_per_mm2"];
-const SUMMARIES = ["nucleolar_count", "nucleolar_area_fraction", "nucleolar_area_px", "nucleolar_area_um2", "nucleolar_eccentricity", "largest_nucleolus_fraction"];
+const NUCLEAR = ["solidity", "axis_ratio", "eccentricity", "circularity", "nucleus_count", "nucleus_density_per_mm2"];
+const SUMMARIES = ["nucleolar_count", "nucleolar_area_fraction", "nucleolar_area_px", "nucleolar_area_um2", "nucleolar_eccentricity", "largest_nucleolus_fraction", "nucleolar_circularity"];
 
 /** The request for a measure chosen on a subject, as the API accepts it (analysis_spec.RequestedMetric): the region set
  * its values come from, and the stain only where the measure reads one. Null for a measure no result can have that way
