@@ -73,6 +73,8 @@ jobs:
           retention-days: 14
       - run: uv run python scripts/check_public_tree.py
       - run: uv run python scripts/check_docs.py
+      # Every change: the frozen installs re-check the cooldown, and this keeps its exceptions registered.
+      - run: uv run python scripts/check_dependency_cooldown.py
       - if: needs.changes.outputs.python == 'true'
         run: uv run python scripts/proposal_schema.py --check
       # The public demo runs the committed Cytellect wheel. Pull requests are not made to rebuild it

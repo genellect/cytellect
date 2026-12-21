@@ -124,7 +124,7 @@ Cytellect は、未発表の顕微鏡画像を研究者の PC 上で解析する
 | 依存パッケージ、同梱物、検出モデルの差し替え | Python と JavaScript の依存パッケージは、ロックファイルでバージョンとハッシュを固定する。同梱する Fiji、検出モデル、Python の実行環境は、ビルド時に SHA-256 を照合する。検出モデルは、読み込みの前にも SHA-256 を照合する。 | [`uv.lock`](uv.lock) [`pnpm-lock.yaml`](pnpm-lock.yaml) [`fiji/runtime.lock.json`](engines/fiji/runtime.lock.json) [`cellpose/runtime.lock.json`](engines/cellpose/runtime.lock.json) [`build_windows_installer.py`](scripts/build_windows_installer.py) [`runner.py`](engines/cellpose/runner.py) [`test_windows_installer.py`](tests/test_windows_installer.py) |
 | リポジトリへの不正な変更 | `main` への反映は、ルールセットで管理者に限定する。変更はプルリクエストで行い、必須の CI に合格したものを反映する。リリースは単一のコミットから作成し、各段階でそのコミットを照合する。`main` の履歴にないコミットとタグの再利用は拒否する。以前の実行がビルドしたパッケージと提出の記録は、`main` の履歴にあるコミットのワークフロー定義で動いた、このリポジトリの `main` ブランチの実行のものだけを使う。`main` という名前のタグから起動した実行のものは使わない。Microsoft Store には、提出済みの版より古いコミットを提出しない。サイズまたはハッシュが試験済みのファイルと一致しないファイルは、公開しない。 | [`local-release.yml`](.github/workflows/local-release.yml) [`windows-store-release.yml`](.github/workflows/windows-store-release.yml) [`windows_exe_release.cjs`](scripts/windows_exe_release.cjs) [`submit_windows_msix.py`](scripts/submit_windows_msix.py) [`windows_exe_release.test.cjs`](scripts/windows_exe_release.test.cjs) [`test_store_submission.py`](tests/test_store_submission.py) |
 | CI の悪用 | ワークフローのトークンは、既定で読み取り専用とする。フォークに由来する実行には、書き込み権限とシークレットを与えない。リリースは、フォークに由来する実行を拒否する。チェックアウトにはトークンを残さず、後の工程で動く依存パッケージやスクリプトから読めないようにする（配布の記録を push する 1 か所を除く）。 | [`ci.yml`](.github/workflows/ci.yml) [`local-release.yml`](.github/workflows/local-release.yml) [`windows_exe_release.cjs`](scripts/windows_exe_release.cjs) [`test_cellpose_modal.py`](tests/test_cellpose_modal.py) |
-| 悪性パッケージの混入 | ロックファイル（`uv.lock`、`pnpm-lock.yaml`、Modal の要件）の依存パッケージを、OSV の悪性パッケージの記録（`MAL-`、OpenSSF Malicious Packages）と照合する。照合は、プルリクエスト、`main`、週次で行い、記録が 1 件でもあれば CI を失敗させる。照合はオフラインのデータベースで行い、パッケージの名前と版を外部へ送らない。リポジトリに置いた設定ファイルでは記録を無視できない。照合に使う OSV-Scanner は、公式のコンテナイメージの層のダイジェストと実行ファイルの SHA-256 で固定し、照合してから実行する。 | [`scan_dependencies.py`](scripts/scan_dependencies.py) [`security-tools.lock.json`](scripts/security-tools.lock.json) [`ci.yml`](.github/workflows/ci.yml) [`dependency-scan.yml`](.github/workflows/dependency-scan.yml) [`test_scan_dependencies.py`](tests/test_scan_dependencies.py) |
+| 悪性パッケージの混入 | ロックファイル（`uv.lock`、`pnpm-lock.yaml`、Modal の要件）の依存パッケージを、OSV の悪性パッケージの記録（`MAL-`、OpenSSF Malicious Packages）と照合する。照合は、プルリクエスト、`main`、週次で行い、記録が 1 件でもあれば CI を失敗させる。照合はオフラインのデータベースで行い、パッケージの名前と版を外部へ送らない。リポジトリに置いた設定ファイルでは記録を無視できない。照合に使う OSV-Scanner は、公式のコンテナイメージの層のダイジェストと実行ファイルの SHA-256 で固定し、照合してから実行する。悪性の版の多くは公開から数日で見つかり取り下げられるため、pnpm と uv は公開から 3 日たっていない版を入れず、ロックファイルの版もインストールのたびに確かめ直す。待たずに入れるのは公開された脆弱性を直す版だけで、勧告の ID とともに台帳に記録した例外に限る（[手順](CONTRIBUTING.md#依存パッケージの追加と更新)）。 | [`scan_dependencies.py`](scripts/scan_dependencies.py) [`security-tools.lock.json`](scripts/security-tools.lock.json) [`ci.yml`](.github/workflows/ci.yml) [`dependency-scan.yml`](.github/workflows/dependency-scan.yml) [`test_scan_dependencies.py`](tests/test_scan_dependencies.py) [`pnpm-workspace.yaml`](pnpm-workspace.yaml) [`pyproject.toml`](pyproject.toml) [`check_dependency_cooldown.py`](scripts/check_dependency_cooldown.py) [`test_check_dependency_cooldown.py`](tests/test_check_dependency_cooldown.py) |
 | 既知の脆弱性の悪用 | CodeQL（ワークフロー、JavaScript/TypeScript、Python）を、プルリクエスト、`main`、週次で実行する。依存パッケージの脆弱性の監査（pip-audit、pnpm audit）と、ソフトウェア部品表（SBOM）の生成を CI で実行する。 | [`codeql.yml`](.github/workflows/codeql.yml) [`ci.yml`](.github/workflows/ci.yml) [`sbom.py`](scripts/sbom.py) [`test_sbom.py`](tests/test_sbom.py) |
 
 ### 3.6 侵害時の影響範囲
@@ -280,6 +280,7 @@ Cytellect は、genellect が運営する。genellect は、次の責務を負�
 | 利用量と費用の異常 | アカウントごとの利用量を記録し、管理画面に表示する。費用の記録に不整合が生じた場合は、AI への要求を自動で停止する。 | [`store.ts`](services/proposal-worker/src/store.ts) [`admin-page.ts`](services/proposal-worker/src/admin-page.ts) [`index.ts`](services/proposal-worker/src/index.ts) [`store.test.ts`](services/proposal-worker/src/store.test.ts) |
 | 認証情報の混入 | CI が、Git の全履歴と配布物を走査する（[4.2 漏えいの防止と検出](#42-漏えいの防止と検出)）。 | [`scan_secrets.py`](scripts/scan_secrets.py) [`build_windows_installer.py`](scripts/build_windows_installer.py) [`ci.yml`](.github/workflows/ci.yml) |
 | 悪性パッケージ | 依存パッケージを、OSV の悪性パッケージの記録とプルリクエスト、`main`、週次で照合し、記録があれば CI を失敗させる（[3.5 配布とサプライチェーン](#35-配布とサプライチェーン)）。 | [`scan_dependencies.py`](scripts/scan_dependencies.py) [`ci.yml`](.github/workflows/ci.yml) [`dependency-scan.yml`](.github/workflows/dependency-scan.yml) |
+| 配布物の悪性ファイル | Windows のインストーラー、セットアップ用の ZIP、MSIX を、作成したあとに Microsoft Defender で走査する。EICAR の試験ファイルで検出できることを確かめてから走査し、結果をジョブの要約に残す。誤検出がありうるため、検出は警告として知らせ、配布は止めない（[対応の手順](docs/supply-chain-incident.md)）。 | [`scan_windows_artifacts.py`](scripts/scan_windows_artifacts.py) [`local-release.yml`](.github/workflows/local-release.yml) [`windows-msix.yml`](.github/workflows/windows-msix.yml) [`test_scan_windows_artifacts.py`](tests/test_scan_windows_artifacts.py) |
 | 脆弱性 | CodeQL と依存パッケージの監査を CI で実行し、外部からの報告を非公開の報告フォームで受け付ける（[7. 脆弱性への対応](#7-脆弱性への対応)）。 | [`codeql.yml`](.github/workflows/codeql.yml) [`ci.yml`](.github/workflows/ci.yml) |
 | 配布物の改ざん | リリースの作成時に署名を検証し、公開後のファイルを再度検証する。アプリは、署名またはハッシュが一致しない更新を拒否し、エラーとして表示する。 | [`local-release.yml`](.github/workflows/local-release.yml) [`windows_exe_release.cjs`](scripts/windows_exe_release.cjs) [`app_update.py`](services/api/src/cytellect_api/app_update.py) [`test_app_update.py`](tests/test_app_update.py) |
 
@@ -291,6 +292,8 @@ Cytellect は、genellect が運営する。genellect は、次の責務を負�
 4. 復旧。鍵を交換し、修正したバージョンを配布する。公開サイトとクラウドの機能は本番環境に反映し、Windows 版は Microsoft Store と署名付きの更新で配布する。
 5. 公開。セキュリティアドバイザリを公開し、原因、影響の範囲、修正したバージョンを示す。
 6. 再発の防止。原因を証拠で特定し、個別の対症ではなく、構造で対処する。
+
+悪性パッケージや配布物の汚染には、この流れを具体化した[手順書](docs/supply-chain-incident.md)に従う。
 
 ### 6.4 停止と失効の手段
 
@@ -353,5 +356,6 @@ Cytellect は、genellect が運営する。genellect は、次の責務を負�
 | 文書 | 内容 |
 |---|---|
 | [更新の署名](docs/release-signing.md) | 署名鍵の作成、登録、交換、失効 |
+| [悪性パッケージと配布物の汚染への対応](docs/supply-chain-incident.md) | 検知の確認、配布の停止、認証情報の交換、影響の調査、通知、復旧 |
 | [チーム開発ルール §6](docs/team-development.md#6-研究データの扱い) | 開発における研究データと認証情報の取り扱い |
 | [プライバシーポリシー](https://cytellect.app/privacy) | Microsoft Store 版とクラウドの機能で取り扱う情報 |
