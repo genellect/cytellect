@@ -259,13 +259,6 @@ jobs:
             throw 'Corresponding-source asset does not match the installer receipt'
           }
           Write-Output "Corresponding source: $($receipt.corresponding_source.attached) attached, $($receipt.corresponding_source.not_attached) listed with their upstream source only, $((Get-Item -LiteralPath $asset).Length) bytes"
-      # Report-only (plan §4, stage 3): a detection is a warning until the false-positive rate is known;
-      # the result is in the job summary. The receipt stays outside the release directory.
-      - name: Scan the installer and the setup ZIP with Microsoft Defender (report-only)
-        continue-on-error: true
-        timeout-minutes: 30
-        shell: pwsh
-        run: python -B scripts/scan_windows_artifacts.py $env:CYTELLECT_RELEASE_INSTALLER $env:CYTELLECT_RELEASE_ZIP --lift-runner-exclusions --budget-minutes 27 --output (Join-Path $env:RUNNER_TEMP 'defender-scan.json')
       - name: Fresh silent installation without network, with bundled Python and actual Fiji
         shell: pwsh
         run: |

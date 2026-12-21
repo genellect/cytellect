@@ -103,8 +103,6 @@ workflow が使うアクションは、すべてコミットの SHA で固定す
 
 依存パッケージの 3 日の待機期間は、pnpm と uv が自分で守る。`pnpm install --frozen-lockfile` と `uv sync --locked` は、ロックファイルの版が待機期間と例外の設定を満たさないと失敗する。`python` ジョブは、変更の種類によらず `scripts/check_dependency_cooldown.py` を実行し、設定の例外と台帳（`scripts/dependency-cooldown-exceptions.json`）が一致し、どの例外にも勧告の ID があり、待機期間が変わっていないことを確かめる。時間の経過では PR を失敗させず、外す日を過ぎた例外は注意として表示する。週次の `Dependency scan` は、外す日を過ぎた例外があると失敗する（[手順](../CONTRIBUTING.md#依存パッケージの追加と更新)）。
 
-Windows の成果物は、作成したあとに Microsoft Defender で走査する（`scripts/scan_windows_artifacts.py`）。対象は、`Verify Windows Store package` の `fresh` の MSIX と、`Local release` のインストーラーとセットアップ用の ZIP。定義を更新し、成果物にかかるランナーの Defender の除外を外し、EICAR の試験ファイルで検出できることを確かめてから、隔離せずに走査する。誤検出がありうるため、手順は `continue-on-error` で、検出・失敗・検出できることを確かめられない場合は警告とジョブの要約で知らせ、ジョブは止めない。要約に残すのは、ファイル名、サイズ、結果、脅威名だけ。止める仕組みにするかは、誤検出の割合を確かめてから決める。
-
 シークレット走査は、固定版の gitleaks を検証してから、検査するコミットから到達できる Git の全履歴と、追跡中のファイルを調べる。そのため CI は `fetch-depth: 0` で checkout し、保存するのは件数と規則 ID だけ。ほかのブランチのコミットは、そのブランチの PR の実行が調べる。PR の結果は、その PR のツリーにある確認済みの例外（`scripts/security-tools.lock.json`）だけで決まり、未マージの別ブランチの内容には左右されない。`main` は push のたびに全履歴を調べる。
 
 依存パッケージの記録は、Python パッケージのライセンスの根拠や、Web の直接依存のライセンス本文が欠けていると失敗する。この分類と表示の収集は根拠の確認であって、法的な適合性の判断ではない。範囲は [OSS の管理](oss.md) を参照する。依存の記録とシークレット走査の要約は 7 日で消える。生の検出結果、ログ、研究データを、成果物のアップロード対象に加えない。Windows のテストの分割は、テストの名前・結果・所要時間だけを 1 日だけ残す。

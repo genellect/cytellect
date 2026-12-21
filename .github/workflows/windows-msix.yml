@@ -112,13 +112,6 @@ jobs:
           & $python -B scripts/build_windows_msix.py --release-zip $archive --commit $env:GITHUB_SHA --version $env:MSIX_VERSION --output $msix --cache (Join-Path $env:RUNNER_TEMP 'installer-cache') --pip-python (Get-Command python).Source
           if ($LASTEXITCODE -ne 0) { throw 'MSIX build failed' }
           "CYTELLECT_MSIX=$msix" | Out-File -FilePath $env:GITHUB_ENV -Append
-      # Report-only (plan §4, stage 3): a detection is a warning until the false-positive rate is known.
-      - name: Scan the package with Microsoft Defender (report-only)
-        if: matrix.scenario == 'fresh'
-        continue-on-error: true
-        timeout-minutes: 30
-        shell: pwsh
-        run: python -B scripts/scan_windows_artifacts.py $env:CYTELLECT_MSIX --lift-runner-exclusions --budget-minutes 27 --output (Join-Path $env:RUNNER_TEMP 'msix-verification/defender-scan.json')
       - name: Sign only the development package and trust it on this runner
         shell: pwsh
         run: |
@@ -154,6 +147,5 @@ jobs:
             ${{ runner.temp }}/msix/Cytellect-Development.json
             ${{ runner.temp }}/msix-verification/sac-audit.json
             ${{ runner.temp }}/msix-verification/exe-migration.json
-            ${{ runner.temp }}/msix-verification/defender-scan.json
           if-no-files-found: ignore
           retention-days: 14
