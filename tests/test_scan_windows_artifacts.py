@@ -34,7 +34,7 @@ def fake(artifact=(0, ""), canary=(2, EICAR_FOUND), exclusions="", calls=None):
             return 0, ""
         if argv[1] == "-SignatureUpdate":
             return 0, ""
-        return canary if argv[5].endswith("eicar.com") else artifact
+        return canary if Path(argv[5]).name == defender.CANARY_NAME else artifact
     return runner
 
 

@@ -29,6 +29,7 @@ EICAR = base64.b64decode(
     "WDVPIVAlQEFQWzRcUFpYNTQoUF4pN0NDKTd9JEVJQ0FSLVNUQU5EQVJELUFOVElWSVJVUy1URVNULUZJTEUhJEgrSCo=")
 CLEAN, THREATS = 0, 2
 UPDATE_TIMEOUT, SCAN_TIMEOUT = 600, 1800
+CANARY_NAME = "eicar-test-file.txt"
 THREAT_LINE = re.compile(r"^\s*Threat\s*:\s*(.+?)\s*$", re.MULTILINE)
 
 Runner = Callable[[list[str], int], tuple[int, str]]
@@ -72,7 +73,7 @@ def covering_exclusions(targets: list[str], runner: Runner) -> tuple[list[str], 
         root = ntpath.normcase(ntpath.normpath(exclusion)).rstrip("\\") + "\\"
         if any((ntpath.normcase(ntpath.normpath(target)) + "\\").startswith(root) for target in targets):
             lifted_paths.append(exclusion)
-    target_extensions = {ntpath.splitext(target)[1].lower().lstrip(".") for target in targets} | {"com"}
+    target_extensions = {ntpath.splitext(target)[1].lower().lstrip(".") for target in targets} | {ntpath.splitext(CANARY_NAME)[1].lstrip(".")}
     for line in extensions.splitlines():
         extension = line.strip()
         if extension and not extension.startswith("N/A") and extension.lower().lstrip(".") in target_extensions:
@@ -104,7 +105,7 @@ def scan_file(mpcmdrun: str, path: str, runner: Runner) -> tuple[str, list[str]]
 def canary(mpcmdrun: str, directory: str, runner: Runner) -> bool:
     """True when Defender detects the EICAR test file written next to the artifacts."""
     workdir = tempfile.mkdtemp(prefix="defender-canary-", dir=directory)
-    path = os.path.join(workdir, "eicar.com")
+    path = os.path.join(workdir, CANARY_NAME)
     try:
         try:
             Path(path).write_bytes(EICAR)
@@ -149,7 +150,7 @@ def scan(targets: list[str], *, lift_exclusions: bool, runner: Runner = run,
     # The canary stays out of the artifact directories, which may be uploaded or published whole.
     canary_dir = os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()
     if lift_exclusions:
-        paths, extensions = covering_exclusions([*targets, os.path.join(canary_dir, "eicar.com")], runner)
+        paths, extensions = covering_exclusions([*targets, os.path.join(canary_dir, CANARY_NAME)], runner)
         if (paths or extensions) and lift(paths, extensions, runner):
             receipt["exclusions_lifted"] = paths + [f"*.{e.lstrip('.')}" for e in extensions]
     receipt["detection_proven"] = canary(mpcmdrun, canary_dir, runner)
