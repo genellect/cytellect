@@ -13,7 +13,7 @@ const reasons:Record<string,string>={
   processing_failed:"処理に失敗",no_adopted_nucleolus:"採用した核小体なし",nucleus_excluded:"除外した核",
   unclassified:"核小体は未分類",legacy_candidate:"旧版の候補（未確認）",none_after_edit:"修正後に核小体なし",not_measured_recipe:"この条件では核小体は測定対象外",
   nucleolar_state_unknown:"検出の記録なし",nucleolar_field_excluded:"核小体の解析で視野を除外",nucleolar_revision_not_adopted:"核小体は未採用",
-  nucleolar_revision_not_selected:"核小体は未解析",nucleolar_revision_unavailable:"この視野の核小体を読み込めない",degenerate_objects:"1 画素の核小体のみで形状を測定できない",
+  nucleolar_revision_not_selected:"核小体は未解析",nucleolar_revision_unavailable:"この視野の核小体を読み込めない",degenerate_objects:"1 画素の核小体のみで形状を測定できない",nucleoli_below_minimum_area:"核小体がすべて 64 px 未満で、円形度を測れない",
   calibration_unknown:"画素寸法が未確認",calibration_mismatch:"核と核小体で画素寸法が異なる",not_requested:"輝度は未測定",
   background_not_established:"背景が未確定",acquisition_limit_unknown:"検出器の飽和値が未確認",
   automatic_background_insufficient_tiles:"背景の候補が不足",automatic_background_insufficient_coverage:"背景の候補が画像の一部に偏る",
@@ -44,7 +44,7 @@ export function requestedColumn(table:NucleusTableData,request:RequestedMetric|n
   if(!request)return null;
   const calibrated=table.calibration!==null,nucleoli=table.nucleolar_source!==null,{metric,region_set_id:region,channel_id:channel}=request;
   const summaries:Record<string,string>={nucleolar_count:"count",nucleolar_area_fraction:"fraction",largest_nucleolus_fraction:"largest",nucleolar_eccentricity:"eccentricity",
-    [calibrated?"nucleolar_area_um2":"nucleolar_area_px"]:"union"};
+    [calibrated?"nucleolar_area_um2":"nucleolar_area_px"]:"union",...(circularityIn(table)?{nucleolar_circularity:"circularity"}:{})};
   if(summaries[metric])return nucleoli&&region==="nucleoplasm"?summaries[metric]:null;
   if(region!=="nuclei")return null;
   if(metric===(calibrated?"area_um2":"area_px"))return "area";
@@ -63,6 +63,7 @@ function columnValue(row:Row,key:string,calibrated:boolean):number|null{
     case "fraction":return measured?m.area_fraction:null;
     case "largest":return measured?m.largest_object_fraction:null;
     case "eccentricity":return measured?m.eccentricity:null;
+    case "circularity":return measured?m.circularity??null:null;
   }
   const [channel,kind,corrected]=key.split(":"),values=row.channels.find(item=>item.channel_id===channel);
   if(!values)return null;
@@ -101,6 +102,9 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
     {key:"fraction",label:"核小体の面積 / 核",title:"核小体の合計面積を核の面積で割った値"},
     {key:"largest",label:"最大の核小体 / 核小体全体",title:"最も大きい核小体の面積を、その核の核小体の合計面積で割った値"},
     {key:"eccentricity",label:"離心率",title:"核小体ごとの離心率を面積で重み付けした平均。0 が円、1 に近いほど細長い"});
+  // Nucleolar circularity (2026-12-21) is in the tables computed since; a table saved before it has no such column.
+  const roundness=nucleoli&&circularityIn(table);
+  if(roundness)columns.push({key:"circularity",label:"核小体の円形度",title:"64 px 以上の核小体の円形度（4π × 面積 ÷ 周長²）を面積で重み付けした平均。1 が円、小さいほど細長いか輪郭が複雑"});
   columns.push({key:"state",label:"状態"});
   const rows=table.rows.map(row=>{
     const byChannel=new Map(row.channels.map(item=>[item.channel_id,item]));
@@ -110,7 +114,8 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
     // Confirmed nucleoli without µm² (the two revisions record different pixel sizes) say so.
     const union=calibrated?number(m.union_area_um2,2,reason??m.union_area_um2_missing_reason):number(m.union_area_px,0,reason);
     const nucleolar=nucleoli?[m.count===null?missing(reason):{text:String(m.count)},union,percent(m.area_fraction,reason),percent(m.largest_object_fraction,reason),
-      number(m.eccentricity,3,m.status==="measured"?m.eccentricity_missing_reason:reason)]:[];
+      number(m.eccentricity,3,m.status==="measured"?m.eccentricity_missing_reason:reason),
+      ...(roundness?[number(m.circularity??null,3,m.status==="measured"?m.circularity_missing_reason??null:reason)]:[])]:[];
     const notes=[row.excluded?`${row.exclusion_scope==="field"?"視野を除外":"除外"}${row.exclusion_reason?`：${row.exclusion_reason}`:""}`:m.status==="missing"?reasonText(m.reason):"",
       m.excluded_objects?`除外した核小体 ${m.excluded_objects}`:"",!row.excluded&&row.touches_border?"画像の端に接する":""];
     const state=notes.filter(Boolean).join("・");
@@ -169,3 +174,6 @@ export function sizeBreakdown(table:NucleusTableData){
   return sizes.unit==="um2"?`核小体の大きさ：${limit} µm² 未満 ${sizes.small}、${limit} µm² 以上 ${sizes.other}`
     :`核小体の大きさ：${limit} px² 以下 ${sizes.small}、それより大きい ${sizes.other}`;
 }
+
+/** Whether the table carries nucleolar circularity (computed since 2026-12-21; absent in tables saved before it). */
+function circularityIn(table:NucleusTableData):boolean{return table.rows.some(row=>row.nucleoli.circularity!==undefined);}
