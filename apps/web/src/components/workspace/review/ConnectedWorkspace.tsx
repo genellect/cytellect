@@ -42,7 +42,7 @@ import {UnfinishedImports} from "./UnfinishedImports";
 import {AssistantPanel,messageVersion,targetValue} from "./AssistantPanel";
 import {CandidateAdoptionActions,type AdoptionAction} from "./CandidateAdoption";
 import {SetupConfirmation,confirmationNeeded} from "./SetupConfirmation";
-import {groupingItem,nuclearItems,type SetupChoice,type SetupField} from "@/lib/workspace/setup-confirmation";
+import {calibrationItem,groupingItem,nuclearItems,type SetupChoice,type SetupField} from "@/lib/workspace/setup-confirmation";
 import {fitComposer} from "./composer";
 import {EmptyStart} from "./EmptyStart";
 import {IntakeList} from "./IntakeList";
@@ -750,9 +750,11 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // The one confirmation (#317 B1, B2): what is still unconfirmed among the nuclear stain, the runs and groups and the
   // control group. The same card stands right after adding images and under an AI answer; once saved it is not shown.
   const setupFields:SetupField[]=fields.map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],
-    nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference"}));
+    nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",pixelSizeUm:value.pixelSizeUm,pixelSizeProposal:value.pixelSizeProposal}));
   const setupGrouping=demo||r.loading?null:groupingItem(experiment,setupFields,r.assignmentSuggestions);
   const setupNuclear=demo||r.loading?[]:nuclearItems(setupFields);
+  // The pixel size the files record, offered on the same card while it is shown (plan §13.14, M-02).
+  const setupCalibration=demo||r.loading?null:calibrationItem(setupFields);
   // Nuclear detection after registration (requirements IN-05, owner decision 2026-12-21, plan C): the fields just
   // registered get nuclear candidates, so their outlines and each nucleus's values show without another action, as in
   // the public demo. It starts once the runtime is idle and nothing would make its candidates stale at once: a nuclear
@@ -761,7 +763,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // researcher's action (U05, L02). The public demo opens on its recorded results and never detects.
   const [detectQueue,setDetectQueue]=useState<string[]>([]);
   function queueDetection(ids:string[]){if(!demo)setDetectQueue(previous=>[...new Set([...previous,...ids])]);}
-  const detectionWaits=setupNuclear.length>0&&!setupLater;
+  // A pixel size offered on the card is confirmed before any analysis of the fields (the API keeps a calibration once a
+  // field is analysed), so the detection also waits for the card while it offers one.
+  const detectionWaits=!setupLater&&(setupNuclear.length>0||!!setupCalibration&&confirmationNeeded(setupNuclear,setupGrouping));
   /** A field whose nuclei are detected once the nuclear stain is confirmed (the list says so instead of 未測定). */
   const waitingDetection=(id:string)=>detectionWaits&&detectQueue.includes(id);
   // Only the fields whose nuclear stain is settled leave the queue; the others wait for 染色対応 (or the confirmation).
@@ -796,11 +800,11 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     return view.assignments>0||pending.length?{nuclear,run:null,then:undefined}:null;
   }
   const confirmationFor=(id:string)=>{const setup=answerSetup(id);if(!setup)return null;
-    return <SetupConfirmation key={id} nuclear={setup.nuclear} grouping={setupGrouping} design={experiment} run={setup.run} busy={busy}
+    return <SetupConfirmation key={id} nuclear={setup.nuclear} grouping={setupGrouping} design={experiment} run={setup.run} busy={busy} calibration={setupCalibration}
       onConfirm={choice=>confirmAndThen(choice,setup.then)} onPlace={placeOf}/>;};
   const latest=r.messages.at(-1);
   const stageConfirmation=!demo&&!setupLater&&!(ai&&latest&&answerSetup(latest.id))&&confirmationNeeded(setupNuclear,setupGrouping)
-    ?<div className={styles.stageConfirmation}><SetupConfirmation key="stage" nuclear={setupNuclear} grouping={setupGrouping} design={experiment} busy={busy}
+    ?<div className={styles.stageConfirmation}><SetupConfirmation key="stage" nuclear={setupNuclear} grouping={setupGrouping} design={experiment} busy={busy} calibration={setupCalibration}
       onConfirm={choice=>confirmAndThen(choice)} onPlace={placeOf} onLater={()=>setSetupLater(true)}/></div>:null;
   // One field without values has the room a table would take: the confirmation stands there, beside the image, so the
   // image is not pushed down by it (#326 U05; plan C keeps that room free of empty tables).

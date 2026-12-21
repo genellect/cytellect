@@ -1071,6 +1071,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
      * action; it applies no AI settings and runs nothing (a run follows only from 「確認して実行」). */
     confirmSetup(choice:SetupChoice){return exclusive("確認を保存中",async()=>{
       await checkCurrent();
+      // The pixel size the researcher confirmed (M-02, plan §13.14), before the fields are analysed: areas then read in µm².
+      if(choice.calibration){const {fieldIds,x,y}=choice.calibration;
+        for(const id of fieldIds)await adapter.confirmCalibration(workspace(),id,x,y);
+        if(state.data)publish({data:{...state.data,fields:state.data.fields.map(field=>fieldIds.includes(field.id)?{...field,pixelSizeUm:{x,y}}:field)}});}
       for(const item of choice.nuclear){const field=state.data?.fields.find(value=>value.id===item.fieldId);
         if(!field||!field.channels.some(value=>value.id===item.channel))throw new Error("登録した画像が見つかりません。");
         // Only the chosen channel's role is the researcher's choice here: the others keep theirs, and one without a role
