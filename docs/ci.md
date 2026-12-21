@@ -15,7 +15,7 @@
 
 | ジョブ | 確かめること | PR で実行する条件 |
 |---|---|---|
-| `python` | Linux でのテスト一式、lint と型、依存の監査、悪性パッケージの照合、シークレット走査 | 常に（テスト一式は Python に関わる変更のとき） |
+| `python` | Linux でのテスト一式、lint と型、依存の監査、悪性パッケージの照合、待機期間の例外の照合、シークレット走査 | 常に（テスト一式は Python に関わる変更のとき） |
 | `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界 | Web・API に関わる変更 |
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | Windows 版に関わる変更 |
@@ -28,7 +28,7 @@
 | `windows-sac-audit` | Smart App Control（SAC）が止めるはずのファイルの一覧（監査だけ。[下記](#smart-app-control-の監査)） | `main` と手動実行だけ。配布の条件ではない |
 | `windows-msix` | 現行の Windows ZIP から作った MSIX を開発用の署名で入れ、公開実画像の解析・保存・削除・再導入を確認する。[MSIX の受入](windows-msix.md#受入) | 関連ファイルの PR（LP だけ・文書だけの変更を除く。`scripts/ci_changes.py` で選ぶ）、関連ファイルを変えた `main` への push、手動実行 |
 | `CodeQL`（`codeql.yml`） | GitHub Actions、JavaScript・TypeScript、Python の静的解析。結果は Security タブの Code scanning に出る。週 1 回の定期実行もある | 常に |
-| `Dependency scan`（`dependency-scan.yml`） | `main` のロックファイルの依存パッケージを、OSV の悪性パッケージの記録と照合する（`scripts/scan_dependencies.py`）。入れたあとに悪性と報告された版を見つけるため、週 1 回実行する。PR と `main` への push では、同じ照合を `python` ジョブが行う | PR では実行しない（定期実行と手動実行だけ） |
+| `Dependency scan`（`dependency-scan.yml`） | `main` のロックファイルの依存パッケージを、OSV の悪性パッケージの記録と照合する（`scripts/scan_dependencies.py`）。入れたあとに悪性と報告された版を見つけるため、週 1 回実行する。PR と `main` への push では、同じ照合を `python` ジョブが行う。同じ実行で、外す日を過ぎた待機期間の例外があれば失敗する | PR では実行しない（定期実行と手動実行だけ） |
 
 ジョブは並行して走り、PR の待ちは最も長いジョブで決まる。Windows のテスト一式は 1 つのジョブで約 34 分かかっていたため、テストのモジュール単位で 4 つに分けた。分けた結果は `scripts/merge_test_shards.py` が、同じ収集のすべての分割がそろい、合わせて全テストになることを確かめてから 1 回の実行にまとめ、科学的な回帰試験のレシートを作る（[独立した確認](scientific-review.md)）。分け方は、モジュールごとの所要時間の記録（`tests/shard_weights.json`）で均す。記録にない新しいモジュールは、1 テストあたりの平均で見積もる。偏りが出たら、`scripts/merge_test_shards.py weights` で記録を作り直す。今の記録は、2026-11-20 に Linux の開発環境で 4 つの分割を同時に実行して測った（196 モジュール）。それまでの記録は 166 モジュール分で、Windows の分割のジョブの所要が 7〜18 分に偏っていた。
 
@@ -100,6 +100,8 @@ Windows 版は、配布する `main` のコミットで次の 9 つのジョブ�
 workflow が使うアクションは、すべてコミットの SHA で固定する（`uses: actions/checkout@<40 桁の SHA> # v5.1.0`）。タグは付け替えられるため、タグの指定では、シークレットと書き込み権限のあるジョブで動くコードが、リポジトリの変更なしに変わりうる。タグ指定のアクションを足すと `tests/test_cellpose_modal.py` の試験が失敗する。更新するときは、新しい版のタグが指すコミットを確かめて、SHA とコメントの版を一緒に書き換える。
 
 チェックアウトは、すべて `persist-credentials: false` にする。後の工程で動く依存パッケージやスクリプトが、`.git` に残ったリポジトリのトークンを読めないようにするため。例外は、Web サイトの配布の記録を push する `local-release.yml` の 1 か所だけで、そこで残すのは、このリポジトリの内容の書き込みに限った GitHub App のトークン。設定のないチェックアウトを足すと、同じ `tests/test_cellpose_modal.py` の試験が失敗する。
+
+依存パッケージの 3 日の待機期間は、pnpm と uv が自分で守る。`pnpm install --frozen-lockfile` と `uv sync --locked` は、ロックファイルの版が待機期間と例外の設定を満たさないと失敗する。`python` ジョブは、変更の種類によらず `scripts/check_dependency_cooldown.py` を実行し、設定の例外と台帳（`scripts/dependency-cooldown-exceptions.json`）が一致し、どの例外にも勧告の ID があり、待機期間が変わっていないことを確かめる。時間の経過では PR を失敗させず、外す日を過ぎた例外は注意として表示する。週次の `Dependency scan` は、外す日を過ぎた例外があると失敗する（[手順](../CONTRIBUTING.md#依存パッケージの追加と更新)）。
 
 シークレット走査は、固定版の gitleaks を検証してから、検査するコミットから到達できる Git の全履歴と、追跡中のファイルを調べる。そのため CI は `fetch-depth: 0` で checkout し、保存するのは件数と規則 ID だけ。ほかのブランチのコミットは、そのブランチの PR の実行が調べる。PR の結果は、その PR のツリーにある確認済みの例外（`scripts/security-tools.lock.json`）だけで決まり、未マージの別ブランチの内容には左右されない。`main` は push のたびに全履歴を調べる。
 
