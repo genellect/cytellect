@@ -43,7 +43,7 @@ import {AssistantPanel,messageVersion} from "./AssistantPanel";
 import {CandidateAdoptionActions,type AdoptionAction} from "./CandidateAdoption";
 import {ImageFacts} from "./ImageFacts";
 import {NuclearPicker} from "./NuclearPicker";
-import {automaticSetup,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
+import {automaticSetup,placedByFolders,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
 import type {AcquisitionOverview} from "@/lib/workspace/acquisition";
 import {fitComposer} from "./composer";
 import {EmptyStart} from "./EmptyStart";
@@ -777,6 +777,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const [added,setAdded]=useState<string[]>([]);
   const setupFields:SetupField[]=fields.map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],
     nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",added:added.includes(value.id)}));
+  const placedByFolder=!demo&&placedByFolders(experiment,setupFields);
   const pendingSetup=demo||r.loading||!data?.workspaceId?null:automaticSetup(setupFields,experiment);
   const setupKey=pendingSetup?JSON.stringify([data?.workspaceId,pendingSetup]):"";
   // One attempt per content: a setup that could not be saved is reported, and nothing waits for it any more.
@@ -865,6 +866,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
               <span className={styles.stains} role="group" aria-label="染色"><span aria-hidden="true">染色</span>{mergeable&&<button data-composite disabled={editing} aria-pressed={shownMerged} onClick={()=>{if(pairActive)setPairComposite(true);else setComposite(true);setCompare(false);}}>重ねて表示</button>}{mergeable&&shownMerged&&!demo&&<details className={styles.overlayPick} data-dismissible><summary title="重ねる染色を選びます（表示だけで、測定は変わりません）" aria-label="重ねる染色">{overlayShown.length}/{compositeLayers(field).length}</summary><fieldset disabled={editing}><legend>重ねる染色</legend>{compositeLayers(field).map(layer=>{const ch=field.channels.find(value=>value.id===layer.channel)!;return <label key={layer.channel}><input type="checkbox" checked={overlayShown.includes(layer.channel)} disabled={overlayShown.length===1&&overlayShown.includes(layer.channel)} onChange={event=>chooseOverlay(layer.channel,event.target.checked)}/><span className={styles.overlaySwatch} style={{background:layer.color}} aria-hidden="true"/>{channelLabel(ch,field.channels)}</label>;})}<small>表示だけで、測定値は変わりません。</small></fieldset></details>}{field.channels.map(ch=><button disabled={editing} aria-pressed={actualChannel===ch.id&&!compare&&!shownMerged} key={ch.id} title={ch.id} aria-label={ch.stain?`${ch.stain} · ${ch.id}`:undefined} data-channel={ch.id} onClick={()=>{setChannel(ch.id);setCompare(false);setComposite(false);setPairComposite(false);}}>{channelLabel(ch,field.channels)}</button>)}</span>
               <label className={styles.inline}>色分け<select disabled={editing} value={colorShown} onChange={e=>chooseColorBy(e.target.value as ColorBy)}>{colorChoices.map(choice=><option key={choice.id} value={choice.id} disabled={choice.reason!==null} title={choice.reason??undefined}>{choice.label}{choice.reason?`（${choice.reason}）`:""}</option>)}</select></label></div>
             <div className={styles.barGroup} data-arrange role="group" aria-label="並べ方">
+              {!demo&&placedByFolder&&<button type="button" className={styles.placed} disabled={editing} title="「実験」で変えられます" onClick={()=>changeMode("experiment")}>群と実験回：フォルダー名から</button>}
               {pairActive&&runsShown.length>0&&<label className={styles.inline}>実験回<select disabled={editing} value={pairRunId} onChange={e=>choosePairRun(e.target.value)}>{runsShown.map(run=><option key={run.id} value={run.id}>{run.label}</option>)}</select></label>}
               {pairActive&&<button className={styles.arrange} disabled={editing} aria-pressed={pairLinked} aria-label="拡大を連動" title="2 つの画像の拡大と位置を連動します" onClick={()=>setPairLinked(!pairLinked)}><Icon name="link"/><span>連動</span></button>}
               {pairActive&&pairDisplay&&<details className={styles.rangeInfo} data-shared={pairDisplay.shared}><summary>{pairDisplayText(pairDisplay).label}</summary><p>{pairDisplayText(pairDisplay).detail}</p></details>}

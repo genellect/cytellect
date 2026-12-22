@@ -42,3 +42,13 @@ describe("two groups side by side",()=>{
     expect(pairPaneLayout([undefined,undefined],{width:600,height:600},true).scale).toBe(0);
   });
 });
+
+describe("the workspace's panes (genellect/cytellect#337)",()=>{
+  it("keep fewer rows below, so a square image is larger than beside its table",()=>{
+    const square={width:640,height:640},pane={width:610,height:616};
+    const recorded=pairPaneLayout([square,square],pane,true),workspace=pairPaneLayout([square,square],pane,true,false,5);
+    expect(recorded.placement).toBe("side");
+    expect(workspace.placement).toBe("below");
+    expect(workspace.scale).toBeGreaterThan(recorded.scale*1.1);
+  });
+});

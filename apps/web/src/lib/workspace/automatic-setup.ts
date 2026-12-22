@@ -135,3 +135,15 @@ export function automaticSetup(fields: readonly SetupField[], design: Experiment
 
 /** The configurations whose nuclear stain no name settles: the researcher picks the image that shows nuclei. */
 export const undecidedNuclei = (fields: readonly SetupField[]) => nuclearItems(fields).filter(item => !item.proposed);
+
+/** Whether every placed field stands in the run and group its own folders name: the screen then says where they came
+ * from. A label the researcher changed, or a field they moved, is theirs and is not called the folders'. */
+export function placedByFolders(design: ExperimentDesign | null | undefined, fields: readonly SetupField[]): boolean {
+  const placed = fields.filter(field => design?.fields?.[field.id]);
+  if (!design || !placed.length) return false;
+  return placed.every(field => {
+    const place = design.fields![field.id], folders = new Set(field.paths.flatMap(path => path.split(/[\\/]/).slice(0, -1)));
+    const run = design.runs?.find(item => item.id === place.run_id)?.label, group = design.groups.find(item => item.id === place.group_id)?.label;
+    return !!group && folders.has(group) && (!run || folders.has(run));
+  });
+}

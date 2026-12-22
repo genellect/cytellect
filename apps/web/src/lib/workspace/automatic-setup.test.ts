@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {addRun, emptyDesign, type ExperimentDesign} from "./experiment-design";
-import {automaticSetup, controlGroup, groupedDesign, groupingItem, nuclearItems, nuclearStain, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
+import {automaticSetup, controlGroup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedByFolders, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
 
 // The Issue's input (#317): Hoechst, NPM1 and 5-EU named from the OME metadata, no role recorded, two groups and three
 // runs in folders (Rep1/未処理/…).
@@ -110,5 +110,13 @@ describe("what is saved without asking", () => {
     expect(automaticSetup(unnamed, null)).toMatchObject({nuclear: [], design: {layout: "pair"}});
     expect(undecidedNuclei(unnamed)).toEqual([expect.objectContaining({fieldId: "Rep1-未処理", fields: 6, proposed: ""})]);
     expect(undecidedNuclei(fields())).toEqual([]);
+  });
+  it("says the folders placed the images only while they did", () => {
+    const design = automaticSetup(fields(), null)!.design!;
+    expect(placedByFolders(design, fields())).toBe(true);
+    const renamedGroup = {...design, groups: design.groups.map(group => group.label === "ActD" ? {...group, label: "ActD 1 µM"} : group)} as ExperimentDesign;
+    expect(placedByFolders(renamedGroup, fields())).toBe(false);
+    expect(placedByFolders(design, fields().map(field => ({...field, paths: []})))).toBe(false);
+    expect(placedByFolders(null, fields())).toBe(false);
   });
 });

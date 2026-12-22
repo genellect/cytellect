@@ -108,7 +108,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   const perNucleus=(field:ReviewField)=>!!requested?.nucleus&&(target==="nuclei"||target==="nucleoplasm")&&!!requested.revisions(field.id);
   const listed=(field?:ReviewField)=>!!field&&(historical?.target===target&&historical.result.field===field.id||!!r.candidateResult(field.id,target)||!!r.currentResult(field.id,target)||perNucleus(field));
   const tablesShown=tables&&panes.some(pane=>listed(pane.field));
-  const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tablesShown,stacked);
+  const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tablesShown,stacked,demo?undefined:5);
   useEffect(()=>{onDisplay?.(display);},[displayValue]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>()=>onDisplay?.(null),[]);// eslint-disable-line react-hooks/exhaustive-deps
 
@@ -118,7 +118,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   const paneValues=panes.map(pane=>pane.field&&!(historical?.target===target&&historical.result.field===pane.field.id)?requested?.values(pane.field.id):undefined);
   const domain=stripDomain(paneValues);
   if(!run)return <p className={styles.empty}>2 つの群に画像がある実験回がありません。「実験」で群と実験回に画像を割り当ててください。</p>;
-  return <div className={styles.pair} data-placement={layout.placement}>
+  return <div className={styles.pair} data-placement={layout.placement} data-compact={demo?undefined:""}>
     {panes.map((pane,index)=>{
       const field=pane.field;
       // A detection preview (for example an AI proposal) is shown as in one field, read-only until adopted.

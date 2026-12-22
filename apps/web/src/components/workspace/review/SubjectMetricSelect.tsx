@@ -79,13 +79,16 @@ export function SubjectMetricSelect({metric, target, calibrated, offered, onSubj
   const variants = entry?.metric.variants.filter(variant => offered(variant.id, subject)) ?? [];
   const needsCalibration = (value: string) => !!metricChoice(value)?.calibrated && !calibrated;
   const choice = metricChoice(metric);
+  // With a known pixel size an area is chosen in µm² (the recorded demo opens its own unit); px² stays one switch away.
+  const unitFor = (value: string) => declaration && calibrated
+    ? groups.flatMap(group => group.metrics).find(item => item.variants.some(variant => variant.id === value))?.variants.find(variant => variant.label === "µm²" && offered(variant.id, subject))?.id ?? value : value;
   return <>
     <div className={styles.caption} id={`${id}-subject`}>対象</div>
     <RadioGroup className={`${styles.subjects} ${subjects.length > 3 ? styles.twoColumns : ""}`} label={{"aria-labelledby": `${id}-subject`}} value={subject} onChoose={onSubject}
       radios={subjects.map(value => ({value, label: <><Pictogram subject={value}/>{SUBJECT_LABELS[value]}</>}))}/>
     <div className={styles.metric}>
       <div className={styles.caption}><span id={`${id}-metric`}>指標</span>{entry && <span className={styles.unit} id={`${id}-unit`}>{UNIT_LABELS[entry.unit]}</span>}{declaration && <PrimaryStar {...declaration}/>}</div>
-      <select aria-labelledby={`${id}-metric`} aria-describedby={entry ? `${id}-unit` : undefined} value={shown ?? metric} onChange={event => onMetric(event.target.value, subject)}>
+      <select aria-labelledby={`${id}-metric`} aria-describedby={entry ? `${id}-unit` : undefined} value={shown ?? metric} onChange={event => onMetric(unitFor(event.target.value), subject)}>
         {/* A metric set elsewhere (a saved result) that the list does not offer is shown as it is, not as the first entry. */}
         {!shown && <option value={metric} disabled>{metricLabel(metric)}</option>}
         {groups.map(group => <optgroup key={group.unit} label={UNIT_LABELS[group.unit]}>

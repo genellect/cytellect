@@ -421,6 +421,16 @@ candidate that failed, so step 2 is needed. A source checkout or a Docker build 
 as before, and may still ask which group is the control. The discussion prompt does not change. The new text has not
 been evaluated on public cases: that is a paid evaluation and needs the owner's permission.
 
+[#337](https://github.com/genellect/cytellect/issues/337) adds analysis-proposal prompt `2026-12-22.1`: the text of
+`2026-12-18.1` with the sentence about the confirmation replaced, plus the rule never to ask about the control group, how
+the runs were prepared, the acquisition settings or the pixel size, nor to tell the researcher to confirm them. Schema
+and context (1.3.0) are the same. The client's default (`PROPOSAL_PROMPT_VERSION`) becomes `2026-12-22.1`; the texts of
+`2026-12-20.1` and `2026-12-18.1` are unchanged (tests keep their digests) for clients already distributed. As for D2
+above, the Worker change ships with the client change in one pull request and nothing is deployed before the merge; after
+it, deploy the Worker from `main` first and restart the release workflows (steps 1 and 2 above). Until then an operator
+can set `CYTELLECT_PROPOSAL_PROMPT_VERSION=2026-12-20.1`. The new text has not been evaluated on public cases: that is a
+paid evaluation and needs the owner's permission.
+
 §13.14 of the [fast-intuitive analysis plan](drafts/fast-intuitive-analysis/plan.md) adds discussion prompt
 `2026-12-21.1` with the same context (`result-discussion/1.2.0`): the public demo's five points, 1–2 interpretations,
 1 limitation or alternative explanation and 1–2 further checks, and the Worker's correction asks for those counts. The

@@ -32,15 +32,17 @@ export type PairPlacement="side"|"below"|"none";
  * drawn at the same magnification, and each shows its whole field at its own aspect ratio (nothing is
  * cropped on opening). With measurements shown, each field's table keeps at least PAIR_TABLE beside or
  * below its image, whichever leaves the images larger; the table takes the rest of the pane. On a narrow
- * screen (`stacked`) the panes scroll, so the images take the pane width and the table follows below. */
-export function pairPaneLayout(images:Array<{width:number;height:number}|undefined>,pane:{width:number;height:number},tables:boolean,stacked=false):{placement:PairPlacement;scale:number}{
+ * screen (`stacked`) the panes scroll, so the images take the pane width and the table follows below. `rows` is the rows a
+ * table below keeps: the workspace keeps fewer than the recorded demo, so both images are larger and every column of the
+ * table shows (genellect/cytellect#337); the other rows scroll. */
+export function pairPaneLayout(images:Array<{width:number;height:number}|undefined>,pane:{width:number;height:number},tables:boolean,stacked=false,rows=PAIR_TABLE.rows):{placement:PairPlacement;scale:number}{
   const sized=images.filter((value):value is {width:number;height:number}=>!!value&&value.width>0&&value.height>0);
   if(!sized.length)return {placement:tables?"below":"none",scale:0};
   const widest=Math.max(...sized.map(value=>value.width)),tallest=Math.max(...sized.map(value=>value.height));
   const scale=(width:number,height:number)=>Math.max(0,Math.min(width/widest,height/tallest));
   if(stacked)return {placement:tables?"below":"none",scale:Math.max(0,pane.width/widest)};
   if(!tables)return {placement:"none",scale:scale(pane.width,pane.height)};
-  const below=scale(pane.width,pane.height-(PAIR_TABLE.head+PAIR_TABLE.rows*PAIR_TABLE.row));
+  const below=scale(pane.width,pane.height-(PAIR_TABLE.head+rows*PAIR_TABLE.row));
   const side=scale(pane.width-PAIR_TABLE.sideWidth,pane.height);
   return side>below?{placement:"side",scale:side}:{placement:"below",scale:below};
 }
