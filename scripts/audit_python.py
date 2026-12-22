@@ -4,7 +4,7 @@ An advisory without a fixed release stops every release, also when the vulnerabl
 here. The owner can except one such advisory for a time. An exception applies only while all of this holds:
 
 - uv.lock still has the exact version it was judged on;
-- today is not past its last day (``expires``, UTC);
+- today is not past its last day (``expires``, UTC), which is at most 31 days away;
 - the feature named in ``unused`` appears in no Python file of this repository or of an installed package
   other than the excepted one.
 
@@ -30,7 +30,9 @@ from check_dependency_cooldown import ADVISORY, normalize_pypi
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "scripts/dependency-audit-exceptions.json"
 FIELDS = {"package", "version", "advisory", "unused", "expires", "reason"}
-SOURCES = ("packages", "services", "scripts", "engines", "infra")
+SOURCES = ("packages", "services", "scripts", "engines", "infra", "packaging")
+# An exception is judged again at least this often.
+LONGEST = dt.timedelta(days=31)
 # This file may name a feature it looks for.
 SELF = {"scripts/audit_python.py"}
 
@@ -74,6 +76,8 @@ def users(root: Path, name: str, package: str) -> list[str]:
     for distribution in importlib.metadata.distributions():
         if normalize_pypi(distribution.metadata["Name"] or "") == normalize_pypi(package):
             continue
+        if distribution.files is None:
+            found.append(f"{distribution.metadata['Name']}: unknown (no file list)")
         for file in distribution.files or []:
             if file.suffix == ".py":
                 path = Path(str(distribution.locate_file(file)))
@@ -87,10 +91,12 @@ def refusal(root: Path, entry: dict[str, str], today: dt.date) -> str | None:
     versions = locked(root, entry["package"])
     if versions != {entry["version"]}:
         return f"uv.lock has {', '.join(sorted(versions)) or 'no such package'}, not {entry['version']}; remove the exception"
+    if dt.date.fromisoformat(entry["expires"]) - today > LONGEST:
+        return f"{entry['expires']} is more than {LONGEST.days} days away"
     if today > dt.date.fromisoformat(entry["expires"]):
         return f"it expired after {entry['expires']}; update {entry['package']} or ask the owner again"
     if found := users(root, entry["unused"], entry["package"]):
-        return f"{entry['unused']} is used in {', '.join(found[:5])}"
+        return f"{entry['unused']} is, or may be, used in {', '.join(found[:5])}"
     return None
 
 

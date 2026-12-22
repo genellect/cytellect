@@ -1,6 +1,7 @@
 """An advisory is left out of pip-audit only while its exception still holds (scripts/audit_python.py)."""
 import datetime as dt
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -71,6 +72,22 @@ def test_it_stops_applying_once_another_installed_package_uses_the_feature(repo,
     assert ignored(repo) == ["--ignore-vuln", "CVE-2026-137940"]
     monkeypatch.setattr(audit.importlib.metadata, "distributions", lambda: [distribution("other")])
     assert ignored(repo) == []
+
+
+def test_a_package_without_a_file_list_may_use_the_feature(repo, monkeypatch):
+    unknown = SimpleNamespace(metadata={"Name": "other"}, files=None)
+    monkeypatch.setattr(audit.importlib.metadata, "distributions", lambda: [unknown])
+    assert ignored(repo) == []
+
+
+def test_the_last_day_is_at_most_31_days_away(repo):
+    assert ignored(repo, dt.date(2026, 12, 22)) == ["--ignore-vuln", "CVE-2026-137940"]
+    assert ignored(repo, dt.date(2026, 12, 21)) == []
+
+
+def test_every_folder_with_shipped_python_is_searched():
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "*.py"], capture_output=True, text=True, check=True).stdout.split()
+    assert {path.split("/")[0] for path in tracked} - {"tests"} <= set(audit.SOURCES)
 
 
 @pytest.mark.parametrize("change", [{"advisory": "*"}, {"unused": "PIL.*"}, {"unused": "x"}, {"expires": "later"}, {"reason": " "}],
