@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "exceptions": [
+    {
+      "package": "pillow",
+      "version": "13.0.0",
+      "advisory": "CVE-2026-137940",
+      "unused": "ImageMath",
+      "expires": "2027-01-22",
+      "reason": "ImageMath の整数の割り算だけにある停止（GHSA-rr9w-vmjp-9cg9、中）。修正版が未公開で、Cytellect も依存パッケージも ImageMath を使わない"
+    }
+  ]
+}

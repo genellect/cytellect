@@ -346,7 +346,7 @@ def audit(args: argparse.Namespace) -> None:
     cache = out / "security-tools"
     run(("uv", "run", "python", "scripts/sbom.py", "--output", str(out / "dependency-inventory.json"),
          "--web-notices", str(out / "THIRD_PARTY_WEB_NOTICES.txt")))
-    run(("uv", "run", "pip-audit", "--local", "--format", "cyclonedx-json", "--output", str(out / "python.cdx.json")))
+    run(("uv", "run", "python", "scripts/audit_python.py", "--local", "--format", "cyclonedx-json", "--output", str(out / "python.cdx.json")))
     run(("pnpm", "audit", "--prod", "--audit-level", "high"))
     run(("uv", "run", "python", "scripts/scan_secrets.py", "--repo", ".", "--cache-dir", str(cache),
          "--output", str(out / "secrets.json")))
