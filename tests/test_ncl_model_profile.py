@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -99,3 +100,29 @@ def test_gpu_cpu_and_provisioning_share_checkpoint_identities():
     docker = (ROOT / "infra/Dockerfile.cellpose-gpu").read_text()
     assert "--all-models" in docker
     assert "COPY --from=baseline /app/engines/cellpose /app/engines/cellpose/baseline" in docker
+    # The nucleolar checkpoints' repository is private: the image build takes every one of them from a
+    # published image pinned by digest, and never from a tag that could move.
+    assert re.search(r"^FROM ghcr\.io/genellect/cytellect-cellpose-gpu@sha256:[0-9a-f]{64} AS models$", docker, re.M)
+    seeded = next(line for line in docker.splitlines() if line.startswith("COPY --from=models "))
+    assert seeded.split()[-1] == "/opt/cellpose-models/"
+    assert set(seeded.split()[2:-1]) == {f"/opt/cellpose-models/{model_id}" for model_id in manifests[1]["ncl_candidates"]}
+    assert docker.index(seeded) < docker.index("--all-models")
+
+
+def test_setup_takes_a_seeded_checkpoint_only_when_size_and_hash_match(monkeypatch, tmp_path):
+    """The image build relies on this: a checkpoint already in the cache is verified, not downloaded."""
+    setup = load_script(ROOT / "scripts/cellpose_setup.py")
+    data = b"registered checkpoint"
+    artifact = {"id": "ncl-r1-step0750", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                "url": "https://private.invalid/ncl-r1-step0750"}
+
+    def no_request(*args, **kwargs):
+        raise AssertionError("a seeded checkpoint must not be requested")
+
+    monkeypatch.setattr(setup.urllib.request, "urlopen", no_request)
+    (tmp_path / artifact["id"]).write_bytes(data)
+    assert setup.provision_model(tmp_path, artifact) == tmp_path / artifact["id"]
+    for wrong in (b"x" * len(data), data + b"x"):
+        (tmp_path / artifact["id"]).write_bytes(wrong)
+        with pytest.raises(RuntimeError, match="cellpose_cached_model_integrity_failed"):
+            setup.provision_model(tmp_path, artifact)

@@ -24,8 +24,12 @@ export interface ReviewField {
   kind?:"analysis"|"reference";referenceFor?:string|null;
   width: number;
   height: number;
-  /** Confirmed XY pixel size in µm, or null when the field has none (I04). */
+  /** XY pixel size in µm, or null when neither the file nor the researcher gives one (I04). */
   pixelSizeUm?: {x: number; y: number} | null;
+  /** Where the size comes from: the file, or the researcher's entry (also a size confirmed before 2026-12). */
+  pixelSizeSource?: "file" | "entered";
+  /** The acquisition date the file records, as it writes it. */
+  acquiredOn?: string | null;
   channels: ReviewChannel[];
   previews: Record<string, string>;
   previewDisplay?: Record<string, DisplayReceipt>;
@@ -77,8 +81,10 @@ export async function newestWorkspaceId(): Promise<string | undefined> {
 }
 
 /** `reuse`: data already shown for this workspace; a field's channel preview found there is kept
- * instead of fetched again (a field's image never changes; its results are always read again). */
-export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonly string[], options: {limit?: number; reuse?: ReviewData | null} = {}): Promise<ReviewData> {
+ * instead of fetched again (a field's image never changes). `read`: how a saved result is read (the workspace keeps
+ * the results it has read, since a revision's result never changes, #317 A4); by default it is read again. */
+export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonly string[], options: {limit?: number; reuse?: ReviewData | null;
+  read?: (revision: string, field: string, recipe?: Recipe) => Promise<SavedResult>} = {}): Promise<ReviewData> {
   await ensureSession();
   if (!workspaceId) {
     workspaceId = await newestWorkspaceId();
@@ -94,7 +100,8 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
   let links:import("./api-adapter").FieldLinks={version:0,entries:[]};
   try{links=await adapter.getFieldLinks(workspaceId);}catch{data.warnings!.push("補助画像の対応を取得できません。");}
   // Fields, their saved results and their channel previews load concurrently; the order of
-  // fields, channels and warnings stays the registered order. `limit` loads only the first fields.
+  // fields, channels and warnings stays the registered order (the workspace lists fields by group, run and name,
+  // orderedFields). `limit` loads only the first fields.
   const inputs = [...saved.fields.entries()].filter(([, input]) => !fieldIds || fieldIds.includes(input.id)).slice(0, options.limit);
   const loaded: Array<{field: ReviewField; channels: ReviewField["channels"]}> = [];
   async function loadField(index: number, input: (typeof saved.fields)[number]) {
@@ -110,7 +117,8 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
       const displayName = input.display_name;
       const field: ReviewField = {id: input.id, label: typeof displayName === "string" && displayName.trim() ? displayName : `視野 ${index + 1}`,
         metadata: input.metadata,kind:link?.kind??"analysis",referenceFor:link?.reference_for_field_id??null, width: input.image_info.shape[1], height: input.image_info.shape[0],
-        pixelSizeUm: input.image_info.calibration?.confirmed ? {x: input.image_info.calibration.pixel_size_x_um, y: input.image_info.calibration.pixel_size_y_um} : null,
+        pixelSizeUm: input.image_info.calibration ? {x: input.image_info.calibration.pixel_size_x_um, y: input.image_info.calibration.pixel_size_y_um} : null,
+        pixelSizeSource: input.image_info.calibration?.source === "file" ? "file" : "entered", acquiredOn: input.image_info.acquisition?.acquired_on ?? null,
         channels, previews: {}, previewDisplay: {}, results: {}};
       const entry = saved.selection.entries.find(value => value.field_id === input.id);
       if (entry?.exclusion_reason) field.exclusionReason = entry.exclusion_reason;
@@ -127,7 +135,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
         if (mapped && mapped !== id) return;
         if (revision.state !== "succeeded") {errors.push("採用した解析版が未完了です。"); return;}
         try {
-          field.results[target] = await adapter.readResult(id, input.id, revision.config.recipe);
+          field.results[target] = await (options.read ?? adapter.readResult)(id, input.id, revision.config.recipe);
           recipes[target] = revision.config.recipe;
         } catch {errors.push("採用した領域または測定値を読み込めません。");}
       });

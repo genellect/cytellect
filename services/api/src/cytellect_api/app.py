@@ -48,7 +48,20 @@ from .channel_assignments import register_channel_assignment_routes
 from .channel_gates import register_channel_gate_routes
 from .common_statistics import register_common_statistics_routes
 from .config import Settings, configure_private_tmp
-from .db import Store, digest, fields, invitations, jobs, revisions, sessions, tables, uid, workspaces
+from .db import (
+    DIRECT_JOBS_WAITING,
+    Store,
+    digest,
+    direct_jobs_waiting,
+    fields,
+    invitations,
+    jobs,
+    revisions,
+    sessions,
+    tables,
+    uid,
+    workspaces,
+)
 from .descriptive import register_descriptive_routes
 from .discussions import register_discussion_routes
 from .field_links import register_field_link_routes
@@ -192,10 +205,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             )
 
     def queue(conn, wid, rid, kind, payload):
-        count = conn.execute(
-            select(func.count()).select_from(jobs).where(jobs.c.state.in_(["queued", "running"]))
-        ).scalar_one()
-        if count >= 10:
+        # The steps of a workspace run are bounded on their own and do not hold statistics or figures back (#317 A1).
+        if direct_jobs_waiting(conn) >= DIRECT_JOBS_WAITING:
             raise HTTPException(429, "queue_full")
         jid = uid()
         conn.execute(
@@ -349,6 +360,18 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         with store.transaction() as c:
             touch(c, wid)
         return {"expires": store.workspace_view(store.one(workspaces, id=wid))["expires"]}
+
+    @api.post("/v1/workspaces/{wid}/engine/warm", status_code=204, response_class=Response)
+    def warm_engine(wid: str, who: Owner):
+        """Ask the worker to start this workspace's analysis engine before a run (#317, requirement SP-10).
+
+        Only records the request: a worker with two or more slots may start the engine on an idle slot; nothing is
+        read from the workspace and nothing is computed or saved. Without Fiji there is no engine to start.
+        """
+        workspace(wid, who)
+        if settings.fiji_executable:
+            store.request_engine_warm(wid)
+        return Response(status_code=204)
 
     @api.get("/v1/workspaces/{wid}/fields", response_model=list[FieldView])
     def list_fields(wid: str, who: Owner):
@@ -941,7 +964,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.post("/v1/workspaces/{wid}/tables", status_code=201)
     async def import_table(wid: str, who: Owner, file: UploadFile = File(...),
                            mode: Literal["experimental-unit", "descriptive"] = Form("experimental-unit")):
-        from cytellect_analysis.numerical_csv import parse_numeric_csv
+        from cytellect_analysis.numerical_csv import parse_numeric_csv, table_design
 
         workspace(wid, who)
         if settings.demo:
@@ -981,7 +1004,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             if folder.exists():
                 shutil.rmtree(folder)
             raise
-        return {"table_id": tid, "row_count": len(parsed["rows"]), "metadata": parsed["metadata"]}
+        return {"table_id": tid, "row_count": len(parsed["rows"]), "metadata": parsed["metadata"],
+                "design": table_design(parsed["rows"])}
 
     @api.get("/v1/workspaces/{wid}/tables")
     def list_tables(wid: str, who: Owner):
@@ -996,11 +1020,11 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         workspace(table["workspace_id"], who)
         if body.metric != "value" or body.mode != "experimental-unit":
             raise HTTPException(422, "numeric_tables_require_unit_value_analysis")
-        from cytellect_analysis.numerical_csv import REQUIRED
+        from cytellect_analysis.numerical_csv import comparison_columns
 
         data = read_json(store.safe_path("workspaces", table["workspace_id"], "tables", tid, "table.json"))
         if any(not isinstance(row.get(key), str) or not row[key].strip()
-               for row in data["rows"] for key in REQUIRED - {"value"}):
+               for row in data["rows"] for key in comparison_columns(body)):
             raise HTTPException(422, "numeric_csv_metadata_invalid")
         with store.transaction() as conn:
             jid = queue(conn, table["workspace_id"], tid, "table-statistics", body.model_dump())
@@ -1094,6 +1118,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             "figure.pdf": "application/pdf",
             "plot-data.csv": "text/csv",
             "comparisons.csv": "text/csv",
+            "differences.csv": "text/csv",
             "associations.csv": "text/csv",
             "omnibus.csv": "text/csv",
             "estimates.csv": "text/csv",

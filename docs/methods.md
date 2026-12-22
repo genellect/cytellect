@@ -10,7 +10,7 @@ Background b is the median of a confirmed background ROI. Export raw values and 
 
 Nucleus N, nucleolar union U, nucleoplasm P=N minus U. Measure N/U/P separately; cell-level U mean is pixel-weighted, with object measurements in a separate table. Native index is log2(mean(P-b)/mean(U-b)), defined only when both means are positive. Empty/invalid compartments produce explicit missing reasons.
 
-Measurement output protocol 1.1.1 adds explicit nucleoplasm area in original-image pixels and, only with a confirmed pixel size, square micrometres. Nucleus area equals nucleolar union area plus nucleoplasm area. The compatibility recipe also reports these original-coordinate areas while retaining its separate historical intensity measurement grid. A GFP-only recipe reports both NCL compartment areas as missing, not zero; intensity formulas are unchanged.
+Measurement output protocol 1.1.1 adds explicit nucleoplasm area in original-image pixels and, only with a known pixel size, square micrometres. Nucleus area equals nucleolar union area plus nucleoplasm area. The compatibility recipe also reports these original-coordinate areas while retaining its separate historical intensity measurement grid. A GFP-only recipe reports both NCL compartment areas as missing, not zero; intensity formulas are unchanged.
 
 Per-nucleus nucleolar states retain detector evidence: `candidate`, `no_candidate`, or `indeterminate`. An empty mask without recorded detector evidence is `unclassified`. Editing a nucleus sets affected parents to `review_required`; unchanged parents keep their prior states. Explicit manual nucleolar edits yield `candidate` or `no_candidate`. The compatibility recipe retains `legacy_candidate`/`none_after_edit`, and GFP-only analysis uses `not_measured_recipe`. These states accompany the masks in provenance and reproducible measurement exports; an empty mask alone never proves a failed or negative detection.
 
@@ -576,7 +576,9 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Field-summary selection (`source: "field-summary"`) | 1.0.0 | Comparisons and per-field descriptions: `nucleus_count`, `nucleus_density_per_mm2` (`field_summary_source.py`). Positivity metrics refused (`field_summary_positivity_not_connected`) | New source; existing sources unchanged |
 | Compartment-summary selection | 1.1.0 | Comparisons and per-field descriptions (`compartment_observations.py`; eccentricity from the adopted masks, `nucleolar_shape.py`) | 1.0.0 requests (with or without `version`) and results unchanged |
 | Nucleus table | `nucleus-table/1.0.0` | Read-only `GET /v1/revisions/{rid}/nucleus-table` and its CSV/JSON ZIP, shown beside the adopted nuclei | New endpoint; saved measurements, masks and results unchanged |
-| Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.0.0 comparisons with one contrast | Absent from historical requests and results |
+| Common-statistics comparison; association | 2.1.0; 1.2.0 | `acquisition_review.basis: "file-records"`, `design.runs`; no confirmations ([Acquisition records](#acquisition-records-100)) | 2.0.0, 1.0.0 and 1.1.0 requests and results unchanged and still accepted |
+| Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots |
+| Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
 | Region comparison 1.0.0, common statistics 2.0.0, statistics 1.2.3, figure policies | unchanged | Implemented | Replayed with their original definitions |
 
@@ -602,18 +604,18 @@ their historical output for previously supported selections.
 
 ### Experiment design 1.0.0
 
-A design records what the researcher declared: `layout` (`single`: one group
+A design records what the researcher chose: `layout` (`single`: one group
 described; `pair`: two groups compared), the groups (1 or 2), the control group
-(required before a pair comparison), the independent runs, each field's group,
-run and optional sample (coverslip or well), whether the researcher confirmed
-that the runs were performed independently, and whether the researcher stated that the acquisition and pixel
-settings are comparable between the groups: the same settings, or, for areas in µm², a calibrated pixel size
-(`acquisition_confirmed`, added 2026-11-21 by owner
-decision 11 of genellect/cytellect#257). The acquisition statement is additive: it is written only while
-it is stated, so a design saved before it keeps its bytes and its hash, and reads as not stated. Group, run and sample labels are at
+(optional: without one the groups keep their order), the runs, each field's group,
+run and optional sample (coverslip or well), and how the cells of the runs were prepared (`run_preparation`,
+added 2026-12-22 for genellect/cytellect#337): `separate`, `shared` (the runs divided the same cells) or `unknown`.
+`independence_confirmed` stays the answer earlier versions read: it is true exactly for `separate`, and a design saved
+with it true and no `run_preparation` reads as `separate`. `run_preparation` and the acquisition statement of 2026-11-21
+(`acquisition_confirmed`, no longer written or needed) are additive: a design saved before them keeps its bytes and its
+hash. Group, run and sample labels are at
 most 24 characters, without leading or trailing spaces, control characters or the
-separator `·`. Dates are ISO `YYYY-MM-DD`. Nothing is inferred from file names,
-folders, dates or plate labels.
+separator `·`. Dates are ISO `YYYY-MM-DD`. The workspace fills runs and groups from folder names and says so;
+how the runs were prepared is never read from file names, folders, dates or plate labels.
 
 Derived per-field metadata (`experiment_design.field_metadata`), used unchanged by
 the existing ledgers and the field → sample → unit aggregation (S02):
@@ -625,22 +627,45 @@ the existing ledgers and the field → sample → unit aggregation (S02):
 - pair = run label for `pair` designs, otherwise none;
 - acquisition date = the field's own imaging date, else the run's, else unknown.
 
-`experiment_design.readiness` lists issues to resolve before inference: unassigned
-or unknown fields, no runs, no control, a run missing a group, fields without an
-imaging date (needed for intensity comparisons, not for areas or counts), the
-acquisition statement not made (needed for every comparison and association), and
-unconfirmed independence. Descriptions never wait for these issues (S09). The default pair
-comparison is paired by run with contrast `[treatment, control]`, so the reported
-effect is treatment − control. The design is confirmed where it is declared (S10): since
-owner decision 11 (2026-11-21) the workspace builds a comparison's `acquisition_review`,
-`spatial_sampling_confirmed` and the inference flag from the design's acquisition and
-independence statements, its regions and fields from the adoption in 画像, and
-`missingness_confirmed` from the saved missingness policies, whose missing values the
-result's n breakdown lists; it asks for no separate confirmation in 統計. A workspace
-registered without a design has no place to declare them, so it keeps one confirmation in 統計 for its typed
-groups, units and acquisition (owner decision on genellect/cytellect#273, 2026-11-21). The acquisition statement
-is sent as `acquisition_review.basis` `calibrated-area` for areas in µm² and `same-settings` otherwise, the two
-cases the API accepts.
+`experiment_design.readiness` lists what keeps fields out of a comparison: unassigned
+or unknown fields, no runs, a run missing a group and no control. Descriptions never wait for these issues (S09), and
+nothing about dates, acquisition or the runs' preparation is listed: the first two are read from the files and the third
+is chosen beside the p value. The default pair comparison is paired by run with contrast `[treatment, control]`, so the
+reported effect is treatment − control.
+
+### Acquisition records 1.0.0
+
+`acquisition-record/1.0.0` (genellect/cytellect#337, 2026-12-22) reads what a microscope wrote into an OME file: per
+channel the exposure, gain, binning and detector, per field the objective's numerical aperture and magnification, and
+the acquisition date as written, without a time-zone conversion. A value the file does not hold stays missing; nothing is
+filled in, and a date never decides whether runs are separate (E-05). Fields registered before it are read from their
+stored files once. The record and the pixel size are not part of an image's identity: masks, measurements and hashes
+stay as they are.
+
+A comparison request 2.1.0 (association 1.2.0) names this reading (`acquisition_review: {"basis": "file-records"}`) and
+how the runs were prepared (`design.runs`: `separate`, `shared`, `unknown`, `not_stated`), and carries no confirmation.
+The fields it uses are compared:
+
+| State | Meaning | Result |
+|---|---|---|
+| `same` | Every field records the settings, exposure included, and they agree within 1% (cameras write 999.992 ms for 1 s) | As requested |
+| `different` | A recorded setting differs | Intensity: the test is withheld and the item, its values and fields are named |
+| `partial`, `absent` | Some or all fields lack a record | As requested, with the missing record named |
+
+For intensities the test is also withheld when two compared groups share no acquisition day, or, for paired runs, when
+the groups of a run share none: the treatment and the day cannot be told apart. Pixel counts and integrated intensities
+withhold it when the pixel sizes differ by more than 0.1%. Areas in µm², shapes and counts read no stain and never wait
+for the settings. A withheld test is calculated as a description (`test: "none"`, association `method: "none"`) and the
+saved result lists the reasons in `acquisition.test_withheld`. A request for a test with `runs` other than `separate`
+is refused (`region_comparison_independent_runs_required`). Two cases still have no comparable value and are refused: µm²
+without a pixel size, and images stored with different sample types. Agreement of the records says only that: a stain,
+a lamp or a detector can differ without being recorded.
+
+**Pixel size.** A size the file records is used as it is (`calibration.source: "file"`), and can be entered or changed for
+one field or all (`source: "entered"`) before or after the measurement. An area in µm² is the saved pixel count times the
+pixel's area, so nothing is measured again: only the areas in µm² change. A saved result keeps the size it was calculated
+with, and a new calculation uses the current one. Requests 1.0.0, 1.1.0 and 2.0.0 and their saved results keep their
+statements, meaning and bytes.
 
 ### Experiment design 1.1.0: declared strata (2026-11-09)
 
@@ -747,7 +772,7 @@ selected nuclear region set (`field_summary.field_summary_values`):
   image border; `border_count` reports how many touch it. A measured field with no
   regions is an observed zero, not a missing value.
 - `nucleus_density_per_mm2`: `nucleus_count / (rows × columns × s² × 10⁻⁶)` with
-  the confirmed square pixel size `s` in µm; missing (`calibration_unknown`)
+  the square pixel size `s` in µm; missing (`calibration_unknown`)
   without calibration.
 - `positive_count` and `positive_fraction`: nuclei classified positive by the
   recorded nucleus gate on the judged channel: `gfp-gate/2.0.0` negative-control or
@@ -825,7 +850,8 @@ or another source is refused (`nuclear_features_nuclei_only`). Nucleolar shape p
 recomputed when statistics run from each field's adopted, hash-checked labels and bound to the measured nuclei by
 region identity and pixel area; nothing is stored in the measurement table.
 
-- Shape (region selection metrics `solidity`, `axis_ratio`, `eccentricity`; any measurement mode; no channel):
+- Shape (region selection metrics `solidity`, `axis_ratio`, `eccentricity` and, from 2026-12-21, `circularity` (see
+  Circularity below); any measurement mode; no channel):
   solidity = pixel area / convex-hull pixel area; axis ratio = major / minor axis of the ellipse with the nucleus's
   second moments; eccentricity = `sqrt(1 − λmin/λmax)` of its pixel-centre covariance (scikit-image `regionprops`).
   A nucleus touching the image border (`touches_border`), below 96 px (`below_minimum_area`; set from the
@@ -845,6 +871,32 @@ region identity and pixel area; nothing is stored in the measurement table.
   treatment conditions, mainly through saturated NPM1 and border-touching nuclei. Region selections and
   `require_region_metric` refuse `cv_corrected` and `positive_area_fraction`.
 
+### Circularity (2026-12-21)
+
+Researchers read roundness as circularity, so the nucleus and its nucleoli have one (`shape_circularity.py`):
+`4π·A / P²`, clipped to 1 (1 = circle; smaller = elongated or a more complex outline). `A` is the object's pixel
+count. `P` is the length of its outer outline traced at sub-pixel precision (marching squares at the half level of the
+binary mask) and smoothed along the outline by a Gaussian whose standard deviation is 0.1 of the object's equivalent
+radius `sqrt(A/π)`, so the definition is the same at any pixel size. Pixel values are never read.
+
+- Nuclear `circularity` is a nuclear-features shape metric (statistics, nuclei only), with the same exclusions as the
+  other shapes: border-touching, below 96 px or degenerate nuclei have no value and keep their reason. It is compared
+  as a difference. The protocol label stays `nuclear-features/1.0.0` so that saved records remain readable.
+- `nucleolar_circularity` (compartment-summary selection 1.1.0, as eccentricity, and the nucleus table) is the
+  area-weighted mean over the nucleus's adopted nucleoli of 64 px or more. A nucleus whose nucleoli are all smaller has
+  no value (`nucleoli_below_minimum_area`); it is never zero. The nucleus table carries it (with its reason) in the
+  tables computed since; tables saved before have no such field and show no column.
+- Why this perimeter (checked on the public nucleus and nucleolus masks of the demo seed, DS6a and JUMP, 4,125 nuclei
+  and 969 nucleoli; keep every second pixel and compare, 90th percentile of |Δ| by area bin): the pixel-edge
+  perimeter (scikit-image `perimeter` / `perimeter_crofton`) gave 0.03–0.07 for nuclei of 96–1,536 px but 0.16–0.17
+  for larger nuclei, whose outline staircase lengthens the perimeter; the smoothed outline gave 0.07 (96–384 px),
+  0.034 (384–1,536 px) and 0.009 or less (larger). For nucleoli it gave 0.49 (16–32 px), 0.20 (32–64 px) and 0.05–0.10
+  (64 px or more), so nucleoli below 64 px are left out. A smoothing fixed in pixels instead (1 or 2 px) changed with the
+  resolution (up to 0.13 for nuclei). The check is a digitisation check on masks, not a re-detection at another
+  resolution; nucleolar shape per nucleolus did not pass the re-detection check of
+  [the public validation](public-nucleolar-shape-validation.md), so nucleolar circularity, like eccentricity, is read as
+  a per-nucleus summary.
+
 ### Primary outcome declaration 1.0.0 (2026-11-21)
 
 The analysis spec may hold `primary_outcome` (metric, region set, channel) declared before results are read
@@ -856,10 +908,19 @@ only when it is the declared measure and `calculated_at > declared_at`; a result
 measure, is exploratory. When any result of the declared measure was calculated at or before `declared_at` (or has no
 recorded time), the declaration came after that result was seen, and every result of that measure is exploratory,
 also one calculated again after the declaration. Nothing is marked without a declaration. The declaration changes no value or test.
-It also changes no detection or measurement: a workspace run's candidates are adopted, reused by a later run, and
-recovered after a reload (`spec_current` in the run list) when the saved spec agrees with the run's snapshot in content
-apart from `primary_outcome`. A difference in any other item of the spec refuses them (`analysis_spec_changed`), as
-before; content decides, not the spec version.
+It also changes no detection or measurement: a workspace run's candidates are adopted and recovered after a reload
+(`spec_current` in the run list) when the saved spec agrees with the run's snapshot in content apart from
+`primary_outcome`. A difference in any other item of the spec refuses them (`analysis_spec_changed`), as before; content
+decides, not the spec version. (2026-12-21, plan §13.14 of fast and intuitive analysis) A later run reuses one step of an
+earlier run when that step finished and its own request is the same: the recipe with its parent revisions, the measurement
+policy, the backgrounds and the field's channel assignments, under the same selection snapshot. A step
+finished in a run that later failed or was cancelled counts. When only the channel assignments changed since, the step
+keeps the mask and measures it again; the new revision records what changed (`channel_annotation_edit`, and
+`calibration_edit` when the field's pixel size had changed too, with the operations `channel_annotation` and
+`calibration` in the provenance history). A changed pixel size alone measures nothing again: the areas in µm² are read
+with the field's current size (Acquisition records). Items of
+the spec the step does not read (such as the nucleolar settings, for a nuclear step) no longer prevent the reuse, since
+the step's result would be the same.
 
 ### Nucleus table 1.0.0 (2026-11-09)
 
@@ -964,8 +1025,8 @@ metric's scale (`group_comparison_contracts.metric_scale`) decides what is shown
 - Rank tests (Mann–Whitney U, Wilcoxon): no difference or ratio interval
   (`rank_test`); the result keeps the existing rank effect sizes, and paired
   designs list the per-run values and differences descriptively.
-- Descriptive comparison (`test: "none"`, used while the researcher has not confirmed
-  that the runs are independent, requirements E-05): no difference, ratio or interval
+- Descriptive comparison (`test: "none"`, used unless the researcher chose that the runs
+  were prepared separately, requirements E-05, or when the files' records withhold the test): no difference, ratio or interval
   (`inference_not_requested`); group summaries keep n, mean and SD without an interval;
   paired designs list each run's values and difference. No test or p value exists.
 - Any non-positive unit value → ratio missing (`nonpositive_values`).

@@ -24,7 +24,20 @@ PROPOSAL_PROTOCOL = "1.1.0"
 # covers (`scope`), the items to confirm (`choices`) and run and group suggestions (`assignments`), and reads context
 # 1.3.0. The service keeps answering 2026-11-19.1 (the figure presentation, publication figures plan.md FM-01) and the
 # earlier versions of installed clients.
-PROPOSAL_PROMPT_VERSION = "2026-11-26.1"
+# 2026-12-18.1 (genellect/cytellect#317 B3, B4) keeps that schema and context and asks for the conclusion first (the
+# first paragraph of the answer, in one or two sentences) and for a run proposal when the message asks to measure.
+# The service must accept it before clients send it (docs/proposal-deployment.md); clients already distributed keep
+# sending 2026-11-26.1, which the service still answers with its own text.
+# 2026-12-20.1 (docs/drafts/fast-intuitive-analysis/plan.md §13.4 D2) keeps that schema and context and adds one rule:
+# the control group and the two declarations (independent runs, comparable acquisition) belong to the workspace's
+# confirmation, and the model never asks about them. Clients already distributed keep sending 2026-12-18.1.
+# 2026-12-22.1 (genellect/cytellect#337) keeps that schema and context for a workspace without confirmations: it knows
+# what the screen reads from the files and asks beside the p value, and never asks about it. Clients already distributed
+# keep sending 2026-12-20.1.
+PROPOSAL_PROMPT_VERSION = "2026-12-22.1"
+CONFIRMATION_PROMPT_VERSION = "2026-12-20.1"
+CONCLUSION_PROMPT_VERSION = "2026-12-18.1"
+INTENT_PROMPT_VERSION = "2026-11-26.1"
 FIGURE_PROMPT_VERSION = "2026-11-19.1"
 # Context 1.2.0 (docs/drafts/llm-assistant/plan.md) adds the researcher's channel labels, field names and
 # metadata; installed clients up to 0.1.0-local.23 send 1.1.0. Context 1.3.0 (#284 W7) adds, per field, an opaque
@@ -32,7 +45,7 @@ FIGURE_PROMPT_VERSION = "2026-11-19.1"
 # group names; only the prompt that reads it (INTENT_PROMPT_VERSIONS) is sent it.
 PROPOSAL_CONTEXT_PROTOCOL = "1.3.0"
 LEGACY_CONTEXT_PROTOCOL = "1.2.0"
-INTENT_PROMPT_VERSIONS = frozenset({PROPOSAL_PROMPT_VERSION})
+INTENT_PROMPT_VERSIONS = frozenset({PROPOSAL_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION})
 
 
 def context_protocol(prompt_version: str) -> str:

@@ -22,6 +22,8 @@ async function savedWorkspace(context:BrowserContext,page:Page,failed=false,expe
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added and on AI send: 204 without a body, as the API answers.
+    if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path))return route.fulfill({status:204,headers});
     const body=method==="POST"||method==="PUT"?req.postDataJSON()||{}:{};
     if(method!=="GET")writes.push({path,body});
     if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
@@ -30,6 +32,7 @@ async function savedWorkspace(context:BrowserContext,page:Page,failed=false,expe
     if(path.endsWith("/region-fields"))return json(fields);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:fieldIds,groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if(path.endsWith("/analysis-spec")){if(method==="PUT"){expect(body.version).toBe(spec.version);spec={version:spec.version+1,spec:body.spec};}return json(spec);}
     if(path.endsWith("/selection")){if(method==="POST"){if(body.version!==selection.version)return json({detail:"workspace_selection_changed"},409);selection={...body,version:selection.version+1,entries:body.entries.map((entry:WorkspaceSelection["entries"][number])=>({...entry,target_revisions:entry.revision_id?{nuclei:entry.revision_id}:entry.target_revisions}))};}return json(selection);}
     if(path.endsWith("/revisions"))return json(revisions());
@@ -40,10 +43,14 @@ async function savedWorkspace(context:BrowserContext,page:Page,failed=false,expe
     if(path.endsWith("/region-cohorts")){cohort=body;return json({job_id:"cohortjob",revision_id:"cohort"},202);}
     if(path.endsWith("/review"))return json({});
     if(path.endsWith("/common-statistics")){if(method==="POST"){statistics=body;return json({job_id:"stats"},202);}return json({revision_id:"cohort",source_kind:"region-2d",analysis_kind:"region-comparison",region_comparison_version:"2.0.0",spec:statistics,comparisons:[],counts:[],warnings:[],source_fields:[],figure:{source_files:[]}});}
-    if(path.endsWith("/region-measurements")){const rid=path.split("/")[3],fid=rid==="r2"?"f2":"f1",ids=rid==="edited"?[2]:[1,2];return json({revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:ids.map(region_id=>({region_id,channel_id:"c1",area_px:region_id*10,area_um2:null,mean:30,median:29,integrated:300}))}}});}
+    // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
+    const measured=(path:string)=>{const rid=path.split("/")[3],fid=rid==="r2"?"f2":"f1",ids=rid==="edited"?[2]:[1,2];return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:ids.map(region_id=>({region_id,channel_id:"c1",area_px:region_id*10,area_um2:null,mean:30,median:29,integrated:300}))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:(rid==="edited"?[2]:[1,2]).map(id=>({id,points:id===1?[[3,3],[12,3],[12,12],[3,12]]:[[18,18],[28,18],[28,28],[18,28]]})),metadata:{mask_revision_id:`mask-${rid}`}};};
+    if(path.endsWith("/region-result")){const base=path.replace(/\/region-result$/,""),rid=base.split("/")[3],config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined=revisions().find(value=>value.id===rid)?.config;
+      return json({report:measured(`${base}/region-measurements`),masks:outlined(`${base}/region-masks`),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
+    if(path.endsWith("/region-measurements"))return json(measured(path));
     // Adopted nuclei open on their nucleus table (MV-07).
     if(path.endsWith("/nucleus-table")){const rid=path.split("/")[3];return json(nucleusTableFixture({fieldId:new URL(req.url()).searchParams.get("field_id")??"f1",revision:rid,channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}],nuclei:rid==="edited"?[2]:[1,2]}));}
-    if(path.endsWith("/region-masks")){const rid=path.split("/")[3];return json({regions:(rid==="edited"?[2]:[1,2]).map(id=>({id,points:id===1?[[3,3],[12,3],[12,12],[3,12]]:[[18,18],[28,18],[28,28],[18,28]]})),metadata:{mask_revision_id:`mask-${rid}`}});}
+    if(path.endsWith("/region-masks"))return json(outlined(path));
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#869fff"/></svg>'});
     const record=revisions().find(value=>path.endsWith(`/revisions/${value.id}`));if(record)return json(record);
     // A comparison saved without a workspace selection (#284 W1: the n breakdown reads it when present).
@@ -105,7 +112,7 @@ test("failed saved entries remain visible until explicitly excluded from compari
   await remaining.click();
   await expect(navigation.getByRole("button",{name:"画像",exact:true})).toHaveAttribute("aria-current","page");
   for(const number of [3,4]){
-    const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`${number} 視野 ${number}`});
+    const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`視野 ${number}`});
     await listed.click();await expect(listed).toHaveAttribute("aria-pressed","true");
     await page.getByRole("button",{name:"この視野を除外",exact:true}).click();
     await expect.poll(()=>fixture.selection().entries[number-1].exclusion_reason).toBe("利用者が解析対象から除外");
@@ -119,11 +126,11 @@ test("failed saved entries remain visible until explicitly excluded from compari
   await expect.poll(()=>fixture.cohort()).not.toBeNull();
   expect(fixture.cohort()).toMatchObject({sources:[{field_id:"f1",revision_id:"r1"},{field_id:"f2",revision_id:"r2"}],workspace_selection:{entries:fixture.selection().entries}});
   await expect.poll(()=>fixture.statistics()?.test).toBe("none");
-  expect(fixture.statistics()).toMatchObject({acquisition_review:{confirmed:true,spatial_sampling_confirmed:true},missingness_confirmed:true});
+  expect(fixture.statistics()).toMatchObject({version:"2.1.0",design:{runs:"not_stated"},acquisition_review:{basis:"file-records"}});
   expect(fixture.unexpected).toEqual([]);
 });
 
-test("without a declared design, the typed groups and units are confirmed in 統計 and tested as before (owner decision on #273)",async({page,context})=>{
+test("without a design, the typed groups and runs are compared at once, and one run in each group is said to give no p value (#337)",async({page,context})=>{
   const fixture=await savedWorkspace(context,page,true);await page.goto("/workspace?id=w");
   const navigation=page.getByRole("navigation",{name:"作業の切替"});
   await navigation.getByRole("button",{name:"統計",exact:true}).click();
@@ -135,31 +142,74 @@ test("without a declared design, the typed groups and units are confirmed in 統
   await expect(panel.getByRole("button",{name:"計算",exact:true})).toHaveCount(0);
   await navigation.getByRole("button",{name:"画像",exact:true}).click();
   for(const number of [3,4]){
-    const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`${number} 視野 ${number}`});
+    const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`視野 ${number}`});
     await listed.click();await expect(listed).toHaveAttribute("aria-pressed","true");
     await page.getByRole("button",{name:"この視野を除外",exact:true}).click();
     await expect.poll(()=>fixture.selection().entries[number-1].exclusion_reason).toBe("利用者が解析対象から除外");
   }
-  await page.reload();await expect(page.getByRole("button",{name:"領域 1",exact:true})).toBeVisible();await navigation.getByRole("button",{name:"統計",exact:true}).click();
+  // The measure chosen in 統計 is the one the image shows (#317 B6): once it is saved, a region's name carries its value
+  // (「領域 1 · 核の面積（px²）：144」). It is saved at once when nothing else runs, otherwise with the next save, so either
+  // name means the field's regions are drawn again after the reload.
+  await page.reload();await expect(page.getByRole("button",{name:/^領域 1(?: · .+)?$/})).toBeVisible();await navigation.getByRole("button",{name:"統計",exact:true}).click();
   await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toHaveCount(0);
   await panel.getByRole("combobox",{name:"解析",exact:true}).selectOption("comparison");
   await page.getByRole("complementary",{name:"解析対象"}).getByRole("combobox",{name:"指標",exact:true}).selectOption("area_px");
-  await panel.getByLabel("独立実験単位",{exact:true}).fill("Transport independent units");
-  for(let i=0;i<2;i++)for(const key of ["condition","sample","experimental_unit"])await panel.locator(`input[aria-label$=" ${key}"]`).nth(i).fill(`${key}-${i}`);
-  await panel.getByLabel("condition-0 / condition-1",{exact:true}).check();
-  // The regions and fields are those adopted in 画像 (decision 11); the typed design keeps its one confirmation here,
-  // and nothing earlier is pointed to. Until it is ticked nothing is calculated.
-  await expect(panel.getByRole("checkbox",{name:"測定領域と採用する視野を確認済み"})).toHaveCount(0);
+  for(let i=0;i<2;i++)for(const key of ["condition","experimental_unit"])await panel.locator(`input[aria-label$=" ${key}"]`).nth(i).fill(`${key}-${i}`);
+  // The regions and fields are those adopted in 画像 (decision 11); nothing is ticked and nothing earlier is pointed to.
+  await expect(panel.getByRole("checkbox",{name:/確認/})).toHaveCount(0);
   await expect(panel.getByRole("button",{name:/^(画像|実験)：/})).toHaveCount(0);
-  await expect(panel.getByRole("button",{name:"計算",exact:true})).toBeDisabled();
-  expect(fixture.cohort()).toBeNull();
-  await panel.getByLabel("独立実験単位、撮影・画素条件、採否と欠測の扱いを確認済み",{exact:true}).check();
-  // Ticked, the comparison is described at once (D-5) and 計算 tests it with the typed independent units.
-  await expect.poll(()=>fixture.cohort()).not.toBeNull();
+  await panel.getByLabel("condition-0 / condition-1",{exact:true}).check();
+  // The groups are described at once; a p value needs the one choice only the researcher can make (E-05).
   await expect.poll(()=>fixture.statistics()?.test).toBe("none");
-  await panel.getByRole("button",{name:"計算",exact:true}).click();
-  await expect.poll(()=>fixture.statistics()?.test).toBe("welch-t");
-  expect(fixture.statistics()).toMatchObject({design:{kind:"independent",confirmed:true,unit_definition:"Transport independent units"},acquisition_review:{confirmed:true,spatial_sampling_confirmed:true},missingness_confirmed:true});
+  expect(fixture.statistics()).toMatchObject({version:"2.1.0",design:{kind:"independent",runs:"not_stated",unit_definition:"実験回"},acquisition_review:{basis:"file-records"}});
+  expect(JSON.stringify(fixture.statistics())).not.toContain("confirmed");
+  // One run in each group gives no p value whatever is answered: the reason stands in place of the choice.
+  await expect(panel.getByText("実験回が 1 回のため、p 値なし",{exact:true})).toBeVisible();
+  await expect(panel.getByRole("group",{name:/ の細胞$/})).toHaveCount(0);
   expect(fixture.cohort()).toMatchObject({sources:[{field_id:"f1",revision_id:"r1"},{field_id:"f2",revision_id:"r2"}],workspace_selection:{entries:fixture.selection().entries}});
+  expect(fixture.unexpected).toEqual([]);
+});
+
+for(const outcome of ["succeeds","fails"] as const)test(`a preview queued before 測定 ${outcome==="succeeds"?"does not run after the measurement":"still runs when the measurement fails"}`,async({page,context})=>{
+  const fixture=await savedWorkspace(context,page);
+  // The run endpoints, as the API answers them: a run of the one field that finishes at once.
+  const purposes:string[]=[];let run:Record<string,unknown>|null=null;
+  await context.route("**/v1/workspaces/w/runs**",async route=>{
+    const req=route.request(),path=new URL(req.url()).pathname,method=req.method();
+    const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
+    const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
+    if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    if(path.endsWith("/runs")&&method==="POST"){const body=req.postDataJSON();purposes.push(body.purpose);
+      // A measurement whose step fails, as the API records it (the run ends failed, with the step's error code).
+      if(outcome==="fails"&&body.purpose==="measurement"){run={id:"run1",workspace_id:"w",spec_version:body.spec_version,target:"nuclei",state:"failed",created:2,updated:2,
+        steps:[{field_id:"f1",target:"nuclei",state:"failed",revision_id:null,job_id:"job1",recipe:null,error:"analysis_run_settings_invalid"}]};return json(run,202);}
+      run={id:"run1",workspace_id:"w",spec_version:body.spec_version,target:"nuclei",state:"succeeded",created:2,updated:2,
+        steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"r1",job_id:"job1",recipe:{id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:"c1",nuclear_role_source:"recorded_stain"},error:null}]};
+      return json(run,202);}
+    if(path.endsWith("/runs"))return json(run?[run]:[]);
+    if(path.endsWith("/runs/run1/accept")){run={...run!,state:"adopted"};return json(run);}
+    if(path.endsWith("/runs/run1"))return json(run);
+    return route.fallback();
+  });
+  await page.goto("/workspace?id=w");
+  const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:"視野 1"});
+  await expect(listed).toContainText(/核\s+\d/);
+  // Changing a detection setting queues a preview of the shown field; 測定 is pressed before it starts.
+  await page.getByRole("button",{name:"設定パネル",exact:true}).click();
+  await page.getByRole("combobox",{name:"背景補正",exact:true}).selectOption("automatic");
+  await page.getByRole("button",{name:"測定",exact:true}).click();
+  await expect.poll(()=>purposes).toContain("measurement");
+  if(outcome==="fails"){
+    // The changed setting is still previewed: the queued preview starts once the failed measurement is over.
+    await expect.poll(()=>purposes).toEqual(["measurement","preview"]);
+    expect(fixture.unexpected).toEqual([]);
+    return;
+  }
+  await expect.poll(()=>(run as {state?:string}|null)?.state).toBe("adopted");
+  // Longer than the preview's delay: the measurement replaced the queued preview, so none starts now.
+  await page.waitForTimeout(1500);
+  expect(purposes).toEqual(["measurement"]);
+  await expect(listed).toContainText(/核\s+\d/);
+  await expect(page.getByText("核 · 検出候補",{exact:true})).toHaveCount(0);
   expect(fixture.unexpected).toEqual([]);
 });

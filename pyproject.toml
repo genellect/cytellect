@@ -7,7 +7,7 @@ name = "cytellect"
 version = "0.1.0"
 description = "Reproducible, private immunofluorescence analysis"
 requires-python = ">=3.12,<3.15,!=3.13.*"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 dependencies = [
   "fastapi>=0.115,<1",
   "uvicorn>=0.34,<1",
@@ -38,6 +38,12 @@ cytellect-worker = "cytellect_worker.main:main"
 dev = ["pytest>=8,<10", "httpx>=0.28,<1", "ruff>=0.12,<1", "mypy>=1.15,<2", "pip-audit>=2.9,<3"]
 build = ["hatchling==1.32.4", "trove-classifiers==2026.9.21.13", "tomlkit==0.15.1",
          "pluggy==1.6.0", "pathspec==1.1.1", "packaging==26.3"]
+
+[tool.uv]
+# Supply-chain cooldown: resolve only releases uploaded at least 3 days ago (CONTRIBUTING.md).
+# A security fix that cannot wait is excepted per package in exclude-newer-package and listed
+# in scripts/dependency-cooldown-exceptions.json with its advisory.
+exclude-newer = "3 days"
 
 [tool.hatch.build.targets.wheel]
 packages = ["packages/analysis/src/cytellect_analysis", "services/api/src/cytellect_api", "services/worker/src/cytellect_worker",

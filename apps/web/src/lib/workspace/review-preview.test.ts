@@ -25,8 +25,8 @@ beforeEach(() => {
     "/v1/workspaces/latest/jobs": [],
     "/v1/workspaces/latest/selection": {version: 1, entries: [{id: "f1", field_id: "f1", revision_id: "bright", exclusion_reason: null, target_revisions: {nuclei: "n1", gfp: "bright"}}]},
     "/v1/workspaces/latest/channel-assignments": {version: 0, assignments: []},
-    "/v1/revisions/n1/region-measurements": {revision_id: "n1", field_tables: {f1: {rows: [{region_id: 17, channel_id: "c4", mean: 20, area_px: 4}]}}, field_failures: [], exclusions: []},
-    "/v1/revisions/n1/region-masks?field_id=f1": {regions: [{id: 17, points: [[2, 2], [4, 2], [4, 4]]}], metadata: {mask_revision_id: "mask1"}},
+    "/v1/revisions/n1/region-result?field_id=f1": {report: {revision_id: "n1", field_tables: {f1: {rows: [{region_id: 17, channel_id: "c4", mean: 20, area_px: 4}]}}, field_failures: [], exclusions: []},
+      masks: {regions: [{id: 17, points: [[2, 2], [4, 2], [4, 4]]}], metadata: {mask_revision_id: "mask1"}}, config: {recipe: nuclear, measurement: null, backgrounds: {}, confirmed_channel_ids: []}},
   };
   calls.request.mockImplementation(async (path: string, options?: RequestInit) => {
     if (options?.method && options.method !== "GET") throw new Error("mutation forbidden");
@@ -73,7 +73,7 @@ describe("stage-one read-only review loader", () => {
   });
   it("retains the field with explicit failures and applies only persisted channel assignments", async () => {
     fixtures["/v1/workspaces/latest/channel-assignments"] = {version: 2, assignments: [{channel_id: "c4", stain: "GFP", role: "measure"}]};
-    delete fixtures["/v1/revisions/n1/region-masks?field_id=f1"];
+    (fixtures["/v1/revisions/n1/region-result?field_id=f1"] as {masks: unknown}).masks = null;
     calls.preview.mockRejectedValue(new Error("private details must not propagate"));
     const data = await loadReviewPreview("latest");
     expect(data.channels[0]).toMatchObject({id: "c4", stain: "GFP", role: "measure", stainSource: "assignment"});

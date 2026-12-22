@@ -3,20 +3,25 @@ import {useEffect, useState, useSyncExternalStore} from "react";
 import {ApiError, errorCodeMessage, errorMessage, request} from "../api";
 import type {Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
+import {proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {automaticBackground, createApiAdapter, nuclearRecipe, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type IntakeRecord, type IntakeTarget, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WorkspaceRun} from "./api-adapter";
 import {rememberGoal} from "./ai-settings";
 import type {Suggestion} from "./assignment-suggestions";
 import {effectiveChannelAssignments} from "./channel-assignments";
 import {intakePath} from "./dropped-files";
 import {groupFiles, isSupportedImage, type AddedFile, type ChannelDefinition, type Grouping} from "./grouping";
-import {nclObjectDetector,nucleolarDetectorV2, type NucleolarDefinition} from "./nucleolar-definition";
+import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type NucleolarDefinition} from "./nucleolar-definition";
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
 import {loadReviewPreview, newestWorkspaceId, releaseReviewPreview, type ReviewData, type ReviewTarget} from "./review-preview";
 import {validTargetResults, type TargetResult} from "./target-results";
 import {tiffInputMode,tiffHasOmeMetadata} from "./tiff-intake";
-import {assignFields,labelProblem,openingPair,type ExperimentDesign} from "./experiment-design";
-import {completedFields,fieldProgress,progressLine,type FieldProgress} from "./run-progress";
+import {assignFields,labelProblem,openingPair,orderedFields,type ExperimentDesign} from "./experiment-design";
+import {shortFieldNames} from "./field-names";
+import {completedFields,fieldProgress,fieldStages,progressLine,readableSteps,type FieldProgress} from "./run-progress";
+import {measureLabel} from "./metric-catalog";
+const BACKGROUND_DETECTION="核を検出中";
+import type {AutomaticSetup} from "./automatic-setup";
 
 export interface RuntimeSettings {
   nuclearMaxSide: number | null; nuclearProbability: number; nuclearNms: number;
@@ -42,14 +47,17 @@ export interface RuntimeSnapshot {
   messages: AssistantMessage[];
   /** Each field's state in the current or last analysis run (#284 W8); absent for fields outside it. */
   progress: Record<string, FieldProgress>;
+  /** While a run is followed, what each of its unfinished fields is doing (「核小体を検出中」, 「待機 · 核 済」; #317 A3). */
+  stages: Record<string, string>;
   /** Run and group suggestions from the latest AI answer that made any (#284 W7). Shown in the experiment table and
    * saved only by the researcher's 「案を適用」; nothing here changes the design. */
   assignmentSuggestions: Suggestion[];
 }
 /** What an answer received in this session offers (#284 W7, plan 5.6): the kind of request, the fields a run covers,
  * the items to confirm, and how many assignment suggestions it made. `intent` null is an earlier draft. */
-/** `applies`: the answer carries an analysis or processing settings (something 「設定を適用」 would apply). */
-export interface AnswerView {intent: "answer" | "settings" | "run" | null; scope: "selected" | "all" | null; choices: Array<{question: string; options: string[]}>; assignments: number; applies: boolean}
+/** `applies`: the answer carries an analysis or processing settings (something 「設定を適用」 would apply). `metric`: the
+ * first metric it proposes, as the screen names it (「核小体の面積割合」), or null. */
+export interface AnswerView {intent: "answer" | "settings" | "run" | null; scope: "selected" | "all" | null; choices: Array<{question: string; options: string[]}>; assignments: number; applies: boolean; metric?: string | null}
 /** The fields 「適用して実行」 runs: the selected one, or every registered field the researcher has not excluded. */
 /** A channel an answer proposes as the nuclear stain, awaiting the researcher's own choice. */
 export interface ChannelConfirmation {channel: string; label: string}
@@ -91,14 +99,34 @@ export const MASK_CANDIDATE_CODE="region_image_bit_depth_unsupported";
 /** The browser could not read a chosen file when it was added (it was moved or deleted after it was chosen). */
 export const FILE_UNREADABLE_CODE="file_unreadable";
 const FIELD_FILE_LIMIT=256*1024*1024,LEDGER_LIMIT=100;
+/** How many results of a run are read at once while it goes on (#317 A2). */
+const READ_LIMIT=4;
+/** An addition asks for the engine at its first registered field; one that took longer asks again at its end (also when
+ * stopped or interrupted), as the
+ * engine started at the first field may have gone idle by then (a session counts as warm for 240 s). */
+const WARM_AGAIN_MS=60_000;
+/** How many results the workspace keeps after reading them (#317 A4): a few runs of a hundred fields with three regions. */
+const RESULT_CACHE_LIMIT=1200;
 const emptyOutcome=():IntakeOutcome=>({registered:[],rejected:[],held:[],duplicates:[],skipped:[]});
 const hex=(digest:ArrayBuffer)=>Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
 /** A refusal of this item only: the next field can still be sent. Anything else stops the addition. */
 const itemRefusal=(error:unknown):error is ApiError=>error instanceof ApiError&&(error.status===422||error.status===413||error.code==="region_upload_id_conflict"||error.code==="unregistered_upload");
 type Adapter = ReturnType<typeof createApiAdapter>;
-export interface RuntimeCandidate {result:SavedResult;recipe:Recipe;settingsFingerprint:string;runId?:string;runState?:WorkspaceRun["state"];backgroundPending?:boolean}
+/** `selection`: the version of the workspace selection the run started from; a later change (an exclusion, another
+ * adoption) makes the server refuse to adopt the run. Unknown for a run read back after a reload. */
+export interface RuntimeCandidate {result:SavedResult;recipe:Recipe;settingsFingerprint:string;runId?:string;runState?:WorkspaceRun["state"];backgroundPending?:boolean;selection?:number}
+/** The candidates one action adopts together (one run), and why it cannot when it cannot (#326 D4): the run is still
+ * going, a field failed, a field waits for its background region, or what is analysed changed after the run (the
+ * server refuses each). `blocking` names the fields concerned: failed, waiting for their background, or excluded since. */
+export interface CandidateAdoption {fields:string[];state:"ready"|"running"|"failed"|"background"|"changed";blocking:string[]}
 type RuntimeTargets = Partial<Record<ReviewTarget, TargetResult>>;
-export interface RuntimeSpecification {version:number; experiment_sha256?:string; spec:({channel_assignment_version:number;target:ReviewTarget;settings:RuntimeSettings;processing:ProposalProcessing|null;measurement:typeof rawMeasurement|null;selection?:unknown;statistics?:unknown;figure?:unknown;metrics?:unknown[];additional_analyses?:unknown[];figure_proposals?:unknown[];figure_presentation?:unknown;experiment?:ExperimentDesign|null;backgrounds?:Record<string,Record<string,{polygon:Point[];confirmed:true}>>;confirmed_channel_ids?:string[]})|null}
+/** The fields a run covers: one, a list, or (undefined) every included field. */
+type FieldChoice = string | readonly string[];
+const picked = (id:string, choice?:FieldChoice) => choice===undefined || (typeof choice==="string" ? id===choice : choice.includes(id));
+/** What is read from results and changes no detection or measurement, as the API compares a run's specification
+ * (workspace_runs.READING_ONLY): saving it keeps a run's candidates (#317 D4, U05). */
+const READING_ONLY=["primary_outcome","requested_metric","metrics","selection","statistics","additional_analyses","figure_proposals","figure","figure_presentation","experiment"] as const;
+export interface RuntimeSpecification {version:number; experiment_sha256?:string; spec:({channel_assignment_version:number;target:ReviewTarget;settings:RuntimeSettings;processing:ProposalProcessing|null;measurement:typeof rawMeasurement|null;selection?:unknown;statistics?:unknown;figure?:unknown;metrics?:unknown[];additional_analyses?:unknown[];figure_proposals?:unknown[];figure_presentation?:unknown;experiment?:ExperimentDesign|null;requested_metric?:RequestedMetric|null;backgrounds?:Record<string,Record<string,{polygon:Point[];confirmed:true}>>;confirmed_channel_ids?:string[]})|null}
 
 type Dependencies = {adapter?:Adapter; loadPreview?:typeof loadReviewPreview; releasePreview?:typeof releaseReviewPreview;
   readSpecification?:(workspace:string)=>Promise<RuntimeSpecification>; writeSpecification?:(workspace:string,value:RuntimeSpecification)=>Promise<RuntimeSpecification>};
@@ -199,12 +227,15 @@ export function runtimeProposalProcessing(channel:ChannelDefinition,settings:Run
 }
 export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const adapter=dependencies.adapter ?? createApiAdapter(), loadPreview=dependencies.loadPreview ?? loadReviewPreview, releasePreview=dependencies.releasePreview ?? releaseReviewPreview;
-  let state:RuntimeSnapshot={data:null,busy:false,loading:false,operation:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,importIssues:[],intakeRows:[],intake:null,messages:[],progress:{},assignmentSuggestions:[]};
+  let state:RuntimeSnapshot={data:null,busy:false,loading:false,operation:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,importIssues:[],intakeRows:[],intake:null,messages:[],progress:{},stages:{},assignmentSuggestions:[]};
   const readSpecification=dependencies.readSpecification ?? ((id:string)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`));
   // Only the version and the spec are written: read-only fields of the response (e.g. experiment_sha256) are never sent back.
   const writeSpecification=dependencies.writeSpecification ?? ((id:string,value:RuntimeSpecification)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`,{method:"PUT",body:JSON.stringify({version:value.version,spec:value.spec})}));
   let specification:RuntimeSpecification={version:0,spec:null},specificationDirty=false;
   let beforeProposal:{settings:RuntimeSettings;processing:ProposalProcessing|null;specification:RuntimeSpecification}|null=null;
+  // The measure the researcher asked for (#317 B6) while it is not saved yet (undefined: the saved one stands). It is
+  // saved with the next write of the analysis settings, and survives a reload of the saved state until then.
+  let requestedChoice:RequestedMetric|null|undefined;
   let closed=false,epoch=0,stopped=false,activeRunId:string|null=null,opened:string|undefined;
   const runRequests=new Map<string,string>();
   let currentTargets=new Map<string,RuntimeTargets>(),registered=new Map<string,ImportedField>();
@@ -229,7 +260,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(fieldId&&!selected)throw new Error("登録した画像が見つかりません。");
     const configuration=(field:ImportedField)=>fingerprint({mode:field.image_info.input_mode??"native",channels:field.image_info.channels.map(channel=>channel.channel_id).sort()});
     const field_ids=selected?[...registered.values()].filter(field=>configuration(field)===configuration(selected)).map(field=>field.id):undefined;
-    await adapter.saveChannelAssignments(workspace(),{version:state.assignments.version,assignments,...(field_ids?{field_ids}:{})});histories.clear();publish({proposal:null,processing:null});await refresh(workspace());
+    await adapter.saveChannelAssignments(workspace(),{version:state.assignments.version,assignments,...(field_ids?{field_ids}:{})});histories.clear();publish({proposal:null,processing:null});await refresh(workspace());proposeDefinition();
   }
   /** The field an answer is about: the one selected when its message was sent (the model saw that field's channel
    * configuration), while it is still registered; otherwise the field selected now. */
@@ -241,15 +272,39 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     return selectedFieldId||sent||state.data?.fields.find(value=>!value.exclusionReason)?.id;};
   /** The channels an answer proposes as the nuclear stain while the workspace has no nuclear channel for them yet
    * (the API's `needs_confirmation`): the researcher sets the role before the answer's settings can be applied. */
+  async function recordNuclear(messageId:string,channel:string,selectedFieldId?:string){
+    const proposal=answers.get(messageId),fieldId=answerField(messageId,selectedFieldId),field=state.data?.fields.find(value=>value.id===fieldId);
+    if(!proposal||!field||!proposal.needs_confirmation.includes(channel)||!field.channels.some(value=>value.id===channel))throw new Error("核染色の指定には、この発言の再送が必要です。");
+    // Only the named channel's role is settled here: the others keep theirs, and one without a role is measured, as when
+    // the nuclear stain is chosen in 染色対応. What the answer proposed for them is not recorded.
+    await storeAssignments(field.channels.map(value=>({channel_id:value.id,stain:value.stain,role:value.id===channel?"nuclear":value.role==="unused"?"unused":"measure"})),field.id);
+    answers.set(messageId,{...proposal,needs_confirmation:proposal.needs_confirmation.filter(value=>value!==channel)});
+    if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:answers.get(messageId)!};
+  }
+  /** Applying an answer that names one nuclear stain, shown with it, also records that stain. */
+  async function recordProposedNuclear(messageId:string,selectedFieldId?:string){
+    const pending=pendingConfirmation(messageId,selectedFieldId);
+    if(pending.length===1)await recordNuclear(messageId,pending[0].channel,selectedFieldId);
+  }
   function pendingConfirmation(messageId:string,selectedFieldId?:string):ChannelConfirmation[]{
     const proposal=answers.get(messageId);if(!proposal?.needs_confirmation.length)return [];
     const field=state.data?.fields.find(value=>value.id===answerField(messageId,selectedFieldId));
     return proposal.needs_confirmation.flatMap(token=>{const channel=field?.channels.find(value=>value.id===token);
       return channel&&channel.role!=="nuclear"?[{channel:token,label:channel.stain||channel.label||token}]:[];});
   }
+  /** The answer of a message held in this session proposes settings (not a question's answer), whatever is left to confirm.
+   * An answer without an analysis (recipe none, no processing) has no settings: applying it would only clear the saved
+   * measurements. What it settles (a stain's role) is recorded by the confirmation. */
+  function applicableAnswer(messageId:string){const message=state.messages.find(value=>value.id===messageId),draft=answers.get(messageId)?.draft;
+    return !!draft&&message?.applicable!==false&&draft.intent!=="answer"&&(draft.recipe!=="none"||!!draft.processing);}
   const withMessage=(message:AssistantMessage)=>state.messages.some(value=>value.id===message.id)?state.messages.map(value=>value.id===message.id?message:value):[...state.messages,message];
+  /** Asks the worker to start this workspace's analysis engine before a run (#317 SP-10). Not awaited; nothing about
+   * it reaches the screen. */
+  function warmEngine(){try{const id=state.data?.workspaceId;if(id)void adapter.warmEngine(id).catch(()=>undefined);}catch{/* a hint only */}}
   async function readMessages(id:string){try{return await adapter.listMessages(id);}catch{return state.messages;}}
   const candidateStore=new Map<string,Partial<Record<ReviewTarget,RuntimeCandidate>>>();
+  // The fields each run read here could not analyse (failed or blocked steps), by run.
+  const runFailures=new Map<string,string[]>();
   const histories=new Map<string,{undo:TargetResult[];redo:TargetResult[]}>(),listeners=new Set<()=>void>();
   function publish(patch:Partial<RuntimeSnapshot>){if(closed)return;state={...state,...patch};for(const listener of listeners)listener();}
   function replaceData(data:ReviewData){const previous=state.data;publish({data});if(previous && previous!==data)releasePreview(previous,data);}
@@ -263,7 +318,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   async function refresh(id?:string,restoreSettings=false,limit?:number,fieldIds?:readonly string[]){
     const ticket=++epoch;let next:ReviewData;
     // Previews already shown are kept: a field's image does not change, only its results do.
-    try{next=await loadPreview(id || state.data?.workspaceId || undefined,fieldIds,{...(limit===undefined?{}:{limit}),reuse:state.data});}catch(error){if(error instanceof Error && error.message==="no_saved_workspace"){replaceData(emptyData());return;}throw error;}
+    try{next=await loadPreview(id || state.data?.workspaceId || undefined,fieldIds,{...(limit===undefined?{}:{limit}),reuse:state.data,read:resultOf});}catch(error){if(error instanceof Error && error.message==="no_saved_workspace"){replaceData(emptyData());return;}throw error;}
     if(closed || ticket!==epoch){releasePreview(next,state.data);return;}
     try{
       const saved=await adapter.restore(next.workspaceId),assignments=await adapter.getChannelAssignments(next.workspaceId);
@@ -306,25 +361,91 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       publish({assignments,settings,processing,activeTarget:recordedSpecification.spec?.target??state.activeTarget,intakeRows:intakeRows(saved.selection?.entries??[])});replaceData(next);
     }catch(error){releasePreview(next);throw error;}
   }
-  async function exclusive<T>(operation:string,task:()=>Promise<T>){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");publish({busy:true,error:"",operation});try{return await task();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,operation:""});}}
+  // The nuclear detection after registration runs in the background of the researcher's work (#333 review): an action the
+  // researcher starts meanwhile (an AI request, adopting, applying) waits for it to end instead of being refused.
+  let background:Promise<unknown>|null=null;
+  async function exclusive<T>(operation:string,task:()=>Promise<T>){if(background&&operation!==BACKGROUND_DETECTION){const running=background;await running.catch(()=>undefined);if(background===running)background=null;}if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");publish({busy:true,error:"",operation});try{return await task();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,operation:""});saveDeferredRequest();}}
+  // A measure chosen while another operation ran (#317 B6) is saved as soon as that operation ends, unless it saved the
+  // settings itself; it no longer waits for the next save of the settings, so a reload does not lose it.
+  let requestDeferred=false;
+  function saveDeferredRequest(){
+    if(!requestDeferred||state.busy)return;requestDeferred=false;
+    if(requestedChoice===undefined||!state.data?.workspaceId||sameRequest(requestedChoice,specification.spec?.requested_metric))return;
+    void exclusive("表示する指標を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);}).catch(()=>undefined);
+  }
   async function checkCurrent(){const id=workspace();if(!await adapter.isSelectionCurrent(id))throw new Error("別の画面で採用状態が変わりました。再読み込みしてください。");if((await adapter.getChannelAssignments(id)).version!==state.assignments.version)throw new Error("染色設定が変更されています。再読み込みしてください。");}
   function currentSpecification(target:ReviewTarget){
-    return {...specification.spec,channel_assignment_version:state.assignments.version,target,settings:state.settings,processing:state.processing?{...state.processing,cells:state.processing.cells??null}:null,
+    const saved:Record<string,unknown>={...specification.spec};
+    if(requestedChoice!==undefined){if(requestedChoice)saved.requested_metric=requestedChoice;else delete saved.requested_metric;}
+    return {...saved as NonNullable<RuntimeSpecification["spec"]>,channel_assignment_version:state.assignments.version,target,settings:state.settings,processing:state.processing?{...state.processing,cells:state.processing.cells??null}:null,
       measurement:state.settings.background === "confirmed_roi" ? null : state.settings.background === "automatic" ? automaticBackground : rawMeasurement};
   }
   async function persistSpecification(target:ReviewTarget){
     const spec=currentSpecification(target);
     if(!specificationDirty&&fingerprint(specification.spec)===fingerprint(spec))return;
+    const choice=requestedChoice;
     specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;
+    if(requestedChoice===choice)requestedChoice=undefined;
   }
   function adopted(field:string,target:ReviewTarget,result:SavedResult,recipe:Recipe){const targets={...currentTargets.get(field)};if(target==="nuclei"){delete targets.nucleoli;delete targets.nucleoplasm;}if(target==="nucleoli")delete targets.nucleoplasm;targets[target]={result,recipe};currentTargets.set(field,targets);}
   // A candidate answers the specification it was detected under, by content: a later save that only declares the primary
-  // measure (#257 RP-04) keeps it adoptable, as the server does (workspace_runs.same_detection_spec); any other change does not.
-  function candidateSignature(field:string){const detection:Record<string,unknown>={...specification.spec};delete detection.primary_outcome;return fingerprint({settings:state.settings,processing:state.processing,spec:detection,assignments:state.assignments.version,adopted:Object.fromEntries(Object.entries(currentTargets.get(field)??{}).map(([target,value])=>[target,value?.result.revision]))});}
+  // measure (#257 RP-04) or changes the measure shown (#317 B6) keeps it adoptable, as the server does
+  // (workspace_runs.same_detection_spec); any other change does not.
+  function candidateSignature(field:string){const detection:Record<string,unknown>={...specification.spec};for(const key of READING_ONLY)delete detection[key];return fingerprint({settings:state.settings,processing:state.processing,spec:detection,assignments:state.assignments.version,adopted:Object.fromEntries(Object.entries(currentTargets.get(field)??{}).map(([target,value])=>[target,value?.result.revision]))});}
   function candidate(field:string,target:ReviewTarget){const value=candidateStore.get(field)?.[target];return value?.settingsFingerprint===candidateSignature(field)?value:undefined;}
+  /** Ends the background detection early (other stains were saved while it ran): what it finished is reused by the
+   * detection that follows, which measures the same outlines again under the saved stains. */
+  let interrupted=false;
+  function interruptDetection(){if(!background)return;interrupted=true;if(activeRunId)void adapter.cancelWorkspaceRun(workspace(),activeRunId).catch(()=>undefined);}
+  const confirmedNuclear=(field:string)=>{try{return nuclearChannel(field).token;}catch{return null;}};
+  // The nucleolar definition follows the recorded stains (A02) until the researcher, an applied answer or saved settings
+  // decide it. Settings saved before are never changed.
+  let definitionOpen=false;
+  /** Defines nucleoli by the recorded nucleolar stain (NPM1 first), else by the DNA-poor region of the nuclear stain. Set
+   * before the first detection: the candidates are bound to the settings, so it is left alone once there are any. */
+  function proposeDefinition(){
+    const fields=(state.data?.fields??[]).filter(field=>!field.exclusionReason&&field.kind!=="reference"),current=state.settings.nucleolarDefinition;
+    if(!definitionOpen||!fields.length)return;
+    if(fields.some(field=>currentTargets.get(field.id)?.nucleoli||OTHER_REGIONS.some(target=>candidate(field.id,target))))return;
+    const marker=defaultNucleolarMarker(fields);if(marker===current.marker)return;
+    const valid=!current.marker||fields.every(field=>field.channels.some(channel=>channel.id===current.marker&&channel.role!=="nuclear"&&channel.role!=="unused"));
+    if(valid&&fields.some(field=>candidate(field.id,"nuclei")))return;
+    publish({settings:{...state.settings,nucleolarDefinition:{...current,source:marker?"marker":"dapi_poor",marker,algorithm:null}}});
+  }
+  /** Whether nothing has decided the definition yet: the plain default, without settings of its own. */
+  const definitionUntouched=()=>{const {nucleolarDefinition:{source,marker,relative},nucleolarSigma,nucleolarRim,nucleolarMinimumArea,nucleolarMaximumArea}=state.settings,plain=defaultRuntimeSettings().nucleolarDefinition;
+    return source===plain.source&&!marker&&relative===plain.relative&&!state.processing?.nucleoli&&[nucleolarSigma,nucleolarRim,nucleolarMinimumArea,nucleolarMaximumArea].every(value=>value===null);};
+  /** Whether the detection of nuclei may run by itself. A run saves its target with the specification, which every candidate
+   * is bound to: in a workspace that works on another region, or holds other candidates (an AI run's nucleoli), detecting
+   * nuclei would make those stale. */
+  const OTHER_REGIONS=["nucleoli","nucleoplasm","cell"] as const;
+  const nucleiOnly=()=>{const saved=specification.spec?.target;
+    return (!saved||saved==="nuclei")&&!(state.data?.fields??[]).some(field=>OTHER_REGIONS.some(target=>candidate(field.id,target)));};
+  /** The candidates of `target` one action adopts together: the run holding the most of them (a run is adopted whole),
+   * or the fields' own candidates when they were made without a run. */
+  function adoptionOf(target:ReviewTarget):CandidateAdoption|null{
+    const fields=state.data?.fields??[],runs=new Map<string,string[]>();
+    for(const field of fields){const value=candidate(field.id,target);if(value)runs.set(value.runId??"",[...runs.get(value.runId??"")??[],field.id]);}
+    const [runId,ids]=[...runs].sort((a,b)=>b[1].length-a[1].length)[0]??[];
+    if(!ids)return null;
+    if(!runId)return {fields:ids,state:"ready",blocking:[]};
+    const values=ids.map(id=>candidate(id,target)!),runState=values[0].runState;
+    if(runState==="queued"||runState==="running")return {fields:ids,state:"running",blocking:[]};
+    if(runState!=="succeeded"&&runState!=="adopted")return {fields:ids,state:"failed",blocking:runFailures.get(runId)??[]};
+    const waiting=ids.filter(id=>[...Object.values(candidateStore.get(id)??{})].some(value=>value?.runId===runId&&value.backgroundPending));
+    if(waiting.length)return {fields:ids,state:"background",blocking:waiting};
+    // An exclusion or another adoption since the run changed the selection it was made from: the server refuses it.
+    const excluded=[...candidateStore].filter(([id,value])=>Object.values(value).some(item=>item?.runId===runId)&&!!fields.find(field=>field.id===id)?.exclusionReason).map(([id])=>id);
+    const version=adapter.selection?.()?.version;
+    if(excluded.length||values.some(value=>value.selection!==undefined&&version!==undefined&&value.selection!==version))return {fields:ids,state:"changed",blocking:excluded};
+    return {fields:ids,state:"ready",blocking:[]};
+  }
   async function acceptPrepared(field:string,target:ReviewTarget){
     if(!candidate(field,target))return false;
-    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;await adapter.acceptWorkspaceRun(workspace(),serverRun);rememberRunAdoption(run);candidateStore.delete(field);await refresh(workspace());return true;}
+    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;await adapter.acceptWorkspaceRun(workspace(),serverRun);rememberRunAdoption(run);
+      // The run adopts all its fields: none of them keeps its candidates on screen (#326 D4).
+      for(const [id,values] of [...candidateStore])if(id===field||Object.values(values).some(value=>value?.runId===serverRun))candidateStore.delete(id);
+      await refresh(workspace());return true;}
     const ordered:ReviewTarget[]=target==="cell"?["cell"]:target==="nuclei"?["nuclei"]:target==="nucleoli"?["nuclei","nucleoli"]:["nuclei","nucleoli","nucleoplasm"];
     const prepared=ordered.flatMap(key=>{const value=candidate(field,key);return value?[{key,value}]:[];});
     for(const {key,value} of prepared){const previous=currentTargets.get(field)?.[key];const result=await adapter.selectRevision(workspace(),value.result.revision,field);if(previous){history(field,key).undo.push(previous);history(field,key).redo=[];}adopted(field,key,result,value.recipe);}
@@ -354,12 +475,69 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(existing&&sameRuntimeRecipe(existing.recipe,recipe)&&(target!=="nucleoplasm"||(existing.result.protocol==="4.0.0")===(state.settings.background==="automatic")))return;
     await perform(target,recipe);
   }
-  function rememberRunAdoption(run:WorkspaceRun){for(const step of run.steps){const previous=currentTargets.get(step.field_id)?.[step.target];if(previous&&previous.result.revision!==step.revision_id){history(step.field_id,step.target).undo.push(previous);history(step.field_id,step.target).redo=[];}}}
-  async function readCandidates(run:WorkspaceRun,signatures?:Map<string,string>){
-    for(const step of run.steps){if(!step.revision_id||!step.recipe||!["succeeded","reused"].includes(step.state))continue;
-      const result=await adapter.readResult(step.revision_id,step.field_id,step.recipe),values={...candidateStore.get(step.field_id)};
-      values[step.target]={result,recipe:step.recipe,settingsFingerprint:signatures?.get(step.field_id)??candidateSignature(step.field_id),runId:run.id,runState:run.state,backgroundPending:step.background_pending};candidateStore.set(step.field_id,values);
+  // A saved result never changes: a revision's measurements and contours of a field are read once (#317 A4). An adopted
+  // candidate and a field reloaded after another change are then shown without reading them again.
+  const resultCache=new Map<string,Promise<SavedResult>>();
+  function resultOf(revision:string,field:string,recipe?:Recipe){
+    const key=`${revision}\u0000${field}`;let value=resultCache.get(key);
+    if(!value){value=adapter.readResult(revision,field,recipe);resultCache.set(key,value);value.catch(()=>{if(resultCache.get(key)===value)resultCache.delete(key);});
+      // The oldest results leave first; one read again is read from the API.
+      while(resultCache.size>RESULT_CACHE_LIMIT)resultCache.delete(resultCache.keys().next().value!);}
+    return value;
+  }
+  // The fields on screen: their results are read first while a run goes on (#317 A2).
+  let displayed:ReadonlySet<string>=new Set();
+  type RunStep=WorkspaceRun["steps"][number];
+  const childTargets:Partial<Record<ReviewTarget,ReviewTarget[]>>={nuclei:["nucleoli","nucleoplasm"],nucleoli:["nucleoplasm"]};
+  /** Reads the results of a run's finished steps as candidates while it goes on (#317 A2): each time the run is read,
+   * the steps finished since are read, the fields on screen first, at most READ_LIMIT at a time, and shown at once.
+   * Nothing is read twice; `settle` reads what is left once the run has ended and gives each candidate its final state. */
+  function resultReader(signatures?:Map<string,string>,selection?:number){
+    const known=new Map<string,Promise<void>>(),queue:Array<{step:RunStep;run:WorkspaceRun;settle:(error?:unknown)=>void}>=[];let active=0;
+    const keyOf=(step:RunStep)=>`${step.field_id}\u0000${step.target}\u0000${step.revision_id}`;
+    function store(step:RunStep,run:WorkspaceRun,result:SavedResult){
+      const values={...candidateStore.get(step.field_id)};
+      // A child from an earlier run does not stay beside the new parent it was not detected in.
+      for(const child of childTargets[step.target]??[])if(values[child]&&values[child]!.runId!==run.id)delete values[child];
+      values[step.target]={result,recipe:step.recipe!,settingsFingerprint:signatures?.get(step.field_id)??candidateSignature(step.field_id),runId:run.id,runState:run.state,backgroundPending:step.background_pending,selection};
+      candidateStore.set(step.field_id,values);
     }
+    function pump(){
+      // Stable: the fields on screen move ahead, the others keep the run's order.
+      queue.sort((a,b)=>Number(displayed.has(b.step.field_id))-Number(displayed.has(a.step.field_id)));
+      while(active<READ_LIMIT&&queue.length){
+        const item=queue.shift()!;active++;
+        resultOf(item.step.revision_id!,item.step.field_id,item.step.recipe!)
+          .then(result=>{if(!closed){store(item.step,item.run,result);publish({});}})
+          .then(()=>item.settle(),error=>item.settle(error))
+          .finally(()=>{active--;pump();});
+      }
+    }
+    /** Queues the steps of `run` finished since it was last offered. */
+    function offer(run:WorkspaceRun){
+      for(const step of readableSteps(run,displayed)){const key=keyOf(step);if(known.has(key))continue;
+        const done=new Promise<void>((resolve,reject)=>queue.push({step,run,settle:error=>error===undefined?resolve():reject(error)}));
+        done.catch(()=>{if(known.get(key)===done)known.delete(key);});known.set(key,done);}
+      pump();
+    }
+    /** Reads what the ended run still has, again for a read that failed while it ran, and records its final state. */
+    async function settle(run:WorkspaceRun){
+      for(let attempt=0;;attempt++){
+        offer(run);
+        const reads=readableSteps(run,displayed).map(step=>known.get(keyOf(step))!);
+        const outcomes=await Promise.allSettled(reads),failed=outcomes.find(value=>value.status==="rejected");
+        if(!failed)break;
+        if(attempt)throw (failed as PromiseRejectedResult).reason;
+      }
+      for(const step of readableSteps(run,displayed)){const value=candidateStore.get(step.field_id)?.[step.target];
+        if(value?.runId===run.id){value.runState=run.state;value.backgroundPending=step.background_pending;}}
+    }
+    return {offer,settle};
+  }
+  function rememberRunAdoption(run:WorkspaceRun){for(const step of run.steps){const previous=currentTargets.get(step.field_id)?.[step.target];if(previous&&previous.result.revision!==step.revision_id){history(step.field_id,step.target).undo.push(previous);history(step.field_id,step.target).redo=[];}}}
+  async function readCandidates(run:WorkspaceRun,signatures?:Map<string,string>,reader=resultReader(signatures)){
+    await reader.settle(run);
+    runFailures.set(run.id,run.steps.filter(step=>step.state==="failed"||step.state==="blocked").map(step=>step.field_id).filter((id,index,all)=>all.indexOf(id)===index));
     if(state.data){const included=new Set(run.steps.map(step=>step.field_id));publish({data:{...state.data,fields:state.data.fields.map(field=>{
       if(!included.has(field.id))return field;
       const failures=run.steps.filter(step=>step.field_id===field.id&&(step.state==="failed"||step.state==="blocked")).map(step=>`解析処理：${labels[step.target]} — ${step.error?errorCodeMessage(step.error):"依存する領域の処理が完了しませんでした。"}`);
@@ -372,38 +550,51 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const runs=await adapter.listWorkspaceRuns(workspace());
     // The newest run of these settings. When it was adopted (for example the run of the fields that succeeded after
     // another failed), nothing is recovered: an older, failed run's candidates are not shown over adopted results.
-    const latest=runs.filter(run=>run.spec_version===specification.version||run.spec_current===true).sort((a,b)=>b.created-a.created)[0];
+    const latest=runs.filter(run=>run.spec_current??run.spec_version===specification.version).sort((a,b)=>b.created-a.created)[0];
     if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return;
     activeRunId=latest.id;
-    try{const run=!["queued","running"].includes(latest.state)?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>publish({operation:`保存した処理を再開中 · ${progressLine(value,fieldName,targetName)}`,progress:{...state.progress,...fieldProgress(value)}}),attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));publish({progress:{...state.progress,...fieldProgress(run)}});await readCandidates(run);}
-    finally{activeRunId=null;}
+    const reader=resultReader();
+    try{const run=!["queued","running"].includes(latest.state)?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});reader.offer(value);},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
+    finally{activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
   }
+  /** The header's name of a field: the part that differs, so the line stays readable (#326 U09, U16). */
+  const shortName=(id:string)=>shortFieldNames(state.data?.fields??[]).get(id)??fieldName(id);
   const fieldName=(id:string)=>names.get(id)||state.data?.fields.find(value=>value.id===id)?.label||"視野";
   const targetName=(value:string)=>labels[value as keyof typeof labels]??value;
   const progressOf=(ids:readonly string[],value:FieldProgress)=>({...state.progress,...Object.fromEntries(ids.map(id=>[id,value]))});
   /** Starts a run for the fields and follows it per field; a lost connection while following is retried, not failed. */
-  async function followRun(target:ReviewTarget,ids:string[],preview:boolean){
-    const key=fingerprint({workspace:workspace(),version:specification.version,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,signature:candidateSignature(id)}))});
+  async function followRun(target:ReviewTarget,ids:string[],preview:boolean,signatures:Map<string,string>){
+    // The selection version is part of the key: after another field is adopted or excluded, the same fields and settings
+    // start a new run instead of reading back the one made under the earlier selection, which can no longer be adopted.
+    const selection=adapter.selection?.()?.version;
+    const key=fingerprint({workspace:workspace(),version:specification.version,selection:selection??null,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,signature:candidateSignature(id)}))});
     if(!runRequests.has(key))runRequests.set(key,crypto.randomUUID());
     const created=await adapter.startWorkspaceRun(workspace(),{request_id:runRequests.get(key)!,spec_version:specification.version,target,field_ids:ids,purpose:preview?"preview":"measurement"});
-    activeRunId=created.id;publish({progress:{...state.progress,...fieldProgress(created)}});
-    const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>publish({operation:progressLine(value,fieldName,targetName),progress:{...state.progress,...fieldProgress(value)}}),
+    activeRunId=created.id;if(interrupted&&background)interruptDetection();publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
+    // Each reading of the run shows what it finished since, field by field (#317 A2).
+    const reader=resultReader(signatures,selection);reader.offer(created);
+    const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>{publish({operation:progressLine(value,shortName,targetName,Date.now()/1000),progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});reader.offer(value);},
       attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt} · ${Object.values(state.progress).filter(value=>value==="候補を確認"||value==="保存済み").length} 視野 完了`}));
-    publish({progress:{...state.progress,...fieldProgress(run)}});
-    return {run,key};
+    publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});
+    return {run,key,reader};
   }
-  async function runServer(target:ReviewTarget,fieldId?:string,preview=false){
-    const chosen=state.data!.fields.filter(field=>!field.exclusionReason&&(!fieldId||field.id===fieldId));if(!chosen.length)throw new Error("解析する画像を選択してください。");
+  async function runServer(target:ReviewTarget,fieldId?:FieldChoice,preview=false){
+    // The worker runs the fields in this order, one field's regions together (#317 A2): the fields on screen first,
+    // then the field list's order (group, run, name), so the results the researcher looks at come first.
+    const listed=orderedFields(state.data!.fields,specification.spec?.experiment??null).map(field=>field.id);
+    const chosen=state.data!.fields.filter(field=>!field.exclusionReason&&picked(field.id,fieldId))
+      .sort((a,b)=>Number(displayed.has(b.id))-Number(displayed.has(a.id))||listed.indexOf(a.id)-listed.indexOf(b.id));
+    if(!chosen.length)throw new Error("解析する画像を選択してください。");
     if(!preview&&chosen.length===1&&candidate(chosen[0].id,target)?.runId&&candidate(chosen[0].id,target)?.runState==="succeeded"&&!candidate(chosen[0].id,target)?.backgroundPending){await acceptPrepared(chosen[0].id,target);return;}
     // Without a nuclear stain on any chosen field the detection cannot start: said here, by its cause.
-    if(target==="nuclei"&&chosen.every(field=>{try{nuclearChannel(field.id);return false;}catch{return true;}}))throw new Error(NUCLEAR_STAIN_REQUIRED);
+    if(target==="nuclei"&&chosen.every(field=>!confirmedNuclear(field.id)))throw new Error(NUCLEAR_STAIN_REQUIRED);
     publish({progress:progressOf(chosen.map(field=>field.id),"準備中")});
     // A request that never started leaves no 準備中 behind: the saved results show again (#284 W8).
     try{await persistSpecification(target);}catch(error){const progress={...state.progress};for(const field of chosen)if(progress[field.id]==="準備中")delete progress[field.id];publish({progress});throw error;}
     if(!preview)publish({activeTarget:target});stopped=false;
     const signatures=new Map(chosen.map(field=>[field.id,candidateSignature(field.id)]));
-    try{let {run,key}=await followRun(target,chosen.map(field=>field.id),preview);
-      await readCandidates(run,signatures);
+    try{let {run,key,reader}=await followRun(target,chosen.map(field=>field.id),preview,signatures);
+      await readCandidates(run,signatures,reader);
       if(run.state==="cancelled"){runRequests.delete(key);throw new Error("処理を中止しました。採用済みの領域は保持されています。");}
       // A field without a nuclear stain fails its nuclear detection for that reason, not for its settings' values.
       const unstained=(field:string)=>{if(target!=="nuclei")return false;try{nuclearChannel(field);return false;}catch{return true;}};
@@ -413,8 +604,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         // their finished steps, and its fields are adopted. The failed fields keep 「失敗」 and their reason.
         const done=completedFields(run).filter(id=>signatures.has(id));
         if(preview||!done.length)throw new Error(failure());
-        const failed=failure(),again=await followRun(target,done,preview);run=again.run;key=again.key;
-        await readCandidates(run,signatures);
+        const failed=failure(),again=await followRun(target,done,preview,signatures);run=again.run;key=again.key;reader=again.reader;
+        await readCandidates(run,signatures,reader);
         if(run.state!=="succeeded"){runRequests.delete(key);throw new Error(failed);}
         publish({error:failed});
       }
@@ -427,16 +618,16 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     }catch(error){
       // A field still marked 準備中 or 待機 did not start: the request itself failed.
       const progress={...state.progress};for(const field of chosen)if(progress[field.id]==="準備中")delete progress[field.id];publish({progress});throw error;
-    }finally{activeRunId=null;}
+    }finally{activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
   }
-  async function runInternal(target:ReviewTarget,fieldId?:string,preview=false){
+  async function runInternal(target:ReviewTarget,fieldId?:FieldChoice,preview=false){
     await checkCurrent();
     if(target==="cell"&&state.settings.cellDefinition?.source==="cellpose"){
       const defining=state.settings.cellDefinition.channel;if(!defining)throw new Error("analysis_run_cell_channel_required");
-      if(state.data!.fields.filter(field=>!field.exclusionReason&&(!fieldId||field.id===fieldId)).some(field=>!field.channels.some(ch=>ch.id===defining&&ch.role!=="unused")))throw new Error("analysis_run_cell_channel_unknown");
+      if(state.data!.fields.filter(field=>!field.exclusionReason&&picked(field.id,fieldId)).some(field=>!field.channels.some(ch=>ch.id===defining&&ch.role!=="unused")))throw new Error("analysis_run_cell_channel_unknown");
     }
     if(target==="nucleoli"||target==="nucleoplasm"){
-      const chosen=state.data!.fields.filter(field=>!field.exclusionReason&&(!fieldId||field.id===fieldId));
+      const chosen=state.data!.fields.filter(field=>!field.exclusionReason&&picked(field.id,fieldId));
       for(const field of chosen){
         const definition=state.settings.nucleolarDefinition;
         const channel=nuclearChannel(field.id);
@@ -453,7 +644,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     }
     if("startWorkspaceRun" in adapter){await runServer(target,fieldId,preview);return;}
     await persistSpecification(target);if(!preview)publish({activeTarget:target});stopped=false;
-    const fields=state.data!.fields.filter(field=>!field.exclusionReason&&(!fieldId||field.id===fieldId));if(!fields.length)throw new Error("解析する画像を選択してください。");
+    const fields=state.data!.fields.filter(field=>!field.exclusionReason&&picked(field.id,fieldId));if(!fields.length)throw new Error("解析する画像を選択してください。");
     const failures:string[]=[];for(const field of fields){if(stopped||closed)break;try{await runField(field.id,target,preview);}catch(error){failures.push(`${field.label}：${message(error)}`);}}
     if(!preview)await refresh(workspace());if(failures.length)throw new Error(failures.join("\n"));
   }
@@ -466,7 +657,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     preserveNclModelSelection(processing,selectedProcessing);
     if(hasImages&&state.proposal.draft.recipe==="supplied-regions"&&!processing?.cells){const cell=fieldId?currentTargets.get(fieldId)?.cell:undefined;if(!["manual","cellpose_cell"].includes(cell?.recipe.source??"")||cell?.recipe.region_set_id!=="cell"||!cell.result.masks.regions.length)throw new Error("選択視野の採用済み細胞ROIを確認してください。");}
     let settings=processing?.nuclei?{...state.settings,nuclearMaxSide:processing.nuclei.detection_max_side_px,nuclearProbability:processing.nuclei.detector.probability,nuclearNms:processing.nuclei.detector.nms}:{...state.settings};
-    const child=processing?.nucleoli;if(child?.detector.engine==="cytellect-nucleolar-v2")settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:child.detector.source,marker:child.detector.source==="marker"?child.channel:"",relative:child.detector.relative_threshold},nucleolarSigma:child.detector.smoothing_sigma_px,nucleolarRim:child.detector.rim_exclusion_px,nucleolarMinimumArea:child.detector.minimum_area_px,nucleolarMaximumArea:child.detector.maximum_area_px};else if(child&&isCellposeDetector(child.detector))settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:"ncl",marker:child.channel,algorithm:"cellpose"},nucleolarSigma:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null};else if(child&&(child.detector.engine==="cytellect-ncl-objects"||child.detector.engine==="fiji-nucleolar-compartments"))settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:"ncl",marker:child.channel,algorithm:child.detector.engine==="cytellect-ncl-objects"?"objects":"legacy"},nucleolarSigma:child.detector.smoothing_sigma_px,nucleolarMinimumArea:child.detector.minimum_area_px,nucleolarMaximumArea:child.detector.maximum_area_px};
+    const child=processing?.nucleoli;if(child)definitionOpen=false;if(child?.detector.engine==="cytellect-nucleolar-v2")settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:child.detector.source,marker:child.detector.source==="marker"?child.channel:"",relative:child.detector.relative_threshold},nucleolarSigma:child.detector.smoothing_sigma_px,nucleolarRim:child.detector.rim_exclusion_px,nucleolarMinimumArea:child.detector.minimum_area_px,nucleolarMaximumArea:child.detector.maximum_area_px};else if(child&&isCellposeDetector(child.detector))settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:"ncl",marker:child.channel,algorithm:"cellpose"},nucleolarSigma:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null};else if(child&&(child.detector.engine==="cytellect-ncl-objects"||child.detector.engine==="fiji-nucleolar-compartments"))settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:"ncl",marker:child.channel,algorithm:child.detector.engine==="cytellect-ncl-objects"?"objects":"legacy"},nucleolarSigma:child.detector.smoothing_sigma_px,nucleolarMinimumArea:child.detector.minimum_area_px,nucleolarMaximumArea:child.detector.maximum_area_px};
     if(processing?.cells)settings={...settings,cellDefinition:{source:"cellpose",channel:processing.cells.channel}};
     settings=visibleNucleolarSettings(settings,processing);
     beforeProposal={settings:state.settings,processing:state.processing,specification:structuredClone(specification)};
@@ -489,6 +680,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const statistical=prior?.statistics&&typeof prior.statistics==="object"?prior.statistics:{};
     const figure=prior?.figure&&typeof prior.figure==="object"?prior.figure:{};
     const target:ReviewTarget=processing?.cells&&!processing.nucleoli?"cell":draft.recipe==="supplied-regions"?"cell":draft.recipe==="none"?(prior?.target??state.activeTarget):first?.region==="nucleoplasm"||["ncl_log2_nucleoplasm_over_nucleoli","nucleolar_area_fraction","nucleolar_count"].includes(first?.metric??"")?"nucleoplasm":first?.region==="nucleoli"?"nucleoli":processing?.nucleoli?"nucleoli":"nuclei";
+    // What the proposal asks to measure is what the image screen shows (#317 B6); a proposal without one keeps the earlier.
+    const asked=proposalRequest({...draft,metrics},target);if(asked)requestedChoice=asked;
     specificationDirty=true;specification={...specification,spec:{...prior,channel_assignment_version:state.assignments.version,target,settings,processing:automatic?processing?{...processing,signal:null}:null:state.processing,measurement:settings.background==="confirmed_roi"?null:settings.background==="automatic"?automaticBackground:rawMeasurement,
       metrics,selection,additional_analyses:draft.additional_analyses??[],figure_proposals:draft.figures,
       // The figure's composition and legend facts (prompt 2026-11-19.1); an earlier draft has none.
@@ -543,7 +736,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     }
   }
   async function intakeOnce(list:File[],mode:"automatic"|"single",target:IntakeTarget|null,options:{entry?:string;separate?:boolean}):Promise<IntakeOutcome>{
-    stopped=false;const outcome=emptyOutcome();let halted=false;
+    stopped=false;const outcome=emptyOutcome();let halted=false,warmedAt:number|null=null;
+    if(!registered.size&&definitionUntouched())definitionOpen=true;
+    // The engine asked for at the first registered field may have gone idle in a long addition: ask again at its end,
+    // also when it was stopped or interrupted, as its registered fields stay and can be run.
+    const warmAgain=()=>{if(warmedAt!==null&&Date.now()-warmedAt>WARM_AGAIN_MS)warmEngine();};
     if(!list.length){outcome.empty="nothing";publish({intake:outcome});return outcome;}
     // A batch has its own identity: names in a later drop cannot overwrite earlier pixels.
     const batch=`import-${crypto.randomUUID()}`,fresh:AddedFile[]=[],freshOme:string[]=[],oversized=new Set<string>();
@@ -613,6 +810,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         // Counted as registered once the upload answered, whatever fails after it (reading the preview, a re-read).
         for(const path of paths)sentPaths.add(path);
         outcome.registered.push({fieldId:saved.id,names:shown});
+        // The first registered field asks the worker to start the engine (#317 SP-10) while the others are still
+        // sent: a run is likely soon. A stopped or interrupted addition has then asked too.
+        if(outcome.registered.length===1){warmedAt=Date.now();warmEngine();}
         await showImported(saved,key);
       };
       for(const field of batchFields){if(stopped||closed){halted=true;break;}
@@ -626,16 +826,17 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       // list before adding still holds the files (`intake` forgets them here), and adding them again resolves the
       // pending row.
       dropUnsent();
-      try{await refresh(workspace());await applyTargets();}catch{/* the interruption is what is reported */}
-      publish({intake:outcome});throw new IntakeInterrupted(outcome,error);
+      try{await refresh(workspace());proposeDefinition();await applyTargets();}catch{/* the interruption is what is reported */}
+      warmAgain();publish({intake:outcome});throw new IntakeInterrupted(outcome,error);
     }
     if(halted&&!closed){
       // 実行を中止: the fields not sent yet stay in the list of chosen files, never in this session's memory.
       dropUnsent();
-      await refresh(workspace());await applyTargets();await refresh(workspace());
-      outcome.stopped=true;publish({intake:outcome});throw new IntakeInterrupted(outcome,new Error(ADD_STOPPED));
+      await refresh(workspace());proposeDefinition();await applyTargets();await refresh(workspace());
+      warmAgain();outcome.stopped=true;publish({intake:outcome});throw new IntakeInterrupted(outcome,new Error(ADD_STOPPED));
     }
-    await refresh(workspace());await applyTargets();await refresh(workspace());
+    warmAgain();
+    await refresh(workspace());proposeDefinition();await applyTargets();await refresh(workspace());
     // Refused, held and copied files have left the record: the grouping notes describe what remains.
     publish({intake:outcome,importIssues:groupFiles(added,mode).issues.filter(issue=>issue.kind!=="duplicate_content"&&issue.kind!=="duplicate_channel").map(shownIssue)});
     return outcome;
@@ -646,13 +847,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     adapter,subscribe(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},getSnapshot:()=>state,
     async load(id?:string){closed=false;opened=id;
       // Another workspace: the answers held for the previous one are neither applied nor continued here.
-      if(id!==state.data?.workspaceId){answers.clear();lastApplicable=null;}
+      if(id!==state.data?.workspaceId){answers.clear();lastApplicable=null;requestedChoice=undefined;}
       publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",...(id!==state.data?.workspaceId?{assignmentSuggestions:[]}:{})});
       // What is shown first loads first: a two-group design opens side by side on the first run's field
       // of each group (V-01), both together; any other design on its first field. The others follow.
       try{const opening=await openingFields(id);await refresh(id,true,opening?undefined:1,opening);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
       try{
-        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());}if(await placeAfterRestart())await refresh(workspace());await recoverRun();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,loading:false,operation:""});}},
+        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();if(await placeAfterRestart())await refresh(workspace());await recoverRun();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,loading:false,operation:""});}},
     reload(){return exclusive("保存結果を再読み込み中",reloadSaved);},
     /** The local service answers again (#284 W9): re-read the rows and fields. A row whose upload reached the API shows as
      * registered (the API joins it by the row's ID), a row still "pending" keeps its names, and recorded targets are placed.
@@ -667,7 +868,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** Hide the last message (used for demo notices, which need no reload). */
     dismissError(){if(state.error)publish({error:""});},
-    newWorkspace(){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");++epoch;beforeProposal=null;runRequests.clear();added.length=0;omeFiles.clear();files.clear();uploadKeys.clear();sentPaths.clear();uploaded.clear();names.clear();hashes.clear();copies.clear();histories.clear();candidateStore.clear();currentTargets.clear();registered.clear();specification={version:0,spec:null};publish({assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),processing:null,proposal:null,error:"",importIssues:[],intakeRows:[],intake:null,messages:[],progress:{},assignmentSuggestions:[]});answers.clear();lastApplicable=null;replaceData(emptyData());},
+    newWorkspace(){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");++epoch;beforeProposal=null;runRequests.clear();added.length=0;omeFiles.clear();files.clear();uploadKeys.clear();sentPaths.clear();uploaded.clear();names.clear();hashes.clear();copies.clear();histories.clear();candidateStore.clear();currentTargets.clear();registered.clear();specification={version:0,spec:null};publish({assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),processing:null,proposal:null,error:"",importIssues:[],intakeRows:[],intake:null,messages:[],progress:{},stages:{},assignmentSuggestions:[]});answers.clear();resultCache.clear();lastApplicable=null;requestedChoice=undefined;replaceData(emptyData());},
     dispose(){closed=true;++epoch;if(state.data)releasePreview(state.data);},
     nclDetector(field:string){
       try {const recipe=runtimeNucleolarRecipe(nuclearChannel(field),state.settings,currentTargets.get(field)??{},state.processing);return recipe.detector?.engine==="cytellect-ncl-objects"?recipe.detector:undefined;}catch{return undefined;}
@@ -710,6 +911,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     selectNucleolarSource(source:NucleolarDefinition["source"],marker:string,algorithm:NucleolarDefinition["algorithm"]=source==="ncl"?"cellpose":null){
       if(state.busy)return;
+      definitionOpen=false;
       const settings={...state.settings,nucleolarDefinition:{...state.settings.nucleolarDefinition,source,marker,algorithm},nucleolarSigma:null,nucleolarRim:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null};
       const processing=source==="ncl"&&algorithm==="cellpose"&&marker
         ?{...(state.processing??{version:"1.0.0" as const,nuclei:null,nucleoli:null,signal:null}),nucleoli:{channel:marker,detector:nclCellposeDetector()}}
@@ -719,6 +921,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     setSettings(value:RuntimeSettings|((previous:RuntimeSettings)=>RuntimeSettings)){
       if(state.busy)return;
       const settings=normalizedRuntimeSettings(typeof value==="function"?value(state.settings):value),definition=settings.nucleolarDefinition;
+      if(fingerprint(definition)!==fingerprint(state.settings.nucleolarDefinition))definitionOpen=false;
       let processing=state.processing;
       if(definition.source==="ncl"&&definition.algorithm==="cellpose"){
         const previous=processing?.nucleoli;
@@ -745,7 +948,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     saveResultDraft(draft:{statistics?:unknown;figure?:unknown;additional_analyses?:unknown[];figure_proposals?:unknown[]}){return exclusive("統計・図の条件を保存中",async()=>{await checkCurrent();const spec={...currentSpecification(specification.spec?.target??state.activeTarget),...draft};specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;publish({});});},
     saveBackgrounds(backgrounds:Record<string,Record<string,{polygon:Point[];confirmed:true}>>,confirmed_channel_ids:string[]){return exclusive("背景領域を保存中",async()=>{await checkCurrent();publish({settings:{...state.settings,background:"confirmed_roi"}});specificationDirty=true;specification={...specification,spec:{...(specification.spec??{channel_assignment_version:state.assignments.version,target:state.activeTarget,settings:state.settings,processing:state.processing,measurement:null}),backgrounds,confirmed_channel_ids}};await persistSpecification(state.activeTarget);publish({});});},
     saveSelection(selection:unknown){return exclusive("対象選択を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);specification=await writeSpecification(workspace(),{version:specification.version,spec:{...specification.spec!,selection}});publish({});});},
-    resultRecipe(field:string,target:ReviewTarget){return currentTargets.get(field)?.[target]?.recipe;},canUndo(field:string,target:ReviewTarget){return history(field,target).undo.length>0;},canRedo(field:string,target:ReviewTarget){return history(field,target).redo.length>0;},stop(){stopped=true;if(activeRunId)void adapter.cancelWorkspaceRun(workspace(),activeRunId).catch(error=>publish({error:message(error)}));},
+    resultRecipe(field:string,target:ReviewTarget){return currentTargets.get(field)?.[target]?.recipe;},
+    /** The recipe of what the image shows: the candidate's while there is one, else the adopted result's. */
+    shownRecipe(field:string,target:ReviewTarget){return (candidate(field,target)??currentTargets.get(field)?.[target])?.recipe;},canUndo(field:string,target:ReviewTarget){return history(field,target).undo.length>0;},canRedo(field:string,target:ReviewTarget){return history(field,target).redo.length>0;},stop(){stopped=true;if(activeRunId)void adapter.cancelWorkspaceRun(workspace(),activeRunId).catch(error=>publish({error:message(error)}));},
     /** Registers the images item by item (#284). A refused image, a name conflict or a copy never stops the others,
      * and the images go to `target` (a run and group) once they are fields, whatever the caller does next. */
     importFiles(list:FileList|File[],mode:"automatic"|"single"="automatic",target?:IntakeTarget|null){return exclusive("画像を登録中",()=>intake(Array.from(list),mode,target??null));},
@@ -786,9 +991,21 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     experimentSha256(){return specification.experiment_sha256??null;},
     /** Saves the experiment design; it never runs, adopts or changes measurements. */
     saveExperiment(experiment:ExperimentDesign){return exclusive("実験デザインを保存中",async()=>{await checkCurrent();const spec={...currentSpecification(specification.spec?.target??state.activeTarget),experiment};specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;publish({});});},
+    /** The measure the image screen shows (#317 B6): the one asked for last, saved with the analysis settings. */
+    requestedMetric():RequestedMetric|null{return requestedChoice!==undefined?requestedChoice:specification.spec?.requested_metric??null;},
+    /** Records the measure the researcher chose as the one the image shows (#317 B6, GD-05). It is display state, apart
+     * from the primary-measure declaration, and keeps every candidate adoptable. Saved now when nothing else runs,
+     * otherwise as soon as the running operation ends. */
+    requestMetric(request:RequestedMetric|null){
+      if(sameRequest(request,runtime.requestedMetric()))return Promise.resolve();
+      requestedChoice=request;publish({});
+      if(!state.data?.workspaceId)return Promise.resolve();
+      if(state.busy){requestDeferred=true;return Promise.resolve();}
+      return exclusive("表示する指標を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);}).catch(()=>undefined);
+    },
     /** Declares the primary measure (#257 RP-04), or removes the declaration with null; the server records the time. */
     savePrimaryOutcome(primary:PrimaryOutcome|null){return exclusive("主要指標を保存中",async()=>{await checkCurrent();const spec:Record<string,unknown>={...currentSpecification(specification.spec?.target??state.activeTarget)};if(primary)spec.primary_outcome=primary;else delete spec.primary_outcome;specification=await writeSpecification(workspace(),{version:specification.version,spec:spec as typeof specification.spec});specificationDirty=false;publish({});});},
-    saveAssignments(assignments:ChannelAssignment[],fieldId?:string){return exclusive("染色設定を保存中",()=>storeAssignments(assignments,fieldId));},
+    saveAssignments(assignments:ChannelAssignment[],fieldId?:string){interruptDetection();return exclusive("染色設定を保存中",()=>storeAssignments(assignments,fieldId));},
     saveFieldLink(fieldId:string,kind:"analysis"|"reference",referenceFor:string|null=null){return exclusive("画像の対応を保存中",async()=>{await checkCurrent();const links=await adapter.getFieldLinks(workspace());await adapter.saveFieldLink(workspace(),fieldId,{version:links.version,selection_version:adapter.selection()?.version??0,kind,reference_for_field_id:referenceFor});await refresh(workspace());});},
     currentResult(field:string,target:ReviewTarget){
       const saved=currentTargets.get(field)?.[target];
@@ -798,19 +1015,49 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     candidates:candidate, candidateResult(field:string,target:ReviewTarget){return candidate(field,target)?.result;},
     preview(field:string,target:ReviewTarget){return exclusive("候補をプレビュー中",()=>runInternal(target,field,true));},
+    /** Whether a field's nuclear stain is settled enough to detect its nuclei (one channel has the nuclear role). */
+    /** The detection after registration is running: the researcher's actions stay available and wait for it. */
+    get detecting(){return state.busy&&background!==null;},
+    /** The field has an adopted analysis, or candidates of another region, which nothing measures again by itself. Nuclei
+     * candidates are not counted: they are detected again when their stain changes. */
+    hasAnalysis(field:string){return Object.keys(currentTargets.get(field)??{}).length>0||OTHER_REGIONS.some(target=>!!candidate(field,target));},
+    /** The nuclei of fields without a result may be detected by themselves (detectNuclei). */
+    detectsNuclei(){return nucleiOnly();},
+    canDetectNuclei(field:string){try{nuclearChannel(field);return true;}catch{return false;}},
+    /** Nuclear detection of newly registered fields (requirements IN-05, owner decision 2026-12-21): candidates on the
+     * fields whose nuclear stain is settled, so outlines and each nucleus's values show as soon as a field is detected.
+     * Nothing is adopted here; adopting stays the researcher's action (U05, L02). Returns the fields it ran on. */
+    detectNuclei(ids:readonly string[]){
+      if(!nucleiOnly())return Promise.resolve([] as string[]);
+      const ready=ids.filter(id=>{const field=state.data?.fields.find(value=>value.id===id);return !!field&&!field.exclusionReason&&field.kind!=="reference"&&!currentTargets.get(id)?.nuclei&&!candidate(id,"nuclei")&&!!confirmedNuclear(id);});
+      if(!ready.length)return Promise.resolve([] as string[]);
+      const run=exclusive(BACKGROUND_DETECTION,async()=>{interrupted=false;
+        try{await runInternal("nuclei",ready,true);}catch(error){if(!interrupted)throw error;}}).then(()=>ready);
+      background=run;void run.catch(()=>undefined).finally(()=>{if(background===run)background=null;});
+      return run;
+    },
     acceptCandidates(field:string,target:ReviewTarget){return exclusive("候補を採用中",async()=>{await checkCurrent();if(!await acceptPrepared(field,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());});},
-    run(target:ReviewTarget,fieldId?:string){return exclusive(`${labels[target]}を解析中`,()=>runInternal(target,fieldId));},
+    /** Measures and adopts the fields (one, a list, or every included field), as 「測定」 and 「必要な測定値を計算」 do. */
+    run(target:ReviewTarget,fieldId?:FieldChoice){return exclusive(`${labels[target]}を解析中`,()=>runInternal(target,fieldId));},
+    /** The candidates of `target` that one action adopts together, or null when there are none (#326 D4). */
+    adoption:adoptionOf,
+    /** 「N 視野の候補を採用」 (#326 D4): adopts the run's candidates, only from the researcher's action (U05, L02). */
+    acceptRun(target:ReviewTarget){return exclusive("候補を採用中",async()=>{await checkCurrent();const value=adoptionOf(target);if(value?.state!=="ready")throw new Error("採用できる候補がありません。");
+      for(const id of value.fields)if(candidate(id,target)&&!await acceptPrepared(id,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());});},
+    /** 「もう一度実行」 (#326 D4): new candidates on the run's fields that are still included, for a run that cannot be adopted. */
+    rerun(target:ReviewTarget){return exclusive(`${labels[target]}を解析中`,async()=>{const value=adoptionOf(target);if(!value)throw new Error("採用できる候補がありません。");await runInternal(target,[...value.fields,...value.blocking],true);});},
     editMask(field:string,target:ReviewTarget,expectedRevision:string,operation:MaskOperation,polygon:Point[],region?:number,merged:number[]=[]){return exclusive("領域を保存・再測定中",async()=>{if(target==="nucleoplasm")throw new Error("核質は核と核小体から計算するため、直接編集できません。");await checkCurrent();const source=bound(field,target,expectedRevision),result=await adapter.editMask(workspace(),source.result,source.recipe,operation,polygon,region,merged);history(field,target).undo.push(source);history(field,target).redo=[];adopted(field,target,result,source.recipe);await refresh(workspace());});},
     correct(field:string,target:ReviewTarget,expectedRevision:string,kind:"delete"|"exclude",region:number){return exclusive("領域を更新中",async()=>{if(target==="nucleoplasm"&&kind==="delete")throw new Error("核質のマスクは直接変更できません。");await checkCurrent();const source=bound(field,target,expectedRevision),result=await adapter.correct(workspace(),source.result,kind,region,source.recipe);history(field,target).undo.push(source);history(field,target).redo=[];adopted(field,target,result,source.recipe);await refresh(workspace());});},
     undo(field:string,target:ReviewTarget){return travel(field,target,"undo");},redo(field:string,target:ReviewTarget){return travel(field,target,"redo");},
     excludeField(field:string,reason:string|null){return exclusive("解析対象を更新中",async()=>{await checkCurrent();const entry=adapter.selection()?.entries.find(value=>value.field_id===field);if(!entry)throw new Error("保存した視野の登録状態を確認できません。");await adapter.excludeField(workspace(),entry.id,reason);await refresh(workspace());});},
     applyProposal,canUndoProposal:()=>beforeProposal!==null,
-    undoProposal(){return exclusive("AI適用前の条件に戻しています",async()=>{await checkCurrent();if(!beforeProposal)return;const previous=beforeProposal;publish({settings:previous.settings,processing:previous.processing,activeTarget:previous.specification.spec?.target??"nuclei"});specificationDirty=true;specification={...specification,spec:previous.specification.spec};await persistSpecification(state.activeTarget);beforeProposal=null;candidateStore.clear();publish({});});},
+    undoProposal(){return exclusive("AI適用前の条件に戻しています",async()=>{await checkCurrent();if(!beforeProposal)return;const previous=beforeProposal;publish({settings:previous.settings,processing:previous.processing,activeTarget:previous.specification.spec?.target??"nuclei"});specificationDirty=true;specification={...specification,spec:previous.specification.spec};requestedChoice=undefined;await persistSpecification(state.activeTarget);beforeProposal=null;candidateStore.clear();publish({});});},
     /** Sends a message to the AI and shows the answer (#284 W2). It changes no setting and runs nothing: the answer
      * is applied, or applied and tried, only by `applyAnswer`, from the researcher's own action (decision 4). */
     requestProposal(goal:string,selectedFieldId?:string,retryFailed=false,messageId?:string){return exclusive("AIに送信中",async()=>{
       if(!state.data?.fields.length&&!goal.trim())throw new Error("AI への送信には、画像または指示が必要です。");
       if(!state.data?.workspaceId){const created=await adapter.create();replaceData({...emptyData(),workspaceId:created.id,title:created.title});}
+      if(state.data?.fields.length)warmEngine();
       await checkCurrent();await persistSpecification(state.activeTarget);
       const field=selectedFieldId||state.data?.fields.find(value=>!value.exclusionReason)?.id;let currentProcessing:ProposalProcessing|null=null;
       if(field){try{currentProcessing=runtimeProposalProcessing(nuclearChannel(field),state.settings,currentTargets.get(field)??{},state.processing);}catch{const cell=state.settings.cellDefinition?.channel;const channel=definitions(field).find(ch=>ch.token===cell);currentProcessing=channel&&state.settings.cellDefinition?.source==="cellpose"?savedProcessing(undefined,undefined,undefined,runtimeRecipe("cell",channel,state.settings,currentTargets.get(field)??{},state.processing)):null;}}
@@ -830,6 +1077,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     });},
     /** A field's run state, without a 候補を確認 whose candidates were since discarded or adopted (#284 W8). */
     progressOf(field:string,target:ReviewTarget){const value=state.progress[field];return value==="候補を確認"&&!candidate(field,target)?undefined:value;},
+    /** What a field of the followed run is doing (「核小体を検出中」), in the words of the header (#317 A3). */
+    stageOf(field:string):string|undefined{return state.stages[field];},
+    /** The fields on screen, whose results a run reads first (#317 A2). */
+    showFields(ids:readonly string[]){displayed=new Set(ids);},
     /** Shows 準備中 on fields whose preview or measurement is about to be requested (#284 W8). */
     markPreparing(ids:string[]){if(!state.busy)publish({progress:progressOf(ids,"準備中")});},
     /** Removes 準備中 that no request followed (a preview that did not start, or one that ran without a server run). */
@@ -838,29 +1089,21 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
      * kind of request (#284 W7) offers 「設定を適用」 or 「適用して実行」 instead. */
     canTry(messageId:string,selectedFieldId?:string){return this.canApply(messageId,selectedFieldId)&&intentOf(messageId)===null&&!!state.data?.fields.length&&answers.get(messageId)?.draft.recipe!=="none";},
     /** True when this session holds the applicable answer of the message and it proposes settings (not a question's answer). */
-    canApply(messageId:string,selectedFieldId?:string){const message=state.messages.find(value=>value.id===messageId),draft=answers.get(messageId)?.draft;
-      // An answer without an analysis (recipe none, no processing) has no settings: applying it would only clear the
-      // saved measurements. What it settles (a stain's role) is recorded by 「核染色に … を指定」.
-      return !!draft&&message?.applicable!==false&&draft.intent!=="answer"&&(draft.recipe!=="none"||!!draft.processing)&&!pendingConfirmation(messageId,selectedFieldId).length;},
+    /** An answer that names one nuclear stain is applied with it; only one that names several waits for the choice. */
+    canApply(messageId:string,selectedFieldId?:string){return applicableAnswer(messageId)&&pendingConfirmation(messageId,selectedFieldId).length<2;},
     /** The nuclear channels the answer proposes that the researcher has not set yet; applying and running wait for them. */
     confirmationOf(messageId:string,selectedFieldId?:string):ChannelConfirmation[]{const message=state.messages.find(value=>value.id===messageId);
       return message?.applicable===false||message?.effect!=="none"||intentOf(messageId)==="answer"?[]:pendingConfirmation(messageId,selectedFieldId);},
-    /** 「核染色に指定」: records the proposed channel as the nuclear stain of the selected field's channel configuration
-     * (the researcher's own confirmation, as in 染色対応). It applies no settings and runs nothing. */
+    /** 「核染色に … を指定」, for an answer that names several stains: records the chosen one as the nuclear stain of the
+     * field's channel configuration (the researcher's own choice, as in 染色対応). It applies no settings and runs nothing. */
     confirmNuclear(messageId:string,channel:string,selectedFieldId?:string){return exclusive("染色設定を保存中",async()=>{
-      const proposal=answers.get(messageId),fieldId=answerField(messageId,selectedFieldId),field=state.data?.fields.find(value=>value.id===fieldId);
-      if(!proposal||!field||!proposal.needs_confirmation.includes(channel)||!field.channels.some(value=>value.id===channel))throw new Error("核染色の指定には、この発言の再送が必要です。");
-      await checkCurrent();
-      // Only the named channel's role is the researcher's choice here: the others keep theirs, and one without a role is
-      // measured, as when the nuclear stain is chosen in 染色対応. What the answer proposed for them is not recorded.
-      await storeAssignments(field.channels.map(value=>({channel_id:value.id,stain:value.stain,role:value.id===channel?"nuclear":value.role==="unused"?"unused":"measure"})),field.id);
-      answers.set(messageId,{...proposal,needs_confirmation:proposal.needs_confirmation.filter(value=>value!==channel)});
-      if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:answers.get(messageId)!};
-      publish({});
+      await checkCurrent();await recordNuclear(messageId,channel,selectedFieldId);publish({});
     });},
     /** What the answer of a message received in this session offers; null when it is not held (a reload, a failure). */
     answerOf(messageId:string):AnswerView|null{const proposal=answers.get(messageId);if(!proposal)return null;const draft=proposal.draft;
-      return {intent:draft.intent??null,scope:draft.scope??null,choices:draft.choices??[],assignments:(draft.assignments??[]).length,applies:draft.intent!=="answer"&&(draft.recipe!=="none"||!!draft.processing)};},
+      const first=draft.intent==="answer"?undefined:draft.metrics[0],stain=first?.channel?draft.channels.find(value=>value.token===first.channel)?.stain??state.data?.channels.find(value=>value.id===first.channel)?.stain:null;
+      return {intent:draft.intent??null,scope:draft.scope??null,choices:draft.choices??[],assignments:(draft.assignments??[]).length,applies:draft.intent!=="answer"&&(draft.recipe!=="none"||!!draft.processing),
+        metric:first?measureLabel(first.metric,first.region,stain):null};},
     /** The fields a run request covers: the selected field, or every registered field that is not excluded. A row
      * without a field (an image that was not registered) is not a field and is never among them. */
     runTargets(messageId:string,selectedFieldId?:string):RunTargets|null{
@@ -872,11 +1115,39 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** True when the message's applicable run request has an analysis and fields to run it on. */
     canRun(messageId:string,selectedFieldId?:string){return this.canApply(messageId,selectedFieldId)&&answers.get(messageId)?.draft.recipe!=="none"&&!!this.runTargets(messageId,selectedFieldId)?.fields.length;},
+    /** Saves what the names of the images settle (genellect/cytellect#337): each configuration's nuclear stain, as
+     * 染色対応 records it, then the experiment design with the runs and groups of the folders. It applies no AI settings
+     * and runs nothing; the researcher changes either where it is shown. */
+    applySetup(choice:AutomaticSetup){return exclusive("群と染色を保存中",async()=>{
+      await checkCurrent();
+      for(const item of choice.nuclear){const field=state.data?.fields.find(value=>value.id===item.fieldId);
+        if(!field||!field.channels.some(value=>value.id===item.channel))throw new Error("登録した画像が見つかりません。");
+        // Only this channel's role is settled: the others keep theirs, and one without a role is measured, as when the
+        // nuclear stain is chosen in 染色対応.
+        await storeAssignments(field.channels.map(value=>({channel_id:value.id,stain:value.stain,role:value.id===item.channel?"nuclear":value.role==="unused"?"unused":"measure"})),field.id);}
+      // An answer's proposed nuclear channel that is now the nuclear stain of its field is confirmed (as 「核染色に … を指定」).
+      for(const [id,proposal] of answers){const field=state.data?.fields.find(value=>value.id===answerField(id));
+        const left=proposal.needs_confirmation.filter(token=>field?.channels.find(value=>value.id===token)?.role!=="nuclear");
+        if(left.length===proposal.needs_confirmation.length)continue;
+        const next={...proposal,needs_confirmation:left};answers.set(id,next);if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:next};}
+      if(choice.design){const spec={...currentSpecification(specification.spec?.target??state.activeTarget),experiment:choice.design};
+        specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;}
+      publish({});
+    });},
+    /** Another pixel size for the fields (M-02, genellect/cytellect#337), before or after they are measured. Outlines and
+     * intensities stay; the areas in µm² are read again from the API, candidates included. */
+    setPixelSize(ids:readonly string[],x:number,y:number){return exclusive("画素の大きさを保存中",async()=>{
+      await checkCurrent();await adapter.setPixelSize(workspace(),ids,x,y);
+      for(const key of [...resultCache.keys()])if(ids.includes(key.split("\u0000")[1]))resultCache.delete(key);
+      await refresh(workspace());
+      for(const id of ids)for(const value of Object.values(candidateStore.get(id)??{}))if(value)value.result=await resultOf(value.result.revision,id,value.recipe);
+      publish({});
+    });},
     /** Applies the answer's settings and, with `trial`, previews them on the selected field (the researcher's action). */
     applyAnswer(messageId:string,trial:boolean,selectedFieldId?:string){return exclusive(trial?"AIの解析案を試行中":"AIの解析案を適用中",async()=>{
-      const proposal=answers.get(messageId),message=state.messages.find(value=>value.id===messageId);
-      if(!proposal||!message||message.applicable===false)throw new Error("解析案の適用には、この発言の再送が必要です。");
-      await checkCurrent();publish({proposal});
+      const message=state.messages.find(value=>value.id===messageId);
+      if(!answers.has(messageId)||!message||message.applicable===false)throw new Error("解析案の適用には、この発言の再送が必要です。");
+      await checkCurrent();await recordProposedNuclear(messageId,selectedFieldId);const proposal=answers.get(messageId)!;publish({proposal});
       const field=answerField(messageId,selectedFieldId);
       const run=trial&&!!state.data?.fields.length&&proposal.draft.recipe!=="none";
       if(run&&!field)throw new Error("試行には、視野の選択が必要です。");
@@ -891,10 +1162,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** 「適用して実行」 of a run request (#284 W7): applies its settings and makes detection candidates on its target fields
      * (the selected one, or all eligible). Only from the researcher's action; adopting the candidates stays theirs. */
     runAnswer(messageId:string,selectedFieldId?:string){return exclusive("AIの解析案を実行中",async()=>{
-      const proposal=answers.get(messageId),message=state.messages.find(value=>value.id===messageId),targets=runtime.runTargets(messageId,selectedFieldId);
+      const message=state.messages.find(value=>value.id===messageId),targets=runtime.runTargets(messageId,selectedFieldId);let proposal=answers.get(messageId);
       if(!proposal||!message||message.applicable===false||proposal.draft.intent!=="run")throw new Error("解析案の適用には、この発言の再送が必要です。");
       if(proposal.draft.recipe==="none"||!targets?.fields.length)throw new Error("実行には、対象の視野が必要です。");
-      await checkCurrent();publish({proposal});
+      await checkCurrent();await recordProposedNuclear(messageId,selectedFieldId);proposal=answers.get(messageId)!;publish({proposal});
       // The settings are checked against the channels the answer was made for, whichever field is selected now.
       const basis=answerField(messageId,selectedFieldId);
       applyProposal(targets.scope==="selected"?targets.fields[0].id:basis&&targets.fields.some(field=>field.id===basis)?basis:targets.fields[0].id);

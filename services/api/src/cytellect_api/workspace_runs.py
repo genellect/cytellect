@@ -12,8 +12,17 @@ from pydantic import Field, model_validator
 from sqlalchemy import select, update
 
 from .analysis_spec import analysis_spec_at
-from .channel_assignments import assignments_at, effective_assignments
-from .db import fields, jobs, revisions, uid, workspace_analysis_runs, workspace_selections, workspaces
+from .channel_assignments import assignments_at, effective_assignments, with_nuclear
+from .db import (
+    attempts,
+    fields,
+    jobs,
+    revisions,
+    uid,
+    workspace_analysis_runs,
+    workspace_selections,
+    workspaces,
+)
 from .mask_dependencies import can_rebind_compartment
 from .region_enqueue import enqueue_region
 from .storage import read_json
@@ -21,6 +30,12 @@ from .workspace_selection import revision_target, selection_at, update_target_ad
 
 Target = Literal["nuclei", "nucleoli", "nucleoplasm", "cell"]
 DONE = {"succeeded", "reused", "failed", "blocked"}
+# Queued run steps are bounded per workspace and in all (#317 A1): run steps skip the 10-job cap of direct requests, so
+# that a run is ordered by field rather than by stage, and these bounds keep one user from filling the worker's queue.
+# A step over a bound stays pending and is queued once an earlier step finishes. The per-workspace bound is above the
+# largest number of parallel slots (4), so it does not slow a run.
+RUN_STEPS_PER_WORKSPACE = 8
+RUN_STEPS_IN_ALL = 32
 
 
 class WorkspaceRunRequest(RegionModel):
@@ -29,37 +44,88 @@ class WorkspaceRunRequest(RegionModel):
     target: Target
     purpose: Literal["preview", "measurement"] = "measurement"
     field_ids: list[Id] = Field(min_length=1, max_length=100)
+    # The nuclear stain proposed from the recorded stain name for fields whose stain is not confirmed yet (IN-05): a
+    # preview detects on it, and its candidates cannot be adopted until the researcher confirms the stain (U02, L02).
+    nuclear_channels: dict[Id, Id] = Field(default_factory=dict, max_length=100)
 
     @model_validator(mode="after")
     def unique(self):
         if len(set(self.field_ids)) != len(self.field_ids):
             raise ValueError("analysis_run_duplicate_field")
+        if self.nuclear_channels and (self.purpose != "preview" or self.target != "nuclei"
+                                      or set(self.nuclear_channels) - set(self.field_ids)):
+            raise ValueError("analysis_run_nuclear_proposal_invalid")
         return self
 
 
-def run_view(row):
-    return {
+def run_view(row, conn=None):
+    """The run as the API returns it. With a connection, a queued step whose job a worker has claimed reads
+    `running`, with the time its attempt started (#317 A3): the stored steps change only when the worker
+    advances the run, which it cannot do while it executes the step."""
+    view = {
         key: row[key]
         for key in ("id", "workspace_id", "spec_version", "target", "state", "steps", "created", "updated")
     }
+    if conn is None:
+        return view
+    queued = {step["job_id"]: index for index, step in enumerate(view["steps"])
+              if step["state"] == "queued" and step.get("job_id")}
+    if not queued:
+        return view
+    steps = deepcopy(view["steps"])
+    claimed = conn.execute(
+        select(jobs.c.id, attempts.c.created)
+        .join(attempts, attempts.c.id == jobs.c.lease)
+        .where(jobs.c.id.in_(list(queued)), jobs.c.state == "running")
+    ).all()
+    for job_id, started in claimed:
+        steps[queued[job_id]].update(state="running", started=started)
+    return {**view, "steps": steps}
+
+
+# What is read, not how it is detected or measured: the primary-measure declaration (genellect/cytellect#257 RP-04) and
+# the measure the image screen shows (genellect/cytellect#317 B6).
+# What is read from results and changes no detection or measurement (build_run_request reads settings, processing,
+# the channel assignments and the backgrounds): the primary-measure declaration, the measure the image shows, and the
+# statistics and figure conditions with the experiment design they compare. Saving them keeps a run's candidates
+# adoptable, so the researcher can set up statistics before adopting (#317 D4, U05).
+READING_ONLY = (
+    "primary_outcome",
+    "requested_metric",
+    "metrics",
+    "selection",
+    "statistics",
+    "additional_analyses",
+    "figure_proposals",
+    "figure",
+    "figure_presentation",
+    "experiment",
+)
 
 
 def same_detection_spec(current, snapshot):
-    """Whether two saved specifications agree in content apart from the primary-measure declaration
-    (genellect/cytellect#257 RP-04). Declaring what will be read leaves detection and measurement unchanged, so a run's
-    candidates stay adoptable and reusable after it; a difference in any other item refuses them. Content decides,
-    not the version number: a save that changes nothing else keeps them too."""
+    """Whether two saved specifications agree in content apart from what is read (READING_ONLY). Declaring or showing
+    a measure leaves detection and measurement unchanged, so a run's candidates stay adoptable and reusable after it;
+    a difference in any other item refuses them. Content decides, not the version number: a save that changes
+    nothing else keeps them too."""
     if not current or not snapshot:
         return False
-    return {k: v for k, v in current.items() if k != "primary_outcome"} == {
-        k: v for k, v in snapshot.items() if k != "primary_outcome"
+    return {k: v for k, v in current.items() if k not in READING_ONLY} == {
+        k: v for k, v in snapshot.items() if k not in READING_ONLY
     }
 
 
 def request_fingerprint(body):
-    return hashlib.sha256(
-        json.dumps(body.model_dump(), sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    # A request without proposed stains keeps the fingerprint it had before they existed.
+    value = body.model_dump()
+    if not value["nuclear_channels"]:
+        del value["nuclear_channels"]
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def step_assignments(snapshot, step):
+    """The assignments a step is built from: the saved ones, with the proposed nuclear stain where none is confirmed."""
+    return with_nuclear(effective_assignments(snapshot, step["field_id"]), step.get("nuclear_channel"))
 
 
 def adopted_for(conn, wid, fid, selection):
@@ -118,6 +184,11 @@ def advance_workspace_runs(store, settings):
             .mappings()
             .all()
         )
+        queued: dict[str, int] = {}
+        for record in active:
+            for value in record["steps"]:
+                if value["state"] == "queued":
+                    queued[record["workspace_id"]] = queued.get(record["workspace_id"], 0) + 1
         for record in active:
             run = dict(record)
             wid = run["workspace_id"]
@@ -135,6 +206,14 @@ def advance_workspace_runs(store, settings):
                 if step["state"] == "queued":
                     job = conn.execute(select(jobs).where(jobs.c.id == step["job_id"])).mappings().first()
                     if job and job["state"] in ("succeeded", "failed", "cancelled"):
+                        attempt = (
+                            conn.execute(select(attempts.c.created).where(attempts.c.id == job["lease"])).first()
+                            if job.get("lease") else None
+                        )
+                        if attempt:
+                            step["started"] = attempt[0]
+                        step["finished"] = time.time()
+                        queued[wid] = queued.get(wid, 1) - 1
                         step["state"] = "failed" if job["state"] == "cancelled" else job["state"]
                         step["error"] = job.get("error") or (
                             "analysis_run_cancelled" if job["state"] == "cancelled" else None
@@ -160,6 +239,8 @@ def advance_workspace_runs(store, settings):
                     changed = True
                     continue
                 if any(value["state"] not in ("reused", "succeeded") for value in preceding):
+                    continue
+                if queued.get(wid, 0) >= RUN_STEPS_PER_WORKSPACE or sum(queued.values()) >= RUN_STEPS_IN_ALL:
                     continue
                 if assignments_at(conn, wid) != run["assignments_snapshot"]:
                     step.update(state="failed", error="channel_assignments_changed")
@@ -195,7 +276,7 @@ def advance_workspace_runs(store, settings):
                         step["target"],
                         step["field_id"],
                         parents,
-                        effective_assignments(run["assignments_snapshot"], step["field_id"]),
+                        step_assignments(run["assignments_snapshot"], step),
                     )
                     existing = parents.get(step["target"])
                     def reusable_recipe(candidate):
@@ -211,7 +292,7 @@ def advance_workspace_runs(store, settings):
                                 select(workspace_analysis_runs)
                                 .where(
                                     workspace_analysis_runs.c.workspace_id == wid,
-                                    workspace_analysis_runs.c.state == "succeeded",
+                                    workspace_analysis_runs.c.state.in_(["succeeded", "failed", "cancelled"]),
                                     workspace_analysis_runs.c.id != run["id"],
                                 )
                                 .order_by(workspace_analysis_runs.c.created.desc())
@@ -219,12 +300,18 @@ def advance_workspace_runs(store, settings):
                             .mappings()
                             .all()
                         )
+                        # A step of an earlier run is reused when its own request is the same: the recipe (with its
+                        # parent revisions), the measurement policy, the backgrounds and the channel assignments are
+                        # compared below, and the selection the runs were made from must agree. When only the channel
+                        # assignments changed since (IN-05), the outlines are the same: the step then keeps the mask and
+                        # measures it again under the saved ones. A changed pixel size measures nothing again: the areas in
+                        # µm² are read with the field's current size (genellect/cytellect#337). A step that finished
+                        # in a run that later failed or was cancelled is a finished result too. Other
+                        # items of the specification (for example the nucleolar settings an AI answer changed) do not
+                        # enter this step's request, so its result would be the same (#326, plan §13.14). Adopting a
+                        # run still requires the whole specification to agree (accept_run, analysis_spec_changed).
                         for previous in previous_runs:
-                            if (
-                                not same_detection_spec(previous["spec_snapshot"], run["spec_snapshot"])
-                                or previous["selection_snapshot"] != run["selection_snapshot"]
-                                or previous["assignments_snapshot"] != run["assignments_snapshot"]
-                            ):
+                            if previous["selection_snapshot"] != run["selection_snapshot"]:
                                 continue
                             pin = next(
                                 (
@@ -287,14 +374,17 @@ def advance_workspace_runs(store, settings):
                                 "exclusions": existing["config"].get("exclusions", []),
                             }
                         )
-                    submitted = enqueue_region(store, settings, wid, request, conn=conn, activate=False)
+                    fields_in_order = list(dict.fromkeys(value["field_id"] for value in steps))
+                    position = {"run": run["id"], "created": run["created"],
+                                "field": fields_in_order.index(step["field_id"]), "step": len(preceding)}
+                    submitted = enqueue_region(store, settings, wid, request, conn=conn, activate=False,
+                                               run_step=position, proposed_nuclear=step.get("nuclear_channel"))
                     step.update(
                         state="queued", **submitted, recipe=request.recipe.model_dump(mode="json"), error=None
                     )
+                    queued[wid] = queued.get(wid, 0) + 1
                     changed = True
                 except HTTPException as error:
-                    if error.status_code == 429:
-                        continue
                     step.update(state="failed", error=str(error.detail))
                     changed = True
                 except ValueError as error:
@@ -336,17 +426,21 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
         workspace(wid, who)
         with store.engine.connect() as conn:
             current = analysis_spec_at(conn, wid)
-        # `spec_current`: the run answers the saved specification (same version, or same content apart from the
-        # declaration), so its candidates can be recovered and adopted after a reload.
-        return [
-            {**run_view(row), "spec_current": row["spec_version"] == current["version"]
-             or same_detection_spec(current["spec"], row["spec_snapshot"])}
-            for row in store.rows(workspace_analysis_runs, workspace_id=wid)
-        ]
+            assignments = assignments_at(conn, wid)
+            # `spec_current`: the run answers the saved specification (same version, or same content apart from
+            # the declaration) and the stains as they are now, so its candidates can be recovered and adopted after
+            # a reload; accept_run refuses the others.
+            return [
+                {**run_view(row, conn), "spec_current": assignments == row["assignments_snapshot"]
+                 and (row["spec_version"] == current["version"] or same_detection_spec(current["spec"], row["spec_snapshot"]))}
+                for row in store.rows(workspace_analysis_runs, workspace_id=wid)
+            ]
 
     @api.get("/v1/workspaces/{wid}/runs/{run_id}")
     def get_run(wid: str, run_id: str, who: Owner):
-        return run_view(owned_run(wid, run_id, who))
+        row = owned_run(wid, run_id, who)
+        with store.engine.connect() as conn:
+            return run_view(row, conn)
 
     @api.post("/v1/workspaces/{wid}/runs", status_code=202)
     def start_run(wid: str, body: WorkspaceRunRequest, who: Owner):
@@ -383,6 +477,13 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             registered = set(conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid)).scalars())
             if set(body.field_ids) - registered:
                 raise HTTPException(422, "analysis_run_unknown_field")
+            for fid, channel in body.nuclear_channels.items():
+                info = conn.execute(select(fields.c.image_info).where(fields.c.id == fid)).scalar_one()
+                assigned = {entry["channel_id"]: entry["role"] for entry in effective_assignments(assignments, fid)["assignments"]}
+                if channel not in {value["channel_id"] for value in info["channels"]} or assigned.get(channel) == "unused":
+                    raise HTTPException(422, "analysis_run_nuclear_proposal_invalid")
+            proposed = {fid: channel for fid, channel in body.nuclear_channels.items()
+                        if not any(entry["role"] == "nuclear" for entry in effective_assignments(assignments, fid)["assignments"])}
             entries = {value.get("field_id"): value for value in selection["entries"]}
             if any(fid not in entries or entries[fid].get("exclusion_reason") for fid in body.field_ids):
                 raise HTTPException(409, "analysis_run_unselected_field")
@@ -431,6 +532,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                     "job_id": None,
                     "recipe": None,
                     "error": None,
+                    **({"nuclear_channel": proposed[fid]} if fid in proposed else {}),
                 }
                 for fid in body.field_ids
                 for target in order
@@ -470,6 +572,8 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                 raise HTTPException(409, "analysis_run_background_required")
             if run["state"] != "succeeded":
                 raise HTTPException(409, "analysis_run_not_complete")
+            if any(step.get("nuclear_channel") for step in run["steps"]):
+                raise HTTPException(409, "analysis_run_nuclear_stain_unconfirmed")
             current_spec = analysis_spec_at(conn, wid)
             if current_spec["version"] != run["spec_version"] and not same_detection_spec(
                 current_spec["spec"], run["spec_snapshot"]

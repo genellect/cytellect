@@ -1,8 +1,9 @@
 import type {NucleusTableData} from "@/lib/workspace/api-adapter";
+import type {RequestedMetric} from "@/lib/workspace/requested-metric";
 
 /** A field's channel as the workspace shows it: the stain name when known, else the channel ID. */
 export interface NucleusTableChannel {id:string;stain?:string|null}
-interface Column {key:string;label:string;title?:string}
+interface Column {key:string;label:string;title?:string;requested?:boolean}
 interface Cell {text:string;title?:string}
 type Row = NucleusTableData["rows"][number];
 type Values = Row["channels"][number];
@@ -12,8 +13,8 @@ const reasons:Record<string,string>={
   processing_failed:"処理に失敗",no_adopted_nucleolus:"採用した核小体なし",nucleus_excluded:"除外した核",
   unclassified:"核小体は未分類",legacy_candidate:"旧版の候補（未確認）",none_after_edit:"修正後に核小体なし",not_measured_recipe:"この条件では核小体は測定対象外",
   nucleolar_state_unknown:"検出の記録なし",nucleolar_field_excluded:"核小体の解析で視野を除外",nucleolar_revision_not_adopted:"核小体は未採用",
-  nucleolar_revision_not_selected:"核小体は未解析",nucleolar_revision_unavailable:"この視野の核小体を読み込めない",degenerate_objects:"1 画素の核小体のみで形状を測定できない",
-  calibration_unknown:"画素寸法が未確認",calibration_mismatch:"核と核小体で画素寸法が異なる",not_requested:"輝度は未測定",
+  nucleolar_revision_not_selected:"核小体は未解析",nucleolar_revision_unavailable:"この視野の核小体を読み込めない",degenerate_objects:"1 画素の核小体のみで形状を測定できない",nucleoli_below_minimum_area:"核小体がすべて 64 px 未満で、円形度を測れない",
+  calibration_unknown:"画素の大きさの記録なし",calibration_mismatch:"核と核小体で画素寸法が異なる",not_requested:"輝度は未測定",
   background_not_established:"背景が未確定",acquisition_limit_unknown:"検出器の飽和値が未確認",
   automatic_background_insufficient_tiles:"背景の候補が不足",automatic_background_insufficient_coverage:"背景の候補が画像の一部に偏る",
 };
@@ -24,19 +25,58 @@ const number=(value:number|null|undefined,digits:number,reason?:string|null):Cel
 const percent=(value:number|null|undefined,reason?:string|null):Cell=>
   value===null||value===undefined?missing(reason):{text:`${(value*100).toLocaleString("ja-JP",{maximumFractionDigits:1,minimumFractionDigits:1})}%`};
 
-/** Everything the served table depends on: the field, both revisions and the field's exclusion on the
- * workspace's selection screen. Excluding or restoring a field changes no revision but changes the table,
- * so a table loaded under another key is never shown and the screen states what the saved CSV states. */
-export const nucleusTableKey=(field:string,nuclearRevision?:string,nucleolarRevision?:string,exclusion?:string|null)=>
-  JSON.stringify([field,nuclearRevision??"",nucleolarRevision??"",exclusion||null]);
+/** Everything the served table depends on: the field, both revisions, the field's exclusion on the
+ * workspace's selection screen and whether the revisions are adopted. Excluding or restoring a field, or adopting
+ * candidates, changes no revision but changes the table (unadopted nucleoli have no values in it), so a table loaded
+ * under another key is never shown and the screen states what the saved CSV states. */
+export const nucleusTableKey=(field:string,nuclearRevision?:string,nucleolarRevision?:string,exclusion?:string|null,adoption?:string)=>
+  JSON.stringify([field,nuclearRevision??"",nucleolarRevision??"",exclusion||null,adoption??""]);
 
 /** A saved channel-gate decision shown in the table (MV-07): each nucleus's state, its judged value and the
  * threshold of its acquisition date, as the API saved them. */
 export interface NucleusTableGate {stain:string;nuclei:Record<number,{status:string;value:number|null;threshold:number|null;reason?:string}>}
 const gateLabels:Record<string,string>={positive:"陽性",negative:"陰性",unclassified:"未判定",excluded:"除外",control:"対照"};
 
-/** Columns, rows and the nucleus ledger of a nucleus table, in the order the API returned them. */
-export function nucleusTableView(table:NucleusTableData,channels:NucleusTableChannel[],gate?:NucleusTableGate){
+/** The column of the nucleus table that shows a requested measure (#317 B6), or null when the table has none for it:
+ * the nucleus area in the table's unit, a stain's mean (or the nuclear stain's integrated signal) in the nuclei, and
+ * the nucleolar summaries of each nucleus. */
+export function requestedColumn(table:NucleusTableData,request:RequestedMetric|null|undefined):string|null{
+  if(!request)return null;
+  const calibrated=table.calibration!==null,nucleoli=table.nucleolar_source!==null,{metric,region_set_id:region,channel_id:channel}=request;
+  const summaries:Record<string,string>={nucleolar_count:"count",nucleolar_area_fraction:"fraction",largest_nucleolus_fraction:"largest",nucleolar_eccentricity:"eccentricity",
+    [calibrated?"nucleolar_area_um2":"nucleolar_area_px"]:"union",...(circularityIn(table)?{nucleolar_circularity:"circularity"}:{})};
+  if(summaries[metric])return nucleoli&&region==="nucleoplasm"?summaries[metric]:null;
+  if(region!=="nuclei")return null;
+  if(metric===(calibrated?"area_um2":"area_px"))return "area";
+  const role=table.rows[0]?.channels.find(item=>item.channel_id===channel)?.role;
+  if(!channel||!role)return null;
+  const kind=role==="nuclear_stain"?"integrated":"mean";
+  return metric===kind?`${channel}:${kind}`:metric===`${kind}_corrected`?`${channel}:${kind}:corrected`:null;
+}
+/** A column's value of one row as a number (null where the cell shows a reason), for placing it on a scale. */
+function columnValue(row:Row,key:string,calibrated:boolean):number|null{
+  const m=row.nucleoli,measured=m.status==="measured";
+  switch(key){
+    case "area":return calibrated?row.nucleus_area_um2:row.nucleus_area_px;
+    case "count":return measured?m.count:null;
+    case "union":return measured?(calibrated?m.union_area_um2:m.union_area_px):null;
+    case "fraction":return measured?m.area_fraction:null;
+    case "largest":return measured?m.largest_object_fraction:null;
+    case "eccentricity":return measured?m.eccentricity:null;
+    case "circularity":return measured?m.circularity??null:null;
+  }
+  const [channel,kind,corrected]=key.split(":"),values=row.channels.find(item=>item.channel_id===channel);
+  if(!values)return null;
+  return kind==="integrated"?(corrected?values.integrated_corrected:values.integrated):(corrected?values.mean_corrected:values.mean);
+}
+
+/** Columns, rows and the nucleus ledger of a nucleus table, in the order the API returned them. A requested measure's
+ * column (#317 B6) comes first after the nucleus, and each row carries its value and text. */
+/** `candidates`: the requested measure of each nucleus from a candidate run's per-nucleus summary (#317 B6). The table
+ * holds confirmed nucleoli only; while the nucleoli are candidates, the requested column shows these values, named as
+ * candidates in the cell's title, instead of 「—」. */
+export function nucleusTableView(table:NucleusTableData,channels:NucleusTableChannel[],gate?:NucleusTableGate,request?:RequestedMetric|null,
+  candidates?:ReadonlyMap<number,{value:number|null;text:string}>){
   const name=(id:string)=>channels.find(channel=>channel.id===id)?.stain||id;
   const calibrated=table.calibration!==null;
   const order=table.rows[0]?.channels.map(item=>({id:item.channel_id,role:item.role}))??[];
@@ -62,6 +102,9 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
     {key:"fraction",label:"核小体の面積 / 核",title:"核小体の合計面積を核の面積で割った値"},
     {key:"largest",label:"最大の核小体 / 核小体全体",title:"最も大きい核小体の面積を、その核の核小体の合計面積で割った値"},
     {key:"eccentricity",label:"離心率",title:"核小体ごとの離心率を面積で重み付けした平均。0 が円、1 に近いほど細長い"});
+  // Nucleolar circularity (2026-12-21) is in the tables computed since; a table saved before it has no such column.
+  const roundness=nucleoli&&circularityIn(table);
+  if(roundness)columns.push({key:"circularity",label:"核小体の円形度",title:"64 px 以上の核小体の円形度（面積と輪郭の長さで決める丸さ）を面積で重み付けした平均。1 が円、小さいほど細長いか輪郭が複雑"});
   columns.push({key:"state",label:"状態"});
   const rows=table.rows.map(row=>{
     const byChannel=new Map(row.channels.map(item=>[item.channel_id,item]));
@@ -71,16 +114,26 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
     // Confirmed nucleoli without µm² (the two revisions record different pixel sizes) say so.
     const union=calibrated?number(m.union_area_um2,2,reason??m.union_area_um2_missing_reason):number(m.union_area_px,0,reason);
     const nucleolar=nucleoli?[m.count===null?missing(reason):{text:String(m.count)},union,percent(m.area_fraction,reason),percent(m.largest_object_fraction,reason),
-      number(m.eccentricity,3,m.status==="measured"?m.eccentricity_missing_reason:reason)]:[];
+      number(m.eccentricity,3,m.status==="measured"?m.eccentricity_missing_reason:reason),
+      ...(roundness?[number(m.circularity??null,3,m.status==="measured"?m.circularity_missing_reason??null:reason)]:[])]:[];
     const notes=[row.excluded?`${row.exclusion_scope==="field"?"視野を除外":"除外"}${row.exclusion_reason?`：${row.exclusion_reason}`:""}`:m.status==="missing"?reasonText(m.reason):"",
       m.excluded_objects?`除外した核小体 ${m.excluded_objects}`:"",!row.excluded&&row.touches_border?"画像の端に接する":""];
     const state=notes.filter(Boolean).join("・");
     const decision=gate?.nuclei[row.nucleus_id];
     const judged:Cell[]=!gate?[]:decision?[{text:gateLabels[decision.status]??decision.status,title:decision.reason||undefined},number(decision.value,1),number(decision.threshold,1)]
       :[missing("判定の記録にない核"),missing(),missing()];
-    return {id:row.nucleus_id,excluded:row.excluded,status:decision?.status,cells:[...judged,area,...signal,...nucleolar,{text:state}]};
+    return {id:row.nucleus_id,excluded:row.excluded,status:decision?.status,cells:[...judged,area,...signal,...nucleolar,{text:state}],
+      requested:undefined as {value:number|null;text:string}|undefined};
   });
-  return {columns,rows,ledger:ledger(table,nucleoli,order.map(({id})=>({id,name:name(id)})))};
+  const key=requestedColumn(table,request),position=key?columns.findIndex(column=>column.key===key):-1;
+  if(key&&position>0){
+    columns.splice(1,0,{...columns.splice(position,1)[0],requested:true});
+    table.rows.forEach((source,index)=>{const row=rows[index],removed=row.cells.splice(position-1,1)[0],candidate=candidates?.get(row.id);
+      const cell=candidate&&candidate.value!==null&&columnValue(source,key,calibrated)===null?{text:candidate.text,title:"採用前の候補の値（核小体を採用すると確定）"}:removed;
+      row.cells.unshift(cell);
+      row.requested={value:candidate&&cell!==removed?candidate.value:columnValue(source,key,calibrated),text:cell.text};});
+  }
+  return {columns,rows,ledger:ledger(table,nucleoli,order.map(({id})=>({id,name:name(id)}))),requested:key&&position>0?columns[1]:null};
 }
 
 /** Every nucleus is accounted for: resolved, missing by reason, excluded; saturated pixels by stain. */
@@ -91,8 +144,12 @@ function ledger(table:NucleusTableData,nucleoli:boolean,channels:Array<{id:strin
   if(nucleoli){
     const kept=rows.filter(row=>!row.excluded),measured=kept.filter(row=>row.nucleoli.status==="measured").length;
     const counts=new Map<string,number>();
-    for(const row of kept)if(row.nucleoli.status==="missing")counts.set(reasonText(row.nucleoli.reason),(counts.get(reasonText(row.nucleoli.reason))??0)+1);
-    parts.push(`核小体を確定 ${measured}`);
+    // Nucleoli not adopted yet are candidates, not missing observations: counted apart, so a table of candidates does
+    // not read 「確定 0 · 欠測 n」 while their values are shown (#326 U18).
+    const pending=kept.filter(row=>row.nucleoli.status==="missing"&&row.nucleoli.reason==="nucleolar_revision_not_adopted").length;
+    for(const row of kept)if(row.nucleoli.status==="missing"&&row.nucleoli.reason!=="nucleolar_revision_not_adopted")counts.set(reasonText(row.nucleoli.reason),(counts.get(reasonText(row.nucleoli.reason))??0)+1);
+    if(measured||!pending)parts.push(`核小体を確定 ${measured}`);
+    if(pending)parts.push(`核小体は採用前の候補 ${pending}`);
     if(counts.size)parts.push(`欠測 ${[...counts.values()].reduce((a,b)=>a+b,0)}（${[...counts].map(([text,n])=>`${text} ${n}`).join("、")}）`);
     const sizes=sizeBreakdown(table);
     if(sizes)parts.push(sizes);
@@ -121,3 +178,6 @@ export function sizeBreakdown(table:NucleusTableData){
   return sizes.unit==="um2"?`核小体の大きさ：${limit} µm² 未満 ${sizes.small}、${limit} µm² 以上 ${sizes.other}`
     :`核小体の大きさ：${limit} px² 以下 ${sizes.small}、それより大きい ${sizes.other}`;
 }
+
+/** Whether the table carries nucleolar circularity (computed since 2026-12-21; absent in tables saved before it). */
+function circularityIn(table:NucleusTableData):boolean{return table.rows.some(row=>row.nucleoli.circularity!==undefined);}

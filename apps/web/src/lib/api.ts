@@ -11,8 +11,10 @@ export const PUBLIC_SHOWCASE = !API_CONFIGURED;
 export const LOCAL_UNREACHABLE_TEXT = "Cytellect に接続できません。小さな「Cytellect」の画面が閉じている場合は、デスクトップの「Cytellect」をもう一度開いてください。";
 /** Local mode: the PC reaches no cloud service. University networks often restrict it; name the host to allow. */
 export const CLOUD_NETWORK_HINT = "大学や研究室のネットワークでは、接続が制限されている場合があります。続く場合は、ネットワーク管理者に api.cytellect.app への接続の許可を依頼してください。";
+/** What a refusal says beside its code: when a stopped AI resumes (docs/drafts/cost-controls/plan.md, section 6.4). */
+export type ErrorDetails = {resets_at?: string; retry_after_seconds?: number};
 /** `reasons`: the machine-readable reasons a refusal carries (for example a refused AI draft, #284 W2). */
-export class ApiError extends Error { constructor(public code: string, public status: number, public reasons: string[] = []) { super(code); } }
+export class ApiError extends Error { constructor(public code: string, public status: number, public reasons: string[] = [], public details: ErrorDetails = {}) { super(code); } }
 /** No answer at all: the request was not sent, or its answer was lost (status 0, never a server's refusal). */
 export const UNREACHABLE_CODE = "api_unreachable";
 const LOOPBACK_HOSTS = ["localhost","127.0.0.1","[::1]","::1"];
@@ -34,6 +36,16 @@ async function detailCode(result: Response, fallback: string) {
 async function detailReasons(result: Response): Promise<string[]> {
  try { const value = await result.clone().json(); if (value.detail && Array.isArray(value.detail.reasons)) return value.detail.reasons.filter((item: unknown): item is string => typeof item === "string"); } catch {}
  return [];
+}
+/** The checked fields a structured refusal carries beside its code; anything else is left out. */
+async function detailFields(result: Response): Promise<ErrorDetails> {
+ const details: ErrorDetails = {};
+ try { const value = (await result.clone().json())?.detail;
+   if (value && typeof value === "object") {
+     if (typeof value.resets_at === "string" && value.resets_at.length <= 64) details.resets_at = value.resets_at;
+     if (Number.isInteger(value.retry_after_seconds) && value.retry_after_seconds >= 0) details.retry_after_seconds = value.retry_after_seconds;
+   } } catch {}
+ return details;
 }
 async function sent(send: () => Promise<Response>): Promise<Response> {
  try { return await send(); }
@@ -70,7 +82,8 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
  if (options.method && !["GET", "HEAD"].includes(options.method)) headers.set("X-Cytellect-Request", "1");
  const send = () => fetch(API + path, {...options, headers, credentials: "include", cache: "no-store"});
  const result = showcase ? await showcaseTransport()!.fetch(path, {...options, headers}) : LOCAL_MODE ? await localExchange(send, path, (options.method || "GET").toUpperCase()) : await sent(send);
- if (!result.ok) throw new ApiError(await detailCode(result, "request_failed"), result.status, await detailReasons(result));
+ if (!result.ok) throw new ApiError(await detailCode(result, "request_failed"), result.status, await detailReasons(result), await detailFields(result));
+ if (result.status === 204) return undefined as T; // No content (e.g. the engine warm-up hint).
  return result.json() as Promise<T>;
 }
 export const post = <T,>(path: string, body?: unknown) => request<T>(path, {method:"POST",body:body === undefined ? undefined : JSON.stringify(body)});
@@ -123,7 +136,7 @@ const messages:Record<string,string> = {
  experiment_design_unknown_group:"存在しない群が割り当てられています。「実験」で視野の群を選び直してください。",
  experiment_design_unknown_run:"存在しない実験回が割り当てられています。「実験」で視野の実験回を選び直してください。",
  experiment_design_factor_limit:"因子は 3 つまでです。層を増やすには、既存の因子に水準を追加してください。",
- experiment_design_already_stratified:"層はすでに宣言されています。「実験」の層の欄で編集してください。",
+ experiment_design_already_stratified:"層はすでにあります。「実験」の層の欄で編集してください。",
  experiment_design_run_in_use:"視野が割り当てられた実験回は削除できません。先に視野の割り当てを外してください。",
  ...showcaseNotices,
  partition_memberships_overlap:"対象と参照が重なっています。画像で領域を確認してください。",
@@ -194,7 +207,7 @@ const messages:Record<string,string> = {
  proposal_context_changed:"依頼の途中で画像や設定が変わりました。もう一度送信してください。",
  proposal_explicit_retry_required:"前回の依頼が未完了です。再送には課金される場合があります。",
  proposal_model_unavailable:"AI の応答を取得できませんでした。サービスの通信状態を確認してください。",
- proposal_budget_reconciliation_required:"API使用量の上限に不一致があったため停止しています。管理者による費用確認が必要です。",
+ proposal_budget_reconciliation_required:"AI（解析提案・考察）は点検のため止まっています。このPCでの解析は続けて使えます。",
  proposal_provider_model_not_found:"設定した AI のモデルを利用できません。モデル名とプロジェクトの利用権限を確認してください。",
  proposal_provider_invalid_api_key:"AI のモデル提供元の API キーを認証できません。管理者がキーの設定を確認してください。",
  proposal_provider_authentication_error:"AI のモデル提供元の認証に失敗しました。管理者がキーとプロジェクトを確認してください。",
@@ -355,6 +368,8 @@ const messages:Record<string,string> = {
  analysis_run_nucleolar_marker_required:"NCL画像または核小体マーカーのチャンネルを指定してください。",
  analysis_run_nucleolar_marker_unknown:"選択したマーカー画像と染色対応を確認してください。核染色とは別のチャンネルが必要です。",
  analysis_run_nucleolar_parent_required:"採用した核小体マスクを確認してください。",
+ analysis_run_nuclear_stain_unconfirmed:"核染色を決める前の検出結果のため、この輪郭は使えません。「染色対応」で核染色を選ぶと、検出し直します。",
+ analysis_run_nuclear_proposal_invalid:"核染色が決まっていません。「染色対応」で核染色を選んでください。",
  analysis_run_settings_invalid:"検出条件の値と範囲を確認してください。",
  analysis_run_cell_channel_required:"細胞を検出する画像を選択してください。",
  analysis_run_cell_channel_unknown:"細胞検出に選択した画像と染色対応を確認してください。",
@@ -425,4 +440,25 @@ const messages:Record<string,string> = {
 };
 const providerHttpMessage = (code:string) => /^proposal_provider_http_[45]\d{2}$/.test(code) ? `AI のモデル提供元が HTTP ${code.slice(-3)} を返しました。管理者がサービス設定と接続状態を確認してください。` : undefined;
 export const errorCodeMessage = (code:string):string => messages[code] || providerHttpMessage(code) || code;
-export function errorMessage(error:unknown) { return error instanceof ApiError ? (messages[error.code] || providerHttpMessage(error.code) || `処理できませんでした（${error.code}）。入力条件を確認してください。`) : LOCAL_MODE ? LOCAL_UNREACHABLE_TEXT : "APIに接続できません。解析サーバーの起動と接続先を確認してください。"; }
+/** Japanese date of a reset or request, in the PC's time zone unless one is given (tests). */
+export function formatDate(value: string | number | null | undefined, timeZone?: string, withTime = false): string {
+ if (value === null || value === undefined || value === "") return "";
+ const date = new Date(typeof value === "number" ? value * 1000 : value);
+ if (Number.isNaN(date.getTime())) return "";
+ return date.toLocaleString("ja-JP", {month: "long", day: "numeric", ...(withTime ? {hour: "2-digit", minute: "2-digit"} : {}), timeZone});
+}
+/** Why the AI stopped and when it resumes, for the relay's limits (docs/drafts/cost-controls/plan.md, section 6.4). */
+export const AI_LIMIT_CODES: ReadonlySet<string> = new Set(["proposal_allowance_exhausted", "proposal_service_budget_exhausted", "proposal_rate_limited",
+ "proposal_quota_exhausted", "proposal_budget_reconciliation_required"]);
+export function aiLimitMessage(code: string, details: ErrorDetails = {}, timeZone?: string): string | undefined {
+ const date = formatDate(details.resets_at, timeZone), resumes = `${date ? `${date}から` : "来月から"}再び使えます。`;
+ const local = "このPCでの解析は続けて使えます。";
+ if (code === "proposal_allowance_exhausted") return `${LOCAL_MODE ? "このアカウント" : "この端末"}の今月の AI（解析提案・考察）の利用枠を使い切りました。${resumes}${local}`;
+ if (code === "proposal_service_budget_exhausted") return `今月は、サービス全体で AI（解析提案・考察）の利用が上限に達しました。${resumes}${local}`;
+ if (code === "proposal_rate_limited") {
+   const wait = details.retry_after_seconds;
+   return `AI への依頼が短い時間に続いています。${wait === undefined ? "しばらくしてから" : `${Math.max(1, Math.ceil(wait / 60))} 分後に`}もう一度送ってください。`;
+ }
+ return undefined;
+}
+export function errorMessage(error:unknown) { return error instanceof ApiError ? (aiLimitMessage(error.code, error.details) || messages[error.code] || providerHttpMessage(error.code) || `処理できませんでした（${error.code}）。入力条件を確認してください。`) : LOCAL_MODE ? LOCAL_UNREACHABLE_TEXT : "APIに接続できません。解析サーバーの起動と接続先を確認してください。"; }

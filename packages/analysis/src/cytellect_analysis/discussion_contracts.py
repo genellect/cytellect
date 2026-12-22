@@ -1,5 +1,5 @@
-"""Result discussion protocol 1.1.0 (requirements AC-01–AC-09, docs/drafts/results-and-demo-story,
-docs/drafts/llm-assistant/plan.md).
+"""Result discussion protocol 1.2.0 (requirements AC-01–AC-09, L07, docs/drafts/results-and-demo-story,
+docs/drafts/llm-assistant/plan.md, docs/drafts/fast-intuitive-analysis/plan.md §4.5).
 
 A language model writes a discussion of one saved two-group comparison: what it may suggest, other
 explanations and limits, and what to check next. The computed result stays the only source of values; the
@@ -8,7 +8,10 @@ discussion is shown apart from it (AC-01).
 heading and points, the numbers, n and its breakdown, the method), the researcher's own names for groups,
 runs, channels and the region, the metric's definition, and the researcher's description of the experiment.
 Protocol 1.0.0 (installed clients up to 0.1.0-local.23) sent anonymous run labels and no definitions;
-its contexts and stored discussions remain readable.
+its contexts and stored discussions remain readable. Protocol 1.2.0 sends the same context as 1.1.0 and asks, with
+prompt 2026-12-18.1, for the public demo's short form (2026-12-18, the owner's decision): 1–3 interpretations, 1–2
+limitations or alternative explanations, 1–3 further checks, one sentence of about 60 characters each. The proposal
+service asks for that form; it is never a reason to refuse a draft here.
 `DiscussionDraft` is what the model returns: three lists of points. Only its structure is checked; its text
 is shown as written (2026-11-17, the owner's decision, docs/drafts/llm-assistant/plan.md §8).
 """
@@ -18,11 +21,25 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
-Protocol = Literal["result-discussion/1.0.0", "result-discussion/1.1.0"]
-DISCUSSION_PROTOCOL: Protocol = "result-discussion/1.1.0"
-DISCUSSION_PROMPT_VERSION = "2026-11-16.1"
+Protocol = Literal["result-discussion/1.0.0", "result-discussion/1.1.0", "result-discussion/1.2.0"]
+DISCUSSION_PROTOCOL: Protocol = "result-discussion/1.2.0"
+# 2026-12-21.1 (fast and intuitive analysis plan §13.14): the public demo's five points, 1–2 interpretations, 1
+# limitation or alternative explanation and 1–2 further checks; same protocol and context as 2026-12-18.1.
+DISCUSSION_PROMPT_VERSION = "2026-12-21.1"
+# The short form's first prompt (1–3, 1–2, 1–3 points), still answered by the service for installed clients.
+DISCUSSION_SHORT_PROMPT_VERSION = "2026-12-18.1"
+# The prompt of protocol 1.1.0 (the long form), still answered by the service for installed clients.
+DISCUSSION_PREVIOUS_PROTOCOL: Protocol = "result-discussion/1.1.0"
+DISCUSSION_PREVIOUS_PROMPT_VERSION = "2026-11-16.1"
 # The prompt of protocol 1.0.0, still answered by the service for installed clients.
 DISCUSSION_LEGACY_PROMPT_VERSION = "2026-11-12.2"
+
+
+def discussion_protocol(prompt_version: str) -> Protocol:
+    """The protocol a prompt version was written for: 1.2.0 for the short form's prompt, 1.1.0 for any earlier one an
+    operator pins (a service not yet updated), so the context sent is the one that prompt reads."""
+    return DISCUSSION_PROTOCOL if prompt_version in (DISCUSSION_PROMPT_VERSION, DISCUSSION_SHORT_PROMPT_VERSION) \
+        else DISCUSSION_PREVIOUS_PROTOCOL
 
 Label = Annotated[str, Field(min_length=1, max_length=80)]
 Note = Annotated[str, Field(min_length=1, max_length=500)]
@@ -30,7 +47,8 @@ Note = Annotated[str, Field(min_length=1, max_length=500)]
 Purpose = Annotated[str, Field(min_length=1, max_length=2000)]
 # A recorded method setting or the researcher's description of the design.
 Setting = Annotated[str, Field(min_length=1, max_length=300)]
-# One point of the discussion, with its reasoning; its length is the model's choice.
+# One point of the discussion, with its reasoning. The prompt asks for about 60 characters (protocol 1.2.0); the
+# length is never checked here.
 Item = Annotated[str, Field(min_length=1)]
 WarningCode = Annotated[str, Field(pattern=r"^[a-z0-9_]{1,120}$")]
 
@@ -141,8 +159,9 @@ class DiscussionContext(DiscussionModel):
 
 
 class DiscussionDraft(DiscussionModel):
-    """The three headings of the discussion (AC-04). How many points and how long is the model's choice; a draft
-    with no interpretation at all is not a discussion."""
+    """The three headings of the discussion (AC-04). How many points and how long are asked for by the prompt and the
+    proposal service (protocol 1.2.0) and never checked here; a draft with no interpretation at all is not a
+    discussion."""
     protocol: Protocol = DISCUSSION_PROTOCOL
     implications: list[Item] = Field(min_length=1)
     alternatives: list[Item] = Field(default_factory=list)
@@ -162,7 +181,8 @@ class ValidatedDiscussion(DiscussionModel):
 def draft_json_schema() -> dict[str, Any]:
     """The strict Structured Outputs schema given to the model: the three headings as lists of sentences.
 
-    Every key is required and nothing else is allowed (strict mode). Item counts and lengths are the model's choice.
+    Every key is required and nothing else is allowed (strict mode). Item counts and lengths are asked for in the prompt
+    and checked by the proposal service, which asks once for a correction (protocol 1.2.0); they are not in the schema.
     """
     sentences = {"type": "array", "items": {"type": "string"}}
     return {"type": "object", "additionalProperties": False, "required": ["implications", "alternatives", "next_steps"],

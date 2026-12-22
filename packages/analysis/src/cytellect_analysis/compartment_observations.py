@@ -28,11 +28,12 @@ GEOMETRY_KEYS = ("nucleus_area_px", "nucleolar_count", "nucleolar_area_px", "nuc
 SUMMARY_REASONS = frozenset({"no_nucleolus", "no_nucleoplasm", "nonpositive_signal"})
 ECCENTRICITY = "nucleolar_eccentricity"
 LARGEST = "largest_nucleolus_fraction"
+CIRCULARITY = "nucleolar_circularity"
 # Metrics read from the per-nucleus nucleolar shapes of the adopted masks (not from compartment-summary.json).
-SHAPE_SUMMARIES = (ECCENTRICITY, LARGEST)
+SHAPE_SUMMARIES = (ECCENTRICITY, LARGEST, CIRCULARITY)
 UNITS = {LOG2: "log2 ratio", "nucleolar_area_fraction": "dimensionless",
          "nucleolar_count": "count", "nucleolar_area_px": "px²", "nucleolar_area_um2": "µm²",
-         ECCENTRICITY: "dimensionless", LARGEST: "dimensionless"}
+         ECCENTRICITY: "dimensionless", LARGEST: "dimensionless", CIRCULARITY: "dimensionless"}
 DEFINITIONS = {
     LOG2: ("log2(mean nucleoplasm intensity / mean nucleolar-union intensity) per parent nucleus, "
            "raw original pixels, no pseudocount (compartment-summary/1.0.0)"),
@@ -48,6 +49,10 @@ DEFINITIONS = {
                    "pixel-centre covariance; one-pixel objects are not measured (compartment-summary selection 1.1.0)"),
     LARGEST: ("pixel area of the nucleus's largest adopted nucleolus / pixel area of its adopted nucleoli together, per "
               "nucleus with at least one adopted nucleolus (compartment-summary selection 1.1.0, as the nucleus table)"),
+    CIRCULARITY: ("area-weighted mean over the nucleus's adopted nucleoli of 64 px or more of 4π·area/perimeter², the "
+                  "perimeter traced at sub-pixel precision and smoothed by 0.1 of the object's equivalent radius (1 = "
+                  "circle); a nucleus whose nucleoli are all smaller has no value (compartment-summary selection 1.1.0, "
+                  "added 2026-12-21)"),
 }
 SAFE_ERROR_CODES = frozenset({
     "compartment_summary_source_required", "compartment_summary_unavailable",
@@ -145,7 +150,7 @@ def prepare_compartment_observations(report, field_snapshot, selector, summaries
 
     ``summaries`` maps every measured field to its saved compartment-summary.json.
     ``shapes`` (field -> nucleus ID -> nucleolar_shape.NucleolarShape, from the same
-    adopted nuclear and nucleolar masks) is required only for nucleolar eccentricity.
+    adopted nuclear and nucleolar masks) is required only for the nucleolar shape summaries.
     Returns ``(observations, source_fields, unit, excluded_failed_fields)`` with the
     same record shape as :func:`prepare_region_observations`.
     """
@@ -191,6 +196,8 @@ def prepare_compartment_observations(report, field_snapshot, selector, summaries
                     raise ValueError("compartment_summary_shape_mismatch")
                 if selector.metric == ECCENTRICITY:
                     value, reason = shape["nucleolar_eccentricity"], shape["missing_reason"]
+                elif selector.metric == CIRCULARITY:
+                    value, reason = shape["nucleolar_circularity"], shape["circularity_missing_reason"]
                 else:
                     value, reason = shape[LARGEST], None
             elif selector.metric == "nucleolar_area_um2":

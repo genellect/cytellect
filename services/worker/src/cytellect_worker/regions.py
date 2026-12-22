@@ -43,7 +43,7 @@ from cytellect_analysis.region_contracts import (
     validate_region_report_policy,
 )
 from cytellect_analysis.region_measurement_v2 import measure_regions_versioned
-from cytellect_analysis.region_metadata import channel_pixel_identity, validate_region_reuse
+from cytellect_analysis.region_metadata import channel_pixel_identity, image_content, validate_region_reuse
 from cytellect_analysis.region_policy import measurement_protocol
 from cytellect_analysis.regions import _array_hash
 from cytellect_analysis.signal_engine import detect_positive_regions
@@ -139,7 +139,8 @@ def _compartment_nuclei(store, recipe, workspace_id, fid, image_info):
             or source["config"]["recipe"].get("defining_channel_id") != recipe.nuclear_channel_id):
         raise ValueError("compartment_nuclear_source_invalid")
     original = source["config"].get("field_snapshot", {}).get(fid)
-    if (original is None or RegionImageInfo.model_validate(original["image_info"]) != image_info):
+    if (original is None or image_content(RegionImageInfo.model_validate(original["image_info"]).model_dump(mode="json"))
+            != image_content(image_info.model_dump(mode="json"))):
         raise ValueError("compartment_source_image_mismatch")
     report = read_json(store.safe_path(source["result_dir"], "measurements.json"))
     validate_region_report_policy(region_report_from_json(json.dumps(report)), source["config"])
@@ -295,7 +296,9 @@ def run_region_analysis(store, settings, job, output):
                 validate_region_report_policy(region_report_from_json(json.dumps(previous_report)), parent["config"])
                 original = parent["config"].get("field_snapshot", {}).get(fid)
                 supplied = config["field_snapshot"][fid]
-                if (original is None or {**original, "metadata": supplied["metadata"]} != supplied):
+                # A cohort supplies the experimental metadata and the field's current pixel size and acquisition record.
+                if (original is None or image_content(original["image_info"]) != image_content(supplied["image_info"])
+                        or {**original, "metadata": supplied["metadata"], "image_info": supplied["image_info"]} != supplied):
                     raise ValueError("cohort_source_changed")
                 mask = previous_report.get("field_masks", {}).get(fid)
                 if (fid not in previous_report["field_tables"] or not mask
@@ -341,6 +344,10 @@ def run_region_analysis(store, settings, job, output):
                 assert parent is not None
                 history.append({"revision_id": revision["id"], "operation": "channel_annotation",
                                 "source_revision_id": parent["id"], "annotation_version": "1.0.0"})
+            if fid in config.get("calibration_edit", {}).get("fields", {}):
+                assert parent is not None
+                history.append({"revision_id": revision["id"], "operation": "calibration",
+                                "source_revision_id": parent["id"], "calibration_version": "1.0.0"})
             provenance_fields[fid] = {"history": history, "inputs": image_info.model_dump(mode="json")["inputs"],
                                       "source_channels": [c.model_dump(mode="json") for c in image_info.channels]}
             source_nuclei = None

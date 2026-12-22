@@ -23,12 +23,18 @@ const CHANNELS = [{id: "c01", suffix: "A01Z01C01", stain: "Hoechst", role: "nucl
 const imagesOf = (inputs: string, run: (typeof RUNS)[number], well: string) =>
   SITES.flatMap(site => CHANNELS.map(channel => path.join(inputs, `${PLATES[run]}_${well}_T0001F${String(site).padStart(3, "0")}L01${channel.suffix}.tif`)));
 
+// The comparison's figure, and the fields behind it as a folded check inside the result (fields.svg, #291).
 async function expectComparisonFigures(panel: Locator) {
-  const figures = panel.getByRole("img", {name: "保存された解析結果のグラフ", exact: true});
-  await expect(figures).toHaveCount(2, {timeout: 120_000});
-  for (const figure of await figures.all()) await expect(figure).toBeVisible();
-  await expect.poll(() => figures.evaluateAll(images => images.filter(image => (image as HTMLImageElement).naturalWidth > 0).length),
-    {timeout: 60_000}).toBe(2);
+  const loaded = (image: Locator) => expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth), {timeout: 60_000}).toBeGreaterThan(0);
+  const figure = panel.getByRole("img", {name: "保存された解析結果のグラフ", exact: true});
+  await expect(figure).toHaveCount(1, {timeout: 120_000});
+  await expect(figure).toBeVisible();
+  await loaded(figure);
+  const check = panel.locator("details").filter({has: panel.page().getByText("視野ごとの分布", {exact: true})});
+  if (!await check.evaluate(element => (element as HTMLDetailsElement).open)) await check.getByText("視野ごとの分布", {exact: true}).click();
+  const fields = check.getByRole("img", {name: "視野ごとの測定値と中央値", exact: true});
+  await expect(fields).toBeVisible();
+  await loaded(fields);
 }
 
 test("C1: two groups × three runs of public JUMP images reach a paired comparison with real Fiji", async ({page}) => {
@@ -100,7 +106,7 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   // Choosing the form saves the design only; nothing is detected or measured (requirements E-01).
   expect(writes.some(value => /\/runs|\/region-fields|\/proposal/.test(value))).toBe(false);
   const grid = setup.getByRole("table", {name: "群と実験回"});
-  const issues = setup.getByRole("list", {name: "統計の前の確認事項"});
+  const issues = setup.getByRole("list", {name: "割り当ての不足"});
   const status = setup.getByRole("list", {name: "実験デザインの状態"});
 
   // E-02: name the two groups and choose the control. The control is a radio choice on one group.
@@ -118,7 +124,7 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   await expect(headers.nth(2).getByRole("radio", {name: "対照"})).toBeChecked();
   await headers.nth(1).getByRole("radio", {name: "対照"}).check();
   await expect(headers.nth(1).getByRole("radio", {name: "対照"})).toBeChecked();
-  await expect(issues).not.toContainText("どちらの群を対照にするか選んでください。");
+  await expect(setup).not.toContainText("どちらの群を対照にするか選んでください。");
 
   // E-03: the runs are shared by both screens; names and dates are the researcher's entries.
   const rows = grid.getByRole("row");
@@ -164,16 +170,10 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   await expect(issues.getByText(/の画像がありません。/)).toHaveCount(0);
   for (const [run, groupIndex] of combinations) await expect(cell(run, groupIndex)).toContainText(`${GROUPS[groupIndex].label} · ${SITES.length} 視野`);
   await expect(setup.getByRole("region", {name: "群・実験回が未割り当ての視野"})).toHaveCount(0);
-  // E-05: independence is the researcher's statement, never inferred from dates or plates.
-  await expect(setup.getByRole("checkbox", {name: /各実験回は独立に行った/})).not.toBeChecked();
+  // Nothing about the runs or the acquisition is confirmed here (genellect/cytellect#337).
   const chip = (label: string) => status.getByRole("listitem").filter({hasText: new RegExp(`^${label}：`)});
-  await expect(chip("独立性")).toHaveText("独立性：未確認 → 検定なし");
-  await expect(chip("独立性").getByRole("img", {name: "要確認"})).toBeVisible();
-  // S10 (genellect/cytellect#257 decisions 11 and 13): the acquisition and pixel settings are the researcher's statement
-  // in 実験 too; nothing states them before it is ticked.
-  await expect(setup.getByRole("checkbox", {name: "群の間で撮影・画素条件を比べられる"})).not.toBeChecked();
-  await expect(chip("撮影条件")).toHaveText("撮影条件：未確認");
-  await expect(chip("撮影条件").getByRole("img", {name: "要確認"})).toBeVisible();
+  await expect(setup.getByRole("checkbox")).toHaveCount(0);
+  for (const label of ["独立性", "撮影条件"]) await expect(chip(label)).toHaveCount(0);
   const fieldCount = RUNS.length * GROUPS.length * SITES.length;
   for (const [label, value] of [["群", GROUPS.length], ["視野", `${fieldCount} / ${fieldCount}`]] as const) {
     await expect(chip(label)).toHaveText(`${label}：${value}`);
@@ -181,7 +181,7 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   }
   // n counts only runs whose groups both have measured fields: before measuring, none, and each run says so.
   await expect(chip("実験回")).toHaveText(`実験回：0 / ${RUNS.length}`);
-  await expect(chip("実験回").getByRole("img", {name: "要確認"})).toBeVisible();
+  await expect(chip("実験回").getByRole("img", {name: "未完了"})).toBeVisible();
   for (const run of RUNS) await expect(chip(run)).toHaveText(`${run}：未測定`);
   await expect(setup.getByRole("columnheader", {name: "実験回（n = 0）", exact: true})).toBeVisible();
   await noAlerts();
@@ -203,8 +203,11 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   // Stains: DNA (Hoechst) detects nuclei; the other three are measured. One save covers the set.
   await page.getByRole("navigation", {name: "作業の切替"}).getByRole("button", {name: "画像", exact: true}).click();
   const sidebar = page.getByRole("complementary", {name: "視野一覧"});
-  await expect(sidebar.getByRole("button").filter({hasText: /未測定/})).toHaveCount(registeredFields.length);
-  await sidebar.getByRole("button").filter({hasText: /未測定/}).first().click();
+  // Until the nuclear stain is set, the list says the nuclei are detected once it is (U03).
+  await expect(sidebar.getByRole("button").filter({hasText: /未測定|核の画像を選択/})).toHaveCount(registeredFields.length);
+  await sidebar.getByRole("button").filter({hasText: /未測定|核の画像を選択/}).first().click();
+  // The registered names say no stain: the image that shows nuclei is picked by looking (#337).
+  await page.getByRole("region", {name: "核の画像"}).getByRole("button", {name: "c01", exact: true}).click();
   // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
   await page.locator("summary[aria-label='画像の設定']").click();
   await page.getByRole("button", {name: "染色対応", exact: true}).click();
@@ -221,7 +224,8 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   await page.getByLabel("測定する視野", {exact: true}).selectOption("all");
   const started = Date.now();
   await page.getByRole("button", {name: "測定", exact: true}).click();
-  await expect(sidebar.getByRole("button").filter({hasText: /核\s+\d/})).toHaveCount(registeredFields.length, {timeout: 3_000_000});
+  // 「核 N（候補）」 is the detection after registration (U03); measuring adopts it.
+  await expect(sidebar.getByRole("button").filter({hasText: /核\s+\d/, hasNotText: /候補/})).toHaveCount(registeredFields.length, {timeout: 3_000_000});
   const measuredSeconds = Math.round((Date.now() - started) / 1000);
   await expect(page.getByRole("button", {name: "測定", exact: true})).toBeEnabled({timeout: 300_000});
   await noAlerts();
@@ -263,6 +267,8 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   await expect(setup.getByRole("columnheader", {name: `実験回（n = ${RUNS.length}）`, exact: true})).toBeVisible();
   for (const [index, run] of RUNS.entries()) await expect(runName(index)).toHaveValue(run);
 
+  const described = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/common-statistics")
+    && (response.request().postDataJSON() as {selection?: {metric?: string}}).selection?.metric === "nucleus_count", {timeout: 300_000});
   // Statistics: nuclei per field, compared between the groups.
   await page.getByRole("navigation", {name: "作業の切替"}).getByRole("button", {name: "統計", exact: true}).click();
   const options = page.getByRole("complementary", {name: "解析対象"});
@@ -288,34 +294,20 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   }
   expect(entered).toEqual(Object.fromEntries(combinations.map(([run, groupIndex]) => [`${run} · ${GROUPS[groupIndex].label}|${GROUPS[groupIndex].label}|${run}`, SITES.length])));
 
-  // 統計 asks for no confirmation (decision 11). Without the acquisition statement nothing is compared: the result's
-  // place names that one item and no statistics request is sent.
-  const statisticsPosts: string[] = [];
-  page.on("request", request => {if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/common-statistics")) statisticsPosts.push(request.url());});
-  await expect(panel.getByRole("checkbox", {name: /確認済み/})).toHaveCount(0);
-  const remaining = panel.getByRole("button", {name: "実験：撮影条件 未確認", exact: true});
-  await expect(remaining).toBeVisible();
-  await expect(panel.getByRole("button", {name: "計算", exact: true})).toHaveCount(0);
-  // E-05: without the independence statement the comparison is descriptive: run values and differences, no test or interval.
+  // 統計 asks for no confirmation: the chosen comparison is described at once (D-5). Without the choice about the runs
+  // there is no test to choose, only run values and differences (E-05).
+  await expect(panel.getByRole("checkbox", {name: /確認/})).toHaveCount(0);
   const method = panel.getByRole("combobox", {name: "方法", exact: true});
-  await expect(method).toHaveValue("none");
-  await expect(method).toBeDisabled();
-  await expect(panel.getByRole("combobox", {name: "解析", exact: true}).locator("option[value=association]")).toHaveAttribute("disabled", "");
-  expect(statisticsPosts).toEqual([]);
-  // The line opens 実験. The tester's statement for this workflow check, not a fact the JUMP source records.
-  await remaining.click();
-  await setup.getByRole("checkbox", {name: "群の間で撮影・画素条件を比べられる"}).check();
-  await expect(chip("撮影条件")).toHaveText("撮影条件：確認済み");
-  await expect(chip("撮影条件").getByRole("img", {name: "完了"})).toBeVisible();
-  // Back in 統計 the chosen comparison is described at once (D-5): no confirmation, no 計算.
-  const described = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/common-statistics"), {timeout: 300_000});
-  await setup.getByRole("button", {name: "統計で比べる →", exact: true}).click();
+  await expect(method).toHaveCount(0);
+  const cells = panel.getByRole("group", {name: "Run1〜3 の細胞", exact: true});
+  for (const choice of ["別々に用意した", "同じ細胞を分けた", "分からない"]) await expect(cells.getByRole("button", {name: choice, exact: true})).toHaveAttribute("aria-pressed", "false");
   const describedResponse = await described;
   expect((describedResponse.request().postDataJSON() as {test: string}).test).toBe("none");
   const describedJob = ((await describedResponse.json()) as {job_id: string}).job_id;
   const descriptive = panel.getByRole("region", {name: "結果のまとめ"});
   // The premise is stated once, in the basis line (RS-04, NT-01); the points carry the runs (RS-03).
-  const descriptiveBasis = descriptive.locator("summary").filter({hasText: /^記述統計 · n = 3 回/});
+  // Nothing was chosen about the runs, so the line gives no reason to unfold (#337).
+  const descriptiveBasis = descriptive.getByText(/^記述統計 · n = 3 回/);
   await expect(descriptiveBasis).toBeVisible({timeout: 300_000});
   await expect(descriptive.getByRole("listitem").filter({hasText: /^3 回の実験すべてで減少$/})).toBeVisible();
   await expect(descriptive).toContainText("n は記録した実験回の数です。核や視野の数は n ではありません。");
@@ -323,7 +315,7 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   await expectComparisonFigures(panel);
   const descriptiveSentence = await descriptive.locator(":scope > h3, :scope > ul li").allTextContents();
   await page.screenshot({path: path.join(output, "comparison-descriptive.png"), fullPage: true});
-  // C1 is accepted on the unconfirmed design: the saved result, figure and Methods are descriptive throughout.
+  // C1 is accepted without the choice about the runs: the saved result, figure and Methods are descriptive throughout.
   const describedResult = await (await page.request.get(`${api}/v1/jobs/${describedJob}/common-statistics`)).json() as {
     spec: {test: string; plot: {kind: string}}; comparisons: unknown[]; estimates: {test: string; difference: {estimate: number | null; unavailable_reason: string | null}; runs: Array<{pair: string; control: number; treatment: number; difference: number}>}};
   expect(describedResult.spec).toMatchObject({test: "none", plot: {kind: "superplot"}});
@@ -340,32 +332,23 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   }
   expect(descriptiveFiles["methods.md"]).toContain("no hypothesis test, p-value or confidence interval was calculated");
   expect(descriptiveFiles["methods.md"]).not.toContain("independent experimental unit");
-  expect(descriptiveFiles["figure-caption.md"]).toContain("independence not confirmed");
+  expect(descriptiveFiles["figure-caption.md"]).toContain("how the runs were prepared was not stated");
   expect(descriptiveFiles["estimates.csv"]).toContain("inference_not_requested");
   await writeFile(path.join(output, "receipt-descriptive.json"), JSON.stringify({
     scope: "Goals C1 on the unconfirmed design (E-05): descriptive comparison, figure and Methods; workflow acceptance only, not detection accuracy or biological validation",
     workspace, job: describedJob, sentence: descriptiveSentence, estimates: describedResult.estimates}, null, 2));
 
-  // A separate path: after the researcher confirms independence, the declared paired t test is offered.
-  // This checks the inferential route only; the JUMP source does not state that the runs are independent.
-  await descriptiveBasis.click();
-  await expect(descriptive.getByText(/実験回の独立性が未確認のため、検定と信頼区間は算出していません。/)).toBeVisible();
-  await descriptive.getByRole("button", {name: "実験デザインを編集", exact: true}).click();
-  await setup.getByRole("checkbox", {name: /各実験回は独立に行った/}).check();
-  await expect(setup.getByRole("checkbox", {name: /各実験回は独立に行った/})).toBeChecked();
-  await expect(status.getByRole("listitem").filter({hasText: /^独立性：/})).toHaveText("独立性：確認済み");
-  await expect(status.getByRole("listitem").filter({hasText: /^独立性：/}).getByRole("img", {name: "完了"})).toBeVisible();
-  await page.getByRole("navigation", {name: "作業の切替"}).getByRole("button", {name: "統計", exact: true}).click();
+  // A separate path: once the researcher says the runs were prepared separately, the declared paired t test is made at
+  // once, without 計算 (#317 A5, S09). This checks the inferential route only; the JUMP source does not state it.
+  const accepted = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/common-statistics"), {timeout: 300_000});
+  await cells.getByRole("button", {name: "別々に用意した", exact: true}).click();
+  await expect(cells.getByRole("button", {name: "別々に用意した", exact: true})).toHaveAttribute("aria-pressed", "true");
   await expect(method).toHaveValue("parametric");
   await expect(method).toBeEnabled();
   await expect(panel.getByRole("combobox", {name: "解析", exact: true})).toHaveValue("comparison");
-  // The description stays the answer to the choice; the test waits for 計算 (D-5), and the basis says so.
-  await descriptive.locator("summary").filter({hasText: /^記述統計 · n = 3 回/}).click();
-  await expect(descriptive.getByText("検定は「計算」で行います。", {exact: true})).toBeVisible();
-  await expect(panel.getByRole("button", {name: "計算", exact: true})).toBeEnabled();
-  const accepted = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/common-statistics"), {timeout: 300_000});
-  await panel.getByRole("button", {name: "計算", exact: true}).click();
-  const jobId = ((await (await accepted).json()) as {job_id: string}).job_id;
+  const acceptedResponse = await accepted;
+  expect((acceptedResponse.request().postDataJSON() as {test: string}).test).toBe("paired-t");
+  const jobId = ((await acceptedResponse.json()) as {job_id: string}).job_id;
 
   // The result sentence: PLK1 KO − control, a negative difference with its 95% CI, and the superplot.
   const summary = panel.getByRole("region", {name: "結果のまとめ"});
@@ -407,7 +390,7 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
   await writeFile(path.join(output, "receipt-inferential-route.json"), JSON.stringify({
-    scope: "Inferential route check only: the tester ticked independence to exercise the paired t test; the JUMP source does not state independent runs, so these test values are not a result of the dataset (see receipt-descriptive.json for C1)",
+    scope: "Inferential route check only: the tester chose separate runs to exercise the paired t test; the JUMP source does not state independent runs, so these test values are not a result of the dataset (see receipt-descriptive.json for C1)",
     workspace, job: job.id, revision: job.revision_id, fields: registeredFields.length, measured_seconds: measuredSeconds,
     headline, interval: await interval.textContent(), estimates: result.estimates, comparisons: result.comparisons, counts: result.counts,
     field_summary: result.field_summary, warnings: result.warnings ?? []}, null, 2));

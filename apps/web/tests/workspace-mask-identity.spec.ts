@@ -24,6 +24,7 @@ test("a new target cannot display the previous target mask while running or afte
     if (path.endsWith("/selection")) return json(selection);
     if (path.endsWith("/channel-assignments")) return json({version:0,assignments:[]});
     if (path.endsWith("/field-links")) return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if (path.endsWith("/analysis-spec")) {
       if(route.request().method()==="PUT")spec={...route.request().postDataJSON(),version:spec.version+1};
       return json(spec);
@@ -32,8 +33,12 @@ test("a new target cannot display the previous target mask while running or afte
     if (path.endsWith("/region-fields")) return json([field]);
     if (path.endsWith("/revisions")) return json([{id:"nuclei",state:"succeeded",created:1,config:{recipe,field_ids:["field"]}}]);
     if (path.endsWith("/jobs")) return json([]);
-    if (path.endsWith("/region-measurements")) return json({revision_id:"nuclei",field_failures:[],exclusions:[],field_tables:{field:{rows:channels.map(channel => ({region_id:7,channel_id:channel.channel_id,area_px:64,mean:20,median:20,integrated:1280}))}}});
-    if (path.endsWith("/region-masks")) return json({regions:[{id:7,points:[[4,4],[12,4],[12,12],[4,12]]}],metadata:{mask_revision_id:"mask-nuclei"}});
+    // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
+    const measured=()=>({revision_id:"nuclei",field_failures:[],exclusions:[],field_tables:{field:{rows:channels.map(channel => ({region_id:7,channel_id:channel.channel_id,area_px:64,mean:20,median:20,integrated:1280}))}}}),outlined=()=>({regions:[{id:7,points:[[4,4],[12,4],[12,12],[4,12]]}],metadata:{mask_revision_id:"mask-nuclei"}});
+    if(path.endsWith("/region-result")){const config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined={recipe};
+      return json({report:measured(),masks:outlined(),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
+    if(path.endsWith("/region-measurements"))return json(measured());
+    if(path.endsWith("/region-masks"))return json(outlined());
     if (path.endsWith("/preview")) return route.fulfill({headers,contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aU1sAAAAASUVORK5CYII=","base64")});
     if (path.endsWith("/runs")&&route.request().method()==="POST") {
       expect(route.request().postDataJSON()).toMatchObject({target:"cell",field_ids:["field"],purpose:"measurement"});

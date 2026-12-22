@@ -36,11 +36,14 @@ test("#257 SR-06: the chosen condition's own result opens in 統計 and グラ�
   });
   await page.getByTestId("file-input").setInputFiles(bytes.map((buffer, index) => ({name: `a9_c${index + 1}.tif`, mimeType: "image/tiff", buffer})));
   await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
-  // One screen: the experiment view suggests its only run and group, applied by the researcher (#284 W5, W6).
+  // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
-  await page.getByRole("region",{name:"群・実験回が未割り当ての視野"}).getByRole("button",{name:"案を適用",exact:true}).click();
+  // Its only run and group take the images added in this session, without a step of their own (#337).
+  await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
+  // No recorded name says which image shows nuclei: it is picked by looking (#337), and its stains are named after.
+  await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"c2",exact:true}).click();
   await expect(page.getByRole("toolbar", {name: "画像の表示"}).getByRole("combobox", {name: "領域", exact: true})).toBeEnabled({timeout: 120_000});
   await page.locator("summary[aria-label='画像の設定']").click();
   await page.getByRole("button", {name: "染色対応", exact: true}).click();
@@ -59,21 +62,16 @@ test("#257 SR-06: the chosen condition's own result opens in 統計 and グラ�
   const earlierWork = panel.getByRole("button", {name: /^(画像|実験)：/});
   await modes.getByRole("button", {name: "統計", exact: true}).click();
   await options.getByRole("combobox", {name: "指標", exact: true}).selectOption("area_px");
-  // Decision 11 and SR-02: the candidates are not adopted yet. The result's place keeps the condition's name and names the
-  // one piece of earlier work; there is no confirmation to tick, no figure and no request.
+  // Decision 11 and SR-02: the candidates are not adopted yet. The result's place keeps the condition's name and offers the
+  // outlines themselves (#337); there is no confirmation to tick, no figure and no request.
   await expect(card.getByRole("heading", {level: 3})).toContainText("面積");
-  await expect(card.getByRole("button", {name: "画像：未測定 1 視野", exact: true})).toBeVisible();
+  await expect(card.getByText("検出した輪郭：1 視野", {exact: true})).toBeVisible();
   await expect(panel.getByRole("checkbox", {name: /確認済み|欠測として残して計算する/})).toHaveCount(0);
   await expect(figure).toHaveCount(0);
   expect(described).toEqual([]);
-  await card.getByRole("button", {name: "画像：未測定 1 視野", exact: true}).click();
-  await expect(modes.getByRole("button", {name: "画像", exact: true})).toHaveAttribute("aria-current", "page");
-  await page.getByRole("button", {name: "候補を採用", exact: true}).click();
-  await expect(page.getByText("核 · 検出候補", {exact: true})).toHaveCount(0);
-  await expect(page.getByRole("button", {name: "測定", exact: true})).toBeEnabled({timeout: 120_000});
+  await card.getByRole("button", {name: "この輪郭を使う", exact: true}).click();
 
-  // Adopted in 画像, the chosen area is described as soon as 統計 is shown (D-5): no 計算, no confirmation.
-  await modes.getByRole("button", {name: "統計", exact: true}).click();
+  // With the outlines adopted, the chosen area is described at once (D-5): no 計算, no confirmation.
   await expect.poll(() => described.filter(value => value.metric === "area_px").length, {timeout: 240_000}).toBe(1);
   await expectResult(page, figure);
   await expect(earlierWork).toHaveCount(0);

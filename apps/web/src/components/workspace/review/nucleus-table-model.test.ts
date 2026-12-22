@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
 import type {NucleusTableData} from "@/lib/workspace/api-adapter";
-import {nucleusTableKey,nucleusTableView,sizeBreakdown} from "./nucleus-table-model";
+import {nucleusTableKey,nucleusTableView,requestedColumn,sizeBreakdown} from "./nucleus-table-model";
 
 const values=(channel_id:string,role:"nuclear_stain"|"measure",mean:number,integrated:number,corrected:number|null,saturation=0)=>({
   channel_id,role,mean,integrated,mean_corrected:corrected,integrated_corrected:corrected===null?null:corrected*4,
@@ -28,6 +28,21 @@ describe("nucleus table view",()=>{
       "核小体数","核小体の面積 / µm²","核小体の面積 / 核","最大の核小体 / 核小体全体","離心率","状態"]);
     // The same nucleus's absolute nucleolar area and its fraction of the nucleus are both read.
     expect(view.rows[0].cells.map(cell=>cell.text)).toEqual(["6.3","2,500","40.3","30.0","2","1.25","20.0%","80.0%","0.500","除外した核小体 1"]);
+  });
+  it("adds nucleolar circularity after eccentricity only to tables computed with it, and names why it is missing (2026-12-21)",()=>{
+    // A table saved before circularity (the public demo's recordings) keeps its columns as they were.
+    expect(nucleusTableView(table,channels).columns.map(column=>column.key)).not.toContain("circularity");
+    const round={...table,rows:[row(1,{...measured,circularity:0.912,circularity_missing_reason:null}),
+      row(2,{...measured,circularity:null,circularity_missing_reason:"nucleoli_below_minimum_area"}),row(3,missing("no_candidate"))]};
+    const view=nucleusTableView(round,channels);
+    const at=view.columns.findIndex(column=>column.key==="circularity");
+    expect(view.columns[at].label).toBe("核小体の円形度");
+    expect(view.columns[at-1].key).toBe("eccentricity");
+    expect(view.rows[0].cells[at-1].text).toBe("0.912");
+    expect(view.rows[1].cells[at-1]).toMatchObject({text:"—",title:"核小体がすべて 64 px 未満で、円形度を測れない"});
+    // The requested measure reads the same column.
+    expect(requestedColumn(round,{version:"1.0.0",metric:"nucleolar_circularity",region_set_id:"nucleoplasm",channel_id:null})).toBe("circularity");
+    expect(requestedColumn(table,{version:"1.0.0",metric:"nucleolar_circularity",region_set_id:"nucleoplasm",channel_id:null})).toBeNull();
   });
   it("adds the saved decision, its judged value and threshold, and marks a nucleus the decision does not hold (MV-07)",()=>{
     const gate={stain:"NPM1",nuclei:{1:{status:"positive",value:40.25,threshold:35},2:{status:"unclassified",value:null,threshold:35,reason:"channel_value_missing"}}};
@@ -65,6 +80,12 @@ describe("nucleus table view",()=>{
     expect(view.rows[1].cells.at(-1)?.text).toBe("候補の確認待ち");
     expect(view.ledger).toBe("核 2 個（採用前の候補） · 核小体を確定 1 · 欠測 1（候補の確認待ち 1） · NPM1の飽和画素を含む核 1");
   });
+  it("counts nucleoli not adopted yet as candidates, not as missing observations (#326 U18)",()=>{
+    const pending=missing("nucleolar_revision_not_adopted");
+    expect(nucleusTableView({...table,rows:[row(1,pending),row(2,pending)]},channels).ledger).toBe("核 2 個 · 核小体は採用前の候補 2 · NPM1の飽和画素を含む核 1");
+    expect(nucleusTableView({...table,rows:[row(1,measured),row(2,pending),row(3,missing("review_required"))]},channels).ledger)
+      .toBe("核 3 個 · 核小体を確定 1 · 核小体は採用前の候補 1 · 欠測 1（候補の確認待ち 1） · NPM1の飽和画素を含む核 1");
+  });
   it("counts pixels at the file's maximum as saturated and names an unconfirmed automatic background",()=>{
     const capped={...values("npm1","measure",40,1000,30),acquisition_saturation_fraction:null,acquisition_saturation_missing_reason:"acquisition_limit_unknown",storage_limit_fraction:0.02};
     const view=nucleusTableView({...table,backgrounds:[{channel_id:"npm1",source:"automatic_candidate",confirmed_by_researcher:false,median:8}],
@@ -100,5 +121,48 @@ describe("nucleolar size breakdown",()=>{
   });
   it("shows nothing for tables saved before object areas were recorded",()=>{
     expect(nucleusTableView(table,channels).ledger).not.toContain("核小体の大きさ");
+  });
+});
+
+describe("the requested measure in the nucleus table (#317 B6)",()=>{
+  const fraction={metric:"nucleolar_area_fraction",region_set_id:"nucleoplasm" as const,channel_id:null};
+  it("puts the requested column first, with each nucleus's value and its text as the table shows it",()=>{
+    const view=nucleusTableView(table,channels,undefined,fraction);
+    expect(view.columns.slice(0,3).map(column=>column.label)).toEqual(["核","核小体の面積 / 核","核面積 / µm²"]);
+    expect(view.requested).toMatchObject({key:"fraction",requested:true});
+    expect(view.rows[0].cells.slice(0,2).map(cell=>cell.text)).toEqual(["20.0%","6.3"]);
+    expect(view.rows.map(row=>row.requested)).toEqual([{value:0.2,text:"20.0%"},{value:null,text:"—"},{value:null,text:"—"}]);
+    // The other columns keep their order and values.
+    expect(view.rows[0].cells.slice(1).map(cell=>cell.text)).toEqual(nucleusTableView(table,channels).rows[0].cells.filter(cell=>cell.text!=="20.0%").map(cell=>cell.text));
+  });
+  it("finds a stain's column by its role and the area in the table's unit, and nothing the table does not show",()=>{
+    expect(requestedColumn(table,{metric:"mean",region_set_id:"nuclei",channel_id:"npm1"})).toBe("npm1:mean");
+    expect(requestedColumn(table,{metric:"mean_corrected",region_set_id:"nuclei",channel_id:"npm1"})).toBe("npm1:mean:corrected");
+    expect(requestedColumn(table,{metric:"integrated",region_set_id:"nuclei",channel_id:"dna"})).toBe("dna:integrated");
+    expect(requestedColumn(table,{metric:"area_um2",region_set_id:"nuclei",channel_id:null})).toBe("area");
+    expect(requestedColumn(table,{metric:"area_px",region_set_id:"nuclei",channel_id:null})).toBeNull();
+    expect(requestedColumn(table,{metric:"nucleolar_area_um2",region_set_id:"nucleoplasm",channel_id:null})).toBe("union");
+    // A nucleoplasm's own intensity is not a column of this table; neither is a field's count.
+    expect(requestedColumn(table,{metric:"mean",region_set_id:"nucleoplasm",channel_id:"npm1"})).toBeNull();
+    expect(requestedColumn(table,{metric:"nucleus_count",region_set_id:"nuclei",channel_id:null})).toBeNull();
+    expect(requestedColumn({...table,nucleolar_source:null},fraction)).toBeNull();
+    expect(nucleusTableView(table,channels,undefined,null).requested).toBeNull();
+  });
+});
+
+
+describe("candidate values of the requested measure (#317 B6)", () => {
+  it("fills the requested column from a candidate run's summary only where the table has no confirmed value", () => {
+    const request = {version: "1.0.0" as const, metric: "nucleolar_area_fraction", region_set_id: "nucleoplasm" as const, channel_id: null};
+    const candidates = new Map([[1, {value: 0.134, text: "13.4%"}]]);
+    const unconfirmed: NucleusTableData = {...table, nucleolar_source: {...table.nucleolar_source!, adopted: false},
+      rows: [row(1, missing("nucleolar_revision_not_adopted")), row(2, measured)]};
+    const plain = nucleusTableView(unconfirmed, channels, undefined, request);
+    const view = nucleusTableView(unconfirmed, channels, undefined, request, new Map([...candidates, [2, {value: 0.5, text: "50.0%"}]]));
+    expect(plain.rows[0].cells[0].text).toBe("—");
+    expect(view.rows[0].cells[0]).toEqual({text: "13.4%", title: "採用前の候補の値（核小体を採用すると確定）"});
+    expect(view.rows[0].requested).toEqual({value: 0.134, text: "13.4%"});
+    // A confirmed value is never replaced.
+    expect(view.rows[1].cells[0]).toEqual(plain.rows[1].cells[0]);
   });
 });

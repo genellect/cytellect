@@ -30,8 +30,23 @@ IsoDate = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 SEPARATOR = " · "
 
 
+# How the cells of the runs were prepared, chosen where a p value is asked for (E-05): each run separately, the same cells
+# divided, or not known. Absent until the researcher chooses; dates, folders and names never set it.
+RunPreparation = Literal["separate", "shared", "unknown"]
+
+
 def _not_stated(value: bool) -> bool:
     return value is False
+
+
+def _absent(value) -> bool:
+    return value is None
+
+
+def _one_answer(design) -> None:
+    # One fact in two fields: a design saved before the choice existed has only the first.
+    if design.run_preparation is not None and design.independence_confirmed != (design.run_preparation == "separate"):
+        raise ValueError("experiment_design_run_preparation_mismatch")
 
 
 def _clean(value: str) -> str:
@@ -91,7 +106,10 @@ class ExperimentDesign(RegionModel):
     # The researcher's statement that the acquisition and pixel settings are comparable between the groups: the
     # same settings, or a calibrated pixel size for areas in µm² (S10; genellect/cytellect#257 decision 11).
     # Additive: omitted while false, so a design saved before it keeps its bytes and its hash.
+    # No longer asked for or used (genellect/cytellect#337): the files' acquisition records are compared instead.
     acquisition_confirmed: bool = Field(default=False, exclude_if=_not_stated)
+    # Additive: omitted until chosen, so an earlier design keeps its bytes and its hash.
+    run_preparation: RunPreparation | None = Field(default=None, exclude_if=_absent)
     fields: Annotated[dict[Id, FieldAssignment], Field(max_length=100)] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -100,6 +118,7 @@ class ExperimentDesign(RegionModel):
             raise ValueError("experiment_design_group_count")
         if self.layout == "single" and self.control_group_id is not None:
             raise ValueError("experiment_design_control_requires_pair")
+        _one_answer(self)
         groups = {group.id for group in self.groups}
         runs = {run.id for run in self.runs}
         if (len(groups) != len(self.groups) or len(runs) != len(self.runs)
@@ -164,6 +183,7 @@ class StratifiedExperimentDesign(RegionModel):
     runs: Annotated[list[ExperimentRun], Field(max_length=50)] = Field(default_factory=list)
     independence_confirmed: bool = False
     acquisition_confirmed: bool = Field(default=False, exclude_if=_not_stated)
+    run_preparation: RunPreparation | None = Field(default=None, exclude_if=_absent)
     factors: Annotated[list[StratumFactor], Field(min_length=1, max_length=3)]
     # Empty while the researcher is still declaring factors; no cohort can be made until a stratum exists.
     strata: Annotated[list[Stratum], Field(max_length=24)]
@@ -240,12 +260,12 @@ def field_metadata(design: ExperimentDesign | StratifiedExperimentDesign) -> dic
 
 
 def readiness(design: ExperimentDesign | StratifiedExperimentDesign, registered_field_ids) -> list[dict]:
-    """Issues to resolve before inference, in a stable order (E-05, E-06).
+    """What is missing from the design itself, in a stable order (E-06).
 
-    Description (1 screen, S09) never waits for these issues.
+    Description (1 screen, S09) never waits for these issues. Acquisition settings and dates are read from the files, and
+    how the runs were prepared is a choice beside the p value: none of them is an issue here (genellect/cytellect#337).
     """
     registered = set(registered_field_ids)
-    runs_by_id = {run.id: run for run in design.runs}
     issues = []
     unassigned = sorted(registered - set(design.fields))
     if unassigned:
@@ -282,17 +302,12 @@ def readiness(design: ExperimentDesign | StratifiedExperimentDesign, registered_
             missing = [group.id for group in design.groups if (run.id, group.id) not in present]
             if missing:
                 issues.append({"code": "experiment_design_missing_combination", "run_id": run.id, "group_ids": missing})
-    undated = sorted(fid for fid, a in design.fields.items()
-                     if fid in registered and not (a.acquired_on or runs_by_id[a.run_id].acquired_on))
-    if undated:
-        # Intensities need actual acquisition dates (S10); areas and counts do not.
-        issues.append({"code": "experiment_design_acquisition_dates_missing", "field_ids": undated})
-    if not design.acquisition_confirmed:
-        # Comparisons and associations need the acquisition statement (S10); descriptions do not.
-        issues.append({"code": "experiment_design_acquisition_unconfirmed"})
-    if not design.independence_confirmed:
-        issues.append({"code": "experiment_design_independence_unconfirmed"})
     return issues
+
+
+def run_preparation(design: ExperimentDesign | StratifiedExperimentDesign) -> str:
+    """The runs' preparation as a comparison request states it; ``not_stated`` until the researcher chooses."""
+    return design.run_preparation or ("separate" if design.independence_confirmed else "not_stated")
 
 
 def comparison_defaults(design: ExperimentDesign | StratifiedExperimentDesign) -> dict:

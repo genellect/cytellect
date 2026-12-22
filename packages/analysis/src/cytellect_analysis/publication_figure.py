@@ -96,6 +96,7 @@ def axis_title(source) -> tuple[str, str]:
         "nucleolar_area_um2": ("Nucleolar area per nucleus", "µm²"),
         "nucleolar_area_fraction": ("Nucleolar area fraction of nucleus", ""),
         "nucleolar_eccentricity": ("Nucleolar eccentricity", ""),
+        "nucleolar_circularity": ("Nucleolar circularity", ""),
         "largest_nucleolus_fraction": ("Largest nucleolus fraction", ""),
         "log2_nucleoplasm_over_nucleolus": (" ".join(p for p in (stain, "nucleoplasm/nucleolus ratio") if p), "log2"),
         "nucleus_count": ("Nuclei per field", ""),
@@ -106,6 +107,7 @@ def axis_title(source) -> tuple[str, str]:
         "solidity": ("Nuclear solidity", ""),
         "axis_ratio": ("Nuclear axis ratio", ""),
         "eccentricity": ("Nuclear eccentricity", ""),
+        "circularity": ("Nuclear circularity", ""),
     }
     if base in titles:
         return titles[base]

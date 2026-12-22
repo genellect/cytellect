@@ -159,6 +159,19 @@ def runtime_data(root: Path, artifact: Path) -> bytes:
     return data
 
 
+def cooldown_options(pyproject: bytes) -> list[str]:
+    """The project's own dependency cooldown, which --no-config would otherwise drop (CONTRIBUTING.md).
+
+    --no-config keeps a caller's uv.toml out, but it also skips [tool.uv] in pyproject.toml, so the
+    locked export would see the lock's recorded cooldown as removed and refuse the lock.
+    """
+    settings = tomllib.loads(pyproject.decode("utf-8")).get("tool", {}).get("uv", {})
+    options = ["--exclude-newer", settings["exclude-newer"]] if "exclude-newer" in settings else []
+    for package, stamp in sorted(settings.get("exclude-newer-package", {}).items()):
+        options += ["--exclude-newer-package", f"{package}={stamp}"]
+    return options
+
+
 def canonical_requirements(root: Path) -> bytes:
     """Export this exact lock offline; no caller's dependency/config overrides."""
     uv = shutil.which("uv")
@@ -176,7 +189,7 @@ def canonical_requirements(root: Path) -> bytes:
         if not re.fullmatch(r"uv " + re.escape(UV_VERSION) + r"(?: \([^)]+\))?", version):
             raise ValueError("bundle_pinned_uv_required")
         exported = subprocess.run([uv, *PRODUCTION_EXPORT, "--no-config", "--offline", "--no-cache",
-                                   "--no-python-downloads"],
+                                   "--no-python-downloads", *cooldown_options(original[0])],
                                   cwd=root, env=environment, capture_output=True, check=True, timeout=120).stdout
     except (OSError, subprocess.SubprocessError, UnicodeError):
         raise ValueError("bundle_locked_export_failed") from None

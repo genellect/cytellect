@@ -52,6 +52,8 @@ def run_common_statistics(store, job, output):
         assert_reviewed_compartments(config, report, read_json(store.safe_path(rev["result_dir"], "provenance.json")))
     payload = dict(job["payload"])
     accepted = payload.pop("_source_review", {})
+    # The workspace asks for the figure it shows first (SP-08); the other formats are drawn when the figure is saved.
+    formats = payload.pop("_figure_formats", None)
     timestamp = accepted.get("confirmed_at")
     if (set(accepted) != {"revision_id", "confirmed_at", "reviewed_at", "source_fingerprint"}
             or isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
@@ -69,7 +71,7 @@ def run_common_statistics(store, job, output):
         summaries = (load_compartment_summaries(store, rev, report)
                      if request.selection.source == "compartment-summary" else None)
         shapes = (load_nucleolar_shapes(store, rev, report, summaries)
-                  if request.selection.metric in ("nucleolar_eccentricity", "largest_nucleolus_fraction") else None)
+                  if request.selection.metric in ("nucleolar_eccentricity", "largest_nucleolus_fraction", "nucleolar_circularity") else None)
         nuclear = load_gate_nuclear_source(store, rev, report, request.selection) if gate_of(request.selection) is not None else None
         value = analyze_region_comparison(report, config, request, summaries=summaries, nuclear=nuclear, shapes=shapes,
                                           **_features(store, rev, report, request))
@@ -81,7 +83,7 @@ def run_common_statistics(store, job, output):
         calculate = analyze_region_association if request.mode == "region-association" else analyze_region_comparison
         value = calculate(report, config, request, **_features(store, rev, report, request))
     result: dict[str, Any] = TypeAdapter(CommonStatisticsResult).validate_python(value).model_dump(mode="json")
-    result["figure"] = render_common_statistics(result, output)
+    result["figure"] = render_common_statistics(result, output, **({"formats": tuple(formats)} if formats else {}))
     write_json(output / "source-review.json", accepted)
     write_json(output / "result.json", result)
     return output

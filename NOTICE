@@ -1,7 +1,8 @@
 Cytellect
 Copyright 2026 Cytellect contributors
 
-Own code: Apache License, Version 2.0.
+Own code, images, figures, videos and 3D assets: GNU Affero General Public License,
+version 3 (AGPL-3.0); see LICENSE.
 Third-party packages, plugins, weights and data retain their own licenses.
 The repository and the setup ZIP include no Fiji or model binaries.
 The Windows installer (Cytellect-Setup-<version>.exe) bundles unmodified official

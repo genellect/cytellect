@@ -154,6 +154,6 @@ fs.writeFileSync(path.join(out, "lp-evidence.json"), JSON.stringify({
 const registry = path.join(repo, "fixtures/public/allowlist.json");
 const allowed = JSON.parse(fs.readFileSync(registry, "utf8"));
 for (const record of records) {
-  allowed[`apps/web/public/marketing/${record.file}`] = { sha256: record.sha256, source: record.source, license: `${record.license} (public images/derived outputs); Apache-2.0 (Cytellect UI)` };
+  allowed[`apps/web/public/marketing/${record.file}`] = { sha256: record.sha256, source: record.source, license: `${record.license} (public images/derived outputs); AGPL-3.0 (Cytellect UI)` };
 }
 fs.writeFileSync(registry, JSON.stringify(allowed, null, 2) + "\n");

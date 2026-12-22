@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { comparisonDefaults, declareStrata, emptyDesign, fieldMetadata, labelProblem, newId, readiness, removeStrata, withAcquisition, type PlainExperimentDesign as ExperimentDesign } from "./experiment-design";
+import { comparisonDefaults, declareStrata, emptyDesign, fieldMetadata, labelProblem, newId, orderedFields, readiness, removeStrata, runPreparation, withRunPreparation, type PlainExperimentDesign as ExperimentDesign } from "./experiment-design";
 
 // The same cases as tests/test_experiment_design.py, so both derivations agree.
 const design = (overrides: Partial<ExperimentDesign> = {}): ExperimentDesign => ({
@@ -49,27 +49,25 @@ describe("experiment design 1.0.0", () => {
     expect(readiness(incomplete, ["f1", "f2", "f3", "f9"])).toEqual([
       { code: "experiment_design_unassigned_fields", field_ids: ["f9"] },
       { code: "experiment_design_missing_combination", run_id: "r2", group_ids: ["drug"] },
-      { code: "experiment_design_acquisition_dates_missing", field_ids: ["f3"] },
-      { code: "experiment_design_acquisition_unconfirmed" },
-      { code: "experiment_design_independence_unconfirmed" },
     ]);
-    expect(readiness(design({ acquisition_confirmed: true }), ["f1", "f2", "f3", "f4", "f5"])).toEqual([
-      { code: "experiment_design_acquisition_dates_missing", field_ids: ["f3", "f4", "f5"] }]);
-    expect(readiness(emptyDesign("pair"), [])).toEqual([{ code: "experiment_design_no_runs" },
-      { code: "experiment_design_acquisition_unconfirmed" }, { code: "experiment_design_independence_unconfirmed" }]);
+    // Dates, acquisition and independence hold nothing back (genellect/cytellect#337).
+    expect(readiness(design(), ["f1", "f2", "f3", "f4", "f5"])).toEqual([]);
+    expect(readiness(emptyDesign("pair"), [])).toEqual([{ code: "experiment_design_no_runs" }]);
   });
 
-  it("keeps the acquisition statement additive (genellect/cytellect#257 decision 11)", () => {
-    // A new design states nothing; the key is written only once the researcher declares it.
-    expect("acquisition_confirmed" in emptyDesign("pair")).toBe(false);
-    expect(readiness(design(), ["f1", "f2", "f3", "f4", "f5"])).toContainEqual({ code: "experiment_design_acquisition_unconfirmed" });
+  it("keeps how the runs were prepared, additive to designs saved before (genellect/cytellect#337)", () => {
+    expect(runPreparation(emptyDesign("pair"))).toBeNull();
+    // A saved declaration of independence is the answer 「別々に用意した」.
+    expect(runPreparation(design())).toBe("separate");
+    for (const value of ["separate", "shared", "unknown"] as const) {
+      const chosen = withRunPreparation(design(), value);
+      expect(runPreparation(chosen)).toBe(value);
+      expect(chosen.independence_confirmed).toBe(value === "separate");
+    }
+    // Strata keep the answer, and an acquisition statement saved earlier.
     const stated = declareStrata(design({ acquisition_confirmed: true }), "細胞株", ["U2OS"]);
-    expect(stated.acquisition_confirmed).toBe(true);
-    // Removing the strata keeps the statement (and leaves it out when it was never made).
-    expect(removeStrata(stated).acquisition_confirmed).toBe(true);
+    expect([stated.acquisition_confirmed, removeStrata(stated).acquisition_confirmed]).toEqual([true, true]);
     expect("acquisition_confirmed" in removeStrata(declareStrata(design(), "細胞株", ["U2OS"]))).toBe(false);
-    expect(withAcquisition(design(), true).acquisition_confirmed).toBe(true);
-    expect(withAcquisition(withAcquisition(design(), true), false)).toEqual(design());
   });
 
   it("checks labels and creates stable identifiers", () => {
@@ -104,5 +102,22 @@ describe("editing an experiment design", () => {
     expect(fieldMetadata(pair).f1.pair).toBe("2026-10-01");
     expect(fieldsIn(pair, "group-1", "2026-10-01").map(([id]) => id)).toEqual(["f1", "f2"]);
     expect(Object.keys(unassignField(pair, "f1").fields!)).toEqual(["f2"]);
+  });
+});
+
+describe("the order of the field list (#317 B10)", () => {
+  it("lists by group (control first), run and name with numbers compared as numbers, then unassigned fields by name", () => {
+    const value: ExperimentDesign = {version: "1.0.0", layout: "pair", independence_confirmed: false,
+      groups: [{id: "actd", label: "ActD"}, {id: "dmso", label: "DMSO"}], control_group_id: "dmso",
+      runs: [{id: "rep1", label: "Rep1"}, {id: "rep2", label: "Rep2"}],
+      fields: {a: {group_id: "actd", run_id: "rep2"}, b: {group_id: "dmso", run_id: "rep2"}, c: {group_id: "dmso", run_id: "rep1"},
+        d: {group_id: "actd", run_id: "rep1"}, e: {group_id: "dmso", run_id: "rep1"}}};
+    const fields = [{id: "a", label: "ActD_Rep2_1"}, {id: "x", label: "extra 10"}, {id: "b", label: "DMSO_Rep2_1"}, {id: "c", label: "DMSO_Rep1_10"},
+      {id: "y", label: "extra 9"}, {id: "d", label: "ActD_Rep1_1"}, {id: "e", label: "DMSO_Rep1_2"}];
+    expect(orderedFields(fields, value).map(field => field.label)).toEqual(
+      ["DMSO_Rep1_2", "DMSO_Rep1_10", "DMSO_Rep2_1", "ActD_Rep1_1", "ActD_Rep2_1", "extra 9", "extra 10"]);
+    // Without a design, by name; the list itself is left as it was.
+    expect(orderedFields(fields, null).map(field => field.id)).toEqual(["d", "a", "e", "c", "b", "y", "x"]);
+    expect(fields[0].id).toBe("a");
   });
 });

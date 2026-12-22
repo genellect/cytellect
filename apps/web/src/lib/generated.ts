@@ -104,6 +104,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/engine/warm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Warm Engine
+         * @description Ask the worker to start this workspace's analysis engine before a run (#317, requirement SP-10).
+         *
+         *     Only records the request: a worker with two or more slots may start the engine on an idle slot; nothing is
+         *     read from the workspace and nothing is computed or saved. Without Fiji there is no engine to start.
+         */
+        post: operations["warm_engine_v1_workspaces__wid__engine_warm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/fields": {
         parameters: {
             query?: never;
@@ -536,6 +559,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/acquisition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Acquisition
+         * @description What the workspace's files record, compared by the shared implementation the statistics use: the settings of
+         *     every channel together and of each channel, the pixel sizes, and each field's acquisition date.
+         */
+        get: operations["acquisition_v1_workspaces__wid__acquisition_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/region-fields/{fid}/calibration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Field Calibration
+         * @description The researcher corrects one field's pixel size, before or after it is measured (requirement M-02).
+         */
+        put: operations["field_calibration_v1_workspaces__wid__region_fields__fid__calibration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/calibration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Workspace Calibration
+         * @description The same correction for several fields at once: all of them change, or none.
+         */
+        put: operations["workspace_calibration_v1_workspaces__wid__calibration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/region-fields/ome": {
         parameters: {
             query?: never;
@@ -688,6 +772,28 @@ export interface paths {
         };
         /** Masks */
         get: operations["masks_v1_revisions__rid__region_masks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/revisions/{rid}/region-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Region Result
+         * @description One field of a revision in one request (#317 A4): its validated report, as `region-measurements`
+         *     returns it, the field's contours, as `region-masks` returns them, and the measurement settings the
+         *     revision recorded. A failed field has its failure in the report and no contours.
+         */
+        get: operations["region_result_v1_revisions__rid__region_result_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -916,7 +1022,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Calculate */
+        /**
+         * Calculate
+         * @description ``figure=screen``: draw only the SVG the workspace shows first; the PDF and PNG are drawn when the figure is
+         *     saved (``figure-render``), from the same saved result (genellect/cytellect#317 SP-08). The statistics and the
+         *     saved request are the same either way.
+         */
         post: operations["calculate_v1_revisions__rid__common_statistics_post"];
         delete?: never;
         options?: never;
@@ -1335,6 +1446,46 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AcquisitionRecord
+         * @description What one file records. Every value may be missing; a file without a record has all of them missing.
+         */
+        AcquisitionRecord: {
+            /**
+             * Version
+             * @default acquisition-record/1.0.0
+             * @constant
+             */
+            version: "acquisition-record/1.0.0";
+            /** Acquired On */
+            acquired_on?: string | null;
+            /** Objective Na */
+            objective_na?: number | null;
+            /** Objective Magnification */
+            objective_magnification?: number | null;
+            /** Channels */
+            channels?: {
+                [key: string]: components["schemas"]["ChannelAcquisition"];
+            };
+        };
+        /**
+         * AcquisitionRecords
+         * @description The acquisition settings are compared from the records of the files, not stated by the researcher
+         *     (acquisition-record/1.0.0). What was found is in the result's ``acquisition``.
+         */
+        AcquisitionRecords: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            basis: "file-records";
+            /**
+             * Version
+             * @default acquisition-record/1.0.0
+             * @constant
+             */
+            version: "acquisition-record/1.0.0";
+        };
         /** AcquisitionReview */
         AcquisitionReview: {
             /**
@@ -1343,10 +1494,10 @@ export interface components {
              */
             confirmed: true;
             /**
-             * Basis
+             * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
-            basis: "same-settings" | "calibrated-area";
+            basis: "calibrated-area" | "same-settings";
             /** Field Batches */
             field_batches?: {
                 [key: string]: string;
@@ -1503,6 +1654,7 @@ export interface components {
             /** Experiment */
             experiment?: (components["schemas"]["ExperimentDesign"] | components["schemas"]["StratifiedExperimentDesign"]) | null;
             primary_outcome?: components["schemas"]["PrimaryOutcome"] | null;
+            requested_metric?: components["schemas"]["RequestedMetric"] | null;
         };
         /** AnalysisSpecView */
         AnalysisSpecView: {
@@ -1670,7 +1822,7 @@ export interface components {
              * @default 1.0.0
              * @enum {string}
              */
-            region_association_version: "1.0.0" | "1.1.0";
+            region_association_version: "1.0.0" | "1.1.0" | "1.2.0";
             /** Inference Version */
             inference_version: string;
             /** Revision Id */
@@ -1949,17 +2101,47 @@ export interface components {
             /** Labels */
             labels?: string | null;
         };
-        /** Calibration2D */
+        /**
+         * Calibration2D
+         * @description The pixel size areas in µm² use. ``source`` says where it came from: the image file, or the researcher's entry.
+         *     A size saved before the source was recorded (2026-12) carries ``confirmed`` instead and keeps its bytes.
+         */
         Calibration2D: {
             /** Pixel Size X Um */
             pixel_size_x_um: number;
             /** Pixel Size Y Um */
             pixel_size_y_um: number;
+            /** Confirmed */
+            confirmed?: true | null;
+            /** Source */
+            source?: ("file" | "entered") | null;
+        };
+        /**
+         * CalibrationEntry
+         * @description The pixel size the researcher entered for registered fields (µm per pixel along X and Y).
+         */
+        CalibrationEntry: {
+            /** Pixel Size X Um */
+            pixel_size_x_um: number;
+            /** Pixel Size Y Um */
+            pixel_size_y_um: number;
+        };
+        /**
+         * CalibrationProposal
+         * @description The pixel size the file records (OME PhysicalSizeX/Y). It is the field's Calibration2D (source ``file``) unless
+         *     the researcher enters another; it is kept so that the file's own value stays known.
+         */
+        CalibrationProposal: {
+            /** Pixel Size X Um */
+            pixel_size_x_um: number;
+            /** Pixel Size Y Um */
+            pixel_size_y_um: number;
             /**
-             * Confirmed
+             * Source
+             * @default ome_metadata
              * @constant
              */
-            confirmed: true;
+            source: "ome_metadata";
         };
         /** CellDefinitionDraft */
         CellDefinitionDraft: {
@@ -2045,6 +2227,17 @@ export interface components {
              * @enum {string}
              */
             protocol_version: "4.0.0";
+        };
+        /** ChannelAcquisition */
+        ChannelAcquisition: {
+            /** Exposure Ms */
+            exposure_ms?: number | null;
+            /** Gain */
+            gain?: number | null;
+            /** Binning */
+            binning?: string | null;
+            /** Detector */
+            detector?: string | null;
         };
         /** ChannelAssignment */
         ChannelAssignment: {
@@ -2756,7 +2949,7 @@ export interface components {
             /** Channel Id */
             channel_id?: string | null;
             /** Metric */
-            metric: ("log2_nucleoplasm_over_nucleolus" | "nucleolar_area_fraction" | "nucleolar_count") | ("nucleolar_area_px" | "nucleolar_area_um2" | "nucleolar_eccentricity" | "largest_nucleolus_fraction");
+            metric: ("log2_nucleoplasm_over_nucleolus" | "nucleolar_area_fraction" | "nucleolar_count") | ("nucleolar_area_px" | "nucleolar_area_um2" | "nucleolar_eccentricity" | "largest_nucleolus_fraction" | "nucleolar_circularity");
             /** Gfp Gate */
             gfp_gate?: components["schemas"]["GfpGateFilter"] | components["schemas"]["ExploratoryGfpGateFilter"] | null;
             channel_gate?: components["schemas"]["ChannelGateFilter"] | null;
@@ -2875,16 +3068,17 @@ export interface components {
         };
         /**
          * DiscussionDraft
-         * @description The three headings of the discussion (AC-04). How many points and how long is the model's choice; a draft
-         *     with no interpretation at all is not a discussion.
+         * @description The three headings of the discussion (AC-04). How many points and how long are asked for by the prompt and the
+         *     proposal service (protocol 1.2.0) and never checked here; a draft with no interpretation at all is not a
+         *     discussion.
          */
         DiscussionDraft: {
             /**
              * Protocol
-             * @default result-discussion/1.1.0
+             * @default result-discussion/1.2.0
              * @enum {string}
              */
-            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0";
+            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0" | "result-discussion/1.2.0";
             /** Implications */
             implications: string[];
             /** Alternatives */
@@ -3192,6 +3386,8 @@ export interface components {
              * @default false
              */
             acquisition_confirmed: boolean;
+            /** Run Preparation */
+            run_preparation?: ("separate" | "shared" | "unknown") | null;
             /** Fields */
             fields?: {
                 [key: string]: components["schemas"]["FieldAssignment"];
@@ -3402,7 +3598,7 @@ export interface components {
              * Metric
              * @default area_px
              */
-            metric: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity") | ("ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release") | ("nucleus_count" | "nucleus_density_per_mm2" | "positive_count" | "positive_fraction") | ("nucleolar_area_px" | "nucleolar_area_um2" | "nucleolar_eccentricity" | "largest_nucleolus_fraction");
+            metric: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity" | "circularity") | ("ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release") | ("nucleus_count" | "nucleus_density_per_mm2" | "positive_count" | "positive_fraction") | ("nucleolar_area_px" | "nucleolar_area_um2" | "nucleolar_eccentricity" | "largest_nucleolus_fraction" | "nucleolar_circularity");
             /** Channel Id */
             channel_id?: string | null;
             /** Plot */
@@ -4444,6 +4640,10 @@ export interface components {
             excluded_objects: number;
             /** Object Areas Px */
             object_areas_px?: number[] | null;
+            /** Circularity */
+            circularity?: number | null;
+            /** Circularity Missing Reason */
+            circularity_missing_reason?: string | null;
         };
         /** NucleolarSizes */
         NucleolarSizes: {
@@ -5023,7 +5223,7 @@ export interface components {
              */
             version: "1.0.0";
             /** Metric */
-            metric: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity") | ("ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release") | ("nucleus_count" | "nucleus_density_per_mm2" | "positive_count" | "positive_fraction") | ("nucleolar_area_px" | "nucleolar_area_um2" | "nucleolar_eccentricity" | "largest_nucleolus_fraction");
+            metric: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity" | "circularity") | ("ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release") | ("nucleus_count" | "nucleus_density_per_mm2" | "positive_count" | "positive_fraction") | ("nucleolar_area_px" | "nucleolar_area_um2" | "nucleolar_eccentricity" | "largest_nucleolus_fraction" | "nucleolar_circularity");
             /**
              * Region Set Id
              * @enum {string}
@@ -5267,6 +5467,26 @@ export interface components {
             seed: number;
             legacy?: components["schemas"]["LegacyParameters"];
         };
+        /**
+         * RecordedDesign
+         * @description A comparison design of request 2.1.0: it says how the runs were prepared and attests nothing else. ``confirmed``
+         *     belongs to the earlier requests, whose saved bytes it keeps.
+         */
+        RecordedDesign: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "independent" | "paired";
+            /** Confirmed */
+            confirmed?: true | null;
+            /** Runs */
+            runs?: ("separate" | "shared" | "unknown" | "not_stated") | null;
+            /** Unit Definition */
+            unit_definition: string;
+            /** Pairing Basis */
+            pairing_basis?: string | null;
+        };
         /** RegionAnalysisRequest */
         RegionAnalysisRequest: {
             /** Field Ids */
@@ -5300,23 +5520,21 @@ export interface components {
              * Version
              * @enum {string}
              */
-            version: "1.0.0" | "1.1.0";
+            version: "1.0.0" | "1.1.0" | "1.2.0";
             x_selection: components["schemas"]["RegionSelection"];
             y_selection: components["schemas"]["RegionSelection"];
-            design: components["schemas"]["ComparisonDesign"];
+            design: components["schemas"]["RecordedDesign"];
             /** Conditions */
             conditions: string[];
-            acquisition_review: components["schemas"]["AcquisitionReview"];
-            /**
-             * Missingness Confirmed
-             * @constant
-             */
-            missingness_confirmed: true;
+            /** Acquisition Review */
+            acquisition_review: components["schemas"]["AcquisitionReview"] | components["schemas"]["AcquisitionRecords"];
+            /** Missingness Confirmed */
+            missingness_confirmed?: true | null;
             /**
              * Method
              * @enum {string}
              */
-            method: "pearson" | "spearman";
+            method: "pearson" | "spearman" | "none";
             /**
              * Scope
              * @default per-condition
@@ -5510,21 +5728,19 @@ export interface components {
             mode: "region-experimental-unit";
             /**
              * Version
-             * @constant
+             * @enum {string}
              */
-            version: "2.0.0";
+            version: "2.0.0" | "2.1.0";
             /** Selection */
             selection: components["schemas"]["RegionSelection"] | components["schemas"]["CompartmentSummarySelection"] | components["schemas"]["CompartmentSummarySelectionV11"] | components["schemas"]["FieldSummarySelection"];
-            design: components["schemas"]["ComparisonDesign"];
+            design: components["schemas"]["RecordedDesign"];
             /** Conditions */
             conditions: string[];
             comparison_family: components["schemas"]["ComparisonFamily"];
-            acquisition_review: components["schemas"]["AcquisitionReview"];
-            /**
-             * Missingness Confirmed
-             * @constant
-             */
-            missingness_confirmed: true;
+            /** Acquisition Review */
+            acquisition_review: components["schemas"]["AcquisitionReview"] | components["schemas"]["AcquisitionRecords"];
+            /** Missingness Confirmed */
+            missingness_confirmed?: true | null;
             /**
              * Aggregation
              * @default field-median_sample-mean_unit-mean-v1
@@ -5801,6 +6017,10 @@ export interface components {
             };
             labels_array?: components["schemas"]["RegionStoredFile"] | null;
             calibration?: components["schemas"]["Calibration2D"] | null;
+            calibration_proposal?: components["schemas"]["CalibrationProposal"] | null;
+            /** Calibration History */
+            calibration_history?: (components["schemas"]["Calibration2D"] | null)[];
+            acquisition?: components["schemas"]["AcquisitionRecord"] | null;
         };
         /** RegionMaskEdit */
         RegionMaskEdit: {
@@ -6515,7 +6735,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity";
+            metric: "area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity" | "circularity";
             /** Gfp Gate */
             gfp_gate?: components["schemas"]["GfpGateFilter"] | components["schemas"]["ExploratoryGfpGateFilter"] | null;
             channel_gate?: components["schemas"]["ChannelGateFilter"] | null;
@@ -6572,6 +6792,29 @@ export interface components {
             sha256: string;
             /** Bytes */
             bytes: number;
+        };
+        /**
+         * RequestedMetric
+         * @description The measure the researcher asked for (an AI run proposal that was run, or a measure chosen), which the image
+         *     screen shows per nucleus (genellect/cytellect#317 B6, GD-05). Display state only: it is not the primary-measure
+         *     declaration, and it changes no detection or measurement, so saving it keeps a run's candidates adoptable.
+         */
+        RequestedMetric: {
+            /**
+             * Version
+             * @default 1.0.0
+             * @constant
+             */
+            version: "1.0.0";
+            /** Metric */
+            metric: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity" | "circularity") | ("ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release") | ("nucleus_count" | "nucleus_density_per_mm2" | "positive_count" | "positive_fraction") | ("nucleolar_area_px" | "nucleolar_area_um2" | "nucleolar_eccentricity" | "largest_nucleolus_fraction" | "nucleolar_circularity");
+            /**
+             * Region Set Id
+             * @enum {string}
+             */
+            region_set_id: "nuclei" | "nucleoli" | "nucleoplasm" | "cell";
+            /** Channel Id */
+            channel_id?: string | null;
         };
         /** ResegmentInput */
         ResegmentInput: {
@@ -6700,7 +6943,7 @@ export interface components {
         /** SavedDraftMetric */
         SavedDraftMetric: {
             /** Metric */
-            metric: ("area" | "mean_raw" | "integral_raw" | "mean_corrected" | "integral_corrected" | "ncl_log2_nucleoplasm_over_nucleoli" | "nucleolar_area_fraction" | "nucleolar_count") | ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity") | ("ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release");
+            metric: ("area" | "mean_raw" | "integral_raw" | "mean_corrected" | "integral_corrected" | "ncl_log2_nucleoplasm_over_nucleoli" | "nucleolar_area_fraction" | "nucleolar_count") | ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity" | "circularity") | ("ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release");
             /** Channel */
             channel: string | null;
             /** Region */
@@ -6863,11 +7106,11 @@ export interface components {
              * Metric
              * @default area_px
              */
-            metric: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity") | ("ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release") | ("nucleus_count" | "nucleus_density_per_mm2" | "positive_count" | "positive_fraction") | ("nucleolar_area_px" | "nucleolar_area_um2" | "nucleolar_eccentricity" | "largest_nucleolus_fraction");
+            metric: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity" | "circularity") | ("ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release") | ("nucleus_count" | "nucleus_density_per_mm2" | "positive_count" | "positive_fraction") | ("nucleolar_area_px" | "nucleolar_area_um2" | "nucleolar_eccentricity" | "largest_nucleolus_fraction" | "nucleolar_circularity");
             /** Channel Id */
             channel_id?: string | null;
             /** X Metric */
-            x_metric?: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity") | null;
+            x_metric?: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity" | "circularity") | null;
             /** X Channel Id */
             x_channel_id?: string | null;
             /** Design */
@@ -6922,6 +7165,8 @@ export interface components {
              * @default false
              */
             independent_units_confirmed: boolean;
+            /** Runs */
+            runs?: ("separate" | "shared" | "unknown" | "not_stated") | null;
             plot?: components["schemas"]["PlotSpec"];
             /**
              * Comparison Family
@@ -6975,6 +7220,8 @@ export interface components {
              * @default false
              */
             acquisition_confirmed: boolean;
+            /** Run Preparation */
+            run_preparation?: ("separate" | "shared" | "unknown") | null;
             /** Factors */
             factors: components["schemas"]["StratumFactor"][];
             /** Strata */
@@ -7102,10 +7349,10 @@ export interface components {
         ValidatedDiscussion: {
             /**
              * Protocol
-             * @default result-discussion/1.1.0
+             * @default result-discussion/1.2.0
              * @enum {string}
              */
-            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0";
+            protocol: "result-discussion/1.0.0" | "result-discussion/1.1.0" | "result-discussion/1.2.0";
             /**
              * Origin
              * @default model
@@ -7116,7 +7363,7 @@ export interface components {
             context_sha256: string;
             /**
              * Prompt Version
-             * @default 2026-11-16.1
+             * @default 2026-12-21.1
              */
             prompt_version: string;
             /** Model */
@@ -7165,6 +7412,15 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WorkspaceCalibration */
+        WorkspaceCalibration: {
+            /** Pixel Size X Um */
+            pixel_size_x_um: number;
+            /** Pixel Size Y Um */
+            pixel_size_y_um: number;
+            /** Field Ids */
+            field_ids: string[];
         };
         /** WorkspaceInput */
         WorkspaceInput: {
@@ -7219,6 +7475,10 @@ export interface components {
             purpose: "preview" | "measurement";
             /** Field Ids */
             field_ids: string[];
+            /** Nuclear Channels */
+            nuclear_channels?: {
+                [key: string]: string;
+            };
         };
         /** WorkspaceSelection */
         WorkspaceSelection: {
@@ -7883,6 +8143,35 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    warm_engine_v1_workspaces__wid__engine_warm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -8791,6 +9080,108 @@ export interface operations {
             };
         };
     };
+    acquisition_v1_workspaces__wid__acquisition_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    field_calibration_v1_workspaces__wid__region_fields__fid__calibration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalibrationEntry"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegionFieldView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_calibration_v1_workspaces__wid__calibration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceCalibration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegionFieldView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     upload_ome_v1_workspaces__wid__region_fields_ome_post: {
         parameters: {
             query?: never;
@@ -9098,6 +9489,39 @@ export interface operations {
         };
     };
     masks_v1_revisions__rid__region_masks_get: {
+        parameters: {
+            query: {
+                field_id: string;
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    region_result_v1_revisions__rid__region_result_get: {
         parameters: {
             query: {
                 field_id: string;
@@ -9546,7 +9970,9 @@ export interface operations {
     };
     calculate_v1_revisions__rid__common_statistics_post: {
         parameters: {
-            query?: never;
+            query?: {
+                figure?: "all" | "screen";
+            };
             header?: never;
             path: {
                 rid: string;

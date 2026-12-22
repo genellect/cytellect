@@ -86,7 +86,7 @@ not relaxed to accommodate the runtime.
 
 Keep the base `LICENSE.txt`, documentation and bundled pip/vendor notices intact.
 They contain Python/PSF historical terms and Windows/native-library conditions;
-they are not replaced by Cytellect's Apache-2.0 license. Both Tcl and Tk
+they are not replaced by Cytellect's AGPL-3.0 license. Both Tcl and Tk
 `license.terms` files and all original per-file notices are retained.
 
 `Lib/tk9.0/icons.tcl` separately identifies the Vimix Icon Theme contributors and

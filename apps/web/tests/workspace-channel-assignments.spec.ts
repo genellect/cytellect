@@ -19,10 +19,13 @@ test("stain assignments persist, name thumbnails and determine the actual nuclea
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added and on AI send: 204 without a body, as the API answers.
+    if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path))return route.fulfill({status:204,headers});
     if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
     if(path==="/v1/workspaces/assignments")return json({id:"assignments",active_revision:"nuclei"});
     if(path.endsWith("/channel-assignments")){if(method==="PUT"){const body=route.request().postDataJSON();expect(body.version).toBe(assignments.version);assignments={...body,version:assignments.version+1};}return json(assignments);}
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if(path.endsWith("/analysis-spec")){if(method==="PUT"){const body=route.request().postDataJSON();expect(body.version).toBe(specification.version);specification={version:specification.version+1,spec:body.spec};}return json(specification);}
     if(path.endsWith("/runs")){if(method==="GET")return json(preview?[preview]:[]);const body=route.request().postDataJSON();expect(body).toMatchObject({target:"nuclei",field_ids:["field"],purpose:"preview",spec_version:specification.version});runChannel=assignments.assignments.find(value=>value.role==="nuclear")!.channel_id;preview={id:"failed-preview",workspace_id:"assignments",spec_version:specification.version,target:"nuclei",state:"failed",created:2,updated:2,steps:[{field_id:"field",target:"nuclei",state:"failed",revision_id:null,job_id:null,recipe:null,error:"worker_process_failed"}]};return json(preview);}
     if(path.endsWith("/runs/failed-preview"))return json(preview);
@@ -32,8 +35,12 @@ test("stain assignments persist, name thumbnails and determine the actual nuclea
     if(path.endsWith("/nucleus-table"))return json(nucleusTableFixture({fieldId:"field",revision:"nuclei",channels,nuclei:[7],areaPx:64}));
     if(path.endsWith("/revisions"))return json([{id:"nuclei",state:"succeeded",created:1,config:{recipe,field_ids:["field"]}}]);
     if(path.endsWith("/jobs"))return json([]);
-    if(path.endsWith("/region-measurements"))return json({revision_id:"nuclei",field_failures:[],exclusions:[],field_tables:{field:{rows:channels.map(channel=>({region_id:7,channel_id:channel.channel_id,area_px:64,mean:20,median:20,integrated:1280}))}}});
-    if(path.endsWith("/region-masks"))return json({regions:[{id:7,points:[[4,4],[12,4],[12,12],[4,12]]}],metadata:{mask_revision_id:"mask-nuclei"}});
+    // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
+    const measured=()=>({revision_id:"nuclei",field_failures:[],exclusions:[],field_tables:{field:{rows:channels.map(channel=>({region_id:7,channel_id:channel.channel_id,area_px:64,mean:20,median:20,integrated:1280}))}}}),outlined=()=>({regions:[{id:7,points:[[4,4],[12,4],[12,12],[4,12]]}],metadata:{mask_revision_id:"mask-nuclei"}});
+    if(path.endsWith("/region-result")){const config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined={recipe};
+      return json({report:measured(),masks:outlined(),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
+    if(path.endsWith("/region-measurements"))return json(measured());
+    if(path.endsWith("/region-masks"))return json(outlined());
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aU1sAAAAASUVORK5CYII=","base64")});
     // The conversation of the workspace (#284 W2), read when it opens.
     if(path.endsWith("/assistant-messages"))return json({messages:[]});

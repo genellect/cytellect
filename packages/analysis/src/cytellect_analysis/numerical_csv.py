@@ -71,13 +71,46 @@ def parse_numeric_csv(content: bytes, *, mode: str = "experimental-unit"):
     return {"rows": rows, "metadata": metadata}
 
 
+def comparison_columns(request) -> set[str]:
+    """The columns a comparison needs. A date the table does not hold is missing, not a reason to stop (#337); requests
+    saved before that needed one."""
+    return REQUIRED - ({"value", "acquisition_date"} if getattr(request, "runs", None) is not None else {"value"})
+
+
+def paired_runs(rows) -> bool:
+    """Whether the table itself pairs the groups: one unit of every group in every pair, each unit in one pair."""
+    units: dict[tuple[str, str], set[str]] = {}
+    for row in rows:
+        if not all(isinstance(row.get(key), str) and row[key].strip() for key in ("condition", "experimental_unit", "pair")):
+            return False
+        units.setdefault((row["pair"], row["condition"]), set()).add(row["experimental_unit"])
+    pairs, groups = {pair for pair, _ in units}, {group for _, group in units}
+    return (len(groups) > 1 and set(units) == {(pair, group) for pair in pairs for group in groups}
+            and all(len(value) == 1 for value in units.values()))
+
+
+def table_design(rows) -> dict[str, Any]:
+    """What the table's own columns say about a comparison: its groups with their units, whether they are paired, and the
+    dates. ``comparable``: every row names its group, unit and sample, so the groups can be described at once."""
+    named = all(isinstance(row.get(key), str) and row[key].strip() for row in rows for key in ("condition", "experimental_unit", "sample"))
+    units: dict[str, set[str]] = {}
+    for row in rows if named else ():
+        units.setdefault(row["condition"], set()).add(row["experimental_unit"])
+    paired = named and paired_runs(rows)
+    return {"comparable": named and len(units) > 1, "paired": paired,
+            "units": {group: sorted(values) for group, values in sorted(units.items())},
+            "runs": sorted({row["pair"] for row in rows}) if paired else [],
+            "dates": sorted({row["acquisition_date"] for row in rows if row.get("acquisition_date")}),
+            "undated_rows": sum(not row.get("acquisition_date") for row in rows)}
+
+
 def analyze_numeric(rows, request):
     if request.mode != "experimental-unit" or request.metric != "value":
         raise ValueError("numeric_assay_requires_experimental_unit_value")
     if request.plot.kind == "scatter":
         raise ValueError("numeric_assay_has_no_gfp_scatter")
     if any(not isinstance(row.get(key), str) or not row[key].strip()
-           for row in rows for key in REQUIRED - {"value"}):
+           for row in rows for key in comparison_columns(request)):
         raise ValueError("numeric_csv_metadata_invalid")
     if (getattr(request, "sensitivity_gfp_thresholds", []) or getattr(request, "sensitivity_complete_dates", False)
             or getattr(request, "sensitivity_legacy_high_regions", [])

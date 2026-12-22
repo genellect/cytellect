@@ -17,11 +17,11 @@ type Selection = CommonComparisonRequest["selection"];
 export type RegionComparisonMetric = Extract<Selection, {source: "region"}>["metric"];
 /** Per-nucleus values from a nucleoplasm revision's compartment-summary.json (selection 1.0.0). */
 export type CompartmentComparisonMetric = Extract<Selection, {source: "compartment-summary"}>["metric"];
-export const COMPARTMENT_METRICS: readonly CompartmentComparisonMetric[] = ["log2_nucleoplasm_over_nucleolus", "nucleolar_area_fraction", "nucleolar_count", "nucleolar_area_px", "nucleolar_area_um2", "nucleolar_eccentricity", "largest_nucleolus_fraction"];
+export const COMPARTMENT_METRICS: readonly CompartmentComparisonMetric[] = ["log2_nucleoplasm_over_nucleolus", "nucleolar_area_fraction", "nucleolar_count", "nucleolar_area_px", "nucleolar_area_um2", "nucleolar_eccentricity", "largest_nucleolus_fraction", "nucleolar_circularity"];
 /** Nucleolar total area and shape need compartment-summary selection 1.1.0; the others keep 1.0.0. */
-const NUCLEOLAR_V11: readonly string[] = ["nucleolar_area_px", "nucleolar_area_um2", "nucleolar_eccentricity", "largest_nucleolus_fraction"];
+const NUCLEOLAR_V11: readonly string[] = ["nucleolar_area_px", "nucleolar_area_um2", "nucleolar_eccentricity", "largest_nucleolus_fraction", "nucleolar_circularity"];
 /** Nuclear shape (nuclear-features/1.0.0) changes with the pixel grid: compared only with confirmed spatial sampling. */
-const NUCLEAR_SHAPE: readonly string[] = ["solidity", "axis_ratio", "eccentricity"];
+const NUCLEAR_SHAPE: readonly string[] = ["solidity", "axis_ratio", "eccentricity", "circularity"];
 /** The descriptive contract accepts the metrics exposed by this workspace. */
 export function descriptiveSupported(metric:string){void metric;return true;}
 const isCompartmentMetric = (metric: string): metric is CompartmentComparisonMetric => (COMPARTMENT_METRICS as readonly string[]).includes(metric);
@@ -88,31 +88,42 @@ export interface ComparisonChoices {
   channelGate?:ChannelGateFilter|null;
   /** Treatment − control estimates for one declared contrast [treatment, control] (comparison-estimates/1.0.0). */
   estimates?: boolean;
-  /** False: a descriptive comparison (test "none") while run independence is unconfirmed (E-05). */
+  /** False: a descriptive comparison (test "none") while the runs are not known to be separate (E-05). */
   inference?: boolean;
+  /** How the runs were prepared (request 2.1.0, genellect/cytellect#337): the API then compares the files' acquisition
+   * records and nothing is attested. Absent only for the public demo, which replays its recorded 2.0.0 requests. */
+  runs?: "separate" | "shared" | "unknown" | "not_stated";
 }
 export function comparisonRequest(choices: ComparisonChoices): CommonComparisonRequest {
   // A declared contrast [treatment, control] is drawn control first; the contrast keeps its direction.
   const conditions = choices.estimates && choices.contrasts.length === 1 ? [choices.contrasts[0][1], choices.contrasts[0][0]] : [...new Set(choices.contrasts.flat())];
-  const inference = choices.inference !== false;
-  if ((inference && !choices.independence) || !choices.acquisition || !choices.missingness || !choices.unitDefinition.trim()) throw new Error("独立性・撮影条件・採否を確認してください。");
+  const inference = choices.inference !== false && (choices.runs === undefined || choices.runs === "separate");
+  if (choices.runs === undefined) recordedStatements(choices, inference);
+  if (!choices.unitDefinition.trim()) throw new Error("実験回の情報がありません。");
   if (conditions.length < 2 || choices.contrasts.some(pair => pair.length !== 2 || pair[0] === pair[1])) throw new Error("比較する群の組を指定してください。");
-  if ((choices.metric === "area_px" || choices.metric.includes("integrated") || choices.metric === "nucleolar_count" || choices.metric === "nucleolar_area_fraction" || NUCLEOLAR_V11.includes(choices.metric) || NUCLEAR_SHAPE.includes(choices.metric) || isFieldSummaryMetric(choices.metric)) && !choices.sampling) throw new Error("画素の大きさと空間サンプリングを確認してください。");
   if (choices.design === "paired" && !choices.pairingBasis.trim()) throw new Error("対応の根拠を指定してください。");
   const settings = inference ? comparisonMethod(choices.method, choices.design, conditions.length)! : {version: "2.0.0" as const, test: "none" as const, omnibus: null};
-  return {mode: "region-experimental-unit", ...settings,
+  const design = {kind: choices.design, unit_definition: choices.unitDefinition.trim(), pairing_basis: choices.design === "paired" ? choices.pairingBasis.trim() : null};
+  return {mode: "region-experimental-unit", ...settings, ...(choices.runs ? {version: "2.1.0" as const} : {}),
     selection: comparisonSelection(choices.regionSet, choices.metric, choices.channel, choices.gfp ?? null,choices.channelGate??null),
-    design: {kind: choices.design, confirmed: true, unit_definition: choices.unitDefinition.trim(), pairing_basis: choices.design === "paired" ? choices.pairingBasis.trim() : null},
+    design: choices.runs ? {...design, runs: choices.runs} : {...design, confirmed: true},
     conditions, comparison_family: {family_id: "workspace-planned", kind: "planned", control: null, contrasts: choices.contrasts},
-    acquisition_review: {confirmed: true, basis: choices.metric === "area_um2" ? "calibrated-area" : "same-settings", field_batches: {}, spatial_sampling_confirmed: choices.sampling},
-    missingness_confirmed: true, aggregation: "field-median_sample-mean_unit-mean-v1", missingness_policy: "available-observations_require-unexcluded-units-v1",
+    ...(choices.runs ? {acquisition_review: {basis: "file-records" as const, version: "acquisition-record/1.0.0" as const}}
+      : {acquisition_review: {confirmed: true, basis: choices.metric === "area_um2" ? "calibrated-area" as const : "same-settings" as const, field_batches: {}, spatial_sampling_confirmed: choices.sampling}, missingness_confirmed: true as const}),
+    aggregation: "field-median_sample-mean_unit-mean-v1", missingness_policy: "available-observations_require-unexcluded-units-v1",
     plot: {...defaultFigureEdits(), kind: choices.kind, preset: "custom", language: "en", histogram_bins: 10,
       width_inches: choices.width / 25.4, height_inches: choices.height / 25.4, y_label: choices.yLabel},
     ...(choices.estimates && conditions.length === 2 && choices.contrasts.length === 1 ? {estimates: "comparison-estimates/1.0.0" as const} : {}),
   };
 }
+/** The statements a recorded 2.0.0 request holds; the demo states them as its tour did. */
+function recordedStatements(choices: ComparisonChoices, inference: boolean) {
+  if ((inference && !choices.independence) || !choices.acquisition || !choices.missingness || !choices.unitDefinition.trim()) throw new Error("独立性・撮影条件・採否を確認してください。");
+  if ((choices.metric === "area_px" || choices.metric.includes("integrated") || choices.metric === "nucleolar_count" || choices.metric === "nucleolar_area_fraction" || NUCLEOLAR_V11.includes(choices.metric) || NUCLEAR_SHAPE.includes(choices.metric) || isFieldSummaryMetric(choices.metric)) && !choices.sampling) throw new Error("画素の大きさと空間サンプリングを確認してください。");
+}
 export function createComparisonAdapter(overrides: Partial<Transport> = {}) {
-  const client = {request, post, blob: fetchBlob, wait: () => new Promise<void>(resolve => setTimeout(resolve, 1200)), ...overrides};
+  // A statistics job ends within seconds: its completion is checked every 0.5 s (genellect/cytellect#317 A5).
+  const client = {request, post, blob: fetchBlob, wait: () => new Promise<void>(resolve => setTimeout(resolve, 500)), ...overrides};
   const pending = new Map<string, {job_id: string; revision_id?: string} | "uncertain">();
   const check = () => {if (typeof window !== "undefined") assertWorkspaceConnection(window.location.hostname, API);};
   async function accepted(workspace: string, path: string, body: unknown, identity: unknown = body) {
@@ -142,7 +153,7 @@ export function createComparisonAdapter(overrides: Partial<Transport> = {}) {
     },
     async history(workspace: string) {
       check(); const jobs = await client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`);
-      return jobs.filter(job => job.kind === "statistics" && job.analysis_mode === "region-experimental-unit" && job.analysis_version === "2.0.0" && job.state === "succeeded").toSorted((a,b) => b.created - a.created);
+      return jobs.filter(job => job.kind === "statistics" && job.analysis_mode === "region-experimental-unit" && (job.analysis_version === "2.0.0" || job.analysis_version === "2.1.0") && job.state === "succeeded").toSorted((a,b) => b.created - a.created);
     },
     async saved(job: Job) {
       check(); const result = await client.request<ComparisonResult>(`/v1/jobs/${job.id}/common-statistics`);

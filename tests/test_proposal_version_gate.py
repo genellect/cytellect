@@ -22,6 +22,10 @@ def test_probe_sends_the_context_the_checked_prompt_reads():
     assert version_payloads()[0]["context"]["protocol"] == "1.3.0"
     pinned = version_payloads("2026-11-19.1")[0]
     assert (pinned["prompt_version"], pinned["context"]["protocol"]) == ("2026-11-19.1", "1.2.0")
+    # The same for discussions: the short form's prompt reads protocol 1.2.0, a pinned earlier one 1.1.0 (plan B9).
+    assert version_payloads()[1]["context"]["protocol"] == "result-discussion/1.2.0"
+    pinned = version_payloads(discussion_prompt="2026-11-16.1")[1]
+    assert (pinned["prompt_version"], pinned["context"]["protocol"]) == ("2026-11-16.1", "result-discussion/1.1.0")
 
 
 @pytest.mark.parametrize("response,accepted", [((400, "request_id_required"), True),

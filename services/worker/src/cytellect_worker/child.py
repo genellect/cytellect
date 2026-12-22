@@ -1,10 +1,12 @@
 """Internal entry point; never accepts user-submitted code or shell commands."""
 
 import os
+import queue
 import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import psutil
 from cytellect_api.config import Settings
@@ -57,27 +59,13 @@ def lease_is_live(store, job, parent, parent_started):
         return False
 
 
-def main():
-    descriptor = Path(sys.argv[1])
-    data = read_json(descriptor)
+def _settings(data):
     data["settings"]["data_dir"] = Path(data["settings"]["data_dir"])
-    settings = Settings(**data["settings"])
-    store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
-    job = data["job"]
-    parent = psutil.Process(int(sys.argv[2]))
-    parent_started = parent.create_time()
-    stopped = threading.Event()
+    return Settings(**data["settings"])
 
-    def watchdog():
-        while not stopped.wait(0.5):
-            if not lease_is_live(store, job, parent, parent_started):
-                try:
-                    for child in psutil.Process().children():
-                        terminate_tree(child.pid)
-                finally:
-                    os._exit(2)
 
-    threading.Thread(target=watchdog, daemon=True).start()
+def _run_job(store, settings, job, descriptor):
+    """One job's handler and its status file; unknown exception text is never persisted."""
     output = descriptor.parent / "output"
     try:
         from .figure_render import run_figure_render, run_publication_package
@@ -101,8 +89,145 @@ def main():
             descriptor.parent / "status.json",
             {"error": message if message in ERROR_CODES | SAFE_ERRORS else "analysis_failed"},
         )
+
+
+def _stop_children():
+    for child in psutil.Process().children():
+        terminate_tree(child.pid)
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--session":
+        return session(int(sys.argv[2]))
+    descriptor = Path(sys.argv[1])
+    data = read_json(descriptor)
+    settings = _settings(data)
+    store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
+    from cytellect_analysis.engine import configure_bridge_cache
+    configure_bridge_cache(store.safe_path("engine-cache"))
+    job = data["job"]
+    parent = psutil.Process(int(sys.argv[2]))
+    parent_started = parent.create_time()
+    stopped = threading.Event()
+
+    def watchdog():
+        while not stopped.wait(0.5):
+            if not lease_is_live(store, job, parent, parent_started):
+                try:
+                    _stop_children()
+                finally:
+                    os._exit(2)
+
+    threading.Thread(target=watchdog, daemon=True).start()
+    try:
+        _run_job(store, settings, job, descriptor)
     finally:
         stopped.set()
+
+
+def session(parent_pid):
+    """An analysis session (#317 A1): one process for successive jobs, so imports, the verified Fiji runtime and the
+    Fiji JVM are set up once instead of for every job.
+
+    Each stdin line names a job descriptor, as the one-shot child's argument does; the job runs as it would there
+    and writes the same status file, then the session answers "done" on its own stdout line. A warm descriptor
+    (`{"settings": ..., "warm": true}`, no job) starts the engine ahead of a run: the session answers "read" once it
+    has read the descriptor (the supervisor then removes it), then "done" when the engine started or "cold" when it
+    could not (`AnalysisSession.prepare`). Library output goes to devnull, so stdout carries only answers. While a job runs, the watchdog applies the one-shot child's rule
+    (the job's lease, its workspace and this worker); between jobs it watches the worker alone. Either way a failed
+    check stops this process and its children, and the supervisor starts a new session for the next job.
+    """
+    answers = os.fdopen(os.dup(1), "w", encoding="ascii", buffering=1)
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, 1)
+    os.close(devnull)
+    parent = psutil.Process(parent_pid)
+    parent_started = parent.create_time()
+    current: dict[str, Any] = {"store": None, "job": None}
+    # The job is checked and switched under one lock: a job answered "done" is never checked again, so the
+    # publication of a finished job cannot read as a lost lease and stop the session during the next job.
+    switching = threading.Lock()
+
+    def watchdog():
+        while True:
+            time.sleep(0.5)
+            with switching:
+                job, store = current["job"], current["store"]
+                try:
+                    alive = parent.is_running() and parent.create_time() == parent_started
+                except Exception:
+                    alive = False
+                if not alive or (job is not None and not lease_is_live(store, job, parent, parent_started)):
+                    try:
+                        _stop_children()
+                    finally:
+                        os._exit(2)
+
+    threading.Thread(target=watchdog, daemon=True).start()
+    lines: queue.Queue = queue.Queue()
+
+    def read():
+        for line in sys.stdin:
+            lines.put(line.strip())
+        lines.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    from cytellect_analysis import engine
+    settings: Settings | None = None
+    store: Store | None = None
+    bridge = None
+    try:
+        while True:
+            try:
+                line = lines.get(timeout=5)
+            except queue.Empty:
+                if bridge is not None:
+                    bridge.close_if_idle()
+                continue
+            if line is None:
+                return
+            if not line:
+                continue
+            descriptor = Path(line)
+            data = read_json(descriptor)
+            warm = data.get("warm") is True
+            if warm:
+                # The descriptor holds the settings: the supervisor removes it as soon as it has been read.
+                answers.write("read\n")
+                answers.flush()
+            if store is None:
+                settings = _settings(data)
+                store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
+                engine.configure_bridge_cache(store.safe_path("engine-cache"))
+                bridge = engine.enable_bridge_session(store.safe_path("runs"))
+                current["store"] = store
+            if warm:
+                # Start the engine ahead of a run (#317, SP-10): no job, no image of the workspace, nothing saved. A
+                # failure is not an error of anyone's job: the session answers "cold", stays for the next job, and
+                # that job starts the engine as before. Between jobs the watchdog watches the worker alone.
+                assert settings is not None
+                started = False
+                try:
+                    from cytellect_analysis.temporary_storage import scratch_ownership_scope
+                    with scratch_ownership_scope(store.safe_path("runs")):
+                        started = engine.warm_up(settings.fiji_executable, store.safe_path("runs")) is True
+                except Exception:
+                    started = False
+                answers.write("done\n" if started else "cold\n")
+                answers.flush()
+                continue
+            job = data["job"]
+            with switching:
+                current["job"] = job
+            try:
+                _run_job(store, settings, job, descriptor)
+            finally:
+                with switching:
+                    current["job"] = None
+            answers.write("done\n")
+            answers.flush()
+    finally:
+        engine.close_bridge_session()
 
 
 if __name__ == "__main__":

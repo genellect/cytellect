@@ -71,7 +71,7 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
 - **隔離ローカル環境の例外。** オーナーが指定した隔離ローカル領域で、オーナーが指定した開発用 AI とそのモデル提供元に限り、指定した目的のために非公開データを扱ってよい（2026-11-09、オーナーの判断）。領域・AI と送信先・目的と条件は[ローカル研究データの利用](drafts/research-measurements/local-data.md#隔離ローカル環境での-ai-の利用)に従い、その外（クラウド開発、Git、PR、CI、公開デモ、ほかの AI）には適用しない。
 - プロダクトの解析支援（解析提案と考察）は、利用者の同意のもとで、[定められた研究データ](../SECURITY.md#51-pc-の外部へ送信する情報)（目的、チャネル名、視野の名前と記録、視野を追加したときに選んだフォルダーの名前と、その中のフォルダー名・ファイル名、実験回と群の名前、代表的な視野の縮小画像、保存した結果）を LLM に示す。この機能は、開発で非公開データを扱ってよい根拠にはならない。
 - **評価データを分ける。** 検出精度の評価には、学習と条件調整に使わない実験回の画像を使う。分割は実験回の単位で行い、どの画像をどちらに使ったかを記録する。評価データを見て閾値やモデルを調整しない。
-- **学習済みモデルを管理する。** 非公開データで学習した重みを公開・配布する場合は、オーナーとデータ提供元の承認を得る。学習データ、重み、推論条件は組にして版を管理する。
+- **学習済みモデルを管理する。** 独自に追加学習した重みは公開しない（2026-12-20、オーナーの判断）。非公開データで学習した重みを公開・配布する場合は、オーナーとデータ提供元の承認を得る。学習データ、重み、推論条件は組にして版を管理する。
 - **共同研究先のデータ。** 提供元との取り決め（利用目的、保存場所、保存期間）の範囲内で使う。
 - **結果の公開。** 非公開データによる検証結果は、オーナーが承認した匿名化済みの集計だけを公開する。
 - **誤って含めた場合。** 非公開データや認証情報をコミット・送信した場合は、すぐにオーナーへ連絡する。追加のコミットで削除しても履歴には残るため、単独で履歴を書き換えずに対応を相談する。認証情報は直ちに無効化して再発行する。
@@ -82,6 +82,7 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
 - **自動の経路は、マージからそのまま進む。** Vercel は本番サイトをデプロイする。EXE の[自動配布](release-signing.md#exe-の自動配布)と [Microsoft Store への提出](windows-msix.md#main-から提出する)は、`main` で CI に成功した最も新しいコミットだけを対象にし、CI に失敗したコミットは配布しない。承認に代わる安全策は、マージの前のレビューと必須 CI、`main` での CI と配布試験にある。
 - **手で行う手順が残る経路も、`main` にマージした版については承認済み。** 中継 Worker、Modal、公開デモの作り直しなどは、各文書の手順と検証に従って行い、前後の版を記録する。EXE の[手動配布](release-signing.md#手動配布)は、版や対象のコミットを指定してオーナー自身が起動する経路で、起動したオーナーが `release` 環境で確かめる。マージした版の配布は自動配布が行うので、これはマージの後に求める承認ではない。
 - **次は、マージの許可に含まれない。** オーナーが対象を指示する：`main` へのマージそのもの、`main` にマージしていない内容（PR の head など）の本番へのデプロイ・配布、ロールバック、有料サービスの利用（有料 API での評価など）、有料サービスの契約、外部サービスの追加、費用が発生する設定。
+- **費用が出る操作は、対象と見積もりを示して許可を得る**（2026-12-19、オーナーの判断）。モデルの API の呼び出し、GPU の起動、上限や予算の変更、契約プランの変更の前に、どのサービスに、何を単位に課金され、何回・いくらの見積もりで、どの上限・予算の内に収まるかを示す。許可は対象ごとに得る。モデルの呼び出しの許可に、上限・予算の変更や契約プランの変更は含まれない。`main` にマージした版のデプロイに伴う受入（GPU サーバーのデプロイ後の確認など）は、マージの許可に含まれる。各サービスの費用と上限、当面の枠は[費用と上限の一覧](hosting-costs.ja.md)にある。
 - Windows 版の配布には、配布物の導入後の受入確認を要する。
 
 ### 8. このルールの変更
@@ -159,7 +160,7 @@ Research data falls into these categories.
 - **Isolated local environment exception.** Only in an isolated local area the owner designates, and only the development AI the owner designates together with its model provider, may handle private data, and only for the designated purposes (owner's decision, 2026-11-09). The area, AI and recipient, purposes and conditions are in [Local research data](drafts/research-measurements/local-data.md#隔離ローカル環境での-ai-の利用); the exception never extends to cloud development, Git, PRs, CI, public demos or other AI.
 - The product's analysis assistance (proposals and discussions) shows the LLM the [defined research data](../SECURITY.en.md#51-information-transmitted-from-the-pc) (the goal, channel labels, field names and records, the name of the folder chosen when files were added and the folder and file names inside it, run and group names, display-scaled previews of a representative field, saved results) with the user's consent. It does not permit handling private data during development.
 - **Separate evaluation data.** Evaluate detection accuracy on images from experimental runs that were not used for training or parameter tuning. Split by experimental run and record which images were used for which purpose. Do not tune thresholds or models against evaluation data.
-- **Manage trained models.** Publishing or distributing weights trained on private data requires approval from the owner and the data provider. Version training data, weights and inference settings together.
+- **Manage trained models.** Cytellect does not publish its own fine-tuned weights (owner decision, 2026-12-20). Publishing or distributing weights trained on private data requires approval from the owner and the data provider. Version training data, weights and inference settings together.
 - **Collaborator data.** Use data from partner labs only within the agreed purpose, storage location and retention period.
 - **Publishing results.** Publish results from private-data validation only as anonymized aggregates approved by the owner.
 - **Accidental exposure.** If private data or credentials are committed or sent, notify the owner immediately. A follow-up commit does not remove them from history, so agree on the remedy instead of rewriting history alone. Revoke and reissue exposed credentials at once.
@@ -170,6 +171,7 @@ Research data falls into these categories.
 - **Automatic routes proceed from the merge.** Vercel deploys the production site. [Automatic EXE distribution](release-signing.md#exe-の自動配布) and the [Microsoft Store submission](windows-msix.md#main-から提出する) take only the newest `main` commit that passed CI, and never a commit that failed CI. The safeguards that replace an approval are review and required CI before the merge, and CI and distribution tests on `main`.
 - **Routes with manual steps are approved as well for the version merged into `main`.** The relay Worker, Modal and rebuilding the public demo follow the procedure and checks of their documents, and record the versions before and after. [Manual EXE distribution](release-signing.md#手動配布) is a route the owner starts with a chosen version or commit, and the owner who started it confirms it in the `release` environment. Automatic distribution already distributes the merged version, so this is not an approval asked for after the merge.
 - **Permission to merge does not cover the following.** The owner names the target: the merge into `main` itself, deploying or distributing content that is not merged into `main` (such as a PR head) to production, rollbacks, use of paid services (such as evaluation through a paid API), paid subscriptions, new external services and settings that incur costs.
+- **An operation that incurs cost needs permission for its target, with an estimate** (owner's decision, 2026-12-19). Before calling a model API, starting the GPU, or changing a limit, a budget or a subscription plan, state which service is charged, the unit it charges by, the estimated number of calls and amount, and which limit or budget it stays within. Permission is given per target: permission to call a model does not cover changing a limit, a budget or a plan. Acceptance that belongs to deploying the version merged into `main` (such as the check after deploying the GPU server) is covered by the permission to merge. The costs and limits of each service, and the current allowance, are in [costs and limits](hosting-costs.ja.md).
 - Windows distribution requires installed-copy acceptance.
 
 ### 8. Changing these rules

@@ -227,6 +227,10 @@ def test_a_malformed_intent_is_a_shape_error():
 
 def test_each_prompt_version_reads_its_own_context():
     assert context_protocol(PROPOSAL_PROMPT_VERSION) == "1.3.0"
+    # The prompt without confirmations (#337), the confirmation prompt (plan §13.4 D2) and the conclusion-first prompt (#317) keep the intent prompt's context;
+    # an operator who pins an earlier one of them (a service not yet updated) still sends 1.3.0.
+    assert PROPOSAL_PROMPT_VERSION == "2026-12-22.1"
+    assert context_protocol("2026-12-20.1") == context_protocol("2026-12-18.1") == context_protocol("2026-11-26.1") == "1.3.0"
     assert context_protocol(FIGURE_PROMPT_VERSION) == context_protocol("2026-10-09.1") == "1.2.0"
     with pytest.raises(ValueError, match="proposal_context_protocol_mismatch"):
         ProposalContext(protocol="1.2.0", goal="x", channels=CHANNELS, field_count=2, fields=FIELDS)

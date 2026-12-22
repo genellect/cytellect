@@ -35,6 +35,8 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
     const headers = {"Access-Control-Allow-Origin": new URL(page.url()).origin, "Access-Control-Allow-Credentials": "true", "Access-Control-Allow-Headers": "content-type,x-cytellect-request", "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS"};
     const json = (body: unknown, status = 200) => route.fulfill({status, headers, contentType: "application/json", body: JSON.stringify(body)});
     if (method === "OPTIONS") return route.fulfill({status: 204, headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added and on AI send: 204 without a body, as the API answers.
+    if (method === "POST" && /^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path)) return route.fulfill({status: 204, headers});
     if (method !== "GET") writes.push(`${method} ${path}`);
     if (path === "/v1/session") return json({authenticated: true, retention_hours: 24, demo: false});
     if (path === "/v1/workspaces") {if (method === "POST") {created = true; return json(workspace, 201);} workspaceReads++; return json(created ? [...(newerWorkspace?[{...workspace,id:"different-workspace",title:"別の作業"}]:[]),workspace] : []);}
@@ -59,6 +61,7 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
       return json(assignments);
     }
     if (path.endsWith("/field-links")) return json({version: 0, entries: []});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if (path.endsWith("/analysis-spec")) {
       if (method === "PUT") {const body = request.postDataJSON(); expect(body.version).toBe(specification.version); specification = {version: specification.version + 1, spec: body.spec};}
       return json(specification);
@@ -84,10 +87,14 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
       selection = {version: selection.version + 1, entries: selection.entries.map(entry => ({...entry, revision_id: "synthetic-revision", target_revisions: {nuclei: "synthetic-revision"}}))};
       return json(run);
     }
-    if (path.endsWith("/region-measurements")) return json({revision_id: path.includes("historical-revision")?"historical-revision":"synthetic-revision", protocol_version: "3.0.0", field_failures: [], exclusions: [], field_tables: {"synthetic-field": {rows: ["c1", "c2"].map(channel_id => ({region_id: path.includes("historical-revision")?7:1, channel_id, area_px: 600, area_um2: null, mean: 120, median: 110, integrated: 72000}))}}});
+    // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
+    const measured=(path:string)=>({revision_id: path.includes("historical-revision")?"historical-revision":"synthetic-revision", protocol_version: "3.0.0", field_failures: [], exclusions: [], field_tables: {"synthetic-field": {rows: ["c1", "c2"].map(channel_id => ({region_id: path.includes("historical-revision")?7:1, channel_id, area_px: 600, area_um2: null, mean: 120, median: 110, integrated: 72000}))}}}),outlined=(path:string)=>({regions: [{id: path.includes("historical-revision")?7:1, points: [[40, 25], [80, 25], [80, 55], [40, 55]]}], metadata: {mask_revision_id: "synthetic-mask"}});
+    if(path.endsWith("/region-result")){const base=path.replace(/\/region-result$/,""),rid=base.split("/")[3],config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined=(rid==="historical-revision"?{...revision(),id:"historical-revision"}:revision()).config;
+      return json({report:measured(`${base}/region-measurements`),masks:outlined(`${base}/region-masks`),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
+    if(path.endsWith("/region-measurements"))return json(measured(path));
     // Adopted nuclei open on their nucleus table (MV-07).
     if (path.endsWith("/nucleus-table")) return json(nucleusTableFixture({fieldId: "synthetic-field", revision: path.split("/")[3], channels: [{channel_id: "c1", label: "c1", stain: "DAPI"}], nuclei: [1], areaPx: 600}));
-    if (path.endsWith("/region-masks")) return json({regions: [{id: path.includes("historical-revision")?7:1, points: [[40, 25], [80, 25], [80, 55], [40, 55]]}], metadata: {mask_revision_id: "synthetic-mask"}});
+    if(path.endsWith("/region-masks"))return json(outlined(path));
     if(path.endsWith("/revisions/historical-revision"))return json({...revision(),id:"historical-revision"});
     if (path.endsWith("/revisions/synthetic-revision")) return json(revision());
     // A comparison saved without a workspace selection (#284 W1: the n breakdown reads it when present).
@@ -114,6 +121,11 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   await expect(page.getByRole("status").filter({hasText: "受け取り：2 · 画像：2（1 視野）"})).toBeVisible();
   expect(writes.some(value => /region-fields/.test(value))).toBe(false);
   await page.getByRole("region", {name: "取り込みの一覧"}).getByRole("button", {name: "追加", exact: true}).click();
+  // No recorded name says which image shows nuclei: the researcher picks it by looking, or says there is none (#337).
+  const picker = page.getByRole("region", {name: "核の画像", exact: true});
+  await expect(picker.getByRole("heading", {name: "核が写っている画像を選ぶ"})).toBeVisible();
+  await expect(picker.getByRole("button")).toHaveText(["c1", "c2", "核の画像はない"]);
+  await picker.getByRole("button", {name: "核の画像はない", exact: true}).click();
   await expect(page.getByRole("toolbar",{name:"画像の表示"}).getByRole("combobox",{name:"領域",exact:true})).toBeEnabled();
   await expect(page).toHaveURL(/[?&]id=synthetic-workspace(?:&|$)/);
   expect(runCount).toBe(0);
@@ -153,7 +165,7 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   expect(dimensions.width / dimensions.viewportWidth).toBeGreaterThan(.95);
   expect(dimensions.height / dimensions.viewportHeight).toBeGreaterThan(.95);
   await page.screenshot({path:`${evidence}/${viewport.width}x${viewport.height}-image.png`});
-  await page.getByRole("button", {name: "候補を採用", exact: true}).click();
+  await page.getByRole("button", {name: "この輪郭を使う", exact: true}).click();
   await expect.poll(() => selection.entries[0]?.target_revisions?.nuclei).toBe("synthetic-revision");
   await expect(page.getByText("核 · 検出候補", {exact: true})).toHaveCount(0);
   expect(runCount).toBe(1);

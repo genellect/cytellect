@@ -126,6 +126,6 @@ function shownMetrics(view: {corrected?: boolean; nucleusTable?: {nuclearStain: 
   const listed = new Set(nucleus ? [nucleus.calibrated ? "area_um2" : "area_px", intensity] : ["area_px", "mean", "integrated"]);
   if (view.corrected) for (const value of nucleus ? [`${intensity}_corrected`] : ["mean_corrected", "integrated_corrected"]) listed.add(value);
   if (nucleus?.nucleoli) for (const value of ["nucleolar_count", nucleus.calibrated ? "nucleolar_area_um2" : "nucleolar_area_px", "nucleolar_area_fraction",
-    "largest_nucleolus_fraction", "nucleolar_eccentricity"]) listed.add(value);
+    "largest_nucleolus_fraction", "nucleolar_eccentricity", "nucleolar_circularity"]) listed.add(value);
   return {fallback: intensity, listed};
 }

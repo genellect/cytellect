@@ -29,7 +29,13 @@
 /* The sentence and its figure side by side when there is room; the figure never needs a scroll to be seen. */
 .output{container:results/inline-size}
 .resultGrid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;margin-bottom:12px}
-@container results (min-width:760px){.resultGrid[data-columns="2"]{grid-template-columns:minmax(min-content,.8fr) minmax(0,1.2fr)}}
+/* The figure column keeps a readable width (#317 B8, GD-08); the text column wraps its tabs, lines and tables instead of
+   widening to them, so the figure is never squeezed to a sliver. */
+@container results (min-width:760px){.resultGrid[data-columns="2"]{grid-template-columns:minmax(0,.8fr) minmax(360px,1.2fr)}}
+.resultGrid>div{min-width:0}
+.resultGrid .summary{overflow-wrap:break-word}.summary.summary td{white-space:normal}
+/* A run table wider than the text column scrolls inside its card; the figure column keeps its width (#317 B8). */
+.resultGrid .summary table{display:block;max-width:100%;overflow-x:auto}
 .resultGrid .figure{max-height:70vh;object-fit:contain;margin:0}
 .resultGrid .summary{margin:0}
 .summary td{font-variant-numeric:tabular-nums}
@@ -40,6 +46,8 @@
 .reportedLine{margin:10px 0 0;font-size:14px;color:#3b4656}.reportedLine strong{margin-right:8px;color:#1d2b45}
 /* The one piece of earlier work a result waits for (decision 11): an action in the amber of 実験's warning marks. */
 .root .remaining{border-color:#e2c27a;background:#fffaf0;color:#4a3700;min-height:36px;text-align:left}
+/* Candidates not adopted yet (#326 D4): the count, a reason when they cannot be adopted, and the next action. */
+.root .candidates{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.root .candidates p{margin:0}.root .candidates small{flex-basis:100%;color:#4a3700}
 .missingLead{margin:6px 0 10px;padding:6px 10px;border-left:3px solid #d9a441;background:#fffaf0;font-size:14px}.missingLead p{margin:2px 0}.missing{margin:10px 0;font-size:13px}.missing p{margin:4px 0;color:#4a4130}.missing table{font-size:13px;margin:4px 0}.missing th[scope=row]{white-space:nowrap}.missingWarning{color:#7a4b00;font-weight:600}
 
 .stratumPick{display:flex;flex-direction:column;gap:4px;margin:6px 0 10px;padding:8px 10px;border:1px solid #dfe3e8;border-radius:6px;background:#f8fafc}.stratumPick label{display:flex;gap:8px;align-items:center;font-size:14px}.stratumPick p{margin:0;font-size:13px;color:#3b4656}
@@ -60,7 +68,7 @@
 .legendDraft textarea{width:100%;font:13px/1.5 ui-sans-serif,system-ui,sans-serif;padding:8px;border:1px solid #d5dbe3;border-radius:4px;resize:vertical;box-sizing:border-box}
 .pendingCard{min-height:132px;display:flex;flex-direction:column;align-items:flex-start;gap:12px}
 .pendingCard h3{margin:0}
-.pendingFrame{min-height:240px;border:1px dashed #d5dbe3;border-radius:8px}
+.pendingFrame{min-height:240px;border:1px dashed #d5dbe3;border-radius:8px;display:grid;place-items:center;color:#66717f;font-size:14px}
 .fieldCheck{margin-top:12px}
 .fieldCheck summary{cursor:pointer;color:#26303c;font-size:14px}
 .switched{margin:0;color:#4b5563;font-size:13px}
@@ -69,3 +77,10 @@
 .designLine span+span::before{content:"・";margin-right:12px;color:#8a94a3}
 .designLine button{margin-left:auto;border:0;background:none;padding:0;color:#2468cc;cursor:pointer;font-size:14px}
 .outcomeRole{display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;font-size:12px;line-height:18px;vertical-align:1px;border:1px solid #9aa6b5;color:#3b4654}.outcomeRole[data-outcome-role=primary]{border-color:#1757b6;background:#1757b6;color:#fff}
+.resultGrid[data-wide][data-columns]{grid-template-columns:minmax(0,1fr)}.resultGrid[data-wide]>div:last-child{order:-1;position:static}.resultGrid[data-wide] .figure{height:44vh;width:auto;max-width:100%;object-fit:contain;object-position:left top}
+.csvEntry{margin-top:16px;align-self:flex-start}
+
+/* How the runs' cells were prepared (genellect/cytellect#337): one of the settings, beside the dates the files record. */
+.runChoice{display:grid;gap:4px;font-size:14px}.root .runChoice button{text-align:left;padding:7px 11px}.root .runChoice button[aria-disabled=true]{cursor:progress;opacity:.7}.root .runChoice button[aria-pressed=true]{background:#e8f0fc;border-color:#2164cf;color:#1757b6;font-weight:600}.runChoice small{font-size:13px;line-height:1.5;color:#4b5563}
+.summary .acquisitionAlert,.acquisitionAlert{margin:0 0 8px;padding:8px 10px;border-radius:6px;background:#fff6e5;color:#6a4200;font-size:14px;line-height:1.6}
+.summary .acquisitionNote,.acquisitionNote{margin:8px 0;font-size:13px;color:#3b4656}

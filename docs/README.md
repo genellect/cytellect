@@ -32,18 +32,21 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 - [ロードマップ](roadmap.md)：現在の提供状況と今後の計画
 - [解析機能の概要（2026 年 10 月）](implementation-overview.ja.md)
 - [解析モデルの選定と発展方針](segmentation-models.ja.md)：採用モデル、3D・細胞内構造への展開、SaaS の設計方針
-- [解析基盤の費用と制約](hosting-costs.ja.md)
+- [費用と上限の一覧](hosting-costs.ja.md)：費用が出るサービス、無料の範囲、上限、当面の枠。2026-10-03 の構成の比較は経緯として残す
 - [要件](requirements.md)（英語）
 - [研究者の作業の流れと改善の進め方](research-workflow.md)（英語）
 - [研究パラメータの拡張計画](drafts/research-measurements/plan.md)：設計レビューを反映した共通測定・層別・受入・並行作業の計画。4 方針は採用済み、具体的な契約は M0 で確定
 - [ローカル研究データの利用](drafts/research-measurements/local-data.md)：非公開の教師・評価データを公開開発から分離する境界
 - [群間比較の UX 改善：目標定義書（案）](drafts/group-comparison/goals.md)、[要件定義書（案）](drafts/group-comparison/requirements.md)、[開発体制（案）](drafts/group-comparison/development.md)：レビュー中の下書き
 - [画像の測定ビュー：要件定義書（案）](drafts/image-measurement-view/requirements.md)、[実装案](drafts/image-measurement-view/implementation.md)：画像の色分けを測定の入口にし、何を測っているかと次の一手を画面で示す。2026-11-11 承認、実装中
+- [確認を求める操作をなくす](drafts/no-setup-confirmations/plan.md)：撮影設定と画素の大きさをファイルの記録から使い、p 値のための 1 つの選択だけを尋ねる。2026-12-22 承認、実装
 - [結果の表現とデモの素材：要件定義書（案）](drafts/results-and-demo-story/requirements.md)、[実装案](drafts/results-and-demo-story/implementation.md)：統計の結果を見出しと箇条書きにし、前提の表示を 1 か所にまとめ、考察を LLM に分け、デモの素材を物語で選ぶ。2026-11-12 に方向性を承認、個々の判断は未決
 - [核・核小体の測定と比較：実装案（練り直し）](drafts/nucleolar-measurement/implementation.md)：genellect/cytellect#257 の実装案。最初の実装（genellect/cytellect#258）の却下を受けて、画面の案・公開実画像での検証・PR の分け方を決め直した。判断の必要な点は 2026-11-21 に決定済みで、次は画面の案。[独立レビューの記録](drafts/nucleolar-measurement/review-pr258.md)
 - [論文の図：目的の再検討と実装案](drafts/publication-figures/plan.md)：保存した比較から、代表画像・定量・統計の注釈・凡例がそろった図を既定で出す計画。本番とデモを同じ部品で変える。2026-11-19 にオーナーが承認し、実装中
 - [LP の刷新：実装方針と実装](drafts/lp-renewal/implementation.md)：2026-11-13 に承認された実装方針と、今のページを土台にページ全体を作り替えた実装（タブと 3D の空間、実写）。オーナーの判定待ち
-- [製品紹介のデモ動画：設計案](drafts/demo-video/plan.md)：プレゼンで見せるデモ動画の設計（手本の分析、山場、構成、演出・音・技術）と、撮影で見つかった不具合・改善点の記録。方向性はオーナーが了承、細部は未確定
+- [製品紹介のデモ動画：設計案](drafts/demo-video/plan.md)：プレゼンで見せるデモ動画の設計（手本の分析、山場、構成、演出・音・技術）と、撮影で見つかった不具合・改善点の記録。いまの撮影の方針（§15）は 2026-12-22 にオーナーが承認
+- [費用の制限と可視化：現状・要件・設計（案）](drafts/cost-controls/plan.md)：2026-12-19 にオーナーが方針を承認。実装はまだ
+- [悪性パッケージの遮断と検出：開発案（案）](drafts/supply-chain-scanning/plan.md)：デメリットのない対策（OSV による悪性パッケージの照合、CI の認証情報とツールの照合）を先に入れ、3 日の待機期間とセキュリティ修正の除外へ進める。悪性パッケージの照合（genellect/cytellect#323）、CI のチェックアウトに認証情報を残さない設定、3 日の待機期間と例外の台帳と対応の手順書は実装済み。Windows の成果物の Defender での走査は、効果に比べて時間と誤検出のコストが大きいため採らない。計画はオーナーの承認待ち
 - [クラウド開発環境：実装計画（案）](drafts/cloud-development/plan.md)：オーナーの承認待ち
 - [本番構成での動作確認と研究者 UX 評価：実施計画（案）](drafts/cloud-development/verification.md)：オーナーの承認待ち
 - [エージェントによる画面の評価：2026-10-27](drafts/cloud-development/agent-evaluation-2026-10-27.md)：研究者による評価ではない
@@ -104,6 +107,7 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 - [データ保護と運用](security.md)（英語）：運用者向けの詳細
 - [第三者のソフトウェア・重み・データ](oss.md)
 - [リリースの署名](release-signing.md)：アプリ内更新の署名鍵の作成・登録・交換・失効
+- [悪性パッケージと配布物の汚染への対応](supply-chain-incident.md)：検知の確認、配布の停止、認証情報の交換、影響の調査、通知、復旧
 
 ## 公開サイト
 

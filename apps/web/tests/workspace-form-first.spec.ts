@@ -11,6 +11,7 @@ test("images come first, accumulate across choices, and go to the group the rese
   let fields:ImportedField[]=[];
   let selection:WorkspaceSelection={version:0,entries:[]};
   let specification:{version:number;spec:{experiment?:ExperimentDesign}|null}={version:0,spec:null};
+  let roles:{version:number;assignments:unknown[]}={version:0,assignments:[]};
   let created=false,uploads=0;
   const unexpected:string[]=[],pageErrors:string[]=[];
   page.on("pageerror",error=>pageErrors.push(error.message));
@@ -21,6 +22,8 @@ test("images come first, accumulate across choices, and go to the group the rese
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added and on AI send: 204 without a body, as the API answers.
+    if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path))return route.fulfill({status:204,headers});
     if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
     if(path==="/v1/workspaces"){if(method==="POST"){created=true;return json(workspace,201);}return json(created?[workspace]:[]);}
     if(path==="/v1/workspaces/w")return json(workspace);
@@ -47,8 +50,9 @@ test("images come first, accumulate across choices, and go to the group the rese
       if(method==="PUT"){const body=request.postDataJSON();expect(body.version).toBe(specification.version);specification={version:specification.version+1,spec:body.spec};}
       return json(specification);
     }
-    if(path.endsWith("/channel-assignments"))return json({version:0,assignments:[],global_field_ids:[],groups:[]});
+    if(path.endsWith("/channel-assignments")){if(method==="PUT")roles={version:roles.version+1,assignments:request.postDataJSON().assignments};return json({...roles,global_field_ids:roles.version?["f1"]:[],groups:[]});}
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if(path.endsWith("/revisions")||path.endsWith("/jobs")||path.endsWith("/runs"))return json([]);
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#182237"/></svg>'});
     if(path==="/v1/intake/inspect")return json({kind:"native",role:"image",code:null,sha256:"0".repeat(64),bytes:3,shape:[32,32],dtype:"uint16",channel_names:null,thumbnail_png:null});
@@ -88,6 +92,7 @@ test("images come first, accumulate across choices, and go to the group the rese
   await expect(page.getByRole("cell").filter({hasText:"処理 · 1 視野"})).toBeVisible();
   // The image view opens with the settings panel closed, as the demo does.
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
+  await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"核の画像はない",exact:true}).click();
   await expect(page.getByRole("button",{name:"2 画面",exact:true})).toHaveAttribute("aria-pressed","true");
   await expect(page.getByRole("complementary",{name:"画像解析",exact:true})).toHaveCount(0);
   await page.getByRole("button",{name:"設定パネル",exact:true}).click();

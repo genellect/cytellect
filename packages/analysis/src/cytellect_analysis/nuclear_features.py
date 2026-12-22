@@ -8,7 +8,7 @@ region identity and pixel area. A nucleus without a value keeps its reason; it i
 The features describe nuclei only (StarDist nuclear region sets). Nucleolar shape failed the public-image check
 (docs/public-nucleolar-shape-validation.md) and is read through the per-nucleus nucleolar summaries instead.
 
-- Shape (any measurement mode): solidity, axis ratio and eccentricity of each nucleus. A nucleus below
+- Shape (any measurement mode): solidity, axis ratio, eccentricity and circularity (2026-12-21, shape_circularity.py) of each nucleus. A nucleus below
   ``MINIMUM_AREA_PX``, touching the image border, or with a zero minor axis has no value.
 - Signal (automatic-background measurement only), on the background-corrected pixels ``I - b`` of one channel, where
   ``b`` is the field's automatic background median of that channel:
@@ -35,9 +35,10 @@ from .background_candidate import MAD_SCALE, automatic_background
 from .gfp_gate import batch_otsu
 from .masks import validate_label_array
 from .regions import _array_hash
+from .shape_circularity import circularity
 
 PROTOCOL: Literal["nuclear-features/1.0.0"] = "nuclear-features/1.0.0"
-SHAPE_METRICS = ("solidity", "axis_ratio", "eccentricity")
+SHAPE_METRICS = ("solidity", "axis_ratio", "eccentricity", "circularity")
 SIGNAL_METRICS = ("cv_corrected", "positive_area_fraction")
 FEATURE_METRICS = (*SHAPE_METRICS, *SIGNAL_METRICS)
 # Set from digitisation error on public nucleus masks (#258, scripts/evaluate_shape_minimum_area.py on JUMP and DS6a).
@@ -49,7 +50,7 @@ MINIMUM_SIGNAL_TO_BACKGROUND: float | None = 1.0
 NUCLEAR_SOURCE = "stardist_nuclear"
 UNITS = {metric: "dimensionless" for metric in FEATURE_METRICS}
 LABELS = {"solidity": ("Nuclear solidity", "核のソリディティ"), "axis_ratio": ("Nuclear axis ratio", "核の長短軸比"),
-          "eccentricity": ("Nuclear eccentricity", "核の離心率"),
+          "eccentricity": ("Nuclear eccentricity", "核の離心率"), "circularity": ("Nuclear circularity", "核の円形度"),
           "cv_corrected": ("Nuclear pixel CV", "核の画素の変動係数"),
           "positive_area_fraction": ("Nuclear positive-area fraction", "核の陽性面積率")}
 DEFINITIONS = {
@@ -59,6 +60,9 @@ DEFINITIONS = {
                   f"or touching the image border have no value ({PROTOCOL})",
     "eccentricity": f"sqrt(1 - lambda_min/lambda_max) of the nucleus's pixel-centre covariance; nuclei below "
                     f"{MINIMUM_AREA_PX} px or touching the image border have no value ({PROTOCOL})",
+    "circularity": f"4 pi area / perimeter^2 of the nucleus, the perimeter traced at sub-pixel precision and smoothed by "
+                   f"0.1 of its equivalent radius (1 = circle; added 2026-12-21); nuclei below {MINIMUM_AREA_PX} px or "
+                   f"touching the image border have no value ({PROTOCOL})",
     "cv_corrected": "population SD / mean of the nucleus's background-corrected pixels of the channel (automatic "
                     f"background median subtracted, no smoothing) ({PROTOCOL})",
     "positive_area_fraction": "nucleus pixels whose background-corrected value is strictly above the acquisition "
@@ -91,7 +95,7 @@ def _border_ids(labels: np.ndarray) -> set[int]:
 
 
 def nuclear_shapes(labels: np.ndarray, *, minimum_area_px: int = MINIMUM_AREA_PX) -> dict[int, dict[str, Any]]:
-    """Solidity, axis ratio and eccentricity of every nucleus label (ascending), with the reason a nucleus has none.
+    """Solidity, axis ratio, eccentricity and circularity of every nucleus label (ascending), with the reason a nucleus has none.
 
     ``minimum_area_px`` (>= 1) other than the protocol's is for evaluating the digitisation error only.
     """
@@ -109,7 +113,7 @@ def nuclear_shapes(labels: np.ndarray, *, minimum_area_px: int = MINIMUM_AREA_PX
     for region in regionprops(compact):
         rid, area = int(present[region.label - 1]), int(region.area)
         row: dict[str, Any] = {"area_px": area, "solidity": None, "axis_ratio": None, "eccentricity": None,
-                               "missing_reason": None}
+                               "circularity": None, "missing_reason": None}
         if rid in touching:
             row["missing_reason"] = "touches_border"
         elif area < minimum_area_px:
@@ -120,7 +124,7 @@ def nuclear_shapes(labels: np.ndarray, *, minimum_area_px: int = MINIMUM_AREA_PX
                 row["missing_reason"] = "degenerate"
             else:
                 row.update(solidity=area / float(region.area_convex), axis_ratio=major / minor,
-                           eccentricity=float(region.eccentricity))
+                           eccentricity=float(region.eccentricity), circularity=circularity(region.image))
         rows[rid] = row
     return rows
 

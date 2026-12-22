@@ -10,10 +10,11 @@ from typing import Any
 import pandas as pd
 from scipy import stats
 
+from .acquisition_record import acquisition_dates, compare_settings, dates_disjoint, pixel_sizes
 from .descriptive import SAFE_ERROR_CODES as DESCRIPTIVE_ERRORS
 from .descriptive import _finite, prepare_region_observations, region_report_measurement_policy
 from .nuclear_features import reads_no_stain, samples_space
-from .region_comparison_contracts import RegionComparisonRequest, RegionComparisonResult
+from .region_comparison_contracts import RegionComparisonRequest, RegionComparisonResult, reads_records
 from .region_policy import MEASUREMENT_POLICY
 from .statistics import finite_records
 from .unit_inference import VERSION, aggregate_unit_observations, apply_holm, compare_unit_arrays
@@ -31,7 +32,7 @@ SAFE_ERROR_CODES = DESCRIPTIVE_ERRORS | frozenset({
     "incomplete_pairs", "two_pairs_required", "shared_units_require_paired_analysis",
     "two_independent_units_per_group_required", "comparison_not_estimable",
     "group_order_must_match_groups", "paired_plot_requires_paired_inference",
-    "explicit_confirmation_required", "region_comparison_result_required",
+    "explicit_confirmation_required", "region_comparison_result_required", "region_comparison_independent_runs_required",
 })
 
 
@@ -191,7 +192,72 @@ def _design_ledger(snapshot, observations, report, request, control_fields=None,
     return ledger, list(units.values()), pair_ledger, selected, observation_ledger, missing, dict(counts)
 
 
+# Why a comparison requested with a test is described instead, in the order one reason is named. Each is a fact read from
+# the files or the dates; the means, the runs' differences and the figure are never withheld for it.
+WITHHELD = ("acquisition_settings_differ", "acquisition_dates_disjoint", "acquisition_pair_dates_differ",
+            "acquisition_pixel_sizes_differ")
+
+
+def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
+    """The acquisition of a request that reads the files' records (acquisition-record/1.0.0): what they say about the
+    fields used, and whether that leaves a test meaningful. It stops only where no value exists or can be compared: µm²
+    without a pixel size, and images stored on different intensity scales."""
+    metric, area, sampled = request.selection.metric, reads_no_stain(request.selection.metric), samples_space(request.selection.metric)
+    used = {row["field_id"] for row in selected}
+    if metric == "area_um2" and any(
+            field["calibration"] is None for field in sources
+            if field["field_id"] in {row["field_id"] for row in field_ledger if row["in_scope"] and not row["explicitly_excluded"]}):
+        raise ValueError("region_comparison_incompatible_sampling")
+    fields = {fid: snapshot[fid] for fid in sorted(used)}
+    infos = {fid: field.get("image_info") or {} for fid, field in fields.items()}
+    withheld, warnings = [], []
+    sizes = pixel_sizes(infos)
+    settings = None
+    dates = acquisition_dates(fields)
+    if not area:
+        channel = request.selection.channel_id
+        if len({provenance["dtype"] for field in sources if field["field_id"] in used
+                for provenance in field["channel_provenance"] if provenance["channel"]["channel_id"] == channel}) > 1:
+            raise ValueError("region_comparison_incompatible_intensity_scale")
+        settings = compare_settings(infos, [channel])
+        if settings["state"] == "different":
+            withheld.append("acquisition_settings_differ")
+        elif settings["state"] != "same":
+            warnings.append(f"acquisition_records_{settings['state']}")
+        groups = {condition: {dates[row["field_id"]] for row in selected if row["condition"] == condition}
+                  for condition in request.conditions}
+        if any(dates_disjoint(groups[a], groups[b]) for a, b in request.comparison_family.contrasts):
+            withheld.append("acquisition_dates_disjoint")
+        elif request.design.kind == "paired":
+            pairs: dict[str, dict[str, set[str | None]]] = defaultdict(lambda: defaultdict(set))
+            for row in selected:
+                pairs[row["pair"]][row["condition"]].add(dates[row["field_id"]])
+            if any(dates_disjoint(pair[a], pair[b]) for pair in pairs.values() for a, b in request.comparison_family.contrasts):
+                withheld.append("acquisition_pair_dates_differ")
+        if any(None not in groups[a] | groups[b] and groups[a] != groups[b] and groups[a] & groups[b]
+               for a, b in request.comparison_family.contrasts):
+            warnings.append("acquisition_batches_partially_unbalanced_no_batch_adjustment")
+    if sampled and sizes["state"] == "different":
+        withheld.append("acquisition_pixel_sizes_differ")
+    return {"review": request.acquisition_review.model_dump(mode="json"), "field_batches": dates,
+            "machine_verified_acquisition_equivalence": False, "settings": settings, "pixel_sizes": sizes,
+            "test_withheld": withheld,
+            "note": "Settings read from the image files; no intensity normalization or batch adjustment."}, [*withheld, *warnings]
+
+
+def merge_acquisition(first, other):
+    """Several reviews of one outcome (a value read as a count and as an intensity): the settings of the stain that was
+    read, and every reason not to test."""
+    if first is None or "test_withheld" not in first:
+        return first or other
+    reasons = {*first["test_withheld"], *other["test_withheld"]}
+    return {**first, "settings": first["settings"] or other["settings"],
+            "test_withheld": [code for code in WITHHELD if code in reasons]}
+
+
 def _acquisition(sources, snapshot, selected, field_ledger, request):
+    if reads_records(request.acquisition_review):
+        return _recorded_acquisition(sources, snapshot, selected, field_ledger, request)
     review, metric = request.acquisition_review, request.selection.metric
     # Area and nuclear shape read no stain; pixel area, integrated intensity and the nuclear features change with
     # the pixel grid and need one confirmed spatial sampling.

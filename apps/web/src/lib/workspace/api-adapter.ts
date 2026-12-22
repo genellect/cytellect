@@ -1,4 +1,5 @@
 /** Real workspace transport. Pixels, masks, summaries and figures remain server-owned. */
+import type {AcquisitionOverview} from "./acquisition";
 import { API, API_CONFIGURED, ApiError, errorCodeMessage, fetchBlob, post, request } from "../api";
 import { showcaseActive } from "../showcase";
 import { descriptiveFigureView, type DescriptiveResult } from "../descriptive-view";
@@ -36,7 +37,12 @@ export interface ImportedField {
   metadata: Record<string, string | number | null>;
   image_info: {input_mode?: "native" | "display-rgb"; shape: [number, number];
     /** The stored input files (hashes of the bytes sent), compared with new files to find copies (#284 control A). */
-    inputs?: Record<string, {sha256: string; bytes: number}>; channels: Array<{channel_id: string; label: string; stain: string | null; identity_source?: StainSource}>; calibration?: {pixel_size_x_um: number; pixel_size_y_um: number; confirmed: boolean} | null};
+    inputs?: Record<string, {sha256: string; bytes: number}>; channels: Array<{channel_id: string; label: string; stain: string | null; identity_source?: StainSource}>; /** The pixel size, with where it came from; one saved before 2026-12 says `confirmed` instead. */
+    calibration?: {pixel_size_x_um: number; pixel_size_y_um: number; confirmed?: boolean; source?: "file" | "entered"} | null;
+    /** What the file records about its acquisition (acquisition-record/1.0.0). */
+    acquisition?: {acquired_on?: string | null} | null;
+    /** The pixel size an OME file records, kept also after another one is entered. */
+    calibration_proposal?: {pixel_size_x_um: number; pixel_size_y_um: number; source: "ome_metadata"} | null};
 }
 export interface MeasurementRow {
   region_id: number; channel_id: string; area_px: number; area_um2: number | null;
@@ -137,12 +143,20 @@ export interface CompartmentSummaryFile {
   corrected_channels?: Record<string, {protocol: string; rows: CompartmentSummaryRow[]; missing_reason?: string | null}>;
 }
 export type RunTarget = "nuclei" | "nucleoli" | "nucleoplasm" | "cell";
-export interface WorkspaceRun {id:string; workspace_id:string;spec_version:number;/** From the run list: the run answers the saved specification (same version, or same content apart from the primary-measure declaration). */spec_current?:boolean;target:RunTarget;state:"queued"|"running"|"succeeded"|"failed"|"cancelled"|"adopted";created:number;updated:number;steps:Array<{field_id:string;target:RunTarget;state:"pending"|"queued"|"succeeded"|"reused"|"failed"|"blocked";revision_id:string|null;job_id:string|null;recipe:Recipe|null;error:string|null;background_pending?:boolean}>}
+export interface WorkspaceRun {id:string; workspace_id:string;spec_version:number;/** From the run list: the run answers the saved specification (same version, or same content apart from the primary-measure declaration). */spec_current?:boolean;target:RunTarget;state:"queued"|"running"|"succeeded"|"failed"|"cancelled"|"adopted";created:number;updated:number;steps:Array<{field_id:string;target:RunTarget;/** `running`: a worker is executing the step's job (#317 A3). */state:"pending"|"queued"|"running"|"succeeded"|"reused"|"failed"|"blocked";revision_id:string|null;job_id:string|null;recipe:Recipe|null;error:string|null;background_pending?:boolean;/** When the step's job started and when the run recorded its end (epoch seconds). */started?:number;finished?:number}>}
 export interface RevisionRecord {id: string; state: string; created: number; config: {recipe: Recipe; field_ids: string[]; exclusions?: SavedResult["exclusions"];measurement?:SavedResult["measurement"];backgrounds?:SavedResult["backgrounds"];confirmed_channel_ids?:string[]}}
 export interface Transport {
-  request: typeof request; post: typeof post; blob: typeof fetchBlob; wait: () => Promise<void>;
+  /** Waits before the next poll: `ms` when given (a followed run), otherwise the usual 1.2 s. */
+  request: typeof request; post: typeof post; blob: typeof fetchBlob; wait: (ms?: number) => Promise<void>;
 }
-const defaults: Transport = {request, post, blob: fetchBlob, wait: () => new Promise(resolve => setTimeout(resolve, 1200))};
+const defaults: Transport = {request, post, blob: fetchBlob, wait: (ms = 1200) => new Promise(resolve => setTimeout(resolve, ms))};
+/** How often a followed run is read (#317 A4): its finished steps are shown as they finish, so it is read more often
+ * than a single job. */
+export const RUN_POLL_MS = 500;
+/** One field of a revision in one request (`region-result`, #317 A4): the report `region-measurements` returns, the
+ * field's contours as `region-masks` returns them (null for a failed field) and the measurement settings recorded. */
+interface RegionResult {report: Report; masks: SavedResult["masks"] | null;
+  config: {recipe: Recipe | null; measurement?: SavedResult["measurement"]; backgrounds?: SavedResult["backgrounds"]; confirmed_channel_ids?: string[]}}
 class TerminalJobError extends Error {}
 /** The server answered and refused the write (4xx), so nothing was accepted and it may be sent again. */
 export const refusedWrite = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
@@ -228,7 +242,6 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     return result;
   }
   const revisionRecipes = new Map<string, Recipe>();
-  const revisionConfigs = new Map<string,RevisionRecord["config"]>();
   const runs = new Map<string, {job_id: string; revision_id: string; recipe: string} | "uncertain">();
   async function waitJob(workspace: string, id: string, onState?: (state: string) => void): Promise<Job> {
     // Polling reads do not extend retention. A lost connection never resubmits a job.
@@ -244,17 +257,18 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   }
   async function readResult(revision: string, field: string, recipe?: Recipe): Promise<SavedResult> {
     if (recipe) revisionRecipes.set(revision, recipe);
-    const report = await client.request<Report>(`/v1/revisions/${revision}/region-measurements`);
+    const saved = await client.request<RegionResult>(`/v1/revisions/${revision}/region-result?field_id=${encodeURIComponent(field)}`);
+    const report = saved.report;
     if (report.revision_id !== revision) throw new Error("保存された測定値と解析版が一致しません。");
     const failure = report.field_failures.find(item => item.field_id === field);
     if (failure) throw new Error(`この視野の解析に失敗しました（${failure.reason}）。`);
     const table = report.field_tables[field];
-    if (!table) throw new Error("この視野の測定値がありません。");
-    const masks = await client.request<SavedResult["masks"]>(`/v1/revisions/${revision}/region-masks?field_id=${encodeURIComponent(field)}`);
-    const record=revisionConfigs.has(revision)?{config:revisionConfigs.get(revision)}:await client.request<{config?:RevisionRecord["config"]}>(`/v1/revisions/${revision}`);
-    return {regionSet: revisionRecipes.get(revision)?.region_set_id || "nuclei", revision, field, rows: table.rows, masks, exclusions: report.exclusions, protocol: report.protocol_version,
+    if (!table || !saved.masks) throw new Error("この視野の測定値がありません。");
+    if (!revisionRecipes.has(revision) && saved.config.recipe) revisionRecipes.set(revision, saved.config.recipe);
+    const config = saved.config;
+    return {regionSet: revisionRecipes.get(revision)?.region_set_id || "nuclei", revision, field, rows: table.rows, masks: saved.masks, exclusions: report.exclusions, protocol: report.protocol_version,
       ...(table.channel_provenance ? {channelProvenance: table.channel_provenance} : {}),
-      ...(record.config?{measurement:record.config.measurement??null,backgrounds:record.config.backgrounds??{},confirmedChannelIds:record.config.confirmed_channel_ids??[]}: {})};
+      measurement: config.measurement ?? null, backgrounds: config.backgrounds ?? {}, confirmedChannelIds: config.confirmed_channel_ids ?? []};
   }
   return {
     async create() {const record = await client.post<Workspace>("/v1/workspaces", {title: "画像解析"}); await loadSelection(record.id); return record;},
@@ -265,6 +279,10 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       catch (error) {if (error instanceof ApiError && error.status === 404) return null; throw error;}
     },
     getFieldLinks(workspace:string){return client.request<FieldLinks>(`/v1/workspaces/${workspace}/field-links`);},
+    /** Another pixel size for these fields, before or after they are measured (M-02): only areas in µm² change. */
+    setPixelSize(workspace:string,fields:readonly string[],x:number,y:number){return client.request<ImportedField[]>(`/v1/workspaces/${workspace}/calibration`,{method:"PUT",body:JSON.stringify({field_ids:fields,pixel_size_x_um:x,pixel_size_y_um:y})});},
+    /** What the files record about their acquisition, compared by the API. */
+    acquisition(workspace:string){return client.request<AcquisitionOverview>(`/v1/workspaces/${workspace}/acquisition`);},
     async saveFieldLink(workspace:string,field:string,value:{version:number;selection_version:number;kind:"analysis"|"reference";reference_for_field_id:string|null}){const result=await client.request<FieldLinks>(`/v1/workspaces/${workspace}/field-links/${field}`,{method:"PUT",body:JSON.stringify(value)});await loadSelection(workspace);return result;},
     getChannelAssignments(workspace: string) {
       return client.request<ChannelAssignments>(`/v1/workspaces/${workspace}/channel-assignments`);
@@ -371,7 +389,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       try {await waitJob(workspace, created.job_id, onState); onState?.("reading_results"); const saved = await readResult(created.revision_id, field, recipe); return options.adopt === false ? saved : await adopt(workspace, saved);}
       catch (error) {if (error instanceof TerminalJobError) runs.delete(key); throw error;}
     },
-    startWorkspaceRun(workspace:string,body:{request_id:string;spec_version:number;target:RunTarget;field_ids:string[];purpose?:"preview"|"measurement"}){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs`,body);},
+    startWorkspaceRun(workspace:string,body:{request_id:string;spec_version:number;target:RunTarget;field_ids:string[];purpose?:"preview"|"measurement";nuclear_channels?:Record<string,string>}){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs`,body);},
     listWorkspaceRuns(workspace:string){return client.request<WorkspaceRun[]>(`/v1/workspaces/${workspace}/runs`);},
     /** Follows a run. The run continues in the API, so a lost connection while reading it is retried with a growing
      * wait (up to about two minutes) before it is reported; the same run is never started again (#284 W8). */
@@ -381,7 +399,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         let run:WorkspaceRun;
         try{run=await client.request<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}`);failures=0;}
         catch(error){if(!connectionLost(error)||++failures>8)throw error;onRetry?.(failures);for(let wait=0;wait<Math.min(failures,4);wait++)await client.wait();continue;}
-        onState?.(run);if(run.state!=="queued"&&run.state!=="running")return run;await client.wait();
+        onState?.(run);if(run.state!=="queued"&&run.state!=="running")return run;await client.wait(RUN_POLL_MS);
       }
     },
     async acceptWorkspaceRun(workspace:string,id:string){const run=await client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}/accept`,{});await loadSelection(workspace);return run;},
@@ -394,7 +412,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         client.request<RevisionRecord[]>(`/v1/workspaces/${workspace}/revisions`),
         client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`),
       ]);
-      for (const revision of revisions) {revisionRecipes.set(revision.id, revision.config.recipe);revisionConfigs.set(revision.id,revision.config);}
+      for (const revision of revisions) revisionRecipes.set(revision.id, revision.config.recipe);
       const adopted = await loadSelection(workspace);
       return {record, fields, revisions, jobs, selection: adopted};
     },
@@ -497,6 +515,15 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       const message: AssistantMessage = response.message ?? {id: `local-${crypto.randomUUID()}`, field_id: continuation?.field_id ?? null, created: Date.now() / 1000, text: goal,
         state: "answered", reply: proposal ? [proposal.draft.rationale, ...(proposal.draft.missing_information ?? [])].join("\n") : null, applicable: !!proposal, reasons: [], stage: null, effect: "none"};
       return {proposal, message, fields: response.fields ?? []};
+    },
+    /** Asks the worker to start the workspace's analysis engine before a run (#317 SP-10): sent when the first field of
+     * an addition is registered, again at the end of an addition (also a stopped or interrupted one) that took more
+     * than a minute, so a warm engine is kept, and when a message goes to the AI. A hint only: never awaited for
+     * anything, its failure is ignored and never shown, and the public demo (which answers recorded reads only) does
+     * not send it. */
+    async warmEngine(workspace: string): Promise<void> {
+      if (!workspace || (!API_CONFIGURED && showcaseActive())) return;
+      try {await client.request<void>(`/v1/workspaces/${workspace}/engine/warm`, {method: "POST"});} catch {/* a hint only */}
     },
     /** The researcher's messages to the AI in this workspace, oldest first. The public demo records none. */
     async listMessages(workspace: string): Promise<AssistantMessage[]> {

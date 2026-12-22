@@ -54,7 +54,7 @@ connection notice instead of that error and its 「再読み込み」, and the r
 service answers ([Packaged local browser workspace](#packaged-local-browser-workspace)).
 
 The AI panel ([#284](https://github.com/genellect/cytellect/issues/284) W2) first shows the selected field as the
-workspace records it, without a model call and also while the AI is not enabled: its name and size, each channel with
+workspace records it, folded into one line that opens on a click (#317 B4), without a model call and also while the AI is not enabled: its name and size, each channel with
 the origin of its name and its role, and the nuclear channel. Below are the workspace's messages, each with its state
 (送信中, 回答, 失敗, 設定を適用済み, 実行済み), its answer and, when its settings cannot be used, the reasons: a place the
 researcher changes (画像, 染色対応, 実験デザイン, 解析設定) or a service-side failure with its code and 「再送」. The
@@ -90,6 +90,23 @@ control group, 「案の対照の群」 is chosen first, and what changes beside
 not sent; 「解析案を作る」 asks for a proposal from the images alone. A new workspace starts with an empty conversation and
 input, and reopening a workspace shows its messages again.
 
+Each answer reads conclusion first ([#317](https://github.com/genellect/cytellect/issues/317) B4): the request, its
+state, the answer's first paragraph (the conclusion; prompts `2026-12-18.1` and later write it in one or two sentences), the target
+fields, the actions, and the other paragraphs folded under 「詳細」. Only paragraphs (lines)
+decide the order; the text is never interpreted. The selected field's facts above the conversation are folded into one
+line (「視野：A01 · 核染色：Hoechst」). While a request is sent, it is listed with 「状態：送信中 · n 秒」, counted on this
+screen (A6; no streaming). The input grows with the text from one to six lines, then scrolls (B5).
+
+Nothing is confirmed ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337); it replaces the confirmation card
+of #317). Right after images are added, what their names settle is saved and nuclei are detected: a recorded stain name
+known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups of the folders (「群と実験回：フォルダー名 変える」 opens
+実験) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
+one field are shown side by side (「核が写っている画像を選ぶ」). Below the images stand the pixel size with its source and
+「変える」, and whether the files record the same acquisition settings. 「この輪郭で 18 視野を比べる」 adopts the outlines
+and opens the comparison. An answer that names one nuclear stain says so (「核染色：…（AI の案）」) and records it when it
+is applied; an answer that names several offers the choice. From prompt `2026-12-22.1` the AI never asks about any of
+this (requirement L01).
+
 An empty workspace opens on adding images ([#284](https://github.com/genellect/cytellect/issues/284) W5): a panel on
 the workspace's own light surface (never an empty dark image stage, which reads as an image that failed to load)
 offers 画像を選択, フォルダーを選択 and a drop, the accepted formats in one line, and three pictures of one registered
@@ -117,7 +134,7 @@ the fields (W1) and records the unreadable files as rows with stage `inspect` (a
 rest gets no row and is listed with that reason, 「取り込みの記録が上限 100 件」, as an image is); with a field registered the image
 shows next and what was not added waits behind 取込 n件 (the chosen files and the saved rows), so nothing that was
 read stands behind a clean-up. The line beside 取込 counts the whole 追加 (「登録：3 視野 · 読み取れない：2 件」),
-however many fields and cells it covered. 閉じる hides the list and keeps the chosen files. 追加して AI に質問 then opens the AI
+however many fields and cells it covered. The fields just registered then have their nuclei detected as candidates (requirement U03, 2026-12-21): right away on their nuclear stain, which a stain name the file records settles; without one, once the researcher picks the image that shows nuclei. The image shows their outlines and the per-nucleus table as each field finishes, and adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines are measured again. No table takes the image's place while a field has no result. 閉じる hides the list and keeps the chosen files. 追加して AI に質問 then opens the AI
 input. The names of files not yet added are kept for this tab, with the cell each was chosen in and the file's size
 and last-modified time, and come back after a reload as 「再選択」 rows (each with its cell), on which the list opens
 by itself (the browser cannot keep the files). A file chosen again, by the row's 選択, by 画像を追加 or in the same
@@ -129,10 +146,23 @@ that run and group, also in 実験. Notes on registered fields (a stain one fiel
 apart (チャンネルの構成の違い) and not counted. Choosing and judging go on while images register or an analysis runs;
 追加 waits for them. Development builds log the counts a choice delivered (no names or paths).
 
-Analysis progress is counted in fields ([#284](https://github.com/genellect/cytellect/issues/284) W8). Each field in the
-run has one state, shown the same way in the field list and beside the image: 準備中 (from a settings change or 測定 until
-the run is accepted), 待機, 検出中, 検出候補 (candidates to review), 採用中 and 失敗; once adopted the field shows its saved count. The header reads
-「視野 1/2 · BBBC007-a9：核小体を検出中」. The run continues in the API, so a lost connection while following it is retried
+The field list is ordered by group (the control first), run and name, comparing the numbers in names as numbers;
+fields without a run and group follow by name ([#317](https://github.com/genellect/cytellect/issues/317) B10). The order
+in which files were chosen or registered does not decide it.
+
+Analysis progress is shown per field ([#284](https://github.com/genellect/cytellect/issues/284) W8,
+[#317](https://github.com/genellect/cytellect/issues/317) A3). Each field in the run has one state, shown the same way in
+the field list, beside the image and in each pane side by side: 準備中 (from a settings change or 測定 until the run is
+accepted), 検出待ち (with the stages already done, 「待機 · 核 済」), the stage a worker is executing (「核小体を検出中」),
+検出候補 (candidates to review), 採用中 and 失敗; once adopted the field shows its saved count. A step only queued is
+waiting, not detecting. The header counts the finished steps of each stage and names the step that is running:
+「核 12/18 · 核小体 11/18 · 核質 11/18 · A01：核小体」 (検出を開始中 before the first step ends, then 開始待ち, while none
+runs); a run of one stage is said in words: 「核を検出中 · 3/18 視野 · 5 秒」, 「核を再測定中 · 0/18 視野」. Fields are named
+here, in the list, in the panes and in 実験 by the part of the name that differs between them; the title keeps the whole
+name, as saved results and exports do. Nothing is estimated. While the run goes
+on (read every 0.5 s), the result of each step that finished is read once, the fields on screen first and four at a time,
+and its candidate outlines and values show at once (A2); a field's result is one request (`region-result`, A4), and
+neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
 (「接続：確認中」) and never starts the same run again. When one field fails, the same run without it is requested
 again (its finished steps are reused, not recomputed) and the fields that succeeded are adopted; the failed field keeps
 「失敗」, its reason and 「再試行」. A nuclear detection asked for while no chosen field has a nuclear
@@ -192,7 +222,8 @@ review route `/workspace-review` (the workspace without its session gate) redire
   the error banner. Unrecorded detection conditions, unrecorded AI instructions and uploads are
   notices too.
 - The same as in production: several stains open as a colour merge (重ねて表示: the nuclear stain blue,
-  each other used stain the colour of its channel position, so assigning the nuclear stain recolours only that channel; choosing one stain shows it alone); nucleoli and nucleoplasm
+  each other used stain the colour of its channel position, so assigning the nuclear stain recolours only that channel; choosing one stain shows it alone;
+  side by side too, each stain on the range the two images share, #317 B7); nucleoli and nucleoplasm
   open on the nucleolar marker with the adopted nuclei outlined faintly (in the nucleolar view a click
   inside a nucleus, outside its nucleoli, selects the nucleolus of that nucleus nearest to the click and
   marks the nucleus with 「核 12：核小体 3」; a nucleus without one is marked 「核 12：核小体 0」 and leaves no
@@ -212,17 +243,22 @@ review route `/workspace-review` (the workspace without its session gate) redire
   closed and opens with 設定. In production a drop of files or folders adds images as the 画像 and
   フォルダー buttons do: the files go to the list of chosen files, and nothing is registered or placed in a
   group before the researcher adds them there (the list of chosen files, above).
-- Production only, 統計 has no confirmations (owner decision 11, 2026-11-21, genellect/cytellect#257): the
-  regions and fields are those adopted in 画像, the acquisition and pixel settings (群の間で撮影・画素条件を比べられる)
-  and the runs' independence are declared in 実験 beside each other and shown there as status marks (撮影条件、
-  独立性), pairing follows the declared layout, and nuclei without an established nucleolus are kept as missing
-  under `unresolved-as-missing/1.0.0` and counted in the result's n. A request states exactly these
-  declarations. While earlier work is missing, the result's place shows that one item in one line that opens its
-  screen (「実験：撮影条件 未確認 →」, 「画像：未測定 3 視野 →」). The statement covers both cases of S10: the same
-  settings, or a calibrated pixel size for areas in µm² (sent as `calibrated-area`; otherwise `same-settings`). A
-  workspace registered without a design has no place to declare them, so it keeps one confirmation in 統計 for its
-  typed groups, units and acquisition (owner decision on genellect/cytellect#273, 2026-11-21). The demo shows no such line and no
-  撮影条件 mark: its recorded design states no acquisition settings and its calculations replay the tour's record.
+- Production only, 統計 asks one question ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337)): how the cells of the runs were prepared
+  (「Rep1〜3 の細胞」: 別々に用意した, 同じ細胞を分けた, 分からない), beside the dates the files record. Nothing is
+  chosen at first, and only the p value and the confidence interval depend on it; means, differences, each run's values
+  and the figure show without it (E-05). Where no answer could give a p value (the records or the dates withhold the
+  test, or there are too few runs), the reason stands in place of the choice. Before a test the heading says what each run
+  showed (「…は、3 回とも縮小（5.2〜20%）」), so it never reads as more than the tested one. The regions and fields are those adopted in 画像, pairing follows the layout,
+  the acquisition is compared from the files' records ([Acquisition records](methods.md#acquisition-records-100)) and its
+  differences are said above the result, and nuclei without an established nucleolus are kept as missing under
+  `unresolved-as-missing/1.0.0` and counted in the result's n. Outlines not yet adopted are offered in the result's
+  place (「検出した輪郭：3 視野」 with the action that adopts them, or the reason it cannot and the next step), apart from
+  fields not yet measured (「画像：未測定 3 視野 →」, requirement U05). For nucleoli not yet measured, the line beside
+  「必要な測定値を計算」 says what they will be detected from (「NPM1 の陽性領域」 when the files record NPM1, UBF or FBL,
+  else 「Hoechst の暗い部分」; requirement A02); the image says it beside their count. 「必要な測定値を計算」 measures only the fields with
+  neither, never adopting; while outlines can be adopted it waits for them, as measuring other fields first would change
+  what their run was made from. Groups and runs typed in 統計 without a design are compared the same way. The demo keeps
+  the screen and the requests of its recording.
 - Demo only: the AI composer also offers the recorded instructions (`snapshot/proposal-examples.json`)
   as examples. The header shows a デモ badge with the image source and limits (`snapshot/dataset.json`)
   and a ダウンロード link. Image, folder, drag-and-drop and CSV intake open a dialog that points to the

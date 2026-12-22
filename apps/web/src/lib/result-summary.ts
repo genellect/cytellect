@@ -15,9 +15,10 @@ export interface SummaryOptions {
   exploratory?: boolean;
   /** "核小体を確定できない核 3 / 158 は欠測" (RS-07). */
   missing?: string | null;
-  /** The design can now be tested (independence declared, no exploratory threshold): a description is waiting for
-   * 計算, not limited by the design (genellect/cytellect#257 decision 11, D-5). */
-  testable?: boolean;
+  /** Why nothing was tested, as the result records it (genellect/cytellect#337): what was chosen about the runs, or
+   * "withheld" when the files or the dates keep the test from being made (said above the result). Absent for a result
+   * saved before the choice existed and for the demo. */
+  untested?: "withheld" | "shared" | "unknown" | "not_stated" | null;
 }
 
 const methodNames: Record<string, string> = {
@@ -33,7 +34,8 @@ const reasons: Record<string, string> = {
 /** Why a comparison is descriptive (NT-01): the one sentence behind 「記述統計」. */
 const DESCRIPTIVE_REASON = "実験回の独立性が未確認のため、検定と信頼区間は算出していません。";
 const EXPLORATORY_REASON = "陽性判定のしきい値が陰性対照に基づかないため（手動・Otsu）、検定と信頼区間は算出していません。";
-const UNTESTED_REASON = "検定は「計算」で行います。";
+const UNTESTED: Record<string, string> = {shared: "同じ細胞を分けた実験回のため、検定と信頼区間は算出していません。",
+  unknown: "細胞を別々に用意したかが分からないため、検定と信頼区間は算出していません。"};
 
 /** Three significant digits without trailing zeros or exponent notation for ordinary values. */
 export function formatNumber(value: number): string {
@@ -42,6 +44,21 @@ export function formatNumber(value: number): string {
   const magnitude = Math.abs(value);
   if (magnitude >= 1e6 || magnitude < 1e-3) return value.toExponential(2);
   return String(Number(value.toPrecision(3)));
+}
+
+/** The metrics saved as fractions (the analysis package's scale "fraction"): the screen shows them as percents. */
+export const FRACTION_METRICS: readonly string[] = ["positive_fraction", "nucleolar_area_fraction", "largest_nucleolus_fraction"];
+export const isFractionMetric = (metric: string | null | undefined) => !!metric && FRACTION_METRICS.includes(metric);
+
+/** One value of a metric as every place on the statistics screen writes it (GD-08, genellect/cytellect#317 B8): a
+ * fraction as a percent (0.134 → 13.4%), a difference of fractions in percentage points (saved so, written as it is,
+ * with ポイント beside it), anything else as saved; three significant digits and the minus sign. Only the text changes:
+ * saved values and CSV keep the fraction. */
+export function metricText(value: number | null | undefined, fraction: boolean, {difference = false, signed = false} = {}): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  const shown = fraction && !difference ? value * 100 : value;
+  const sign = shown < 0 ? "−" : signed && shown > 0 ? "+" : "";
+  return `${sign}${formatNumber(Math.abs(shown))}${fraction && !difference ? "%" : ""}`;
 }
 
 export function formatP(value: number | null | undefined): string {
@@ -118,9 +135,15 @@ export function summarize(estimates: ComparisonEstimates, comparison: SavedCompa
       const mean = (group: string) => fraction ? `${decimalNumber(means[group]! * 100, 3)}%` : withUnit(decimalNumber(means[group]!, 3));
       heading = `${metricLabel}の平均：${control} ${mean(control)}、${treatment} ${mean(treatment)}`;
     } else if (!shown || count(shown) < runs.length) heading = runs.length ? `${treatment}による${metricLabel}の変化は、実験回で不一致` : unclear;
-    else if (ratios?.every(value => value >= 2)) heading = `${treatment}で、${metricLabel}が ${span(ratios, rough)} 倍に${noun(shown)}`;
-    else if (ratios) heading = moved(shown, `${span(ratios.map(value => Math.abs(value - 1) * 100), rough)}%`);
-    else heading = moved(shown, `${span(runs.map(run => Math.abs(run.difference)), rough)}${suffix}`);
+    else {
+      const folds = ratios?.every(value => value >= 2);
+      const size = folds ? `${span(ratios!, rough)} 倍` : ratios ? `${span(ratios.map(value => Math.abs(value - 1) * 100), rough)}%`
+        : `${span(runs.map(run => Math.abs(run.difference)), rough)}${suffix}`;
+      // Before a test the heading says what each run showed (#337); an earlier result and the demo keep their sentence.
+      // The tested heading can be 「違いは不明確」, so an untested one must not read as the stronger conclusion.
+      if (options.untested) heading = `${treatment}の${metricLabel}は、${runs.length > 1 ? `${runs.length} 回とも` : "1 回で"}${noun(shown)}（${size}）`;
+      else heading = folds ? `${treatment}で、${metricLabel}が ${size}に${noun(shown)}` : moved(shown, size);
+    }
   } else if (difference.estimate != null && difference.ci_low != null && difference.ci_high != null) {
     const direction = sign(difference.estimate);
     if (!direction || difference.ci_low <= 0 && difference.ci_high >= 0) {heading = unclear; isUnclear = true;}
@@ -152,7 +175,7 @@ export function summarize(estimates: ComparisonEstimates, comparison: SavedCompa
       : [`${runs.length} 回中 ${down} 回で${lower}`, up ? `${up} 回で${higher}` : "", same ? `${same} 回で変化なし` : ""].filter(Boolean).join("、"));
   }
   if (means[control] != null && means[treatment] != null) {
-    const value = (mean: number) => fraction ? `${formatNumber(mean * 100)}%` : formatNumber(mean);
+    const value = (mean: number) => metricText(mean, fraction);
     points.push(`平均：${value(means[control]!)} → ${value(means[treatment]!)}${!fraction && unit ? ` ${unit}` : ""}`);
   }
   if (difference.estimate != null && difference.ci_low != null && difference.ci_high != null) {
@@ -169,8 +192,8 @@ export function summarize(estimates: ComparisonEstimates, comparison: SavedCompa
   const n = paired ? `n = ${estimates.n_pairs ?? 0} 回` : `n = ${estimates.n_control}・${estimates.n_treatment}（実験単位）`;
   const method = descriptive ? (options.exploratory ? "記述統計（探索的なしきい値）" : "記述統計") : methodNames[comparison.method ?? ""] ?? comparison.method ?? "検定";
   const parts = [method, n, descriptive ? "" : formatP(comparison.p_value), options.missing ?? ""].filter(Boolean);
-  const basis: ResultBasis = {label: parts.join(" · "), reason: descriptive ? (options.exploratory ? EXPLORATORY_REASON : options.testable ? UNTESTED_REASON : DESCRIPTIVE_REASON) : null,
-    action: descriptive && !options.exploratory && !options.testable ? "experiment" : null};
+  const basis: ResultBasis = {label: parts.join(" · "), reason: descriptive ? (options.exploratory ? EXPLORATORY_REASON : options.untested ? UNTESTED[options.untested] ?? null : DESCRIPTIVE_REASON) : null,
+    action: descriptive && !options.exploratory && !options.untested ? "experiment" : null};
 
   // Cautions that change how this result is read; the rest is folded (NT-05).
   const cautions: string[] = [], notes: string[] = [];

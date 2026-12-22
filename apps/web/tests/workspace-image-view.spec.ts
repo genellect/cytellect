@@ -41,6 +41,8 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
+    // The engine warm-up hint (#317 SP-10) sent after images are added and on AI send: 204 without a body, as the API answers.
+    if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path))return route.fulfill({status:204,headers});
     if(path==="/v1/ai/check"&&method==="POST"){checks.push(req.postDataJSON());return json({state:options.serviceCheck??"compatible"});}
     if(path==="/v1/ai/status"&&options.aiState)return json({state:options.aiState,source:"none"});
     if(path.endsWith("/discussion-history")&&options.previous)return json({current:null,previous:{job_id:"previous-mean",created:1,
@@ -57,6 +59,7 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     if(path.endsWith("/region-fields"))return json(fields);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"},{channel_id:"c2",stain:"NPM1",role:"measure"}],global_field_ids:fieldIds,groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if(path.endsWith("/analysis-spec"))return json({version:spec?1:0,spec});
     if(path.endsWith("/selection"))return json(selection);
     if(path.endsWith("/revisions"))return json(revisions);
@@ -71,12 +74,15 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
         draft:{protocol:"result-discussion/1.1.0",implications:["検定は行っていないため、有意差の有無はこの結果からは言えない。"],alternatives:[],next_steps:[]}}});}
     const figure=saved.find(value=>path===`/v1/jobs/${value.job}/files/figure.svg`);
     if(figure)return route.fulfill({headers,contentType:"image/svg+xml",body:`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><text x="20" y="40">Saved figure ${figure.job}</text></svg>`});
-    if(path.endsWith("/region-measurements")){const rid=path.split("/")[3],fid=rid.endsWith("2")?"f2":"f1";
-      return json({revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].flatMap(region_id=>["c1","c2"].map(channel_id=>({region_id,channel_id,area_px:region_id*10,area_um2:null,mean:mean(fid,channel_id),median:mean(fid,channel_id),integrated:mean(fid,channel_id)*10})))}}});}
+    // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
+    const measured=(path:string)=>{const rid=path.split("/")[3],fid=rid.endsWith("2")?"f2":"f1";return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].flatMap(region_id=>["c1","c2"].map(channel_id=>({region_id,channel_id,area_px:region_id*10,area_um2:null,mean:mean(fid,channel_id),median:mean(fid,channel_id),integrated:mean(fid,channel_id)*10})))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:outlines[rid.startsWith("n")?"nucleoli":"nuclei"].map((points,index)=>({id:index+1,points})),metadata:{mask_revision_id:`mask-${rid}`}};};
+    if(path.endsWith("/region-result")){const base=path.replace(/\/region-result$/,""),rid=base.split("/")[3],config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined=revisions.find(value=>value.id===rid)?.config;
+      return json({report:measured(`${base}/region-measurements`),masks:outlined(`${base}/region-masks`),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
+    if(path.endsWith("/region-measurements"))return json(measured(path));
     if(path.endsWith("/compartment-ledger")){const rid=path.split("/")[3];return json({policy:"unresolved-as-missing/1.0.0",fields:{[rid.endsWith("2")?"f2":"f1"]:{nuclei:2,resolved:2,missing:{},excluded:0}}});}
     // The nucleus table (the default table of the nuclei): one row per nucleus, every stain, no nucleoli.
     if(path.endsWith("/nucleus-table")){const fid=url.searchParams.get("field_id")??"f1";return json(nucleusTableFixture({fieldId:fid,revision:path.split("/")[3],channels,nuclei:[1,2],mean:channel=>mean(fid,channel)}));}
-    if(path.endsWith("/region-masks")){const rid=path.split("/")[3];return json({regions:outlines[rid.startsWith("n")?"nucleoli":"nuclei"].map((points,index)=>({id:index+1,points})),metadata:{mask_revision_id:`mask-${rid}`}});}
+    if(path.endsWith("/region-masks"))return json(outlined(path));
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="${url.searchParams.get("channel_id")==="c1"?"#555":"#999"}"/></svg>`});
     const record=revisions.find(value=>path.endsWith(`/revisions/${value.id}`));if(record)return json(record);
     // A comparison saved without a workspace selection (#284 W1: the n breakdown reads it when present).
@@ -474,7 +480,8 @@ test("the newest message of a long conversation and a confirmation are in view w
   // The panel opens on the newest message: its request, state and action, not the top of the earlier answer.
   await expect(newest.getByText("核の面積を測りたい",{exact:true})).toBeInViewport();
   await expect(newest.getByText("状態：失敗",{exact:true})).toBeInViewport();
-  await expect(conversation.getByText("段落 1：記録されたチャンネルと染色の説明。",{exact:true})).not.toBeInViewport();
+  // An earlier answer reads as its conclusion; the rest of it is folded under 「詳細」 (#317 B4), not spread above.
+  await expect(conversation.getByText("段落 2：記録されたチャンネルと染色の説明。",{exact:true})).toBeHidden();
   // The confirmation sits above the conversation and comes into view when it opens.
   await newest.getByRole("button",{name:"再送",exact:true}).click();
   await expect(page.getByRole("group",{name:/^AI(への再送|に送る内容)の確認$/})).toBeInViewport();
@@ -532,4 +539,80 @@ test("a resend confirmed above the conversation is answered in view; cancelling 
   await expect(first).toHaveAttribute("data-state","answered");
   await expect(first.getByText("回答 m1 1：記録されたチャンネルと染色の説明。",{exact:true})).toBeInViewport();
   expect(sent).toEqual(["m3","m1"]);
+});
+
+/** The AI stopped by a limit or by the operator's check (docs/drafts/cost-controls/plan.md, section 6.4): the first
+ * instruction is refused as the local API reports the relay's refusal, and the API records the message as failed with
+ * that code; later instructions are answered. No model is called. */
+async function refusedOnce(context:BrowserContext,page:Page,refusal:{status:number;detail:unknown;code:string}){
+  await context.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true",
+    "Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PATCH,OPTIONS"});
+  const requests:string[]=[],messages:Array<Record<string,unknown>>=[],errors:string[]=[];
+  const draft={channels:[],metrics:[],statistics:{kind:"descriptive",test:null,omnibus:null,association:null},figures:[],missing_information:[],reference_ids:[],
+    recipe:"none",rationale:"回答。",intent:"answer",answer:"回答。",choices:[]};
+  await page.route("**/v1/workspaces/w/assistant-messages",async route=>{
+    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:headers()});
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify({messages})});
+  });
+  await page.route("**/v1/workspaces/w/proposal-drafts",async route=>{
+    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:headers()});
+    const goal=route.request().postDataJSON().goal as string;requests.push(goal);
+    const base={id:`m${requests.length}`,field_id:"f1",created:requests.length,text:goal,applicable:null,effect:"none"};
+    if(requests.length===1){messages.push({...base,state:"failed",reply:null,reasons:[refusal.code],stage:"service"});
+      return route.fulfill({status:refusal.status,headers:headers(),contentType:"application/json",body:JSON.stringify({detail:refusal.detail})});}
+    const message={...base,state:"answered",reply:"回答。",reasons:[],stage:null};messages.push(message);
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify({proposal:{draft,needs_confirmation:[]},
+      channels:[{token:"ch1",channel_id:"c1",label:"DAPI"},{token:"ch2",channel_id:"c2",label:"NPM1"}],message,fields:[{token:"f1",field_id:"f1"},{token:"f2",field_id:"f2"}]})});
+  });
+  const fixture=await imageWorkspace(context,page);
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.goto("/workspace?id=w");
+  const input=page.getByRole("textbox",{name:"AIへの指示"}),send=page.getByRole("button",{name:"AIへ送信",exact:true});
+  await input.fill("核の面積を測りたい");await send.click();
+  await expect.poll(()=>requests.length).toBe(1);
+  return {fixture,errors,requests,input,send,conversation:page.getByRole("list",{name:"AI との会話"})};
+}
+
+test.describe("an AI stopped by a limit says why under the message and, above, when it resumes",()=>{
+  // Dates are shown in the PC's time zone; fix it so the expected text is stable.
+  test.use({timezoneId:"Asia/Tokyo"});
+  const local="このPCでの解析は続けて使えます。";
+  const cases=[
+    {name:"allowance",title:"this device's allowance used up names the day it resumes",status:429,code:"proposal_allowance_exhausted",
+      detail:{code:"proposal_allowance_exhausted",resets_at:"2027-01-01T00:00:00Z"},reason:"今月の AI の利用枠の使い切り",
+      alert:`この端末の今月の AI（解析提案・考察）の利用枠を使い切りました。1月1日から再び使えます。${local}`},
+    {name:"service-budget",title:"the service-wide budget names the day it resumes",status:429,code:"proposal_service_budget_exhausted",
+      detail:{code:"proposal_service_budget_exhausted",resets_at:"2027-01-01T00:00:00Z"},reason:"サービス全体の今月の AI の上限",
+      alert:`今月は、サービス全体で AI（解析提案・考察）の利用が上限に達しました。1月1日から再び使えます。${local}`},
+    {name:"rate-limited",title:"too many requests in a short time names the minutes to wait",status:429,code:"proposal_rate_limited",
+      detail:{code:"proposal_rate_limited",retry_after_seconds:125},reason:"短い時間の依頼の集中",
+      alert:"AI への依頼が短い時間に続いています。3 分後にもう一度送ってください。"},
+    {name:"older-relay",title:"an older relay's limit keeps today's message",status:429,code:"proposal_quota_exhausted",
+      detail:"proposal_quota_exhausted",reason:"今月の利用の上限",
+      alert:`今月の AI（解析提案・考察）の利用上限に達しました。上限は毎月リセットされます。${local}`},
+    {name:"incident",title:"the operator's check says the AI is stopped",status:503,code:"proposal_budget_reconciliation_required",
+      detail:"proposal_budget_reconciliation_required",reason:"AI の点検による停止",
+      alert:`AI（解析提案・考察）は点検のため止まっています。${local}`},
+  ];
+  for(const item of cases)test(item.title,async({context,page})=>{
+    const {fixture,errors,conversation,input,send}=await refusedOnce(context,page,item);
+    // Under the message: its state and the short reason, with the code.
+    const message=conversation.getByRole("listitem").filter({hasText:"核の面積を測りたい"});
+    await expect(message.getByText("状態：失敗",{exact:true})).toBeVisible();
+    await expect(message.getByRole("list",{name:"失敗の理由"}).getByRole("listitem")).toHaveText(`${item.reason} ${item.code}`);
+    // Above the workspace: why the AI stopped and when it resumes; analysis on this PC goes on.
+    const alert=appAlerts(page);
+    await expect(alert).toHaveCount(1);
+    await expect(alert).toContainText(item.alert);
+    // A stopped AI is not something a reload fixes: the notice is closed instead.
+    await expect(alert.getByRole("button",{name:"保存状態を再読み込み",exact:true})).toHaveCount(0);
+    await expect(alert.getByRole("button",{name:"案内を閉じる",exact:true})).toBeVisible();
+    // The next answered instruction removes the alert.
+    await input.fill("核を数えて");await send.click();
+    await expect(conversation.getByRole("listitem").filter({hasText:"核を数えて"})).toHaveAttribute("data-state","answered");
+    await expect(alert).toHaveCount(0);
+    expect(errors).toEqual([]);
+    expect(fixture.unexpected).toEqual([]);
+  });
 });

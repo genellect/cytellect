@@ -150,6 +150,22 @@ def _now() -> float:
     return time.time()
 
 
+def _measure_exists(metric, region_set_id, channel_id, code):
+    """A measure a result can have: its region set and whether it reads a stain (`code`: the refusal's prefix)."""
+    nuclear = ("solidity", "axis_ratio", "eccentricity", "circularity", "nucleus_count", "nucleus_density_per_mm2")
+    summaries = ("nucleolar_count", "nucleolar_area_fraction", "nucleolar_area_px", "nucleolar_area_um2",
+                 "nucleolar_eccentricity", "largest_nucleolus_fraction", "nucleolar_circularity")
+    if metric in ("solidity", "axis_ratio", "eccentricity", "circularity") and region_set_id != "nuclei":
+        # Nuclear shape metrics describe nuclei only (nuclear-features/1.0.0).
+        raise ValueError("nuclear_features_nuclei_only")
+    if ((metric in nuclear and region_set_id != "nuclei")
+            or (metric in (*summaries, "log2_nucleoplasm_over_nucleolus") and region_set_id != "nucleoplasm")):
+        raise ValueError(f"{code}_region_mismatch")
+    no_stain = metric.startswith("area_") or metric in (*nuclear, *summaries)
+    if metric not in get_args(LegacyMetric) and no_stain != (channel_id is None):
+        raise ValueError(f"{code}_channel_mismatch")
+
+
 class PrimaryOutcome(RegionModel):
     """The measure declared primary before results are read (genellect/cytellect#257 RP-04); any other measure is
     exploratory. The server sets `declared_at` when the declared measure changes, so it cannot be backdated."""
@@ -162,18 +178,22 @@ class PrimaryOutcome(RegionModel):
     @model_validator(mode="after")
     def declared_measure_exists(self):
         """A declaration names a measure a result can have: its region set and whether it reads a stain."""
-        nuclear = ("solidity", "axis_ratio", "eccentricity", "nucleus_count", "nucleus_density_per_mm2")
-        summaries = ("nucleolar_count", "nucleolar_area_fraction", "nucleolar_area_px", "nucleolar_area_um2",
-                     "nucleolar_eccentricity", "largest_nucleolus_fraction")
-        if self.metric in ("solidity", "axis_ratio", "eccentricity") and self.region_set_id != "nuclei":
-            # Nuclear shape metrics describe nuclei only (nuclear-features/1.0.0).
-            raise ValueError("nuclear_features_nuclei_only")
-        if ((self.metric in nuclear and self.region_set_id != "nuclei")
-                or (self.metric in (*summaries, "log2_nucleoplasm_over_nucleolus") and self.region_set_id != "nucleoplasm")):
-            raise ValueError("primary_outcome_region_mismatch")
-        no_stain = self.metric.startswith("area_") or self.metric in (*nuclear, *summaries)
-        if self.metric not in get_args(LegacyMetric) and no_stain != (self.channel_id is None):
-            raise ValueError("primary_outcome_channel_mismatch")
+        _measure_exists(self.metric, self.region_set_id, self.channel_id, "primary_outcome")
+        return self
+
+
+class RequestedMetric(RegionModel):
+    """The measure the researcher asked for (an AI run proposal that was run, or a measure chosen), which the image
+    screen shows per nucleus (genellect/cytellect#317 B6, GD-05). Display state only: it is not the primary-measure
+    declaration, and it changes no detection or measurement, so saving it keeps a run's candidates adoptable."""
+    version: Literal["1.0.0"] = "1.0.0"
+    metric: DraftOutcome
+    region_set_id: Literal["nuclei", "nucleoli", "nucleoplasm", "cell"]
+    channel_id: Id | None = None
+
+    @model_validator(mode="after")
+    def requested_measure_exists(self):
+        _measure_exists(self.metric, self.region_set_id, self.channel_id, "requested_metric")
         return self
 
 
@@ -199,6 +219,8 @@ class AnalysisSpec(RegionModel):
     experiment: AnyExperimentDesign | None = None
     # Primary outcome 1.0.0 (additive): omitted until one is declared, so earlier specs keep their shape.
     primary_outcome: PrimaryOutcome | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Requested metric 1.0.0 (additive, #317 B6): what the image screen shows; omitted until one is requested.
+    requested_metric: RequestedMetric | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def consistent_measurement(self):

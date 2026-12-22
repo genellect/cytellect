@@ -133,7 +133,7 @@ fi
 | GitHub | セッションの GitHub 接続（オーナーのアカウント） | REST の API と GitHub のコネクタ。GraphQL はクラウドセッションで使えないため、`gh pr list`・`gh pr merge` などは REST で行う（[マージ](docs/team-development.md#2-開発の流れ)） |
 | Cloudflare（解析提案の Worker） | API トークン（`api.cloudflare.com` 宛てのネットワークシークレット）と、環境変数 `CLOUDFLARE_ACCOUNT_ID` | `pnpm --filter @cytellect/proposal-worker cf <wrangler の引数>`。wrangler はロックファイルの固定版 |
 | Vercel | claude.ai の Vercel コネクタ（接続済み） | デプロイの状態・ログ・ロールバックはコネクタで行う。Vercel CLI を使う場合だけ、トークンを `api.vercel.com` 宛てのネットワークシークレットに登録する |
-| Hugging Face | モデルを公開するときだけ、書き込みのトークン（`huggingface.co` 宛てのネットワークシークレット）。公開モデルの取得には要らない | `hf` CLI |
+| Hugging Face | 独自の重みのリポジトリ（非公開）を更新するときだけ、書き込みのトークン（`huggingface.co` 宛てのネットワークシークレット）。公式の公開モデルの取得には要らない | `hf` CLI |
 | Modal（GPU サーバー） | `MODAL_TOKEN_ID`・`MODAL_TOKEN_SECRET` は GitHub の `modal-deploy` 環境（`main` 限定）のシークレット | Actions の「Cellpose Modal deploy」を `main` から起動する。Modal の CLI は gRPC がプロキシを通らないため、クラウドセッションから接続できない |
 | OpenAI、`ADMIN_TOKEN`（解析提案の Worker） | Worker の secret（`cf secret put`） | セッションに置く必要はない |
 
@@ -146,7 +146,7 @@ fi
 | GitHub | `gh api` で、オーナーのアカウントと管理者の権限 | ― |
 | Modal のデプロイ | `modal-deploy` 環境のシークレットの名前と、リポジトリ全体に同じ名前が残っていないこと。クラウドセッションからは読めないため、最後に成功したデプロイの日を示す | 秘密の値を、ここからは読めない |
 | Cloudflare | API トークンの検証 | ― |
-| Hugging Face | アカウントの照会 | 鍵がない（モデルを公開するときだけ要る） |
+| Hugging Face | アカウントの照会 | 鍵がない（独自の重みのリポジトリを更新するときだけ要る） |
 | Vercel | アカウントの照会 | 鍵がない（コネクタを使う） |
 | Vercel CLI、Hugging Face CLI | `owner-tools.sh` の固定版と一致するか | ― |公開画像の一部は AWS Open Data にあるが、匿名の HTTPS で取得するため、アカウントも CLI も要らない。
 
@@ -160,7 +160,7 @@ fi
    3. 解析提案の Worker は D1 を使うため、権限に **D1** の編集を加える。
    4. 対象のアカウントは Cytellect のアカウントだけ、ゾーンは `cytellect.app` だけにする。
    5. **Continue to summary** → **Create Token** を選び、表示されたトークンをコピーする。トークンは一度しか表示されない。
-2. モデルを公開する場合だけ、Hugging Face のトークンを作る。`https://huggingface.co/settings/tokens` で **New token** を選び、**Fine-grained** で `Genellect/Cytellect` への書き込みだけを許可する。
+2. 独自の重みのリポジトリ（非公開）を更新する場合だけ、Hugging Face のトークンを作る。`https://huggingface.co/settings/tokens` で **New token** を選び、**Fine-grained** で `Genellect/Cytellect` への書き込みだけを許可する。
 3. claude.ai で、オーナーの環境（`cytellect`）に登録する。次のどちらかで行う。
    - セッションで Claude に登録を頼む。Claude が出す入力欄に貼る。接続先は入力済みになる。
    - セッションのタイトルバーのクラウド環境のメニュー → **Edit** → **Network secrets** に、接続先（`api.cloudflare.com`、`huggingface.co`）と値を加える。ヘッダーは `Authorization`、接頭辞は `Bearer`。
@@ -175,6 +175,7 @@ fi
 | 解析提案の Worker | デプロイの履歴と、いまの版 | `cf deployments list --name cytellect-proposal`、`cf versions list --name cytellect-proposal` | 読み取り |
 | | 版の設定（変数、D1 の結び付け、秘密の値の名前） | `cf versions view <版の ID> --name cytellect-proposal` | 読み取り |
 | | ログ | `cf tail cytellect-proposal --format pretty`。依頼ごとにメソッド・URL・結果が出る。本文は出ない | 読み取り |
+| | 月の使用額 | `python3 scripts/dev.py costs [--month YYYY-MM] [--json]`。台帳（D1 への SELECT だけ）の呼び出しの数・モデルごとの額・確保中の額・未解消の事案・予算の通知、制限の変数、Cloudflare の使用量（無料プランの 1 日の上限に対する割合）を出す。集計だけで、端末のハッシュとメールアドレスは出さない。使用量の読み取りには、API トークンに **Account Analytics** の読み取りの権限が要る。ないときは、その旨を出して台帳だけを示す | 読み取り |
 | | デプロイ | [解析提案のデプロイ](docs/proposal-deployment.md)の手順。運用者の `wrangler.toml` はリポジトリに入れないため、クラウドセッションでは、いまの版の設定（`cf versions view`）から checkout の外に作り直す | `main` にマージした版は承認済み。マージ前の版は指示があったとき |
 | | ロールバック | `cf rollback <版の ID> --name cytellect-proposal`。戻す先の版の予算の設定を、先に `cf versions view` で確かめる | 指示があったとき |
 | Vercel（Web） | 本番のデプロイの履歴と状態 | claude.ai の Vercel コネクタ（デプロイの一覧と詳細）。本番は `main` から自動で公開される | 読み取り |
@@ -184,6 +185,50 @@ fi
 | Hugging Face | モデルの取得 | `hf download Genellect/Cytellect <ファイル> --revision <版>`。取得したファイルの SHA-256 を、`engines/cellpose/*.lock.json` の値と照合する | 読み取り |
 | | モデルの公開 | `hf upload`。書き込みのトークンが要る（[鍵の登録](#鍵の登録)） | 指示があったとき |
 | GitHub | マージ | [チーム開発ルール](docs/team-development.md#2-開発の流れ)の手順 6（クラウドセッションでは REST） | 指示があったとき |
+
+## 依存パッケージの追加と更新
+
+pnpm と uv は、公開から 3 日たっていない版を入れない（`pnpm-workspace.yaml` の `minimumReleaseAge: 4320`、`pyproject.toml` の `exclude-newer = "3 days"`）。乗っ取られて公開された悪性の版は、多くが数時間から数日で見つかり取り下げられる。その間に取り込まないための待機期間である。ロックファイルに入った版も、`pnpm install --frozen-lockfile` と `uv sync --locked` のたびに確かめ直される。
+
+- 普段の追加と更新は、そのまま行う。3 日に満たない版は候補から外れ、その前の版が選ばれる。3 日に満たない版をちょうど指定したときだけ失敗する。
+- `infra/modal-requirements.txt` を作り直すときも、同じ待機期間を指定する。
+
+  ```bash
+  uv pip compile infra/modal-requirements.in --generate-hashes --python-version 3.12 --exclude-newer "3 days" --no-header -o infra/modal-requirements.txt
+  ```
+
+- 待たずに入れてよいのは、公開された脆弱性を直す版だけ。Dependabot のセキュリティ更新の PR が 3 日に満たない版を含むと CI が失敗するので、3 日待つか、次の例外の手順で入れる。
+
+**例外の手順。** 次の 3 つを同じ PR で行う。
+
+1. パッケージマネージャーの設定に例外を書く。
+   - npm：`pnpm-workspace.yaml` の `minimumReleaseAgeExclude` に、`名前@版` を 1 行に 1 つずつ書く。範囲（`^`、`~`）とワイルドカードは使わない。修正版と一緒に新しく入る依存の版も、それぞれ書く（pnpm の失敗のメッセージに一覧が出る）。
+   - Python：`pyproject.toml` の `[tool.uv] exclude-newer-package` に、`パッケージ名 = "修正版の公開より後の UTC 時刻"` を書く（例：`pillow = "2027-01-05T00:00:00Z"`）。その時刻より前に公開された版が入れられるようになる。
+2. [scripts/dependency-cooldown-exceptions.json](scripts/dependency-cooldown-exceptions.json) の `exceptions` に、同じ例外を勧告の ID とともに足す。要素の例：
+
+   ```json
+   {"ecosystem": "npm", "package": "next", "version": "16.6.1", "advisory": "GHSA-xxxx-xxxx-xxxx",
+    "remove_after": "2027-01-08", "reason": "開発サーバーの任意コード実行を直す"}
+   {"ecosystem": "pypi", "package": "pillow", "exclude_newer": "2027-01-05T00:00:00Z", "advisory": "CVE-2027-0001",
+    "remove_after": "2027-01-08", "reason": "TIFF の読み込みの境界外書き込みを直す"}
+   ```
+
+   `advisory` は `GHSA-`、`CVE-`、`PYSEC-` のいずれか。`remove_after` は、修正版の公開から 3 日たった日以降にする。
+3. PR の説明に勧告へのリンクを書き、オーナーのレビューを受ける。
+
+CI の `scripts/check_dependency_cooldown.py` は、設定と台帳が食い違うとき、勧告の ID がないとき、待機期間そのものを変えたときに失敗する。時間の経過では PR を失敗させない。`remove_after` を過ぎた例外は、PR では注意として表示し、週次の `Dependency scan` を失敗させてオーナーに知らせる。過ぎたら、設定と台帳の両方から消す。
+
+### 修正版のない勧告を一時的に外す
+
+`main` の監査（`pip-audit`）は、使っている版に勧告が 1 つでもあると失敗し、EXE と Microsoft Store の配布を止める。修正版がまだなく、勧告の機能をどこからも使っていない場合に限り、オーナーの許可を得て、その勧告だけを期限付きで外せる。
+
+1. [scripts/dependency-audit-exceptions.json](scripts/dependency-audit-exceptions.json) の `exceptions` に足す。`unused` は勧告の機能の名前（モジュール、クラス、関数のどれか 1 つ）、`expires` は最後の日（UTC、31 日後まで）。
+2. `uv run python scripts/audit_python.py --local` を実行し、その勧告だけが外れることを確かめる。
+3. PR の説明に、勧告へのリンク、使っていないことの根拠、オーナーの許可を書く。
+
+版が変わる、期限を過ぎる、機能を使い始める、のどれかで例外は効かなくなり、監査はまた失敗する。修正版が出たら更新し、例外を消す。
+
+悪性パッケージが見つかったときの対応は、[悪性パッケージと配布物の汚染への対応](docs/supply-chain-incident.md)にある。
 
 ## PR を出す前に
 
@@ -196,7 +241,7 @@ python3 scripts/dev.py check --changed   # 変更に応じて python・web の�
 python3 scripts/dev.py check             # python と web のすべて（python や web に絞ることもできる）
 python3 scripts/dev.py check --fiji      # 解析エンジンを変えたとき、実際の Fiji での試験も
 python3 scripts/dev.py contracts         # API を変えたとき（OpenAPI、既定レシピ、TypeScript の型を一緒にコミット）
-python3 scripts/dev.py audit             # 依存パッケージを変えたとき（結果は checkout の外に保存）
+python3 scripts/dev.py audit             # 依存パッケージを変えたとき：部品表、脆弱性、悪性パッケージ（Linux だけ）、秘密情報（結果は checkout の外に保存）
 ```
 
 作業中は `check --related` で確かめ、全体は PR の CI に任せてよい。`--related` は、変更したファイルをほかのモジュール経由でだけ使う試験を選ばない（[scripts/related_tests.py](scripts/related_tests.py)）。Python の試験の全体は、CPU の数（最大 4）に分けて並列に実行する（[scripts/run_test_shards.py](scripts/run_test_shards.py)）。

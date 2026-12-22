@@ -12,28 +12,34 @@ from cytellect_analysis.region_contracts import (
     region_request_config,
     validate_nuclear_role_evidence,
 )
-from cytellect_analysis.region_metadata import channel_pixel_identity
+from cytellect_analysis.region_metadata import channel_pixel_identity, image_content
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from .channel_assignments import (
     apply_channel_assignments,
     assignments_at,
     effective_assignments,
     validate_assigned_roles,
+    with_nuclear,
 )
-from .db import fields, jobs, revisions, uid, workspaces
+from .db import DIRECT_JOBS_WAITING, direct_jobs_waiting, fields, jobs, revisions, uid, workspaces
 from .mask_dependencies import can_rebind_compartment
 from .planning import bind_revision_plan, inherit_plan_resolution
 from .storage import read_json
 
 
-def enqueue_region_job(conn, settings, wid, rid):
-    count = conn.execute(select(func.count()).select_from(jobs).where(jobs.c.state.in_(["queued", "running"]))).scalar_one()
-    if count >= 10:
+def enqueue_region_job(conn, settings, wid, rid, run_step=None):
+    """Queue an analysis job. A direct request is refused while ten other direct jobs wait (`direct_jobs_waiting`); a
+    step of a workspace run is not refused and does not count (#317 A1): the cap would otherwise order a run by stage
+    instead of by field, and refuse the researcher's own requests while a run is under way. `advance_workspace_runs`
+    bounds queued run steps per workspace and in all (RUN_STEPS_PER_WORKSPACE, RUN_STEPS_IN_ALL). `run_step` records
+    the step's position for the claim order."""
+    if run_step is None and direct_jobs_waiting(conn) >= DIRECT_JOBS_WAITING:
         raise HTTPException(429, "queue_full")
     jid = uid()
-    conn.execute(jobs.insert().values(id=jid, workspace_id=wid, revision_id=rid, kind="analysis", state="queued", payload={}, created=time.time(), attempts=0))
+    payload = {"run_step": run_step} if run_step is not None else {}
+    conn.execute(jobs.insert().values(id=jid, workspace_id=wid, revision_id=rid, kind="analysis", state="queued", payload=payload, created=time.time(), attempts=0))
     if settings.workspace_retention_mode == "ttl":
         conn.execute(update(workspaces).where(workspaces.c.id == wid).values(expires=time.time() + settings.retention_seconds))
     return jid
@@ -67,7 +73,7 @@ def validate_region_request(store, body, selected, reused_masks=()):
                     or source["config"]["recipe"].get("defining_channel_id") != body.recipe.nuclear_channel_id):
                 raise HTTPException(422, "compartment_nuclear_source_invalid")
             original = source["config"].get("field_snapshot", {}).get(f["id"])
-            if original is None or original["image_info"] != f["image_info"]:
+            if original is None or image_content(original["image_info"]) != image_content(f["image_info"]):
                 raise HTTPException(422, "compartment_source_image_mismatch")
             report = read_json(store.safe_path(source["result_dir"], "measurements.json"))
             if f["id"] not in report.get("field_tables", {}) or f["id"] not in report.get("field_masks", {}):
@@ -97,7 +103,7 @@ def validate_region_request(store, body, selected, reused_masks=()):
         for bg in backgrounds.values():
             polygon_mask(info.shape, bg.polygon)
 
-def enqueue_region(store, settings, wid, body, *, conn=None, activate=True):
+def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_step=None, proposed_nuclear=None):
     workspace_record = store.one(workspaces, id=wid)
     if not store.workspace_is_live(workspace_record):
         raise HTTPException(404, "workspace_not_found")
@@ -109,11 +115,13 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True):
     with store.engine.connect() as read_conn:
         assignment_snapshot = assignments_at(read_conn, wid)
     for field in selected:
-        validate_assigned_roles(body.recipe, effective_assignments(assignment_snapshot, field["id"]))
+        # A candidate on a proposed stain (IN-05) is judged with it; what is saved stays the researcher's assignments.
+        validate_assigned_roles(body.recipe, with_nuclear(effective_assignments(assignment_snapshot, field["id"]), proposed_nuclear))
     selected = apply_channel_assignments(store, wid, selected, assignment_snapshot=assignment_snapshot)
     parent = None
     reused_masks = ()
     annotation_updates = {}
+    calibration_updates = {}
     if body.reuse_revision:
         parent = store.one(revisions, id=body.reuse_revision)
         if not parent or parent["state"] != "succeeded" or not parent["result_dir"]:
@@ -150,6 +158,9 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True):
                 if saved["image_info"]["channels"] != field["image_info"]["channels"]:
                     saved["image_info"]["channels"] = deepcopy(field["image_info"]["channels"])
                     annotation_updates[field["id"]] = saved["image_info"]["channels"]
+                if saved["image_info"].get("calibration") != field["image_info"].get("calibration"):
+                    saved["image_info"]["calibration"] = deepcopy(field["image_info"]["calibration"])
+                    calibration_updates[field["id"]] = saved["image_info"]["calibration"]
                 revised_fields.append(saved)
             else:
                 revised_fields.append(field)
@@ -181,6 +192,9 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True):
         assert parent is not None
         config["channel_annotation_edit"] = {"version": "1.0.0", "source_revision_id": parent["id"],
                                               "fields": annotation_updates}
+    if calibration_updates:
+        assert parent is not None
+        config["calibration_edit"] = {"version": "1.0.0", "source_revision_id": parent["id"], "fields": calibration_updates}
     if parent is not None and "plan_resolution" not in body.model_fields_set:
         inherit_plan_resolution(config, parent["config"])
     bind_revision_plan(config, workspace_record.get("analysis_plan"),
@@ -191,7 +205,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True):
         w = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
         if activate and parent is not None and w["active_revision"] != parent["id"]:
             raise HTTPException(409, "stale_revision")
-        jid = enqueue_region_job(conn, settings, wid, rid)
+        jid = enqueue_region_job(conn, settings, wid, rid, run_step)
         conn.execute(revisions.insert().values(id=rid, workspace_id=wid, parent_id=w["active_revision"],
                      config=config, state="queued", reviewed=False, created=time.time()))
         if activate:

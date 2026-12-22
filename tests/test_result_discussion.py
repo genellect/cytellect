@@ -104,8 +104,25 @@ def test_the_researchers_names_and_definitions_are_part_of_the_context():
                   metric_definition="positive / all evaluable positive and negative nuclei before subset selection",
                   channel_label="GFP 488", region_label="細胞の内側")
     context = DiscussionContext(experiment=DESCRIPTIVE.experiment, result=result)
-    assert context.protocol == DISCUSSION_PROTOCOL == "result-discussion/1.1.0"
+    assert context.protocol == DISCUSSION_PROTOCOL == "result-discussion/1.2.0"
     assert context.result.region_label == "細胞の内側"
+
+
+def test_the_short_forms_prompt_reads_protocol_1_2_and_an_earlier_prompt_1_1():
+    """Protocol 1.2.0 asks for the public demo's short form (owner decision, 2026-12-18); its context is that of 1.1.0.
+    An operator who pins the earlier prompt sends 1.1.0, and the draft is recorded under the context's protocol. Neither
+    the number of points nor their length is checked here (L08)."""
+    from cytellect_analysis.discussion_contracts import discussion_protocol
+    from cytellect_analysis.discussion_validation import validate_discussion
+
+    assert discussion_protocol("2026-12-21.1") == discussion_protocol("2026-12-18.1") == "result-discussion/1.2.0"
+    assert discussion_protocol("2026-11-16.1") == "result-discussion/1.1.0"
+    long = {"implications": ["長い解釈。" * 60] * 5, "alternatives": [], "next_steps": []}
+    for protocol in ("result-discussion/1.2.0", "result-discussion/1.1.0"):
+        context = DiscussionContext.model_validate({**DESCRIPTIVE.model_dump(mode="json"), "protocol": protocol})
+        validated = validate_discussion(long, context, model="m")
+        assert validated.protocol == validated.draft.protocol == protocol
+        assert validated.draft.implications == long["implications"]
 
 
 def test_protocol_1_0_contexts_and_drafts_remain_readable():

@@ -96,7 +96,7 @@ test.describe("#284 W1, W4, W5 intake against the real API", () => {
     // The conflict is shown before anything is added: the field, its channel and the two files by name.
     const a9 = list(page).getByRole("row").filter({hasText:"BBBC007-a9"}).first();
     await expect(a9).toContainText("要確認");
-    await expect(a9).toContainText("同じチャンネルに 2 枚 · C01：BBBC007-a9-C01.tif、BBBC007-a9_c01.tif");
+    await expect(a9).toContainText("同じチャンネルに 2 枚 · c01：BBBC007-a9-C01.tif、BBBC007-a9_c01.tif");
     // The other field is added; the field in conflict waits in the list, unsent.
     await addListed(page);
     await expect(status(page, "登録：1 視野")).toBeVisible({timeout:120000});
@@ -147,7 +147,7 @@ test.describe("#284 W1, W4, W5 intake against the real API", () => {
     expect(await placed()).toEqual({[control.id]:2, [treated.id]:1});
   });
 
-  test("W6: a folder of a run with two groups is suggested as such and applied only with 「案を適用」", async ({page}) => {
+  test("W6: a folder of a run with two groups places its images, with the group named as a control, and the researcher changes the control beside the image (#337)", async ({page}) => {
     const input = await files();
     // The registered public images in a run/group folder layout (BBBC007 a9 as control, f9620 as treated): names only
     // decide. The folder names are ASCII: Playwright cannot hand Chromium a folder whose path holds other characters
@@ -163,30 +163,21 @@ test.describe("#284 W1, W4, W5 intake against the real API", () => {
     await expect(list(page).getByRole("status")).toHaveText("受け取り：4 · 画像：4（2 視野）", {timeout:120000});
     await addListed(page);
     await expect(status(page, "登録：2 視野")).toBeVisible({timeout:120000});
-    await page.getByRole("navigation", {name:"作業の切替"}).getByRole("button", {name:"実験", exact:true}).click();
-    await expect(page.getByRole("status").filter({hasText:"フォルダーからの案：2 群（control、treated） · 実験回 1"})).toBeVisible();
-    await page.getByRole("button", {name:/^2 画面/}).click();
-    const table = page.getByRole("region", {name:"群・実験回が未割り当ての視野"});
-    await expect(table.getByRole("cell").filter({hasText:"Rep1 · control"})).toBeVisible();
-    await expect(table.getByRole("cell").filter({hasText:"Rep1 · treated"})).toBeVisible();
     const specification = async () => (await (await page.request.get(`${api}/v1/workspaces/${workspaceId(page)}/analysis-spec`)).json()).spec;
-    expect(Object.keys((await specification())?.experiment?.fields ?? {})).toEqual([]);
-    // Both groups would take a folder's name: which one is the control is the researcher's choice, not the order of
-    // the names. Until it is chosen, nothing can be applied.
-    const apply = table.getByRole("button", {name:"案を適用", exact:true});
-    await expect(apply).toBeDisabled();
-    await expect(table.getByRole("status")).toHaveText("案の適用には、対照の群の指定が必要です。");
-    await table.getByLabel("案の対照の群").selectOption("treated");
-    // What applying changes besides placing the fields is stated first: the groups' names and the run's name.
-    await expect(table.getByRole("status")).toHaveText(/^群の名前の変更：対照 → treated、処理 → control · 実験回の名前の変更：\d{4}-\d{2}-\d{2} → Rep1$/);
-    await apply.click();
-    await expect(table).toHaveCount(0);
-    await expect.poll(async () => Object.keys((await specification()).experiment.fields ?? {}).length, {timeout:60000}).toBe(2);
+    await expect.poll(async () => Object.keys((await specification())?.experiment?.fields ?? {}).length, {timeout:60000}).toBe(2);
+    await expect(page.getByRole("checkbox", {name:/確認/})).toHaveCount(0);
     const design = (await specification()).experiment;
     expect(design.runs.map((run:{label:string}) => run.label)).toEqual(["Rep1"]);
     const byGroup = Object.fromEntries(design.groups.map((group:{id:string;label:string}) => [group.label, Object.values(design.fields as Record<string, {group_id:string}>).filter(value => value.group_id === group.id).length]));
     expect(byGroup).toEqual({control: 1, treated: 1});
-    // The control is the group the researcher named, though "control" sorts first.
-    expect(design.groups.find((group:{id:string}) => group.id === design.control_group_id).label).toBe("treated");
+    const controlLabel = async () => {const saved = (await specification()).experiment;return saved.groups.find((group:{id:string}) => group.id === saved.control_group_id)?.label;};
+    // The name 「control」 means one; how the cells were prepared is never read from the folders (E-05).
+    expect(await controlLabel()).toBe("control");
+    expect(design.independence_confirmed).toBe(false);
+    expect(design.run_preparation).toBeUndefined();
+    // No recorded name says which image shows nuclei; once picked, the panes name the control and change it.
+    await page.getByRole("region", {name:"核の画像"}).getByRole("button").first().click();
+    await page.getByRole("button", {name:"対照にする", exact:true}).click({timeout:120000});
+    await expect.poll(controlLabel, {timeout:60000}).toBe("treated");
   });
 });

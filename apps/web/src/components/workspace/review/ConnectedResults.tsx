@@ -13,24 +13,28 @@ import type {ApiAdapter,SavedResult,WorkspaceSelection} from "@/lib/workspace/ap
 import type {ReviewTarget} from "@/lib/workspace/review-preview";
 import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity} from "@/lib/workspace/metric-catalog";
 import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
-import {associationAxes,associationSupported,checkedPlot,comparisonKind,exploratoryPositivity,saturatedGroups,emptyMetadata,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
+import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,exploratoryPositivity,saturatedGroups,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
 import styles from "./connected-results.module.css";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {METRIC_HINTS} from "../../../lib/showcase/terms";
 import {DiscussionPanel} from "./DiscussionPanel";
 import {showcaseNotices,type RecordedStatistic,type ShowcaseDataset} from "@/lib/showcase";
-import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,excludedRegions,fieldAssignment,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,type ResultCondition,type SavedResultLike} from "./result-choice";
-import {declarations as statisticsDeclarations,remainingWork,type RemainingWork} from "./statistics-readiness";
+import {SATURATED_REASON,automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,testWithheld,withheldCodes,type ResultCondition,type SavedResultLike} from "./result-choice";
+import {declarations as statisticsDeclarations,remainingWork,requestedRuns,type RemainingWork} from "./statistics-readiness";
+import {RunChoice,runsName} from "./RunChoice";
+import {fieldsText,resultAcquisition,runDatesText,withheldText,type ResultAcquisition} from "@/lib/workspace/acquisition";
 import {AxisControls,axisPlotOptions,emptyAxis,type AxisState} from "./AxisControls";
 import {ConnectedCsvResults} from "./ConnectedCsvResults";
 import {EditableFigure,type FigurePart,type FigureSource} from "./EditableFigure";
 import type {components} from "@/lib/generated";
-import {comparisonDefaults,fieldMetadata,isStratified,scopedIdentity,strataOf,stratumRequestFor,unassignedFieldCount,type ExperimentDesign} from "@/lib/workspace/experiment-design";
+import {comparisonDefaults,fieldMetadata,isStratified,scopedIdentity,strataOf,stratumRequestFor,unassignedFieldCount,type ExperimentDesign,type RunPreparation} from "@/lib/workspace/experiment-design";
 import {missingImages as countMissingImages,type MissingImages} from "@/lib/workspace/intake-record";
-import {breakdown,formatNumber,summarize,tidy,type ComparisonEstimates,type ResultBasis,type CountRow,type FieldLedgerRow,type SavedComparison} from "@/lib/result-summary";
+import {breakdown,formatNumber,isFractionMetric,metricText,summarize,tidy,type ComparisonEstimates,type ResultBasis,type CountRow,type FieldLedgerRow,type SavedComparison} from "@/lib/result-summary";
 import {channelGateInputSignature,channelGateName,channelGateRequest,channelGateThresholds,recordedChannelGate,type ChannelGateFilter,type ChannelGateResult} from "@/lib/workspace/channel-gate";
 
-export interface ConnectedResultItem {fieldId:string;label:string;result?:SavedResult;metadata?:Metadata;excluded?:boolean}
+export interface ConnectedResultItem {fieldId:string;label:string;result?:SavedResult;metadata?:Metadata;excluded?:boolean;
+  /** The field's pixel size, and the date its file records. */
+  pixelSize?:{x:number;y:number}|null;acquiredOn?:string|null}
 export interface ConnectedResultsProps {
   /** A request from the image's next step (MV-09) to judge the compared fields again by the saved rule, once. */
   reclassifyRequest?:number;
@@ -55,18 +59,26 @@ export interface ConnectedResultsProps {
   compareRequest?:number;
   /** The opening result's region, applied once the statistics view is shown (DM-04); defaults to onAnalysisTargetChange. */
   onOpeningTarget?:(target:ReviewTarget)=>void;
-  onPrepareMissing?:()=>Promise<unknown>;
+  /** 「必要な測定値を計算」: measures and adopts the fields given, those with neither a result nor a candidate (#326 D4). */
+  onPrepareMissing?:(fieldIds:string[])=>Promise<unknown>;
+  /** The fields with candidates not adopted yet (#326 D4), apart from 未測定: `adoptable` while their adoption is offered
+   * or still running (measuring other fields first would change what the run was made from), and its actions. */
+  candidates?:{fields:readonly string[];adoptable:boolean;actions:ReactNode}|null;
   /** The declared experiment design; its derived metadata replaces per-field typing (E-08). */
   experiment?:ExperimentDesign|null;
   /** Hash of the saved stratified design, from the API; a stratum's cohort is bound to it. */
   experimentSha256?:string|null;
   onEditExperiment?:()=>void;
+  /** Saves how the runs' cells were prepared, chosen beside the p value (E-05, genellect/cytellect#337). */
+  onRunPreparation?:(value:RunPreparation)=>Promise<unknown>;
   /** Opens 画像, where the fields a result waits for are measured and adopted (genellect/cytellect#257 decision 11). */
   onImages?:()=>void;
   /** Opens 統計, where a condition without a result is calculated (from グラフ). */
   onStatistics?:()=>void;
   /** The recorded stain name of a channel (「5-EU」), for the name of a measure. */
   stainName?:(channelId:string)=>string;
+  /** What the nucleoli of the next measurement are detected from (「Hoechst の暗い部分」), said before they are measured. */
+  nucleolarBasis?:string;
   /** In the demo, the statistics its tour recorded for the scene; null elsewhere (every choice can be calculated). */
   recorded?:RecordedStatistic[]|null;
   /** The primary measure declared before results (#257 RP-04); results show 主要 or 探索 only when one exists. The demo
@@ -77,7 +89,7 @@ interface SavedSource {field_id:string;region_set?:{region_set_id:string};metada
 interface SavedChannel {channel_id:string;label?:string;stain?:string|null}
 interface SavedRegion {region_set_id?:string;label?:string}
 interface SavedSelection {metric?:string;channel_id?:string|null;source?:string;region_set_id?:string}
-interface ResultPayload {stratum?:{label:string;levels:Array<{factor:string;level:string}>;declared_stratum_count?:number;field_ids:string[];analysed_field_ids:string[];excluded_fields:Array<{field_id:string;reason:string|null}>};selection?:{channel_gate?:{channel?:{channel_id:string;label?:string;stain?:string|null}}};revision_id:string;analysis_kind?:string;source_kind?:string;source_job_id?:string;source_fields?:SavedSource[];x_source?:{source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null};y_source?:{source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;plot_data?:Record<string,unknown>[]};figure:{source_files:string[];status?:string;forms?:FigureForm[];presentation?:Presentation;legend_gaps?:string[];style?:{width_mm?:number};compositions?:Composition[]};metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;spec?:{plot?:Record<string,unknown>;conditions?:string[];test?:string;design?:{kind?:string};selection?:{metric:string;channel_id?:string|null;source?:string;region_set_id?:string;positivity?:{channel_id?:string;gfp_channel_id?:string}|null};x_selection?:SavedSelection;y_selection?:SavedSelection};field_summary?:Record<string,unknown>[];comparisons?:Record<string,unknown>[];associations?:Record<string,unknown>[];counts?:unknown;omnibus?:Record<string,unknown>|null;warnings?:string[];plot_data?:Record<string,unknown>[];estimates?:ComparisonEstimates|null;unit?:string;source_field_ledger?:FieldLedgerRow[];compartment_missing?:MissingSummary|null;mask_corrections?:{fields:MaskCorrectionRow[]}|null}
+interface ResultPayload {acquisition?:ResultAcquisition|null;stratum?:{label:string;levels:Array<{factor:string;level:string}>;declared_stratum_count?:number;field_ids:string[];analysed_field_ids:string[];excluded_fields:Array<{field_id:string;reason:string|null}>};selection?:{channel_gate?:{channel?:{channel_id:string;label?:string;stain?:string|null}}};revision_id:string;analysis_kind?:string;source_kind?:string;source_job_id?:string;source_fields?:SavedSource[];x_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null};y_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;plot_data?:Record<string,unknown>[]};figure:{source_files:string[];status?:string;forms?:FigureForm[];presentation?:Presentation;legend_gaps?:string[];style?:{width_mm?:number};compositions?:Composition[]};metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;spec?:{plot?:Record<string,unknown>;conditions?:string[];test?:string;method?:string;design?:{kind?:string;runs?:string};selection?:{metric:string;channel_id?:string|null;source?:string;region_set_id?:string;positivity?:{channel_id?:string;gfp_channel_id?:string}|null};x_selection?:SavedSelection;y_selection?:SavedSelection};field_summary?:Record<string,unknown>[];comparisons?:Record<string,unknown>[];associations?:Record<string,unknown>[];counts?:unknown;omnibus?:Record<string,unknown>|null;warnings?:string[];plot_data?:Record<string,unknown>[];estimates?:ComparisonEstimates|null;unit?:string;source_field_ledger?:FieldLedgerRow[];compartment_missing?:MissingSummary|null;mask_corrections?:{fields:MaskCorrectionRow[]}|null}
 type MissingSummary=components["schemas"]["CompartmentMissingSummary"];
 /** A form the saved result supports (common-statistics figure 2.0.0), as the analysis package lists it (FQ-02). */
 interface FigureForm {id:string;kind:RenderPlot["kind"];observations?:Observations}
@@ -95,7 +107,7 @@ interface Saved {job:string;revision:string;result:ResultPayload;identity:string
 /** Saved units are the analysis package's (English, for figures); the result text names them in Japanese. */
 const unitLabels:Record<string,string>={"nuclei per field":"個／視野","nuclei per mm²":"個／mm²","positive nuclei per field":"個／視野","fraction of evaluable nuclei":"",dimensionless:"",count:""};
 const unitLabel=(unit?:string|null)=>unit?unitLabels[unit]??unit:"";
-const metricLabels:Record<string,string>={area_px:"面積 / px²",area_um2:"面積 / µm²",mean:"平均輝度",median:"中央値",integrated:"積算輝度",mean_corrected:"平均輝度（背景補正）",integrated_corrected:"積算輝度（背景補正）",nucleolar_count:"核小体数",nucleolar_area_fraction:"核小体面積割合",log2_nucleoplasm_over_nucleolus:"核質／核小体 log₂ 比",positive_count:"視野あたりの陽性核数",positive_fraction:"陽性率",nucleus_count:"視野あたりの核数",nucleus_density_per_mm2:"核の密度（mm² あたり）",nucleolar_area_px:"核小体の総面積 / px²",nucleolar_area_um2:"核小体の総面積 / µm²",nucleolar_eccentricity:"核小体の離心率",largest_nucleolus_fraction:"最大の核小体の割合",solidity:"核のソリディティ",axis_ratio:"核の長短軸比",eccentricity:"核の離心率"};
+const metricLabels:Record<string,string>={area_px:"面積 / px²",area_um2:"面積 / µm²",mean:"平均輝度",median:"中央値",integrated:"積算輝度",mean_corrected:"平均輝度（背景補正）",integrated_corrected:"積算輝度（背景補正）",nucleolar_count:"核小体数",nucleolar_area_fraction:"核小体面積割合",log2_nucleoplasm_over_nucleolus:"核質／核小体 log₂ 比",positive_count:"視野あたりの陽性核数",positive_fraction:"陽性率",nucleus_count:"視野あたりの核数",nucleus_density_per_mm2:"核の密度（mm² あたり）",nucleolar_area_px:"核小体の総面積 / px²",nucleolar_area_um2:"核小体の総面積 / µm²",nucleolar_eccentricity:"核小体の離心率",nucleolar_circularity:"核小体の円形度",largest_nucleolus_fraction:"最大の核小体の割合",solidity:"核のソリディティ",axis_ratio:"核の長短軸比",eccentricity:"核の離心率",circularity:"核の円形度"};
 const regionNames:Record<string,string>={nuclei:"核",nucleoli:"核小体",nucleoplasm:"核質",cell:"細胞ROI"};
 /** The region a metric is checked on: a per-nucleus value of the nucleoli comes from the nucleoplasm set
  * but reads 「核小体（核ごとの値）」, as the image shows it (V-04, X-01). */
@@ -142,7 +154,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,experiment=null,experimentSha256=null,onEditExperiment,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null}:ConnectedResultsProps) {
+function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -167,16 +179,15 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   const selectedProposal=proposals[proposedIndex];
   const unsupportedAxes=operation==="association"&&invalidMethod(selectedProposal);
   const displayMetric=(value:string)=>({area:"area_px",mean_raw:"mean",integral_raw:"integrated",integral_corrected:"integrated_corrected",ncl_log2_nucleoplasm_over_nucleoli:"log2_nucleoplasm_over_nucleolus"}[value]??value);
-  function selectProposal(index:number){const method=proposals[index];if(!method)return;setProposedIndex(index);compareWanted.current=false;setOperation(method.kind==="descriptive"?"distribution":method.kind);setRank(["mann-whitney-u","wilcoxon"].includes(method.test||"")||method.association==="spearman");setPaired(["paired-t","wilcoxon"].includes(method.test||""));setTypedConfirmed(false);
+  function selectProposal(index:number){const method=proposals[index];if(!method)return;setProposedIndex(index);compareWanted.current=false;setOperation(method.kind==="descriptive"?"distribution":method.kind);setRank(["mann-whitney-u","wilcoxon"].includes(method.test||"")||method.association==="spearman");setPaired(["paired-t","wilcoxon"].includes(method.test||""));
     const figure=initialSpec?.figure_proposals?.find(value=>value.analysis_index===index),axis=method.y??figure;
     if(axis){onMetricChange?.(displayMetric(axis.metric),axis.channel??null);const region=axis.region;onAnalysisTargetChange?.(region==="nucleus"?"nuclei":region==="supplied"?"cell":region==="nucleoli"||region==="nucleoplasm"?region:target);}
     if(method.x){setXMetric(displayMetric(method.x.metric));setXChannel(method.x.channel??null);}
   }
   const [metadata,setMetadata]=useState<Record<string,Metadata>>({});
   const [paired,setPaired]=useState(false),[rank,setRank]=useState(false),[unit,setUnit]=useState(""),[pairing,setPairing]=useState("");
-  // A workspace without a declared design keeps the confirmation of its typed groups, units and acquisition in 統計
-  // (owner decision on #273, 2026-11-21); a declared design is confirmed in 実験 (decision 11).
-  const [typedConfirmed,setTypedConfirmed]=useState(false);
+  // Without a design, the choice about the runs typed here stays with them.
+  const [typedRuns,setTypedRuns]=useState<RunPreparation|null>(null);
   const [contrasts,setContrasts]=useState<string[][]>([]);
   const [xMetric,setXMetric]=useState("area_px"),[xChannel,setXChannel]=useState<string|null>(channel);
   // A size left unchosen follows the page: a distribution keeps 183 × 100 mm, a publication figure's custom size starts at 89 × 60 mm.
@@ -208,7 +219,6 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
     adapter.comparisonSelection(savedRevision).then(selection=>{if(live)setMissingRecord({revision:savedRevision,selection});}).catch(()=>{});
     return()=>{live=false;};},[savedRevision,demo,adapter]);
   const shownMissingImages=useMemo(()=>savedRevision&&missingRecord?.revision===savedRevision?countMissingImages(missingRecord.selection,experiment):[],[savedRevision,missingRecord,experiment]);
-  const pageSize=(page:ResultOperation)=>page==="distribution"?{width:183,height:100}:{width:89,height:60};
   const width=chosenWidth??pageSize(saved?saved.operation:operation).width,height=chosenHeight??pageSize(saved?saved.operation:operation).height;
   const [recordedGate,setRecordedGate]=useState<{identity:string;revision:string;filter:ChannelGateFilter;result:ChannelGateResult}|null>(null);
   const [rawExport,setRawExport]=useState<{revision:string;included:boolean}|null>(null);
@@ -225,7 +235,10 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
     if(live){setHistory(previous=>[...previous,...records.filter(value=>!previous.some(old=>old.figureJob===value.figureJob||old.job===value.job))]);setHistoryLoaded(true);}
   }).catch(()=>{if(live)setHistoryLoaded(true);});return()=>{live=false;};},[workspace]);
   const sources:ComparisonSource[]=items.flatMap(item=>item.result&&!item.excluded?[{field:item.fieldId,revision:item.result.revision,label:item.label,result:item.result,metadata:derived[item.fieldId]??metadata[item.fieldId]??item.metadata??emptyMetadata}]:[]);
-  const fields=Object.fromEntries(sources.map(source=>[source.field,source.metadata]));
+  const byField=new Map(items.map(item=>[item.fieldId,item]));
+  // A typed run without its own sample or pair name has one: the run itself. The table keeps what was typed.
+  const fields:Record<string,Metadata>=Object.fromEntries(sources.map(source=>[source.field,demo||source.field in derived?source.metadata
+    :{...source.metadata,sample:source.metadata.sample?.trim()?source.metadata.sample:source.metadata.experimental_unit,pair:source.metadata.pair?.trim()?source.metadata.pair:paired?source.metadata.experimental_unit:null}]));
   const regionSet=sources[0]?.result.regionSet||target;
   // Every identity carries the saved design hash and the chosen stratum: a new stratum, a changed
   // assignment or another design makes the earlier classification, cohort and result stale.
@@ -250,10 +263,13 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   const ledgerReady=!compartment||(!!currentLedger&&!currentLedger.error);
   // A result answers the measurements and metadata it was calculated from; the adoption record's own version is not
   // part of it (calculating another region writes that record again).
-  const resultIdentity=(chosen:typeof sources,metadata:typeof fields,scope:typeof stratumRequest)=>scopedIdentity(JSON.stringify([chosen.map(source=>[source.field,source.revision]),metadata]),scope);
+  // An area in µm² or a density also answers the pixel size it was calculated with (#337).
+  const physical=/um2|mm2/.test(metric);
+  const pixelSizeOf=(id:string)=>physical&&!demo?byField.get(id)?.pixelSize??null:undefined;
+  const resultIdentity=(chosen:typeof sources,metadata:typeof fields,scope:typeof stratumRequest)=>scopedIdentity(JSON.stringify([chosen.map(source=>[source.field,source.revision,pixelSizeOf(source.field)]),metadata]),scope);
   const identity=resultIdentity(sources,fields,stratumRequest);
   const conditions=[...new Set(Object.entries(fields).filter(([fid])=>!(channelGate?.control_field_ids??[]).includes(fid)).map(([,value])=>value.condition?.trim()).filter((value):value is string=>!!value))];
-  const declared=experiment?.layout==="pair"&&experiment.control_group_id?comparisonDefaults(experiment):null;
+  const declared=experiment?.layout==="pair"&&(!demo||experiment.control_group_id)?comparisonDefaults(experiment):null;
   // The declared pair reads treatment − control; other pairs keep the order the groups appear in.
   const pairs=conditions.flatMap((a,index)=>conditions.slice(index+1).map(b=>declared&&new Set([a,b,declared.control,declared.treatment]).size===2?declared.contrasts[0]:[a,b]));
   const channels=[...new Set(sources.flatMap(source=>source.result.rows.map(row=>row.channel_id)))];
@@ -268,47 +284,56 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   const xStain=channels.find(value=>value===xChannel&&!saturatedIn("mean",value).size)??channels.find(value=>!saturatedIn("mean",value).size)??null;
   const xAxes=associationAxes(metric,channel,xStain).filter(value=>value.startsWith("area_")||!!xStain);
   const canAssociate=associationSupported({regionSet,metric,channel,gfp,channelGate})&&!saturatedSet.size&&xAxes.length>0;
-  // Unconfirmed independence (E-05): no association test; a comparison stays descriptive (test "none").
-  const unconfirmed=!!experiment&&!experiment.independence_confirmed;
+  // How the runs were prepared (E-05): only separate runs are tested; any other answer, or none, is described.
+  const runs=requestedRuns({demo,experiment,typedRuns}),chosenRuns=runs==="not_stated"?null:runs??null;
+  // The recorded demo keeps the wording of its recording.
+  const unconfirmed=demo&&!!experiment&&!experiment.independence_confirmed;
   // A threshold without a negative control is exploratory: positive counts and fractions are described, not tested.
   const exploratory=exploratoryPositivity(metric,channelGate);
   // An analysis the measure or the design cannot have is changed, and the researcher reads why (SR-04). Two or more
   // groups are compared: the distribution is the analysis of a design without a comparison (owner decision 15).
-  const comparable=conditions.length>=2;
+  // Groups typed without their runs have nothing to compare by: their fields are described.
+  const comparable=conditions.length>=2&&(demo||Object.entries(fields).every(([id,value])=>(channelGate?.control_field_ids??[]).includes(id)||!!value.condition?.trim()&&!!value.experimental_unit?.trim()));
   const measureKey=JSON.stringify([regionSet,metric,channel]);
   const [switched,setSwitched]=useState<{reason:string;key:string}|null>(null);
   useEffect(()=>{
     // An analysis can change twice (相関 → 分布 → 群間比較): the view goes to the last one and says the first reason.
     let next=operation,reason="";
-    for(let step=0;step<3;step++){const change=automaticOperation({operation:next,comparable,canAssociate,unconfirmed,saturated,saturatedAny:saturatedSet.size>0,descriptive:descriptiveSupported(metric)});
+    for(let step=0;step<3;step++){const change=automaticOperation({operation:next,comparable,canAssociate:canAssociate&&!unconfirmed,saturated,saturatedAny:saturatedSet.size>0,descriptive:descriptiveSupported(metric)});
       if(!change)break;next=change.operation;reason||=change.reason;}
-    if(next===operation)return;setOperation(next);setSwitched(reason?{reason,key:measureKey}:null);},[operation,comparable,canAssociate,saturated,unconfirmed,metric]);// eslint-disable-line react-hooks/exhaustive-deps
+    if(next===operation)return;setOperation(next);setSwitched(reason?{reason,key:measureKey}:null);},[operation,comparable,canAssociate,unconfirmed,saturated,metric]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{if(saturatedKey&&contrasts.some(pair=>!unsaturatedPair(pair)))setContrasts(previous=>previous.filter(unsaturatedPair));},[saturatedKey,contrasts]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{if(xAxes.length&&!xAxes.includes(xMetric))setXMetric(xAxes[0]);},[xAxes.join(),xMetric]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{if(xStain!==xChannel)setXChannel(xStain);},[xStain,xChannel]);
   // Fields included in the comparison without an adopted measurement of this region (画像's work, not done yet).
   const missing=items.filter(item=>!item.excluded&&!item.result).length;
-  // 統計 asks for no confirmation (genellect/cytellect#257 decision 11): what a request states comes from 画像 and 実験.
-  const stated=statisticsDeclarations({demo,experiment,unmeasured:missing,typedConfirmed});
-  // A comparison or an association states its design: declared in 実験, or confirmed here for typed groups.
-  const designStated=demo||operation==="distribution"||!!experiment||typedConfirmed;
-  const remaining=remainingWork({demo,experiment,unmeasured:missing,operation});
-  const openRemaining=(work:RemainingWork)=>{(work.screen==="image"?onImages:onEditExperiment)?.();};
-  // A described comparison of a design that can be tested waits for 計算 (D-5); its basis says so, not "unconfirmed".
-  const testable=!demo&&operation==="comparison"&&(experiment?!!experiment.independence_confirmed:typedConfirmed)&&!exploratory;
-  const design:ResultDesign={operation,metric,channel,regionSet,paired,rank,unit,pairing,independence:stated.independence,acquisition:stated.acquisition,sampling:stated.sampling,missingness:stated.missingness,contrasts,xMetric,xChannel,gfp,channelGate:currentGate?.filter??channelGate,estimates:!!experiment&&experiment.layout==="pair",inference:!unconfirmed&&!exploratory};
+  // Of those, and of the adopted ones, the fields with candidates wait for their adoption, not for a measurement (#326 D4).
+  const candidateIds=new Set(candidates?.fields??[]),unadopted=items.filter(item=>!item.excluded&&candidateIds.has(item.fieldId));
+  const unmeasured=items.filter(item=>!item.excluded&&!item.result&&!candidateIds.has(item.fieldId));
+  // 統計 asks for no confirmation (genellect/cytellect#257 decision 11, #337): what a request states comes from 画像, the
+  // files and the choice about the runs.
+  const stated=statisticsDeclarations({demo,experiment,unmeasured:missing,typedRuns});
+  const remaining=remainingWork({demo,unmeasured:missing,candidates:unadopted.filter(item=>!item.result).length,operation});
+  // The runs a test would count: complete pairs, or the units of the smaller group. One run is described.
+  const unitsOf=(condition:string)=>new Set(Object.values(fields).filter(value=>value.condition?.trim()===condition).map(value=>value.experimental_unit)).size;
+  const runCount=paired?new Set(Object.values(fields).map(value=>value.pair).filter(Boolean)).size:Math.min(...(conditions.length?conditions.map(unitsOf):[0]));
+  const enoughRuns=runCount>=(operation==="association"?3:2);
+  // Separate runs, enough of them and no exploratory threshold: the comparison is tested when it is chosen, without a
+  // description first (#317 A5, S09).
+  const testable=!demo&&operation!=="distribution"&&runs==="separate"&&!exploratory&&enoughRuns;
+  const unitText=unit.trim()||(demo?"":"実験回"),pairingText=pairing.trim()||(demo?"":"同じ実験回");
+  const design:ResultDesign={operation,metric,channel,regionSet,paired,rank,unit:unitText,pairing:pairingText,independence:stated.independence,acquisition:stated.acquisition,sampling:stated.sampling,missingness:stated.missingness,contrasts,xMetric,xChannel,gfp,channelGate:currentGate?.filter??channelGate,estimates:!!experiment&&experiment.layout==="pair",inference:demo?!unconfirmed&&!exploratory:testable,runs};
   // A declared two-group design compares the same runs as pairs, treatment − control (T-01).
   const designDefaults=declared;
-  const independenceMissing=unconfirmed&&operation==="association";
-  const needsDates=operation!=="distribution"&&(metricUsesChannel(metric)||(operation==="association"&&metricUsesChannel(xMetric))||(!!channelGate&&channelGate.method!=="manual")||metric.startsWith("positive_"));
-  const datesMissing=!!experiment&&needsDates&&sources.some(source=>source.field in derived&&!source.metadata.acquisition_date?.trim());
   // A changed control (a new declared contrast) replaces the earlier contrast, so the direction shown is the one computed (S-04).
   const declaredContrast=useRef(designDefaults?.contrasts.join("\n"));
   useEffect(()=>{if(operation!=="comparison"||!designDefaults)return;const changed=declaredContrast.current!==designDefaults.contrasts.join("\n");declaredContrast.current=designDefaults.contrasts.join("\n");if(contrasts.length&&!changed)return;setPaired(true);setContrasts(designDefaults.contrasts);
-    if(!unit.trim())setUnit("独立に行った実験回（別々に播種・処理・染色した実験日）");if(!pairing.trim())setPairing("同じ実験回の対照と処理");},[operation,designDefaults?.contrasts.join("\n")]);// eslint-disable-line react-hooks/exhaustive-deps
+    if(!unit.trim())setUnit(demo?"独立に行った実験回（別々に播種・処理・染色した実験日）":"実験回");if(!pairing.trim())setPairing("同じ実験回の対照と処理");},[operation,designDefaults?.contrasts.join("\n")]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{
     if(!initialSpec)return;const key=JSON.stringify(initialSpec);if(receivedSpec.current===key)return;receivedSpec.current=key;
-    if(skipOwnSpec.current){skipOwnSpec.current=false;return;}
+    // The specification this panel saved itself is not applied again, but its statistics part is the one now received:
+    // a later save of something else (the measure asked for, #317 B6) must not read as a changed analysis (DM-04).
+    if(skipOwnSpec.current){skipOwnSpec.current=false;receivedStatistics.current=JSON.stringify(initialSpec.statistics??null);return;}
     const stat=initialSpec.statistics,figure=initialSpec.figure;
     // A saved specification changes for many reasons (settings, measurement policy): only a changed statistics part
     // replaces the analysis, so a measurement or a background setting never brings back an earlier metric (DM-04).
@@ -316,24 +341,28 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
     // The specification the workspace opens with sets the opening metric, under the same first-look rule as the opening
     // result (DM-04): it is not applied after a measurement, and a later measurement of another region replaces it.
     const chooseMetric=(value:string,stain:string|null)=>{if(!firstLook)onMetricChange?.(value,stain);else if(!measured)onOpening?.(value,stain);};
-    if(stat?.method&&statChanged){const compare=compareWanted.current;compareWanted.current=false;appliedStatistics.current=true;setOperation(compare?"comparison":stat.method.kind==="descriptive"?"distribution":stat.method.kind);setPaired(stat.design==="paired");setRank(["mann-whitney-u","wilcoxon"].includes(stat.method.test||"")||stat.method.association==="spearman");setUnit(stat.unit_definition);setPairing(stat.pairing_basis);setContrasts(stat.comparisons||[]);setMetadata(stat.field_metadata||{});setTypedConfirmed(false);
+    if(stat?.method&&statChanged){const compare=compareWanted.current;compareWanted.current=false;appliedStatistics.current=true;setOperation(compare?"comparison":stat.method.kind==="descriptive"?"distribution":stat.method.kind);setPaired(stat.design==="paired");setRank(["mann-whitney-u","wilcoxon"].includes(stat.method.test||"")||stat.method.association==="spearman");setUnit(stat.unit_definition);setPairing(stat.pairing_basis);setContrasts(stat.comparisons||[]);setMetadata(stat.field_metadata||{});
       const restored=restoredMetric(stat);if(restored)chooseMetric(restored,stat.channel_id??null);
       const sx=stat as typeof stat & {x_metric?:string|null;x_channel_id?:string|null};if(stat.method.y)chooseMetric(displayMetric(stat.method.y.metric),stat.method.y.channel??null);if(stat.method.x){setXMetric(displayMetric(stat.method.x.metric));setXChannel(stat.method.x.channel??null);}else if(sx.x_metric){setXMetric(sx.x_metric);setXChannel(sx.x_channel_id??null);}
     }
     const proposed=initialSpec.figure_presentation;
     if(proposed&&!(figure?.plot as {presentation?:Presentation}|undefined)?.presentation?.composition)setComposition(proposed.composition);
-    if(figure?.plot){const p=figure.plot as typeof figure.plot & {style?:RenderPlot["style"];axes?:RenderPlot["axes"]};setFigureKind(p.kind);setWidth(p.width_inches*25.4);setHeight(p.height_inches*25.4);setFont(p.font_size);setXLabel(p.x_label);setYLabel(p.y_label);setYMin(p.y_min==null?"":String(p.y_min));setYMax(p.y_max==null?"":String(p.y_max));setColors(p.style?.series_colors||{});setLegend(p.style?.show_legend??true);setPointSize(p.point_size??null);restorePresentation((p as {presentation?:unknown}).presentation);setOrder(p.group_order||[]);setXAxis({min:p.axes?.x_min==null?"":String(p.axes.x_min),max:p.axes?.x_max==null?"":String(p.axes.x_max),step:p.axes?.x_tick_step==null?"":String(p.axes.x_tick_step),scale:p.axes?.x_scale||"linear"});setYAxis({min:"",max:"",step:p.y_tick_step==null?"":String(p.y_tick_step),scale:p.axes?.y_scale||"linear"});}
+    if(figure?.plot){const p=figure.plot as typeof figure.plot & {style?:RenderPlot["style"];axes?:RenderPlot["axes"]};setFigureKind(p.kind);restoreSize(p);setFont(p.font_size);setXLabel(p.x_label);setYLabel(p.y_label);setYMin(p.y_min==null?"":String(p.y_min));setYMax(p.y_max==null?"":String(p.y_max));setColors(p.style?.series_colors||{});setLegend(p.style?.show_legend??true);setPointSize(p.point_size??null);restorePresentation((p as {presentation?:unknown}).presentation);setOrder(p.group_order||[]);setXAxis({min:p.axes?.x_min==null?"":String(p.axes.x_min),max:p.axes?.x_max==null?"":String(p.axes.x_max),step:p.axes?.x_tick_step==null?"":String(p.axes.x_tick_step),scale:p.axes?.x_scale||"linear"});setYAxis({min:"",max:"",step:p.y_tick_step==null?"":String(p.y_tick_step),scale:p.axes?.y_scale||"linear"});}
   },[initialSpec,onMetricChange]);// eslint-disable-line react-hooks/exhaustive-deps -- measured and onOpening are read for the first look only
   // The request parts that change a result: the horizontal axis only for an association, and not the declarations (a
-  // result calculated once they were given stays an answer when one is withdrawn). A description and a test of the same
-  // choice answer it alike (the test is 計算 on the described result, D-5), but a tested result no longer answers a
-  // design that cannot be tested (independence withdrawn, an exploratory threshold).
-  const requestIdentity=JSON.stringify({...design,independence:undefined,acquisition:undefined,sampling:undefined,missingness:undefined,inference:undefined,...(operation==="association"?{}:{xMetric:undefined,xChannel:undefined})});
-  // An association is always a test; a comparison is one unless it was described (test "none").
-  const tested=(entry:Saved)=>entry.operation==="association"||entry.operation==="comparison"&&!!entry.result.spec?.test&&entry.result.spec.test!=="none";
-  const stale=!!saved&&!saved.historical&&(saved.identity!==identity||saved.requestIdentity!==requestIdentity||(design.inference===false&&tested(saved)));
+  // result calculated once they were given stays an answer when one is withdrawn). A tested result no longer answers a
+  // design that cannot be tested (independence withdrawn, an exploratory threshold), and a description no longer answers
+  // a design that determines its test (#317 A5).
+  const requestIdentity=JSON.stringify({...design,runs:undefined,independence:undefined,acquisition:undefined,sampling:undefined,missingness:undefined,inference:undefined,...(operation==="association"?{}:{xMetric:undefined,xChannel:undefined})});
+  // A comparison or an association is a test unless it was described ("none").
+  const tested=(entry:Saved)=>entry.operation==="association"&&entry.result.spec?.method!=="none"||entry.operation==="comparison"&&!!entry.result.spec?.test&&entry.result.spec.test!=="none";
+  // A description calculated here no longer answers a choice the design now determines the test of (#317 A5).
+  // One the files or the dates keep from being tested is the whole answer (#337).
+  const withheldTest=(entry:Saved)=>entry.result.spec?.design?.runs==="separate"&&testWithheld(entry.result);
+  const described=(entry:Saved)=>testable&&entry.operation!=="distribution"&&!tested(entry)&&!withheldTest(entry);
+  const stale=!!saved&&!saved.historical&&(saved.identity!==identity||saved.requestIdentity!==requestIdentity||(design.inference===false&&tested(saved))||described(saved));
   const excludedCount=items.filter(item=>item.excluded).length;
-  const ready=(!stratifiedDesign||!!stratumRequest&&!unstratified)&&!!sources.length&&!missing&&!disabled&&!busy&&stated.regions&&!remaining&&designStated&&ledgerReady&&!unsupportedAxes&&!independenceMissing&&!datesMissing&&!positivityMissing&&(!channelGate||!!currentGate);
+  const ready=(!stratifiedDesign||!!stratumRequest&&!unstratified)&&!!sources.length&&!missing&&!disabled&&!busy&&stated.regions&&!remaining&&ledgerReady&&!unsupportedAxes&&!positivityMissing&&(!channelGate||!!currentGate);
   // The fields behind a comparison (fields.svg) are a check inside the result, not a figure of its own (owner decisions 15, 19).
   const svgFiles=saved?.figure.source_files.filter(name=>name.endsWith(".svg")&&name!=="fields.svg")||[];
   const fieldCheck=!!saved?.figure.source_files.includes("fields.svg");
@@ -368,7 +397,8 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
     for(;;){const jobs=await request<Job[]>(`/v1/workspaces/${workspace}/jobs`);const job=jobs.find(value=>value.id===id);
       if(!job)throw new Error("保存された処理が見つかりません。");if(job.state==="succeeded")return job;
       if(job.state==="failed"||job.state==="cancelled")throw new Error(job.error||"処理が中止されました。");
-      await new Promise(resolve=>setTimeout(resolve,1000));}
+      // Checked every 0.5 s: a statistics job ends within seconds, and its result is shown as soon as it does (#317 A5).
+      await new Promise(resolve=>setTimeout(resolve,500));}
   }
   async function classifyForResults(){
     if(lock.current||disabled||busy||!channelGate||!sources.length||missing||!ledgerReady)return;
@@ -394,7 +424,7 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   // specification's statistics have been applied, a later one (an adopted AI proposal) sets its own analysis.
   const compareWanted=useRef(false),appliedStatistics=useRef(false);
   const receivedStatistics=useRef<string|null>(null);
-  useEffect(()=>{if(!compareRequest)return;compareWanted.current=!appliedStatistics.current;setOperation("comparison");setTypedConfirmed(false);},[compareRequest]);
+  useEffect(()=>{if(!compareRequest)return;compareWanted.current=!appliedStatistics.current;setOperation("comparison");},[compareRequest]);
   const runPendingReclassify=useEffectEvent(()=>{pendingReclassify.current=0;void classifyForResults();});
   // The request answers that one click: it lapses when the decision is already current or the researcher moves on,
   // so a later change of the experiment or exclusions never judges again unasked.
@@ -416,8 +446,10 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
       const pagePlot={...shownPlot,...(chosenWidth===null?{width_inches:pageSize(operation).width/25.4}:{}),...(chosenHeight===null?{height_inches:pageSize(operation).height/25.4}:{})};
       const drawn=operation==="distribution"?pagePlot:{...pagePlot,...(shownPresentation?{presentation:shownPresentation}:{})};
       const display=demo?(operation==="distribution"?{...pagePlot,width_inches:183/25.4}:{...pagePlot,presentation:{version:"1.0.0" as const,annotation:"value" as const,size:"panel" as const,composition:"quantification" as const,outlines:true}}):drawn;
-      // Chosen without 計算, a comparison is described, never tested (D-5); the recorded demo replays its own requests.
-      const base=resultRequest(automatic&&!demo&&operation==="comparison"?{...design,inference:false}:design,fields,display);
+      // Chosen without 計算, a comparison the declared design determines the test of is tested at once, one job and one
+      // saved result (#317 A5, S09); one the design cannot test yet is described (D-5). The test follows the declared
+      // design and method, never the values. The recorded demo replays its own requests.
+      const base=resultRequest(automatic&&!demo&&operation==="comparison"&&!testable?{...design,inference:false}:design,fields,display);
       // A new comparison opens on its publication figure; the bar stays when the researcher chose it.
       const chosenKind=operation==="association"?"scatter":operation==="distribution"?"distribution":!demo&&figureKind==="unit-mean-bar"?"unit-mean-bar":comparisonKind();
       const spec={...base,plot:{...base.plot,kind:chosenKind}};
@@ -429,11 +461,15 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
       // A stratified design always reads a stratum cohort, one field included, so the stratum, the design
       // hash and the exclusion ledger reach the result; an undivided design keeps the single-field path.
       const requestedStratum=stratumRequest;
-      const revision=currentGate?.revision??(sources.length===1&&!requestedStratum?sources[0].revision:await comparison.cohort(workspace,sources,fields,adopted,keepMissing?MISSING_POLICY:null,sources.length===1,requestedStratum));
+      // A measure in µm² or per mm² goes through a cohort, which reads the field's current pixel size: the measurement
+      // itself may hold none, or another one.
+      const revision=currentGate?.revision??(sources.length===1&&!requestedStratum&&(demo||!physical)?sources[0].revision:await comparison.cohort(workspace,sources,fields,adopted,keepMissing?MISSING_POLICY:null,sources.length===1,requestedStratum));
       // For inferential requests the cohort persists the entered experimental metadata.
       if(operation!=="distribution"&&sources.length<2)throw new Error("統計解析には複数視野の測定結果と実験情報が必要です。");
       await comparison.review(revision,stated.regions,keepMissing?unresolvedFields:null);
-      const accepted=await post<{job_id:string}>(`/v1/revisions/${revision}/${operation==="distribution"?"descriptive":"common-statistics"}`,spec);
+      // The job draws the SVG the screen shows; PDF and PNG are drawn when the figure is saved (#317 SP-08). The demo's
+      // recorded requests keep their paths.
+      const accepted=await post<{job_id:string}>(`/v1/revisions/${revision}/${operation==="distribution"?"descriptive":`common-statistics${demo?"":"?figure=screen"}`}`,spec);
       const calculatedJob=await waitJob(accepted.job_id);
       const result=await request<ResultPayload>(`/v1/jobs/${accepted.job_id}/${operation==="distribution"?"result":"common-statistics"}`);
       if(result.revision_id!==revision)throw new Error("結果の解析版が一致しません。");
@@ -448,15 +484,20 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
     // the demo's limit on the condition's card, not as an error.
     }catch(cause){if(automatic&&demo)setUnrecorded(startedFor);else setError(fail(cause));}finally{lock.current=false;setBusy("");}
   }
+  /** The shown settings drawn from the saved result by a figure-render job, in every format (SVG, PDF, PNG). */
+  async function drawFigure(source:Saved){
+    if(!source.historical)await persist();const display={...plot(),kind:figureKind};const key=JSON.stringify([source.job,display]);let rendered=renderCache.current.get(key);
+    if(!rendered){let requestId=renderIds.current.get(key);if(!requestId){requestId=crypto.randomUUID();renderIds.current.set(key,requestId);}
+      const accepted=await post<{job_id:string}>(`/v1/jobs/${source.job}/figure-render`,{request_id:requestId,plot:{...display,y_min:display.y_min??null,y_max:display.y_max??null}});await waitJob(accepted.job_id);
+      const output=await request<{source_job_id:string;figure:ResultPayload["figure"]}>(`/v1/jobs/${accepted.job_id}/figure-render`);
+      if(output.source_job_id!==source.job)throw new Error("図の元データが一致しません。");rendered={job:accepted.job_id,figure:output.figure};renderCache.current.set(key,rendered);}
+    baseline.current={job:rendered.job,signature:JSON.stringify(display)};failedSignature.current="";
+    const updated={...source,plot:display,figureJob:rendered.job,figure:rendered.figure,created:Date.now()/1000};setSaved(updated);setHistory(previous=>[updated,...previous.filter(value=>value.figureJob!==updated.figureJob)]);
+    return rendered;
+  }
   async function render(downloadZip=false){
     if(lock.current||!saved||!canRender)return;lock.current=true;setBusy("図を更新中…");setError("");setSavedNote("");
-    try{if(!saved.historical)await persist();const display={...plot(),kind:figureKind};const key=JSON.stringify([saved.job,display]);let rendered=renderCache.current.get(key);
-      if(!rendered){let requestId=renderIds.current.get(key);if(!requestId){requestId=crypto.randomUUID();renderIds.current.set(key,requestId);}
-        const accepted=await post<{job_id:string}>(`/v1/jobs/${saved.job}/figure-render`,{request_id:requestId,plot:{...display,y_min:display.y_min??null,y_max:display.y_max??null}});await waitJob(accepted.job_id);
-        const output=await request<{source_job_id:string;figure:ResultPayload["figure"]}>(`/v1/jobs/${accepted.job_id}/figure-render`);
-        if(output.source_job_id!==saved.job)throw new Error("図の元データが一致しません。");rendered={job:accepted.job_id,figure:output.figure};renderCache.current.set(key,rendered);}
-      baseline.current={job:rendered.job,signature:JSON.stringify(display)};failedSignature.current="";
-      const updated={...saved,plot:display,figureJob:rendered.job,figure:rendered.figure,created:Date.now()/1000};setSaved(updated);setHistory(previous=>[updated,...previous.filter(value=>value.figureJob!==updated.figureJob)]);
+    try{const rendered=await drawFigure(saved);
       if(downloadZip){setBusy("保存ファイルを作成中…");try{const exported=await post<{job_id:string}>(`/v1/revisions/${saved.revision}/export${includeRaw?"?include_raw=true":""}`,{});await waitJob(exported.job_id);const packaged=await post<{job_id:string}>(`/v1/jobs/${rendered.job}/publication-package`,{analysis_job_id:exported.job_id,request_id:crypto.randomUUID()});await waitJob(packaged.job_id);await download(`/v1/jobs/${packaged.job_id}/files/publication.zip`,"Cytellect-publication.zip");}catch(cause){
         // The public demo records the publication package for the guided result only; any other
         // result saves the figure it shows, which is recorded.
@@ -464,15 +505,27 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
         const file=rendered.figure.source_files.find(name=>name.endsWith(".svg"))||"figure-001.svg";await download(`/v1/jobs/${rendered.job}/files/${encodeURIComponent(file)}`,"Cytellect-figure.svg");setSavedNote("図（SVG）を保存しました。論文用パッケージ（ZIP）の作成には、Windows 版とお手元の画像が必要です。");}}
     }catch(cause){failedSignature.current=signature;setError(fail(cause));}finally{lock.current=false;setBusy("");}
   }
-  /** The drawn figure as an image on the clipboard, for a slide (FU-08). */
-  async function copyPng(){if(!saved)return;try{const blob=await fetchBlob(`/v1/jobs/${saved.figureJob}/files/figure.png`);await navigator.clipboard.write([new ClipboardItem({"image/png":blob.type==="image/png"?blob:new Blob([blob],{type:"image/png"})})]);setSavedNote("PNG をコピーしました。");}catch(cause){setError(fail(cause));}}
-  function editMetadata(id:string,key:keyof Metadata,value:string){setMetadata(previous=>({...previous,[id]:{...fields[id],[key]:value||null}}));setTypedConfirmed(false);}
-  function restoreFigure(selected:Saved){setSaved(selected);setOperation(selected.operation);setFigureKind(selected.plot.kind);setWidth(selected.plot.width_inches*25.4);setHeight(selected.plot.height_inches*25.4);setFont(selected.plot.font_size);setXLabel(selected.plot.x_label);setYLabel(selected.plot.y_label);setYMin(selected.plot.y_min==null?"":String(selected.plot.y_min));setYMax(selected.plot.y_max==null?"":String(selected.plot.y_max));setPointSize(selected.plot.point_size??null);restorePresentation(selected.plot.presentation);setColors(selected.plot.style?.series_colors||{});setLegend(selected.plot.style?.show_legend??true);setOrder(selected.plot.group_order);setXAxis({min:selected.plot.axes?.x_min==null?"":String(selected.plot.axes.x_min),max:selected.plot.axes?.x_max==null?"":String(selected.plot.axes.x_max),step:selected.plot.axes?.x_tick_step==null?"":String(selected.plot.axes.x_tick_step),scale:selected.plot.axes?.x_scale||"linear"});setYAxis({min:"",max:"",step:selected.plot.y_tick_step==null?"":String(selected.plot.y_tick_step),scale:selected.plot.axes?.y_scale||"linear"});}
+  /** The drawn figure as an image on the clipboard, for a slide (FU-08). A figure drawn for the screen has its SVG only
+   * (SP-08): its PNG is drawn first, from the same saved result. The clipboard is given the image as it arrives, so the
+   * click still counts as the researcher's. */
+  async function copyPng(){if(!saved||lock.current)return;const source=saved,drawn=source.figure.source_files.includes("figure.png");
+    if(!drawn){lock.current=true;setBusy("PNG を作成中…");}setError("");setSavedNote("");
+    try{const png=(drawn?Promise.resolve(source.figureJob):drawFigure(source).then(rendered=>rendered.job))
+        .then(job=>fetchBlob(`/v1/jobs/${job}/files/figure.png`)).then(blob=>blob.type==="image/png"?blob:new Blob([blob],{type:"image/png"}));
+      await navigator.clipboard.write([new ClipboardItem({"image/png":png})]);setSavedNote("PNG をコピーしました。");}
+    catch(cause){setError(fail(cause));}finally{if(!drawn){lock.current=false;setBusy("");}}}
+  function editMetadata(id:string,key:keyof Metadata,value:string){setMetadata(previous=>({...previous,[id]:{...sources.find(source=>source.field===id)?.metadata??emptyMetadata,[key]:value||null}}));setTypedRuns(null);}
+  function restoreSize(plot:{width_inches:number;height_inches:number}){const kept=demo?{width:plot.width_inches*25.4,height:plot.height_inches*25.4}:chosenSize(plot);setWidth(kept.width);setHeight(kept.height);}
+  function restoreFigure(selected:Saved){setSaved(selected);setOperation(selected.operation);setFigureKind(selected.plot.kind);restoreSize(selected.plot);setFont(selected.plot.font_size);setXLabel(selected.plot.x_label);setYLabel(selected.plot.y_label);setYMin(selected.plot.y_min==null?"":String(selected.plot.y_min));setYMax(selected.plot.y_max==null?"":String(selected.plot.y_max));setPointSize(selected.plot.point_size??null);restorePresentation(selected.plot.presentation);setColors(selected.plot.style?.series_colors||{});setLegend(selected.plot.style?.show_legend??true);setOrder(selected.plot.group_order);setXAxis({min:selected.plot.axes?.x_min==null?"":String(selected.plot.axes.x_min),max:selected.plot.axes?.x_max==null?"":String(selected.plot.axes.x_max),step:selected.plot.axes?.x_tick_step==null?"":String(selected.plot.axes.x_tick_step),scale:selected.plot.axes?.x_scale||"linear"});setYAxis({min:"",max:"",step:selected.plot.y_tick_step==null?"":String(selected.plot.y_tick_step),scale:selected.plot.axes?.y_scale||"linear"});}
   // Statistics and figures open on the latest saved result (as the researcher's last session left it), not an empty view.
   // Saved comparisons are one click apart (in the demo, the opening comparison and the source's other recorded
   // changes, goals C7): the newest figure of each, newest first.
-  const recorded:Saved[]=[];
-  if(mode==="statistics")for(const entry of history)if(entry.operation==="comparison"&&entry.result.estimates&&!recorded.some(value=>value.job===entry.job))recorded.push(entry);
+  // One tab per question (#317 B8): the newest result of a condition and method, a description dropped once its test
+  // was calculated, and the kind named when two different results of one condition remain.
+  // Newest by when the statistics were calculated, not when a figure was last redrawn.
+  const recordedTabs=mode==="statistics"?distinctResults(history.filter((entry,index)=>entry.operation==="comparison"&&!!entry.result.estimates&&history.findIndex(value=>value.job===entry.job)===index)
+    .map((entry,index)=>({entry,index,at:entry.calculated??entry.created??0})).sort((a,b)=>b.at-a.at||a.index-b.index).map(value=>value.entry)):[];
+  const recorded:Saved[]=recordedTabs.map(tab=>tab.entry);
   // The saved result opened on its own when the view opened; one the researcher picks is no longer it.
   const openedLatest=useRef("");
   function showRecorded(entry:Saved){openedLatest.current="";
@@ -524,7 +577,7 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   const resultMode=mode==="statistics"||mode==="figure";
   // A result calculated here answers the same measurements and request; one saved earlier (reopened) answers when it was
   // calculated with the test and pairing now chosen. A description answers a choice that could be tested (計算 tests it).
-  const chosenMethod={paired,rank,inference:design.inference!==false};
+  const chosenMethod={paired,rank,inference:design.inference!==false,testable};
   // The chosen fields' measurements as a saved result is compared with them: adopted regions, measurement and background.
   const currentSources=sources.map(source=>({field:source.field,mask:source.result.masks?.metadata?.mask_revision_id??"",protocol:source.result.protocol,mode:source.result.measurement?.mode,background:backgroundFingerprint(source.result.channelProvenance)}));
   // The saved result opened with the view (or for the chosen condition, below) does not answer the choice once a field it was calculated from has been
@@ -532,10 +585,10 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   // again instead of showing the earlier values as the current ones. A saved result the researcher picks stays shown.
   // Nor once a nucleus has been excluded in 画像 (the mask revision is kept), a field assigned again in 実験 or other
   // pairs of groups chosen, as far as the result recorded them (genellect/cytellect#257 NS-04, #291 review).
-  const currentInputs=currentSources.map((source,index)=>({...source,excluded:excludedRegions(sources[index].result.exclusions,source.field),assignment:fieldAssignment(sources[index].metadata)}));
-  const outdatedOpening=!!saved?.historical&&openedLatest.current===saved.job&&(changedSources(resultSourceFields(saved.result),currentSources)||changedInputs(saved.operation,saved.result,currentInputs,contrasts));
-  const pending=resultMode&&(!saved||stale||outdatedOpening||(!!saved.historical&&!sameMethod(saved.operation,saved.result.spec,chosenMethod))||(!!shownCondition&&conditionKey(shownCondition)!==choiceKey));
-  const answers=(entry:Saved)=>entry.historical?sameMethod(entry.operation,entry.result.spec,chosenMethod):(entry.identity===identity&&entry.requestIdentity===requestIdentity&&!(design.inference===false&&tested(entry)));
+  const currentInputs=currentSources.map((source,index)=>({...source,excluded:excludedRegions(sources[index].result.exclusions,source.field),assignment:fieldAssignment(fields[sources[index].field]),pixelSize:pixelSizeOf(source.field)}));
+  const outdatedOpening=!!saved?.historical&&openedLatest.current===saved.job&&(changedSources(resultSourceFields(saved.result),currentInputs)||changedInputs(saved.operation,saved.result,currentInputs,contrasts));
+  const pending=resultMode&&(!saved||stale||outdatedOpening||(!!saved.historical&&!sameMethod(saved.operation,saved.result.spec,chosenMethod,testWithheld(saved.result)))||(!!shownCondition&&conditionKey(shownCondition)!==choiceKey));
+  const answers=(entry:Saved)=>entry.historical?sameMethod(entry.operation,entry.result.spec,chosenMethod,testWithheld(entry.result)):(entry.identity===identity&&entry.requestIdentity===requestIdentity&&!(design.inference===false&&tested(entry))&&!described(entry));
   const available=savedFor(history.filter(answers),condition,currentInputs,contrasts);
   const stainOf=(id:string|null)=>id?stainName(id):null;
   const choiceLabel=measureLabel(metric,regionSet,stainOf(condition.channel));
@@ -560,14 +613,17 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
     // deleted or excluded, or a field assigned again, afterwards describes the condition again (NS-04).
     if(pending&&available.current){restoreFigure(available.current);openedLatest.current=available.current.job;}
   },[choiceKey,available.current?.job,shown,busy,mode]);// eslint-disable-line react-hooks/exhaustive-deps
-  // A chosen condition without a saved result is described at once (owner decisions D-5, 2026-11-21 and 11): in the demo
-  // from its recording, elsewhere once 画像 and 実験 hold what it needs. A comparison is described (test "none") even
-  // when it could be tested; a test, and an association, wait for 計算.
+  // A chosen condition without a saved result is calculated at once (owner decisions D-5, 2026-11-21 and 11): in the demo
+  // from its recording, elsewhere once 画像 and 実験 hold what it needs. A comparison is tested when the declared design
+  // determines its test, and described (test "none") otherwise (#317 A5, S09); an association waits for 計算.
   const autoDescribed=useRef("");
   const autoEligible=resultMode&&shown&&!busy&&historyLoaded&&ready&&pending&&!available.current&&!!choiceKey&&recordedChoice(condition)
-    &&(demo||operation==="distribution"||operation==="comparison"&&!!unit.trim());
-  // Once per choice and per set of measurements and settings: measuring again describes the choice again.
-  const autoKey=autoEligible?`${choiceKey}\n${identity}\n${requestIdentity}`:"";
+    &&(demo||operation==="distribution"||operation==="comparison"&&contrasts.length>0);
+  // Once per choice and per set of measurements and settings: measuring again describes the choice again. The request
+  // identity leaves the declarations out, so whether the design determines the test is part of the key: a choice
+  // described before independence was declared is tested at once after it (#317 A5), and one tested before it was
+  // withdrawn is described at once, as a choice without a result is (D-5).
+  const autoKey=autoEligible?`${choiceKey}\n${identity}\n${requestIdentity}\n${testable?"tested":"described"}`:"";
   const autoNow=useRef(""),autoRun=useRef(()=>{});
   useLayoutEffect(()=>{autoNow.current=autoKey;autoRun.current=()=>void calculate(true);});
   // The effects that settle a choice (the analysis, the axis, the declared design) run in the same commit as the
@@ -580,6 +636,8 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   const shownTarget=saved?.historical?saved.target:target;const shownMetric=saved?.historical?(saved.result.metric||saved.result.y_source?.metric||saved.result.spec?.selection?.metric||""):metric;const shownChannel=saved?.historical?(saved.result.channel?.channel_id||saved.result.y_source?.channel?.channel_id||saved.result.spec?.selection?.channel_id||null):channel;
   const savedChannel=saved?.result.channel?.channel_id??saved?.result.y_source?.channel?.channel_id??saved?.result.spec?.selection?.channel_id??saved?.result.selection?.channel_gate?.channel?.channel_id??saved?.result.spec?.selection?.positivity?.channel_id??null;
   const savedStructure=saved?.target?metricStructure(saved.result.spec?.selection?.metric??saved.result.estimates?.metric??saved.result.metric??"",saved.target):undefined;
+  // A fraction metric is read in percents on the whole screen, its differences in percentage points (#317 B8, GD-08).
+  const savedFraction=saved?.operation!=="association"&&(saved?.result.estimates?.scale==="fraction"||isFractionMetric(saved?.result.spec?.selection?.metric??saved?.result.metric));
   const tableRows=saved?.operation==="comparison"?saved.result.comparisons:saved?.operation==="association"?saved.result.associations:saved?.result.field_summary&&withMaskCorrections(saved.result.field_summary,saved.result.mask_corrections);
   const fieldLabels=Object.fromEntries([...(saved?.sources||[]).map((source,index)=>[source.field,source.label!==source.field?source.label:`視野 ${index+1}`]),...items.map(item=>[item.fieldId,item.label])]);
 
@@ -591,19 +649,39 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   // The mark follows the label it stands beside: グラフ names the saved result even while another choice is pending.
   const shownRole:OutcomeRole=saved&&(!pending||mode==="figure")?roleOf(saved):outcomeRole(primary,{metric,regionSet,channel:condition.channel},undefined,postHoc);
   const roleMark=(role:OutcomeRole)=>role&&<span className={styles.outcomeRole} data-outcome-role={role}>{OUTCOME_ROLE_LABELS[role]}</span>;
-  const savedChips=<div className={styles.recorded} role="group" aria-label="保存した比較">{recorded.map(entry=><button key={entry.job} aria-pressed={!pending&&saved?.job===entry.job} onClick={()=>showRecorded(entry)}>{resultMetricLabel(entry.result,entry.result.estimates?.metric??"",stainName)}{roleMark(roleOf(entry))}</button>)}</div>;
+  // Tabs of other conditions can still read alike (the same measure with another nucleus filter): those name their
+  // kind, then when they were calculated.
+  const tabNames=recordedTabs.map(tab=>({tab,name:[resultMetricLabel(tab.entry.result,tab.entry.result.estimates?.metric??"",stainName),tab.kind].filter(Boolean).join(" · ")}));
+  const tabName=(tab:typeof recordedTabs[number],name:string)=>{const alike=tabNames.filter(other=>other.name===name);if(alike.length<2)return name;
+    const kind=tab.kind??resultKind(tab.entry.operation,tab.entry.result.spec);const named=kind&&!tab.kind?`${name} · ${kind}`:name;
+    return alike.filter(other=>(other.tab.kind??resultKind(other.tab.entry.operation,other.tab.entry.result.spec))===kind).length<2?named
+      :`${named} · ${tab.entry.created?new Date(tab.entry.created*1000).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):tab.entry.job.slice(0,6)}`;};
+  const savedChips=<div className={styles.recorded} role="group" aria-label="保存した比較">{tabNames.map(({tab,name})=><button key={tab.entry.job} aria-pressed={!pending&&saved?.job===tab.entry.job} onClick={()=>showRecorded(tab.entry)}>{tabName(tab,name)}{roleMark(roleOf(tab.entry))}</button>)}</div>;
+  const runOf=(id:string)=>experiment?experiment.runs?.find(run=>run.id===experiment.fields?.[id]?.run_id)?.label??"":fields[id]?.pair||fields[id]?.experimental_unit||"";
+  const runNames=[...new Set([...(experiment?.runs??[]).map(run=>run.label),...sources.map(source=>runOf(source.field))])].filter(label=>label&&sources.some(source=>runOf(source.field)===label));
+  function chooseRuns(value:RunPreparation){setError("");if(!experiment){setTypedRuns(value);return;}void onRunPreparation?.(value).catch(cause=>setError(fail(cause)));}
+  /** What the result's files record: why no test was made, and what stands beside the values. */
+  const acquisitionText=(entry:Saved)=>{const parts=[entry.result.acquisition,entry.result.x_source?.acquisition,entry.result.y_source?.acquisition];
+    const read=parts.map(value=>resultAcquisition(value,ids=>fieldsText(ids,id=>fields[id]?.condition)));
+    return {alerts:[...new Set(read.flatMap(value=>value.alerts))],note:read.map(value=>value.note).find(Boolean)??""};};
+  const untestedReason=(entry:Saved)=>entry.result.spec?.test!=="none"||!entry.result.spec.design?.runs?null
+    :entry.result.spec.design.runs==="separate"||testWithheld(entry.result)?"withheld" as const:entry.result.spec.design.runs as "shared"|"unknown"|"not_stated";
+  // Where no answer about the runs could give a p value, the reason stands in place of the choice.
+  const noTest=demo||exploratory||!conditions.length?"":!enoughRuns?`実験回が ${runCount} 回のため、p 値なし`
+    :saved&&!pending&&testWithheld(saved.result)?withheldText(withheldCodes(saved.result)):"";
   if(csv)return <ConnectedCsvResults workspace={workspace} mode={mode} onImages={()=>setCsv(false)}/>;
   return <section className={styles.root} aria-label={mode==="figure"?"図の作成・保存":"測定結果の統計解析"}>
-    <div className={styles.settings} onBlur={event=>{if(event.currentTarget.contains(event.relatedTarget)||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!saved?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
+    {/* Leaving the settings saves them, but not while another operation runs (an adoption started here takes the focus
+        from its button): the save would only be refused, and the settings are saved with the calculation anyway. */}
+    <div className={styles.settings} onBlur={event=>{if(event.currentTarget.contains(event.relatedTarget)||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!saved?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
       <header><h2>{mode==="figure"?"グラフ":"統計解析"}</h2><span>{sources.length} 視野{excludedCount?` · 除外 ${excludedCount}`:""}</span></header>
       {stratifiedDesign&&<div className={styles.stratumPick}>
         <label>比べる層<select aria-label="比べる層" value={stratumChoice} disabled={!!busy} onChange={event=>setStratumChoice(event.target.value)}>
           <option value="">層を選ぶ…</option>{strata.map(value=><option key={value.id} value={value.id}>{value.label}（{value.fieldIds.length} 視野）</option>)}</select></label>
-        <p role="status">{stratum?`層「${stratum.label}」の視野だけで計算します（${sources.length} 視野${excludedCount?`、除外 ${excludedCount}`:""}${missing?`、未測定 ${missing}`:""}）。層の統合・層間の比較はしません。`
+        <p role="status">{stratum?`層「${stratum.label}」の視野だけで計算します（${sources.length} 視野${excludedCount?`、除外 ${excludedCount}`:""}${unadopted.length?`、検出した輪郭 ${unadopted.length}`:""}${unmeasured.length?`、未測定 ${unmeasured.length}`:""}）。層の統合・層間の比較はしません。`
           :"計算には層の選択が必要です。選んだ層の 2 群を比較し、層の統合・層間の比較はしません。"}{strata.length>1?` 宣言した層：${strata.length}。層ごとに検定し、層の数に対する多重性の補正はしません。`:""}</p>
         {!!unstratified&&<p role="alert">層が決まっていない視野：{unstratified} 件。計算には、「実験」での層の割り当てか、理由を付けた除外が必要です。</p>}
       </div>}
-      <button type="button" onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
       <p className={styles.current}>{mode==="figure"&&saved?(saved.historical?resultMetricLabel(saved.result,shownMetric,stainName):measureLabel(shownMetric,shownTarget,stainOf(shownChannel))):choiceLabel}{roleMark(shownRole)}</p>
       {positivityMissing&&<p role="status">陽性核数・陽性率には核の分類が必要です。「画像」で色分けを「陽性・陰性」にし、染色を選んで分類してください。</p>}
       {channelGate&&<div><p>{currentGate?`${channelGateName(currentGate.result)}の分類記録：確認済み。` :"集計対象・実験情報の変更後は、分類記録の確認が必要です。"}</p>
@@ -617,24 +695,30 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
         {invalidSaved&&<button disabled={!!busy||disabled} onClick={()=>void repairUnsupported().catch(cause=>setError(fail(cause)))}>未対応の相関案を解除</button>}
         {unsupportedAxes&&<p role="alert">保存した相関案の横軸と縦軸の測定領域が一致していません。同じ領域を指定して解析案を作り直してください。</p>}
         {proposals.length>1&&<label>AIの解析案<select value={proposedIndex} disabled={!!busy} onChange={event=>selectProposal(Number(event.target.value))}>{proposals.map((value,index)=><option key={index} value={index}>{index+1} · {value.kind==="association"?"相関":value.kind==="comparison"?"群間比較":"分布"}</option>)}</select></label>}
-        <label>解析<select value={operation} disabled={!!busy} onChange={event=>{compareWanted.current=false;setSwitched(null);setOperation(event.target.value as ResultOperation);setTypedConfirmed(false);}}>{(!comparable||saturated)&&<option value="distribution" disabled={!descriptiveSupported(metric)||!recordedOperation("distribution")}>{descriptiveSupported(metric)?"分布":"分布（この指標は群間比較のみ）"}</option>}<option value="comparison" disabled={saturated||!recordedOperation("comparison")}>{saturated?"群間比較（飽和画素を含む）":"群間比較"}</option><option value="association" disabled={!canAssociate||unconfirmed||!recordedOperation("association")}>{unconfirmed?"相関（独立性：未確認）":canAssociate?"相関":saturatedSet.size?"相関（飽和画素を含む）":"相関（面積・輝度のみ）"}</option></select></label>
-        {switched?.key===measureKey&&<p className={styles.switched} role="status">{switched.reason}</p>}
+        <label>解析<select value={operation} disabled={!!busy} onChange={event=>{compareWanted.current=false;setSwitched(null);setOperation(event.target.value as ResultOperation);}}>{(!comparable||saturated)&&<option value="distribution" disabled={!descriptiveSupported(metric)||!recordedOperation("distribution")}>{descriptiveSupported(metric)?"分布":"分布（この指標は群間比較のみ）"}</option>}<option value="comparison" disabled={saturated||!recordedOperation("comparison")}>{saturated?"群間比較（飽和画素を含む）":"群間比較"}</option><option value="association" disabled={!canAssociate||unconfirmed||!recordedOperation("association")}>{unconfirmed?"相関（独立性：未確認）":canAssociate?"相関":saturatedSet.size?"相関（飽和画素を含む）":"相関（面積・輝度のみ）"}</option></select></label>
+        {/* Also when it opened this way (nothing was switched then), the reason is said (#326). */}
+        {(switched?.key===measureKey||operation==="distribution"&&comparable&&saturated)&&<p className={styles.switched} role="status">{switched?.key===measureKey?switched.reason:SATURATED_REASON}</p>}
         {operation!=="distribution"&&<>
-          <div className={styles.row}>{operation==="comparison"&&(unconfirmed||exploratory)?<div className={styles.methodNone}><label>方法<select value="none" disabled><option value="none">記述統計</option></select></label><details><summary>検定の条件</summary><p>{exploratory?"検定には、陰性対照に基づくしきい値が必要です。":"検定には、実験回の独立性の確認が必要です。"}{!exploratory&&onEditExperiment&&<> <button type="button" onClick={onEditExperiment}>実験デザインを編集</button></>}</p></details></div>:<label>方法<select value={rank?"rank":"parametric"} onChange={event=>setRank(event.target.value==="rank")}><option value="parametric">{operation==="association"?"Pearson":"t 検定 / Welch ANOVA"}</option><option value="rank">{operation==="association"?"Spearman":"順位に基づく検定"}</option></select></label>}{operation==="comparison"&&<label>対応<select value={paired?"paired":"independent"} disabled={demo} onChange={event=>{setPaired(event.target.value==="paired");setTypedConfirmed(false);}}><option value="independent">対応なし</option><option value="paired">対応あり</option></select></label>}</div>
+          <div className={styles.row}>{demo&&operation==="comparison"&&(unconfirmed||exploratory)?<div className={styles.methodNone}><label>方法<select value="none" disabled><option value="none">記述統計</option></select></label><details><summary>検定の条件</summary><p>{exploratory?"検定には、陰性対照に基づくしきい値が必要です。":"検定には、実験回の独立性の確認が必要です。"}</p></details></div>
+            :(demo||testable)&&<label>方法<select value={rank?"rank":"parametric"} onChange={event=>setRank(event.target.value==="rank")}><option value="parametric">{operation==="association"?"Pearson":"t 検定 / Welch ANOVA"}</option><option value="rank">{operation==="association"?"Spearman":"順位に基づく検定"}</option></select></label>}{operation==="comparison"&&<label>対応<select value={paired?"paired":"independent"} disabled={demo} onChange={event=>setPaired(event.target.value==="paired")}><option value="independent">対応なし</option><option value="paired">対応あり</option></select></label>}</div>
           {operation==="association"&&<div className={styles.row}><label>横軸<select value={xMetric} onChange={event=>setXMetric(event.target.value)}>{xAxes.map(value=><option key={value} value={value}>{metricLabels[value]}</option>)}</select></label><label>横軸チャンネル<select value={xChannel||""} onChange={event=>setXChannel(event.target.value||null)}><option value="">選択</option>{channels.map(value=><option key={value}>{value}</option>)}</select></label></div>}
 
           {declared?<p className={styles.designLine}><span>実験回 {experiment?.runs?.length??0}</span><span>{paired?"対応あり":"対応なし"}</span>{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験 ↗</button>}</p>:<>
-          <label>独立実験単位<input value={unit} maxLength={200} placeholder="例：別の日に独立に調製した培養" onChange={event=>{setUnit(event.target.value);setTypedConfirmed(false);}}/></label>
-          {paired&&operation==="comparison"&&<label>対応の根拠<input value={pairing} maxLength={200} onChange={event=>{setPairing(event.target.value);setTypedConfirmed(false);}}/></label>}</>}
-          {operation==="comparison"&&<fieldset><legend>比較する群</legend>{pairs.length?pairs.map(pair=><label className={styles.check} key={JSON.stringify(pair)}><input type="checkbox" disabled={demo||!unsaturatedPair(pair)} checked={contrasts.some(value=>JSON.stringify(value)===JSON.stringify(pair))} onChange={event=>setContrasts(previous=>event.target.checked?[...previous,pair]:previous.filter(value=>JSON.stringify(value)!==JSON.stringify(pair)))}/>{declared&&JSON.stringify(pair)===JSON.stringify(declared.contrasts[0])?`${pair[0]} − ${pair[1]}（処理 − 対照）`:pair.join(" / ")}{unsaturatedPair(pair)?"":"（飽和画素を含む）"}</label>):<p>実験情報に群名を入力してください。</p>}</fieldset>}
-          {!demo&&!experiment&&<label className={styles.check}><input type="checkbox" checked={typedConfirmed} disabled={disabled} onChange={event=>setTypedConfirmed(event.target.checked)}/>独立実験単位、撮影・画素条件、採否と欠測の扱いを確認済み</label>}
+          <label>実験単位（任意）<input value={unit} maxLength={200} placeholder="例：別の日に調製した培養" onChange={event=>setUnit(event.target.value)}/></label>
+          {paired&&operation==="comparison"&&<label>対応の根拠（任意）<input value={pairing} maxLength={200} placeholder="例：同じ実験回の対照と処理" onChange={event=>setPairing(event.target.value)}/></label>}</>}
+          {operation==="comparison"&&<fieldset><legend>比較する群</legend>{pairs.length?pairs.map(pair=><label className={styles.check} key={JSON.stringify(pair)}><input type="checkbox" disabled={demo||!unsaturatedPair(pair)} checked={contrasts.some(value=>JSON.stringify(value)===JSON.stringify(pair))} onChange={event=>setContrasts(previous=>event.target.checked?[...previous,pair]:previous.filter(value=>JSON.stringify(value)!==JSON.stringify(pair)))}/>{declared&&JSON.stringify(pair)===JSON.stringify(declared.contrasts[0])?`${pair[0]} − ${pair[1]}${demo||experiment?.control_group_id?"（処理 − 対照）":""}`:pair.join(" / ")}{unsaturatedPair(pair)?"":"（飽和画素を含む）"}</label>):<p>{experiment&&unmeasured.length>0?"測定のあとに選べます。":"実験情報に群名を入力してください。"}</p>}</fieldset>}
+          {/* The one question left (E-05): only the researcher knows it, and only the p value depends on it. */}
+          {noTest?<p role="status" className={styles.figureHint} data-no-test="">{noTest}</p>:!demo&&!exploratory&&(conditions.length>0)&&<RunChoice name={runsName(runNames)} value={chosenRuns} disabled={!!busy||disabled} onChange={chooseRuns}
+            dates={runDatesText(runNames.map(label=>({label,dates:sources.filter(source=>runOf(source.field)===label).map(source=>source.metadata.acquisition_date||byField.get(source.field)?.acquiredOn)})))}
+            outcome={runs!=="separate"?(operation==="association"?"「別々に用意した」で相関係数と p 値を計算":"「別々に用意した」で p 値を計算")
+              :`p 値：あり（n = ${runCount} 回）`}/>}
+          {!demo&&exploratory&&<p className={styles.figureHint}>検定には、陰性対照に基づくしきい値が必要です。</p>}
         </>}
         {compartment&&currentLedger?.error&&<p role="alert">{currentLedger.error}</p>}
-        {datesMissing&&<p role="status">輝度の比較には撮影日が必要です（推定による補完はしません）。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>撮影日を入力</button>}</p>}
-        {independenceMissing&&<p role="status">相関には、実験回の独立性の確認が必要です。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}
         {/* Without a result, 計算 is on the condition's card; with one, here (to test or calculate again). Work left in an
             earlier screen takes its place (decision 11). */}
-        {!demo&&!pending&&(remaining&&!busy?<RemainingLine work={remaining} onOpen={openRemaining}/>:<button className={styles.primary} disabled={!ready} onClick={()=>void calculate()}>{busy||"計算"}</button>)}
+        {/* With the result of this condition on screen, calculating again is a secondary action (#326 U24). */}
+        {!demo&&!pending&&!(remaining&&!busy)&&<button className={saved&&!stale?undefined:styles.primary} disabled={!ready} onClick={()=>void calculate()}>{busy||"計算"}</button>}
       </>:pending?null:<>
         <nav className={styles.figureParts} aria-label="図の設定対象">{([["figure","図"],["x","横軸"],["y","縦軸"],["series","系列"]] as const).map(([key,label])=><button key={key} aria-pressed={part===key} onClick={()=>setPart(key)}>{label}</button>)}</nav>
         {part==="figure"&&<>
@@ -647,7 +731,7 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
             :<label>図の幅<select value={width===89?"89":width===183?"183":"custom"} onChange={event=>{if(event.target.value!=="custom"){setWidth(Number(event.target.value));setHeight(Math.min(height,170));setFont(previous=>Math.min(previous,7));}}}><option value="89">1段幅 · 89 mm</option><option value="183">2段幅 · 183 mm</option><option value="custom">カスタム</option></select></label>}
           {publication&&layered&&saved?.operation==="comparison"&&<label>注釈<select value={annotation} onChange={event=>setAnnotation(event.target.value as typeof annotation)}><option value="value">{descriptiveResult?"実験回ごとの変化":"効果と P 値"}</option>{!descriptiveResult&&<option value="stars">P 値（アスタリスク）</option>}<option value="none">なし</option></select></label>}
           {publication&&layered&&saved?.operation==="comparison"&&pairedRuns&&<label>色分け<select value={colorBy||"run"} onChange={event=>setColorBy(event.target.value as "run"|"group")}><option value="run">実験回</option><option value="group">群</option></select></label>}
-          {(!publication||size==="custom")&&<div className={styles.row}><label>幅 / mm<input type="number" min={30} max={406.4} value={width} onChange={event=>setWidth(Number(event.target.value))}/></label><label>高さ / mm<input type="number" min={25.4} max={170} value={height} onChange={event=>setHeight(Number(event.target.value))}/></label></div>}
+          {(!publication||size==="custom")&&<div className={styles.row}><label>幅 / mm<input type="number" min={30} max={406.4} value={shownMm(width)} onChange={event=>setWidth(Number(event.target.value))}/></label><label>高さ / mm<input type="number" min={25.4} max={170} value={shownMm(height)} onChange={event=>setHeight(Number(event.target.value))}/></label></div>}
           <label>文字 / pt<input type="number" min={5} max={24} value={font} onChange={event=>setFont(Number(event.target.value))}/></label>
           <label className={styles.check}><input type="checkbox" checked={legend} onChange={event=>setLegend(event.target.checked)}/>凡例を表示</label>
           {saved?.operation==="comparison"&&<p className={styles.figureHint}>{descriptiveResult?"記述統計のため、信頼区間は描きません。":"群の平均に 95% 信頼区間を付けます。"}</p>}
@@ -659,39 +743,47 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
         {!saved&&<p>図の編集には、統計での計算結果が必要です。</p>}
       </>}
       {savedNote&&<p role="status" className={styles.demoNote}>{savedNote}</p>}
-      {missing>0&&<><p role="status">{missing} 視野の測定が未完了です。</p>{onPrepareMissing&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing().catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
+      {!demo&&unadopted.length>0&&(remaining?.kind!=="candidates"||!!saved&&!pending)&&<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>}
+      {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
+      {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
       {stale&&!pending&&<p role="status">測定結果または解析条件が変わりました。再計算してください。</p>}
       {error&&<ErrorText text={error}/>}
-      {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&saved.figure.source_files.includes("figure.png")&&<button disabled={!!busy} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
+      {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&(saved.figure.source_files.includes("figure.png")||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!saved.figure.source_files.includes("figure.png"))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
+      {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
+      <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
     <div className={styles.output} ref={outputRef}>
       {mode==="figure"&&figureChoices.length>0&&<label className={styles.figureHistory}>保存した図<select value={pending?"":saved?.job||""} onChange={event=>{const selected=savedResults.find(value=>value.job===event.target.value);if(selected)showRecorded(selected);}}><option value="" disabled>結果を選ぶ</option>{figureChoices.map(entry=><option key={entry.job} value={entry.job}>{savedFigureName(entry)}</option>)}</select></label>}
-      {mode==="statistics"&&operation!=="distribution"&&(<details className={styles.metadata} open={!saved&&!experiment}><summary>実験情報</summary>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(fields[source.field][key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></details>)}
+      {mode==="statistics"&&operation!=="distribution"&&(<details className={styles.metadata} open={!demo&&!experiment&&!comparable||!saved&&!experiment}><summary>実験情報</summary>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(source.metadata[key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></details>)}
       {pending?<>
         {recorded.length>0&&savedChips}
         {/* A condition without a result keeps the result's card and figure frame in place: its name and 計算 (plan 4.1). */}
-        <div className={styles.resultGrid} data-columns={2}>
+        <div className={styles.resultGrid} data-columns={busy||demo?2:1}>
           <section className={`${styles.summary} ${styles.pendingCard}`} aria-label="選択中の条件" aria-busy={!!busy}><h3>{choiceLabel}</h3>
-            {busy?<p role="status">{busy}</p>:demo?(unrecorded===choiceKey||(!recordedChoice(condition)&&!positivityMissing))&&<p role="status">{showcaseNotices.showcase_action_not_recorded}</p>:remaining?<RemainingLine work={remaining} onOpen={openRemaining}/>:mode==="statistics"||ready?
+            {busy?<p role="status">{busy}</p>:demo?(unrecorded===choiceKey||(!recordedChoice(condition)&&!positivityMissing))&&<p role="status">{showcaseNotices.showcase_action_not_recorded}</p>:remaining?.kind==="candidates"?<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>:remaining?<RemainingLine work={remaining} onOpen={()=>onImages?.()}/>:mode==="statistics"||ready?
               // 計算 saves the settings itself. Pressing it leaves the settings without the save on leaving them, which
               // would hold the workspace busy (and the button disabled) while the click lands.
               <button className={styles.primary} data-calculate="" disabled={!ready} onMouseDown={event=>event.preventDefault()} onClick={()=>void calculate()}>計算</button>:onStatistics&&<button type="button" onClick={onStatistics}>統計で計算</button>}</section>
-          <div className={styles.pendingFrame} aria-hidden="true"/>
+          {(busy||demo)&&<div className={styles.pendingFrame} aria-hidden="true">{busy?<span>図を描いています…</span>:null}</div>}
         </div>
       </>:saved?<>
         {saved.result.stratum&&<p className={styles.current}>層：{saved.result.stratum.label}（{saved.result.stratum.levels.map(value=>`${value.factor}：${value.level}`).join("、")}）· 割り当て {saved.result.stratum.field_ids.length} 視野のうち解析 {saved.result.stratum.analysed_field_ids.length}{saved.result.stratum.excluded_fields.length?`、除外 ${saved.result.stratum.excluded_fields.length}`:""}。ほかの層は含みません。{saved.result.stratum.declared_stratum_count&&saved.result.stratum.declared_stratum_count>1?`宣言した層：${saved.result.stratum.declared_stratum_count}。層ごとに検定し、層の数に対する多重性の補正はしていません。`:""}</p>}
-        {mode==="statistics"?<div className={styles.resultGrid} data-columns={(!!saved.result.estimates||saved.operation==="distribution"&&!!experiment)&&svgFiles.length>0?2:1}>
+        {/* A figure much wider than tall (a custom size such as 178 × 76 mm from an AI proposal) is shown above the summary at
+            the full width, so its text reads as large as the public demo's panel; in the column beside the summary it was drawn
+            at about half that size (#326 U23). Display only: the saved figure and its size are unchanged. */}
+        {mode==="statistics"?<div className={styles.resultGrid} data-wide={saved.plot.width_inches>2*saved.plot.height_inches||undefined} data-columns={(!!saved.result.estimates||saved.operation==="distribution"&&!!experiment)&&svgFiles.length>0?2:1}>
           <div>
             {recorded.length>1&&savedChips}
-            {mode==="statistics"&&saved.result.estimates&&<ResultSummaryCard estimates={saved.result.estimates} comparison={(saved.result.comparisons?.[0]??{}) as SavedComparison} metricLabel={resultMetricLabel(saved.result,saved.result.estimates.metric,stainName)} unit={unitLabel(saved.result.unit)} warnings={saved.result.warnings||[]} onEditExperiment={onEditExperiment} testable={testable}
+            {mode==="statistics"&&saved.result.estimates&&<ResultSummaryCard estimates={saved.result.estimates} comparison={(saved.result.comparisons?.[0]??{}) as SavedComparison} metricLabel={resultMetricLabel(saved.result,saved.result.estimates.metric,stainName)} unit={unitLabel(saved.result.unit)} warnings={saved.result.warnings||[]} onEditExperiment={onEditExperiment} untested={untestedReason(saved)} acquisition={acquisitionText(saved)}
           reported={showcaseDataset?.reported??null} missingImages={shownMissingImages}
           counts={breakdown(Array.isArray(saved.result.counts)?saved.result.counts as CountRow[]:[],saved.result.source_field_ledger??[],saved.result.spec?.selection?.source==="field-summary"?null:saved.target==="nuclei"||saved.target==="nucleoplasm"?"核":saved.target==="nucleoli"?"核小体":"領域",
             saved.result.compartment_missing?{rows:saved.result.compartment_missing.rows,perNucleus:saved.result.spec?.selection?.source==="compartment-summary"}:null)}
           missing={saved.result.compartment_missing??null}/>}
             {/* The discussion is a separate, AI-made (or demo example) frame under the computed result (AC-01). */}
             {/* The discussion belongs to the shown result, also a saved one (AC-06, AC-08). */}{mode==="statistics"&&saved.result.estimates&&<DiscussionPanel key={saved.job} adapter={adapter} job={saved.job} demo={demo} workspace={workspace}
-              summary={shownSummary(saved.result.estimates,(saved.result.comparisons?.[0]??{}) as SavedComparison,resultMetricLabel(saved.result,saved.result.estimates.metric,stainName),unitLabel(saved.result.unit),saved.result.warnings||[],saved.result.compartment_missing??null,testable)}/>}
-            {mode==="statistics"&&saved.operation==="distribution"&&experiment&&<RunMedians onEditExperiment={onEditExperiment} design={experiment} summary={saved.result.field_summary??[]} metricLabel={resultMetricLabel(saved.result,saved.result.metric||"",stainName)} unit={unitLabel(saved.result.unit)} reported={showcaseDataset?.reported??null} missing={saved.result.compartment_missing??null}/>}
+              summary={shownSummary(saved.result.estimates,(saved.result.comparisons?.[0]??{}) as SavedComparison,resultMetricLabel(saved.result,saved.result.estimates.metric,stainName),unitLabel(saved.result.unit),saved.result.warnings||[],saved.result.compartment_missing??null,untestedReason(saved))}/>}
+            {mode==="statistics"&&saved.operation==="distribution"&&experiment&&<RunMedians onEditExperiment={demo?onEditExperiment:undefined} asked={demo} design={experiment} fraction={savedFraction} summary={saved.result.field_summary??[]} metricLabel={resultMetricLabel(saved.result,saved.result.metric||"",stainName)} unit={unitLabel(saved.result.unit)} reported={showcaseDataset?.reported??null} missing={saved.result.compartment_missing??null}/>}
+            {!saved.result.estimates&&<AcquisitionFacts value={acquisitionText(saved)}/>}
             {/* Without a summary card the denominators still stand beside the result (Q-05). */}
             {mode==="statistics"&&saved.result.compartment_missing&&!saved.result.estimates&&!(saved.operation==="distribution"&&experiment)&&<><MissingLead summary={saved.result.compartment_missing}/><MissingNucleoli summary={saved.result.compartment_missing}/></>}
           </div>
@@ -699,11 +791,11 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
             {fieldCheck&&<details className={styles.fieldCheck}><summary>視野ごとの分布</summary><VectorFigure key={`${saved.figureJob}:fields`} alt="視野ごとの測定値と中央値" path={`/v1/jobs/${saved.figureJob}/files/fields.svg`}/></details>}</div>
         </div>:svgFiles.map(file=>mode==="figure"?<div key={`${saved.figureJob}:${file}`} className={styles.figureFrame} style={saved.figure.style?.width_mm?{maxWidth:`${Math.round(saved.figure.style.width_mm*8)}px`}:undefined}><EditableFigure path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`} onSelect={setPart} onSource={openPoint}/></div>:<VectorFigure key={`${saved.figureJob}:${file}`} widthMm={saved.figure.style?.width_mm} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`}/>)}
         {mode==="figure"&&saved.figure.source_files.includes("figure-legend.md")&&<FigureLegend key={saved.job} path={`/v1/jobs/${saved.figureJob}/files/figure-legend.md`} gaps={saved.figure.legend_gaps||[]} terms={initialSpec?.figure_presentation?.legend_terms??null}/>}
-        {pointSource?.job===saved.figureJob&&pointRows.length>0&&<section aria-label="選択した点の試料・視野"><strong>この点の元データ</strong><button onClick={()=>setPointSource(null)} aria-label="点の元データを閉じる">×</button><SavedTable rows={pointRows} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/></section>}
+        {pointSource?.job===saved.figureJob&&pointRows.length>0&&<section aria-label="選択した点の試料・視野"><strong>この点の元データ</strong><button onClick={()=>setPointSource(null)} aria-label="点の元データを閉じる">×</button><SavedTable rows={pointRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/></section>}
         {!svgFiles.length&&<p>この設定では図を表示できません。測定表と出力条件を確認してください。</p>}
         {mode==="statistics"&&tableRows&&(saved.result.estimates
-          ?<Folded summary="検定の詳細">{()=><SavedTable rows={tableRows} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>
-          :<SavedTable rows={tableRows} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>)}
+          ?<Folded summary="検定の詳細">{()=><SavedTable rows={tableRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>
+          :<SavedTable rows={tableRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>)}
         {mode==="statistics"&&saved.result.omnibus&&<p>全体検定 {String(saved.result.omnibus.method)} · p = {formatValue(saved.result.omnibus.p_value)}</p>}
         {/* With a result summary (it states n and its breakdown) the full count table is one click away;
             without one (associations, several groups, descriptions) it stays open, so n is always in view (S-03, S-07). */}
@@ -711,7 +803,7 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
           ?<Folded summary="数の内訳（観測・視野・実験回）">{()=><SavedTable rows={saved.result.counts as Record<string,unknown>[]} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>
           :<SavedTable rows={saved.result.counts as Record<string,unknown>[]} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>)}
         {!!saved.result.warnings?.length&&<details><summary>解析上の注意</summary><ul>{saved.result.warnings.map(value=><li key={value}>{comparisonWarnings[value]||commonWarnings[value]||descriptiveWarning(value)}</li>)}</ul></details>}
-        {!!saved.result.plot_data?.length&&<Folded summary="図の元データ">{()=><SavedTable rows={saved.result.plot_data!} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>}
+        {!!saved.result.plot_data?.length&&<Folded summary="図の元データ">{()=><SavedTable rows={saved.result.plot_data!} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>}
         <details><summary>元の視野{saved.historical?"（保存時の解析版）":""}</summary>{(saved.sources||[]).map(source=><button key={source.field} onClick={()=>onSource(source.field,undefined,saved.revision,saved.target,savedChannel,savedStructure)}>{items.find(item=>item.fieldId===source.field)?.label||source.label}</button>)}</details>
       </>:<p className={styles.empty}>計算した結果とグラフをここに表示します。</p>}
     </div>
@@ -719,6 +811,8 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
 }
 
 /** A figure at the proportions of its printed size: a 50 mm panel is not stretched to a page width (FU-05). */
+/** A size in millimetres as its field shows it, to 0.1 mm (7 in is 177.8, not 177.79999999999998); the size itself is kept. */
+const shownMm=(value:number)=>Math.round(value*10)/10;
 function VectorFigure({path,widthMm,alt="保存された解析結果のグラフ"}:{path:string;widthMm?:number;alt?:string}){const url=usePrivateImage(path);return url?<img className={styles.figure} style={widthMm?{maxWidth:`${Math.round(widthMm*6)}px`}:undefined} src={url} alt={alt}/>:<p role="status">図を読み込み中…</p>;}
 /** The paper's figure legend, drafted from the saved result (FL-03). Bracketed gaps are facts the workspace does not
  * record (FL-05); the researcher fills them here before copying. The draft is Markdown (a bold title); the box and
@@ -753,7 +847,11 @@ const leadingKeys=["field_id","pair","condition","experimental_unit","region_id"
 const observationKeys=["field_id","pair","condition","region_id","nucleus_id","value"];
 /** Saved versions and internal identifiers: kept with every row, read on request. */
 const recordKey=(key:string)=>key==="observation_id"||key==="region_set_id"||key.endsWith("_revision_id");
-function SavedTable({rows,fieldLabels,onSource}:{rows:Record<string,unknown>[];fieldLabels:Record<string,string>;onSource:(fieldId:string,regionId?:number)=>void}) {
+/** Columns holding a value of the compared metric, and those holding a difference of two values (GD-08). */
+const VALUE_KEYS=new Set(["value","mean","median","q1","q3","minimum","maximum"]),DIFFERENCE_KEYS=new Set(["estimate","ci_low","ci_high","standard_error"]);
+/** `fraction`: the rows hold a fraction metric, shown as percents and its differences in percentage points, as on the rest
+ * of the screen (#317 B8); the saved rows and CSV keep the fraction. */
+function SavedTable({rows,fieldLabels,onSource,fraction=false}:{rows:Record<string,unknown>[];fieldLabels:Record<string,string>;onSource:(fieldId:string,regionId?:number)=>void;fraction?:boolean}) {
   const all=[...new Set(rows.flatMap(row=>Object.keys(row)))];
   // Observation rows show where each value is and the value; their bookkeeping is folded with the identifiers.
   const observations=all.includes("observation_id"),folded=(key:string)=>recordKey(key)||observations&&!observationKeys.includes(key);
@@ -769,9 +867,13 @@ function SavedTable({rows,fieldLabels,onSource}:{rows:Record<string,unknown>[];f
     above_threshold:"しきい値より高い",at_or_below_threshold:"しきい値以下",nucleus_excluded:"除外した核",field_excluded:"除外した視野",
     channel_intensity_missing:"判定チャンネルの値なし",channel_threshold_missing:"しきい値を決定できない"};
   const statusKeys=new Set(["status","selection_status","channel_gate_status","channel_gate_reason"]);
-  const cell=(row:Record<string,unknown>,key:string,index:number)=>key==="field_id"&&typeof row[key]==="string"?<button style={{maxWidth:"14em",whiteSpace:"normal",overflowWrap:"anywhere"}} onClick={()=>onSource(row[key] as string,typeof row.region_id==="number"?row.region_id:undefined)}>{fieldLabels[row[key]]||`視野 ${index+1}`}</button>:statusKeys.has(key)&&typeof row[key]==="string"?statuses[row[key]]||row[key]:typeof row[key]==="boolean"?(row[key]?"はい":"いいえ"):row[key]!==null&&typeof row[key]==="object"?<span style={{whiteSpace:"normal",overflowWrap:"anywhere"}}>{JSON.stringify(row[key])}</span>:formatValue(row[key]);
+  const number=(row:Record<string,unknown>,key:string)=>{const value=row[key];if(typeof value!=="number")return null;
+    // A positive fraction is a fraction whatever is compared.
+    if(key==="positive_fraction"||fraction&&VALUE_KEYS.has(key))return metricText(value,true);
+    return fraction&&DIFFERENCE_KEYS.has(key)?metricText(value*100,true,{difference:true,signed:key==="estimate"}):null;};
+  const cell=(row:Record<string,unknown>,key:string,index:number)=>number(row,key)??(key==="field_id"&&typeof row[key]==="string"?<button style={{maxWidth:"14em",whiteSpace:"normal",overflowWrap:"anywhere"}} onClick={()=>onSource(row[key] as string,typeof row.region_id==="number"?row.region_id:undefined)}>{fieldLabels[row[key]]||`視野 ${index+1}`}</button>:statusKeys.has(key)&&typeof row[key]==="string"?statuses[row[key]]||row[key]:typeof row[key]==="boolean"?(row[key]?"はい":"いいえ"):row[key]!==null&&typeof row[key]==="object"?<span style={{whiteSpace:"normal",overflowWrap:"anywhere"}}>{JSON.stringify(row[key])}</span>:formatValue(row[key]));
   // On an observation row `excluded` is that region's flag, not a count.
-  const head=(key:string)=><th key={key} scope="col" className={key==="field_id"?styles.stickyColumn:undefined} style={{whiteSpace:"normal",overflowWrap:"anywhere",maxWidth:"8em"}}>{observations&&key==="excluded"?"除外":names[key]||key}</th>;
+  const head=(key:string)=><th key={key} scope="col" className={key==="field_id"?styles.stickyColumn:undefined} style={{whiteSpace:"normal",overflowWrap:"anywhere",maxWidth:"8em"}}>{observations&&key==="excluded"?"除外":names[key]||key}{fraction&&DIFFERENCE_KEYS.has(key)?"（ポイント）":""}</th>;
   const body=(columns:string[])=><tbody>{rows.map((row,index)=><tr key={index}>{columns.map(key=><td key={key} className={key==="field_id"?styles.stickyColumn:undefined}>{cell(row,key,index)}</td>)}</tr>)}</tbody>;
   const fieldColumn=all.includes("field_id")?["field_id"]:[];
   return <><div className={styles.tableScroll} tabIndex={0}><table><thead><tr>{keys.map(head)}</tr></thead>{body(keys)}</table></div>
@@ -787,27 +889,25 @@ function Folded({summary,className,children}:{summary:string;className?:string;c
 
 /** A distribution of a two-group design read by run: each saved field median in its run and group.
  * No value is combined and nothing is tested, so it stays available before independence is confirmed. */
-function RunMedians({design,summary,metricLabel,unit,reported,missing,onEditExperiment}:{design:ExperimentDesign;summary:Array<Record<string,unknown>>;metricLabel:string;unit:string;reported:ShowcaseDataset["reported"];missing:MissingSummary|null;onEditExperiment?:()=>void}){
+function RunMedians({design,summary,metricLabel,unit,reported,missing,onEditExperiment,asked,fraction=false}:{/** The recorded demo names the unconfirmed independence, as recorded. */asked:boolean;design:ExperimentDesign;summary:Array<Record<string,unknown>>;metricLabel:string;unit:string;reported:ShowcaseDataset["reported"];missing:MissingSummary|null;onEditExperiment?:()=>void;fraction?:boolean}){
   const table=runTable(design,summary);
   if(!table)return missing?<><MissingLead summary={missing}/><MissingNucleoli summary={missing}/></>:null;
   // The same layout as a comparison (RS-08): a heading, the values, and the basis line that states the premise once.
   const unresolved=missing?missing.rows.reduce((sum,row)=>sum+row.missing,0):0,nuclei=missing?missing.rows.reduce((sum,row)=>sum+row.nuclei,0):0;
   const basis:ResultBasis={label:tidy([design.independence_confirmed?"分布":"記述統計",`n = ${table.runs.length} 回`,missing&&unresolved?`核小体を確定できない核 ${unresolved} / ${nuclei} は欠測`:""].filter(Boolean).join(" · ")),
-    reason:design.independence_confirmed?null:"実験回の独立性が未確認のため、検定と信頼区間は算出していません。",
+    reason:!asked||design.independence_confirmed?null:"実験回の独立性が未確認のため、検定と信頼区間は算出していません。",
     action:design.independence_confirmed?null:"experiment"};
   return <section className={styles.summary} aria-label="実験回と群ごとの値">
     <h3 className={styles.headline}>{tidy(`${metricLabel}：視野ごとの中央値${unit?`（${unit}）`:""}`)}</h3>
     <ResultBasisLine basis={basis} onEditExperiment={onEditExperiment}/>
     {missing?.warnings.map(warning=><p key={String(warning.run)} role="status" className={styles.missingWarning}>{warning.run?`実験回 ${warning.run} で、`:""}群の間の欠測の割合が {formatNumber(warning.difference_points)} ポイント違います（基準 {missing.warning_points} ポイント）。処理に関わる選別の偏りが残っている可能性があります。</p>)}
     <table><thead><tr><th scope="col">実験回</th>{table.groups.map(group=><th key={group.id} scope="col">{group.label}{group.id===design.control_group_id?"（対照）":""}</th>)}</tr></thead>
-      <tbody>{table.runs.map(run=><tr key={run.id}><th scope="row">{run.label}</th>{run.cells.map((cell,index)=><td key={table.groups[index].id}>{cell.length?cell.map(value=>formatValue(value)).join("、"):"—"}</td>)}</tr>)}</tbody></table>
+      <tbody>{table.runs.map(run=><tr key={run.id}><th scope="row">{run.label}</th>{run.cells.map((cell,index)=><td key={table.groups[index].id}>{cell.length?cell.map(value=>metricText(value,fraction)).join("、"):"—"}</td>)}</tr>)}</tbody></table>
     {missing&&<details><summary>核小体を確定できない核の内訳</summary><MissingNucleoli summary={missing}/></details>}
     {reported&&<ReportedSource reported={reported}/>}
   </section>;
 }
 
-/** A run table value as the sentence writes it; differences carry their sign. */
-const runValue=(value:number|null|undefined,signed=false)=>value==null?"—":`${value<0?"−":signed&&value>0?"+":""}${formatNumber(Math.abs(value))}`;
 
 /** What the image source reports and how this demo measures, read after the result and folded (N-06). */
 function ReportedSource({reported}:{reported:NonNullable<ShowcaseDataset["reported"]>}){
@@ -828,14 +928,21 @@ const EXPLORATORY_WARNING="channel_gate_exploratory_threshold_without_negative_c
 /** The comparison as a heading, up to four points and one basis line (RS-01–RS-07); the premises are stated once,
  * in the basis line (NT-01, NT-02). Every number is the saved result's. */
 /** The summary of a saved comparison as the card shows it; the discussion is sent the same heading and points. */
-export function shownSummary(estimates:ComparisonEstimates,comparison:SavedComparison,metricLabel:string,unit:string,warnings:string[],missing:MissingSummary|null,testable=false){
+export function shownSummary(estimates:ComparisonEstimates,comparison:SavedComparison,metricLabel:string,unit:string,warnings:string[],missing:MissingSummary|null,untested:Untested=null){
   const unresolved=missing?missing.rows.reduce((sum,row)=>sum+row.missing,0):0,nuclei=missing?missing.rows.reduce((sum,row)=>sum+row.nuclei,0):0;
   return summarize(estimates,comparison,metricLabel,unit,{exploratory:warnings.includes(EXPLORATORY_WARNING),
-    missing:missing&&unresolved?`核小体を確定できない核 ${unresolved} / ${nuclei} は欠測`:null,testable});
+    missing:missing&&unresolved?`核小体を確定できない核 ${unresolved} / ${nuclei} は欠測`:null,untested});
 }
 
-function ResultSummaryCard({estimates,comparison,metricLabel,unit,warnings,counts,reported,missing,missingImages=[],onEditExperiment,testable=false}:{estimates:ComparisonEstimates;comparison:SavedComparison;metricLabel:string;unit:string;warnings:string[];counts:ReturnType<typeof breakdown>;reported:ShowcaseDataset["reported"];missing:MissingSummary|null;missingImages?:MissingImages[];onEditExperiment?:()=>void;testable?:boolean}){
-  const summary=shownSummary(estimates,comparison,metricLabel,unit,warnings,missing,testable);
+type Untested="withheld"|"shared"|"unknown"|"not_stated"|null;
+/** What the files record about the images of a result without a summary card (genellect/cytellect#337). */
+function AcquisitionFacts({value}:{value:{alerts:string[];note:string}}){
+  return <>{value.alerts.map(text=><p key={text} role="status" className={styles.acquisitionAlert}>{text}</p>)}{value.note&&<p className={styles.acquisitionNote}>{value.note}</p>}</>;
+}
+function ResultSummaryCard({estimates,comparison,metricLabel,unit,warnings,counts,reported,missing,missingImages=[],onEditExperiment,untested=null,acquisition}:{estimates:ComparisonEstimates;comparison:SavedComparison;metricLabel:string;unit:string;warnings:string[];counts:ReturnType<typeof breakdown>;reported:ShowcaseDataset["reported"];missing:MissingSummary|null;missingImages?:MissingImages[];onEditExperiment?:()=>void;untested?:Untested;acquisition:{alerts:string[];note:string}}){
+  const summary=shownSummary(estimates,comparison,metricLabel,unit,warnings,missing,untested);
+  // Unit values of a fraction read as percents; its saved differences are already in percentage points (GD-08).
+  const fraction=estimates.scale==="fraction";
   const cautions=[...summary.cautions,...warnings.filter(code=>READ_WARNINGS.has(code)).map(code=>comparisonWarnings[code]||commonWarnings[code]).filter((value):value is string=>!!value)];
   // The demo says what the measured value means, for visitors who are not biologists (DM-11).
   const hint=useShowcaseUi().enabled?METRIC_HINTS[estimates.metric]:undefined;
@@ -843,12 +950,14 @@ function ResultSummaryCard({estimates,comparison,metricLabel,unit,warnings,count
     <h3 className={styles.headline}>{summary.heading}</h3>
     {hint&&<p className={styles.hint} data-term-hint>{hint}</p>}
     {summary.points.length>0&&<ul className={styles.points}>{summary.points.map(value=><li key={value}>{value}</li>)}</ul>}
+    {acquisition.alerts.map(value=><p key={value} role="status" className={styles.acquisitionAlert}>{value}</p>)}
     <ResultBasisLine basis={summary.basis} onEditExperiment={onEditExperiment}/>
     {missing?.warnings.map(warning=><p key={String(warning.run)} role="status" className={styles.missingWarning}>{warning.run?`実験回 ${warning.run} で、`:""}群の間の欠測の割合が {formatNumber(warning.difference_points)} ポイント違います（基準 {missing.warning_points} ポイント）。処理に関わる選別の偏りが残っている可能性があります。</p>)}
     {cautions.length>0&&<ul className={styles.cautions}>{cautions.map(value=><li key={value}>{value}</li>)}</ul>}
     {/* With few runs the run values carry the result, so they are shown open (S-07). */}
     {estimates.runs.length>0&&<details open={estimates.runs.length<5}><summary>実験回ごとの値</summary><table><thead><tr><th>実験回</th><th>{estimates.control}</th><th>{estimates.treatment}</th><th>差（{estimates.treatment} − {estimates.control}）{estimates.scale==="fraction"?" / ポイント":""}</th></tr></thead>
-      <tbody>{estimates.runs.map(run=><tr key={run.pair}><th>{run.pair}</th><td>{runValue(run.control)}</td><td>{runValue(run.treatment)}</td><td>{runValue(run.difference,true)}</td></tr>)}</tbody></table></details>}
+      <tbody>{estimates.runs.map(run=><tr key={run.pair}><th>{run.pair}</th><td>{metricText(run.control,fraction)}</td><td>{metricText(run.treatment,fraction)}</td><td>{metricText(run.difference,fraction,{difference:true,signed:true})}</td></tr>)}</tbody></table></details>}
+    {acquisition.note&&<p className={styles.acquisitionNote}>{acquisition.note}</p>}
     <details><summary>n の内訳と除外</summary><ul>{counts.groups.map(value=><li key={value}>{value}</li>)}</ul>
       <p>{counts.exclusions.length?"除外・欠測（実験回ごと）":missingImages.length?"除外：なし":"除外・欠測：なし"}</p>{counts.exclusions.length>0&&<ul>{counts.exclusions.map(value=><li key={value}>{value}</li>)}</ul>}
       {missingImages.length>0&&<><p>未登録の画像：{missingImages.reduce((sum,value)=>sum+value.count,0)} 件</p><ul aria-label="未登録の画像">{missingImages.map(value=><li key={`${value.group}:${value.run}:${value.reason}`}>{value.group}{value.run?` · ${value.run}`:""}：{value.count} 件 · {value.reason}</li>)}</ul></>}

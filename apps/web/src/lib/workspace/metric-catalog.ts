@@ -16,6 +16,8 @@ export interface MetricChoice {
   channel: boolean;
   /** Needs a confirmed pixel size (µm², per mm²); without it the metric cannot be chosen (M-02). */
   calibrated?: boolean;
+  /** The definition as the public demo was recorded and approved with (its screens do not change by themselves). */
+  demoDefinition?: string;
 }
 export interface MetricQuestion {question: string; metrics: MetricChoice[]}
 
@@ -24,13 +26,15 @@ export const METRIC_QUESTIONS: MetricQuestion[] = [
     {id: "area_px", label: "面積（px²）", channel: false,
       definition: "選んだ領域（核・核小体など）ごとの面積（画素数）。視野の中央値 → 試料 → 実験回の順にまとめます。核の面積の低下は形態の所見で、細胞死の確定ではありません。"},
     {id: "area_um2", label: "面積（µm²）", channel: false, calibrated: true,
-      definition: "画素数 × 確認した画素の大きさ（µm²）。画素の大きさが登録された視野だけで使えます。"},
+      definition: "画素数 × 画素の大きさ（µm²）。画素の大きさが分かる視野だけで使えます。",
+      demoDefinition: "画素数 × 確認した画素の大きさ（µm²）。画素の大きさが登録された視野だけで使えます。"},
   ]},
   {question: "数の増減", metrics: [
     {id: "nucleus_count", label: "視野あたりの核数", target: "nuclei", channel: false,
       definition: "採用した核の数。画像の端にかかる核を含みます。画像に写った核の数であり、細胞数・生存率・増殖率そのものではありません。視野の選び方と播種の密度に左右されます。"},
     {id: "nucleus_density_per_mm2", label: "核の密度（mm² あたり）", target: "nuclei", channel: false, calibrated: true,
-      definition: "視野あたりの核数 ÷ 撮影した視野の面積（mm²）。画素の大きさが確認された視野だけで計算します。"},
+      definition: "視野あたりの核数 ÷ 撮影した視野の面積（mm²）。画素の大きさが分かる視野だけで計算します。",
+      demoDefinition: "視野あたりの核数 ÷ 撮影した視野の面積（mm²）。画素の大きさが確認された視野だけで計算します。"},
   ]},
   {question: "量（輝度）の変化", metrics: [
     {id: "mean", label: "平均輝度", channel: true, definition: "選んだ領域の中で、選んだ染色の画素値を平均した値（原値）。"},
@@ -49,9 +53,12 @@ export const METRIC_QUESTIONS: MetricQuestion[] = [
     {id: "nucleolar_area_px", label: "核小体の総面積（px²）", target: "nucleoplasm", structure: "nucleoli", channel: false,
       definition: "採用した核小体がある核ごとの、核小体の総面積（px²）。候補がない核は 0 ではなく欠測です。核小体を決めた染色と方法は解析の記録に残ります。"},
     {id: "nucleolar_area_um2", label: "核小体の総面積（µm²）", target: "nucleoplasm", structure: "nucleoli", channel: false, calibrated: true,
-      definition: "核小体の総面積（px²）× 確認した画素の大きさ。画素の大きさが登録された視野だけで使えます。"},
+      definition: "核小体の総面積（px²）× 画素の大きさ。画素の大きさが分かる視野だけで使えます。",
+      demoDefinition: "核小体の総面積（px²）× 確認した画素の大きさ。画素の大きさが登録された視野だけで使えます。"},
     {id: "nucleolar_eccentricity", label: "核小体の離心率", target: "nucleoplasm", structure: "nucleoli", channel: false,
       definition: "核ごとの、核小体の離心率（0 = 円、1 に近いほど細長い）を面積で重みづけた平均。1 画素の核小体は測りません。比較では差で示します。"},
+    {id: "nucleolar_circularity", label: "核小体の円形度", target: "nucleoplasm", structure: "nucleoli", channel: false,
+      definition: "核ごとの、核小体の円形度（面積と輪郭の長さで決める丸さ。1 = 円、小さいほど細長いか輪郭が複雑）を面積で重みづけた平均。輪郭はなめらかにして長さを測ります。64 px 未満の核小体は形を測れないため含めず、すべてが小さい核は欠測です。比較では差で示します。"},
     {id: "nucleolar_count", label: "核小体数", target: "nucleoplasm", structure: "nucleoli", channel: false,
       definition: "採用した核小体がある核ごとの、核小体の数。候補がない核は 0 ではなく欠測として扱います。"},
     {id: "nucleolar_area_fraction", label: "核小体面積割合", target: "nucleoplasm", structure: "nucleoli", channel: false,
@@ -66,6 +73,8 @@ export const METRIC_QUESTIONS: MetricQuestion[] = [
       definition: "核ごとの、長軸 ÷ 短軸（1 = 円）。画素の広がり（二次モーメント）で決めます。96 px 未満の核と画像の端にかかる核は測りません。"},
     {id: "eccentricity", label: "核の離心率", target: "nuclei", channel: false,
       definition: "核ごとの離心率（0 = 円、1 に近いほど細長い）。96 px 未満の核と画像の端にかかる核は測りません。比較では差で示します。"},
+    {id: "circularity", label: "核の円形度", target: "nuclei", channel: false,
+      definition: "核ごとの円形度（面積と輪郭の長さで決める丸さ。1 = 円、小さいほど細長いか輪郭が複雑）。輪郭はなめらかにして長さを測ります。96 px 未満の核と画像の端にかかる核は測りません。比較では差で示します。"},
   ]},
   {question: "核小体と核質への分配", metrics: [
     {id: "log2_nucleoplasm_over_nucleolus", label: "核質／核小体 log₂ 比", target: "nucleoplasm", channel: true,
@@ -104,14 +113,14 @@ const intensities: SubjectMetric[] = [
 ];
 export const SUBJECT_METRICS: Record<MetricSubject, SubjectGroup[]> = {
   nuclei: [
-    {unit: "nucleus", metrics: [area, ...intensities, one("ソリディティ", "solidity"), one("長短軸比", "axis_ratio"), one("離心率", "eccentricity")]},
+    {unit: "nucleus", metrics: [area, ...intensities, one("ソリディティ", "solidity"), one("長短軸比", "axis_ratio"), one("離心率", "eccentricity"), one("円形度", "circularity")]},
     {unit: "field", metrics: [one("数", "nucleus_count"), one("密度（mm² あたり）", "nucleus_density_per_mm2"), one("陽性核数", "positive_count"), one("陽性率", "positive_fraction")]},
   ],
   nucleoli: [
     {unit: "nucleolus", metrics: [area, ...intensities]},
     {unit: "nucleus", metrics: [one("数", "nucleolar_count"),
       {label: "総面積", variants: [{id: "nucleolar_area_px", label: "px²"}, {id: "nucleolar_area_um2", label: "µm²"}]},
-      one("面積割合", "nucleolar_area_fraction"), one("離心率", "nucleolar_eccentricity"), one("最大の核小体の割合", "largest_nucleolus_fraction")]},
+      one("面積割合", "nucleolar_area_fraction"), one("離心率", "nucleolar_eccentricity"), one("円形度", "nucleolar_circularity"), one("最大の核小体の割合", "largest_nucleolus_fraction")]},
   ],
   nucleoplasm: [
     {unit: "nucleus", metrics: [area, ...intensities, one("核質／核小体 log₂ 比", "log2_nucleoplasm_over_nucleolus")]},
