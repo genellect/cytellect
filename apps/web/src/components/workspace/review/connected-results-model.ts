@@ -135,6 +135,15 @@ export function resultRequest(design: ResultDesign, fields: Record<string, Metad
   return request;
 }
 
+/** The size in mm a figure is drawn at while none is chosen: a page of distributions, or one publication figure. */
+export const pageSize = (page: string) => page === "distribution" ? {width:183,height:100} : {width:89,height:60};
+/** The size chosen for a saved figure, or null when it was drawn at a page's own size: that size belongs to its kind of
+ * figure, so a comparison calculated after a distribution is not drawn as wide as the page (its text would shrink). */
+export function chosenSize(plot: {width_inches:number;height_inches:number}): {width:number|null;height:number|null} {
+  const width = plot.width_inches * 25.4, height = plot.height_inches * 25.4;
+  return ["distribution", "comparison"].some(page => Math.abs(pageSize(page).width - width) < .05 && Math.abs(pageSize(page).height - height) < .05)
+    ? {width:null,height:null} : {width,height};
+}
 export function checkedPlot(width:number,height:number,fontSize:number,xLabel:string,yLabel:string,yMin:string,yMax:string): RenderPlot {
   const min=yMin.trim()?Number(yMin):undefined, max=yMax.trim()?Number(yMax):undefined;
   if (![width,height,fontSize].every(Number.isFinite) || width<30 || width>406.4 || height<25.4 || height>170 || fontSize<5 || fontSize>24

@@ -505,7 +505,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // Going on with the outlines on screen adopts them (genellect/cytellect#337): for two groups the comparison opens with
   // them, on the nuclear area unless a measure was chosen (every image has it, whatever its brightness).
   const comparing=!demo&&experiment?.layout==="pair";
-  function compareAdopted(of:ReviewTarget){if(mode==="statistics")return;if(!explicitMetric.current&&of==="nuclei")setMetric(calibrated?"area_um2":"area_px");setCompareRequest(Date.now());changeMode("statistics");}
+  function compareAdopted(of:ReviewTarget){if(!explicitMetric.current&&of==="nuclei")setMetric(calibrated?"area_um2":"area_px");setCompareRequest(Date.now());if(mode!=="statistics")changeMode("statistics");}
   const adoptionAction=(of:ReviewTarget)=>(kind:AdoptionAction)=>{const value=r.adoption(of);if(!value)return;
     if(kind==="adopt")void act(async()=>{await r.acceptRun(of);if(comparing)compareAdopted(of);});else if(kind==="rerun")void act(()=>r.rerun(of));
     else{changeMode("image");setSelected(value.blocking[0]);setTarget(of);if(kind==="background")dispatchPanel("settings");}};

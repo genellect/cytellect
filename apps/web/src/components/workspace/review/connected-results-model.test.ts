@@ -1,6 +1,6 @@
 import {descriptiveSupported} from "../../../lib/workspace/comparison-adapter";
 import {describe,it,expect} from "vitest";
-import {associationAxes,associationSupported,checkedPlot,exploratoryPositivity,saturatedGroups,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign} from "./connected-results-model";
+import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,saturatedGroups,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign} from "./connected-results-model";
 
 const design:ResultDesign={operation:"comparison",metric:"mean",channel:"gfp",regionSet:"nuclei",paired:false,rank:false,unit:"independent cultures",pairing:"",independence:true,acquisition:true,sampling:true,missingness:true,contrasts:[["A","B"]],xMetric:"area_px",xChannel:null};
 const fields={f1:{...emptyMetadata,condition:"A",sample:"s1",experimental_unit:"u1",acquisition_date:"day1"},f2:{...emptyMetadata,condition:"B",sample:"s2",experimental_unit:"u2",acquisition_date:"day1"}};
@@ -202,5 +202,13 @@ describe("saved mask-correction counts",()=>{
     expect(withMaskCorrections(rows,{fields:[{...edited,deleted_regions:0}]})[0]).toMatchObject({manual_edits:"なし"});
     expect(withMaskCorrections(rows,{fields:[{...edited,deleted_regions:2,merged_regions:3}]})[0]).toMatchObject({manual_edits:"最初 350 · 削除 2 · 結合 3"});
     expect(withMaskCorrections(rows,undefined)).toBe(rows);
+  });
+});
+
+describe("the size of the next figure",()=>{
+  it("does not pass a page's own size on to another kind of figure, and keeps a chosen one",()=>{
+    const size=(width:number,height:number)=>chosenSize({width_inches:width/25.4,height_inches:height/25.4});
+    expect(size(183,100)).toEqual({width:null,height:null});expect(size(89,60)).toEqual({width:null,height:null});
+    expect(size(183,60).width).toBeCloseTo(183);expect(size(120,80).height).toBeCloseTo(80);
   });
 });
