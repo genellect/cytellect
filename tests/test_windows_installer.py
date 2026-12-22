@@ -628,6 +628,56 @@ def test_preflight_measures_this_pc_without_changes(tmp_path):
     assert huge.returncode == 10 and values["code"] == "disk_insufficient" and not target.exists()
 
 
+FAILED_SETUP = r'''
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. $env:CYTELLECT_TEST_HELPERS
+$Installer = $env:CYTELLECT_TEST_INSTALLER
+$code = Invoke-Installer $env:CYTELLECT_TEST_ROOT
+Write-Host ('returned ' + ($code.GetType().Name) + ' ' + $code)
+'''
+
+
+@powershell
+@pytest.mark.parametrize("record, expected", [
+    ({"phase": "check_analysis", "error_code": "fiji_timeout", "started_utc": "2999-01-01T00:00:00.0000000Z",
+      "process": {"exit_code": 1, "elapsed_seconds": 61.25, "error_code": "fiji_timeout"},
+      "storage_error_code": None, "cleanup": {"error_code": None},
+      "phase_times": [{"phase": "install_fiji", "seconds": 3.5}, {"phase": "check_analysis", "seconds": 61.3}],
+      "analysis_check": {"attempts": [{"number": 1, "status": "failed", "elapsed_seconds": 60, "error_code": "fiji_timeout"}]}},
+     ["setup stopped at check_analysis with fiji_timeout", "setup process: exit 1 after 61.25 s, fiji_timeout",
+      "setup storage: -, cleanup -", "setup phases: install_fiji 3.5 s, check_analysis 61.3 s",
+      "setup analysis check 1: failed after 60 s, fiji_timeout"]),
+    # Only fixed codes and numbers reach the public log, and a record without the optional parts is still told.
+    ({"phase": "copy_files", "error_code": r"C:\Users\someone\private.tif", "started_utc": "2999-01-01T00:00:00.0000000Z"},
+     ["setup stopped at copy_files with other", "setup process: exit - after - s, -", "setup storage: -, cleanup -", "setup phases: "]),
+    ({"phase": "complete", "error_code": None, "started_utc": "2020-01-01T00:00:00.0000000Z"},
+     ["setup record: none of this run (the last one is of an earlier setup)"]),
+    ("{", ["setup record: unreadable"]),
+    (None, ["setup record: none (setup did not start)"]),
+], ids=["failed-check", "private-text", "earlier-setup", "broken", "missing"])
+def test_a_failed_installer_run_says_where_setup_stopped(tmp_path, record, expected):
+    root = tmp_path / "installed"
+    (root / "logs").mkdir(parents=True)
+    if record is not None:
+        (root / "logs/setup-latest.json").write_text(record if isinstance(record, str) else json.dumps(record), encoding="utf-8")
+    installer = tmp_path / "setup.cmd"
+    installer.write_text("@exit /b 20\r\n", encoding="ascii")
+    script = tmp_path / "run.ps1"
+    script.write_text(FAILED_SETUP, encoding="utf-8-sig")
+    result = subprocess.run([str(SHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                            env={**os.environ, "CYTELLECT_TEST_HELPERS": str(ROOT / "packaging/windows/installer-helpers.ps1"),
+                                 "CYTELLECT_TEST_INSTALLER": str(installer), "CYTELLECT_TEST_ROOT": str(root)},
+                            capture_output=True, text=True, check=False, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("installer exit 20 after ")
+    assert lines[1:-1] == expected
+    # The callers compare the return value with 0: the report must not join it.
+    assert lines[-1] == "returned Int32 20"
+    assert "private" not in result.stdout
+
+
 def offline_fixture(source: Path, offline: Path) -> dict:
     data = b"bundled public artifact\n"
     wheel = b"bundled wheel\n"
