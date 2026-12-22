@@ -439,6 +439,51 @@ test("an answer's kind of request only chooses the actions: a question shows cho
   expect(fixture.unexpected).toEqual([]);
 });
 
+test("a run request applied before any statistics were saved keeps the page and starts its run (#338)",async({context,page})=>{
+  await context.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const pageErrors:string[]=[],runs:Array<{target:string}>=[];page.on("pageerror",error=>pageErrors.push(error.message));
+  const headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true",
+    "Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,PATCH,OPTIONS"});
+  // The saved design holds groups and runs but no statistics, as right after the first images are added.
+  const fixture=await imageWorkspace(context,page,{pair:true});
+  let stored:{version:number;spec:unknown}|null=null;
+  await page.route("**/v1/workspaces/w/analysis-spec",async route=>{
+    // The API answers with its defaults for what the statistics leave out.
+    if(route.request().method()==="PUT"){const spec=route.request().postDataJSON().spec;
+      stored={version:(stored?.version??1)+1,spec:{...spec,statistics:{design:"independent",unit_definition:"",pairing_basis:"",comparisons:[],field_metadata:{},...spec.statistics}}};}
+    if(!stored||route.request().method()==="OPTIONS")return route.fallback();
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify(stored)});
+  });
+  const reply="NPM1 の領域を核小体として、全視野の面積割合を比べる。";
+  const draft={channels:[],metrics:[{metric:"nucleolar_area_fraction",channel:null,region:"nucleoplasm"}],statistics:{kind:"comparison",test:"paired-t",omnibus:null,association:null},figures:[],missing_information:[],reference_ids:[],
+    recipe:"nuclear-intensity",rationale:reply,intent:"run",scope:"all",answer:reply,
+    processing:{version:"1.0.0",nuclei:{channel:"ch1",detection_max_side_px:null,detector:{engine:"fiji-stardist-2d",model:"Versatile (fluorescent nuclei)",probability:.5,nms:.3,percentile_low:1,percentile_high:99.8}},nucleoli:{channel:"ch2",detector:{engine:"cytellect-nucleolar-v2",protocol_version:"2.1.0",source:"marker",smoothing_sigma_px:.7,rim_exclusion_px:4,relative_threshold:.7,marker_fraction:.4,background_radius_px:20,minimum_area_px:7,maximum_area_px:null,minimum_solidity:.5}},signal:null}};
+  const message={id:"m1",field_id:"f1",created:1,text:"核小体の面積割合を比べて",state:"answered",reply,applicable:true,reasons:[],stage:null,effect:"none"};
+  await page.route("**/v1/workspaces/w/assistant-messages**",async route=>{
+    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:headers()});
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify(route.request().method()==="GET"?{messages:[]}:{...message,effect:"run"})});
+  });
+  await page.route("**/v1/workspaces/w/proposal-drafts",async route=>{
+    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:headers()});
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify({proposal:{draft,needs_confirmation:[]},
+      channels:[{token:"ch1",channel_id:"c1",label:"DAPI"},{token:"ch2",channel_id:"c2",label:"NPM1"}],message,fields:[{token:"f1",field_id:"f1"},{token:"f2",field_id:"f2"}]})});
+  });
+  await page.route("**/v1/workspaces/w/runs",async route=>{
+    if(route.request().method()!=="POST")return route.fallback();
+    runs.push(route.request().postDataJSON());await route.fulfill({status:409,headers:headers(),contentType:"application/json",body:JSON.stringify({detail:"analysis_spec_changed"})});
+  });
+  await page.goto("/workspace?id=w");
+  await page.getByRole("textbox",{name:"AIへの指示"}).fill("核小体の面積割合を比べて");await page.getByRole("button",{name:"AIへ送信",exact:true}).click();
+  await page.getByRole("list",{name:"AI との会話"}).getByRole("button",{name:"適用して実行",exact:true}).click();
+  await expect.poll(()=>runs.length).toBe(1);
+  await expect(page.getByRole("navigation",{name:"作業の切替"})).toBeVisible();
+  // The comparison still pairs the runs of the design: the answer named the method alone.
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();
+  await expect(page.getByRole("region",{name:"測定結果の統計解析"}).getByRole("combobox",{name:"対応",exact:true})).toHaveValue("paired");
+  expect(pageErrors).toEqual([]);
+  expect(fixture.unexpected).toEqual([]);
+});
+
 test("a resend from a browser that has not confirmed the scope asks what is sent before it sends (requirement L03)",async({context,page})=>{
   const requests:Array<{goal:string;message_id?:string}>=[];
   const headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true",

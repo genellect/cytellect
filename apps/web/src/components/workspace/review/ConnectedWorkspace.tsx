@@ -213,7 +213,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // stain the nuclei are found with, whose brightness is seldom the question (#326). The researcher's choice stands.
   const resultChannel=demo||channelId||markerChannel?actualChannel:field?.channels.find(value=>value.id!==field.nuclearChannelId&&value.role!=="nuclear"&&value.role!=="unused")?.id??actualChannel;
   const historicResult=historical?.target===target&&historical.result.field===field?.id?historical.result:undefined;
-  const candidate=field&&!historicResult?r.candidateResult(field.id,target):undefined;
+  const candidate=field&&!historicResult?r.shownCandidate(field.id,target):undefined;
   const result=historicResult||candidate||(field?r.currentResult(field.id,target):undefined);
   const rows=result?.rows.filter(value=>value.channel_id===actualChannel)||[];
   // Nuclei of the shown field (the demo answers its tables from the recording).
@@ -229,7 +229,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const nucleusRequest=!!requested&&nucleusMeasure(requested)&&(target==="nuclei"||target==="nucleoplasm"||nucleolarRequest)&&!historical;
   // Such a measure is measured with the nucleoplasm, which its nuclei and nucleoli come with.
   const runTarget:ReviewTarget=nucleolarRequest?"nucleoplasm":target;
-  const nucleiOf=(id:string)=>(r.candidateResult(id,"nuclei")??r.currentResult(id,"nuclei"))?.masks.regions??[];
+  const nucleiOf=(id:string)=>(r.shownCandidate(id,"nuclei")??r.currentResult(id,"nuclei"))?.masks.regions??[];
   const nucleoliOf=(id:string)=>(r.candidateResult(id,"nucleoli")??r.currentResult(id,"nucleoli"))?.masks.regions??[];
   /** The nucleus chosen while the image shows nucleoli (its row, its value): the one around the chosen nucleolus, or
    * one without nucleoli, which has no region to choose. */
@@ -241,7 +241,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   /** The nuclei and nucleoli a field's nucleus table is read from: the candidates when the field has them. The demo
    * answers only the tables its recording read, those of the adopted results. */
   function tableRevisions(id:string){
-    const candidateNuclei=demo?undefined:r.candidateResult(id,"nuclei"),nuclei=candidateNuclei??r.currentResult(id,"nuclei");
+    const candidateNuclei=demo?undefined:r.shownCandidate(id,"nuclei"),nuclei=candidateNuclei??r.currentResult(id,"nuclei");
     if(!nuclei)return undefined;
     const nucleoli=(demo?undefined:r.candidateResult(id,"nucleoli"))??(candidateNuclei?undefined:r.currentResult(id,"nucleoli"));
     return {nuclearRevision:nuclei.revision,nucleolarRevision:nucleoli?.revision,adoption:adoptionOf(id,nuclei.revision,nucleoli?.revision)};
@@ -1099,7 +1099,7 @@ function ImageStage({planes,target,fieldId,region,rows,rowsField,onRegion,onSele
     {planes.map((plane,index)=>{
       const savedView=historical?.target===target&&historical.result.field===plane.field.id?historical:undefined,old=savedView?.result;
       const nucleus=savedView?.context?.find(outline=>outline.id===savedView.nucleus);
-      const candidate=old?undefined:r.candidateResult(plane.field.id,target),value=old||candidate||r.currentResult(plane.field.id,target),tile=layout.tiles[index];
+      const candidate=old?undefined:r.shownCandidate(plane.field.id,target),value=old||candidate||r.currentResult(plane.field.id,target),tile=layout.tiles[index];
       const editable=single&&!!value&&!old&&!candidate&&target!=="nucleoplasm";
       return <div className={styles.tile} key={plane.key} style={{width:tile.width,height:tile.height}}>
         {!single&&<div className={styles.tileCaption}>{plane.field.label} · {plane.channel.stain||plane.channel.id}</div>}
@@ -1118,9 +1118,9 @@ function ImageStage({planes,target,fieldId,region,rows,rowsField,onRegion,onSele
           outlineTone={target==="nuclei"||target==="cell"?"nuclear":"marker"}
           layers={single&&composite?compositeLayers(plane.field,overlay):undefined}
           values={(()=>{const values=requested?.values(plane.field.id);return values&&requested?{label:requested.label,text:(id:number)=>values.get(id)?.text,excluded:(id:number)=>!!values.get(id)?.excluded,every:!demo}:undefined;})()}
-          anchors={requested?.nucleus&&target!=="nuclei"?(r.candidateResult(plane.field.id,"nuclei")??r.currentResult(plane.field.id,"nuclei"))?.masks.regions:undefined}
+          anchors={requested?.nucleus&&target!=="nuclei"?(r.shownCandidate(plane.field.id,"nuclei")??r.currentResult(plane.field.id,"nuclei"))?.masks.regions:undefined}
           // Nucleoli and nucleoplasm are seen within the adopted nuclei, outlined faintly (display only).
-          context={savedView?.context??(target==="nucleoli"||target==="nucleoplasm"?((candidate?r.candidateResult(plane.field.id,"nuclei"):undefined)??r.currentResult(plane.field.id,"nuclei"))?.masks.regions:undefined)} contextSelected={savedView?.nucleus??requested?.selection?.selected(plane.field.id)} contextNames={target==="nucleoli"?NUCLEOLUS_CONTEXT:undefined} onDeselect={nucleus=>{if(requested?.selection)requested.selection.select(plane.field.id,nucleus);else onSelect(plane.field.id,plane.channel.id,undefined);}} active={plane.field.id===fieldId}
+          context={savedView?.context??(target==="nucleoli"||target==="nucleoplasm"?((candidate||!value?r.shownCandidate(plane.field.id,"nuclei"):undefined)??r.currentResult(plane.field.id,"nuclei"))?.masks.regions:undefined)} contextSelected={savedView?.nucleus??requested?.selection?.selected(plane.field.id)} contextNames={target==="nucleoli"?NUCLEOLUS_CONTEXT:undefined} onDeselect={nucleus=>{if(requested?.selection)requested.selection.select(plane.field.id,nucleus);else onSelect(plane.field.id,plane.channel.id,undefined);}} active={plane.field.id===fieldId}
           initialZoom={demo&&single?1.8:undefined} initialFocus={demo&&single?nucleus?centre(nucleus.points):densestPoint(r.currentResult(plane.field.id,"nuclei")?.masks.regions||[],plane.field.width/4):undefined}/>:<p>画像を読み込み中…</p>}
       </div>;
     })}

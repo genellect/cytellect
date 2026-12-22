@@ -393,6 +393,18 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // (workspace_runs.same_detection_spec); any other change does not.
   function candidateSignature(field:string){const detection:Record<string,unknown>={...specification.spec};for(const key of READING_ONLY)delete detection[key];return fingerprint({settings:state.settings,processing:state.processing,spec:detection,assignments:state.assignments.version,adopted:Object.fromEntries(Object.entries(currentTargets.get(field)??{}).map(([target,value])=>[target,value?.result.revision]))});}
   function candidate(field:string,target:ReviewTarget){const value=candidateStore.get(field)?.[target];return value?.settingsFingerprint===candidateSignature(field)?value:undefined;}
+  /** The candidate to show (display only, never adopted from here). Applying an answer changes the settings that candidates
+   * are bound to; while its run is on, nuclei of the same recipe, which the run reuses, stay on screen until it reads them. */
+  function shownCandidate(field:string,target:ReviewTarget){
+    const value=candidate(field,target);if(value||target!=="nuclei"||!state.busy)return value;
+    const earlier=candidateStore.get(field)?.nuclei;if(!earlier)return undefined;
+    try{return sameRuntimeRecipe(earlier.recipe,runtimeRecipe("nuclei",nuclearChannel(field),state.settings,currentTargets.get(field)??{},state.processing))?earlier:undefined;}catch{return undefined;}
+  }
+  /** Whether a field's candidates are being replaced: a run is about to start over them, or it finished the field and its
+   * results are still being read. The field keeps saying 検出候補 meanwhile, never 未測定. */
+  const replacing=(field:string,target:ReviewTarget)=>state.busy&&(activeRunId?activeTargets.has(target)&&candidateStore.get(field)?.[target]?.runId!==activeRunId:background===null&&candidateStore.has(field));
+  /** The regions the run being followed detects. */
+  let activeTargets:ReadonlySet<string>=new Set();
   /** Ends the background detection early (other stains were saved while it ran): what it finished is reused by the
    * detection that follows, which measures the same outlines again under the saved stains. */
   let interrupted=false;
@@ -552,7 +564,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     // another failed), nothing is recovered: an older, failed run's candidates are not shown over adopted results.
     const latest=runs.filter(run=>run.spec_current??run.spec_version===specification.version).sort((a,b)=>b.created-a.created)[0];
     if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return;
-    activeRunId=latest.id;
+    activeRunId=latest.id;activeTargets=new Set(latest.steps.map(step=>step.target));
     const reader=resultReader();
     try{const run=!["queued","running"].includes(latest.state)?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});reader.offer(value);},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
     finally{activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
@@ -570,7 +582,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const key=fingerprint({workspace:workspace(),version:specification.version,selection:selection??null,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,signature:candidateSignature(id)}))});
     if(!runRequests.has(key))runRequests.set(key,crypto.randomUUID());
     const created=await adapter.startWorkspaceRun(workspace(),{request_id:runRequests.get(key)!,spec_version:specification.version,target,field_ids:ids,purpose:preview?"preview":"measurement"});
-    activeRunId=created.id;if(interrupted&&background)interruptDetection();publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
+    activeRunId=created.id;activeTargets=new Set(created.steps.map(step=>step.target));if(interrupted&&background)interruptDetection();publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
     // Each reading of the run shows what it finished since, field by field (#317 A2).
     const reader=resultReader(signatures,selection);reader.offer(created);
     const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>{publish({operation:progressLine(value,shortName,targetName,Date.now()/1000),progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});reader.offer(value);},
@@ -1014,6 +1026,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       try {const channel=target==="cell"?definitions(field).find(ch=>ch.token===(state.settings.cellDefinition?.source==="cellpose"?state.settings.cellDefinition.channel:saved.recipe.defining_channel_id)):nuclearChannel(field);if(!channel)return undefined;const recipe=runtimeRecipe(target,channel,state.settings,currentTargets.get(field)??{},state.processing);return sameRuntimeRecipe(saved.recipe,recipe)?saved.result:undefined;} catch{return undefined;}
     },
     candidates:candidate, candidateResult(field:string,target:ReviewTarget){return candidate(field,target)?.result;},
+    shownCandidate(field:string,target:ReviewTarget){return shownCandidate(field,target)?.result;},
     preview(field:string,target:ReviewTarget){return exclusive("候補をプレビュー中",()=>runInternal(target,field,true));},
     /** Whether a field's nuclear stain is settled enough to detect its nuclei (one channel has the nuclear role). */
     /** The detection after registration is running: the researcher's actions stay available and wait for it. */
@@ -1076,7 +1089,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       return response;
     });},
     /** A field's run state, without a 候補を確認 whose candidates were since discarded or adopted (#284 W8). */
-    progressOf(field:string,target:ReviewTarget){const value=state.progress[field];return value==="候補を確認"&&!candidate(field,target)?undefined:value;},
+    progressOf(field:string,target:ReviewTarget){const value=state.progress[field];return value==="候補を確認"&&!candidate(field,target)&&!replacing(field,target)?undefined:value;},
     /** What a field of the followed run is doing (「核小体を検出中」), in the words of the header (#317 A3). */
     stageOf(field:string):string|undefined{return state.stages[field];},
     /** The fields on screen, whose results a run reads first (#317 A2). */

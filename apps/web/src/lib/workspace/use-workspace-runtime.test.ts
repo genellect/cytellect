@@ -1080,6 +1080,26 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     for(const id of ["f1","f2","f3"])expect(runtime.candidateResult(id,"nuclei")).toBeUndefined();
     expect(runtime.adoption("nuclei")).toBeNull();
   });
+  it("keeps the nuclei a run reuses on screen until it reads them, without offering them for adoption (#338)",async()=>{
+    const {runtime,adapter}=three(recipe=>[step(recipe,"f1"),step(recipe,"f2")]);
+    await runtime.load("w");await runtime.preview("f2","nuclei");
+    let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});
+    const start=adapter as unknown as {startWorkspaceRun:(...args:unknown[])=>Promise<unknown>},begin=start.startWorkspaceRun;
+    start.startWorkspaceRun=async(...args)=>{await held;return begin(...args);};
+    // Another nucleolar setting leaves the recipe of the nuclei as it is: they are candidates of earlier settings now.
+    runtime.setSettings(value=>({...value,nucleolarSigma:2}));
+    expect(runtime.shownCandidate("f2","nuclei")).toBeUndefined();
+    const running=runtime.preview("f2","nuclei").catch(()=>undefined);
+    expect(runtime.candidateResult("f2","nuclei")).toBeUndefined();expect(runtime.adoption("nuclei")).toBeNull();
+    expect(runtime.shownCandidate("f2","nuclei")?.revision).toBe("rev-f2");
+    // The field never reads as not measured in between: its candidates, then 準備中, then the run's own state.
+    expect(runtime.progressOf("f2","nuclei")).toBeDefined();
+    release();await running;
+    // Nuclei of another recipe are not kept: the run replaces them.
+    start.startWorkspaceRun=()=>new Promise(()=>{});
+    runtime.setSettings(value=>({...value,nuclearProbability:.8}));void runtime.preview("f2","nuclei").catch(()=>undefined);
+    expect(runtime.shownCandidate("f2","nuclei")).toBeUndefined();
+  });
   it("measures only the fields it is given and never adopts the candidates of the others",async()=>{
     const {runtime,startWorkspaceRun,acceptWorkspaceRun}=three(recipe=>[step(recipe,"f1"),step(recipe,"f2")]);
     await runtime.load("w");await runtime.preview("f2","nuclei");

@@ -12,15 +12,58 @@ Use-Port 8765
 
 function Step([string]$Name) { Write-Host ('== ' + $Name) }
 
+# One fact of a setup record for the public log: a fixed code or a number. Anything else is not repeated.
+function Format-SetupFact($Value) {
+    if ($null -eq $Value) { return '-' }
+    $text = [string]$Value
+    if ($text -cmatch '^(?:[a-z][a-z0-9_]{0,63}|-?[0-9]{1,15}(?:\.[0-9]{1,6})?)$') { return $text }
+    return 'other'
+}
+
+function Get-SetupFact($Record, [string]$Name) {
+    if ($null -eq $Record -or $null -eq $Record.PSObject.Properties[$Name]) { return $null }
+    return $Record.PSObject.Properties[$Name].Value
+}
+
+# Where a failed setup stopped, from the record local_setup.ps1 keeps in the installation (logs\setup-latest.json).
+# The installer's exit code says only that setup did not finish. Never throws: the caller reports the failure itself.
+function Write-SetupFailure([string]$Root, [DateTime]$Since) {
+    try {
+        $path = Join-Path $Root 'logs\setup-latest.json'
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Write-Host 'setup record: none (setup did not start)'; return }
+        $record = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (([DateTime]$record.started_utc).ToUniversalTime() -lt $Since.ToUniversalTime()) {
+            Write-Host 'setup record: none of this run (the last one is of an earlier setup)'
+            return
+        }
+        Write-Host ('setup stopped at {0} with {1}' -f (Format-SetupFact (Get-SetupFact $record 'phase')),
+            (Format-SetupFact (Get-SetupFact $record 'error_code')))
+        $process = Get-SetupFact $record 'process'
+        Write-Host ('setup process: exit {0} after {1} s, {2}' -f (Format-SetupFact (Get-SetupFact $process 'exit_code')),
+            (Format-SetupFact (Get-SetupFact $process 'elapsed_seconds')), (Format-SetupFact (Get-SetupFact $process 'error_code')))
+        Write-Host ('setup storage: {0}, cleanup {1}' -f (Format-SetupFact (Get-SetupFact $record 'storage_error_code')),
+            (Format-SetupFact (Get-SetupFact (Get-SetupFact $record 'cleanup') 'error_code')))
+        Write-Host ('setup phases: ' + (@(Get-SetupFact $record 'phase_times' | Where-Object { $null -ne $_ } | Select-Object -Last 12 | ForEach-Object {
+            (Format-SetupFact (Get-SetupFact $_ 'phase')) + ' ' + (Format-SetupFact (Get-SetupFact $_ 'seconds')) + ' s' }) -join ', '))
+        foreach ($attempt in @(Get-SetupFact (Get-SetupFact $record 'analysis_check') 'attempts' | Where-Object { $null -ne $_ })) {
+            Write-Host ('setup analysis check {0}: {1} after {2} s, {3}' -f (Format-SetupFact (Get-SetupFact $attempt 'number')),
+                (Format-SetupFact (Get-SetupFact $attempt 'status')), (Format-SetupFact (Get-SetupFact $attempt 'elapsed_seconds')),
+                (Format-SetupFact (Get-SetupFact $attempt 'error_code')))
+        }
+    } catch { Write-Host 'setup record: unreadable' }
+}
+
 function Invoke-Installer([string]$Root, [switch]$Offline) {
     # A dead proxy makes any attempted download fail: the installer must not need one.
     $saved = @{ HTTP_PROXY = $env:HTTP_PROXY; HTTPS_PROXY = $env:HTTPS_PROXY; NO_PROXY = $env:NO_PROXY }
     if ($Offline) { $env:HTTP_PROXY = 'http://127.0.0.1:9'; $env:HTTPS_PROXY = 'http://127.0.0.1:9'; $env:NO_PROXY = '' }
     try {
+        $started = [DateTime]::UtcNow
         $watch = [Diagnostics.Stopwatch]::StartNew()
         $process = Start-Process -FilePath $Installer -PassThru -Wait -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $Root + '"'))
         Write-Host ('installer exit {0} after {1:N0} s' -f $process.ExitCode, $watch.Elapsed.TotalSeconds)
+        if ($process.ExitCode -ne 0) { Write-SetupFailure $Root $started }
         return $process.ExitCode
     } finally {
         foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
