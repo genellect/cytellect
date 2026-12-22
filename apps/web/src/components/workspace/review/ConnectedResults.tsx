@@ -33,8 +33,8 @@ import {breakdown,formatNumber,isFractionMetric,metricText,summarize,tidy,type C
 import {channelGateInputSignature,channelGateName,channelGateRequest,channelGateThresholds,recordedChannelGate,type ChannelGateFilter,type ChannelGateResult} from "@/lib/workspace/channel-gate";
 
 export interface ConnectedResultItem {fieldId:string;label:string;result?:SavedResult;metadata?:Metadata;excluded?:boolean;
-  /** The field's pixel size and whether the researcher entered it, and the date its file records. */
-  pixelSize?:{x:number;y:number}|null;pixelEntered?:boolean;acquiredOn?:string|null}
+  /** The field's pixel size, and the date its file records. */
+  pixelSize?:{x:number;y:number}|null;acquiredOn?:string|null}
 export interface ConnectedResultsProps {
   /** A request from the image's next step (MV-09) to judge the compared fields again by the saved rule, once. */
   reclassifyRequest?:number;
@@ -460,8 +460,9 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
       // A stratified design always reads a stratum cohort, one field included, so the stratum, the design
       // hash and the exclusion ledger reach the result; an undivided design keeps the single-field path.
       const requestedStratum=stratumRequest;
-      // A corrected pixel size reaches the statistics through a cohort, which reads the field's current size.
-      const revision=currentGate?.revision??(sources.length===1&&!requestedStratum&&(demo||!byField.get(sources[0].field)?.pixelEntered)?sources[0].revision:await comparison.cohort(workspace,sources,fields,adopted,keepMissing?MISSING_POLICY:null,sources.length===1,requestedStratum));
+      // A measure in µm² or per mm² goes through a cohort, which reads the field's current pixel size: the measurement
+      // itself may hold none, or another one.
+      const revision=currentGate?.revision??(sources.length===1&&!requestedStratum&&(demo||!physical)?sources[0].revision:await comparison.cohort(workspace,sources,fields,adopted,keepMissing?MISSING_POLICY:null,sources.length===1,requestedStratum));
       // For inferential requests the cohort persists the entered experimental metadata.
       if(operation!=="distribution"&&sources.length<2)throw new Error("統計解析には複数視野の測定結果と実験情報が必要です。");
       await comparison.review(revision,stated.regions,keepMissing?unresolvedFields:null);

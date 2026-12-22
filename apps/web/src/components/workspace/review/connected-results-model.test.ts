@@ -182,6 +182,8 @@ describe("requests that state nothing (genellect/cytellect#337)",()=>{
     }
     expect(resultRequest({...read,operation:"association"},undated,plot)).toMatchObject({version:"1.2.0",method:"pearson"});
     expect(resultRequest({...read,operation:"association",rank:true},undated,plot)).toMatchObject({method:"spearman"});
+    // Two separate runs cannot be correlated: the scatter is drawn alone instead of a refused test.
+    expect(resultRequest({...read,operation:"association",inference:false},undated,plot)).toMatchObject({method:"none",design:{runs:"separate"}});
   });
   it("still needs the groups and runs of every compared field",()=>{
     expect(()=>resultRequest(read,{...undated,f1:{...undated.f1,condition:null}},plot)).toThrow("群と実験回");

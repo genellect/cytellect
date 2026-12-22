@@ -22,18 +22,20 @@ export function pixelSizeSummary(fields:readonly ReviewField[]):{text:string;kno
 export function ImageFacts({fields,selected,overview,groupOf,disabled,onPixelSize,onPlaced}:{fields:readonly ReviewField[];selected?:string;overview:AcquisitionOverview|null;groupOf:(fieldId:string)=>string|null|undefined;disabled:boolean;onPixelSize:(fieldIds:string[],x:number,y:number)=>Promise<unknown>;
   /** Opens 実験, where the runs and groups the folders named are changed; absent once they are the researcher's own. */onPlaced?:()=>void}){
   const {text,known}=pixelSizeSummary(fields);
-  const [open,setOpen]=useState(false),[value,setValue]=useState(""),[scope,setScope]=useState<"all"|"selected">("all");
+  const [open,setOpen]=useState(false),[value,setValue]=useState(""),[valueY,setValueY]=useState<string|null>(null),[scope,setScope]=useState<"all"|"selected">("all");
   const input=useRef<HTMLInputElement>(null),opener=useRef<HTMLButtonElement>(null);
   useEffect(()=>{if(open)input.current?.select();},[open]);
-  const size=Number(value),valid=!!value.trim()&&Number.isFinite(size)&&size>0&&size<1e6;
+  // Pixels that are not square keep two sizes; the others need one.
+  const size=Number(value),sizeY=valueY===null?size:Number(valueY),usable=(text:string)=>!!text.trim()&&Number(text)>0&&Number(text)<1e6,valid=usable(value)&&(valueY===null||usable(valueY));
   function close(){setOpen(false);opener.current?.focus();}
-  function change(){if(!valid)return;const ids=scope==="selected"&&selected?[selected]:fields.filter(field=>field.kind!=="reference").map(field=>field.id);setOpen(false);void onPixelSize(ids,size,size);}
+  function change(){if(!valid)return;const ids=scope==="selected"&&selected?[selected]:fields.filter(field=>field.kind!=="reference").map(field=>field.id);setOpen(false);void onPixelSize(ids,size,sizeY);}
   return <div className={styles.imageFacts}>
-    <span>画素：{text} <button ref={opener} type="button" disabled={disabled} aria-expanded={open} onClick={()=>{setValue(known?String(Number(known.x.toPrecision(4))):"");setScope("all");setOpen(!open);}}>{text==="記録なし"?"入力":"変える"}</button></span>
+    <span>画素：{text} <button ref={opener} type="button" disabled={disabled} aria-expanded={open} onClick={()=>{setValue(known?String(Number(known.x.toPrecision(4))):"");setValueY(known&&known.x!==known.y?String(Number(known.y.toPrecision(4))):null);setScope("all");setOpen(!open);}}>{text==="記録なし"?"入力":"変える"}</button></span>
     {overview&&<span>{settingsLine(overview.settings,ids=>fieldsText(ids,groupOf))}</span>}
     {onPlaced&&<span>群と実験回：フォルダー名 <button type="button" disabled={disabled} aria-label="群と実験回を変える" onClick={onPlaced}>変える</button></span>}
     {open&&<form className={styles.pixelSize} role="dialog" aria-label="画素の大きさ" onSubmit={event=>{event.preventDefault();change();}} onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();close();}}}>
-      <label>画素の大きさ <input ref={input} inputMode="decimal" value={value} onChange={event=>setValue(event.target.value)}/> µm</label>
+      <label>画素の大きさ{valueY===null?"":"（横）"} <input ref={input} inputMode="decimal" value={value} onChange={event=>setValue(event.target.value)}/> µm</label>
+      {valueY!==null&&<label>画素の大きさ（縦） <input inputMode="decimal" value={valueY} onChange={event=>setValueY(event.target.value)}/> µm</label>}
       <label>対象 <select value={scope} onChange={event=>setScope(event.target.value as typeof scope)}><option value="all">全視野</option>{selected&&<option value="selected">選択した視野</option>}</select></label>
       <p>µm² の値だけが変わります。輪郭と画素値はそのままです。</p>
       <div><button type="submit" className={styles.primary} disabled={!valid||disabled}>変える</button><button type="button" onClick={close}>閉じる</button></div>

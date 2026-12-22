@@ -140,3 +140,12 @@ def test_a_request_saved_before_the_choice_keeps_its_rules():
     assert "runs" not in earlier.model_dump()
     with pytest.raises(ValueError, match="numeric_csv_metadata_invalid"):
         analyze_numeric(rows, earlier)
+
+
+def test_one_run_per_group_is_described_with_the_researchers_answer_kept():
+    rows = [{"condition": group, "experimental_unit": f"u-{group}", "sample": "s", "field_id": f"f-{group}", "acquisition_date": "d",
+             "pair": None, "repeat_length": None, "value": value} for group, value in (("A", 1.0), ("B", 3.0))]
+    result = analyze_numeric(rows, StatisticsRequest(metric="value", baseline="A", comparisons=[("B", "A")], runs="separate"))
+    assert result["spec"]["runs"] == "separate" and result["comparisons"] == []
+    assert result["differences"][0]["difference"] == 2.0
+    assert "fewer_than_two_units_in_a_group_not_tested" in result["warnings"]

@@ -24,6 +24,7 @@ import math
 from collections import Counter, defaultdict
 from typing import Any
 
+from .acquisition_record import acquisition_dates
 from .descriptive_contracts import GFP_FILTER, ExploratoryGfpGateFilter
 from .gfp_gate import (
     MINIMUM_CONTROL_NUCLEI,
@@ -198,7 +199,7 @@ def apply_gfp_gate(observations, snapshot, gate, nuclear, *, failed_fields=(), f
         raise ValueError("gfp_gate_control_field_excluded")
     dates = {}
     for fid in measured:
-        date = snapshot[fid].get("metadata", {}).get("acquisition_date")
+        date = acquisition_dates({fid: snapshot[fid]})[fid]
         if (not isinstance(date, str) or not date.strip()) and not (exploratory and gate.method == "manual"):
             raise ValueError("gfp_gate_acquisition_date_required")
         dates[fid] = date

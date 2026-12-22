@@ -280,7 +280,8 @@ def build_partition_table(store, nuclear, target, reference, field_record, fid, 
     if np.any((targets > 0) & (references > 0)):
         raise ValueError("partition_memberships_overlap")
     core = region_partition(nuclei, targets, references, pixels, background["median"])
-    calibration = n["info"].calibration
+    # The field's current pixel size, as every other table of the field uses (genellect/cytellect#337).
+    calibration = RegionImageInfo.model_validate(field_record["image_info"]).calibration
     pixel_area = None if calibration is None else calibration.pixel_size_x_um * calibration.pixel_size_y_um
     parents = {item["nucleus_id"] for item in core["rows"]}
     exclusions_by_parent: dict[int, list[dict]] = {}
@@ -346,7 +347,7 @@ def build_partition_table(store, nuclear, target, reference, field_record, fid, 
         "Saturation within the target and reference regions was not evaluated; saturated pixels can bias K. "
         + ("b is the median of the nuclear revision's saved, confirmed background ROI. "
            if background["status"] == "confirmed" else "No confirmed measurement ROI background was established; corrected values are missing. ")
-        + "Areas are pixel counts, with um2 only for confirmed XY calibration. The table is a read-only source-derived "
+        + "Areas are pixel counts, with um2 only with a known XY pixel size. The table is a read-only source-derived "
         "report; biological interpretation, comparisons, figures and replay are not established by this report."
     )
     # JSON validation is the shared list-to-immutable-tuple transport boundary.

@@ -93,10 +93,11 @@ export function groupingItem(design: ExperimentDesign | null, fields: readonly S
   return {suggestions, groups: suggestedGroups(suggestions), runs: new Set(suggestions.map(value => value.runLabel)).size, fields: suggestions.length, controlChoice: choice};
 }
 
-/** Names that mean a control group, as a whole label or as one word of it. `NT` and `NC` count only alone: they are
+/** (`\u578b` is written as an escape: the bundled font covers the words of the screen, and this one is only compared.)
+ * Names that mean a control group, as a whole label or as one word of it. `NT` and `NC` count only alone: they are
  * also initials of other things. */
 const CONTROL_WORDS = new Set(["untreated", "dmso", "vehicle", "control", "ctrl", "ctl", "cont", "wt", "wildtype", "mock", "sicontrol", "sictrl", "sinc",
-  "shcontrol", "shctrl", "scramble", "scrambled", "solvent", "対照", "対照群", "未処理", "無処理", "溶媒", "野生型", "コントロール"]);
+  "shcontrol", "shctrl", "scramble", "scrambled", "solvent", "対照", "対照群", "未処理", "無処理", "溶媒", "野生\u578b", "コントロール"]);
 const CONTROL_LABELS = new Set(["nt", "nc", "wild type", "wild-type", "non treated", "non-treated", "not treated", "no treatment", "negative control"]);
 
 /** The one group whose name means a control, or null when none or several do: then nothing is guessed. */
@@ -128,7 +129,9 @@ export interface AutomaticSetup {nuclear: Array<{fieldId: string; channel: strin
  * to an existing design place only the fields added in this session: a field the researcher took out stays out. */
 export function automaticSetup(fields: readonly SetupField[], design: ExperimentDesign | null): AutomaticSetup | null {
   const nuclear = nuclearItems(fields).filter(item => item.proposed).map(item => ({fieldId: item.fieldId, channel: item.proposed}));
-  const grouping = groupingItem(design, design ? fields.filter(field => field.added) : fields);
+  // A workspace analysed earlier without a design keeps its own way (groups typed in 統計): opening it changes nothing.
+  const analysed = !design && fields.some(field => field.nuclearChannelId) && !fields.some(field => field.added);
+  const grouping = analysed ? null : groupingItem(design, design ? fields.filter(field => field.added) : fields);
   const next = grouping ? groupedDesign(design, grouping) : null;
   return nuclear.length || next ? {nuclear, design: next} : null;
 }

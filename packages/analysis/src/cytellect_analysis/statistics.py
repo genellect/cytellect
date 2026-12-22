@@ -227,6 +227,9 @@ def _model(selected, request, groups, warnings):
     return selected, means, comparisons, details
 
 
+FEW_UNITS = "fewer_than_two_units_in_a_group_not_tested"
+
+
 def analyze(rows, request: StatisticsRequest):
     selected, selection = _selected(rows, request.metric,
                                     dated=request.mode == "exploratory" or getattr(request, "runs", None) is None)
@@ -282,8 +285,14 @@ def analyze(rows, request: StatisticsRequest):
                              for pair, x, y in zip(pairs.index, va, vb, strict=True)] if request.paired else []})
             if not tested:
                 continue
+            if runs is not None and min(len(va), len(vb)) < 2:
+                # The groups are described; one run says nothing about its own variation.
+                if FEW_UNITS not in warnings:
+                    warnings.append(FEW_UNITS)
+                continue
             comparisons.append({"group_a": a, "group_b": b,
                                 **compare_unit_arrays(va, vb, paired=request.paired)})
+        tested = tested and (runs is None or bool(comparisons))
         for group, values in units.groupby("condition", observed=True)[metric]:
             mean = float(values.mean())
             half = float(stats.t.ppf(.975, len(values)-1) * stats.sem(values)) if tested and len(values) > 1 else None

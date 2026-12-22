@@ -120,3 +120,11 @@ describe("what is saved without asking", () => {
     expect(placedByFolders(null, fields())).toBe(false);
   });
 });
+
+describe("a workspace analysed before (genellect/cytellect#337 review)", () => {
+  const analysed = fields("nuclear").map(field => ({...field, nuclearChannelId: "c1"}));
+  it("is not given a design by opening it, and is once images are added", () => {
+    expect(automaticSetup(analysed, null)).toBeNull();
+    expect(automaticSetup(analysed.map((field, index) => ({...field, added: index === 0})), null)?.design?.layout).toBe("pair");
+  });
+});

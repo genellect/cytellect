@@ -21,7 +21,8 @@ def same_size(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool:
 def recalibrated_report(report: dict[str, Any], field_id: str, calibration: dict[str, Any] | None) -> dict[str, Any]:
     """The report as measured, with one field's areas in µm² for ``calibration``. The same report when nothing differs."""
     table = report.get("field_tables", {}).get(field_id)
-    if table is None or same_size(table.get("calibration"), calibration):
+    # The source counts too: two tables of one field then carry the same record and can be read together.
+    if table is None or table.get("calibration") == calibration:
         return report
     size = None if calibration is None else Calibration2D.model_validate(calibration)
     changed = deepcopy(table)

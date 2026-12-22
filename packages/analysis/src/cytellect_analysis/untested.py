@@ -9,10 +9,18 @@ from typing import Any
 
 RUNS = {"shared": "the runs divided the same cells", "unknown": "it is not known whether the runs were prepared separately",
          "not_stated": "how the runs were prepared was not stated"}
+# The screen asks for a test of separate runs whenever there are enough of them (two per group, three to correlate).
+FEW = "too few runs were available for a test"
+EXPLORATORY = "channel_gate_exploratory_threshold_without_negative_control"
 RECORDS = {"acquisition_settings_differ": "the image files record different acquisition settings",
             "acquisition_dates_disjoint": "the compared groups were imaged on different days",
             "acquisition_pair_dates_differ": "the groups of a run were imaged on different days",
             "acquisition_pixel_sizes_differ": "the pixel size differs between images"}
+
+
+def untested_table_reason(result: dict[str, Any]) -> str:
+    """The same for a measured table (statistics.py), whose request holds the choice itself."""
+    return RUNS.get(result["spec"]["runs"], FEW)
 
 
 def withheld(result: dict[str, Any]) -> list[str]:
@@ -35,4 +43,7 @@ def untested_reason(result: dict[str, Any]) -> str:
         codes = withheld(result)
         if codes:
             return RECORDS[codes[0]]
+        if EXPLORATORY in (result.get("warnings") or []):
+            return "the positivity threshold was not set from a negative control"
+        return FEW
     return "the independence of the runs was not confirmed"

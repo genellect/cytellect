@@ -25,13 +25,16 @@ MAX_XML = 4 * 1024 * 1024
 
 
 def ome_record(path, channel_ids) -> AcquisitionRecord:
-    """The file's acquisition record; an unreadable or absent one is a record of nothing."""
+    """The file's acquisition record; an absent or malformed one is a record of nothing. A file that cannot be opened now
+    raises OSError: that says nothing about its record."""
     try:
         with tifffile.TiffFile(path, _multifile=False) as tif:
             xml = tif.ome_metadata
         if not xml or len(xml) > MAX_XML:
             return AcquisitionRecord()
         return record_from_ome(ElementTree.fromstring(xml), list(channel_ids))
+    except OSError:
+        raise
     except Exception:
         return AcquisitionRecord()
 
@@ -54,7 +57,10 @@ def read_missing_records(store, wid) -> None:
     read = {}
     for row in pending:
         channels = [channel["channel_id"] for channel in row["image_info"]["channels"]]
-        read[row["id"]] = ome_record(store.safe_path("workspaces", wid, "fields", row["id"], "ome.tif"), channels)
+        try:
+            read[row["id"]] = ome_record(store.safe_path("workspaces", wid, "fields", row["id"], "ome.tif"), channels)
+        except OSError:
+            continue  # Read again the next time the workspace is used.
     with store.transaction() as conn:
         for fid, record in read.items():
             current = conn.execute(select(fields.c.image_info).where(fields.c.id == fid)).scalar_one_or_none()

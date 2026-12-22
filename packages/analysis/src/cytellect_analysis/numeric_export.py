@@ -15,7 +15,7 @@ from .figures import render_figures
 from .images import sha256
 from .numerical_csv import analyze_numeric, parse_numeric_csv
 from .replay import _inside
-from .untested import RUNS
+from .untested import untested_table_reason
 
 FORMAT = "cytellect-numerical-reproducibility/1"
 DESCRIPTIVE_FORMAT = "cytellect-numerical-reproducibility/2"
@@ -35,8 +35,8 @@ def numeric_methods(result, source):
         "Biological independence is a researcher declaration, not inferred from row count.",
         f"Paired analysis: {spec['paired']}; "
         + (f"independent units confirmed: {spec['independent_units_confirmed']}." if spec.get("runs") is None else
-           "the cells of each run were prepared separately, as the researcher stated." if spec["runs"] == "separate" else
-           f"no test or confidence interval was calculated because {RUNS[spec['runs']]}."),
+           "the cells of each run were prepared separately, as the researcher stated." if result["comparisons"] else
+           f"no test or confidence interval was calculated because {untested_table_reason(result)}."),
         "Paired tests use declared complete pair IDs; unpaired comparisons use Welch t tests. "
         "Tests are two-sided. Effect estimates, standard errors, degrees of freedom and p values are retained.",
         f"Baseline: {spec['baseline']}; prespecified comparisons: "

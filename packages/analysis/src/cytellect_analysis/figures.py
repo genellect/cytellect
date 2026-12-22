@@ -19,7 +19,7 @@ from matplotlib.text import Text
 from .exports_csv import write_csv
 from .figure_sources import attach_svg_sources, bind_points
 from .figure_style import FONT_FAMILY, register_bundled_fonts
-from .untested import RUNS
+from .untested import untested_table_reason
 
 # The bundled Liberation Sans (Arial metrics) makes every environment draw the same figure.
 register_bundled_fonts()
@@ -290,8 +290,8 @@ def _validate_text_layout(figure, axes):
 
 
 def _described(result) -> bool:
-    """A comparison whose runs are not known to be separate: its groups are described, never tested."""
-    return result["spec"].get("runs") not in (None, "separate")
+    """A comparison without a test: its runs are not known to be separate, or there are too few of them."""
+    return result["spec"].get("runs") is not None and not result["comparisons"]
 
 
 def _caption(result, note):
@@ -301,7 +301,7 @@ def _caption(result, note):
              "Group diamonds show the reported mean." if described else
              "Group diamonds show the reported mean and pointwise 95% confidence interval; these intervals are not multiplicity-adjusted.",
              "The paired-test interval describes paired differences and is reported in comparisons.csv.",
-             f"No test or confidence interval was calculated because {RUNS[result['spec']['runs']]}." if described else
+             f"No test or confidence interval was calculated because {untested_table_reason(result)}." if described else
              "All tests are two-sided. Holm correction applies only to the declared comparison family, not to the plotted mean intervals.", ""]
     if described or not result["spec"].get("paired"):
         lines = [line for line in lines if not line.startswith("The paired-test interval")]

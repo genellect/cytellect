@@ -125,9 +125,9 @@ export function resultRequest(design: ResultDesign, fields: Record<string, Metad
   if (JSON.stringify(x) === JSON.stringify(selection)) throw new Error("横軸と縦軸に異なる測定項目を選択してください。");
   const unit = design.unit.trim(), method = design.rank ? "spearman" as const : "pearson" as const;
   const request: AssociationRequest = {mode:"region-association",x_selection:x,y_selection:selection,conditions,
-    // Runs not known to be separate are drawn without a coefficient or a test (1.2.0).
+    // Runs not known to be separate, or too few of them, are drawn without a coefficient or a test (1.2.0).
     ...(design.runs ? {version:"1.2.0" as const,design:{kind:"independent" as const,runs:design.runs,unit_definition:unit,pairing_basis:null},
-      acquisition_review:{basis:"file-records" as const,version:"acquisition-record/1.0.0" as const},method:design.runs==="separate"?method:"none" as const}
+      acquisition_review:{basis:"file-records" as const,version:"acquisition-record/1.0.0" as const},method:design.runs==="separate"&&design.inference!==false?method:"none" as const}
     : {version:design.gfp||design.channelGate?"1.1.0" as const:"1.0.0" as const,design:{kind:"independent" as const,confirmed:true as const,unit_definition:unit,pairing_basis:null},
       acquisition_review:{confirmed:true as const,basis:"same-settings" as const,field_batches:{},spatial_sampling_confirmed:design.sampling},missingness_confirmed:true as const,method}),
     scope:"per-condition",pooling_confirmed:false,

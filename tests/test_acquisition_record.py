@@ -253,3 +253,30 @@ def test_a_pixel_size_says_where_it_came_from():
     for extra in ({}, {"confirmed": True, "source": "file"}):
         with pytest.raises(ValidationError, match="calibration_source_required"):
             Calibration2D(pixel_size_x_um=1, pixel_size_y_um=1, **extra)
+
+
+def test_sizes_from_two_sources_leave_one_record_on_every_table_of_a_field():
+    # The nuclei were measured with the file's size, which the researcher then left and entered again.
+    report, _ = comparison_fixture()
+    file, entered = ({"pixel_size_x_um": .5, "pixel_size_y_um": .5, "source": source} for source in ("file", "entered"))
+    measured = recalibrated_report(report, "A0", file)
+    assert recalibrated_report(measured, "A0", entered)["field_tables"]["A0"]["calibration"] == entered
+    assert recalibrated_report(measured, "A0", file) is measured
+
+
+def test_separate_runs_too_few_to_test_are_not_called_unconfirmed():
+    report, config = with_records(1000.0)
+    result = analyze_region_comparison(report, config, recorded(test="none"))
+    methods = common_statistics_methods(result)
+    assert "too few runs were available for a test" in methods and "not confirmed" not in methods
+    result["warnings"].append("channel_gate_exploratory_threshold_without_negative_control")
+    assert "the positivity threshold was not set from a negative control" in common_statistics_methods(result)
+
+
+def test_a_file_that_cannot_be_opened_is_not_a_file_without_a_record(tmp_path):
+    from cytellect_api.acquisition import ome_record
+
+    with pytest.raises(FileNotFoundError):
+        ome_record(tmp_path / "ome.tif", ["c1"])
+    (tmp_path / "ome.tif").write_bytes(b"not a TIFF")
+    assert ome_record(tmp_path / "ome.tif", ["c1"]).acquired_on is None
