@@ -26,6 +26,8 @@ export interface ReviewField {
   height: number;
   /** Confirmed XY pixel size in µm, or null when the field has none (I04). */
   pixelSizeUm?: {x: number; y: number} | null;
+  /** The pixel size the file records, not yet confirmed (plan section 13.14); never used for a value. */
+  pixelSizeProposal?: {x: number; y: number} | null;
   channels: ReviewChannel[];
   previews: Record<string, string>;
   previewDisplay?: Record<string, DisplayReceipt>;
@@ -114,6 +116,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
       const field: ReviewField = {id: input.id, label: typeof displayName === "string" && displayName.trim() ? displayName : `視野 ${index + 1}`,
         metadata: input.metadata,kind:link?.kind??"analysis",referenceFor:link?.reference_for_field_id??null, width: input.image_info.shape[1], height: input.image_info.shape[0],
         pixelSizeUm: input.image_info.calibration?.confirmed ? {x: input.image_info.calibration.pixel_size_x_um, y: input.image_info.calibration.pixel_size_y_um} : null,
+        pixelSizeProposal: input.image_info.calibration_proposal ? {x: input.image_info.calibration_proposal.pixel_size_x_um, y: input.image_info.calibration_proposal.pixel_size_y_um} : null,
         channels, previews: {}, previewDisplay: {}, results: {}};
       const entry = saved.selection.entries.find(value => value.field_id === input.id);
       if (entry?.exclusion_reason) field.exclusionReason = entry.exclusion_reason;

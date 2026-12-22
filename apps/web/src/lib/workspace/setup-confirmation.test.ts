@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {addRun, emptyDesign, type ExperimentDesign} from "./experiment-design";
-import {confirmedDesign, groupingItem, groupingText, nuclearItems, nuclearStain, setupChoice, type SetupChannel, type SetupField} from "./setup-confirmation";
+import {calibrationItem, confirmedDesign, groupingItem, pixelSizeText, groupingText, nuclearItems, nuclearStain, setupChoice, type SetupChannel, type SetupField} from "./setup-confirmation";
 
 // The Issue's input (#317): Hoechst, NPM1 and 5-EU named from the OME metadata, no role recorded, two groups and three
 // runs in folders (Rep1/未処理/…).
@@ -116,5 +116,22 @@ describe("the choice the confirmation saves", () => {
     expect(stated.independence_confirmed).toBe(true);
     expect(stated.acquisition_confirmed).toBe(true);
     expect({...stated, independence_confirmed: false, acquisition_confirmed: undefined}).toEqual({...plain, acquisition_confirmed: undefined});
+  });
+});
+
+describe("the pixel size a file records (plan §13.14, M-02)", () => {
+  const sized = (x: number, extra: Partial<SetupField> = {}): SetupField => ({id: `f${x}`, label: "f", channels: channels(), paths: [], pixelSizeProposal: {x, y: x}, ...extra});
+  it("offers one size for the fields that record it and have none confirmed", () => {
+    expect(calibrationItem([sized(0.1625), {...sized(0.1625), id: "g"}])).toEqual({fieldIds: ["f0.1625", "g"], x: 0.1625, y: 0.1625});
+    expect(pixelSizeText({x: 0.1625, y: 0.1625})).toBe("0.1625 µm");
+  });
+  it("offers none when every size is confirmed, a field records none, or the recorded sizes differ", () => {
+    expect(calibrationItem([sized(0.1625, {pixelSizeUm: {x: 0.1625, y: 0.1625}})])).toBeNull();
+    expect(calibrationItem([{...sized(0.1625), pixelSizeProposal: null}])).toBeNull();
+    expect(calibrationItem([sized(0.1625), {...sized(0.2), id: "g"}])).toBeNull();
+  });
+  it("leaves out a field already analysed or answered on the card (the API keeps a calibration once analysed)", () => {
+    expect(calibrationItem([sized(0.1625, {calibrationClosed: true}), {...sized(0.1625), id: "g"}])).toEqual({fieldIds: ["g"], x: 0.1625, y: 0.1625});
+    expect(calibrationItem([sized(0.1625, {calibrationClosed: true})])).toBeNull();
   });
 });

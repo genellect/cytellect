@@ -28,7 +28,7 @@
   },
   {
     "route": "/v1/discussions",
-    "prompt_version": "2026-12-18.1",
+    "prompt_version": "2026-12-21.1",
     "context": {
       "protocol": "result-discussion/1.2.0",
       "language": "ja",

@@ -19,6 +19,7 @@ import {tiffInputMode,tiffHasOmeMetadata} from "./tiff-intake";
 import {assignFields,labelProblem,openingPair,orderedFields,type ExperimentDesign} from "./experiment-design";
 import {completedFields,fieldProgress,fieldStages,progressLine,readableSteps,type FieldProgress} from "./run-progress";
 import {measureLabel} from "./metric-catalog";
+const BACKGROUND_DETECTION="核を検出中";
 import type {SetupChoice} from "./setup-confirmation";
 
 export interface RuntimeSettings {
@@ -345,7 +346,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       publish({assignments,settings,processing,activeTarget:recordedSpecification.spec?.target??state.activeTarget,intakeRows:intakeRows(saved.selection?.entries??[])});replaceData(next);
     }catch(error){releasePreview(next);throw error;}
   }
-  async function exclusive<T>(operation:string,task:()=>Promise<T>){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");publish({busy:true,error:"",operation});try{return await task();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,operation:""});saveDeferredRequest();}}
+  // The nuclear detection after registration runs in the background of the researcher's work (#333 review): an action the
+  // researcher starts meanwhile (an AI request, adopting, applying) waits for it to end instead of being refused.
+  let background:Promise<unknown>|null=null;
+  async function exclusive<T>(operation:string,task:()=>Promise<T>){if(background&&operation!==BACKGROUND_DETECTION){const running=background;await running.catch(()=>undefined);if(background===running)background=null;}if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");publish({busy:true,error:"",operation});try{return await task();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,operation:""});saveDeferredRequest();}}
   // A measure chosen while another operation ran (#317 B6) is saved as soon as that operation ends, unless it saved the
   // settings itself; it no longer waits for the next save of the settings, so a reload does not lose it.
   let requestDeferred=false;
@@ -961,6 +965,26 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     candidates:candidate, candidateResult(field:string,target:ReviewTarget){return candidate(field,target)?.result;},
     preview(field:string,target:ReviewTarget){return exclusive("候補をプレビュー中",()=>runInternal(target,field,true));},
+    /** Whether a field's nuclear stain is settled enough to detect its nuclei (one channel has the nuclear role). */
+    /** The detection after registration is running: the researcher's actions stay available and wait for it. */
+    get detecting(){return state.busy&&background!==null;},
+    /** The field has an analysis (adopted or a candidate): the API then keeps its pixel size as it is (M-02). */
+    hasAnalysis(field:string){return Object.keys(currentTargets.get(field)??{}).length>0||(["nuclei","nucleoli","nucleoplasm","cell"] as const).some(target=>!!candidate(field,target));},
+    canDetectNuclei(field:string){try{nuclearChannel(field);return true;}catch{return false;}},
+    /** Nuclear detection of newly registered fields (requirements IN-05, owner decision 2026-12-21): candidates on the
+     * fields whose nuclear stain is settled, so outlines and each nucleus's values show as soon as a field is detected.
+     * Nothing is adopted here; adopting stays the researcher's action (U05, L02). Returns the fields it ran on. */
+    detectNuclei(ids:readonly string[]){
+      // A run saves its target with the specification, which every candidate is bound to: in a workspace that works on
+      // another region, or holds other candidates (an AI run's nucleoli), detecting nuclei would make those stale.
+      const saved=specification.spec?.target;
+      if(saved&&saved!=="nuclei"||(state.data?.fields??[]).some(field=>(["nucleoli","nucleoplasm","cell"] as const).some(target=>candidate(field.id,target))))return Promise.resolve([] as string[]);
+      const ready=ids.filter(id=>{const field=state.data?.fields.find(value=>value.id===id);return !!field&&!field.exclusionReason&&field.kind!=="reference"&&!currentTargets.get(id)?.nuclei&&!candidate(id,"nuclei")&&runtime.canDetectNuclei(id);});
+      if(!ready.length)return Promise.resolve([] as string[]);
+      const run=exclusive(BACKGROUND_DETECTION,()=>runInternal("nuclei",ready,true)).then(()=>ready);
+      background=run;void run.catch(()=>undefined).finally(()=>{if(background===run)background=null;});
+      return run;
+    },
     acceptCandidates(field:string,target:ReviewTarget){return exclusive("候補を採用中",async()=>{await checkCurrent();if(!await acceptPrepared(field,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());});},
     /** Measures and adopts the fields (one, a list, or every included field), as 「測定」 and 「必要な測定値を計算」 do. */
     run(target:ReviewTarget,fieldId?:FieldChoice){return exclusive(`${labels[target]}を解析中`,()=>runInternal(target,fieldId));},
@@ -1070,6 +1094,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         const next={...proposal,needs_confirmation:left};answers.set(id,next);if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:next};}
       if(choice.design){const spec={...currentSpecification(specification.spec?.target??state.activeTarget),experiment:choice.design};
         specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;}
+      // The pixel size the researcher confirmed (M-02, plan section 13.14), after the stain and the design so that a refusal
+      // cannot lose them. A field analysed meanwhile keeps its calibration (the API refuses it): it is left in pixels and said so.
+      if(choice.calibration){const {fieldIds,x,y}=choice.calibration,kept:string[]=[];
+        for(const id of fieldIds){try{await adapter.confirmCalibration(workspace(),id,x,y);kept.push(id);}
+          catch(error){if(!(error instanceof ApiError&&error.code==="calibration_after_analysis"))throw error;}}
+        if(state.data)publish({data:{...state.data,fields:state.data.fields.map(field=>kept.includes(field.id)?{...field,pixelSizeUm:{x,y}}:field)}});
+        if(kept.length<fieldIds.length)throw new Error(`解析済みの ${fieldIds.length-kept.length} 視野は、画素の大きさを変えられません（面積は画素のまま）。核染色と群は保存しました。`);}
       publish({});
     });},
     /** Applies the answer's settings and, with `trial`, previews them on the selected field (the researcher's action). */

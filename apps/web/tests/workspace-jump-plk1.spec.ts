@@ -209,8 +209,9 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   // Stains: DNA (Hoechst) detects nuclei; the other three are measured. One save covers the set.
   await page.getByRole("navigation", {name: "作業の切替"}).getByRole("button", {name: "画像", exact: true}).click();
   const sidebar = page.getByRole("complementary", {name: "視野一覧"});
-  await expect(sidebar.getByRole("button").filter({hasText: /未測定/})).toHaveCount(registeredFields.length);
-  await sidebar.getByRole("button").filter({hasText: /未測定/}).first().click();
+  // Until the nuclear stain is set, the list says the nuclei are detected once it is (U03).
+  await expect(sidebar.getByRole("button").filter({hasText: /未測定|確認のあと核を検出/})).toHaveCount(registeredFields.length);
+  await sidebar.getByRole("button").filter({hasText: /未測定|確認のあと核を検出/}).first().click();
   // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
   await page.locator("summary[aria-label='画像の設定']").click();
   await page.getByRole("button", {name: "染色対応", exact: true}).click();

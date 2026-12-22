@@ -25,7 +25,7 @@ interface Props {
   notes?: ReactNode;
 }
 
-const channelText = (channels: string[]) => channels.map(channel => channel.toUpperCase()).join(" · ");
+const channelText = (channels: string[]) => channels.join(" · ");
 /** A file's own name without its folders, for a button beside the full names. */
 const shortName = (name: string) => name.replaceAll("\\", "/").split("/").at(-1) || name;
 
@@ -60,7 +60,7 @@ export function IntakeList({items, registered, busy, targetLabel, onAdd, onMore,
           <th scope="row">{field.name}{field.target && <small>{targetLabel(field.target)}</small>}</th>
           <td>{channelText(field.channels)}</td>
           <td>{field.loading ? "読み込み中" : field.conflicts.length ? "要確認" : "追加待ち"}
-            {field.conflicts.map(conflict => <small key={conflict.channel}>同じチャンネルに {conflict.items.length} 枚 · {conflict.channel.toUpperCase()}：{conflict.items.map(item => item.name).join("、")}</small>)}
+            {field.conflicts.map(conflict => <small key={conflict.channel}>同じチャンネルに {conflict.items.length} 枚 · {conflict.channel}：{conflict.items.map(item => item.name).join("、")}</small>)}
             {field.repeated && !field.conflicts.length && <small>同じ名前 · 別の視野として追加</small>}
             {field.separate && !field.conflicts.length && <small>別の撮影として追加</small>}</td>
           <td className={styles.rowActions}>

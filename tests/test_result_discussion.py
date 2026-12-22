@@ -115,7 +115,7 @@ def test_the_short_forms_prompt_reads_protocol_1_2_and_an_earlier_prompt_1_1():
     from cytellect_analysis.discussion_contracts import discussion_protocol
     from cytellect_analysis.discussion_validation import validate_discussion
 
-    assert discussion_protocol("2026-12-18.1") == "result-discussion/1.2.0"
+    assert discussion_protocol("2026-12-21.1") == discussion_protocol("2026-12-18.1") == "result-discussion/1.2.0"
     assert discussion_protocol("2026-11-16.1") == "result-discussion/1.1.0"
     long = {"implications": ["長い解釈。" * 60] * 5, "alternatives": [], "next_steps": []}
     for protocol in ("result-discussion/1.2.0", "result-discussion/1.1.0"):

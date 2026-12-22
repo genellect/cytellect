@@ -10,7 +10,7 @@
 import { ASSISTANT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, INTENT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, LEGACY_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, observedCost, type CallResult, type ObservedUsage, type Preview, type Provider, type ReasoningEffort } from "./openai";
 import { ANTHROPIC_MODELS } from "./anthropic";
 import { D1Store, type D1Database, type Store } from "./store";
-import { checkDiscussionRequest, discussionTokenCeiling, draftDiscussion, DISCUSSION_PREVIOUS_PROMPT_VERSION, DISCUSSION_PROMPT_VERSION,
+import { checkDiscussionRequest, discussionTokenCeiling, draftDiscussion, DISCUSSION_PREVIOUS_PROMPT_VERSION, DISCUSSION_PROMPT_VERSION, DISCUSSION_SHORT_PROMPT_VERSION,
   DISCUSSION_PROMPT_VERSIONS, DISCUSSION_PROTOCOL } from "./discussion";
 import contract from "./contract.json";
 import { matchesSchema } from "./schema";
@@ -78,7 +78,7 @@ interface ProviderConfig {
  * when it is configured and otherwise the OpenAI model; every other version came from an installed client that
  * accepts only the OpenAI model, so it never moves. */
 export const CLAUDE_PROMPT_VERSIONS = new Set<string>([CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION,
-  DISCUSSION_PROMPT_VERSION, DISCUSSION_PREVIOUS_PROMPT_VERSION]);
+  DISCUSSION_PROMPT_VERSION, DISCUSSION_SHORT_PROMPT_VERSION, DISCUSSION_PREVIOUS_PROMPT_VERSION]);
 
 interface Config {
   provider: Provider;
@@ -393,7 +393,7 @@ export async function handle(request: Request, env: Env, store: Store, options: 
     if (!discussion && checked.context.protocol === "1.3.0" && ![INTENT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION]
       .includes(promptVersion)) return failure(400, "request_invalid");
     // A discussion context 1.2.0 asks for the short form; only the prompt written for it (2026-12-18.1) is sent it.
-    if (discussion && checked.context.protocol === DISCUSSION_PROTOCOL && promptVersion !== DISCUSSION_PROMPT_VERSION) return failure(400, "request_invalid");
+    if (discussion && checked.context.protocol === DISCUSSION_PROTOCOL && promptVersion !== DISCUSSION_PROMPT_VERSION && promptVersion !== DISCUSSION_SHORT_PROMPT_VERSION) return failure(400, "request_invalid");
     const selected = selectProvider(config, promptVersion);
     if (!selected) return failure(503, "proposal_service_disabled");
     const modelConfig = {...selected, promptVersion};

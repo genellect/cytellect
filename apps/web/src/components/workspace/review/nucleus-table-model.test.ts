@@ -80,6 +80,12 @@ describe("nucleus table view",()=>{
     expect(view.rows[1].cells.at(-1)?.text).toBe("候補の確認待ち");
     expect(view.ledger).toBe("核 2 個（採用前の候補） · 核小体を確定 1 · 欠測 1（候補の確認待ち 1） · NPM1の飽和画素を含む核 1");
   });
+  it("counts nucleoli not adopted yet as candidates, not as missing observations (#326 U18)",()=>{
+    const pending=missing("nucleolar_revision_not_adopted");
+    expect(nucleusTableView({...table,rows:[row(1,pending),row(2,pending)]},channels).ledger).toBe("核 2 個 · 核小体は採用前の候補 2 · NPM1の飽和画素を含む核 1");
+    expect(nucleusTableView({...table,rows:[row(1,measured),row(2,pending),row(3,missing("review_required"))]},channels).ledger)
+      .toBe("核 3 個 · 核小体を確定 1 · 核小体は採用前の候補 1 · 欠測 1（候補の確認待ち 1） · NPM1の飽和画素を含む核 1");
+  });
   it("counts pixels at the file's maximum as saturated and names an unconfirmed automatic background",()=>{
     const capped={...values("npm1","measure",40,1000,30),acquisition_saturation_fraction:null,acquisition_saturation_missing_reason:"acquisition_limit_unknown",storage_limit_fraction:0.02};
     const view=nucleusTableView({...table,backgrounds:[{channel_id:"npm1",source:"automatic_candidate",confirmed_by_researcher:false,median:8}],

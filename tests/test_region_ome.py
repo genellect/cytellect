@@ -127,3 +127,35 @@ def test_ome_manual_region_worker_measures_all_four_original_planes(tmp_path):
     for index in range(4):
         row = next(value for value in rows if value["channel_id"] == f"c{index + 1}")
         assert row["mean"] == float(pixels[index][roi].mean())
+
+
+def test_ome_pixel_size_is_only_proposed_until_confirmed_and_never_after_analysis(tmp_path):
+    """The pixel size an OME file records is offered for confirmation, not used (M-02, plan §13.14); the researcher's
+    confirmation sets the field's calibration, and a field that has been analysed keeps the calibration it was measured
+    with."""
+    client, app, settings = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "calibration"}).json()["id"]
+    pixels = np.zeros((2, 12, 16), dtype=np.uint16)
+    stream = io.BytesIO()
+    tifffile.imwrite(stream, pixels, ome=True, photometric="minisblack", metadata={
+        "axes": "CYX", "PhysicalSizeX": 0.1625, "PhysicalSizeXUnit": "µm", "PhysicalSizeY": 162.5, "PhysicalSizeYUnit": "nm"})
+    field = upload(client, wid, stream.getvalue()).json()
+    assert field["image_info"]["calibration"] is None
+    assert field["image_info"]["calibration_proposal"] == {"pixel_size_x_um": 0.1625, "pixel_size_y_um": pytest.approx(0.1625),
+                                                          "source": "ome_metadata"}
+    path = f"/v1/workspaces/{wid}/region-fields/{field['id']}/calibration"
+    assert client.put(path, headers=HEADERS, json={"pixel_size_x_um": -1, "pixel_size_y_um": 0.1625}).status_code == 422
+    confirmed = client.put(path, headers=HEADERS, json={"pixel_size_x_um": 0.1625, "pixel_size_y_um": 0.1625})
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["image_info"]["calibration"] == {"pixel_size_x_um": 0.1625, "pixel_size_y_um": 0.1625, "confirmed": True}
+    # A file without a recorded size proposes none.
+    plain = upload(client, wid, image_bytes()[0], key="10000000-0000-0000-0000-000000000002").json()
+    assert plain["image_info"]["calibration_proposal"] is None
+    # After an analysis of the field, its calibration no longer changes.
+    queued = client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS,
+        json={"field_ids": [plain["id"]], "recipe": {"source": "manual", "region_set_id": "cell", "label": "Cell"},
+              "measurement": {"version": "1.1.0", "mode": "raw_intensity"}})
+    assert queued.status_code == 202, queued.text
+    refused = client.put(f"/v1/workspaces/{wid}/region-fields/{plain['id']}/calibration", headers=HEADERS,
+                         json={"pixel_size_x_um": 0.2, "pixel_size_y_um": 0.2})
+    assert refused.status_code == 409 and refused.json()["detail"] == "calibration_after_analysis"

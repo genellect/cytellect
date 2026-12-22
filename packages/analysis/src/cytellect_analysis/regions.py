@@ -94,6 +94,14 @@ ChannelSpecType = ChannelSpec | ObservedChannelSpec
 CHANNEL_SPEC: TypeAdapter[ChannelSpecType] = TypeAdapter(ChannelSpecType)
 
 
+class CalibrationProposal(RegionModel):
+    """A pixel size recorded in the file (OME PhysicalSizeX/Y), not yet confirmed by the researcher. It never enters a
+    measurement: areas stay in pixels until the researcher confirms it, which sets the field's Calibration2D."""
+    pixel_size_x_um: Positive
+    pixel_size_y_um: Positive
+    source: Literal["ome_metadata"] = "ome_metadata"
+
+
 class Calibration2D(RegionModel):
     pixel_size_x_um: Positive
     pixel_size_y_um: Positive

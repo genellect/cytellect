@@ -36,7 +36,9 @@ export interface ImportedField {
   metadata: Record<string, string | number | null>;
   image_info: {input_mode?: "native" | "display-rgb"; shape: [number, number];
     /** The stored input files (hashes of the bytes sent), compared with new files to find copies (#284 control A). */
-    inputs?: Record<string, {sha256: string; bytes: number}>; channels: Array<{channel_id: string; label: string; stain: string | null; identity_source?: StainSource}>; calibration?: {pixel_size_x_um: number; pixel_size_y_um: number; confirmed: boolean} | null};
+    inputs?: Record<string, {sha256: string; bytes: number}>; channels: Array<{channel_id: string; label: string; stain: string | null; identity_source?: StainSource}>; calibration?: {pixel_size_x_um: number; pixel_size_y_um: number; confirmed: boolean} | null;
+    /** The pixel size an OME file records, offered for confirmation (plan section 13.14); never used until confirmed. */
+    calibration_proposal?: {pixel_size_x_um: number; pixel_size_y_um: number; source: "ome_metadata"} | null};
 }
 export interface MeasurementRow {
   region_id: number; channel_id: string; area_px: number; area_um2: number | null;
@@ -273,6 +275,8 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       catch (error) {if (error instanceof ApiError && error.status === 404) return null; throw error;}
     },
     getFieldLinks(workspace:string){return client.request<FieldLinks>(`/v1/workspaces/${workspace}/field-links`);},
+    /** Confirms a field's pixel size before it is analysed (requirement M-02, plan section 13.14); areas then read in µm². */
+    confirmCalibration(workspace:string,field:string,x:number,y:number){return client.request<ImportedField>(`/v1/workspaces/${workspace}/region-fields/${field}/calibration`,{method:"PUT",body:JSON.stringify({pixel_size_x_um:x,pixel_size_y_um:y})});},
     async saveFieldLink(workspace:string,field:string,value:{version:number;selection_version:number;kind:"analysis"|"reference";reference_for_field_id:string|null}){const result=await client.request<FieldLinks>(`/v1/workspaces/${workspace}/field-links/${field}`,{method:"PUT",body:JSON.stringify(value)});await loadSelection(workspace);return result;},
     getChannelAssignments(workspace: string) {
       return client.request<ChannelAssignments>(`/v1/workspaces/${workspace}/channel-assignments`);

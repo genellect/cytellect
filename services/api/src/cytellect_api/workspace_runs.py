@@ -287,10 +287,15 @@ def advance_workspace_runs(store, settings):
                             .mappings()
                             .all()
                         )
+                        # A step of an earlier run is reused when its own request is the same: the recipe (with its
+                        # parent revisions), the measurement policy, the backgrounds and the channel assignments are
+                        # compared below, and the selection and assignments the runs were made from must agree. Other
+                        # items of the specification (for example the nucleolar settings an AI answer changed) do not
+                        # enter this step's request, so its result would be the same (#326, plan §13.14). Adopting a
+                        # run still requires the whole specification to agree (accept_run, analysis_spec_changed).
                         for previous in previous_runs:
                             if (
-                                not same_detection_spec(previous["spec_snapshot"], run["spec_snapshot"])
-                                or previous["selection_snapshot"] != run["selection_snapshot"]
+                                previous["selection_snapshot"] != run["selection_snapshot"]
                                 or previous["assignments_snapshot"] != run["assignments_snapshot"]
                             ):
                                 continue
