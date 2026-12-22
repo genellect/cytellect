@@ -56,7 +56,8 @@ export interface PairRequest {request:RequestedMetric;label:string;
   /** The nucleus chosen while the image shows its nucleoli (U19). */
   selection?:NucleusTableSource["selection"];
   nucleus:boolean;first:ReturnType<typeof regionColumn>;
-  values:(fieldId:string)=>RequestedValues|undefined;candidates?:(fieldId:string)=>RequestedValues|undefined;revisions:(fieldId:string)=>{nuclearRevision:string;nucleolarRevision?:string;adoption?:string}|undefined}
+  values:(fieldId:string)=>RequestedValues|undefined;candidates?:(fieldId:string)=>RequestedValues|undefined;
+  /** Whether the field's values are of nucleoli not adopted yet. */candidate?:(fieldId:string)=>boolean;revisions:(fieldId:string)=>{nuclearRevision:string;nucleolarRevision?:string;adoption?:string}|undefined}
 
 /** Runs in which at least one group has a field, in the design's order. */
 export const pairRuns=(design:ExperimentDesign)=>(design.runs??[]).filter(run=>design.groups.some(group=>fieldsIn(design,group.id,run.id).length));
@@ -157,7 +158,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
         :!value&&reused(field)?{nuclearRevision:reused(field)!.revision,adoption:`c-${sizeKey}`}:undefined;
       const values=paneValues[index];
       // Each pane says whether its own values are candidates (the two panes may differ).
-      const requestName=requested?requested.base!==undefined&&field?`${requested.base}${requested.candidates?.(field.id)?"（候補）":""}`:requested.label:"";
+      const requestName=requested?requested.base!==undefined&&field?`${requested.base}${requested.candidate?.(field.id)?"（候補）":""}`:requested.label:"";
       const label=`${pane.group.label}${pane.group.id===design.control_group_id?"（対照）":""}`;
       // The run's state of the field, as the header and the field list say it (#317 A3).
       const progress=field?progressText(r.progressOf(field.id,target),r.stageOf(field.id)):"";

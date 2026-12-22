@@ -4726,10 +4726,10 @@ export interface components {
         NucleusTable: {
             /**
              * Protocol
-             * @default nucleus-table/1.0.0
+             * @default nucleus-table/1.1.0
              * @constant
              */
-            protocol: "nucleus-table/1.0.0";
+            protocol: "nucleus-table/1.1.0";
             /** Field Id */
             field_id: string;
             /** Nuclear Revision Id */

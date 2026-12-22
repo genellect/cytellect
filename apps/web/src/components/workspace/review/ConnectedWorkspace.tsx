@@ -692,7 +692,10 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     return summary?new Map(summary.map(row=>{const value=row.missing_reason?null:summaryValue.value(row);return [row.nucleus_id,{value,text:value===null?"—":summaryValue.text(value),excluded:false}];})):undefined;
   }
   if(nucleusTableSource&&field)nucleusTableSource.candidates=candidateValues(field.id);
-  const requestName=requested?`${requestLabel(requested,stainName)}${summarySources.length?"（候補）":""}`:"";
+  /** The field's values of the requested nucleolar measure are of nucleoli not adopted yet: from the candidate run's
+   * summary, or from the nucleus table, which says whose nucleoli it holds. */
+  const nucleolarCandidates=(id:string)=>!!candidateValues(id)||nucleolarSummary(requested)&&requestTables[id]?.table?.nucleolar_source?.adopted===false;
+  const requestName=requested?`${requestLabel(requested,stainName)}${summarySources.length||(JSON.parse(shownKey) as string[]).some(nucleolarCandidates)?"（候補）":""}`:"";
   /** Each nucleus's (or region's) value of the requested measure, as its table shows it; none when the image cannot
    * show it (another region, a saved version of a figure). Values come from the API; nothing is computed here. */
   function requestedValues(id:string):RequestedValues|undefined{
@@ -711,7 +714,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
       return [row.region_id,{value,text:value===null?"—":shownRegionValue(value),excluded:excluded.has(row.region_id)}];}));
   }
   const requestFirst=requested&&!nucleusMeasure(requested)&&requested.region_set_id===target&&(!requested.channel_id||requested.channel_id===actualChannel)?regionColumn(requested.metric):null;
-  const pairRequest=requested&&requestName?{selection:nucleusSelection,request:requested,label:requestName,base:requestLabel(requested,stainName),nucleus:nucleusRequest,first:requestFirst,values:requestedValues,candidates:candidateValues,revisions:tableRevisions}:undefined;
+  const pairRequest=requested&&requestName?{selection:nucleusSelection,request:requested,label:requestName,base:requestLabel(requested,stainName),nucleus:nucleusRequest,first:requestFirst,values:requestedValues,candidates:candidateValues,candidate:nucleolarCandidates,revisions:tableRevisions}:undefined;
   useEffect(()=>{showFields(JSON.parse(shownKey) as string[]);},[showFields,shownKey]);
   // The selected field decides what the pair shows (V-02): its run, in its group's pane. Choosing a run
   // selects that run's first field; selecting a field (the list, a pane, a figure's source) shows its run.

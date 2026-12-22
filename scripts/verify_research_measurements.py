@@ -112,8 +112,8 @@ def verify(output: Path) -> dict:
             else:
                 check(morph["count"] is None and morph["union_area_px"] is None, "public_check_failed")
                 # Both ways: a nucleus left without nucleoli has no adopted nucleolus in the saved mask
-                # (unless the nucleoli are not adopted, the field is excluded or the nucleus is excluded).
-                if not row["excluded"] and morph["reason"] not in ("nucleolar_revision_not_adopted", "nucleolar_field_excluded"):
+                # (unless the field is excluded or the nucleus is excluded).
+                if not row["excluded"] and morph["reason"] != "nucleolar_field_excluded":
                     check(not np.any(child_labels[mask] > 0), "nucleolus_present_but_missing")
         download = client.get(path + ".zip", params=params, headers=headers)
         check(download.status_code == 200, "public_check_failed")

@@ -153,3 +153,31 @@ test("a run with a failed field offers no adoption: 統計 and the image say why
   expect(fixture.accepted).toEqual(["measure"]);
   expect(fixture.unexpected).toEqual([]);
 });
+
+test("values of candidate nucleoli are named as candidates on the image, for a measure only the nucleus table holds (#345)",async({page,context})=>{
+  const fixture=await candidateWorkspace(context,page);
+  const headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"});
+  const nuclear={id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:"c1",nuclear_role_source:"recorded_stain"};
+  const nucleolar=(field:string)=>({id:"region-2d",version:"1.4.0",source:"fiji_nuclear_compartment",region_set_id:"nucleoli",label:"核小体",compartment:"nucleoli",defining_channel_id:"c1",nuclear_revision_id:`c-${field}`,nuclear_channel_id:"c1",
+    detector:{engine:"cytellect-nucleolar-v2",protocol_version:"2.0.0",source:"dapi_poor",smoothing_sigma_px:2,rim_exclusion_px:4,relative_threshold:.7,marker_fraction:.4,background_radius_px:10,minimum_area_px:4,maximum_area_px:null,minimum_solidity:.6}});
+  const step=(field_id:string,target:string,revision_id:string,recipe:unknown)=>({field_id,target,state:"succeeded",revision_id,job_id:null,recipe,error:null});
+  // The run of an answer that asked for the eccentricity of the nucleoli: its nuclei and nucleoli are candidates.
+  await page.route("**/v1/workspaces/w/runs",async route=>{if(route.request().method()!=="GET")return route.fallback();
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify([{id:"preview",workspace_id:"w",spec_version:1,spec_current:true,target:"nucleoli",state:"succeeded",created:1,updated:1,
+      steps:["f1","f2"].flatMap(id=>[step(id,"nuclei",`c-${id}`,nuclear),step(id,"nucleoli",`n-${id}`,nucleolar(id))])}])});});
+  await page.route("**/v1/workspaces/w/analysis-spec",async route=>{if(route.request().method()!=="GET")return route.fallback();
+    const response={version:1,spec:{schema_version:"1.0.0",channel_assignment_version:1,target:"nucleoli",experiment:design,processing:null,measurement:{version:"1.1.0",mode:"raw_intensity"},
+      settings:{nuclearMaxSide:null,nuclearProbability:.5,nuclearNms:.3,nucleolarDefinition:{source:"dapi_poor",marker:"",pixelUm:null,relative:.7,algorithm:null},cellDefinition:{source:"manual",channel:""},nucleolarSigma:null,nucleolarRim:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null,background:"raw"},
+      requested_metric:{version:"1.0.0",metric:"nucleolar_eccentricity",region_set_id:"nucleoplasm",channel_id:null}}};
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify(response)});});
+  const adopted=false;
+  await page.route("**/nucleus-table?**",async route=>{const url=new URL(route.request().url()),table=nucleusTableFixture({fieldId:url.searchParams.get("field_id")??"f1",revision:url.pathname.split("/")[3],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}],nuclei:[1,2]});
+    const child=url.searchParams.get("nucleolar_revision_id");
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify(child?{...table,nuclear_adopted:adopted,nucleolar_source:{revision_id:child,mask_revision_id:child,mask_sha256:"b".repeat(64),adopted,field_excluded:false},
+      rows:table.rows.map(row=>({...row,nucleoli:{status:"measured",reason:null,count:1,union_area_px:9,union_area_um2:null,union_area_um2_missing_reason:"calibration_unknown",area_fraction:.1,largest_object_area_px:9,largest_object_fraction:1,eccentricity:.512,eccentricity_missing_reason:null,excluded_objects:0}}))}:table)});});
+  await page.goto("/workspace?id=w");
+  const pane=page.getByRole("region",{name:"Control（対照）",exact:true});
+  await expect(pane.getByRole("cell",{name:"0.512",exact:true}).first()).toBeVisible();
+  await expect(pane.getByText(/離心率（候補）/).first()).toBeVisible();
+  expect(fixture.unexpected).toEqual([]);
+});
