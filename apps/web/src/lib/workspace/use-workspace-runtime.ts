@@ -10,7 +10,7 @@ import type {Suggestion} from "./assignment-suggestions";
 import {effectiveChannelAssignments} from "./channel-assignments";
 import {intakePath} from "./dropped-files";
 import {groupFiles, isSupportedImage, type AddedFile, type ChannelDefinition, type Grouping} from "./grouping";
-import {nclObjectDetector,nucleolarDetectorV2, type NucleolarDefinition} from "./nucleolar-definition";
+import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type NucleolarDefinition} from "./nucleolar-definition";
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
 import {loadReviewPreview, newestWorkspaceId, releaseReviewPreview, type ReviewData, type ReviewTarget} from "./review-preview";
@@ -262,7 +262,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(fieldId&&!selected)throw new Error("登録した画像が見つかりません。");
     const configuration=(field:ImportedField)=>fingerprint({mode:field.image_info.input_mode??"native",channels:field.image_info.channels.map(channel=>channel.channel_id).sort()});
     const field_ids=selected?[...registered.values()].filter(field=>configuration(field)===configuration(selected)).map(field=>field.id):undefined;
-    await adapter.saveChannelAssignments(workspace(),{version:state.assignments.version,assignments,...(field_ids?{field_ids}:{})});histories.clear();publish({proposal:null,processing:null});await refresh(workspace());
+    await adapter.saveChannelAssignments(workspace(),{version:state.assignments.version,assignments,...(field_ids?{field_ids}:{})});histories.clear();publish({proposal:null,processing:null});await refresh(workspace());proposeDefinition();
   }
   /** The field an answer is about: the one selected when its message was sent (the model saw that field's channel
    * configuration), while it is still registered; otherwise the field selected now. */
@@ -386,6 +386,23 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const proposedNuclear=new Map<string,string>();
   let held:ReadonlySet<RuntimeCandidate>|null=null,interrupted=false;
   const confirmedNuclear=(field:string)=>{try{return nuclearChannel(field).token;}catch{return null;}};
+  // The nucleolar definition follows the recorded stains (A02) until the researcher, an applied answer or saved settings
+  // decide it. Settings saved before are never changed.
+  let definitionOpen=false;
+  /** Defines nucleoli by the recorded nucleolar stain (NPM1 first), else by the DNA-poor region of the nuclear stain. Set
+   * before the first detection: the candidates are bound to the settings, so it is left alone once there are any. */
+  function proposeDefinition(){
+    const fields=(state.data?.fields??[]).filter(field=>!field.exclusionReason&&field.kind!=="reference"),current=state.settings.nucleolarDefinition;
+    if(!definitionOpen||!fields.length)return;
+    if(fields.some(field=>currentTargets.get(field.id)?.nucleoli||OTHER_REGIONS.some(target=>candidate(field.id,target))))return;
+    const marker=defaultNucleolarMarker(fields);if(marker===current.marker)return;
+    const valid=!current.marker||fields.every(field=>field.channels.some(channel=>channel.id===current.marker&&channel.role!=="nuclear"&&channel.role!=="unused"));
+    if(valid&&fields.some(field=>candidate(field.id,"nuclei")))return;
+    publish({settings:{...state.settings,nucleolarDefinition:{...current,source:marker?"marker":"dapi_poor",marker,algorithm:null}}});
+  }
+  /** Whether nothing has decided the definition yet: the plain default, without settings of its own. */
+  const definitionUntouched=()=>{const {nucleolarDefinition:{source,marker,relative},nucleolarSigma,nucleolarRim,nucleolarMinimumArea,nucleolarMaximumArea}=state.settings,plain=defaultRuntimeSettings().nucleolarDefinition;
+    return source===plain.source&&!marker&&relative===plain.relative&&!state.processing?.nucleoli&&[nucleolarSigma,nucleolarRim,nucleolarMinimumArea,nucleolarMaximumArea].every(value=>value===null);};
   /** Whether the detection of nuclei may run by itself. A run saves its target with the specification, which every candidate
    * is bound to: in a workspace that works on another region, or holds other candidates (an AI run's nucleoli), detecting
    * nuclei would make those stale. */
@@ -640,7 +657,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     preserveNclModelSelection(processing,selectedProcessing);
     if(hasImages&&state.proposal.draft.recipe==="supplied-regions"&&!processing?.cells){const cell=fieldId?currentTargets.get(fieldId)?.cell:undefined;if(!["manual","cellpose_cell"].includes(cell?.recipe.source??"")||cell?.recipe.region_set_id!=="cell"||!cell.result.masks.regions.length)throw new Error("選択視野の採用済み細胞ROIを確認してください。");}
     let settings=processing?.nuclei?{...state.settings,nuclearMaxSide:processing.nuclei.detection_max_side_px,nuclearProbability:processing.nuclei.detector.probability,nuclearNms:processing.nuclei.detector.nms}:{...state.settings};
-    const child=processing?.nucleoli;if(child?.detector.engine==="cytellect-nucleolar-v2")settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:child.detector.source,marker:child.detector.source==="marker"?child.channel:"",relative:child.detector.relative_threshold},nucleolarSigma:child.detector.smoothing_sigma_px,nucleolarRim:child.detector.rim_exclusion_px,nucleolarMinimumArea:child.detector.minimum_area_px,nucleolarMaximumArea:child.detector.maximum_area_px};else if(child&&isCellposeDetector(child.detector))settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:"ncl",marker:child.channel,algorithm:"cellpose"},nucleolarSigma:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null};else if(child&&(child.detector.engine==="cytellect-ncl-objects"||child.detector.engine==="fiji-nucleolar-compartments"))settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:"ncl",marker:child.channel,algorithm:child.detector.engine==="cytellect-ncl-objects"?"objects":"legacy"},nucleolarSigma:child.detector.smoothing_sigma_px,nucleolarMinimumArea:child.detector.minimum_area_px,nucleolarMaximumArea:child.detector.maximum_area_px};
+    const child=processing?.nucleoli;if(child)definitionOpen=false;if(child?.detector.engine==="cytellect-nucleolar-v2")settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:child.detector.source,marker:child.detector.source==="marker"?child.channel:"",relative:child.detector.relative_threshold},nucleolarSigma:child.detector.smoothing_sigma_px,nucleolarRim:child.detector.rim_exclusion_px,nucleolarMinimumArea:child.detector.minimum_area_px,nucleolarMaximumArea:child.detector.maximum_area_px};else if(child&&isCellposeDetector(child.detector))settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:"ncl",marker:child.channel,algorithm:"cellpose"},nucleolarSigma:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null};else if(child&&(child.detector.engine==="cytellect-ncl-objects"||child.detector.engine==="fiji-nucleolar-compartments"))settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:"ncl",marker:child.channel,algorithm:child.detector.engine==="cytellect-ncl-objects"?"objects":"legacy"},nucleolarSigma:child.detector.smoothing_sigma_px,nucleolarMinimumArea:child.detector.minimum_area_px,nucleolarMaximumArea:child.detector.maximum_area_px};
     if(processing?.cells)settings={...settings,cellDefinition:{source:"cellpose",channel:processing.cells.channel}};
     settings=visibleNucleolarSettings(settings,processing);
     beforeProposal={settings:state.settings,processing:state.processing,specification:structuredClone(specification)};
@@ -720,6 +737,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   async function intakeOnce(list:File[],mode:"automatic"|"single",target:IntakeTarget|null,options:{entry?:string;separate?:boolean}):Promise<IntakeOutcome>{
     stopped=false;const outcome=emptyOutcome();let halted=false,warmedAt:number|null=null;
+    if(!registered.size&&definitionUntouched())definitionOpen=true;
     // The engine asked for at the first registered field may have gone idle in a long addition: ask again at its end,
     // also when it was stopped or interrupted, as its registered fields stay and can be run.
     const warmAgain=()=>{if(warmedAt!==null&&Date.now()-warmedAt>WARM_AGAIN_MS)warmEngine();};
@@ -808,17 +826,17 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       // list before adding still holds the files (`intake` forgets them here), and adding them again resolves the
       // pending row.
       dropUnsent();
-      try{await refresh(workspace());await applyTargets();}catch{/* the interruption is what is reported */}
+      try{await refresh(workspace());proposeDefinition();await applyTargets();}catch{/* the interruption is what is reported */}
       warmAgain();publish({intake:outcome});throw new IntakeInterrupted(outcome,error);
     }
     if(halted&&!closed){
       // 実行を中止: the fields not sent yet stay in the list of chosen files, never in this session's memory.
       dropUnsent();
-      await refresh(workspace());await applyTargets();await refresh(workspace());
+      await refresh(workspace());proposeDefinition();await applyTargets();await refresh(workspace());
       warmAgain();outcome.stopped=true;publish({intake:outcome});throw new IntakeInterrupted(outcome,new Error(ADD_STOPPED));
     }
     warmAgain();
-    await refresh(workspace());await applyTargets();await refresh(workspace());
+    await refresh(workspace());proposeDefinition();await applyTargets();await refresh(workspace());
     // Refused, held and copied files have left the record: the grouping notes describe what remains.
     publish({intake:outcome,importIssues:groupFiles(added,mode).issues.filter(issue=>issue.kind!=="duplicate_content"&&issue.kind!=="duplicate_channel").map(shownIssue)});
     return outcome;
@@ -835,7 +853,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       // of each group (V-01), both together; any other design on its first field. The others follow.
       try{const opening=await openingFields(id);await refresh(id,true,opening?undefined:1,opening);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
       try{
-        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());}if(await placeAfterRestart())await refresh(workspace());await recoverRun();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,loading:false,operation:""});}},
+        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();if(await placeAfterRestart())await refresh(workspace());await recoverRun();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,loading:false,operation:""});}},
     reload(){return exclusive("保存結果を再読み込み中",reloadSaved);},
     /** The local service answers again (#284 W9): re-read the rows and fields. A row whose upload reached the API shows as
      * registered (the API joins it by the row's ID), a row still "pending" keeps its names, and recorded targets are placed.
@@ -893,6 +911,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     selectNucleolarSource(source:NucleolarDefinition["source"],marker:string,algorithm:NucleolarDefinition["algorithm"]=source==="ncl"?"cellpose":null){
       if(state.busy)return;
+      definitionOpen=false;
       const settings={...state.settings,nucleolarDefinition:{...state.settings.nucleolarDefinition,source,marker,algorithm},nucleolarSigma:null,nucleolarRim:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null};
       const processing=source==="ncl"&&algorithm==="cellpose"&&marker
         ?{...(state.processing??{version:"1.0.0" as const,nuclei:null,nucleoli:null,signal:null}),nucleoli:{channel:marker,detector:nclCellposeDetector()}}
@@ -902,6 +921,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     setSettings(value:RuntimeSettings|((previous:RuntimeSettings)=>RuntimeSettings)){
       if(state.busy)return;
       const settings=normalizedRuntimeSettings(typeof value==="function"?value(state.settings):value),definition=settings.nucleolarDefinition;
+      if(fingerprint(definition)!==fingerprint(state.settings.nucleolarDefinition))definitionOpen=false;
       let processing=state.processing;
       if(definition.source==="ncl"&&definition.algorithm==="cellpose"){
         const previous=processing?.nucleoli;

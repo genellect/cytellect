@@ -259,7 +259,8 @@ review route `/workspace-review` (the workspace without its session gate) redire
   screen (「実験：撮影条件 未確認 →」, 「画像：未採用の候補 3 視野 →」, 「画像：未測定 3 視野 →」, and, once measured, the
   acquisition dates an intensity comparison needs, 「実験：撮影日 未入力 →」, and the runs' independence an association
   needs, 「実験：実験回の独立性 未確認 →」). For nucleoli not yet measured, the line beside 「必要な測定値を計算」 says what they
-  will be detected from (「Hoechst の暗い部分」); the image says it beside their count. Candidates not yet
+  will be detected from (「NPM1 の陽性領域」 when the files record NPM1, UBF or FBL, else 「Hoechst の暗い部分」; requirement
+  A02); the image says it beside their count. Candidates not yet
   adopted are named apart from fields not yet measured, and first (requirement U05, genellect/cytellect#326 D4):
   「未採用の候補 N 視野」 carries the run's adoption (「N 視野の候補を採用」, or the reason it cannot be adopted and
   the next step), and 「必要な測定値を計算」 measures only the fields with neither a candidate nor a result, never

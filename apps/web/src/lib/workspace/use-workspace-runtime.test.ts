@@ -228,6 +228,25 @@ describe("functional workspace runtime",()=>{
     expect(confirmCalibration).toHaveBeenCalled();expect(runtime.candidateResult("f1","nuclei")).toBeUndefined();
     expect(await runtime.detectNuclei(["f1"])).toEqual([]);expect(startWorkspaceRun).toHaveBeenCalledTimes(1);
   });
+  it("defines nucleoli by the recorded NPM1 until the researcher or saved settings decide (A02)",async()=>{
+    const channels=[{id:"c4",label:"Hoechst",stain:"Hoechst",role:"nuclear" as const},{id:"c5",label:"NPM1",stain:"NPM1",role:null as "measure"|null}];
+    const open=async(initial?:import("./use-workspace-runtime").RuntimeSpecification)=>{const context=fixture(false,initial);
+      context.loadPreview.mockImplementation(async()=>({workspaceId:"w",title:"fixture",channels,fields:[{id:"f1",label:"View",width:10,height:10,channels,previews:{},results:{}}]}) as never);
+      await context.runtime.load("w");return context;};
+    const definition=(value:Awaited<ReturnType<typeof open>>)=>value.runtime.getSnapshot().settings.nucleolarDefinition;
+    const fresh=await open();
+    expect(definition(fresh)).toMatchObject({source:"marker",marker:"c5"});
+    await fresh.runtime.saveSettings("nuclei");
+    expect(fresh.writeSpecification.mock.calls.at(-1)![1].spec!.settings.nucleolarDefinition).toMatchObject({source:"marker",marker:"c5"});
+    // The researcher's choice stands, also when the stains are saved again.
+    fresh.runtime.selectNucleolarSource("dapi_poor","");
+    (fresh.adapter as unknown as {saveChannelAssignments:unknown}).saveChannelAssignments=vi.fn(async()=>undefined);
+    await fresh.runtime.saveAssignments(channels.map(value=>({channel_id:value.id,stain:value.stain,role:value.role??"measure"})),"f1");
+    expect(definition(fresh)).toMatchObject({source:"dapi_poor",marker:""});
+    // A workspace saved before keeps the definition it was saved with.
+    const saved=await open({version:1,spec:{channel_assignment_version:1,target:"nuclei",settings:defaultRuntimeSettings(),processing:null,measurement:null}});
+    expect(definition(saved)).toMatchObject({source:"dapi_poor",marker:""});
+  });
   it("leaves a workspace that works on another region as it is: no automatic nuclear detection (U03)",async()=>{
     const settings=defaultRuntimeSettings();
     const {runtime,adapter}=fixture(false,{version:1,spec:{channel_assignment_version:1,target:"nucleoli",settings,processing:null,measurement:null}});
