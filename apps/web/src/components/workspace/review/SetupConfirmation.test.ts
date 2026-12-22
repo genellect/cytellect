@@ -4,7 +4,7 @@ import {describe, expect, it} from "vitest";
 import type {GroupingItem, NuclearItem} from "@/lib/workspace/setup-confirmation";
 import {SetupConfirmation, confirmLabel, confirmationNeeded, missingText} from "./SetupConfirmation";
 
-const nuclear: NuclearItem = {fieldId: "f1", fields: 18, proposed: "c1", basis: "OME の名前", fixed: false,
+const nuclear: NuclearItem = {fieldId: "f1", fieldIds: ["f1"], fields: 18, proposed: "c1", basis: "OME の名前", fixed: false,
   channels: [{id: "c1", label: "Hoechst"}, {id: "c2", label: "NPM1"}]};
 const grouping: GroupingItem = {suggestions: [{fieldId: "f1", runLabel: "Rep1", groupLabel: "未処理", source: "rules"}, {fieldId: "f2", runLabel: "Rep1", groupLabel: "ActD", source: "rules"}],
   groups: ["未処理", "ActD"], runs: 1, fields: 2, basis: "フォルダー名", controlChoice: ["未処理", "ActD"]};

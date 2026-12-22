@@ -570,8 +570,9 @@ export interface paths {
         /**
          * Confirm Calibration
          * @description The researcher confirms a field's pixel size (plan §13.14 of fast and intuitive analysis; requirement M-02).
-         *     Only before the field has any analysis: a saved result keeps the calibration it was measured with, so a
-         *     calibration never changes under one. Areas in µm² follow from it; pixel values and masks are unchanged.
+         *     Only before the field has any analysis but candidates not yet adopted: a saved result keeps the calibration it was
+         *     measured with, so a calibration never changes under one, and a candidate measured without it is measured again
+         *     before it can be adopted (IN-05). Areas in µm² follow from it; pixel values and masks are unchanged.
          */
         put: operations["confirm_calibration_v1_workspaces__wid__region_fields__fid__calibration_put"];
         post?: never;
@@ -7348,6 +7349,10 @@ export interface components {
             purpose: "preview" | "measurement";
             /** Field Ids */
             field_ids: string[];
+            /** Nuclear Channels */
+            nuclear_channels?: {
+                [key: string]: string;
+            };
         };
         /** WorkspaceSelection */
         WorkspaceSelection: {

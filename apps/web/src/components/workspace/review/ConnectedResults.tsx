@@ -19,7 +19,7 @@ import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {METRIC_HINTS} from "../../../lib/showcase/terms";
 import {DiscussionPanel} from "./DiscussionPanel";
 import {showcaseNotices,type RecordedStatistic,type ShowcaseDataset} from "@/lib/showcase";
-import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,type ResultCondition,type SavedResultLike} from "./result-choice";
+import {SATURATED_REASON,automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,type ResultCondition,type SavedResultLike} from "./result-choice";
 import {declarations as statisticsDeclarations,remainingWork,type RemainingWork} from "./statistics-readiness";
 import {AxisControls,axisPlotOptions,emptyAxis,type AxisState} from "./AxisControls";
 import {ConnectedCsvResults} from "./ConnectedCsvResults";
@@ -71,6 +71,8 @@ export interface ConnectedResultsProps {
   onStatistics?:()=>void;
   /** The recorded stain name of a channel (「5-EU」), for the name of a measure. */
   stainName?:(channelId:string)=>string;
+  /** What the nucleoli of the next measurement are detected from (「Hoechst の暗い部分」), said before they are measured. */
+  nucleolarBasis?:string;
   /** In the demo, the statistics its tour recorded for the scene; null elsewhere (every choice can be calculated). */
   recorded?:RecordedStatistic[]|null;
   /** The primary measure declared before results (#257 RP-04); results show 主要 or 探索 only when one exists. The demo
@@ -146,7 +148,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null}:ConnectedResultsProps) {
+function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -299,7 +301,6 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   const stated=statisticsDeclarations({demo,experiment,unmeasured:missing,typedConfirmed});
   // A comparison or an association states its design: declared in 実験, or confirmed here for typed groups.
   const designStated=demo||operation==="distribution"||!!experiment||typedConfirmed;
-  const remaining=remainingWork({demo,experiment,unmeasured:missing,candidates:unadopted.filter(item=>!item.result).length,operation});
   const openRemaining=(work:RemainingWork)=>{(work.screen==="image"?onImages:onEditExperiment)?.();};
   // The declared design determines the test (independence declared or the typed units confirmed, no exploratory
   // threshold): the comparison is tested when it is chosen, without a description first (#317 A5, S09).
@@ -310,6 +311,7 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   const independenceMissing=unconfirmed&&operation==="association";
   const needsDates=operation!=="distribution"&&(metricUsesChannel(metric)||(operation==="association"&&metricUsesChannel(xMetric))||(!!channelGate&&channelGate.method!=="manual")||metric.startsWith("positive_"));
   const datesMissing=!!experiment&&needsDates&&sources.some(source=>source.field in derived&&!source.metadata.acquisition_date?.trim());
+  const remaining=remainingWork({demo,experiment,unmeasured:missing,candidates:unadopted.filter(item=>!item.result).length,dates:datesMissing,independence:!!experiment&&independenceMissing,operation});
   // A changed control (a new declared contrast) replaces the earlier contrast, so the direction shown is the one computed (S-04).
   const declaredContrast=useRef(designDefaults?.contrasts.join("\n"));
   useEffect(()=>{if(operation!=="comparison"||!designDefaults)return;const changed=declaredContrast.current!==designDefaults.contrasts.join("\n");declaredContrast.current=designDefaults.contrasts.join("\n");if(contrasts.length&&!changed)return;setPaired(true);setContrasts(designDefaults.contrasts);
@@ -664,7 +666,8 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
         {unsupportedAxes&&<p role="alert">保存した相関案の横軸と縦軸の測定領域が一致していません。同じ領域を指定して解析案を作り直してください。</p>}
         {proposals.length>1&&<label>AIの解析案<select value={proposedIndex} disabled={!!busy} onChange={event=>selectProposal(Number(event.target.value))}>{proposals.map((value,index)=><option key={index} value={index}>{index+1} · {value.kind==="association"?"相関":value.kind==="comparison"?"群間比較":"分布"}</option>)}</select></label>}
         <label>解析<select value={operation} disabled={!!busy} onChange={event=>{compareWanted.current=false;setSwitched(null);setOperation(event.target.value as ResultOperation);setTypedConfirmed(false);}}>{(!comparable||saturated)&&<option value="distribution" disabled={!descriptiveSupported(metric)||!recordedOperation("distribution")}>{descriptiveSupported(metric)?"分布":"分布（この指標は群間比較のみ）"}</option>}<option value="comparison" disabled={saturated||!recordedOperation("comparison")}>{saturated?"群間比較（飽和画素を含む）":"群間比較"}</option><option value="association" disabled={!canAssociate||unconfirmed||!recordedOperation("association")}>{unconfirmed?"相関（独立性：未確認）":canAssociate?"相関":saturatedSet.size?"相関（飽和画素を含む）":"相関（面積・輝度のみ）"}</option></select></label>
-        {switched?.key===measureKey&&<p className={styles.switched} role="status">{switched.reason}</p>}
+        {/* Also when it opened this way (nothing was switched then), the reason is said (#326). */}
+        {(switched?.key===measureKey||operation==="distribution"&&comparable&&saturated)&&<p className={styles.switched} role="status">{switched?.key===measureKey?switched.reason:SATURATED_REASON}</p>}
         {operation!=="distribution"&&<>
           <div className={styles.row}>{operation==="comparison"&&(unconfirmed||exploratory)?<div className={styles.methodNone}><label>方法<select value="none" disabled><option value="none">記述統計</option></select></label><details><summary>検定の条件</summary><p>{exploratory?"検定には、陰性対照に基づくしきい値が必要です。":"検定には、実験回の独立性の確認が必要です。"}{!exploratory&&onEditExperiment&&<> <button type="button" onClick={onEditExperiment}>実験デザインを編集</button></>}</p></details></div>:<label>方法<select value={rank?"rank":"parametric"} onChange={event=>setRank(event.target.value==="rank")}><option value="parametric">{operation==="association"?"Pearson":"t 検定 / Welch ANOVA"}</option><option value="rank">{operation==="association"?"Spearman":"順位に基づく検定"}</option></select></label>}{operation==="comparison"&&<label>対応<select value={paired?"paired":"independent"} disabled={demo} onChange={event=>{setPaired(event.target.value==="paired");setTypedConfirmed(false);}}><option value="independent">対応なし</option><option value="paired">対応あり</option></select></label>}</div>
           {operation==="association"&&<div className={styles.row}><label>横軸<select value={xMetric} onChange={event=>setXMetric(event.target.value)}>{xAxes.map(value=><option key={value} value={value}>{metricLabels[value]}</option>)}</select></label><label>横軸チャンネル<select value={xChannel||""} onChange={event=>setXChannel(event.target.value||null)}><option value="">選択</option>{channels.map(value=><option key={value}>{value}</option>)}</select></label></div>}
@@ -672,12 +675,12 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
           {declared?<p className={styles.designLine}><span>実験回 {experiment?.runs?.length??0}</span><span>{paired?"対応あり":"対応なし"}</span>{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験 ↗</button>}</p>:<>
           <label>独立実験単位<input value={unit} maxLength={200} placeholder="例：別の日に独立に調製した培養" onChange={event=>{setUnit(event.target.value);setTypedConfirmed(false);}}/></label>
           {paired&&operation==="comparison"&&<label>対応の根拠<input value={pairing} maxLength={200} onChange={event=>{setPairing(event.target.value);setTypedConfirmed(false);}}/></label>}</>}
-          {operation==="comparison"&&<fieldset><legend>比較する群</legend>{pairs.length?pairs.map(pair=><label className={styles.check} key={JSON.stringify(pair)}><input type="checkbox" disabled={demo||!unsaturatedPair(pair)} checked={contrasts.some(value=>JSON.stringify(value)===JSON.stringify(pair))} onChange={event=>setContrasts(previous=>event.target.checked?[...previous,pair]:previous.filter(value=>JSON.stringify(value)!==JSON.stringify(pair)))}/>{declared&&JSON.stringify(pair)===JSON.stringify(declared.contrasts[0])?`${pair[0]} − ${pair[1]}（処理 − 対照）`:pair.join(" / ")}{unsaturatedPair(pair)?"":"（飽和画素を含む）"}</label>):<p>実験情報に群名を入力してください。</p>}</fieldset>}
+          {operation==="comparison"&&<fieldset><legend>比較する群</legend>{pairs.length?pairs.map(pair=><label className={styles.check} key={JSON.stringify(pair)}><input type="checkbox" disabled={demo||!unsaturatedPair(pair)} checked={contrasts.some(value=>JSON.stringify(value)===JSON.stringify(pair))} onChange={event=>setContrasts(previous=>event.target.checked?[...previous,pair]:previous.filter(value=>JSON.stringify(value)!==JSON.stringify(pair)))}/>{declared&&JSON.stringify(pair)===JSON.stringify(declared.contrasts[0])?`${pair[0]} − ${pair[1]}（処理 − 対照）`:pair.join(" / ")}{unsaturatedPair(pair)?"":"（飽和画素を含む）"}</label>):<p>{experiment&&unmeasured.length>0?"測定のあとに選べます。":"実験情報に群名を入力してください。"}</p>}</fieldset>}
           {!demo&&!experiment&&<label className={styles.check}><input type="checkbox" checked={typedConfirmed} disabled={disabled} onChange={event=>setTypedConfirmed(event.target.checked)}/>独立実験単位、撮影・画素条件、採否と欠測の扱いを確認済み</label>}
         </>}
         {compartment&&currentLedger?.error&&<p role="alert">{currentLedger.error}</p>}
-        {datesMissing&&<p role="status">輝度の比較には撮影日が必要です（推定による補完はしません）。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>撮影日を入力</button>}</p>}
-        {independenceMissing&&<p role="status">相関には、実験回の独立性の確認が必要です。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}
+        {datesMissing&&<p role="status">輝度の比較には撮影日が必要です（推定による補完はしません）。</p>}
+        {independenceMissing&&<p role="status">相関には、実験回の独立性の確認が必要です。{!experiment&&onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}
         {/* Without a result, 計算 is on the condition's card; with one, here (to test or calculate again). Work left in an
             earlier screen takes its place (decision 11). */}
         {/* With the result of this condition on screen, calculating again is a secondary action (#326 U24). */}
@@ -708,7 +711,7 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
       {savedNote&&<p role="status" className={styles.demoNote}>{savedNote}</p>}
       {!demo&&unadopted.length>0&&<div className={styles.candidates} role="group" aria-label="未採用の候補"><p role="status">未採用の候補 {unadopted.length} 視野</p>{candidates?.actions}</div>}
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
-      {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。{onPrepareMissing&&candidates?.adoptable?"候補を採用してから計算できます。":""}</p>{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
+      {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。{onPrepareMissing&&candidates?.adoptable?"候補を採用してから計算できます。":""}</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
       {stale&&!pending&&<p role="status">測定結果または解析条件が変わりました。再計算してください。</p>}
       {error&&<ErrorText text={error}/>}
       {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&(saved.figure.source_files.includes("figure.png")||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!saved.figure.source_files.includes("figure.png"))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}

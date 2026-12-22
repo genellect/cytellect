@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {addRun, emptyDesign, type ExperimentDesign} from "./experiment-design";
-import {calibrationItem, confirmedDesign, groupingItem, pixelSizeText, groupingText, nuclearItems, nuclearStain, setupChoice, type SetupChannel, type SetupField} from "./setup-confirmation";
+import {calibrationItem, confirmedDesign, groupingItem, pixelSizeText, groupingText, nuclearItems, proposedStains, nuclearStain, setupChoice, type SetupChannel, type SetupField} from "./setup-confirmation";
 
 // The Issue's input (#317): Hoechst, NPM1 and 5-EU named from the OME metadata, no role recorded, two groups and three
 // runs in folders (Rep1/未処理/…).
@@ -15,8 +15,13 @@ const fields = (role: SetupChannel["role"] = null): SetupField[] => ["Rep1", "Re
 describe("the nuclear stain of the confirmation (#317 B2, plan GD-03)", () => {
   it("proposes a recorded stain known as a nuclear stain, once per channel configuration", () => {
     const items = nuclearItems(fields());
-    expect(items).toEqual([{fieldId: "Rep1-未処理", fields: 6, proposed: "c1", basis: "OME の名前", fixed: false,
+    expect(items).toEqual([{fieldId: "Rep1-未処理", fieldIds: ["Rep1-未処理", "Rep1-ActD", "Rep2-未処理", "Rep2-ActD", "Rep3-未処理", "Rep3-ActD"], fields: 6, proposed: "c1", basis: "OME の名前", fixed: false,
       channels: [{id: "c1", label: "Hoechst"}, {id: "c2", label: "NPM1"}, {id: "c3", label: "5-EU"}]}]);
+    // The nuclei are detected on it meanwhile, in every field of the configuration; without a proposal, in none (IN-05).
+    expect(proposedStains(items)).toEqual(Object.fromEntries(items[0].fieldIds.map(id => [id, "c1"])));
+    expect(proposedStains([{...items[0], proposed: ""}])).toEqual({});
+    // A stain set aside is not detected on.
+    expect(nuclearItems([{id: "f", label: "f", paths: [], channels: [{id: "c1", label: "Hoechst", stain: "Hoechst", role: "unused", stainSource: "ome_metadata"}, {id: "c2", label: "GFP", stain: "GFP", role: "measure"}]} as SetupField])[0].proposed).toBe("");
   });
   it("knows DAPI, Hoechst and DRAQ with a dye number, and nothing from numbers, colours or unresolved names", () => {
     for (const stain of ["DAPI", "Hoechst 33342", "Hoechst33258", "DRAQ5", "draq7"]) expect(nuclearStain({id: "c", label: stain, stain, role: null, stainSource: "filename"})).toBe(true);

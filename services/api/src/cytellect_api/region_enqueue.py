@@ -21,6 +21,7 @@ from .channel_assignments import (
     assignments_at,
     effective_assignments,
     validate_assigned_roles,
+    with_nuclear,
 )
 from .db import DIRECT_JOBS_WAITING, direct_jobs_waiting, fields, jobs, revisions, uid, workspaces
 from .mask_dependencies import can_rebind_compartment
@@ -102,7 +103,7 @@ def validate_region_request(store, body, selected, reused_masks=()):
         for bg in backgrounds.values():
             polygon_mask(info.shape, bg.polygon)
 
-def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_step=None):
+def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_step=None, proposed_nuclear=None):
     workspace_record = store.one(workspaces, id=wid)
     if not store.workspace_is_live(workspace_record):
         raise HTTPException(404, "workspace_not_found")
@@ -114,11 +115,13 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     with store.engine.connect() as read_conn:
         assignment_snapshot = assignments_at(read_conn, wid)
     for field in selected:
-        validate_assigned_roles(body.recipe, effective_assignments(assignment_snapshot, field["id"]))
+        # A candidate on a proposed stain (IN-05) is judged with it; what is saved stays the researcher's assignments.
+        validate_assigned_roles(body.recipe, with_nuclear(effective_assignments(assignment_snapshot, field["id"]), proposed_nuclear))
     selected = apply_channel_assignments(store, wid, selected, assignment_snapshot=assignment_snapshot)
     parent = None
     reused_masks = ()
     annotation_updates = {}
+    calibration_updates = {}
     if body.reuse_revision:
         parent = store.one(revisions, id=body.reuse_revision)
         if not parent or parent["state"] != "succeeded" or not parent["result_dir"]:
@@ -155,6 +158,9 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
                 if saved["image_info"]["channels"] != field["image_info"]["channels"]:
                     saved["image_info"]["channels"] = deepcopy(field["image_info"]["channels"])
                     annotation_updates[field["id"]] = saved["image_info"]["channels"]
+                if saved["image_info"].get("calibration") != field["image_info"].get("calibration"):
+                    saved["image_info"]["calibration"] = deepcopy(field["image_info"]["calibration"])
+                    calibration_updates[field["id"]] = saved["image_info"]["calibration"]
                 revised_fields.append(saved)
             else:
                 revised_fields.append(field)
@@ -186,6 +192,9 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
         assert parent is not None
         config["channel_annotation_edit"] = {"version": "1.0.0", "source_revision_id": parent["id"],
                                               "fields": annotation_updates}
+    if calibration_updates:
+        assert parent is not None
+        config["calibration_edit"] = {"version": "1.0.0", "source_revision_id": parent["id"], "fields": calibration_updates}
     if parent is not None and "plan_resolution" not in body.model_fields_set:
         inherit_plan_resolution(config, parent["config"])
     bind_revision_plan(config, workspace_record.get("analysis_plan"),

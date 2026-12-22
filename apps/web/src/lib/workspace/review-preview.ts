@@ -20,6 +20,9 @@ export interface ReviewField {
   label: string;
   /** Defining channel of the loaded, adopted nucleus revision; never a stain inference. */
   nuclearChannelId?: string;
+  /** The nuclear stain the confirmation card proposes, not confirmed yet: it only decides the display colours and the
+   * stains merged by default, so confirming it changes nothing on screen (#326 U07). */
+  proposedNuclearId?: string;
   metadata?: Record<string,string|number|null>;
   kind?:"analysis"|"reference";referenceFor?:string|null;
   width: number;

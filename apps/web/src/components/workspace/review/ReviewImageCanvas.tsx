@@ -56,7 +56,7 @@ export interface ReviewImageCanvasProps {
    *  selected region, is marked and stated as 「核 12：核小体 3」. */
   contextNames?: ContextNames;
   /** Clears the selection: a picked enclosing outline that encloses no region leaves no region selected. */
-  onDeselect?: () => void;
+  onDeselect?: (outline?: number) => void;
   /** Whether this image's field holds the selection (side by side, only one pane's field does): a cell is marked only there. */
   active?: boolean;
   /** The enclosing structure a per-structure value belongs to (a nucleus whose nucleoli were measured), outlined apart. */
@@ -170,6 +170,13 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   // stands while that selection does; another selection forgets it.
   const [picked, setPicked] = useState<{identity: string; id: number; region: number | undefined} | null>(null);
   useEffect(() => {if (picked && (!active || selected !== picked.region)) setPicked(null);}, [picked, selected, active]);
+  // Another enclosing outline chosen outside the image (a row of the table) takes over from the picked one.
+  const lastContext = useRef(contextSelected);
+  useEffect(() => {
+    if (lastContext.current === contextSelected) return;
+    lastContext.current = contextSelected;
+    if (contextSelected !== undefined) setPicked(current => current && current.id !== contextSelected ? null : current);
+  }, [contextSelected]);
   const pending = useRef(false);
   const focusedSelection = useRef("");
   const drawingPointer = useRef<number | null>(null);
@@ -201,7 +208,11 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   // The region under the pointer, whose requested value is written beside it as the selected region's is.
   const [hovered, setHovered] = useState<number>();
   const hoveredAnchor = useMemo(() => hovered === undefined || hovered === selected || !values ? undefined : regionAnnotations(outlines.filter(value => Number(value.outline.id) === hovered))[0], [outlines, hovered, selected, values]);
-  const valueOf = (id: number | undefined) => id === undefined ? undefined : values?.text(id);
+  // Values of enclosing structures (each nucleus's nucleoli, while the image shows nucleoli) are read, written and named
+  // by the nucleus around the region, whose number is not the region's own.
+  const owners = useMemo(() => values && anchors && contextNames ? new Map(outerRings(contours).map(ring => [ring.id, enclosingOutline(ring, anchors)])) : undefined, [values, anchors, contextNames, contours]);
+  const ownerOf = (id: number | undefined) => id === undefined || !owners ? id : owners.get(id);
+  const valueOf = (id: number | undefined) => {const owner = ownerOf(id); return owner === undefined ? undefined : values?.text(owner);};
   // Every value of the requested measure, beside its region (#317 B6, M24). Placed in the view as shown, clear of the
   // regions, of the view's controls and of each other; the selected and the pointed region show theirs with their number.
   const [valuesEnabled, setValuesEnabled] = useState(true);
@@ -260,10 +271,10 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
     if (!contextNames || !context || !visible || draft || !active) return undefined;
     const outer = outerRings(context);
     const region = selected === undefined ? undefined : outerRings(contours).find(ring => ring.id === selected);
-    const id = picked?.identity === identity && picked.region === selected ? picked.id : region ? enclosingOutline(region, context) : undefined;
+    const id = picked?.identity === identity && picked.region === selected ? picked.id : region ? enclosingOutline(region, context) : contextSelected;
     const outline = id === undefined ? undefined : outer.find(value => value.id === id);
     return outline ? {id: outline.id, regions: enclosedRegions(outline, contours).length} : undefined;
-  }, [contextNames, context, visible, draft, active, selected, contours, picked, identity]);
+  }, [contextNames, context, visible, draft, active, selected, contours, picked, identity, contextSelected]);
   const syncBackground = useEffectEvent(()=>{
     if(backgroundEdit){setDraft({identity,operation:"background",polygon:[],merged:[]});setError("");onEditingChange?.(true);}
     else if(draft?.operation==="background"){setDraft(null);onEditingChange?.(false);}
@@ -356,7 +367,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
     if (!choice) return;
     setPicked({identity, id: choice.context, region: choice.region});
     if (choice.region !== undefined) onSelect(choice.region);
-    else onDeselect?.();
+    else onDeselect?.(choice.context);
   };
   const sourcePoint = (event: PointerEvent<HTMLDivElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -424,17 +435,17 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
             onClick={event => {event.stopPropagation(); chooseRegion(Number(region.id));}}
             onKeyDown={event => {if ((!draft && event.key === "Enter") || (event.key === " " && (!draft || draft.operation === "merge"))) {event.preventDefault(); event.stopPropagation(); chooseRegion(Number(region.id));}}}/>) }
           {visible && fills?.map(fill => <polygon key={`fill-${fill.id}-${fill.points.length}-${fill.points[0]?.join(",")}`} points={fill.points.map(point => point.join(",")).join(" ")} className={styles.fill} vectorEffect="non-scaling-stroke" pointerEvents="none"/>)}
-          {valuesShown && valuePlacement.placed.map(label => label.id === selected || label.id === hovered ? null : <text key={`value-${label.id}`} x={label.x} y={label.y} className={label.excluded ? styles.valueExcluded : styles.value} data-value={label.id} fontSize={VALUE_FONT_PX / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" pointerEvents="none">{label.text}</text>)}
-          {visible && selectedAnchor && (() => {const text = `${selected}${valueOf(selected) !== undefined ? ` · ${valueOf(selected)}` : ""}`, at = valueOf(selected) !== undefined ? besideRegion(selected, selectedAnchor, text) : selectedAnchor;
+          {valuesShown && valuePlacement.placed.map(label => label.id === ownerOf(selected) && valueOf(selected) !== undefined || label.id === ownerOf(hovered) ? null : <text key={`value-${label.id}`} x={label.x} y={label.y} className={label.excluded ? styles.valueExcluded : styles.value} data-value={label.id} fontSize={VALUE_FONT_PX / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" pointerEvents="none">{label.text}</text>)}
+          {visible && selectedAnchor && (() => {const text = valueOf(selected) !== undefined ? `${ownerOf(selected)} · ${valueOf(selected)}` : `${selected}`, at = valueOf(selected) !== undefined ? besideRegion(ownerOf(selected), selectedAnchor, text) : selectedAnchor;
             return at && <text x={at.x} y={at.y} className={styles.number} pointerEvents="none" fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" data-selected-value={valueOf(selected) !== undefined ? "" : undefined}>{text}</text>;})()}
-          {visible && hoveredAnchor && valueOf(hovered) !== undefined && (() => {const text = `${hovered} · ${valueOf(hovered)}`, at = besideRegion(hovered, hoveredAnchor, text);
+          {visible && hoveredAnchor && valueOf(hovered) !== undefined && !(owners && ownerOf(hovered) === ownerOf(selected)) && (() => {const text = `${ownerOf(hovered)} · ${valueOf(hovered)}`, at = besideRegion(ownerOf(hovered), hoveredAnchor, text);
             return at && <text x={at.x} y={at.y} className={styles.number} fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" pointerEvents="none">{text}</text>;})()}
           {backgroundPolygon && !backgroundEdit && <polygon points={backgroundPolygon.map(point=>point.join(",")).join(" ")} fill="rgba(255,204,64,0.12)" stroke="#ffcc40" strokeWidth="1.5" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
           {draft && !stale && draft.operation !== "merge" && <polygon points={draft.polygon.map(point => point.join(",")).join(" ")} className={styles.draft} vectorEffect="non-scaling-stroke"/>}
         </g>
       </svg>
       {visible && !!legend?.length && <ul ref={legendRef} className={styles.legend} aria-label={`${label}の色分け`}>{legend.map(item => <li key={item.key} data-legend={item.key}><span aria-hidden="true"/>{item.label}{item.count !== undefined ? ` ${item.count}` : ""}</li>)}</ul>}
-      {contextNames && <p className={styles.notice} role="status" data-cell={cell?.id}>{cell ? contextLabel(contextNames, cell.id, cell.regions) : ""}</p>}
+      {contextNames && <p className={styles.notice} role="status" data-cell={cell?.id}>{cell ? `${contextLabel(contextNames, cell.id, cell.regions)}${values?.text(cell.id) !== undefined && owners ? ` · ${values.label}：${values.text(cell.id)}` : ""}` : ""}</p>}
       {/* What the number beside a region is: 「核 12 · 核小体面積割合：13.4%」 (#317 B6). */}
       {values && !contextNames && visible && <p className={styles.notice} role="status">{(() => {const id = hoveredAnchor && valueOf(hovered) !== undefined ? hovered : valueOf(selected) !== undefined ? selected : undefined;
         return id === undefined ? "" : `${id} · ${values.label}：${valueOf(id)}`;})()}</p>}

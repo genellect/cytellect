@@ -383,7 +383,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       try {await waitJob(workspace, created.job_id, onState); onState?.("reading_results"); const saved = await readResult(created.revision_id, field, recipe); return options.adopt === false ? saved : await adopt(workspace, saved);}
       catch (error) {if (error instanceof TerminalJobError) runs.delete(key); throw error;}
     },
-    startWorkspaceRun(workspace:string,body:{request_id:string;spec_version:number;target:RunTarget;field_ids:string[];purpose?:"preview"|"measurement"}){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs`,body);},
+    startWorkspaceRun(workspace:string,body:{request_id:string;spec_version:number;target:RunTarget;field_ids:string[];purpose?:"preview"|"measurement";nuclear_channels?:Record<string,string>}){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs`,body);},
     listWorkspaceRuns(workspace:string){return client.request<WorkspaceRun[]>(`/v1/workspaces/${workspace}/runs`);},
     /** Follows a run. The run continues in the API, so a lost connection while reading it is retried with a growing
      * wait (up to about two minutes) before it is reported; the same run is never started again (#284 W8). */

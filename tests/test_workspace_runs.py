@@ -491,3 +491,168 @@ def test_run_steps_do_not_hold_back_the_researchers_own_requests(tmp_path):
         assert refused.value.detail == "queue_full"
         # A run's step is never refused by the cap of direct requests.
         enqueue_region_job(conn, settings, wid, "r", run_step={"run": "run", "created": 0.0, "field": 12, "step": 0})
+
+
+def test_nuclei_detected_before_confirmation_keep_their_outlines_and_are_measured_again_after_it(tmp_path, monkeypatch):
+    """IN-05: right after registration the nuclei are detected on the stain proposed from the file's record. The candidates
+    cannot be adopted while the stain is unconfirmed; the confirmation of the stain and the pixel size detects nothing
+    again: the same outlines are measured under what was confirmed, and those candidates can be adopted."""
+    import io
+
+    import numpy as np
+    import tifffile
+    from cytellect_api.db import revisions
+    from cytellect_api.storage import read_json
+    from test_region_ome import upload
+
+    client, app, settings = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "early"}).json()["id"]
+    stream = io.BytesIO()
+    tifffile.imwrite(stream, np.arange(2 * 12 * 16, dtype=np.uint16).reshape(2, 12, 16), ome=True, photometric="minisblack",
+                     metadata={"axes": "CYX", "Channel": {"Name": ["DAPI", "NPM1"]}, "PhysicalSizeX": 0.5,
+                               "PhysicalSizeXUnit": "µm", "PhysicalSizeY": 0.5, "PhysicalSizeYUnit": "µm"})
+    field = upload(client, wid, stream.getvalue()).json()
+    fid = field["id"]
+    dapi, npm1 = [channel["channel_id"] for channel in field["image_info"]["channels"]]
+    labels = np.zeros((12, 16), np.uint32)
+    labels[2:6, 2:6] = 1
+    detected = []
+
+    def detect(*args, **kwargs):
+        detected.append(1)
+        return labels, {"engine": "synthetic-test"}
+
+    monkeypatch.setattr("cytellect_worker.regions.detect_nuclei", detect)
+    spec = {"channel_assignment_version": 0, "target": "nuclei", "settings": {"nuclearMaxSide": 128}}
+    saved = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={"version": 0, "spec": spec})
+    assert saved.status_code == 200, saved.text
+    path = f"/v1/workspaces/{wid}/runs"
+    body = {"request_id": "early", "spec_version": 1, "target": "nuclei", "field_ids": [fid], "purpose": "preview",
+            "nuclear_channels": {fid: dapi}}
+    # Only a preview of nuclei may use a proposed stain, on a channel the field has.
+    assert client.post(path, headers=HEADERS, json={**body, "purpose": "measurement"}).status_code == 422
+    assert client.post(path, headers=HEADERS, json={**body, "nuclear_channels": {fid: "missing"}}).status_code == 422
+    early = client.post(path, headers=HEADERS, json=body)
+    assert early.status_code == 202, early.text
+    complete(app, settings)
+    first = client.get(f"{path}/{early.json()['id']}").json()
+    assert first["state"] == "succeeded", first
+    refused = client.post(f"{path}/{first['id']}/accept", headers=HEADERS)
+    assert refused.status_code == 409 and refused.json()["detail"] == "analysis_run_nuclear_stain_unconfirmed"
+
+    # The researcher confirms the stain and the pixel size; candidates do not close the pixel size.
+    assert client.put(f"/v1/workspaces/{wid}/channel-assignments", headers=HEADERS, json={"version": 0, "assignments": [
+        {"channel_id": dapi, "stain": "DAPI", "role": "nuclear"},
+        {"channel_id": npm1, "stain": "NPM1", "role": "measure"}]}).status_code == 200
+    size = {"pixel_size_x_um": 0.5, "pixel_size_y_um": 0.5}
+    confirmed = client.put(f"/v1/workspaces/{wid}/region-fields/{fid}/calibration", headers=HEADERS, json=size)
+    assert confirmed.status_code == 200, confirmed.text
+    spec["channel_assignment_version"] = 1
+    assert client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={"version": 1, "spec": spec}).status_code == 200
+    again = client.post(path, headers=HEADERS, json={"request_id": "confirmed", "spec_version": 2, "target": "nuclei",
+                                                     "field_ids": [fid], "purpose": "preview"}).json()
+    complete(app, settings)
+    second = client.get(f"{path}/{again['id']}").json()
+    assert second["state"] == "succeeded", second
+    assert len(detected) == 1
+
+    def report(run):
+        return read_json(app.state.store.safe_path(
+            app.state.store.one(revisions, id=run["steps"][0]["revision_id"])["result_dir"], "measurements.json"))
+
+    before, after = report(first), report(second)
+    assert after["field_masks"][fid]["mask_sha256"] == before["field_masks"][fid]["mask_sha256"]
+    old, new = before["field_tables"][fid]["rows"], after["field_tables"][fid]["rows"]
+    assert [row["mean"] for row in new] == [row["mean"] for row in old]
+    assert {row["area_um2"] for row in old} == {None} and {row["area_um2"] for row in new} == {16 * 0.25}
+    # A pixel size changed after the measurement makes the candidates unadoptable until they are measured again.
+    other = f"/v1/workspaces/{wid}/region-fields/{fid}/calibration"
+    assert client.put(other, headers=HEADERS, json={"pixel_size_x_um": 1, "pixel_size_y_um": 1}).status_code == 200
+    changed = client.post(f"{path}/{second['id']}/accept", headers=HEADERS)
+    assert changed.status_code == 409 and changed.json()["detail"] == "analysis_run_calibration_changed"
+    assert client.put(other, headers=HEADERS, json=size).status_code == 200
+    accepted = client.post(f"{path}/{second['id']}/accept", headers=HEADERS)
+    assert accepted.status_code == 200, accepted.text
+    # Adopted: the pixel size no longer changes.
+    closed = client.put(other, headers=HEADERS, json={"pixel_size_x_um": 1, "pixel_size_y_um": 1})
+    assert closed.status_code == 409 and closed.json()["detail"] == "calibration_after_analysis"
+
+
+def early_detection(tmp_path, monkeypatch):
+    """A registered two-stain image whose nuclei a fake detector finds; the calls are counted."""
+    import io
+
+    import numpy as np
+    import tifffile
+    from test_region_ome import upload
+
+    client, app, settings = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "early"}).json()["id"]
+    stream = io.BytesIO()
+    tifffile.imwrite(stream, np.arange(2 * 12 * 16, dtype=np.uint16).reshape(2, 12, 16), ome=True, photometric="minisblack",
+                     metadata={"axes": "CYX", "Channel": {"Name": ["DAPI", "NPM1"]}})
+    field = upload(client, wid, stream.getvalue()).json()
+    labels = np.zeros((12, 16), np.uint32)
+    labels[2:6, 2:6] = 1
+    detected = []
+
+    def detect(*args, **kwargs):
+        detected.append(1)
+        return labels, {"engine": "synthetic-test"}
+
+    monkeypatch.setattr("cytellect_worker.regions.detect_nuclei", detect)
+
+    def run(name, assignments, version, **extra):
+        spec = {"channel_assignment_version": assignments, "target": "nuclei", "settings": {"nuclearMaxSide": 128}}
+        saved = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={"version": version, "spec": spec})
+        assert saved.status_code == 200, saved.text
+        started = client.post(f"/v1/workspaces/{wid}/runs", headers=HEADERS, json={
+            "request_id": name, "spec_version": saved.json()["version"], "target": "nuclei", "field_ids": [field["id"]],
+            "purpose": "preview", **extra})
+        assert started.status_code == 202, started.text
+        complete(app, settings)
+        return client.get(f"/v1/workspaces/{wid}/runs/{started.json()['id']}").json()
+
+    return client, wid, field["id"], [value["channel_id"] for value in field["image_info"]["channels"]], detected, run
+
+
+def assign(client, wid, version, dapi, npm1, role):
+    saved = client.put(f"/v1/workspaces/{wid}/channel-assignments", headers=HEADERS, json={"version": version, "assignments": [
+        {"channel_id": dapi, "stain": "DAPI", "role": role}, {"channel_id": npm1, "stain": "NPM1", "role": "measure"}]})
+    assert saved.status_code == 200, saved.text
+
+
+def test_nuclei_are_detected_on_the_proposed_stain_when_the_saved_stains_name_no_nuclear_one(tmp_path, monkeypatch):
+    """Saving only the stains' names leaves each role at 測定: the proposal still detects, and is still not adoptable."""
+    client, wid, fid, (dapi, npm1), detected, run = early_detection(tmp_path, monkeypatch)
+    assign(client, wid, 0, dapi, npm1, "measure")
+    early = run("early", 1, 0, nuclear_channels={fid: dapi})
+    assert early["state"] == "succeeded", early
+    refused = client.post(f"/v1/workspaces/{wid}/runs/{early['id']}/accept", headers=HEADERS)
+    assert refused.status_code == 409 and refused.json()["detail"] == "analysis_run_nuclear_stain_unconfirmed"
+    # Confirmed, the same outlines are measured again and can be adopted.
+    assign(client, wid, 1, dapi, npm1, "nuclear")
+    again = run("confirmed", 2, 1)
+    assert again["state"] == "succeeded", again
+    assert len(detected) == 1
+    assert client.post(f"/v1/workspaces/{wid}/runs/{again['id']}/accept", headers=HEADERS).status_code == 200
+
+
+@pytest.mark.parametrize("sizes, found", [((None, 0.5, 0.25), 1), ((0.5, 0.25), 2)], ids=["measured-without-one-first", "always-with-one"])
+def test_candidates_are_measured_again_after_their_pixel_size_changed(tmp_path, monkeypatch, sizes, found):
+    client, wid, fid, (dapi, npm1), detected, run = early_detection(tmp_path, monkeypatch)
+    assign(client, wid, 0, dapi, npm1, "nuclear")
+
+    def confirm(size):
+        path = f"/v1/workspaces/{wid}/region-fields/{fid}/calibration"
+        saved = client.put(path, headers=HEADERS, json={"pixel_size_x_um": size, "pixel_size_y_um": size})
+        assert saved.status_code == 200, saved.text
+
+    for version, size in enumerate(sizes):
+        if size:
+            confirm(size)
+        value = run(f"measurement-{version}", 1, version)
+        assert value["state"] == "succeeded", value
+    # The outlines found without a pixel size serve every later one; those found under another size are found again.
+    assert len(detected) == found
+    assert client.post(f"/v1/workspaces/{wid}/runs/{value['id']}/accept", headers=HEADERS).status_code == 200

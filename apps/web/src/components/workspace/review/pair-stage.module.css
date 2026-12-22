@@ -21,10 +21,12 @@
 .pair[data-placement=below] .paneBody{grid-template-rows:auto minmax(0,1fr)}
 .pair[data-placement=side] .paneBody{grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .paneImage{display:flex;align-items:flex-start;justify-content:center;min-height:0;min-width:0;background:#fff}
-.paneTable{overflow:auto;min-height:0;min-width:0;background:#fff}
+/* A shade on the right edge says that columns go on there; it leaves at the last column (#326 U17). */
+.paneTable{overflow:auto;min-height:0;min-width:0;background:linear-gradient(to left,#fff 40%,#fff0) right/36px 100% no-repeat local,linear-gradient(to left,#1d2b4533,#1d2b4500) right/14px 100% no-repeat scroll,#fff}
 .pair[data-placement=below] .paneTable{border-top:1px solid #dfe3e8}
 .pair[data-placement=side] .paneTable{border-left:1px solid #dfe3e8}
 .paneTable table{font-size:13px}
+.paneTable>div{margin-inline:8px}.paneTable>div:first-child{margin-top:4px}
 /* One line height for every cell, so a row with a Japanese note is as tall as a row of numbers (N-08). */
 .paneTable th,.paneTable td{padding:5px 8px;line-height:17px}
 .tableEmpty{margin:0;padding:12px;color:#5b6573;font-size:13px}
@@ -37,4 +39,7 @@
   .paneTable{max-height:300px}
 }
 
-.tableViews{display:flex;gap:4px;padding:6px 8px 0}.tableViews button{font-size:13px;border:0;background:none;padding:2px 9px;border-radius:12px}.tableViews button[aria-pressed=true]{color:#1e58ad;background:#e8f0fc}.paneTable tr[data-excluded=true] td{color:#8a919c}.paneTable>p{margin:6px 8px;font-size:13px}
+.tableViews{display:flex;gap:4px;padding:0}.tableViews button{font-size:13px;border:0;background:none;padding:2px 9px;min-height:24px;border-radius:12px}.tableViews button[aria-pressed=true]{color:#1e58ad;background:#e8f0fc}.paneTable tr[data-excluded=true] td{color:#8a919c}.paneTable>p{margin:6px 8px;font-size:13px}
+/* The short next step sits on the heading's line; the table's views follow below both. */
+.paneTable:has([data-short]) .tableViews{order:1}
+.paneTable [data-short] button{padding-inline:6px}.paneTable>div:has([data-short]){gap:2px 4px}

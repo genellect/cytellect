@@ -60,6 +60,12 @@ describe("remaining work",()=>{
     expect(remainingWork({demo:false,experiment:pair(),unmeasured:3,candidates:3,operation:"comparison"})?.label).toBe("実験：撮影条件 未確認");
     expect(remainingWork({demo:true,experiment:declared,unmeasured:3,candidates:3,operation:"comparison"})).toBeNull();
   });
+  it("names what 実験 still lacks for the chosen analysis, after the measurements (#326)",()=>{
+    expect(remainingWork({demo:false,experiment:declared,unmeasured:0,dates:true,operation:"comparison"})).toEqual({screen:"experiment",label:"実験：撮影日 未入力"});
+    expect(remainingWork({demo:false,experiment:declared,unmeasured:2,dates:true,operation:"comparison"})?.label).toBe("画像：未測定 2 視野");
+    expect(remainingWork({demo:false,experiment:declared,unmeasured:0,independence:true,operation:"association"})).toEqual({screen:"experiment",label:"実験：実験回の独立性 未確認"});
+    expect(remainingWork({demo:true,experiment:declared,unmeasured:0,dates:true,independence:true,operation:"comparison"})).toBeNull();
+  });
   it("never asks the demo's visitor for anything (decision 2)",()=>{
     expect(remainingWork({demo:true,experiment:pair(),unmeasured:4,operation:"comparison"})).toBeNull();
     expect(remainingWork({demo:true,experiment:null,unmeasured:0,operation:"association"})).toBeNull();

@@ -1535,7 +1535,7 @@
     "/v1/workspaces/{wid}/region-fields/{fid}/calibration": {
       "put": {
         "summary": "Confirm Calibration",
-        "description": "The researcher confirms a field's pixel size (plan \u00a713.14 of fast and intuitive analysis; requirement M-02).\nOnly before the field has any analysis: a saved result keeps the calibration it was measured with, so a\ncalibration never changes under one. Areas in \u00b5m\u00b2 follow from it; pixel values and masks are unchanged.",
+        "description": "The researcher confirms a field's pixel size (plan \u00a713.14 of fast and intuitive analysis; requirement M-02).\nOnly before the field has any analysis but candidates not yet adopted: a saved result keeps the calibration it was\nmeasured with, so a calibration never changes under one, and a candidate measured without it is measured again\nbefore it can be adopted (IN-05). Areas in \u00b5m\u00b2 follow from it; pixel values and masks are unchanged.",
         "operationId": "confirm_calibration_v1_workspaces__wid__region_fields__fid__calibration_put",
         "parameters": [
           {
@@ -20599,6 +20599,23 @@
             "maxItems": 100,
             "minItems": 1,
             "title": "Field Ids"
+          },
+          "nuclear_channels": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "maxProperties": 100,
+            "title": "Nuclear Channels"
           }
         },
         "additionalProperties": false,

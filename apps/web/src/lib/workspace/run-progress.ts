@@ -51,24 +51,40 @@ export function fieldStages(run: Pick<WorkspaceRun, "steps">, targetLabel: (targ
 
 /** The header line (PG-01): finished steps of each stage, then the step a worker is executing and where
  * (「核 12/18 · 核小体 11/18 · 核質 11/18 · A01：核小体」). Several running steps name the one that started first and
- * count the others. No step running yet: 開始待ち. With `now` (epoch seconds), a step running for 3 seconds or more
+ * count the others. No step running yet: 検出を開始中, and between two steps 開始待ち. A run of one stage says what it does
+ * in words (「核を検出中 · 3/18 視野」): the field is named in the list. With `now` (epoch seconds), a step running for 3 seconds or more
  * shows how long it has run (「A01：核 · 8 秒」), so the first field, which also starts the detector, never looks
  * stalled; the time is measured, not an estimate. */
-export function progressLine(run: Pick<WorkspaceRun, "state" | "steps">, label: (field: string) => string, targetLabel: (target: string) => string, now?: number): string {
+export function progressLine(run: Pick<WorkspaceRun, "state" | "steps">, label: (field: string) => string, targetLabel: (target: string) => string, now?: number, again = false): string {
   const stages = STAGES.filter(stage => run.steps.some(step => step.target === stage));
+  if (stages.length === 1) return singleStage(run, targetLabel(stages[0]), now, again);
   const parts = stages.map(stage => {
     const steps = run.steps.filter(step => step.target === stage);
     return `${targetLabel(stage)} ${steps.filter(step => DONE.has(step.state)).length}/${steps.length}`;
   });
+  const pending = run.steps.some(step => WAITING.has(step.state)) && (run.state === "queued" || run.state === "running");
   const running = run.steps.filter(step => step.state === "running").sort((a, b) => (a.started ?? Infinity) - (b.started ?? Infinity));
   if (running.length) {
     const elapsed = now !== undefined && running[0].started !== undefined ? Math.floor(now - running[0].started) : 0;
     parts.push(`${label(running[0].field_id)}：${targetLabel(running[0].target)}${running.length > 1 ? `（ほか ${running.length - 1}）` : ""}${elapsed >= 3 ? ` · ${elapsed} 秒` : ""}`);
   }
-  else if (run.steps.some(step => WAITING.has(step.state)) && (run.state === "queued" || run.state === "running")) parts.push("開始待ち");
+  else if (pending) parts.push(run.steps.some(step => DONE.has(step.state)) ? "開始待ち" : "検出を開始中");
   const failed = Object.values(fieldProgress(run)).filter(state => state === "失敗").length;
   if (failed) parts.push(`失敗：${failed} 視野`);
   return parts.join(" · ");
+}
+
+/** What is done again on outlines already found (`again`): the nuclei stay on screen, and only their values are renewed. */
+export const REMEASURING = "再測定中";
+
+function singleStage(run: Pick<WorkspaceRun, "state" | "steps">, target: string, now?: number, again = false): string {
+  const count = (state: (step: Step) => boolean) => run.steps.filter(state).length;
+  const done = count(step => DONE.has(step.state)), failed = count(step => step.state === "failed" || step.state === "blocked");
+  const active = (run.state === "queued" || run.state === "running") && done + failed < run.steps.length;
+  const started = run.steps.flatMap(step => step.state === "running" && step.started !== undefined ? [step.started] : []);
+  const elapsed = now !== undefined && started.length ? Math.floor(now - Math.min(...started)) : 0;
+  return [!active ? target : again ? `${target}を${REMEASURING}` : done || count(step => step.state === "running") ? `${target}を検出中` : `${target}の検出を開始中`, `${done}/${run.steps.length} 視野`,
+    ...(elapsed >= 3 ? [`${elapsed} 秒`] : []), ...(failed ? [`失敗：${failed} 視野`] : [])].join(" · ");
 }
 
 /** The fields whose steps all succeeded or were reused (they can be adopted although another field failed). */
@@ -83,7 +99,7 @@ export function completedFields(run: Pick<WorkspaceRun, "steps">): string[] {
 export function progressText(progress: FieldProgress | undefined, stage?: string): string {
   if (!progress || progress === "保存済み") return "";
   if (progress === "候補を確認") return "検出候補";
-  return (progress === "検出中" || progress === "待機") && stage ? stage : progress;
+  return (progress === "検出中" || progress === "待機") && stage ? stage : progress === "待機" ? "検出待ち" : progress;
 }
 
 /** The finished steps whose results can be read (a revision and its recipe), in the order they should be read: the
