@@ -100,7 +100,7 @@ function tableField(table:Row,mask:Row,fieldId:string,outcome:"measured"|"no_reg
  const maskRevisionId=id(region.mask_revision_id),maskSha256=digest(table.mask_sha256);
  requireValue(mask.mask_revision_id===maskRevisionId&&mask.mask_sha256===maskSha256&&mask.region_set_id===recipe.region_set_id&&mask.source===recipe.source);
  requireValue(region.region_set_id===recipe.region_set_id&&region.label===recipe.label&&region.source===recipe.source&&region.defining_channel_id===recipe.defining_channel_id);
- if(table.calibration!==null){const calibration=record(table.calibration);requireValue(calibration.confirmed===true&&finite(calibration.pixel_size_x_um)>0&&finite(calibration.pixel_size_y_um)>0);}
+ if(table.calibration!==null){const calibration=record(table.calibration);requireValue((calibration.confirmed===true||calibration.source==="file"||calibration.source==="entered")&&finite(calibration.pixel_size_x_um)>0&&finite(calibration.pixel_size_y_um)>0);}
  const provenance=rows(table.channel_provenance);requireValue(provenance.length>=1&&provenance.length<=3);
  const channels=provenance.map(item=>{
   const channel=record(item.channel);id(channel.channel_id);text(channel.label);

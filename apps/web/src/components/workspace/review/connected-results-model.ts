@@ -34,15 +34,17 @@ export function withMaskCorrections(rows:Record<string,unknown>[],saved?:{fields
 export interface ResultDesign {
   operation: ResultOperation; metric: string; channel: string | null; regionSet: string;
   paired: boolean; rank: boolean; unit: string; pairing: string;
-  /** What 実験 and 画像 state (statistics-readiness.ts, genellect/cytellect#257 decision 11); 統計 asks for none of it. */
+  /** What the request says (statistics-readiness.ts); 統計 asks for none of it. */
   independence: boolean; acquisition: boolean; sampling: boolean; missingness: boolean;
   contrasts: string[][]; xMetric: string; xChannel: string | null;
   gfp?: GfpSelectionChoice | null;
   channelGate?:ChannelGateFilter|null;
   /** Request treatment − control estimates (a declared two-group design). */
   estimates?: boolean;
-  /** False while the runs' independence is unconfirmed: compare descriptively, without a test. */
+  /** False while the runs are not known to be separate: compare descriptively, without a test. */
   inference?: boolean;
+  /** The runs' preparation (request 2.1.0 and 1.2.0); absent for the recorded demo. */
+  runs?: "separate" | "shared" | "unknown" | "not_stated";
 }
 export type RenderPlot = ReturnType<typeof defaultFigureEdits> & {
   kind: "distribution" | "paired" | "box" | "violin" | "scatter" | "histogram" | "superplot" | "unit-mean-bar";
@@ -101,30 +103,34 @@ export function comparisonKind(): "superplot" {
 export function resultRequest(design: ResultDesign, fields: Record<string, Metadata>, plot: RenderPlot) {
   const selection = resultSelection(design);
   if (design.operation === "distribution") return {mode:"descriptive",selection,group_by:"field",figure_policy:{version:"2.0.0",layout:"field-pages"},plot:{...plot,kind:"distribution"}};
+  // A request without the runs' preparation is a recorded one of the demo: it holds the statements of its recording.
+  if (!design.runs && (!design.acquisition || !design.missingness)) throw new Error("記録された撮影条件がありません。");
+  if (!design.runs && design.operation === "association" && !design.independence) throw new Error("記録された実験回の独立性がありません。");
   const compared=Object.entries(fields).filter(([fid])=>!(design.channelGate?.control_field_ids??[]).includes(fid)).map(([,value])=>value);
   const conditions = [...new Set(compared.map(value=>value.condition?.trim()).filter((value):value is string=>!!value))];
-  if (!design.acquisition || !design.missingness) throw new Error("「実験」で撮影条件を確認してください。");
-  if (!design.unit.trim()) throw new Error("独立実験単位を入力してください。");
   if (compared.some(value=>!value.condition?.trim() || !value.sample?.trim() || !value.experimental_unit?.trim()
-    || ((metricUsesChannel(design.metric) || design.metric.startsWith("positive_") || (design.operation === "association" && metricUsesChannel(design.xMetric))) && !value.acquisition_date?.trim())
-    || (design.operation === "comparison" && design.paired && !value.pair?.trim()))) throw new Error("視野の群・試料・実験回と、必要な撮影日・対応ペアを入力してください。");
+    // The recorded demo's requests name a date for every stain; elsewhere the API reads it from the files (#337).
+    || (!design.runs && (metricUsesChannel(design.metric) || design.metric.startsWith("positive_") || (design.operation === "association" && metricUsesChannel(design.xMetric))) && !value.acquisition_date?.trim())
+    || (design.operation === "comparison" && design.paired && !value.pair?.trim()))) throw new Error(design.runs?"視野の群と実験回を入力してください。":"視野の群・試料・実験回と、必要な撮影日・対応ペアを入力してください。");
   if (design.operation === "comparison") {
     const choices: ComparisonChoices = {metric:design.metric as ComparisonMetric,channel:design.channel,regionSet:design.regionSet,
       design:design.paired?"paired":"independent",method:design.rank?"rank":"parametric",unitDefinition:design.unit,pairingBasis:design.pairing,
       contrasts:design.contrasts,independence:design.independence,acquisition:design.acquisition,sampling:design.sampling,missingness:design.missingness,
-      kind:comparisonKind(),width:plot.width_inches*25.4,height:plot.height_inches*25.4,yLabel:plot.y_label,gfp:design.gfp,channelGate:design.channelGate,estimates:design.estimates,inference:design.inference!==false&&!exploratoryPositivity(design.metric,design.channelGate)};
+      kind:comparisonKind(),width:plot.width_inches*25.4,height:plot.height_inches*25.4,yLabel:plot.y_label,gfp:design.gfp,channelGate:design.channelGate,estimates:design.estimates,runs:design.runs,inference:design.inference!==false&&!exploratoryPositivity(design.metric,design.channelGate)};
     const request = comparisonRequest(choices);
     return {...request,plot:{...request.plot,...plot,kind:comparisonKind()}};
   }
   const x = resultSelection({...design,metric:design.xMetric,channel:design.xChannel});
   if (selection.source !== "region" || x.source !== "region") throw new Error("相関には同じ領域の面積・輝度を選択してください。");
   if (JSON.stringify(x) === JSON.stringify(selection)) throw new Error("横軸と縦軸に異なる測定項目を選択してください。");
-  // An association is always tested: it states the runs' independence and the acquisition settings declared in 実験.
-  if (!design.independence) throw new Error("相関には、実験回の独立性の確認が必要です。");
-  const request: AssociationRequest = {mode:"region-association",version:design.gfp||design.channelGate?"1.1.0":"1.0.0",x_selection:x,y_selection:selection,
-    design:{kind:"independent",confirmed:true,unit_definition:design.unit.trim(),pairing_basis:null},conditions,
-    acquisition_review:{confirmed:true,basis:"same-settings",field_batches:{},spatial_sampling_confirmed:design.sampling},missingness_confirmed:true,
-    method:design.rank?"spearman":"pearson",scope:"per-condition",pooling_confirmed:false,
+  const unit = design.unit.trim(), method = design.rank ? "spearman" as const : "pearson" as const;
+  const request: AssociationRequest = {mode:"region-association",x_selection:x,y_selection:selection,conditions,
+    // Runs not known to be separate are drawn without a coefficient or a test (1.2.0).
+    ...(design.runs ? {version:"1.2.0" as const,design:{kind:"independent" as const,runs:design.runs,unit_definition:unit,pairing_basis:null},
+      acquisition_review:{basis:"file-records" as const,version:"acquisition-record/1.0.0" as const},method:design.runs==="separate"?method:"none" as const}
+    : {version:design.gfp||design.channelGate?"1.1.0" as const:"1.0.0" as const,design:{kind:"independent" as const,confirmed:true as const,unit_definition:unit,pairing_basis:null},
+      acquisition_review:{confirmed:true as const,basis:"same-settings" as const,field_batches:{},spatial_sampling_confirmed:design.sampling},missingness_confirmed:true as const,method}),
+    scope:"per-condition",pooling_confirmed:false,
     aggregation:"field-median_sample-mean_unit-mean-v1",missingness_policy:"require-matched-unexcluded-units-v1",plot:{...plot,kind:"scatter"}};
   return request;
 }

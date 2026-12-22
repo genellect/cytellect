@@ -1,0 +1,40 @@
+"use client";
+import {useEffect,useRef,useState} from "react";
+import {fieldsText,pixelSizeText,settingsLine,type AcquisitionOverview} from "@/lib/workspace/acquisition";
+import type {ReviewField} from "@/lib/workspace/review-preview";
+import styles from "./connected-workspace.module.css";
+
+type Size={x:number;y:number};
+const same=(a:Size,b:Size)=>pixelSizeText(a)===pixelSizeText(b);
+
+/** The pixel size of the images in words, with where it came from: 「0.1625 µm（ファイルの記録）」, 「視野で違う」, 「記録なし」. */
+export function pixelSizeSummary(fields:readonly ReviewField[]):{text:string;known:Size|null} {
+  const own=fields.filter(field=>field.kind!=="reference"),sized=own.filter(field=>field.pixelSizeUm);
+  if(!sized.length)return {text:"記録なし",known:null};
+  const first=sized[0].pixelSizeUm!;
+  if(sized.some(field=>!same(field.pixelSizeUm!,first)))return {text:"視野で違う",known:null};
+  if(sized.length<own.length)return {text:`${own.length} 視野中 ${sized.length} 視野に記録`,known:first};
+  return {text:`${pixelSizeText(first)}（${sized.every(field=>field.pixelSizeSource==="file")?"ファイルの記録":"入力"}）`,known:first};
+}
+
+/** What the images' files say, below the images (genellect/cytellect#337): the pixel size the areas are read with, which
+ * can be changed at any time, and whether the acquisition settings are the same in the records. Nothing is confirmed. */
+export function ImageFacts({fields,selected,overview,groupOf,disabled,onPixelSize}:{fields:readonly ReviewField[];selected?:string;overview:AcquisitionOverview|null;groupOf:(fieldId:string)=>string|null|undefined;disabled:boolean;onPixelSize:(fieldIds:string[],x:number,y:number)=>Promise<unknown>}){
+  const {text,known}=pixelSizeSummary(fields);
+  const [open,setOpen]=useState(false),[value,setValue]=useState(""),[scope,setScope]=useState<"all"|"selected">("all");
+  const input=useRef<HTMLInputElement>(null),opener=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{if(open)input.current?.select();},[open]);
+  const size=Number(value),valid=!!value.trim()&&Number.isFinite(size)&&size>0&&size<1e6;
+  function close(){setOpen(false);opener.current?.focus();}
+  function change(){if(!valid)return;const ids=scope==="selected"&&selected?[selected]:fields.filter(field=>field.kind!=="reference").map(field=>field.id);setOpen(false);void onPixelSize(ids,size,size);}
+  return <div className={styles.imageFacts}>
+    <span>画素：{text} <button ref={opener} type="button" disabled={disabled} aria-expanded={open} onClick={()=>{setValue(known?String(Number(known.x.toPrecision(4))):"");setScope("all");setOpen(!open);}}>{text==="記録なし"?"入力":"変える"}</button></span>
+    {overview&&<span>{settingsLine(overview.settings,ids=>fieldsText(ids,groupOf))}</span>}
+    {open&&<form className={styles.pixelSize} role="dialog" aria-label="画素の大きさ" onSubmit={event=>{event.preventDefault();change();}} onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();close();}}}>
+      <label>画素の大きさ <input ref={input} inputMode="decimal" value={value} onChange={event=>setValue(event.target.value)}/> µm</label>
+      <label>対象 <select value={scope} onChange={event=>setScope(event.target.value as typeof scope)}><option value="all">全視野</option>{selected&&<option value="selected">選択した視野</option>}</select></label>
+      <p>µm² の値だけが変わります。輪郭と画素値はそのままです。</p>
+      <div><button type="submit" className={styles.primary} disabled={!valid||disabled}>変える</button><button type="button" onClick={close}>閉じる</button></div>
+    </form>}
+  </div>;
+}

@@ -15,9 +15,10 @@ export interface SummaryOptions {
   exploratory?: boolean;
   /** "核小体を確定できない核 3 / 158 は欠測" (RS-07). */
   missing?: string | null;
-  /** The design can now be tested (independence declared, no exploratory threshold): a description is waiting for
-   * 計算, not limited by the design (genellect/cytellect#257 decision 11, D-5). */
-  testable?: boolean;
+  /** Why nothing was tested, as the result records it (genellect/cytellect#337): what was chosen about the runs, or
+   * "withheld" when the files or the dates keep the test from being made (said above the result). Absent for a result
+   * saved before the choice existed and for the demo. */
+  untested?: "withheld" | "shared" | "unknown" | "not_stated" | null;
 }
 
 const methodNames: Record<string, string> = {
@@ -33,7 +34,8 @@ const reasons: Record<string, string> = {
 /** Why a comparison is descriptive (NT-01): the one sentence behind 「記述統計」. */
 const DESCRIPTIVE_REASON = "実験回の独立性が未確認のため、検定と信頼区間は算出していません。";
 const EXPLORATORY_REASON = "陽性判定のしきい値が陰性対照に基づかないため（手動・Otsu）、検定と信頼区間は算出していません。";
-const UNTESTED_REASON = "検定は「計算」で行います。";
+const UNTESTED: Record<string, string> = {shared: "同じ細胞を分けた実験回のため、検定と信頼区間は算出していません。",
+  unknown: "細胞を別々に用意したかが分からないため、検定と信頼区間は算出していません。"};
 
 /** Three significant digits without trailing zeros or exponent notation for ordinary values. */
 export function formatNumber(value: number): string {
@@ -184,15 +186,15 @@ export function summarize(estimates: ComparisonEstimates, comparison: SavedCompa
   const n = paired ? `n = ${estimates.n_pairs ?? 0} 回` : `n = ${estimates.n_control}・${estimates.n_treatment}（実験単位）`;
   const method = descriptive ? (options.exploratory ? "記述統計（探索的なしきい値）" : "記述統計") : methodNames[comparison.method ?? ""] ?? comparison.method ?? "検定";
   const parts = [method, n, descriptive ? "" : formatP(comparison.p_value), options.missing ?? ""].filter(Boolean);
-  const basis: ResultBasis = {label: parts.join(" · "), reason: descriptive ? (options.exploratory ? EXPLORATORY_REASON : options.testable ? UNTESTED_REASON : DESCRIPTIVE_REASON) : null,
-    action: descriptive && !options.exploratory && !options.testable ? "experiment" : null};
+  const basis: ResultBasis = {label: parts.join(" · "), reason: descriptive ? (options.exploratory ? EXPLORATORY_REASON : options.untested ? UNTESTED[options.untested] ?? null : DESCRIPTIVE_REASON) : null,
+    action: descriptive && !options.exploratory && !options.untested ? "experiment" : null};
 
   // Cautions that change how this result is read; the rest is folded (NT-05).
   const cautions: string[] = [], notes: string[] = [];
   const units = paired ? estimates.n_pairs ?? 0 : Math.min(estimates.n_control, estimates.n_treatment);
   if (!descriptive && units < 5) cautions.push(`実験回が少ない（n = ${units}）。p 値だけで判断せず、各回の値と信頼区間を確認`);
   for (const why of new Set([difference.unavailable_reason, ratio.unavailable_reason].map(reason => reasons[reason ?? ""]).filter(Boolean))) notes.push(why);
-  notes.push(descriptive ? "n は記録した実験回の数です。核や視野の数は n ではありません。" : "n は独立した実験回の数です。核や視野の数は n ではありません。");
+  notes.push(descriptive && options.untested !== "withheld" ? "n は記録した実験回の数です。核や視野の数は n ではありません。" : "n は独立した実験回の数です。核や視野の数は n ではありません。");
   return {heading: tidy(heading), points: points.slice(0, 4).map(tidy), basis: {...basis, label: tidy(basis.label)}, cautions, notes};
 }
 

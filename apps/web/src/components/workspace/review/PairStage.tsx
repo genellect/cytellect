@@ -28,6 +28,8 @@ interface Props {
   /** A figure's source: the saved version of that field, shown instead of the adopted one (read-only). */
   historical?:Historical|null;
   onEditing:(value:boolean)=>void;
+  /** Makes a group the control (genellect/cytellect#337); absent in the recorded demo, which only names it. */
+  onControl?:(groupId:string)=>void;controlDisabled?:boolean;
   /** The run shown (the toolbar chooses it), whether zoom is linked and whether each pane lists its measurements. */
   runId:string;linked:boolean;tables:boolean;onDisplay?:(value:PairDisplay|null)=>void;
   /** Both panes show the colour merge of their stains (重ねて表示, #317 B7), display only. */
@@ -62,7 +64,7 @@ export const pairRuns=(design:ExperimentDesign)=>(design.runs??[]).filter(run=>d
  * that version's structures, with its nucleus (`nucleus`) outlined among the nuclei of the same analysis (`context`). */
 export interface Historical {target:ReviewTarget;result:SavedResult;context?:SavedResult["masks"]["regions"];nucleus?:number}
 
-export function PairStage({design,fields,runtime:r,target,channel,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,overlay=null,demo=false,requested,
+export function PairStage({design,fields,runtime:r,target,channel,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,overlay=null,demo=false,requested,onControl,controlDisabled=false,
   colorBy,states,legend,fills,gateTable,heading,next,partition}:Props&ColorView){
   const runs=pairRuns(design);
   const run=runs.find(value=>value.id===runId)??runs[0];
@@ -129,13 +131,15 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       const rows=value?.rows.filter(row=>row.channel_id===channel)??[];
       const count=value?new Set(value.masks.regions.map(region=>region.id)).size:null;
       const select=(n:number)=>{if(field)onSelect(field.id,channel,n);};
+      // The table's areas in µm² follow the field's pixel size.
+      const sizeKey=field?.pixelSizeUm?`:${field.pixelSizeUm.x}x${field.pixelSizeUm.y}`:"";
       // The nucleus table: of the adopted nuclei, or, for a requested measure of each nucleus, of the nuclei on screen
       // (candidates too) when the image shows nuclei or their nucleoplasm, whose regions are numbered by nucleus.
       const nuclear=!field||saved?undefined:requested?.nucleus&&(target==="nuclei"||target==="nucleoplasm")?requested.revisions(field.id)
-        :target==="nuclei"&&!candidate&&r.currentResult(field.id,"nuclei")?{nuclearRevision:r.currentResult(field.id,"nuclei")!.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,adoption:"aa"}
+        :target==="nuclei"&&!candidate&&r.currentResult(field.id,"nuclei")?{nuclearRevision:r.currentResult(field.id,"nuclei")!.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,adoption:`aa${sizeKey}`}
         // Candidate nuclei (detected right after registration, U03) list every stain per nucleus too, as the public demo
         // opens (owner, 2026-12-21: every calculated value is shown as in the demo); they say they are candidates.
-        :target==="nuclei"&&candidate&&!demo?{nuclearRevision:candidate.revision,adoption:"c-"}:undefined;
+        :target==="nuclei"&&candidate&&!demo?{nuclearRevision:candidate.revision,adoption:`c-${sizeKey}`}:undefined;
       const values=paneValues[index];
       // Each pane says whether its own values are candidates (the two panes may differ).
       const requestName=requested?requested.base!==undefined&&field?`${requested.base}${requested.candidates?.(field.id)?"（候補）":""}`:requested.label:"";
@@ -144,7 +148,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       const progress=field?progressText(r.progressOf(field.id,target),r.stageOf(field.id)):"";
       return <section key={pane.group.id} className={styles.pane} aria-label={label} data-strip={domain&&requested?"":undefined}>
         <header className={styles.paneHead}>
-          <strong title={pane.group.label}>{pane.group.label}</strong>{pane.group.id===design.control_group_id&&<span className={styles.badge}>対照</span>}
+          <strong title={pane.group.label}>{pane.group.label}</strong>{onControl?<button type="button" className={styles.control} aria-pressed={pane.group.id===design.control_group_id} disabled={controlDisabled||pane.group.id===design.control_group_id} title="差は、処理 − 対照で示します" onClick={()=>onControl(pane.group.id)}>{pane.group.id===design.control_group_id?"対照":"対照にする"}</button>:pane.group.id===design.control_group_id&&<span className={styles.badge}>対照</span>}
           {stratumName&&<span className={styles.badge} title="この実験回・この層の視野のみ表示">層：{stratumName}</span>}
           {pane.ids.length>1&&<select aria-label={`${pane.group.label} の視野`} value={field?.id} onChange={event=>{const id=event.target.value;setChosen(previous=>({...previous,[pane.key]:id}));
             // The chosen field is also the selected one, so measuring and candidates act on what is shown.

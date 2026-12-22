@@ -49,11 +49,14 @@ describe("result summary", () => {
     expect(JSON.stringify(summary)).not.toContain("p ");
   });
 
-  it("says a described comparison of a testable design waits for 計算, not for independence (genellect/cytellect#257 decision 11)", () => {
-    const summary = summarize(descriptive(), {}, "核の面積", "µm²", {testable: true});
-    expect(summary.basis).toEqual({label: "記述統計 · n = 3 回", reason: "検定は「計算」で行います。", action: null});
+  it("gives the reason the result itself records, and none when nothing was chosen (genellect/cytellect#337)", () => {
+    const basis = (untested: "withheld" | "shared" | "unknown" | "not_stated") => summarize(descriptive(), {}, "核の面積", "µm²", {untested}).basis;
+    expect(basis("unknown")).toEqual({label: "記述統計 · n = 3 回", reason: "細胞を別々に用意したかが分からないため、検定と信頼区間は算出していません。", action: null});
+    expect(basis("shared").reason).toBe("同じ細胞を分けた実験回のため、検定と信頼区間は算出していません。");
+    // The question stands beside the result, and what the files record is said above it.
+    expect([basis("not_stated"), basis("withheld")].map(value => [value.reason, value.action])).toEqual([[null, null], [null, null]]);
     // An exploratory threshold still limits the comparison to a description, whatever the design.
-    expect(summarize(descriptive(), {}, "陽性率", "", {testable: true, exploratory: true}).basis.reason).toContain("陰性対照");
+    expect(summarize(descriptive(), {}, "陽性率", "", {untested: "unknown", exploratory: true}).basis.reason).toContain("陰性対照");
   });
 
   it("names an exploratory threshold in the basis and offers no experiment edit for it", () => {

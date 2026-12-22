@@ -167,6 +167,27 @@ describe("one-group summary distributions", () => {
   });
 });
 
+describe("requests that state nothing (genellect/cytellect#337)",()=>{
+  const read={...design,runs:"separate" as const,unit:"実験回"};
+  const undated=Object.fromEntries(Object.entries(fields).map(([id,value])=>[id,{...value,acquisition_date:null}]));
+  it("sends how the runs were prepared and leaves the acquisition to the files' records",()=>{
+    const request=resultRequest(read,undated,plot) as unknown as Record<string,unknown>;
+    expect(request).toMatchObject({version:"2.1.0",test:"welch-t",design:{kind:"independent",runs:"separate",unit_definition:"実験回"},acquisition_review:{basis:"file-records",version:"acquisition-record/1.0.0"}});
+    expect(JSON.stringify(request)).not.toContain("confirmed");
+  });
+  it("tests only runs prepared separately; any other answer, or none, is described (E-05)",()=>{
+    for(const runs of ["shared","unknown","not_stated"] as const){
+      expect(resultRequest({...read,runs},undated,plot)).toMatchObject({test:"none",omnibus:null,design:{runs}});
+      expect(resultRequest({...read,runs,operation:"association"},undated,plot)).toMatchObject({version:"1.2.0",method:"none",design:{runs}});
+    }
+    expect(resultRequest({...read,operation:"association"},undated,plot)).toMatchObject({version:"1.2.0",method:"pearson"});
+    expect(resultRequest({...read,operation:"association",rank:true},undated,plot)).toMatchObject({method:"spearman"});
+  });
+  it("still needs the groups and runs of every compared field",()=>{
+    expect(()=>resultRequest(read,{...undated,f1:{...undated.f1,condition:null}},plot)).toThrow("群と実験回");
+  });
+});
+
 describe("saved mask-correction counts",()=>{
   it("adds the recorded hand edits beside exclusions and leaves unrecorded history empty",()=>{
     const rows=[{field_id:"a",input_rows:349,excluded:0},{field_id:"b",input_rows:242,excluded:0},{field_id:"c",input_rows:5,excluded:1}];

@@ -164,7 +164,7 @@ describe("functional workspace runtime",()=>{
     await runtime.load("w");
     const detection=runtime.detectNuclei(["f1"]);
     await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
-    let confirmed=false;const confirming=runtime.confirmSetup({nuclear:[],design:null}).then(()=>{confirmed=true;});
+    let confirmed=false;const confirming=runtime.applySetup({nuclear:[],design:null}).then(()=>{confirmed=true;});
     await new Promise(resolve=>setTimeout(resolve,10));expect(confirmed).toBe(false);
     finish();await detection;await confirming;
     expect(confirmed).toBe(true);expect(runtime.detecting).toBe(false);expect(runtime.getSnapshot().error).toBe("");
@@ -879,7 +879,7 @@ describe("the kind of request (#284 W7)",()=>{
     expect(adapter.run.mock.calls[0][5]).toEqual({adopt:false});
     expect(adapter.recordEffect).toHaveBeenCalledWith("w",response.message.id,"run");
   });
-  it("waits for the researcher's nuclear stain before a proposed nuclear channel is applied or run (#284 判定 2, 受入 5)",async()=>{
+  it("records the one nuclear stain an answer names when the researcher applies it (#337), and refuses another channel",async()=>{
     // The Issue's input: DRAQ's stain is known from the file name, its role is not recorded yet.
     const context=fixture();let role:"nuclear"|null=null;
     // GFP has no role either; the answer proposes to leave it unused.
@@ -892,21 +892,18 @@ describe("the kind of request (#284 W7)",()=>{
     const proposal={...base,needs_confirmation:["c4"],draft:{...base.draft,intent:"run" as const,scope:"all" as const,channels:[{token:"c4",stain:"DRAQ",role:"nuclear"},{token:"c5",stain:"GFP",role:"unused"}]}} as ValidatedProposal;
     context.adapter.draft.mockResolvedValueOnce({proposal,message:message("m-run"),fields:[]} as never);
     const {runtime,adapter}=context,id=(await runtime.requestProposal("全視野で核を数えて","f1")).message.id;
-    // Until the researcher names the nuclear stain, nothing can be applied or run, and the screen says what is missing.
+    // The stain is shown with the answer; nothing is recorded, applied or run until the researcher acts on it.
     expect(runtime.confirmationOf(id,"f1")).toEqual([{channel:"c4",label:"DRAQ"}]);
-    expect([runtime.canApply(id,"f1"),runtime.canRun(id,"f1")]).toEqual([false,false]);
-    await runtime.confirmNuclear(id,"c4","f1");
-    // Recording the stain's role is the researcher's own choice (as in 染色対応): no settings applied, nothing run.
-    // Only the named channel's role is recorded as chosen: GFP is measured, not 未使用 as the answer proposed.
-    expect(saved).toEqual([expect.objectContaining({assignments:[{channel_id:"c4",stain:"DRAQ",role:"nuclear"},{channel_id:"c5",stain:"GFP",role:"measure"}]})]);
-    expect(adapter.run).not.toHaveBeenCalled();expect(adapter.recordEffect).not.toHaveBeenCalled();
-    expect(runtime.confirmationOf(id,"f1")).toEqual([]);
     expect([runtime.canApply(id,"f1"),runtime.canRun(id,"f1")]).toEqual([true,true]);
+    expect(saved).toEqual([]);expect(adapter.run).not.toHaveBeenCalled();
     await runtime.runAnswer(id,"f1");
+    // Only the named channel's role is recorded: GFP is measured, not 未使用 as the answer proposed.
+    expect(saved).toEqual([expect.objectContaining({assignments:[{channel_id:"c4",stain:"DRAQ",role:"nuclear"},{channel_id:"c5",stain:"GFP",role:"measure"}]})]);
+    expect(runtime.confirmationOf(id,"f1")).toEqual([]);
     expect(adapter.run).toHaveBeenCalledTimes(1);expect(adapter.recordEffect).toHaveBeenCalledWith("w",id,"run");
     await expect(runtime.confirmNuclear(id,"c9","f1")).rejects.toThrow();
   });
-  it("saves the one confirmation, then runs the run request it stands under (#317 B1, B2: 「確認して実行」)",async()=>{
+  it("saves what the names settle, the stain and the design, and runs nothing by itself (#337)",async()=>{
     // Hoechst's stain is recorded (OME), its role is not; the answer proposes it as the nuclear stain.
     const context=fixture();let role:"nuclear"|null=null;
     const channels=()=>[{id:"c4",label:"Hoechst",stain:"Hoechst",role,stainSource:"ome_metadata" as const},{id:"c5",label:"NPM1",stain:"NPM1",role:role?"measure" as const:null}];
@@ -918,23 +915,42 @@ describe("the kind of request (#284 W7)",()=>{
     const proposal={...base,needs_confirmation:["c4"],draft:{...base.draft,intent:"run" as const,scope:"all" as const,channels:[{token:"c4",stain:"Hoechst",role:"nuclear"},{token:"c5",stain:"NPM1",role:"measure"}]}} as ValidatedProposal;
     context.adapter.draft.mockResolvedValueOnce({proposal,message:message("m-run"),fields:[]} as never);
     const {runtime,adapter,writeSpecification}=context,id=(await runtime.requestProposal("全視野で核を数えて","f1")).message.id;
-    // Not runnable yet, but runnable once confirmed: the confirmation stands in place of 「適用して実行」.
-    expect([runtime.canRun(id,"f1"),runtime.canRunAfterConfirmation(id,"f1"),runtime.confirmationField(id,"f1")]).toEqual([false,true,"f1"]);
     const design={version:"1.0.0",layout:"single",groups:[{id:"group-1",label:"ActD"}],control_group_id:null,runs:[{id:"Rep1",label:"Rep1",performed_on:null,acquired_on:null}],independence_confirmed:false,
       fields:{f1:{group_id:"group-1",run_id:"Rep1",sample:null,acquired_on:null}}} as const;
-    await runtime.confirmSetup({nuclear:[{fieldId:"f1",channel:"c4"}],design:design as never});
+    await runtime.applySetup({nuclear:[{fieldId:"f1",channel:"c4"}],design:design as never});
     // The stain's role as 染色対応 records it (the other channel is measured), and the design with its runs and groups.
     expect(saved).toEqual([expect.objectContaining({assignments:[{channel_id:"c4",stain:"Hoechst",role:"nuclear"},{channel_id:"c5",stain:"NPM1",role:"measure"}]})]);
     expect(writeSpecification.mock.calls.at(-1)?.[1].spec).toMatchObject({experiment:design});
     expect(runtime.experiment()).toEqual(design);
-    // Confirming applies no AI settings and runs nothing; the run follows only from the same button's next step.
+    // It applies no AI settings and runs nothing; the run follows only from 「適用して実行」.
     expect(adapter.run).not.toHaveBeenCalled();expect(adapter.recordEffect).not.toHaveBeenCalled();
     expect(runtime.canRun(id,"f1")).toBe(true);
     await runtime.runAnswer(id,"f1");
     expect(adapter.run).toHaveBeenCalledTimes(1);expect(adapter.recordEffect).toHaveBeenCalledWith("w",id,"run");
     // A channel the field does not have is refused before anything is saved.
-    await expect(runtime.confirmSetup({nuclear:[{fieldId:"f1",channel:"c9"}],design:null})).rejects.toThrow();
+    await expect(runtime.applySetup({nuclear:[{fieldId:"f1",channel:"c9"}],design:null})).rejects.toThrow();
     expect(saved).toHaveLength(1);
+  });
+  it("waits for the researcher's choice when an answer names several nuclear stains",async()=>{
+    const context=fixture();let role:"nuclear"|null=null;
+    const channels=()=>[{id:"c4",label:"DRAQ",stain:"DRAQ",role},{id:"c5",label:"DAPI",stain:"DAPI",role:role?"measure" as const:null}];
+    context.loadPreview.mockImplementation(async()=>({workspaceId:"w",title:"fixture",channels:channels(),fields:[{id:"f1",label:"View",width:10,height:10,channels:channels(),previews:{},results:{}}]}) as never);
+    (context.adapter as unknown as {saveChannelAssignments:unknown}).saveChannelAssignments=vi.fn(async()=>{role="nuclear";});
+    await context.runtime.load("w");
+    const base=(await (context.adapter.draft.getMockImplementation() as unknown as ()=>Promise<{proposal:ValidatedProposal}>)()).proposal;
+    const proposal={...base,needs_confirmation:["c4","c5"],draft:{...base.draft,intent:"settings" as const,channels:[{token:"c4",stain:"DRAQ",role:"nuclear"},{token:"c5",stain:"DAPI",role:"nuclear"}]}} as ValidatedProposal;
+    context.adapter.draft.mockResolvedValueOnce({proposal,message:message("m-two"),fields:[]} as never);
+    const {runtime}=context,id=(await runtime.requestProposal("核を数えて","f1")).message.id;
+    expect(runtime.confirmationOf(id,"f1")).toHaveLength(2);
+    expect(runtime.canApply(id,"f1")).toBe(false);
+    await runtime.confirmNuclear(id,"c4","f1");
+    expect(context.adapter.recordEffect).not.toHaveBeenCalled();
+  });
+  it("changes the pixel size of measured fields and reads their values again (#337, M-02)",async()=>{
+    const {runtime,adapter}=fixture();const setPixelSize=vi.fn(async()=>[]);Object.assign(adapter,{setPixelSize});
+    await runtime.load("w");
+    await runtime.setPixelSize(["f1"],0.2,0.2);
+    expect(setPixelSize).toHaveBeenCalledWith("w",["f1"],0.2,0.2);expect(runtime.getSnapshot().error).toBe("");
   });
   it("judges an answer by the field it was made for, also while a field of other channels is selected",async()=>{
     // f1 holds DRAQ (no role yet); f2 is another acquisition with other channels.
@@ -948,13 +964,11 @@ describe("the kind of request (#284 W7)",()=>{
     const proposal={...base,needs_confirmation:["c4"],draft:{...base.draft,intent:"settings" as const,channels:[{token:"c4",stain:"DRAQ",role:"nuclear"}]}} as ValidatedProposal;
     context.adapter.draft.mockResolvedValueOnce({proposal,message:{...message("m-f1"),field_id:"f1"},fields:[]} as never);
     const {runtime,adapter}=context,id=(await runtime.requestProposal("DRAQ を核染色にする","f1")).message.id;
-    // With f2 selected, the answer still waits for f1's nuclear stain, and naming it records f1's channels.
+    // With f2 selected, the answer still names f1's nuclear stain, and applying it records f1's channels.
     expect(runtime.confirmationOf(id,"f2")).toEqual([{channel:"c4",label:"DRAQ"}]);
-    expect(runtime.canApply(id,"f2")).toBe(false);
-    await runtime.confirmNuclear(id,"c4","f2");
-    expect(saved.map(value=>value.assignments)).toEqual([[{channel_id:"c4",stain:"DRAQ",role:"nuclear"}]]);
     expect(runtime.canApply(id,"f2")).toBe(true);
     await runtime.applyAnswer(id,false,"f2");
+    expect(saved.map(value=>value.assignments)).toEqual([[{channel_id:"c4",stain:"DRAQ",role:"nuclear"}]]);
     expect(adapter.recordEffect).toHaveBeenCalledWith("w",id,"settings");
     // The next message about f2 does not continue a proposal whose channels f2 does not have.
     await runtime.requestProposal("この視野の核を数えて","f2");

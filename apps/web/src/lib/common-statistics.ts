@@ -22,7 +22,7 @@ export function commonComparisonRequest(base:RegionComparisonRequest,method:Comp
  const settings=comparisonMethod(method,base.design.kind,base.conditions.length);
  return settings?{...base,...settings,plot:{...defaultFigureEdits(),preset:"nature-double",language:"en",...base.plot,kind,histogram_bins:bins}}:base;
 }
-export function commonResultPath(job:Job){return `/v1/jobs/${job.id}/${job.analysis_version==="2.0.0"||job.analysis_mode==="region-association"?"common-statistics":"region-comparison"}`;}
+export function commonResultPath(job:Job){return `/v1/jobs/${job.id}/${job.analysis_version==="2.0.0"||job.analysis_version==="2.1.0"||job.analysis_mode==="region-association"?"common-statistics":"region-comparison"}`;}
 export function associationJobs(jobs:Job[]){return jobs.filter(job=>job.kind==="statistics"&&job.analysis_mode==="region-association").toSorted((a,b)=>b.created-a.created);}
 const sourceTableLabels:Record<string,string>={"plot-data.csv":"図の元データ","observations.csv":"観測値と採否","source-fields.csv":"視野の実験情報","field-summary.csv":"視野集計","sample-summary.csv":"試料集計","unit-summary.csv":"実験単位集計","pair-ledger.csv":"対応ペア","excluded-failed-fields.csv":"失敗視野の除外"};
 export function associationSourceLabel(file:string){const axis=file.startsWith("x-")?"横軸":file.startsWith("y-")?"縦軸":null;return axis&&sourceTableLabels[file.slice(2)]?`${axis} · ${sourceTableLabels[file.slice(2)]}`:file;}
@@ -32,6 +32,7 @@ export function associationAxisLabel(source:Record<string,unknown>,selection:Ass
  return [label(source.region)||selection.region_set_id,label(source.channel)||selection.channel_id,regionMetricLabels[selection.metric as RegionMetric]||selection.metric,typeof source.unit==="string"?source.unit:null].filter(Boolean).join(" · ");
 }
 export const commonWarnings:Record<string,string>={
+ descriptive_association_no_coefficient_or_test:"散布図だけを示しています。相関係数と p 値は算出していません。",
  channel_gated_subset_selected_by_expression_level_not_randomized:"強度による核の分類は、無作為な割付を意味しません。",
  channel_gate_exploratory_threshold_without_negative_control:"手動・Otsuのしきい値は探索的な判定です。陰性対照による基準ではありません。",
  channel_gate_unclassified_nuclei_not_selected:"値やしきい値を決められない核は未判定のまま残し、選別や陽性率の分母に含めていません。",

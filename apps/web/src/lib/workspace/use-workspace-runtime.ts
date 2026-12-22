@@ -20,7 +20,7 @@ import {assignFields,labelProblem,openingPair,orderedFields,type ExperimentDesig
 import {completedFields,fieldProgress,fieldStages,progressLine,readableSteps,type FieldProgress} from "./run-progress";
 import {measureLabel} from "./metric-catalog";
 const BACKGROUND_DETECTION="核を検出中";
-import type {SetupChoice} from "./setup-confirmation";
+import type {AutomaticSetup} from "./automatic-setup";
 
 export interface RuntimeSettings {
   nuclearMaxSide: number | null; nuclearProbability: number; nuclearNms: number;
@@ -271,6 +271,20 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     return selectedFieldId||sent||state.data?.fields.find(value=>!value.exclusionReason)?.id;};
   /** The channels an answer proposes as the nuclear stain while the workspace has no nuclear channel for them yet
    * (the API's `needs_confirmation`): the researcher sets the role before the answer's settings can be applied. */
+  async function recordNuclear(messageId:string,channel:string,selectedFieldId?:string){
+    const proposal=answers.get(messageId),fieldId=answerField(messageId,selectedFieldId),field=state.data?.fields.find(value=>value.id===fieldId);
+    if(!proposal||!field||!proposal.needs_confirmation.includes(channel)||!field.channels.some(value=>value.id===channel))throw new Error("核染色の指定には、この発言の再送が必要です。");
+    // Only the named channel's role is settled here: the others keep theirs, and one without a role is measured, as when
+    // the nuclear stain is chosen in 染色対応. What the answer proposed for them is not recorded.
+    await storeAssignments(field.channels.map(value=>({channel_id:value.id,stain:value.stain,role:value.id===channel?"nuclear":value.role==="unused"?"unused":"measure"})),field.id);
+    answers.set(messageId,{...proposal,needs_confirmation:proposal.needs_confirmation.filter(value=>value!==channel)});
+    if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:answers.get(messageId)!};
+  }
+  /** Applying an answer that names one nuclear stain, shown with it, also records that stain. */
+  async function recordProposedNuclear(messageId:string,selectedFieldId?:string){
+    const pending=pendingConfirmation(messageId,selectedFieldId);
+    if(pending.length===1)await recordNuclear(messageId,pending[0].channel,selectedFieldId);
+  }
   function pendingConfirmation(messageId:string,selectedFieldId?:string):ChannelConfirmation[]{
     const proposal=answers.get(messageId);if(!proposal?.needs_confirmation.length)return [];
     const field=state.data?.fields.find(value=>value.id===answerField(messageId,selectedFieldId));
@@ -968,8 +982,6 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** Whether a field's nuclear stain is settled enough to detect its nuclei (one channel has the nuclear role). */
     /** The detection after registration is running: the researcher's actions stay available and wait for it. */
     get detecting(){return state.busy&&background!==null;},
-    /** The field has an analysis (adopted or a candidate): the API then keeps its pixel size as it is (M-02). */
-    hasAnalysis(field:string){return Object.keys(currentTargets.get(field)??{}).length>0||(["nuclei","nucleoli","nucleoplasm","cell"] as const).some(target=>!!candidate(field,target));},
     canDetectNuclei(field:string){try{nuclearChannel(field);return true;}catch{return false;}},
     /** Nuclear detection of newly registered fields (requirements IN-05, owner decision 2026-12-21): candidates on the
      * fields whose nuclear stain is settled, so outlines and each nucleus's values show as soon as a field is detected.
@@ -1038,24 +1050,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
      * kind of request (#284 W7) offers 「設定を適用」 or 「適用して実行」 instead. */
     canTry(messageId:string,selectedFieldId?:string){return this.canApply(messageId,selectedFieldId)&&intentOf(messageId)===null&&!!state.data?.fields.length&&answers.get(messageId)?.draft.recipe!=="none";},
     /** True when this session holds the applicable answer of the message and it proposes settings (not a question's answer). */
-    canApply(messageId:string,selectedFieldId?:string){return applicableAnswer(messageId)&&!pendingConfirmation(messageId,selectedFieldId).length;},
-    /** True when the answer could be applied once the nuclear stain it proposes is confirmed (the confirmation, #317 B2). */
-    canApplyAfterConfirmation(messageId:string){return applicableAnswer(messageId);},
+    /** An answer that names one nuclear stain is applied with it; only one that names several waits for the choice. */
+    canApply(messageId:string,selectedFieldId?:string){return applicableAnswer(messageId)&&pendingConfirmation(messageId,selectedFieldId).length<2;},
     /** The nuclear channels the answer proposes that the researcher has not set yet; applying and running wait for them. */
     confirmationOf(messageId:string,selectedFieldId?:string):ChannelConfirmation[]{const message=state.messages.find(value=>value.id===messageId);
       return message?.applicable===false||message?.effect!=="none"||intentOf(messageId)==="answer"?[]:pendingConfirmation(messageId,selectedFieldId);},
-    /** 「核染色に指定」: records the proposed channel as the nuclear stain of the selected field's channel configuration
-     * (the researcher's own confirmation, as in 染色対応). It applies no settings and runs nothing. */
+    /** 「核染色に … を指定」, for an answer that names several stains: records the chosen one as the nuclear stain of the
+     * field's channel configuration (the researcher's own choice, as in 染色対応). It applies no settings and runs nothing. */
     confirmNuclear(messageId:string,channel:string,selectedFieldId?:string){return exclusive("染色設定を保存中",async()=>{
-      const proposal=answers.get(messageId),fieldId=answerField(messageId,selectedFieldId),field=state.data?.fields.find(value=>value.id===fieldId);
-      if(!proposal||!field||!proposal.needs_confirmation.includes(channel)||!field.channels.some(value=>value.id===channel))throw new Error("核染色の指定には、この発言の再送が必要です。");
-      await checkCurrent();
-      // Only the named channel's role is the researcher's choice here: the others keep theirs, and one without a role is
-      // measured, as when the nuclear stain is chosen in 染色対応. What the answer proposed for them is not recorded.
-      await storeAssignments(field.channels.map(value=>({channel_id:value.id,stain:value.stain,role:value.id===channel?"nuclear":value.role==="unused"?"unused":"measure"})),field.id);
-      answers.set(messageId,{...proposal,needs_confirmation:proposal.needs_confirmation.filter(value=>value!==channel)});
-      if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:answers.get(messageId)!};
-      publish({});
+      await checkCurrent();await recordNuclear(messageId,channel,selectedFieldId);publish({});
     });},
     /** What the answer of a message received in this session offers; null when it is not held (a reload, a failure). */
     answerOf(messageId:string):AnswerView|null{const proposal=answers.get(messageId);if(!proposal)return null;const draft=proposal.draft;
@@ -1073,19 +1076,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** True when the message's applicable run request has an analysis and fields to run it on. */
     canRun(messageId:string,selectedFieldId?:string){return this.canApply(messageId,selectedFieldId)&&answers.get(messageId)?.draft.recipe!=="none"&&!!this.runTargets(messageId,selectedFieldId)?.fields.length;},
-    /** True when the run request could run once the nuclear stain it proposes is confirmed (「確認して実行」, #317 B2). */
-    canRunAfterConfirmation(messageId:string,selectedFieldId?:string){return applicableAnswer(messageId)&&answers.get(messageId)?.draft.intent==="run"&&answers.get(messageId)?.draft.recipe!=="none"&&!!this.runTargets(messageId,selectedFieldId)?.fields.length;},
-    /** The field an answer is about (its proposed nuclear stain belongs to that field's channel configuration). */
-    confirmationField(messageId:string,selectedFieldId?:string){return answerField(messageId,selectedFieldId);},
-    /** Saves the one confirmation (#317 B1, B2): each configuration's nuclear stain, as 染色対応 records it, then the
-     * experiment design with the suggested runs and groups and the control the researcher chose. The researcher's own
-     * action; it applies no AI settings and runs nothing (a run follows only from 「確認して実行」). */
-    confirmSetup(choice:SetupChoice){return exclusive("確認を保存中",async()=>{
+    /** Saves what the names of the images settle (genellect/cytellect#337): each configuration's nuclear stain, as
+     * 染色対応 records it, then the experiment design with the runs and groups of the folders. It applies no AI settings
+     * and runs nothing; the researcher changes either where it is shown. */
+    applySetup(choice:AutomaticSetup){return exclusive("群と染色を保存中",async()=>{
       await checkCurrent();
       for(const item of choice.nuclear){const field=state.data?.fields.find(value=>value.id===item.fieldId);
         if(!field||!field.channels.some(value=>value.id===item.channel))throw new Error("登録した画像が見つかりません。");
-        // Only the chosen channel's role is the researcher's choice here: the others keep theirs, and one without a role
-        // is measured, as when the nuclear stain is chosen in 染色対応.
+        // Only this channel's role is settled: the others keep theirs, and one without a role is measured, as when the
+        // nuclear stain is chosen in 染色対応.
         await storeAssignments(field.channels.map(value=>({channel_id:value.id,stain:value.stain,role:value.id===item.channel?"nuclear":value.role==="unused"?"unused":"measure"})),field.id);}
       // An answer's proposed nuclear channel that is now the nuclear stain of its field is confirmed (as 「核染色に … を指定」).
       for(const [id,proposal] of answers){const field=state.data?.fields.find(value=>value.id===answerField(id));
@@ -1094,20 +1093,22 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         const next={...proposal,needs_confirmation:left};answers.set(id,next);if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:next};}
       if(choice.design){const spec={...currentSpecification(specification.spec?.target??state.activeTarget),experiment:choice.design};
         specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;}
-      // The pixel size the researcher confirmed (M-02, plan section 13.14), after the stain and the design so that a refusal
-      // cannot lose them. A field analysed meanwhile keeps its calibration (the API refuses it): it is left in pixels and said so.
-      if(choice.calibration){const {fieldIds,x,y}=choice.calibration,kept:string[]=[];
-        for(const id of fieldIds){try{await adapter.confirmCalibration(workspace(),id,x,y);kept.push(id);}
-          catch(error){if(!(error instanceof ApiError&&error.code==="calibration_after_analysis"))throw error;}}
-        if(state.data)publish({data:{...state.data,fields:state.data.fields.map(field=>kept.includes(field.id)?{...field,pixelSizeUm:{x,y}}:field)}});
-        if(kept.length<fieldIds.length)throw new Error(`解析済みの ${fieldIds.length-kept.length} 視野は、画素の大きさを変えられません（面積は画素のまま）。核染色と群は保存しました。`);}
+      publish({});
+    });},
+    /** Another pixel size for the fields (M-02, genellect/cytellect#337), before or after they are measured. Outlines and
+     * intensities stay; the areas in µm² are read again from the API, candidates included. */
+    setPixelSize(ids:readonly string[],x:number,y:number){return exclusive("画素の大きさを保存中",async()=>{
+      await checkCurrent();await adapter.setPixelSize(workspace(),ids,x,y);
+      for(const key of [...resultCache.keys()])if(ids.includes(key.split("\u0000")[1]))resultCache.delete(key);
+      await refresh(workspace());
+      for(const id of ids)for(const value of Object.values(candidateStore.get(id)??{}))if(value)value.result=await resultOf(value.result.revision,id,value.recipe);
       publish({});
     });},
     /** Applies the answer's settings and, with `trial`, previews them on the selected field (the researcher's action). */
     applyAnswer(messageId:string,trial:boolean,selectedFieldId?:string){return exclusive(trial?"AIの解析案を試行中":"AIの解析案を適用中",async()=>{
-      const proposal=answers.get(messageId),message=state.messages.find(value=>value.id===messageId);
-      if(!proposal||!message||message.applicable===false)throw new Error("解析案の適用には、この発言の再送が必要です。");
-      await checkCurrent();publish({proposal});
+      const message=state.messages.find(value=>value.id===messageId);
+      if(!answers.has(messageId)||!message||message.applicable===false)throw new Error("解析案の適用には、この発言の再送が必要です。");
+      await checkCurrent();await recordProposedNuclear(messageId,selectedFieldId);const proposal=answers.get(messageId)!;publish({proposal});
       const field=answerField(messageId,selectedFieldId);
       const run=trial&&!!state.data?.fields.length&&proposal.draft.recipe!=="none";
       if(run&&!field)throw new Error("試行には、視野の選択が必要です。");
@@ -1122,10 +1123,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** 「適用して実行」 of a run request (#284 W7): applies its settings and makes detection candidates on its target fields
      * (the selected one, or all eligible). Only from the researcher's action; adopting the candidates stays theirs. */
     runAnswer(messageId:string,selectedFieldId?:string){return exclusive("AIの解析案を実行中",async()=>{
-      const proposal=answers.get(messageId),message=state.messages.find(value=>value.id===messageId),targets=runtime.runTargets(messageId,selectedFieldId);
+      const message=state.messages.find(value=>value.id===messageId),targets=runtime.runTargets(messageId,selectedFieldId);let proposal=answers.get(messageId);
       if(!proposal||!message||message.applicable===false||proposal.draft.intent!=="run")throw new Error("解析案の適用には、この発言の再送が必要です。");
       if(proposal.draft.recipe==="none"||!targets?.fields.length)throw new Error("実行には、対象の視野が必要です。");
-      await checkCurrent();publish({proposal});
+      await checkCurrent();await recordProposedNuclear(messageId,selectedFieldId);proposal=answers.get(messageId)!;publish({proposal});
       // The settings are checked against the channels the answer was made for, whichever field is selected now.
       const basis=answerField(messageId,selectedFieldId);
       applyProposal(targets.scope==="selected"?targets.fields[0].id:basis&&targets.fields.some(field=>field.id===basis)?basis:targets.fields[0].id);
