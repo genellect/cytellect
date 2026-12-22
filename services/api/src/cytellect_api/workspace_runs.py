@@ -12,7 +12,7 @@ from pydantic import Field, model_validator
 from sqlalchemy import select, update
 
 from .analysis_spec import analysis_spec_at
-from .channel_assignments import assignments_at, effective_assignments
+from .channel_assignments import assignments_at, effective_assignments, with_nuclear
 from .db import (
     attempts,
     fields,
@@ -125,12 +125,7 @@ def request_fingerprint(body):
 
 def step_assignments(snapshot, step):
     """The assignments a step is built from: the saved ones, with the proposed nuclear stain where none is confirmed."""
-    effective = effective_assignments(snapshot, step["field_id"])
-    channel = step.get("nuclear_channel")
-    if channel is None:
-        return effective
-    others = [entry for entry in effective["assignments"] if entry["channel_id"] != channel]
-    return {**effective, "assignments": [*others, {"channel_id": channel, "stain": None, "role": "nuclear"}]}
+    return with_nuclear(effective_assignments(snapshot, step["field_id"]), step.get("nuclear_channel"))
 
 
 def field_calibration(config, fid):
@@ -361,6 +356,10 @@ def advance_workspace_runs(store, settings):
                                 candidate
                                 and candidate["state"] == "succeeded"
                                 and same_recipe(candidate["config"]["recipe"], request.recipe)
+                                # A saved result's pixel size only goes from none to a confirmed one (M-02): one
+                                # measured under another size is not a source; an earlier one without a size is.
+                                and field_calibration(candidate["config"], step["field_id"])
+                                in (None, source_field["image_info"].get("calibration"))
                             ):
                                 existing = dict(candidate)
                                 break
@@ -404,7 +403,7 @@ def advance_workspace_runs(store, settings):
                     position = {"run": run["id"], "created": run["created"],
                                 "field": fields_in_order.index(step["field_id"]), "step": len(preceding)}
                     submitted = enqueue_region(store, settings, wid, request, conn=conn, activate=False,
-                                               run_step=position)
+                                               run_step=position, proposed_nuclear=step.get("nuclear_channel"))
                     step.update(
                         state="queued", **submitted, recipe=request.recipe.model_dump(mode="json"), error=None
                     )

@@ -892,7 +892,8 @@ policy, the backgrounds, the field's channel assignments and its pixel size, und
 finished in a run that later failed or was cancelled counts. When only the channel assignments or the pixel size were
 confirmed since, the step keeps the mask and measures it again; the new revision records what changed
 (`channel_annotation_edit`, `calibration_edit`, and the operations `channel_annotation` and `calibration` in the
-provenance history). A pixel size only goes from none to a confirmed one. Items of
+provenance history). A pixel size only goes from none to a confirmed one: a candidate
+measured under another size is not reused, and an earlier one without a size, or a new detection, is measured instead. Items of
 the spec the step does not read (such as the nucleolar settings, for a nuclear step) no longer prevent the reuse, since
 the step's result would be the same.
 
