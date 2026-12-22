@@ -4,6 +4,10 @@ const NUCLEAR = "#3f86ff";
 /** One colour per other stain, in channel order. */
 const STAINS = ["#ff4fb3", "#4fd36a", "#ffc23d", "#3fd9e6"];
 
+/** The nuclear stain as the image shows it. */
+const shownNuclear = (field: Pick<ReviewField, "channels" | "nuclearChannelId">) =>
+  field.nuclearChannelId ?? field.channels.find(channel => channel.role === "nuclear")?.id;
+
 /**
  * The colour merge (重ねて表示) of a field's grayscale previews, display only: the nuclear stain of the adopted
  * nuclei (else the channel assigned to nuclear detection) is blue, and every other stain keeps the colour of its
@@ -11,7 +15,7 @@ const STAINS = ["#ff4fb3", "#4fd36a", "#ffc23d", "#3fd9e6"];
  * A channel assigned 「使用しない」 and a preview not yet loaded are left out; measurements never use these colours.
  */
 export function compositeLayers(field: Pick<ReviewField, "channels" | "previews" | "nuclearChannelId">, only?: readonly string[] | null): Array<{channel: string; src: string; color: string}> {
-  const nuclear = field.nuclearChannelId ?? field.channels.find(channel => channel.role === "nuclear")?.id;
+  const nuclear = shownNuclear(field);
   const all = field.channels.map((channel, index) => ({channel, index})).filter(({channel}) => channel.role !== "unused" && field.previews[channel.id])
     .map(({channel, index}) => ({channel: channel.id, src: field.previews[channel.id], color: channel.id === nuclear ? NUCLEAR : STAINS[index % STAINS.length]}));
   // The stains chosen to merge (重ねる染色, #317 D5), each in its own colour; every stain when none of them is present.
@@ -28,7 +32,7 @@ export function compositeLayers(field: Pick<ReviewField, "channels" | "previews"
  * Roles and measurements are not changed.
  */
 export function overlayChannels(field: Pick<ReviewField, "channels" | "nuclearChannelId">, request: {metric: string; region_set_id: string; channel_id: string | null} | null | undefined, nucleolarMarker?: string | null): string[] | null {
-  const nuclear = field.nuclearChannelId ?? field.channels.find(channel => channel.role === "nuclear")?.id;
+  const nuclear = shownNuclear(field);
   // Without a requested measure (#326 U07): the nuclear stain and one other stain, the first in channel order that is not
   // set aside, not every stain (three or more stains brightened the background); 重ねる染色 adds the others.
   if (!request) {

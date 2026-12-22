@@ -61,6 +61,7 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
       return json(assignments);
     }
     if (path.endsWith("/field-links")) return json({version: 0, entries: []});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if (path.endsWith("/analysis-spec")) {
       if (method === "PUT") {const body = request.postDataJSON(); expect(body.version).toBe(specification.version); specification = {version: specification.version + 1, spec: body.spec};}
       return json(specification);
@@ -120,6 +121,11 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   await expect(page.getByRole("status").filter({hasText: "受け取り：2 · 画像：2（1 視野）"})).toBeVisible();
   expect(writes.some(value => /region-fields/.test(value))).toBe(false);
   await page.getByRole("region", {name: "取り込みの一覧"}).getByRole("button", {name: "追加", exact: true}).click();
+  // No recorded name says which image shows nuclei: the researcher picks it by looking, or says there is none (#337).
+  const picker = page.getByRole("region", {name: "核の画像", exact: true});
+  await expect(picker.getByRole("heading", {name: "核が写っている画像を選ぶ"})).toBeVisible();
+  await expect(picker.getByRole("button")).toHaveText(["c1", "c2", "核の画像はない"]);
+  await picker.getByRole("button", {name: "核の画像はない", exact: true}).click();
   await expect(page.getByRole("toolbar",{name:"画像の表示"}).getByRole("combobox",{name:"領域",exact:true})).toBeEnabled();
   await expect(page).toHaveURL(/[?&]id=synthetic-workspace(?:&|$)/);
   expect(runCount).toBe(0);
@@ -159,7 +165,7 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   expect(dimensions.width / dimensions.viewportWidth).toBeGreaterThan(.95);
   expect(dimensions.height / dimensions.viewportHeight).toBeGreaterThan(.95);
   await page.screenshot({path:`${evidence}/${viewport.width}x${viewport.height}-image.png`});
-  await page.getByRole("button", {name: "候補を採用", exact: true}).click();
+  await page.getByRole("button", {name: "この輪郭を使う", exact: true}).click();
   await expect.poll(() => selection.entries[0]?.target_revisions?.nuclei).toBe("synthetic-revision");
   await expect(page.getByText("核 · 検出候補", {exact: true})).toHaveCount(0);
   expect(runCount).toBe(1);

@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 import numpy as np
+from cytellect_analysis.acquisition_record import acquisition_dates
 from cytellect_analysis.images import render_preview_with_display
 from cytellect_analysis.proposal_contracts import (
     INTENT_FIELDS,
@@ -583,7 +584,7 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
         measured_table=False, background_available=background_available,
         current_background={"mode": background_mode} if background_mode else None,
         current_gfp=current_gfp, negative_control_fields_known=registered_controls,
-        acquired_dates_known=_complete(rows, "acquisition_date"),
+        acquired_dates_known=bool(rows) and all(acquisition_dates({row["id"]: row for row in rows}).values()),
         image_metadata=image_metadata,
         fields=field_records,
     ))

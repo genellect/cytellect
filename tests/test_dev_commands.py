@@ -20,6 +20,7 @@ CI_ONLY = {
     "uv run python scripts/scan_dependencies.py": "audit",
     "uv run pytest tests/test_scan_dependencies.py": "audit (needs the pinned scanner cache)",
     "uv run pip-audit": "audit",
+    "uv run python scripts/dependency_audit_gate.py": "audit (pip-audit, failing only a change to the dependencies)",
     "uv run python scripts/sbom.py": "audit",
     "pnpm audit": "audit",
     "pnpm --filter @cytellect/web exec playwright": "browser tests (docs/ci.md)",

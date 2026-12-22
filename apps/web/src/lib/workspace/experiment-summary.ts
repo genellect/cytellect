@@ -70,10 +70,9 @@ export function statusChips(design:ExperimentDesign, fields:SummaryField[], reco
     {key:"fields",label:"視野",value:`${assigned} / ${ids.length}`,ok:ids.length>0&&assigned===ids.length
       &&!codes.has("experiment_design_unstratified_fields")&&!codes.has("experiment_design_unknown_fields")},
   ];
-  // Acquisition and pixel settings (S10, genellect/cytellect#257 decisions 11 and 13).
-  if(design.layout==="pair"&&(!recorded||design.acquisition_confirmed))chips.push(design.acquisition_confirmed
-    ?{key:"acquisition",label:"撮影条件",value:"確認済み",ok:true}
-    :{key:"acquisition",label:"撮影条件",value:"未確認",ok:false});
+  // The recorded demo shows what its design states; elsewhere the files say it, and the p value asks for the runs (#337).
+  if(!recorded)return chips;
+  if(design.layout==="pair"&&design.acquisition_confirmed)chips.push({key:"acquisition",label:"撮影条件",value:"確認済み",ok:true});
   if(design.layout==="pair")chips.push(design.independence_confirmed
     ?{key:"independence",label:"独立性",value:"確認済み",ok:true}
     :{key:"independence",label:"独立性",value:"未確認 → 検定なし",ok:false});

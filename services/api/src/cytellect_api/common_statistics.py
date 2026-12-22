@@ -83,9 +83,9 @@ def register_common_statistics_routes(api, store, owner, revision, result_root, 
         job = job_record(jid, who)
         payload = job["payload"]
         supported = (
-            payload.get("mode") == "region-association" and payload.get("version") in ("1.0.0", "1.1.0")
+            payload.get("mode") == "region-association" and payload.get("version") in ("1.0.0", "1.1.0", "1.2.0")
         ) or (
-            payload.get("mode") == "region-experimental-unit" and payload.get("version") == "2.0.0"
+            payload.get("mode") == "region-experimental-unit" and payload.get("version") in ("2.0.0", "2.1.0")
         )
         if job["kind"] != "statistics" or not supported or job["state"] != "succeeded" or not job["result_dir"]:
             raise HTTPException(404, "artifact_not_found")

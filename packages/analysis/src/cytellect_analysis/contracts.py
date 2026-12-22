@@ -175,6 +175,9 @@ class StatisticsRequest(StrictModel):
     comparisons: list[tuple[str, str]] = Field(min_length=1, max_length=100)
     paired: bool = False
     independent_units_confirmed: bool = False
+    # How the runs were prepared, as the researcher chose it (genellect/cytellect#337). Only "separate" is tested; the
+    # other answers describe the groups. Absent from requests saved before it, which state the confirmation above.
+    runs: Literal["separate", "shared", "unknown", "not_stated"] | None = Field(default=None, exclude_if=lambda value: value is None)
     plot: PlotSpec = Field(default_factory=PlotSpec)
     comparison_family: Literal["baseline", "repeat", "all"] = "all"
     gfp_transform: Literal["positive-log2", "legacy-log2p1"] = "positive-log2"

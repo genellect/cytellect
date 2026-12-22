@@ -39,6 +39,7 @@ async function candidateWorkspace(context:BrowserContext,page:Page,failed=false)
     if(path.endsWith("/region-fields"))return json(fields);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:fieldIds,groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if(path.endsWith("/analysis-spec")){if(method==="PUT")spec={version:spec.version+1,spec:body.spec};return json(spec);}
     if(path.endsWith("/selection")){if(method==="POST"){if(body.version!==selection.version)return json({detail:"workspace_selection_changed"},409);selection={...body,version:selection.version+1};}return json(selection);}
     if(path.endsWith("/revisions"))return json(revisions());
@@ -86,19 +87,20 @@ async function openStatistics(page:Page){
 test("統計 names a run's candidates apart from unmeasured fields; adopting them is the researcher's action, and 「必要な測定値を計算」 measures only the others",async({page,context})=>{
   const fixture=await candidateWorkspace(context,page);await page.goto("/workspace?id=w");
   // The image says how many fields its adoption covers (all the run's fields, not only the one on screen).
-  await expect(page.getByRole("button",{name:"2 視野の候補を採用",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true})).toBeVisible();
   // The same action under the AI answer that made the candidates.
   await page.getByRole("button",{name:"AIの会話を開く",exact:true}).click();
-  await expect(page.getByRole("list",{name:"AI との会話"}).getByRole("group",{name:"候補の採用"}).getByRole("button",{name:"2 視野の候補を採用",exact:true})).toBeVisible();
+  await expect(page.getByRole("list",{name:"AI との会話"}).getByRole("group",{name:"候補の採用"}).getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true})).toBeVisible();
   const panel=await openStatistics(page);
-  const candidates=panel.getByRole("group",{name:"未採用の候補"});
-  await expect(candidates.getByText("未採用の候補 2 視野",{exact:true})).toBeVisible();
-  await expect(panel.getByRole("button",{name:"画像：未採用の候補 2 視野",exact:true})).toBeVisible();
+  const candidates=panel.getByRole("group",{name:"検出した輪郭"});
+  await expect(candidates.getByText("検出した輪郭：2 視野",{exact:true})).toBeVisible();
+  // One place to go on: the condition's card, where the result will stand (#337).
+  await expect(candidates).toHaveCount(1);
   // Measuring the others first would change what the run was made from: the candidates are adopted first.
-  await expect(panel.getByText("2 視野の測定が未完了です。候補を採用してから計算できます。",{exact:true})).toBeVisible();
+  await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toBeVisible();
   await expect(panel.getByRole("button",{name:"必要な測定値を計算",exact:true})).toHaveCount(0);
   expect(fixture.accepted).toEqual([]);
-  await candidates.getByRole("button",{name:"2 視野の候補を採用",exact:true}).click();
+  await candidates.getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true}).click();
   await expect.poll(()=>fixture.accepted).toEqual(["preview"]);
   await expect(candidates).toHaveCount(0);
   await expect(panel.getByRole("button",{name:"画像：未測定 2 視野",exact:true})).toBeVisible();
@@ -112,18 +114,31 @@ test("統計 names a run's candidates apart from unmeasured fields; adopting the
   expect(fixture.unexpected).toEqual([]);
 });
 
+test("going on from 統計 compares the nuclear area, set before the outlines are adopted (#337)",async({page,context})=>{
+  await candidateWorkspace(context,page);await page.goto("/workspace?id=w");
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();
+  const metric=page.getByRole("complementary",{name:"解析対象"}).getByRole("combobox",{name:"指標",exact:true}),shown=()=>metric.evaluate((select:HTMLSelectElement)=>select.selectedOptions[0]?.text);
+  expect(await shown()).toBe("平均輝度");
+  // 統計 calculates what it shows as soon as the outlines are adopted: the area has to be shown by then.
+  const during:Array<string|undefined>=[];
+  await page.route("**/runs/*/accept",async route=>{if(route.request().method()==="POST")during.push(await shown());await route.fallback();});
+  await page.getByRole("group",{name:"検出した輪郭"}).getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true}).click();
+  await expect.poll(()=>during).toEqual(["面積"]);
+  await expect.poll(shown).toBe("面積");
+});
+
 test("a run with a failed field offers no adoption: 統計 and the image say why and what to do, and 「必要な測定値を計算」 adopts no candidate",async({page,context})=>{
   const fixture=await candidateWorkspace(context,page,true);await page.goto("/workspace?id=w");
-  const reason="1 視野の解析に失敗したため、候補を採用できません。失敗した視野を除外するか、もう一度実行してください。";
+  const reason="1 視野の解析に失敗したため、輪郭を使えません。失敗した視野を除外するか、もう一度実行してください。";
   await expect(page.getByText(reason,{exact:true}).filter({visible:true})).toBeVisible();
-  await expect(page.getByRole("button",{name:/候補を採用$/})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:/^この輪郭/})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"もう一度実行",exact:true})).toBeVisible();
   const panel=await openStatistics(page);
-  const candidates=panel.getByRole("group",{name:"未採用の候補"});
-  await expect(candidates.getByText("未採用の候補 2 視野",{exact:true})).toBeVisible();
+  const candidates=panel.getByRole("group",{name:"検出した輪郭"});
+  await expect(candidates.getByText("検出した輪郭：2 視野",{exact:true})).toBeVisible();
   await expect(candidates.getByText(reason,{exact:true})).toBeVisible();
   await expect(candidates.getByRole("button",{name:"失敗した視野を表示",exact:true})).toBeVisible();
-  await expect(panel.getByRole("button",{name:/候補を採用$/})).toHaveCount(0);
+  await expect(panel.getByRole("button",{name:/^この輪郭/})).toHaveCount(0);
   // The failed field and the field never run have neither a result nor a candidate: only they are measured.
   await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toBeVisible();
   await panel.getByRole("button",{name:"必要な測定値を計算",exact:true}).click();

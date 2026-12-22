@@ -9,6 +9,7 @@ import hashlib
 import json
 from collections import Counter
 
+from .acquisition_record import acquisition_dates
 from .channel_gate_contracts import PROTOCOL, ChannelGateFilter
 from .gfp_gate import MINIMUM_CONTROL_NUCLEI, control_thresholds, exploratory_thresholds
 from .gfp_selection import _channel, _nuclear_rows, binding_kind, same_revision_nuclear_source
@@ -41,7 +42,7 @@ def uses_channel_gate(spec):
 
 
 def _date(snapshot, fid):
-    value = snapshot[fid].get("metadata", {}).get("acquisition_date")
+    value = acquisition_dates({fid: snapshot[fid]})[fid]
     return value if isinstance(value, str) and value.strip() else None
 
 

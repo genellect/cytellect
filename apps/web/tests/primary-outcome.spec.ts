@@ -41,6 +41,7 @@ async function workspace(context:BrowserContext,page:Page,{declaredAt,calculated
     if(path.endsWith("/region-fields"))return json(fields);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"Hoechst",role:"nuclear"},{channel_id:"c2",stain:"NPM1",role:"marker"}],global_field_ids:["f1"],groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if(path.endsWith("/analysis-spec")){
       if(method==="PUT"){
         // The server keeps or renews the declaration time (tests/test_primary_outcome.py); a fixed time stands in.

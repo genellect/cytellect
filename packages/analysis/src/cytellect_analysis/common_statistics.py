@@ -26,7 +26,7 @@ from .gfp_selection import SAFE_ERROR_CODES as GFP_GATE_ERRORS
 from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings
 from .nuclear_features import reads_no_stain
 from .region_comparison import SAFE_ERROR_CODES as COMPARISON_ERRORS
-from .region_comparison import _acquisition, _design_ledger, _source, source_fingerprint
+from .region_comparison import _acquisition, _design_ledger, _source, merge_acquisition, source_fingerprint
 from .statistics import finite_records
 from .unit_inference import aggregate_unit_observations, apply_holm
 
@@ -77,7 +77,7 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
     warnings: list[str] = []
     for review in acquisition_reviews(request) if compartment or per_field else [request]:
         reviewed, found = _acquisition(sources, snapshot, selected, ledger, review)
-        acquisition = acquisition or reviewed
+        acquisition = merge_acquisition(acquisition, reviewed)
         warnings.extend(code for code in found if code not in warnings)
     if not reads_no_stain(request.selection.metric) and not per_field:
         selected_ids = {(row["field_id"], row["region_id"]) for row in selected}
@@ -97,7 +97,8 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
         warnings.append("missing_outcomes_excluded_not_assumed_missing_at_random")
     if failed:
         warnings.append("explicitly_excluded_failed_fields_have_unknown_observation_counts")
-    warnings.append("acquisition_comparability_user_confirmed_not_machine_verified")
+    if "test_withheld" not in (acquisition or {}):
+        warnings.append("acquisition_comparability_user_confirmed_not_machine_verified")
     if compartment and request.selection.metric == LOG2:
         warnings.append("nucleolar_union_saturation_not_assessed")
     selection = {"input_rows": len(observations), **counts}
@@ -141,6 +142,9 @@ def analyze_region_comparison(report, config, request, summaries=None, nuclear=N
         # the positive count and fraction are described (test "none"), never tested.
         raise ValueError("field_positivity_exploratory_threshold_descriptive_only")
     data = _prepared(report, config, request, summaries, nuclear, shapes, features)
+    if (data["acquisition"] or {}).get("test_withheld"):
+        # The files or the dates leave the difference without one meaning: it is described, and the result says why.
+        request = request.model_copy(update={"test": "none", "omnibus": None})
     units = pd.DataFrame(data["unit_summary"])
     paired = request.design.kind == "paired"
     comparisons = []
@@ -206,7 +210,7 @@ def analyze_region_association(report, config, request, *, nuclear=None, feature
                   features=features)
     y = _prepared(report, config, SimpleNamespace(selection=request.y_selection, **common), nuclear=nuclear,
                   features=features)
-    if request.version == "1.1.0":
+    if request.version == "1.1.0" or request.version == "1.2.0" and gate_of(request.x_selection) is not None:
         def identity(source):
             return {(r["field_id"], r["region_id"]) for r in source["plot_data"]}
         if identity(x) != identity(y):
@@ -230,12 +234,17 @@ def analyze_region_association(report, config, request, *, nuclear=None, feature
                        "field_ids": row["field_ids"], "excluded_fields": row["excluded_fields"]})
     scopes = request.conditions if request.scope == "per-condition" else ["pooled"]
     associations = []
-    for scope in scopes:
+    withheld = [*(x["acquisition"] or {}).get("test_withheld", []), *(y["acquisition"] or {}).get("test_withheld", [])]
+    if withheld:
+        request = request.model_copy(update={"method": "none"})
+    for scope in scopes if request.method != "none" else ():
         rows = [row for row in matched if request.scope == "pooled" or row["condition"] == scope]
         associations.append({"scope": scope, **correlate_common_units([r["x"] for r in rows],
                                                                       [r["y"] for r in rows], request.method)})
     apply_holm(associations, "declared-association-scopes")
     warnings = sorted(set(x["warnings"] + y["warnings"]))
+    if request.method == "none":
+        warnings.append("descriptive_association_no_coefficient_or_test")
     warnings.append("association_does_not_establish_causation_no_regression_or_batch_adjustment")
     if request.scope == "pooled":
         warnings.append("pooled_association_may_reflect_condition_or_acquisition_batch_confounding")

@@ -117,18 +117,26 @@ jobs:
         env:
           CYTELLECT_OSV_TEST_CACHE: /tmp/cytellect-security-tools
         run: uv run pytest tests/test_scan_dependencies.py
+      # On a pull request, a new advisory against a version already on main fails only a change to the
+      # Python dependencies; other pull requests get a warning. Main has no base here, so the audit result
+      # stands: a failure keeps the automatic releases, which need Verify on main, from shipping it.
+      # scripts/dependency_audit_gate.py; advisories excepted for a time: scripts/audit_python.py
       - name: Audit Python dependencies and emit CycloneDX SBOM
         if: needs.changes.outputs.python == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           mkdir -p /tmp/cytellect-compliance
-          uv run pip-audit --local --format cyclonedx-json --output /tmp/cytellect-compliance/python.cdx.json
+          uv run python scripts/dependency_audit_gate.py --base "$BASE" --paths uv.lock pyproject.toml -- uv run python scripts/audit_python.py --local --format cyclonedx-json --output /tmp/cytellect-compliance/python.cdx.json
       - name: Retain successful Python dependency SBOM
         if: needs.changes.outputs.python == 'true'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: python-dependency-sbom
           path: /tmp/cytellect-compliance/python.cdx.json
-          if-no-files-found: error
+          # pip-audit writes the SBOM even when it reports vulnerabilities; only an audit that could not
+          # run leaves none, and the audit step has already reported that.
+          if-no-files-found: warn
           retention-days: 7
   web:
     needs: changes

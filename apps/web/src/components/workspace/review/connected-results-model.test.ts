@@ -1,6 +1,6 @@
 import {descriptiveSupported} from "../../../lib/workspace/comparison-adapter";
 import {describe,it,expect} from "vitest";
-import {associationAxes,associationSupported,checkedPlot,exploratoryPositivity,saturatedGroups,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign} from "./connected-results-model";
+import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,saturatedGroups,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign} from "./connected-results-model";
 
 const design:ResultDesign={operation:"comparison",metric:"mean",channel:"gfp",regionSet:"nuclei",paired:false,rank:false,unit:"independent cultures",pairing:"",independence:true,acquisition:true,sampling:true,missingness:true,contrasts:[["A","B"]],xMetric:"area_px",xChannel:null};
 const fields={f1:{...emptyMetadata,condition:"A",sample:"s1",experimental_unit:"u1",acquisition_date:"day1"},f2:{...emptyMetadata,condition:"B",sample:"s2",experimental_unit:"u2",acquisition_date:"day1"}};
@@ -167,6 +167,29 @@ describe("one-group summary distributions", () => {
   });
 });
 
+describe("requests that state nothing (genellect/cytellect#337)",()=>{
+  const read={...design,runs:"separate" as const,unit:"実験回"};
+  const undated=Object.fromEntries(Object.entries(fields).map(([id,value])=>[id,{...value,acquisition_date:null}]));
+  it("sends how the runs were prepared and leaves the acquisition to the files' records",()=>{
+    const request=resultRequest(read,undated,plot) as unknown as Record<string,unknown>;
+    expect(request).toMatchObject({version:"2.1.0",test:"welch-t",design:{kind:"independent",runs:"separate",unit_definition:"実験回"},acquisition_review:{basis:"file-records",version:"acquisition-record/1.0.0"}});
+    expect(JSON.stringify(request)).not.toContain("confirmed");
+  });
+  it("tests only runs prepared separately; any other answer, or none, is described (E-05)",()=>{
+    for(const runs of ["shared","unknown","not_stated"] as const){
+      expect(resultRequest({...read,runs},undated,plot)).toMatchObject({test:"none",omnibus:null,design:{runs}});
+      expect(resultRequest({...read,runs,operation:"association"},undated,plot)).toMatchObject({version:"1.2.0",method:"none",design:{runs}});
+    }
+    expect(resultRequest({...read,operation:"association"},undated,plot)).toMatchObject({version:"1.2.0",method:"pearson"});
+    expect(resultRequest({...read,operation:"association",rank:true},undated,plot)).toMatchObject({method:"spearman"});
+    // Two separate runs cannot be correlated: the scatter is drawn alone instead of a refused test.
+    expect(resultRequest({...read,operation:"association",inference:false},undated,plot)).toMatchObject({method:"none",design:{runs:"separate"}});
+  });
+  it("still needs the groups and runs of every compared field",()=>{
+    expect(()=>resultRequest(read,{...undated,f1:{...undated.f1,condition:null}},plot)).toThrow("群と実験回");
+  });
+});
+
 describe("saved mask-correction counts",()=>{
   it("adds the recorded hand edits beside exclusions and leaves unrecorded history empty",()=>{
     const rows=[{field_id:"a",input_rows:349,excluded:0},{field_id:"b",input_rows:242,excluded:0},{field_id:"c",input_rows:5,excluded:1}];
@@ -179,5 +202,13 @@ describe("saved mask-correction counts",()=>{
     expect(withMaskCorrections(rows,{fields:[{...edited,deleted_regions:0}]})[0]).toMatchObject({manual_edits:"なし"});
     expect(withMaskCorrections(rows,{fields:[{...edited,deleted_regions:2,merged_regions:3}]})[0]).toMatchObject({manual_edits:"最初 350 · 削除 2 · 結合 3"});
     expect(withMaskCorrections(rows,undefined)).toBe(rows);
+  });
+});
+
+describe("the size of the next figure",()=>{
+  it("does not pass a page's own size on to another kind of figure, and keeps a chosen one",()=>{
+    const size=(width:number,height:number)=>chosenSize({width_inches:width/25.4,height_inches:height/25.4});
+    expect(size(183,100)).toEqual({width:null,height:null});expect(size(89,60)).toEqual({width:null,height:null});
+    expect(size(183,60).width).toBeCloseTo(183);expect(size(120,80).height).toBeCloseTo(80);
   });
 });

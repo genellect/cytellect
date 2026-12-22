@@ -79,3 +79,8 @@
 .outcomeRole{display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;font-size:12px;line-height:18px;vertical-align:1px;border:1px solid #9aa6b5;color:#3b4654}.outcomeRole[data-outcome-role=primary]{border-color:#1757b6;background:#1757b6;color:#fff}
 .resultGrid[data-wide][data-columns]{grid-template-columns:minmax(0,1fr)}.resultGrid[data-wide]>div:last-child{order:-1;position:static}.resultGrid[data-wide] .figure{height:44vh;width:auto;max-width:100%;object-fit:contain;object-position:left top}
 .csvEntry{margin-top:16px;align-self:flex-start}
+
+/* How the runs' cells were prepared (genellect/cytellect#337): one of the settings, beside the dates the files record. */
+.runChoice{display:grid;gap:4px;font-size:14px}.root .runChoice button{text-align:left;padding:7px 11px}.root .runChoice button[aria-disabled=true]{cursor:progress;opacity:.7}.root .runChoice button[aria-pressed=true]{background:#e8f0fc;border-color:#2164cf;color:#1757b6;font-weight:600}.runChoice small{font-size:13px;line-height:1.5;color:#4b5563}
+.summary .acquisitionAlert,.acquisitionAlert{margin:0 0 8px;padding:8px 10px;border-radius:6px;background:#fff6e5;color:#6a4200;font-size:14px;line-height:1.6}
+.summary .acquisitionNote,.acquisitionNote{margin:8px 0;font-size:13px;color:#3b4656}

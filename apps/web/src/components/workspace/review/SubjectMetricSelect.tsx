@@ -49,7 +49,7 @@ function RadioGroup<T extends string>({radios, value, onChoose, className, label
 /** The primary-measure mark beside the metric (#257 RP-04): an outline star, filled once this condition is declared. */
 function PrimaryStar({declared, disabled, onToggle}: {declared: boolean; disabled?: boolean; onToggle: () => void}) {
   return <button type="button" className={styles.primary} aria-pressed={declared} disabled={disabled} onClick={onToggle}
-    aria-label="主要指標" title={declared ? "主要指標：宣言済み" : "主要指標として宣言"}>
+    aria-label="主要指標" title={declared ? "主要指標" : "主要指標にする"}>
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11.4l-4 2.2.9-4.4L1.6 6.1l4.5-.5z"
       fill={declared ? "#1757b6" : "none"} stroke="#1757b6" strokeWidth="1.2" strokeLinejoin="round"/></svg>
   </button>;
@@ -57,7 +57,7 @@ function PrimaryStar({declared, disabled, onToggle}: {declared: boolean; disable
 
 /** The statistics side panel's choice of what to measure: the subject first (a pictogram of the nucleus), then that
  * subject's metrics grouped by what one observation is, then a switch between a metric's variants (requirements M-01).
- * Metrics in physical units need a confirmed pixel size and cannot be chosen without one (M-02). */
+ * Metrics in physical units need a pixel size and cannot be chosen without one (M-02). */
 export function SubjectMetricSelect({metric, target, calibrated, offered, onSubject, onMetric, declaration}: {
   metric: string; target: ReviewTarget; calibrated: boolean;
   /** Whether a metric can be chosen when its subject is the chosen region (the demo offers what it holds). */
@@ -79,13 +79,16 @@ export function SubjectMetricSelect({metric, target, calibrated, offered, onSubj
   const variants = entry?.metric.variants.filter(variant => offered(variant.id, subject)) ?? [];
   const needsCalibration = (value: string) => !!metricChoice(value)?.calibrated && !calibrated;
   const choice = metricChoice(metric);
+  // With a known pixel size an area is chosen in µm² (the recorded demo opens its own unit); px² stays one switch away.
+  const unitFor = (value: string) => declaration && calibrated
+    ? groups.flatMap(group => group.metrics).find(item => item.variants.some(variant => variant.id === value))?.variants.find(variant => variant.label === "µm²" && offered(variant.id, subject))?.id ?? value : value;
   return <>
     <div className={styles.caption} id={`${id}-subject`}>対象</div>
     <RadioGroup className={`${styles.subjects} ${subjects.length > 3 ? styles.twoColumns : ""}`} label={{"aria-labelledby": `${id}-subject`}} value={subject} onChoose={onSubject}
       radios={subjects.map(value => ({value, label: <><Pictogram subject={value}/>{SUBJECT_LABELS[value]}</>}))}/>
     <div className={styles.metric}>
       <div className={styles.caption}><span id={`${id}-metric`}>指標</span>{entry && <span className={styles.unit} id={`${id}-unit`}>{UNIT_LABELS[entry.unit]}</span>}{declaration && <PrimaryStar {...declaration}/>}</div>
-      <select aria-labelledby={`${id}-metric`} aria-describedby={entry ? `${id}-unit` : undefined} value={shown ?? metric} onChange={event => onMetric(event.target.value, subject)}>
+      <select aria-labelledby={`${id}-metric`} aria-describedby={entry ? `${id}-unit` : undefined} value={shown ?? metric} onChange={event => onMetric(unitFor(event.target.value), subject)}>
         {/* A metric set elsewhere (a saved result) that the list does not offer is shown as it is, not as the first entry. */}
         {!shown && <option value={metric} disabled>{metricLabel(metric)}</option>}
         {groups.map(group => <optgroup key={group.unit} label={UNIT_LABELS[group.unit]}>
@@ -99,6 +102,6 @@ export function SubjectMetricSelect({metric, target, calibrated, offered, onSubj
         value={metric} onChoose={value => onMetric(value, subject)}
         radios={variants.map(variant => {const unavailable = needsCalibration(variant.id); return {value: variant.id, label: variant.label, disabled: unavailable, title: unavailable ? "画素の大きさが必要" : undefined};})}/>}
     </div>
-    {choice && <small data-testid="metric-definition">{choice.definition}</small>}
+    {choice && <small data-testid="metric-definition">{!declaration && choice.demoDefinition || choice.definition}</small>}
   </>;
 }

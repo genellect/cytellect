@@ -14,7 +14,7 @@ const reasons:Record<string,string>={
   unclassified:"核小体は未分類",legacy_candidate:"旧版の候補（未確認）",none_after_edit:"修正後に核小体なし",not_measured_recipe:"この条件では核小体は測定対象外",
   nucleolar_state_unknown:"検出の記録なし",nucleolar_field_excluded:"核小体の解析で視野を除外",nucleolar_revision_not_adopted:"核小体は未採用",
   nucleolar_revision_not_selected:"核小体は未解析",nucleolar_revision_unavailable:"この視野の核小体を読み込めない",degenerate_objects:"1 画素の核小体のみで形状を測定できない",nucleoli_below_minimum_area:"核小体がすべて 64 px 未満で、円形度を測れない",
-  calibration_unknown:"画素寸法が未確認",calibration_mismatch:"核と核小体で画素寸法が異なる",not_requested:"輝度は未測定",
+  calibration_unknown:"画素の大きさの記録なし",calibration_mismatch:"核と核小体で画素寸法が異なる",not_requested:"輝度は未測定",
   background_not_established:"背景が未確定",acquisition_limit_unknown:"検出器の飽和値が未確認",
   automatic_background_insufficient_tiles:"背景の候補が不足",automatic_background_insufficient_coverage:"背景の候補が画像の一部に偏る",
 };

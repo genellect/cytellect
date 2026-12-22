@@ -7,13 +7,15 @@ from typing import Annotated
 import numpy as np
 import tifffile
 from cytellect_analysis.images import read_tiff, sha256
+from cytellect_analysis.recalibration import same_size
 from cytellect_analysis.region_contracts import DISPLAY_NAME, RegionFieldInput, RegionImageInfo
 from defusedxml import ElementTree
 from fastapi import Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select, update
 
-from .db import fields, revisions, uid, workspaces
+from .acquisition import file_calibration, ome_record, register_acquisition_routes
+from .db import fields, uid, workspaces
 from .public_uploads import require_registered
 from .region_inputs import GENERIC_OME_CODE, RegionReadError
 
@@ -48,7 +50,7 @@ _UNITS_UM = {"µm": 1.0, "um": 1.0, "\u03bcm": 1.0, "micron": 1.0, "nm": 1e-3, "
 
 def ome_pixel_size(path):
     """The pixel size an OME file records (PhysicalSizeX/Y in µm, nm or mm; OME's default unit is µm), or None when
-    either is missing, not positive or in another unit. A proposal only: it is confirmed by the researcher."""
+    either is missing, not positive or in another unit."""
     try:
         with tifffile.TiffFile(path, _multifile=False) as tif:
             xml = tif.ome_metadata
@@ -73,11 +75,15 @@ def ome_pixel_size(path):
         return None
 
 
-class CalibrationConfirmation(BaseModel):
-    """The pixel size the researcher confirmed for a registered field (µm per pixel along X and Y)."""
+class CalibrationEntry(BaseModel):
+    """The pixel size the researcher entered for registered fields (µm per pixel along X and Y)."""
     model_config = ConfigDict(extra="forbid")
     pixel_size_x_um: float = Field(gt=0, lt=1e6)
     pixel_size_y_um: float = Field(gt=0, lt=1e6)
+
+
+class WorkspaceCalibration(CalibrationEntry):
+    field_ids: Annotated[list[Annotated[str, Field(min_length=1, max_length=100)]], Field(min_length=1, max_length=100)]
 
 
 def ome_channels(names):
@@ -102,25 +108,40 @@ def read_region_ome_channels(path):
 def register_region_ome_routes(api, store, settings, owner, workspace, touch, view_model, is_region):
     Owner = Annotated[str, Depends(owner)]
 
-    @api.put("/v1/workspaces/{wid}/region-fields/{fid}/calibration", response_model=view_model)
-    def confirm_calibration(wid: str, fid: str, body: CalibrationConfirmation, who: Owner):
-        """The researcher confirms a field's pixel size (plan §13.14 of fast and intuitive analysis; requirement M-02).
-        Only before the field has any analysis: a saved result keeps the calibration it was measured with, so a
-        calibration never changes under one. Areas in µm² follow from it; pixel values and masks are unchanged."""
-        workspace(wid, who)
+    register_acquisition_routes(api, store, owner, workspace, is_region)
+
+    def enter_calibration(wid, field_ids, body):
+        """The size before it is kept in the field's history. Saved measurements keep their pixel counts, and areas in
+        µm² are read from them with the new size; a saved result keeps the size it was calculated with."""
+        entered = {"pixel_size_x_um": body.pixel_size_x_um, "pixel_size_y_um": body.pixel_size_y_um, "source": "entered"}
         with store.transaction() as conn:
-            row = conn.execute(select(fields).where(fields.c.id == fid, fields.c.workspace_id == wid)).mappings().first()
-            if row is None or not is_region(row):
+            rows = {row["id"]: row for row in conn.execute(select(fields).where(
+                fields.c.workspace_id == wid, fields.c.id.in_(field_ids))).mappings() if is_region(row)}
+            if set(rows) != set(field_ids):
                 raise HTTPException(404, "field_not_found")
-            analysed = any(fid in (rev["config"] or {}).get("field_ids", [])
-                           for rev in conn.execute(select(revisions).where(revisions.c.workspace_id == wid)).mappings())
-            if analysed:
-                raise HTTPException(409, "calibration_after_analysis")
-            info = RegionImageInfo.model_validate({**row["image_info"], "calibration": {
-                "pixel_size_x_um": body.pixel_size_x_um, "pixel_size_y_um": body.pixel_size_y_um, "confirmed": True}})
-            conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info.model_dump(mode="json")))
+            for fid, row in rows.items():
+                info = row["image_info"]
+                if same_size(info.get("calibration"), entered):
+                    continue
+                # The oldest entries go first; the file's own size stays in calibration_proposal.
+                history = [*info.get("calibration_history", []), info.get("calibration")][-100:]
+                updated = RegionImageInfo.model_validate({**info, "calibration": entered, "calibration_history": history})
+                conn.execute(update(fields).where(fields.c.id == fid).values(image_info=updated.model_dump(mode="json")))
             touch(conn, wid)
-            return dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
+            saved = {row["id"]: dict(row) for row in conn.execute(select(fields).where(fields.c.id.in_(field_ids))).mappings()}
+        return [saved[fid] for fid in field_ids]
+
+    @api.put("/v1/workspaces/{wid}/region-fields/{fid}/calibration", response_model=view_model)
+    def field_calibration(wid: str, fid: str, body: CalibrationEntry, who: Owner):
+        """The researcher corrects one field's pixel size, before or after it is measured (requirement M-02)."""
+        workspace(wid, who)
+        return enter_calibration(wid, [fid], body)[0]
+
+    @api.put("/v1/workspaces/{wid}/calibration", response_model=list[view_model])  # type: ignore[valid-type]
+    def workspace_calibration(wid: str, body: WorkspaceCalibration, who: Owner):
+        """The same correction for several fields at once: all of them change, or none."""
+        workspace(wid, who)
+        return enter_calibration(wid, list(dict.fromkeys(body.field_ids)), body)
 
     @api.post("/v1/workspaces/{wid}/region-fields/ome", status_code=201, response_model=view_model)
     async def upload_ome(wid: str, who: Owner, ome: UploadFile = File(...), client_upload_id: str | None = Form(None),
@@ -176,9 +197,11 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 output = folder / f"channel-{channel.channel_id}.npy"
                 np.save(output, stack[index], allow_pickle=False)
                 arrays[channel.channel_id] = {"sha256": sha256(output), "bytes": output.stat().st_size}
+            pixel_size = ome_pixel_size(path)
             info = RegionImageInfo.model_validate({"shape": list(stack.shape[1:]), "channels": spec.channels,
-                "inputs": inputs, "channel_arrays": arrays, "labels_array": None, "calibration": None,
-                "calibration_proposal": ome_pixel_size(path), "input_mode": "native"})
+                "inputs": inputs, "channel_arrays": arrays, "labels_array": None,
+                "calibration": file_calibration(pixel_size), "calibration_proposal": pixel_size, "input_mode": "native",
+                "acquisition": ome_record(path, [channel.channel_id for channel in spec.channels])})
             with store.transaction() as conn:
                 touch(conn, wid)
                 prior = existing(conn)

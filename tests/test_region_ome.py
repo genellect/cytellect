@@ -1,4 +1,5 @@
 import io
+import json
 
 import numpy as np
 import pytest
@@ -129,33 +130,104 @@ def test_ome_manual_region_worker_measures_all_four_original_planes(tmp_path):
         assert row["mean"] == float(pixels[index][roi].mean())
 
 
-def test_ome_pixel_size_is_only_proposed_until_confirmed_and_never_after_analysis(tmp_path):
-    """The pixel size an OME file records is offered for confirmation, not used (M-02, plan §13.14); the researcher's
-    confirmation sets the field's calibration, and a field that has been analysed keeps the calibration it was measured
-    with."""
-    client, app, settings = authenticated(tmp_path)
-    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "calibration"}).json()["id"]
-    pixels = np.zeros((2, 12, 16), dtype=np.uint16)
+def ome_bytes(exposure=None, size=0.1625):
     stream = io.BytesIO()
+    pixels = np.arange(2 * 12 * 16, dtype=np.uint16).reshape(2, 12, 16)
     tifffile.imwrite(stream, pixels, ome=True, photometric="minisblack", metadata={
-        "axes": "CYX", "PhysicalSizeX": 0.1625, "PhysicalSizeXUnit": "µm", "PhysicalSizeY": 162.5, "PhysicalSizeYUnit": "nm"})
-    field = upload(client, wid, stream.getvalue()).json()
-    assert field["image_info"]["calibration"] is None
-    assert field["image_info"]["calibration_proposal"] == {"pixel_size_x_um": 0.1625, "pixel_size_y_um": pytest.approx(0.1625),
-                                                          "source": "ome_metadata"}
-    path = f"/v1/workspaces/{wid}/region-fields/{field['id']}/calibration"
-    assert client.put(path, headers=HEADERS, json={"pixel_size_x_um": -1, "pixel_size_y_um": 0.1625}).status_code == 422
-    confirmed = client.put(path, headers=HEADERS, json={"pixel_size_x_um": 0.1625, "pixel_size_y_um": 0.1625})
-    assert confirmed.status_code == 200, confirmed.text
-    assert confirmed.json()["image_info"]["calibration"] == {"pixel_size_x_um": 0.1625, "pixel_size_y_um": 0.1625, "confirmed": True}
-    # A file without a recorded size proposes none.
-    plain = upload(client, wid, image_bytes()[0], key="10000000-0000-0000-0000-000000000002").json()
-    assert plain["image_info"]["calibration_proposal"] is None
-    # After an analysis of the field, its calibration no longer changes.
+        "axes": "CYX", "Channel": {"Name": ["FITC", "DAPI"]}, "AcquisitionDate": "2021-12-01T18:26:09",
+        "PhysicalSizeX": size, "PhysicalSizeXUnit": "µm", "PhysicalSizeY": size * 1000, "PhysicalSizeYUnit": "nm",
+        **({"Plane": {"ExposureTime": [exposure, exposure], "ExposureTimeUnit": ["ms", "ms"]}} if exposure else {})})
+    return stream.getvalue()
+
+
+def measured_region(client, app, settings, wid, fid):
     queued = client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS,
-        json={"field_ids": [plain["id"]], "recipe": {"source": "manual", "region_set_id": "cell", "label": "Cell"},
+        json={"field_ids": [fid], "recipe": {"source": "manual", "region_set_id": "cell", "label": "Cell"},
               "measurement": {"version": "1.1.0", "mode": "raw_intensity"}})
     assert queued.status_code == 202, queued.text
-    refused = client.put(f"/v1/workspaces/{wid}/region-fields/{plain['id']}/calibration", headers=HEADERS,
-                         json={"pixel_size_x_um": 0.2, "pixel_size_y_um": 0.2})
-    assert refused.status_code == 409 and refused.json()["detail"] == "calibration_after_analysis"
+    finish_analysis(app, settings)
+    rid = queued.json()["revision_id"]
+    edited = client.post(f"/v1/revisions/{rid}/region-edits", headers=HEADERS,
+        json={"field_id": fid, "region_set_id": "cell", "operation": "add", "expected_mask_revision_id": rid,
+              "polygon": [[4, 4], [7, 4], [7, 7], [4, 7]]})
+    assert edited.status_code == 202, edited.text
+    finish_analysis(app, settings)
+    return edited.json()["revision_id"]
+
+
+def test_the_files_pixel_size_and_record_are_used_without_a_confirmation(tmp_path):
+    client, app, _ = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "records"}).json()["id"]
+    first = upload(client, wid, ome_bytes(1000)).json()
+    info = first["image_info"]
+    assert info["calibration"] == {"pixel_size_x_um": 0.1625, "pixel_size_y_um": pytest.approx(0.1625), "source": "file"}
+    assert info["acquisition"]["acquired_on"] == "2021-12-01"
+    assert info["acquisition"]["channels"]["c1"]["exposure_ms"] == 1000
+    second = upload(client, wid, ome_bytes(500), key="10000000-0000-0000-0000-000000000002").json()
+    found = client.get(f"/v1/workspaces/{wid}/acquisition").json()
+    assert found["settings"]["state"] == "different" and found["channels"]["c1"]["differences"][0]["item"] == "exposure_ms"
+    assert found["dates"] == {first["id"]: "2021-12-01", second["id"]: "2021-12-01"}
+    assert found["pixel_sizes"]["state"] == "same"
+    # A file without a record is registered and used like any other; nothing is invented for it.
+    plain = upload(client, wid, image_bytes()[0], key="10000000-0000-0000-0000-000000000003").json()["image_info"]
+    assert plain["calibration"] is None and plain["calibration_proposal"] is None and plain["acquisition"]["acquired_on"] is None
+
+
+def test_a_field_registered_before_records_were_kept_is_read_once_from_its_original(tmp_path):
+    from cytellect_api.db import fields
+
+    client, app, _ = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "earlier"}).json()["id"]
+    field = upload(client, wid, ome_bytes(1000)).json()
+    earlier = {key: value for key, value in field["image_info"].items() if key != "acquisition"}
+    with app.state.store.transaction() as conn:
+        conn.execute(update(fields).where(fields.c.id == field["id"]).values(image_info={**earlier, "calibration": None}))
+    assert client.get(f"/v1/workspaces/{wid}/region-fields").json()[0]["image_info"] == field["image_info"]
+    # A size confirmed earlier is kept as it was saved.
+    confirmed = {"pixel_size_x_um": 0.2, "pixel_size_y_um": 0.2, "confirmed": True}
+    with app.state.store.transaction() as conn:
+        conn.execute(update(fields).where(fields.c.id == field["id"]).values(image_info={**earlier, "calibration": confirmed}))
+    assert client.get(f"/v1/workspaces/{wid}/region-fields").json()[0]["image_info"]["calibration"] == confirmed
+
+
+def test_a_pixel_size_corrected_after_the_analysis_changes_only_the_areas_in_um2(tmp_path):
+    client, app, settings = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "correct"}).json()["id"]
+    fid = upload(client, wid, ome_bytes(1000)).json()["id"]
+    rid = measured_region(client, app, settings, wid, fid)
+    path = f"/v1/revisions/{rid}/region-measurements"
+    before = client.get(path).json()["field_tables"][fid]
+    assert client.put(f"/v1/workspaces/{wid}/calibration", headers=HEADERS,
+                      json={"field_ids": [fid], "pixel_size_x_um": -1, "pixel_size_y_um": 1}).status_code == 422
+    changed = client.put(f"/v1/workspaces/{wid}/calibration", headers=HEADERS,
+                         json={"field_ids": [fid], "pixel_size_x_um": 0.2, "pixel_size_y_um": 0.2})
+    assert changed.status_code == 200, changed.text
+    info = changed.json()[0]["image_info"]
+    assert info["calibration"] == {"pixel_size_x_um": 0.2, "pixel_size_y_um": 0.2, "source": "entered"}
+    assert info["calibration_history"][0]["source"] == "file" and info["calibration_proposal"]["pixel_size_x_um"] == 0.1625
+    after = client.get(path).json()["field_tables"][fid]
+    for old, new in zip(before["rows"], after["rows"], strict=True):
+        assert new["area_um2"] == old["area_px"] * (0.2 * 0.2) != old["area_um2"]
+        assert {**new, "area_um2": 0} == {**old, "area_um2": 0}
+    assert after["mask_sha256"] == before["mask_sha256"]
+    # The saved measurement itself is unchanged, and a cohort for the statistics takes the corrected size.
+    from cytellect_api.db import revisions
+    saved = app.state.store.one(revisions, id=rid)
+    stored = json.loads(app.state.store.safe_path(saved["result_dir"], "measurements.json").read_text(encoding="utf-8"))
+    assert stored["field_tables"][fid]["calibration"]["pixel_size_x_um"] == 0.1625
+    active = client.get(f"/v1/workspaces/{wid}").json()["active_revision"]
+    cohort = client.post(f"/v1/workspaces/{wid}/region-cohorts", headers=HEADERS, json={
+        "expected_active_revision_id": active, "sources": [{"field_id": fid, "revision_id": rid}],
+        "metadata": {fid: {"condition": "A", "experimental_unit": "1", "sample": "1"}}})
+    assert cohort.status_code == 202, cohort.text
+    report = finish_analysis(app, settings)
+    assert not report["field_failures"]
+    assert report["field_tables"][fid]["calibration"] == info["calibration"]
+    assert [row["area_um2"] for row in report["field_tables"][fid]["rows"]] == [row["area_um2"] for row in after["rows"]]
+    # Correcting it again leaves the cohort, and any result calculated from it, with the size it was calculated with.
+    client.put(f"/v1/workspaces/{wid}/calibration", headers=HEADERS,
+               json={"field_ids": [fid], "pixel_size_x_um": 0.3, "pixel_size_y_um": 0.3})
+    kept = client.get(f"/v1/revisions/{cohort.json()['revision_id']}/region-measurements").json()
+    assert kept["field_tables"][fid]["calibration"]["pixel_size_x_um"] == 0.2
+    assert client.put(f"/v1/workspaces/{wid}/calibration", headers=HEADERS,
+                      json={"field_ids": [fid, "unknown"], "pixel_size_x_um": 1, "pixel_size_y_um": 1}).status_code == 404

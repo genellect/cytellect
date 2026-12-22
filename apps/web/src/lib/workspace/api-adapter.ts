@@ -1,4 +1,5 @@
 /** Real workspace transport. Pixels, masks, summaries and figures remain server-owned. */
+import type {AcquisitionOverview} from "./acquisition";
 import { API, API_CONFIGURED, ApiError, errorCodeMessage, fetchBlob, post, request } from "../api";
 import { showcaseActive } from "../showcase";
 import { descriptiveFigureView, type DescriptiveResult } from "../descriptive-view";
@@ -36,8 +37,11 @@ export interface ImportedField {
   metadata: Record<string, string | number | null>;
   image_info: {input_mode?: "native" | "display-rgb"; shape: [number, number];
     /** The stored input files (hashes of the bytes sent), compared with new files to find copies (#284 control A). */
-    inputs?: Record<string, {sha256: string; bytes: number}>; channels: Array<{channel_id: string; label: string; stain: string | null; identity_source?: StainSource}>; calibration?: {pixel_size_x_um: number; pixel_size_y_um: number; confirmed: boolean} | null;
-    /** The pixel size an OME file records, offered for confirmation (plan section 13.14); never used until confirmed. */
+    inputs?: Record<string, {sha256: string; bytes: number}>; channels: Array<{channel_id: string; label: string; stain: string | null; identity_source?: StainSource}>; /** The pixel size, with where it came from; one saved before 2026-12 says `confirmed` instead. */
+    calibration?: {pixel_size_x_um: number; pixel_size_y_um: number; confirmed?: boolean; source?: "file" | "entered"} | null;
+    /** What the file records about its acquisition (acquisition-record/1.0.0). */
+    acquisition?: {acquired_on?: string | null} | null;
+    /** The pixel size an OME file records, kept also after another one is entered. */
     calibration_proposal?: {pixel_size_x_um: number; pixel_size_y_um: number; source: "ome_metadata"} | null};
 }
 export interface MeasurementRow {
@@ -275,8 +279,10 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       catch (error) {if (error instanceof ApiError && error.status === 404) return null; throw error;}
     },
     getFieldLinks(workspace:string){return client.request<FieldLinks>(`/v1/workspaces/${workspace}/field-links`);},
-    /** Confirms a field's pixel size before it is analysed (requirement M-02, plan section 13.14); areas then read in µm². */
-    confirmCalibration(workspace:string,field:string,x:number,y:number){return client.request<ImportedField>(`/v1/workspaces/${workspace}/region-fields/${field}/calibration`,{method:"PUT",body:JSON.stringify({pixel_size_x_um:x,pixel_size_y_um:y})});},
+    /** Another pixel size for these fields, before or after they are measured (M-02): only areas in µm² change. */
+    setPixelSize(workspace:string,fields:readonly string[],x:number,y:number){return client.request<ImportedField[]>(`/v1/workspaces/${workspace}/calibration`,{method:"PUT",body:JSON.stringify({field_ids:fields,pixel_size_x_um:x,pixel_size_y_um:y})});},
+    /** What the files record about their acquisition, compared by the API. */
+    acquisition(workspace:string){return client.request<AcquisitionOverview>(`/v1/workspaces/${workspace}/acquisition`);},
     async saveFieldLink(workspace:string,field:string,value:{version:number;selection_version:number;kind:"analysis"|"reference";reference_for_field_id:string|null}){const result=await client.request<FieldLinks>(`/v1/workspaces/${workspace}/field-links/${field}`,{method:"PUT",body:JSON.stringify(value)});await loadSelection(workspace);return result;},
     getChannelAssignments(workspace: string) {
       return client.request<ChannelAssignments>(`/v1/workspaces/${workspace}/channel-assignments`);
@@ -383,7 +389,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       try {await waitJob(workspace, created.job_id, onState); onState?.("reading_results"); const saved = await readResult(created.revision_id, field, recipe); return options.adopt === false ? saved : await adopt(workspace, saved);}
       catch (error) {if (error instanceof TerminalJobError) runs.delete(key); throw error;}
     },
-    startWorkspaceRun(workspace:string,body:{request_id:string;spec_version:number;target:RunTarget;field_ids:string[];purpose?:"preview"|"measurement"}){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs`,body);},
+    startWorkspaceRun(workspace:string,body:{request_id:string;spec_version:number;target:RunTarget;field_ids:string[];purpose?:"preview"|"measurement";nuclear_channels?:Record<string,string>}){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs`,body);},
     listWorkspaceRuns(workspace:string){return client.request<WorkspaceRun[]>(`/v1/workspaces/${workspace}/runs`);},
     /** Follows a run. The run continues in the API, so a lost connection while reading it is retried with a growing
      * wait (up to about two minutes) before it is reported; the same run is never started again (#284 W8). */

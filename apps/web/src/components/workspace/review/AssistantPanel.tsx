@@ -66,9 +66,6 @@ interface Props {
   confirmationOf?: (id: string) => ChannelConfirmation[];
   /** 「核染色に … を指定」: the researcher's own record of the nuclear stain (as in 染色対応); applies nothing. */
   onConfirm?: (id: string, channel: string) => void;
-  /** The one confirmation under an answer (#317 B1, B2), or null when nothing is left to confirm or the answer does
-   * not offer it. When shown, its 「確認して実行」 or 「確認して適用」 is the answer's action. */
-  confirmation?: (id: string) => ReactNode | null;
   /** The request being sent, while it is sent (#317 A6), shown with the seconds since it was sent: a new request as its
    * own line, a resend on the message it sends again (`message`). `known` is each message as it was when the request was
    * sent (`messageVersion`): once the conversation holds the request's answer (a message not known then, or the resent
@@ -116,15 +113,13 @@ export const targetText = (targets: RunTargets) => `対象：${targetValue(targe
 /**
  * The AI conversation of this workspace (#284 W2, W7). The facts of the selected field come from the workspace, not the
  * model. Every message keeps its own state, answer, reasons and actions. The answer's kind of request only chooses the
- * actions (plan 5.6): a question shows its answer and the items to confirm, a settings request 「設定を適用」, a run
- * request its target fields and 「適用して実行」. While the nuclear stain, the runs and groups or the control group are
- * unconfirmed, the one confirmation (#317 B1, B2) stands in their place with 「確認して実行」 or 「確認して適用」. Each
- * answer reads conclusion first (#317 B4): its first paragraph, the target, the confirmation and the actions, then the
- * other paragraphs under 「詳細」. Nothing changes settings or runs an analysis until the researcher chooses one
+ * actions (plan 5.6): a question shows its answer and the choices, a settings request 「設定を適用」, a run request its
+ * target fields and 「適用して実行」. Nothing is confirmed first (genellect/cytellect#337). Each answer reads conclusion
+ * first (#317 B4): its first paragraph, the target and the actions, then the other paragraphs under 「詳細」. Nothing changes settings or runs an analysis until the researcher chooses one
  * (decision 4).
  */
 export function AssistantPanel({field, messages, busy, demo, canApply, canTry, undoable, onApply, onResend, onUndo, onShowSettings, onPlace, onPropose,
-  answerOf = () => null, runTargets = () => null, canRun = () => false, onRun, onChoose, confirmationOf = () => [], onConfirm, confirmation = () => null, sending = null, adoption = null}: Props) {
+  answerOf = () => null, runTargets = () => null, canRun = () => false, onRun, onChoose, confirmationOf = () => [], onConfirm, sending = null, adoption = null}: Props) {
   const nuclear = field?.channels.find(channel => channel.id === field.nuclearChannelId) ?? field?.channels.find(channel => channel.role === "nuclear");
   // The signed-in account's AI use at 8 割 of its monthly limit (CO-08); only a local installation has an account.
   const cloud = useCloudAccount(), allowance = demo ? null : aiAllowanceNotice(cloud?.account);
@@ -162,10 +157,9 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
       {messages.map(message => {
         const reasons = message.reasons.map(reasonView);
         const view = answerOf(message.id), intent = view?.intent ?? null, targets = intent === "run" ? runTargets(message.id) : null;
-        const pending = demo ? [] : confirmationOf(message.id), card = demo ? null : confirmation(message.id);
+        const pending = demo ? [] : confirmationOf(message.id);
         const {conclusion, details} = answerParts(message.reply);
-        // Request → conclusion → target → confirmation → actions → 詳細 (#317 B4). With the confirmation shown, its
-        // button is the answer's action, and it names the target itself.
+        // Request → conclusion → target → nuclear stain → actions → 詳細 (#317 B4).
         const resending = sending?.message === message.id && (!sending.known || sending.known[message.id] === messageVersion(message));
         return <li key={message.id} data-message={message.id} className={styles.message} data-state={resending ? "pending" : message.state}>
           <p className={styles.userMessage}>{message.text || "画像からの解析案"}</p>
@@ -179,28 +173,29 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
               {reason.kind === "service" && <> <code>{message.reasons[index]}</code></>}
             </li>)}
           </ul>}
-          {targets && !card && <p className={styles.messageState}>{targetText(targets)}</p>}
+          {targets && <p className={styles.messageState}>{targetText(targets)}</p>}
           {targets && !targets.fields.length && message.effect === "none" && <p className={styles.messageState}>実行には、対象の視野が必要です。</p>}
-          {card}
           {view && view.choices.length > 0 && !demo && message.id === messages.at(-1)?.id && <div className={styles.messageChoices}>
             {view.choices.map((choice, index) => <div key={index} role="group" aria-label={choice.question}>
               <p>{choice.question}</p>
               {choice.options.map(option => <button key={option} type="button" disabled={busy || !onChoose} onClick={() => onChoose?.(option)}>{option}</button>)}
             </div>)}
           </div>}
-          {view && view.assignments > 0 && !card && <p className={styles.messageState}>割付の案：{view.assignments} 視野 <button type="button" disabled={busy} onClick={() => onPlace("experiment")}>実験</button></p>}
-          {pending.length > 0 && !card && <div className={styles.messageChoices} role="group" aria-label="核染色の指定">
+          {view && view.assignments > 0 && <p className={styles.messageState}>割付の案：{view.assignments} 視野 <button type="button" disabled={busy} onClick={() => onPlace("experiment")}>実験</button></p>}
+          {/* One proposed stain is applied with the answer and said here; several are the researcher's to choose from. */}
+          {pending.length === 1 && view?.applies !== false && <p className={styles.messageState}>核染色：{pending[0].label}（AI の案）</p>}
+          {(pending.length > 1 || pending.length === 1 && view?.applies === false) && <div className={styles.messageChoices} role="group" aria-label="核染色の指定">
             <p>{view?.applies === false ? "核染色：未指定" : "設定の適用には、核染色の指定が必要です。"}</p>
             {pending.map(item => <button key={item.channel} type="button" disabled={busy || !onConfirm} onClick={() => onConfirm?.(message.id, item.channel)}>核染色に {item.label} を指定</button>)}
           </div>}
           <div className={styles.messageActions}>
-            {message.effect === "none" && intent === null && canApply(message.id) && !card && <>
+            {message.effect === "none" && intent === null && canApply(message.id) && <>
               <button type="button" disabled={busy} onClick={() => onApply(message.id, false)}>設定を適用</button>
               {canTry(message.id) && <button type="button" disabled={busy} onClick={() => onApply(message.id, true)}>適用して試行</button>}
             </>}
-            {message.effect === "none" && intent === "settings" && canApply(message.id) && !card &&
+            {message.effect === "none" && intent === "settings" && canApply(message.id) &&
               <button type="button" disabled={busy} onClick={() => onApply(message.id, false)}>設定を適用</button>}
-            {message.effect === "none" && intent === "run" && canRun(message.id) && onRun && !card &&
+            {message.effect === "none" && intent === "run" && canRun(message.id) && onRun &&
               <button type="button" className={styles.primary} disabled={busy} onClick={() => onRun(message.id)}>適用して実行</button>}
             {message.effect !== "none" && <button type="button" disabled={busy} onClick={onShowSettings}>解析設定を表示</button>}
             {message.effect !== "none" && undoable === message.id && <button type="button" disabled={busy} onClick={onUndo}>AIによる設定変更を戻す</button>}

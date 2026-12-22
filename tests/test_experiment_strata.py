@@ -562,8 +562,8 @@ def test_stratified_acquisition_statement_keeps_existing_hashes():
     assert isinstance(stated, StratifiedExperimentDesign) and stated.acquisition_confirmed is True
     assert stated.model_dump(mode="json")["acquisition_confirmed"] is True
     assert design_sha256(stated) != design_sha256(saved)
-    assert {"code": "experiment_design_acquisition_unconfirmed"} in readiness(parse_design(saved), list(assignments()))
-    assert {"code": "experiment_design_acquisition_unconfirmed"} not in readiness(stated, list(assignments()))
+    # The statement is read and kept; nothing waits for it any more (genellect/cytellect#337).
+    assert readiness(parse_design(saved), list(assignments())) == readiness(stated, list(assignments()))
     # Plain 1.0.0 accepts the same key; the two models stay one design apart only by their strata.
     assert ExperimentDesign.model_validate({**V10, "acquisition_confirmed": True}).acquisition_confirmed is True
 
