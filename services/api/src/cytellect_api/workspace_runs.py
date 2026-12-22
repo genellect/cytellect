@@ -412,11 +412,13 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
         workspace(wid, who)
         with store.engine.connect() as conn:
             current = analysis_spec_at(conn, wid)
+            assignments = assignments_at(conn, wid)
             # `spec_current`: the run answers the saved specification (same version, or same content apart from
-            # the declaration), so its candidates can be recovered and adopted after a reload.
+            # the declaration) and the stains as they are now, so its candidates can be recovered and adopted after
+            # a reload; accept_run refuses the others.
             return [
-                {**run_view(row, conn), "spec_current": row["spec_version"] == current["version"]
-                 or same_detection_spec(current["spec"], row["spec_snapshot"])}
+                {**run_view(row, conn), "spec_current": assignments == row["assignments_snapshot"]
+                 and (row["spec_version"] == current["version"] or same_detection_spec(current["spec"], row["spec_snapshot"]))}
                 for row in store.rows(workspace_analysis_runs, workspace_id=wid)
             ]
 

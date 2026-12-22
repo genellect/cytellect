@@ -239,6 +239,17 @@ describe("functional workspace runtime",()=>{
       await runtime.load("w");expect(runtime.candidateResult("f1","nuclei")?.revision).toBe(expected);
     }
   });
+  it("names the fields to detect again when their stains change after the detection (#337)",async()=>{
+    const {runtime,adapter,recipe,assignments}=fixture(false);
+    const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,spec_current:false,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
+    const saveChannelAssignments=vi.fn(async()=>{adapter.getChannelAssignments.mockResolvedValue({...assignments,version:2});});
+    // After the change the server lists the run as made under other stains: its candidates are not offered again.
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>run),listWorkspaceRuns:vi.fn(async()=>[run]),readResult:vi.fn(async()=>result("candidate")),saveChannelAssignments});
+    await runtime.load("w");await runtime.detectNuclei(["f1"]);
+    expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
+    expect(await runtime.saveAssignments([{channel_id:"c4",stain:"DNA",role:"nuclear"}],"f1")).toEqual(["f1"]);
+    expect(runtime.candidateResult("f1","nuclei")).toBeUndefined();
+  });
   it("dismisses the last message without reloading the saved state",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");adapter.draft.mockRejectedValueOnce(new Error("showcase_proposal_not_recorded"));
     await expect(runtime.requestProposal("free text","f1")).rejects.toThrow();expect(runtime.getSnapshot().error).not.toBe("");

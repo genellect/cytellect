@@ -181,6 +181,24 @@ def test_statistics_conditions_keep_candidate_adoption(tmp_path):
     assert accepted.status_code == 200, accepted.text
 
 
+def test_a_run_made_under_other_stains_is_not_current(tmp_path):
+    """genellect/cytellect#337: naming a stain after the detection leaves a run that accept refuses, so the list must
+    not offer its candidates again."""
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    run = client.post(path, headers=HEADERS, json=body).json()
+    complete(app, settings)
+    assert [value["spec_current"] for value in client.get(path).json()] == [True]
+    url = f"/v1/workspaces/{wid}/channel-assignments"
+    stored = client.get(url).json()
+    channels = client.get(f"/v1/workspaces/{wid}/region-fields").json()[0]["image_info"]["channels"]
+    renamed = [{"channel_id": channel["channel_id"], "stain": f"stain {index}", "role": "measure" if index else "nuclear"}
+               for index, channel in enumerate(channels)]
+    saved = client.put(url, headers=HEADERS, json={"version": stored["version"], "assignments": renamed, "field_ids": [fid]})
+    assert saved.status_code == 200, saved.text
+    assert [value["spec_current"] for value in client.get(path).json()] == [False]
+    assert client.post(f"{path}/{run['id']}/accept", headers=HEADERS).json()["detail"] == "channel_assignments_changed"
+
+
 def test_the_requested_metric_is_shown_without_changing_candidates(tmp_path):
     """genellect/cytellect#317 B6 (GD-05): the measure the image screen shows is saved with the analysis settings, apart
     from the primary-measure declaration; choosing another one keeps a run's candidates adoptable and current."""
