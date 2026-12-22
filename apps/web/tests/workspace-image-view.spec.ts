@@ -20,6 +20,10 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
   const revision=(id:string,fid:string,recipe:Record<string,unknown>)=>({id,state:"succeeded",created:1,config:{recipe,field_ids:[fid],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}});
   const revisions=[revision("r1","f1",nuclear),revision("r2","f2",nuclear),
     revision("n1","f1",{...nucleolar,nuclear_revision_id:"r1",nuclear_channel_id:"c1"}),revision("n2","f2",{...nucleolar,nuclear_revision_id:"r2",nuclear_channel_id:"c1"})];
+  // The field a fixed revision measures: r1 and n1 are of f1.
+  const owner=(rid:string)=>/^[rn][23]$/.test(rid)?`f${rid.at(-1)}`:"f1";
+  // The detection of added images (U03), answered as the API does: a run whose steps have finished.
+  let run:Record<string,unknown>|null=null;
   let selection={version:1,entries:fieldIds.map((id,index)=>({id,field_id:id,revision_id:`n${index+1}`,target_revisions:{nuclei:`r${index+1}`,nucleoli:`n${index+1}`},exclusion_reason:null}))};
   // Each field and channel has its own mean, so a table shows which stain and field its rows measure.
   const mean=(fid:string,channel:string)=>(fid==="f1"?100:200)+(channel==="c1"?11:22);
@@ -63,7 +67,13 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     if(path.endsWith("/analysis-spec"))return json({version:spec?1:0,spec});
     if(path.endsWith("/selection"))return json(selection);
     if(path.endsWith("/revisions"))return json(revisions);
-    if(path.endsWith("/runs"))return json([]);
+    if(path.endsWith("/runs")&&method==="POST"){const body=req.postDataJSON() as {spec_version:number;target:string;field_ids:string[]};
+      for(const id of body.field_ids)revisions.push(revision(`r${id.slice(1)}`,id,nuclear));
+      run={id:"detection",workspace_id:"w",spec_version:body.spec_version,target:body.target,state:"succeeded",created:2,updated:2,
+        steps:body.field_ids.map(id=>({field_id:id,target:"nuclei",state:"succeeded",revision_id:`r${id.slice(1)}`,job_id:`detection-${id}`,recipe:nuclear,error:null}))};
+      return json(run,202);}
+    if(path.endsWith("/runs"))return json(run?[run]:[]);
+    if(path.endsWith("/runs/detection"))return json(run);
     if(path.endsWith("/jobs"))return json(saved.map(value=>({id:value.job,kind:"statistics",state:"succeeded",created:value.created,revision_id:"cohort"})));
     const result=saved.find(value=>path===`/v1/jobs/${value.job}/result`);if(result)return json(result.result);
     // No discussion has been made for a saved comparison (the API answers null; AC-06).
@@ -75,11 +85,11 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     const figure=saved.find(value=>path===`/v1/jobs/${value.job}/files/figure.svg`);
     if(figure)return route.fulfill({headers,contentType:"image/svg+xml",body:`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><text x="20" y="40">Saved figure ${figure.job}</text></svg>`});
     // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
-    const measured=(path:string)=>{const rid=path.split("/")[3],fid=rid.endsWith("2")?"f2":"f1";return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].flatMap(region_id=>["c1","c2"].map(channel_id=>({region_id,channel_id,area_px:region_id*10,area_um2:null,mean:mean(fid,channel_id),median:mean(fid,channel_id),integrated:mean(fid,channel_id)*10})))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:outlines[rid.startsWith("n")?"nucleoli":"nuclei"].map((points,index)=>({id:index+1,points})),metadata:{mask_revision_id:`mask-${rid}`}};};
+    const measured=(path:string)=>{const rid=path.split("/")[3],fid=owner(rid);return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].flatMap(region_id=>["c1","c2"].map(channel_id=>({region_id,channel_id,area_px:region_id*10,area_um2:null,mean:mean(fid,channel_id),median:mean(fid,channel_id),integrated:mean(fid,channel_id)*10})))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:outlines[rid.startsWith("n")?"nucleoli":"nuclei"].map((points,index)=>({id:index+1,points})),metadata:{mask_revision_id:`mask-${rid}`}};};
     if(path.endsWith("/region-result")){const base=path.replace(/\/region-result$/,""),rid=base.split("/")[3],config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined=revisions.find(value=>value.id===rid)?.config;
       return json({report:measured(`${base}/region-measurements`),masks:outlined(`${base}/region-masks`),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
     if(path.endsWith("/region-measurements"))return json(measured(path));
-    if(path.endsWith("/compartment-ledger")){const rid=path.split("/")[3];return json({policy:"unresolved-as-missing/1.0.0",fields:{[rid.endsWith("2")?"f2":"f1"]:{nuclei:2,resolved:2,missing:{},excluded:0}}});}
+    if(path.endsWith("/compartment-ledger")){const rid=path.split("/")[3];return json({policy:"unresolved-as-missing/1.0.0",fields:{[owner(rid)]:{nuclei:2,resolved:2,missing:{},excluded:0}}});}
     // The nucleus table (the default table of the nuclei): one row per nucleus, every stain, no nucleoli.
     if(path.endsWith("/nucleus-table")){const fid=url.searchParams.get("field_id")??"f1";return json(nucleusTableFixture({fieldId:fid,revision:path.split("/")[3],channels,nuclei:[1,2],mean:channel=>mean(fid,channel)}));}
     if(path.endsWith("/region-masks"))return json(outlined(path));
@@ -243,6 +253,8 @@ test("a drop of image files adds them as the 画像 button does",async({page,con
   await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
   await expect.poll(()=>fixture.uploads).toEqual([["A03_c1.tif","A03_c2.tif"]]);
   await expect(cards).toHaveCount(3);
+  // The added image's nuclei are detected by themselves, as candidates: nothing after this can still raise an error.
+  await expect(cards.filter({hasText:"核 2（候補）"})).toHaveCount(1);
   await expect(page.getByRole("dialog",{name:"画像の追加"})).toHaveCount(0);
   await expect(appAlerts(page).filter({hasText:/./})).toHaveCount(0);
   expect(fixture.unexpected).toEqual([]);
