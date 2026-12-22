@@ -18,6 +18,7 @@ export function runsName(labels:readonly string[]):string {
  * other result shows without it, and the recorded dates stand beside it without ever answering it. */
 export function RunChoice({name,value,dates,outcome,disabled,onChange}:{name:string;value:RunPreparation|null;dates:string;outcome:string;disabled:boolean;onChange:(value:RunPreparation)=>void}){
   return <div className={styles.runChoice} role="group" aria-label={`${name} の細胞`}><span>{name} の細胞</span>
-    {OPTIONS.map(([key,label])=><button key={key} type="button" aria-pressed={value===key} disabled={disabled} onClick={()=>onChange(key)}>{label}</button>)}
+    {/* Kept focusable while the answer is saved and calculated: a disabled button would lose the keyboard's place. */}
+    {OPTIONS.map(([key,label])=><button key={key} type="button" aria-pressed={value===key} aria-disabled={disabled||undefined} onClick={()=>{if(!disabled)onChange(key);}}>{label}</button>)}
     <small>撮影日：{dates}</small><small role="status">{outcome}</small></div>;
 }

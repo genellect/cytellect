@@ -99,7 +99,7 @@ screen (A6; no streaming). The input grows with the text from one to six lines, 
 
 Nothing is confirmed ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337); it replaces the confirmation card
 of #317). Right after images are added, what their names settle is saved and nuclei are detected: a recorded stain name
-known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups of the folders (「群と実験回：フォルダー名から」 opens
+known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups of the folders (「群と実験回：フォルダー名 変える」 opens
 実験) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
 one field are shown side by side (「核が写っている画像を選ぶ」). Below the images stand the pixel size with its source and
 「変える」, and whether the files record the same acquisition settings. 「この輪郭で 18 視野を比べる」 adopts the outlines
