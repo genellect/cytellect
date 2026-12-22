@@ -1,7 +1,7 @@
 "use client";
 import type {CandidateAdoption} from "@/lib/workspace/use-workspace-runtime";
 
-export type AdoptionAction = "adopt" | "rerun" | "failed" | "background";
+export type AdoptionAction = "adopt" | "rerun" | "failed" | "background" | "confirm";
 export interface AdoptionView {text: string; actions: Array<{kind: AdoptionAction; label: string}>}
 
 /**

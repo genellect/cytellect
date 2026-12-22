@@ -265,6 +265,9 @@ export function savedMeasureLabel(operation: ResultOperation, result: SavedResul
   return measureLabel(condition.metric, condition.regionSet, stain);
 }
 
+/** Why a measure opens as a distribution although the groups could be compared, and what can be done. */
+export const SATURATED_REASON = "この染色はすべての比較に飽和した画素を含む群があるため、群間比較はできません。別の染色か、面積などの指標を選んでください。";
+
 /** An analysis the chosen measure or design cannot have is changed by the view, and the researcher reads why
  * (genellect/cytellect#257 SR-04). With two or more groups the result is the group comparison (owner decision 15,
  * 2026-11-21): the distribution is an analysis only of a design without a comparison, or the fallback when every
@@ -274,7 +277,7 @@ export function automaticOperation({operation, comparable, canAssociate, saturat
 }): {operation: ResultOperation; reason: string} | null {
   if (operation === "association" && !canAssociate) return {operation: comparable && !saturated ? "comparison" : "distribution", reason: saturatedAny
     ? "飽和した画素を含む群があるため、相関は計算しません。" : "この指標では相関を計算できません。"};
-  if (operation === "comparison" && saturated) return {operation: "distribution", reason: "すべての比較に飽和した画素を含む群があるため、群間比較はできません。"};
+  if (operation === "comparison" && saturated) return {operation: "distribution", reason: SATURATED_REASON};
   if (operation === "distribution" && comparable && !saturated) return {operation: "comparison", reason: ""};
   if (operation === "distribution" && !descriptive && !saturated) return {operation: "comparison", reason: "この指標は分布を出せません。"};
   return null;

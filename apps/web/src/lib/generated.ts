@@ -7475,6 +7475,10 @@ export interface components {
             purpose: "preview" | "measurement";
             /** Field Ids */
             field_ids: string[];
+            /** Nuclear Channels */
+            nuclear_channels?: {
+                [key: string]: string;
+            };
         };
         /** WorkspaceSelection */
         WorkspaceSelection: {

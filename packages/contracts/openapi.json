@@ -21082,6 +21082,23 @@
             "maxItems": 100,
             "minItems": 1,
             "title": "Field Ids"
+          },
+          "nuclear_channels": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "maxProperties": 100,
+            "title": "Nuclear Channels"
           }
         },
         "additionalProperties": false,

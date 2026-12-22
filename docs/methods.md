@@ -912,8 +912,13 @@ It also changes no detection or measurement: a workspace run's candidates are ad
 (`spec_current` in the run list) when the saved spec agrees with the run's snapshot in content apart from
 `primary_outcome`. A difference in any other item of the spec refuses them (`analysis_spec_changed`), as before; content
 decides, not the spec version. (2026-12-21, plan §13.14 of fast and intuitive analysis) A later run reuses one step of an
-earlier succeeded run when that step's own request is the same: the recipe with its parent revisions, the measurement
-policy, the backgrounds and the field's channel assignments, under the same selection and assignment snapshots. Items of
+earlier run when that step finished and its own request is the same: the recipe with its parent revisions, the measurement
+policy, the backgrounds and the field's channel assignments, under the same selection snapshot. A step
+finished in a run that later failed or was cancelled counts. When only the channel assignments changed since, the step
+keeps the mask and measures it again; the new revision records what changed (`channel_annotation_edit`, and
+`calibration_edit` when the field's pixel size had changed too, with the operations `channel_annotation` and
+`calibration` in the provenance history). A changed pixel size alone measures nothing again: the areas in µm² are read
+with the field's current size (Acquisition records). Items of
 the spec the step does not read (such as the nucleolar settings, for a nuclear step) no longer prevent the reuse, since
 the step's result would be the same.
 

@@ -100,4 +100,6 @@ export interface NucleusTableSource {
   field:string;caption:string;nuclearRevision:string;nucleolarRevision?:string;exclusion?:string|null;adoption?:string;channels:NucleusTableChannel[];
   /** The requested measure of each candidate nucleus (nucleusTableView). */candidates?:ReadonlyMap<number,{value:number|null;text:string}>;
   /** The measure asked for (#317 B6): its column comes first. */request?:RequestedMetric|null;
+  /** The nucleus chosen while the image shows its nucleoli, whose numbers are not the nuclei's (U19). */
+  selection?:{selected:(fieldId:string)=>number|undefined;select:(fieldId:string,nucleus:number|undefined)=>void};
 }

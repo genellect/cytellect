@@ -112,7 +112,7 @@ test("failed saved entries remain visible until explicitly excluded from compari
   await remaining.click();
   await expect(navigation.getByRole("button",{name:"画像",exact:true})).toHaveAttribute("aria-current","page");
   for(const number of [3,4]){
-    const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`${number} 視野 ${number}`});
+    const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`視野 ${number}`});
     await listed.click();await expect(listed).toHaveAttribute("aria-pressed","true");
     await page.getByRole("button",{name:"この視野を除外",exact:true}).click();
     await expect.poll(()=>fixture.selection().entries[number-1].exclusion_reason).toBe("利用者が解析対象から除外");
@@ -142,7 +142,7 @@ test("without a design, the typed groups and runs are compared at once, and one 
   await expect(panel.getByRole("button",{name:"計算",exact:true})).toHaveCount(0);
   await navigation.getByRole("button",{name:"画像",exact:true}).click();
   for(const number of [3,4]){
-    const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`${number} 視野 ${number}`});
+    const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`視野 ${number}`});
     await listed.click();await expect(listed).toHaveAttribute("aria-pressed","true");
     await page.getByRole("button",{name:"この視野を除外",exact:true}).click();
     await expect.poll(()=>fixture.selection().entries[number-1].exclusion_reason).toBe("利用者が解析対象から除外");

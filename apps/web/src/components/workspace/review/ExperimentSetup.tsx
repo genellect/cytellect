@@ -1,6 +1,7 @@
 "use client";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 import {LABEL_LIMIT,savePlan,addRun,assignStratum,emptyDesign,expandToPair,fieldsIn,isStratified,issueText,labelProblem,readiness,removeRun,renameGroup,unassignField,updateRun,type ExperimentDesign} from "@/lib/workspace/experiment-design";
+import {shortFieldNames} from "@/lib/workspace/field-names";
 import {experimentHeading,statusChips,summaryCounts,type SummaryField} from "@/lib/workspace/experiment-summary";
 import {fieldsText,runDatesText,settingsLine,type SettingsComparison} from "@/lib/workspace/acquisition";
 import type {ShowcaseDataset} from "@/lib/showcase";
@@ -55,6 +56,8 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
   // The folder input chooses folders from the moment it is drawn (it is not drawn before a design exists), so the
   // attribute is set where the input is rendered, not once at mount.
   const fieldLabel=(id:string)=>fields.find(value=>value.id===id)?.label??id;
+  // The part of the name that tells the fields apart (#326 U09); the full name stays in the title and the control's name.
+  const shortNames=useMemo(()=>shortFieldNames(fields),[fields]);
 
   async function save(next:ExperimentDesign){
     setError("");setDraft(next);
@@ -153,7 +156,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
             <ul className={styles.fieldList}>{cell.map(([id,value])=><li key={id}>
               <button className={styles.fieldButton} onClick={()=>onOpenField(id)} title={fieldLabel(id)}>
                 {fields.find(item=>item.id===id)?.preview&&<img src={fields.find(item=>item.id===id)!.preview} alt=""/>}
-                <span>{fieldLabel(id)}</span>{value.sample&&<small>{value.sample}</small>}
+                <span>{shortNames.get(id)??fieldLabel(id)}</span>{value.sample&&<small>{value.sample}</small>}
               </button>
               {!readOnly&&<button className={styles.remove} aria-label={`${fieldLabel(id)} の割り当てを外す`} disabled={locked} onClick={()=>void save(unassignField(draft,id))}>×</button>}
               {isStratified(draft)&&<select className={styles.stratum} aria-label={`${fieldLabel(id)} の層`} disabled={locked} value={value.stratum_id??""}

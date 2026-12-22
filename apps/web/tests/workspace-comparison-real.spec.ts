@@ -52,7 +52,7 @@ test("synthetic fields reach real independent-unit comparison and editable expor
     await page.getByLabel("測定する視野", {exact:true}).selectOption("all");
     await page.getByRole("button", {name:"測定", exact:true}).click();
   }
-  await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/核\s+\d/})).toHaveCount(4, {timeout:900000});
+  await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/核\s+\d/,hasNotText:/候補/})).toHaveCount(4, {timeout:900000});
   await expect(page).toHaveURL(/[?&]id=[^&]+/);
   const workspace = new URL(page.url()).searchParams.get("id")!;
   if(!resume){const response=await page.request.get(`${api}/v1/workspaces/${workspace}/runs`);expect(response.status()).toBe(200);const runs=await response.json();expect(Array.isArray(runs)).toBe(true);expect(runs.some((run:{state:string;steps:unknown[]})=>run.state==="adopted"&&run.steps.length===4)).toBeTruthy();}

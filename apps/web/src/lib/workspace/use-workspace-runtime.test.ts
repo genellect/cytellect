@@ -169,6 +169,25 @@ describe("functional workspace runtime",()=>{
     finish();await detection;await confirming;
     expect(confirmed).toBe(true);expect(runtime.detecting).toBe(false);expect(runtime.getSnapshot().error).toBe("");
   });
+  it("defines nucleoli by the recorded NPM1 until the researcher or saved settings decide (A02)",async()=>{
+    const channels=[{id:"c4",label:"Hoechst",stain:"Hoechst",role:"nuclear" as const},{id:"c5",label:"NPM1",stain:"NPM1",role:null as "measure"|null}];
+    const open=async(initial?:import("./use-workspace-runtime").RuntimeSpecification)=>{const context=fixture(false,initial);
+      context.loadPreview.mockImplementation(async()=>({workspaceId:"w",title:"fixture",channels,fields:[{id:"f1",label:"View",width:10,height:10,channels,previews:{},results:{}}]}) as never);
+      await context.runtime.load("w");return context;};
+    const definition=(value:Awaited<ReturnType<typeof open>>)=>value.runtime.getSnapshot().settings.nucleolarDefinition;
+    const fresh=await open();
+    expect(definition(fresh)).toMatchObject({source:"marker",marker:"c5"});
+    await fresh.runtime.saveSettings("nuclei");
+    expect(fresh.writeSpecification.mock.calls.at(-1)![1].spec!.settings.nucleolarDefinition).toMatchObject({source:"marker",marker:"c5"});
+    // The researcher's choice stands, also when the stains are saved again.
+    fresh.runtime.selectNucleolarSource("dapi_poor","");
+    (fresh.adapter as unknown as {saveChannelAssignments:unknown}).saveChannelAssignments=vi.fn(async()=>undefined);
+    await fresh.runtime.saveAssignments(channels.map(value=>({channel_id:value.id,stain:value.stain,role:value.role??"measure"})),"f1");
+    expect(definition(fresh)).toMatchObject({source:"dapi_poor",marker:""});
+    // A workspace saved before keeps the definition it was saved with.
+    const saved=await open({version:1,spec:{channel_assignment_version:1,target:"nuclei",settings:defaultRuntimeSettings(),processing:null,measurement:null}});
+    expect(definition(saved)).toMatchObject({source:"dapi_poor",marker:""});
+  });
   it("leaves a workspace that works on another region as it is: no automatic nuclear detection (U03)",async()=>{
     const settings=defaultRuntimeSettings();
     const {runtime,adapter}=fixture(false,{version:1,spec:{channel_assignment_version:1,target:"nucleoli",settings,processing:null,measurement:null}});
@@ -239,7 +258,7 @@ describe("functional workspace runtime",()=>{
       await runtime.load("w");expect(runtime.candidateResult("f1","nuclei")?.revision).toBe(expected);
     }
   });
-  it("names the fields to detect again when their stains change after the detection (#337)",async()=>{
+  it("no longer offers nuclei detected under other stains than the saved ones (#337)",async()=>{
     const {runtime,adapter,recipe,assignments}=fixture(false);
     const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,spec_current:false,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
     const saveChannelAssignments=vi.fn(async()=>{adapter.getChannelAssignments.mockResolvedValue({...assignments,version:2});});
@@ -247,7 +266,7 @@ describe("functional workspace runtime",()=>{
     Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>run),listWorkspaceRuns:vi.fn(async()=>[run]),readResult:vi.fn(async()=>result("candidate")),saveChannelAssignments});
     await runtime.load("w");await runtime.detectNuclei(["f1"]);
     expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
-    expect(await runtime.saveAssignments([{channel_id:"c4",stain:"DNA",role:"nuclear"}],"f1")).toEqual(["f1"]);
+    await runtime.saveAssignments([{channel_id:"c4",stain:"DNA",role:"nuclear"}],"f1");
     expect(runtime.candidateResult("f1","nuclei")).toBeUndefined();
   });
   it("dismisses the last message without reloading the saved state",async()=>{
@@ -684,7 +703,7 @@ describe("functional workspace runtime",()=>{
     runtime.showFields(["f2"]);
     readResult.mockClear();loadPreview.mockClear();
     await runtime.run("nuclei");
-    expect(during).toEqual([{operation:"核 1/2 · View：核",stages:{f1:"核を検出中"},f2:true}]);
+    expect(during).toEqual([{operation:"核を検出中 · 1/2 視野",stages:{f1:"核を検出中"},f2:true}]);
     // Each finished step is read once: while the run goes on, and not again when it ends or after adoption.
     expect(readResult.mock.calls.map(call=>call[1])).toEqual(["f2","f1"]);
     expect(acceptWorkspaceRun).toHaveBeenCalledWith("w","run");

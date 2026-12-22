@@ -67,7 +67,8 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
   // Choosing the defining channel starts a real candidate run. Measurement adopts
   // that completed run instead of replacing the candidate with another detector.
   await expect(page.getByRole("button", {name: "この輪郭を使う", exact: true})).toBeEnabled({timeout: 240000});
-  const accepted = page.waitForResponse(response => /\/runs\/[^/]+\/accept$/.test(new URL(response.url()).pathname) && response.request().method() === "POST");
+  // 測定 may wait for the detection after registration (U03) to end before it adopts.
+  const accepted = page.waitForResponse(response => /\/runs\/[^/]+\/accept$/.test(new URL(response.url()).pathname) && response.request().method() === "POST", {timeout: 240000});
   await page.getByRole("button", {name: "測定", exact: true}).click();
   const acceptedResponse = await accepted; expect(acceptedResponse.ok()).toBeTruthy(); const adopted = await acceptedResponse.json();
   const initial = {revision_id: adopted.steps.find((step: {field_id:string;target:string})=>step.field_id===field.id&&step.target==="nuclei").revision_id};
