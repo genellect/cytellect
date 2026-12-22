@@ -19,6 +19,7 @@ from pydantic import (
     model_validator,
 )
 
+from .acquisition_record import AcquisitionRecord
 from .cellpose_engine import CellposeDetectorSpec
 from .compartment_engine import NucleolarDetector, NucleolarDetectorSpec
 from .plan_adoption import PlanResolution
@@ -141,9 +142,14 @@ class RegionImageInfo(RegionModel):
     channel_arrays: dict[Id, RegionStoredFile]
     labels_array: RegionStoredFile | None = None
     calibration: Calibration2D | None = None
-    # The pixel size an OME file records, offered for confirmation (fast and intuitive analysis, plan §13.14); never used
-    # by a measurement until confirmed into `calibration`.
+    # The pixel size the OME file records. `calibration` starts from it (genellect/cytellect#337); it stays here when the
+    # researcher enters another size.
     calibration_proposal: CalibrationProposal | None = None
+    # The sizes used before the current one, oldest first; a saved result keeps the size it was calculated with.
+    calibration_history: Annotated[list[Calibration2D | None], Field(max_length=100)] = Field(
+        default_factory=list, exclude_if=lambda value: not value)
+    # What the file records about its acquisition; absent until it has been read (acquisition-record/1.0.0).
+    acquisition: AcquisitionRecord | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def stored_channel_mapping(self):

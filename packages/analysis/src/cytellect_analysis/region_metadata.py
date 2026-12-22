@@ -13,8 +13,23 @@ def channel_pixel_identity(channel: dict) -> dict:
     return {key: value for key, value in channel.items() if key not in CHANNEL_ANNOTATIONS}
 
 
+# What is known about the pixels, not the pixels themselves: a corrected pixel size or a record read later from the same
+# file describes the same image, so masks and measurements of it stay usable.
+IMAGE_ANNOTATIONS = frozenset({"calibration", "calibration_proposal", "calibration_history", "acquisition"})
+
+
+def image_content(info: dict) -> dict:
+    """An image record without its pixel size and acquisition record."""
+    return {key: value for key, value in info.items() if key not in IMAGE_ANNOTATIONS}
+
+
+def current_annotations(saved: dict, current: dict) -> dict:
+    """A saved image record with the field's current pixel size and acquisition record."""
+    return {**image_content(saved), **{key: deepcopy(value) for key, value in current.items() if key in IMAGE_ANNOTATIONS}}
+
+
 def image_pixel_identity(info: dict) -> dict:
-    value = deepcopy(info)
+    value = deepcopy(image_content(info))
     value["channels"] = [channel_pixel_identity(channel) for channel in value.get("channels", [])]
     return value
 

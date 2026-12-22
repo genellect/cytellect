@@ -33,6 +33,61 @@ class AcquisitionReview(RegionModel):
     spatial_sampling_confirmed: bool = False
 
 
+def _absent(value) -> bool:
+    return value is None
+
+
+class AcquisitionRecords(RegionModel):
+    """The acquisition settings are compared from the records of the files, not stated by the researcher
+    (acquisition-record/1.0.0). What was found is in the result's ``acquisition``."""
+    basis: Literal["file-records"]
+    version: Literal["acquisition-record/1.0.0"] = "acquisition-record/1.0.0"
+
+
+# How the cells of the runs were prepared, as the researcher chose it: each run separately seeded and treated, the same
+# cells divided, not known, or not chosen. Only "separate" makes the runs independent (E-05).
+RunPreparation = Literal["separate", "shared", "unknown", "not_stated"]
+
+
+class RecordedDesign(RegionModel):
+    """A comparison design of request 2.1.0: it says how the runs were prepared and attests nothing else. ``confirmed``
+    belongs to the earlier requests, whose saved bytes it keeps."""
+    kind: Literal["independent", "paired"]
+    confirmed: Literal[True] | None = Field(default=None, exclude_if=_absent)
+    runs: RunPreparation | None = Field(default=None, exclude_if=_absent)
+    unit_definition: Text
+    pairing_basis: Text | None = None
+
+    @field_validator("confirmed", mode="before")
+    @classmethod
+    def explicit_confirmation(cls, value):
+        # Absent, or the true an earlier version recorded; never false or a word.
+        if value is not None and value is not True:
+            raise ValueError("explicit_confirmation_required")
+        return value
+
+    @model_validator(mode="after")
+    def declared_pairing(self):
+        if (self.kind == "paired") != (self.pairing_basis is not None):
+            raise ValueError("region_comparison_pairing_basis_required")
+        if (self.confirmed is None) == (self.runs is None):
+            raise ValueError("explicit_confirmation_required")
+        return self
+
+
+def reads_records(review) -> bool:
+    return getattr(review, "basis", None) == "file-records"
+
+
+def recorded_request(request, tested: bool) -> None:
+    """The parts of a request that go together: records with the runs' preparation, or the earlier statements."""
+    records = reads_records(request.acquisition_review)
+    if records != (request.design.runs is not None) or records != (request.missingness_confirmed is None):
+        raise ValueError("explicit_confirmation_required")
+    if records and tested and request.design.runs != "separate":
+        raise ValueError("region_comparison_independent_runs_required")
+
+
 class ComparisonFamily(RegionModel):
     family_id: Id
     kind: Literal["control", "planned"]
@@ -71,6 +126,9 @@ class RegionComparisonRequest(RegionModel):
     @field_validator("missingness_confirmed", mode="before")
     @classmethod
     def genuine_confirmation(cls, value):
+        # Request 2.1.0 states nothing here; the field is required to be true in every earlier one.
+        if value is None and cls.model_fields["missingness_confirmed"].default is None:
+            return None
         if type(value) is not bool or value is not True:
             raise ValueError("explicit_confirmation_required")
         return value
@@ -93,7 +151,8 @@ class RegionComparisonRequest(RegionModel):
         if self.plot.group_order and (len(set(self.plot.group_order)) != len(self.plot.group_order)
                                      or set(self.plot.group_order) != set(self.conditions)):
             raise ValueError("group_order_must_match_groups")
-        text = [*self.conditions, self.design.unit_definition, *self.acquisition_review.field_batches.values()]
+        text = [*self.conditions, self.design.unit_definition,
+                *getattr(self.acquisition_review, "field_batches", {}).values()]
         if self.design.pairing_basis is not None:
             text.append(self.design.pairing_basis)
         if any(not value.strip() or any(ord(char) < 32 for char in value) for value in text):

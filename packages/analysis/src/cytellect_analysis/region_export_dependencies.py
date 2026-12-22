@@ -14,6 +14,7 @@ from .region_contracts import (
     validate_region_report_policy,
 )
 from .region_measurement_v2 import measure_regions_versioned
+from .region_metadata import image_content
 from .regions import _array_hash
 
 
@@ -45,7 +46,7 @@ def inputs(dependencies, report, config):
         source = entry["nuclear"]
         validate_region_report_policy(region_report_from_json(json.dumps(source["report"])), source["config"])
         original = source["config"]["field_snapshot"][fid]["image_info"]
-        if original != config["field_snapshot"][fid]["image_info"]:
+        if image_content(original) != image_content(config["field_snapshot"][fid]["image_info"]):
             raise ValueError("region_bundle_parent_image_mismatch")
         identity, table = source["identity"], source["report"]["field_tables"][fid]
         mask = source["report"]["field_masks"][fid]

@@ -559,6 +559,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/acquisition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Acquisition
+         * @description What the workspace's files record, compared by the shared implementation the statistics use: the settings of
+         *     every channel together and of each channel, the pixel sizes, and each field's acquisition date.
+         */
+        get: operations["acquisition_v1_workspaces__wid__acquisition_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/region-fields/{fid}/calibration": {
         parameters: {
             query?: never;
@@ -568,12 +589,30 @@ export interface paths {
         };
         get?: never;
         /**
-         * Confirm Calibration
-         * @description The researcher confirms a field's pixel size (plan §13.14 of fast and intuitive analysis; requirement M-02).
-         *     Only before the field has any analysis: a saved result keeps the calibration it was measured with, so a
-         *     calibration never changes under one. Areas in µm² follow from it; pixel values and masks are unchanged.
+         * Field Calibration
+         * @description The researcher corrects one field's pixel size, before or after it is measured (requirement M-02).
          */
-        put: operations["confirm_calibration_v1_workspaces__wid__region_fields__fid__calibration_put"];
+        put: operations["field_calibration_v1_workspaces__wid__region_fields__fid__calibration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/calibration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Workspace Calibration
+         * @description The same correction for several fields at once: all of them change, or none.
+         */
+        put: operations["workspace_calibration_v1_workspaces__wid__calibration_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1407,6 +1446,46 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AcquisitionRecord
+         * @description What one file records. Every value may be missing; a file without a record has all of them missing.
+         */
+        AcquisitionRecord: {
+            /**
+             * Version
+             * @default acquisition-record/1.0.0
+             * @constant
+             */
+            version: "acquisition-record/1.0.0";
+            /** Acquired On */
+            acquired_on?: string | null;
+            /** Objective Na */
+            objective_na?: number | null;
+            /** Objective Magnification */
+            objective_magnification?: number | null;
+            /** Channels */
+            channels?: {
+                [key: string]: components["schemas"]["ChannelAcquisition"];
+            };
+        };
+        /**
+         * AcquisitionRecords
+         * @description The acquisition settings are compared from the records of the files, not stated by the researcher
+         *     (acquisition-record/1.0.0). What was found is in the result's ``acquisition``.
+         */
+        AcquisitionRecords: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            basis: "file-records";
+            /**
+             * Version
+             * @default acquisition-record/1.0.0
+             * @constant
+             */
+            version: "acquisition-record/1.0.0";
+        };
         /** AcquisitionReview */
         AcquisitionReview: {
             /**
@@ -1415,10 +1494,10 @@ export interface components {
              */
             confirmed: true;
             /**
-             * Basis
+             * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
-            basis: "same-settings" | "calibrated-area";
+            basis: "calibrated-area" | "same-settings";
             /** Field Batches */
             field_batches?: {
                 [key: string]: string;
@@ -1743,7 +1822,7 @@ export interface components {
              * @default 1.0.0
              * @enum {string}
              */
-            region_association_version: "1.0.0" | "1.1.0";
+            region_association_version: "1.0.0" | "1.1.0" | "1.2.0";
             /** Inference Version */
             inference_version: string;
             /** Revision Id */
@@ -2022,23 +2101,26 @@ export interface components {
             /** Labels */
             labels?: string | null;
         };
-        /** Calibration2D */
+        /**
+         * Calibration2D
+         * @description The pixel size areas in µm² use. ``source`` says where it came from: the image file, or the researcher's entry.
+         *     A size saved before the source was recorded (2026-12) carries ``confirmed`` instead and keeps its bytes.
+         */
         Calibration2D: {
             /** Pixel Size X Um */
             pixel_size_x_um: number;
             /** Pixel Size Y Um */
             pixel_size_y_um: number;
-            /**
-             * Confirmed
-             * @constant
-             */
-            confirmed: true;
+            /** Confirmed */
+            confirmed?: true | null;
+            /** Source */
+            source?: ("file" | "entered") | null;
         };
         /**
-         * CalibrationConfirmation
-         * @description The pixel size the researcher confirmed for a registered field (µm per pixel along X and Y).
+         * CalibrationEntry
+         * @description The pixel size the researcher entered for registered fields (µm per pixel along X and Y).
          */
-        CalibrationConfirmation: {
+        CalibrationEntry: {
             /** Pixel Size X Um */
             pixel_size_x_um: number;
             /** Pixel Size Y Um */
@@ -2046,8 +2128,8 @@ export interface components {
         };
         /**
          * CalibrationProposal
-         * @description A pixel size recorded in the file (OME PhysicalSizeX/Y), not yet confirmed by the researcher. It never enters a
-         *     measurement: areas stay in pixels until the researcher confirms it, which sets the field's Calibration2D.
+         * @description The pixel size the file records (OME PhysicalSizeX/Y). It is the field's Calibration2D (source ``file``) unless
+         *     the researcher enters another; it is kept so that the file's own value stays known.
          */
         CalibrationProposal: {
             /** Pixel Size X Um */
@@ -2145,6 +2227,17 @@ export interface components {
              * @enum {string}
              */
             protocol_version: "4.0.0";
+        };
+        /** ChannelAcquisition */
+        ChannelAcquisition: {
+            /** Exposure Ms */
+            exposure_ms?: number | null;
+            /** Gain */
+            gain?: number | null;
+            /** Binning */
+            binning?: string | null;
+            /** Detector */
+            detector?: string | null;
         };
         /** ChannelAssignment */
         ChannelAssignment: {
@@ -3293,6 +3386,8 @@ export interface components {
              * @default false
              */
             acquisition_confirmed: boolean;
+            /** Run Preparation */
+            run_preparation?: ("separate" | "shared" | "unknown") | null;
             /** Fields */
             fields?: {
                 [key: string]: components["schemas"]["FieldAssignment"];
@@ -5372,6 +5467,26 @@ export interface components {
             seed: number;
             legacy?: components["schemas"]["LegacyParameters"];
         };
+        /**
+         * RecordedDesign
+         * @description A comparison design of request 2.1.0: it says how the runs were prepared and attests nothing else. ``confirmed``
+         *     belongs to the earlier requests, whose saved bytes it keeps.
+         */
+        RecordedDesign: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "independent" | "paired";
+            /** Confirmed */
+            confirmed?: true | null;
+            /** Runs */
+            runs?: ("separate" | "shared" | "unknown" | "not_stated") | null;
+            /** Unit Definition */
+            unit_definition: string;
+            /** Pairing Basis */
+            pairing_basis?: string | null;
+        };
         /** RegionAnalysisRequest */
         RegionAnalysisRequest: {
             /** Field Ids */
@@ -5405,23 +5520,21 @@ export interface components {
              * Version
              * @enum {string}
              */
-            version: "1.0.0" | "1.1.0";
+            version: "1.0.0" | "1.1.0" | "1.2.0";
             x_selection: components["schemas"]["RegionSelection"];
             y_selection: components["schemas"]["RegionSelection"];
-            design: components["schemas"]["ComparisonDesign"];
+            design: components["schemas"]["RecordedDesign"];
             /** Conditions */
             conditions: string[];
-            acquisition_review: components["schemas"]["AcquisitionReview"];
-            /**
-             * Missingness Confirmed
-             * @constant
-             */
-            missingness_confirmed: true;
+            /** Acquisition Review */
+            acquisition_review: components["schemas"]["AcquisitionReview"] | components["schemas"]["AcquisitionRecords"];
+            /** Missingness Confirmed */
+            missingness_confirmed?: true | null;
             /**
              * Method
              * @enum {string}
              */
-            method: "pearson" | "spearman";
+            method: "pearson" | "spearman" | "none";
             /**
              * Scope
              * @default per-condition
@@ -5615,21 +5728,19 @@ export interface components {
             mode: "region-experimental-unit";
             /**
              * Version
-             * @constant
+             * @enum {string}
              */
-            version: "2.0.0";
+            version: "2.0.0" | "2.1.0";
             /** Selection */
             selection: components["schemas"]["RegionSelection"] | components["schemas"]["CompartmentSummarySelection"] | components["schemas"]["CompartmentSummarySelectionV11"] | components["schemas"]["FieldSummarySelection"];
-            design: components["schemas"]["ComparisonDesign"];
+            design: components["schemas"]["RecordedDesign"];
             /** Conditions */
             conditions: string[];
             comparison_family: components["schemas"]["ComparisonFamily"];
-            acquisition_review: components["schemas"]["AcquisitionReview"];
-            /**
-             * Missingness Confirmed
-             * @constant
-             */
-            missingness_confirmed: true;
+            /** Acquisition Review */
+            acquisition_review: components["schemas"]["AcquisitionReview"] | components["schemas"]["AcquisitionRecords"];
+            /** Missingness Confirmed */
+            missingness_confirmed?: true | null;
             /**
              * Aggregation
              * @default field-median_sample-mean_unit-mean-v1
@@ -5907,6 +6018,9 @@ export interface components {
             labels_array?: components["schemas"]["RegionStoredFile"] | null;
             calibration?: components["schemas"]["Calibration2D"] | null;
             calibration_proposal?: components["schemas"]["CalibrationProposal"] | null;
+            /** Calibration History */
+            calibration_history?: (components["schemas"]["Calibration2D"] | null)[];
+            acquisition?: components["schemas"]["AcquisitionRecord"] | null;
         };
         /** RegionMaskEdit */
         RegionMaskEdit: {
@@ -7104,6 +7218,8 @@ export interface components {
              * @default false
              */
             acquisition_confirmed: boolean;
+            /** Run Preparation */
+            run_preparation?: ("separate" | "shared" | "unknown") | null;
             /** Factors */
             factors: components["schemas"]["StratumFactor"][];
             /** Strata */
@@ -7294,6 +7410,15 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WorkspaceCalibration */
+        WorkspaceCalibration: {
+            /** Pixel Size X Um */
+            pixel_size_x_um: number;
+            /** Pixel Size Y Um */
+            pixel_size_y_um: number;
+            /** Field Ids */
+            field_ids: string[];
         };
         /** WorkspaceInput */
         WorkspaceInput: {
@@ -8949,7 +9074,38 @@ export interface operations {
             };
         };
     };
-    confirm_calibration_v1_workspaces__wid__region_fields__fid__calibration_put: {
+    acquisition_v1_workspaces__wid__acquisition_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    field_calibration_v1_workspaces__wid__region_fields__fid__calibration_put: {
         parameters: {
             query?: never;
             header?: never;
@@ -8961,7 +9117,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CalibrationConfirmation"];
+                "application/json": components["schemas"]["CalibrationEntry"];
             };
         };
         responses: {
@@ -8972,6 +9128,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegionFieldView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_calibration_v1_workspaces__wid__calibration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceCalibration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegionFieldView"][];
                 };
             };
             /** @description Validation Error */
