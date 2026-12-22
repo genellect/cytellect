@@ -72,8 +72,10 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   const inspector=page.getByRole("complementary",{name:"画像解析",exact:true});
   await inspector.getByRole("combobox",{name:"領域",exact:true}).selectOption("nucleoli");
   const adoptedCount=selectionWrites.length;
+  // The line also says what the nucleoli were detected from (requirement A02).
+  const nucleolarCandidate=page.getByText(/^核小体（.+ の暗い部分） · 検出候補$/);
   await inspector.getByRole("combobox",{name:"核小体の定義",exact:true}).selectOption("dapi_poor");
-  await expect(page.getByText("核小体 · 検出候補",{exact:true})).toBeVisible({timeout:300000});
+  await expect(nucleolarCandidate).toBeVisible({timeout:300000});
   expect(selectionWrites.length).toBe(adoptedCount);
   const runsResponse=await page.request.get(`${api}/v1/workspaces/${wid}/runs`);expect(runsResponse.ok()).toBeTruthy();
   const runs=await runsResponse.json() as WorkspaceRun[];
@@ -82,7 +84,7 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   expect(nucleolar.steps.find(value=>value.target==="nucleoli")?.recipe).toMatchObject({defining_channel_id:"c2",detector:{engine:"cytellect-nucleolar-v2",source:"dapi_poor"}});
   await page.screenshot({path:path.join(output!,"connected-nucleolar-candidate.png")});
   await page.getByRole("button",{name:"候補を採用",exact:true}).click();
-  await expect(page.getByText("核小体 · 検出候補",{exact:true})).toHaveCount(0);
+  await expect(nucleolarCandidate).toHaveCount(0);
   await expect(page.getByRole("button",{name:"測定",exact:true})).toBeEnabled();
   const nucleoli=(await selection()).entries[0].target_revisions!.nucleoli;
   expect(nucleoli).toBeTruthy();
