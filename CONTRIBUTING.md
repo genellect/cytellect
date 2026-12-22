@@ -218,6 +218,16 @@ pnpm と uv は、公開から 3 日たっていない版を入れない（`pnpm
 
 CI の `scripts/check_dependency_cooldown.py` は、設定と台帳が食い違うとき、勧告の ID がないとき、待機期間そのものを変えたときに失敗する。時間の経過では PR を失敗させない。`remove_after` を過ぎた例外は、PR では注意として表示し、週次の `Dependency scan` を失敗させてオーナーに知らせる。過ぎたら、設定と台帳の両方から消す。
 
+### 修正版のない勧告を一時的に外す
+
+`main` の監査（`pip-audit`）は、使っている版に勧告が 1 つでもあると失敗し、EXE と Microsoft Store の配布を止める。修正版がまだなく、勧告の機能をどこからも使っていない場合に限り、オーナーの許可を得て、その勧告だけを期限付きで外せる。
+
+1. [scripts/dependency-audit-exceptions.json](scripts/dependency-audit-exceptions.json) の `exceptions` に足す。`unused` は勧告の機能の名前（モジュール、クラス、関数のどれか 1 つ）、`expires` は最後の日（UTC、長くて 1 か月ほど）。
+2. `uv run python scripts/audit_python.py --local` を実行し、その勧告だけが外れることを確かめる。
+3. PR の説明に、勧告へのリンク、使っていないことの根拠、オーナーの許可を書く。
+
+版が変わる、期限を過ぎる、機能を使い始める、のどれかで例外は効かなくなり、監査はまた失敗する。修正版が出たら更新し、例外を消す。
+
 悪性パッケージが見つかったときの対応は、[悪性パッケージと配布物の汚染への対応](docs/supply-chain-incident.md)にある。
 
 ## PR を出す前に

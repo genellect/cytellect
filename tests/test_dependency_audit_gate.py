@@ -66,5 +66,5 @@ def test_the_ci_step_eases_only_pull_requests_so_main_still_holds_the_releases()
     step = step[:step.index("- name: Retain successful Python dependency SBOM")]
     # Without a base (push to main, manual runs) the audit result stands and a failure holds the releases.
     assert "BASE: ${{ github.event.pull_request.base.sha }}\n" in step
-    assert ('scripts/dependency_audit_gate.py --base "$BASE" --paths uv.lock pyproject.toml -- uv run pip-audit'
+    assert ('scripts/dependency_audit_gate.py --base "$BASE" --paths uv.lock pyproject.toml -- uv run python scripts/audit_python.py'
             in step)
