@@ -436,7 +436,9 @@ test("a run request applied before any statistics were saved keeps the page and 
   const fixture=await imageWorkspace(context,page,{pair:true});
   let stored:{version:number;spec:unknown}|null=null;
   await page.route("**/v1/workspaces/w/analysis-spec",async route=>{
-    if(route.request().method()==="PUT")stored={version:(stored?.version??1)+1,spec:route.request().postDataJSON().spec};
+    // The API answers with its defaults for what the statistics leave out.
+    if(route.request().method()==="PUT"){const spec=route.request().postDataJSON().spec;
+      stored={version:(stored?.version??1)+1,spec:{...spec,statistics:{design:"independent",unit_definition:"",pairing_basis:"",comparisons:[],field_metadata:{},...spec.statistics}}};}
     if(!stored||route.request().method()==="OPTIONS")return route.fallback();
     await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify(stored)});
   });
