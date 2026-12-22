@@ -112,6 +112,8 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   const listed=(field?:ReviewField)=>!!field&&(historical?.target===target&&historical.result.field===field.id||!!r.candidateResult(field.id,target)||!!r.currentResult(field.id,target)||perNucleus(field));
   const tablesShown=tables&&panes.some(pane=>listed(pane.field));
   const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tablesShown,stacked);
+  // Beside the image on a low screen the next step shares the heading's line, so the table keeps its rows (N-08).
+  const lowTable=layout.placement==="side"&&size.height<LOW_PANE;
   useEffect(()=>{onDisplay?.(display);},[displayValue]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>()=>onDisplay?.(null),[]);// eslint-disable-line react-hooks/exhaustive-deps
 
@@ -190,14 +192,14 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
         {tablesShown&&field&&(!!value||!!nuclear)&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>
           {/* Each table names what it lists; the next step sits once, beside the last group's table (MV-06, MV-09). */}
           {/* The next step sits once, beside the last group's table: on its summary line when the nucleus table is shown. */}
-          <TableHeading heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows)} next={index===panes.length-1&&!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity"))?next:null}>
+          <TableHeading heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows)} short={lowTable} next={index===panes.length-1&&(lowTable||!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity")))?next:null}>
             {colorBy==="outline"&&nuclear&&<div className={styles.tableViews} role="group" aria-label={`${pane.group.label} の表の切り替え`}><button aria-pressed={!nucleusView} onClick={()=>setNucleusView(false)}>このチャンネル</button><button aria-pressed={nucleusView} onClick={()=>setNucleusView(true)}>核ごとの表</button></div>}
           </TableHeading>
           {colorBy==="compartments"?partition?.(field)
           :<>
           {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request}
             nucleolarRevision={nuclear.nucleolarRevision} adoption={nuclear.adoption} candidates={requested?.candidates?.(field.id)} exclusion={field.exclusionReason} channels={field.channels} gate={colorBy==="positivity"?gateTable(field.id):undefined} selected={shownNucleus} onSelect={selectNucleus}
-            aside={index===panes.length-1&&next?<NextStep next={next}/>:undefined}/>
+            aside={index===panes.length-1&&next&&!lowTable?<NextStep next={next}/>:undefined}/>
           :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{value?"この染色の測定値はありません。":"未測定"}</p>}</>}</div>}
         </div>
       </section>;
@@ -205,6 +207,8 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   </div>;
 }
 
+/** A pane lower than this (CSS px) has room for the rows only when its table's controls take no extra line. */
+const LOW_PANE=400;
 const targets:Record<ReviewTarget,string>={nuclei:"核",nucleoli:"核小体",nucleoplasm:"核質",cell:"細胞ROI"};
 
 /** One stain of both panes, redrawn on the range the two previews share (V-03); with no stain, nothing is redrawn.

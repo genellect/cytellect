@@ -421,7 +421,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   useEffect(()=>{if(!previewRequest||busy)return;const timer=setTimeout(()=>void previewNow(previewRequest),650);return()=>clearTimeout(timer);},[previewRequest,busy,previewSettings]);
   // The nucleoli of each nucleus are measured with the nucleoplasm, and checked on the nucleoli (U19).
   const asksNucleoli=nucleolarSummary(requested);
-  useEffect(()=>{setTarget(r.activeTarget==="nucleoplasm"&&asksNucleoli?"nucleoli":r.activeTarget);setRegion(undefined);setNucleusPick(undefined);},[r.activeTarget,asksNucleoli]);
+  useEffect(()=>{setTarget(r.activeTarget==="nucleoplasm"&&asksNucleoli?"nucleoli":r.activeTarget);setRegion(undefined);setNucleusPick(undefined);},[r.activeTarget]);// eslint-disable-line react-hooks/exhaustive-deps -- a measure chosen later never undoes the researcher's region
+  // The measure asked for may be read after the region it was measured with: only that region gives way to the nucleoli.
+  useEffect(()=>{if(asksNucleoli)setTarget(previous=>previous==="nucleoplasm"?"nucleoli":previous);},[asksNucleoli]);
   // A demo scene opens on the channel its opening comparison measures, unless one was already chosen.
   const openingChannel=demo?showcase.scene?.channel:undefined;
   useEffect(()=>{if(openingChannel)setChannel(previous=>previous||openingChannel);},[openingChannel]);

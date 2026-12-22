@@ -40,3 +40,6 @@
 }
 
 .tableViews{display:flex;gap:4px;padding:0}.tableViews button{font-size:13px;border:0;background:none;padding:2px 9px;min-height:24px;border-radius:12px}.tableViews button[aria-pressed=true]{color:#1e58ad;background:#e8f0fc}.paneTable tr[data-excluded=true] td{color:#8a919c}.paneTable>p{margin:6px 8px;font-size:13px}
+/* The short next step sits on the heading's line; the table's views follow below both. */
+.paneTable:has([data-short]) .tableViews{order:1}
+.paneTable [data-short] button{padding-inline:6px}.paneTable>div:has([data-short]){gap:2px 4px}

@@ -22,10 +22,12 @@ export interface ColorView {
 
 /** A table's heading, naming per what, which stain and which values (MV-06), with the next step on its right (MV-09).
  * Controls of the table itself (its views) sit on the same row, so the rows keep their readable height (V-04). */
-export function TableHeading({heading,next,children}:{heading:string;next?:NextAction|null;children?:ReactNode}){
-  return <div className={styles.tableHeading}><h3>{heading}</h3>{children}{next&&<NextStep next={next}/>}</div>;
+export function TableHeading({heading,next,short,children}:{heading:string;next?:NextAction|null;short?:boolean;children?:ReactNode}){
+  return <div className={styles.tableHeading}><h3>{heading}</h3>{children}{next&&<NextStep next={next} short={short}/>}</div>;
 }
-/** The next step (MV-09). Before judging the compared fields again it says so, beside the button. */
-export function NextStep({next}:{next:NextAction}){
+/** The next step (MV-09). Before judging the compared fields again it says so, beside the button. `short`: where the
+ * rows need the height, one line beside the heading; the measure stays in its name and title. */
+export function NextStep({next,short=false}:{next:NextAction;short?:boolean}){
+  if(short)return <span className={styles.nextStep} data-short=""><button type="button" disabled={next.disabled} aria-label={`${next.label} →`} title={next.disabled?"比較には陽性・陰性の判定が必要です":[next.label,next.note].filter(Boolean).join("。")} onClick={next.onClick}>群間で比較 →</button></span>;
   return <span className={styles.nextStep}><button type="button" disabled={next.disabled} title={next.disabled?"比較には陽性・陰性の判定が必要です":next.note} onClick={next.onClick}>{next.label} →</button>{next.note&&!next.disabled&&<small>{next.note}</small>}</span>;
 }
