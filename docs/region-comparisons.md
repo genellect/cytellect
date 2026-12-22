@@ -35,7 +35,11 @@ scientific interpretation still depends on whether the actual design supports th
 claimed population and treatment effect. See [Lazic et al., 2018](https://journals.plos.org/plosbiology/article?id=10.1371/journal.pbio.2005282)
 and [SuperPlots, 2020](https://rupress.org/jcb/article/219/6/e202001064/151717/SuperPlots-Communicating-reproducibility-and).
 
-The request also records the complete conditions and comparison family, acquisition
+Since 2026-12-22 the screens send comparison 2.1.0, which carries no confirmation: the API compares the files'
+acquisition records and the researcher chooses how the runs were prepared ([Acquisition records](methods.md#acquisition-records-100)).
+The rest of this page describes the 1.0.0 request, which the API still accepts and replays.
+
+The 1.0.0 request also records the complete conditions and comparison family, acquisition
 comparability and a review of omissions. Confirmations must be literal boolean
 `true`; strings and numbers do not count. The interface starts with no selected
 experimental design or comparison conditions. It does not select a test using a

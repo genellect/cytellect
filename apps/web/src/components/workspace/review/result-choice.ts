@@ -31,11 +31,13 @@ export interface SavedResultLike {
   estimates?: {metric: string} | null;
   stratum?: {label: string} | null;
   selection?: {channel_gate?: {channel?: SavedChannelLike}; records?: SavedObservationLike[]} | null;
+  /** Why the files or the dates kept a test from being made (genellect/cytellect#337). */
+  acquisition?: {test_withheld?: string[]} | null;
   /** Every observation the result read, with whether it was excluded (a comparison; an association per axis). */
   observation_ledger?: SavedObservationLike[];
   spec?: {selection?: SavedSelectionLike; x_selection?: SavedSelectionLike; y_selection?: SavedSelectionLike;
     /** The comparison's test ("none" without inference), the association's method and the design, as requested. */
-    test?: string | null; method?: string | null; design?: {kind?: string | null} | null;
+    test?: string | null; method?: string | null; design?: {kind?: string | null; runs?: string | null} | null;
     /** The compared pairs of groups, as requested. */
     comparison_family?: {contrasts?: string[][]} | null} | null;
   x_source?: {metric?: string; channel?: SavedChannelLike | null; source_fields?: SavedResultLike["source_fields"]; observation_ledger?: SavedObservationLike[]} | null;
@@ -44,7 +46,7 @@ export interface SavedResultLike {
    * corrected by), its assignment and, for a per-field summary, its excluded regions, as the result recorded them. */
   source_fields?: Array<{field_id: string; region_set?: {region_set_id?: string; mask_revision_id?: string};
     measurement_protocol?: string; measurement?: {mode?: string} | null; channel_provenance?: ChannelProvenanceLike[] | null;
-    metadata?: SavedAssignmentLike | null; field_summary?: {excluded_region_count?: number} | null}>;
+    calibration?: {pixel_size_x_um: number; pixel_size_y_um: number} | null; metadata?: SavedAssignmentLike | null; field_summary?: {excluded_region_count?: number} | null}>;
 }
 /** One observation a saved result read (`[field, region set, region]` identifiers). */
 export interface SavedObservationLike {observation_id?: string; field_id?: string; region_id?: number | null; excluded?: boolean}
@@ -111,7 +113,15 @@ export function conditionKey(condition: ResultCondition | null): string {
 /** One chosen field's measurement as the result place compares it: its adopted regions, measurement and the
  * backgrounds its channels were corrected by (`backgroundFingerprint`, "" when the table records none), the regions
  * excluded in its table (`excludedRegions`) and its assignment in 実験 (`fieldAssignment`). */
-export interface CurrentSource {field: string; mask: string; protocol?: string; mode?: string; background?: string; excluded?: number[]; assignment?: string}
+export interface CurrentSource {field: string; mask: string; protocol?: string; mode?: string; background?: string; excluded?: number[]; assignment?: string;
+  /** The field's pixel size, given only when the chosen measure is read in µm² or per mm²: a result calculated with
+   * another size does not answer it (it stays saved, with its own size). Null: no size is known. */
+  pixelSize?: {x: number; y: number} | null}
+/** Whether a saved field was measured with the pixel size now chosen; true when the measure does not read it. */
+function samePixelSize(saved: {pixel_size_x_um: number; pixel_size_y_um: number} | null | undefined, now: CurrentSource["pixelSize"]): boolean {
+  if (now === undefined || saved === undefined) return true;
+  return saved === null || now === null ? saved === now : saved.pixel_size_x_um === now.x && saved.pixel_size_y_um === now.y;
+}
 const canonical = (value: unknown): string => Array.isArray(value) ? `[${value.map(canonical).join(",")}]`
   : value && typeof value === "object" ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(",")}}`
   : JSON.stringify(value) ?? "null";
@@ -138,7 +148,7 @@ export function sameSources(saved: SavedResultLike["source_fields"], current: Cu
     return !!source && !!source.mask && field.region_set?.mask_revision_id === source.mask
       && (!field.measurement_protocol || !source.protocol || field.measurement_protocol === source.protocol)
       && (!field.measurement?.mode || !source.mode || field.measurement.mode === source.mode)
-      && (!background || !source.background || background === source.background);
+      && (!background || !source.background || background === source.background) && samePixelSize(field.calibration, source.pixelSize);
   });
 }
 
@@ -154,7 +164,7 @@ export function changedSources(saved: SavedResultLike["source_fields"], current:
     return (!!mask && !!source.mask && mask !== source.mask)
       || (!!field.measurement_protocol && !!source.protocol && field.measurement_protocol !== source.protocol)
       || (!!field.measurement?.mode && !!source.mode && field.measurement.mode !== source.mode)
-      || (!!background && !!source.background && background !== source.background);
+      || (!!background && !!source.background && background !== source.background) || !samePixelSize(field.calibration, source.pixelSize);
   });
 }
 
@@ -262,10 +272,9 @@ export const SATURATED_REASON = "この染色はすべての比較に飽和し�
  * (genellect/cytellect#257 SR-04). With two or more groups the result is the group comparison (owner decision 15,
  * 2026-11-21): the distribution is an analysis only of a design without a comparison, or the fallback when every
  * pair holds saturated pixels. */
-export function automaticOperation({operation, comparable, canAssociate, unconfirmed, saturated, saturatedAny, descriptive}: {
-  operation: ResultOperation; comparable: boolean; canAssociate: boolean; unconfirmed: boolean; saturated: boolean; saturatedAny: boolean; descriptive: boolean;
+export function automaticOperation({operation, comparable, canAssociate, saturated, saturatedAny, descriptive}: {
+  operation: ResultOperation; comparable: boolean; canAssociate: boolean; saturated: boolean; saturatedAny: boolean; descriptive: boolean;
 }): {operation: ResultOperation; reason: string} | null {
-  if (operation === "association" && unconfirmed) return {operation: comparable && !saturated ? "comparison" : "distribution", reason: "実験回の独立性が未確認のため、相関は計算しません。"};
   if (operation === "association" && !canAssociate) return {operation: comparable && !saturated ? "comparison" : "distribution", reason: saturatedAny
     ? "飽和した画素を含む群があるため、相関は計算しません。" : "この指標では相関を計算できません。"};
   if (operation === "comparison" && saturated) return {operation: "distribution", reason: SATURATED_REASON};
@@ -282,23 +291,28 @@ export interface ChosenMethod {paired: boolean; rank: boolean; inference: boolea
 /** Whether a saved result was calculated with the method now chosen (genellect/cytellect#257 review, 2026-11-21): a
  * p value of a paired t test is not shown under a choice of a rank test, nor a test under a choice of a description.
  * A result that records no method (an older format) is taken as it was. */
-export function sameMethod(operation: ResultOperation, spec: SavedResultLike["spec"], chosen: ChosenMethod): boolean {
+export function sameMethod(operation: ResultOperation, spec: SavedResultLike["spec"], chosen: ChosenMethod, withheld = false): boolean {
   if (operation === "distribution" || !spec) return true;
-  if (operation === "association") return !spec.method || spec.method === (chosen.rank ? "spearman" : "pearson");
+  if (operation === "association") return !spec.method || (spec.method === "none" ? !chosen.testable || withheld : chosen.inference && spec.method === (chosen.rank ? "spearman" : "pearson"));
   const kind = spec.design?.kind;
   if (kind && kind !== (chosen.paired ? "paired" : "independent")) return false;
   if (!spec.test) return true;
   // A description answers a choice the design cannot test yet; once the design determines the test, the result is the
   // test (#317 A5). In the demo (testable unset) a description answers a choice that could be tested, as recorded
   // (D-5, genellect/cytellect#257 decision 11). A test never answers a choice that cannot be tested.
-  if (spec.test === "none") return !chosen.testable;
+  // `withheld`: the files or the dates keep the test from being made, so the description is the whole answer (#337).
+  if (spec.test === "none") return !chosen.testable || withheld && spec.design?.runs === "separate";
   const expected = !chosen.inference ? "none" : chosen.paired ? (chosen.rank ? "wilcoxon" : "paired-t") : (chosen.rank ? "mann-whitney-u" : "welch-t");
   return spec.test === expected;
 }
+/** Why the files' records or dates keep a result from being tested, whatever is chosen about its runs. */
+export const withheldCodes = (result: SavedResultLike & {x_source?: {acquisition?: {test_withheld?: string[]} | null} | null; y_source?: {acquisition?: {test_withheld?: string[]} | null} | null}): string[] =>
+  [result.acquisition, result.x_source?.acquisition, result.y_source?.acquisition].flatMap(value => value?.test_withheld ?? []);
+export const testWithheld = (result: Parameters<typeof withheldCodes>[0]): boolean => withheldCodes(result).length > 0;
 /** The method a saved result was calculated with, for the side panel to follow it when the result is chosen. */
 export function savedMethod(operation: ResultOperation, spec: SavedResultLike["spec"]): {paired?: boolean; rank?: boolean} {
   if (!spec || operation === "distribution") return {};
-  if (operation === "association") return spec.method ? {rank: spec.method === "spearman"} : {};
+  if (operation === "association") return spec.method && spec.method !== "none" ? {rank: spec.method === "spearman"} : {};
   return {...(spec.design?.kind ? {paired: spec.design.kind === "paired"} : {}),
     ...(spec.test && spec.test !== "none" ? {rank: spec.test === "wilcoxon" || spec.test === "mann-whitney-u"} : {})};
 }

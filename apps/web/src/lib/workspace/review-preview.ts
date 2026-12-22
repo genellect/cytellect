@@ -20,17 +20,16 @@ export interface ReviewField {
   label: string;
   /** Defining channel of the loaded, adopted nucleus revision; never a stain inference. */
   nuclearChannelId?: string;
-  /** The nuclear stain the confirmation card proposes, not confirmed yet: it only decides the display colours and the
-   * stains merged by default, so confirming it changes nothing on screen (#326 U07). */
-  proposedNuclearId?: string;
   metadata?: Record<string,string|number|null>;
   kind?:"analysis"|"reference";referenceFor?:string|null;
   width: number;
   height: number;
-  /** Confirmed XY pixel size in µm, or null when the field has none (I04). */
+  /** XY pixel size in µm, or null when neither the file nor the researcher gives one (I04). */
   pixelSizeUm?: {x: number; y: number} | null;
-  /** The pixel size the file records, not yet confirmed (plan section 13.14); never used for a value. */
-  pixelSizeProposal?: {x: number; y: number} | null;
+  /** Where the size comes from: the file, or the researcher's entry (also a size confirmed before 2026-12). */
+  pixelSizeSource?: "file" | "entered";
+  /** The acquisition date the file records, as it writes it. */
+  acquiredOn?: string | null;
   channels: ReviewChannel[];
   previews: Record<string, string>;
   previewDisplay?: Record<string, DisplayReceipt>;
@@ -118,8 +117,8 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
       const displayName = input.display_name;
       const field: ReviewField = {id: input.id, label: typeof displayName === "string" && displayName.trim() ? displayName : `視野 ${index + 1}`,
         metadata: input.metadata,kind:link?.kind??"analysis",referenceFor:link?.reference_for_field_id??null, width: input.image_info.shape[1], height: input.image_info.shape[0],
-        pixelSizeUm: input.image_info.calibration?.confirmed ? {x: input.image_info.calibration.pixel_size_x_um, y: input.image_info.calibration.pixel_size_y_um} : null,
-        pixelSizeProposal: input.image_info.calibration_proposal ? {x: input.image_info.calibration_proposal.pixel_size_x_um, y: input.image_info.calibration_proposal.pixel_size_y_um} : null,
+        pixelSizeUm: input.image_info.calibration ? {x: input.image_info.calibration.pixel_size_x_um, y: input.image_info.calibration.pixel_size_y_um} : null,
+        pixelSizeSource: input.image_info.calibration?.source === "file" ? "file" : "entered", acquiredOn: input.image_info.acquisition?.acquired_on ?? null,
         channels, previews: {}, previewDisplay: {}, results: {}};
       const entry = saved.selection.entries.find(value => value.field_id === input.id);
       if (entry?.exclusion_reason) field.exclusionReason = entry.exclusion_reason;

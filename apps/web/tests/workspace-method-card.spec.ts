@@ -29,14 +29,20 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   const created=page.waitForResponse(response=>new URL(response.url()).pathname==="/v1/workspaces"&&response.request().method()==="POST");
   await page.getByTestId("file-input").setInputFiles(bytes.map((buffer,index)=>({name:`a9_c${index+1}.tif`,mimeType:"image/tiff",buffer})));
   await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
-  // One screen: the experiment view suggests its only run and group, applied by the researcher (#284 W5, W6).
+  // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
-  await page.getByRole("region",{name:"群・実験回が未割り当ての視野"}).getByRole("button",{name:"案を適用",exact:true}).click();
+  // Its only run and group take the images added in this session, without a step of their own (#337).
+  await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
+  // No recorded name says which image shows nuclei: it is picked by looking (#337), and its stains are named after.
+  await expect(page.getByRole("region",{name:"核の画像"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"測定",exact:true})).toBeVisible();
+  expect(runRequests).toHaveLength(0);
+  // The pick itself starts the detection.
+  await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"c2",exact:true}).click();
   const wid=(await (await created).json()).id as string;
   await expect(page.getByRole("toolbar",{name:"画像の表示"}).getByRole("combobox",{name:"領域",exact:true})).toBeEnabled();
-  expect(runRequests).toHaveLength(0);
   await expect(page.getByLabel("AIへの指示",{exact:true})).toBeVisible();
   // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
   await page.locator("summary[aria-label='画像の設定']").click();
@@ -47,8 +53,11 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   await page.getByLabel("c2の染色名").fill("DNA");
   await page.getByLabel("c2の役割").selectOption("nuclear");
   await page.getByRole("button",{name:"保存",exact:true}).click();
+  // Candidates made under other stains cannot be adopted: the nuclei are detected once more under the saved names.
+  await expect.poll(()=>runRequests.length,{timeout:300000}).toBe(2);
   await expect(page.getByText("核 · 検出候補",{exact:true})).toBeVisible({timeout:300000});
-  expect(runRequests).toEqual([{request_id:expect.any(String),spec_version:expect.any(Number),target:"nuclei",field_ids:[expect.any(String)],purpose:"preview"}]);
+  const detection={request_id:expect.any(String),spec_version:expect.any(Number),target:"nuclei",field_ids:[expect.any(String)],purpose:"preview"};
+  expect(runRequests).toEqual([detection,detection]);
   const selection=async()=>{const response=await page.request.get(`${api}/v1/workspaces/${wid}/selection`);expect(response.ok()).toBeTruthy();return await response.json() as WorkspaceSelection;};
   expect((await selection()).entries[0].target_revisions?.nuclei).toBeUndefined();
   await page.getByRole("button",{name:"DNA · c2",exact:true}).click();
@@ -63,7 +72,7 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   await expect(image).toBeVisible();
   expect(selectionWrites.length).toBe(before);
   await page.screenshot({path:path.join(output!,"connected-nuclear-candidate.png")});
-  await page.getByRole("button",{name:"候補を採用",exact:true}).click();
+  await page.getByRole("button",{name:"この輪郭を使う",exact:true}).click();
   await expect(page.getByText("核 · 検出候補",{exact:true})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"測定",exact:true})).toBeEnabled();
   const nuclear=(await selection()).entries[0].target_revisions!.nuclei;
@@ -83,7 +92,7 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   expect(nucleolar.steps.find(value=>value.target==="nuclei")).toMatchObject({state:"reused",revision_id:nuclear});
   expect(nucleolar.steps.find(value=>value.target==="nucleoli")?.recipe).toMatchObject({defining_channel_id:"c2",detector:{engine:"cytellect-nucleolar-v2",source:"dapi_poor"}});
   await page.screenshot({path:path.join(output!,"connected-nucleolar-candidate.png")});
-  await page.getByRole("button",{name:"候補を採用",exact:true}).click();
+  await page.getByRole("button",{name:"この輪郭を使う",exact:true}).click();
   await expect(nucleolarCandidate).toHaveCount(0);
   await expect(page.getByRole("button",{name:"測定",exact:true})).toBeEnabled();
   const nucleoli=(await selection()).entries[0].target_revisions!.nucleoli;

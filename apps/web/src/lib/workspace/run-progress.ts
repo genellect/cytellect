@@ -55,9 +55,9 @@ export function fieldStages(run: Pick<WorkspaceRun, "steps">, targetLabel: (targ
  * in words (「核を検出中 · 3/18 視野」): the field is named in the list. With `now` (epoch seconds), a step running for 3 seconds or more
  * shows how long it has run (「A01：核 · 8 秒」), so the first field, which also starts the detector, never looks
  * stalled; the time is measured, not an estimate. */
-export function progressLine(run: Pick<WorkspaceRun, "state" | "steps">, label: (field: string) => string, targetLabel: (target: string) => string, now?: number, again = false): string {
+export function progressLine(run: Pick<WorkspaceRun, "state" | "steps">, label: (field: string) => string, targetLabel: (target: string) => string, now?: number): string {
   const stages = STAGES.filter(stage => run.steps.some(step => step.target === stage));
-  if (stages.length === 1) return singleStage(run, targetLabel(stages[0]), now, again);
+  if (stages.length === 1) return singleStage(run, targetLabel(stages[0]), now);
   const parts = stages.map(stage => {
     const steps = run.steps.filter(step => step.target === stage);
     return `${targetLabel(stage)} ${steps.filter(step => DONE.has(step.state)).length}/${steps.length}`;
@@ -74,16 +74,13 @@ export function progressLine(run: Pick<WorkspaceRun, "state" | "steps">, label: 
   return parts.join(" · ");
 }
 
-/** What is done again on outlines already found (`again`): the nuclei stay on screen, and only their values are renewed. */
-export const REMEASURING = "再測定中";
-
-function singleStage(run: Pick<WorkspaceRun, "state" | "steps">, target: string, now?: number, again = false): string {
+function singleStage(run: Pick<WorkspaceRun, "state" | "steps">, target: string, now?: number): string {
   const count = (state: (step: Step) => boolean) => run.steps.filter(state).length;
   const done = count(step => DONE.has(step.state)), failed = count(step => step.state === "failed" || step.state === "blocked");
   const active = (run.state === "queued" || run.state === "running") && done + failed < run.steps.length;
   const started = run.steps.flatMap(step => step.state === "running" && step.started !== undefined ? [step.started] : []);
   const elapsed = now !== undefined && started.length ? Math.floor(now - Math.min(...started)) : 0;
-  return [!active ? target : again ? `${target}を${REMEASURING}` : done || count(step => step.state === "running") ? `${target}を検出中` : `${target}の検出を開始中`, `${done}/${run.steps.length} 視野`,
+  return [!active ? target : done || count(step => step.state === "running") ? `${target}を検出中` : `${target}の検出を開始中`, `${done}/${run.steps.length} 視野`,
     ...(elapsed >= 3 ? [`${elapsed} 秒`] : []), ...(failed ? [`失敗：${failed} 視野`] : [])].join(" · ");
 }
 

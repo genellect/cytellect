@@ -964,7 +964,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.post("/v1/workspaces/{wid}/tables", status_code=201)
     async def import_table(wid: str, who: Owner, file: UploadFile = File(...),
                            mode: Literal["experimental-unit", "descriptive"] = Form("experimental-unit")):
-        from cytellect_analysis.numerical_csv import parse_numeric_csv
+        from cytellect_analysis.numerical_csv import parse_numeric_csv, table_design
 
         workspace(wid, who)
         if settings.demo:
@@ -1004,7 +1004,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             if folder.exists():
                 shutil.rmtree(folder)
             raise
-        return {"table_id": tid, "row_count": len(parsed["rows"]), "metadata": parsed["metadata"]}
+        return {"table_id": tid, "row_count": len(parsed["rows"]), "metadata": parsed["metadata"],
+                "design": table_design(parsed["rows"])}
 
     @api.get("/v1/workspaces/{wid}/tables")
     def list_tables(wid: str, who: Owner):
@@ -1019,11 +1020,11 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         workspace(table["workspace_id"], who)
         if body.metric != "value" or body.mode != "experimental-unit":
             raise HTTPException(422, "numeric_tables_require_unit_value_analysis")
-        from cytellect_analysis.numerical_csv import REQUIRED
+        from cytellect_analysis.numerical_csv import comparison_columns
 
         data = read_json(store.safe_path("workspaces", table["workspace_id"], "tables", tid, "table.json"))
         if any(not isinstance(row.get(key), str) or not row[key].strip()
-               for row in data["rows"] for key in REQUIRED - {"value"}):
+               for row in data["rows"] for key in comparison_columns(body)):
             raise HTTPException(422, "numeric_csv_metadata_invalid")
         with store.transaction() as conn:
             jid = queue(conn, table["workspace_id"], tid, "table-statistics", body.model_dump())
@@ -1117,6 +1118,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             "figure.pdf": "application/pdf",
             "plot-data.csv": "text/csv",
             "comparisons.csv": "text/csv",
+            "differences.csv": "text/csv",
             "associations.csv": "text/csv",
             "omnibus.csv": "text/csv",
             "estimates.csv": "text/csv",

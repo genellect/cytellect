@@ -73,6 +73,33 @@ def _counts(result: dict[str, Any], groups: set[str]) -> list[dict[str, Any]]:
             for row in rows if isinstance(row, dict) and row.get("condition") in groups][:2]
 
 
+_RUN_WORDS = {"separate": "the cells of each run were prepared separately", "shared": "the runs divided the same cells",
+              "unknown": "it is not known whether the cells of the runs were prepared separately",
+              "not_stated": "how the cells of the runs were prepared was not stated"}
+
+
+def _unit_text(design: dict[str, Any]) -> str | None:
+    text, chosen = design.get("unit_definition"), _RUN_WORDS.get(design.get("runs") or "")
+    return f"{text}; {chosen}" if chosen and isinstance(text, str) else text
+
+
+def _acquisition_text(result: dict[str, Any], review: dict[str, Any]) -> str | None:
+    """What the files record, in a sentence, for a result that compared them; else the researcher's statement."""
+    acquisition = _record(result.get("acquisition"))
+    if "test_withheld" not in acquisition:
+        return review.get("basis")
+    from .common_statistics_figures import acquisition_line
+    from .untested import RECORDS
+
+    withheld = [RECORDS[code] for code in acquisition["test_withheld"]]
+    line = acquisition_line("The outcome's", acquisition)
+    return line + (f" Not tested because {withheld[0]}." if withheld and design_separate(result) else "")
+
+
+def design_separate(result: dict[str, Any]) -> bool:
+    return _record(_record(result.get("spec")).get("design")).get("runs") == "separate"
+
+
 def _method(result: dict[str, Any], comparison: dict[str, Any]) -> dict[str, Any]:
     """The recorded aggregation and test settings, and the design the researcher declared."""
     spec = _record(result.get("spec"))
@@ -89,9 +116,9 @@ def _method(result: dict[str, Any], comparison: dict[str, Any]) -> dict[str, Any
         "inferential_unit": _setting(settings.get("inferential_unit")),
         "p_value_method": _setting(settings.get("p_value_method")),
         "test_selection": _setting(settings.get("selection")),
-        "unit_definition": _setting(design.get("unit_definition")),
+        "unit_definition": _setting(_unit_text(design)),
         "pairing_basis": _setting(design.get("pairing_basis")),
-        "acquisition_basis": _setting(review.get("basis")),
+        "acquisition_basis": _setting(_acquisition_text(result, review)),
     }
     return {key: value for key, value in method.items() if value is not None}
 

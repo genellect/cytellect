@@ -67,7 +67,7 @@ def _comparison_identity(result: dict) -> dict:
 def _saved_result(store, job) -> dict:
     payload = job["payload"]
     if (job["kind"] != "statistics" or payload.get("mode") != "region-experimental-unit"
-            or payload.get("version") != "2.0.0" or job["state"] != "succeeded" or not job["result_dir"]):
+            or payload.get("version") not in ("2.0.0", "2.1.0") or job["state"] != "succeeded" or not job["result_dir"]):
         raise HTTPException(404, "artifact_not_found")
     return json.loads(store.safe_path(job["result_dir"], "result.json").read_text(encoding="utf-8"))
 

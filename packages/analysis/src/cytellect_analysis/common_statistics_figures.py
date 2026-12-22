@@ -36,6 +36,7 @@ from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
 from .nuclear_features import is_feature
 from .nuclear_features import methods_lines as feature_methods_lines
 from .regions import RegionModel
+from .untested import runs_independent, untested_reason
 
 # 2.0.0: publication figures (docs/drafts/publication-figures/plan.md). 1.0.0 and 1.0.1 replay saved figures.
 FIGURE_VERSION = "2.0.0"
@@ -106,14 +107,16 @@ def _number(value):
     return "not estimated" if value is None else f"{value:.8g}"
 
 
-def estimate_lines(estimates):
+def estimate_lines(estimates, result=None):
     """Methods sentences for saved treatment − control estimates (comparison-estimates/1.0.0)."""
     if not estimates:
         return []
     unit = " (percentage points)" if estimates["scale"] == "fraction" else ""
     lines = [f"Estimates ({estimates['protocol']}): {estimates['treatment']} minus {estimates['control']}; "
              f"n={estimates['n_treatment']} and {estimates['n_control']} "
-             + ("recorded experimental units (independence not confirmed)" if estimates["test"] == "none" else "independent units")
+             + ("independent units" if estimates["test"] != "none" or result is not None and runs_independent(result)
+                else "recorded experimental units (independence not confirmed)" if result is None or "runs" not in result["spec"]["design"]
+                else "recorded experimental units")
              + (f", {estimates['n_pairs']} complete pairs" if estimates["n_pairs"] is not None else "") + "."]
     for name in ("difference", "ratio"):
         row = estimates[name]
@@ -128,18 +131,53 @@ def estimate_lines(estimates):
     return lines
 
 
+_SETTING_NAMES = {"exposure_ms": "exposure", "gain": "gain", "binning": "binning", "detector": "detector",
+                  "objective_na": "objective NA", "objective_magnification": "objective magnification"}
+
+
+def acquisition_line(axis, acquisition):
+    """What the result holds about its acquisition: the files' records, or the researcher's earlier statement."""
+    if "test_withheld" not in acquisition:
+        return (f"{axis} acquisition basis: {acquisition['review']['basis']}; "
+                "comparability is researcher-confirmed, not established by the software.")
+    settings, sizes = acquisition["settings"], acquisition["pixel_sizes"]
+    found = []
+    if settings is not None:
+        recorded = f"{len(settings['recorded_field_ids'])} of {settings['field_count']} fields"
+        found.append({"same": f"the image files of all {settings['field_count']} fields record the same acquisition settings",
+                      "different": "the image files record different "
+                                   + ", ".join(dict.fromkeys(_SETTING_NAMES[row["item"]] for row in settings["differences"])),
+                      "partial": f"the acquisition settings are recorded for {recorded}",
+                      "absent": "the image files record no acquisition settings"}[settings["state"]])
+    if sizes["state"] == "different":
+        found.append("the pixel size differs between images")
+    return (f"{axis} acquisition: " + ("; ".join(found) or "the pixel size is the same in all images"
+                                       if found or sizes["state"] == "same" else "the pixel size is not known for every image")
+            + ". The settings were read from the files; no intensity normalization was applied.")
+
+
+def pixel_area_words(source):
+    """Where the pixel size came from; sizes saved before that was recorded were confirmed by the researcher."""
+    origins = {(field.get("calibration") or {}).get("source") for field in source["source_fields"]}
+    words = {"file": "the XY pixel area recorded in the image file", "entered": "the XY pixel area the researcher entered"}
+    return words.get(str(next(iter(origins))), "confirmed XY pixel area") if len(origins) == 1 else "the XY pixel area of each field"
+
+
 def common_statistics_methods(result):
     spec = result["spec"]
     association = result["analysis_kind"] == "region-association"
     # A descriptive comparison (test "none") never calls its units independent.
-    descriptive = not association and spec.get("test") == "none"
+    descriptive = not runs_independent(result)
+    # What a request of 2.1.0 or 1.2.0 says about the runs; the earlier ones had only the confirmation.
+    chosen = (spec.get("design") or {}).get("runs")
     unit_noun = "recorded experimental unit" if descriptive else "independent experimental unit"
     lines = ["# Cytellect common-statistics Methods", "", "Review this saved-settings draft before publication.",
              "Methods template: cytellect-common-statistics-methods 1.0.0.",
              f"Source revision: {result['revision_id']}; fingerprint: {result['source_fingerprint']}.",
              f"Inference core: {result['inference_version']}; request protocol: {spec['version']}.",
-             (f"The experimental unit was {spec['design']['unit_definition']}; the researcher had not confirmed that "
-              "these units were independent." if descriptive else f"The inferential unit was {spec['design']['unit_definition']}."),
+             (f"The experimental unit was {spec['design']['unit_definition']}; "
+              + ("the researcher had not confirmed that these units were independent." if chosen is None
+                 else f"{untested_reason(result)}.") if descriptive else f"The inferential unit was {spec['design']['unit_definition']}."),
              ("Each field contributed one field value, then fields were reduced to an unweighted mean within each "
               f"sample and samples to an unweighted mean within each {unit_noun}. "
               "Fields were not treated as independent replicates."
@@ -171,22 +209,23 @@ def common_statistics_methods(result):
             lines.append(f"{axis} values use the {basis}; signed corrected values were retained.")
         elif source["metric"].startswith("area_"):
             lines.append(f"{axis} counts original mask pixels" +
-                         (" multiplied by confirmed XY pixel area." if source["metric"] == "area_um2" else "."))
+                         (f" multiplied by {pixel_area_words(source)}." if source["metric"] == "area_um2" else "."))
         else:
             lines.append(f"{axis} uses raw original-pixel intensity measurements.")
         lines.extend(recorded_gate_lines(source.get("selection")))
         lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
                      f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
         lines.extend(compartment_missing_lines(source))
-        lines.append(f"{axis} acquisition basis: {source['acquisition']['review']['basis']}; "
-                     "comparability is researcher-confirmed, not established by the software.")
+        lines.append(acquisition_line(axis, source["acquisition"]))
     if association:
-        if spec["version"] == "1.1.0":
+        if recorded_gate_lines(result["x_source"].get("selection")):
             lines.append("Both axes used the same explicit GFP selection and identical retained region identities before independent-unit aggregation.")
         lines += [f"Association scope: {spec['scope']}. X and Y were independently aggregated and matched by the "
                   "same condition and independent-unit identity, never by observation order. "
                   "Unmatched unexcluded units were rejected. Different retained region/field counts per axis remain in the ledgers.",
-                  "Holm correction covers every declared association scope in family declared-association-scopes. "
+                  ("No correlation coefficient or test was calculated because " + untested_reason(result) + ". "
+                   if spec["method"] == "none" else
+                   "Holm correction covers every declared association scope in family declared-association-scopes. ") +
                   "The scatter contains one X/Y point per matched independent unit; no regression line or confidence band was estimated."]
         tests = result["associations"]
     else:
@@ -194,10 +233,11 @@ def common_statistics_methods(result):
             lines.append("Pairing basis: " + spec["design"]["pairing_basis"] +
                          ". Pairs use saved identity; incomplete pairs were rejected.")
         family = spec["comparison_family"]
-        lines.extend(estimate_lines(result.get("estimates")))
+        lines.extend(estimate_lines(result.get("estimates"), result))
     if not association and spec["test"] == "none":
         lines.append("Descriptive comparison: no hypothesis test, p-value or confidence interval was calculated, "
-                     "because the independence of the experimental units was not confirmed by the researcher. "
+                     "because " + ("the independence of the experimental units was not confirmed by the researcher"
+                                   if chosen is None else untested_reason(result)) + ". "
                      "Unit values and per-run differences are descriptive and must not be read as inference.")
         tests = []
     elif not association:
@@ -253,8 +293,8 @@ def _tables(result):
 
 
 def _unit_axis(spec, ja):
-    """The x-axis title naming what n counts; a descriptive comparison does not call its units independent."""
-    if spec.get("test") == "none":
+    """The x-axis title naming what n counts; units not known to be independent are not called so."""
+    if not runs_independent({"spec": spec}):
         # Short enough for every figure width; the legend states that independence is not confirmed.
         return "条件（n：記録した実験回）" if ja else "Condition (n: recorded runs)"
     return "条件（n：独立した実験回）" if ja else "Condition (n: independent units)"
@@ -390,7 +430,7 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
                 ax.set_xlabel(plot["x_label"] or _label(canonical["x_source"], ja))
                 ax.set_ylabel(plot["y_label"] or _label(canonical["y_source"], ja))
                 ax.legend(frameon=False)
-                note = "Each point is one matched independent experimental unit; no fitted line or confidence band."
+                note = f"Each point is one matched {'independent' if runs_independent(canonical) else 'recorded'} experimental unit; no fitted line or confidence band."
             elif plot["kind"] == "histogram":
                 bins = np.linspace(min(r["value"] for r in rows), max(r["value"] for r in rows), plot["histogram_bins"] + 1)
                 for i, group in enumerate(order):
@@ -419,13 +459,15 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
                 ax.set_xlabel(plot["x_label"] or _unit_axis(spec, ja))
                 ax.set_ylabel(plot["y_label"] or _label(canonical, ja))
                 per_field = spec["selection"].get("source") == "field-summary"
-                units = "recorded experimental units, independence not confirmed" if spec["test"] == "none" else "independent experimental units"
+                units = ("independent experimental units" if runs_independent(canonical)
+                         else "recorded experimental units, independence not confirmed" if "runs" not in spec["design"]
+                         else "recorded experimental units")
                 note = (f"Large points are {units} (field values → sample mean → unit mean"
                         if per_field else f"Large points are {units} (median per field → sample mean → unit mean")
                 note += "); the same marker marks the same run" + (" and lines join a run's units" if spec["design"]["kind"] == "paired" else "")
                 note += ". " if bars else "; small points are field values" + ("" if per_field else " (median of the field's observations)") + ". "
                 note += ("Bars show the mean of unit values" if bars else "Horizontal lines show the mean of unit values")
-                note += (" (descriptive: no test or interval, run independence not confirmed). n is the number of experimental units, not fields or nuclei."
+                note += (" (descriptive: no test or interval" + (", run independence not confirmed" if "runs" not in spec["design"] else "") + "). n is the number of experimental units, not fields or nuclei."
                          if spec["test"] == "none" else
                          " with its 95% t interval (error bars). n is the number of independent units, not fields or nuclei.")
             else:
@@ -470,8 +512,10 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
                     ax.set_xlim(-.5, len(order) - .5)
                 ax.set_xlabel(plot["x_label"] or _unit_axis(spec, ja))
                 ax.set_ylabel(plot["y_label"] or _label(canonical, ja))
-                note = ("Points are summaries of recorded experimental units (independence not confirmed); jitter affects display only (seed 0). "
-                        if spec.get("test") == "none" else "Points are independent-unit summaries; jitter affects display only (seed 0). ")
+                note = ("Points are summaries of recorded experimental units"
+                        + (" (independence not confirmed)" if "runs" not in spec["design"] else "")
+                        + "; jitter affects display only (seed 0). "
+                        if not runs_independent(canonical) else "Points are independent-unit summaries; jitter affects display only (seed 0). ")
                 if plot["kind"] == "box":
                     note += "Boxes show linear-interpolated quartiles and median; whiskers end at observations within 1.5 IQR. All units remain shown."
                 elif plot["kind"] == "violin":

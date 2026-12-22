@@ -92,27 +92,32 @@ def test_labels_and_dates_are_bounded():
         design(runs=[{"id": "r1", "label": "x", "performed_on": "10/01/2026"}], fields={})
 
 
-def test_readiness_reports_missing_combinations_and_unconfirmed_independence():
+def test_readiness_reports_the_design_and_asks_for_no_statement():
+    """Dates and settings come from the files, and the runs' preparation is a choice beside the p value (#337)."""
     incomplete = design(independence_confirmed=False, fields={"f1": {"group_id": "dmso", "run_id": "r1"},
                                                                "f2": {"group_id": "drug", "run_id": "r1"},
                                                                "f3": {"group_id": "dmso", "run_id": "r2"}})
     assert readiness(incomplete, ["f1", "f2", "f3", "f9"]) == [
         {"code": "experiment_design_unassigned_fields", "field_ids": ["f9"]},
         {"code": "experiment_design_missing_combination", "run_id": "r2", "group_ids": ["drug"]},
-        {"code": "experiment_design_acquisition_dates_missing", "field_ids": ["f3"]},
-        {"code": "experiment_design_acquisition_unconfirmed"},
-        {"code": "experiment_design_independence_unconfirmed"},
     ]
-    # Run r2 has no imaging date; its fields are reported, never given an invented date.
-    assert readiness(design(acquisition_confirmed=True), ["f1", "f2", "f3", "f4", "f5"]) == [
-        {"code": "experiment_design_acquisition_dates_missing", "field_ids": ["f3", "f4", "f5"]}]
-    dated = design(acquisition_confirmed=True, runs=[{"id": "r1", "label": "2026-10-01", "acquired_on": "2026-10-02"},
-                                                     {"id": "r2", "label": "2026-10-08", "acquired_on": "2026-10-09"}])
-    assert readiness(dated, ["f1", "f2", "f3", "f4", "f5"]) == []
-    # Without the acquisition statement (S10, decision 11) a comparison is not ready; nothing infers it.
-    assert {"code": "experiment_design_acquisition_unconfirmed"} in readiness(design(), ["f1", "f2", "f3", "f4", "f5"])
+    assert readiness(design(independence_confirmed=False), ["f1", "f2", "f3", "f4", "f5"]) == []
     no_control = design(control_group_id=None)
     assert {"code": "experiment_design_control_required"} in readiness(no_control, ["f1", "f2", "f3", "f4", "f5"])
+
+
+def test_run_preparation_is_one_additive_answer():
+    from cytellect_analysis.experiment_design import parse_design, run_preparation
+
+    saved = design(independence_confirmed=True)
+    # A design saved with the earlier statement reads as prepared separately and keeps its bytes.
+    assert run_preparation(saved) == "separate" and "run_preparation" not in saved.model_dump(mode="json")
+    assert run_preparation(design(independence_confirmed=False)) == "not_stated"
+    for value in ("separate", "shared", "unknown"):
+        chosen = design(independence_confirmed=value == "separate", run_preparation=value)
+        assert run_preparation(parse_design(chosen.model_dump(mode="json"))) == value
+        with pytest.raises(ValidationError, match="experiment_design_run_preparation_mismatch"):
+            design(independence_confirmed=value != "separate", run_preparation=value)
 
 
 def test_acquisition_statement_is_additive_and_keeps_saved_bytes_and_hash():

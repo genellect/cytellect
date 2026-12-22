@@ -15,11 +15,13 @@ from cytellect_analysis.region_contracts import (
     region_request_config,
     validate_region_report_policy,
 )
+from cytellect_analysis.region_metadata import current_annotations, image_content
 from cytellect_analysis.regions import Id, RegionModel
 from fastapi import Depends, HTTPException
 from pydantic import Field, model_validator
 from sqlalchemy import select, update
 
+from .acquisition import read_missing_records
 from .analysis_spec import saved_experiment
 from .channel_assignments import apply_channel_assignments, effective_assignments
 from .db import fields, jobs, revisions, uid, workspace_selections, workspaces
@@ -53,8 +55,8 @@ class RegionCohortRequest(RegionModel):
 
 
 def image_identity(info):
-    """Confirmation evidence may evolve; pixels and acquisition identity may not."""
-    return {**info, "channels": [{key: value for key, value in channel.items()
+    """Confirmation evidence, the pixel size and the record read from the file may evolve; pixels may not."""
+    return {**image_content(info), "channels": [{key: value for key, value in channel.items()
                                   if key not in ("identity_source", "identity_confirmed")}
                                  for channel in info["channels"]]}
 
@@ -83,6 +85,7 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, result
     @api.post("/v1/workspaces/{wid}/region-cohorts", status_code=202)
     def assemble(wid: str, body: RegionCohortRequest, who: Owner):
         workspace(wid, who)
+        read_missing_records(store, wid)
         registered = {row["id"]: row for row in store.rows(fields, workspace_id=wid)}
         ids = {source.field_id for source in body.sources}
         adoption = body.workspace_selection.model_dump(mode="json") if body.workspace_selection else None
@@ -154,7 +157,9 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, result
                          "mask_sha256": mask["mask_sha256"], "report_sha256": sha256(root / "measurements.json"),
                          "provenance_sha256": sha256(root / "provenance.json")}
             source_records[saved["id"]] = saved
-            snapshot[fid] = {**deepcopy(original), "metadata": body.metadata[fid].model_dump(mode="json")}
+            # The statistics use the field's current pixel size and acquisition record (genellect/cytellect#337).
+            snapshot[fid] = {**deepcopy(original), "image_info": current_annotations(original["image_info"], registered[fid]["image_info"]),
+                             "metadata": body.metadata[fid].model_dump(mode="json")}
             exclusions.extend(item for item in config.get("exclusions", []) if item["field_id"] == fid)
             if fid in config.get("backgrounds", {}):
                 backgrounds[fid] = deepcopy(config["backgrounds"][fid])

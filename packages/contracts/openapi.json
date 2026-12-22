@@ -1532,11 +1532,49 @@
         }
       }
     },
+    "/v1/workspaces/{wid}/acquisition": {
+      "get": {
+        "summary": "Acquisition",
+        "description": "What the workspace's files record, compared by the shared implementation the statistics use: the settings of\nevery channel together and of each channel, the pixel sizes, and each field's acquisition date.",
+        "operationId": "acquisition_v1_workspaces__wid__acquisition_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{wid}/region-fields/{fid}/calibration": {
       "put": {
-        "summary": "Confirm Calibration",
-        "description": "The researcher confirms a field's pixel size (plan \u00a713.14 of fast and intuitive analysis; requirement M-02).\nOnly before the field has any analysis but candidates not yet adopted: a saved result keeps the calibration it was\nmeasured with, so a calibration never changes under one, and a candidate measured without it is measured again\nbefore it can be adopted (IN-05). Areas in \u00b5m\u00b2 follow from it; pixel values and masks are unchanged.",
-        "operationId": "confirm_calibration_v1_workspaces__wid__region_fields__fid__calibration_put",
+        "summary": "Field Calibration",
+        "description": "The researcher corrects one field's pixel size, before or after it is measured (requirement M-02).",
+        "operationId": "field_calibration_v1_workspaces__wid__region_fields__fid__calibration_put",
         "parameters": [
           {
             "name": "wid",
@@ -1562,7 +1600,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CalibrationConfirmation"
+                "$ref": "#/components/schemas/CalibrationEntry"
               }
             }
           }
@@ -1574,6 +1612,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RegionFieldView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/calibration": {
+      "put": {
+        "summary": "Workspace Calibration",
+        "description": "The same correction for several fields at once: all of them change, or none.",
+        "operationId": "workspace_calibration_v1_workspaces__wid__calibration_put",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceCalibration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RegionFieldView"
+                  },
+                  "title": "Response Workspace Calibration V1 Workspaces  Wid  Calibration Put"
                 }
               }
             }
@@ -4148,6 +4240,92 @@
   },
   "components": {
     "schemas": {
+      "AcquisitionRecord": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "const": "acquisition-record/1.0.0",
+            "title": "Version",
+            "default": "acquisition-record/1.0.0"
+          },
+          "acquired_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquired On"
+          },
+          "objective_na": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Objective Na"
+          },
+          "objective_magnification": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Objective Magnification"
+          },
+          "channels": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "$ref": "#/components/schemas/ChannelAcquisition"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "maxProperties": 4,
+            "title": "Channels"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AcquisitionRecord",
+        "description": "What one file records. Every value may be missing; a file without a record has all of them missing."
+      },
+      "AcquisitionRecords": {
+        "properties": {
+          "basis": {
+            "type": "string",
+            "const": "file-records",
+            "title": "Basis"
+          },
+          "version": {
+            "type": "string",
+            "const": "acquisition-record/1.0.0",
+            "title": "Version",
+            "default": "acquisition-record/1.0.0"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "basis"
+        ],
+        "title": "AcquisitionRecords",
+        "description": "The acquisition settings are compared from the records of the files, not stated by the researcher\n(acquisition-record/1.0.0). What was found is in the result's ``acquisition``."
+      },
       "AcquisitionReview": {
         "properties": {
           "confirmed": {
@@ -5049,7 +5227,8 @@
             "type": "string",
             "enum": [
               "1.0.0",
-              "1.1.0"
+              "1.1.0",
+              "1.2.0"
             ],
             "title": "Region Association Version",
             "default": "1.0.0"
@@ -5796,21 +5975,43 @@
             "title": "Pixel Size Y Um"
           },
           "confirmed": {
-            "type": "boolean",
-            "const": true,
+            "anyOf": [
+              {
+                "type": "boolean",
+                "const": true
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Confirmed"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "file",
+                  "entered"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "pixel_size_x_um",
-          "pixel_size_y_um",
-          "confirmed"
+          "pixel_size_y_um"
         ],
-        "title": "Calibration2D"
+        "title": "Calibration2D",
+        "description": "The pixel size areas in \u00b5m\u00b2 use. ``source`` says where it came from: the image file, or the researcher's entry.\nA size saved before the source was recorded (2026-12) carries ``confirmed`` instead and keeps its bytes."
       },
-      "CalibrationConfirmation": {
+      "CalibrationEntry": {
         "properties": {
           "pixel_size_x_um": {
             "type": "number",
@@ -5831,8 +6032,8 @@
           "pixel_size_x_um",
           "pixel_size_y_um"
         ],
-        "title": "CalibrationConfirmation",
-        "description": "The pixel size the researcher confirmed for a registered field (\u00b5m per pixel along X and Y)."
+        "title": "CalibrationEntry",
+        "description": "The pixel size the researcher entered for registered fields (\u00b5m per pixel along X and Y)."
       },
       "CalibrationProposal": {
         "properties": {
@@ -5860,7 +6061,7 @@
           "pixel_size_y_um"
         ],
         "title": "CalibrationProposal",
-        "description": "A pixel size recorded in the file (OME PhysicalSizeX/Y), not yet confirmed by the researcher. It never enters a\nmeasurement: areas stay in pixels until the researcher confirms it, which sets the field's Calibration2D."
+        "description": "The pixel size the file records (OME PhysicalSizeX/Y). It is the field's Calibration2D (source ``file``) unless\nthe researcher enters another; it is kept so that the file's own value stays known."
       },
       "CellDefinitionDraft": {
         "properties": {
@@ -6000,6 +6201,62 @@
         "additionalProperties": false,
         "type": "object",
         "title": "CellposeDetectorSpec"
+      },
+      "ChannelAcquisition": {
+        "properties": {
+          "exposure_ms": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposure Ms"
+          },
+          "gain": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gain"
+          },
+          "binning": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binning"
+          },
+          "detector": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detector"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChannelAcquisition"
       },
       "ChannelAssignment": {
         "properties": {
@@ -9147,6 +9404,22 @@
             "type": "boolean",
             "title": "Acquisition Confirmed",
             "default": false
+          },
+          "run_preparation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "separate",
+                  "shared",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Preparation"
           },
           "fields": {
             "patternProperties": {
@@ -14481,6 +14754,74 @@
         "type": "object",
         "title": "Recipe"
       },
+      "RecordedDesign": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "paired"
+            ],
+            "title": "Kind"
+          },
+          "confirmed": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "const": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed"
+          },
+          "runs": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "separate",
+                  "shared",
+                  "unknown",
+                  "not_stated"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runs"
+          },
+          "unit_definition": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Unit Definition"
+          },
+          "pairing_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairing Basis"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "unit_definition"
+        ],
+        "title": "RecordedDesign",
+        "description": "A comparison design of request 2.1.0: it says how the runs were prepared and attests nothing else. ``confirmed``\nbelongs to the earlier requests, whose saved bytes it keeps."
+      },
       "RegionAnalysisRequest": {
         "properties": {
           "field_ids": {
@@ -14645,7 +14986,8 @@
             "type": "string",
             "enum": [
               "1.0.0",
-              "1.1.0"
+              "1.1.0",
+              "1.2.0"
             ],
             "title": "Version"
           },
@@ -14656,7 +14998,7 @@
             "$ref": "#/components/schemas/RegionSelection"
           },
           "design": {
-            "$ref": "#/components/schemas/ComparisonDesign"
+            "$ref": "#/components/schemas/RecordedDesign"
           },
           "conditions": {
             "items": {
@@ -14670,18 +15012,42 @@
             "title": "Conditions"
           },
           "acquisition_review": {
-            "$ref": "#/components/schemas/AcquisitionReview"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AcquisitionReview"
+              },
+              {
+                "$ref": "#/components/schemas/AcquisitionRecords"
+              }
+            ],
+            "title": "Acquisition Review",
+            "discriminator": {
+              "propertyName": "basis",
+              "mapping": {
+                "calibrated-area": "#/components/schemas/AcquisitionReview",
+                "file-records": "#/components/schemas/AcquisitionRecords",
+                "same-settings": "#/components/schemas/AcquisitionReview"
+              }
+            }
           },
           "missingness_confirmed": {
-            "type": "boolean",
-            "const": true,
+            "anyOf": [
+              {
+                "type": "boolean",
+                "const": true
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Missingness Confirmed"
           },
           "method": {
             "type": "string",
             "enum": [
               "pearson",
-              "spearman"
+              "spearman",
+              "none"
             ],
             "title": "Method"
           },
@@ -14725,7 +15091,6 @@
           "design",
           "conditions",
           "acquisition_review",
-          "missingness_confirmed",
           "method"
         ],
         "title": "RegionAssociationRequest"
@@ -15148,7 +15513,10 @@
           },
           "version": {
             "type": "string",
-            "const": "2.0.0",
+            "enum": [
+              "2.0.0",
+              "2.1.0"
+            ],
             "title": "Version"
           },
           "selection": {
@@ -15169,7 +15537,7 @@
             "title": "Selection"
           },
           "design": {
-            "$ref": "#/components/schemas/ComparisonDesign"
+            "$ref": "#/components/schemas/RecordedDesign"
           },
           "conditions": {
             "items": {
@@ -15186,11 +15554,34 @@
             "$ref": "#/components/schemas/ComparisonFamily"
           },
           "acquisition_review": {
-            "$ref": "#/components/schemas/AcquisitionReview"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AcquisitionReview"
+              },
+              {
+                "$ref": "#/components/schemas/AcquisitionRecords"
+              }
+            ],
+            "title": "Acquisition Review",
+            "discriminator": {
+              "propertyName": "basis",
+              "mapping": {
+                "calibrated-area": "#/components/schemas/AcquisitionReview",
+                "file-records": "#/components/schemas/AcquisitionRecords",
+                "same-settings": "#/components/schemas/AcquisitionReview"
+              }
+            }
           },
           "missingness_confirmed": {
-            "type": "boolean",
-            "const": true,
+            "anyOf": [
+              {
+                "type": "boolean",
+                "const": true
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Missingness Confirmed"
           },
           "aggregation": {
@@ -15257,7 +15648,6 @@
           "conditions",
           "comparison_family",
           "acquisition_review",
-          "missingness_confirmed",
           "test"
         ],
         "title": "RegionComparisonRequestV2"
@@ -16002,6 +16392,31 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CalibrationProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "calibration_history": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Calibration2D"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Calibration History"
+          },
+          "acquisition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AcquisitionRecord"
               },
               {
                 "type": "null"
@@ -19781,6 +20196,23 @@
             "title": "Independent Units Confirmed",
             "default": false
           },
+          "runs": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "separate",
+                  "shared",
+                  "unknown",
+                  "not_stated"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runs"
+          },
           "plot": {
             "$ref": "#/components/schemas/PlotSpec"
           },
@@ -19902,6 +20334,22 @@
             "type": "boolean",
             "title": "Acquisition Confirmed",
             "default": false
+          },
+          "run_preparation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "separate",
+                  "shared",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Preparation"
           },
           "factors": {
             "items": {
@@ -20428,6 +20876,41 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WorkspaceCalibration": {
+        "properties": {
+          "pixel_size_x_um": {
+            "type": "number",
+            "exclusiveMaximum": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Pixel Size X Um"
+          },
+          "pixel_size_y_um": {
+            "type": "number",
+            "exclusiveMaximum": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Pixel Size Y Um"
+          },
+          "field_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 100,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Field Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pixel_size_x_um",
+          "pixel_size_y_um",
+          "field_ids"
+        ],
+        "title": "WorkspaceCalibration"
       },
       "WorkspaceInput": {
         "properties": {

@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 
 from .figure_style import p_stars, p_text, signed
+from .untested import untested_reason
 
 EXPLORATORY_WARNING = "channel_gate_exploratory_threshold_without_negative_control"
 
@@ -134,7 +135,7 @@ def comparison_annotations(result, order, mode: str = "value") -> Annotations:
                 notes.legend.append(sentence or text)
         # Why nothing was tested (the summary's basis line states the same reason, NT-01).
         why = ("the positivity threshold was not set from a negative control"
-               if EXPLORATORY_WARNING in (result.get("warnings") or []) else "the independence of the runs was not confirmed")
+               if EXPLORATORY_WARNING in (result.get("warnings") or []) else untested_reason(result))
         notes.legend.append(f"No hypothesis test or confidence interval was calculated because {why}.")
         return notes
     rows = result.get("comparisons") or []

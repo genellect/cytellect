@@ -4,10 +4,9 @@ const NUCLEAR = "#3f86ff";
 /** One colour per other stain, in channel order. */
 const STAINS = ["#ff4fb3", "#4fd36a", "#ffc23d", "#3fd9e6"];
 
-/** The nuclear stain as the image shows it: the confirmed one, else the one the card proposes (display only), so the
- * confirmation leaves the colours as they are (#326 U07). */
-const shownNuclear = (field: Pick<ReviewField, "channels" | "nuclearChannelId" | "proposedNuclearId">) =>
-  field.nuclearChannelId ?? field.channels.find(channel => channel.role === "nuclear")?.id ?? field.proposedNuclearId;
+/** The nuclear stain as the image shows it. */
+const shownNuclear = (field: Pick<ReviewField, "channels" | "nuclearChannelId">) =>
+  field.nuclearChannelId ?? field.channels.find(channel => channel.role === "nuclear")?.id;
 
 /**
  * The colour merge (重ねて表示) of a field's grayscale previews, display only: the nuclear stain of the adopted
@@ -15,7 +14,7 @@ const shownNuclear = (field: Pick<ReviewField, "channels" | "nuclearChannelId" |
  * channel position, so assigning the nuclear stain does not recolour the others.
  * A channel assigned 「使用しない」 and a preview not yet loaded are left out; measurements never use these colours.
  */
-export function compositeLayers(field: Pick<ReviewField, "channels" | "previews" | "nuclearChannelId" | "proposedNuclearId">, only?: readonly string[] | null): Array<{channel: string; src: string; color: string}> {
+export function compositeLayers(field: Pick<ReviewField, "channels" | "previews" | "nuclearChannelId">, only?: readonly string[] | null): Array<{channel: string; src: string; color: string}> {
   const nuclear = shownNuclear(field);
   const all = field.channels.map((channel, index) => ({channel, index})).filter(({channel}) => channel.role !== "unused" && field.previews[channel.id])
     .map(({channel, index}) => ({channel: channel.id, src: field.previews[channel.id], color: channel.id === nuclear ? NUCLEAR : STAINS[index % STAINS.length]}));
@@ -32,7 +31,7 @@ export function compositeLayers(field: Pick<ReviewField, "channels" | "previews"
  * stain only. Without a requested measure: the nuclear stain and the first other stain in use (null with fewer than two).
  * Roles and measurements are not changed.
  */
-export function overlayChannels(field: Pick<ReviewField, "channels" | "nuclearChannelId" | "proposedNuclearId">, request: {metric: string; region_set_id: string; channel_id: string | null} | null | undefined, nucleolarMarker?: string | null): string[] | null {
+export function overlayChannels(field: Pick<ReviewField, "channels" | "nuclearChannelId">, request: {metric: string; region_set_id: string; channel_id: string | null} | null | undefined, nucleolarMarker?: string | null): string[] | null {
   const nuclear = shownNuclear(field);
   // Without a requested measure (#326 U07): the nuclear stain and one other stain, the first in channel order that is not
   // set aside, not every stain (three or more stains brightened the background); 重ねる染色 adds the others.

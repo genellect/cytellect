@@ -49,6 +49,7 @@ async function nucleolarWorkspace(context:BrowserContext,page:Page){
     if(path.endsWith("/region-fields"))return json(fields);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"},{channel_id:"c2",stain:"NPM1",role:"measure"}],global_field_ids:fieldIds,groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if(path.endsWith("/analysis-spec")){if(method==="PUT"){spec={version:spec.version+1,spec:body.spec};}return json(spec);}
     if(path.endsWith("/selection")){if(method==="POST"){selection={...body,version:selection.version+1};}return json(selection);}
     if(path.endsWith("/revisions"))return json(revisions);
@@ -91,27 +92,10 @@ test("unresolved nucleoli stay as missing without a confirmation of their own, c
   await side.getByRole("combobox",{name:"指標",exact:true}).selectOption("area_px");
   const panel=page.getByRole("region",{name:"測定結果の統計解析"});
   await page.waitForLoadState("networkidle");
-  // Two declared groups are compared (decision 15). 統計 has no confirmation: without the acquisition statement of 実験
-  // nothing is calculated, and the result's place names that one item.
+  // Two declared groups are compared (decision 15), and nothing is confirmed first (genellect/cytellect#337).
   await expect(panel.getByRole("combobox",{name:"解析",exact:true})).toHaveValue("comparison");
-  const remaining=panel.getByRole("button",{name:"実験：撮影条件 未確認",exact:true});
-  await expect(remaining).toBeVisible();
   await expect(panel.getByRole("checkbox",{name:/確認済み|欠測として残して計算する/})).toHaveCount(0);
   await expect(panel.getByRole("region",{name:"核小体を確定できない核"})).toHaveCount(0);
-  await expect(panel.getByRole("button",{name:"計算",exact:true})).toHaveCount(0);
-  expect(fixture.posted).toEqual([]);
-  expect(fixture.review()).toBeNull();
-  // The line opens 実験, where the statement is declared next to independence and shown as a status mark.
-  await remaining.click();
-  const setup=page.getByRole("region",{name:"実験デザイン"});
-  const status=setup.getByRole("list",{name:"実験デザインの状態"});
-  await expect(status.getByRole("listitem").filter({hasText:/^撮影条件：/})).toHaveText("撮影条件：未確認");
-  await expect(status.getByRole("listitem").filter({hasText:/^撮影条件：/}).getByRole("img",{name:"要確認"})).toBeVisible();
-  await setup.getByLabel("群の間で撮影・画素条件を比べられる",{exact:true}).check();
-  await expect.poll(()=>fixture.design()?.acquisition_confirmed).toBe(true);
-  await expect(status.getByRole("listitem").filter({hasText:/^撮影条件：/})).toHaveText("撮影条件：確認済み");
-  await expect(status.getByRole("listitem").filter({hasText:/^撮影条件：/}).getByRole("img",{name:"完了"})).toBeVisible();
-  await setup.getByRole("button",{name:"統計で比べる →",exact:true}).click();
   // Chosen, the comparison is calculated at once (D-5), and with the independence declared in 実験 the declared design
   // determines the test: one request, tested (#317 A5). The cohort names the policy and the review sends the ledger's
   // own per-field list, never a list typed or ticked in 統計.
@@ -119,7 +103,8 @@ test("unresolved nucleoli stay as missing without a confirmation of their own, c
   expect(fixture.cohort()).toMatchObject({compartment_missing:"unresolved-as-missing/1.0.0"});
   expect(fixture.review()).toEqual({accept_invalidated_fields:[],compartment_missing:{policy:"unresolved-as-missing/1.0.0",confirmed:{f1:{no_candidate:1}}}});
   await expect.poll(()=>fixture.posted.length).toBe(1);
-  expect(fixture.posted[0]).toMatchObject({test:"paired-t",design:{kind:"paired",confirmed:true},acquisition_review:{confirmed:true,basis:"same-settings",spatial_sampling_confirmed:true},missingness_confirmed:true});
+  // One run of each group cannot be tested, also when the runs were prepared separately: it is described.
+  expect(fixture.posted[0]).toMatchObject({test:"none",design:{kind:"paired",runs:"separate"},acquisition_review:{basis:"file-records"}});
   // Beside the result: all missing over all nuclei, in the basis line of a comparison (RS-07), and the
   // within-run warning; the same card lists every group and unit.
   const summary=page.getByRole("region",{name:"結果のまとめ"}).or(page.getByRole("region",{name:"測定結果の統計解析"})).first();
@@ -128,7 +113,7 @@ test("unresolved nucleoli stay as missing without a confirmation of their own, c
   const shown=page.getByRole("group",{name:"核小体を確定できない核の内訳"});
   await expect(shown.getByRole("row").filter({hasText:"unit-0"})).toContainText("1 / 3（33.3%）");
   await expect(shown.getByRole("row").filter({hasText:"unit-1"})).toContainText("0 / 2（0%）");
-  // No second request: the test was the first and only calculation.
+  // No second request.
   expect(fixture.posted).toHaveLength(1);
   expect(fixture.unexpected).toEqual([]);
 });

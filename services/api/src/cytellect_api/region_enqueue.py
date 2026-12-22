@@ -12,7 +12,7 @@ from cytellect_analysis.region_contracts import (
     region_request_config,
     validate_nuclear_role_evidence,
 )
-from cytellect_analysis.region_metadata import channel_pixel_identity
+from cytellect_analysis.region_metadata import channel_pixel_identity, image_content
 from fastapi import HTTPException
 from sqlalchemy import select, update
 
@@ -73,7 +73,7 @@ def validate_region_request(store, body, selected, reused_masks=()):
                     or source["config"]["recipe"].get("defining_channel_id") != body.recipe.nuclear_channel_id):
                 raise HTTPException(422, "compartment_nuclear_source_invalid")
             original = source["config"].get("field_snapshot", {}).get(f["id"])
-            if original is None or original["image_info"] != f["image_info"]:
+            if original is None or image_content(original["image_info"]) != image_content(f["image_info"]):
                 raise HTTPException(422, "compartment_source_image_mismatch")
             report = read_json(store.safe_path(source["result_dir"], "measurements.json"))
             if f["id"] not in report.get("field_tables", {}) or f["id"] not in report.get("field_masks", {}):

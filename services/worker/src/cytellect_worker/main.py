@@ -273,7 +273,7 @@ def run_statistics(store, job, output):
         return run_descriptive(store, job, output)
     if (job["payload"].get("mode") == "region-association"
             or (job["payload"].get("mode") == "region-experimental-unit"
-                and job["payload"].get("version") == "2.0.0")):
+                and job["payload"].get("version") in ("2.0.0", "2.1.0"))):
         from .common_statistics import run_common_statistics
 
         return run_common_statistics(store, job, output)

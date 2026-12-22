@@ -19,8 +19,6 @@ describe("per-field progress of a run (#284 W8)", () => {
     const nuclei = (...states: Array<Step["state"]>) => states.map((state, index) => step(`f${index}`, "nuclei", state, state === "running" ? {started: 100} : {}));
     expect(progressLine({state: "queued", steps: nuclei("queued", "queued")}, labels, targets)).toBe("核の検出を開始中 · 0/2 視野");
     expect(progressLine({state: "running", steps: nuclei("succeeded", "running", "queued")}, labels, targets, 104)).toBe("核を検出中 · 1/3 視野 · 4 秒");
-    // After the confirmation the outlines found stay, and are measured again.
-    expect(progressLine({state: "queued", steps: nuclei("queued", "queued")}, labels, targets, 104, true)).toBe("核を再測定中 · 0/2 視野");
     expect(progressLine({state: "failed", steps: nuclei("succeeded", "failed")}, labels, targets)).toBe("核 · 1/2 視野 · 失敗：1 視野");
   });
   it("shows candidates to review, saved fields, reused steps and failures with their dependants", () => {

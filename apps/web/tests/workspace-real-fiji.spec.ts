@@ -52,10 +52,11 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
   const uploaded = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/region-fields") && response.request().method() === "POST");
   await page.getByTestId("file-input").setInputFiles(bytes.map((buffer, index) => ({name: `a9_c${index + 1}.tif`, mimeType: "image/tiff", buffer})));
   await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
-  // One screen: the experiment view suggests its only run and group, applied by the researcher (#284 W5, W6).
+  // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
-  await page.getByRole("region",{name:"群・実験回が未割り当ての視野"}).getByRole("button",{name:"案を適用",exact:true}).click();
+  // Its only run and group take the images added in this session, without a step of their own (#337).
+  await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
   const upload = await uploaded; expect(upload.status()).toBe(201); const field = await upload.json();
   expect(field.image_info.channels.map((value: {stain: string | null}) => value.stain)).toEqual([null, null]);
@@ -65,7 +66,7 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
   await method.getByRole("combobox", {name:"核染色",exact: true}).selectOption("c2");
   // Choosing the defining channel starts a real candidate run. Measurement adopts
   // that completed run instead of replacing the candidate with another detector.
-  await expect(page.getByRole("button", {name: "候補を採用", exact: true})).toBeEnabled({timeout: 240000});
+  await expect(page.getByRole("button", {name: "この輪郭を使う", exact: true})).toBeEnabled({timeout: 240000});
   // 測定 may wait for the detection after registration (U03) to end before it adopts.
   const accepted = page.waitForResponse(response => /\/runs\/[^/]+\/accept$/.test(new URL(response.url()).pathname) && response.request().method() === "POST", {timeout: 240000});
   await page.getByRole("button", {name: "測定", exact: true}).click();

@@ -14,8 +14,23 @@ def channel_pixel_identity(channel: dict) -> dict:
     return {key: value for key, value in channel.items() if key not in CHANNEL_ANNOTATIONS}
 
 
+# What is known about the pixels, not the pixels themselves: a corrected pixel size or a record read later from the same
+# file describes the same image, so masks and measurements of it stay usable.
+IMAGE_ANNOTATIONS = frozenset({"calibration", "calibration_proposal", "calibration_history", "acquisition"})
+
+
+def image_content(info: dict) -> dict:
+    """An image record without its pixel size and acquisition record."""
+    return {key: value for key, value in info.items() if key not in IMAGE_ANNOTATIONS}
+
+
+def current_annotations(saved: dict, current: dict) -> dict:
+    """A saved image record with the field's current pixel size and acquisition record."""
+    return {**image_content(saved), **{key: deepcopy(value) for key, value in current.items() if key in IMAGE_ANNOTATIONS}}
+
+
 def image_pixel_identity(info: dict) -> dict:
-    value = deepcopy(info)
+    value = deepcopy(image_content(info))
     value["channels"] = [channel_pixel_identity(channel) for channel in value.get("channels", [])]
     return value
 
@@ -62,7 +77,7 @@ def validate_region_reuse(parent, config: dict, recipe: dict, *, verified_depend
                 or any(not isinstance(channels, list) or not all(isinstance(channel, dict) for channel in channels)
                        for channels in annotations["fields"].values())):
             raise ValueError("region_metadata_source_mismatch")
-    # The pixel size the researcher confirmed after the outlines were detected (IN-05): only from none to a confirmed one.
+    # The field's pixel size at the time of a new measurement on saved outlines: from the file, or corrected since (M-02).
     calibrations = config.get("calibration_edit")
     if calibrations is not None and (
             not isinstance(calibrations, dict) or calibrations.get("version") != "1.0.0"
@@ -79,10 +94,8 @@ def validate_region_reuse(parent, config: dict, recipe: dict, *, verified_depend
                 raise ValueError("region_parent_definition_changed")
             expected["image_info"] = revised
         if calibrations is not None and fid in calibrations["fields"]:
-            if expected["image_info"].get("calibration") is not None:
-                raise ValueError("region_parent_definition_changed")
-            confirmed_size = Calibration2D.model_validate(calibrations["fields"][fid]).model_dump(mode="json")
-            expected = {**expected, "image_info": {**expected["image_info"], "calibration": confirmed_size}}
+            size = Calibration2D.model_validate(calibrations["fields"][fid]).model_dump(mode="json")
+            expected = {**expected, "image_info": {**expected["image_info"], "calibration": size}}
         if config.get("confirmed_channel_ids"):
             if config.get("measurement") is not None:
                 raise ValueError("region_parent_definition_changed")

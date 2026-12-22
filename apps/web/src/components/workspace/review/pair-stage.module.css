@@ -40,6 +40,11 @@
 }
 
 .tableViews{display:flex;gap:4px;padding:0}.tableViews button{font-size:13px;border:0;background:none;padding:2px 9px;min-height:24px;border-radius:12px}.tableViews button[aria-pressed=true]{color:#1e58ad;background:#e8f0fc}.paneTable tr[data-excluded=true] td{color:#8a919c}.paneTable>p{margin:6px 8px;font-size:13px}
+
+/* The control group is named or chosen in the panes' own headers (genellect/cytellect#337). */
+.pair .control{flex:none;font-size:13px;line-height:20px;min-height:24px;padding:1px 9px;border:1px solid #cdd3dc;border-radius:11px;background:#fff;color:#3b4656;cursor:pointer}.pair .control[aria-pressed=true]{background:#e8f0fc;border-color:#b9cdf0;color:#1757b6;cursor:default;opacity:1}
+/* Below its image a table keeps its heading, views and summary on one line, so its rows keep their room. */
+@media(min-width:621px){.pair[data-compact][data-placement=below] .paneTable{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;column-gap:12px}.pair[data-compact][data-placement=below] .paneTable>table,.pair[data-compact][data-placement=below] .paneTable>p{grid-column:1/-1}.pair[data-compact][data-placement=below] .paneTable>:first-child{padding:4px 0 4px 10px}.pair[data-compact][data-placement=below] .paneTable>:nth-child(2):not(table){align-self:center;margin:0;padding-right:10px}}
 /* The short next step sits on the heading's line; the table's views follow below both. */
 .paneTable:has([data-short]) .tableViews{order:1}
 .paneTable [data-short] button{padding-inline:6px}.paneTable>div:has([data-short]){gap:2px 4px}

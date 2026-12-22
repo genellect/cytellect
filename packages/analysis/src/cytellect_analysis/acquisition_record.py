@@ -1,0 +1,191 @@
+"""Acquisition records read from the image files, and their comparison (acquisition-record/1.0.0).
+
+The settings a microscope wrote into an OME file (exposure, gain and binning per channel, the objective, the detector
+and the acquisition date) are read as they are written. Reading a record is not an inference: a value the file does not
+hold stays missing and is never filled in, and dates never decide whether runs are independent (E-05).
+
+The comparison answers one question for the fields a result uses: do their files record the same settings? It never says
+the images are comparable. See docs/methods.md, "Acquisition records 1.0.0".
+"""
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Iterable, Mapping
+from typing import Annotated, Any, Literal
+
+from pydantic import Field, FiniteFloat
+
+from .regions import Id, RegionModel
+
+VERSION: Literal["acquisition-record/1.0.0"] = "acquisition-record/1.0.0"
+# Settings written by a camera vary in their last digits (999.99 ms for 1 s): values within 1 % are the same setting.
+SETTING_TOLERANCE = 0.01
+PIXEL_SIZE_TOLERANCE = 0.001
+
+Text = Annotated[str, Field(min_length=1, max_length=80)]
+IsoDate = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
+State = Literal["same", "different", "partial", "absent"]
+
+
+class ChannelAcquisition(RegionModel):
+    exposure_ms: Annotated[FiniteFloat, Field(gt=0)] | None = None
+    gain: FiniteFloat | None = None
+    binning: Text | None = None
+    detector: Text | None = None
+
+
+class AcquisitionRecord(RegionModel):
+    """What one file records. Every value may be missing; a file without a record has all of them missing."""
+    version: Literal["acquisition-record/1.0.0"] = VERSION
+    # The date as the file writes it, without a time zone conversion.
+    acquired_on: IsoDate | None = None
+    objective_na: Annotated[FiniteFloat, Field(gt=0)] | None = None
+    objective_magnification: Annotated[FiniteFloat, Field(gt=0)] | None = None
+    channels: Annotated[dict[Id, ChannelAcquisition], Field(max_length=4)] = Field(default_factory=dict)
+
+
+CHANNEL_ITEMS = ("exposure_ms", "gain", "binning", "detector")
+FIELD_ITEMS = ("objective_na", "objective_magnification")
+_MS = {"s": 1e3, "ms": 1.0, "µs": 1e-3, "\u03bcs": 1e-3, "us": 1e-3, "ns": 1e-6, "min": 6e4}
+
+
+def _name(node) -> str:
+    return node.tag.rsplit("}", 1)[-1]
+
+
+def _number(value: str | None) -> float | None:
+    try:
+        number = float(value) if value is not None else math.nan
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _positive(value: float | None) -> float | None:
+    return value if value is not None and value > 0 else None
+
+
+def _text(value: str | None) -> str | None:
+    text = " ".join(value.split()) if value else ""
+    return text[:80] or None
+
+
+def record_from_ome(root, channel_ids: list[str]) -> AcquisitionRecord:
+    """The record of a one-image OME document (already parsed); ``channel_ids`` in the file's channel order."""
+    images = [node for node in root if _name(node) == "Image"]
+    if len(images) != 1:
+        return AcquisitionRecord()
+    image = images[0]
+    detectors: dict[str, str | None] = {}
+    objectives: dict[str, Any] = {}
+    for instrument in (node for node in root if _name(node) == "Instrument"):
+        for part in instrument:
+            if _name(part) == "Detector" and part.get("ID"):
+                detectors[part.get("ID")] = _text(part.get("Model"))
+            elif _name(part) == "Objective" and part.get("ID"):
+                objectives[part.get("ID")] = part
+    acquired, objective, pixels = None, None, None
+    for node in image:
+        if _name(node) in ("AcquisitionDate", "AcquiredDate"):
+            # The calendar date the file writes; an incomplete or impossible one is not a date.
+            found = re.match(r"^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?:$|T)", (node.text or "").strip())
+            acquired = "-".join(found.groups()) if found else None
+        elif _name(node) in ("ObjectiveSettings", "ObjectiveRef"):
+            objective = objectives.get(node.get("ID"))
+        elif _name(node) == "Pixels":
+            pixels = node
+    channels: dict[str, dict[str, Any]] = {cid: {} for cid in channel_ids}
+    if pixels is not None:
+        for cid, node in zip(channel_ids, (n for n in pixels if _name(n) == "Channel"), strict=False):
+            for setting in (n for n in node if _name(n) in ("DetectorSettings", "DetectorRef")):
+                channels[cid].update(gain=_number(setting.get("Gain")), binning=_text(setting.get("Binning")),
+                                     detector=detectors.get(setting.get("ID") or ""))
+        exposures: dict[int, set[float]] = {}
+        for plane in (n for n in pixels if _name(n) == "Plane"):
+            index, exposure = _number(plane.get("TheC")), _positive(_number(plane.get("ExposureTime")))
+            unit = _MS.get(plane.get("ExposureTimeUnit") or "s")
+            if index is not None and exposure is not None and unit is not None:
+                exposures.setdefault(int(index), set()).add(exposure * unit)
+        for index, values in exposures.items():
+            # One plane per channel is registered; differing exposures of one channel name no single setting.
+            if 0 <= index < len(channel_ids) and len(values) == 1:
+                channels[channel_ids[index]]["exposure_ms"] = next(iter(values))
+    return AcquisitionRecord(
+        acquired_on=acquired,
+        objective_na=_positive(_number(objective.get("LensNA"))) if objective is not None else None,
+        objective_magnification=_positive(_number(objective.get("NominalMagnification"))) if objective is not None else None,
+        channels={cid: ChannelAcquisition.model_validate(value) for cid, value in channels.items()})
+
+
+def record_of(image_info: Mapping[str, Any]) -> dict[str, Any]:
+    value = image_info.get("acquisition")
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _groups(values: Mapping[str, Any], tolerance: float) -> list[tuple[Any, list[str]]]:
+    """Field IDs by equal value; numbers within the tolerance of a group's first (smallest) value are equal."""
+    groups: list[tuple[Any, list[str]]] = []
+    numeric = all(isinstance(value, (int, float)) for value in values.values())
+    for fid, value in sorted(values.items(), key=lambda item: (item[1] if numeric else str(item[1]), item[0])):
+        for known, members in groups:
+            if known == value or numeric and abs(value - known) <= tolerance * max(abs(value), abs(known)):
+                members.append(fid)
+                break
+        else:
+            groups.append((value, [fid]))
+    return groups
+
+
+def compare_settings(infos: Mapping[str, Mapping[str, Any]], channel_ids: Iterable[str]) -> dict[str, Any]:
+    """Compare the recorded settings of the fields for these channels.
+
+    ``different``: at least one recorded setting differs, also when other fields record none.
+    ``absent``: no field records a setting. ``same``: every field records the exposure of every channel, and no
+    recorded setting differs. ``partial``: anything between. ``recorded_field_ids`` record every exposure asked for.
+    """
+    records = {fid: record_of(info) for fid, info in infos.items()}
+    channels = sorted(set(channel_ids))
+    items: list[tuple[str, str | None, dict[str, Any]]] = []
+    for name in FIELD_ITEMS:
+        items.append((name, None, {fid: record.get(name) for fid, record in records.items()}))
+    for cid in channels:
+        for name in CHANNEL_ITEMS:
+            items.append((name, cid, {fid: ((record.get("channels") or {}).get(cid) or {}).get(name)
+                                      for fid, record in records.items()}))
+    differences, complete, anything = [], set(records), False
+    for name, channel, values in items:
+        known = {fid: value for fid, value in values.items() if value is not None}
+        anything = anything or bool(known)
+        if name == "exposure_ms":
+            complete &= set(known)
+        groups = _groups(known, SETTING_TOLERANCE)
+        if len(groups) > 1:
+            differences.append({"item": name, "channel_id": channel,
+                                "values": [{"value": value, "field_ids": sorted(members)} for value, members in groups]})
+    state: State = ("different" if differences else "absent" if not anything or not records
+                    else "same" if channels and complete == set(records) else "partial")
+    return {"version": VERSION, "state": state, "channel_ids": channels, "field_count": len(records),
+            "recorded_field_ids": sorted(complete) if channels else [], "differences": differences}
+
+
+def pixel_sizes(infos: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """``same``, ``different``, ``partial`` (some fields have none) or ``absent``, with the sizes in µm."""
+    known = {fid: (value["pixel_size_x_um"], value["pixel_size_y_um"]) for fid, info in infos.items()
+             if isinstance(value := info.get("calibration"), Mapping)}
+    axes = [_groups({fid: value[axis] for fid, value in known.items()}, PIXEL_SIZE_TOLERANCE) for axis in (0, 1)]
+    state: State = ("absent" if not known else "different" if any(len(groups) > 1 for groups in axes)
+                    else "partial" if len(known) < len(infos) else "same")
+    return {"state": state, "field_count": len(infos), "known_field_ids": sorted(known)}
+
+
+def acquisition_dates(snapshot: Mapping[str, Mapping[str, Any]]) -> dict[str, str | None]:
+    """Each field's acquisition date: the one the researcher entered, else the one its file records."""
+    return {fid: (field.get("metadata") or {}).get("acquisition_date") or record_of(field.get("image_info") or {}).get("acquired_on")
+            for fid, field in snapshot.items()}
+
+
+def dates_disjoint(a: Iterable[str | None], b: Iterable[str | None]) -> bool:
+    """Two groups with known dates share none of them: a difference between them cannot be told from the day's."""
+    first, second = {value for value in a if value}, {value for value in b if value}
+    return bool(first and second) and not first & second

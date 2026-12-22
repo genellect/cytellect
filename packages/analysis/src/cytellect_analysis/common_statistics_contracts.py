@@ -8,11 +8,13 @@ from .descriptive_contracts import CompartmentMissingSummary, RegionSelection, _
 from .experiment_strata import StratumRecord
 from .group_comparison_contracts import ComparisonEstimates, ComparisonSelection
 from .region_comparison_contracts import (
+    AcquisitionRecords,
     AcquisitionReview,
-    ComparisonDesign,
     Condition,
+    RecordedDesign,
     RegionComparisonRequest,
     RegionComparisonResult,
+    recorded_request,
 )
 from .regions import RegionModel
 
@@ -50,9 +52,17 @@ class CommonComparisonPlot(PlotSpec):
     presentation: FigurePresentation | None = Field(default=None, exclude_if=_omit_none)
 
 
+RecordedReview = Annotated[AcquisitionReview | AcquisitionRecords, Field(discriminator="basis")]
+
+
 class RegionComparisonRequestV2(RegionComparisonRequest):
     # Pydantic overrides are intentional version discriminators, not substitutable v1 inputs.
-    version: Literal["2.0.0"]  # type: ignore[assignment]
+    # 2.1.0 (genellect/cytellect#337) compares the files' acquisition records and says how the runs were prepared; it
+    # attests nothing. 2.0.0 keeps the researcher's statements, as saved results and the recorded demo sent them.
+    version: Literal["2.0.0", "2.1.0"]  # type: ignore[assignment]
+    design: RecordedDesign  # type: ignore[assignment]
+    acquisition_review: RecordedReview  # type: ignore[assignment]
+    missingness_confirmed: Literal[True] | None = Field(default=None, exclude_if=_omit_none)  # type: ignore[assignment]
     # Additive, separately versioned observation source; region selections are unchanged.
     selection: ComparisonSelection  # type: ignore[assignment]
     # "none": a descriptive comparison (unit values, per-run differences) without any test,
@@ -73,6 +83,9 @@ class RegionComparisonRequestV2(RegionComparisonRequest):
 
     @model_validator(mode="after")
     def method_matches_design(self):
+        if (self.version == "2.1.0") != (self.acquisition_review.basis == "file-records"):
+            raise ValueError("explicit_confirmation_required")
+        recorded_request(self, self.test != "none")
         if self.estimates is not None and (len(self.conditions) != 2 or len(self.comparison_family.contrasts) != 1):
             raise ValueError("comparison_estimates_single_contrast_required")
         if self.test == "none":
@@ -123,14 +136,16 @@ class AssociationPlot(PlotSpec):
 
 class RegionAssociationRequest(RegionModel):
     mode: Literal["region-association"]
-    version: Literal["1.0.0", "1.1.0"]
+    # 1.2.0: the files' records and the runs' preparation, as comparison request 2.1.0; with a filter or without one.
+    version: Literal["1.0.0", "1.1.0", "1.2.0"]
     x_selection: RegionSelection
     y_selection: RegionSelection
-    design: ComparisonDesign
+    design: RecordedDesign
     conditions: Annotated[list[Condition], Field(min_length=1, max_length=30)]
-    acquisition_review: AcquisitionReview
-    missingness_confirmed: Literal[True]
-    method: Literal["pearson", "spearman"]
+    acquisition_review: RecordedReview
+    missingness_confirmed: Literal[True] | None = Field(default=None, exclude_if=_omit_none)
+    # "none": the scatter of the runs without a coefficient or a test, for runs not known to be independent.
+    method: Literal["pearson", "spearman", "none"]
     scope: Literal["per-condition", "pooled"] = "per-condition"
     pooling_confirmed: StrictBool = False
     aggregation: Literal["field-median_sample-mean_unit-mean-v1"] = "field-median_sample-mean_unit-mean-v1"
@@ -140,12 +155,19 @@ class RegionAssociationRequest(RegionModel):
     @field_validator("missingness_confirmed", mode="before")
     @classmethod
     def genuine_confirmation(cls, value):
+        if value is None:
+            return None
         if type(value) is not bool or value is not True:
             raise ValueError("explicit_confirmation_required")
         return value
 
     @model_validator(mode="after")
     def explicit_association(self):
+        if (self.version == "1.2.0") != (self.acquisition_review.basis == "file-records"):
+            raise ValueError("explicit_confirmation_required")
+        recorded_request(self, self.method != "none")
+        if self.method == "none" and self.version != "1.2.0":
+            raise ValueError("common_statistics_unknown_method")
         if self.version == "1.0.0" and (self.x_selection.gfp_gate is not None or self.y_selection.gfp_gate is not None):
             raise ValueError("gfp_gate_unsupported_request")
         if self.x_selection.gfp_gate != self.y_selection.gfp_gate:
@@ -154,10 +176,10 @@ class RegionAssociationRequest(RegionModel):
             raise ValueError("channel_gate_unsupported_request")
         if self.x_selection.channel_gate != self.y_selection.channel_gate:
             raise ValueError("common_statistics_matched_channel_selection_required")
-        if self.version == "1.1.0" and not any(s.metric.startswith("area_") for s in (self.x_selection, self.y_selection)):
+        if self.version != "1.0.0" and not any(s.metric.startswith("area_") for s in (self.x_selection, self.y_selection)):
             if self.x_selection.metric.endswith("_corrected") != self.y_selection.metric.endswith("_corrected"):
                 raise ValueError("common_statistics_matched_intensity_policy_required")
-        if self.missingness_confirmed is not True or self.design.kind != "independent":
+        if self.design.kind != "independent":
             raise ValueError("common_statistics_independent_association_required")
         if self.x_selection == self.y_selection:
             raise ValueError("common_statistics_distinct_metrics_required")
@@ -168,7 +190,8 @@ class RegionAssociationRequest(RegionModel):
         if len(set(self.conditions)) != len(self.conditions):
             raise ValueError("region_comparison_condition_scope_mismatch")
         if any(not value.strip() or any(ord(char) < 32 for char in value)
-               for value in [*self.conditions, self.design.unit_definition, *self.acquisition_review.field_batches.values()]):
+               for value in [*self.conditions, self.design.unit_definition,
+                             *getattr(self.acquisition_review, "field_batches", {}).values()]):
             raise ValueError("region_comparison_invalid_text")
         if self.plot.group_order and (set(self.plot.group_order) != set(self.conditions)
                                      or len(self.plot.group_order) != len(self.conditions)):
@@ -179,7 +202,7 @@ class RegionAssociationRequest(RegionModel):
 class RegionAssociationResult(RegionModel):
     analysis_kind: Literal["region-association"] = "region-association"
     source_kind: Literal["region-2d"] = "region-2d"
-    region_association_version: Literal["1.0.0", "1.1.0"] = "1.0.0"
+    region_association_version: Literal["1.0.0", "1.1.0", "1.2.0"] = "1.0.0"
     inference_version: str
     revision_id: str
     source_fingerprint: str

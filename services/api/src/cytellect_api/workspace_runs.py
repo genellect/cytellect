@@ -128,26 +128,6 @@ def step_assignments(snapshot, step):
     return with_nuclear(effective_assignments(snapshot, step["field_id"]), step.get("nuclear_channel"))
 
 
-def field_calibration(config, fid):
-    return (config.get("field_snapshot", {}).get(fid) or {}).get("image_info", {}).get("calibration")
-
-
-def analysed_fields(conn, wid):
-    """The fields with an analysis other than unadopted candidates: their calibration no longer changes (M-02)."""
-    candidates, adopted = set(), set()
-    for run in conn.execute(select(workspace_analysis_runs).where(workspace_analysis_runs.c.workspace_id == wid)).mappings():
-        for step in run["steps"]:
-            if run["state"] == "adopted":
-                adopted.add(step["revision_id"])
-            elif step.get("purpose") == "preview":
-                candidates.add(step["revision_id"])
-    for entry in selection_at(conn, wid)["entries"]:
-        adopted |= {entry.get("revision_id"), *entry.get("target_revisions", {}).values()}
-    candidates -= adopted
-    rows = conn.execute(select(revisions.c.id, revisions.c.config).where(revisions.c.workspace_id == wid)).all()
-    return {fid for rid, config in rows if rid not in candidates for fid in (config or {}).get("field_ids", [])}
-
-
 def adopted_for(conn, wid, fid, selection):
     entry: dict[str, Any] = next((value for value in selection["entries"] if value.get("field_id") == fid), {})
     targets = dict(entry.get("target_revisions", {}))
@@ -323,8 +303,9 @@ def advance_workspace_runs(store, settings):
                         # A step of an earlier run is reused when its own request is the same: the recipe (with its
                         # parent revisions), the measurement policy, the backgrounds and the channel assignments are
                         # compared below, and the selection the runs were made from must agree. When only the channel
-                        # assignments or the pixel size were confirmed since (IN-05), the outlines are the same: the
-                        # step then keeps the mask and measures it again under what was confirmed. A step that finished
+                        # assignments changed since (IN-05), the outlines are the same: the step then keeps the mask and
+                        # measures it again under the saved ones. A changed pixel size measures nothing again: the areas in
+                        # µm² are read with the field's current size (genellect/cytellect#337). A step that finished
                         # in a run that later failed or was cancelled is a finished result too. Other
                         # items of the specification (for example the nucleolar settings an AI answer changed) do not
                         # enter this step's request, so its result would be the same (#326, plan §13.14). Adopting a
@@ -356,10 +337,6 @@ def advance_workspace_runs(store, settings):
                                 candidate
                                 and candidate["state"] == "succeeded"
                                 and same_recipe(candidate["config"]["recipe"], request.recipe)
-                                # A saved result's pixel size only goes from none to a confirmed one (M-02): one
-                                # measured under another size is not a source; an earlier one without a size is.
-                                and field_calibration(candidate["config"], step["field_id"])
-                                in (None, source_field["image_info"].get("calibration"))
                             ):
                                 existing = dict(candidate)
                                 break
@@ -381,8 +358,6 @@ def advance_workspace_runs(store, settings):
                                 step["field_id"],
                             )["assignments"]
                             == effective_assignments(run["assignments_snapshot"], step["field_id"])["assignments"]
-                            and field_calibration(existing["config"], step["field_id"])
-                            == source_field["image_info"].get("calibration")
                         ):
                             step.update(
                                 state="reused",
@@ -451,11 +426,13 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
         workspace(wid, who)
         with store.engine.connect() as conn:
             current = analysis_spec_at(conn, wid)
+            assignments = assignments_at(conn, wid)
             # `spec_current`: the run answers the saved specification (same version, or same content apart from
-            # the declaration), so its candidates can be recovered and adopted after a reload.
+            # the declaration) and the stains as they are now, so its candidates can be recovered and adopted after
+            # a reload; accept_run refuses the others.
             return [
-                {**run_view(row, conn), "spec_current": row["spec_version"] == current["version"]
-                 or same_detection_spec(current["spec"], row["spec_snapshot"])}
+                {**run_view(row, conn), "spec_current": assignments == row["assignments_snapshot"]
+                 and (row["spec_version"] == current["version"] or same_detection_spec(current["spec"], row["spec_snapshot"]))}
                 for row in store.rows(workspace_analysis_runs, workspace_id=wid)
             ]
 
@@ -607,11 +584,6 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             current = selection_at(conn, wid)
             if current != run["selection_snapshot"]:
                 raise HTTPException(409, "workspace_selection_changed")
-            for step in run["steps"]:
-                measured = conn.execute(select(revisions.c.config).where(revisions.c.id == step["revision_id"])).scalar_one()
-                info = conn.execute(select(fields.c.image_info).where(fields.c.id == step["field_id"])).scalar_one()
-                if field_calibration(measured, step["field_id"]) != info.get("calibration"):
-                    raise HTTPException(409, "analysis_run_calibration_changed")
             entries = deepcopy(current["entries"])
             for step in run["steps"]:
                 entry = next(value for value in entries if value.get("field_id") == step["field_id"])
