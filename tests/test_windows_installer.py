@@ -649,7 +649,7 @@ Write-Host ('returned ' + ($code.GetType().Name) + ' ' + $code)
       "setup storage: -, cleanup -", "setup phases: install_fiji 3.5 s, check_analysis 61.3 s",
       "setup analysis check 1: failed after 60 s, fiji_timeout"]),
     # Only fixed codes and numbers reach the public log, and a record without the optional parts is still told.
-    ({"phase": "copy_files", "error_code": r"C:\Users\someone\private.tif", "started_utc": "2999-01-01T00:00:00.0000000Z"},
+    ({"phase": "copy_files", "error_code": r"C:\Users\example\private.tif", "started_utc": "2999-01-01T00:00:00.0000000Z"},
      ["setup stopped at copy_files with other", "setup process: exit - after - s, -", "setup storage: -, cleanup -", "setup phases: "]),
     ({"phase": "complete", "error_code": None, "started_utc": "2020-01-01T00:00:00.0000000Z"},
      ["setup record: none of this run (the last one is of an earlier setup)"]),
