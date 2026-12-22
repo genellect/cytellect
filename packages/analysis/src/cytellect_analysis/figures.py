@@ -19,6 +19,7 @@ from matplotlib.text import Text
 from .exports_csv import write_csv
 from .figure_sources import attach_svg_sources, bind_points
 from .figure_style import FONT_FAMILY, register_bundled_fonts
+from .untested import RUNS
 
 # The bundled Liberation Sans (Arial metrics) makes every environment draw the same figure.
 register_bundled_fonts()
@@ -288,19 +289,29 @@ def _validate_text_layout(figure, axes):
             raise ValueError("figure_text_outside_canvas")
 
 
+def _described(result) -> bool:
+    """A comparison whose runs are not known to be separate: its groups are described, never tested."""
+    return result["spec"].get("runs") not in (None, "separate")
+
+
 def _caption(result, note):
+    described = _described(result)
     lines = ["# Figure legend", "", note, "",
              "Aggregation: field median → mean of fields within sample → mean of samples within independent unit.",
+             "Group diamonds show the reported mean." if described else
              "Group diamonds show the reported mean and pointwise 95% confidence interval; these intervals are not multiplicity-adjusted.",
              "The paired-test interval describes paired differences and is reported in comparisons.csv.",
+             f"No test or confidence interval was calculated because {RUNS[result['spec']['runs']]}." if described else
              "All tests are two-sided. Holm correction applies only to the declared comparison family, not to the plotted mean intervals.", ""]
-    if not result["spec"].get("paired"):
+    if described or not result["spec"].get("paired"):
         lines = [line for line in lines if not line.startswith("The paired-test interval")]
     if result["spec"]["plot"]["kind"] == "scatter":
         lines = [line for line in lines if not line.startswith("Group diamonds")]
     for row in result["counts"]:
         lines.append(f"- {row['condition']}: observations={row.get('cells', row.get('observations', 0))}; "
-                     f"fields={row['fields']}; independent units={row['experimental_units']}.")
+                     f"fields={row['fields']}; {'recorded' if described else 'independent'} units={row['experimental_units']}.")
+    for row in result.get("differences", []) if described else []:
+        lines.append(f"- {row['group_a']} − {row['group_b']}: difference of means={row['difference']:.8g}.")
     for row in result["comparisons"]:
         lines.append(f"- {row['group_a']} − {row['group_b']}: {row['method']}; "
                      f"estimate={row['estimate']:.8g}; 95% CI [{row['ci_low']:.8g}, {row['ci_high']:.8g}]; "
@@ -374,6 +385,7 @@ def render_figures(result, output: Path):
                         "A common GFP slope is used by the saved model; group-specific slopes are not inferred."
                         if exploratory else "Observed GFP/outcome association only; no regression or cell-independent confidence band is inferred.")
             else:
+                described = _described(result)
                 identities = sorted({str(r.get("pair") if paired and r.get("pair") else r["experimental_unit"])
                                      for r in result["unit_summary"]})
                 glyphs = {identity: {"color": COLORS[i % len(COLORS)],
@@ -398,6 +410,8 @@ def render_figures(result, output: Path):
                                     yerr=[[max(0, mean["mean"] - mean["ci_low"])],
                                           [max(0, mean["ci_high"] - mean["mean"])]],
                                     fmt="D", markersize=3, color="black", capsize=2, capthick=.6, zorder=4)
+                    elif described:
+                        ax.plot([i + .25], [mean["mean"]], "D", markersize=3, color="black", zorder=4)
                 if paired:
                     if ("pair" not in units or units.pair.isna().any()
                             or units.duplicated(["condition", "pair"]).any()):
@@ -413,15 +427,17 @@ def render_figures(result, output: Path):
                     ticks.append(textwrap.fill(group, width=16) + f"\nn = {count['experimental_units']}")
                 ax.set_xticks(range(len(order)), ticks)
                 ax.set_xlim(-.6, len(order) - .4)
-                ax.set_xlabel(plot["x_label"] or ("条件（n：独立した実験回）" if ja else "Condition (n: independent units)"))
-                labels = (["観測値", "視野中央値", "独立単位", "平均・95% CI"] if ja else
-                          ["Observation", "Field median", "Independent unit", "Mean, 95% CI"])
+                ax.set_xlabel(plot["x_label"] or (
+                    ("条件（n：記録した実験回）" if ja else "Condition (n: recorded runs)") if described else
+                    ("条件（n：独立した実験回）" if ja else "Condition (n: independent units)")))
+                labels = ((["観測値", "視野中央値", "実験回", "平均"] if described else ["観測値", "視野中央値", "独立単位", "平均・95% CI"])
+                          if ja else ["Observation", "Field median", *(["Run", "Mean"] if described else ["Independent unit", "Mean, 95% CI"])])
                 fig.legend(handles=[Line2D([], [], marker=marker, linestyle="", color="#555555", label=label,
                                           markersize=marker_size, markerfacecolor="none" if marker == "s" else "#555555") for marker, marker_size, label in
                                    zip([".", "s", "o", "D"], [3, 3, 4, 3], labels, strict=True)],
                           loc="outside upper center", frameon=False, ncols=2, columnspacing=.8, handletextpad=.4)
                 note = ("Diamonds are GFP/date-adjusted means; observation and unit points are unadjusted. "
-                        if spec["mode"] == "exploratory" else "Diamonds are means of independent experimental units. ")
+                        if spec["mode"] == "exploratory" else "Diamonds are means of the runs. " if described else "Diamonds are means of independent experimental units. ")
                 note += ("Lines connect declared matched pairs. " if paired else "")
                 note += "Unit color/shape identities are recorded in figure-data.json; jitter affects display only (seed 0)."
             ylabel = plot["y_label"] or metric_label(result, "ja" if ja else "en")
@@ -460,6 +476,8 @@ def render_figures(result, output: Path):
         finally:
             plt.close(fig)
     for name, rows in (("plot-data", result["plot_data"]), ("comparisons", result["comparisons"]),
+                       ("differences", [{key: value for key, value in row.items() if key != "runs"}
+                                        for row in result.get("differences", [])]),
                        ("experimental-units", result["unit_summary"]), ("field-summary", result["field_summary"]),
                        ("model-predictions", (result.get("model") or {}).get("prediction_grid", []))):
         if rows:
@@ -480,4 +498,4 @@ def render_figures(result, output: Path):
             "formats": ["svg", "pdf", "png"], "svg_text": "editable",
             "scatter_band": ("field-clustered CRV1 pointwise 95% mean CI" if spec["mode"] == "exploratory"
                              else None) if plot["kind"] == "scatter" else None,
-            "source_files": ["figure-caption.md", "figure-data.json", "plot-data.csv", "comparisons.csv"]}
+            "source_files": ["figure-caption.md", "figure-data.json", "plot-data.csv", "comparisons.csv" if result["comparisons"] else "differences.csv"]}

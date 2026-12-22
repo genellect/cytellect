@@ -7165,6 +7165,8 @@ export interface components {
              * @default false
              */
             independent_units_confirmed: boolean;
+            /** Runs */
+            runs?: ("separate" | "shared" | "unknown" | "not_stated") | null;
             plot?: components["schemas"]["PlotSpec"];
             /**
              * Comparison Family

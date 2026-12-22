@@ -160,7 +160,7 @@ def pixel_area_words(source):
     """Where the pixel size came from; sizes saved before that was recorded were confirmed by the researcher."""
     origins = {(field.get("calibration") or {}).get("source") for field in source["source_fields"]}
     words = {"file": "the XY pixel area recorded in the image file", "entered": "the XY pixel area the researcher entered"}
-    return words.get(next(iter(origins)), "confirmed XY pixel area") if len(origins) == 1 else "the XY pixel area of each field"
+    return words.get(str(next(iter(origins))), "confirmed XY pixel area") if len(origins) == 1 else "the XY pixel area of each field"
 
 
 def common_statistics_methods(result):

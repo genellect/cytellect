@@ -137,7 +137,7 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
         workspace(wid, who)
         return enter_calibration(wid, [fid], body)[0]
 
-    @api.put("/v1/workspaces/{wid}/calibration", response_model=list[view_model])
+    @api.put("/v1/workspaces/{wid}/calibration", response_model=list[view_model])  # type: ignore[valid-type]
     def workspace_calibration(wid: str, body: WorkspaceCalibration, who: Owner):
         """The same correction for several fields at once: all of them change, or none."""
         workspace(wid, who)

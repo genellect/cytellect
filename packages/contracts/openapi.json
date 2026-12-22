@@ -20196,6 +20196,23 @@
             "title": "Independent Units Confirmed",
             "default": false
           },
+          "runs": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "separate",
+                  "shared",
+                  "unknown",
+                  "not_stated"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runs"
+          },
           "plot": {
             "$ref": "#/components/schemas/PlotSpec"
           },

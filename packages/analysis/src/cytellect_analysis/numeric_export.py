@@ -15,6 +15,7 @@ from .figures import render_figures
 from .images import sha256
 from .numerical_csv import analyze_numeric, parse_numeric_csv
 from .replay import _inside
+from .untested import RUNS
 
 FORMAT = "cytellect-numerical-reproducibility/1"
 DESCRIPTIVE_FORMAT = "cytellect-numerical-reproducibility/2"
@@ -32,7 +33,10 @@ def numeric_methods(result, source):
         f"Statistics protocol: {result['statistics_version']}. Aggregation: {result['aggregation']}.",
         "Observations, fields and declared independent experimental units are counted separately. "
         "Biological independence is a researcher declaration, not inferred from row count.",
-        f"Paired analysis: {spec['paired']}; independent units confirmed: {spec['independent_units_confirmed']}.",
+        f"Paired analysis: {spec['paired']}; "
+        + (f"independent units confirmed: {spec['independent_units_confirmed']}." if spec.get("runs") is None else
+           "the cells of each run were prepared separately, as the researcher stated." if spec["runs"] == "separate" else
+           f"no test or confidence interval was calculated because {RUNS[spec['runs']]}."),
         "Paired tests use declared complete pair IDs; unpaired comparisons use Welch t tests. "
         "Tests are two-sided. Effect estimates, standard errors, degrees of freedom and p values are retained.",
         f"Baseline: {spec['baseline']}; prespecified comparisons: "
@@ -51,10 +55,12 @@ def numeric_methods(result, source):
 def build_numeric_bundle(destination: Path, *, content: bytes, table_id: str, result, provenance):
     """Called inside the table-statistics job after figures are generated."""
     descriptive = result.get("spec", {}).get("mode") == "descriptive"
-    parsed = parse_numeric_csv(content, mode="descriptive" if descriptive else "experimental-unit")
+    # A comparison that says how the runs were prepared reads the table as it was imported: a missing date stays missing.
+    imported = descriptive or result.get("spec", {}).get("runs") is not None
+    parsed = parse_numeric_csv(content, mode="descriptive" if imported else "experimental-unit")
     source = {"table_id": table_id, "kind": "measured-numerical-assay",
               "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
-    if descriptive:
+    if imported:
         source["import_mode"] = "descriptive"
     if result.get("table_id") != table_id:
         raise ValueError("numeric_export_source_mismatch")
@@ -124,7 +130,7 @@ def replay_numeric(bundle_dir: Path, input_csv: Path, output_dir: Path):
     descriptive = manifest["format"] == DESCRIPTIVE_FORMAT
     if descriptive and source.get("import_mode") != "descriptive":
         raise ValueError("numeric_replay_format_invalid")
-    parsed = parse_numeric_csv(content, mode="descriptive" if descriptive else "experimental-unit")
+    parsed = parse_numeric_csv(content, mode="descriptive" if source.get("import_mode") == "descriptive" else "experimental-unit")
     if parsed != json.loads((bundle_dir / "table.json").read_text(encoding="utf-8")):
         raise ValueError("numeric_replay_observations_mismatch")
     recorded = json.loads((bundle_dir / "statistics.json").read_text(encoding="utf-8"))

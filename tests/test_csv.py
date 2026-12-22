@@ -80,3 +80,63 @@ def specification_for_missing_metadata():
 def test_descriptive_import_keeps_source_validation(raw):
     with pytest.raises(ValueError):
         parse_numeric_csv(raw, mode="descriptive")
+
+
+PAIRED = "condition,experimental_unit,sample,field_id,pair,value,unit\n" + "\n".join(
+    f"{group},{run} {group},{run} {group},{run} {group},{run},{value},a.u."
+    for run, before, after in (("Rep1", 10, 14), ("Rep2", 12, 19), ("Rep3", 11, 13))
+    for group, value in (("Untreated", before), ("ActD", after)))
+
+
+def test_a_table_names_its_own_groups_runs_and_missing_dates():
+    from cytellect_analysis.numerical_csv import table_design
+
+    rows = parse_numeric_csv(PAIRED.encode(), mode="descriptive")["rows"]
+    assert table_design(rows) == {
+        "comparable": True, "paired": True, "runs": ["Rep1", "Rep2", "Rep3"], "dates": [], "undated_rows": 6,
+        "units": {"ActD": ["Rep1 ActD", "Rep2 ActD", "Rep3 ActD"], "Untreated": ["Rep1 Untreated", "Rep2 Untreated", "Rep3 Untreated"]}}
+    incomplete = [row for row in rows if row["experimental_unit"] != "Rep3 ActD"]
+    assert table_design(incomplete)["paired"] is False and table_design(incomplete)["comparable"] is True
+    assert table_design(parse_numeric_csv(b"field_id,value\na,1\n", mode="descriptive")["rows"])["comparable"] is False
+
+
+@pytest.mark.parametrize("runs", ["separate", "shared", "unknown", "not_stated"])
+def test_a_table_is_described_whatever_is_known_about_its_runs(runs, tmp_path):
+    import hashlib
+
+    from cytellect_analysis.figures import render_figures
+    from cytellect_analysis.numeric_export import build_numeric_bundle, replay_numeric
+
+    rows = parse_numeric_csv(PAIRED.encode(), mode="descriptive")["rows"]
+    request = StatisticsRequest(metric="value", baseline="Untreated", comparisons=[("ActD", "Untreated")], paired=True,
+                                comparison_family="baseline", runs=runs)
+    result = analyze_numeric(rows, request)
+    # The means and each run's difference need no answer about the runs; the p value and its interval do.
+    assert result["differences"] == [{"group_a": "ActD", "group_b": "Untreated", "mean_a": pytest.approx(46 / 3), "mean_b": 11.0,
+        "difference": pytest.approx(13 / 3), "runs": [
+            {"pair": "Rep1", "value_a": 14.0, "value_b": 10.0, "difference": 4.0},
+            {"pair": "Rep2", "value_a": 19.0, "value_b": 12.0, "difference": 7.0},
+            {"pair": "Rep3", "value_a": 13.0, "value_b": 11.0, "difference": 2.0}]}]
+    assert bool(result["comparisons"]) is (runs == "separate")
+    assert all((mean["ci_low"] is not None) is (runs == "separate") for mean in result["means"])
+    result["table_id"] = "table"
+    output = tmp_path / "job"
+    result["figure"] = render_figures(result, output)
+    assert all((output / name).is_file() for name in result["figure"]["source_files"])
+    caption = (output / "figure-caption.md").read_text(encoding="utf-8")
+    assert ("No test or confidence interval" in caption) is (runs != "separate")
+    build_numeric_bundle(output, content=PAIRED.encode(), table_id="table", result=result, provenance={})
+    source = tmp_path / "input.csv"
+    source.write_bytes(PAIRED.encode())
+    assert hashlib.sha256(source.read_bytes()).hexdigest()
+    replayed = replay_numeric(output / "bundle", source, tmp_path / "replayed")
+    assert replayed["differences"] == result["differences"] and replayed["comparisons"] == result["comparisons"]
+
+
+def test_a_request_saved_before_the_choice_keeps_its_rules():
+    rows = parse_numeric_csv(PAIRED.encode(), mode="descriptive")["rows"]
+    earlier = StatisticsRequest(metric="value", baseline="Untreated", comparisons=[("ActD", "Untreated")], paired=True,
+                                independent_units_confirmed=True)
+    assert "runs" not in earlier.model_dump()
+    with pytest.raises(ValueError, match="numeric_csv_metadata_invalid"):
+        analyze_numeric(rows, earlier)

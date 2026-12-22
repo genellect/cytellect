@@ -24,12 +24,13 @@ def aggregate_units(frame, metric):
     return fields, units
 
 
-def _selected(rows, metric):
+def _selected(rows, metric, *, dated=True):
+    """``dated`` False: a table without dates is read as it is (a missing date is None, never filled in)."""
     data = pd.DataFrame(rows)
     required = {"condition", "experimental_unit", "sample", "field_id", "acquisition_date", metric}
     if data.empty or not required.issubset(data.columns):
         raise ValueError("no_measurements")
-    for col in required - {metric}:
+    for col in required - {metric} - (set() if dated else {"acquisition_date"}):
         if data[col].isna().any() or data[col].astype(str).str.strip().eq("").any():
             raise ValueError("missing_experimental_metadata")
     # A field cannot silently pool two samples, dates or conditions.
@@ -227,11 +228,13 @@ def _model(selected, request, groups, warnings):
 
 
 def analyze(rows, request: StatisticsRequest):
-    selected, selection = _selected(rows, request.metric)
+    selected, selection = _selected(rows, request.metric,
+                                    dated=request.mode == "exploratory" or getattr(request, "runs", None) is None)
     metric = request.metric
     groups = sorted(selected.condition.unique())
     _validate_comparisons(request, groups)
     warnings, comparisons, means = [], [], []
+    differences: list[dict[str, Any]] = []
     if selection["missing_metric_selected"]:
         warnings.append("missing_outcomes_excluded_inspect_groupwise_missingness")
     if any(x["selected_units"] < x["input_units"] for x in selection["by_condition"]):
@@ -251,7 +254,9 @@ def analyze(rows, request: StatisticsRequest):
         selected, means, comparisons, model_details = _model(selected, request, groups, warnings)
     fields, units = aggregate_units(selected, metric)
     if request.mode == "experimental-unit":
-        if not request.independent_units_confirmed:
+        runs = getattr(request, "runs", None)
+        tested = runs == "separate" if runs is not None else request.independent_units_confirmed
+        if not tested and runs is None:
             raise ValueError("independent_units_must_be_confirmed")
         for a, b in request.comparisons:
             aa, bb = units[units.condition == a], units[units.condition == b]
@@ -268,11 +273,20 @@ def analyze(rows, request: StatisticsRequest):
                 if set(aa.experimental_unit) & set(bb.experimental_unit):
                     raise ValueError("shared_units_require_paired_analysis")
                 va, vb = aa[metric].to_numpy(), bb[metric].to_numpy()
+            if runs is not None:
+                # What every answer shows: the means, their difference, and each run's difference when runs are paired.
+                differences.append({
+                    "group_a": a, "group_b": b, "mean_a": float(va.mean()), "mean_b": float(vb.mean()),
+                    "difference": float(va.mean() - vb.mean()),
+                    "runs": [{"pair": str(pair), "value_a": float(x), "value_b": float(y), "difference": float(x - y)}
+                             for pair, x, y in zip(pairs.index, va, vb, strict=True)] if request.paired else []})
+            if not tested:
+                continue
             comparisons.append({"group_a": a, "group_b": b,
                                 **compare_unit_arrays(va, vb, paired=request.paired)})
         for group, values in units.groupby("condition", observed=True)[metric]:
             mean = float(values.mean())
-            half = float(stats.t.ppf(.975, len(values)-1) * stats.sem(values)) if len(values) > 1 else None
+            half = float(stats.t.ppf(.975, len(values)-1) * stats.sem(values)) if tested and len(values) > 1 else None
             means.append({"condition": group, "mean": mean, "ci_low": mean-half if half is not None else None,
                           "ci_high": mean+half if half is not None else None})
     apply_holm(comparisons, getattr(request, "comparison_family", "all"))
@@ -284,7 +298,8 @@ def analyze(rows, request: StatisticsRequest):
             "counts": finite_records(counts), "field_summary": finite_records(fields),
             "unit_summary": finite_records(units), "plot_data": finite_records(selected),
             "warnings": warnings, "model": model_details, "selection": selection,
-            "missing_metric_count": selection["missing_metric_selected"]}
+            "missing_metric_count": selection["missing_metric_selected"],
+            **({"differences": differences} if differences else {})}
 
 
 def _threshold_sensitivity_rows(rows, threshold):

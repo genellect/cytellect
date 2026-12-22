@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_RUNS = {"shared": "the runs divided the same cells", "unknown": "it is not known whether the runs were prepared separately",
+RUNS = {"shared": "the runs divided the same cells", "unknown": "it is not known whether the runs were prepared separately",
          "not_stated": "how the runs were prepared was not stated"}
 RECORDS = {"acquisition_settings_differ": "the image files record different acquisition settings",
             "acquisition_dates_disjoint": "the compared groups were imaged on different days",
@@ -29,8 +29,8 @@ def runs_independent(result: dict[str, Any]) -> bool:
 
 def untested_reason(result: dict[str, Any]) -> str:
     runs = (result["spec"].get("design") or {}).get("runs")
-    if runs in _RUNS:
-        return _RUNS[runs]
+    if runs in RUNS:
+        return RUNS[runs]
     if runs == "separate":
         codes = withheld(result)
         if codes:
