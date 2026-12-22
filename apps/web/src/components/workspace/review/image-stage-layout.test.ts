@@ -31,6 +31,13 @@ describe("two groups side by side",()=>{
     expect(jump.width*layout.scale).toBeLessThanOrEqual(565-PAIR_TABLE.sideWidth);
     expect(jump.height*layout.scale).toBeLessThanOrEqual(365);
   });
+  it("keeps the table's whole width below the image when beside it would hardly enlarge the image",()=>{
+    const crop={width:512,height:512};
+    // 1440 px and 1920 px wide windows: beside the image, the table was cut and the room under the image stayed empty.
+    expect(pairPaneLayout([crop,crop],{width:600,height:640},true)).toEqual({placement:"below",scale:(640-302)/512});
+    expect(pairPaneLayout([crop,crop],{width:840,height:880},true).placement).toBe("below");
+    expect(pairPaneLayout([crop,crop],{width:840,height:620},true).placement).toBe("side");
+  });
   it("draws fields of different sizes at the same magnification, each whole",()=>{
     const layout=pairPaneLayout([{width:640,height:640},{width:1280,height:1080}],{width:600,height:700},false);
     expect(layout.placement).toBe("none");

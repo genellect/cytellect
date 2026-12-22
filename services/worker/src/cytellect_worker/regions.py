@@ -341,6 +341,10 @@ def run_region_analysis(store, settings, job, output):
                 assert parent is not None
                 history.append({"revision_id": revision["id"], "operation": "channel_annotation",
                                 "source_revision_id": parent["id"], "annotation_version": "1.0.0"})
+            if fid in config.get("calibration_edit", {}).get("fields", {}):
+                assert parent is not None
+                history.append({"revision_id": revision["id"], "operation": "calibration",
+                                "source_revision_id": parent["id"], "calibration_version": "1.0.0"})
             provenance_fields[fid] = {"history": history, "inputs": image_info.model_dump(mode="json")["inputs"],
                                       "source_channels": [c.model_dump(mode="json") for c in image_info.channels]}
             source_nuclei = None

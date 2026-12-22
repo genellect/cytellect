@@ -119,6 +119,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     parent = None
     reused_masks = ()
     annotation_updates = {}
+    calibration_updates = {}
     if body.reuse_revision:
         parent = store.one(revisions, id=body.reuse_revision)
         if not parent or parent["state"] != "succeeded" or not parent["result_dir"]:
@@ -155,6 +156,9 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
                 if saved["image_info"]["channels"] != field["image_info"]["channels"]:
                     saved["image_info"]["channels"] = deepcopy(field["image_info"]["channels"])
                     annotation_updates[field["id"]] = saved["image_info"]["channels"]
+                if saved["image_info"].get("calibration") != field["image_info"].get("calibration"):
+                    saved["image_info"]["calibration"] = deepcopy(field["image_info"]["calibration"])
+                    calibration_updates[field["id"]] = saved["image_info"]["calibration"]
                 revised_fields.append(saved)
             else:
                 revised_fields.append(field)
@@ -186,6 +190,9 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
         assert parent is not None
         config["channel_annotation_edit"] = {"version": "1.0.0", "source_revision_id": parent["id"],
                                               "fields": annotation_updates}
+    if calibration_updates:
+        assert parent is not None
+        config["calibration_edit"] = {"version": "1.0.0", "source_revision_id": parent["id"], "fields": calibration_updates}
     if parent is not None and "plan_resolution" not in body.model_fields_set:
         inherit_plan_resolution(config, parent["config"])
     bind_revision_plan(config, workspace_record.get("analysis_plan"),

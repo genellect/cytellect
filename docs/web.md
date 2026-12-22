@@ -101,7 +101,8 @@ One confirmation (B1, B2; requirement L02) gathers what a run still needs: 「�
 without one (proposed only from a recorded stain name known as a nuclear stain, DAPI, Hoechst or DRAQ, with its source,
 or fixed to the channel the answer proposes; otherwise a choice), 「群と実験回」 from the folder names or the answer
 (「2 群 × 実験回 3 · 18 視野 · フォルダー名」), 「対照の群」, which the researcher always chooses, and under a run request
-「対象」 and 「指標」. It is shown above the image right after images are added, with 「確認して適用」, 「後で」 and the
+「対象」 and 「指標」. It is shown right after images are added, beside a single image above its table (above the panes side
+by side; it keeps its place and entries when the first values arrive), with 「確認して適用」, 「後で」 and the
 places to change each item (染色対応, 実験), and under the latest answer that needs it: 「確認して実行」 under a run
 request (it saves, applies the settings and makes detection candidates), 「確認して適用」 under a settings request (it
 saves and applies the settings) or under an answer with run and group suggestions or a nuclear stain to confirm (it
@@ -140,7 +141,7 @@ the fields (W1) and records the unreadable files as rows with stage `inspect` (a
 rest gets no row and is listed with that reason, 「取り込みの記録が上限 100 件」, as an image is); with a field registered the image
 shows next and what was not added waits behind 取込 n件 (the chosen files and the saved rows), so nothing that was
 read stands behind a clean-up. The line beside 取込 counts the whole 追加 (「登録：3 視野 · 読み取れない：2 件」),
-however many fields and cells it covered. The fields just registered then have their nuclei detected as candidates (requirement U03, 2026-12-21): right away when their nuclear stain is settled, otherwise right after the confirmation below (or 「後で」); the image shows their outlines and the per-nucleus table as each field finishes, and adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting and applying stay available and start once it ends (measuring then adopts what it found). No table takes the image's place while a field has no result. 閉じる hides the list and keeps the chosen files. 追加して AI に質問 then opens the AI
+however many fields and cells it covered. The fields just registered then have their nuclei detected as candidates (requirement U03, 2026-12-21): right away on their nuclear stain, or, while it is unconfirmed, on the one the confirmation below proposes (only from a stain name the file records). A field without a confirmed or a proposed stain waits for the researcher's choice, and the list says 「確認のあと核を検出」. The image shows their outlines and the per-nucleus table as each field finishes, and adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting and applying stay available and start once it ends (measuring then adopts what it found). The confirmation can be filled in meanwhile; saving it ends the detection early, and the fields go through it again: on the stain detected on, the outlines stay on screen (「再測定中」) and are measured again under the confirmed stain and pixel size, and only what was not finished is detected; outlines found on another stain leave the screen. Saving another nuclear stain in 染色対応 or 設定 detects the fields without a result again. Until the stain is confirmed the candidates cannot be adopted (「候補の採用には、核染色の確認が必要です。」, with 「核染色を確認」). No table takes the image's place while a field has no result. 閉じる hides the list and keeps the chosen files. 追加して AI に質問 then opens the AI
 input. The names of files not yet added are kept for this tab, with the cell each was chosen in and the file's size
 and last-modified time, and come back after a reload as 「再選択」 rows (each with its cell), on which the list opens
 by itself (the browser cannot keep the files). A file chosen again, by the row's 選択, by 画像を追加 or in the same
@@ -159,10 +160,13 @@ in which files were chosen or registered does not decide it.
 Analysis progress is shown per field ([#284](https://github.com/genellect/cytellect/issues/284) W8,
 [#317](https://github.com/genellect/cytellect/issues/317) A3). Each field in the run has one state, shown the same way in
 the field list, beside the image and in each pane side by side: 準備中 (from a settings change or 測定 until the run is
-accepted), 待機 (with the stages already done, 「待機 · 核 済」), the stage a worker is executing (「核小体を検出中」),
-検出候補 (candidates to review), 採用中 and 失敗; once adopted the field shows its saved count. A step only queued is
+accepted), 検出待ち (with the stages already done, 「待機 · 核 済」), the stage a worker is executing (「核小体を検出中」),
+検出候補 (candidates to review), 再測定中 (outlines kept through the confirmation, being measured again), 採用中 and 失敗; once adopted the field shows its saved count. A step only queued is
 waiting, not detecting. The header counts the finished steps of each stage and names the step that is running:
-「核 12/18 · 核小体 11/18 · 核質 11/18 · A01：核小体」 (開始待ち while none runs). Nothing is estimated. While the run goes
+「核 12/18 · 核小体 11/18 · 核質 11/18 · A01：核小体」 (検出を開始中 before the first step ends, then 開始待ち, while none
+runs); a run of one stage is said in words: 「核を検出中 · 3/18 視野 · 5 秒」, 「核を再測定中 · 0/18 視野」. Fields are named
+here, in the list, in the panes and in 実験 by the part of the name that differs between them; the title keeps the whole
+name, as saved results and exports do. Nothing is estimated. While the run goes
 on (read every 0.5 s), the result of each step that finished is read once, the fields on screen first and four at a time,
 and its candidate outlines and values show at once (A2); a field's result is one request (`region-result`, A4), and
 neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
@@ -252,7 +256,10 @@ review route `/workspace-review` (the workspace without its session gate) redire
   独立性), pairing follows the declared layout, and nuclei without an established nucleolus are kept as missing
   under `unresolved-as-missing/1.0.0` and counted in the result's n. A request states exactly these
   declarations. While earlier work is missing, the result's place shows that one item in one line that opens its
-  screen (「実験：撮影条件 未確認 →」, 「画像：未採用の候補 3 視野 →」, 「画像：未測定 3 視野 →」). Candidates not yet
+  screen (「実験：撮影条件 未確認 →」, 「画像：未採用の候補 3 視野 →」, 「画像：未測定 3 視野 →」, and, once measured, the
+  acquisition dates an intensity comparison needs, 「実験：撮影日 未入力 →」, and the runs' independence an association
+  needs, 「実験：実験回の独立性 未確認 →」). For nucleoli not yet measured, the line beside 「必要な測定値を計算」 says what they
+  will be detected from (「Hoechst の暗い部分」); the image says it beside their count. Candidates not yet
   adopted are named apart from fields not yet measured, and first (requirement U05, genellect/cytellect#326 D4):
   「未採用の候補 N 視野」 carries the run's adoption (「N 視野の候補を採用」, or the reason it cannot be adopted and
   the next step), and 「必要な測定値を計算」 measures only the fields with neither a candidate nor a result, never

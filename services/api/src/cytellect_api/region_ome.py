@@ -13,9 +13,10 @@ from fastapi import Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select, update
 
-from .db import fields, revisions, uid, workspaces
+from .db import fields, uid, workspaces
 from .public_uploads import require_registered
 from .region_inputs import GENERIC_OME_CODE, RegionReadError
+from .workspace_runs import analysed_fields
 
 
 def read_region_ome(path):
@@ -105,16 +106,15 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
     @api.put("/v1/workspaces/{wid}/region-fields/{fid}/calibration", response_model=view_model)
     def confirm_calibration(wid: str, fid: str, body: CalibrationConfirmation, who: Owner):
         """The researcher confirms a field's pixel size (plan §13.14 of fast and intuitive analysis; requirement M-02).
-        Only before the field has any analysis: a saved result keeps the calibration it was measured with, so a
-        calibration never changes under one. Areas in µm² follow from it; pixel values and masks are unchanged."""
+        Only before the field has any analysis but candidates not yet adopted: a saved result keeps the calibration it was
+        measured with, so a calibration never changes under one, and a candidate measured without it is measured again
+        before it can be adopted (IN-05). Areas in µm² follow from it; pixel values and masks are unchanged."""
         workspace(wid, who)
         with store.transaction() as conn:
             row = conn.execute(select(fields).where(fields.c.id == fid, fields.c.workspace_id == wid)).mappings().first()
             if row is None or not is_region(row):
                 raise HTTPException(404, "field_not_found")
-            analysed = any(fid in (rev["config"] or {}).get("field_ids", [])
-                           for rev in conn.execute(select(revisions).where(revisions.c.workspace_id == wid)).mappings())
-            if analysed:
+            if fid in analysed_fields(conn, wid):
                 raise HTTPException(409, "calibration_after_analysis")
             info = RegionImageInfo.model_validate({**row["image_info"], "calibration": {
                 "pixel_size_x_um": body.pixel_size_x_um, "pixel_size_y_um": body.pixel_size_y_um, "confirmed": True}})

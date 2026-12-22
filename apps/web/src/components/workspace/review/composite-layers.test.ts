@@ -51,6 +51,14 @@ describe("the stains merged for a requested measure (#317 D5)", () => {
     const all = compositeLayers(field);
     expect(compositeLayers(field, ["eu5"])[0].color).toBe(all[2].color);
   });
+  it("shows the proposed nuclear stain as it will be shown once confirmed (#326 U07)", () => {
+    const open = [channel("npm1", null), channel("hoechst", null), channel("eu5", null)];
+    const before = {channels: open, previews: previews("hoechst", "npm1", "eu5"), proposedNuclearId: "hoechst"};
+    const after = {channels: [channel("npm1", "measure"), channel("hoechst", "nuclear"), channel("eu5", "measure")], previews: before.previews};
+    expect(overlayChannels(before, null)).toEqual(["hoechst", "npm1"]);
+    expect(overlayChannels(before, null)).toEqual(overlayChannels(after, null));
+    expect(compositeLayers(before, ["hoechst", "npm1"])).toEqual(compositeLayers(after, ["hoechst", "npm1"]));
+  });
   it("falls back to every stain when none of the chosen stains is shown", () => {
     expect(merged(["missing"])).toEqual(["hoechst", "npm1", "eu5"]);
   });

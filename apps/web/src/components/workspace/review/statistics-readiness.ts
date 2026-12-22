@@ -46,14 +46,19 @@ export interface RemainingWork {screen:"experiment"|"image";label:string}
  * fields whose candidates are not adopted are named apart from those never measured (#326 D4), and first: they are
  * adopted before the others are measured, as measuring changes what the candidates' run was made from. A design
  * declared without the acquisition statement waits for 実験; a workspace without a design is confirmed in 統計 itself,
- * so it waits for nothing earlier but its measurements. A description of the fields (分布) needs only the measurements.
+ * so it waits for nothing earlier but its measurements. Dates and the runs' independence are typed in 実験 too; they come
+ * after the measurements, once the values decide whether the analysis needs them. A description of the fields (分布) needs only the measurements.
  * The demo never asks. */
-export function remainingWork({demo,experiment,unmeasured,candidates=0,operation}:DeclarationSource&{operation:ResultOperation;
+export function remainingWork({demo,experiment,unmeasured,candidates=0,dates=false,independence=false,operation}:DeclarationSource&{operation:ResultOperation;
   /** Of the `unmeasured` fields, those with candidates not adopted yet. */
-  candidates?:number}):RemainingWork|null {
+  candidates?:number;
+  /** The acquisition dates an intensity comparison needs are missing. */ dates?:boolean;
+  /** The runs' independence an association needs is not stated. */ independence?:boolean}):RemainingWork|null {
   if(demo)return null;
   if(operation!=="distribution"&&experiment&&!experiment.acquisition_confirmed)return {screen:"experiment",label:"実験：撮影条件 未確認"};
   if(candidates>0)return {screen:"image",label:`画像：未採用の候補 ${candidates} 視野`};
   if(unmeasured>0)return {screen:"image",label:`画像：未測定 ${unmeasured} 視野`};
+  if(dates)return {screen:"experiment",label:"実験：撮影日 未入力"};
+  if(independence)return {screen:"experiment",label:"実験：実験回の独立性 未確認"};
   return null;
 }

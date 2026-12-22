@@ -29,6 +29,12 @@ export function nucleusMeasure(request: RequestedMetric): boolean {
     || (request.region_set_id === "nucleoplasm" && SUMMARIES.includes(request.metric));
 }
 
+/** Whether a request is a value of the nucleoli of each nucleus (count, area, shape). Its rows are kept with the
+ * nucleoplasm set, but what the researcher asked for and checks on the image are the nucleoli (#326 U19). */
+export function nucleolarSummary(request: RequestedMetric | null | undefined): boolean {
+  return !!request && request.region_set_id === "nucleoplasm" && SUMMARIES.includes(request.metric);
+}
+
 const PROPOSAL_METRICS: Record<string, string> = {area: "area_px", mean_raw: "mean", integral_raw: "integrated", mean_corrected: "mean_corrected",
   integral_corrected: "integrated_corrected", ncl_log2_nucleoplasm_over_nucleoli: "log2_nucleoplasm_over_nucleolus"};
 const PROPOSAL_REGIONS: Record<string, ReviewTarget> = {nucleus: "nuclei", nucleoli: "nucleoli", nucleoplasm: "nucleoplasm", supplied: "cell"};

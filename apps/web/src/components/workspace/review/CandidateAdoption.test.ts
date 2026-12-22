@@ -23,6 +23,10 @@ describe("the adoption of a run's candidates (#326 D4)", () => {
     for (const state of ["running", "failed", "background", "changed"] as const)
       expect(adoptionView({fields: ["f1", "f2"], state, blocking: ["f2"]}).actions.some(action => action.kind === "adopt")).toBe(false);
   });
+  it("asks for the nuclear stain to be confirmed before nuclei detected on the proposed one are adopted (U02)", () => {
+    expect(adoptionView({fields: ["f1", "f2"], state: "unconfirmed", blocking: ["f1", "f2"]}))
+      .toEqual({text: "候補の採用には、核染色の確認が必要です。", actions: [{kind: "confirm", label: "核染色を確認"}]});
+  });
   it("renders the reason as a status and each action as a button", () => {
     const html = renderToStaticMarkup(createElement(CandidateAdoptionActions, {adoption: {fields: ["f1", "f2"], state: "failed", blocking: ["f3"]}, busy: false, onAction: () => undefined}));
     expect(html).toContain('role="status"');

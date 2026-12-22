@@ -19,6 +19,20 @@ export const nucleolarSourceText: Record<NucleolarSource, {label: string; descri
   ncl: {label: "NCL陽性領域", description: "NCL画像から核内の核小体候補を検出します。"},
 };
 
+/** What a nucleolar result was detected from, in the stain's own name: 「Hoechst の暗い部分」, 「NPM1 の陽性領域」. The definition
+ * decides what the nucleoli are, so it is shown beside them and before they are measured (requirement A02). */
+export function nucleolarBasis(recipe: {defining_channel_id?: string | null; detector?: object | null} | undefined, stain: (channel: string) => string): string {
+  const channel = recipe?.defining_channel_id;
+  if (!channel || !recipe?.detector) return "";
+  return `${stain(channel)} の${(recipe.detector as {source?: string}).source === "dapi_poor" ? "暗い部分" : "陽性領域"}`;
+}
+
+/** The same for the definition the next measurement uses. */
+export function nextNucleolarBasis(definition: NucleolarDefinition, nuclear: string | null | undefined, stain: (channel: string) => string): string {
+  const poor = definition.source === "dapi_poor";
+  return nucleolarBasis({defining_channel_id: poor ? nuclear : definition.marker, detector: {source: poor ? "dapi_poor" : "marker"}}, stain);
+}
+
 /** Physical defaults (µm) follow the cited protocols; without a pixel size the pixel defaults apply. */
 export function nucleolarDetectorV2(definition: NucleolarDefinition) {
   const um = definition.pixelUm && definition.pixelUm > 0 ? definition.pixelUm : null;

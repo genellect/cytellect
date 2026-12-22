@@ -13,6 +13,15 @@ describe("per-field progress of a run (#284 W8)", () => {
     const run = {state: "running" as const, steps: [step("a9", "nuclei", "succeeded"), step("a9", "nucleoli", "queued"), step("f9620", "nuclei", "queued"), step("f9620", "nucleoli", "pending")]};
     expect(fieldProgress(run)).toEqual({a9: "検出中", f9620: "待機"});
     expect(progressLine(run, labels, targets)).toBe("核 1/2 · 核小体 0/2 · 開始待ち");
+    expect(progressLine({...run, steps: run.steps.map(value => ({...value, state: "queued" as const}))}, labels, targets)).toBe("核 0/2 · 核小体 0/2 · 検出を開始中");
+  });
+  it("says what a run of one stage does, in fields (the detection after registration)", () => {
+    const nuclei = (...states: Array<Step["state"]>) => states.map((state, index) => step(`f${index}`, "nuclei", state, state === "running" ? {started: 100} : {}));
+    expect(progressLine({state: "queued", steps: nuclei("queued", "queued")}, labels, targets)).toBe("核の検出を開始中 · 0/2 視野");
+    expect(progressLine({state: "running", steps: nuclei("succeeded", "running", "queued")}, labels, targets, 104)).toBe("核を検出中 · 1/3 視野 · 4 秒");
+    // After the confirmation the outlines found stay, and are measured again.
+    expect(progressLine({state: "queued", steps: nuclei("queued", "queued")}, labels, targets, 104, true)).toBe("核を再測定中 · 0/2 視野");
+    expect(progressLine({state: "failed", steps: nuclei("succeeded", "failed")}, labels, targets)).toBe("核 · 1/2 視野 · 失敗：1 視野");
   });
   it("shows candidates to review, saved fields, reused steps and failures with their dependants", () => {
     const run = {state: "failed" as const, steps: [step("a9", "nuclei", "reused"), step("a9", "nucleoli", "succeeded"),
@@ -46,7 +55,7 @@ describe("the step a worker executes and the stages done (#317 A3)", () => {
   });
   it("words a field's state for the list, the image and a pane", () => {
     expect(progressText("検出中", "核小体を検出中")).toBe("核小体を検出中");
-    expect(progressText("待機")).toBe("待機");
+    expect(progressText("待機")).toBe("検出待ち");
     expect(progressText("候補を確認", "x")).toBe("検出候補");
     expect(progressText("保存済み")).toBe("");
     expect(progressText("失敗", "x")).toBe("失敗");

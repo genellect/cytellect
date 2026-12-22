@@ -25,13 +25,14 @@ export function imageStageLayout(images: Array<{width:number;height:number}>, av
 }
 
 /** Smallest readable measurement table beside an image (CSS px) and the rows kept below one. */
-export const PAIR_TABLE={sideWidth:260,rows:8,row:33,head:38};
+export const PAIR_TABLE={sideWidth:260,rows:8,row:33,head:38,sideGain:1.3};
 
 export type PairPlacement="side"|"below"|"none";
 /** Two groups side by side (requirements V-01, N-08). Both images use one scale, so the same channel is
  * drawn at the same magnification, and each shows its whole field at its own aspect ratio (nothing is
  * cropped on opening). With measurements shown, each field's table keeps at least PAIR_TABLE beside or
- * below its image, whichever leaves the images larger; the table takes the rest of the pane. On a narrow
+ * below its image. Beside it, the room under the image stays empty while the table's columns are cut (#326 U11, U17),
+ * so the table goes there only when that makes the images clearly larger (`sideGain`); the table takes the rest of the pane. On a narrow
  * screen (`stacked`) the panes scroll, so the images take the pane width and the table follows below. */
 export function pairPaneLayout(images:Array<{width:number;height:number}|undefined>,pane:{width:number;height:number},tables:boolean,stacked=false):{placement:PairPlacement;scale:number}{
   const sized=images.filter((value):value is {width:number;height:number}=>!!value&&value.width>0&&value.height>0);
@@ -42,7 +43,7 @@ export function pairPaneLayout(images:Array<{width:number;height:number}|undefin
   if(!tables)return {placement:"none",scale:scale(pane.width,pane.height)};
   const below=scale(pane.width,pane.height-(PAIR_TABLE.head+PAIR_TABLE.rows*PAIR_TABLE.row));
   const side=scale(pane.width-PAIR_TABLE.sideWidth,pane.height);
-  return side>below?{placement:"side",scale:side}:{placement:"below",scale:below};
+  return side>below*PAIR_TABLE.sideGain?{placement:"side",scale:side}:{placement:"below",scale:below};
 }
 
 /** The mean of an outline's vertices (display only). */

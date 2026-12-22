@@ -1,7 +1,7 @@
 "use client";
 import type {CandidateAdoption} from "@/lib/workspace/use-workspace-runtime";
 
-export type AdoptionAction = "adopt" | "rerun" | "failed" | "background";
+export type AdoptionAction = "adopt" | "rerun" | "failed" | "background" | "confirm";
 export interface AdoptionView {text: string; actions: Array<{kind: AdoptionAction; label: string}>}
 
 /**
@@ -12,6 +12,7 @@ export interface AdoptionView {text: string; actions: Array<{kind: AdoptionActio
 export function adoptionView(adoption: CandidateAdoption): AdoptionView {
   const n = adoption.fields.length, blocking = adoption.blocking.length;
   if (adoption.state === "ready") return {text: "", actions: [{kind: "adopt", label: n > 1 ? `${n} 視野の候補を採用` : "候補を採用"}]};
+  if (adoption.state === "unconfirmed") return {text: "候補の採用には、核染色の確認が必要です。", actions: [{kind: "confirm", label: "核染色を確認"}]};
   if (adoption.state === "running") return {text: "実行が済むと、候補を採用できます。", actions: []};
   if (adoption.state === "background") return {text: `背景の領域が未確認の視野があるため、候補を採用できません（${blocking} 視野）。`, actions: [{kind: "background", label: "背景の領域を確認"}]};
   if (adoption.state === "changed") return {text: "実行のあとで解析対象が変わったため、候補を採用できません。もう一度実行してください。", actions: [{kind: "rerun", label: "もう一度実行"}]};

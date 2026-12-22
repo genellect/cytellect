@@ -28,6 +28,8 @@ export interface NuclearItem {
   /** A field of the configuration: saving the assignment for it covers every field with the same channels. */
   fieldId: string;
   fields: number;
+  /** Every field of the configuration (the nuclei are detected on the proposed channel meanwhile, IN-05). */
+  fieldIds: string[];
   channels: Array<{id: string; label: string}>;
   /** The proposed channel, or "" when nothing proposes one. */
   proposed: string;
@@ -74,14 +76,20 @@ export function nuclearItems(fields: readonly SetupField[], answer?: {fieldId: s
     const channels = first.channels.map(channel => ({id: channel.id, label: channelLabel(channel)}));
     if (answered && configuration(answered) === configuration(first) && answer!.channels.length) {
       const proposed = answer!.channels.length === 1 ? answer!.channels[0] : "";
-      return [{fieldId: answered.id, fields: members.length, channels, proposed, basis: proposed ? "AI の案" : "", fixed: !!proposed}];
+      return [{fieldId: answered.id, fields: members.length, fieldIds: members.map(field => field.id), channels, proposed, basis: proposed ? "AI の案" : "", fixed: !!proposed}];
     }
-    const known = first.channels.filter(nuclearStain);
+    // A stain the researcher set aside (「使用しない」) is not proposed.
+    const known = first.channels.filter(channel => channel.role !== "unused" && nuclearStain(channel));
     const proposed = known.length === 1 ? known[0] : undefined;
-    return [{fieldId: first.id, fields: members.length, channels, proposed: proposed?.id ?? "",
+    return [{fieldId: first.id, fields: members.length, fieldIds: members.map(field => field.id), channels, proposed: proposed?.id ?? "",
       basis: proposed ? SOURCES[proposed.stainSource ?? ""] ?? "記録された染色名" : "", fixed: false}];
   });
 }
+
+/** The nuclear stain each field's nuclei are detected on before it is confirmed: only one proposed by the file's own
+ * record of the stain (U02). A field without a proposal waits for the researcher's choice. */
+export const proposedStains = (items: readonly NuclearItem[]): Record<string, string> =>
+  Object.fromEntries(items.flatMap(item => item.proposed ? item.fieldIds.map(id => [id, item.proposed]) : []));
 
 /** The design the suggestions are applied to: the saved one, or, before one exists, an empty 1 画面 (one group) or
  * 2 画面 (two groups) design without runs (the suggestions name the runs; no date is invented). */
