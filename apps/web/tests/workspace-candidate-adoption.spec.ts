@@ -114,6 +114,19 @@ test("統計 names a run's candidates apart from unmeasured fields; adopting the
   expect(fixture.unexpected).toEqual([]);
 });
 
+test("going on from 統計 compares the nuclear area, set before the outlines are adopted (#337)",async({page,context})=>{
+  await candidateWorkspace(context,page);await page.goto("/workspace?id=w");
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();
+  const metric=page.getByRole("complementary",{name:"解析対象"}).getByRole("combobox",{name:"指標",exact:true}),shown=()=>metric.evaluate((select:HTMLSelectElement)=>select.selectedOptions[0]?.text);
+  expect(await shown()).toBe("平均輝度");
+  // 統計 calculates what it shows as soon as the outlines are adopted: the area has to be shown by then.
+  const during:Array<string|undefined>=[];
+  await page.route("**/runs/*/accept",async route=>{if(route.request().method()==="POST")during.push(await shown());await route.fallback();});
+  await page.getByRole("group",{name:"検出した輪郭"}).getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true}).click();
+  await expect.poll(()=>during).toEqual(["面積"]);
+  await expect.poll(shown).toBe("面積");
+});
+
 test("a run with a failed field offers no adoption: 統計 and the image say why and what to do, and 「必要な測定値を計算」 adopts no candidate",async({page,context})=>{
   const fixture=await candidateWorkspace(context,page,true);await page.goto("/workspace?id=w");
   const reason="1 視野の解析に失敗したため、輪郭を使えません。失敗した視野を除外するか、もう一度実行してください。";

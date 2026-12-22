@@ -531,9 +531,11 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // Going on with the outlines on screen adopts them (genellect/cytellect#337): for two groups the comparison opens with
   // them, on the nuclear area unless a measure was chosen (every image has it, whatever its brightness).
   const comparing=!demo&&experiment?.layout==="pair";
-  function compareAdopted(of:ReviewTarget){if(!explicitMetric.current&&of==="nuclei")setMetric(calibrated?"area_um2":"area_px");setCompareRequest(Date.now());if(mode!=="statistics")changeMode("statistics");}
+  // The measure is set before the adoption: 統計 calculates what it shows as soon as the outlines are adopted.
+  const measureToCompare=(of:ReviewTarget)=>{if(!explicitMetric.current&&of==="nuclei")setMetric(calibrated?"area_um2":"area_px");};
+  function compareAdopted(){setCompareRequest(Date.now());if(mode!=="statistics")changeMode("statistics");}
   const adoptionAction=(of:ReviewTarget)=>(kind:AdoptionAction)=>{const value=r.adoption(of);if(!value)return;
-    if(kind==="adopt")void act(async()=>{await r.acceptRun(of);if(comparing)compareAdopted(of);});else if(kind==="rerun")void act(()=>r.rerun(of));
+    if(kind==="adopt")void act(async()=>{if(comparing)measureToCompare(of);await r.acceptRun(of);if(comparing)compareAdopted();});else if(kind==="rerun")void act(()=>r.rerun(of));
     else{changeMode("image");setSelected(value.blocking[0]);setTarget(of);if(kind==="background")dispatchPanel("settings");}};
   const adoptionActions=(of:ReviewTarget)=>{const value=r.adoption(of);return value?<CandidateAdoptionActions adoption={value} compare={comparing} busy={actionBusy} onAction={adoptionAction(of)}/>:null;};
   // The demo's previews are of the field shown and adopted field by field, as before.
