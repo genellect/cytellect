@@ -1,8 +1,7 @@
-import type {RegionComparisonRequest,RegionField} from "./region-types";
+import type {RegionField} from "./region-types";
 import {regionMetricLabels,type RegionMetric} from "./region-types";
 import type {DescriptiveSelection} from "./descriptive-view";
 import type {components} from "./generated";
-import {defaultFigureEdits} from "./figure-controls";
 import type {Job} from "./types";
 export type CommonComparisonRequest=components["schemas"]["RegionComparisonRequestV2"];
 export type AssociationRequest=components["schemas"]["RegionAssociationRequest"];
