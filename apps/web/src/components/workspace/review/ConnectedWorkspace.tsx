@@ -275,7 +275,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const busy=r.busy||editing||!transportAvailable;
   // The detection after registration runs behind the researcher's work: measuring, asking the AI, adopting and applying
   // stay available and start once it ends (the runtime waits for it, and measuring then adopts what it found; #333).
-  const actionBusy=(r.busy&&!r.detecting)||editing||!transportAvailable;
+  // While other stains are being saved (which ends that detection early), an action would be refused: it waits.
+  const [savingStains,setSavingStains]=useState(false);
+  const actionBusy=(r.busy&&!r.detecting)||savingStains||editing||!transportAvailable;
   // Choosing and judging files go on while images register or an analysis runs; only 追加 waits (#284 W5 change 1).
   const intakeDisabled=!data||r.loading||!transportAvailable;
   // The first reading of the workspace has ended, with its data or with an error (a dismissed error does not undo it).
@@ -837,7 +839,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
    * a result is previewed alone, as after any changed setting. */
   async function saveStains(assignments:ChannelAssignment[],of=field?.id){
     if(!of)return;const again=undetected();
-    await r.saveAssignments(assignments,of);
+    // Saving ends a running detection early; the queue starts the next one only after the stains are saved.
+    setSavingStains(true);
+    try{await r.saveAssignments(assignments,of);}catch(error){queueDetection(again);throw error;}finally{setSavingStains(false);}
     if(!r.detectsNuclei()){queuePreview("nuclei");return;}
     queueDetection(again);if(!again.includes(of))queuePreview("nuclei");
   }
@@ -857,14 +861,14 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
       if(error instanceof Error&&error.message==="現在の処理が終わるまでお待ちください。")setSetupTried("");});});
   useEffect(()=>{if(setupWaits&&!r.busy&&!r.loading&&!researcherBusy)saveSetup();},[setupWaits,r.busy,r.loading,researcherBusy]);
   useEffect(()=>{
-    if(demo||!detectable.length||r.busy||r.loading||setupWaits||researcherBusy||!data?.workspaceId)return;
+    if(demo||!detectable.length||r.busy||r.loading||savingStains||setupWaits||researcherBusy||!data?.workspaceId)return;
     const ids=detectable;setDetectQueue(previous=>previous.filter(id=>!ids.includes(id)));
     r.detectNuclei(ids).catch(error=>{
       // Another action took the runtime first: the fields go back to the queue and start once it is free.
       if(error instanceof Error&&error.message==="現在の処理が終わるまでお待ちください。"){setDetectQueue(previous=>[...new Set([...previous,...ids])]);return;}
       // Any other failure is reported by the runtime's error line; each field is tried once.
     });
-  },[demo,detectableKey,r.busy,r.loading,setupWaits,researcherBusy,data?.workspaceId]);// eslint-disable-line react-hooks/exhaustive-deps -- started by the queue and the runtime's state
+  },[demo,detectableKey,r.busy,r.loading,savingStains,setupWaits,researcherBusy,data?.workspaceId]);// eslint-disable-line react-hooks/exhaustive-deps -- started by the queue and the runtime's state
   const intakeSaved=r.intakeRows.length+(r.intake?r.intake.held.length+r.intake.duplicates.length+r.intake.skipped.length+r.intake.rejected.filter(item=>!item.entry).length:0)>0;
   const intakeView=<IntakeList items={intakeItems} registered={r.registeredFacts().fields} busy={busy} targetLabel={targetLabel}
     onAdd={addListed} onMore={()=>chooseFiles()} onUndoLast={()=>intakeList.undoLast()} onRemove={ids=>intakeList.clear(ids)}
@@ -923,7 +927,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
               {!pairActive&&<button className={styles.icon} disabled={editing} aria-label="画像を比較" title="視野・チャンネルを選択して並べて表示" aria-pressed={compare} onClick={chooseComparison}><Icon name="compare"/></button>}
               <details className={styles.fieldMenu} data-dismissible><summary aria-label="画像の設定">⋯</summary><div className={styles.menuPanel}><label>画像の用途<select disabled={busy} value={field.kind||"analysis"} onChange={e=>void act(()=>r.saveFieldLink(field.id,e.target.value as "analysis"|"reference"))}><option value="analysis">解析画像</option><option value="reference">補助画像</option></select></label>{field.kind==="reference"&&<label>対応する視野<select disabled={busy} value={field.referenceFor||""} onChange={e=>void act(()=>r.saveFieldLink(field.id,"reference",e.target.value||null))}><option value="">指定なし</option>{fields.filter(value=>value.id!==field.id&&value.kind!=="reference").map(value=><option key={value.id} value={value.id}>{value.label}</option>)}</select></label>}
                 {/* Channel names and roles are set once per image set; they are kept here, out of the way of the work above (MV-08). */}
-                <button className={styles.menuButton} disabled={busy} onClick={event=>{(event.currentTarget.closest("details") as HTMLDetailsElement|null)?.removeAttribute("open");setAssignments(!assignments);}}>染色対応</button></div></details></div>
+                <button className={styles.menuButton} disabled={actionBusy} onClick={event=>{(event.currentTarget.closest("details") as HTMLDetailsElement|null)?.removeAttribute("open");setAssignments(!assignments);}}>染色対応</button></div></details></div>
           </div>
           {assignments&&<AssignmentEditor key={field.id} field={field} runtime={r} onSave={saveStains} onDone={()=>setAssignments(false)} onError={setLocalError}/>}
           {picker&&<div className={styles.comparisonPicker}>{planes.map(value=><label key={value.key}><input type="checkbox" checked={picked.includes(value.key)} onChange={e=>setPicked(previous=>e.target.checked?[...previous,value.key]:previous.filter(key=>key!==value.key))}/>{value.field.label} · {value.channel.stain||value.channel.id}</label>)}<button className={styles.icon} aria-label="比較対象を閉じる" onClick={()=>setPicker(false)}><Icon name="close"/></button></div>}
@@ -1075,7 +1079,7 @@ function CellposeSettings({runtime:r,field,target,disabled,onChanged}:{runtime:R
 function AssignmentEditor({field,runtime:r,onSave,onDone,onError}:{field:ReviewField;runtime:Runtime;onSave:(assignments:ChannelAssignment[])=>Promise<void>;onDone:()=>void;onError:(s:string)=>void}){
   const [draft,setDraft]=useState<ChannelAssignment[]>(()=>field.channels.map(ch=>({channel_id:ch.id,stain:ch.stain,role:ch.role||"measure"})));
   const fromFilename=new Map(field.channels.filter(ch=>ch.stainSource==="filename").map(ch=>[ch.id,ch.stain]));
-  return <div className={styles.assignments}>{draft.map((ch,index)=><label key={ch.channel_id}>{field.previews[ch.channel_id]&&<img src={field.previews[ch.channel_id]} alt={ch.channel_id}/>}<strong>{ch.channel_id}</strong><input aria-label={`${ch.channel_id}の染色名`} placeholder="染色名" value={ch.stain||""} onChange={e=>setDraft(previous=>previous.map((item,i)=>i===index?{...item,stain:e.target.value||null}:item))}/>{ch.stain&&fromFilename.get(ch.channel_id)===ch.stain&&<small className={styles.stainHint}>ファイル名から読み取った名前です。撮影記録の染色名と照合してください。</small>}<select aria-label={`${ch.channel_id}の役割`} value={ch.role} onChange={e=>setDraft(previous=>previous.map((item,i)=>({...item,role:i===index?e.target.value as ChannelAssignment["role"]:e.target.value==="nuclear"&&item.role==="nuclear"?"measure":item.role})))}><option value="nuclear">核検出</option><option value="measure">測定</option><option value="unused">使用しない</option></select></label>)}<button disabled={r.busy} className={styles.primary} onClick={()=>{void onSave(draft).then(onDone).catch(e=>onError(e instanceof Error?e.message:"保存できませんでした。"));}}>保存</button></div>;
+  return <div className={styles.assignments}>{draft.map((ch,index)=><label key={ch.channel_id}>{field.previews[ch.channel_id]&&<img src={field.previews[ch.channel_id]} alt={ch.channel_id}/>}<strong>{ch.channel_id}</strong><input aria-label={`${ch.channel_id}の染色名`} placeholder="染色名" value={ch.stain||""} onChange={e=>setDraft(previous=>previous.map((item,i)=>i===index?{...item,stain:e.target.value||null}:item))}/>{ch.stain&&fromFilename.get(ch.channel_id)===ch.stain&&<small className={styles.stainHint}>ファイル名から読み取った名前です。撮影記録の染色名と照合してください。</small>}<select aria-label={`${ch.channel_id}の役割`} value={ch.role} onChange={e=>setDraft(previous=>previous.map((item,i)=>({...item,role:i===index?e.target.value as ChannelAssignment["role"]:e.target.value==="nuclear"&&item.role==="nuclear"?"measure":item.role})))}><option value="nuclear">核検出</option><option value="measure">測定</option><option value="unused">使用しない</option></select></label>)}<button disabled={r.busy&&!r.detecting} className={styles.primary} onClick={()=>{void onSave(draft).then(onDone).catch(e=>onError(e instanceof Error?e.message:"保存できませんでした。"));}}>保存</button></div>;
 }
 
 function ImageStage({planes,target,fieldId,region,rows,rowsField,onRegion,onSelect,onOpen,runtime:r,editing,onEditing,colorBy,states,legend,fills,gateTable,heading,next,partition,historical,backgrounds,backgroundDraw,viewport,onViewport,composite=false,demo=false,nucleusTable,sideTable=true,onSideTable,requested,first,overlay}:ColorView&{partition?:ReactNode;composite?:boolean;

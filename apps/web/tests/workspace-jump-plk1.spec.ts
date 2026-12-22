@@ -106,7 +106,7 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   // Choosing the form saves the design only; nothing is detected or measured (requirements E-01).
   expect(writes.some(value => /\/runs|\/region-fields|\/proposal/.test(value))).toBe(false);
   const grid = setup.getByRole("table", {name: "群と実験回"});
-  const issues = setup.getByRole("list", {name: "統計の前の確認事項"});
+  const issues = setup.getByRole("list", {name: "割り当ての不足"});
   const status = setup.getByRole("list", {name: "実験デザインの状態"});
 
   // E-02: name the two groups and choose the control. The control is a radio choice on one group.
@@ -124,7 +124,7 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   await expect(headers.nth(2).getByRole("radio", {name: "対照"})).toBeChecked();
   await headers.nth(1).getByRole("radio", {name: "対照"}).check();
   await expect(headers.nth(1).getByRole("radio", {name: "対照"})).toBeChecked();
-  await expect(issues).not.toContainText("どちらの群を対照にするか選んでください。");
+  await expect(setup).not.toContainText("どちらの群を対照にするか選んでください。");
 
   // E-03: the runs are shared by both screens; names and dates are the researcher's entries.
   const rows = grid.getByRole("row");
@@ -306,7 +306,8 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   const describedJob = ((await describedResponse.json()) as {job_id: string}).job_id;
   const descriptive = panel.getByRole("region", {name: "結果のまとめ"});
   // The premise is stated once, in the basis line (RS-04, NT-01); the points carry the runs (RS-03).
-  const descriptiveBasis = descriptive.locator("summary").filter({hasText: /^記述統計 · n = 3 回/});
+  // Nothing was chosen about the runs, so the line gives no reason to unfold (#337).
+  const descriptiveBasis = descriptive.getByText(/^記述統計 · n = 3 回/);
   await expect(descriptiveBasis).toBeVisible({timeout: 300_000});
   await expect(descriptive.getByRole("listitem").filter({hasText: /^3 回の実験すべてで減少$/})).toBeVisible();
   await expect(descriptive).toContainText("n は記録した実験回の数です。核や視野の数は n ではありません。");

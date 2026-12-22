@@ -393,6 +393,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // (workspace_runs.same_detection_spec); any other change does not.
   function candidateSignature(field:string){const detection:Record<string,unknown>={...specification.spec};for(const key of READING_ONLY)delete detection[key];return fingerprint({settings:state.settings,processing:state.processing,spec:detection,assignments:state.assignments.version,adopted:Object.fromEntries(Object.entries(currentTargets.get(field)??{}).map(([target,value])=>[target,value?.result.revision]))});}
   function candidate(field:string,target:ReviewTarget){const value=candidateStore.get(field)?.[target];return value?.settingsFingerprint===candidateSignature(field)?value:undefined;}
+  /** Ends the background detection early (other stains were saved while it ran): what it finished is reused by the
+   * detection that follows, which measures the same outlines again under the saved stains. */
+  let interrupted=false;
+  function interruptDetection(){if(!background)return;interrupted=true;if(activeRunId)void adapter.cancelWorkspaceRun(workspace(),activeRunId).catch(()=>undefined);}
   const confirmedNuclear=(field:string)=>{try{return nuclearChannel(field).token;}catch{return null;}};
   // The nucleolar definition follows the recorded stains (A02) until the researcher, an applied answer or saved settings
   // decide it. Settings saved before are never changed.
@@ -566,7 +570,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const key=fingerprint({workspace:workspace(),version:specification.version,selection:selection??null,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,signature:candidateSignature(id)}))});
     if(!runRequests.has(key))runRequests.set(key,crypto.randomUUID());
     const created=await adapter.startWorkspaceRun(workspace(),{request_id:runRequests.get(key)!,spec_version:specification.version,target,field_ids:ids,purpose:preview?"preview":"measurement"});
-    activeRunId=created.id;publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
+    activeRunId=created.id;if(interrupted&&background)interruptDetection();publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
     // Each reading of the run shows what it finished since, field by field (#317 A2).
     const reader=resultReader(signatures,selection);reader.offer(created);
     const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>{publish({operation:progressLine(value,shortName,targetName,Date.now()/1000),progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});reader.offer(value);},
@@ -1001,7 +1005,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** Declares the primary measure (#257 RP-04), or removes the declaration with null; the server records the time. */
     savePrimaryOutcome(primary:PrimaryOutcome|null){return exclusive("主要指標を保存中",async()=>{await checkCurrent();const spec:Record<string,unknown>={...currentSpecification(specification.spec?.target??state.activeTarget)};if(primary)spec.primary_outcome=primary;else delete spec.primary_outcome;specification=await writeSpecification(workspace(),{version:specification.version,spec:spec as typeof specification.spec});specificationDirty=false;publish({});});},
-    saveAssignments(assignments:ChannelAssignment[],fieldId?:string){return exclusive("染色設定を保存中",()=>storeAssignments(assignments,fieldId));},
+    saveAssignments(assignments:ChannelAssignment[],fieldId?:string){interruptDetection();return exclusive("染色設定を保存中",()=>storeAssignments(assignments,fieldId));},
     saveFieldLink(fieldId:string,kind:"analysis"|"reference",referenceFor:string|null=null){return exclusive("画像の対応を保存中",async()=>{await checkCurrent();const links=await adapter.getFieldLinks(workspace());await adapter.saveFieldLink(workspace(),fieldId,{version:links.version,selection_version:adapter.selection()?.version??0,kind,reference_for_field_id:referenceFor});await refresh(workspace());});},
     currentResult(field:string,target:ReviewTarget){
       const saved=currentTargets.get(field)?.[target];
@@ -1027,7 +1031,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(!nucleiOnly())return Promise.resolve([] as string[]);
       const ready=ids.filter(id=>{const field=state.data?.fields.find(value=>value.id===id);return !!field&&!field.exclusionReason&&field.kind!=="reference"&&!currentTargets.get(id)?.nuclei&&!candidate(id,"nuclei")&&!!confirmedNuclear(id);});
       if(!ready.length)return Promise.resolve([] as string[]);
-      const run=exclusive(BACKGROUND_DETECTION,()=>runInternal("nuclei",ready,true)).then(()=>ready);
+      const run=exclusive(BACKGROUND_DETECTION,async()=>{interrupted=false;
+        try{await runInternal("nuclei",ready,true);}catch(error){if(!interrupted)throw error;}}).then(()=>ready);
       background=run;void run.catch(()=>undefined).finally(()=>{if(background===run)background=null;});
       return run;
     },

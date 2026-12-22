@@ -200,7 +200,7 @@ export function summarize(estimates: ComparisonEstimates, comparison: SavedCompa
   const units = paired ? estimates.n_pairs ?? 0 : Math.min(estimates.n_control, estimates.n_treatment);
   if (!descriptive && units < 5) cautions.push(`実験回が少ない（n = ${units}）。p 値だけで判断せず、各回の値と信頼区間を確認`);
   for (const why of new Set([difference.unavailable_reason, ratio.unavailable_reason].map(reason => reasons[reason ?? ""]).filter(Boolean))) notes.push(why);
-  notes.push(descriptive && options.untested !== "withheld" ? "n は記録した実験回の数です。核や視野の数は n ではありません。" : "n は独立した実験回の数です。核や視野の数は n ではありません。");
+  notes.push(descriptive ? "n は記録した実験回の数です。核や視野の数は n ではありません。" : "n は独立した実験回の数です。核や視野の数は n ではありません。");
   return {heading: tidy(heading), points: points.slice(0, 4).map(tidy), basis: {...basis, label: tidy(basis.label)}, cautions, notes};
 }
 

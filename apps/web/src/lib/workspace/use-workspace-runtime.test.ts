@@ -258,6 +258,20 @@ describe("functional workspace runtime",()=>{
       await runtime.load("w");expect(runtime.candidateResult("f1","nuclei")?.revision).toBe(expected);
     }
   });
+  it("ends the detection early when stains are saved while it runs, without an error (#337)",async()=>{
+    const {runtime,adapter,recipe}=fixture(false);
+    const step={field_id:"f1",target:"nuclei" as const,revision_id:null,job_id:"job1",recipe,error:null};
+    const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"running",created:1,updated:1,steps:[{...step,state:"running"}]};
+    let cancel:()=>void=()=>undefined;const cancelled=new Promise<void>(resolve=>{cancel=resolve;});
+    const cancelWorkspaceRun=vi.fn(async()=>{cancel();return run;}),saveChannelAssignments=vi.fn(async()=>undefined);
+    Object.assign(adapter,{cancelWorkspaceRun,saveChannelAssignments,startWorkspaceRun:vi.fn(async()=>run),listWorkspaceRuns:vi.fn(async()=>[]),
+      waitWorkspaceRun:vi.fn(async()=>{await cancelled;return {...run,state:"cancelled",steps:[{...step,state:"cancelled"}]};})});
+    await runtime.load("w");const detection=runtime.detectNuclei(["f1"]);
+    await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
+    await runtime.saveAssignments([{channel_id:"c4",stain:"DNA",role:"nuclear"}],"f1");await detection;
+    expect(cancelWorkspaceRun).toHaveBeenCalledWith("w","registration");expect(saveChannelAssignments).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().error).toBe("");
+  });
   it("no longer offers nuclei detected under other stains than the saved ones (#337)",async()=>{
     const {runtime,adapter,recipe,assignments}=fixture(false);
     const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,spec_current:false,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
