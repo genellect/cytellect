@@ -111,7 +111,8 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   // A requested measure of each nucleus is read from the nuclei on screen (candidates or adopted), also on a region
   // not measured yet (the nucleoplasm before its run): its per-nucleus table counts as values.
   const perNucleus=(field:ReviewField)=>!!requested?.nucleus&&!!requested.revisions(field.id);
-  const listed=(field?:ReviewField)=>!!field&&(historical?.target===target&&historical.result.field===field.id||!!r.candidateResult(field.id,target)||!!r.currentResult(field.id,target)||perNucleus(field));
+  const reused=(field:ReviewField)=>!demo&&r.busy&&(target==="nucleoli"||target==="nucleoplasm")?r.shownCandidate(field.id,"nuclei"):undefined;
+  const listed=(field?:ReviewField)=>!!field&&(historical?.target===target&&historical.result.field===field.id||!!r.shownCandidate(field.id,target)||!!r.currentResult(field.id,target)||perNucleus(field)||!!reused(field));
   const tablesShown=tables&&panes.some(pane=>listed(pane.field));
   const layout=pairPaneLayout(panes.map(pane=>pane.field),size,tablesShown,stacked,demo?undefined:5);
   // Beside the image on a low screen the next step shares the heading's line, so the table keeps its rows (N-08).
@@ -130,7 +131,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       const field=pane.field;
       // A detection preview (for example an AI proposal) is shown as in one field, read-only until adopted.
       const savedView=field&&historical?.target===target&&historical.result.field===field.id?historical:undefined,saved=savedView?.result;
-      const candidate=field&&!saved?r.candidateResult(field.id,target):undefined,value=field?saved||candidate||r.currentResult(field.id,target):undefined;
+      const candidate=field&&!saved?r.shownCandidate(field.id,target):undefined,value=field?saved||candidate||r.currentResult(field.id,target):undefined;
       // Outlines are corrected in each pane as in one field (the public demo explains that it does not record corrections).
       const editable=!!field&&!!value&&!saved&&!candidate&&target!=="nucleoplasm";
       const shown=field&&field.id===selectedField?region:undefined;
@@ -151,7 +152,9 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
         :target==="nuclei"&&!candidate&&r.currentResult(field.id,"nuclei")?{nuclearRevision:r.currentResult(field.id,"nuclei")!.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,adoption:`aa${sizeKey}`}
         // Candidate nuclei (detected right after registration, U03) list every stain per nucleus too, as the public demo
         // opens (owner, 2026-12-21: every calculated value is shown as in the demo); they say they are candidates.
-        :target==="nuclei"&&candidate&&!demo?{nuclearRevision:candidate.revision,adoption:`c-${sizeKey}`}:undefined;
+        :target==="nuclei"&&candidate&&!demo?{nuclearRevision:candidate.revision,adoption:`c-${sizeKey}`}
+        // While another region is being detected in them, the nuclei's own table stays.
+        :!value&&reused(field)?{nuclearRevision:reused(field)!.revision,adoption:`c-${sizeKey}`}:undefined;
       const values=paneValues[index];
       // Each pane says whether its own values are candidates (the two panes may differ).
       const requestName=requested?requested.base!==undefined&&field?`${requested.base}${requested.candidates?.(field.id)?"（候補）":""}`:requested.label:"";
@@ -175,7 +178,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           values={values&&requested?{label:requestName,text:id=>values.get(id)?.text,excluded:id=>!!values.get(id)?.excluded,every:!demo}:undefined}
           // Values of each nucleus are written at the nuclei of the same run (candidates or adopted), also where the
           // nucleoplasm on screen has no region (#317 B6).
-          anchors={requested?.nucleus&&target!=="nuclei"?(r.candidateResult(field.id,"nuclei")??r.currentResult(field.id,"nuclei"))?.masks.regions:undefined}
+          anchors={requested?.nucleus&&target!=="nuclei"?(r.shownCandidate(field.id,"nuclei")??r.currentResult(field.id,"nuclei"))?.masks.regions:undefined}
           layers={merged&&compositeLayers(field).length>1?layersOf(field,index):undefined}
           // The colour mode applies to both panes, so the two groups are read the same way (MV-01, MV-03).
           classification={saved||candidate?undefined:states(field.id)} colorBy={colorBy} legend={saved||candidate?undefined:legend(field.id)} fills={saved||candidate?undefined:fills(field.id)}
@@ -190,7 +193,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           outlineTone={target==="nuclei"||target==="cell"?"nuclear":"marker"}
           // The whole field at the scale both panes share (V-01), so neither view is chosen by its content.
           style={{width:field.width*layout.scale,height:field.height*layout.scale,flex:"none"}}
-          context={savedView?.context??(target==="nucleoli"||target==="nucleoplasm"?((candidate?r.candidateResult(field.id,"nuclei"):undefined)??r.currentResult(field.id,"nuclei"))?.masks.regions:undefined)}
+          context={savedView?.context??(target==="nucleoli"||target==="nucleoplasm"?((candidate||!value?r.shownCandidate(field.id,"nuclei"):undefined)??r.currentResult(field.id,"nuclei"))?.masks.regions:undefined)}
           contextSelected={savedView?.nucleus??requested?.selection?.selected(field.id)} contextNames={target==="nucleoli"?NUCLEOLUS_CONTEXT:undefined} onDeselect={nucleus=>{if(requested?.selection)requested.selection.select(field.id,nucleus);else onSelect(field.id,channel,undefined);}} active={!!field&&field.id===selectedField}/>:<p className={styles.empty}>画像を読み込み中…</p>}</div>
         {tablesShown&&field&&!value&&!nuclear&&<div className={styles.paneTable}><p className={styles.tableEmpty}>{progress||"未測定"}</p></div>}
         {tablesShown&&field&&(!!value||!!nuclear)&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>

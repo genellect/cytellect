@@ -341,7 +341,16 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     // The specification the workspace opens with sets the opening metric, under the same first-look rule as the opening
     // result (DM-04): it is not applied after a measurement, and a later measurement of another region replaces it.
     const chooseMetric=(value:string,stain:string|null)=>{if(!firstLook)onMetricChange?.(value,stain);else if(!measured)onOpening?.(value,stain);};
-    if(stat?.method&&statChanged){const compare=compareWanted.current;compareWanted.current=false;appliedStatistics.current=true;setOperation(compare?"comparison":stat.method.kind==="descriptive"?"distribution":stat.method.kind);setPaired(stat.design==="paired");setRank(["mann-whitney-u","wilcoxon"].includes(stat.method.test||"")||stat.method.association==="spearman");setUnit(stat.unit_definition);setPairing(stat.pairing_basis);setContrasts(stat.comparisons||[]);setMetadata(stat.field_metadata||{});
+    if(stat?.method&&statChanged){const compare=compareWanted.current;compareWanted.current=false;appliedStatistics.current=true;setOperation(compare?"comparison":stat.method.kind==="descriptive"?"distribution":stat.method.kind);setRank(["mann-whitney-u","wilcoxon"].includes(stat.method.test||"")||stat.method.association==="spearman");
+      // An answer applied before any statistics were saved names the method alone: what it leaves out stays as it is.
+      const given=stat as Partial<typeof stat>;
+      // Saved without a contrast (an answer names none), it leaves a comparison to the declared design: its contrast, paired.
+      const byDesign=!!designDefaults&&!given.comparisons?.length&&(compare||stat.method.kind==="comparison");
+      if(given.design!==undefined&&!byDesign)setPaired(given.design==="paired");
+      if(given.unit_definition!==undefined)setUnit(given.unit_definition??"");
+      if(given.pairing_basis!==undefined)setPairing(given.pairing_basis??"");
+      if(given.comparisons!==undefined&&!byDesign)setContrasts(given.comparisons??[]);
+      if(given.field_metadata!==undefined)setMetadata(given.field_metadata??{});
       const restored=restoredMetric(stat);if(restored)chooseMetric(restored,stat.channel_id??null);
       const sx=stat as typeof stat & {x_metric?:string|null;x_channel_id?:string|null};if(stat.method.y)chooseMetric(displayMetric(stat.method.y.metric),stat.method.y.channel??null);if(stat.method.x){setXMetric(displayMetric(stat.method.x.metric));setXChannel(stat.method.x.channel??null);}else if(sx.x_metric){setXMetric(sx.x_metric);setXChannel(sx.x_channel_id??null);}
     }
