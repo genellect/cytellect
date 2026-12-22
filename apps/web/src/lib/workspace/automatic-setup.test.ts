@@ -100,6 +100,11 @@ describe("what is saved without asking", () => {
     const added = fields("nuclear").map(field => ({...field, added: field.id === "Rep1-ActD"}));
     expect(Object.keys(automaticSetup(added, opened)!.design!.fields ?? {})).toHaveLength(6);
   });
+  it("never overrides roles the researcher saved, also without a nuclear stain (「核の画像はない」)", () => {
+    const measured = fields().map(field => ({...field, channels: field.channels.map(channel => ({...channel, role: "measure" as const}))}));
+    expect(nuclearItems(measured)).toEqual([]);
+    expect(undecidedNuclei(measured)).toEqual([]);
+  });
   it("leaves an unnamed stain to the researcher and still places the groups", () => {
     const unnamed = fields().map(field => ({...field, channels: field.channels.map(channel => ({...channel, label: channel.id, stain: null, stainSource: "unresolved"}))}));
     expect(automaticSetup(unnamed, null)).toMatchObject({nuclear: [], design: {layout: "pair"}});

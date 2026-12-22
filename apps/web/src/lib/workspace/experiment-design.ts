@@ -180,7 +180,7 @@ export function issueText(design:ExperimentDesign, issue:ReadinessIssue, fieldLa
         : `${within}${run(issue.run_id)} に画像がありません。`;
     }
     case "experiment_design_unstratified_fields": return `層が未割り当ての視野：${issue.field_ids.map(fieldLabel).join("、")}。層を選ぶまで、どの層の比較にも含めません。`;
-    case "experiment_design_no_strata": return "層：未宣言。各因子の水準を 1 つずつ選んで宣言してください。";
+    case "experiment_design_no_strata": return "層：なし。各因子の水準を 1 つずつ選んで追加してください。";
     case "experiment_design_empty_stratum": return `層「${stratumLabel(design, issue.stratum_id)}」に視野がありません。`;
   }
 }

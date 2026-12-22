@@ -136,7 +136,7 @@ const messages:Record<string,string> = {
  experiment_design_unknown_group:"存在しない群が割り当てられています。「実験」で視野の群を選び直してください。",
  experiment_design_unknown_run:"存在しない実験回が割り当てられています。「実験」で視野の実験回を選び直してください。",
  experiment_design_factor_limit:"因子は 3 つまでです。層を増やすには、既存の因子に水準を追加してください。",
- experiment_design_already_stratified:"層はすでに宣言されています。「実験」の層の欄で編集してください。",
+ experiment_design_already_stratified:"層はすでにあります。「実験」の層の欄で編集してください。",
  experiment_design_run_in_use:"視野が割り当てられた実験回は削除できません。先に視野の割り当てを外してください。",
  ...showcaseNotices,
  partition_memberships_overlap:"対象と参照が重なっています。画像で領域を確認してください。",

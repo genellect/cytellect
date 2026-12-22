@@ -31,7 +31,7 @@ for name,a in [('labels',m),('first',np.arange(1024,dtype=np.uint16).reshape(32,
 }
 async function uploadAgain(page:Page,scratch:string){
  await page.getByText("＋ 画像を登録",{exact:true}).click();
- for(const [index,name] of ["first","second"].entries()){await page.getByLabel(`チャンネル ${index+1} の画像`,{exact:true}).setInputFiles(path.join(scratch,`${name}.tif`));await page.getByLabel(`チャンネル ${index+1} の画像と表示名の対応を確認済み`,{exact:true}).check();}
+ for(const [index,name] of ["first","second"].entries()){await page.getByLabel(`チャンネル ${index+1} の画像`,{exact:true}).setInputFiles(path.join(scratch,`${name}.tif`));}
  await page.getByLabel("整数ラベル TIFF",{exact:true}).setInputFiles(path.join(scratch,"labels.tif"));
  const response=page.waitForResponse(r=>r.url().endsWith("/region-fields")&&r.request().method()==="POST");await page.getByRole("button",{name:"この視野を登録",exact:true}).click();expect((await response).ok()).toBe(true);
 }
@@ -61,7 +61,7 @@ test("ordinary navigation preserves region and comparison drafts until explicit 
 test("partial analysis retains original field labels in metadata, readiness and mobile quality cards",async({page})=>{
  test.setTimeout(180000);const f=await fixture(page,true);await tab(page,"統計解析").click();await shot(page,"subset-before-entry.png");
  await expect(page.getByLabel("視野 2 の条件",{exact:true})).toHaveCount(1);await expect(page.getByLabel("視野 3 の条件",{exact:true})).toHaveCount(1);await expect(page.getByLabel("視野 1 の条件",{exact:true})).toHaveCount(0);
- const readiness=page.getByRole("region",{name:"比較前の確認"});await expect(readiness).toContainText("視野 3：条件が未記録");await readiness.getByText(/ほか .* 件/).click();await readiness.getByRole("button",{name:"視野 3 の条件へ",exact:true}).click();await expect(page.getByLabel("視野 3 の条件",{exact:true})).toBeFocused();
+ const readiness=page.getByRole("region",{name:"比較の前に必要な入力"});await expect(readiness).toContainText("視野 3：条件が未記録");await readiness.getByText(/ほか .* 件/).click();await readiness.getByRole("button",{name:"視野 3 の条件へ",exact:true}).click();await expect(page.getByLabel("視野 3 の条件",{exact:true})).toBeFocused();
  await page.getByLabel("視野 2 の条件",{exact:true}).fill("A");await page.getByLabel("視野 3 の条件",{exact:true}).fill("B");await tab(page,"画像と領域").click();await tab(page,"統計解析").click();await expect(page.getByLabel("視野 3 の条件",{exact:true})).toHaveValue("B");
  // A failed save keeps the metadata payload and active revision, including when other form resets were acknowledged.
  await page.getByLabel("実験デザイン",{exact:true}).selectOption("independent");

@@ -3,7 +3,7 @@ import styles from "./workspace.module.css";
 
 type Row=Record<string,unknown>;
 const numberLabel=(value:unknown)=>typeof value==="number"&&value!==0&&Math.abs(value)<0.0001?value.toExponential(3):formatValue(value);
-export type StatisticalResult={counts:Row[];comparisons:Row[];warnings:string[];means:Row[];selection?:Row;model?:{formula?:string;baseline?:string;gfp_transform?:string;clusters?:number;coefficient_table?:Row[];gfp_relationship?:Row;trend?:Row|null;trend_status?:string;trend_reason?:string};sensitivities?:Array<{scenario:string;status:string;reason?:string;result?:StatisticalResult}>};
+export type StatisticalResult={counts:Row[];comparisons:Row[];differences?:Array<{group_a:string;group_b:string;mean_a:number;mean_b:number;difference:number}>;warnings:string[];means:Row[];selection?:Row;model?:{formula?:string;baseline?:string;gfp_transform?:string;clusters?:number;coefficient_table?:Row[];gfp_relationship?:Row;trend?:Row|null;trend_status?:string;trend_reason?:string};sensitivities?:Array<{scenario:string;status:string;reason?:string;result?:StatisticalResult}>};
 const explanations:Record<string,string>={
  few_clusters_confidence_intervals_are_exploratory:"視野クラスタ数が少ないため、信頼区間は探索的です。",
  nonpositive_or_missing_gfp_excluded_from_log_model:"GFPが非正値または欠測の対象を、対数回帰から除外しています。",

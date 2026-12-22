@@ -24,6 +24,7 @@ test("a new target cannot display the previous target mask while running or afte
     if (path.endsWith("/selection")) return json(selection);
     if (path.endsWith("/channel-assignments")) return json({version:0,assignments:[]});
     if (path.endsWith("/field-links")) return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if (path.endsWith("/analysis-spec")) {
       if(route.request().method()==="PUT")spec={...route.request().postDataJSON(),version:spec.version+1};
       return json(spec);

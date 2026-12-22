@@ -32,6 +32,7 @@ async function savedWorkspace(context:BrowserContext,page:Page,failed=false,expe
     if(path.endsWith("/region-fields"))return json(fields);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:fieldIds,groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if(path.endsWith("/analysis-spec")){if(method==="PUT"){expect(body.version).toBe(spec.version);spec={version:spec.version+1,spec:body.spec};}return json(spec);}
     if(path.endsWith("/selection")){if(method==="POST"){if(body.version!==selection.version)return json({detail:"workspace_selection_changed"},409);selection={...body,version:selection.version+1,entries:body.entries.map((entry:WorkspaceSelection["entries"][number])=>({...entry,target_revisions:entry.revision_id?{nuclei:entry.revision_id}:entry.target_revisions}))};}return json(selection);}
     if(path.endsWith("/revisions"))return json(revisions());
@@ -125,11 +126,11 @@ test("failed saved entries remain visible until explicitly excluded from compari
   await expect.poll(()=>fixture.cohort()).not.toBeNull();
   expect(fixture.cohort()).toMatchObject({sources:[{field_id:"f1",revision_id:"r1"},{field_id:"f2",revision_id:"r2"}],workspace_selection:{entries:fixture.selection().entries}});
   await expect.poll(()=>fixture.statistics()?.test).toBe("none");
-  expect(fixture.statistics()).toMatchObject({acquisition_review:{confirmed:true,spatial_sampling_confirmed:true},missingness_confirmed:true});
+  expect(fixture.statistics()).toMatchObject({version:"2.1.0",design:{runs:"not_stated"},acquisition_review:{basis:"file-records"}});
   expect(fixture.unexpected).toEqual([]);
 });
 
-test("without a declared design, the typed groups and units are confirmed in 統計 and tested as before (owner decision on #273)",async({page,context})=>{
+test("without a design, the typed groups and runs are compared at once, and tested once the runs are said to be separate (#337)",async({page,context})=>{
   const fixture=await savedWorkspace(context,page,true);await page.goto("/workspace?id=w");
   const navigation=page.getByRole("navigation",{name:"作業の切替"});
   await navigation.getByRole("button",{name:"統計",exact:true}).click();
@@ -153,21 +154,18 @@ test("without a declared design, the typed groups and units are confirmed in 統
   await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toHaveCount(0);
   await panel.getByRole("combobox",{name:"解析",exact:true}).selectOption("comparison");
   await page.getByRole("complementary",{name:"解析対象"}).getByRole("combobox",{name:"指標",exact:true}).selectOption("area_px");
-  await panel.getByLabel("独立実験単位",{exact:true}).fill("Transport independent units");
-  for(let i=0;i<2;i++)for(const key of ["condition","sample","experimental_unit"])await panel.locator(`input[aria-label$=" ${key}"]`).nth(i).fill(`${key}-${i}`);
-  await panel.getByLabel("condition-0 / condition-1",{exact:true}).check();
-  // The regions and fields are those adopted in 画像 (decision 11); the typed design keeps its one confirmation here,
-  // and nothing earlier is pointed to. Until it is ticked nothing is calculated.
-  await expect(panel.getByRole("checkbox",{name:"測定領域と採用する視野を確認済み"})).toHaveCount(0);
+  for(let i=0;i<2;i++)for(const key of ["condition","experimental_unit"])await panel.locator(`input[aria-label$=" ${key}"]`).nth(i).fill(`${key}-${i}`);
+  // The regions and fields are those adopted in 画像 (decision 11); nothing is ticked and nothing earlier is pointed to.
+  await expect(panel.getByRole("checkbox",{name:/確認/})).toHaveCount(0);
   await expect(panel.getByRole("button",{name:/^(画像|実験)：/})).toHaveCount(0);
-  await expect(panel.getByRole("button",{name:"計算",exact:true})).toBeDisabled();
-  expect(fixture.cohort()).toBeNull();
-  await panel.getByLabel("独立実験単位、撮影・画素条件、採否と欠測の扱いを確認済み",{exact:true}).check();
-  // Ticked, the typed groups and independent units determine the test: the comparison is tested at once, without a
-  // description first (#317 A5).
-  await expect.poll(()=>fixture.cohort()).not.toBeNull();
-  await expect.poll(()=>fixture.statistics()?.test).toBe("welch-t");
-  expect(fixture.statistics()).toMatchObject({design:{kind:"independent",confirmed:true,unit_definition:"Transport independent units"},acquisition_review:{confirmed:true,spatial_sampling_confirmed:true},missingness_confirmed:true});
+  await panel.getByLabel("condition-0 / condition-1",{exact:true}).check();
+  // The groups are described at once; a p value needs the one choice only the researcher can make (E-05).
+  await expect.poll(()=>fixture.statistics()?.test).toBe("none");
+  expect(fixture.statistics()).toMatchObject({version:"2.1.0",design:{kind:"independent",runs:"not_stated",unit_definition:"実験回"},acquisition_review:{basis:"file-records"}});
+  expect(JSON.stringify(fixture.statistics())).not.toContain("confirmed");
+  const cells=panel.getByRole("group",{name:/ の細胞$/});
+  for(const choice of await cells.getByRole("button").all())await expect(choice).toHaveAttribute("aria-pressed","false");
+  await cells.getByRole("button",{name:"別々に用意した",exact:true}).click();
   expect(fixture.cohort()).toMatchObject({sources:[{field_id:"f1",revision_id:"r1"},{field_id:"f2",revision_id:"r2"}],workspace_selection:{entries:fixture.selection().entries}});
   expect(fixture.unexpected).toEqual([]);
 });

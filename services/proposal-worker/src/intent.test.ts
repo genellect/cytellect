@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { CLAUDE_PROMPT_VERSIONS, checkRequest, handle, type Env } from "./index";
 import { ASSISTANT_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, CHOICE_FORM_REPAIR, choiceFormIssue, CONCLUSION_INSTRUCTION, CONCLUSION_PROMPT_VERSION,
-  CONFIRMATION_INSTRUCTION, CONFIRMATION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, hasDraftShape, INTENT_INSTRUCTION, INTENT_PROMPT_VERSION, LEGACY_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION,
+  CONFIRMATION_INSTRUCTION, CONFIRMATION_PROMPT_VERSION, CONFIRMING_SENTENCE, RECORDS_INSTRUCTION, RECORDS_PROMPT_VERSION, RECORDS_SENTENCE, FIGURE_PROMPT_VERSION, hasDraftShape, INTENT_INSTRUCTION, INTENT_PROMPT_VERSION, LEGACY_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION,
   NPM1_DEFAULT_RULE, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION,
   PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, PROMPT_VERSION, proposalFormCheck, requestPayload } from "./openai";
 import { MemoryStore } from "./store";
@@ -247,6 +247,26 @@ describe("conclusion-first prompt version (#317 B3, B4)", () => {
 // version was added: installed clients that send it see no change.
 const CONCLUSION_PROMPT_SHA256 = "d9fb6d2aa56aeca38c35b5138cae35c6b659bfd2eeb029b27a0756e1505fe8e1";
 
+describe("prompt version without confirmations (genellect/cytellect#337)", () => {
+  const text = (version: string) => String(requestPayload({ ...SETTINGS, promptVersion: version }, {}, []).input[0].content[0].text);
+  it("is the conclusion-first prompt that describes no confirmation and never asks about records, control or runs", () => {
+    const prompt = text(RECORDS_PROMPT_VERSION);
+    expect(prompt).toBe(`${text(CONCLUSION_PROMPT_VERSION).replace(CONFIRMING_SENTENCE, RECORDS_SENTENCE)}\n${RECORDS_INSTRUCTION}`);
+    expect(CONFIRMING_SENTENCE.startsWith("- Before a run, the workspace asks the researcher to confirm")).toBe(true);
+    for (const gone of [CONFIRMING_SENTENCE, CONFIRMATION_INSTRUCTION, "各実験回は独立に行った", "群の間で撮影・画素条件を比べられる"]) expect(prompt).not.toContain(gone);
+    expect(prompt).toContain("Never ask about them, whether or not they are already set: not in choices");
+    // The choice in the screen's own words, so an answer can name it.
+    for (const choice of ["別々に用意した", "同じ細胞を分けた", "分からない"]) expect(prompt).toContain(choice);
+    const schema = (version: string) => requestPayload({ ...SETTINGS, promptVersion: version }, {}, []).text.format.schema;
+    expect(schema(RECORDS_PROMPT_VERSION)).toEqual(schema(CONCLUSION_PROMPT_VERSION));
+    expect(hasDraftShape(ANSWER, RECORDS_PROMPT_VERSION)).toBe(true);
+    expect(CLAUDE_PROMPT_VERSIONS.has(RECORDS_PROMPT_VERSION)).toBe(true);
+  });
+  it("leaves the prompt of the confirmation version byte for byte, for clients already distributed", async () => {
+    expect(await sha256(text(CONFIRMATION_PROMPT_VERSION))).toBe("23a94deec213386dcc4719817c6ee9a8e242fe42d069a1916c3853c405cd08a2");
+  });
+});
+
 describe("confirmation prompt version (fast-intuitive-analysis plan §13.4 D2)", () => {
   const text = (version: string) => String(requestPayload({ ...SETTINGS, promptVersion: version }, {}, []).input[0].content[0].text);
   it("is the conclusion-first prompt plus the rule never to ask about the control group or the two declarations", () => {
@@ -273,19 +293,19 @@ describe("confirmation prompt version (fast-intuitive-analysis plan §13.4 D2)",
   it("answers the new version with context 1.3.0 and keeps answering the earlier intent versions", async () => {
     const store = new MemoryStore(), token = await device(store);
     const fetcher = vi.fn(async () => modelReply(ANSWER));
-    for (const version of [CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION]) {
+    for (const version of [RECORDS_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION]) {
       const answered = await handle(post({ context: CONTEXT, prompt_version: version }, token), ENV, store, { fetcher });
       expect([answered.status, await answered.json()]).toEqual([200, { draft: ANSWER, model: "gpt-6.1-sol", prompt_version: version }]);
     }
     const sent = (call: number) => JSON.parse((fetcher.mock.calls[call] as unknown as [string, RequestInit])[1].body as string).input[0].content[0].text;
-    expect(sent(0)).toContain("Control group and declarations:");
-    expect(sent(1)).not.toContain("Control group and declarations:");
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect([0, 1, 2].map((call) => sent(call).includes("Control group and declarations:"))).toEqual([false, true, false]);
+    expect(sent(0)).toContain("Control group, acquisition and runs:");
+    expect(fetcher).toHaveBeenCalledTimes(4);
   });
 });
 
 // Every proposal prompt version the relay accepts (index.ts).
-const PROPOSAL_VERSIONS = [CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION, PROMPT_VERSION,
+const PROPOSAL_VERSIONS = [RECORDS_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION, PROMPT_VERSION,
   NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION,
   NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, LEGACY_PROMPT_VERSION];
 
@@ -405,6 +425,6 @@ describe("choices that break the local validation's limits (proposal_choice_inva
       const schema = requestPayload({ ...SETTINGS, promptVersion: version }, {}, []).text.format.schema as { properties: Record<string, unknown> };
       expect([version, proposalFormCheck(version) !== undefined]).toEqual([version, "choices" in schema.properties]);
     }
-    expect(PROPOSAL_VERSIONS.filter((version) => proposalFormCheck(version))).toEqual([CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION]);
+    expect(PROPOSAL_VERSIONS.filter((version) => proposalFormCheck(version))).toEqual([RECORDS_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION]);
   });
 });

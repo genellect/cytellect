@@ -51,7 +51,7 @@ export function nuclearStain(channel: SetupChannel): boolean {
   return stainOf(channel.stain.replace(/[\s_-]/g, ""))?.role === "nuclear";
 }
 
-/** The channel configurations whose fields have no nuclear stain, each with the channel its recorded name settles. */
+/** The channel configurations whose fields have no stain roles yet, each with the channel its recorded name settles. */
 export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   const byConfiguration = new Map<string, SetupField[]>();
   for (const field of fields) {
@@ -61,7 +61,8 @@ export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   }
   return [...byConfiguration.values()].flatMap(members => {
     const first = members[0];
-    if (first.channels.some(channel => channel.role === "nuclear") || members.some(field => field.nuclearChannelId)) return [];
+    // Roles already saved are the researcher's, also when none of them is the nuclear stain (「核の画像はない」, 染色対応).
+    if (first.channels.some(channel => channel.role) || members.some(field => field.nuclearChannelId)) return [];
     const channels = first.channels.map(channel => ({id: channel.id, label: channelLabel(channel)}));
     const known = first.channels.filter(nuclearStain);
     const proposed = known.length === 1 ? known[0] : undefined;
