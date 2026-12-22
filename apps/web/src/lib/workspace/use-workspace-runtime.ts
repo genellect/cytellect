@@ -400,6 +400,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const earlier=candidateStore.get(field)?.nuclei;if(!earlier)return undefined;
     try{return sameRuntimeRecipe(earlier.recipe,runtimeRecipe("nuclei",nuclearChannel(field),state.settings,currentTargets.get(field)??{},state.processing))?earlier:undefined;}catch{return undefined;}
   }
+  /** Whether a field's candidates are being replaced: a run is about to start over them, or it finished the field and its
+   * results are still being read. The field keeps saying 検出候補 meanwhile, never 未測定. */
+  const replacing=(field:string,target:ReviewTarget)=>state.busy&&(activeRunId?activeTargets.has(target)&&candidateStore.get(field)?.[target]?.runId!==activeRunId:background===null&&candidateStore.has(field));
+  /** The regions the run being followed detects. */
+  let activeTargets:ReadonlySet<string>=new Set();
   /** Ends the background detection early (other stains were saved while it ran): what it finished is reused by the
    * detection that follows, which measures the same outlines again under the saved stains. */
   let interrupted=false;
@@ -559,7 +564,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     // another failed), nothing is recovered: an older, failed run's candidates are not shown over adopted results.
     const latest=runs.filter(run=>run.spec_current??run.spec_version===specification.version).sort((a,b)=>b.created-a.created)[0];
     if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return;
-    activeRunId=latest.id;
+    activeRunId=latest.id;activeTargets=new Set(latest.steps.map(step=>step.target));
     const reader=resultReader();
     try{const run=!["queued","running"].includes(latest.state)?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});reader.offer(value);},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
     finally{activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
@@ -577,7 +582,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const key=fingerprint({workspace:workspace(),version:specification.version,selection:selection??null,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,signature:candidateSignature(id)}))});
     if(!runRequests.has(key))runRequests.set(key,crypto.randomUUID());
     const created=await adapter.startWorkspaceRun(workspace(),{request_id:runRequests.get(key)!,spec_version:specification.version,target,field_ids:ids,purpose:preview?"preview":"measurement"});
-    activeRunId=created.id;if(interrupted&&background)interruptDetection();publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
+    activeRunId=created.id;activeTargets=new Set(created.steps.map(step=>step.target));if(interrupted&&background)interruptDetection();publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
     // Each reading of the run shows what it finished since, field by field (#317 A2).
     const reader=resultReader(signatures,selection);reader.offer(created);
     const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>{publish({operation:progressLine(value,shortName,targetName,Date.now()/1000),progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});reader.offer(value);},
@@ -1084,7 +1089,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       return response;
     });},
     /** A field's run state, without a 候補を確認 whose candidates were since discarded or adopted (#284 W8). */
-    progressOf(field:string,target:ReviewTarget){const value=state.progress[field];return value==="候補を確認"&&!candidate(field,target)?undefined:value;},
+    progressOf(field:string,target:ReviewTarget){const value=state.progress[field];return value==="候補を確認"&&!candidate(field,target)&&!replacing(field,target)?undefined:value;},
     /** What a field of the followed run is doing (「核小体を検出中」), in the words of the header (#317 A3). */
     stageOf(field:string):string|undefined{return state.stages[field];},
     /** The fields on screen, whose results a run reads first (#317 A2). */

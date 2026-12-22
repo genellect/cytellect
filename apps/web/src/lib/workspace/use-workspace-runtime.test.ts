@@ -1092,6 +1092,8 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     const running=runtime.preview("f2","nuclei").catch(()=>undefined);
     expect(runtime.candidateResult("f2","nuclei")).toBeUndefined();expect(runtime.adoption("nuclei")).toBeNull();
     expect(runtime.shownCandidate("f2","nuclei")?.revision).toBe("rev-f2");
+    // The field never reads as not measured in between: its candidates, then 準備中, then the run's own state.
+    expect(runtime.progressOf("f2","nuclei")).toBeDefined();
     release();await running;
     // Nuclei of another recipe are not kept: the run replaces them.
     start.startWorkspaceRun=()=>new Promise(()=>{});

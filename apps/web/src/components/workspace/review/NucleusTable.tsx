@@ -74,7 +74,7 @@ export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolar
   /** Whether the revisions are adopted (nucleusTableKey). */adoption?:string;
   /** The requested measure of each candidate nucleus (nucleusTableView). */candidates?:ReadonlyMap<number,{value:number|null;text:string}>;
   channels:NucleusTableChannel[];gate?:NucleusTableGate;request?:RequestedMetric|null;selected?:number;onSelect:(n:number)=>void;aside?:ReactNode}){
-  const [state,setState]=useState<{key:string;table?:NucleusTableData;error?:string}>({key:""});
+  const [state,setState]=useState<{key:string;exclusion?:string|null;table?:NucleusTableData;error?:string}>({key:""});
   const key=nucleusTableKey(field,nuclearRevision,nucleolarRevision,exclusion,adoption);
   // The loader may be a new function on every render; only what the table depends on decides a new request.
   const loader=useRef(load);
@@ -82,12 +82,14 @@ export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolar
   useEffect(()=>{
     if(!nuclearRevision)return;
     let current=true;
-    readTable(loader.current,key,field,nuclearRevision,nucleolarRevision).then(table=>{if(current)setState({key,table});},
+    readTable(loader.current,key,field,nuclearRevision,nucleolarRevision).then(table=>{if(current)setState({key,exclusion,table});},
       error=>{if(current)setState({key,error:error instanceof Error?error.message:String(error)});});
     return()=>{current=false;};
-  },[key,field,nuclearRevision,nucleolarRevision]);
+  },[key,field,nuclearRevision,nucleolarRevision,exclusion]);
   if(!nuclearRevision)return <p>核ごとの表には、核の検出と採用が必要です。</p>;
-  if(state.key!==key)return <p>核ごとの表を読み込み中…</p>;
+  // The rows of the same nuclei stay while their nucleoli (or their adoption) are read into the table.
+  const sameNuclei=state.table?.field_id===field&&state.table.nuclear_revision_id===nuclearRevision&&(state.exclusion||null)===(exclusion||null);
+  if(state.key!==key&&!sameNuclei)return <p>核ごとの表を読み込み中…</p>;
   if(state.error)return <p role="alert">核ごとの表を読み込めませんでした（{state.error}）。</p>;
   return <NucleusTable table={state.table!} channels={channels} gate={gate} request={request} candidates={candidates} aside={aside} selected={selected} onSelect={onSelect}
     onSave={save?()=>save(nuclearRevision,field,nucleolarRevision):undefined}/>;
