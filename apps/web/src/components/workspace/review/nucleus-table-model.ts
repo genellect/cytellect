@@ -27,7 +27,7 @@ const percent=(value:number|null|undefined,reason?:string|null):Cell=>
 
 /** Everything the served table depends on: the field, both revisions, the field's exclusion on the
  * workspace's selection screen and whether the revisions are adopted. Excluding or restoring a field, or adopting
- * candidates, changes no revision but changes the table (unadopted nucleoli have no values in it), so a table loaded
+ * candidates, changes no revision but changes the table (unadopted nucleoli are named as candidates in it), so a table loaded
  * under another key is never shown and the screen states what the saved CSV states. */
 export const nucleusTableKey=(field:string,nuclearRevision?:string,nucleolarRevision?:string,exclusion?:string|null,adoption?:string)=>
   JSON.stringify([field,nuclearRevision??"",nucleolarRevision??"",exclusion||null,adoption??""]);
@@ -73,7 +73,7 @@ function columnValue(row:Row,key:string,calibrated:boolean):number|null{
 /** Columns, rows and the nucleus ledger of a nucleus table, in the order the API returned them. A requested measure's
  * column (#317 B6) comes first after the nucleus, and each row carries its value and text. */
 /** `candidates`: the requested measure of each nucleus from a candidate run's per-nucleus summary (#317 B6). The table
- * holds confirmed nucleoli only; while the nucleoli are candidates, the requested column shows these values, named as
+ * holds the values of candidate nucleoli too (1.1.0); where it has none, the requested column shows these, named as
  * candidates in the cell's title, instead of 「—」. */
 export function nucleusTableView(table:NucleusTableData,channels:NucleusTableChannel[],gate?:NucleusTableGate,request?:RequestedMetric|null,
   candidates?:ReadonlyMap<number,{value:number|null;text:string}>){
@@ -111,12 +111,14 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
     const area=calibrated?number(row.nucleus_area_um2,1,row.area_missing_reason):number(row.nucleus_area_px,0);
     const signal=cells.map(({id,cell})=>cell(byChannel.get(id)!));
     const m=row.nucleoli,reason=m.status==="measured"?null:m.reason;
+    // Values of nucleoli not adopted yet are shown and named as candidates; statistics never use them.
+    const candidate=nucleoliAreCandidates(table)&&m.status==="measured";
     // Confirmed nucleoli without µm² (the two revisions record different pixel sizes) say so.
     const union=calibrated?number(m.union_area_um2,2,reason??m.union_area_um2_missing_reason):number(m.union_area_px,0,reason);
     const nucleolar=nucleoli?[m.count===null?missing(reason):{text:String(m.count)},union,percent(m.area_fraction,reason),percent(m.largest_object_fraction,reason),
       number(m.eccentricity,3,m.status==="measured"?m.eccentricity_missing_reason:reason),
-      ...(roundness?[number(m.circularity??null,3,m.status==="measured"?m.circularity_missing_reason??null:reason)]:[])]:[];
-    const notes=[row.excluded?`${row.exclusion_scope==="field"?"視野を除外":"除外"}${row.exclusion_reason?`：${row.exclusion_reason}`:""}`:m.status==="missing"?reasonText(m.reason):"",
+      ...(roundness?[number(m.circularity??null,3,m.status==="measured"?m.circularity_missing_reason??null:reason)]:[])].map(cell=>candidate&&!cell.title?{...cell,title:CANDIDATE_VALUE}:cell):[];
+    const notes=[row.excluded?`${row.exclusion_scope==="field"?"視野を除外":"除外"}${row.exclusion_reason?`：${row.exclusion_reason}`:""}`:m.status==="missing"?reasonText(m.reason):candidate?reasonText("nucleolar_revision_not_adopted"):"",
       m.excluded_objects?`除外した核小体 ${m.excluded_objects}`:"",!row.excluded&&row.touches_border?"画像の端に接する":""];
     const state=notes.filter(Boolean).join("・");
     const decision=gate?.nuclei[row.nucleus_id];
@@ -129,7 +131,7 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
   if(key&&position>0){
     columns.splice(1,0,{...columns.splice(position,1)[0],requested:true});
     table.rows.forEach((source,index)=>{const row=rows[index],removed=row.cells.splice(position-1,1)[0],candidate=candidates?.get(row.id);
-      const cell=candidate&&candidate.value!==null&&columnValue(source,key,calibrated)===null?{text:candidate.text,title:"採用前の候補の値（核小体を採用すると確定）"}:removed;
+      const cell=candidate&&candidate.value!==null&&columnValue(source,key,calibrated)===null?{text:candidate.text,title:CANDIDATE_VALUE}:removed;
       row.cells.unshift(cell);
       row.requested={value:candidate&&cell!==removed?candidate.value:columnValue(source,key,calibrated),text:cell.text};});
   }
@@ -142,14 +144,16 @@ function ledger(table:NucleusTableData,nucleoli:boolean,channels:Array<{id:strin
   const parts=[`核 ${rows.length} 個${table.nuclear_adopted?"":"（採用前の候補）"}`];
   if(excluded)parts.push(`除外 ${excluded}`);
   if(nucleoli){
-    const kept=rows.filter(row=>!row.excluded),measured=kept.filter(row=>row.nucleoli.status==="measured").length;
+    const kept=rows.filter(row=>!row.excluded),candidates=nucleoliAreCandidates(table),valued=kept.filter(row=>row.nucleoli.status==="measured").length;
+    const measured=candidates?0:valued;
     const counts=new Map<string,number>();
     // Nucleoli not adopted yet are candidates, not missing observations: counted apart, so a table of candidates does
     // not read 「確定 0 · 欠測 n」 while their values are shown (#326 U18).
-    const pending=kept.filter(row=>row.nucleoli.status==="missing"&&row.nucleoli.reason==="nucleolar_revision_not_adopted").length;
+    // A table of 1.0.0 (the public demo's recording) has no values for them, only the reason.
+    const pending=(candidates?valued:0)+kept.filter(row=>row.nucleoli.status==="missing"&&row.nucleoli.reason==="nucleolar_revision_not_adopted").length;
     for(const row of kept)if(row.nucleoli.status==="missing"&&row.nucleoli.reason!=="nucleolar_revision_not_adopted")counts.set(reasonText(row.nucleoli.reason),(counts.get(reasonText(row.nucleoli.reason))??0)+1);
-    if(measured||!pending)parts.push(`核小体を確定 ${measured}`);
-    if(pending)parts.push(`核小体は採用前の候補 ${pending}`);
+    if(!candidates&&(measured||!pending))parts.push(`核小体を確定 ${measured}`);
+    if(pending||candidates)parts.push(`核小体は採用前の候補 ${pending}`);
     if(counts.size)parts.push(`欠測 ${[...counts.values()].reduce((a,b)=>a+b,0)}（${[...counts].map(([text,n])=>`${text} ${n}`).join("、")}）`);
     const sizes=sizeBreakdown(table);
     if(sizes)parts.push(sizes);
@@ -178,6 +182,10 @@ export function sizeBreakdown(table:NucleusTableData){
   return sizes.unit==="um2"?`核小体の大きさ：${limit} µm² 未満 ${sizes.small}、${limit} µm² 以上 ${sizes.other}`
     :`核小体の大きさ：${limit} px² 以下 ${sizes.small}、それより大きい ${sizes.other}`;
 }
+
+/** The nucleoli of the table are a run's candidates, not the field's adopted ones. */
+const nucleoliAreCandidates=(table:NucleusTableData)=>table.nucleolar_source?.adopted===false;
+const CANDIDATE_VALUE="採用前の候補の値（核小体を採用すると確定）";
 
 /** Whether the table carries nucleolar circularity (computed since 2026-12-21; absent in tables saved before it). */
 function circularityIn(table:NucleusTableData):boolean{return table.rows.some(row=>row.nucleoli.circularity!==undefined);}

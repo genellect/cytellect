@@ -1,4 +1,4 @@
-"""Nucleus table 1.0.0: every channel and the confirmed nucleoli of each nucleus, read-only.
+"""Nucleus table 1.1.0: every channel and the nucleoli (candidates or adopted) of each nucleus, read-only.
 
 The API joins what the worker already measured and saved (rows and label images);
 the browser never computes these values. The CSV download is the same table.

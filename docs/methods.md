@@ -575,7 +575,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Analysis spec `experiment` (experiment design) | 1.0.0 | Accepted by `PUT /v1/workspaces/{wid}/analysis-spec` | Optional key; specs saved without it read back with `experiment: null` |
 | Field-summary selection (`source: "field-summary"`) | 1.0.0 | Comparisons and per-field descriptions: `nucleus_count`, `nucleus_density_per_mm2` (`field_summary_source.py`). Positivity metrics refused (`field_summary_positivity_not_connected`) | New source; existing sources unchanged |
 | Compartment-summary selection | 1.1.0 | Comparisons and per-field descriptions (`compartment_observations.py`; eccentricity from the adopted masks, `nucleolar_shape.py`) | 1.0.0 requests (with or without `version`) and results unchanged |
-| Nucleus table | `nucleus-table/1.0.0` | Read-only `GET /v1/revisions/{rid}/nucleus-table` and its CSV/JSON ZIP, shown beside the adopted nuclei | New endpoint; saved measurements, masks and results unchanged |
+| Nucleus table | `nucleus-table/1.1.0` | Read-only `GET /v1/revisions/{rid}/nucleus-table` and its CSV/JSON ZIP, shown beside the nuclei on screen (candidates or adopted) | 1.1.0 also gives the values of nucleoli not adopted yet, named as candidates; the values of adopted nucleoli, saved measurements, masks and results are unchanged |
 | Common-statistics comparison; association | 2.1.0; 1.2.0 | `acquisition_review.basis: "file-records"`, `design.runs`; no confirmations ([Acquisition records](#acquisition-records-100)) | 2.0.0, 1.0.0 and 1.1.0 requests and results unchanged and still accepted |
 | Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots |
 | Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
@@ -922,7 +922,7 @@ with the field's current size (Acquisition records). Items of
 the spec the step does not read (such as the nucleolar settings, for a nuclear step) no longer prevent the reuse, since
 the step's result would be the same.
 
-### Nucleus table 1.0.0 (2026-11-09)
+### Nucleus table 1.1.0 (1.0.0: 2026-11-09; 1.1.0: 2026-12-22)
 
 `GET /v1/revisions/{rid}/nucleus-table?field_id=…[&nucleolar_revision_id=…]`
 (`nucleus_table.py`) returns one row per nucleus of a nuclear revision, so a
@@ -961,9 +961,13 @@ field; it does not carry the field's display name or its group, run and conditio
   "nucleoli"`, the same `nuclear_revision_id`, otherwise
   `nucleus_table_nucleolar_source_invalid`) and its provenance must pin these saved
   nuclei and their mask hash (`nucleus_table_nucleolar_source_mismatch`).
-- A nucleus's nucleoli are **confirmed** (`measured`) when the nucleolar revision is
-  the field's adopted one and the nucleus has at least one adopted nucleolus that
-  remains after the researcher's object exclusions. This is the rule comparisons and
+- A nucleus's nucleoli are `measured` when the nucleus has at least one nucleolus that
+  remains after the researcher's object exclusions, and **confirmed** when the nucleolar
+  revision is also the field's adopted one (`nucleolar_source.adopted`; the CSV repeats it on
+  every row as `nucleolar_adopted`). Until then the same values are **candidates** (1.1.0, owner
+  decision 2026-12-22; 1.0.0 withheld them as `nucleolar_revision_not_adopted`): the workspace
+  names them as candidates, adopting the revision changes none of them, and statistics use
+  adopted nucleoli only. The rule for a nucleus is the one comparisons and
   descriptions use (`compartment_engine.adopted_nucleolar_states`): a nucleolus the
   researcher added, kept or edited counts, whatever the detector recorded. Then the
   table adds object count, union area (px, µm² with a confirmed calibration), union
@@ -973,8 +977,7 @@ field; it does not carry the field's display name or its group, run and conditio
   recorded reason for a nucleus without an adopted nucleolus (`no_candidate` when the
   detector found one but every one was removed or none was recorded, `review_required`,
   `indeterminate`, `processing_failed`, …), `no_adopted_nucleolus` (every adopted
-  object excluded),
-  `nucleolar_revision_not_adopted` or `nucleolar_field_excluded` (the field is
+  object excluded) or `nucleolar_field_excluded` (the field is
   excluded in the nucleolar revision). Nucleolar µm² also needs the nucleolar
   revision's calibration to equal the nuclear one; when µm² is absent for confirmed
   nucleoli, `union_area_um2_missing_reason` says why (`calibration_unknown` or
@@ -990,7 +993,7 @@ field; it does not carry the field's display name or its group, run and conditio
 - The table records whether the nuclei and the nucleoli are the field's adopted
   revisions (`nuclear_adopted`, `nucleolar_source.adopted`). It is read-only and
   versioned; it adds no comparison or statistics. The workspace shows it beside the
-  image of the adopted nuclei with the nucleus ledger (nuclei, excluded, confirmed,
+  image of the nuclei with the nucleus ledger (nuclei, excluded, confirmed or candidates,
   missing by reason, nuclei with pixels at the detector's saturation value or, when that
   value is unknown, at the file's maximum, per stain; channels corrected with an
   unconfirmed automatic background), both the absolute

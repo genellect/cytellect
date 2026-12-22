@@ -1,16 +1,18 @@
-"""Nucleus table 1.0.0: one row per nucleus, every channel and the nucleus's confirmed nucleoli.
+"""Nucleus table 1.1.0: one row per nucleus, every channel and the nucleus's nucleoli.
 
 The table joins values the shared implementation has already measured; it never
 re-reads pixels for intensity. Nucleus area, raw/corrected intensities and
 saturation come from the nuclear revision's saved measurement rows. Nucleolar
 count, union area, area fraction, largest-object fraction, eccentricity and circularity come
 from the nucleolar revision's original-coordinate label images (definitions in
-docs/methods.md, "Nucleus table 1.0.0").
+docs/methods.md, "Nucleus table 1.1.0").
 
-A nucleus's nucleoli are confirmed when the nucleolar revision is the adopted one and
-the nucleus has at least one adopted nucleolus left after exclusions: the same rule as
-comparisons and descriptions (`adopted_nucleolar_states`), so a nucleolus the researcher
-added, kept or edited counts. Every other case is missing with its reason, never zero.
+A nucleus's nucleoli are measured when it has at least one nucleolus left after
+exclusions: the same rule as comparisons and descriptions (`adopted_nucleolar_states`), so
+a nucleolus the researcher added, kept or edited counts. They are confirmed when the
+nucleolar revision is also the adopted one; until then the same values are candidates
+(`nucleolar_source.adopted` is false, 1.1.0). Every other case is missing with its reason,
+never zero.
 Excluded nuclei stay in the table with their reason. Rows are bound by nucleus label,
 never by order or position.
 """
@@ -30,7 +32,7 @@ from .masks import validate_label_array, validate_labels
 from .nucleolar_shape import nucleolar_eccentricity, nucleolar_objects
 from .regions import FIELD_EXCLUSION_REASON_MAX, Calibration2D, Id, Label, RegionModel
 
-PROTOCOL: Final = "nucleus-table/1.0.0"
+PROTOCOL: Final = "nucleus-table/1.1.0"
 Digest64 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 Fraction01 = Annotated[FiniteFloat, Field(ge=0, le=1)]
 RegionId = Annotated[int, Field(ge=1, le=4294967295)]
@@ -157,7 +159,7 @@ def nucleolar_sizes(rows, pixel_area_um2: float | None) -> NucleolarSizes | None
 
 
 class NucleusTable(RegionModel):
-    protocol: Literal["nucleus-table/1.0.0"] = PROTOCOL
+    protocol: Literal["nucleus-table/1.1.0"] = PROTOCOL
     field_id: Id
     nuclear_revision_id: Id
     nuclear_mask_revision_id: Id
@@ -318,9 +320,7 @@ def nucleus_table(*, field_id: str, nuclear_revision_id: str, nuclear_mask: Mapp
             nucleolar = _unconfirmed("not_measured", nucleolar_missing_reason)
         elif nucleolar_field_excluded:
             nucleolar = _unconfirmed("missing", "nucleolar_field_excluded")
-        elif not nucleolar_source["adopted"]:  # type: ignore[index]
-            nucleolar = _unconfirmed("missing", "nucleolar_revision_not_adopted", morphology[nucleus_id].excluded_objects)
-        else:
+        else:  # of an adopted revision or of candidates: nucleolar_source says which
             nucleolar = morphology[nucleus_id]
         rows.append(NucleusRow(
             nucleus_id=nucleus_id, excluded=nucleus_excluded, exclusion_scope=scope,
@@ -351,14 +351,14 @@ def nucleus_table(*, field_id: str, nuclear_revision_id: str, nuclear_mask: Mapp
 # --- CSV export: the same table, one row per nucleus, with units and definitions ---
 
 _NUCLEOLAR_COLUMNS = (
-    ("nucleolar_status", "", "measured: nucleoli confirmed; missing: not confirmed (reason given); not_measured: not analysed or nucleus excluded"),
+    ("nucleolar_status", "", "measured: values of the nucleoli (confirmed when nucleolar_adopted is true, candidates before adoption when false); missing: no nucleolus to measure (reason given); not_measured: not analysed or nucleus excluded"),
     ("nucleolar_reason", "", "Why nucleolar values are absent: the detector state for this nucleus or the table rule"),
-    ("nucleolar_count", "objects", "Number of confirmed nucleolar objects in the nucleus"),
-    ("nucleolar_area_px", "px²", "Union area of the nucleus's confirmed nucleoli"),
+    ("nucleolar_count", "objects", "Number of nucleolar objects in the nucleus"),
+    ("nucleolar_area_px", "px²", "Union area of the nucleus's nucleoli"),
     ("nucleolar_area_um2", "µm²", "Union area in µm² with a confirmed calibration"),
     ("nucleolar_area_um2_missing_reason", "", "Why µm² is absent while the nucleoli are confirmed: calibration_unknown, or calibration_mismatch (the nucleolar and nuclear revisions record different pixel sizes)"),
     ("nucleolar_area_fraction", "ratio", "Nucleolar union area / nucleus area"),
-    ("largest_nucleolus_area_px", "px²", "Area of the largest confirmed nucleolus"),
+    ("largest_nucleolus_area_px", "px²", "Area of the largest nucleolus"),
     ("largest_nucleolus_fraction", "ratio", "Largest nucleolus area / nucleolar union area"),
     ("nucleolar_eccentricity", "0–1", "Area-weighted mean eccentricity of the nucleolar objects (compartment-summary 1.1.0)"),
     ("nucleolar_eccentricity_missing_reason", "", "Why eccentricity is absent while the nucleoli are confirmed"),
@@ -381,7 +381,7 @@ def _columns(table: NucleusTable) -> list[tuple[str, str, str]]:
         ("nucleolar_revision_id", "", "Analysis revision of the nucleoli (empty: not selected)"),
         ("nucleolar_mask_revision_id", "", "Revision that last changed the nucleolar mask"),
         ("nucleolar_mask_sha256", "", "Hash of the nucleolar label image"),
-        ("nucleolar_adopted", "", "Whether these nucleoli are the field's adopted nucleoli"),
+        ("nucleolar_adopted", "", "Whether these nucleoli are the field's adopted nucleoli; false: every nucleolar value of the row is a candidate, not used in statistics"),
         ("pixel_size_x_um", "µm", "Confirmed pixel width (empty: uncalibrated)"),
         ("pixel_size_y_um", "µm", "Confirmed pixel height (empty: uncalibrated)"),
         ("nucleus_id", "", "Nucleus label in the nuclear mask"),

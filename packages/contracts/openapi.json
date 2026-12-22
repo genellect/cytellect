@@ -12579,9 +12579,9 @@
         "properties": {
           "protocol": {
             "type": "string",
-            "const": "nucleus-table/1.0.0",
+            "const": "nucleus-table/1.1.0",
             "title": "Protocol",
-            "default": "nucleus-table/1.0.0"
+            "default": "nucleus-table/1.1.0"
           },
           "field_id": {
             "type": "string",
