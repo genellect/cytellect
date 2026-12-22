@@ -32,6 +32,16 @@ describe("result summary", () => {
     expect(summary.cautions).toEqual(["実験回が少ない（n = 3）。p 値だけで判断せず、各回の値と信頼区間を確認"]);
   });
 
+  it("says before a test what each run showed, never a stronger conclusion than the test's (#337)", () => {
+    const heading = (overrides: Partial<ComparisonEstimates> = {}) => summarize(descriptive(overrides), {}, "核の面積", "µm²", {untested: "not_stated"}).heading;
+    expect(heading()).toBe("Drug の核の面積は、3 回とも縮小（18〜22%）");
+    expect(heading({runs: [{pair: "r1", control: 10, treatment: 20, difference: 10, ratio: 2}, {pair: "r2", control: 10, treatment: 22, difference: 12, ratio: 2.2}]}))
+      .toBe("Drug の核の面積は、2 回とも拡大（2〜2.2 倍）");
+    expect(heading({runs: [{pair: "r1", control: 100, treatment: 80, difference: -20, ratio: 0.8}]})).toBe("Drug の核の面積は、1 回で縮小（20%）");
+    // Runs that disagree, and the demo's recorded results (no reason given), keep their sentence.
+    expect(summarize(descriptive(), {}, "核の面積", "µm²").heading).toBe("Drug で、核の面積が 18〜22% 縮小");
+  });
+
   it("describes a comparison without confirmed independence by its runs, and states that once, in the basis (NT-01, NT-02)", () => {
     const summary = summarize(descriptive({metric: "nucleus_count", ratio: none,
       runs: [{pair: "Run1", control: 456, treatment: 80, difference: -376, ratio: 0.175}, {pair: "Run2", control: 347, treatment: 73, difference: -274, ratio: 0.21},

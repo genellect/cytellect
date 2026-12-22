@@ -243,7 +243,9 @@ review route `/workspace-review` (the workspace without its session gate) redire
 - Production only, 統計 asks one question ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337)): how the cells of the runs were prepared
   (「Rep1〜3 の細胞」: 別々に用意した, 同じ細胞を分けた, 分からない), beside the dates the files record. Nothing is
   chosen at first, and only the p value and the confidence interval depend on it; means, differences, each run's values
-  and the figure show without it (E-05). The regions and fields are those adopted in 画像, pairing follows the layout,
+  and the figure show without it (E-05). Where no answer could give a p value (the records or the dates withhold the
+  test, or there are too few runs), the reason stands in place of the choice. Before a test the heading says what each run
+  showed (「…は、3 回とも縮小（5.2〜20%）」), so it never reads as more than the tested one. The regions and fields are those adopted in 画像, pairing follows the layout,
   the acquisition is compared from the files' records ([Acquisition records](methods.md#acquisition-records-100)) and its
   differences are said above the result, and nuclei without an established nucleolus are kept as missing under
   `unresolved-as-missing/1.0.0` and counted in the result's n. Outlines not yet adopted are offered in the result's

@@ -135,9 +135,15 @@ export function summarize(estimates: ComparisonEstimates, comparison: SavedCompa
       const mean = (group: string) => fraction ? `${decimalNumber(means[group]! * 100, 3)}%` : withUnit(decimalNumber(means[group]!, 3));
       heading = `${metricLabel}の平均：${control} ${mean(control)}、${treatment} ${mean(treatment)}`;
     } else if (!shown || count(shown) < runs.length) heading = runs.length ? `${treatment}による${metricLabel}の変化は、実験回で不一致` : unclear;
-    else if (ratios?.every(value => value >= 2)) heading = `${treatment}で、${metricLabel}が ${span(ratios, rough)} 倍に${noun(shown)}`;
-    else if (ratios) heading = moved(shown, `${span(ratios.map(value => Math.abs(value - 1) * 100), rough)}%`);
-    else heading = moved(shown, `${span(runs.map(run => Math.abs(run.difference)), rough)}${suffix}`);
+    else {
+      const folds = ratios?.every(value => value >= 2);
+      const size = folds ? `${span(ratios!, rough)} 倍` : ratios ? `${span(ratios.map(value => Math.abs(value - 1) * 100), rough)}%`
+        : `${span(runs.map(run => Math.abs(run.difference)), rough)}${suffix}`;
+      // Before a test the heading says what each run showed (#337); an earlier result and the demo keep their sentence.
+      // The tested heading can be 「違いは不明確」, so an untested one must not read as the stronger conclusion.
+      if (options.untested) heading = `${treatment}の${metricLabel}は、${runs.length > 1 ? `${runs.length} 回とも` : "1 回で"}${noun(shown)}（${size}）`;
+      else heading = folds ? `${treatment}で、${metricLabel}が ${size}に${noun(shown)}` : moved(shown, size);
+    }
   } else if (difference.estimate != null && difference.ci_low != null && difference.ci_high != null) {
     const direction = sign(difference.estimate);
     if (!direction || difference.ci_low <= 0 && difference.ci_high >= 0) {heading = unclear; isUnclear = true;}

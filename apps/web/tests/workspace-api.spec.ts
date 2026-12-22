@@ -130,7 +130,7 @@ test("failed saved entries remain visible until explicitly excluded from compari
   expect(fixture.unexpected).toEqual([]);
 });
 
-test("without a design, the typed groups and runs are compared at once, and tested once the runs are said to be separate (#337)",async({page,context})=>{
+test("without a design, the typed groups and runs are compared at once, and one run in each group is said to give no p value (#337)",async({page,context})=>{
   const fixture=await savedWorkspace(context,page,true);await page.goto("/workspace?id=w");
   const navigation=page.getByRole("navigation",{name:"作業の切替"});
   await navigation.getByRole("button",{name:"統計",exact:true}).click();
@@ -163,9 +163,9 @@ test("without a design, the typed groups and runs are compared at once, and test
   await expect.poll(()=>fixture.statistics()?.test).toBe("none");
   expect(fixture.statistics()).toMatchObject({version:"2.1.0",design:{kind:"independent",runs:"not_stated",unit_definition:"実験回"},acquisition_review:{basis:"file-records"}});
   expect(JSON.stringify(fixture.statistics())).not.toContain("confirmed");
-  const cells=panel.getByRole("group",{name:/ の細胞$/});
-  for(const choice of await cells.getByRole("button").all())await expect(choice).toHaveAttribute("aria-pressed","false");
-  await cells.getByRole("button",{name:"別々に用意した",exact:true}).click();
+  // One run in each group gives no p value whatever is answered: the reason stands in place of the choice.
+  await expect(panel.getByText("実験回が 1 回のため、p 値なし",{exact:true})).toBeVisible();
+  await expect(panel.getByRole("group",{name:/ の細胞$/})).toHaveCount(0);
   expect(fixture.cohort()).toMatchObject({sources:[{field_id:"f1",revision_id:"r1"},{field_id:"f2",revision_id:"r2"}],workspace_selection:{entries:fixture.selection().entries}});
   expect(fixture.unexpected).toEqual([]);
 });

@@ -45,11 +45,19 @@ const WITHHELD: Record<string, string> = {
   acquisition_pixel_sizes_differ: "画素の大きさが違う視野があります。µm² で比べてください",
 };
 
+const NO_P: Record<string, string> = {
+  acquisition_settings_differ: "撮影設定が違うため、p 値なし", acquisition_dates_disjoint: "群の撮影日が重ならないため、p 値なし",
+  acquisition_pair_dates_differ: "同じ実験回で群の撮影日が違うため、p 値なし", acquisition_pixel_sizes_differ: "画素の大きさが違うため、p 値なし",
+};
+/** Said in place of the choice about the runs when no answer to it could give a p value: a question whose answer changes
+ * nothing is not asked. */
+export const withheldText = (codes: readonly string[]): string => NO_P[codes[0]] ?? "p 値なし";
+
 /** What the reader of a result needs to know about its acquisition. `alerts`: facts that keep a test from being made;
- * `note`: what the records say otherwise. `tested`: the runs were prepared separately, so a p value was expected. */
-export function resultAcquisition(value: ResultAcquisition | null | undefined, separate: boolean, where: (fieldIds: string[]) => string): {alerts: string[]; note: string} {
+ * `note`: what the records say otherwise. */
+export function resultAcquisition(value: ResultAcquisition | null | undefined, where: (fieldIds: string[]) => string): {alerts: string[]; note: string} {
   if (!value?.test_withheld) return {alerts: [], note: ""};
-  const end = separate ? "。p 値は出しません。" : "。";
+  const end = "。p 値は出しません。";
   const settings = value.settings ?? null;
   const alerts = value.test_withheld.flatMap(code => code === "acquisition_settings_differ"
     ? (settings?.differences ?? []).map(row => `${differenceText(row, where)}。輝度の差に影響します${end}`) : [`${WITHHELD[code] ?? code}${end}`]);

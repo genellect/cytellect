@@ -19,10 +19,10 @@ import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {METRIC_HINTS} from "../../../lib/showcase/terms";
 import {DiscussionPanel} from "./DiscussionPanel";
 import {showcaseNotices,type RecordedStatistic,type ShowcaseDataset} from "@/lib/showcase";
-import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,testWithheld,type ResultCondition,type SavedResultLike} from "./result-choice";
+import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,testWithheld,withheldCodes,type ResultCondition,type SavedResultLike} from "./result-choice";
 import {declarations as statisticsDeclarations,remainingWork,requestedRuns,type RemainingWork} from "./statistics-readiness";
 import {RunChoice,runsName} from "./RunChoice";
-import {fieldsText,resultAcquisition,runDatesText,type ResultAcquisition} from "@/lib/workspace/acquisition";
+import {fieldsText,resultAcquisition,runDatesText,withheldText,type ResultAcquisition} from "@/lib/workspace/acquisition";
 import {AxisControls,axisPlotOptions,emptyAxis,type AxisState} from "./AxisControls";
 import {ConnectedCsvResults} from "./ConnectedCsvResults";
 import {EditableFigure,type FigurePart,type FigureSource} from "./EditableFigure";
@@ -660,10 +660,13 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
   function chooseRuns(value:RunPreparation){setError("");if(!experiment){setTypedRuns(value);return;}void onRunPreparation?.(value).catch(cause=>setError(fail(cause)));}
   /** What the result's files record: why no test was made, and what stands beside the values. */
   const acquisitionText=(entry:Saved)=>{const parts=[entry.result.acquisition,entry.result.x_source?.acquisition,entry.result.y_source?.acquisition];
-    const read=parts.map(value=>resultAcquisition(value,entry.result.spec?.design?.runs==="separate",ids=>fieldsText(ids,id=>fields[id]?.condition)));
+    const read=parts.map(value=>resultAcquisition(value,ids=>fieldsText(ids,id=>fields[id]?.condition)));
     return {alerts:[...new Set(read.flatMap(value=>value.alerts))],note:read.map(value=>value.note).find(Boolean)??""};};
   const untestedReason=(entry:Saved)=>entry.result.spec?.test!=="none"||!entry.result.spec.design?.runs?null
-    :entry.result.spec.design.runs==="separate"?"withheld" as const:entry.result.spec.design.runs as "shared"|"unknown"|"not_stated";
+    :entry.result.spec.design.runs==="separate"||testWithheld(entry.result)?"withheld" as const:entry.result.spec.design.runs as "shared"|"unknown"|"not_stated";
+  // Where no answer about the runs could give a p value, the reason stands in place of the choice.
+  const noTest=demo||exploratory||!conditions.length?"":!enoughRuns?`実験回が ${runCount} 回のため、p 値なし`
+    :saved&&!pending&&testWithheld(saved.result)?withheldText(withheldCodes(saved.result)):"";
   if(csv)return <ConnectedCsvResults workspace={workspace} mode={mode} onImages={()=>setCsv(false)}/>;
   return <section className={styles.root} aria-label={mode==="figure"?"図の作成・保存":"測定結果の統計解析"}>
     {/* Leaving the settings saves them, but not while another operation runs (an adoption started here takes the focus
@@ -702,10 +705,10 @@ function WorkspaceResults({adapter,workspace,selection,items:allItems,target,met
           {paired&&operation==="comparison"&&<label>対応の根拠（任意）<input value={pairing} maxLength={200} placeholder="例：同じ実験回の対照と処理" onChange={event=>setPairing(event.target.value)}/></label>}</>}
           {operation==="comparison"&&<fieldset><legend>比較する群</legend>{pairs.length?pairs.map(pair=><label className={styles.check} key={JSON.stringify(pair)}><input type="checkbox" disabled={demo||!unsaturatedPair(pair)} checked={contrasts.some(value=>JSON.stringify(value)===JSON.stringify(pair))} onChange={event=>setContrasts(previous=>event.target.checked?[...previous,pair]:previous.filter(value=>JSON.stringify(value)!==JSON.stringify(pair)))}/>{declared&&JSON.stringify(pair)===JSON.stringify(declared.contrasts[0])?`${pair[0]} − ${pair[1]}${demo||experiment?.control_group_id?"（処理 − 対照）":""}`:pair.join(" / ")}{unsaturatedPair(pair)?"":"（飽和画素を含む）"}</label>):<p>実験情報に群名を入力してください。</p>}</fieldset>}
           {/* The one question left (E-05): only the researcher knows it, and only the p value depends on it. */}
-          {!demo&&!exploratory&&(conditions.length>0)&&<RunChoice name={runsName(runNames)} value={chosenRuns} disabled={!!busy||disabled} onChange={chooseRuns}
+          {noTest?<p role="status" className={styles.figureHint} data-no-test="">{noTest}</p>:!demo&&!exploratory&&(conditions.length>0)&&<RunChoice name={runsName(runNames)} value={chosenRuns} disabled={!!busy||disabled} onChange={chooseRuns}
             dates={runDatesText(runNames.map(label=>({label,dates:sources.filter(source=>runOf(source.field)===label).map(source=>source.metadata.acquisition_date||byField.get(source.field)?.acquiredOn)})))}
             outcome={runs!=="separate"?(operation==="association"?"「別々に用意した」で相関係数と p 値を計算":"「別々に用意した」で p 値を計算")
-              :!enoughRuns?`実験回が ${runCount} 回のため、p 値なし`:saved&&!pending&&withheldTest(saved)?"p 値なし":`p 値：あり（n = ${runCount} 回）`}/>}
+              :`p 値：あり（n = ${runCount} 回）`}/>}
           {!demo&&exploratory&&<p className={styles.figureHint}>検定には、陰性対照に基づくしきい値が必要です。</p>}
         </>}
         {compartment&&currentLedger?.error&&<p role="alert">{currentLedger.error}</p>}

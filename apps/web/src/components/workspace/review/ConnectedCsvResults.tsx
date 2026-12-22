@@ -40,7 +40,6 @@ export function ConnectedCsvResults({workspace,mode,onImages}:{workspace:string;
   const compared=[baseline,...comparisons].filter(Boolean),units=table?.design.units??{};
   const runNames=table?(table.design.paired?table.design.runs:[...new Set(compared.flatMap(group=>units[group]??[]))]):[];
   const runCount=paired?table?.design.runs.length??0:Math.min(...(compared.length?compared.map(group=>units[group]?.length??0):[0]));
-  const tested=runs==="separate"&&runCount>=2;
   const comparable=!!table?.design.comparable;
   async function wait(id:string){for(;;){const job=await request<Job>(`/v1/jobs/${id}`);if(job.state==="succeeded")return;if(job.state==="failed"||job.state==="cancelled")throw new Error(job.error||"処理が中止されました。");await new Promise(resolve=>setTimeout(resolve,1000));}}
   async function upload(file:File){if(lock.current)return;lock.current=true;setBusy("CSV を読み込み中…");setError("");try{const body=new FormData();body.append("file",file);body.append("mode","descriptive");const result=await request<NumericTable>(`/v1/workspaces/${workspace}/tables`,{method:"POST",body});setTable(result);setSaved(null);
@@ -64,9 +63,10 @@ export function ConnectedCsvResults({workspace,mode,onImages}:{workspace:string;
       {operation==="comparison"&&<><label>対照群<select value={baseline} onChange={event=>{const next=event.target.value;setBaseline(next);setGroupOrder([next,...(table?.metadata.conditions??[]).filter(group=>group!==next)]);setComparisons((table?.metadata.conditions??[]).filter(group=>group!==next));setSaved(null);}}>{table?.metadata.conditions.map(group=><option key={group}>{group}</option>)}</select></label>
       <fieldset><legend>比較する群</legend>{table?.metadata.conditions.filter(group=>group!==baseline).map(group=><label key={group} className={styles.check}><input type="checkbox" checked={comparisons.includes(group)} onChange={event=>{setComparisons(previous=>event.target.checked?[...previous,group]:previous.filter(value=>value!==group));setSaved(null);}}/>{group}</label>)}</fieldset>
       <label>対応<select value={paired?"paired":"independent"} onChange={event=>{setPaired(event.target.value==="paired");setSaved(null);}}><option value="independent">対応なし</option><option value="paired" disabled={!table?.design.paired}>対応あり</option></select></label>
-      {table&&comparable&&<RunChoice name={runsName(runNames)} value={runs} disabled={!!busy} onChange={setRuns}
+      {table&&comparable&&runCount<2&&!!comparisons.length&&<p role="status" className={styles.figureHint}>実験回が {runCount} 回のため、p 値なし</p>}
+      {table&&comparable&&(runCount>=2||!comparisons.length)&&<RunChoice name={runsName(runNames)} value={runs} disabled={!!busy} onChange={setRuns}
         dates={table.design.undated_rows===table.row_count?"記録なし":`${runDatesText([{label:"",dates:table.design.dates}]).trim()}${table.design.undated_rows?"（日付のない行あり）":""}`}
-        outcome={runs!=="separate"?"「別々に用意した」で p 値を計算":tested?`p 値：あり（n = ${runCount} 回）`:`実験回が ${runCount} 回のため、p 値なし`}/>}</>}
+        outcome={runs!=="separate"?"「別々に用意した」で p 値を計算":`p 値：あり（n = ${runCount} 回）`}/>}</>}
       <button className={styles.primary} disabled={!!busy||!table||(operation==="comparison"&&!comparisons.length)} onClick={()=>void calculate()}>{busy||"計算"}</button>
     </>:<><nav className={styles.figureParts} aria-label="図の設定対象">{([["figure","図"],["x","横軸"],["y","縦軸"],["series","系列"]] as const).map(([key,label])=><button key={key} aria-pressed={part===key} onClick={()=>setPart(key)}>{label}</button>)}</nav>
       {part==="x"&&<label>横軸ラベル<input value={x} onChange={event=>setX(event.target.value)}/></label>}

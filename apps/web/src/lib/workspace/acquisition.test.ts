@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {differenceText, fieldsText, pixelSizeText, resultAcquisition, runDatesText, settingsLine, type SettingsComparison} from "./acquisition";
+import {differenceText, fieldsText, pixelSizeText, resultAcquisition,withheldText, runDatesText, settingsLine, type SettingsComparison} from "./acquisition";
 
 const settings = (change: Partial<SettingsComparison> = {}): SettingsComparison => ({state: "same", field_count: 6, recorded_field_ids: ["a1", "a2", "a3", "b1", "b2", "b3"], differences: [], ...change});
 const where = (ids: string[]) => fieldsText(ids, id => id.startsWith("a") ? "ActD" : "Untreated");
@@ -14,15 +14,16 @@ describe("what the files record, in words (genellect/cytellect#337)", () => {
     expect(differenceText(exposure, where)).toBe("ActD の 3 視野だけ露光が 500 ms（ほかは 1000 ms）");
   });
   it("names what keeps a test away, and what stands beside the values otherwise", () => {
-    expect(resultAcquisition({settings: settings(), test_withheld: []}, true, where)).toEqual({alerts: [], note: "撮影設定は 6 視野で同じ（ファイルの記録）。"});
+    expect(resultAcquisition({settings: settings(), test_withheld: []}, where)).toEqual({alerts: [], note: "撮影設定は 6 視野で同じ（ファイルの記録）。"});
     const differing = {settings: settings({state: "different", differences: [exposure]}), test_withheld: ["acquisition_settings_differ"]};
-    expect(resultAcquisition(differing, true, where)).toEqual({alerts: ["ActD の 3 視野だけ露光が 500 ms（ほかは 1000 ms）。輝度の差に影響します。p 値は出しません。"], note: ""});
+    expect(resultAcquisition(differing, where)).toEqual({alerts: ["ActD の 3 視野だけ露光が 500 ms（ほかは 1000 ms）。輝度の差に影響します。p 値は出しません。"], note: ""});
     // Without separate runs no p value was expected: only the fact is said.
-    expect(resultAcquisition(differing, false, where).alerts[0]).toMatch(/影響します。$/);
-    expect(resultAcquisition({settings: settings(), test_withheld: ["acquisition_dates_disjoint"]}, true, where).alerts[0]).toContain("撮影日が 1 日も重なりません");
+    // The reason stands whatever was chosen about the runs: the choice is not offered then.
+    expect(withheldText(["acquisition_settings_differ"])).toBe("撮影設定が違うため、p 値なし");
+    expect(resultAcquisition({settings: settings(), test_withheld: ["acquisition_dates_disjoint"]}, where).alerts[0]).toContain("撮影日が 1 日も重なりません");
     // A result calculated before the records were read says nothing about them.
-    expect(resultAcquisition({field_batches: {}}, true, where)).toEqual({alerts: [], note: ""});
-    expect(resultAcquisition(null, true, where)).toEqual({alerts: [], note: ""});
+    expect(resultAcquisition({field_batches: {}}, where)).toEqual({alerts: [], note: ""});
+    expect(resultAcquisition(null, where)).toEqual({alerts: [], note: ""});
   });
   it("shows the dates of the runs without answering for the researcher", () => {
     const run = (label: string, ...dates: Array<string | null>) => ({label, dates});

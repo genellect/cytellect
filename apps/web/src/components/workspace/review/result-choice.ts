@@ -302,9 +302,10 @@ export function sameMethod(operation: ResultOperation, spec: SavedResultLike["sp
   const expected = !chosen.inference ? "none" : chosen.paired ? (chosen.rank ? "wilcoxon" : "paired-t") : (chosen.rank ? "mann-whitney-u" : "welch-t");
   return spec.test === expected;
 }
-/** Whether a result asked for with a test is a description because of its files' records or dates. */
-export const testWithheld = (result: SavedResultLike & {x_source?: {acquisition?: {test_withheld?: string[]} | null} | null; y_source?: {acquisition?: {test_withheld?: string[]} | null} | null}): boolean =>
-  [result.acquisition, result.x_source?.acquisition, result.y_source?.acquisition].some(value => !!value?.test_withheld?.length);
+/** Why the files' records or dates keep a result from being tested, whatever is chosen about its runs. */
+export const withheldCodes = (result: SavedResultLike & {x_source?: {acquisition?: {test_withheld?: string[]} | null} | null; y_source?: {acquisition?: {test_withheld?: string[]} | null} | null}): string[] =>
+  [result.acquisition, result.x_source?.acquisition, result.y_source?.acquisition].flatMap(value => value?.test_withheld ?? []);
+export const testWithheld = (result: Parameters<typeof withheldCodes>[0]): boolean => withheldCodes(result).length > 0;
 /** The method a saved result was calculated with, for the side panel to follow it when the result is chosen. */
 export function savedMethod(operation: ResultOperation, spec: SavedResultLike["spec"]): {paired?: boolean; rank?: boolean} {
   if (!spec || operation === "distribution") return {};

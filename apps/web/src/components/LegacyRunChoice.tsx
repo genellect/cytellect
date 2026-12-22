@@ -12,9 +12,8 @@ export function LegacyRunChoice({units,value,onChange,outcome}:{units:Array<{nam
 }
 
 /** What the files record about the images of a saved result; nothing for one calculated before the records were read. */
-export function LegacyAcquisition({parts,spec,fields}:{parts:unknown[];spec:unknown;fields:Array<{id:string;metadata:{condition:string|null}}>}){
-  const separate=(spec as {design?:{runs?:string}}|undefined)?.design?.runs==="separate";
-  const read=parts.map(value=>resultAcquisition(value as ResultAcquisition|null|undefined,separate,ids=>fieldsText(ids,id=>fields.find(field=>field.id===id)?.metadata.condition)));
+export function LegacyAcquisition({parts,fields}:{parts:unknown[];fields:Array<{id:string;metadata:{condition:string|null}}>}){
+  const read=parts.map(value=>resultAcquisition(value as ResultAcquisition|null|undefined,ids=>fieldsText(ids,id=>fields.find(field=>field.id===id)?.metadata.condition)));
   const alerts=[...new Set(read.flatMap(value=>value.alerts))],note=read.map(value=>value.note).find(Boolean);
   return <>{alerts.map(text=><p key={text} role="status" className={styles.notice}>{text}</p>)}{note&&<p className={styles.small}>{note}</p>}</>;
 }
