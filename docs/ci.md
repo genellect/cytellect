@@ -24,7 +24,7 @@
 | `browser-e2e` | 実際の API・worker・Fiji と画面の E2E（`pnpm test:e2e`）。失敗したテストだけ Playwright のトレースを成果物 `browser-e2e-failures` に 7 日残す | 画面・API・解析に関わる変更（`fiji` の区分） |
 | `cellpose-gpu-image` | GPU 推論のイメージが CPU 版と同じラベルを返すこと | `main` だけ |
 | `windows-installed` | 配布 ZIP の新規導入と、前の版からの更新 | `main` と手動実行だけ |
-| `windows-installer` | インストーラーの新規導入（ネットワークなし）、再実行、中断からの再開、アンインストール、0.1.0-local.20 からの更新、アプリ内の更新と失敗時の復帰（`packaging/windows/smoke.ps1`） | `main` と手動実行だけ |
+| `windows-installer` | インストーラーの新規導入（ネットワークなし）、再実行、中断からの再開、アンインストール、0.1.0-local.20 からの更新、アプリ内の更新と失敗時の復帰（`packaging/windows/smoke.ps1`）。セットアップが途中で失敗したときは、止まった段階と固定のコード、時間を出す（インストール先の `logs/setup-latest.json` から。パスや本文は出さない） | `main` と手動実行だけ |
 | `windows-sac-audit` | Smart App Control（SAC）が止めるはずのファイルの一覧（監査だけ。[下記](#smart-app-control-の監査)） | `main` と手動実行だけ。配布の条件ではない |
 | `windows-msix` | 現行の Windows ZIP から作った MSIX を開発用の署名で入れ、公開実画像の解析・保存・削除・再導入を確認する。[MSIX の受入](windows-msix.md#受入) | 関連ファイルの PR（LP だけ・文書だけの変更を除く。`scripts/ci_changes.py` で選ぶ）、関連ファイルを変えた `main` への push、手動実行 |
 | `CodeQL`（`codeql.yml`） | GitHub Actions、JavaScript・TypeScript、Python の静的解析。結果は Security タブの Code scanning に出る。週 1 回の定期実行もある | 常に |
