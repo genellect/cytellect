@@ -393,6 +393,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // (workspace_runs.same_detection_spec); any other change does not.
   function candidateSignature(field:string){const detection:Record<string,unknown>={...specification.spec};for(const key of READING_ONLY)delete detection[key];return fingerprint({settings:state.settings,processing:state.processing,spec:detection,assignments:state.assignments.version,adopted:Object.fromEntries(Object.entries(currentTargets.get(field)??{}).map(([target,value])=>[target,value?.result.revision]))});}
   function candidate(field:string,target:ReviewTarget){const value=candidateStore.get(field)?.[target];return value?.settingsFingerprint===candidateSignature(field)?value:undefined;}
+  /** The candidate to show (display only, never adopted from here). Applying an answer changes the settings that candidates
+   * are bound to; while its run is on, nuclei of the same recipe, which the run reuses, stay on screen until it reads them. */
+  function shownCandidate(field:string,target:ReviewTarget){
+    const value=candidate(field,target);if(value||target!=="nuclei"||!state.busy)return value;
+    const earlier=candidateStore.get(field)?.nuclei;if(!earlier)return undefined;
+    try{return sameRuntimeRecipe(earlier.recipe,runtimeRecipe("nuclei",nuclearChannel(field),state.settings,currentTargets.get(field)??{},state.processing))?earlier:undefined;}catch{return undefined;}
+  }
   /** Ends the background detection early (other stains were saved while it ran): what it finished is reused by the
    * detection that follows, which measures the same outlines again under the saved stains. */
   let interrupted=false;
@@ -1014,6 +1021,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       try {const channel=target==="cell"?definitions(field).find(ch=>ch.token===(state.settings.cellDefinition?.source==="cellpose"?state.settings.cellDefinition.channel:saved.recipe.defining_channel_id)):nuclearChannel(field);if(!channel)return undefined;const recipe=runtimeRecipe(target,channel,state.settings,currentTargets.get(field)??{},state.processing);return sameRuntimeRecipe(saved.recipe,recipe)?saved.result:undefined;} catch{return undefined;}
     },
     candidates:candidate, candidateResult(field:string,target:ReviewTarget){return candidate(field,target)?.result;},
+    shownCandidate(field:string,target:ReviewTarget){return shownCandidate(field,target)?.result;},
     preview(field:string,target:ReviewTarget){return exclusive("候補をプレビュー中",()=>runInternal(target,field,true));},
     /** Whether a field's nuclear stain is settled enough to detect its nuclei (one channel has the nuclear role). */
     /** The detection after registration is running: the researcher's actions stay available and wait for it. */
