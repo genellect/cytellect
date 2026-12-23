@@ -163,7 +163,9 @@ class PublishedDrawings:
 
 
 def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
-    if item["figure"].get("common_statistics_figure_version") != "2.0.0":
+    from cytellect_analysis.common_statistics_figures import PUBLICATION_VERSIONS
+
+    if item["figure"].get("common_statistics_figure_version") not in PUBLICATION_VERSIONS:
         return None
     import matplotlib
 

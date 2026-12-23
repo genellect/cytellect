@@ -38,9 +38,11 @@ from .nuclear_features import methods_lines as feature_methods_lines
 from .regions import RegionModel
 from .untested import runs_independent, untested_reason
 
-# 2.0.0: publication figures (docs/drafts/publication-figures/plan.md). 1.0.0 and 1.0.1 replay saved figures.
-FIGURE_VERSION = "2.0.0"
-FIGURE_VERSIONS = ("1.0.0", "1.0.1", "2.0.0")
+# 2.0.0: publication figures (docs/drafts/publication-figures/plan.md). 2.1.0: the scale bar stands under the images, in
+# black, not on them (#347). The earlier versions replay saved figures.
+FIGURE_VERSION = "2.1.0"
+PUBLICATION_VERSIONS = ("2.0.0", "2.1.0")
+FIGURE_VERSIONS = ("1.0.0", "1.0.1", *PUBLICATION_VERSIONS)
 # Every format a saved figure is drawn in, and the one the workspace shows first (SP-08): SVG, PDF and PNG are
 # drawn from one figure, so a format drawn later is the same drawing.
 FIGURE_FORMATS = ("svg", "pdf", "png")
@@ -364,7 +366,7 @@ RUN_VALUE_KINDS = frozenset({"box", "violin", "histogram", "paired", "distributi
 
 def render_common_statistics(result, output: Path, *, methods_template=None, figure_version=FIGURE_VERSION,
                              images=None, formats=FIGURE_FORMATS):
-    """``images``: original channel arrays and saved labels of the fields a 2.0.0 figure may show
+    """``images``: original channel arrays and saved labels of the fields a publication figure may show
     (``{field_id: {"channels": {...}, "labels": ...}}``), loaded by the worker.
 
     ``formats``: the files drawn, SVG first. The statistics job of the workspace draws ``SCREEN_FORMATS`` (the SVG the
@@ -391,7 +393,7 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
     ja = plot["language"] == "ja"
     # The publication figure names its axes in English (plan FS); a figure asked for in Japanese keeps
     # the earlier drawing, which labels in the language requested.
-    if figure_version == "2.0.0" and not ja and plot.get("presentation") and plot["kind"] in RUN_VALUE_KINDS:
+    if figure_version in PUBLICATION_VERSIONS and not ja and plot.get("presentation") and plot["kind"] in RUN_VALUE_KINDS:
         from .figure_forms import figure_forms
 
         # Every form the 「グラフ」 view asks for is a publication figure. A run-value form the result offers
@@ -401,10 +403,10 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
             nearest = {"box": "box", "violin": "violin"}.get(plot["kind"], "points")
             plot = canonical["spec"]["plot"] = {**plot, "kind": "superplot",
                                                 "presentation": {**plot["presentation"], "observations": nearest}}
-        return _render_publication(canonical, output, template, order, images, formats)
-    if figure_version == "2.0.0" and not ja and (association or plot["kind"] in ("superplot", "unit-mean-bar")):
-        return _render_publication(canonical, output, template, order, images, formats)
-    if figure_version == "2.0.0" and plot.get("presentation"):
+        return _render_publication(canonical, output, template, order, images, formats, figure_version)
+    if figure_version in PUBLICATION_VERSIONS and not ja and (association or plot["kind"] in ("superplot", "unit-mean-bar")):
+        return _render_publication(canonical, output, template, order, images, formats, figure_version)
+    if figure_version in PUBLICATION_VERSIONS and plot.get("presentation"):
         # Run-value forms keep their drawing at the chosen publication size; a request naming no
         # presentation keeps the width and height it asked for.
         size = (plot.get("presentation") or {}).get("size") or "panel"
@@ -506,7 +508,7 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
                         points = [next(r for r in rows if r["condition"] == c and r["experimental_unit"] == pair["units"][c]) for c in order]
                         ax.plot(range(len(order)), [r["value"] for r in points], color="#888888", linewidth=.5, zorder=0)
                 ax.set_xticks(range(len(order)), [textwrap.fill(c, 16) + f"\nn={sum(r['condition'] == c for r in rows)}" for c in order])
-                if figure_version in ("1.0.1", "2.0.0"):
+                if figure_version != "1.0.0":
                     # Equal category margins must not depend on the random jitter,
                     # unit count, or whether a box/violin contributes to autoscaling.
                     ax.set_xlim(-.5, len(order) - .5)
@@ -560,7 +562,7 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
     metadata: dict[str, Any] = {"common_statistics_figure_version": figure_version,
                 "common_statistics_methods": template.model_dump(mode="json"), "style": style,
                 "font": selected_font.family, "font_metadata": selected_font.metadata()}
-    if figure_version == "2.0.0" and not association:
+    if figure_version in PUBLICATION_VERSIONS and not association:
         # Drawn the earlier way (in Japanese, or asked without a presentation): the screen still offers every form.
         from .figure_forms import figure_forms
         from .publication_figure import resolve_presentation
@@ -584,8 +586,9 @@ def _write_svg_font_stack(path: Path):
     path.write_text(text, encoding="utf-8")
 
 
-def _render_publication(canonical, output: Path, template, order, images=None, formats=FIGURE_FORMATS):
-    """Common-statistics figure 2.0.0: the publication layout of plan.md (FS, FQ, FA, FL)."""
+def _render_publication(canonical, output: Path, template, order, images=None, formats=FIGURE_FORMATS,
+                        figure_version=FIGURE_VERSION):
+    """Common-statistics figures 2.0.0 and 2.1.0: the publication layout of plan.md (FS, FQ, FA, FL)."""
     from .figure_forms import figure_forms
     from .figure_legend import association_legend, comparison_legend
     from .figure_style import PNG_DPI, rc
@@ -669,7 +672,8 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
             if image_figure is not None:
                 # The layout is fixed now; the tiles take the reserved space as exact squares.
                 image_axes = draw_images(fig, holder, image_figure, size.font_size,
-                                         bool(presentation.get("outlines", True)))
+                                         bool(presentation.get("outlines", True)),
+                                         bar_below=figure_version != "2.0.0")
                 bind_fonts(fig)
                 fig.canvas.draw()
                 inverse = fig.transFigure.inverted()
@@ -685,7 +689,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
             bind_fonts(fig)
             _validate_text_layout(fig, ax)
             for suffix in formats:
-                file_metadata: dict[str, str | None] = {"Creator": "Cytellect common statistics 2.0.0"}
+                file_metadata: dict[str, str | None] = {"Creator": "Cytellect common statistics " + figure_version}
                 if suffix == "svg":
                     file_metadata["Date"] = None
                 if suffix == "pdf":
@@ -740,7 +744,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
 
     font_metadata = {"family": FONT_FAMILY, "weight": 400, "style": "normal",
                      "sha256": hashlib.sha256(FONT_FILES["regular"].read_bytes()).hexdigest()}
-    metadata: dict[str, Any] = {"common_statistics_figure_version": "2.0.0",
+    metadata: dict[str, Any] = {"common_statistics_figure_version": figure_version,
                                 "common_statistics_methods": template.model_dump(mode="json"), "style": style,
                                 "font": FONT_FAMILY, "font_metadata": font_metadata,
                                 "presentation": presentation, "forms": forms["forms"], "default_form": forms["default"],
@@ -755,7 +759,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
               "source_hashes": {n: hashlib.sha256((output / n).read_bytes()).hexdigest()
                                 for n in [*csv_files, *((fields or {}).get("files") or [])]}}
     (output / "figure-data.json").write_text(json.dumps(source, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-    return {**metadata, "figure_version": "2.0.0", "formats": list(formats), "svg_text": "editable",
+    return {**metadata, "figure_version": figure_version, "formats": list(formats), "svg_text": "editable",
             "source_files": [*(f"figure.{suffix}" for suffix in formats), *csv_files, "figure-data.json",
                              "figure-legend.md", "figure-caption.md", "methods.md",
                              *(["figure-images.npz"] if image_figure is not None else []),

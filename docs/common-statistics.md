@@ -135,7 +135,7 @@ independently of jitter and group size. Numeric values, tests, summaries and
 Methods are unchanged. Export and replay retain the saved renderer version;
 1.0.0 figures keep their original autoscaling. Unknown versions are rejected.
 
-Figure renderer 2.0.0 (2026-11-19) draws `superplot`, `unit-mean-bar` and
+Figure renderers 2.0.0 (2026-11-19) and 2.1.0 (2026-12-23, the scale bar under the representative images) draw `superplot`, `unit-mean-bar` and
 association scatter as publication figures ([figure export contract](figures.md#publication-figures-common-statistics-figure-200)):
 every observation, the runs, the mean of runs and the saved effect, at the printed
 panel size, with `figure-legend.md`. Every other form the view offers is drawn as a publication figure too: an earlier form (box, violin, histogram, paired) asked with a presentation is drawn as a run-value form at ten or more runs, otherwise as the nearest form of the run hierarchy. A request without a presentation and a Japanese figure keep the 1.0.1 drawing.

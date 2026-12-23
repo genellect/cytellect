@@ -189,10 +189,12 @@ def merge(figure: ImageFigure, panel: ImagePanel) -> np.ndarray:
     return np.clip(rgb, 0, 1)
 
 
-def draw_images(fig, holder, figure: ImageFigure, font_size: float, outlines: bool = True):
+def draw_images(fig, holder, figure: ImageFigure, font_size: float, outlines: bool = True, *, bar_below: bool = True):
     """Square tiles packed in the space of ``holder`` (an empty axes the layout reserved): one row per
     condition, the measured stain in grey with the measured outlines, then the merge. Call after the
-    layout is fixed."""
+    layout is fixed. ``bar_below``: the scale bar stands in black under the last image, where no bright cell can hide it
+    (figure 2.1.0); without it, in white on that image (2.0.0)."""
+    from matplotlib.lines import Line2D
     from scipy import ndimage
     from skimage import measure
 
@@ -203,7 +205,10 @@ def draw_images(fig, holder, figure: ImageFigure, font_size: float, outlines: bo
     fig_w, fig_h = fig.get_figwidth(), fig.get_figheight()
     gap = .03  # inches between tiles
     title = (font_size + 3) / 72  # the stain names above the first row
-    tile = min((width * fig_w - gap * (columns - 1)) / columns, (height * fig_h - title - gap * (rows - 1)) / rows)
+    # The scale bar and its length go under the last row, in the margin the axis labels of the quantification leave beside
+    # them; only where that margin is too low do the tiles make room.
+    foot = max(0.0, 10 / 72 - y0 * fig_h) if bar_below and figure.scale_bar_um else 0.0
+    tile = min((width * fig_w - gap * (columns - 1)) / columns, (height * fig_h - title - foot - gap * (rows - 1)) / rows)
     top = y0 + height - title / fig_h
     left = x0 + width - (columns * tile + gap * (columns - 1)) / fig_w
     axes_list = []
@@ -249,6 +254,14 @@ def draw_images(fig, holder, figure: ImageFigure, font_size: float, outlines: bo
                             transform=ax.transAxes, ha="left", va="bottom", fontsize=font_size)
             if row == rows - 1 and column == columns - 1 and figure.scale_bar_um and panel.pixel_um:
                 bar = figure.scale_bar_um / panel.pixel_um
+                if bar_below:
+                    right, below = left + (columns * tile + gap * (columns - 1)) / fig_w, top - (rows * tile + (rows - 1) * gap) / fig_h
+                    level = below - 2.7 / 72 / fig_h
+                    fig.add_artist(Line2D([right - bar / side * tile / fig_w, right], [level, level], color="black", linewidth=1.4,
+                                          solid_capstyle="butt", gid="panel-a-scale-bar"))
+                    fig.text(right, below - 4.2 / 72 / fig_h, f"{figure.scale_bar_um:g} µm", color="black", ha="right", va="top",
+                             fontsize=5, gid="panel-a-scale-length")
+                    continue
                 margin = side * .06
                 ax.plot([side - margin - bar, side - margin], [side - margin, side - margin], color="white",
                         linewidth=1.4, solid_capstyle="butt")
