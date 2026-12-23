@@ -16,7 +16,7 @@ export function AutomaticBackground({value,stain,fieldLabels,onField,onRaw}:{val
       <tbody>{value.groups.map(group=><tr key={group.group??""}><th scope="row">{group.group??"全視野"}</th>
         <td>{group.low===null?"—":group.low===group.high?shown(group.low):`${shown(group.low)}〜${shown(group.high!)}`}</td>
         <td>{group.fields}{group.missing>0?`（推定できない ${group.missing}）`:""}</td></tr>)}</tbody></table>
-    <p>{several?integrated?"背景の値が群で違うと、その差に領域の画素数を掛けた分だけ、補正後の群の差が変わります。":"背景の値が群で違うと、その分だけ補正後の群の差が変わります。":""}細胞が密で隙間の少ない視野では、背景を高く見積もることがあります。</p>
+    <p>{several?integrated?"背景の値が群で違うと、「その差 × 領域の画素数」の分だけ、補正後の群の差が変わります。":"背景の値が群で違うと、その分だけ補正後の群の差が変わります。":""}細胞が密で、細胞のない部分が少ない視野では、背景を高く見積もることがあります。</p>
     {onRaw&&<button type="button" onClick={onRaw}>原値で比べる</button>}
     <details><summary>視野ごとの背景の値（高い順）</summary>{value.groups.map(group=><div key={group.group??""}>{group.group&&<p>{group.group}</p>}
       <ul>{group.values.map(item=><li key={item.field}><button type="button" title="この視野の画像を開く" onClick={()=>onField(item.field)}>{fieldLabels[item.field]??"視野"}</button> {item.value===null?"推定できない":shown(item.value)}</li>)}</ul></div>)}</details>

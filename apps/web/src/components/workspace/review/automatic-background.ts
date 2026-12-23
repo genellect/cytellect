@@ -1,6 +1,6 @@
 /** The background each field's corrected values were measured from, by group. The values are the saved ones: nothing is
  * calculated here beyond the lowest and highest of them, so a difference in background between groups is in view beside a
- * comparison of corrected values (plan §13.12). */
+ * comparison of corrected values (requirements I06). */
 interface Background {background_source?:string;background_median?:number|null}
 export interface BackgroundSource {field_id:string;metadata?:{condition?:string|null};channel_provenance?:Array<{channel?:{channel_id:string};background?:Background|null}>}
 interface FieldRow {field_id?:unknown;status?:unknown;in_scope?:unknown;explicitly_excluded?:unknown}
