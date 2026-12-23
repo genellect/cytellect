@@ -46,3 +46,35 @@ def test_a_shard_without_tests_fails_the_run_and_shows_its_output():
 def test_receipt_paths_go_together():
     result = subprocess.run([*RUNNER, "tests", "--junitxml=/tmp/x.xml"], cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 2 and "go together" in result.stderr
+
+
+def test_parts_of_two_machines_merge_into_the_receipt_of_one_full_run(tmp_path):
+    shards = tmp_path / "shards"
+    for part in ("0/2", "1/2"):
+        result = subprocess.run([*RUNNER, *MODULES, "-q", "--shards", "1", "--part", part, "--shard-output", str(shards)],
+                                cwd=ROOT, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"shard {part} exit 0" in result.stdout
+    assert sorted(path.name for path in shards.iterdir()) == ["0", "1"]
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/merge_test_shards.py"), "merge", "--shards", str(shards),
+                             "--output-junit", str(tmp_path / "tests.xml"), "--output-collection", str(tmp_path / "collection.json")],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads((tmp_path / "collection.json").read_text(encoding="utf-8"))
+    assert sorted(receipt["selected_modules"]) == MODULES and "shard" not in receipt
+    assert receipt["selection_issues"] == ["full_tests_tree_required"]  # as in one run of two named modules
+
+
+def test_a_failing_part_keeps_its_receipt_and_fails(tmp_path):
+    result = subprocess.run([*RUNNER, *MODULES, "-q", "--shards", "1", "--part", "0/2", "--shard-output", str(tmp_path / "shards"),
+                             "-k", "no_such_test_anywhere"], cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 5
+    assert (tmp_path / "shards/0/collection.json").is_file()
+
+
+def test_a_part_needs_its_output_and_a_valid_index():
+    for extra, message in ((["--part", "0/2"], "go together"), (["--part", "2/2", "--shard-output", "/tmp/x"], "INDEX/COUNT"),
+                           (["--part", "0/2", "--shard-output", "/tmp/x", "--junitxml=/tmp/x.xml",
+                             "--scientific-collection=/tmp/x.json"], "a part writes")):
+        result = subprocess.run([*RUNNER, "tests", *extra], cwd=ROOT, capture_output=True, text=True)
+        assert result.returncode == 2 and message in result.stderr, extra

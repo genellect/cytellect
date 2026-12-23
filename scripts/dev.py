@@ -17,7 +17,7 @@ Standard library only, so it runs before `uv sync` and on Windows:
 `changed` and `check --changed` pick the areas from the changed files with the
 rules pull-request CI uses (scripts/ci_changes.py). `check --related` is the short
 local loop: lint, types, and only the tests that import or name the changed files
-(scripts/related_tests.py); pull-request CI still runs everything.
+(scripts/related_tests.py); pull-request CI still runs the full Linux suites.
 Browser, container and Windows-installer checks stay CI-only (see docs/ci.md).
 
 `serve` runs the analysis screen as installations do (API, worker, production web
@@ -250,6 +250,12 @@ def related_commands(paths: list[str], selected: frozenset[str],
     return [*commands, *DOC_CHECKS]
 
 
+def left_to_main(selected: frozenset[str]) -> None:
+    """Pull requests run no Windows job (docs/ci.md)."""
+    if "windows" in selected:
+        print("Left to CI on main, after merge: windows")
+
+
 def check(args: argparse.Namespace) -> None:
     extra: tuple[tuple[str, ...], ...] = ()
     if sum((bool(args.areas), args.changed, args.related)) > 1:
@@ -262,7 +268,9 @@ def check(args: argparse.Namespace) -> None:
         tests = related_tests(ROOT, paths) if paths else []
         areas, extra = [], tuple(related_commands(paths, selected, tests))
         print("Related Python tests: " + ("all (the test configuration changed)" if tests is None else str(len(tests))))
-        print("Left to pull-request CI: the full suites of " + (", ".join(a for a in AREAS if a in selected) or "no area"))
+        print("Left to pull-request CI: the full suites of " + (
+            ", ".join(a for a in AREAS if a in selected and a != "windows") or "no area"))
+        left_to_main(selected)
     elif args.changed:
         selected = changed_areas(changed_paths(args.base), args.base)
         areas = [area for area in CHECKS if area in selected]
@@ -272,9 +280,10 @@ def check(args: argparse.Namespace) -> None:
         label = ", ".join(areas + (["lp (without its browser tests)"] if "lp" in selected else [])) or (
             "none (documentation only)" if not selected else "none")
         print("Local areas: " + label)
-        ci_only = [area for area in AREAS if area in selected and area not in CHECKS]
+        ci_only = [area for area in AREAS if area in selected and area not in CHECKS and area != "windows"]
         if ci_only:
             print("Left to pull-request CI: " + ", ".join(ci_only))
+        left_to_main(selected)
     else:
         areas = args.areas or list(CHECKS)
     unknown = sorted(set(areas) - set(CHECKS))
