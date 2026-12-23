@@ -293,6 +293,23 @@ test("before the first proposal after the scope widened, the AI panel asks once 
   expect(fixture.unexpected.filter(route=>!route.includes("proposal")&&!route.includes("analysis-spec"))).toEqual([]);
 });
 
+for(const rewritten of [false,true])test(`Enter while the workspace opens ${rewritten?"is taken back by writing on":"says that it waits, and sends once"} (#347)`,async({page,context})=>{
+  await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const proposals:string[]=[];
+  page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);});
+  let open:()=>void=()=>undefined;const opened=new Promise<void>(resolve=>{open=resolve;});
+  await page.route("**/v1/workspaces/w/revisions",async route=>{await opened;await route.fallback();});
+  await page.goto("/workspace?id=w");
+  const box=page.getByLabel("AIへの指示",{exact:true}),note=page.getByRole("status").filter({hasText:"読み込みが終わりしだい送ります"});
+  await expect(page.locator("header").getByRole("status").first()).toContainText("読み込み中");
+  await box.fill("核小体の面積を比べたい");await box.press("Enter");await box.press("Enter");await expect(note).toBeVisible();
+  if(rewritten){await box.pressSequentially("。");await expect(note).toHaveCount(0);}
+  expect(proposals).toEqual([]);open();
+  await expect(page.locator("[class*=fieldCard]")).toHaveCount(2);
+  if(rewritten)await expect(page.getByRole("button",{name:"AIへ送信"})).toBeEnabled();else await expect.poll(()=>proposals.length).toBe(1);
+  await page.waitForTimeout(800);expect(proposals).toEqual(rewritten?[]:["核小体の面積を比べたい"]);await expect(note).toHaveCount(0);
+});
+
 test("while the added images are being detected, the confirmation before the first request can be cancelled or sent (#347)",async({page,context})=>{
   await imageWorkspace(context,page);
   const proposals:string[]=[];
