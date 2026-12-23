@@ -111,6 +111,12 @@ tested: a confluent field and one-sided background fail; a linear illumination
 gradient is not removed (b is one global median, the tile-median range shows the
 spread); a local diffuse blob is excluded; field-wide diffuse signal is reported
 as background, which is why the candidate is never treated as confirmed.
+On public JUMP images (cpg0016) dense fields with few gaps between cells had tiles on
+the cells retained, so the estimate rose with density and changed the difference between
+a dense and a sparse group (corrected difference = raw difference - difference in `b`).
+No cut-off on the recorded tile statistics separated those fields from correct ones, so
+none is applied: the statistics view shows `b` per field and group instead
+([measurement](drafts/fast-intuitive-analysis/plan.md)).
 Reproducibility exports use bundle format `/4` with measurement Methods 1.4.0.
 Descriptive and comparison Methods (statistical Methods templates 1.0.0 and 1.1.0) describe
 protocol 4.0.0 sources from their saved provenance, as listed in

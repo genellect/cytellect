@@ -18,6 +18,8 @@ import {requestedMetric,type RequestedMetric} from "@/lib/workspace/requested-me
 import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,saturatedGroups,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
 import styles from "./connected-results.module.css";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
+import {AutomaticBackground} from "./AutomaticBackground";
+import {automaticBackgrounds,type BackgroundSource} from "./automatic-background";
 import {METRIC_HINTS} from "../../../lib/showcase/terms";
 import {DiscussionPanel} from "./DiscussionPanel";
 import {showcaseNotices,type RecordedStatistic,type ShowcaseDataset} from "@/lib/showcase";
@@ -93,7 +95,7 @@ export interface ConnectedResultsProps {
    * passes none, so it shows no mark (implementation plan decision 26). */
   primary?:PrimaryOutcome|null;
 }
-interface SavedSource {field_id:string;region_set?:{region_set_id:string};metadata?:{condition?:string}}
+interface SavedSource {field_id:string;region_set?:{region_set_id:string};metadata?:{condition?:string};channel_provenance?:BackgroundSource["channel_provenance"]}
 interface SavedChannel {channel_id:string;label?:string;stain?:string|null}
 interface SavedRegion {region_set_id?:string;label?:string}
 interface SavedSelection {metric?:string;channel_id?:string|null;source?:string;region_set_id?:string}
@@ -690,6 +692,11 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const savedFraction=saved?.operation!=="association"&&(saved?.result.estimates?.scale==="fraction"||isFractionMetric(saved?.result.spec?.selection?.metric??saved?.result.metric));
   const tableRows=saved?.operation==="comparison"?saved.result.comparisons:saved?.operation==="association"?saved.result.associations:saved?.result.field_summary&&withMaskCorrections(saved.result.field_summary,saved.result.mask_corrections);
   const fieldLabels=Object.fromEntries([...(saved?.sources||[]).map((source,index)=>[source.field,source.label!==source.field?source.label:`視野 ${index+1}`]),...items.map(item=>[item.fieldId,item.label])]);
+  // Corrected values stand beside the background they were measured from. The recorded demo keeps its recorded screen.
+  const usedBackground=saved&&!demo&&mode==="statistics"?automaticBackgrounds(saved.result):null;
+  const backgroundNote=usedBackground&&<AutomaticBackground value={usedBackground} stain={stainName(usedBackground.channel)} fieldLabels={fieldLabels}
+    onField={field=>onSource(field,undefined,saved!.revision,saved!.target,savedChannel,savedStructure)}
+    onRaw={onMetricChange&&metric===usedBackground.metric&&channel===usedBackground.channel?()=>onMetricChange(usedBackground.raw,usedBackground.channel):undefined}/>;
 
   // The names of the image view (#326 U09), where the whole one is cut off; the control's title keeps it.
   const shortLabels=useMemo(()=>shortFieldNames(allItems.map(item=>({id:item.fieldId,label:item.label}))),[allItems]);
@@ -836,11 +843,13 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
           counts={breakdown(Array.isArray(saved.result.counts)?saved.result.counts as CountRow[]:[],saved.result.source_field_ledger??[],saved.result.spec?.selection?.source==="field-summary"?null:saved.target==="nuclei"||saved.target==="nucleoplasm"?"核":saved.target==="nucleoli"?"核小体":"領域",
             saved.result.compartment_missing?{rows:saved.result.compartment_missing.rows,perNucleus:saved.result.spec?.selection?.source==="compartment-summary"}:null)}
           missing={saved.result.compartment_missing??null}/>}
+            {saved.result.estimates&&backgroundNote}
             {/* The discussion is a separate, AI-made (or demo example) frame under the computed result (AC-01). */}
             {/* The discussion belongs to the shown result, also a saved one (AC-06, AC-08). */}{mode==="statistics"&&saved.result.estimates&&<DiscussionPanel key={saved.job} adapter={adapter} job={saved.job} demo={demo} workspace={workspace} goal={goal}
               summary={shownSummary(saved.result.estimates,(saved.result.comparisons?.[0]??{}) as SavedComparison,resultMetricLabel(saved.result,saved.result.estimates.metric,stainName),unitLabel(saved.result.unit),saved.result.warnings||[],saved.result.compartment_missing??null,untestedReason(saved))}/>}
             {mode==="statistics"&&saved.operation==="distribution"&&experiment&&<RunMedians onEditExperiment={demo?onEditExperiment:undefined} asked={demo} design={experiment} fraction={savedFraction} summary={saved.result.field_summary??[]} metricLabel={resultMetricLabel(saved.result,saved.result.metric||"",stainName)} unit={unitLabel(saved.result.unit)} reported={showcaseDataset?.reported??null} missing={saved.result.compartment_missing??null}/>}
             {!saved.result.estimates&&<AcquisitionFacts value={acquisitionText(saved)}/>}
+            {!saved.result.estimates&&backgroundNote}
             {/* Without a summary card the denominators still stand beside the result (Q-05). */}
             {mode==="statistics"&&saved.result.compartment_missing&&!saved.result.estimates&&!(saved.operation==="distribution"&&experiment)&&<><MissingLead summary={saved.result.compartment_missing}/><MissingNucleoli summary={saved.result.compartment_missing}/></>}
           </div>

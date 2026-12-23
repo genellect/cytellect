@@ -1,0 +1,30 @@
+import {describe, expect, it} from "vitest";
+import {automaticBackgrounds, type BackgroundSource} from "./automatic-background";
+
+const source = (field_id: string, condition: string | null, value: number | null, kind = "automatic_candidate"): BackgroundSource => ({field_id, metadata: {condition},
+  channel_provenance: [{channel: {channel_id: "dna"}, background: {background_source: "automatic_candidate", background_median: 1}},
+    {channel: {channel_id: "rna"}, background: {background_source: kind, background_median: value}}]});
+const channel = {channel_id: "rna"};
+
+describe("the automatic background beside corrected values", () => {
+  it("lists the saved background of the compared stain, by group and highest first", () => {
+    const result = automaticBackgrounds({metric: "mean_corrected", channel, source_fields: [source("a", "Control", 113), source("b", "Control", 1312), source("c", "KO", 106)]});
+    expect(result).toMatchObject({metric: "mean_corrected", raw: "mean", channel: "rna",
+      groups: [{group: "Control", fields: 2, low: 113, high: 1312, missing: 0}, {group: "KO", fields: 1, low: 106, high: 106}]});
+    expect(result!.groups[0].values).toEqual([{field: "b", value: 1312}, {field: "a", value: 113}]);
+  });
+  it("counts a field without an estimate as missing, never as zero", () => {
+    expect(automaticBackgrounds({metric: "integrated_corrected", channel, source_fields: [source("a", null, null), source("b", null, 0)]})!.groups)
+      .toMatchObject([{group: null, fields: 2, low: 0, high: 0, missing: 1}]);
+  });
+  it("adds nothing to raw values, to a background the researcher outlined, or to a measure without a stain", () => {
+    expect(automaticBackgrounds({metric: "mean", channel, source_fields: [source("a", "Control", 113)]})).toBeNull();
+    expect(automaticBackgrounds({metric: "mean_corrected", channel, source_fields: [source("a", "Control", 113, "confirmed_roi")]})).toBeNull();
+    expect(automaticBackgrounds({metric: "area_px", channel: null, source_fields: [source("a", "Control", 113)]})).toBeNull();
+    expect(automaticBackgrounds({metric: "mean_corrected", channel})).toBeNull();
+  });
+  it("reads the corrected axis of an association", () => {
+    expect(automaticBackgrounds({x_source: {metric: "area_px", channel: null, source_fields: [source("a", "Control", 113)]},
+      y_source: {metric: "mean_corrected", channel, source_fields: [source("a", "Control", 113)]}})).toMatchObject({raw: "mean", groups: [{low: 113}]});
+  });
+});
