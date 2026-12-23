@@ -4,8 +4,9 @@
 .startPanel{width:min(700px,100%);display:flex;flex-direction:column;align-items:center;gap:14px;padding:36px 40px 22px;background:#fff;border:1px solid var(--line);border-radius:8px;text-align:center}
 .start h1{margin:0;font-size:22px;font-weight:650;letter-spacing:.01em;color:#20252b}
 .startActions,.listActions{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
-.startActions button{padding:9px 20px;font-size:15px}
-.start .primary,.list .primary{background:#2563eb;border-color:#2563eb;color:#fff}
+/* `.workspace` styles buttons too: the build may load this file before the workspace's, so these win by weight, not by order (#347). */
+.startActions.startActions button{padding:9px 20px;font-size:15px}
+.start.start .primary,.list.list .primary{background:#2563eb;border-color:#2563eb;color:#fff}
 .start .primary:hover:not(:disabled){background:#1d55d0}
 /* `.workspace p` sets 14px: these two lines are smaller on purpose. */
 .start .drop{margin:0;font-size:13px;color:#5c6675}
@@ -22,8 +23,8 @@
 .list{flex:1;min-height:0;overflow:auto;margin:12px;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:6px;font-size:14px}
 .listHeader{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-bottom:8px}
 .listHeader p{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
-.list button{font:inherit;font-size:13px;padding:5px 10px;border-radius:5px;border:1px solid var(--line);background:#fff;cursor:pointer}
-.list button:disabled{opacity:.5;cursor:default}
+.list.list button{font:inherit;font-size:13px;padding:5px 10px;border-radius:5px;border:1px solid var(--line);background:#fff;cursor:pointer}
+.list.list button:disabled{opacity:.5;cursor:default}
 .table{width:100%;border-collapse:collapse}
 /* The workspace's table rules (right-aligned, no wrapping) are for measurement tables; this table lists names. */
 .list .table th,.list .table td{text-align:left;white-space:normal;padding:6px 8px;border-top:1px solid var(--line);border-bottom:0;vertical-align:middle}
@@ -39,7 +40,7 @@ img.thumb{background:#0b0f16;box-shadow:none}
 /* A table cell, not a flex box: the row's rule stays on one line with the other cells. */
 .list .table td.rowActions{text-align:right;white-space:nowrap}
 .rowActions button+button{margin-left:8px}
-.list .remove{border:0;background:none;font-size:16px;line-height:1;padding:2px 6px;color:#66717f}
+.list.list .remove{border:0;background:none;font-size:16px;line-height:1;padding:2px 6px;color:#66717f}
 .savedHeading{margin:14px 0 6px;font-size:14px;font-weight:600}
 .hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 /* A phone shows each row as a block: thumbnail beside name, channels, state and the row's actions, all in reach. */

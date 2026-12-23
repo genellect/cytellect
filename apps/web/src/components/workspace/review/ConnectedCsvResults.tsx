@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useEffectEvent,useLayoutEffect,useRef,useState} from "react";
+import {useEffect,useEffectEvent,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {ApiError,download,errorCodeMessage,errorMessage,post,request} from "@/lib/api";
 import {usePrivateImage} from "@/lib/usePrivateImage";
 import {formatValue,type Job} from "@/lib/types";
@@ -20,7 +20,7 @@ interface NumericTable {table_id:string;row_count:number;metadata:{conditions:st
 interface Difference {group_a:string;group_b:string;mean_a:number;mean_b:number;difference:number;runs:Array<{pair:string;value_a:number;value_b:number;difference:number}>}
 interface NumericResult {table_id:string;spec:{mode:string;paired?:boolean;runs?:string};differences?:Difference[];figure:{source_files:string[];formats?:string[]};comparisons?:Array<Record<string,unknown>>;field_summary?:Array<{field_id:string;selected_rows:number;median:number|null;q1:number|null;q3:number|null}>}
 /** Descriptive observations and declared experimental-unit comparisons share saved table identity. */
-export function ConnectedCsvResults({workspace,mode,onImages}:{workspace:string;mode:"statistics"|"figure";onImages:()=>void}){
+export function ConnectedCsvResults({workspace,mode,onImages,aiOpen=false,sideSwitch=null}:{workspace:string;mode:"statistics"|"figure";onImages:()=>void;aiOpen?:boolean;sideSwitch?:ReactNode}){
   const [table,setTable]=useState<NumericTable|null>(null),[saved,setSaved]=useState<{job:string;figureJob:string;result:NumericResult}|null>(null);
   const [baseline,setBaseline]=useState(""),[comparisons,setComparisons]=useState<string[]>([]),[paired,setPaired]=useState(false),[runs,setRuns]=useState<RunPreparation|null>(null);
   const [operation,setOperation]=useState<"distribution"|"comparison">("distribution");
@@ -54,7 +54,8 @@ export function ConnectedCsvResults({workspace,mode,onImages}:{workspace:string;
   useEffect(()=>{if(!wanted||busy||mode!=="statistics"||done.current===wanted)return;const timer=setTimeout(recalculate,300);return()=>clearTimeout(timer);},[wanted,busy,mode]);
   const p=saved?.result.comparisons?.length===1?saved.result.comparisons[0]:null,shown=saved?.result.differences?.length===1?saved.result.differences[0]:null,unit=table?.metadata.unit?` ${table.metadata.unit}`:"";
   const signed=(value:number)=>`${value>0?"+":value<0?"−":""}${formatNumber(Math.abs(value))}`;
-  return <section className={styles.root} aria-label="数値表の統計解析"><div className={styles.settings}>
+  return <section className={styles.root} data-ai={aiOpen||undefined} aria-label="数値表の統計解析"><div className={styles.settings}>
+    {sideSwitch}
     <header><h2>{mode==="figure"?"グラフ":"数値表"}</h2><button onClick={onImages}>画像の測定値</button></header>
     {showcase.enabled?<button type="button" onClick={()=>showcase.requestUpload("csv")}>CSV を追加</button>:<label>CSV を追加<input type="file" accept=".csv,text/csv" disabled={!!busy} onChange={event=>{const file=event.target.files?.[0];if(file)void upload(file);event.target.value="";}}/></label>}
     {table&&<p>{table.row_count} 行 · {table.metadata.assay||"測定値"}{table.metadata.unit?` / ${table.metadata.unit}`:""}</p>}
@@ -74,8 +75,8 @@ export function ConnectedCsvResults({workspace,mode,onImages}:{workspace:string;
       {part==="figure"&&<><label>幅<select value={String(width)} onChange={event=>setWidth(Number(event.target.value))}><option value="89">1段 · 89 mm</option><option value="183">2段 · 183 mm</option></select></label><label>高さ / mm<input type="number" min={25.4} max={170} value={height} onChange={event=>setHeight(Number(event.target.value))}/></label><label>文字 / pt<input type="number" value={font} onChange={event=>setFont(Number(event.target.value))}/></label><label className={styles.check}><input type="checkbox" checked={legend} onChange={event=>setLegend(event.target.checked)}/>凡例を表示</label></>}
       {part==="series"&&<><label>系列<select value={activeSeries} onChange={event=>setSeriesKey(event.target.value)}>{ordered.map(group=><option key={group}>{group}</option>)}</select></label><label>色<input type="color" value={colors[activeSeries]||"#0072b2"} onChange={event=>setColors(previous=>({...previous,[activeSeries]:event.target.value}))}/></label><label>点の大きさ<input type="number" min={1} max={400} value={pointSize} onChange={event=>setPointSize(Number(event.target.value))}/></label><div className={styles.row}>{[-1,1].map(direction=><button key={direction} onClick={()=>{const next=[...ordered],index=next.indexOf(activeSeries);if(index<0||index+direction<0||index+direction>=next.length)return;[next[index],next[index+direction]]=[next[index+direction],next[index]];setGroupOrder(next);}}>{direction<0?"前へ":"後へ"}</button>)}</div></>}
       <button disabled={!!busy||!saved} onClick={()=>void render()}>{busy||"図を更新"}</button></>}
-    {error&&<ErrorText text={error}/>}{saved&&<div className={styles.downloads}><button disabled={!!busy} onClick={()=>void render(true)}>保存</button></div>}
-  </div><div className={styles.output} ref={outputRef}>{mode==="statistics"&&operation==="comparison"&&shown&&<section className={styles.summary} aria-label="結果のまとめ">
+    {!aiOpen&&error&&<ErrorText text={error}/>}{saved&&<div className={styles.downloads}><button disabled={!!busy} onClick={()=>void render(true)}>保存</button></div>}
+  </div><div className={styles.output} ref={outputRef}>{aiOpen&&error&&<ErrorText text={error}/>}{mode==="statistics"&&operation==="comparison"&&shown&&<section className={styles.summary} aria-label="結果のまとめ">
       <h3 className={styles.headline}>{shown.group_b} {formatNumber(shown.mean_b)} → {shown.group_a} {formatNumber(shown.mean_a)}{unit}</h3>
       <ul className={styles.points}><li>平均の差（{shown.group_a} − {shown.group_b}）：{signed(shown.difference)}{unit}</li></ul>
       {p&&<p className={styles.basis}>{saved?.result.spec.paired?"対応のある t 検定":"Welch の t 検定"} · {formatP(p.p_value as number)} · 95% 信頼区間 {signed(p.ci_low as number)}〜{signed(p.ci_high as number)}</p>}

@@ -8,7 +8,7 @@ export const AI_SCOPE = "AI への相談では、書いた目的、チャンネ�
 export const DISCUSSION_SCOPE = "送信内容：保存済みの結果（上のまとめの見出しと要点、指標とその定義、領域・チャネル・群・実験回の名前、群の値、差と信頼区間、実験回ごとの値、n とその内訳、集計と検定の方法、警告）と実験の目的。";
 // v3: the scope grew (the summary, n breakdown and method, 2026-11-17); it is shown in full once again.
 const DISCUSSION_SCOPE_SETTING = "cytellect.ai.discussion-scope-seen.v3";
-const GOAL_SETTING = "cytellect.ai.goal.";
+const PURPOSE_SETTING = "cytellect.ai.purpose.";
 // The proposal scope grew on 2026-11-17 (labels, field records, previews) and again with #284 W7 (the folder-relative
 // names fields were added with, the design's run and group names); installations that agreed to an earlier scope
 // confirm it once more before their next proposal (requirement L03).
@@ -45,6 +45,15 @@ export function discussionScopeSeen(): boolean {return read(DISCUSSION_SCOPE_SET
 export function markDiscussionScopeSeen() {write(DISCUSSION_SCOPE_SETTING, "1");}
 export function proposalScopeSeen(): boolean {return read(PROPOSAL_SCOPE_SETTING) === "1";}
 export function markProposalScopeSeen() {write(PROPOSAL_SCOPE_SETTING, "1");}
-/** The goal the researcher last wrote to the AI in this workspace (the analysis proposal's goal). */
-export function rememberedGoal(workspace: string): string {return workspace ? read(GOAL_SETTING + workspace) ?? "" : "";}
-export function rememberGoal(workspace: string, goal: string) {if (workspace && goal.trim()) write(GOAL_SETTING + workspace, goal.trim());}
+/** The purpose the researcher wrote for this workspace's discussions on this PC, or null when they wrote none (#347). */
+export function writtenPurpose(workspace: string): string | null {return workspace ? read(PURPOSE_SETTING + workspace) : null;}
+export function rememberPurpose(workspace: string, purpose: string) {if (workspace) write(PURPOSE_SETTING + workspace, purpose);}
+/** What the conversation says the study asks: the first request that was run. Later ones ask for a figure or one more
+ * measure (「論文の図にして」), which is no purpose. An answer to a question of the AI (a choice sent as 「NPM1」) continues the
+ * request before it, so that one is taken; `restorable` marks a message whose answer offered choices. */
+export function firstRunGoal(messages: ReadonlyArray<{text: string; effect: string; created: number; restorable?: boolean; suggests_assignments?: boolean}>): string {
+  const ordered = messages.filter(message => message.text.trim()).sort((a, b) => a.created - b.created);
+  let index = ordered.findIndex(message => message.effect === "run");
+  while (index > 0 && ordered[index - 1].restorable && !ordered[index - 1].suggests_assignments && ordered[index - 1].effect === "none") index--;
+  return ordered[index]?.text.trim() ?? "";
+}

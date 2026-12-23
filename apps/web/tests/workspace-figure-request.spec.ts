@@ -103,6 +103,8 @@ test("a figure asked of the AI is drawn from the result on screen, over a hand c
   expect(fixture.runs).toEqual([]);expect(fixture.drawn.filter(value=>value.kind==="statistics")).toHaveLength(1);
   await page.getByRole("button",{name:"AIの会話を開く",exact:true}).click();
   await page.getByRole("button",{name:"AIによる設定変更を戻す",exact:true}).click();
+  // The settings share the AI's column at this width: one press shows them.
+  await page.getByRole("group",{name:"右の列の切替"}).getByRole("button",{name:"設定",exact:true}).click();
   await expect(composition).toHaveValue("quantification");expect(fixture.figure()?.composition_by).toBe("researcher");
   // Opened again, the figure keeps the choice that was brought back.
   await compareArea(page);await open(page,"グラフ");await expect(composition).toHaveValue("quantification");
@@ -142,4 +144,19 @@ test("Enter sends the instruction, and Shift+Enter starts a new line in it",asyn
   const confirm=page.getByRole("button",{name:"確認して送信"});await expect(confirm.or(sent).first()).toBeVisible();if(await confirm.isVisible())await confirm.click();
   expect((await requested).postDataJSON().goal).toBe("細胞の画像も並べて\n論文の図にして");
   await expect(sent).toBeVisible();await expect(box).toHaveValue("");expect(fixture.unexpected).toEqual([]);
+});
+
+test("going from the settings to the AI saves what was set, and a failure is said beside the results",async({page,context})=>{
+  const fixture=await comparedWorkspace(context,page);await compareArea(page);
+  await expect.poll(()=>fixture.drawn.length).toBe(1);
+  await open(page,"グラフ");
+  const size=page.getByRole("combobox",{name:"大きさ",exact:true}),column=page.getByRole("group",{name:"右の列の切替"});
+  await expect(size).toBeVisible();
+  // The redraw that the change starts fails.
+  await page.route("**/figure-render",route=>route.request().method()==="POST"?route.fulfill({status:500,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:"{}"}):route.fallback());
+  const before=JSON.stringify(fixture.figure());
+  await size.selectOption({index:1});await column.getByRole("button",{name:"AI",exact:true}).click();
+  await expect.poll(()=>JSON.stringify(fixture.figure())).not.toBe(before);
+  await expect(size).toBeHidden();
+  await expect(page.getByRole("region",{name:"図の作成・保存"}).getByRole("alert")).toBeVisible();
 });

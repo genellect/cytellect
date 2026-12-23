@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
+import {shortFieldNames} from "@/lib/workspace/field-names";
 import {ApiError,download,errorCodeMessage,errorMessage,fetchBlob,post,request} from "@/lib/api";
 import {formatValue,type Job} from "@/lib/types";
 import {plainFigureLegend} from "@/lib/figure-legend";
@@ -44,6 +45,10 @@ export interface ConnectedResultsProps {
   /** The saved two-group result in words and its figure, for the image view (requirements X-01). */
   /** `target` is the region set the values come from; `structure` is what they are checked on in the image. */
   onSource:(fieldId:string,regionId?:number,revisionId?:string,target?:ReviewTarget,channelId?:string|null,structure?:ReviewTarget)=>void;beforePrepare?:()=>Promise<WorkspaceSelection|null>;disabled?:boolean;
+  /** The AI is open beside the results, and the switch between it and the settings where they share a column (#347). */
+  aiOpen?:boolean;sideSwitch?:ReactNode;
+  /** The purpose a discussion starts from: the first request of the conversation that was run (#347). */
+  goal?:string;
   gfp?:GfpSelectionChoice|null;
   channelGate?:ChannelGateFilter|null;
   initialSpec?:Pick<components["schemas"]["AnalysisSpec"],"statistics"|"figure"|"additional_analyses"|"figure_proposals"|"figure_presentation">;
@@ -157,7 +162,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null}:ConnectedResultsProps) {
+function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -686,6 +691,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const tableRows=saved?.operation==="comparison"?saved.result.comparisons:saved?.operation==="association"?saved.result.associations:saved?.result.field_summary&&withMaskCorrections(saved.result.field_summary,saved.result.mask_corrections);
   const fieldLabels=Object.fromEntries([...(saved?.sources||[]).map((source,index)=>[source.field,source.label!==source.field?source.label:`視野 ${index+1}`]),...items.map(item=>[item.fieldId,item.label])]);
 
+  // The names of the image view (#326 U09), where the whole one is cut off; the control's title keeps it.
+  const shortLabels=useMemo(()=>shortFieldNames(allItems.map(item=>({id:item.fieldId,label:item.label}))),[allItems]);
   // 主要 or 探索 only when a primary measure is declared (#257 RP-04): a saved result by the server time of its
   // statistics, never of a re-drawn figure; the chosen condition before it is calculated by its measure alone.
   // A declaration made after a result of the same measure was seen marks every result of that measure 探索.
@@ -714,11 +721,15 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   // Where no answer about the runs could give a p value, the reason stands in place of the choice.
   const noTest=demo||exploratory||!conditions.length?"":!enoughRuns?`実験回が ${runCount} 回のため、p 値なし`
     :saved&&!pending&&testWithheld(saved.result)?withheldText(withheldCodes(saved.result)):"";
-  if(csv)return <ConnectedCsvResults workspace={workspace} mode={mode} onImages={()=>setCsv(false)}/>;
-  return <section className={styles.root} aria-label={mode==="figure"?"図の作成・保存":"測定結果の統計解析"}>
+  // Said where it is seen: beside the results while the AI has the settings' column (#347).
+  const notices=<>{stale&&!pending&&<p role="status">測定結果または解析条件が変わりました。再計算してください。</p>}{error&&<ErrorText text={error}/>}</>;
+  if(csv)return <ConnectedCsvResults workspace={workspace} mode={mode} aiOpen={aiOpen} sideSwitch={sideSwitch} onImages={()=>setCsv(false)}/>;
+  return <section className={styles.root} data-ai={aiOpen||undefined} aria-label={mode==="figure"?"図の作成・保存":"測定結果の統計解析"}>
     {/* Leaving the settings saves them, but not while another operation runs (an adoption started here takes the focus
-        from its button): the save would only be refused, and the settings are saved with the calculation anyway. */}
-    <div className={styles.settings} onBlur={event=>{if(event.currentTarget.contains(event.relatedTarget)||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!saved?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
+        from its button): the save would only be refused, and the settings are saved with the calculation anyway. The
+        switch to the AI leaves them too: it hides this column (#347). */}
+    <div className={styles.settings} onBlur={event=>{const next=event.relatedTarget as HTMLElement|null;if(event.currentTarget.contains(next)&&!next?.closest("[data-side-switch]")||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!saved?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
+      {sideSwitch}
       <header><h2>{mode==="figure"?"グラフ":"統計解析"}</h2><span>{sources.length} 視野{excludedCount?` · 除外 ${excludedCount}`:""}</span></header>
       {stratifiedDesign&&<div className={styles.stratumPick}>
         <label>比べる層<select aria-label="比べる層" value={stratumChoice} disabled={!!busy} onChange={event=>setStratumChoice(event.target.value)}>
@@ -769,7 +780,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {part==="figure"&&<>
           {/* Composition first, then the form and the size (FU-02); each change redraws the figure (FU-04). */}
           {publication&&layered&&saved?.operation==="comparison"&&(saved.figure.compositions||[]).length>1&&<label>構成<select value={composition} onChange={event=>{setComposition(event.target.value as Composition);setCompositionBy("researcher");}}><option value="quantification">定量のみ</option><option value="images-quantification">代表画像と定量</option></select></label>}
-          {publication&&layered&&composition==="images-quantification"&&(saved?.result.spec?.conditions||[]).map(group=><label key={group}>代表画像（{group}）<select value={imageFields[group]||""} onChange={event=>setImageFields(previous=>{const next={...previous};if(event.target.value)next[group]=event.target.value;else delete next[group];return next;})}><option value="">自動（実験回の平均に近い視野）</option>{resultSources(saved!.result).filter(field=>field.metadata?.condition===group).map(field=><option key={field.field_id} value={field.field_id}>{fieldLabels[field.field_id]||field.field_id}</option>)}</select></label>)}
+          {publication&&layered&&composition==="images-quantification"&&(saved?.result.spec?.conditions||[]).map(group=><label key={group}>代表画像（{group}）<select title={fieldLabels[imageFields[group]||""]} value={imageFields[group]||""} onChange={event=>setImageFields(previous=>{const next={...previous};if(event.target.value)next[group]=event.target.value;else delete next[group];return next;})}><option value="">自動（実験回の平均に近い視野）</option>{resultSources(saved!.result).filter(field=>field.metadata?.condition===group).map(field=><option key={field.field_id} value={field.field_id} title={fieldLabels[field.field_id]}>{shortLabels.get(field.field_id)||fieldLabels[field.field_id]||field.field_id}</option>)}</select></label>)}
           {publication&&layered&&composition==="images-quantification"&&<label className={styles.check}><input type="checkbox" checked={outlines} onChange={event=>setOutlines(event.target.checked)}/>測定した領域の輪郭</label>}
           {saved?.figure.images_missing&&composition==="images-quantification"&&<p role="status" className={styles.figureHint}>代表画像なし：元の画像と輪郭から作れませんでした。</p>}
           {publication&&forms.length>1&&<label>形<select value={currentForm?.id||""} onChange={event=>{const chosen=forms.find(value=>value.id===event.target.value);if(chosen){setFigureKind(chosen.kind);setObservations(chosen.observations??null);}}}>{!currentForm&&<option value="" disabled>保存した形</option>}{forms.map(value=><option key={value.id} value={value.id}>{formNames[value.id]||value.id}</option>)}</select></label>}
@@ -792,13 +803,13 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       {!demo&&unadopted.length>0&&(remaining?.kind!=="candidates"||!!saved&&!pending)&&<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>}
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
       {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
-      {stale&&!pending&&<p role="status">測定結果または解析条件が変わりました。再計算してください。</p>}
-      {error&&<ErrorText text={error}/>}
+      {!aiOpen&&notices}
       {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&(saved.figure.source_files.includes("figure.png")||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!saved.figure.source_files.includes("figure.png"))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
       {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
       <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
     <div className={styles.output} ref={outputRef}>
+      {aiOpen&&notices}
       {mode==="figure"&&figureChoices.length>0&&<label className={styles.figureHistory}>保存した図<select value={pending?"":saved?.job||""} onChange={event=>{const selected=savedResults.find(value=>value.job===event.target.value);if(selected)showRecorded(selected);}}><option value="" disabled>結果を選ぶ</option>{figureChoices.map(entry=><option key={entry.job} value={entry.job}>{savedFigureName(entry)}</option>)}</select></label>}
       {mode==="statistics"&&operation!=="distribution"&&(<details className={styles.metadata} open={!demo&&!experiment&&!comparable||!saved&&!experiment}><summary>実験情報</summary>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(source.metadata[key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></details>)}
       {pending?<>
@@ -826,7 +837,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
             saved.result.compartment_missing?{rows:saved.result.compartment_missing.rows,perNucleus:saved.result.spec?.selection?.source==="compartment-summary"}:null)}
           missing={saved.result.compartment_missing??null}/>}
             {/* The discussion is a separate, AI-made (or demo example) frame under the computed result (AC-01). */}
-            {/* The discussion belongs to the shown result, also a saved one (AC-06, AC-08). */}{mode==="statistics"&&saved.result.estimates&&<DiscussionPanel key={saved.job} adapter={adapter} job={saved.job} demo={demo} workspace={workspace}
+            {/* The discussion belongs to the shown result, also a saved one (AC-06, AC-08). */}{mode==="statistics"&&saved.result.estimates&&<DiscussionPanel key={saved.job} adapter={adapter} job={saved.job} demo={demo} workspace={workspace} goal={goal}
               summary={shownSummary(saved.result.estimates,(saved.result.comparisons?.[0]??{}) as SavedComparison,resultMetricLabel(saved.result,saved.result.estimates.metric,stainName),unitLabel(saved.result.unit),saved.result.warnings||[],saved.result.compartment_missing??null,untestedReason(saved))}/>}
             {mode==="statistics"&&saved.operation==="distribution"&&experiment&&<RunMedians onEditExperiment={demo?onEditExperiment:undefined} asked={demo} design={experiment} fraction={savedFraction} summary={saved.result.field_summary??[]} metricLabel={resultMetricLabel(saved.result,saved.result.metric||"",stainName)} unit={unitLabel(saved.result.unit)} reported={showcaseDataset?.reported??null} missing={saved.result.compartment_missing??null}/>}
             {!saved.result.estimates&&<AcquisitionFacts value={acquisitionText(saved)}/>}
@@ -859,7 +870,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
 /** A figure at the proportions of its printed size: a 50 mm panel is not stretched to a page width (FU-05). */
 /** A size in millimetres as its field shows it, to 0.1 mm (7 in is 177.8, not 177.79999999999998); the size itself is kept. */
 const shownMm=(value:number)=>Math.round(value*10)/10;
-function VectorFigure({path,widthMm,alt="保存された解析結果のグラフ"}:{path:string;widthMm?:number;alt?:string}){const url=usePrivateImage(path);return url?<img className={styles.figure} style={widthMm?{maxWidth:`${Math.round(widthMm*6)}px`}:undefined} src={url} alt={alt}/>:<p role="status">図を読み込み中…</p>;}
+function VectorFigure({path,widthMm,alt="保存された解析結果のグラフ"}:{path:string;widthMm?:number;alt?:string}){const url=usePrivateImage(path);return url?<img className={styles.figure} style={widthMm?{maxWidth:`min(100%,${Math.round(widthMm*6)}px)`}:undefined} src={url} alt={alt}/>:<p role="status">図を読み込み中…</p>;}
 /** The paper's figure legend, drafted from the saved result (FL-03). Bracketed gaps are facts the workspace does not
  * record (FL-05); the researcher fills them here before copying. The draft is Markdown (a bold title); the box and
  * the copy hold plain text, as a manuscript takes it. */
@@ -1001,7 +1012,7 @@ function ResultSummaryCard({estimates,comparison,metricLabel,unit,warnings,count
     {missing?.warnings.map(warning=><p key={String(warning.run)} role="status" className={styles.missingWarning}>{warning.run?`実験回 ${warning.run} で、`:""}群の間の欠測の割合が {formatNumber(warning.difference_points)} ポイント違います（基準 {missing.warning_points} ポイント）。処理に関わる選別の偏りが残っている可能性があります。</p>)}
     {cautions.length>0&&<ul className={styles.cautions}>{cautions.map(value=><li key={value}>{value}</li>)}</ul>}
     {/* With few runs the run values carry the result, so they are shown open (S-07). */}
-    {estimates.runs.length>0&&<details open={estimates.runs.length<5}><summary>実験回ごとの値</summary><table><thead><tr><th>実験回</th><th>{estimates.control}</th><th>{estimates.treatment}</th><th>差（{estimates.treatment} − {estimates.control}）{estimates.scale==="fraction"?" / ポイント":""}</th></tr></thead>
+    {estimates.runs.length>0&&<details open={estimates.runs.length<5}><summary>実験回ごとの値</summary><table className={styles.runTable}><thead><tr><th>実験回</th><th>{estimates.control}</th><th>{estimates.treatment}</th><th>差（{estimates.treatment} − {estimates.control}）{estimates.scale==="fraction"?" / ポイント":""}</th></tr></thead>
       <tbody>{estimates.runs.map(run=><tr key={run.pair}><th>{run.pair}</th><td>{metricText(run.control,fraction)}</td><td>{metricText(run.treatment,fraction)}</td><td>{metricText(run.difference,fraction,{difference:true,signed:true})}</td></tr>)}</tbody></table></details>}
     {acquisition.note&&<p className={styles.acquisitionNote}>{acquisition.note}</p>}
     <details><summary>n の内訳と除外</summary><ul>{counts.groups.map(value=><li key={value}>{value}</li>)}</ul>
