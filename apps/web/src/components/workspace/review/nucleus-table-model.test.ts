@@ -25,7 +25,7 @@ describe("nucleus table view",()=>{
   it("shows each stain by name, the nuclear stain as integrated signal, and corrected values only where measured",()=>{
     const view=nucleusTableView(table,channels);
     expect(view.columns.map(column=>column.label)).toEqual(["核","核面積 / µm²","Hoechst 積算","NPM1 平均","NPM1 平均（背景補正）",
-      "核小体数","核小体の面積 / µm²","核小体の面積 / 核","最大の核小体 / 核小体全体","離心率","状態"]);
+      "核小体数","核小体の面積 / µm²","核小体の面積 / 核","最大の核小体 / 核小体全体","核小体の離心率","状態"]);
     // The same nucleus's absolute nucleolar area and its fraction of the nucleus are both read.
     expect(view.rows[0].cells.map(cell=>cell.text)).toEqual(["6.3","2,500","40.3","30.0","2","1.25","20.0%","80.0%","0.500","除外した核小体 1"]);
   });

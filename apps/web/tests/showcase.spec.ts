@@ -316,7 +316,7 @@ test("the demo opens on a scene of several stains, its nuclei side by side with 
   const heads = (await tables.first().locator("thead th").allTextContents()).join(" ");
   // Each nucleus's row holds three stains and its nucleoli.
   for (const stain of ["Hoechst", "NPM1", "5-EU"]) expect(heads).toContain(stain);
-  for (const column of ["核小体数", "核小体の面積", "離心率"]) expect(heads).toContain(column);
+  for (const column of ["核小体数", "核小体の面積", "核小体の離心率"]) expect(heads).toContain(column);
   // Statistics still open on the scene's story.
   await page.locator("header").getByRole("button", {name: "統計", exact: true}).click();
   await expect(page.getByRole("region", {name: "結果のまとめ"}).getByRole("heading", {level: 3})).toContainText("核小体", {timeout: live});
