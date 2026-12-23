@@ -962,10 +962,10 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
         {scopePending!==null&&<section ref={reveal} tabIndex={-1} role="group" aria-label="AIに送る内容の確認"><p>{AI_SCOPE}</p>
           <div><button disabled={actionBusy} onClick={()=>{markProposalScopeSeen();void sendInstruction(scopePending.value,true,scopePending.retry,scopePending.message);}}>確認して送信</button>
             <button disabled={actionBusy} onClick={()=>{setIncludePreviews(false);markProposalScopeSeen();void sendInstruction(scopePending.value,true,scopePending.retry,scopePending.message);}}>縮小画像なしで送信</button>
-            <button disabled={busy} onClick={()=>{setScopePending(null);returnFocus();}}>キャンセル</button></div></section>}
+            <button onClick={()=>{setScopePending(null);returnFocus();}}>キャンセル</button></div></section>}
         {retryPending!==null&&<section ref={reveal} tabIndex={-1} role="group" aria-label="AIへの再送の確認"><p>{retryPending.answered?"記録済みの回答の取り直し。再送は課金の対象になり得ます。":"前回の依頼：未完了。再送は課金の対象になり得ます。"}</p>
-          <div><button disabled={busy} onClick={()=>void sendInstruction(retryPending.value,false,retryPending.retry,retryPending.message)}>再送</button>
-            <button disabled={busy} onClick={()=>{setRetryPending(null);returnFocus();}}>キャンセル</button></div></section>}
+          <div><button disabled={actionBusy} onClick={()=>void sendInstruction(retryPending.value,false,retryPending.retry,retryPending.message)}>再送</button>
+            <button onClick={()=>{setRetryPending(null);returnFocus();}}>キャンセル</button></div></section>}
         {demoReply&&<p>{demoReply}</p>}
         <AssistantPanel field={field} messages={r.messages} busy={actionBusy} demo={demo} canApply={id=>r.canApply(id,field?.id)} canTry={id=>r.canTry(id,field?.id)}
           confirmationOf={id=>r.confirmationOf(id,field?.id)} onConfirm={(id,channel)=>void act(()=>r.confirmNuclear(id,channel,field?.id))}

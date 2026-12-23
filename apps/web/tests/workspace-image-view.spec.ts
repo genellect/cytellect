@@ -293,6 +293,28 @@ test("before the first proposal after the scope widened, the AI panel asks once 
   expect(fixture.unexpected.filter(route=>!route.includes("proposal")&&!route.includes("analysis-spec"))).toEqual([]);
 });
 
+test("while the added images are being detected, the confirmation before the first request can be cancelled or sent (#347)",async({page,context})=>{
+  await imageWorkspace(context,page);
+  const proposals:string[]=[];
+  page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postData()??"");});
+  // The detection of the added image goes on until the test ends it.
+  let finish:()=>void=()=>undefined;const finished=new Promise<void>(resolve=>{finish=resolve;});
+  await page.route("**/v1/workspaces/w/runs",async route=>{if(route.request().method()==="POST")await finished;await route.fallback();});
+  await page.goto("/workspace?id=w");
+  await expect(page.locator("[class*=fieldCard]")).toHaveCount(2);
+  await page.getByTestId("file-input").setInputFiles([{name:"B01_c1.tif",mimeType:"image/tiff",buffer:Buffer.from([1,2,3])},{name:"B01_c2.tif",mimeType:"image/tiff",buffer:Buffer.from([1,2,4])}]);
+  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+  const status=page.locator("header").getByRole("status").first();
+  await expect(status).toContainText("核を検出中");
+  const box=page.getByLabel("AIへの指示",{exact:true}),scope=page.getByRole("group",{name:"AIに送る内容の確認"});
+  await box.fill("核小体の面積を比べたい");await box.press("Enter");
+  await expect(scope.getByRole("button",{name:"確認して送信"})).toBeEnabled();
+  await scope.getByRole("button",{name:"キャンセル"}).click();
+  await expect(scope).toHaveCount(0);await expect(box).toHaveValue("核小体の面積を比べたい");
+  await expect(status).toContainText("核を検出中");expect(proposals).toEqual([]);
+  finish();await expect(status).toHaveText("");
+});
+
 test("statistics open on the latest saved comparison, the saved comparisons switch, and ?step= opens a tab",async({page,context})=>{
   const fixture=await imageWorkspace(context,page,{saved:true});
   await page.goto("/workspace?id=w&step=statistics");
