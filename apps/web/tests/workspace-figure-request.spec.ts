@@ -1,9 +1,12 @@
 import {aiReadFixture} from "./ai-read-fixture";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
+import {readFileSync} from "node:fs";
+import path from "node:path";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 
 /** #347: a figure asked of the AI is the figure that is drawn, without measuring again, and what the researcher chose by
  * hand stays until they ask for it. Transport and UI contract only: fixed response records, not microscopy acceptance. */
+const estimates=(JSON.parse(readFileSync(path.join(__dirname,"../../../fixtures/result-summary-cases.json"),"utf8")) as {cases:Array<{estimates:unknown}>}).cases[0].estimates;
 const fieldIds=["f1","f2"];
 const design={version:"1.0.0",layout:"pair",groups:[{id:"a",label:"Control"},{id:"b",label:"Treatment"}],control_group_id:"a",
   runs:[{id:"r1",label:"Run1",performed_on:null,acquired_on:null}],independence_confirmed:false,
@@ -27,45 +30,45 @@ async function comparedWorkspace(context:BrowserContext,page:Page,extra:Record<s
   const figure=(plot:Plot)=>({source_files:["figure.svg"],forms:[{id:"points",kind:"superplot",observations:"points"},{id:"bar",kind:"unit-mean-bar"}],compositions:["quantification","images-quantification"],presentation:plot.presentation,style:{width_mm:89}});
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
-    const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();
+    const req=route.request(),url=new URL(req.url()),target=url.pathname,method=req.method();
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,PATCH,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
-    if(method==="OPTIONS"||path.endsWith("/engine/warm"))return route.fulfill({status:204,headers});
+    if(method==="OPTIONS"||target.endsWith("/engine/warm"))return route.fulfill({status:204,headers});
     const body=["POST","PUT","PATCH"].includes(method)?req.postDataJSON()||{}:{};
-    if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
-    if(path==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
-    if(path==="/v1/workspaces/w")return json({id:"w",title:"Transport records",active_revision:null});
-    if(path.endsWith("/region-fields"))return json(fieldIds.map((id,index)=>({id,workspace_id:"w",metadata:{display_name:`視野 ${index+1}`},image_info:{shape:[32,32],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}]}})));
-    if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:fieldIds,groups:[]});
-    if(path.endsWith("/field-links"))return json({version:0,entries:[]});
-    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:2,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:2,known_field_ids:[]},dates:{}});
+    if(target==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
+    if(target==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
+    if(target==="/v1/workspaces/w")return json({id:"w",title:"Transport records",active_revision:null});
+    if(target.endsWith("/region-fields"))return json(fieldIds.map((id,index)=>({id,workspace_id:"w",metadata:{display_name:`視野 ${index+1}`},image_info:{shape:[32,32],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}]}})));
+    if(target.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:fieldIds,groups:[]});
+    if(target.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(target.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:2,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:2,known_field_ids:[]},dates:{}});
     // As the API saves it: a plot that was not sent stays out of the answer.
-    if(path.endsWith("/analysis-spec")){if(method==="PUT")spec={version:spec.version+1,spec:body.spec};return json(spec);}
-    if(path.endsWith("/selection"))return json({version:1,entries:fieldIds.map(id=>({id,field_id:id,revision_id:`m-${id}`,target_revisions:{nuclei:`m-${id}`},exclusion_reason:null}))});
-    if(path.endsWith("/revisions"))return json(revisions);
-    if(path.endsWith("/runs")){if(method==="POST"){runs.push(body);return json({detail:"no_run_expected"},409);}return json([]);}
-    if(path.endsWith("/workspaces/w/jobs"))return json([{id:"cohortjob",kind:"analysis",state:"succeeded",revision_id:"cohort",created:1},...drawn.map((value,index)=>({id:`job${index}`,kind:value.kind,state:"succeeded",revision_id:"cohort",created:index+2}))]);
-    if(path.endsWith("/current"))return json({});
-    if(path.endsWith("/region-cohorts"))return json({job_id:"cohortjob",revision_id:"cohort"},202);
-    if(path.endsWith("/review"))return json({});
-    const saved=(index:number)=>({revision_id:"cohort",source_kind:"region-2d",analysis_kind:"region-comparison",region_comparison_version:"2.0.0",spec:request,comparisons:[],counts:[],warnings:[],source_fields:[],figure:figure(drawn[index].plot)});
-    if(path.endsWith("/common-statistics")){if(method==="POST"){request=body;drawn.push({kind:"statistics",plot:body.plot});return json({job_id:`job${drawn.length-1}`},202);}return json(saved(0));}
-    if(path.endsWith("/figure-render")){if(method==="POST"){drawn.push({kind:"figure-render",plot:body.plot});return json({job_id:`job${drawn.length-1}`},202);}
-      return json({source_job_id:"job0",figure:figure(drawn[Number(path.match(/job(\d+)/)![1])].plot)});}
-    const result=path.match(/\/jobs\/job(\d+)\/result$/);if(result){const index=Number(result[1]);return json({...saved(index),spec:{...request,plot:drawn[index].plot},...(index?{source_job_id:"job0"}:{})});}
-    if(path.endsWith("/figure.svg"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 89 60"><rect width="89" height="60" fill="#eee"/></svg>'});
-    if(path.endsWith("/region-result")){const rid=path.split("/")[3],fid=rid.slice(2);
+    if(target.endsWith("/analysis-spec")){if(method==="PUT")spec={version:spec.version+1,spec:body.spec};return json(spec);}
+    if(target.endsWith("/selection"))return json({version:1,entries:fieldIds.map(id=>({id,field_id:id,revision_id:`m-${id}`,target_revisions:{nuclei:`m-${id}`},exclusion_reason:null}))});
+    if(target.endsWith("/revisions"))return json(revisions);
+    if(target.endsWith("/runs")){if(method==="POST"){runs.push(body);return json({detail:"no_run_expected"},409);}return json([]);}
+    if(target.endsWith("/workspaces/w/jobs"))return json([{id:"cohortjob",kind:"analysis",state:"succeeded",revision_id:"cohort",created:1},...drawn.map((value,index)=>({id:`job${index}`,kind:value.kind,state:"succeeded",revision_id:"cohort",created:index+2}))]);
+    if(target.endsWith("/current"))return json({});
+    if(target.endsWith("/region-cohorts"))return json({job_id:"cohortjob",revision_id:"cohort"},202);
+    if(target.endsWith("/review"))return json({});
+    const saved=(index:number)=>({revision_id:"cohort",source_kind:"region-2d",analysis_kind:"region-comparison",region_comparison_version:"2.0.0",spec:request,estimates,comparisons:[],counts:[],warnings:[],source_fields:[],figure:figure(drawn[index].plot)});
+    if(target.endsWith("/common-statistics")){if(method==="POST"){request=body;drawn.push({kind:"statistics",plot:body.plot});return json({job_id:`job${drawn.length-1}`},202);}return json(saved(0));}
+    if(target.endsWith("/figure-render")){if(method==="POST"){drawn.push({kind:"figure-render",plot:body.plot});return json({job_id:`job${drawn.length-1}`},202);}
+      return json({source_job_id:"job0",figure:figure(drawn[Number(target.match(/job(\d+)/)![1])].plot)});}
+    const result=target.match(/\/jobs\/job(\d+)\/result$/);if(result){const index=Number(result[1]);return json({...saved(index),spec:{...request,plot:drawn[index].plot},...(index?{source_job_id:"job0"}:{})});}
+    if(target.endsWith("/figure.svg"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 89 60"><rect width="89" height="60" fill="#eee"/></svg>'});
+    if(target.endsWith("/region-result")){const rid=target.split("/")[3],fid=rid.slice(2);
       return json({report:{revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].map(region_id=>({region_id,channel_id:"c1",area_px:region_id*10,area_um2:null,mean:30,median:29,integrated:300}))}}},
         masks:{regions:[1,2].map(id=>({id,points:id===1?[[3,3],[12,3],[12,12],[3,12]]:[[18,18],[28,18],[28,28],[18,28]]})),metadata:{mask_revision_id:`mask-${rid}`}},config:{recipe,measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{},confirmed_channel_ids:[]}});}
-    if(path.endsWith("/nucleus-table"))return json(nucleusTableFixture({fieldId:url.searchParams.get("field_id")??"f1",revision:path.split("/")[3],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}],nuclei:[1,2]}));
-    if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#869fff"/></svg>'});
-    const record=revisions.find(value=>path.endsWith(`/revisions/${value.id}`));if(record)return json(record);
-    if(path.endsWith("/workspace-selection"))return json({detail:"workspace_selection_not_found"},404);
-    if(path.endsWith("/proposal-drafts")){const message={id:`m${messages.length+1}`,field_id:body.field_id??null,created:messages.length+1,text:body.goal,state:"answered",reply:draft.answer,applicable:true,reasons:[],stage:null,effect:"none"};messages.push(message);
+    if(target.endsWith("/nucleus-table"))return json(nucleusTableFixture({fieldId:url.searchParams.get("field_id")??"f1",revision:target.split("/")[3],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}],nuclei:[1,2]}));
+    if(target.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#869fff"/></svg>'});
+    const record=revisions.find(value=>target.endsWith(`/revisions/${value.id}`));if(record)return json(record);
+    if(target.endsWith("/workspace-selection"))return json({detail:"workspace_selection_not_found"},404);
+    if(target.endsWith("/proposal-drafts")){const message={id:`m${messages.length+1}`,field_id:body.field_id??null,created:messages.length+1,text:body.goal,state:"answered",reply:draft.answer,applicable:true,reasons:[],stage:null,effect:"none"};messages.push(message);
       return json({proposal:{protocol:"1.1.0",origin:"llm-draft",requires_adoption:true,draft:{...draft,...extra},needs_confirmation:[],model:"fixture",prompt_version:"fixture",context_sha256:"0".repeat(64)},channels:[{token:"c1",channel_id:"c1",stain:"DAPI"}],fields:[],message});}
-    const effect=path.match(/\/assistant-messages\/(\w+)$/);if(effect){const message=messages.find(value=>value.id===effect[1])!;Object.assign(message,{effect:body.effect});return json(message);}
-    if(path.endsWith("/assistant-messages"))return json({messages});
-    unexpected.push(`${method} ${path}`);return json({detail:"unexpected_transport_route"},404);
+    const effect=target.match(/\/assistant-messages\/(\w+)$/);if(effect){const message=messages.find(value=>value.id===effect[1])!;Object.assign(message,{effect:body.effect});return json(message);}
+    if(target.endsWith("/assistant-messages"))return json({messages});
+    unexpected.push(`${method} ${target}`);return json({detail:"unexpected_transport_route"},404);
   });
   return {drawn,runs,unexpected,figure:()=>spec.spec.figure as {composition_by?:string;plot?:Plot}|undefined};
 }
@@ -109,7 +112,11 @@ test("a figure asked of the AI is drawn from the result on screen, over a hand c
 test("the first look at グラフ after 「図に反映」 draws the images",async({page,context})=>{
   const fixture=await comparedWorkspace(context,page);await compareArea(page);
   await expect.poll(()=>fixture.drawn.length).toBe(1);
-  await (await ask(page,"図に反映")).click();
+  const apply=await ask(page,"図に反映");
+  // With the AI panel open the text column narrows to one: the figure being talked about stays in view, first.
+  await page.setViewportSize({width:1366,height:768});
+  await expect(page.getByRole("img",{name:"保存された解析結果のグラフ"})).toBeInViewport({ratio:.9});
+  await apply.click();
   await expect.poll(()=>compositions(fixture.drawn)).toEqual(["quantification","images-quantification"]);
   expect(fixture.drawn[1]).toMatchObject({kind:"figure-render",plot:{kind:"superplot"}});
   expect(fixture.runs).toEqual([]);expect(fixture.unexpected).toEqual([]);

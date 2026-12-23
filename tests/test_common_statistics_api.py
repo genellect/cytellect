@@ -196,11 +196,21 @@ def test_the_statistics_job_draws_the_representative_images_it_was_asked_for(tmp
         raise ValueError("need at least one array to concatenate")
 
     with monkeypatch.context() as patched:
-        patched.setattr(panels, "build_panels", lambda *args, **options: broken() if args[2] else None)
-        altered = dict(app.state.store.one(jobs, id=jid))
-        run_common_statistics(app.state.store, altered, tmp_path / "broken-images")
-    rescued = json.loads((tmp_path / "broken-images/result.json").read_text(encoding="utf-8"))
-    assert rescued["figure"]["images_missing"] is True and statistics(rescued) == statistics(drawn)
+        patched.setattr(panels, "build_panels", broken)
+        run_common_statistics(app.state.store, dict(app.state.store.one(jobs, id=jid)), tmp_path / "broken-panels")
+    from cytellect_worker import figure_render
+    with monkeypatch.context() as patched:
+        patched.setattr(figure_render, "figure_images", broken)
+        run_common_statistics(app.state.store, dict(app.state.store.one(jobs, id=jid)), tmp_path / "broken-files")
+    for name in ("broken-panels", "broken-files"):
+        rescued = json.loads((tmp_path / name / "result.json").read_text(encoding="utf-8"))
+        assert rescued["figure"]["images_missing"] is True and statistics(rescued) == statistics(drawn)
+    # A failure that is not the images' still fails: it is never told as missing images.
+    from cytellect_analysis import publication_figure
+    with monkeypatch.context() as patched:
+        patched.setattr(publication_figure, "draw_comparison", broken)
+        with pytest.raises(ValueError, match="need at least one array"):
+            run_common_statistics(app.state.store, dict(app.state.store.one(jobs, id=jid)), tmp_path / "broken-figure")
     # Without the stored pixels the comparison is still calculated, and the figure says it has no images.
     for path in app.state.store.safe_path("workspaces", wid, "fields").glob("*/channel-*.npy"):
         path.unlink()

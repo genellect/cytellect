@@ -86,14 +86,13 @@ def run_common_statistics(store, job, output):
         value = calculate(report, config, request, **_features(store, rev, report, request))
     result: dict[str, Any] = TypeAdapter(CommonStatisticsResult).validate_python(value).model_dump(mode="json")
     # The representative images are drawn here too, not only when the figure is drawn again (#347). A comparison never
-    # fails for its images: it is then drawn without them, and the figure says so.
-    options: dict[str, Any] = {"formats": tuple(formats)} if formats else {}
+    # fails because a stored image cannot be read: the figure is drawn without the images and says so.
     try:
-        result["figure"] = render_common_statistics(result, output, images=figure_images(store, job, result), **options)
-    except (ValueError, OSError, KeyError):
-        if (request.plot.presentation is None or getattr(request.plot.presentation, "composition", "") != "images-quantification"):
-            raise
-        result["figure"] = render_common_statistics(result, output, images={}, **options)
+        images = figure_images(store, job, result)
+    except (EOFError, OSError, ValueError):
+        images = {}
+    result["figure"] = render_common_statistics(result, output, images=images,
+                                                **({"formats": tuple(formats)} if formats else {}))
     write_json(output / "source-review.json", accepted)
     write_json(output / "result.json", result)
     return output

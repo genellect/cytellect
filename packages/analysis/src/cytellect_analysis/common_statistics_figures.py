@@ -619,9 +619,12 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
         paired_runs = spec["design"]["kind"] == "paired" and presentation["color_by"] == "run"
         size = layout(plot, presentation, len(order), legend=paired_runs, bracket_levels=levels, names=order)
         if presentation.get("composition") == "images-quantification" and images:
-            image_figure = build_panels(canonical, order, images, presentation.get("image_fields"))
+            try:
+                image_figure = build_panels(canonical, order, images, presentation.get("image_fields"))
+            except (IndexError, KeyError, ValueError):
+                image_figure = None  # Only the panels are given up; any other failure of the figure still fails.
         if presentation.get("composition") == "images-quantification" and images is not None and image_figure is None:
-            # The images could not be read: recorded as what is drawn, never as what was asked for (#347). A caller that
+            # No panel could be made of the images: recorded as what is drawn, never as what was asked for (#347). A caller that
             # supplies none (an export, a replay) draws without them and says nothing about them, as before.
             presentation = {**presentation, "composition": "quantification"}
             images_missing = True
