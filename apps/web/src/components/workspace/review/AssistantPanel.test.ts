@@ -46,6 +46,14 @@ describe("the actions of an answer follow its kind of request (#284 W7, plan 5.6
     expect(earlier).toContain("適用して試行");
     expect(render(null)).toContain("再送");
   });
+  it("names the model that answered, also after a reload, and nothing where none is recorded or in the demo", () => {
+    expect(render(null, null, {model: "claude-sonnet-5-6"})).toContain("AI 生成 · Claude Sonnet 5.6");
+    expect(render(null, null, {state: "failed", reply: null, reasons: ["proposal_service_unavailable"], model: null})).not.toContain("AI 生成");
+    const demo = renderToStaticMarkup(createElement(AssistantPanel, {messages: [{...message("m"), model: "showcase-preset"}], busy: false, demo: true, undoable: null,
+      canApply: () => false, canTry: () => false, canRun: () => false, answerOf: () => null,
+      onApply: none, onResend: none, onUndo: none, onShowSettings: none, onPlace: none}));
+    expect(demo).not.toContain("showcase-preset");
+  });
   it("a question's answer restored after a reload has nothing to apply, so it offers no 「再送」", () => {
     expect(render(null, null, {applicable: null})).not.toContain("再送");
     expect(render(null, null, {applicable: null, state: "failed", reply: null, reasons: ["proposal_service_unavailable"]})).toContain("再送");

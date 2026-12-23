@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { CLAUDE as CLAUDE_MODEL } from "./anthropic";
 import { handle, type Env } from "./index";
 import { DISCUSSION_LEGACY_PROMPT_VERSION, DISCUSSION_LEGACY_SYSTEM_PROMPT, DISCUSSION_PREVIOUS_PROMPT_VERSION,
   DISCUSSION_PREVIOUS_SYSTEM_PROMPT, DISCUSSION_PROMPT_VERSION, DISCUSSION_PROMPT_VERSIONS, DISCUSSION_SYSTEM_PROMPT, discussionFormIssue,
@@ -28,10 +29,7 @@ const CONTEXT = {
     warnings: ["descriptive_comparison_no_test_or_interval"], heading: null,
   },
 };
-const CLAUDE: Partial<Env> = {
-  ANTHROPIC_API_KEY: "test-only", ANTHROPIC_MODEL: "claude-opus-5-5", ANTHROPIC_PRICE_INPUT_USD_PER_MTOK: "4",
-  ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK: "20", ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK: "0.2", ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK: "5",
-};
+const CLAUDE: Partial<Env> = { ANTHROPIC_API_KEY: "test-only" };
 const DRAFT = { implications: ["核小体が小さくなる可能性がある。"], alternatives: [], next_steps: ["視野を増やして確かめる。"] };
 // The short form of prompt 2026-12-18.1 (plan B9): 1–3, 1–2 and 1–3 points of one sentence each.
 const SHORT = { implications: ["処理で核小体が縮小し、rRNA 合成の低下と整合する。"], alternatives: ["視野の細胞密度の違いでも説明できる。"],
@@ -212,13 +210,13 @@ describe("result discussion route", () => {
       metric_definition: "positive / all evaluable positive and negative nuclei before subset selection",
       channel_label: "GFP (488)", runs: [{ ...CONTEXT.result.runs[0], run: "Rep1 2021-12-01" }] } };
     const response = await handle(post("/v1/discussions", { context, prompt_version: DISCUSSION_PROMPT_VERSION }, token), { ...ENV, ...CLAUDE }, store, { fetcher });
-    expect(await response.json()).toEqual({ draft: SHORT, model: "claude-opus-5-5", prompt_version: DISCUSSION_PROMPT_VERSION });
+    expect(await response.json()).toEqual({ draft: SHORT, model: CLAUDE_MODEL.model, prompt_version: DISCUSSION_PROMPT_VERSION });
     expect(fetcher).toHaveBeenCalledTimes(1);
     const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://api.anthropic.com/v1/messages");
     const sent = JSON.parse(init.body as string);
     // The format is forced with structured outputs (2026-12-19), not described in the prompt.
-    expect(sent.system).toBe(DISCUSSION_SYSTEM_PROMPT);
+    expect(sent.system[0].text).toBe(DISCUSSION_SYSTEM_PROMPT);
     expect(JSON.parse(sent.messages[0].content[0].text)).toEqual({ context });
     expect(sent.output_config).toEqual({ effort: "medium", format: { type: "json_schema", schema: contract.discussion_draft_schema } });
   });
@@ -229,9 +227,9 @@ describe("result discussion route", () => {
       usage: { input_tokens: 1000, output_tokens: 200 }, content: [{ type: "text", text: JSON.stringify(DRAFT) }] }), { status: 200 }));
     const context = { ...CONTEXT, protocol: "result-discussion/1.1.0" };
     const response = await handle(post("/v1/discussions", { context, prompt_version: DISCUSSION_PREVIOUS_PROMPT_VERSION }, token), { ...ENV, ...CLAUDE }, store, { fetcher });
-    expect(await response.json()).toEqual({ draft: DRAFT, model: "claude-opus-5-5", prompt_version: DISCUSSION_PREVIOUS_PROMPT_VERSION });
+    expect(await response.json()).toEqual({ draft: DRAFT, model: CLAUDE_MODEL.model, prompt_version: DISCUSSION_PREVIOUS_PROMPT_VERSION });
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).system.startsWith(DISCUSSION_PREVIOUS_SYSTEM_PROMPT)).toBe(true);
+    expect(JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).system[0].text.startsWith(DISCUSSION_PREVIOUS_SYSTEM_PROMPT)).toBe(true);
   });
 });
 
@@ -337,7 +335,7 @@ describe("result discussion diagnostic headers", () => {
     expect([failed.status, failed.body, failed.headers]).toEqual([502, { code: "model_output_invalid" },
       { "cytellect-model-calls": "2", "cytellect-failure": "no_text", "cytellect-answer-format": "forced" }]);
     const corrected = await discuss([thinkingOnly(), claudeReply(JSON.stringify(marked))], { env });
-    expect(corrected.body).toEqual({ draft: marked, model: "claude-opus-5-5", prompt_version: DISCUSSION_PROMPT_VERSION });
+    expect(corrected.body).toEqual({ draft: marked, model: CLAUDE_MODEL.model, prompt_version: DISCUSSION_PROMPT_VERSION });
     expect(corrected.headers).toEqual({ "cytellect-model-calls": "2", "cytellect-correction": "no_text", "cytellect-correction-result": "applied",
       "cytellect-answer-format": "forced" });
   });
@@ -359,7 +357,7 @@ describe("result discussion format on Claude", () => {
   const SYSTEM: Record<string, string> = { [DISCUSSION_PROMPT_VERSION]: DISCUSSION_SYSTEM_PROMPT, [DISCUSSION_SHORT_PROMPT_VERSION]: DISCUSSION_SHORT_SYSTEM_PROMPT,
     [DISCUSSION_PREVIOUS_PROMPT_VERSION]: DISCUSSION_PREVIOUS_SYSTEM_PROMPT, [DISCUSSION_LEGACY_PROMPT_VERSION]: DISCUSSION_LEGACY_SYSTEM_PROMPT };
   const claude = (fetcher: unknown, promptVersion: string) => ({ apiKey: "test-only", provider: "anthropic" as const,
-    model: "claude-opus-5-5", maxOutputTokens: 8000, promptVersion, fetcher: fetcher as typeof fetch });
+    model: CLAUDE_MODEL.model, maxOutputTokens: 8000, promptVersion, fetcher: fetcher as typeof fetch });
   const claudeReply = (text: string) => new Response(JSON.stringify({ type: "message", stop_reason: "end_turn",
     usage: { input_tokens: 1000, output_tokens: 200 }, content: [{ type: "thinking", thinking: "" }, { type: "text", text }] }), { status: 200 });
   const sentBody = (fetcher: ReturnType<typeof vi.fn>, call: number) =>
@@ -376,8 +374,8 @@ describe("result discussion format on Claude", () => {
       expect(Object.keys(sent.output_config.format.schema.properties)).toEqual(["implications", "alternatives", "next_steps"]);
       expect(sent.output_config.format.schema.required).toEqual(["implications", "alternatives", "next_steps"]);
       // The researcher-facing prompt is unchanged; the prose description of the format is left out.
-      expect(sent.system).toBe(SYSTEM[promptVersion]);
-      expect(sent.system).not.toContain("Answer format");
+      expect(sent.system[0].text).toBe(SYSTEM[promptVersion]);
+      expect(sent.system[0].text).not.toContain("Answer format");
     }
   });
 
@@ -427,7 +425,7 @@ describe("result discussion format on Claude", () => {
     const fetcher = vi.fn().mockResolvedValueOnce(claudeReply(JSON.stringify(first))).mockResolvedValueOnce(claudeReply(JSON.stringify(SHORT)));
     const response = await handle(post("/v1/discussions", { context: CONTEXT_1_2, prompt_version: DISCUSSION_PROMPT_VERSION }, token),
       { ...ENV, ...CLAUDE }, store, { fetcher });
-    expect(await response.json()).toEqual({ draft: SHORT, model: "claude-opus-5-5", prompt_version: DISCUSSION_PROMPT_VERSION });
+    expect(await response.json()).toEqual({ draft: SHORT, model: CLAUDE_MODEL.model, prompt_version: DISCUSSION_PROMPT_VERSION });
     expect(Object.fromEntries([...response.headers].filter(([name]) => name.startsWith("cytellect-")))).toEqual({
       "cytellect-model-calls": "2", "cytellect-correction": "form; implications=4; alternatives=1; next_steps=1; long=0; longest=25",
       "cytellect-correction-result": "applied", "cytellect-answer-format": "forced" });
@@ -470,7 +468,7 @@ describe("result discussion fallback to the described format", () => {
     const fetcher = vi.fn();
     for (const reply of replies) fetcher.mockResolvedValueOnce(reply);
     const response = await handle(post("/v1/discussions", { context: CONTEXT_1_2, prompt_version: DISCUSSION_PROMPT_VERSION }, token),
-      { ...ENV, ...CLAUDE }, store, { fetcher });
+      { ...ENV, ...CLAUDE }, store, { fetcher, pause: async () => {} });
     const headers = Object.fromEntries([...response.headers].filter(([name]) => name.startsWith("cytellect-")));
     expect(JSON.stringify([...response.headers])).not.toContain("private");
     return { status: response.status, body: await response.json(), headers, fetcher };
@@ -478,12 +476,12 @@ describe("result discussion fallback to the described format", () => {
 
   it("sends the same call described after a 400 and reports described_fallback", async () => {
     const { status, body, headers, fetcher } = await discuss([providerError(400, "invalid_request_error"), claudeReply(JSON.stringify(SHORT))]);
-    expect([status, body]).toEqual([200, { draft: SHORT, model: "claude-opus-5-5", prompt_version: DISCUSSION_PROMPT_VERSION }]);
+    expect([status, body]).toEqual([200, { draft: SHORT, model: CLAUDE_MODEL.model, prompt_version: DISCUSSION_PROMPT_VERSION }]);
     expect(headers).toEqual({ "cytellect-model-calls": "1", "cytellect-answer-format": "described_fallback" });
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(bodyOf(fetcher, 0).output_config.format.type).toBe("json_schema");
     const described = bodyOf(fetcher, 1);
-    expect(described.system).toContain("Answer format: reply with exactly one JSON object");
+    expect(described.system[0].text).toContain("Answer format: reply with exactly one JSON object");
     expect(described.output_config).toEqual({ effort: "medium" });
     expect(described.messages).toEqual(bodyOf(fetcher, 0).messages);
   });
@@ -497,12 +495,33 @@ describe("result discussion fallback to the described format", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it("does not retry other provider failures", async () => {
+  it("resends the same forced call once after congestion or a momentary failure that billed nothing", async () => {
     for (const [status, type] of [[500, "api_error"], [529, "overloaded_error"], [429, "rate_limit_error"]] as [number, string][]) {
-      const result = await discuss([providerError(status, type), claudeReply(JSON.stringify(SHORT))]);
-      expect([result.status, result.body]).toEqual([503, { code: "model_unavailable", provider_http_status: status, provider_error_code: type, billed: false }]);
+      const recovered = await discuss([providerError(status, type), claudeReply(JSON.stringify(SHORT))]);
+      expect([recovered.status, recovered.body.draft]).toEqual([200, SHORT]);
+      expect(recovered.headers).toEqual({ "cytellect-model-calls": "1", "cytellect-answer-format": "forced" });
+      expect(bodyOf(recovered.fetcher, 1)).toEqual(bodyOf(recovered.fetcher, 0));
+      const failed = await discuss([providerError(status, type), providerError(status, type), claudeReply(JSON.stringify(SHORT))]);
+      expect([failed.status, failed.body]).toEqual([503, { code: "model_unavailable", provider_http_status: status, provider_error_code: type, billed: false }]);
+      expect(failed.fetcher).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("does not resend a failure that may have been billed or that a resend cannot change", async () => {
+    for (const failure of [new Response("<html>Bad Gateway</html>", { status: 502 }), new Response(null, { status: 529 }),
+      providerError(401, "authentication_error"), providerError(404, "not_found_error")]) {
+      const result = await discuss([failure, claudeReply(JSON.stringify(SHORT))]);
+      expect(result.status).toBe(503);
       expect(result.fetcher).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it("corrects an answer whose forced format did not hold, without reading its text", async () => {
+    const cut = new Response(JSON.stringify({ type: "message", stop_reason: "schema_enforcement_failed",
+      usage: { input_tokens: 1000, output_tokens: 200 }, content: [{ type: "text", text: JSON.stringify(SHORT) }] }), { status: 200 });
+    const { status, body, headers } = await discuss([cut, claudeReply(JSON.stringify(SHORT))]);
+    expect([status, body.draft]).toEqual([200, SHORT]);
+    expect(headers).toMatchObject({ "cytellect-model-calls": "2", "cytellect-correction": "schema", "cytellect-correction-result": "applied" });
   });
 
   it("sends the correction described after a fallback, and reports it on a model_output_invalid failure", async () => {
@@ -516,7 +535,7 @@ describe("result discussion fallback to the described format", () => {
     expect(corrected.fetcher).toHaveBeenCalledTimes(3);
     const correction = bodyOf(corrected.fetcher, 2);
     expect(correction.output_config).toEqual({ effort: "medium" });
-    expect(correction.system).toContain("Answer format");
+    expect(correction.system[0].text).toContain("Answer format");
     expect(correction.messages[0].content.at(-1).text).toContain("The previous output was rejected");
 
     const failed = await discuss([providerError(400, "invalid_request_error"), claudeReply("not json"), claudeReply("still not json")]);

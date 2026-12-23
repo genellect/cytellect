@@ -4,6 +4,7 @@
 import {useEffect, useRef, useState, useSyncExternalStore} from "react";
 import {ApiError, errorMessage} from "@/lib/api";
 import type {ApiAdapter, DiscussionView} from "@/lib/workspace/api-adapter";
+import {modelName} from "@/lib/workspace/ai-model";
 import {DISCUSSION_SCOPE, discussionScopeSeen, markDiscussionScopeSeen, rememberedGoal, subscribeAiSettings} from "@/lib/workspace/ai-settings";
 import {AiAvailabilityHint,useAi} from "../AiSettings";
 import {useCloudAccount} from "../CloudAccount";
@@ -85,7 +86,7 @@ export function SavedDiscussion({view,previous=false}: {view: DiscussionView;pre
   const example = view.discussion.origin === "example";
   const title=previous?"前の結果の考察":"考察";
   return <section className={styles.panel} aria-label={title}>
-    <h4>{title} <small>{example ? "デモ用サンプル（参考）" : `AI 生成（参考）· ${view.discussion.model} · ${day(view.created)}`}</small></h4>
+    <h4>{title} <small>{example ? "デモ用サンプル（参考）" : `AI 生成（参考）· ${modelName(view.discussion.model)} · ${day(view.created)}`}</small></h4>
     {HEADINGS.map(([key, label]) => (draft[key] ?? []).length > 0 && <div key={key}><h5>{label}</h5><ul>{(draft[key] ?? []).map(item => <li key={item}>{item}</li>)}</ul></div>)}
     {!example && <GeneratedContentReportLink/>}
   </section>;

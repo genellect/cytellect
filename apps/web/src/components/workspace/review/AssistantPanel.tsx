@@ -2,6 +2,7 @@
 import {useEffect, useRef, useState, type ReactNode} from "react";
 import type {AssistantMessage} from "@/lib/workspace/api-adapter";
 import {aiAllowanceNotice} from "@/lib/cloud-account";
+import {modelName} from "@/lib/workspace/ai-model";
 import {reasonView, type ReasonPlace} from "@/lib/workspace/assistant-reasons";
 import type {ReviewField} from "@/lib/workspace/review-preview";
 import type {AnswerView, ChannelConfirmation, RunTargets} from "@/lib/workspace/use-workspace-runtime";
@@ -206,6 +207,8 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
           {details.length > 0 && <details className={styles.messageDetails}><summary>詳細</summary>
             {details.map((line, index) => <p key={index}>{line}</p>)}
           </details>}
+          {/* Which model answered, as for a discussion; the demo's answers are recorded examples. */}
+          {message.model && !resending && !demo && <p className={styles.messageState}>AI 生成 · {modelName(message.model)}</p>}
         </li>;
       })}
       {sending && (sending.message ? !messages.some(message => message.id === sending.message)

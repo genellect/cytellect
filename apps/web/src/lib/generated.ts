@@ -1739,6 +1739,8 @@ export interface components {
              * @default false
              */
             suggests_assignments: boolean;
+            /** Model */
+            model?: string | null;
         };
         /** AssistantMessages */
         AssistantMessages: {
