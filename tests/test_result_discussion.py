@@ -3,7 +3,12 @@
 Only the structure is checked: the text's numbers, wording and references are the model's, and no note is
 added to them. The fixtures are the public demo's JUMP comparison as the result summary states it.
 """
+import copy
+import json
+from pathlib import Path
+
 import pytest
+from cytellect_analysis.discussion_context import discussion_context
 from cytellect_analysis.discussion_contracts import (
     DISCUSSION_PROTOCOL,
     DiscussionContext,
@@ -147,3 +152,44 @@ def test_a_saved_result_with_unexpected_records_still_builds_a_context():
     result["method_settings"] = None
     method = discussion_context(result).result.method
     assert method is not None and method.unit_definition is None and method.comparison == "paired t-test"
+
+
+# A public demo comparison (Cisplatin, 5-EU) of values corrected with the automatic background, as saved.
+SNAPSHOT = Path(__file__).parents[1] / "apps/web/public/showcase/snapshot/00a1758b9e18e4938c5666ed.json"
+
+
+def test_a_corrected_metric_is_sent_with_the_background_it_had_subtracted():
+    saved = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    text = discussion_context(saved).result.metric_definition
+    assert text.startswith("Raw value minus background. ") and "not confirmed by a person" in text
+    assert "Cisplatin 10 µM 899 to 2434 (9 fields)" in text and "Untreated 1030 to 1475 (9 fields)" in text
+    # A field whose values are not in the comparison is not counted.
+    excluded = copy.deepcopy(saved)
+    lowest = next(row for row in excluded["source_field_ledger"] if row["field_id"] == next(
+        field["field_id"] for field in saved["source_fields"] for item in field["channel_provenance"]
+        if item["channel"]["channel_id"] == "eu5" and item["background"]["background_median"] == 2434))
+    lowest.update(explicitly_excluded=True, status="excluded")
+    assert "(8 fields)" in discussion_context(excluded).result.metric_definition
+    assert "2434" not in discussion_context(excluded).result.metric_definition
+
+
+def test_the_background_text_names_the_area_for_integrated_values_and_stays_whole_with_long_names():
+    saved = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    saved["estimates"]["metric"] = "integrated_corrected"
+    names = {}
+    for field in saved["source_fields"]:
+        name = field["metadata"]["condition"]
+        field["metadata"]["condition"] = names.setdefault(name, f"{len(names)}" * 80)
+    text = discussion_context(saved).result.metric_definition
+    assert "background × region area in pixels" in text and text.endswith("fields).") and len(names) == 2
+
+
+def test_raw_values_and_a_confirmed_background_get_no_background_text():
+    saved = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    raw = copy.deepcopy(saved)
+    raw["estimates"]["metric"] = "mean"
+    assert discussion_context(raw).result.metric_definition is None
+    for field in saved["source_fields"]:
+        for item in field["channel_provenance"]:
+            item["background"]["background_source"] = "confirmed_roi"
+    assert discussion_context(saved).result.metric_definition is None
