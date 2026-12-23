@@ -11,6 +11,7 @@ import {commonWarnings} from "@/lib/common-statistics";
 import {descriptiveWarning} from "@/lib/descriptive-view";
 import {createComparisonAdapter,descriptiveSupported,MISSING_POLICY,type CohortStratum,type CompartmentLedgerEntry,type Metadata,type ComparisonSource,type GfpSelectionChoice} from "@/lib/workspace/comparison-adapter";
 import type {ApiAdapter,SavedResult,WorkspaceSelection} from "@/lib/workspace/api-adapter";
+import {comparisonPollDelay} from "@/lib/workspace/api-adapter";
 import type {ReviewTarget} from "@/lib/workspace/review-preview";
 import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity} from "@/lib/workspace/metric-catalog";
 import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
@@ -428,11 +429,11 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     skipOwnSpec.current=true;try{await onSaveDraft({figure:{...draft,plot:{...shown,presentation:{version:"1.0.0",...presentation,composition}},composition_by:"researcher"}});savedDraft.current="";}catch(cause){skipOwnSpec.current=false;throw cause;}
   }
   async function waitJob(id:string) {
+    const started=Date.now();
     for(;;){const jobs=await request<Job[]>(`/v1/workspaces/${workspace}/jobs`);const job=jobs.find(value=>value.id===id);
       if(!job)throw new Error("保存された処理が見つかりません。");if(job.state==="succeeded")return job;
       if(job.state==="failed"||job.state==="cancelled")throw new Error(job.error||"処理が中止されました。");
-      // Checked every 0.5 s: a statistics job ends within seconds, and its result is shown as soon as it does (#317 A5).
-      await new Promise(resolve=>setTimeout(resolve,500));}
+      await new Promise(resolve=>setTimeout(resolve,comparisonPollDelay(Date.now()-started)));}
   }
   async function classifyForResults(){
     if(lock.current||disabled||busy||!channelGate||!sources.length||missing||!ledgerReady)return;
@@ -440,7 +441,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     try{
       await persist();
       let adopted=beforePrepare?await beforePrepare():selection;
-      if(!beforePrepare){for(const source of sources)await adapter.selectRevision(workspace,source.revision,source.field);adopted=adapter.selection();}
+      if(!beforePrepare){adopted=await adapter.selectRevisions(workspace,sources);}
       const revision=await comparison.cohort(workspace,sources,fields,adopted,compartment&&unresolved?MISSING_POLICY:null,true,stratumRequest);
       const result=await adapter.channelGate(workspace,channelGateRequest({...channelGate,reference_sha256:null},sources.map(source=>({fieldId:source.field,label:source.label,revisionId:revision}))));
       if(gateCurrent.current!==requested)return;
@@ -492,7 +493,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       await persist();
       if(sources.some(source=>(source.result.regionSet||target)!==regionSet))throw new Error("同じ領域の測定結果を選択してください。");
       let adopted=beforePrepare?await beforePrepare():selection;
-      if(!beforePrepare){for(const source of sources)await adapter.selectRevision(workspace,source.revision,source.field);adopted=adapter.selection();}
+      if(!beforePrepare){adopted=await adapter.selectRevisions(workspace,sources);}
       const keepMissing=compartment&&unresolved;
       // A stratified design always reads a stratum cohort, one field included, so the stratum, the design
       // hash and the exclusion ledger reach the result; an undivided design keeps the single-field path.
@@ -723,6 +724,9 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     :saved&&!pending&&testWithheld(saved.result)?withheldText(withheldCodes(saved.result)):"";
   // Said where it is seen: beside the results while the AI has the settings' column (#347).
   const notices=<>{stale&&!pending&&<p role="status">測定結果または解析条件が変わりました。再計算してください。</p>}{error&&<ErrorText text={error}/>}</>;
+  // What stopped a figure is said above the figure, where the researcher looks, and stays
+  // in view when the figure is scrolled (#347); the public demo is as before.
+  const noticesAbove=aiOpen||mode==="figure"&&!demo;
   if(csv)return <ConnectedCsvResults workspace={workspace} mode={mode} aiOpen={aiOpen} sideSwitch={sideSwitch} onImages={()=>setCsv(false)}/>;
   return <section className={styles.root} data-ai={aiOpen||undefined} aria-label={mode==="figure"?"図の作成・保存":"測定結果の統計解析"}>
     {/* Leaving the settings saves them, but not while another operation runs (an adoption started here takes the focus
@@ -803,13 +807,13 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       {!demo&&unadopted.length>0&&(remaining?.kind!=="candidates"||!!saved&&!pending)&&<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>}
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
       {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
-      {!aiOpen&&notices}
+      {!noticesAbove&&notices}
       {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&(saved.figure.source_files.includes("figure.png")||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!saved.figure.source_files.includes("figure.png"))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
       {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
       <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
     <div className={styles.output} ref={outputRef}>
-      {aiOpen&&notices}
+      {noticesAbove&&(stale&&!pending||!!error)&&<div className={styles.noticesAbove}>{notices}</div>}
       {mode==="figure"&&figureChoices.length>0&&<label className={styles.figureHistory}>保存した図<select value={pending?"":saved?.job||""} onChange={event=>{const selected=savedResults.find(value=>value.job===event.target.value);if(selected)showRecorded(selected);}}><option value="" disabled>結果を選ぶ</option>{figureChoices.map(entry=><option key={entry.job} value={entry.job}>{savedFigureName(entry)}</option>)}</select></label>}
       {mode==="statistics"&&operation!=="distribution"&&(<details className={styles.metadata} open={!demo&&!experiment&&!comparable||!saved&&!experiment}><summary>実験情報</summary>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(source.metadata[key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></details>)}
       {pending?<>

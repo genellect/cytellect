@@ -1144,7 +1144,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     adoption:adoptionOf,
     /** 「N 視野の候補を採用」 (#326 D4): adopts the run's candidates, only from the researcher's action (U05, L02). */
     acceptRun(target:ReviewTarget){return exclusive("候補を採用中",async()=>{await checkCurrent();const value=adoptionOf(target);if(value?.state!=="ready")throw new Error("採用できる候補がありません。");
-      for(const id of value.fields)if(candidate(id,target)&&!await acceptPrepared(id,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());});},
+      // Accepting a server run reads the workspace again itself: a second read would only hold the comparison (#347).
+      let unread=false;for(const id of value.fields){const prepared=candidate(id,target);if(!prepared)continue;if(!await acceptPrepared(id,target))throw new Error("現在の条件に一致する候補がありません。");unread=!prepared.runId;}
+      if(unread)await refresh(workspace());});},
     /** 「もう一度実行」 (#326 D4): new candidates on the run's fields that are still included, for a run that cannot be adopted. */
     rerun(target:ReviewTarget){return exclusive(`${labels[target]}を解析中`,async()=>{const value=adoptionOf(target);if(!value)throw new Error("採用できる候補がありません。");await runInternal(target,[...value.fields,...value.blocking],true);});},
     editMask(field:string,target:ReviewTarget,expectedRevision:string,operation:MaskOperation,polygon:Point[],region?:number,merged:number[]=[]){return exclusive("領域を保存・再測定中",async()=>{if(target==="nucleoplasm")throw new Error("核質は核と核小体から計算するため、直接編集できません。");await checkCurrent();const source=bound(field,target,expectedRevision),result=await adapter.editMask(workspace(),source.result,source.recipe,operation,polygon,region,merged);history(field,target).undo.push(source);history(field,target).redo=[];adopted(field,target,result,source.recipe);await refresh(workspace());});},

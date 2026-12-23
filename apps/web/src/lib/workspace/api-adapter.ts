@@ -153,6 +153,9 @@ const defaults: Transport = {request, post, blob: fetchBlob, wait: (ms = 1200) =
 /** How often a followed run is read (#317 A4): its finished steps are shown as they finish, so it is read more often
  * than a single job. */
 export const RUN_POLL_MS = 500;
+/** How long to wait before a comparison's job is checked again: often in the seconds it usually takes, so its result is
+ * shown as soon as it is there (#347), then every 0.5 s. */
+export const comparisonPollDelay = (elapsed: number) => elapsed < 6000 ? 150 : 500;
 /** One field of a revision in one request (`region-result`, #317 A4): the report `region-measurements` returns, the
  * field's contours as `region-masks` returns them (null for a failed field) and the measurement settings recorded. */
 interface RegionResult {report: Report; masks: SavedResult["masks"] | null;
@@ -435,6 +438,17 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     async selectRevision(workspace: string, revision: string, field: string) {
       await assertSelection(workspace);
       return adopt(workspace, await readResult(revision, field));
+    },
+    /** Selects each field's revision. A field that already has it is neither written nor read again (#347): its
+     * measurements are on screen, and the comparison checks every source itself. */
+    async selectRevisions(workspace: string, sources: readonly {revision: string; field: string}[]) {
+      await assertSelection(workspace);
+      for (const {revision, field} of sources) {
+        if (selection!.entries.some(entry => entry.field_id === field && entry.revision_id === revision)) continue;
+        await assertSelection(workspace);
+        await adopt(workspace, await readResult(revision, field));
+      }
+      return selection;
     },
     async editMask(workspace: string, result: SavedResult, recipe: Recipe, operation: MaskOperation, polygon: Point[], region?: number, merged: number[] = []) {
       if (operation === "merge" ? merged.length < 2 : polygon.length < 3 || (operation !== "add" && !region)) throw new Error("修正する領域と輪郭を指定してください。");

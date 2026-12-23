@@ -1,7 +1,6 @@
 """Experimental-unit inference over reviewed, source-bound region measurements."""
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 from collections import Counter, defaultdict
@@ -12,10 +11,10 @@ from scipy import stats
 
 from .acquisition_record import acquisition_dates, compare_settings, dates_disjoint, pixel_sizes
 from .descriptive import SAFE_ERROR_CODES as DESCRIPTIVE_ERRORS
-from .descriptive import _finite, prepare_region_observations, region_report_measurement_policy
+from .descriptive import _finite, prepare_region_observations
 from .nuclear_features import reads_no_stain, samples_space
 from .region_comparison_contracts import RegionComparisonRequest, RegionComparisonResult, reads_records
-from .region_policy import MEASUREMENT_POLICY
+from .region_source import _measurement_policy, source_fingerprint
 from .statistics import finite_records
 from .unit_inference import VERSION, aggregate_unit_observations, apply_holm, compare_unit_arrays
 
@@ -34,28 +33,6 @@ SAFE_ERROR_CODES = DESCRIPTIVE_ERRORS | frozenset({
     "group_order_must_match_groups", "paired_plot_requires_paired_inference",
     "explicit_confirmation_required", "region_comparison_result_required", "region_comparison_independent_runs_required",
 })
-
-
-def source_fingerprint(report, config):
-    measurement = _measurement_policy(report, config)
-    source = {key: config.get(key) for key in (
-        "recipe", "field_ids", "field_snapshot", "backgrounds", "exclusions", "review_record")}
-    if measurement is not None:
-        source["measurement"] = measurement.model_dump(mode="json")
-    return hashlib.sha256(json.dumps({"report": report, "source": source}, sort_keys=True,
-                                    separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
-
-
-def _measurement_policy(report, config):
-    measurement = region_report_measurement_policy(report)
-    recorded = config.get("measurement")
-    try:
-        actual = MEASUREMENT_POLICY.validate_python(recorded) if recorded is not None else None
-    except ValueError:
-        raise ValueError("region_measurement_protocol_mismatch") from None
-    if actual != measurement:
-        raise ValueError("region_measurement_protocol_mismatch")
-    return measurement
 
 
 def _source(report, config, request, features=None):

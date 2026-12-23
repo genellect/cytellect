@@ -1,0 +1,31 @@
+"""The identity of a reviewed region source. Apart from the statistics, so the API can accept a comparison without
+loading them (genellect/cytellect#347): the first request of a session waited about half a second for the import."""
+from __future__ import annotations
+
+import hashlib
+import json
+
+from .descriptive import region_report_measurement_policy
+from .region_policy import MEASUREMENT_POLICY
+
+
+def source_fingerprint(report, config):
+    measurement = _measurement_policy(report, config)
+    source = {key: config.get(key) for key in (
+        "recipe", "field_ids", "field_snapshot", "backgrounds", "exclusions", "review_record")}
+    if measurement is not None:
+        source["measurement"] = measurement.model_dump(mode="json")
+    return hashlib.sha256(json.dumps({"report": report, "source": source}, sort_keys=True,
+                                    separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+
+
+def _measurement_policy(report, config):
+    measurement = region_report_measurement_policy(report)
+    recorded = config.get("measurement")
+    try:
+        actual = MEASUREMENT_POLICY.validate_python(recorded) if recorded is not None else None
+    except ValueError:
+        raise ValueError("region_measurement_protocol_mismatch") from None
+    if actual != measurement:
+        raise ValueError("region_measurement_protocol_mismatch")
+    return measurement

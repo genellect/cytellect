@@ -5,7 +5,7 @@ import {defaultFigureEdits} from "../figure-controls";
 import {comparisonMethod, type CommonComparisonRequest, type CommonPlotKind} from "../common-statistics";
 import type {components} from "../generated";
 import type {Job} from "../types";
-import {assertWorkspaceConnection, refusedWrite, type SavedResult, type Transport, type WorkspaceSelection} from "./api-adapter";
+import {assertWorkspaceConnection, comparisonPollDelay, refusedWrite, type SavedResult, type Transport, type WorkspaceSelection} from "./api-adapter";
 import type {ChannelGateFilter} from "./channel-gate";
 
 /** The stratum a cohort holds, bound to the saved design by its hash (experiment design 1.1.0). */
@@ -122,8 +122,7 @@ function recordedStatements(choices: ComparisonChoices, inference: boolean) {
   if ((choices.metric === "area_px" || choices.metric.includes("integrated") || choices.metric === "nucleolar_count" || choices.metric === "nucleolar_area_fraction" || NUCLEOLAR_V11.includes(choices.metric) || NUCLEAR_SHAPE.includes(choices.metric) || isFieldSummaryMetric(choices.metric)) && !choices.sampling) throw new Error("画素の大きさと空間サンプリングを確認してください。");
 }
 export function createComparisonAdapter(overrides: Partial<Transport> = {}) {
-  // A statistics job ends within seconds: its completion is checked every 0.5 s (genellect/cytellect#317 A5).
-  const client = {request, post, blob: fetchBlob, wait: () => new Promise<void>(resolve => setTimeout(resolve, 500)), ...overrides};
+  const client = {request, post, blob: fetchBlob, wait: (ms = 500) => new Promise<void>(resolve => setTimeout(resolve, ms)), ...overrides};
   const pending = new Map<string, {job_id: string; revision_id?: string} | "uncertain">();
   const check = () => {if (typeof window !== "undefined") assertWorkspaceConnection(window.location.hostname, API);};
   async function accepted(workspace: string, path: string, body: unknown, identity: unknown = body) {
@@ -134,13 +133,13 @@ export function createComparisonAdapter(overrides: Partial<Transport> = {}) {
       record = await client.post<{job_id: string; revision_id?: string}>(path, body).catch(error => {if (refusedWrite(error)) pending.delete(key); throw error;});
       pending.set(key, record);
     }
-    for (;;) {
+    for (const started = Date.now();;) {
       const jobs = await client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`);
       const job = jobs.find(value => value.id === record.job_id);
       if (!job) throw new Error("保存された処理が見つかりません。");
       if (job.state === "succeeded") return record;
       if (job.state === "failed" || job.state === "cancelled") {pending.delete(key); throw new Error(job.error ? errorCodeMessage(job.error) : "処理を中止しました。");}
-      await client.wait();
+      await client.wait(comparisonPollDelay(Date.now() - started));
     }
   }
   return {

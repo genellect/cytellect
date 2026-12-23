@@ -1,8 +1,10 @@
 import math
+import subprocess
+import sys
 
 import numpy as np
 import pytest
-from cytellect_analysis.compartment_summary import compartment_summary
+from cytellect_analysis.compartment_summary import compartment_regions, compartment_summary
 
 
 def planes():
@@ -47,3 +49,24 @@ def test_inconsistent_masks_are_rejected():
     plasm[4, 4] = 1
     with pytest.raises(ValueError, match="compartment_summary_masks_inconsistent"):
         compartment_summary(nuclei, nucleoli, plasm, image)
+
+
+def test_large_sparse_labels_and_masks_shared_by_channels_give_the_same_values():
+    """A nucleus is read inside its bounding box, and a field's channels share the checked masks (#347): the same rows
+    as each channel on its own, whatever the saved label numbers."""
+    nuclei, nucleoli, plasm, image = planes()
+    expected = compartment_summary(nuclei, nucleoli, plasm, image, background=7)["rows"]
+    big = np.where(nuclei == 2, 4_000_000_000, nuclei * 7).astype(np.uint32)
+    big_plasm = np.where(plasm > 0, big, 0).astype(np.uint32)
+    regions = compartment_regions(big, nucleoli, big_plasm)
+    rows = compartment_summary(big, nucleoli, big_plasm, image, 7, regions=regions)["rows"]
+    assert [row["nucleus_id"] for row in rows] == [7, 4_000_000_000]
+    assert [{**row, "nucleus_id": 0} for row in rows] == [{**row, "nucleus_id": 0} for row in expected]
+    empty = np.zeros_like(nuclei)
+    assert compartment_summary(empty, empty, empty, image)["rows"] == []
+
+
+def test_accepting_a_comparison_does_not_load_the_statistics():
+    """The first comparison of a session waited for this import in the API (#347)."""
+    code = "import sys, cytellect_analysis.region_source; sys.exit('statsmodels' in sys.modules or 'scipy.stats' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

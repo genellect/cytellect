@@ -19,7 +19,7 @@ def register_region_comparison_routes(api, store, owner, revision, result_root, 
 
     @api.post("/v1/revisions/{rid}/region-comparisons", status_code=202)
     def compare(rid: str, body: RegionComparisonRequest, who: Owner):
-        from cytellect_analysis.region_comparison import source_fingerprint
+        from cytellect_analysis.region_source import source_fingerprint
 
         rev = revision(rid, who)
         if not is_region(rev):

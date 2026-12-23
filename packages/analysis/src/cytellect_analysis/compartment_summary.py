@@ -14,27 +14,49 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from scipy.ndimage import find_objects
 
 from .masks import validate_labels
 
 PROTOCOL = "compartment-summary/1.0.0"
 
 
-def compartment_summary(nuclei: np.ndarray, nucleoli: np.ndarray, nucleoplasm: np.ndarray,
-                        image: np.ndarray, background: float | None = None) -> dict:
+def compartment_regions(nuclei: np.ndarray, nucleoli: np.ndarray, nucleoplasm: np.ndarray) -> list[tuple]:
+    """The checked masks of every nucleus inside its own bounding box. One field's channels share them."""
     validate_labels(nuclei, nucleoli)
-    if nucleoplasm.shape != nuclei.shape or image.shape != nuclei.shape:
+    if nucleoplasm.shape != nuclei.shape:
         raise ValueError("compartment_summary_shape_mismatch")
     if np.any((nucleoplasm > 0) & (nucleoli > 0)) or np.any((nucleoplasm > 0) & (nucleoplasm != nuclei)):
         raise ValueError("compartment_summary_masks_inconsistent")
-    pixels = image.astype(np.float64)
+    # Saved labels can be large and sparse, so they are compacted for find_objects.
+    inside = nuclei > 0
+    present = np.unique(nuclei[inside])
+    compact = np.zeros(nuclei.shape, np.int64)
+    compact[inside] = np.searchsorted(present, nuclei[inside]) + 1
+    regions = []
+    for parent, box in zip(present, find_objects(compact), strict=True):
+        nucleus = nuclei[box] == parent
+        labels = nucleoli[box]
+        union = nucleus & (labels > 0)
+        count = int(len({int(value) for value in np.unique(labels[union]) if value}))
+        # The nucleoplasm lies within its nucleus (checked above), so the box holds all of it.
+        regions.append((int(parent), box, nucleus, union, nucleoplasm[box] == parent, count))
+    return regions
+
+
+def compartment_summary(nuclei: np.ndarray, nucleoli: np.ndarray, nucleoplasm: np.ndarray,
+                        image: np.ndarray, background: float | None = None, *, regions: list[tuple] | None = None) -> dict:
+    """``regions``: ``compartment_regions`` of the same three masks, when several channels of one field are summarised."""
+    if image.shape != nuclei.shape:
+        raise ValueError("compartment_summary_shape_mismatch")
+    if regions is None:
+        regions = compartment_regions(nuclei, nucleoli, nucleoplasm)
     corrected = background is not None
     rows = []
-    for parent in (int(value) for value in np.unique(nuclei) if value):
-        nucleus = nuclei == parent
-        union = nucleus & (nucleoli > 0)
-        plasm = nucleoplasm == parent
-        count = int(len({int(value) for value in np.unique(nucleoli[union]) if value}))
+    # Each nucleus is read inside its bounding box: the same pixels in the same order, so the same sums, without reading
+    # the whole field once per nucleus.
+    for parent, box, nucleus, union, plasm, count in regions:
+        values = image[box].astype(np.float64)
         row = {"nucleus_id": parent, "nucleus_area_px": int(nucleus.sum()), "nucleolar_count": count,
                "nucleolar_area_px": int(union.sum()), "nucleoplasm_area_px": int(plasm.sum()),
                "nucleolar_area_fraction": float(union.sum() / nucleus.sum()) if nucleus.any() else None,
@@ -49,10 +71,10 @@ def compartment_summary(nuclei: np.ndarray, nucleoli: np.ndarray, nucleoplasm: n
             row["missing_reason"] = "no_nucleoplasm"
         else:
             offset = float(background) if background is not None else 0.0
-            nucleolar_mean = float(pixels[union].mean()) - offset
-            plasm_mean = float(pixels[plasm].mean()) - offset
-            nucleolar_integrated = float(pixels[union].sum()) - offset * int(union.sum())
-            plasm_integrated = float(pixels[plasm].sum()) - offset * int(plasm.sum())
+            nucleolar_mean = float(values[union].mean()) - offset
+            plasm_mean = float(values[plasm].mean()) - offset
+            nucleolar_integrated = float(values[union].sum()) - offset * int(union.sum())
+            plasm_integrated = float(values[plasm].sum()) - offset * int(plasm.sum())
             row.update({"nucleolar_mean": nucleolar_mean, "nucleoplasm_mean": plasm_mean,
                         "nucleolar_integrated": nucleolar_integrated, "nucleoplasm_integrated": plasm_integrated})
             if nucleolar_mean <= 0 or plasm_mean <= 0:
