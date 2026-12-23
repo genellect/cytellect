@@ -20,11 +20,15 @@ import { boundedJson } from "./schema";
 
 export const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 export const ANTHROPIC_VERSION = "2026-10-21";
-/** Models the relay may call, with the lowest tariffs (USD per million tokens) the operator may configure. */
-export const ANTHROPIC_MODELS: Record<string, { input: number; output: number; cachedInput: number; cacheWrite: number }> = {
-  "claude-opus-5-5": { input: 4, output: 20, cachedInput: 0.2, cacheWrite: 5 },
-  "claude-sonnet-5-5": { input: 2, output: 10, cachedInput: 0.1, cacheWrite: 2.5 },
-};
+/** A Claude model with its standard tariff (USD per million tokens; `cacheWrite` is the 5-minute cache's). */
+export interface ClaudeModel { model: string; input: number; output: number; cachedInput: number; cacheWrite: number }
+/** The model that answers. This is the only place that names it: neither the Worker's variables nor the app hold a
+ * model name or its price, so a new model is this line, its deployment, and nothing to distribute. */
+export const CLAUDE: ClaudeModel = { model: "claude-sonnet-5-6", input: 2, output: 10, cachedInput: 0.1, cacheWrite: 2.5 };
+/** Answers once, in the request's second call, when CLAUDE's safety classifiers decline: Claude Sonnet 5.6 can decline
+ * more biology requests than 5.5, and the researcher cannot choose a model. No tariff above CLAUDE's (a test checks
+ * it), so the two calls already reserved cover it. */
+export const CLAUDE_WHEN_DECLINED: ClaudeModel = { model: "claude-sonnet-5-5", input: 2, output: 10, cachedInput: 0.1, cacheWrite: 2.5 };
 
 type ResponsesPart = { type: string; text?: string; image_url?: string };
 export interface ResponsesPayload {
@@ -47,7 +51,9 @@ export function answerFormat(schema: unknown): string {
 export interface ForcedFormat { schema: unknown }
 
 /** The same request as a Messages body: system prompt, one user turn and effort, and the answer's format either
- * described at the end of the system prompt or forced as `output_config.format`. */
+ * described at the end of the system prompt or forced as `output_config.format`. The system prompt is the same text for
+ * every researcher and most of a proposal's input, so it is cached for 5 minutes: a later request within that time
+ * reads it at a twentieth of the input price, and the first pays a quarter more for it. */
 export function toMessages(payload: ResponsesPayload, forcedFormat?: ForcedFormat) {
   const forced = forcedFormat !== undefined;
   const prompts = payload.input.filter((item) => item.role === "system").flatMap((item) => item.content.map((part) => part.text ?? ""));
@@ -64,7 +70,7 @@ export function toMessages(payload: ResponsesPayload, forcedFormat?: ForcedForma
   return {
     model: payload.model,
     max_tokens: payload.max_output_tokens,
-    system,
+    system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
     messages: [{ role: "user", content }],
     ...(effort || forced ? { output_config: { ...effort,
       ...(forced ? { format: { type: "json_schema", schema: forcedFormat.schema } } : {}) } } : {}),
@@ -79,8 +85,9 @@ export interface MessagesUsage {
 }
 
 /** Ledger usage: every input token (uncached, cache writes and cache reads), the cache reads alone, and the
- * cache writes alone (recorded for the caching decision; the ledger prices them inside `input`). */
-export function normalizedUsage(usage: MessagesUsage | undefined):
+ * cache writes alone (the ledger prices them inside `input`). An answer has output; a request declined before any
+ * output has none and can still be billed for its input (`declined`). */
+export function normalizedUsage(usage: MessagesUsage | undefined, declined = false):
   { input: number; output: number; cached: number; written: number } | null {
   const fresh = usage?.input_tokens;
   const output = usage?.output_tokens;
@@ -89,13 +96,15 @@ export function normalizedUsage(usage: MessagesUsage | undefined):
   const counts = [fresh, output, written, read];
   if (counts.some((value) => typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)) return null;
   const input = (fresh as number) + written + read;
-  if (input <= 0 || (output as number) <= 0) return null;
+  if (input <= 0 || ((output as number) <= 0 && !declined)) return null;
   return { input, output: output as number, cached: read, written };
 }
 
 export type MessagesBody = {
   type?: string;
   stop_reason?: string | null;
+  /** On a refusal, the safety classifier's category; it can be null. */
+  stop_details?: { category?: string | null } | null;
   content?: { type: string; text?: string }[];
   usage?: MessagesUsage;
 };

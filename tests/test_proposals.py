@@ -289,7 +289,7 @@ def test_a_refused_draft_still_answers_and_every_message_is_recorded_without_its
         "reply": "ch1 は Actin と記録されています。核染色のチャンネルはありません。\n核染色のチャンネル",
         "applicable": False, "reasons": ["proposal_channels_mismatch", "proposal_metric_channel_invalid"], "stage": "validation", "effect": "none",
         # A refused answer records no proposal, so a reload has nothing more to read for it.
-        "restorable": False, "suggests_assignments": False}
+        "restorable": False, "suggests_assignments": False, "model": None}
     # Applying a refused answer is refused.
     effect = client.patch(f"/v1/workspaces/{wid}/assistant-messages/{body['message']['id']}", json={"effect": "settings"}, headers=HEADERS)
     assert effect.status_code == 409 and effect.json()["detail"] == "assistant_message_not_applicable"
@@ -488,6 +488,25 @@ def test_previews_follow_the_researchers_setting(tmp_path, monkeypatch):
     assert response.status_code == 200, response.text
     assert "previews" not in calls[0]
     assert response.json()["proposal"]["model"] == "claude-opus-5-5"
+
+
+def test_the_app_takes_any_model_the_service_names_and_shows_it_after_a_reload(tmp_path, monkeypatch):
+    """The service alone chooses the model: a name this version has never seen is no reason to refuse a paid answer."""
+    body = json.dumps({"draft": ACTIN_DRAFT, "model": "claude-future-9-1", "prompt_version": PROPOSAL_PROMPT_VERSION}).encode()
+    client, wid, _ = configured(tmp_path, monkeypatch, lambda request: FakeResponse(body))
+    response = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json={"goal": "核の大きさ", "transmission_confirmed": True}, headers=HEADERS)
+    assert response.status_code == 200, response.text
+    assert (response.json()["proposal"]["model"], response.json()["message"]["model"]) == ("claude-future-9-1",) * 2
+    [listed] = client.get(f"/v1/workspaces/{wid}/assistant-messages", headers=HEADERS).json()["messages"]
+    assert listed["model"] == "claude-future-9-1"
+
+
+@pytest.mark.parametrize("model", ["", "claude sonnet", "<b>x</b>", "x" * 81, None])
+def test_a_response_without_a_model_name_is_invalid(tmp_path, monkeypatch, model):
+    body = json.dumps({"draft": ACTIN_DRAFT, "model": model, "prompt_version": PROPOSAL_PROMPT_VERSION}).encode()
+    client, wid, _ = configured(tmp_path, monkeypatch, lambda request: FakeResponse(body))
+    response = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json={"transmission_confirmed": True}, headers=HEADERS)
+    assert (response.status_code, response.json()["detail"]) == (502, "proposal_response_invalid")
 
 
 def test_a_preview_failure_sends_the_request_without_previews(tmp_path, monkeypatch):

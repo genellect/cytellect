@@ -350,14 +350,14 @@ Requires the operator's Cloudflare account and a model-provider account (Anthrop
 1. `cd services/proposal-worker && cp wrangler.toml.example wrangler.toml`.
 2. `wrangler d1 create cytellect-proposal`; put its ID in `wrangler.toml`; `wrangler d1 migrations apply cytellect-proposal --remote`.
 3. `wrangler secret put OPENAI_API_KEY`, `wrangler secret put ANTHROPIC_API_KEY` (for redesigned prompt versions) and `wrangler secret put ADMIN_TOKEN` (random, ≥20 URL-safe characters).
-4. Keep `OPENAI_MODEL=gpt-6.1-sol` and `REASONING_EFFORT=medium`. For Claude, set `ANTHROPIC_MODEL` (`claude-opus-5-5` or `claude-sonnet-5-5`) and its four tariffs (`ANTHROPIC_PRICE_INPUT_USD_PER_MTOK`, `ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK`, `ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK`, `ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK`), each at least the model's standard tariff; without them redesigned versions also use the OpenAI model. `ANTHROPIC_MAX_OUTPUT_TOKENS` (1,024–16,000) sets Claude's own output ceiling, which includes its thinking; empty uses `MAX_OUTPUT_TOKENS`. Each model call times out after 120 seconds, so an initial and a repair call fit the local API's 300-second request. After explicit operator budget approval, set all four tariffs (`PRICE_INPUT_USD_PER_MTOK`, `PRICE_OUTPUT_USD_PER_MTOK`, `PRICE_CACHED_INPUT_USD_PER_MTOK`, `PRICE_CACHE_WRITE_USD_PER_MTOK`) and `MONTHLY_BUDGET_USD`. Missing values keep billable calls disabled (503). `DEVICE_PROPOSAL_USD_MONTH` and `DEVICE_HOURLY_REQUESTS` may stay empty for their defaults (5 USD per invitation device and month, 60 requests per device and hour; [usage limits](#usage-limits)). Keep `DEVICE_MONTHLY_REQUESTS` set as well while a rollback to a Worker version from before migration `0005` is possible: that version requires it, and this one ignores it. `low` requires `LOW_EFFORT_EVALUATED=true` after equivalent evaluation; it is not the default. The example output ceiling is 8,000 tokens including reasoning and visible JSON, subject to public-case evaluation rather than a quality guarantee.
+4. Keep `OPENAI_MODEL=gpt-6.1-sol` and `REASONING_EFFORT=medium`. Claude answers the redesigned versions once its key is set; its model and tariff are in the code, not in variables ([changing the model](proposal-deployment.md#changing-the-model)). Without the key, redesigned versions also use the OpenAI model. `ANTHROPIC_MAX_OUTPUT_TOKENS` (1,024–16,000) sets Claude's own output ceiling, which includes its thinking; empty or malformed uses `MAX_OUTPUT_TOKENS`. Each model call times out after 120 seconds, so an initial and a repair call fit the local API's 300-second request. After explicit operator budget approval, set all four tariffs (`PRICE_INPUT_USD_PER_MTOK`, `PRICE_OUTPUT_USD_PER_MTOK`, `PRICE_CACHED_INPUT_USD_PER_MTOK`, `PRICE_CACHE_WRITE_USD_PER_MTOK`) and `MONTHLY_BUDGET_USD`. Missing values keep billable calls disabled (503). `DEVICE_PROPOSAL_USD_MONTH` and `DEVICE_HOURLY_REQUESTS` may stay empty for their defaults (5 USD per invitation device and month, 60 requests per device and hour; [usage limits](#usage-limits)). Keep `DEVICE_MONTHLY_REQUESTS` set as well while a rollback to a Worker version from before migration `0005` is possible: that version requires it, and this one ignores it. `low` requires `LOW_EFFORT_EVALUATED=true` after equivalent evaluation; it is not the default. The example output ceiling is 8,000 tokens including reasoning and visible JSON, subject to public-case evaluation rather than a quality guarantee.
 5. `wrangler deploy`. Keep Workers observability/log persistence off for request bodies.
 6. Issue an invitation: `POST /v1/admin/invitations?hours=24` with `Authorization: Bearer <ADMIN_TOKEN>`. Give it privately to the installation owner, who redeems it once with `POST /v1/devices {"invitation": "…"}` to obtain a device token.
 7. On the PC, set `CYTELLECT_PROPOSAL_URL=https://…` and `CYTELLECT_PROPOSAL_TOKEN=<device token>` for the local API. HTTPS is required except for `127.0.0.1`/`localhost` testing.
 8. Cloud access (e-mail login, approval, GPU gateway) needs migration `0004` and the secrets and variables in the [deployment runbook](proposal-deployment.md#cloud-access-login-approval-and-gpu-gateway). Until then, steps 6–7 remain the way to authorize an installation.
 
-Local `CYTELLECT_PROPOSAL_MODEL` and `CYTELLECT_PROPOSAL_PROMPT_VERSION` default
-to the selected Sol model and `PROPOSAL_PROMPT_VERSION` in `proposal_contracts.py`
+The app neither chooses nor lists models: it stores and shows the name the service reports with each answer.
+Local `CYTELLECT_PROPOSAL_PROMPT_VERSION` defaults to `PROPOSAL_PROMPT_VERSION` in `proposal_contracts.py`
 (`2026-12-22.1`: the conclusion-first prompt of [#317](https://github.com/genellect/cytellect/issues/317), `2026-12-18.1`, for a workspace without confirmations ([#337](https://github.com/genellect/cytellect/issues/337)): it never asks about the control group, the runs, the acquisition or the pixel size),
 and must match the deployed Worker ([order of releases](proposal-deployment.md#order-of-worker-and-client-releases)).
 `CYTELLECT_PROPOSAL_TIMEOUT_SECONDS` defaults to 300: this is an upper deadline,
@@ -365,6 +365,24 @@ not a predicted wait, and covers at most two 120-second provider requests. An
 incomplete model answer is classified separately and never automatically repeated
 with the same exhausted output ceiling. Provider refusal and invalid output also
 remain distinct from service unavailability.
+
+On Claude, three things keep a request from ending without an answer, and none adds a call that can be billed beyond the
+two reserved:
+
+- When the model's safety classifiers decline (`stop_reason: "refusal"`), the second call asks `CLAUDE_WHEN_DECLINED`
+  the same question, and the response and the ledger name the model that answered. A declined call can be billed, also
+  before any output, so its usage is counted. A refusal of category `general_harms` or
+  `reasoning_extraction` stands, as the provider keeps it on every model. If it stands, that model declines too, or the declined call was itself a correction,
+  the failure is `model_refused`.
+- When the provider refuses a call before generating, in its own error object, for congestion or a momentary failure
+  (HTTP 429, 500, 503 or 529), the same call is sent once more, after 1 second or the wait the provider asks for. It is
+  sent once per request, and not when that wait exceeds 10 seconds or the failure took over 30. A failure that may have
+  been billed is never resent.
+- When a forced format does not hold (`stop_reason: "schema_enforcement_failed"`), the answer can be cut off: its text is
+  not read, and the correction call is made as for an answer that misses the schema.
+
+The system prompt, the same text for every researcher, is cached by the provider for 5 minutes. The context, images
+and everything else about the workspace come after it and are not cached.
 
 Responses of `/v1/proposals` and `/v1/discussions` say how the model calls went in
 headers; the bodies are unchanged, and installed clients ignore the headers. On

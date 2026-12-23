@@ -160,8 +160,12 @@ export interface ModelSettings {
   maxOutputTokens: number;
   reasoningEffort?: ReasoningEffort;
   fetcher?: typeof fetch;
-  /** Rechecked before initial and repair calls; already sent requests cannot be recalled. */
+  /** Rechecked before every call; already sent requests cannot be recalled. */
   beforeCall?: () => Promise<void>;
+  /** Claude only: the model that answers in the second call when the first one's safety classifiers decline. */
+  modelWhenDeclined?: string;
+  /** Waits before the one free resend (tests pass a stub). */
+  pause?: (milliseconds: number) => Promise<void>;
   /** Claude only: force this schema as the answer's format with structured outputs instead of describing the
    * payload's schema in the system prompt (anthropic.ts). Set by result discussions (2026-12-19); OpenAI requests
    * already carry a strict json_schema format and do not read it. */
@@ -187,6 +191,8 @@ const OUTPUT_FAILURES = new Set<string>(["unreadable_body", "no_text", "not_json
  * whose counts are then `correctionAfter`) or the first one was kept (`kept_first`). */
 export interface CallResult extends ModelResult {
   calls: number;
+  /** The model whose draft this is: the configured one, or `modelWhenDeclined`. */
+  model: string;
   /** Set only where the format is forced on Claude: `forced`, or `described_fallback` when the provider rejected the
    * forced request with HTTP 400 and the format was described from then on. */
   answerFormat?: AnswerFormat;
@@ -308,6 +314,10 @@ export class ModelError extends Error {
   /** Set when a later call of the same request failed: the calls that completed before it, with their summed usage
    * (null when a completed call did not report usage). The relay never settles a failed request below their cost. */
   completed?: { calls: number; usage: ObservedUsage | null };
+  /** For a validatedDraft: the model that wrote it. */
+  model?: string;
+  /** Seconds the provider asked to wait (`retry-after`), when it gave a whole number. */
+  retryAfterSeconds?: number;
   /** For model_output_invalid: why the last answer was unusable, and how many calls were made. */
   readonly outputFailure?: OutputFailure;
   readonly modelCalls?: 1 | 2;
@@ -331,7 +341,7 @@ export class ModelError extends Error {
   }
 }
 
-/** Never retain provider messages, parameter names, headers or arbitrary error codes. */
+/** Never retain provider messages, parameter names, arbitrary error codes, or headers other than the wait asked for. */
 async function providerFailure(response: Response): Promise<ModelError> {
   let code: unknown;
   let errorBody = false;
@@ -345,7 +355,24 @@ async function providerFailure(response: Response): Promise<ModelError> {
     const candidate = error?.code;
     code = typeof candidate === "string" && PROVIDER_ERROR_CODES.has(candidate) ? candidate : error?.type;
   } catch { /* HTTP status remains useful for malformed, oversized or interrupted errors. */ }
-  return new ModelError("model_unavailable", { status: response.status, code, errorBody });
+  const failure = new ModelError("model_unavailable", { status: response.status, code, errorBody });
+  const wait = response.headers.get("retry-after");
+  if (wait !== null && /^\d{1,6}$/.test(wait)) failure.retryAfterSeconds = Number(wait);
+  return failure;
+}
+
+/** Congestion or a momentary failure the provider reported in its own error object, before generating: not billed. */
+const MOMENTARY = new Set([429, 500, 503, 529]);
+/** At most this long a wait, and only after a failure that came this fast: with it, the two calls of 120 s still end
+ * within the local API's 300 s. */
+const RESEND = { waitSeconds: 10, failedWithinSeconds: 30 } as const;
+const pauseFor = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+
+/** How long to wait before resending a call that failed after `elapsed` ms, or null when it is not resent. */
+export function resendWait(error: unknown, elapsed: number): number | null {
+  if (!(error instanceof ModelError) || !error.providerErrorBody || !MOMENTARY.has(error.providerHttpStatus ?? 0)) return null;
+  const wait = error.retryAfterSeconds ?? 1;
+  return elapsed <= RESEND.failedWithinSeconds * 1000 && wait <= RESEND.waitSeconds ? wait * 1000 : null;
 }
 
 function userContent(context: unknown, previews: Preview[], repair?: string) {
@@ -539,6 +566,9 @@ export async function draftProposal(settings: ModelSettings, context: unknown, p
  * `form`, when given, names what a valid draft misses of the requested form (counts, lengths); such a draft is asked
  * to be corrected once, and when the correction fails or is still off, the draft received is returned as it is: the
  * form is asked for, never a reason to refuse an answer (result discussions, plan B9; the choices of a proposal).
+ * On Claude, the second call answers with `modelWhenDeclined` instead when the first was declined, and a call the
+ * provider refused before generating, for congestion or a momentary failure, is sent once more. Neither adds a call that
+ * can be billed: at most two, as reserved.
  * The result says why a correction was asked and whether its answer was returned; a model_output_invalid error says why
  * the last answer was unusable. Both are codes and counts only, for the response's diagnostic headers. */
 export async function structuredCall(settings: ModelSettings, payload: (repair?: string) => unknown, ceiling: number,
@@ -562,26 +592,43 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
   let forced = anthropic ? settings.forcedFormat : undefined;
   let answerFormat: AnswerFormat | undefined = forced ? "forced" : undefined;
   const withFormat = (result: CallResult): CallResult => answerFormat ? { ...result, answerFormat } : result;
+  let model = settings.model;
+  let resent = false;
+  const send = async () => {
+    await settings.beforeCall?.();
+    return anthropic
+      ? anthropicReply(fetcher, settings.apiKey, { ...payload(repair) as ResponsesPayload, model }, forced)
+      : openaiReply(fetcher, settings.apiKey, payload(repair));
+  };
+  /** One call; on Claude, sent once more per request when the provider refused it for a moment and billed nothing. */
+  const deliver = async () => {
+    const started = Date.now();
+    try {
+      return await send();
+    } catch (error) {
+      const wait = anthropic && !resent ? resendWait(error, Date.now() - started) : null;
+      if (wait === null) throw error;
+      resent = true;
+      await (settings.pause ?? pauseFor)(wait);
+      return send();
+    }
+  };
   // A valid draft that missed the form, kept while its correction is asked for.
   let received: unknown;
-  const kept = (): CallResult => withFormat({ draft: received, inputTokens, outputTokens, cachedInputTokens, usageComplete,
+  const kept = (): CallResult => withFormat({ draft: received, model, inputTokens, outputTokens, cachedInputTokens, usageComplete,
     calls: 2, correction, correctionResult: "kept_first", ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) });
   for (let call = 1; call <= 2; call += 1) {
     let reply: Reply;
     try {
-      await settings.beforeCall?.();
       try {
-        reply = anthropic
-          ? await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload, forced)
-          : await openaiReply(fetcher, settings.apiKey, payload(repair));
+        reply = await deliver();
       } catch (error) {
         // A forced format the provider rejects before generating (HTTP 400: an unsupported model or schema) would fail
         // every request: the same call is sent once more with the format described, as for proposals. No usage.
         if (!(forced && error instanceof ModelError && error.code === "model_unavailable" && error.providerHttpStatus === 400)) throw error;
         forced = undefined;
         answerFormat = "described_fallback";
-        await settings.beforeCall?.();
-        reply = await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload, undefined);
+        reply = await deliver();
       }
     } catch (error) {
       // The operator's hold stops the request whatever was received; any other failure of a form correction
@@ -616,15 +663,27 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
         if (reply.status === "completed") {
           try { const value = JSON.parse(reply.text()); if (valid(value)) usable = value; } catch { /* Invalid/refused output stays rejected. */ }
         }
-        throw new ModelError("model_usage_exceeded", undefined, { inputTokens, outputTokens, cachedInputTokens, calls: call,
+        const exceeded = new ModelError("model_usage_exceeded", undefined, { inputTokens, outputTokens, cachedInputTokens, calls: call,
           ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) }, usable);
+        exceeded.model = model;
+        throw exceeded;
       }
     }
     // An incomplete answer can consume its entire reasoning budget without JSON.
     // Repeating the same budget cannot fix it: return a classified error, no hidden retry.
     if (reply.status !== "completed" && received !== undefined) return kept();
     if (reply.status === "incomplete") throw new ModelError("model_output_incomplete");
-    if (reply.status === "refused") throw new ModelError("model_refused");
+    if (reply.status === "refused") {
+      if (reply.stands || call === 2 || !settings.modelWhenDeclined) throw new ModelError("model_refused");
+      model = settings.modelWhenDeclined;
+      continue;
+    }
+    if (reply.status === "schema_failed") {
+      // The forced format did not hold: the text can be cut off, so it is not read.
+      unusable("schema", call);
+      repair = "output did not satisfy the registered schema";
+      continue;
+    }
     if (reply.status !== "completed") throw new ModelError("model_unavailable");
     let draft: unknown;
     try {
@@ -640,7 +699,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
       const missed = form ? form.issue(draft) : null;
       if (call === 2 || !missed) {
         // The corrected answer is returned whatever its form; whether it has the form is reported, not enforced.
-        const result: CallResult = withFormat({ draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call,
+        const result: CallResult = withFormat({ draft, model, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call,
           ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) });
         if (correction === undefined) return result;
         return { ...result, correction, ...(missed
@@ -660,7 +719,10 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
 }
 
 interface Reply {
-  status: "completed" | "incomplete" | "refused" | "other";
+  /** `schema_failed`: Claude's structured outputs could not make the answer match the schema. */
+  status: "completed" | "incomplete" | "refused" | "schema_failed" | "other";
+  /** The refusal is final: another model is not asked. */
+  stands?: boolean;
   /** `written`: cache writes, when the provider reports them separately. */
   usage: { input: number; output: number; cached: number; written?: number } | null;
   /** The answer's JSON text; throws ModelError("model_refused") or a parse error. */
@@ -702,6 +764,9 @@ async function openaiReply(fetcher: typeof fetch, apiKey: string, payload: unkno
   return { status, usage, text: () => outputText(body) };
 }
 
+/** Refusal categories Anthropic keeps on every fallback model (its refusals and fallback guide). */
+const REFUSALS_THAT_STAND = new Set(["general_harms", "reasoning_extraction"]);
+
 async function anthropicReply(fetcher: typeof fetch, apiKey: string, payload: ResponsesPayload,
   forcedFormat: ForcedFormat | undefined): Promise<Reply> {
   let response: Response;
@@ -720,8 +785,8 @@ async function anthropicReply(fetcher: typeof fetch, apiKey: string, payload: Re
       : new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: "unreadable_body" });
   }
   const status = body.stop_reason === "end_turn" ? "completed" : body.stop_reason === "max_tokens" ? "incomplete"
-    : body.stop_reason === "refusal" ? "refused" : "other";
-  return { status, usage: normalizedUsage(body.usage), text: () => {
+    : body.stop_reason === "refusal" ? "refused" : body.stop_reason === "schema_enforcement_failed" ? "schema_failed" : "other";
+  return { status, stands: REFUSALS_THAT_STAND.has(body.stop_details?.category ?? ""), usage: normalizedUsage(body.usage, status === "refused"), text: () => {
     try { return answerJson(messagesText(body)); } catch {
       throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: "no_text" });
     }

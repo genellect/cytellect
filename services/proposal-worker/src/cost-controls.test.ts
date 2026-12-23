@@ -6,6 +6,7 @@ import { D1AuthStore } from "./auth-store";
 import { NOTICE_STALE_MS, noticeMessage } from "./budget-notices";
 import { DISCUSSION_PROMPT_VERSION } from "./discussion";
 import { sha256 } from "./http";
+import { CLAUDE, CLAUDE_WHEN_DECLINED } from "./anthropic";
 import { handle, readConfig, worstCaseUsd, type Env, type HandleOptions } from "./index";
 import { MailError, type MailMessage, type Mailer } from "./mail";
 import { LEGACY_PROMPT_VERSION } from "./openai";
@@ -73,7 +74,7 @@ async function setup(env: Env = ENV) {
   const fetcher = vi.fn(async () => modelReply());
   let currentEnv = env;
   const call = (request: Request, options: HandleOptions = {}) => handle(request, currentEnv, store, {
-    auth, mailer, now: () => time.now, fetcher, waitUntil: (promise) => { pending.push(promise); }, ...options,
+    auth, mailer, now: () => time.now, fetcher, pause: async () => {}, waitUntil: (promise) => { pending.push(promise); }, ...options,
   });
   const post = (token: string | null, body: unknown = { context: CONTEXT }, path = "/v1/proposals", id: string | null = crypto.randomUUID()) =>
     new Request(`https://api.example.test${path}`, {
@@ -160,9 +161,7 @@ describe("monthly allowance per device", () => {
   });
 
   it("stores the cache writes the provider reports, apart from the ledger's cost", async () => {
-    const t = await setup({ ...ENV, ANTHROPIC_API_KEY: "test-only", ANTHROPIC_MODEL: "claude-sonnet-5-5",
-      ANTHROPIC_PRICE_INPUT_USD_PER_MTOK: "2", ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK: "10", ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK: "0.1",
-      ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK: "2.5" });
+    const t = await setup({ ...ENV, ANTHROPIC_API_KEY: "test-only" });
     // The short form the discussion prompt asks for, so that no correction call is made.
     const answer = { implications: ["核小体が小さくなる可能性がある。"], alternatives: ["固定の影響かもしれない。"], next_steps: ["視野を増やして確かめる。"] };
     t.fetcher.mockImplementation(async () => new Response(JSON.stringify({ type: "message", stop_reason: "end_turn",
@@ -172,8 +171,8 @@ describe("monthly allowance per device", () => {
     expect(response.status).toBe(200);
     // Cache writes stay priced inside input_tokens, as before.
     expect(await t.db.prepare("SELECT model, input_tokens, cached_input_tokens, cache_write_tokens, spent_usd FROM settlements").first())
-      .toEqual({ model: "claude-sonnet-5-5", input_tokens: 1000, cached_input_tokens: 500, cache_write_tokens: 400,
-        spent_usd: (500 * 2.5 + 500 * 0.1 + 200 * 10) / 1e6 });
+      .toEqual({ model: CLAUDE.model, input_tokens: 1000, cached_input_tokens: 500, cache_write_tokens: 400,
+        spent_usd: (500 * CLAUDE.cacheWrite + 500 * CLAUDE.cachedInput + 200 * CLAUDE.output) / 1e6 });
   });
 });
 
@@ -496,16 +495,41 @@ describe("settlement of a failed model call (plan §9)", () => {
     expect(await ledger(t)).toEqual([SPENT, 0, 0]);
   });
 
-  it("settles Claude's overload refusal (HTTP 529 with its error object) at 0 too", async () => {
-    const t = await setup({ ...ENV, ANTHROPIC_API_KEY: "test-only", ANTHROPIC_MODEL: "claude-sonnet-5-5",
-      ANTHROPIC_PRICE_INPUT_USD_PER_MTOK: "2", ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK: "10", ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK: "0.1",
-      ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK: "2.5" });
+  it("settles Claude's overload refusal (HTTP 529 with its error object) at 0 too, resent once", async () => {
+    const t = await setup({ ...ENV, ANTHROPIC_API_KEY: "test-only" });
     t.fetcher.mockImplementation(async () => Response.json({ type: "error", error: { type: "overloaded_error", message: "private" } }, { status: 529 }));
     const response = await t.call(t.post(await t.legacy(), { context: DISCUSSION_CONTEXT, prompt_version: DISCUSSION_PROMPT_VERSION }, "/v1/discussions"));
     expect([response.status, await response.json()]).toEqual([503, { code: "model_unavailable", provider_http_status: 529, provider_error_code: "overloaded_error", billed: false }]);
     expect(await t.db.prepare("SELECT spent_usd, model, prompt_version, calls FROM settlements").first())
-      .toEqual({ spent_usd: 0, model: "claude-sonnet-5-5", prompt_version: DISCUSSION_PROMPT_VERSION, calls: 0 });
+      .toEqual({ spent_usd: 0, model: CLAUDE.model, prompt_version: DISCUSSION_PROMPT_VERSION, calls: 0 });
     expect(await ledger(t)).toEqual([0, 0, 0]);
+    expect(t.fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  // Claude declined before any output: its usage has no output tokens and its input can be billed.
+  const claudeReply = (stop: string, text: string, usage: Record<string, number>) => async () => Response.json({ type: "message", stop_reason: stop,
+    content: text ? [{ type: "text", text }] : [], usage });
+  const SHORT_ANSWER = JSON.stringify({ implications: ["核小体が小さくなる可能性がある。"], alternatives: ["固定の影響かもしれない。"], next_steps: ["視野を増やして確かめる。"] });
+  const discuss = async (t: Awaited<ReturnType<typeof setup>>) =>
+    t.call(t.post(await t.legacy(), { context: DISCUSSION_CONTEXT, prompt_version: DISCUSSION_PROMPT_VERSION }, "/v1/discussions"));
+
+  it("settles both calls at their cost, not at the worst case, when the other Claude answers a declined request", async () => {
+    const t = await setup({ ...ENV, ANTHROPIC_API_KEY: "test-only" });
+    t.fetcher.mockImplementationOnce(claudeReply("refusal", "", { input_tokens: 1000, output_tokens: 0 }))
+      .mockImplementationOnce(claudeReply("end_turn", SHORT_ANSWER, { input_tokens: 1000, output_tokens: 200 }));
+    const response = await discuss(t);
+    expect([response.status, ((await response.json()) as { model: string }).model]).toEqual([200, CLAUDE_WHEN_DECLINED.model]);
+    expect(await t.db.prepare("SELECT spent_usd, model, input_tokens, output_tokens, calls FROM settlements").first())
+      .toEqual({ spent_usd: (2000 * CLAUDE.cacheWrite + 200 * CLAUDE.output) / 1e6, model: CLAUDE_WHEN_DECLINED.model, input_tokens: 2000, output_tokens: 200, calls: 2 });
+    expect((await ledger(t)).slice(1)).toEqual([0, 0]);
+  });
+
+  it("never makes a third billable call: a request both models decline fails", async () => {
+    const t = await setup({ ...ENV, ANTHROPIC_API_KEY: "test-only" });
+    t.fetcher.mockImplementation(claudeReply("refusal", "", { input_tokens: 1000, output_tokens: 0 }));
+    const response = await discuss(t);
+    expect([response.status, await response.json()]).toEqual([502, { code: "model_refused" }]);
+    expect(t.fetcher).toHaveBeenCalledTimes(2);
   });
 
   it.each([

@@ -282,8 +282,10 @@ The owner approved a separate **USD 5 per UTC calendar month** production budget
 on 2026-10-06. On 2026-11-17 the owner decided to raise it to **USD 50 per month**
 (`MONTHLY_BUDGET_USD`), keep **USD 5 per user** (`USER_PROPOSAL_USD_MONTH`) and use
 **Claude Sonnet 5.5** (`ANTHROPIC_MODEL=claude-sonnet-5-5`, tariffs 2 / 10 / 0.1 / 2.5 USD
-per million tokens) for the redesigned prompt versions. These values are live since the
-2026-11-17 deployment (record below). Neither budget replaces or resets the USD 5
+per million tokens) for the redesigned prompt versions. The budgets are live since the
+2026-11-17 deployment (record below). On 2026-12-23 the owner decided to move to **Claude Sonnet 5.6** at the same
+tariffs; the model and its tariff are now in the Worker's code ([changing the model](#changing-the-model)), and the
+five `ANTHROPIC_MODEL` and `ANTHROPIC_PRICE_*` variables are no longer read. Neither budget replaces or resets the USD 5
 cumulative evaluation ledger. Before each request, the Worker atomically admits its two-call maximum
 only if settled costs plus all outstanding reservations fit the monthly budget.
 Unknown or interrupted billing (no response, a gateway's error or timeout, an unreadable or
@@ -341,6 +343,23 @@ limits are in US dollars (`USER_PROPOSAL_USD_MONTH`, `DEVICE_PROPOSAL_USD_MONTH`
 References: [local Wrangler installation](https://developers.cloudflare.com/workers/wrangler/install-and-update/),
 [Worker commands](https://developers.cloudflare.com/workers/wrangler/commands/workers/),
 [D1 commands and migrations](https://developers.cloudflare.com/d1/wrangler-commands/).
+
+<a id="changing-the-model"></a>
+## Changing the model
+
+The model that answers and its tariff are one line, `CLAUDE` in
+[`anthropic.ts`](../services/proposal-worker/src/anthropic.ts). To change it, check the provider's migration guide for
+that model, edit the line, and deploy the merged version. No Worker variable, app version or document names the model,
+and the workspace makes the name researchers read from the name the Worker reports. The line below it,
+`CLAUDE_WHEN_DECLINED`, answers once when the first model's safety classifiers decline; a test keeps its tariff at or
+below `CLAUDE`'s, so the two reserved calls cover it. To undo a change, roll back to the previous Worker version, which
+also restores that version's variables.
+
+**The change to Claude Sonnet 5.6 alone needs the app first.** Apps distributed before it hold a list of accepted models
+without `claude-sonnet-5-6`: they refuse its answer as `proposal_service_version_mismatch` after the call was billed.
+Distribute the app without the list first, then deploy the Worker; an app that is still not updated then gets that error
+until it is (accepted by the owner on 2026-12-23: the ledger of December held no signed-in user and one device). Until the
+Worker is deployed, the new app works with the Worker before it. Later model changes need no app release.
 
 ## Order of Worker and client releases
 

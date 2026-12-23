@@ -5019,6 +5019,17 @@
             "type": "boolean",
             "title": "Suggests Assignments",
             "default": false
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           }
         },
         "type": "object",

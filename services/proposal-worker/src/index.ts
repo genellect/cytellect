@@ -8,7 +8,7 @@
  * goals and images are never logged or stored.
  */
 import { RECORDS_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, INTENT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, LEGACY_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, observedCost, type CallResult, type ObservedUsage, type Preview, type Provider, type ReasoningEffort } from "./openai";
-import { ANTHROPIC_MODELS } from "./anthropic";
+import { CLAUDE, CLAUDE_WHEN_DECLINED } from "./anthropic";
 import { D1Store, type D1Database, type Store } from "./store";
 import { checkDiscussionRequest, discussionTokenCeiling, draftDiscussion, DISCUSSION_PREVIOUS_PROMPT_VERSION, DISCUSSION_PROMPT_VERSION, DISCUSSION_SHORT_PROMPT_VERSION,
   DISCUSSION_PROMPT_VERSIONS, DISCUSSION_PROTOCOL } from "./discussion";
@@ -24,14 +24,9 @@ export interface Env extends CloudEnv {
   DB: D1Database;
   OPENAI_API_KEY?: string;
   OPENAI_MODEL?: string;
-  /** Claude for the prompt versions in CLAUDE_PROMPT_VERSIONS; its tariffs are configured separately. */
+  /** Claude for the prompt versions in CLAUDE_PROMPT_VERSIONS. The model and its tariff are in anthropic.ts. */
   ANTHROPIC_API_KEY?: string;
-  ANTHROPIC_MODEL?: string;
-  ANTHROPIC_PRICE_INPUT_USD_PER_MTOK?: string;
-  ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK?: string;
-  ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK?: string;
-  ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK?: string;
-  /** Claude's thinking cannot be turned off and counts toward this ceiling; empty uses MAX_OUTPUT_TOKENS. */
+  /** Claude's thinking cannot be turned off and counts toward this ceiling; empty or malformed uses MAX_OUTPUT_TOKENS. */
   ANTHROPIC_MAX_OUTPUT_TOKENS?: string;
   ADMIN_TOKEN?: string;
   MONTHLY_BUDGET_USD?: string;
@@ -66,6 +61,7 @@ interface ProviderConfig {
   provider: Provider;
   apiKey: string;
   model: string;
+  modelWhenDeclined?: string;
   priceIn: number;
   priceOut: number;
   priceCachedIn: number;
@@ -84,6 +80,7 @@ interface Config {
   provider: Provider;
   apiKey: string;
   model: string;
+  modelWhenDeclined?: string;
   /** Every configured provider; the flat fields above repeat the default one (OpenAI when configured). */
   providers: { openai?: ProviderConfig; anthropic?: ProviderConfig };
   budget: number;
@@ -149,20 +146,13 @@ function openaiConfig(env: Env): ProviderConfig | null {
   return { provider: "openai", apiKey: env.OPENAI_API_KEY, model: env.OPENAI_MODEL, priceIn, priceOut, priceCachedIn, priceCacheWrite };
 }
 
+/** Claude needs only its key: with no model name or price to configure, no setting can move its requests to OpenAI. */
 function anthropicConfig(env: Env): ProviderConfig | null {
-  const floor = env.ANTHROPIC_MODEL ? ANTHROPIC_MODELS[env.ANTHROPIC_MODEL] : undefined;
-  const priceIn = positive(env.ANTHROPIC_PRICE_INPUT_USD_PER_MTOK);
-  const priceOut = positive(env.ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK);
-  const priceCachedIn = positive(env.ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK);
-  const priceCacheWrite = positive(env.ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK);
-  // Only listed models, at no less than their standard tariffs.
-  if (!env.ANTHROPIC_API_KEY || !floor || !priceIn || priceIn < floor.input || !priceOut || priceOut < floor.output
-    || !priceCachedIn || priceCachedIn < floor.cachedInput || !priceCacheWrite || priceCacheWrite < floor.cacheWrite
-    || priceCacheWrite < priceIn) return null;
-  const ceiling = env.ANTHROPIC_MAX_OUTPUT_TOKENS === undefined || env.ANTHROPIC_MAX_OUTPUT_TOKENS === "" ? undefined : Number(env.ANTHROPIC_MAX_OUTPUT_TOKENS);
-  if (ceiling !== undefined && (!Number.isInteger(ceiling) || ceiling < 1024 || ceiling > 16000)) return null;
-  return { provider: "anthropic", apiKey: env.ANTHROPIC_API_KEY, model: env.ANTHROPIC_MODEL!, priceIn, priceOut, priceCachedIn, priceCacheWrite,
-    ...(ceiling === undefined ? {} : { maxOutputTokens: ceiling }) };
+  if (!env.ANTHROPIC_API_KEY) return null;
+  const ceiling = Number(env.ANTHROPIC_MAX_OUTPUT_TOKENS);
+  return { provider: "anthropic", apiKey: env.ANTHROPIC_API_KEY, model: CLAUDE.model, modelWhenDeclined: CLAUDE_WHEN_DECLINED.model,
+    priceIn: CLAUDE.input, priceOut: CLAUDE.output, priceCachedIn: CLAUDE.cachedInput, priceCacheWrite: CLAUDE.cacheWrite,
+    ...(Number.isInteger(ceiling) && ceiling >= 1024 && ceiling <= 16000 ? { maxOutputTokens: ceiling } : {}) };
 }
 
 /** Billable calls are disabled unless every limit and at least one provider are configured (requirement L05). */
@@ -280,6 +270,8 @@ export function failedSettlement(error: unknown, reserved: number,
 
 export interface HandleOptions {
   fetcher?: typeof fetch;
+  /** Wait before the one free resend of a model call (tests skip it). */
+  pause?: (milliseconds: number) => Promise<void>;
   now?: () => number;
   /** Account store; defaults to D1 when the binding is present. */
   auth?: D1AuthStore;
@@ -423,7 +415,7 @@ export async function handle(request: Request, env: Env, store: Store, options: 
       return json(429, { code: "monthly_budget_exhausted", resets_at: nextMonth(now) });
     }
     try {
-      const settings = { ...modelConfig, fetcher: options.fetcher, beforeCall: async () => {
+      const settings = { ...modelConfig, fetcher: options.fetcher, pause: options.pause, beforeCall: async () => {
         if (await store.budgetBlocked()) throw new ModelError("budget_reconciliation_required");
       } };
       const result = discussion ? await draftDiscussion(settings, checked.context)
@@ -433,12 +425,12 @@ export async function handle(request: Request, env: Env, store: Store, options: 
       const spent = result.usageComplete ? ((result.inputTokens - result.cachedInputTokens) * modelConfig.priceCacheWrite
         + result.cachedInputTokens * modelConfig.priceCachedIn + result.outputTokens * modelConfig.priceOut) / 1_000_000 : amount;
       await store.settle(reservation, period, spent, result.usageComplete ? {
-        model: modelConfig.model, promptVersion, inputTokens: result.inputTokens,
+        model: result.model, promptVersion, inputTokens: result.inputTokens,
         cachedInputTokens: result.cachedInputTokens, outputTokens: result.outputTokens, calls: result.calls,
         ...(result.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: result.cacheWriteTokens }),
       } : undefined, false, options.now?.() ?? Date.now());
       notify(config.budget, noticesAfterSettlement);
-      return json(200, { draft: result.draft, model: modelConfig.model, prompt_version: promptVersion }, callHeaders(result));
+      return json(200, { draft: result.draft, model: result.model, prompt_version: promptVersion }, callHeaders(result));
     } catch (error) {
       // A provider's refusal before generation is settled at the calls completed before it (0 for none); billing
       // that is unknown (no response, a gateway's error, an unreadable or unusable answer) stays at the reserved amount.
@@ -447,7 +439,7 @@ export async function handle(request: Request, env: Env, store: Store, options: 
         error instanceof ModelError && error.code === "model_usage_exceeded", options.now?.() ?? Date.now());
       notify(config.budget, noticesAfterSettlement);
       if (error instanceof ModelError && error.validatedDraft !== undefined) {
-        return json(200, { draft: error.validatedDraft, model: modelConfig.model, prompt_version: promptVersion },
+        return json(200, { draft: error.validatedDraft, model: error.model ?? modelConfig.model, prompt_version: promptVersion },
           usage ? { "Cytellect-Model-Calls": String(usage.calls) } : {});
       }
       const code = error instanceof ModelError ? error.code : "model_unavailable";
