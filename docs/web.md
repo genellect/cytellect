@@ -53,6 +53,10 @@ is chosen accumulate until they are registered. In the local build, a lost conne
 connection notice instead of that error and its 「再読み込み」, and the rows are read again once the
 service answers ([Packaged local browser workspace](#packaged-local-browser-workspace)).
 
+Beside 実験, 統計 and グラフ the AI panel is a column of its own and covers neither the figure nor the settings
+([#347](https://github.com/genellect/cytellect/issues/347)). From 1,700 px the settings and the AI stand side by side; below
+that they share the right column, switched by 「設定」 and 「AI」 at its top. Up to 1,050 px the panel lies over the work.
+
 The AI panel ([#284](https://github.com/genellect/cytellect/issues/284) W2) first shows the selected field as the
 workspace records it, folded into one line that opens on a click (#317 B4), without a model call and also while the AI is not enabled: its name and size, each channel with
 the origin of its name and its role, and the nuclear channel. Below are the workspace's messages, each with its state

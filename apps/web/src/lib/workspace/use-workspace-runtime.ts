@@ -6,7 +6,6 @@ import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
 import {automaticBackground, createApiAdapter, nuclearRecipe, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type IntakeRecord, type IntakeTarget, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WorkspaceRun} from "./api-adapter";
-import {rememberGoal} from "./ai-settings";
 import type {Suggestion} from "./assignment-suggestions";
 import {effectiveChannelAssignments} from "./channel-assignments";
 import {intakePath} from "./dropped-files";
@@ -1175,7 +1174,6 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       let response:Awaited<ReturnType<typeof adapter.draft>>;
       try{response=await adapter.draft(workspace(),goal,retryFailed,{current_processing:currentProcessing,previous_goal:continued?.goal??"",previous_proposal:continued?.proposal.draft??null,...(selectedFieldId?{field_id:selectedFieldId}:{})},messageId);}
       catch(error){publish({messages:await readMessages(workspace())});throw error;}
-      rememberGoal(workspace(),goal);
       // An answer to a question continues no settings: the conversation continues from the last proposal (#284 W7).
       if(response.proposal){answers.set(response.message.id,response.proposal);if(response.message.applicable!==false&&response.proposal.draft.intent!=="answer")lastApplicable={goal,proposal:response.proposal};}
       // Assignment suggestions are shown in the experiment table; they replace the previous answer's only when made.

@@ -1,7 +1,7 @@
 import {aiReadFixture} from "./ai-read-fixture";
 import {appAlerts} from "./app-alerts";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
-import {expect,test,type BrowserContext,type Page} from "@playwright/test";
+import {expect,test,type BrowserContext,type Locator,type Page} from "@playwright/test";
 
 /** The production workspace (/workspace) on fixed API records: two fields stained with DAPI (nuclear) and
  * NPM1, with adopted nuclei and nucleoli; optionally a two-group design (`pair`), two saved comparisons
@@ -338,9 +338,40 @@ test("statistics open on the latest saved comparison, the saved comparisons swit
   expect(fixture.unexpected).toEqual([]);
 });
 
-test("a discussion is sent the summary the screen shows and starts from the goal written to the AI",async({page,context})=>{
+// The AI covers neither the figure nor the settings of 統計 and グラフ (#347): a column of its own, shared with 設定 until both fit.
+for(const [width,height] of [[1366,768],[1440,900],[1920,1080]] as const)test(`the AI stands beside the results at ${width} px`,async({page,context})=>{
+  await imageWorkspace(context,page,{saved:true});await page.setViewportSize({width,height});
+  await page.goto("/workspace?id=w&step=statistics");
+  const box=async(locator:Locator)=>{const value=(await locator.boundingBox())!;return {left:value.x,right:value.x+value.width};};
+  const ai=page.getByRole("complementary",{name:"AI",exact:true}),switches=page.getByRole("group",{name:"右の列の切替"});
+  for(const [view,name] of [["統計","測定結果の統計解析"],["グラフ","図の作成・保存"]] as const){
+    await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:view,exact:true}).click();
+    const results=page.getByRole("region",{name}),settings=results.getByRole("heading",{level:2});
+    const figure=view==="統計"?results.getByRole("img",{name:"保存された解析結果のグラフ"}):results.getByText(/^Saved figure/);
+    await expect(settings).toBeVisible();await expect(figure).toBeVisible();
+    await page.getByRole("button",{name:"AIの会話を開く"}).click();await expect(ai).toBeVisible();
+    const panel=await box(ai);
+    expect(panel.right).toBeLessThanOrEqual(width);expect((await box(results)).right).toBeLessThanOrEqual(panel.left);expect((await box(figure)).right).toBeLessThanOrEqual(panel.left);
+    if(width>=1700){await expect(settings).toBeVisible();await expect(switches).toHaveCount(0);await page.getByRole("button",{name:"パネルを閉じる"}).click();continue;}
+    await expect(settings).toBeHidden();
+    await switches.getByRole("button",{name:"設定",exact:true}).click();await expect(ai).toHaveCount(0);await expect(settings).toBeVisible();
+    await switches.getByRole("button",{name:"AI",exact:true}).click();await expect(ai).toBeVisible();await switches.getByRole("button",{name:"設定",exact:true}).click();
+  }
+  // The table of a CSV has the same columns.
+  await page.getByRole("button",{name:"CSV の数値表を解析"}).click();
+  const csv=page.getByRole("region",{name:"数値表の統計解析"}),heading=csv.getByRole("heading",{level:2});await expect(heading).toBeVisible();
+  await page.getByRole("button",{name:"AIの会話を開く"}).click();await expect(ai).toBeVisible();
+  expect((await box(csv)).right).toBeLessThanOrEqual((await box(ai)).left);
+  if(width>=1700)await expect(heading).toBeVisible();
+  else{await expect(heading).toBeHidden();await switches.getByRole("button",{name:"設定",exact:true}).click();await expect(heading).toBeVisible();}
+});
+
+test("a discussion is sent the summary the screen shows and starts from the first request that was run (#347)",async({page,context})=>{
   const fixture=await imageWorkspace(context,page,{saved:true});
-  await page.addInitScript(()=>localStorage.setItem("cytellect.ai.goal.w","NPM1 の核小体への局在が処理で変わるかを確かめる"));
+  // The conversation as the API keeps it, so another PC starts from the same purpose. A later request for a figure is none.
+  const message=(id:string,created:number,text:string,effect:string)=>({id,field_id:null,created,text,state:"answered",reply:"",applicable:true,reasons:[],stage:null,effect});
+  await page.route("**/v1/workspaces/w/assistant-messages",route=>route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},
+    body:JSON.stringify({messages:[message("m0",1,"何ができる？","none"),message("m1",2,"NPM1 の核小体への局在が処理で変わるかを確かめる","run"),message("m2",3,"細胞の画像も並べて、論文の図にして","settings"),message("m3",4,"核小体の数も測って","run")]})}));
   await page.goto("/workspace?id=w&step=statistics");
   const results=page.getByRole("region",{name:"測定結果の統計解析"});
   const heading=await results.getByRole("region",{name:"結果のまとめ"}).getByRole("heading",{level:3}).innerText();
@@ -354,6 +385,10 @@ test("a discussion is sent the summary the screen shows and starts from the goal
   expect(sent.summary.heading).toBe(heading);
   expect(sent.summary.points.length).toBeGreaterThan(0);
   expect(sent.experiment.purpose).toBe("NPM1 の核小体への局在が処理で変わるかを確かめる");
+  // What the researcher writes over it stays on this PC, also when they clear it.
+  await results.getByRole("group",{name:"保存した比較"}).getByRole("button",{name:/面積/}).click();
+  const purpose=panel.getByRole("textbox",{name:"実験の目的（任意）"});
+  await purpose.fill("転写の阻害で核小体が縮むか");await page.reload();await expect(purpose).toHaveValue("転写の阻害で核小体が縮むか");
   expect(fixture.unexpected).toEqual([]);
 });
 
