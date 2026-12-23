@@ -65,7 +65,8 @@ not leave the next request below the visible part. A message sent again is shown
 to its top; fetching a recorded answer again changes no state and does not move the panel. A confirmation above the
 conversation comes into view and takes the focus when it opens; cancelling it gives the focus back to what opened it. Sending
 changes nothing: Enter or the send button sends, Shift+Enter starts a new line, and the Enter that confirms a Japanese
-conversion belongs to the conversion (the public demo keeps Enter as a new line). A message does not wait for the nuclear detection after registration
+conversion belongs to the conversion. The public demo sends the same way and answers from its recording: no model is
+called. A message does not wait for the nuclear detection after registration
 ([#347](https://github.com/genellect/cytellect/issues/347)): it reads the instruction, the saved conditions, the adopted
 results and the registered images, never the candidates being detected. Until the answer arrives, adopting, changing
 stains and applying wait as before, because an answer made for other adopted results could not be applied. An action
