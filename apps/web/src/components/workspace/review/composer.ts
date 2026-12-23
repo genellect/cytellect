@@ -3,6 +3,12 @@ export const COMPOSER_LINE_PX = 26, COMPOSER_MAX_LINES = 6;
 /** Vertical padding of the input (connected-workspace.module.css `.composer textarea`), part of its scroll height. */
 const PADDING_PX = 4;
 
+/** Whether a key press sends the text (#347): Enter alone. Shift+Enter starts a new line, and the Enter that confirms a
+ * Japanese conversion belongs to the conversion (some browsers report it only as key code 229). */
+export function sendsText(event: {key: string; shiftKey: boolean; keyCode?: number; nativeEvent?: {isComposing?: boolean}}): boolean {
+  return event.key === "Enter" && !event.shiftKey && !event.nativeEvent?.isComposing && event.keyCode !== 229;
+}
+
 /** The content height for a text whose scroll height (content and padding) is `scrollHeight`. */
 export function composerHeight(scrollHeight: number): number {
   return Math.min(Math.max(COMPOSER_LINE_PX, scrollHeight - PADDING_PX), COMPOSER_LINE_PX * COMPOSER_MAX_LINES);

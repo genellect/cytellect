@@ -128,3 +128,18 @@ test("an answer that also asks for another measure is run, not taken as a figure
   await ask(page,"適用して実行");
   await expect(page.getByRole("button",{name:"図に反映",exact:true})).toHaveCount(0);
 });
+
+test("Enter sends the instruction, and Shift+Enter starts a new line in it",async({page,context})=>{
+  const fixture=await comparedWorkspace(context,page);await compareArea(page);
+  await expect.poll(()=>fixture.drawn.length).toBe(1);
+  const box=page.getByRole("textbox",{name:"AIへの指示"}),sent=page.getByRole("list",{name:"AI との会話"}).getByRole("button",{name:"図に反映",exact:true});
+  // An empty instruction is not sent and gets no line.
+  await box.press("Enter");await expect(box).toHaveValue("");
+  await box.fill("細胞の画像も並べて");await box.press("Shift+Enter");await box.pressSequentially("論文の図にして");
+  await expect(box).toHaveValue("細胞の画像も並べて\n論文の図にして");await expect(sent).toHaveCount(0);
+  const requested=page.waitForRequest(request=>request.method()==="POST"&&request.url().endsWith("/proposal-drafts"));
+  await box.press("Enter");
+  const confirm=page.getByRole("button",{name:"確認して送信"});await expect(confirm.or(sent).first()).toBeVisible();if(await confirm.isVisible())await confirm.click();
+  expect((await requested).postDataJSON().goal).toBe("細胞の画像も並べて\n論文の図にして");
+  await expect(sent).toBeVisible();await expect(box).toHaveValue("");expect(fixture.unexpected).toEqual([]);
+});

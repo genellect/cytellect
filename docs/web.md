@@ -64,7 +64,14 @@ not leave the next request below the visible part. A message sent again is shown
 (its answer or its failure arrives), the last message or an earlier one, though its confirmation had moved the panel
 to its top; fetching a recorded answer again changes no state and does not move the panel. A confirmation above the
 conversation comes into view and takes the focus when it opens; cancelling it gives the focus back to what opened it. Sending
-changes nothing, and the text leaves the input once the conversation holds the message (a request that never reached
+changes nothing: Enter or the send button sends, Shift+Enter starts a new line, and the Enter that confirms a Japanese
+conversion belongs to the conversion. The public demo sends the same way and answers from its recording: no model is
+called. A message does not wait for the nuclear detection after registration
+([#347](https://github.com/genellect/cytellect/issues/347)): it reads the instruction, the saved conditions, the adopted
+results and the registered images, never the candidates being detected. Until the answer arrives, adopting, changing
+stains and applying wait as before, because an answer made for other adopted results could not be applied. An action
+chosen while the detection runs follows it, and the header says so (「核の検出が終わりしだい実行します · 8/18 視野」);
+実行を中止 then ends the detection and the analysis that waits. The text leaves the input once the conversation holds the message (a request that never reached
 the API keeps what was typed). 「設定を適用」 and 「適用して試行」 under an answer are the only ways an answer changes
 settings or runs a preview, followed by 「解析設定を表示」 and 「AIによる設定変更を戻す」; when some fields fail, the
 message still records what was applied and run, and the failed fields are reported. An answer that proposes a nuclear
