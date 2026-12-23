@@ -58,6 +58,8 @@ interface Props {
    * answer with settings (`applicable: true`) offers 「再送」 to apply it; a question's answer has nothing to apply. */
   answerOf?: (id: string) => AnswerView | null;
   runTargets?: (id: string) => RunTargets | null;
+  /** The answer changes the figure alone: nothing is detected or measured again (#347). */
+  figureOnly?: (id: string) => boolean;
   canRun?: (id: string) => boolean;
   /** 「適用して実行」: the run request's settings, then detection candidates on its target fields. */
   onRun?: (id: string) => void;
@@ -120,7 +122,7 @@ export const targetText = (targets: RunTargets) => `対象：${targetValue(targe
  * (decision 4).
  */
 export function AssistantPanel({field, messages, busy, demo, canApply, canTry, undoable, onApply, onResend, onUndo, onShowSettings, onPlace, onPropose,
-  answerOf = () => null, runTargets = () => null, canRun = () => false, onRun, onChoose, confirmationOf = () => [], onConfirm, sending = null, adoption = null}: Props) {
+  answerOf = () => null, runTargets = () => null, canRun = () => false, figureOnly = () => false, onRun, onChoose, confirmationOf = () => [], onConfirm, sending = null, adoption = null}: Props) {
   const nuclear = field?.channels.find(channel => channel.id === field.nuclearChannelId) ?? field?.channels.find(channel => channel.role === "nuclear");
   // The signed-in account's AI use at 8 割 of its monthly limit (CO-08); only a local installation has an account.
   const cloud = useCloudAccount(), allowance = demo ? null : aiAllowanceNotice(cloud?.account);
@@ -197,7 +199,7 @@ export function AssistantPanel({field, messages, busy, demo, canApply, canTry, u
             {message.effect === "none" && intent === "settings" && canApply(message.id) &&
               <button type="button" disabled={busy} onClick={() => onApply(message.id, false)}>設定を適用</button>}
             {message.effect === "none" && intent === "run" && canRun(message.id) && onRun &&
-              <button type="button" className={styles.primary} disabled={busy} onClick={() => onRun(message.id)}>適用して実行</button>}
+              <button type="button" className={styles.primary} disabled={busy} onClick={() => onRun(message.id)}>{figureOnly(message.id) ? "図に反映" : "適用して実行"}</button>}
             {message.effect !== "none" && <button type="button" disabled={busy} onClick={onShowSettings}>解析設定を表示</button>}
             {message.effect !== "none" && undoable === message.id && <button type="button" disabled={busy} onClick={onUndo}>AIによる設定変更を戻す</button>}
             {resendable(message, reasons.some(reason => reason.kind === "service"), !!view, busy, demo, message.id === messages.at(-1)?.id) &&

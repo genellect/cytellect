@@ -28,7 +28,7 @@ import {adoptedNuclei} from "@/lib/workspace/experiment-summary";
 import {MeasurementTable,regionColumn,shownRegionValue} from "./MeasurementTable";
 import {ConnectedNucleusTable,useNucleusTables,type NucleusTableSource} from "./NucleusTable";
 import {nucleusTableView} from "./nucleus-table-model";
-import {nucleolarSummary,nucleusMeasure,requestedMetric,requestLabel} from "@/lib/workspace/requested-metric";
+import {nucleolarSummary,nucleusMeasure,requestedMetric,requestLabel,type RequestedMetric} from "@/lib/workspace/requested-metric";
 import type {RequestedValues} from "./RequestedStrip";
 import {ConnectedPartition} from "./ConnectedPartition";
 import {ConnectedChannelGate} from "./ConnectedChannelGate";
@@ -148,6 +148,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   /** The metric the opening result set (onOpening), while nobody has chosen another (DM-04). */
   const openedMetric=useRef<string|null>(null);
   const [compareRequest,setCompareRequest]=useState(0);
+  // The comparison 統計 and グラフ show, which an answer about the figure must be about (#347).
+  const [compared,setCompared]=useState<RequestedMetric|null>(null);
   // Whether the image leaves room for the table beside it (then the 測定値 button moves it below).
   const [sideRoom,setSideRoom]=useState(false);
   const [lastResultMode,setLastResultMode]=useState<"statistics"|"figure">("statistics");
@@ -527,7 +529,10 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // instead of 350): the panel closes as the run starts, and the answer and its adoption stay one click away (AI). The
   // adoption is also on the image's own row; a run that does not start reopens the answer. The public demo keeps its
   // recorded layout.
-  const runAnswer=(id:string)=>{if(!demo)dispatchPanel("work");void act(async()=>{try{await r.runAnswer(id,field?.id);}catch(error){if(!demo)dispatchPanel("open-ai");throw error;}finally{applied(id);}});};
+  const runAnswer=(id:string)=>{
+    // An answer that changes the figure alone is applied to it and shown in グラフ (#347).
+    if(!demo&&r.figureOnly(id,compared,field?.id)){void act(async()=>{await r.applyFigure(id,compared,field?.id);applied(id);dispatchPanel("work");changeMode("figure");});return;}
+    if(!demo)dispatchPanel("work");void act(async()=>{try{await r.runAnswer(id,field?.id);}catch(error){if(!demo)dispatchPanel("open-ai");throw error;}finally{applied(id);}});};
   // The candidates one action adopts (#326 D4), on the image, under the AI answer and in 統計: adopting them stays the
   // researcher's action; a run that cannot be adopted leads to its failed field or to the background region to confirm.
   // Going on with the outlines on screen adopts them (genellect/cytellect#337): for two groups the comparison opens with
@@ -943,7 +948,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
 
         </>}
       </section>
-      <section className={styles.resultWork} hidden={mode==="image"||mode==="experiment"}><ConnectedResults nucleolarBasis={["nucleoli","nucleoplasm"].includes(sourceTarget)?nextNucleolarBasis(r.settings.nucleolarDefinition,field?.nuclearChannelId,stainName):""} stainName={stainName} recorded={recordedStats} primary={primary} measured={measured} compareRequest={compareRequest} adapter={r.adapter} workspace={data?.workspaceId||""} selection={r.adapter.selection()} items={sources} target={sourceTarget} metric={metric} channel={metricUsesChannel(metric)?resultChannel||null:null} mode={mode==="image"||mode==="experiment"?lastResultMode:mode} shown={mode==="statistics"||mode==="figure"} onOpening={(opened,openedChannel)=>{if(explicitMetric.current)return;if(metric==="mean"){setMetric(opened);openedMetric.current=opened;}if(openedChannel&&!channelId)setChannel(openedChannel);}} reclassifyRequest={reclassifyRequest} experiment={experiment} experimentSha256={r.experimentSha256()} onEditExperiment={()=>changeMode("experiment")} onRunPreparation={value=>explained(()=>r.saveExperiment(withRunPreparation(experiment!,value)))} onImages={()=>changeMode("image")} onStatistics={()=>changeMode("statistics")} onSource={(id,n,revision,source,ch,structure)=>void openSource(id,n,revision,source,ch,structure)} onAnalysisTargetChange={setTarget} onOpeningTarget={opening=>{if(!explicitMetric.current)setTarget(opening);}} onPrepareMissing={ids=>replacingQueuedPreview(()=>r.run(sourceTarget,ids))} candidates={statisticsCandidates} disabled={r.busy} gfp={gfpFilter} channelGate={channelFilter} initialSpec={storedSpec||undefined} onSaveDraft={draft=>r.saveResultDraft(draft)} onMetricChange={(nextMetric,nextChannel)=>{setMetric(nextMetric);if(nextChannel)setChannel(nextChannel);}}/></section>
+      <section className={styles.resultWork} hidden={mode==="image"||mode==="experiment"}><ConnectedResults nucleolarBasis={["nucleoli","nucleoplasm"].includes(sourceTarget)?nextNucleolarBasis(r.settings.nucleolarDefinition,field?.nuclearChannelId,stainName):""} stainName={stainName} recorded={recordedStats} primary={primary} measured={measured} compareRequest={compareRequest} onCompared={setCompared} adapter={r.adapter} workspace={data?.workspaceId||""} selection={r.adapter.selection()} items={sources} target={sourceTarget} metric={metric} channel={metricUsesChannel(metric)?resultChannel||null:null} mode={mode==="image"||mode==="experiment"?lastResultMode:mode} shown={mode==="statistics"||mode==="figure"} onOpening={(opened,openedChannel)=>{if(explicitMetric.current)return;if(metric==="mean"){setMetric(opened);openedMetric.current=opened;}if(openedChannel&&!channelId)setChannel(openedChannel);}} reclassifyRequest={reclassifyRequest} experiment={experiment} experimentSha256={r.experimentSha256()} onEditExperiment={()=>changeMode("experiment")} onRunPreparation={value=>explained(()=>r.saveExperiment(withRunPreparation(experiment!,value)))} onImages={()=>changeMode("image")} onStatistics={()=>changeMode("statistics")} onSource={(id,n,revision,source,ch,structure)=>void openSource(id,n,revision,source,ch,structure)} onAnalysisTargetChange={setTarget} onOpeningTarget={opening=>{if(!explicitMetric.current)setTarget(opening);}} onPrepareMissing={ids=>replacingQueuedPreview(()=>r.run(sourceTarget,ids))} candidates={statisticsCandidates} disabled={r.busy} gfp={gfpFilter} channelGate={channelFilter} initialSpec={storedSpec||undefined} onSaveDraft={draft=>r.saveResultDraft(draft)} onMetricChange={(nextMetric,nextChannel)=>{setMetric(nextMetric);if(nextChannel)setChannel(nextChannel);}}/></section>
     </div>
 
     {(mode==="image"&&!!field||ai)&&(panel||ai)&&<aside className={styles.inspector} aria-label={ai?"AI":"画像解析"}><div className={styles.panelHeading}><h2>{ai?"AI":"画像解析"}</h2><button className={styles.icon} aria-label="パネルを閉じる" onClick={()=>dispatchPanel("close")}><Icon name="close"/></button></div><div className={styles.inspectorBody}>
@@ -964,7 +969,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
           undoable={r.canUndoProposal()?appliedMessage:null} onApply={applyAnswer} onShowSettings={showSettings} onPlace={placeOf}
           onUndo={()=>void act(()=>r.undoProposal())} onResend={message=>setRetryPending({value:message.text,message:message.id,retry:message.state!=="answered"||message.applicable===false,answered:message.state==="answered"})}
           onPropose={fields.length&&aiAccess.available?()=>void sendInstruction(""):undefined}
-          answerOf={id=>r.answerOf(id)} runTargets={id=>r.runTargets(id,field?.id)} canRun={id=>r.canRun(id,field?.id)} onRun={runAnswer}
+          answerOf={id=>r.answerOf(id)} runTargets={id=>r.runTargets(id,field?.id)} canRun={id=>r.canRun(id,field?.id)} figureOnly={id=>!demo&&r.figureOnly(id,compared,field?.id)} onRun={runAnswer}
           onChoose={option=>void sendInstruction(option)} sending={sending} adoption={demo?null:adoptionActions(r.activeTarget)}/>
         {!demo&&<><AiSettings/><button onClick={showSettings}>解析設定を表示</button></>}
         {!demo&&r.messages.some(message=>message.reply)&&<GeneratedContentReportLink/>}

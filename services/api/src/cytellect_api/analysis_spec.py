@@ -119,7 +119,11 @@ class StatisticsDraft(RegionModel):
 class FigureDraft(RegionModel):
     metric: DraftOutcome = "area_px"
     channel_id: Id | None = None
-    plot: CommonComparisonPlot | AssociationPlot = Field(default_factory=CommonComparisonPlot)
+    # Omitted while nothing was drawn: a default written here would read as the researcher's choice (#347).
+    plot: CommonComparisonPlot | AssociationPlot | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Who decided the figure's composition last (#347): what the researcher chose is kept over an AI answer's
+    # `figure_presentation`. Omitted in drafts saved before and while nobody has decided.
+    composition_by: Literal["researcher", "proposal"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SavedNuclearProcessing(DraftNuclearProcessing):

@@ -28,6 +28,8 @@ def run_common_statistics(store, job, output):
     from cytellect_analysis.common_statistics_figures import render_common_statistics
     from cytellect_analysis.region_comparison import source_fingerprint
 
+    from .figure_render import figure_images
+
     rev = store.one(revisions, id=job["revision_id"])
     if (rev is None or rev["workspace_id"] != job["workspace_id"]
             or rev["state"] != "succeeded" or not rev["reviewed"]
@@ -83,7 +85,15 @@ def run_common_statistics(store, job, output):
         calculate = analyze_region_association if request.mode == "region-association" else analyze_region_comparison
         value = calculate(report, config, request, **_features(store, rev, report, request))
     result: dict[str, Any] = TypeAdapter(CommonStatisticsResult).validate_python(value).model_dump(mode="json")
-    result["figure"] = render_common_statistics(result, output, **({"formats": tuple(formats)} if formats else {}))
+    # The representative images are drawn here too, not only when the figure is drawn again (#347). A comparison never
+    # fails for its images: it is then drawn without them, and the figure says so.
+    options: dict[str, Any] = {"formats": tuple(formats)} if formats else {}
+    try:
+        result["figure"] = render_common_statistics(result, output, images=figure_images(store, job, result), **options)
+    except (ValueError, OSError, KeyError):
+        if (request.plot.presentation is None or getattr(request.plot.presentation, "composition", "") != "images-quantification"):
+            raise
+        result["figure"] = render_common_statistics(result, output, images={}, **options)
     write_json(output / "source-review.json", accepted)
     write_json(output / "result.json", result)
     return output

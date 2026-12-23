@@ -3604,7 +3604,9 @@ export interface components {
             /** Channel Id */
             channel_id?: string | null;
             /** Plot */
-            plot?: components["schemas"]["CommonComparisonPlot"] | components["schemas"]["AssociationPlot"];
+            plot?: components["schemas"]["CommonComparisonPlot"] | components["schemas"]["AssociationPlot"] | null;
+            /** Composition By */
+            composition_by?: ("researcher" | "proposal") | null;
         };
         /**
          * FigurePresentation

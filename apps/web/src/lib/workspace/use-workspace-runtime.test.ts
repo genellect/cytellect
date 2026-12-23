@@ -1024,6 +1024,77 @@ describe("the kind of request (#284 W7)",()=>{
     expect(runtime.canApply(response.message.id,"f1")).toBe(false);
     expect(runtime.canTry(response.message.id,"f1")).toBe(false);
   });
+  describe("an answer that changes the figure alone (#347)",()=>{
+    const nuclearArea={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null};
+    const area={metric:"area",channel:null,region:"nucleus"},images={composition:"images-quantification",legend_terms:{cell_line:null,treatment:"ActD",stains:null}};
+    const compared={method:{kind:"comparison",test:"paired-t",omnibus:null,association:null,x:null,y:null},metric:"area_px",channel_id:null,comparisons:[["B","A"]]};
+    const plot=(composition="quantification")=>({kind:"superplot",width_inches:3.5,height_inches:2.4,presentation:{version:"1.0.0",composition}});
+    /** The nuclei of f1 are adopted, their area is compared, and the researcher asks for the figure. */
+    async function asked(change:Record<string,unknown>={},figure:Record<string,unknown>={}){
+      const context=fixture();context.adopted.set("nuclei",{...context.adopted.get("nuclei")!,measurement:{version:"1.1.0",mode:"raw_intensity"}} as never);await context.runtime.load("w");
+      await context.runtime.saveResultDraft({statistics:compared,figure:{metric:"area_px",channel_id:null,plot:plot(),...figure}});
+      const base=(await (context.adapter.draft.getMockImplementation() as unknown as ()=>Promise<{proposal:ValidatedProposal}>)()).proposal;
+      // The answer detects as the adopted nuclei were (probability 0.5), unless a case changes it.
+      const processing=structuredClone(base.draft.processing!);processing.nuclei!.detector.probability=.5;
+      const proposal={...base,draft:{...base.draft,processing,intent:"run",scope:"all",metrics:[area],figures:[{kind:"paired",...area,analysis_index:0}],
+        statistics:{kind:"comparison",test:"paired-t",omnibus:null,association:null,x:null,y:null},figure_presentation:images,...change}} as unknown as ValidatedProposal;
+      context.adapter.draft.mockResolvedValueOnce({proposal,message:message("m-figure"),fields:[]} as never);
+      await context.runtime.requestProposal("細胞の画像も並べて、論文の図にして","f1");
+      return {...context,id:"m-figure",saved:()=>context.writeSpecification.mock.calls.at(-1)![1].spec as unknown as {figure:Record<string,unknown>;figure_presentation:unknown;statistics:unknown;settings:unknown}};
+    }
+    it("goes to the figure without detecting again, also over a composition chosen by hand",async()=>{
+      const {runtime,adapter,id,saved}=await asked({}, {composition_by:"researcher"}),before=runtime.getSnapshot().settings;
+      expect(runtime.figureOnly(id,nuclearArea,"f1")).toBe(true);
+      await runtime.applyFigure(id,nuclearArea,"f1");
+      expect(adapter.run).not.toHaveBeenCalled();expect(adapter.recordEffect).toHaveBeenCalledWith("w",id,"settings");
+      expect(saved().figure).toMatchObject({composition_by:"proposal",plot:plot()});expect(saved().figure_presentation).toEqual(images);
+      expect(saved().statistics).toEqual(compared);expect(runtime.getSnapshot().settings).toEqual(before);
+      // 「AIによる設定変更を戻す」 brings back the figure alone: what was saved since stays.
+      await runtime.saveResultDraft({figure:{...saved().figure,plot:plot("images-quantification")}});
+      const experiment={version:"1.0.0",layout:"single",groups:[{id:"g",label:"A"}],control_group_id:null,runs:[],independence_confirmed:false,fields:{}};
+      await runtime.saveExperiment(experiment as never);await runtime.undoProposal();
+      expect(saved().figure).toMatchObject({composition_by:"researcher",plot:plot()});expect(saved().figure_presentation).toBeNull();
+      expect(runtime.experiment()).toEqual(experiment);expect(runtime.canUndoProposal()).toBe(false);
+    });
+    it.each([
+      ["another measure",{metrics:[{metric:"mean_raw",channel:"c4",region:"nucleus"}],figures:[]}],
+      ["a second measure",{metrics:[area,{metric:"mean_raw",channel:"c4",region:"nucleus"}]}],
+      ["a figure of another measure",{figures:[{kind:"paired",metric:"mean_raw",channel:"c4",region:"nucleus",analysis_index:0}]}],
+      ["another test",{statistics:{kind:"comparison",test:"wilcoxon",omnibus:null,association:null,x:null,y:null}}],
+      ["a description",{statistics:{kind:"descriptive",test:null,omnibus:null,association:null,x:null,y:null}}],
+      ["a further analysis",{additional_analyses:[{kind:"descriptive",test:null,omnibus:null,association:null,x:null,y:null}]}],
+      ["groups to assign",{assignments:[{field:"f1",run:"R1",group:"A"}]}],
+      ["the measure of another region",{metrics:[{...area,region:"nucleoli"}],figures:[]}],
+      ["the measure in two regions",{metrics:[area,{...area,region:"nucleoli"}]}],
+      ["one field",{scope:"selected"}],
+      ["another background",{background:{mode:"automatic"}}],
+      ["nothing about the figure",{figure_presentation:null}],
+    ])("runs an answer that asks for %s",async(_name,change)=>{
+      const {runtime,id}=await asked(change);
+      expect(runtime.figureOnly(id,nuclearArea,"f1")).toBe(false);await expect(runtime.applyFigure(id,nuclearArea,"f1")).rejects.toThrow();
+    });
+    it("runs an answer whose detection differs, and one asked before anything was compared or adopted",async()=>{
+      const context=await asked(),processing=structuredClone((await (context.adapter.draft.getMockImplementation() as unknown as ()=>Promise<{proposal:ValidatedProposal}>)()).proposal.draft.processing!);
+      processing.nuclei!.detector.probability=.7;
+      const other=await asked({processing});expect(other.runtime.figureOnly(other.id,nuclearArea,"f1")).toBe(false);
+      await context.runtime.saveResultDraft({statistics:{...compared,comparisons:[]}});expect(context.runtime.figureOnly(context.id,nuclearArea,"f1")).toBe(false);
+      await context.runtime.saveResultDraft({statistics:compared});expect(context.runtime.figureOnly(context.id,nuclearArea,"f1")).toBe(true);
+      // Outlines detected since wait for the researcher: the figure is not of them.
+      context.runtime.setSettings(value=>({...value,nuclearProbability:.71}));await context.runtime.preview("f1","nuclei");
+      expect(context.runtime.candidateResult("f1","nuclei")).toBeDefined();expect(context.runtime.figureOnly(context.id,nuclearArea,"f1")).toBe(false);
+    });
+    it("runs an answer while another comparison is on screen, and one measured under another background",async()=>{
+      const {runtime,id}=await asked();
+      expect(runtime.figureOnly(id,null,"f1")).toBe(false);expect(runtime.figureOnly(id,{...nuclearArea,metric:"mean",channel_id:"c4"},"f1")).toBe(false);
+      runtime.setSettings(value=>({...value,background:"automatic"}));expect(runtime.figureOnly(id,nuclearArea,"f1")).toBe(false);
+    });
+    it("a run answer sets the composition unless the researcher chose it",async()=>{
+      for(const [by,expected] of [[undefined,"proposal"],["researcher","researcher"]] as const){
+        const {runtime,id,saved}=await asked({additional_analyses:[{kind:"descriptive",test:null,omnibus:null,association:null,x:null,y:null}]},by?{composition_by:by}:{});
+        await runtime.runAnswer(id,"f1");expect(saved().figure).toMatchObject({composition_by:expected,plot:plot()});
+      }
+    });
+  });
   it("refuses to run a question's answer or a settings request",async()=>{
     for(const intent of ["answer","settings"] as const){
       const {runtime,adapter,response}=await answered(intent);

@@ -49,6 +49,9 @@ export function proposalRequest(draft: {metrics: Array<{metric: string; channel:
   return requestedMetric(metric, (chosen.region && PROPOSAL_REGIONS[chosen.region]) || target, chosen.channel);
 }
 
+/** A measure's name in the workspace, whether it was saved under the proposal's name or its own. */
+export const canonicalRequest = (metric: string): string => PROPOSAL_METRICS[metric] ?? metric;
+
 export function sameRequest(a: RequestedMetric | null | undefined, b: RequestedMetric | null | undefined): boolean {
   return (a ?? null) === (b ?? null) || (!!a && !!b && a.metric === b.metric && a.region_set_id === b.region_set_id && (a.channel_id ?? null) === (b.channel_id ?? null));
 }

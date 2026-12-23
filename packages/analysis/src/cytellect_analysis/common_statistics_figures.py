@@ -606,6 +606,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
         "annotation": (plot.get("presentation") or {}).get("annotation") or "value"}
     forms = figure_forms(canonical)
     image_figure = None
+    images_missing = False
     if association:
         size = layout(plot, presentation, 3, legend=True, bracket_levels=0)
         if presentation["size"] == "panel":
@@ -619,6 +620,11 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
         size = layout(plot, presentation, len(order), legend=paired_runs, bracket_levels=levels, names=order)
         if presentation.get("composition") == "images-quantification" and images:
             image_figure = build_panels(canonical, order, images, presentation.get("image_fields"))
+        if presentation.get("composition") == "images-quantification" and images is not None and image_figure is None:
+            # The images could not be read: recorded as what is drawn, never as what was asked for (#347). A caller that
+            # supplies none (an export, a replay) draws without them and says nothing about them, as before.
+            presentation = {**presentation, "composition": "quantification"}
+            images_missing = True
         if image_figure is not None:
             columns = 2 if image_figure.counterstain else 1
             tile = 19.0 if presentation["size"] == "panel" else 22.0
@@ -738,6 +744,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
                                 "legend_gaps": gaps,
                                 "compositions": [] if association else ["quantification", "images-quantification"],
                                 "images": image_figure.record() if image_figure is not None else None,
+                                **({"images_missing": True} if images_missing else {}),
                                 "field_check": fields}
     annotations = [{"left": b.left, "right": b.right, "lines": b.lines} for b in drawn.annotations.brackets]
     source = {**canonical, **metadata, "unit_glyphs": drawn.glyphs, "graphical_summary": drawn.summary,
