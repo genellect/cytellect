@@ -1,7 +1,9 @@
 "use client";
-import {useEffect,useRef,useState} from "react";
-import {LABEL_LIMIT,savePlan,addRun,withAcquisition,assignStratum,emptyDesign,expandToPair,fieldsIn,isStratified,issueText,labelProblem,readiness,removeRun,renameGroup,unassignField,updateRun,type ExperimentDesign} from "@/lib/workspace/experiment-design";
+import {useEffect,useMemo,useRef,useState} from "react";
+import {LABEL_LIMIT,savePlan,addRun,assignStratum,emptyDesign,expandToPair,fieldsIn,isStratified,issueText,labelProblem,readiness,removeRun,renameGroup,unassignField,updateRun,type ExperimentDesign} from "@/lib/workspace/experiment-design";
+import {shortFieldNames} from "@/lib/workspace/field-names";
 import {experimentHeading,statusChips,summaryCounts,type SummaryField} from "@/lib/workspace/experiment-summary";
+import {fieldsText,runDatesText,settingsLine,type SettingsComparison} from "@/lib/workspace/acquisition";
 import type {ShowcaseDataset} from "@/lib/showcase";
 import {StrataEditor} from "./StrataEditor";
 import {UnassignedFields} from "./UnassignedFields";
@@ -9,7 +11,9 @@ import {mergeSuggestions,suggestAssignments,suggestedGroups,type Suggestion} fro
 import styles from "./experiment-setup.module.css";
 
 /** `paths`: the file names the field was added with (folder-relative from a folder or a drop), for W6 suggestions. */
-export interface SetupField extends SummaryField {label:string;preview?:string;paths?:string[];channels?:string[]}
+export interface SetupField extends SummaryField {label:string;preview?:string;paths?:string[];channels?:string[];
+  /** The acquisition date the image file records. */
+  acquiredOn?:string|null}
 export interface AddTarget {groupId:string;runId:string;sample:string|null}
 interface Props {
   design:ExperimentDesign|null;
@@ -28,6 +32,8 @@ interface Props {
   loading?:boolean;
   /** Run and group suggestions of the latest AI answer that made any (#284 W7); saved only by 「案を適用」. */
   aiSuggestions?:readonly Suggestion[];
+  /** Whether the files record the same acquisition settings (genellect/cytellect#337). */
+  settings?:SettingsComparison|null;
 }
 
 const today=()=>new Date().toISOString().slice(0,10);
@@ -36,7 +42,7 @@ function uniqueRunLabel(date:string,taken:string[]){const used=new Set(taken.map
 
 /** Chooses one screen (describe one group) or two screens (compare two groups), then
  * groups, independent runs and samples before images are added (requirements E-01–E-08). */
-export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpenField,onCsv,onNext,source,loading=false,aiSuggestions=[]}:Props){
+export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpenField,onCsv,onNext,source,loading=false,aiSuggestions=[],settings=null}:Props){
   const [draft,setDraft]=useState<ExperimentDesign|null>(design);
   const [labels,setLabels]=useState<Record<string,string>>({});
   const [runDate,setRunDate]=useState(today());
@@ -50,6 +56,8 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
   // The folder input chooses folders from the moment it is drawn (it is not drawn before a design exists), so the
   // attribute is set where the input is rendered, not once at mount.
   const fieldLabel=(id:string)=>fields.find(value=>value.id===id)?.label??id;
+  // The part of the name that tells the fields apart (#326 U09); the full name stays in the title and the control's name.
+  const shortNames=useMemo(()=>shortFieldNames(fields),[fields]);
 
   async function save(next:ExperimentDesign){
     setError("");setDraft(next);
@@ -80,10 +88,11 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
     {onCsv&&<button className={styles.link} onClick={onCsv}>測定済みの CSV を使用</button>}
   </section>;
 
-  // Independence and the acquisition statement are status chips (one group is described, never tested: E-01, T-05);
-  // the demo's record needs no list.
-  const chipped=new Set(["experiment_design_independence_unconfirmed","experiment_design_acquisition_unconfirmed"]);
-  const issues=readOnly?[]:readiness(draft,fields.map(value=>value.id)).filter(issue=>!chipped.has(issue.code));
+  // The control is chosen in the groups' own headers and holds nothing back (#337); the demo's record needs no list.
+  const issues=readOnly?[]:readiness(draft,fields.map(value=>value.id)).filter(issue=>issue.code!=="experiment_design_control_required");
+  const groupOf=(id:string)=>draft.groups.find(group=>group.id===draft.fields?.[id]?.group_id)?.label;
+  /** The dates the files of a run record; the one typed for the run stands in its own field. */
+  const recordedDates=(runId:string)=>[...new Set(fields.filter(field=>draft.fields?.[field.id]?.run_id===runId).map(field=>field.acquiredOn))];
   const chips=statusChips(draft,fields,readOnly),counts=summaryCounts(draft,fields);
   const assigned=new Set(Object.keys(draft.fields??{}));
   const unassigned=fields.filter(value=>!assigned.has(value.id));
@@ -113,7 +122,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
       {counts.nuclei!==null&&<><span><NucleiIcon/><strong>{counts.nuclei.toLocaleString("en-US")}</strong> 核</span><Arrow/></>}
       <span><FieldIcon/><strong>{counts.fields}</strong> 視野</span><Arrow/>
       <span><RunIcon/><strong>{counts.runs}</strong> 実験回<small>（n = {counts.runs}）</small></span>
-    </p></>}
+    </p>{!readOnly&&settings&&<p className={styles.recorded}>{settingsLine(settings,ids=>fieldsText(ids,groupOf))}</p>}</>}
     <div className={styles.grid} style={{gridTemplateColumns:`minmax(200px,270px) repeat(${draft.groups.length},minmax(0,1fr))`}} role="table" aria-label="群と実験回">
       <div role="row" className={styles.row}>
         {/* The same n as the status and the figure, hidden with them while the fields are still loading. */}
@@ -137,6 +146,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
             onBlur={()=>commitLabel(`run:${run.id}`,run.label,label=>updateRun(draft,run.id,{label}))}/></label>
           <label>実施日<input type="date" value={run.performed_on??""} disabled={locked} onChange={event=>void save(updateRun(draft,run.id,{performed_on:event.target.value||null}))}/></label>
           <label>撮影日<input type="date" value={run.acquired_on??""} disabled={locked} onChange={event=>void save(updateRun(draft,run.id,{acquired_on:event.target.value||null}))}/></label>
+          {!run.acquired_on&&recordedDates(run.id).some(Boolean)&&<small className={styles.recorded}>撮影日：{runDatesText([{label:run.label,dates:recordedDates(run.id)}]).replace(`${run.label} `,"")}（ファイルの記録）</small>}
           {!Object.values(draft.fields??{}).some(value=>value.run_id===run.id)&&<button className={styles.link} disabled={locked} onClick={()=>void save(removeRun(draft,run.id))}>この実験回を削除</button>}
         </div>}
         {draft.groups.map(group=>{
@@ -146,7 +156,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
             <ul className={styles.fieldList}>{cell.map(([id,value])=><li key={id}>
               <button className={styles.fieldButton} onClick={()=>onOpenField(id)} title={fieldLabel(id)}>
                 {fields.find(item=>item.id===id)?.preview&&<img src={fields.find(item=>item.id===id)!.preview} alt=""/>}
-                <span>{fieldLabel(id)}</span>{value.sample&&<small>{value.sample}</small>}
+                <span>{shortNames.get(id)??fieldLabel(id)}</span>{value.sample&&<small>{value.sample}</small>}
               </button>
               {!readOnly&&<button className={styles.remove} aria-label={`${fieldLabel(id)} の割り当てを外す`} disabled={locked} onClick={()=>void save(unassignField(draft,id))}>×</button>}
               {isStratified(draft)&&<select className={styles.stratum} aria-label={`${fieldLabel(id)} の層`} disabled={locked} value={value.stratum_id??""}
@@ -167,16 +177,10 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
       <button disabled={locked||!runDate} onClick={()=>void save(addRun(draft,{label:uniqueRunLabel(runDate,runs.map(run=>run.label)),performed_on:runDate}))}>追加</button>
       {runs.some(run=>run.performed_on===runDate)&&<small>同じ日の別の実験回は「{uniqueRunLabel(runDate,runs.map(run=>run.label))}」として追加します。</small>}
     </div>}
-    {/* Settable for one group too: a correlation of one group also needs independent runs. */}
-    {/* The definition stays one hover away (E-05): independence is never inferred from dates or plates. */}
-    {!readOnly&&<label className={styles.independence} title="別々に播種・処理・染色した実験回。日付やプレートの違いだけでは独立とは限りません。"><input type="checkbox" checked={draft.independence_confirmed??false} disabled={locked} onChange={event=>void save({...draft,independence_confirmed:event.target.checked})}/>各実験回は独立に行った</label>}
-    {/* The statement 統計 used to ask for (S10, genellect/cytellect#257 decision 11): it backs the acquisition review and
-        the spatial sampling of a comparison. The key is written only while it is stated (an additive field). */}
-    {!readOnly&&<label className={styles.independence} title="輝度と画素数：全視野で同じ撮影設定（露光・ゲイン・対物レンズ・画素の大きさ）。面積（µm²）：画素の大きさを較正済み。表示をそろえても、撮影の違いは解消されません。"><input type="checkbox" checked={draft.acquisition_confirmed??false} disabled={locked} onChange={event=>void save(withAcquisition(draft,event.target.checked))}/>群の間で撮影・画素条件を比べられる</label>}
     <StrataEditor design={draft} locked={locked} readOnly={readOnly} onSave={save}/>
     {unassigned.length>0&&<UnassignedFields design={draft} locked={locked} onSave={save} onOpenField={onOpenField} aiSuggestions={aiSuggestions}
       fields={unassigned.map(field=>({id:field.id,label:field.label,preview:field.preview,paths:field.paths??[],channels:field.channels??[]}))}/>}
-    {(issues.length>0||error)&&<ul className={styles.issues} aria-label="統計の前の確認事項">
+    {(issues.length>0||error)&&<ul className={styles.issues} aria-label="割り当ての不足">
       {error&&<li role="alert">{error}</li>}
       {issues.map((issue,index)=><li key={index}>{issueText(draft,issue,fieldLabel)}</li>)}
     </ul>}
@@ -190,6 +194,6 @@ function NucleiIcon(){return <svg viewBox="0 0 16 16" aria-hidden="true"><circle
 function FieldIcon(){return <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>;}
 /** The state of a chip as a shape as well as a colour, named for screen readers. */
 function CheckMark(){return <svg className={styles.mark} viewBox="0 0 12 12" role="img" aria-label="完了"><path d="M2.5 6.4l2.3 2.3 4.7-5.2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>;}
-function WarnMark(){return <svg className={styles.mark} viewBox="0 0 12 12" role="img" aria-label="要確認"><path d="M6 1.6l4.8 8.6H1.2z" fill="currentColor"/></svg>;}
+function WarnMark(){return <svg className={styles.mark} viewBox="0 0 12 12" role="img" aria-label="未完了"><path d="M6 1.6l4.8 8.6H1.2z" fill="currentColor"/></svg>;}
 function Arrow(){return <svg className={styles.arrow} viewBox="0 0 16 10" aria-hidden="true"><path d="M1 5h12.5M10 1.5L13.5 5 10 8.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg>;}
 function RunIcon(){return <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>;}

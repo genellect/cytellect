@@ -1251,6 +1251,54 @@ for (const scene of SCENES.length ? SCENES : [undefined]) test(`each preset AI i
   await noErrors(page, watch);
 });
 
+test("Enter sends in the demo as the button does, and only the recording answers: nothing but its own files is requested (#347)", async ({page}) => {
+  const watch = await openDemo(page);
+  await expect(regions(page).first()).toBeAttached({timeout: live});
+  await idle(page);
+  const composer = page.getByLabel("AIへの指示");
+  await composer.click();
+  const ai = page.getByRole("complementary", {name: "AI"}), undo = ai.getByRole("button", {name: "AIによる設定変更を戻す"});
+  const instruction = (await ai.getByRole("group", {name: "指示の例"}).getByRole("button").first().getAttribute("title"))!;
+  const sent: {method: string; url: string}[] = [];
+  page.on("request", request => sent.push({method: request.method(), url: request.url()}));
+  // A new line first: nothing is sent, and nothing answers.
+  await composer.fill(instruction);
+  await composer.press("Shift+Enter");
+  await expect(composer).toHaveValue(`${instruction}\n`);
+  await page.waitForTimeout(500);
+  await expect(undo).toHaveCount(0);
+  // Wording near an example gets its recorded answer.
+  await composer.press("Enter");
+  await expect(undo).toBeVisible({timeout: live});
+  await idle(page);
+  // Free wording this dataset cannot answer is told what it can.
+  await composer.fill("ミトコンドリアを数えたい");
+  await composer.press("Enter");
+  await expect(page.getByText(scopeText(OPENING))).toBeVisible({timeout: live});
+  await idle(page);
+  const origin = new URL(page.url()).origin;
+  expect(sent.filter(({method, url}) => method !== "GET" || !/^(blob|data):/.test(url) && (new URL(url).origin !== origin || /^\/(v1|api)\/|proposal-drafts|discussion$/.test(new URL(url).pathname)))).toEqual([]);
+  await noErrors(page, watch);
+});
+
+test("Enter while the demo opens says that it waits, and the recording answers once it is open (#347)", async ({page}) => {
+  // The demo's files arrive slowly, so that the opening is on when Enter is pressed.
+  await page.route("**/showcase/**", async route => {await new Promise(resolve => setTimeout(resolve, 500)); await route.continue();});
+  const sent: {method: string; url: string}[] = [];
+  page.on("request", request => sent.push({method: request.method(), url: request.url()}));
+  const watch = await openDemo(page);
+  const composer = page.getByLabel("AIへの指示"), note = page.getByRole("status").filter({hasText: "読み込みが終わりしだい送ります"});
+  await expect(page.locator("header").getByRole("status").first()).toContainText("読み込み中");
+  await composer.fill("ミトコンドリアを数えたい");
+  await composer.press("Enter");
+  await expect(note).toBeVisible();
+  await expect(page.getByText(scopeText(OPENING))).toBeVisible({timeout: live});
+  await expect(note).toHaveCount(0);
+  const origin = new URL(page.url()).origin;
+  expect(sent.filter(({method, url}) => method !== "GET" || !/^(blob|data):/.test(url) && (new URL(url).origin !== origin || /^\/(v1|api)\/|proposal-drafts|discussion$/.test(new URL(url).pathname)))).toEqual([]);
+  await noErrors(page, watch);
+});
+
 test("the colour modes open positivity, the partition and the nucleus table from the recording, and lead to statistics (MV-01–MV-09)", async ({page}) => {
   test.skip(!OPENING_NUCLEOLAR, "The fully recorded opening scene has no nucleoli.");
   test.setTimeout(600_000);

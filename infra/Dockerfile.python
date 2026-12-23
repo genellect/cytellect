@@ -15,12 +15,18 @@ ENTRYPOINT ["python", "/app/runtime-entrypoint.py"]
 FROM base AS api
 CMD ["cytellect", "serve", "--host", "0.0.0.0"]
 
+# Empty by default: the build downloads the pinned Fiji files. CI passes its verified copies with
+# `--build-context fiji-downloads=DIR`, because the public hosts rate-limit its runners (docs/ci.md).
+FROM scratch AS fiji-downloads
 FROM python:3.12.14-slim-bookworm AS fiji-build
 # Keep the fixed runtime cache independent of application and macro updates.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY engines/fiji/runtime.lock.json /app/engines/fiji/runtime.lock.json
 COPY scripts/fiji_setup.py /app/scripts/fiji_setup.py
-RUN python /app/scripts/fiji_setup.py /opt/fiji --platform linux-x64
+# Every copy is checked against its pinned SHA-256; a missing or altered one is downloaded. What setup
+# writes to the mount is discarded, so neither the image nor the caller's directory changes.
+RUN --mount=type=bind,from=fiji-downloads,target=/tmp/fiji-downloads,rw \
+    python /app/scripts/fiji_setup.py /opt/fiji --platform linux-x64 --cache-dir /tmp/fiji-downloads
 FROM python:3.12.14-slim-bookworm AS cellpose-build
 # This fixed layer is cached across application updates. API images do not carry
 # the 1.23 GB model or Torch; only the offline scientific worker receives them.

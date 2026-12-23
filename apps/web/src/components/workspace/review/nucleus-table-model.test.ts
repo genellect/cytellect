@@ -13,7 +13,7 @@ const missing=(reason:string)=>({status:"missing" as const,reason,count:null,uni
 const row=(nucleus_id:number,nucleoli:NucleusTableData["rows"][number]["nucleoli"],extra:Partial<NucleusTableData["rows"][number]>={})=>({
   nucleus_id,excluded:false,exclusion_scope:null,exclusion_reason:null,touches_border:false,nucleus_area_px:25,nucleus_area_um2:6.25,area_missing_reason:null,
   channels:[values("dna","nuclear_stain",100,2500,null),values("npm1","measure",40.25,1006,30,nucleus_id===2?0.01:0)],nucleoli,...extra});
-const table:NucleusTableData={protocol:"nucleus-table/1.0.0",field_id:"f1",nuclear_revision_id:"n",nuclear_mask_revision_id:"n",nuclear_mask_sha256:"a".repeat(64),nuclear_adopted:true,
+const table:NucleusTableData={protocol:"nucleus-table/1.1.0",field_id:"f1",nuclear_revision_id:"n",nuclear_mask_revision_id:"n",nuclear_mask_sha256:"a".repeat(64),nuclear_adopted:true,
   measurement_protocol_version:"4.0.0",nuclear_channel_id:"dna",nucleolar_source:{revision_id:"c",mask_revision_id:"c",mask_sha256:"b".repeat(64),adopted:true,field_excluded:false},
   calibration:{pixel_size_x_um:0.5,pixel_size_y_um:0.5,confirmed:true},field_excluded:false,
   channels:[{channel_id:"dna",label:"c1",stain:"Hoechst",role:"nuclear_stain"},{channel_id:"npm1",label:"c2",stain:"NPM1",role:"measure"}],
@@ -79,6 +79,22 @@ describe("nucleus table view",()=>{
     expect(view.rows[0].cells[5].text).toBe("5");
     expect(view.rows[1].cells.at(-1)?.text).toBe("候補の確認待ち");
     expect(view.ledger).toBe("核 2 個（採用前の候補） · 核小体を確定 1 · 欠測 1（候補の確認待ち 1） · NPM1の飽和画素を含む核 1");
+  });
+  it("counts nucleoli not adopted yet as candidates, not as missing observations (#326 U18)",()=>{
+    const pending=missing("nucleolar_revision_not_adopted");
+    expect(nucleusTableView({...table,rows:[row(1,pending),row(2,pending)]},channels).ledger).toBe("核 2 個 · 核小体は採用前の候補 2 · NPM1の飽和画素を含む核 1");
+    expect(nucleusTableView({...table,rows:[row(1,measured),row(2,pending),row(3,missing("review_required"))]},channels).ledger)
+      .toBe("核 3 個 · 核小体を確定 1 · 核小体は採用前の候補 1 · 欠測 1（候補の確認待ち 1） · NPM1の飽和画素を含む核 1");
+  });
+  it("shows the values of candidate nucleoli and names them as candidates, with the same numbers as once adopted (1.1.0)",()=>{
+    const candidates={...table,nucleolar_source:{...table.nucleolar_source!,adopted:false}},view=nucleusTableView(candidates,channels),adopted=nucleusTableView(table,channels);
+    expect(view.rows[0].cells.slice(4,9).map(cell=>cell.text)).toEqual(["2","1.25","20.0%","80.0%","0.500"]);
+    expect(view.rows[0].cells.slice(4,9).map(cell=>cell.text)).toEqual(adopted.rows[0].cells.slice(4,9).map(cell=>cell.text));
+    expect(new Set(view.rows[0].cells.slice(4,9).map(cell=>cell.title))).toEqual(new Set(["採用前の候補の値（核小体を採用すると確定）"]));
+    expect(view.rows[0].cells.at(-1)?.text).toBe("核小体は未採用・除外した核小体 1");
+    // A nucleus without a nucleolus keeps its reason, and no nucleus is counted as confirmed.
+    expect(view.rows[1].cells[4]).toEqual({text:"—",title:"核小体の候補なし"});
+    expect(view.ledger).toContain("核小体は採用前の候補 1 · 欠測 1（核小体の候補なし 1）");expect(view.ledger).not.toContain("確定");
   });
   it("counts pixels at the file's maximum as saturated and names an unconfirmed automatic background",()=>{
     const capped={...values("npm1","measure",40,1000,30),acquisition_saturation_fraction:null,acquisition_saturation_missing_reason:"acquisition_limit_unknown",storage_limit_fraction:0.02};

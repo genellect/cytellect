@@ -29,7 +29,7 @@ DRAFT = {"implications": ["A では B より平均が 2 a.u. 低く、処理で�
 
 
 def client_for(tmp_path, *, service=True):
-    settings = Settings(tmp_path, app_origin="http://test", secure_cookies=False, proposal_model=MODEL,
+    settings = Settings(tmp_path, app_origin="http://test", secure_cookies=False,
                         proposal_url="https://proposal.test" if service else "", proposal_token="token" if service else "")
     app = create_app(settings)
     client = TestClient(app)
@@ -91,7 +91,7 @@ def test_sends_the_saved_result_and_stores_the_draft(tmp_path, service):
     result = call["content"]["context"]["result"]
     # The short form's prompt reads protocol 1.2.0 (plan B9); the draft is stored under it.
     assert call["content"]["context"]["protocol"] == "result-discussion/1.2.0" == saved["protocol"] == saved["draft"]["protocol"]
-    assert call["content"]["prompt_version"] == "2026-12-18.1"
+    assert call["content"]["prompt_version"] == "2026-12-21.1"
     assert [run["run"] for run in result["runs"]] == [run["pair"] for run in saved_result["estimates"]["runs"]]
     assert result["channel_label"] == "Actin" and result["metric_label"]
     assert result["stain"] == "phalloidin" and result["heading"] is None and result["region_label"] == "Cell interiors"
@@ -179,7 +179,7 @@ def test_service_failures_keep_their_codes_and_a_version_mismatch_is_refused(tmp
     response = post(client, job)
     assert response.status_code == 429 and response.json()["detail"] == "proposal_quota_exhausted"
     monkeypatch.setattr(discussions, "post_to_service",
-                        lambda *args, **kwargs: {"model": "other", "prompt_version": DISCUSSION_PROMPT_VERSION, "draft": DRAFT})
+                        lambda *args, **kwargs: {"model": MODEL, "prompt_version": "2026-01-01.1", "draft": DRAFT})
     response = post(client, job, retry_failed=True)
     assert response.status_code == 502 and response.json()["detail"] == "proposal_service_version_mismatch"
 
@@ -277,7 +277,7 @@ def test_a_pinned_earlier_prompt_is_sent_the_context_it_reads(tmp_path, monkeypa
         return {"model": MODEL, "prompt_version": "2026-11-16.1", "draft": DRAFT}
 
     monkeypatch.setattr(discussions, "post_to_service", answer)
-    settings = Settings(tmp_path, app_origin="http://test", secure_cookies=False, proposal_model=MODEL,
+    settings = Settings(tmp_path, app_origin="http://test", secure_cookies=False,
                         proposal_url="https://proposal.test", proposal_token="token", discussion_prompt_version="2026-11-16.1")
     app = create_app(settings)
     client = TestClient(app)

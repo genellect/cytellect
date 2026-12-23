@@ -60,7 +60,7 @@ def ledger_database(migrations: list[Path]) -> sqlite3.Connection:
 SETTINGS = {"success": True, "result": {"bindings": [
     {"type": "plain_text", "name": "MONTHLY_BUDGET_USD", "text": "50"},
     {"type": "plain_text", "name": "DEVICE_HOURLY_REQUESTS", "text": "60"},
-    {"type": "plain_text", "name": "ANTHROPIC_MODEL", "text": "claude-sonnet-5-5"},
+    {"type": "plain_text", "name": "OPENAI_MODEL", "text": "gpt-6.1-sol"},
     {"type": "plain_text", "name": "USER_PROPOSAL_USD_MONTH", "text": "5 USD; see https://example.invalid"},
     {"type": "plain_text", "name": "OWNER_EMAIL", "text": OWNER},
     {"type": "plain_text", "name": "MAIL_FROM", "text": "Cytellect <noreply@mail.example.org>"},

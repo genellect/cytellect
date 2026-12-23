@@ -3,7 +3,7 @@ import styles from "./workspace.module.css";
 
 type Row=Record<string,unknown>;
 const numberLabel=(value:unknown)=>typeof value==="number"&&value!==0&&Math.abs(value)<0.0001?value.toExponential(3):formatValue(value);
-export type StatisticalResult={counts:Row[];comparisons:Row[];warnings:string[];means:Row[];selection?:Row;model?:{formula?:string;baseline?:string;gfp_transform?:string;clusters?:number;coefficient_table?:Row[];gfp_relationship?:Row;trend?:Row|null;trend_status?:string;trend_reason?:string};sensitivities?:Array<{scenario:string;status:string;reason?:string;result?:StatisticalResult}>};
+export type StatisticalResult={counts:Row[];comparisons:Row[];differences?:Array<{group_a:string;group_b:string;mean_a:number;mean_b:number;difference:number}>;warnings:string[];means:Row[];selection?:Row;model?:{formula?:string;baseline?:string;gfp_transform?:string;clusters?:number;coefficient_table?:Row[];gfp_relationship?:Row;trend?:Row|null;trend_status?:string;trend_reason?:string};sensitivities?:Array<{scenario:string;status:string;reason?:string;result?:StatisticalResult}>};
 const explanations:Record<string,string>={
  few_clusters_confidence_intervals_are_exploratory:"視野クラスタ数が少ないため、信頼区間は探索的です。",
  nonpositive_or_missing_gfp_excluded_from_log_model:"GFPが非正値または欠測の対象を、対数回帰から除外しています。",
@@ -12,6 +12,7 @@ const explanations:Record<string,string>={
  field_clustering_does_not_model_dependence_between_fields_from_the_same_unit:"同じ独立単位に属する視野間の依存性は、視野クラスタの標準誤差では扱っていません。",
  no_valid_selected_measurements:"条件を満たす有効な測定値がありません。",
 
+ fewer_than_two_units_in_a_group_not_tested:"実験回が 1 回の群があるため、検定はしていません。",
  few_clusters_inference_unreliable:"視野クラスタ数が少なく、推論の信頼性に制約があります。",
  exploratory_cell_level_inference:"細胞単位の探索解析です。独立反復に基づく確認的な結論ではありません。",
  exploratory_cells_and_fields_are_not_biological_replicates:"探索解析の細胞数・視野数は、生物学的な独立反復数ではありません。",

@@ -1,4 +1,4 @@
-"""Nucleus table 1.0.0: every channel and the confirmed nucleoli of each nucleus, read-only.
+"""Nucleus table 1.1.0: every channel and the nucleoli (candidates or adopted) of each nucleus, read-only.
 
 The API joins what the worker already measured and saved (rows and label images);
 the browser never computes these values. The CSV download is the same table.
@@ -14,15 +14,18 @@ from cytellect_analysis.region_contracts import region_report_from_json, validat
 from cytellect_analysis.regions import _array_hash
 from fastapi import Depends, HTTPException, Query, Response
 
+from .acquisition import current_report
 from .regions import is_region
 from .storage import read_json
 from .workspace_runs import adopted_for
 from .workspace_selection import selection_at
 
 
-def _saved_field(root, rev, field_id):
-    """The strictly parsed saved table, mask record and hash-checked labels of one field."""
-    report = region_report_from_json(json.dumps(read_json(root / "measurements.json")))
+def _saved_field(store, root, rev, field_id):
+    """The strictly parsed saved table (areas in µm² for the field's current pixel size), mask record and hash-checked
+    labels of one field."""
+    report = region_report_from_json(json.dumps(
+        current_report(store, rev, read_json(root / "measurements.json"), field_id)))
     validate_region_report_policy(report, rev["config"])
     table, mask = report.field_tables.get(field_id), report.field_masks.get(field_id)
     path = root / field_id / "labels.npy"
@@ -55,7 +58,7 @@ def register_nucleus_table_routes(api, store, owner, revision, result_root):
             raise HTTPException(422, "nucleus_table_nuclear_source_required")
         if field_id not in rev["config"].get("field_ids", []):
             raise HTTPException(404, "field_not_found")
-        table, mask, labels, exclusions = _saved_field(result_root(rev), rev, field_id)
+        table, mask, labels, exclusions = _saved_field(store, result_root(rev), rev, field_id)
         with store.transaction() as conn:
             selection = selection_at(conn, rev["workspace_id"])
             adopted = adopted_for(conn, rev["workspace_id"], field_id, selection)
@@ -77,7 +80,7 @@ def register_nucleus_table_routes(api, store, owner, revision, result_root):
                 raise HTTPException(422, "nucleus_table_nucleolar_source_invalid")
             root = result_root(child)
             try:
-                child_table, child_mask, nucleoli, child_exclusions = _saved_field(root, child, field_id)
+                child_table, child_mask, nucleoli, child_exclusions = _saved_field(store, root, child, field_id)
             except HTTPException as exc:
                 # This field's nucleoli could not be read (not measured or a damaged mask): the nuclei
                 # are still shown, with the nucleolar values marked unavailable, never zero.

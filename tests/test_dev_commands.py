@@ -13,6 +13,7 @@ CI_ONLY = {
     "uv sync": "setup",
     "pnpm install": "setup",
     "uv run python scripts/scientific_review.py": "CI evidence receipt",
+    "uv run python scripts/merge_test_shards.py": "CI evidence receipt",
     "uv run pytest tests/test_local_bundle.py tests/test_ci_changes.py tests/test_web_font_subset.py": "subset of the full suite",
     "uv run python scripts/scan_secrets.py": "audit",
     "uv run python scripts/build_showcase_runtime.py": "drift warning on main (docs/ci.md)",
@@ -20,6 +21,7 @@ CI_ONLY = {
     "uv run python scripts/scan_dependencies.py": "audit",
     "uv run pytest tests/test_scan_dependencies.py": "audit (needs the pinned scanner cache)",
     "uv run pip-audit": "audit",
+    "uv run python scripts/dependency_audit_gate.py": "audit (pip-audit, failing only a change to the dependencies)",
     "uv run python scripts/sbom.py": "audit",
     "pnpm audit": "audit",
     "pnpm --filter @cytellect/web exec playwright": "browser tests (docs/ci.md)",
@@ -31,7 +33,15 @@ def normalize(command: str) -> str:
     return " ".join(command.replace('"', "").replace("'", "").split())
 
 
-def ci_commands(job: str) -> list[str]:
+# The python area runs side by side in several CI jobs; the python job reports them as one check.
+AREA_JOBS = {"python": ("python-tests", "python-checks", "security-scans", "python")}
+
+
+def ci_commands(area: str) -> list[str]:
+    return [command for job in AREA_JOBS.get(area, (area,)) for command in job_commands(job)]
+
+
+def job_commands(job: str) -> list[str]:
     lines = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8").splitlines()
     start = lines.index(f"  {job}:") + 1
     end = next((i for i in range(start, len(lines)) if re.match(r"^  [\w-]+:\s*$", lines[i])), len(lines))

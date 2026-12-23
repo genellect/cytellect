@@ -92,6 +92,14 @@ def apply_channel_assignments(store, wid, rows, *, include_roles=False, assignme
     return result
 
 
+def with_nuclear(effective, channel):
+    """A field's assignments with `channel` as its nuclear stain; unchanged when None."""
+    if channel is None:
+        return effective
+    others = [entry for entry in effective["assignments"] if entry["channel_id"] != channel]
+    return {**effective, "assignments": [*others, {"channel_id": channel, "stain": None, "role": "nuclear"}]}
+
+
 def validate_assigned_roles(recipe, snapshot):
     assigned = {entry["channel_id"]: entry for entry in snapshot["assignments"]}
     defining = getattr(recipe, "defining_channel_id", None)

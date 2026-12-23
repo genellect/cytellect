@@ -27,7 +27,8 @@ NCL_STAINS = frozenset({"ncl", "nucleolin"})
 # so marker-defined regions follow the marker (the methods text says both).
 NUCLEOLAR_MARKER_STAINS = frozenset({"ubf", "fbl", "fibrillarin", "npm1", "nucleophosmin"})
 # NPM1 defines nucleoli only when the researcher chose it: its region follows NPM1 under stress, so the model may not
-# pick it on its own. The researcher's message names it, or the saved definition already uses that channel.
+# pick it on its own. The researcher's message names it, or the saved definition already uses that channel (the
+# workspace starts with it when NPM1 is recorded, owner decision 2026-12-22).
 RESEARCHER_NAMED_MARKER_STAINS = frozenset({"npm1", "nucleophosmin"})
 RESEARCHER_MARKER_NAMES = ("npm1", "nucleophosmin", "ヌクレオフォスミン")
 # Area fraction and count describe the nucleolar definition, not a channel's signal (methods: channel-neutral), so

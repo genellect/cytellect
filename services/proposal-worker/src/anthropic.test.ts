@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { answerFormat, answerJson, messagesText, normalizedUsage, toMessages, ANTHROPIC_URL } from "./anthropic";
-import { ASSISTANT_INSTRUCTION, ASSISTANT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, draftProposal, FIGURE_INSTRUCTION, FIGURE_PROMPT_VERSION, hasDraftShape, INTENT_PROMPT_VERSION, ModelError, PROMPT_VERSION, requestPayload } from "./openai";
+import { answerFormat, answerJson, CLAUDE as CURRENT, CLAUDE_WHEN_DECLINED, messagesText, normalizedUsage, toMessages, ANTHROPIC_URL } from "./anthropic";
+import { ASSISTANT_INSTRUCTION, ASSISTANT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, draftProposal, FIGURE_INSTRUCTION, FIGURE_PROMPT_VERSION, hasDraftShape, INTENT_PROMPT_VERSION, ModelError, PROMPT_VERSION, requestPayload, resendWait } from "./openai";
 import { CLAUDE_PROMPT_VERSIONS, readConfig, selectProvider, type Env } from "./index";
 
 const DRAFT = {
@@ -10,6 +10,7 @@ const DRAFT = {
   figures: [{ kind: "field-distribution", metric: "area", channel: null, region: "nucleus", analysis_index: 0 }],
   missing_information: [], reference_ids: ["senft-2023"], rationale: "Measure nuclear area.",
 };
+// Any model name: the adapter sends the one it is given (the digests below hold this one).
 const SETTINGS = { apiKey: "test-only", provider: "anthropic" as const, model: "claude-opus-5-5", maxOutputTokens: 8000, promptVersion: "2026-10-06.1" };
 
 function reply(body: Record<string, unknown>, status = 200) {
@@ -25,8 +26,10 @@ describe("Anthropic request conversion", () => {
     const body = toMessages(payload as never);
     expect(body.model).toBe("claude-opus-5-5");
     expect(body.max_tokens).toBe(8000);
-    expect(body.system).toBe(payload.input[0].content[0].text + "\n\n" + answerFormat(payload.text.format.schema));
-    expect(body.system).toContain(JSON.stringify(payload.text.format.schema));
+    // One block, cached for 5 minutes; nothing of the request itself is in it.
+    expect(body.system).toEqual([{ type: "text", cache_control: { type: "ephemeral" },
+      text: payload.input[0].content[0].text + "\n\n" + answerFormat(payload.text.format.schema) }]);
+    expect(body.system[0].text).toContain(JSON.stringify(payload.text.format.schema));
     expect(body.messages).toHaveLength(1);
     expect(body.messages[0].content[0]).toEqual({ type: "text", text: JSON.stringify({ context: { goal: "g" } }) });
     expect(body.messages[0].content[2]).toEqual({ type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgoAAAA" } });
@@ -39,7 +42,7 @@ describe("Anthropic request conversion", () => {
   it("forces the format only when asked: the schema goes to output_config.format beside the effort, not into the prompt", () => {
     const payload = requestPayload({ ...SETTINGS, reasoningEffort: "low", promptVersion: PROMPT_VERSION }, { goal: "g" }, []);
     const body = toMessages(payload as never, { schema: { type: "object" } });
-    expect(body.system).toBe(payload.input[0].content[0].text);
+    expect(body.system[0].text).toBe(payload.input[0].content[0].text);
     expect(body.output_config).toEqual({ effort: "low", format: { type: "json_schema", schema: { type: "object" } } });
     expect(toMessages(payload as never)).toEqual(toMessages(payload as never, undefined));
     expect(toMessages(payload as never).output_config).toEqual({ effort: "low" });
@@ -52,7 +55,8 @@ describe("Anthropic request conversion", () => {
 });
 
 // SHA-256 of the Messages body draftProposal sent before result discussions forced their format (2026-12-19): the
-// analysis proposal keeps the described format (2026-11-17), so its request must not change.
+// analysis proposal keeps the described format (2026-11-17), so what it asks must not change. Only the cache mark on the
+// system prompt was added since; the digest is of the body with that prompt as the plain text it was.
 const PROPOSAL_BODY_SHA256: Record<string, string> = {
   [CONCLUSION_PROMPT_VERSION]: "bc9c3d1472454ac59b8d286a3b5618bcfe09407b1a0db36e8faf39f0aa801763",
   [INTENT_PROMPT_VERSION]: "5e85e8445ad22eabf5d34dddcdb7a13c54c532a4f42845a552557eb101585014",
@@ -64,7 +68,7 @@ async function sha256(text: string) {
 }
 
 describe("Anthropic proposal request", () => {
-  it("is byte for byte the body sent before discussions forced their format", async () => {
+  it("asks byte for byte what it asked before discussions forced their format", async () => {
     for (const [promptVersion, expected] of Object.entries(PROPOSAL_BODY_SHA256)) {
       const fetcher = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response("{}", { status: 500 }));
       await draftProposal({ ...SETTINGS, promptVersion, fetcher: fetcher as unknown as typeof fetch }, { goal: "g" },
@@ -72,7 +76,8 @@ describe("Anthropic proposal request", () => {
       const body = fetcher.mock.calls[0][1]?.body as string;
       expect(JSON.parse(body).output_config).toEqual({ effort: "medium" });
       expect(body).toContain("Answer format: reply with exactly one JSON object");
-      expect(await sha256(body)).toBe(expected);
+      const sent = JSON.parse(body);
+      expect(await sha256(JSON.stringify({ ...sent, system: sent.system[0].text }))).toBe(expected);
     }
   });
 
@@ -106,6 +111,8 @@ describe("Anthropic usage", () => {
     expect(normalizedUsage(undefined)).toBeNull();
     expect(normalizedUsage({ input_tokens: 1.5, output_tokens: 2 })).toBeNull();
     expect(normalizedUsage({ input_tokens: 10, output_tokens: 0 })).toBeNull();
+    // A request declined before any output has none, and its input can be billed.
+    expect(normalizedUsage({ input_tokens: 10, output_tokens: 0 }, true)).toEqual({ input: 10, output: 0, cached: 0, written: 0 });
   });
 });
 
@@ -128,6 +135,41 @@ describe("Anthropic structured call", () => {
       expect((error as ModelError).code).toBe(code);
       expect(fetcher).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it("lets the other Claude answer once when the first declines, and names the one that answered", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(message("", "refusal", { input_tokens: 900, output_tokens: 0 }))
+      .mockResolvedValueOnce(message(JSON.stringify(DRAFT)));
+    const result = await draftProposal({ ...SETTINGS, modelWhenDeclined: "claude-other", fetcher: fetcher as unknown as typeof fetch }, {}, []);
+    expect(result).toMatchObject({ draft: DRAFT, model: "claude-other", calls: 2, inputTokens: 1800, outputTokens: 300, usageComplete: true });
+    expect(result).not.toHaveProperty("correction");
+    const [first, second] = fetcher.mock.calls.map((call) => JSON.parse(call[1].body));
+    expect(second).toEqual({ ...first, model: "claude-other" });
+  });
+
+  it("lets a refusal stand where the provider keeps it on every model", async () => {
+    for (const category of ["general_harms", "reasoning_extraction"]) {
+      const fetcher = vi.fn(async () => reply({ type: "message", stop_reason: "refusal", stop_details: { type: "refusal", category },
+        usage: { input_tokens: 900, output_tokens: 0 }, content: [] }));
+      const error = await draftProposal({ ...SETTINGS, modelWhenDeclined: "claude-other", fetcher: fetcher as unknown as typeof fetch }, {}, []).catch((value: unknown) => value);
+      expect((error as ModelError).code).toBe("model_refused");
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("resends only what the provider refused for a moment without billing, soon and once", async () => {
+    const failed = (status: number, errorBody = true, retryAfterSeconds?: number) =>
+      Object.assign(new ModelError("model_unavailable", { status, code: "overloaded_error", errorBody }), { retryAfterSeconds });
+    expect(resendWait(failed(529), 100)).toBe(1000);
+    expect(resendWait(failed(429, true, 7), 100)).toBe(7000);
+    // A long wait, a slow failure (the local API's 300 s), a gateway's page, a timeout and a rejected request are not resent.
+    for (const [error, elapsed] of [[failed(429, true, 60), 100], [failed(529), 31_000], [failed(529, false), 100], [failed(504), 100],
+      [failed(400), 100], [new ModelError("model_unavailable"), 100]] as const) expect(resendWait(error, elapsed)).toBeNull();
+    const pause = vi.fn(async () => {});
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error" } }),
+      { status: 429, headers: { "retry-after": "3" } })).mockResolvedValueOnce(message(JSON.stringify(DRAFT)));
+    expect(await draftProposal({ ...SETTINGS, pause, fetcher: fetcher as unknown as typeof fetch }, {}, [])).toMatchObject({ calls: 1, draft: DRAFT });
+    expect(pause).toHaveBeenCalledWith(3000);
   });
 
   it("repairs unparsable output once", async () => {
@@ -155,21 +197,21 @@ const BASE: Env = {
   OPENAI_API_KEY: "sk-test", OPENAI_MODEL: "gpt-6.1-sol", PRICE_INPUT_USD_PER_MTOK: "2", PRICE_OUTPUT_USD_PER_MTOK: "10",
   PRICE_CACHED_INPUT_USD_PER_MTOK: "0.1", PRICE_CACHE_WRITE_USD_PER_MTOK: "2.5",
 };
-const CLAUDE: Partial<Env> = {
-  ANTHROPIC_API_KEY: "test-only", ANTHROPIC_MODEL: "claude-opus-5-5", ANTHROPIC_PRICE_INPUT_USD_PER_MTOK: "4",
-  ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK: "20", ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK: "0.2", ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK: "5",
-};
+const CLAUDE: Partial<Env> = { ANTHROPIC_API_KEY: "test-only" };
 
 describe("provider configuration and routing", () => {
-  it("accepts only listed Claude models at no less than their tariffs", () => {
-    expect(readConfig({ ...BASE, ...CLAUDE })?.providers.anthropic?.model).toBe("claude-opus-5-5");
-    for (const changed of [{ ANTHROPIC_MODEL: "claude-unknown" }, { ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK: "10" },
-      { ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK: "3" }, { ANTHROPIC_API_KEY: "" }]) {
-      expect(readConfig({ ...BASE, ...CLAUDE, ...changed })?.providers.anthropic).toBeUndefined();
-    }
-    expect(readConfig({ ...BASE, ...CLAUDE, ANTHROPIC_MODEL: "claude-sonnet-5-5", ANTHROPIC_PRICE_INPUT_USD_PER_MTOK: "2",
-      ANTHROPIC_PRICE_OUTPUT_USD_PER_MTOK: "10", ANTHROPIC_PRICE_CACHED_INPUT_USD_PER_MTOK: "0.1",
-      ANTHROPIC_PRICE_CACHE_WRITE_USD_PER_MTOK: "2.5" })?.providers.anthropic?.model).toBe("claude-sonnet-5-5");
+  it("takes the Claude model and its tariff from the code: only the key turns it on", () => {
+    expect(readConfig({ ...BASE, ...CLAUDE })?.providers.anthropic).toEqual({ provider: "anthropic", apiKey: "test-only",
+      model: CURRENT.model, modelWhenDeclined: CLAUDE_WHEN_DECLINED.model, priceIn: CURRENT.input, priceOut: CURRENT.output,
+      priceCachedIn: CURRENT.cachedInput, priceCacheWrite: CURRENT.cacheWrite });
+    expect(readConfig({ ...BASE, ANTHROPIC_API_KEY: "" })?.providers.anthropic).toBeUndefined();
+    // Variables of earlier versions that are still set change nothing.
+    expect(readConfig({ ...BASE, ...CLAUDE, ANTHROPIC_MODEL: "claude-unknown" } as Env)?.providers.anthropic?.model).toBe(CURRENT.model);
+  });
+
+  it("answers a declined request with another model at no higher tariff, which the reservation covers", () => {
+    expect(CLAUDE_WHEN_DECLINED.model).not.toBe(CURRENT.model);
+    for (const rate of ["input", "output", "cachedInput", "cacheWrite"] as const) expect(CLAUDE_WHEN_DECLINED[rate]).toBeLessThanOrEqual(CURRENT[rate]);
   });
 
   it("keeps installed clients' prompt versions on OpenAI and moves redesigned ones to Claude when configured", () => {
@@ -177,7 +219,7 @@ describe("provider configuration and routing", () => {
     CLAUDE_PROMPT_VERSIONS.add(redesigned);
     try {
       const both = readConfig({ ...BASE, ...CLAUDE })!;
-      expect(selectProvider(both, redesigned)?.model).toBe("claude-opus-5-5");
+      expect(selectProvider(both, redesigned)?.model).toBe(CURRENT.model);
       expect(selectProvider(both, "2026-10-09.1")?.model).toBe("gpt-6.1-sol");
       const openaiOnly = readConfig(BASE)!;
       expect(selectProvider(openaiOnly, redesigned)?.model).toBe("gpt-6.1-sol");
@@ -200,7 +242,7 @@ describe("assistant prompt version", () => {
   });
   it("is routed to Claude", () => {
     expect(CLAUDE_PROMPT_VERSIONS.has(ASSISTANT_PROMPT_VERSION)).toBe(true);
-    expect(selectProvider(readConfig({ ...BASE, ...CLAUDE })!, ASSISTANT_PROMPT_VERSION)?.model).toBe("claude-opus-5-5");
+    expect(selectProvider(readConfig({ ...BASE, ...CLAUDE })!, ASSISTANT_PROMPT_VERSION)?.model).toBe(CURRENT.model);
   });
 });
 
@@ -229,7 +271,11 @@ describe("Claude output ceiling", () => {
     expect(selectProvider(config, ASSISTANT_PROMPT_VERSION)?.maxOutputTokens).toBe(16000);
     expect(selectProvider(config, "2026-10-09.1")?.maxOutputTokens).toBe(8000);
     expect(selectProvider(readConfig({ ...BASE, ...CLAUDE })!, ASSISTANT_PROMPT_VERSION)?.maxOutputTokens).toBe(8000);
-    expect(readConfig({ ...BASE, ...CLAUDE, ANTHROPIC_MAX_OUTPUT_TOKENS: "64000" })?.providers.anthropic).toBeUndefined();
+    // A malformed ceiling is ignored: it never moves Claude's requests to another provider.
+    for (const malformed of ["64000", "", "x"]) {
+      expect(selectProvider(readConfig({ ...BASE, ...CLAUDE, ANTHROPIC_MAX_OUTPUT_TOKENS: malformed })!, ASSISTANT_PROMPT_VERSION))
+        .toMatchObject({ provider: "anthropic", maxOutputTokens: 8000 });
+    }
   });
 });
 

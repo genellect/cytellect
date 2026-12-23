@@ -134,7 +134,9 @@ def test_exclusions_adoption_and_field_exclusions_never_confirm_nucleoli():
     rows, table = _table(nucleolar_exclusions=[{"field_id": "f1", "region_id": None, "reason": "out of focus"}])
     assert table.nucleolar_source.field_excluded and {row.nucleoli.reason for row in rows.values()} == {"nucleolar_field_excluded"}
     rows, _ = _table(nucleolar_source={"revision_id": "c", "mask_revision_id": "c", "mask_sha256": "b" * 64, "adopted": False})
-    assert {(row.nucleoli.status, row.nucleoli.reason) for row in rows.values()} == {("missing", "nucleolar_revision_not_adopted")}
+    # Candidate nucleoli have the values they keep when adopted; only the source says they are not adopted (1.1.0).
+    adopted, _ = _table()
+    assert {n: row.nucleoli for n, row in rows.items()} == {n: row.nucleoli for n, row in adopted.items()}
     rows, table = _table(exclusions=[{"field_id": "f1", "region_id": None, "reason": "out of focus"}])
     # The whole-field reason reaches every nucleus row, and exclusion comes before any nucleolar reason.
     assert table.field_excluded and all(
@@ -230,7 +232,12 @@ def test_api_confirms_adopted_nucleoli_and_downloads_the_same_table(tmp_path, mo
     unadopted = _get(client, nucleolar_revision_id="nucleoli")
     assert unadopted.status_code == 200, unadopted.text
     assert not unadopted.json()["nuclear_adopted"]
-    assert {row["nucleoli"]["reason"] for row in unadopted.json()["rows"]} == {"nucleolar_revision_not_adopted"}
+    candidates = unadopted.json()
+    assert candidates["protocol"] == "nucleus-table/1.1.0" and candidates["nucleolar_source"]["adopted"] is False
+    archive = zipfile.ZipFile(io.BytesIO(client.get("/v1/revisions/nuclear/nucleus-table.zip", headers=HEADERS,
+                                                    params={"field_id": "f1", "nucleolar_revision_id": "nucleoli"}).content))
+    saved_rows = list(csv.DictReader(io.StringIO(archive.read("nucleus-table.csv").decode("utf-8-sig"))))
+    assert {row["nucleolar_adopted"].lower() for row in saved_rows} == {"false"}
 
     selection = client.get("/v1/workspaces/w/selection", headers=HEADERS).json()
     entries = [{**entry, "target_revisions": {"nuclei": "nuclear", "nucleoli": "nucleoli"}} if entry["field_id"] == "f1" else entry
@@ -239,6 +246,8 @@ def test_api_confirms_adopted_nucleoli_and_downloads_the_same_table(tmp_path, mo
     assert adopted.status_code == 200, adopted.text
     table = _get(client, nucleolar_revision_id="nucleoli").json()
     assert table["nuclear_adopted"] and table["nucleolar_source"]["adopted"] and table["nuclear_channel_id"] == "dna"
+    # Adopting changes no value of any nucleus: the candidates showed what is now confirmed.
+    assert candidates["rows"] == table["rows"] and any(row["nucleoli"]["status"] == "measured" for row in table["rows"])
     saved = read_json(store.safe_path("results", "nuclear", "measurements.json"))["field_tables"]["f1"]["rows"]
     rows = {row["nucleus_id"]: row for row in table["rows"]}
     first = rows[7]

@@ -25,6 +25,11 @@ export const CONCLUSION_PROMPT_VERSION = "2026-12-18.1";
  * declarations (independent runs, comparable acquisition) belong to the workspace's confirmation, and the model never
  * asks about them. Same schema and context (1.3.0) as CONCLUSION_PROMPT_VERSION, whose text installed clients keep. */
 export const CONFIRMATION_PROMPT_VERSION = "2026-12-20.1";
+/** The conclusion-first prompt for a workspace without confirmations (genellect/cytellect#337): what the screen settles by
+ * itself (the nuclear stain by its name, runs and groups by folder, pixel size and acquisition settings from the files)
+ * and the one question it asks beside the p value, none of which the model asks about. Same schema and context (1.3.0);
+ * installed clients keep the text of CONFIRMATION_PROMPT_VERSION. */
+export const RECORDS_PROMPT_VERSION = "2026-12-22.1";
 export const NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION = "2026-10-08.5";
 export const PARENT_PREVIOUS_PROMPT_VERSION = "2026-10-08.4";
 export const CELLPOSE_PREVIOUS_PROMPT_VERSION = "2026-10-08.3";
@@ -132,6 +137,14 @@ export const CONFIRMATION_INSTRUCTION = `Control group and declarations:
 - The control group and the two declarations, that the runs were done independently (各実験回は独立に行った) and that acquisition and pixel conditions can be compared between the groups (群の間で撮影・画素条件を比べられる), are set by the researcher in the workspace's confirmation. No proposal field holds them, and the context does not say whether they are set yet.
 - Never ask about them, whether or not they are already set: not in choices (no question or option about which group is the control, whether the runs are independent or whether the acquisition is comparable), and not in answer, rationale or missing_information. A run request stays a run proposal without them. When the researcher's message itself asks about them, say in answer that the workspace's confirmation sets them.`;
 
+/** The sentence of CONCLUSION_INSTRUCTION that describes the confirmation, replaced in RECORDS_PROMPT_VERSION. */
+export const CONFIRMING_SENTENCE = CONCLUSION_INSTRUCTION.slice(CONCLUSION_INSTRUCTION.indexOf("- Before a run, the workspace asks"));
+export const RECORDS_SENTENCE = `- The workspace asks the researcher to confirm nothing before a run. A nuclear stain that you propose (role nuclear in channels, for example a channel recorded as Hoechst) is saved when the researcher applies or runs the proposal; runs and groups follow the folder names. These never turn a run request into a question: return the run proposal, and ask in choices only what neither the images nor the records settle.`;
+/** What RECORDS_PROMPT_VERSION adds after the conclusion instruction (#337), in place of CONFIRMATION_INSTRUCTION. */
+export const RECORDS_INSTRUCTION = `Control group, acquisition and runs:
+- The workspace reads the pixel size, the acquisition settings and the acquisition dates from the image files and compares them itself. The researcher names the control group beside the images, and chooses in 統計 how the cells of the runs were prepared (別々に用意した, 同じ細胞を分けた, 分からない); only the p value depends on that choice. No proposal field holds any of these, and the context does not say whether they are set yet.
+- Never ask about them, whether or not they are already set: not in choices (no question or option about which group is the control, how the runs were prepared, or whether the acquisition or the pixel size is the same), and not in answer, rationale or missing_information. Never tell the researcher to confirm or declare them. A run request stays a run proposal without them. When the researcher's message itself asks about them, say in answer where they are: the control beside the images, the preparation of the runs in 統計, the recorded pixel size and settings below the images.`;
+
 /** The nucleolar-marker rule of the intent and conclusion versions (#314). */
 const NPM1_RULE = "Use a recorded UBF/FBL/fibrillarin marker, or a recorded NPM1 (nucleophosmin) marker, only when the instruction or saved definition selects that marker. NPM1 marks the granular component and can leave nucleoli under stress, so the rationale says that NPM1-defined nucleoli follow NPM1.";
 /** Added after NPM1_RULE in the conclusion version only: a recorded NPM1 channel alone is not the researcher's choice,
@@ -147,8 +160,12 @@ export interface ModelSettings {
   maxOutputTokens: number;
   reasoningEffort?: ReasoningEffort;
   fetcher?: typeof fetch;
-  /** Rechecked before initial and repair calls; already sent requests cannot be recalled. */
+  /** Rechecked before every call; already sent requests cannot be recalled. */
   beforeCall?: () => Promise<void>;
+  /** Claude only: the model that answers in the second call when the first one's safety classifiers decline. */
+  modelWhenDeclined?: string;
+  /** Waits before the one free resend (tests pass a stub). */
+  pause?: (milliseconds: number) => Promise<void>;
   /** Claude only: force this schema as the answer's format with structured outputs instead of describing the
    * payload's schema in the system prompt (anthropic.ts). Set by result discussions (2026-12-19); OpenAI requests
    * already carry a strict json_schema format and do not read it. */
@@ -174,6 +191,8 @@ const OUTPUT_FAILURES = new Set<string>(["unreadable_body", "no_text", "not_json
  * whose counts are then `correctionAfter`) or the first one was kept (`kept_first`). */
 export interface CallResult extends ModelResult {
   calls: number;
+  /** The model whose draft this is: the configured one, or `modelWhenDeclined`. */
+  model: string;
   /** Set only where the format is forced on Claude: `forced`, or `described_fallback` when the provider rejected the
    * forced request with HTTP 400 and the format was described from then on. */
   answerFormat?: AnswerFormat;
@@ -260,7 +279,7 @@ export function choiceFormCounts(value: unknown): Record<string, number> {
 /** The form check of a proposal prompt version: the choices' limits for the versions whose schema has `choices`
  * (contract.intent_draft_schema: the intent, conclusion and confirmation versions), none for the others. */
 export function proposalFormCheck(version: string): FormCheck | undefined {
-  return version === INTENT_PROMPT_VERSION || version === CONCLUSION_PROMPT_VERSION || version === CONFIRMATION_PROMPT_VERSION
+  return version === INTENT_PROMPT_VERSION || version === CONCLUSION_PROMPT_VERSION || version === CONFIRMATION_PROMPT_VERSION || version === RECORDS_PROMPT_VERSION
     ? { issue: choiceFormIssue, counts: choiceFormCounts } : undefined;
 }
 
@@ -295,6 +314,10 @@ export class ModelError extends Error {
   /** Set when a later call of the same request failed: the calls that completed before it, with their summed usage
    * (null when a completed call did not report usage). The relay never settles a failed request below their cost. */
   completed?: { calls: number; usage: ObservedUsage | null };
+  /** For a validatedDraft: the model that wrote it. */
+  model?: string;
+  /** Seconds the provider asked to wait (`retry-after`), when it gave a whole number. */
+  retryAfterSeconds?: number;
   /** For model_output_invalid: why the last answer was unusable, and how many calls were made. */
   readonly outputFailure?: OutputFailure;
   readonly modelCalls?: 1 | 2;
@@ -318,7 +341,7 @@ export class ModelError extends Error {
   }
 }
 
-/** Never retain provider messages, parameter names, headers or arbitrary error codes. */
+/** Never retain provider messages, parameter names, arbitrary error codes, or headers other than the wait asked for. */
 async function providerFailure(response: Response): Promise<ModelError> {
   let code: unknown;
   let errorBody = false;
@@ -332,7 +355,24 @@ async function providerFailure(response: Response): Promise<ModelError> {
     const candidate = error?.code;
     code = typeof candidate === "string" && PROVIDER_ERROR_CODES.has(candidate) ? candidate : error?.type;
   } catch { /* HTTP status remains useful for malformed, oversized or interrupted errors. */ }
-  return new ModelError("model_unavailable", { status: response.status, code, errorBody });
+  const failure = new ModelError("model_unavailable", { status: response.status, code, errorBody });
+  const wait = response.headers.get("retry-after");
+  if (wait !== null && /^\d{1,6}$/.test(wait)) failure.retryAfterSeconds = Number(wait);
+  return failure;
+}
+
+/** Congestion or a momentary failure the provider reported in its own error object, before generating: not billed. */
+const MOMENTARY = new Set([429, 500, 503, 529]);
+/** At most this long a wait, and only after a failure that came this fast: with it, the two calls of 120 s still end
+ * within the local API's 300 s. */
+const RESEND = { waitSeconds: 10, failedWithinSeconds: 30 } as const;
+const pauseFor = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+
+/** How long to wait before resending a call that failed after `elapsed` ms, or null when it is not resent. */
+export function resendWait(error: unknown, elapsed: number): number | null {
+  if (!(error instanceof ModelError) || !error.providerErrorBody || !MOMENTARY.has(error.providerHttpStatus ?? 0)) return null;
+  const wait = error.retryAfterSeconds ?? 1;
+  return elapsed <= RESEND.failedWithinSeconds * 1000 && wait <= RESEND.waitSeconds ? wait * 1000 : null;
 }
 
 function userContent(context: unknown, previews: Preview[], repair?: string) {
@@ -361,7 +401,7 @@ function outputText(body: { output?: { type: string; content?: { type: string; t
 /** Closed structural validation; the local API additionally checks scientific semantics. */
 export function hasDraftShape(value: unknown, requestedVersion?: string): boolean {
   if (requestedVersion === INTENT_PROMPT_VERSION || requestedVersion === CONCLUSION_PROMPT_VERSION
-    || requestedVersion === CONFIRMATION_PROMPT_VERSION) return matchesSchema(value, contract.intent_draft_schema);
+    || requestedVersion === CONFIRMATION_PROMPT_VERSION || requestedVersion === RECORDS_PROMPT_VERSION) return matchesSchema(value, contract.intent_draft_schema);
   if (requestedVersion === FIGURE_PROMPT_VERSION) return matchesSchema(value, contract.figure_draft_schema);
   const promptVersion = requestedVersion === ASSISTANT_PROMPT_VERSION ? PROMPT_VERSION : requestedVersion;
   const compatible = value && typeof value === "object" && !Array.isArray(value)
@@ -437,7 +477,8 @@ function schemaForClient(schema: unknown, version: string): unknown {
 export function requestPayload(settings: ModelSettings, context: unknown, previews: Preview[], repair?: string) {
   const requested = settings.promptVersion ?? PROMPT_VERSION;
   const confirmation = requested === CONFIRMATION_PROMPT_VERSION;
-  const conclusion = requested === CONCLUSION_PROMPT_VERSION || confirmation;
+  const records = requested === RECORDS_PROMPT_VERSION;
+  const conclusion = requested === CONCLUSION_PROMPT_VERSION || confirmation || records;
   const intent = requested === INTENT_PROMPT_VERSION || conclusion;
   const figure = requested === FIGURE_PROMPT_VERSION || intent;
   const assistant = requested === ASSISTANT_PROMPT_VERSION || figure;
@@ -490,6 +531,7 @@ export function requestPayload(settings: ModelSettings, context: unknown, previe
   if (conclusion) prompt = prompt.replace(NPM1_RULE, `${NPM1_RULE} ${NPM1_DEFAULT_RULE}`);
   // Only the confirmation version: the conclusion version's text stays as installed clients have it.
   if (confirmation) prompt += "\n" + CONFIRMATION_INSTRUCTION;
+  if (records) prompt = prompt.replace(CONFIRMING_SENTENCE, RECORDS_SENTENCE) + "\n" + RECORDS_INSTRUCTION;
   const schema = intent ? contract.intent_draft_schema : figure ? contract.figure_draft_schema : current ? contract.draft_schema : processing ? contract.processing_draft_schema : contract.legacy_draft_schema;
   return {
     model: settings.model, store: false, service_tier: "default",
@@ -524,6 +566,9 @@ export async function draftProposal(settings: ModelSettings, context: unknown, p
  * `form`, when given, names what a valid draft misses of the requested form (counts, lengths); such a draft is asked
  * to be corrected once, and when the correction fails or is still off, the draft received is returned as it is: the
  * form is asked for, never a reason to refuse an answer (result discussions, plan B9; the choices of a proposal).
+ * On Claude, the second call answers with `modelWhenDeclined` instead when the first was declined, and a call the
+ * provider refused before generating, for congestion or a momentary failure, is sent once more. Neither adds a call that
+ * can be billed: at most two, as reserved.
  * The result says why a correction was asked and whether its answer was returned; a model_output_invalid error says why
  * the last answer was unusable. Both are codes and counts only, for the response's diagnostic headers. */
 export async function structuredCall(settings: ModelSettings, payload: (repair?: string) => unknown, ceiling: number,
@@ -547,26 +592,43 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
   let forced = anthropic ? settings.forcedFormat : undefined;
   let answerFormat: AnswerFormat | undefined = forced ? "forced" : undefined;
   const withFormat = (result: CallResult): CallResult => answerFormat ? { ...result, answerFormat } : result;
+  let model = settings.model;
+  let resent = false;
+  const send = async () => {
+    await settings.beforeCall?.();
+    return anthropic
+      ? anthropicReply(fetcher, settings.apiKey, { ...payload(repair) as ResponsesPayload, model }, forced)
+      : openaiReply(fetcher, settings.apiKey, payload(repair));
+  };
+  /** One call; on Claude, sent once more per request when the provider refused it for a moment and billed nothing. */
+  const deliver = async () => {
+    const started = Date.now();
+    try {
+      return await send();
+    } catch (error) {
+      const wait = anthropic && !resent ? resendWait(error, Date.now() - started) : null;
+      if (wait === null) throw error;
+      resent = true;
+      await (settings.pause ?? pauseFor)(wait);
+      return send();
+    }
+  };
   // A valid draft that missed the form, kept while its correction is asked for.
   let received: unknown;
-  const kept = (): CallResult => withFormat({ draft: received, inputTokens, outputTokens, cachedInputTokens, usageComplete,
+  const kept = (): CallResult => withFormat({ draft: received, model, inputTokens, outputTokens, cachedInputTokens, usageComplete,
     calls: 2, correction, correctionResult: "kept_first", ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) });
   for (let call = 1; call <= 2; call += 1) {
     let reply: Reply;
     try {
-      await settings.beforeCall?.();
       try {
-        reply = anthropic
-          ? await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload, forced)
-          : await openaiReply(fetcher, settings.apiKey, payload(repair));
+        reply = await deliver();
       } catch (error) {
         // A forced format the provider rejects before generating (HTTP 400: an unsupported model or schema) would fail
         // every request: the same call is sent once more with the format described, as for proposals. No usage.
         if (!(forced && error instanceof ModelError && error.code === "model_unavailable" && error.providerHttpStatus === 400)) throw error;
         forced = undefined;
         answerFormat = "described_fallback";
-        await settings.beforeCall?.();
-        reply = await anthropicReply(fetcher, settings.apiKey, payload(repair) as ResponsesPayload, undefined);
+        reply = await deliver();
       }
     } catch (error) {
       // The operator's hold stops the request whatever was received; any other failure of a form correction
@@ -601,15 +663,27 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
         if (reply.status === "completed") {
           try { const value = JSON.parse(reply.text()); if (valid(value)) usable = value; } catch { /* Invalid/refused output stays rejected. */ }
         }
-        throw new ModelError("model_usage_exceeded", undefined, { inputTokens, outputTokens, cachedInputTokens, calls: call,
+        const exceeded = new ModelError("model_usage_exceeded", undefined, { inputTokens, outputTokens, cachedInputTokens, calls: call,
           ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) }, usable);
+        exceeded.model = model;
+        throw exceeded;
       }
     }
     // An incomplete answer can consume its entire reasoning budget without JSON.
     // Repeating the same budget cannot fix it: return a classified error, no hidden retry.
     if (reply.status !== "completed" && received !== undefined) return kept();
     if (reply.status === "incomplete") throw new ModelError("model_output_incomplete");
-    if (reply.status === "refused") throw new ModelError("model_refused");
+    if (reply.status === "refused") {
+      if (reply.stands || call === 2 || !settings.modelWhenDeclined) throw new ModelError("model_refused");
+      model = settings.modelWhenDeclined;
+      continue;
+    }
+    if (reply.status === "schema_failed") {
+      // The forced format did not hold: the text can be cut off, so it is not read.
+      unusable("schema", call);
+      repair = "output did not satisfy the registered schema";
+      continue;
+    }
     if (reply.status !== "completed") throw new ModelError("model_unavailable");
     let draft: unknown;
     try {
@@ -625,7 +699,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
       const missed = form ? form.issue(draft) : null;
       if (call === 2 || !missed) {
         // The corrected answer is returned whatever its form; whether it has the form is reported, not enforced.
-        const result: CallResult = withFormat({ draft, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call,
+        const result: CallResult = withFormat({ draft, model, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call,
           ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) });
         if (correction === undefined) return result;
         return { ...result, correction, ...(missed
@@ -645,7 +719,10 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
 }
 
 interface Reply {
-  status: "completed" | "incomplete" | "refused" | "other";
+  /** `schema_failed`: Claude's structured outputs could not make the answer match the schema. */
+  status: "completed" | "incomplete" | "refused" | "schema_failed" | "other";
+  /** The refusal is final: another model is not asked. */
+  stands?: boolean;
   /** `written`: cache writes, when the provider reports them separately. */
   usage: { input: number; output: number; cached: number; written?: number } | null;
   /** The answer's JSON text; throws ModelError("model_refused") or a parse error. */
@@ -687,6 +764,9 @@ async function openaiReply(fetcher: typeof fetch, apiKey: string, payload: unkno
   return { status, usage, text: () => outputText(body) };
 }
 
+/** Refusal categories Anthropic keeps on every fallback model (its refusals and fallback guide). */
+const REFUSALS_THAT_STAND = new Set(["general_harms", "reasoning_extraction"]);
+
 async function anthropicReply(fetcher: typeof fetch, apiKey: string, payload: ResponsesPayload,
   forcedFormat: ForcedFormat | undefined): Promise<Reply> {
   let response: Response;
@@ -705,8 +785,8 @@ async function anthropicReply(fetcher: typeof fetch, apiKey: string, payload: Re
       : new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: "unreadable_body" });
   }
   const status = body.stop_reason === "end_turn" ? "completed" : body.stop_reason === "max_tokens" ? "incomplete"
-    : body.stop_reason === "refusal" ? "refused" : "other";
-  return { status, usage: normalizedUsage(body.usage), text: () => {
+    : body.stop_reason === "refusal" ? "refused" : body.stop_reason === "schema_enforcement_failed" ? "schema_failed" : "other";
+  return { status, stands: REFUSALS_THAT_STAND.has(body.stop_details?.category ?? ""), usage: normalizedUsage(body.usage, status === "refused"), text: () => {
     try { return answerJson(messagesText(body)); } catch {
       throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure: "no_text" });
     }

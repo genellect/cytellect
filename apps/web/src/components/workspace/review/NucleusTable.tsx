@@ -23,7 +23,7 @@ export function NucleusTable({table,channels,gate,request,candidates,selected,on
     <div className={styles.ledgerRow}><details className={styles.ledger}><summary aria-live="polite" title={view.ledger}>{view.ledger}</summary><p>{view.ledger}</p></details>
       {onSave&&<button type="button" className={styles.save} disabled={!!saving} onClick={()=>void save()} title="核ごとの表（CSV）、列の単位と定義（CSV）、元の値（JSON）を ZIP で保存">{saving||"CSV を保存"}</button>}{aside}</div>
     {saveError&&<p role="alert">保存できませんでした（{saveError}）。</p>}
-    <table aria-label="核ごとの表"><thead><tr>{view.columns.map(column=><th key={column.key} title={column.requested?`頼んだ指標${column.title?`：${column.title}`:""}`:column.title} className={column.requested?styles.requested:undefined}>{column.label}</th>)}</tr></thead>
+    <table aria-label="核ごとの表" className={styles.cells}><thead><tr>{view.columns.map(column=><th key={column.key} title={column.requested?`頼んだ指標${column.title?`：${column.title}`:""}`:column.title} className={column.requested?styles.requested:undefined}>{column.label}</th>)}</tr></thead>
       <tbody ref={body}>{view.rows.map(row=><tr key={row.id} aria-selected={row.id===selected} data-excluded={row.excluded||undefined} data-gate={row.status}>
         <td><button onClick={()=>onSelect(row.id)}>{row.id}</button></td>
         {row.cells.map((cell,i)=><td key={view.columns[i+1].key} title={cell.title} className={view.columns[i+1].requested?styles.requested:undefined}>{cell.text}</td>)}
@@ -74,7 +74,7 @@ export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolar
   /** Whether the revisions are adopted (nucleusTableKey). */adoption?:string;
   /** The requested measure of each candidate nucleus (nucleusTableView). */candidates?:ReadonlyMap<number,{value:number|null;text:string}>;
   channels:NucleusTableChannel[];gate?:NucleusTableGate;request?:RequestedMetric|null;selected?:number;onSelect:(n:number)=>void;aside?:ReactNode}){
-  const [state,setState]=useState<{key:string;table?:NucleusTableData;error?:string}>({key:""});
+  const [state,setState]=useState<{key:string;exclusion?:string|null;table?:NucleusTableData;error?:string}>({key:""});
   const key=nucleusTableKey(field,nuclearRevision,nucleolarRevision,exclusion,adoption);
   // The loader may be a new function on every render; only what the table depends on decides a new request.
   const loader=useRef(load);
@@ -82,12 +82,14 @@ export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolar
   useEffect(()=>{
     if(!nuclearRevision)return;
     let current=true;
-    readTable(loader.current,key,field,nuclearRevision,nucleolarRevision).then(table=>{if(current)setState({key,table});},
+    readTable(loader.current,key,field,nuclearRevision,nucleolarRevision).then(table=>{if(current)setState({key,exclusion,table});},
       error=>{if(current)setState({key,error:error instanceof Error?error.message:String(error)});});
     return()=>{current=false;};
-  },[key,field,nuclearRevision,nucleolarRevision]);
+  },[key,field,nuclearRevision,nucleolarRevision,exclusion]);
   if(!nuclearRevision)return <p>核ごとの表には、核の検出と採用が必要です。</p>;
-  if(state.key!==key)return <p>核ごとの表を読み込み中…</p>;
+  // The rows of the same nuclei stay while their nucleoli (or their adoption) are read into the table.
+  const sameNuclei=state.table?.field_id===field&&state.table.nuclear_revision_id===nuclearRevision&&(state.exclusion||null)===(exclusion||null);
+  if(state.key!==key&&!sameNuclei)return <p>核ごとの表を読み込み中…</p>;
   if(state.error)return <p role="alert">核ごとの表を読み込めませんでした（{state.error}）。</p>;
   return <NucleusTable table={state.table!} channels={channels} gate={gate} request={request} candidates={candidates} aside={aside} selected={selected} onSelect={onSelect}
     onSave={save?()=>save(nuclearRevision,field,nucleolarRevision):undefined}/>;
@@ -100,4 +102,6 @@ export interface NucleusTableSource {
   field:string;caption:string;nuclearRevision:string;nucleolarRevision?:string;exclusion?:string|null;adoption?:string;channels:NucleusTableChannel[];
   /** The requested measure of each candidate nucleus (nucleusTableView). */candidates?:ReadonlyMap<number,{value:number|null;text:string}>;
   /** The measure asked for (#317 B6): its column comes first. */request?:RequestedMetric|null;
+  /** The nucleus chosen while the image shows its nucleoli, whose numbers are not the nuclei's (U19). */
+  selection?:{selected:(fieldId:string)=>number|undefined;select:(fieldId:string,nucleus:number|undefined)=>void};
 }

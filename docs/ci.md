@@ -1,38 +1,50 @@
 # CI の構成
 
-`main` は公開サイトに自動でデプロイされる。そのため CI は、`main` を常に検証済みに保ちながら、PR の待ちを短くするように組む。
+CI は、PR の待ちを短くすることを優先して組む。PR では Linux の検査だけを実行し、Windows と統合試験は `main` で実行する。`main` は公開サイトに自動でデプロイされ、Windows 版は `main` のすべてのジョブが成功したコミットだけを配布する（2026-12-23、オーナーの判断）。
 
 | 段階 | 実行するジョブ | 役割 |
 |---|---|---|
-| PR | 変更したファイルに関係するジョブ（統合試験を除く） | マージの条件。最新の `main` を取り込んだ head で成功してからマージする |
-| `main` | すべてのジョブ（統合試験を含む） | 配布の根拠。失敗したら次の PR より先に直す |
+| PR | 変更したファイルに関係する Linux のジョブ（統合試験を除く） | マージの条件。PR の head で成功してからマージする |
+| `main` | すべてのジョブ（Windows と統合試験を含む） | 配布の根拠。失敗したら次の PR より先に直す |
 
 `main` の実行は、後のマージで取り消さない。実行ごとに別の concurrency group にするため、次のマージの実行が待っている実行を置き換えることもなく、複数の実行が並行して走る。こうして `main` のどのコミットにも完全な結果が残り、マージが続いても、CI が通った前のコミットを配布できる（[配布の条件](#配布の条件)）。PR と、`main` 以外のブランチでの手動実行は、同じ PR・ブランチの新しい実行が古い実行を取り消す。
 
-手元では `python3 scripts/dev.py check` で、PR の `python` と `web` のジョブと同じ検査を実行できる（[CONTRIBUTING](../CONTRIBUTING.md)）。マージの手順は[チーム開発ルール](team-development.md)の「開発の流れ」にある。
+マージの前に `main` を取り込むのは、競合したときだけにする。取り込むと CI をはじめからやり直すため（2026-12-22 までの 50 件のマージのうち 16 件は、最後のコミットが取り込みだった）。PR の CI は、実行を始めた時点の `main` と合成した内容を検査する。検査していないのは、そのあとに `main` に入った変更との組み合わせだけで、`main` の実行が確かめる。公開サイトは `main` の CI を待たずに更新されるので、この組み合わせの不具合が先に公開サイトに出ることがある。ブランチ保護の設定は、オーナーが[取り込み必須を外す手順](branch-protection.md)で合わせる。
+
+Windows に関わる変更をマージの前に確かめたいときは、そのブランチで手動実行する（必須ではない）。`Verify` はすべてのジョブを、`Verify Windows Store package` は MSIX の受入を実行する。
+
+```bash
+gh workflow run ci.yml --ref <ブランチ>
+gh workflow run windows-msix.yml --ref <ブランチ>
+```
+
+手元では `python3 scripts/dev.py check` で、PR の `python` と `web` の検査を実行できる（[CONTRIBUTING](../CONTRIBUTING.md)）。マージの手順は[チーム開発ルール](team-development.md)の「開発の流れ」にある。
 
 ## ジョブ
 
 | ジョブ | 確かめること | PR で実行する条件 |
 |---|---|---|
-| `python` | Linux でのテスト一式、lint と型、依存の監査、悪性パッケージの照合、待機期間の例外の照合、シークレット走査 | 常に（テスト一式は Python に関わる変更のとき） |
+| `python-tests` | Linux でのテスト一式。2 つのランナーに分けて並列に実行する | Python に関わる変更 |
+| `python-checks` | lint と型、公開ツリーと文書、待機期間の例外の照合、依存の監査 | 常に（lint・型・依存の監査は Python に関わる変更のとき） |
+| `security-scans` | シークレット走査、悪性パッケージの照合 | 常に |
+| `python` | 上の 3 つがすべて成功したことと、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
 | `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界 | Web・API に関わる変更 |
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
-| `local-windows` | Windows のセットアップとランチャー | Windows 版に関わる変更 |
-| `windows-tests` → `python-windows-314` | Windows・Python 3.14 でのテスト一式を 4 つに分けて並列に実行し、1 回の完全な実行として照合する | Windows 版に関わる変更 |
+| `local-windows` | Windows のセットアップとランチャー | `main` と手動実行だけ |
+| `windows-tests` → `python-windows-314` | Windows・Python 3.14 でのテスト一式を 4 つに分けて並列に実行し、1 回の完全な実行として照合する | `main` と手動実行だけ |
 | `fiji-browser` | 実際の Fiji と ImageJ との照合、本番のコンテナ、ローカル版の配信 | `main` だけ |
 | `browser-e2e` | 実際の API・worker・Fiji と画面の E2E（`pnpm test:e2e`）。失敗したテストだけ Playwright のトレースを成果物 `browser-e2e-failures` に 7 日残す | 画面・API・解析に関わる変更（`fiji` の区分） |
 | `cellpose-gpu-image` | GPU 推論のイメージが CPU 版と同じラベルを返すこと | `main` だけ |
 | `windows-installed` | 配布 ZIP の新規導入と、前の版からの更新 | `main` と手動実行だけ |
-| `windows-installer` | インストーラーの新規導入（ネットワークなし）、再実行、中断からの再開、アンインストール、0.1.0-local.20 からの更新、アプリ内の更新と失敗時の復帰（`packaging/windows/smoke.ps1`） | `main` と手動実行だけ |
+| `windows-installer` | インストーラーの新規導入（ネットワークなし）、再実行、中断からの再開、アンインストール、0.1.0-local.20 からの更新、アプリ内の更新と失敗時の復帰（`packaging/windows/smoke.ps1`）。セットアップが途中で失敗したときは、止まった段階と固定のコード、時間を出す（インストール先の `logs/setup-latest.json` から。パスや本文は出さない） | `main` と手動実行だけ |
 | `windows-sac-audit` | Smart App Control（SAC）が止めるはずのファイルの一覧（監査だけ。[下記](#smart-app-control-の監査)） | `main` と手動実行だけ。配布の条件ではない |
-| `windows-msix` | 現行の Windows ZIP から作った MSIX を開発用の署名で入れ、公開実画像の解析・保存・削除・再導入を確認する。[MSIX の受入](windows-msix.md#受入) | 関連ファイルの PR（LP だけ・文書だけの変更を除く。`scripts/ci_changes.py` で選ぶ）、関連ファイルを変えた `main` への push、手動実行 |
+| `windows-msix` | 現行の Windows ZIP から作った MSIX を開発用の署名で入れ、公開実画像の解析・保存・削除・再導入を確認する。[MSIX の受入](windows-msix.md#受入) | 関連ファイルを変えた `main` への push と、手動実行だけ |
 | `CodeQL`（`codeql.yml`） | GitHub Actions、JavaScript・TypeScript、Python の静的解析。結果は Security タブの Code scanning に出る。週 1 回の定期実行もある | 常に |
-| `Dependency scan`（`dependency-scan.yml`） | `main` のロックファイルの依存パッケージを、OSV の悪性パッケージの記録と照合する（`scripts/scan_dependencies.py`）。入れたあとに悪性と報告された版を見つけるため、週 1 回実行する。PR と `main` への push では、同じ照合を `python` ジョブが行う。同じ実行で、外す日を過ぎた待機期間の例外があれば失敗する | PR では実行しない（定期実行と手動実行だけ） |
+| `Dependency scan`（`dependency-scan.yml`） | `main` のロックファイルの依存パッケージを、OSV の悪性パッケージの記録と照合する（`scripts/scan_dependencies.py`）。入れたあとに悪性と報告された版を見つけるため、週 1 回実行する。PR と `main` への push では、同じ照合を `security-scans` ジョブが行う。同じ実行で、外す日を過ぎた待機期間の例外があれば失敗する | PR では実行しない（定期実行と手動実行だけ） |
 
 ジョブは並行して走り、PR の待ちは最も長いジョブで決まる。Windows のテスト一式は 1 つのジョブで約 34 分かかっていたため、テストのモジュール単位で 4 つに分けた。分けた結果は `scripts/merge_test_shards.py` が、同じ収集のすべての分割がそろい、合わせて全テストになることを確かめてから 1 回の実行にまとめ、科学的な回帰試験のレシートを作る（[独立した確認](scientific-review.md)）。分け方は、モジュールごとの所要時間の記録（`tests/shard_weights.json`）で均す。記録にない新しいモジュールは、1 テストあたりの平均で見積もる。偏りが出たら、`scripts/merge_test_shards.py weights` で記録を作り直す。今の記録は、2026-11-20 に Linux の開発環境で 4 つの分割を同時に実行して測った（196 モジュール）。それまでの記録は 166 モジュール分で、Windows の分割のジョブの所要が 7〜18 分に偏っていた。
 
-Linux の `python` ジョブは、同じ分割を 1 つのランナーの中で並列に実行する（`scripts/run_test_shards.py`、CPU の数、最大 4）。分割ごとに一時ディレクトリと作業データの場所を分け、結果は同じ `merge` で 1 回の実行にまとめる。ジョブの名前と必須チェックは変わらない。`dev.py check python` も同じコマンドを使う。
+Linux の `python-tests` は、同じ分割を 8 つにし、2 つのランナーで 4 つずつ並列に実行する（`scripts/run_test_shards.py --part`）。分割ごとに一時ディレクトリと作業データの場所を分け、`python` ジョブが同じ `merge` で 1 回の実行にまとめる。以前は 1 つの `python` ジョブが、テスト一式（約 11 分）のあとにシークレット走査（約 4 分）などを順に実行し、約 18 分かかっていた。ブランチ保護は、飛ばしたジョブや取り消したジョブを成功と見なすことがあるため、`python` は必ず実行し、3 つの結果を確かめて成否を決める。`dev.py check python` は、同じスクリプトで CPU の数（最大 4）に分けて実行する。
 
 ## ジョブの選び方
 
@@ -44,9 +56,9 @@ PR では、`scripts/ci_changes.py` が、`main` との差分のファイルか�
 - UI の書体（`apps/web/public/fonts`）は `lp` だけを選ぶ。書体が UI の文字をすべて含むことの試験（`tests/test_web_font_subset.py`）と、Windows 版の配布物の境界の試験は、`python` のテスト一式を選ばない PR でも常に実行する。
 - 公開ファイルの登録簿（`fixtures/public/allowlist.json`）の変更は、変わった項目のパスが選ぶジョブを選ぶ。文書の画像の登録は何も選ばず、書体の登録は `lp` だけを選ぶ。それ以外の公開ファイル（公開デモの場面、サンプル、試験の画像など）は Python の試験も読むため、`python` も選ぶ。
 - シークレット走査と悪性パッケージの照合のツールの固定、確認済みの値（`scripts/security-tools.lock.json`）は、走査・照合とその試験がどの変更でも実行されるため、ほかのジョブを選ばない。
-- `windows-msix`（`windows-msix.yml`）も同じ選び方を使い、LP だけ・文書だけの PR では実行しない。LP は MSIX の解析の流れに含まれず、LP のビルドは `lp` が確かめる。MSIX の作成と導入は、関連ファイルを変えた `main` への push で必ず確かめる。
+- Windows の区分（`windows`）は、`main` と手動実行で動くジョブを選ぶ。PR では選んでも Windows のジョブを実行しない。`windows-msix`（`windows-msix.yml`）は、関連ファイルを変えた `main` への push で必ず実行する。
 - 読み込みの関係は、PR の head のファイル（CI の checkout は `main` との合成なので、その中身ではない）から作る。ES の `import`・`export ... from` だけを読むため、`apps/web/src` を `require()`、テンプレートの `import()`、CSS の `@import`、`.js` の指定、設定ファイルから読み込むと、`tests/test_ci_changes.py` が失敗する。
-- workflow、lockfile、パッケージの定義、規則にないパスでは、すべてのジョブを実行する。トップレベルのディレクトリを追加するときは、規則と試験も更新する。
+- workflow、lockfile、パッケージの定義、規則にないパスでは、すべての区分を選ぶ（PR では、`main` だけのジョブを除く）。トップレベルのディレクトリを追加するときは、規則と試験も更新する。
 
 公開ツリー・文書のリンク・シークレット走査・悪性パッケージの照合は、どの変更でも実行する。公開ツリーの検査（`scripts/check_public_tree.py`）は、公開デモのファイル（`apps/web/public/showcase` の追跡ファイル）の合計が 1,300 MiB（1,300 × 1024 × 1024 バイト、DM-10）以下であることも確かめる。実行しなかったジョブは、ブランチ保護には成功として報告される。
 
@@ -61,7 +73,7 @@ PR では、`scripts/ci_changes.py` が、`main` との差分のファイルか�
 
 ## 外部からの取得
 
-Fiji を使う Linux のジョブ（`fiji-browser`、`browser-e2e`）は、固定した Fiji の配布物とプラグインを、`scripts/fiji_setup.py --cache-dir` で GitHub Actions のキャッシュに残し、次の実行で使い回す。キャッシュは Fiji の準備の直後に、準備でファイルを加えたり差し替えたりしたときだけ保存するので、後の工程が失敗しても次の実行で使え、欠けたファイルや捨てたファイルも次から使える。キャッシュは上書きできないため、保存のたびに実行ごとのキーを付け、最新のものを戻す。キーの先頭は `engines/fiji/runtime.lock.json` のハッシュで、固定の一覧を変えると取り直す。使い回すときも、ファイルごとに固定の SHA-256 と照合し、合わないものは捨てて取り直す。公開ホスト（Maven Central など）は CI のランナーに 429 や一時的な 404 を返すことがあり、毎回取りに行くと、変更と関係なく `main` が失敗していた。キャッシュが効くのは一度取得に成功したあとだけで、固定の一覧を変えた直後や、キャッシュが使われずに消えたあとの実行は公開ホストからの取得に頼る。そのとき、429 などは待って再試行するが、404 は再試行せずに失敗する。Windows のジョブは、同じ考え方の `windows-installer` のキャッシュを使う。
+Fiji を使う Linux のジョブ（`fiji-browser`、`browser-e2e`）は、固定した Fiji の配布物とプラグインを、`scripts/fiji_setup.py --cache-dir` で GitHub Actions のキャッシュに残し、次の実行で使い回す。キャッシュは Fiji の準備の直後に、準備でファイルを加えたり差し替えたりしたときだけ保存するので、後の工程が失敗しても次の実行で使え、欠けたファイルや捨てたファイルも次から使える。キャッシュは上書きできないため、保存のたびに実行ごとのキーを付け、最新のものを戻す。キーの先頭は `engines/fiji/runtime.lock.json` のハッシュで、固定の一覧を変えると取り直す。使い回すときも、ファイルごとに固定の SHA-256 と照合し、合わないものは捨てて取り直す。公開ホスト（Maven Central など）は CI のランナーに 429 や一時的な 404 を返すことがあり、毎回取りに行くと、変更と関係なく `main` が失敗していた。`fiji-browser` の worker コンテナのビルドにも、同じファイルを `--build-context fiji-downloads=<場所>` で渡す（`infra/Dockerfile.python`）。渡していなかった 2026-12-23 には、ジョブの前半で取得を済ませていても、コンテナのビルドが取り直して 429 で失敗した。手元の `docker build` や Docker 版のように渡さないビルドは、これまでどおり公開ホストから取得する。キャッシュが効くのは一度取得に成功したあとだけで、固定の一覧を変えた直後や、キャッシュが使われずに消えたあとの実行は公開ホストからの取得に頼る。そのとき、429 などは待って再試行するが、404 は再試行せずに失敗する。Windows のジョブは、同じ考え方の `windows-installer` のキャッシュを使う。
 
 ## 配布の条件
 
@@ -69,7 +81,7 @@ EXE の自動配布を有効にすると、`Verify` の成功後に、成功し�
 
 Windows のインストーラーと Store の両配布経路は、同じソース SHA の解析提案・考察の版を `proposal-compatibility` で確かめてからパッケージを作る。Store は、ビルド済みのパッケージの提出を再開する実行でも、提出の前に同じ検査を行う。検査先は Windows に組み込む接続先と一致しなければならない。EXE の自動配布と Store への提出は、承認者のない `windows-exe-preflight` を使う。`main` へのマージが配布の承認にあたる（[チーム開発ルール §7](team-development.md#7-本番公開と配布)）。手動配布はオーナーの承認が必要な `proposal-preflight` を使う。接続先 `PROPOSAL_PREFLIGHT_URL` と資格情報 `PROPOSAL_PREFLIGHT_DEVICE_TOKEN` はそれぞれの environment に置く。repository secret は使わない。未設定・不一致は配布を止める。モデル・GPUを呼ばず、利用回数にも数えない。[課金のない検査の手順](proposal-deployment.md#required-prompt-version-check-before-distribution)と、Docker／手動配布でも同じ確認を行う。
 
-Windows 版は、配布する `main` のコミットで次の 9 つのジョブがすべて成功している場合にだけ配布する（`.github/workflows/local-release.yml` が確かめる）。手動配布では実行時の `main` 先頭か入力 `commit` で指定した祖先、自動配布では `Verify` が成功した最新の `main` を選ぶ。成功の確認・ビルド・署名・タグはすべてそのコミットに対して行う（[配布する](release-signing.md#4-配布する)）。ブランチ保護の必須チェックは、`windows-installer` と `browser-e2e` を除く 7 つのまま。`browser-e2e` は PR でも実行するが、必須チェックへの追加はオーナーが設定で行う（未設定）。それまでは、マージの前に `browser-e2e` の成功も確かめる。
+Windows 版は、配布する `main` のコミットで次の 9 つのジョブがすべて成功している場合にだけ配布する（`.github/workflows/local-release.yml` が確かめる）。手動配布では実行時の `main` 先頭か入力 `commit` で指定した祖先、自動配布では `Verify` が成功した最新の `main` を選ぶ。成功の確認・ビルド・署名・タグはすべてそのコミットに対して行う（[配布する](release-signing.md#4-配布する)）。ブランチ保護の必須チェックは、`python`、`web`、`fiji-browser`、`local-windows` の 4 つ（2026-12-23 に設定を確認）。`fiji-browser` と `local-windows` は PR では飛ばされ、成功として扱われる。`browser-e2e` は PR でも実行するが、必須チェックへの追加はオーナーが設定で行う（未設定）。それまでは、マージの前に `browser-e2e` の成功も確かめる。
 
 `python`、`web`、`fiji-browser`、`browser-e2e`、`cellpose-gpu-image`、`local-windows`、`windows-installed`、`windows-installer`、`python-windows-314`
 
@@ -101,7 +113,11 @@ workflow が使うアクションは、すべてコミットの SHA で固定す
 
 チェックアウトは、すべて `persist-credentials: false` にする。後の工程で動く依存パッケージやスクリプトが、`.git` に残ったリポジトリのトークンを読めないようにするため。例外は、Web サイトの配布の記録を push する `local-release.yml` の 1 か所だけで、そこで残すのは、このリポジトリの内容の書き込みに限った GitHub App のトークン。設定のないチェックアウトを足すと、同じ `tests/test_cellpose_modal.py` の試験が失敗する。
 
-依存パッケージの 3 日の待機期間は、pnpm と uv が自分で守る。`pnpm install --frozen-lockfile` と `uv sync --locked` は、ロックファイルの版が待機期間と例外の設定を満たさないと失敗する。`python` ジョブは、変更の種類によらず `scripts/check_dependency_cooldown.py` を実行し、設定の例外と台帳（`scripts/dependency-cooldown-exceptions.json`）が一致し、どの例外にも勧告の ID があり、待機期間が変わっていないことを確かめる。時間の経過では PR を失敗させず、外す日を過ぎた例外は注意として表示する。週次の `Dependency scan` は、外す日を過ぎた例外があると失敗する（[手順](../CONTRIBUTING.md#依存パッケージの追加と更新)）。
+依存パッケージの 3 日の待機期間は、pnpm と uv が自分で守る。`pnpm install --frozen-lockfile` と `uv sync --locked` は、ロックファイルの版が待機期間と例外の設定を満たさないと失敗する。`python-checks` ジョブは、変更の種類によらず `scripts/check_dependency_cooldown.py` を実行し、設定の例外と台帳（`scripts/dependency-cooldown-exceptions.json`）が一致し、どの例外にも勧告の ID があり、待機期間が変わっていないことを確かめる。時間の経過では PR を失敗させず、外す日を過ぎた例外は注意として表示する。週次の `Dependency scan` は、外す日を過ぎた例外があると失敗する（[手順](../CONTRIBUTING.md#依存パッケージの追加と更新)）。
+
+依存の既知の脆弱性の監査のうち、`pip-audit` は `scripts/dependency_audit_gate.py` を通して実行する。監査が失敗しても、PR が `uv.lock` と `pyproject.toml` を変えていなければ、警告だけにして CI を止めない。`main` にある版に新しい勧告が出ると、依存と無関係な変更まですべて止まっていたため（2026-11-14 から 12-16 に 5 回、うち `main` で 2 回）。その知らせは Dependabot のアラートが担う。依存を変えた PR は、今どおり失敗する。`main` への push と手動の実行は、監査の結果どおりに失敗する。EXE の自動配布と Store への提出は `main` の Verify の成功を条件にしているので、新しい勧告の出た依存を、確かめないまま配布しない。`dev.py audit` は手元で依頼したときの監査なので、従来どおり失敗する。`pnpm audit --prod --audit-level high` は重大度 high 以上だけを見ており、同じ期間に CI を止めていないので、変えていない。
+
+修正版のない勧告のうち、オーナーが認めたものだけを、期限を付けて監査から外す。`scripts/audit_python.py` が `pip-audit` を実行する前に、台帳（`scripts/dependency-audit-exceptions.json`）の例外ごとに 3 つを確かめる：ロックファイルの版が、判断したときと同じ。期限を過ぎていない。勧告の機能の名前が、このリポジトリにも、ほかのインストール済みのパッケージの Python のファイルにも出てこない。1 つでも崩れると例外は効かず、監査は失敗する。ほかの勧告の判断は変わらない（[手順](../CONTRIBUTING.md#修正版のない勧告を一時的に外す)）。
 
 シークレット走査は、固定版の gitleaks を検証してから、検査するコミットから到達できる Git の全履歴と、追跡中のファイルを調べる。そのため CI は `fetch-depth: 0` で checkout し、保存するのは件数と規則 ID だけ。ほかのブランチのコミットは、そのブランチの PR の実行が調べる。PR の結果は、その PR のツリーにある確認済みの例外（`scripts/security-tools.lock.json`）だけで決まり、未マージの別ブランチの内容には左右されない。`main` は push のたびに全履歴を調べる。
 
@@ -109,4 +125,4 @@ workflow が使うアクションは、すべてコミットの SHA で固定す
 
 ## 日本語フォントの導入
 
-図の描画に使う日本語フォント（`fonts-noto-cjk`、約 61 MB）は、Linux のジョブで `scripts/install_figure_font.sh` が導入する。遅いミラーで `python` ジョブが 30 分の上限に達したことがあるため、取得が 20 秒続けて遅いミラーは打ち切り、別の公式ミラーで続きから取得する。導入するのは、apt の署名済みの索引にある SHA-256 と一致したファイルだけで、`dpkg` で直接導入する（`apt-get` は同じ版を遅いミラーから取り直すことがある）。
+図の描画に使う日本語フォント（`fonts-noto-cjk`、約 61 MB）は、Linux のジョブで `scripts/install_figure_font.sh` が導入する。遅いミラーでテスト一式のジョブが 30 分の上限に達したことがあるため、取得が 20 秒続けて遅いミラーは打ち切り、別の公式ミラーで続きから取得する。導入するのは、apt の署名済みの索引にある SHA-256 と一致したファイルだけで、`dpkg` で直接導入する（`apt-get` は同じ版を遅いミラーから取り直すことがある）。

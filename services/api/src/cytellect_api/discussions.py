@@ -67,7 +67,7 @@ def _comparison_identity(result: dict) -> dict:
 def _saved_result(store, job) -> dict:
     payload = job["payload"]
     if (job["kind"] != "statistics" or payload.get("mode") != "region-experimental-unit"
-            or payload.get("version") != "2.0.0" or job["state"] != "succeeded" or not job["result_dir"]):
+            or payload.get("version") not in ("2.0.0", "2.1.0") or job["state"] != "succeeded" or not job["result_dir"]):
         raise HTTPException(404, "artifact_not_found")
     return json.loads(store.safe_path(job["result_dir"], "result.json").read_text(encoding="utf-8"))
 
@@ -184,7 +184,7 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
         try:
             payload = post_to_service(service, "/v1/discussions", {
                 "context": context.model_dump(mode="json"), "prompt_version": settings.discussion_prompt_version}, request_id)
-            if payload["model"] not in {settings.proposal_model, *settings.proposal_models} or payload["prompt_version"] != settings.discussion_prompt_version:
+            if payload["prompt_version"] != settings.discussion_prompt_version:
                 raise ProposalServiceError(502, "proposal_service_version_mismatch")
             discussion = validate_discussion(payload.get("draft"), context, model=payload["model"],
                                              prompt_version=payload["prompt_version"])

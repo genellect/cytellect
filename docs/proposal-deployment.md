@@ -282,8 +282,10 @@ The owner approved a separate **USD 5 per UTC calendar month** production budget
 on 2026-10-06. On 2026-11-17 the owner decided to raise it to **USD 50 per month**
 (`MONTHLY_BUDGET_USD`), keep **USD 5 per user** (`USER_PROPOSAL_USD_MONTH`) and use
 **Claude Sonnet 5.5** (`ANTHROPIC_MODEL=claude-sonnet-5-5`, tariffs 2 / 10 / 0.1 / 2.5 USD
-per million tokens) for the redesigned prompt versions. These values are live since the
-2026-11-17 deployment (record below). Neither budget replaces or resets the USD 5
+per million tokens) for the redesigned prompt versions. The budgets are live since the
+2026-11-17 deployment (record below). On 2026-12-23 the owner decided to move to **Claude Sonnet 5.6** at the same
+tariffs; the model and its tariff are now in the Worker's code ([changing the model](#changing-the-model)), and the
+five `ANTHROPIC_MODEL` and `ANTHROPIC_PRICE_*` variables are no longer read. Neither budget replaces or resets the USD 5
 cumulative evaluation ledger. Before each request, the Worker atomically admits its two-call maximum
 only if settled costs plus all outstanding reservations fit the monthly budget.
 Unknown or interrupted billing (no response, a gateway's error or timeout, an unreadable or
@@ -341,6 +343,23 @@ limits are in US dollars (`USER_PROPOSAL_USD_MONTH`, `DEVICE_PROPOSAL_USD_MONTH`
 References: [local Wrangler installation](https://developers.cloudflare.com/workers/wrangler/install-and-update/),
 [Worker commands](https://developers.cloudflare.com/workers/wrangler/commands/workers/),
 [D1 commands and migrations](https://developers.cloudflare.com/d1/wrangler-commands/).
+
+<a id="changing-the-model"></a>
+## Changing the model
+
+The model that answers and its tariff are one line, `CLAUDE` in
+[`anthropic.ts`](../services/proposal-worker/src/anthropic.ts). To change it, check the provider's migration guide for
+that model, edit the line, and deploy the merged version. No Worker variable, app version or document names the model,
+and the workspace makes the name researchers read from the name the Worker reports. The line below it,
+`CLAUDE_WHEN_DECLINED`, answers once when the first model's safety classifiers decline; a test keeps its tariff at or
+below `CLAUDE`'s, so the two reserved calls cover it. To undo a change, roll back to the previous Worker version, which
+also restores that version's variables.
+
+**The change to Claude Sonnet 5.6 alone needs the app first.** Apps distributed before it hold a list of accepted models
+without `claude-sonnet-5-6`: they refuse its answer as `proposal_service_version_mismatch` after the call was billed.
+Distribute the app without the list first, then deploy the Worker; an app that is still not updated then gets that error
+until it is (accepted by the owner on 2026-12-23: the ledger of December held no signed-in user and one device). Until the
+Worker is deployed, the new app works with the Worker before it. Later model changes need no app release.
 
 ## Order of Worker and client releases
 
@@ -421,6 +440,27 @@ candidate that failed, so step 2 is needed. A source checkout or a Docker build 
 as before, and may still ask which group is the control. The discussion prompt does not change. The new text has not
 been evaluated on public cases: that is a paid evaluation and needs the owner's permission.
 
+[#337](https://github.com/genellect/cytellect/issues/337) adds analysis-proposal prompt `2026-12-22.1`: the text of
+`2026-12-18.1` with the sentence about the confirmation replaced, plus the rule never to ask about the control group, how
+the runs were prepared, the acquisition settings or the pixel size, nor to tell the researcher to confirm them. Schema
+and context (1.3.0) are the same. The client's default (`PROPOSAL_PROMPT_VERSION`) becomes `2026-12-22.1`; the texts of
+`2026-12-20.1` and `2026-12-18.1` are unchanged (tests keep their digests) for clients already distributed. As for D2
+above, the Worker change ships with the client change in one pull request and nothing is deployed before the merge; after
+it, deploy the Worker from `main` first and restart the release workflows (steps 1 and 2 above). Until then an operator
+can set `CYTELLECT_PROPOSAL_PROMPT_VERSION=2026-12-20.1`. The new text has not been evaluated on public cases: that is a
+paid evaluation and needs the owner's permission.
+
+§13.14 of the [fast-intuitive analysis plan](drafts/fast-intuitive-analysis/plan.md) adds discussion prompt
+`2026-12-21.1` with the same context (`result-discussion/1.2.0`): the public demo's five points, 1–2 interpretations,
+1 limitation or alternative explanation and 1–2 further checks, and the Worker's correction asks for those counts. The
+Worker keeps answering `2026-12-18.1` (its text is unchanged; a test keeps its digest) and the earlier versions for
+clients already distributed. The client's default (`DISCUSSION_PROMPT_VERSION` of `discussion_contracts.py`) becomes
+`2026-12-21.1`. As for D2 above, the Worker change ships with the client change in one pull request and nothing is
+deployed before the merge; after the merge, deploy the Worker from `main` first and restart the release workflows (steps
+1 and 2 above). Until the Worker is deployed, a client of the merged `main` gets `prompt_version_unsupported` for every
+discussion; an operator can set `CYTELLECT_DISCUSSION_PROMPT_VERSION=2026-12-18.1` meanwhile. The new text has not been
+evaluated on public cases: that is a paid evaluation and needs the owner's permission.
+
 ### Required prompt-version check before distribution
 
 Run `uv run python scripts/dev.py doctor --proposal-version` from the exact client commit to distribute, with `CYTELLECT_PROPOSAL_URL` and an operator-issued device token (`CYTELLECT_PROPOSAL_TOKEN` or `CYTELLECT_PROPOSAL_TOKEN_FILE`) configured privately. The proposal/discussion prompt overrides in that environment are checked too. Compose inherits the installed package's prompt defaults instead of pinning another version in YAML. For Windows distribution add `--packaged-client`: it checks the compiled prompt defaults and refuses a preflight URL different from `cloud_account.DEFAULT_CLOUD_URL`, the connection bundled in the client. This mode checks only the AI service; it does not run normal doctor checks or contact/start the GPU. It sends validated public protocol sentinels **without Idempotency-Key**. Only HTTP 400 `request_id_required` passes: version and provider selection happened, but request admission, usage count, reservation and model calls did not. Unsupported versions, invalid context, unavailable service, authentication failures and unexpected successes fail closed. There is no retry or fallback.
@@ -464,6 +504,24 @@ in the first seconds after a deploy can still reach the previous version.
 | 2026-12-19 | PR [#318](https://github.com/genellect/cytellect/pull/318) head 4e8bdd93 (before the merge) | `d075c98f-e644-4f5d-a0d2-c0f78231a4c8`; previous `4c23c034-783c-4cd9-b0d3-250209265b82` | With the owner's permission: an analysis proposal whose `choices` break the local size rules (at most 4, questions of at most 200 characters, 2 to 6 distinct options of at most 80 characters on one line) is corrected once by the relay, as a schema miss is, for the prompt versions whose schema has `choices` (`2026-12-18.1`, `2026-11-26.1`); the diagnostic header `Cytellect-Correction` then carries counts only. Prompts, schemas, the local validation, response bodies and accounting are unchanged. No new migration; the live settings were read before and after and equal the operator file (32 bindings). Before: `pnpm check`, `pnpm test` (217 passed, 1 skipped), `test:deployment` (4). After, on `api.cytellect.app` and workers.dev: unauthenticated POST 401 with `no-store` and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` accepted `2026-12-18.1` on both routes, proposals `2026-11-26.1` and `2026-11-19.1`, discussions `2026-11-16.1` and `2026-11-12.2`; the settlement count did not move. To undo: redeploy the source eb992302 with the same operator file. |
 | 2026-12-20 | `main` a8120ab1 (after the merges of [#318](https://github.com/genellect/cytellect/pull/318) and [#319](https://github.com/genellect/cytellect/pull/319), on the owner's instruction) | `7a94bd0d-c284-4959-bd16-049ce67c9031`; previous `d075c98f-e644-4f5d-a0d2-c0f78231a4c8` | The cost controls: migration `0005_cost_controls.sql` applied first (a private export of the database was kept outside the checkout; `migrations list` then reported none unapplied), then the Worker deployed. The monthly request count is no longer read; each invitation device has a monthly amount (`DEVICE_PROPOSAL_USD_MONTH` 5) and every device an hourly request limit (`DEVICE_HOURLY_REQUESTS` 60), both now set explicitly at their defaults. `DEVICE_MONTHLY_REQUESTS` stays at 200 for a rollback to an earlier version. Live settings before and after: 32 bindings became 34 (the two variables added, none removed or changed). Before: `pnpm check`, `pnpm test` (270 passed, 1 skipped), `test:deployment` (4). After, on `api.cytellect.app` and workers.dev: unauthenticated POST 401 and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` accepted `2026-12-18.1` on both routes, proposals `2026-11-26.1` and `2026-11-19.1`, discussions `2026-11-16.1` and `2026-11-12.2`; the ledger did not move (200 settlements, USD 10.159 for the month, no reservation, no open incident). No model call. To undo: redeploy the source 4e8bdd93 with the previous operator file (the earlier code works on a database with `0005`). |
 | 2026-12-20 | `main` 667f3280 (the merge of [#328](https://github.com/genellect/cytellect/pull/328), on the owner's instruction) | `4c6397cc-2482-47dc-a01d-6a07be78d79c`; previous `7a94bd0d-c284-4959-bd16-049ce67c9031` | Analysis-proposal prompt `2026-12-20.1` (plan §13.4 D2), right after the merge as [Order of Worker and client releases](#order-of-worker-and-client-releases) requires. No migration (`migrations list`: none to apply). Live settings before equal the operator file; 34 bindings before and after, none added, removed or changed. Before: `pnpm check`, `pnpm test` (273 passed, 1 skipped), `test:deployment` (4). After, on `api.cytellect.app`: unauthenticated POST 401 and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` (workers.dev) and `doctor --proposal-version --packaged-client` (`api.cytellect.app`) accepted proposals `2026-12-20.1` and discussions `2026-12-18.1` with no model call. Paid evaluation with the owner's permission below. To undo: redeploy the source a8120ab1 with the same operator file (clients of the merged `main` then get `prompt_version_unsupported` until `CYTELLECT_PROPOSAL_PROMPT_VERSION=2026-12-18.1` is set). |
+| 2026-12-21 | `main` ca62c991 ([#333](https://github.com/genellect/cytellect/pull/333)) | `57132a26-cf92-49fd-a78d-8229cfb39a14`; previous `4c6397cc-2482-47dc-a01d-6a07be78d79c` (2026-12-20) | Accepts discussion prompt `2026-12-21.1` (plan §13.14, the public demo's five points) with context `result-discussion/1.2.0`, after the merge as the order above requires (permission to merge covers it, owner, 2026-12-21). No new migration (`migrations list --remote`: none to apply). The operator file was generated from the live settings; live variables equal it after the deploy, and the secret names, the D1 binding, the custom domain, the compatibility date and flag are unchanged. Before: `pnpm check`, `pnpm test` (273 passed, 1 skipped), `test:deployment` (4), a dry run whose bundle holds `2026-12-21.1`. After, on `api.cytellect.app` and workers.dev: unauthenticated POST 401 and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` from `main` ca62c991 accepted proposals `2026-12-20.1` and discussions `2026-12-21.1`, and discussions `2026-12-18.1` (the clients already distributed); no model call or usage count. No paid request was made: the evaluation of `2026-12-21.1` on public cases needs the owner's permission. |
+| 2026-12-22 | `main` 400bd4cf (the merge of [#338](https://github.com/genellect/cytellect/pull/338), on the owner's instruction) | `ff557178-5c38-4b37-9c05-1cbbe4a05eb8`; previous `57132a26-cf92-49fd-a78d-8229cfb39a14` | Analysis-proposal prompt `2026-12-22.1` ([#337](https://github.com/genellect/cytellect/issues/337): the AI asks for no confirmation), right after the merge as [Order of Worker and client releases](#order-of-worker-and-client-releases) requires. No migration (`migrations list --remote`: none to apply). The operator file was generated from the live settings; 34 bindings before and after, none added, removed or changed, and the custom domain, the compatibility date and flag are unchanged. Before: `pnpm check`, `pnpm test` (275 passed, 1 skipped), `test:deployment` (4), a dry run whose bundle holds `2026-12-22.1`. After, on `api.cytellect.app`: unauthenticated POST 401 and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` (workers.dev) and `doctor --proposal-version --packaged-client` (`api.cytellect.app`) from the merged commit accepted proposals `2026-12-22.1` and discussions `2026-12-21.1`, and `doctor --proposal-version` with the earlier versions accepted proposals `2026-12-20.1` and discussions `2026-12-18.1`. No model call: the ledger held 311 settlements and no reservation before and after. No paid evaluation of `2026-12-22.1` was made; it needs the owner's permission. To undo: redeploy the source 0080f8ef with the same operator file (clients of the merged `main` then get `prompt_version_unsupported` until `CYTELLECT_PROPOSAL_PROMPT_VERSION=2026-12-20.1` is set). |
+| 2026-12-23 | `main` 5d658060 (the merge of [#346](https://github.com/genellect/cytellect/pull/346), on the owner's instruction) | `6d86e8f2-5e70-4042-b8d4-004cab674988`; previous `ff557178-5c38-4b37-9c05-1cbbe4a05eb8` | Claude Sonnet 5.6 answers, 5.5 when it declines ([changing the model](#changing-the-model)). Deployed after the automatic EXE release of the same commit was published (Actions run 51322265073) and Store package 1.0.210.0 was submitted for certification. No migration (`migrations list --remote`: none to apply). The operator file was generated from the live settings without the five `ANTHROPIC_MODEL` and `ANTHROPIC_PRICE_*` variables: 34 bindings before, 29 after, only those five removed, none added or changed; the custom domain, the compatibility date and flag are unchanged. Before: all checks of the PR's head and of `main`, a dry run whose bundle holds both models. After, on `api.cytellect.app`: unauthenticated POST 401 and authenticated `{}` 400 `request_invalid` on both routes; `doctor --proposal-version` (workers.dev) and `doctor --proposal-version --packaged-client` (`api.cytellect.app`) accepted proposals `2026-12-22.1` and discussions `2026-12-21.1`. Two paid requests through the workspace's screen (acceptance of the merged version, below). To undo: roll back to the previous version, which also restores its variables. |
+
+#### Acceptance of Claude Sonnet 5.6 (2026-12-23)
+
+Two paid requests through the workspace's screen of `main` 5d658060 (`dev.py serve`, Chromium) to the Worker deployed
+above, on public images. The ledger moved from 269 to 271 settlements, from 287 to 290 model calls and from USD 13.60 to
+13.67 for the month (27.3% of the budget of USD 50); no reservation or budget incident remained.
+
+| Request | Answered by | Result |
+|---|---|---|
+| Proposal, BBBC013 A01: 「核の面積と、核内の GFP の平均輝度を測りたい」 | Claude Sonnet 5.6, one call | A run answer with recipe `nuclear-intensity`, accepted by the local validation. 10.8 s in the relay, 18,183 input tokens (17,154 written to the cache) and 1,414 output tokens, USD 0.0596. The screen took 46.0 s: the remaining 35 s passed in the local app, while it was detecting the nuclei of the image just added; the cause was not established |
+| Discussion of the public demo's saved comparison of nuclei per field, PLK1 knockout and control (JUMP) | **Claude Sonnet 5.5, after 5.6 declined**, two calls | The discussion in its short form. 8.4 s in the relay, 9.3 s on the screen, USD 0.0138 |
+
+The screen named the model that answered in both. Claude Sonnet 5.6 declined an ordinary discussion of a gene knockout:
+without the second model it would have failed. One discussion does not give a rate; the refusal's category is not
+recorded.
 
 #### Evaluation of prompt `2026-11-26.1` on public cases (2026-11-26)
 

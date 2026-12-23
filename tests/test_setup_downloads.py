@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import http.server
 import importlib.util
+import re
 import threading
 import urllib.error
 from pathlib import Path
@@ -232,3 +233,19 @@ def test_fiji_setup_rejects_offline_and_cache_directories_together(tmp_path, mon
         module.main()
     assert raised.value.code == 2
     assert not (tmp_path / "fiji").exists()
+
+
+def test_ci_hands_its_verified_downloads_to_the_worker_container_build():
+    """The container build must not fetch again what the job already verified (Maven Central answers 429)."""
+    root = Path(__file__).resolve().parents[1]
+    dockerfile = (root / "infra/Dockerfile.python").read_text(encoding="utf-8")
+    # Without the context, the empty stage of the same name keeps an ordinary build working.
+    assert "\nFROM scratch AS fiji-downloads\n" in dockerfile
+    mount = "--mount=type=bind,from=fiji-downloads,target=/tmp/fiji-downloads,rw"
+    setup = "fiji_setup.py /opt/fiji --platform linux-x64 --cache-dir /tmp/fiji-downloads\n"
+    assert re.search(re.escape(mount) + r" \\\n    python /app/scripts/" + re.escape(setup), dockerfile)
+    job = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8").split("\n  fiji-browser:\n", 1)[1]
+    job = job.split("\n  browser-e2e:\n", 1)[0]
+    build = next(line for line in job.splitlines() if "docker build --target worker" in line)
+    assert '--build-context "fiji-downloads=$RUNNER_TEMP/fiji-downloads"' in build
+    assert 'downloads="$RUNNER_TEMP/fiji-downloads"' in job and '--cache-dir "$downloads"' in job

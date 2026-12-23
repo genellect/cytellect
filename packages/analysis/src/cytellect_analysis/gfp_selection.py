@@ -24,6 +24,7 @@ import math
 from collections import Counter, defaultdict
 from typing import Any
 
+from .acquisition_record import acquisition_dates
 from .descriptive_contracts import GFP_FILTER, ExploratoryGfpGateFilter
 from .gfp_gate import (
     MINIMUM_CONTROL_NUCLEI,
@@ -34,6 +35,7 @@ from .gfp_gate import (
     exploratory_thresholds,
 )
 from .region_measurement_v2 import region_table_from_json, require_region_metric
+from .region_metadata import image_content
 
 FILTER_VERSION = "1.0.0"
 GATE_KEYS = ("gfp_mean", "gfp_gate_threshold", "gfp_gate_reason", "gfp_positive", "gfp_control_field")
@@ -127,7 +129,8 @@ def _nuclear_rows(nuclear, snapshot, gate, measured_fields, *, channel_id=None,
         except (KeyError, TypeError, ValueError):
             raise ValueError(f"{error_prefix}_nuclear_source_invalid") from None
         if (table.field_id != fid or table.region_set.mask_revision_id != entry.get("mask_revision_id")
-                or table.mask_sha256 != entry.get("mask_sha256") or entry.get("image_info") != snapshot[fid].get("image_info")
+                or table.mask_sha256 != entry.get("mask_sha256")
+                or image_content(entry.get("image_info") or {}) != image_content(snapshot[fid].get("image_info") or {})
                 or (table.region_set.source not in ("manual", "cellpose_cell") or table.region_set.region_set_id != "cell"
                     if getattr(gate, "unit", "nucleus") == "cell_roi" else table.region_set.source != "stardist_nuclear")):
             raise ValueError(f"{error_prefix}_nuclear_identity_mismatch")
@@ -196,7 +199,7 @@ def apply_gfp_gate(observations, snapshot, gate, nuclear, *, failed_fields=(), f
         raise ValueError("gfp_gate_control_field_excluded")
     dates = {}
     for fid in measured:
-        date = snapshot[fid].get("metadata", {}).get("acquisition_date")
+        date = acquisition_dates({fid: snapshot[fid]})[fid]
         if (not isinstance(date, str) or not date.strip()) and not (exploratory and gate.method == "manual"):
             raise ValueError("gfp_gate_acquisition_date_required")
         dates[fid] = date

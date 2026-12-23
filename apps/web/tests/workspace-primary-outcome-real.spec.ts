@@ -35,7 +35,9 @@ test("#257 RP-04: a declaration before the result marks it 主要, one after it 
   const described: Array<{metric?: string; channel: string | null; job?: string}> = [];
   const jobs = new Map<string, {kind: string; calculated_at: number | null}>();
   const declarations: Array<{metric: string; region_set_id: string; channel_id: string | null; declared_at: number}> = [];
+  let detections = 0;
   page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/runs")) detections++;
     if (request.method() !== "POST" || !new URL(request.url()).pathname.endsWith("/descriptive")) return;
     const selection = (request.postDataJSON() as {selection?: {metric?: string; channel_id?: string | null}}).selection;
     described.push({metric: selection?.metric, channel: selection?.channel_id ?? null});
@@ -60,11 +62,14 @@ test("#257 RP-04: a declaration before the result marks it 主要, one after it 
 
   await page.getByTestId("file-input").setInputFiles(bytes.map((buffer, index) => ({name: `a9_c${index + 1}.tif`, mimeType: "image/tiff", buffer})));
   await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
-  // One screen: the experiment view suggests its only run and group, applied by the researcher (#284 W5, W6).
+  // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
-  await page.getByRole("region",{name:"群・実験回が未割り当ての視野"}).getByRole("button",{name:"案を適用",exact:true}).click();
+  // Its only run and group take the images added in this session, without a step of their own (#337).
+  await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
+  // No recorded name says which image shows nuclei: it is picked by looking (#337), and its stains are named after.
+  await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"c2",exact:true}).click();
   await expect(page.getByRole("toolbar", {name: "画像の表示"}).getByRole("combobox", {name: "領域", exact: true})).toBeEnabled({timeout: 120_000});
   await page.locator("summary[aria-label='画像の設定']").click();
   await page.getByRole("button", {name: "染色対応", exact: true}).click();
@@ -73,6 +78,8 @@ test("#257 RP-04: a declaration before the result marks it 主要, one after it 
   await page.getByLabel("c2の染色名").fill("DNA");
   await page.getByLabel("c2の役割").selectOption("nuclear");
   await page.getByRole("button", {name: "保存", exact: true}).click();
+  // The names saved after the first detection start it once more: candidates made under other stains cannot be adopted.
+  await expect.poll(() => detections, {timeout: 300_000}).toBe(2);
   await expect(page.getByText("核 · 検出候補", {exact: true})).toBeVisible({timeout: 300_000});
 
   const modes = page.getByRole("navigation", {name: "作業の切替"});
@@ -87,7 +94,8 @@ test("#257 RP-04: a declaration before the result marks it 主要, one after it 
   // A: the area is chosen while 画像 still holds its candidates, so it has no result yet, and is declared at once.
   await modes.getByRole("button", {name: "統計", exact: true}).click();
   await options.getByRole("combobox", {name: "指標", exact: true}).selectOption("area_px");
-  await expect(card.getByRole("button", {name: "画像：未採用の候補 1 視野", exact: true})).toBeVisible();
+  await expect(card.getByRole("group", {name: "検出した輪郭"})).toContainText("検出した輪郭：1 視野");
+  await expect(card.getByRole("button", {name: "この輪郭を使う", exact: true})).toBeVisible();
   await expect(panel.locator("[data-outcome-role]")).toHaveCount(0);
   await expect(star).toHaveAttribute("aria-pressed", "false");
   await star.click();
@@ -98,11 +106,11 @@ test("#257 RP-04: a declaration before the result marks it 主要, one after it 
   expect(described).toEqual([]);
   // The declaration changes neither detection nor measurement, so the candidates detected before it stay and are adopted
   // in 画像 as they are; the area is described when 統計 is shown again.
-  await card.getByRole("button", {name: "画像：未採用の候補 1 視野", exact: true}).click();
+  await modes.getByRole("button", {name: "画像", exact: true}).click();
   await expect(modes.getByRole("button", {name: "画像", exact: true})).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("核 · 検出候補", {exact: true})).toBeVisible();
   const accepted = page.waitForResponse(response => /\/runs\/[^/]+\/accept$/.test(new URL(response.url()).pathname));
-  await page.getByRole("button", {name: "候補を採用", exact: true}).click();
+  await page.getByRole("button", {name: "この輪郭を使う", exact: true}).click();
   expect((await accepted).status()).toBe(200);
   await expect(page.getByText("核 · 検出候補", {exact: true})).toHaveCount(0);
   await expect(page.getByRole("button", {name: "測定", exact: true})).toBeEnabled({timeout: 120_000});

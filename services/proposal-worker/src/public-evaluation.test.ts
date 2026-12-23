@@ -1,7 +1,7 @@
 /** Paid evaluation is never run by ordinary CI: both explicit flags and a cap are required. */
 import { describe, expect, it } from "vitest";
 import { ASSISTANT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, observedCost, type Preview } from "./openai";
-import { ANTHROPIC_MODELS } from "./anthropic";
+import { CLAUDE } from "./anthropic";
 import { expectedBehavior, PUBLIC_CASES } from "./public-cases";
 import contract from "./contract.json";
 import { matchesSchema } from "./schema";
@@ -34,11 +34,9 @@ describe("public proposal evaluation", () => {
     expect(Number.isInteger(repeats) && repeats >= 1 && repeats <= 3).toBe(true);
     expect(["low", "medium"]).toContain(effort);
     const authentication = evaluationAuth(env);
-    // Claude evaluations name the model; the ledger uses that model's standard tariff.
-    const model = authentication.provider === "anthropic" ? env.CYTELLECT_EVAL_MODEL ?? "claude-opus-5-5" : MODEL;
-    const tariff = authentication.provider === "anthropic" ? ANTHROPIC_MODELS[model]
+    const model = authentication.provider === "anthropic" ? CLAUDE.model : MODEL;
+    const tariff = authentication.provider === "anthropic" ? CLAUDE
       : { input: 2, output: 10, cachedInput: 0.1, cacheWrite: 2.5 };
-    expect(tariff, "the evaluated Claude model must be listed with its tariff").toBeDefined();
     const { spawnSync } = await import(childModule);
     const { resolve } = await import(pathModule);
     const { fileURLToPath } = await import(urlModule);

@@ -41,6 +41,7 @@ from PIL import Image
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError, model_validator
 from sqlalchemy import func, select, update
 
+from .acquisition import current_report, read_missing_records
 from .db import fields, uid, workspaces
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
@@ -160,6 +161,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
     @api.get("/v1/workspaces/{wid}/region-fields", response_model=list[RegionFieldView])
     def list_region_fields(wid: str, who: Owner):
         workspace(wid, who)
+        read_missing_records(store, wid)
         return [dict(f) for f in store.rows(fields, workspace_id=wid) if is_region(f)]
 
     @api.post("/v1/workspaces/{wid}/region-fields", status_code=201, response_model=RegionFieldView)
@@ -458,6 +460,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
     def measurements(rid: str, who: Owner):
         rev = region_revision(rid, who)
         report = read_json(result_root(rev) / "measurements.json")
+        for fid in list(report.get("field_tables", {})):
+            report = current_report(store, rev, report, fid)
         typed = region_report_from_json(json.dumps(report))
         validate_region_report_policy(typed, rev["config"])
         return typed
@@ -484,7 +488,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if field_id not in rev["config"]["field_ids"]:
             raise HTTPException(404, "field_not_found")
         root = result_root(rev)
-        report = read_json(root / "measurements.json")
+        report = current_report(store, rev, read_json(root / "measurements.json"), field_id)
         typed = region_report_from_json(json.dumps(report))
         validate_region_report_policy(typed, rev["config"])
         path = root / field_id / "labels.npy"
@@ -510,7 +514,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             metadata = read_json(root / "measurements.json").get("field_masks", {}).get(body.field_id, {})
             if metadata.get("mask_revision_id") != body.expected_mask_revision_id:
                 raise HTTPException(409, "stale_region_mask")
-        config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit")}
+        config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
         config.update(reuse_revision=rid, region_edit=body.model_dump(mode="json"))
         return child_revision(parent, config)
 
@@ -524,7 +528,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             raise HTTPException(409, "field_selection_requires_new_analysis")
         selected = list(parent["config"]["field_snapshot"].values())
         validate_request(body, selected, read_json(root / "measurements.json").get("field_masks", {}))
-        config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit")}
+        config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
         # Returning to v1 removes the v2 policy instead of retaining it through
         # an update of the old revision dictionary. Other v1 defaults stay exact.
         config.pop("measurement", None)

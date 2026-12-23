@@ -10,6 +10,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from .figure_annotations import _grouped
 from .publication_figure import axis_title
+from .untested import runs_independent, untested_reason
 
 GAPS = ("[Cell line]", "[treatment and duration]", "[antibody or dye for each stain]")
 # Saved unit labels that are not units of a size; the summary on the screen leaves them out too.
@@ -253,12 +254,14 @@ def association_legend(canonical, order, drawn) -> tuple[str, list[str]]:
     counts = {row["condition"]: row for row in canonical.get("counts") or []}
     n = _join([f"{counts[c].get('matched_units', counts[c].get('experimental_units', '?'))} ({c})" for c in order if c in counts])
     method = (canonical.get("spec") or {}).get("method", "")
+    method = "" if method == "none" else method
     method_name = {"pearson": "Pearson", "spearman": "Spearman"}.get(method, method)
     scope = "across the explicitly pooled conditions" if (canonical.get("spec") or {}).get("scope") == "pooled" else "within each condition"
     body = [_opening(f"{y_title} against {x_title}"),
-            "Each point is one independent experimental unit (the mean of its samples, each sample the mean of its "
+            f"Each point is one {'independent' if runs_independent(canonical) else 'recorded'} experimental unit (the mean of its samples, each sample the mean of its "
             f"fields, each field summarised by its median); n = {n}.",
             *([f"{method_name} correlation was calculated {scope}."] if method_name else []),
             *[line + "." for line in drawn.annotations.legend],
+            *([] if method else [f"No correlation coefficient or test was calculated because {untested_reason(canonical)}."]),
             "No line is fitted and no confidence band is shown; an association does not establish causation."]
     return f"**{y_title} against {x_title}.**\n\n" + " ".join(body) + "\n", list(GAPS)

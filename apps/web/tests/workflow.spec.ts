@@ -89,7 +89,7 @@ test("synthetic invite → detect → edit → remeasure → statistics → expo
  await page.getByRole("button",{name:"群間比較・関連解析",exact:true}).click();
  await expect(page.getByRole("button",{name:"統計と図を生成"})).toBeDisabled();
  await page.getByLabel("条件間の対応",{exact:true}).selectOption("paired");
- await page.getByLabel("独立実験単位と対応関係を確認済み").check();
+ await page.getByRole("button",{name:"別々に用意した",exact:true}).click();
  const statistics=await mutation(page,"/statistics",()=>page.getByRole("button",{name:"統計と図を生成",exact:true}).click());
  await waitJob(page,statistics.job_id);
  await expect(page.getByRole("heading",{name:"統計結果",exact:true})).toBeVisible();
@@ -284,7 +284,7 @@ test("numeric CSV -> paired comparison -> Methods and replay package",async({pag
  await expect(page.getByLabel("基準群",{exact:true})).toHaveValue("Control");
  await expect(page.getByRole("button",{name:"統計と図を生成"})).toBeDisabled();
  await page.getByLabel("条件間の対応",{exact:true}).selectOption("paired");
- await page.getByLabel("独立実験単位と対応関係を確認済み").check();
+ await page.getByRole("button",{name:"別々に用意した",exact:true}).click();
  const stats=await mutation(page,"/statistics",()=>page.getByRole("button",{name:"統計と図を生成",exact:true}).click());
  await waitJob(page,stats.job_id);
  await expect(page.getByRole("button",{name:"数値表の再実行パッケージ ↓",exact:true})).toBeVisible();

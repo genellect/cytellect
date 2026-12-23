@@ -39,6 +39,7 @@ async function candidateWorkspace(context:BrowserContext,page:Page,failed=false)
     if(path.endsWith("/region-fields"))return json(fields);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:fieldIds,groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if(path.endsWith("/analysis-spec")){if(method==="PUT")spec={version:spec.version+1,spec:body.spec};return json(spec);}
     if(path.endsWith("/selection")){if(method==="POST"){if(body.version!==selection.version)return json({detail:"workspace_selection_changed"},409);selection={...body,version:selection.version+1};}return json(selection);}
     if(path.endsWith("/revisions"))return json(revisions());
@@ -86,19 +87,20 @@ async function openStatistics(page:Page){
 test("統計 names a run's candidates apart from unmeasured fields; adopting them is the researcher's action, and 「必要な測定値を計算」 measures only the others",async({page,context})=>{
   const fixture=await candidateWorkspace(context,page);await page.goto("/workspace?id=w");
   // The image says how many fields its adoption covers (all the run's fields, not only the one on screen).
-  await expect(page.getByRole("button",{name:"2 視野の候補を採用",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true})).toBeVisible();
   // The same action under the AI answer that made the candidates.
   await page.getByRole("button",{name:"AIの会話を開く",exact:true}).click();
-  await expect(page.getByRole("list",{name:"AI との会話"}).getByRole("group",{name:"候補の採用"}).getByRole("button",{name:"2 視野の候補を採用",exact:true})).toBeVisible();
+  await expect(page.getByRole("list",{name:"AI との会話"}).getByRole("group",{name:"候補の採用"}).getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true})).toBeVisible();
   const panel=await openStatistics(page);
-  const candidates=panel.getByRole("group",{name:"未採用の候補"});
-  await expect(candidates.getByText("未採用の候補 2 視野",{exact:true})).toBeVisible();
-  await expect(panel.getByRole("button",{name:"画像：未採用の候補 2 視野",exact:true})).toBeVisible();
+  const candidates=panel.getByRole("group",{name:"検出した輪郭"});
+  await expect(candidates.getByText("検出した輪郭：2 視野",{exact:true})).toBeVisible();
+  // One place to go on: the condition's card, where the result will stand (#337).
+  await expect(candidates).toHaveCount(1);
   // Measuring the others first would change what the run was made from: the candidates are adopted first.
-  await expect(panel.getByText("2 視野の測定が未完了です。候補を採用してから計算できます。",{exact:true})).toBeVisible();
+  await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toBeVisible();
   await expect(panel.getByRole("button",{name:"必要な測定値を計算",exact:true})).toHaveCount(0);
   expect(fixture.accepted).toEqual([]);
-  await candidates.getByRole("button",{name:"2 視野の候補を採用",exact:true}).click();
+  await candidates.getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true}).click();
   await expect.poll(()=>fixture.accepted).toEqual(["preview"]);
   await expect(candidates).toHaveCount(0);
   await expect(panel.getByRole("button",{name:"画像：未測定 2 視野",exact:true})).toBeVisible();
@@ -112,18 +114,31 @@ test("統計 names a run's candidates apart from unmeasured fields; adopting the
   expect(fixture.unexpected).toEqual([]);
 });
 
+test("going on from 統計 compares the nuclear area, set before the outlines are adopted (#337)",async({page,context})=>{
+  await candidateWorkspace(context,page);await page.goto("/workspace?id=w");
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();
+  const metric=page.getByRole("complementary",{name:"解析対象"}).getByRole("combobox",{name:"指標",exact:true}),shown=()=>metric.evaluate((select:HTMLSelectElement)=>select.selectedOptions[0]?.text);
+  expect(await shown()).toBe("平均輝度");
+  // 統計 calculates what it shows as soon as the outlines are adopted: the area has to be shown by then.
+  const during:Array<string|undefined>=[];
+  await page.route("**/runs/*/accept",async route=>{if(route.request().method()==="POST")during.push(await shown());await route.fallback();});
+  await page.getByRole("group",{name:"検出した輪郭"}).getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true}).click();
+  await expect.poll(()=>during).toEqual(["面積"]);
+  await expect.poll(shown).toBe("面積");
+});
+
 test("a run with a failed field offers no adoption: 統計 and the image say why and what to do, and 「必要な測定値を計算」 adopts no candidate",async({page,context})=>{
   const fixture=await candidateWorkspace(context,page,true);await page.goto("/workspace?id=w");
-  const reason="1 視野の解析に失敗したため、候補を採用できません。失敗した視野を除外するか、もう一度実行してください。";
+  const reason="1 視野の解析に失敗したため、輪郭を使えません。失敗した視野を除外するか、もう一度実行してください。";
   await expect(page.getByText(reason,{exact:true}).filter({visible:true})).toBeVisible();
-  await expect(page.getByRole("button",{name:/候補を採用$/})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:/^この輪郭/})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"もう一度実行",exact:true})).toBeVisible();
   const panel=await openStatistics(page);
-  const candidates=panel.getByRole("group",{name:"未採用の候補"});
-  await expect(candidates.getByText("未採用の候補 2 視野",{exact:true})).toBeVisible();
+  const candidates=panel.getByRole("group",{name:"検出した輪郭"});
+  await expect(candidates.getByText("検出した輪郭：2 視野",{exact:true})).toBeVisible();
   await expect(candidates.getByText(reason,{exact:true})).toBeVisible();
   await expect(candidates.getByRole("button",{name:"失敗した視野を表示",exact:true})).toBeVisible();
-  await expect(panel.getByRole("button",{name:/候補を採用$/})).toHaveCount(0);
+  await expect(panel.getByRole("button",{name:/^この輪郭/})).toHaveCount(0);
   // The failed field and the field never run have neither a result nor a candidate: only they are measured.
   await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toBeVisible();
   await panel.getByRole("button",{name:"必要な測定値を計算",exact:true}).click();
@@ -136,5 +151,33 @@ test("a run with a failed field offers no adoption: 統計 and the image say why
   await expect(page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true})).toHaveAttribute("aria-current","page");
   await expect(page.getByRole("complementary",{name:"視野一覧"}).getByRole("button",{name:/^視野 3 /})).toHaveAttribute("aria-pressed","true");
   expect(fixture.accepted).toEqual(["measure"]);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test("values of candidate nucleoli are named as candidates on the image, for a measure only the nucleus table holds (#345)",async({page,context})=>{
+  const fixture=await candidateWorkspace(context,page);
+  const headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"});
+  const nuclear={id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:"c1",nuclear_role_source:"recorded_stain"};
+  const nucleolar=(field:string)=>({id:"region-2d",version:"1.4.0",source:"fiji_nuclear_compartment",region_set_id:"nucleoli",label:"核小体",compartment:"nucleoli",defining_channel_id:"c1",nuclear_revision_id:`c-${field}`,nuclear_channel_id:"c1",
+    detector:{engine:"cytellect-nucleolar-v2",protocol_version:"2.0.0",source:"dapi_poor",smoothing_sigma_px:2,rim_exclusion_px:4,relative_threshold:.7,marker_fraction:.4,background_radius_px:10,minimum_area_px:4,maximum_area_px:null,minimum_solidity:.6}});
+  const step=(field_id:string,target:string,revision_id:string,recipe:unknown)=>({field_id,target,state:"succeeded",revision_id,job_id:null,recipe,error:null});
+  // The run of an answer that asked for the eccentricity of the nucleoli: its nuclei and nucleoli are candidates.
+  await page.route("**/v1/workspaces/w/runs",async route=>{if(route.request().method()!=="GET")return route.fallback();
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify([{id:"preview",workspace_id:"w",spec_version:1,spec_current:true,target:"nucleoli",state:"succeeded",created:1,updated:1,
+      steps:["f1","f2"].flatMap(id=>[step(id,"nuclei",`c-${id}`,nuclear),step(id,"nucleoli",`n-${id}`,nucleolar(id))])}])});});
+  await page.route("**/v1/workspaces/w/analysis-spec",async route=>{if(route.request().method()!=="GET")return route.fallback();
+    const response={version:1,spec:{schema_version:"1.0.0",channel_assignment_version:1,target:"nucleoli",experiment:design,processing:null,measurement:{version:"1.1.0",mode:"raw_intensity"},
+      settings:{nuclearMaxSide:null,nuclearProbability:.5,nuclearNms:.3,nucleolarDefinition:{source:"dapi_poor",marker:"",pixelUm:null,relative:.7,algorithm:null},cellDefinition:{source:"manual",channel:""},nucleolarSigma:null,nucleolarRim:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null,background:"raw"},
+      requested_metric:{version:"1.0.0",metric:"nucleolar_eccentricity",region_set_id:"nucleoplasm",channel_id:null}}};
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify(response)});});
+  const adopted=false;
+  await page.route("**/nucleus-table?**",async route=>{const url=new URL(route.request().url()),table=nucleusTableFixture({fieldId:url.searchParams.get("field_id")??"f1",revision:url.pathname.split("/")[3],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}],nuclei:[1,2]});
+    const child=url.searchParams.get("nucleolar_revision_id");
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify(child?{...table,nuclear_adopted:adopted,nucleolar_source:{revision_id:child,mask_revision_id:child,mask_sha256:"b".repeat(64),adopted,field_excluded:false},
+      rows:table.rows.map(row=>({...row,nucleoli:{status:"measured",reason:null,count:1,union_area_px:9,union_area_um2:null,union_area_um2_missing_reason:"calibration_unknown",area_fraction:.1,largest_object_area_px:9,largest_object_fraction:1,eccentricity:.512,eccentricity_missing_reason:null,excluded_objects:0}}))}:table)});});
+  await page.goto("/workspace?id=w");
+  const pane=page.getByRole("region",{name:"Control（対照）",exact:true});
+  await expect(pane.getByRole("cell",{name:"0.512",exact:true}).first()).toBeVisible();
+  await expect(pane.getByText(/離心率（候補）/).first()).toBeVisible();
   expect(fixture.unexpected).toEqual([]);
 });

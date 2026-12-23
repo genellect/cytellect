@@ -6,9 +6,11 @@ the accepted and refused ``commit`` inputs are tested as the workflow evaluates 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -227,3 +229,41 @@ def test_main_ci_is_never_cancelled_by_a_later_merge():
         " || format('verify-{0}', github.ref) }}",
         "  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}",
     ]
+
+
+def condition(name: str) -> str:
+    """The job-level `if` of a job in ci.yml."""
+    return next(line for line in job(CI, name).splitlines() if line.startswith("    if: "))
+
+
+def test_windows_jobs_run_after_merge_and_not_on_a_pull_request():
+    names = [name for name in re.findall(r"^  ([\w-]+):$", CI.split("\njobs:\n", 1)[1], re.M) if "windows" in name]
+    assert {"local-windows", "windows-tests", "python-windows-314", "windows-installed", "windows-installer"} <= set(names)
+    for name in names:
+        assert "github.event_name != 'pull_request'" in condition(name), name
+    msix = (WORKFLOWS / "windows-msix.yml").read_text(encoding="utf-8")
+    triggers = msix.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+    assert re.findall(r"^  ([\w-]+):", triggers, re.M) == ["push", "workflow_dispatch"]
+    assert "    branches: [main]\n" in triggers
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash on a Linux runner")
+@pytest.mark.parametrize(("selected", "results", "passes"), [
+    ("true", "success success success success", True),
+    ("false", "success success success skipped", True),
+    ("true", "success success success skipped", False),
+    ("true", "success success success failure", False),
+    ("false", "success failure success skipped", False),
+    ("false", "success success cancelled skipped", False),
+    ("", "failure skipped success skipped", False),
+])
+def test_the_python_check_passes_only_when_every_part_passed(selected, results, passes):
+    """The branch protection reads a skipped job as passed, so the python job must always run and decide."""
+    text = job(CI, "python")
+    assert condition("python").strip() == "if: always()"
+    assert "    needs: [changes, python-tests, python-checks, security-scans]\n" in text
+    assert re.findall(r"needs\.([\w-]+)\.result", text) == ["changes", "python-checks", "security-scans", "python-tests"]
+    script = text.split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
+    ended = subprocess.run(["bash", "-e", "-c", script], env={**os.environ, "SELECTED": selected, "RESULTS": results},
+                           capture_output=True, text=True)
+    assert (ended.returncode == 0) is passes, ended.stdout + ended.stderr

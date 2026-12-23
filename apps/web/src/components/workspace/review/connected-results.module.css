@@ -6,6 +6,8 @@
 .root button{border:1px solid #cdd5df;border-radius:5px;padding:8px 12px;background:#fff;color:inherit;font:inherit;cursor:pointer}.root button:disabled{opacity:.5;cursor:default}.root .primary{background:#2468cc;color:#fff;border-color:#2468cc;min-height:36px}.root button:focus-visible,.root input:focus-visible,.root select:focus-visible{outline:2px solid #2468cc;outline-offset:2px}
 .root fieldset{border:1px solid #e0e5eb;padding:10px;display:grid;gap:6px}.root p{line-height:1.6}.root summary{cursor:pointer}.tableScroll{overflow:auto;max-width:100%;margin-top:10px}.root table{border-collapse:collapse;width:100%;font-size:14px;text-align:left;white-space:nowrap}.root th,.root td{border-bottom:1px solid #e3e7ed;padding:8px}.metadata td input{min-width:95px}.metadata th button{max-width:120px;overflow:hidden;text-overflow:ellipsis;border:0;padding:0}.downloads{display:flex;flex-wrap:wrap;gap:8px}.downloads details{width:100%}.downloads details button{margin:5px 5px 0 0}
 .output{grid-column:1;grid-row:1;overflow:auto;padding:20px;min-width:0;background:#fafbfc}.figure{display:block;width:100%;height:auto;background:#fff;margin-bottom:20px}.empty{display:grid;place-items:center;min-height:280px;color:#66717f}.output>details{margin:18px 0}.output>details>button{margin:6px}
+/* 設定 gives its column to the AI until both fit (#347): one press of the switch brings it back. */
+@media(min-width:1051px) and (max-width:1699.98px){.root[data-ai=true]{grid-template-columns:minmax(0,1fr)}.root[data-ai=true]>.settings{display:none}}
 @media(max-width:850px){.root{grid-template-columns:1fr;height:auto}.settings{grid-column:1;grid-row:1;border-left:0;border-bottom:1px solid #e0e5eb}.output{grid-column:1;grid-row:2;min-height:300px}}
 .figureParts{display:flex;gap:3px}.figureParts button{padding:6px;flex:1;font-size:14px}.figureParts button[aria-pressed=true]{background:#eaf1fb;border-color:#2468cc}.editableFigure{background:white;cursor:pointer;outline:1px solid transparent}.editableFigure:focus-visible{outline:2px solid #2468cc}.editableFigure svg{width:100%;height:auto;display:block}.editableFigure svg *{stroke-linejoin:round;stroke-linecap:butt}.editableFigure [data-figure-id^="matplotlib.axis_"]:hover{opacity:.65}.figureHistory{max-width:300px;margin-bottom:16px}
 
@@ -36,6 +38,8 @@
 .resultGrid .summary{overflow-wrap:break-word}.summary.summary td{white-space:normal}
 /* A run table wider than the text column scrolls inside its card; the figure column keeps its width (#317 B8). */
 .resultGrid .summary table{display:block;max-width:100%;overflow-x:auto}
+/* The run table keeps its last column, the difference, inside a narrow text column (#347). */
+.summary.summary .runTable :is(th,td){padding:3px 4px;font-size:13px}.summary.summary .runTable tbody th,.summary.summary .runTable td,.summary.summary .runTable thead th:first-child{white-space:nowrap}
 .resultGrid .figure{max-height:70vh;object-fit:contain;margin:0}
 .resultGrid .summary{margin:0}
 .summary td{font-variant-numeric:tabular-nums}
@@ -68,7 +72,7 @@
 .legendDraft textarea{width:100%;font:13px/1.5 ui-sans-serif,system-ui,sans-serif;padding:8px;border:1px solid #d5dbe3;border-radius:4px;resize:vertical;box-sizing:border-box}
 .pendingCard{min-height:132px;display:flex;flex-direction:column;align-items:flex-start;gap:12px}
 .pendingCard h3{margin:0}
-.pendingFrame{min-height:240px;border:1px dashed #d5dbe3;border-radius:8px}
+.pendingFrame{min-height:240px;border:1px dashed #d5dbe3;border-radius:8px;display:grid;place-items:center;color:#66717f;font-size:14px}
 .fieldCheck{margin-top:12px}
 .fieldCheck summary{cursor:pointer;color:#26303c;font-size:14px}
 .switched{margin:0;color:#4b5563;font-size:13px}
@@ -77,3 +81,13 @@
 .designLine span+span::before{content:"・";margin-right:12px;color:#8a94a3}
 .designLine button{margin-left:auto;border:0;background:none;padding:0;color:#2468cc;cursor:pointer;font-size:14px}
 .outcomeRole{display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;font-size:12px;line-height:18px;vertical-align:1px;border:1px solid #9aa6b5;color:#3b4654}.outcomeRole[data-outcome-role=primary]{border-color:#1757b6;background:#1757b6;color:#fff}
+.resultGrid[data-wide][data-columns]{grid-template-columns:minmax(0,1fr)}.resultGrid[data-wide]>div:last-child{order:-1;position:static}.resultGrid[data-wide] .figure{height:44vh;width:auto;max-width:100%;object-fit:contain;object-position:left top}
+.csvEntry{margin-top:16px;align-self:flex-start}
+
+/* How the runs' cells were prepared (genellect/cytellect#337): one of the settings, beside the dates the files record. */
+.runChoice{display:grid;gap:4px;font-size:14px}.root .runChoice button{text-align:left;padding:7px 11px}.root .runChoice button[aria-disabled=true]{cursor:progress;opacity:.7}.root .runChoice button[aria-pressed=true]{background:#e8f0fc;border-color:#2164cf;color:#1757b6;font-weight:600}.runChoice small{font-size:13px;line-height:1.5;color:#4b5563}
+.summary .acquisitionAlert,.acquisitionAlert{margin:0 0 8px;padding:8px 10px;border-radius:6px;background:#fff6e5;color:#6a4200;font-size:14px;line-height:1.6}
+.summary .acquisitionNote,.acquisitionNote{margin:8px 0;font-size:13px;color:#3b4656}
+/* In one column (the AI panel open) the figure comes before the text about it, never below the screen (#347). The recorded
+   demo keeps its order. */
+@container results (max-width:759.98px){.resultGrid[data-figure-first][data-columns="2"]>div:last-child{order:-1;position:static}}

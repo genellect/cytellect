@@ -22,9 +22,11 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 import numpy as np
+from cytellect_analysis.acquisition_record import acquisition_dates
 from cytellect_analysis.images import render_preview_with_display
 from cytellect_analysis.proposal_contracts import (
     INTENT_FIELDS,
+    MODEL_NAME,
     PROPOSAL_CONTEXT_PROTOCOL,
     PROPOSAL_PROTOCOL,
     DraftProcessing,
@@ -255,7 +257,8 @@ def post_to_service(settings, path: str, content: dict, request_id: str | None =
         payload = json.loads(data)
     except ValueError:
         raise ProposalServiceError(502, "proposal_response_invalid") from None
-    if not isinstance(payload, dict) or not isinstance(payload.get("model"), str) or not isinstance(payload.get("prompt_version"), str):
+    if (not isinstance(payload, dict) or not isinstance(payload.get("model"), str) or not re.fullmatch(MODEL_NAME, payload["model"])
+            or not isinstance(payload.get("prompt_version"), str)):
         raise ProposalServiceError(502, "proposal_response_invalid")
     return payload
 
@@ -307,6 +310,8 @@ class AssistantMessage(BaseModel):
     restorable: bool
     # The recorded answer holds run and group suggestions (shown in the experiment table, whichever message is latest).
     suggests_assignments: bool = False
+    # The model that wrote the recorded answer, as the service named it; null when no answer is recorded.
+    model: str | None = None
 
 
 def _applicable(draft) -> bool | None:
@@ -362,6 +367,11 @@ def _restorable(recorded) -> bool:
     return isinstance(draft, dict) and bool(draft.get("choices") or draft.get("assignments"))
 
 
+def _answering_model(recorded) -> str | None:
+    model = recorded.get("model") if isinstance(recorded, dict) else None
+    return model if isinstance(model, str) else None
+
+
 def _suggests_assignments(recorded) -> bool:
     """Whether a recorded proposal holds run and group suggestions."""
     draft = recorded.get("draft") if isinstance(recorded, dict) else None
@@ -374,7 +384,8 @@ def message_view(row) -> AssistantMessage:
                             state=row["state"], reply=row["reply"], applicable=row["applicable"],
                             reasons=list(row["reasons"] or []), stage=row["stage"], effect=row["effect"],
                             restorable=_restorable(row["recorded_proposal"]),
-                            suggests_assignments=_suggests_assignments(row["recorded_proposal"]))
+                            suggests_assignments=_suggests_assignments(row["recorded_proposal"]),
+                            model=_answering_model(row["recorded_proposal"]))
 
 
 def answer_text(rationale: str, missing: tuple[str, ...] | list[str], answer: str | None = None) -> str:
@@ -583,7 +594,7 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
         measured_table=False, background_available=background_available,
         current_background={"mode": background_mode} if background_mode else None,
         current_gfp=current_gfp, negative_control_fields_known=registered_controls,
-        acquired_dates_known=_complete(rows, "acquisition_date"),
+        acquired_dates_known=bool(rows) and all(acquisition_dates({row["id"]: row for row in rows}).values()),
         image_metadata=image_metadata,
         fields=field_records,
     ))
@@ -897,7 +908,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
                 # Previews are optional: an unreadable array or image sends the request without them.
                 previews = []
             payload = request_draft(service, context, request_id, previews)
-            if payload["model"] not in {settings.proposal_model, *settings.proposal_models} or payload["prompt_version"] != settings.proposal_prompt_version:
+            if payload["prompt_version"] != settings.proposal_prompt_version:
                 raise ProposalServiceError(502, "proposal_service_version_mismatch")
             proposal = validate_draft(context, payload.get("draft"), model=payload["model"],
                                       prompt_version=payload["prompt_version"])

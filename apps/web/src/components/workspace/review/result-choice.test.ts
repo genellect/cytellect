@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,gateKey,measureLabel,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,sameSources,type ResultCondition,type SavedResultLike} from "./result-choice";
+import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,gateKey,measureLabel,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,sameSources,type ResultCondition,type SavedResultLike,testWithheld} from "./result-choice";
 
 const npm1={channel_id:"npm1",label:"NPM1",stain:"NPM1"};
 const sources=[{field:"f1",mask:"m1",protocol:"4.0.0",mode:"automatic_background"},{field:"f2",mask:"m2",protocol:"4.0.0",mode:"automatic_background"}];
@@ -224,14 +224,13 @@ describe("one name for a measure (#257 B-3)",()=>{
 });
 
 describe("analysis changed by the view (#257 SR-04, owner decision 15)",()=>{
-  const base={operation:"comparison" as const,comparable:true,canAssociate:true,unconfirmed:false,saturated:false,saturatedAny:false,descriptive:true};
+  const base={operation:"comparison" as const,comparable:true,canAssociate:true,saturated:false,saturatedAny:false,descriptive:true};
   it("compares two or more groups instead of describing their distribution, without a notice",()=>{
     expect(automaticOperation({...base,operation:"distribution"})).toEqual({operation:"comparison",reason:""});
     // A design without a comparison keeps the distribution.
     expect(automaticOperation({...base,operation:"distribution",comparable:false})).toBeNull();
   });
   it("says why an analysis someone chose cannot be calculated",()=>{
-    expect(automaticOperation({...base,operation:"association",unconfirmed:true})).toEqual({operation:"comparison",reason:"実験回の独立性が未確認のため、相関は計算しません。"});
     expect(automaticOperation({...base,operation:"comparison",saturated:true,saturatedAny:true})?.operation).toBe("distribution");
     expect(automaticOperation({...base,operation:"distribution",comparable:false,descriptive:false})).toEqual({operation:"comparison",reason:"この指標は分布を出せません。"});
   });
@@ -261,6 +260,18 @@ describe("a saved result answers only the method now chosen (#257 review)",()=>{
     expect(sameMethod("comparison",{test:"paired-t",design:{kind:"paired"}},{...chosen,testable:true})).toBe(true);
     // A design that cannot be tested yet is still answered by its description.
     expect(sameMethod("comparison",{test:"none",design:{kind:"paired"}},{...chosen,inference:false,testable:false})).toBe(true);
+  });
+  it("takes the description as the whole answer when the files' records or dates keep the test away (#337)",()=>{
+    const separate={test:"none",design:{kind:"paired",runs:"separate"}};
+    expect(sameMethod("comparison",separate,{...chosen,testable:true},true)).toBe(true);
+    expect(sameMethod("comparison",separate,{...chosen,testable:true},false)).toBe(false);
+    // One described because the runs were not separate is asked again once they are.
+    expect(sameMethod("comparison",{test:"none",design:{kind:"paired",runs:"unknown"}},{...chosen,testable:true},true)).toBe(false);
+    expect(sameMethod("association",{method:"none"},{...chosen,testable:true},true)).toBe(true);
+    expect(sameMethod("association",{method:"none"},{...chosen,testable:true},false)).toBe(false);
+    expect(sameMethod("association",{method:"none"},{...chosen,inference:false,testable:false})).toBe(true);
+    expect(testWithheld({acquisition:{test_withheld:["acquisition_settings_differ"]}} as never)).toBe(true);
+    expect(testWithheld({acquisition:{test_withheld:[]}} as never)).toBe(false);
   });
   it("tells Pearson from Spearman, and takes a result without a recorded method as it was",()=>{
     expect(sameMethod("association",{method:"spearman"},chosen)).toBe(false);

@@ -19,7 +19,7 @@ describe("saved discussion (AC-01, AC-06, AC-08)", () => {
   });
   it("names its source, model and day as a reference, not a computed value", () => {
     const page = text(view("model"));
-    expect(page).toContain("AI 生成（参考）· gpt-6.1-sol · 2026-11-12");
+    expect(page).toContain("AI 生成（参考）· GPT-6.1 Sol · 2026-11-12");
     expect(page).toContain("解釈");
     expect(page).toContain("追加検証");
     // An empty heading is left out.

@@ -3,8 +3,9 @@
 Areas: python (Linux lint/types/tests/SBOM), web (contracts, Next.js, proposal
 Worker, public-site browser tests), lp (the landing page only: Next.js checks and
 build, landing-page browser tests), fiji (real Fiji, API/browser workflow,
-containers), windows (Windows setup/launcher and Python 3.14 suite). The web job
-already runs the landing-page tests, so lp is dropped whenever web is selected.
+containers), windows (Windows setup/launcher and Python 3.14 suite; its jobs run on
+main and in manual runs, not on pull requests). The web job already runs the
+landing-page tests, so lp is dropped whenever web is selected.
 
 A web source that only the landing page imports (directly or through other such files) is part
 of the landing page, whatever its name: the selection follows the import graph of apps/web/src,

@@ -31,7 +31,11 @@ PROPOSAL_PROTOCOL = "1.1.0"
 # 2026-12-20.1 (docs/drafts/fast-intuitive-analysis/plan.md §13.4 D2) keeps that schema and context and adds one rule:
 # the control group and the two declarations (independent runs, comparable acquisition) belong to the workspace's
 # confirmation, and the model never asks about them. Clients already distributed keep sending 2026-12-18.1.
-PROPOSAL_PROMPT_VERSION = "2026-12-20.1"
+# 2026-12-22.1 (genellect/cytellect#337) keeps that schema and context for a workspace without confirmations: it knows
+# what the screen reads from the files and asks beside the p value, and never asks about it. Clients already distributed
+# keep sending 2026-12-20.1.
+PROPOSAL_PROMPT_VERSION = "2026-12-22.1"
+CONFIRMATION_PROMPT_VERSION = "2026-12-20.1"
 CONCLUSION_PROMPT_VERSION = "2026-12-18.1"
 INTENT_PROMPT_VERSION = "2026-11-26.1"
 FIGURE_PROMPT_VERSION = "2026-11-19.1"
@@ -41,17 +45,16 @@ FIGURE_PROMPT_VERSION = "2026-11-19.1"
 # group names; only the prompt that reads it (INTENT_PROMPT_VERSIONS) is sent it.
 PROPOSAL_CONTEXT_PROTOCOL = "1.3.0"
 LEGACY_CONTEXT_PROTOCOL = "1.2.0"
-INTENT_PROMPT_VERSIONS = frozenset({PROPOSAL_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION})
+INTENT_PROMPT_VERSIONS = frozenset({PROPOSAL_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION})
 
 
 def context_protocol(prompt_version: str) -> str:
     """The context a prompt version reads: 1.3.0 for the intent prompt, 1.2.0 for every earlier or unknown one, so an
     operator who pins an earlier prompt (a service not yet updated) sends exactly what that prompt was written for."""
     return PROPOSAL_CONTEXT_PROTOCOL if prompt_version in INTENT_PROMPT_VERSIONS else LEGACY_CONTEXT_PROTOCOL
-PROPOSAL_MODEL = "gpt-6.1-sol"
-# Models the service may answer with (docs/drafts/llm-assistant/plan.md): the response names the one it used, and
-# the workspace stores that name with the draft. A model outside this list is refused as a version mismatch.
-PROPOSAL_MODELS = ("gpt-6.1-sol", "claude-opus-5-5", "claude-sonnet-5-5")
+# The service chooses the model and names it in its response; the workspace stores and shows that name. The app keeps no
+# list of models: a new one needs no new version of the app, and what is checked here is the draft itself.
+MODEL_NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"
 
 Token = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_.-]{0,31}$")]
 Stain = Annotated[str, Field(min_length=1, max_length=40)]

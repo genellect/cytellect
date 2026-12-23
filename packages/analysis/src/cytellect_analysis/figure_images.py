@@ -126,6 +126,10 @@ def build_panels(canonical, order, loaded: dict[str, dict[str, Any]], chosen=Non
     sources = {s["field_id"]: s for s in canonical.get("source_fields") or []}
     if measured is None or not picks or any(fid not in loaded for fid, _ in picks.values()):
         return None
+    if any(measured not in loaded[fid]["channels"] for fid, _ in picks.values()):
+        return None
+    if counterstain and any(counterstain not in loaded[fid]["channels"] for fid, _ in picks.values()):
+        counterstain = None  # The merge needs the region stain of every condition; the measured stain is shown alone.
     group_means = {g: float(np.mean([u["value"] for u in canonical["unit_summary"] if u["condition"] == g]))
                    for g in order if any(u["condition"] == g for u in canonical["unit_summary"])}
     # A third of the field (or four region diameters, if larger), the same in micrometres everywhere.

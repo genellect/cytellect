@@ -94,13 +94,38 @@ ChannelSpecType = ChannelSpec | ObservedChannelSpec
 CHANNEL_SPEC: TypeAdapter[ChannelSpecType] = TypeAdapter(ChannelSpecType)
 
 
-class Calibration2D(RegionModel):
+class CalibrationProposal(RegionModel):
+    """The pixel size the file records (OME PhysicalSizeX/Y). It is the field's Calibration2D (source ``file``) unless
+    the researcher enters another; it is kept so that the file's own value stays known."""
     pixel_size_x_um: Positive
     pixel_size_y_um: Positive
-    confirmed: Literal[True]
+    source: Literal["ome_metadata"] = "ome_metadata"
+
+
+def _absent(value) -> bool:
+    return value is None
+
+
+class Calibration2D(RegionModel):
+    """The pixel size areas in µm² use. ``source`` says where it came from: the image file, or the researcher's entry.
+    A size saved before the source was recorded (2026-12) carries ``confirmed`` instead and keeps its bytes."""
+    pixel_size_x_um: Positive
+    pixel_size_y_um: Positive
+    confirmed: Literal[True] | None = Field(default=None, exclude_if=_absent)
+    source: Literal["file", "entered"] | None = Field(default=None, exclude_if=_absent)
+
+    @field_validator("confirmed", mode="before")
+    @classmethod
+    def explicit_confirmation(cls, value):
+        # Absent, or the true an earlier version recorded; never false or a word.
+        if value is not None and value is not True:
+            raise ValueError("explicit_confirmation_required")
+        return value
 
     @model_validator(mode="after")
     def finite_pixel_area(self):
+        if (self.confirmed is None) == (self.source is None):
+            raise ValueError("calibration_source_required")
         area = self.pixel_size_x_um * self.pixel_size_y_um
         if not math.isfinite(area) or area <= 0:
             raise ValueError("calibration_pixel_area_unrepresentable")

@@ -4,7 +4,8 @@
 import {useEffect, useRef, useState, useSyncExternalStore} from "react";
 import {ApiError, errorMessage} from "@/lib/api";
 import type {ApiAdapter, DiscussionView} from "@/lib/workspace/api-adapter";
-import {DISCUSSION_SCOPE, discussionScopeSeen, markDiscussionScopeSeen, rememberedGoal, subscribeAiSettings} from "@/lib/workspace/ai-settings";
+import {modelName} from "@/lib/workspace/ai-model";
+import {DISCUSSION_SCOPE, discussionScopeSeen, markDiscussionScopeSeen, rememberPurpose, subscribeAiSettings, writtenPurpose} from "@/lib/workspace/ai-settings";
 import {AiAvailabilityHint,useAi} from "../AiSettings";
 import {useCloudAccount} from "../CloudAccount";
 import {afterAiRequest} from "@/lib/cloud-account";
@@ -19,14 +20,16 @@ function day(seconds: number) {
 }
 
 /** `summary`: the heading and points the card above shows, sent so that the discussion reads the result the same way.
- * The purpose starts from the goal last written to the AI in this workspace. */
-export function DiscussionPanel({adapter, job, demo, workspace = "", summary}: {adapter: Pick<ApiAdapter, "discussion" | "draftDiscussion" | "discussionHistory">; job: string; demo: boolean;
-  workspace?: string; summary?: {heading: string; points: string[]}}) {
+ * `goal`: the first request of the saved conversation that was run, which the purpose starts from on every PC; what the
+ * researcher wrote over it here comes first (#347). */
+export function DiscussionPanel({adapter, job, demo, workspace = "", goal = "", summary}: {adapter: Pick<ApiAdapter, "discussion" | "draftDiscussion" | "discussionHistory">; job: string; demo: boolean;
+  workspace?: string; goal?: string; summary?: {heading: string; points: string[]}}) {
   const [view, setView] = useState<DiscussionView | null | undefined>(undefined);
   const [previous, setPrevious] = useState<DiscussionView|null>(null);
   const generation = useRef(0),access=useAi(),cloud=useCloudAccount();
   const scopeSeen=useSyncExternalStore(subscribeAiSettings,discussionScopeSeen,()=>false);
-  const [purpose, setPurpose] = useState(() => rememberedGoal(workspace));
+  const written = useSyncExternalStore(subscribeAiSettings, () => writtenPurpose(workspace), () => null);
+  const purpose = written ?? goal;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{text: string; retry: boolean} | null>(null);
   useEffect(() => {
@@ -67,12 +70,13 @@ export function DiscussionPanel({adapter, job, demo, workspace = "", summary}: {
     <h4>考察</h4>
     <AiAvailabilityHint/>
     <div className={styles.ask}>
-      {/* The scope is shown in full until the researcher has sent once; afterwards it stays one click away. */}
-      {scopeSeen ? <details><summary>送信内容</summary><p>{DISCUSSION_SCOPE}</p></details> : <p>{DISCUSSION_SCOPE}</p>}
-      <label>実験の目的（任意）<textarea disabled={busy||!access.available} maxLength={2000} rows={2} value={purpose} onChange={event => setPurpose(event.target.value)}/></label>
+      <label>実験の目的（任意）<textarea disabled={busy||!access.available} maxLength={2000} rows={2} value={purpose} onChange={event => rememberPurpose(workspace, event.target.value)}/></label>
       <div className={styles.actions}>
         <button type="button" disabled={busy||!access.available} onClick={() => void make(false)}>{busy?"生成中…":"考察を生成"}</button>
       </div>
+      {/* The purpose and the action come first (#347); what is sent stands under them, in full until the researcher has sent
+          once, and one click away afterwards. */}
+      {scopeSeen ? <details><summary>送信内容</summary><p>{DISCUSSION_SCOPE}</p></details> : <p>{DISCUSSION_SCOPE}</p>}
     </div>
     {failure && <p role="status" className={styles.failure}>{failure.text}{failure.retry && <button type="button" disabled={busy||!access.available} onClick={() => void make(true)}>再生成</button>}</p>}
   </section></>;
@@ -85,7 +89,7 @@ export function SavedDiscussion({view,previous=false}: {view: DiscussionView;pre
   const example = view.discussion.origin === "example";
   const title=previous?"前の結果の考察":"考察";
   return <section className={styles.panel} aria-label={title}>
-    <h4>{title} <small>{example ? "デモ用サンプル（参考）" : `AI 生成（参考）· ${view.discussion.model} · ${day(view.created)}`}</small></h4>
+    <h4>{title} <small>{example ? "デモ用サンプル（参考）" : `AI 生成（参考）· ${modelName(view.discussion.model)} · ${day(view.created)}`}</small></h4>
     {HEADINGS.map(([key, label]) => (draft[key] ?? []).length > 0 && <div key={key}><h5>{label}</h5><ul>{(draft[key] ?? []).map(item => <li key={item}>{item}</li>)}</ul></div>)}
     {!example && <GeneratedContentReportLink/>}
   </section>;

@@ -46,27 +46,37 @@ describe("the actions of an answer follow its kind of request (#284 W7, plan 5.6
     expect(earlier).toContain("適用して試行");
     expect(render(null)).toContain("再送");
   });
+  it("names the model that answered, also after a reload, and nothing where none is recorded or in the demo", () => {
+    expect(render(null, null, {model: "claude-sonnet-5-6"})).toContain("AI 生成 · Claude Sonnet 5.6");
+    expect(render(null, null, {state: "failed", reply: null, reasons: ["proposal_service_unavailable"], model: null})).not.toContain("AI 生成");
+    const demo = renderToStaticMarkup(createElement(AssistantPanel, {messages: [{...message("m"), model: "showcase-preset"}], busy: false, demo: true, undoable: null,
+      canApply: () => false, canTry: () => false, canRun: () => false, answerOf: () => null,
+      onApply: none, onResend: none, onUndo: none, onShowSettings: none, onPlace: none}));
+    expect(demo).not.toContain("showcase-preset");
+  });
   it("a question's answer restored after a reload has nothing to apply, so it offers no 「再送」", () => {
     expect(render(null, null, {applicable: null})).not.toContain("再送");
     expect(render(null, null, {applicable: null, state: "failed", reply: null, reasons: ["proposal_service_unavailable"]})).toContain("再送");
   });
-  it("names the nuclear stain to set before the answer's settings can be applied, as the one next action", () => {
-    const html = renderToStaticMarkup(createElement(AssistantPanel, {
-      messages: [message("m")], busy: false, demo: false, undoable: null, canApply: () => false, canTry: () => false, canRun: () => false,
-      answerOf: (): AnswerView => ({intent: "settings", scope: null, choices: [], assignments: 0, applies: true}), confirmationOf: () => [{channel: "c1", label: "DRAQ"}],
+  it("applies an answer together with the one nuclear stain it names, and lets the researcher choose between several (#337)", () => {
+    const html = (pending: string[], applies: boolean, canApply: boolean) => renderToStaticMarkup(createElement(AssistantPanel, {
+      messages: [message("m")], busy: false, demo: false, undoable: null, canApply: () => canApply, canTry: () => false, canRun: () => false,
+      answerOf: (): AnswerView => ({intent: "settings", scope: null, choices: [], assignments: 0, applies}),
+      confirmationOf: () => pending.map(label => ({channel: label, label})),
       onApply: none, onResend: none, onUndo: none, onShowSettings: none, onPlace: none, onConfirm: none,
     }));
-    expect(html).toContain("設定の適用には、核染色の指定が必要です。");
-    expect(html).toContain("核染色に DRAQ を指定");
-    expect(html).not.toContain(">設定を適用<");
-    // An answer that only names the stain has nothing to apply afterwards: it states what is missing, no more.
-    const roleOnly = renderToStaticMarkup(createElement(AssistantPanel, {
-      messages: [message("m")], busy: false, demo: false, undoable: null, canApply: () => false, canTry: () => false, canRun: () => false,
-      answerOf: (): AnswerView => ({intent: "settings", scope: null, choices: [], assignments: 0, applies: false}), confirmationOf: () => [{channel: "c1", label: "DRAQ"}],
-      onApply: none, onResend: none, onUndo: none, onShowSettings: none, onPlace: none, onConfirm: none,
-    }));
+    const one = html(["DRAQ"], true, true);
+    expect(one).toContain("核染色：DRAQ（AI の案）");
+    expect(one).toContain(">設定を適用<");
+    expect(one).not.toContain("を指定</button>");
+    const several = html(["DRAQ", "DAPI"], true, false);
+    expect(several).toContain("核染色に DRAQ を指定");
+    expect(several).toContain("核染色に DAPI を指定");
+    expect(several).not.toContain(">設定を適用<");
+    // An answer that only names the stain has nothing to apply: naming it is its own action.
+    const roleOnly = html(["DRAQ"], false, false);
+    expect(roleOnly).toContain("核染色に DRAQ を指定");
     expect(roleOnly).toContain("核染色：未指定");
-    expect(roleOnly).not.toContain("設定の適用には");
   });
   it("offers 「再送」 where sending again can help, and never for the request in flight or a question's answer", () => {
     const answered = message("m");
@@ -116,13 +126,6 @@ describe("an answer reads conclusion first (#317 B4, A6)", () => {
     expect(answerParts("一文だけ。")).toEqual({conclusion: "一文だけ。", details: []});
     expect(answerParts(null)).toEqual({conclusion: "", details: []});
     expect(renderToStaticMarkup(createElement(AssistantPanel, {...base, messages: [{...message("m"), reply: "一文だけ。"}]}))).not.toContain("詳細");
-  });
-  it("puts the confirmation in place of the target and the run button when something is unconfirmed", () => {
-    const html = renderToStaticMarkup(createElement(AssistantPanel, {...base, confirmation: () => createElement("div", null, "確認して実行")}));
-    expect(html).toContain("確認して実行");
-    expect(html).not.toContain("適用して実行");
-    expect(html).not.toContain("対象：全視野");
-    expect(html.indexOf("確認して実行")).toBeLessThan(html.indexOf("<summary>詳細</summary>"));
   });
   it("keeps the field's facts folded above the conversation", () => {
     const field = {id: "f1", label: "A01", width: 640, height: 640, previews: {}, results: {},

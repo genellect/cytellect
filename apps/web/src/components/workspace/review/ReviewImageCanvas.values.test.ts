@@ -46,6 +46,34 @@ describe("the requested measure on the image (#317 B6, M24)", () => {
     expect(written().map(text => text.dataset.value)).toEqual(["1", "4"]);
     expect([...host.querySelectorAll("text")].map(text => text.textContent)).toContain("2 · 12.1%");
   });
+  it("writes the nucleoli's measures at their nuclei while the image shows the nucleoli (#326 U19)", () => {
+    const nuclei = [{id: 1, points: square(0, 0, 60)}, {id: 2, points: square(100, 0, 60)}], picked: Array<number | undefined> = [];
+    const props: Partial<ReviewImageCanvasProps> = {contours: [{id: 7, points: square(120, 20)}, {id: 8, points: square(140, 20)}], anchors: nuclei, context: nuclei,
+      contextNames: {outline: "核", region: "核小体"}, active: true, onDeselect: nucleus => picked.push(nucleus)};
+    draw(props);
+    expect(written().map(text => [text.dataset.value, text.textContent])).toEqual([["1", "9.8%"], ["2", "12.1%"]]);
+    // Nucleolus 7 lies in nucleus 2: the number and the value are the nucleus's.
+    draw({...props, selected: 7});
+    expect(written().map(text => text.dataset.value)).toEqual(["1"]);
+    expect([...host.querySelectorAll("text")].map(text => text.textContent)).toContain("2 · 12.1%");
+    expect(host.querySelector("[data-cell]")?.textContent).toBe("核 2：核小体 2 · 核小体面積割合：12.1%");
+    // A nucleus without nucleoli, chosen in the table, is named too.
+    draw({...props, contextSelected: 1});
+    expect(host.querySelector("[data-cell]")?.textContent).toBe("核 1：核小体 0 · 核小体面積割合：9.8%");
+  });
+  it("names the nucleus chosen in the table over the one picked on the image before (#326 U19)", () => {
+    // Neither nucleus holds a nucleolus, so the selected region stays none through both choices.
+    const nuclei = [{id: 1, points: square(0, 0, 60)}, {id: 2, points: square(100, 0, 60)}];
+    const props: Partial<ReviewImageCanvasProps> = {contours: [], anchors: nuclei, context: nuclei, contextNames: {outline: "核", region: "核小体"}, active: true, onDeselect: () => undefined};
+    draw(props);
+    act(() => {host.querySelector("image")!.dispatchEvent(new Event("load"));});
+    act(() => {host.querySelector<SVGPolygonElement>('[data-context-pick="1"]')!.dispatchEvent(new MouseEvent("click", {bubbles: true}));});
+    const first = host.querySelector("[data-cell]")?.getAttribute("data-cell");
+    expect(first).toBe("1");
+    draw({...props, contextSelected: 1});
+    draw({...props, contextSelected: 2});
+    expect(host.querySelector("[data-cell]")?.getAttribute("data-cell")).toBe("2");
+  });
   it("hides and shows the values with 値, which starts on", () => {
     draw({});
     const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="核小体面積割合の値を画像に表示"]')!;

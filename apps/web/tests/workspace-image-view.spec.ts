@@ -1,7 +1,7 @@
 import {aiReadFixture} from "./ai-read-fixture";
 import {appAlerts} from "./app-alerts";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
-import {expect,test,type BrowserContext,type Page} from "@playwright/test";
+import {expect,test,type BrowserContext,type Locator,type Page} from "@playwright/test";
 
 /** The production workspace (/workspace) on fixed API records: two fields stained with DAPI (nuclear) and
  * NPM1, with adopted nuclei and nucleoli; optionally a two-group design (`pair`), two saved comparisons
@@ -20,6 +20,10 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
   const revision=(id:string,fid:string,recipe:Record<string,unknown>)=>({id,state:"succeeded",created:1,config:{recipe,field_ids:[fid],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}});
   const revisions=[revision("r1","f1",nuclear),revision("r2","f2",nuclear),
     revision("n1","f1",{...nucleolar,nuclear_revision_id:"r1",nuclear_channel_id:"c1"}),revision("n2","f2",{...nucleolar,nuclear_revision_id:"r2",nuclear_channel_id:"c1"})];
+  // The field a fixed revision measures: r1 and n1 are of f1.
+  const owner=(rid:string)=>/^[rn][23]$/.test(rid)?`f${rid.at(-1)}`:"f1";
+  // The detection of added images (U03), answered as the API does: a run whose steps have finished.
+  let run:Record<string,unknown>|null=null;
   let selection={version:1,entries:fieldIds.map((id,index)=>({id,field_id:id,revision_id:`n${index+1}`,target_revisions:{nuclei:`r${index+1}`,nucleoli:`n${index+1}`},exclusion_reason:null}))};
   // Each field and channel has its own mean, so a table shows which stain and field its rows measure.
   const mean=(fid:string,channel:string)=>(fid==="f1"?100:200)+(channel==="c1"?11:22);
@@ -59,10 +63,17 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     if(path.endsWith("/region-fields"))return json(fields);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"},{channel_id:"c2",stain:"NPM1",role:"measure"}],global_field_ids:fieldIds,groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
+    if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if(path.endsWith("/analysis-spec"))return json({version:spec?1:0,spec});
     if(path.endsWith("/selection"))return json(selection);
     if(path.endsWith("/revisions"))return json(revisions);
-    if(path.endsWith("/runs"))return json([]);
+    if(path.endsWith("/runs")&&method==="POST"){const body=req.postDataJSON() as {spec_version:number;target:string;field_ids:string[]};
+      for(const id of body.field_ids)revisions.push(revision(`r${id.slice(1)}`,id,nuclear));
+      run={id:"detection",workspace_id:"w",spec_version:body.spec_version,target:body.target,state:"succeeded",created:2,updated:2,
+        steps:body.field_ids.map(id=>({field_id:id,target:"nuclei",state:"succeeded",revision_id:`r${id.slice(1)}`,job_id:`detection-${id}`,recipe:nuclear,error:null}))};
+      return json(run,202);}
+    if(path.endsWith("/runs"))return json(run?[run]:[]);
+    if(path.endsWith("/runs/detection"))return json(run);
     if(path.endsWith("/jobs"))return json(saved.map(value=>({id:value.job,kind:"statistics",state:"succeeded",created:value.created,revision_id:"cohort"})));
     const result=saved.find(value=>path===`/v1/jobs/${value.job}/result`);if(result)return json(result.result);
     // No discussion has been made for a saved comparison (the API answers null; AC-06).
@@ -74,11 +85,11 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     const figure=saved.find(value=>path===`/v1/jobs/${value.job}/files/figure.svg`);
     if(figure)return route.fulfill({headers,contentType:"image/svg+xml",body:`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><text x="20" y="40">Saved figure ${figure.job}</text></svg>`});
     // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
-    const measured=(path:string)=>{const rid=path.split("/")[3],fid=rid.endsWith("2")?"f2":"f1";return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].flatMap(region_id=>["c1","c2"].map(channel_id=>({region_id,channel_id,area_px:region_id*10,area_um2:null,mean:mean(fid,channel_id),median:mean(fid,channel_id),integrated:mean(fid,channel_id)*10})))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:outlines[rid.startsWith("n")?"nucleoli":"nuclei"].map((points,index)=>({id:index+1,points})),metadata:{mask_revision_id:`mask-${rid}`}};};
+    const measured=(path:string)=>{const rid=path.split("/")[3],fid=owner(rid);return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].flatMap(region_id=>["c1","c2"].map(channel_id=>({region_id,channel_id,area_px:region_id*10,area_um2:null,mean:mean(fid,channel_id),median:mean(fid,channel_id),integrated:mean(fid,channel_id)*10})))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:outlines[rid.startsWith("n")?"nucleoli":"nuclei"].map((points,index)=>({id:index+1,points})),metadata:{mask_revision_id:`mask-${rid}`}};};
     if(path.endsWith("/region-result")){const base=path.replace(/\/region-result$/,""),rid=base.split("/")[3],config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined=revisions.find(value=>value.id===rid)?.config;
       return json({report:measured(`${base}/region-measurements`),masks:outlined(`${base}/region-masks`),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
     if(path.endsWith("/region-measurements"))return json(measured(path));
-    if(path.endsWith("/compartment-ledger")){const rid=path.split("/")[3];return json({policy:"unresolved-as-missing/1.0.0",fields:{[rid.endsWith("2")?"f2":"f1"]:{nuclei:2,resolved:2,missing:{},excluded:0}}});}
+    if(path.endsWith("/compartment-ledger")){const rid=path.split("/")[3];return json({policy:"unresolved-as-missing/1.0.0",fields:{[owner(rid)]:{nuclei:2,resolved:2,missing:{},excluded:0}}});}
     // The nucleus table (the default table of the nuclei): one row per nucleus, every stain, no nucleoli.
     if(path.endsWith("/nucleus-table")){const fid=url.searchParams.get("field_id")??"f1";return json(nucleusTableFixture({fieldId:fid,revision:path.split("/")[3],channels,nuclei:[1,2],mean:channel=>mean(fid,channel)}));}
     if(path.endsWith("/region-masks"))return json(outlined(path));
@@ -242,6 +253,8 @@ test("a drop of image files adds them as the 画像 button does",async({page,con
   await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
   await expect.poll(()=>fixture.uploads).toEqual([["A03_c1.tif","A03_c2.tif"]]);
   await expect(cards).toHaveCount(3);
+  // The added image's nuclei are detected by themselves, as candidates: nothing after this can still raise an error.
+  await expect(cards.filter({hasText:"核 2（候補）"})).toHaveCount(1);
   await expect(page.getByRole("dialog",{name:"画像の追加"})).toHaveCount(0);
   await expect(appAlerts(page).filter({hasText:/./})).toHaveCount(0);
   expect(fixture.unexpected).toEqual([]);
@@ -280,6 +293,45 @@ test("before the first proposal after the scope widened, the AI panel asks once 
   expect(fixture.unexpected.filter(route=>!route.includes("proposal")&&!route.includes("analysis-spec"))).toEqual([]);
 });
 
+for(const rewritten of [false,true])test(`Enter while the workspace opens ${rewritten?"is taken back by writing on":"says that it waits, and sends once"} (#347)`,async({page,context})=>{
+  await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const proposals:string[]=[];
+  page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);});
+  let open:()=>void=()=>undefined;const opened=new Promise<void>(resolve=>{open=resolve;});
+  await page.route("**/v1/workspaces/w/revisions",async route=>{await opened;await route.fallback();});
+  await page.goto("/workspace?id=w");
+  const box=page.getByLabel("AIへの指示",{exact:true}),note=page.getByRole("status").filter({hasText:"読み込みが終わりしだい送ります"});
+  await expect(page.locator("header").getByRole("status").first()).toContainText("読み込み中");
+  await box.fill("核小体の面積を比べたい");await box.press("Enter");await box.press("Enter");await expect(note).toBeVisible();
+  if(rewritten){await box.pressSequentially("。");await expect(note).toHaveCount(0);}
+  expect(proposals).toEqual([]);open();
+  await expect(page.locator("[class*=fieldCard]")).toHaveCount(2);
+  if(rewritten)await expect(page.getByRole("button",{name:"AIへ送信"})).toBeEnabled();else await expect.poll(()=>proposals.length).toBe(1);
+  await page.waitForTimeout(800);expect(proposals).toEqual(rewritten?[]:["核小体の面積を比べたい"]);await expect(note).toHaveCount(0);
+});
+
+test("while the added images are being detected, the confirmation before the first request can be cancelled or sent (#347)",async({page,context})=>{
+  await imageWorkspace(context,page);
+  const proposals:string[]=[];
+  page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postData()??"");});
+  // The detection of the added image goes on until the test ends it.
+  let finish:()=>void=()=>undefined;const finished=new Promise<void>(resolve=>{finish=resolve;});
+  await page.route("**/v1/workspaces/w/runs",async route=>{if(route.request().method()==="POST")await finished;await route.fallback();});
+  await page.goto("/workspace?id=w");
+  await expect(page.locator("[class*=fieldCard]")).toHaveCount(2);
+  await page.getByTestId("file-input").setInputFiles([{name:"B01_c1.tif",mimeType:"image/tiff",buffer:Buffer.from([1,2,3])},{name:"B01_c2.tif",mimeType:"image/tiff",buffer:Buffer.from([1,2,4])}]);
+  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+  const status=page.locator("header").getByRole("status").first();
+  await expect(status).toContainText("核を検出中");
+  const box=page.getByLabel("AIへの指示",{exact:true}),scope=page.getByRole("group",{name:"AIに送る内容の確認"});
+  await box.fill("核小体の面積を比べたい");await box.press("Enter");
+  await expect(scope.getByRole("button",{name:"確認して送信"})).toBeEnabled();
+  await scope.getByRole("button",{name:"キャンセル"}).click();
+  await expect(scope).toHaveCount(0);await expect(box).toHaveValue("核小体の面積を比べたい");
+  await expect(status).toContainText("核を検出中");expect(proposals).toEqual([]);
+  finish();await expect(status).toHaveText("");
+});
+
 test("statistics open on the latest saved comparison, the saved comparisons switch, and ?step= opens a tab",async({page,context})=>{
   const fixture=await imageWorkspace(context,page,{saved:true});
   await page.goto("/workspace?id=w&step=statistics");
@@ -303,9 +355,40 @@ test("statistics open on the latest saved comparison, the saved comparisons swit
   expect(fixture.unexpected).toEqual([]);
 });
 
-test("a discussion is sent the summary the screen shows and starts from the goal written to the AI",async({page,context})=>{
+// The AI covers neither the figure nor the settings of 統計 and グラフ (#347): a column of its own, shared with 設定 until both fit.
+for(const [width,height] of [[1366,768],[1440,900],[1920,1080]] as const)test(`the AI stands beside the results at ${width} px`,async({page,context})=>{
+  await imageWorkspace(context,page,{saved:true});await page.setViewportSize({width,height});
+  await page.goto("/workspace?id=w&step=statistics");
+  const box=async(locator:Locator)=>{const value=(await locator.boundingBox())!;return {left:value.x,right:value.x+value.width};};
+  const ai=page.getByRole("complementary",{name:"AI",exact:true}),switches=page.getByRole("group",{name:"右の列の切替"});
+  for(const [view,name] of [["統計","測定結果の統計解析"],["グラフ","図の作成・保存"]] as const){
+    await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:view,exact:true}).click();
+    const results=page.getByRole("region",{name}),settings=results.getByRole("heading",{level:2});
+    const figure=view==="統計"?results.getByRole("img",{name:"保存された解析結果のグラフ"}):results.getByText(/^Saved figure/);
+    await expect(settings).toBeVisible();await expect(figure).toBeVisible();
+    await page.getByRole("button",{name:"AIの会話を開く"}).click();await expect(ai).toBeVisible();
+    const panel=await box(ai);
+    expect(panel.right).toBeLessThanOrEqual(width);expect((await box(results)).right).toBeLessThanOrEqual(panel.left);expect((await box(figure)).right).toBeLessThanOrEqual(panel.left);
+    if(width>=1700){await expect(settings).toBeVisible();await expect(switches).toHaveCount(0);await page.getByRole("button",{name:"パネルを閉じる"}).click();continue;}
+    await expect(settings).toBeHidden();
+    await switches.getByRole("button",{name:"設定",exact:true}).click();await expect(ai).toHaveCount(0);await expect(settings).toBeVisible();
+    await switches.getByRole("button",{name:"AI",exact:true}).click();await expect(ai).toBeVisible();await switches.getByRole("button",{name:"設定",exact:true}).click();
+  }
+  // The table of a CSV has the same columns.
+  await page.getByRole("button",{name:"CSV の数値表を解析"}).click();
+  const csv=page.getByRole("region",{name:"数値表の統計解析"}),heading=csv.getByRole("heading",{level:2});await expect(heading).toBeVisible();
+  await page.getByRole("button",{name:"AIの会話を開く"}).click();await expect(ai).toBeVisible();
+  expect((await box(csv)).right).toBeLessThanOrEqual((await box(ai)).left);
+  if(width>=1700)await expect(heading).toBeVisible();
+  else{await expect(heading).toBeHidden();await switches.getByRole("button",{name:"設定",exact:true}).click();await expect(heading).toBeVisible();}
+});
+
+test("a discussion is sent the summary the screen shows and starts from the first request that was run (#347)",async({page,context})=>{
   const fixture=await imageWorkspace(context,page,{saved:true});
-  await page.addInitScript(()=>localStorage.setItem("cytellect.ai.goal.w","NPM1 の核小体への局在が処理で変わるかを確かめる"));
+  // The conversation as the API keeps it, so another PC starts from the same purpose. A later request for a figure is none.
+  const message=(id:string,created:number,text:string,effect:string)=>({id,field_id:null,created,text,state:"answered",reply:"",applicable:true,reasons:[],stage:null,effect});
+  await page.route("**/v1/workspaces/w/assistant-messages",route=>route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},
+    body:JSON.stringify({messages:[message("m0",1,"何ができる？","none"),message("m1",2,"NPM1 の核小体への局在が処理で変わるかを確かめる","run"),message("m2",3,"細胞の画像も並べて、論文の図にして","settings"),message("m3",4,"核小体の数も測って","run")]})}));
   await page.goto("/workspace?id=w&step=statistics");
   const results=page.getByRole("region",{name:"測定結果の統計解析"});
   const heading=await results.getByRole("region",{name:"結果のまとめ"}).getByRole("heading",{level:3}).innerText();
@@ -319,6 +402,10 @@ test("a discussion is sent the summary the screen shows and starts from the goal
   expect(sent.summary.heading).toBe(heading);
   expect(sent.summary.points.length).toBeGreaterThan(0);
   expect(sent.experiment.purpose).toBe("NPM1 の核小体への局在が処理で変わるかを確かめる");
+  // What the researcher writes over it stays on this PC, also when they clear it.
+  await results.getByRole("group",{name:"保存した比較"}).getByRole("button",{name:/面積/}).click();
+  const purpose=panel.getByRole("textbox",{name:"実験の目的（任意）"});
+  await purpose.fill("転写の阻害で核小体が縮むか");await page.reload();await expect(purpose).toHaveValue("転写の阻害で核小体が縮むか");
   expect(fixture.unexpected).toEqual([]);
 });
 
@@ -423,6 +510,51 @@ test("an answer's kind of request only chooses the actions: a question shows cho
   await expect(second.getByRole("button",{name:"適用して実行",exact:true})).toBeEnabled();
   await expect(second.getByRole("button",{name:"設定を適用",exact:true})).toHaveCount(0);
   expect(changes).toEqual([]);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test("a run request applied before any statistics were saved keeps the page and starts its run (#338)",async({context,page})=>{
+  await context.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const pageErrors:string[]=[],runs:Array<{target:string}>=[];page.on("pageerror",error=>pageErrors.push(error.message));
+  const headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true",
+    "Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,PATCH,OPTIONS"});
+  // The saved design holds groups and runs but no statistics, as right after the first images are added.
+  const fixture=await imageWorkspace(context,page,{pair:true});
+  let stored:{version:number;spec:unknown}|null=null;
+  await page.route("**/v1/workspaces/w/analysis-spec",async route=>{
+    // The API answers with its defaults for what the statistics leave out.
+    if(route.request().method()==="PUT"){const spec=route.request().postDataJSON().spec;
+      stored={version:(stored?.version??1)+1,spec:{...spec,statistics:{design:"independent",unit_definition:"",pairing_basis:"",comparisons:[],field_metadata:{},...spec.statistics}}};}
+    if(!stored||route.request().method()==="OPTIONS")return route.fallback();
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify(stored)});
+  });
+  const reply="NPM1 の領域を核小体として、全視野の面積割合を比べる。";
+  const draft={channels:[],metrics:[{metric:"nucleolar_area_fraction",channel:null,region:"nucleoplasm"}],statistics:{kind:"comparison",test:"paired-t",omnibus:null,association:null},figures:[],missing_information:[],reference_ids:[],
+    recipe:"nuclear-intensity",rationale:reply,intent:"run",scope:"all",answer:reply,
+    processing:{version:"1.0.0",nuclei:{channel:"ch1",detection_max_side_px:null,detector:{engine:"fiji-stardist-2d",model:"Versatile (fluorescent nuclei)",probability:.5,nms:.3,percentile_low:1,percentile_high:99.8}},nucleoli:{channel:"ch2",detector:{engine:"cytellect-nucleolar-v2",protocol_version:"2.1.0",source:"marker",smoothing_sigma_px:.7,rim_exclusion_px:4,relative_threshold:.7,marker_fraction:.4,background_radius_px:20,minimum_area_px:7,maximum_area_px:null,minimum_solidity:.5}},signal:null}};
+  const message={id:"m1",field_id:"f1",created:1,text:"核小体の面積割合を比べて",state:"answered",reply,applicable:true,reasons:[],stage:null,effect:"none"};
+  await page.route("**/v1/workspaces/w/assistant-messages**",async route=>{
+    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:headers()});
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify(route.request().method()==="GET"?{messages:[]}:{...message,effect:"run"})});
+  });
+  await page.route("**/v1/workspaces/w/proposal-drafts",async route=>{
+    if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers:headers()});
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify({proposal:{draft,needs_confirmation:[]},
+      channels:[{token:"ch1",channel_id:"c1",label:"DAPI"},{token:"ch2",channel_id:"c2",label:"NPM1"}],message,fields:[{token:"f1",field_id:"f1"},{token:"f2",field_id:"f2"}]})});
+  });
+  await page.route("**/v1/workspaces/w/runs",async route=>{
+    if(route.request().method()!=="POST")return route.fallback();
+    runs.push(route.request().postDataJSON());await route.fulfill({status:409,headers:headers(),contentType:"application/json",body:JSON.stringify({detail:"analysis_spec_changed"})});
+  });
+  await page.goto("/workspace?id=w");
+  await page.getByRole("textbox",{name:"AIへの指示"}).fill("核小体の面積割合を比べて");await page.getByRole("button",{name:"AIへ送信",exact:true}).click();
+  await page.getByRole("list",{name:"AI との会話"}).getByRole("button",{name:"適用して実行",exact:true}).click();
+  await expect.poll(()=>runs.length).toBe(1);
+  await expect(page.getByRole("navigation",{name:"作業の切替"})).toBeVisible();
+  // The comparison still pairs the runs of the design: the answer named the method alone.
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();
+  await expect(page.getByRole("region",{name:"測定結果の統計解析"}).getByRole("combobox",{name:"対応",exact:true})).toHaveValue("paired");
+  expect(pageErrors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
 

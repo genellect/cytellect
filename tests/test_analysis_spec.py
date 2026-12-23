@@ -160,3 +160,20 @@ def test_migration_creates_empty_spec_table(tmp_path):
     assert migrated.one(workspace_analysis_specs, workspace_id="absent") is None
     with migrated.engine.connect() as conn:
         assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
+
+
+def test_a_figure_without_a_drawing_stays_without_one(tmp_path):
+    """#347: a plot the client did not send is not answered with a default that reads as the researcher's choice."""
+    client, _, _, _, path = setup(tmp_path)
+    draft = {"channel_assignment_version": 0, "figure": {"metric": "area_px", "composition_by": "proposal"},
+             "figure_presentation": {"composition": "images-quantification", "legend_terms": None}}
+    response = client.put(path, headers=HEADERS, json={"version": 0, "spec": draft})
+    assert response.status_code == 200, response.text
+    figure = client.get(path).json()["spec"]["figure"]
+    assert "plot" not in figure and figure["composition_by"] == "proposal"
+    # A draft saved before this reads as it was saved: its default plot stays, and it names nobody.
+    earlier = AnalysisSpec.model_validate({"channel_assignment_version": 0, "figure": {"plot": {"kind": "distribution"}}})
+    saved = earlier.model_dump(mode="json")["figure"]
+    assert saved["plot"]["kind"] == "distribution" and "composition_by" not in saved
+    with pytest.raises(ValidationError):
+        AnalysisSpec.model_validate({"channel_assignment_version": 0, "figure": {"composition_by": "model"}})

@@ -308,3 +308,15 @@ def test_selecting_and_measuring_the_same_channel_is_recorded_as_circular():
         assert "channel_gate_selection_and_outcome_share_channel" not in other["warnings"]
         assert "selected_by_measured_channel" not in other["selection"]["channel_gate"]
         assert "by construction" not in " ".join(methods_sentences(other["selection"]["channel_gate"]))
+
+
+def test_a_per_date_threshold_reads_the_date_the_file_records_when_none_is_typed():
+    fields = {"a": ("A", "a", "d1", [(1, i) for i in range(20)])}
+    report, config = nuclear_fixture(fields)
+    expected = classify(report, config, gate(method="batch_otsu", threshold=None))[1]["dates"]["d1"]["threshold"]
+    field = config["field_snapshot"]["a"]
+    field["metadata"]["acquisition_date"] = None
+    assert classify(report, config, gate(method="batch_otsu", threshold=None))[1]["dates"][""]["threshold"] is None
+    field["image_info"]["acquisition"] = {"version": "acquisition-record/1.0.0", "acquired_on": "2021-12-01"}
+    assert expected is not None
+    assert classify(report, config, gate(method="batch_otsu", threshold=None))[1]["dates"]["2021-12-01"]["threshold"] == expected

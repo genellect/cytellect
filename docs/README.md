@@ -7,7 +7,7 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 1. [チーム開発ルール](team-development.md)：開発の流れ、Git とレビュー、研究データの扱い
 2. [CONTRIBUTING](../CONTRIBUTING.md)：開発環境の構築と起動、PR を出す前の検査
 3. [開発の原則](development-principles.md)：人も AI エージェントも守る原則。作業に関係する節を必ず読む
-4. [CI の構成](ci.md)：PR と `main` で実行されるジョブ
+4. [CI の構成](ci.md)：PR と `main` で実行されるジョブ。ブランチ保護の設定は[`main` の取り込み必須を外す手順](branch-protection.md)（オーナー向け）
 
 ## 利用ガイド
 
@@ -39,6 +39,8 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 - [ローカル研究データの利用](drafts/research-measurements/local-data.md)：非公開の教師・評価データを公開開発から分離する境界
 - [群間比較の UX 改善：目標定義書（案）](drafts/group-comparison/goals.md)、[要件定義書（案）](drafts/group-comparison/requirements.md)、[開発体制（案）](drafts/group-comparison/development.md)：レビュー中の下書き
 - [画像の測定ビュー：要件定義書（案）](drafts/image-measurement-view/requirements.md)、[実装案](drafts/image-measurement-view/implementation.md)：画像の色分けを測定の入口にし、何を測っているかと次の一手を画面で示す。2026-11-11 承認、実装中
+- [AI に頼んだ図ができるまでの流れ：原因の調査と設計（案）](drafts/ai-figure-flow/plan.md)：genellect/cytellect#347 の 13 件。2026-12-23 に承認、実装はこれから
+- [確認を求める操作をなくす](drafts/no-setup-confirmations/plan.md)：撮影設定と画素の大きさをファイルの記録から使い、p 値のための 1 つの選択だけを尋ねる。2026-12-22 承認、実装
 - [結果の表現とデモの素材：要件定義書（案）](drafts/results-and-demo-story/requirements.md)、[実装案](drafts/results-and-demo-story/implementation.md)：統計の結果を見出しと箇条書きにし、前提の表示を 1 か所にまとめ、考察を LLM に分け、デモの素材を物語で選ぶ。2026-11-12 に方向性を承認、個々の判断は未決
 - [核・核小体の測定と比較：実装案（練り直し）](drafts/nucleolar-measurement/implementation.md)：genellect/cytellect#257 の実装案。最初の実装（genellect/cytellect#258）の却下を受けて、画面の案・公開実画像での検証・PR の分け方を決め直した。判断の必要な点は 2026-11-21 に決定済みで、次は画面の案。[独立レビューの記録](drafts/nucleolar-measurement/review-pr258.md)
 - [論文の図：目的の再検討と実装案](drafts/publication-figures/plan.md)：保存した比較から、代表画像・定量・統計の注釈・凡例がそろった図を既定で出す計画。本番とデモを同じ部品で変える。2026-11-19 にオーナーが承認し、実装中
