@@ -219,6 +219,7 @@ def demo_images(result):
 
     import tifffile
     from cytellect_analysis.figure_images import representative_fields
+    from cytellect_analysis.regions import _array_hash
 
     archive = zipfile.ZipFile(ROOT / "apps/web/public/showcase/seed.zip")
     # The seed stores one copy of identical files; the others are copied from it on boot (showcase.json "regenerate").
@@ -247,8 +248,9 @@ def demo_images(result):
                 digest = hashlib.sha256(data).hexdigest()
                 if digest in wanted:
                     channels[wanted[digest]] = tifffile.imread(io.BytesIO(data))
-        labels = [np.load(io.BytesIO(seed.read(n))) for n in names if field_id in n and n.endswith("labels.npy")]
-        labels = [array for array in labels if array.shape == next(iter(channels.values())).shape] if channels else []
+        # The labels the result was measured on: a field has those of other analyses too (its nucleoli, earlier nuclei).
+        labels = [array for n in names if field_id in n and n.endswith("labels.npy")
+                  if _array_hash(array := np.load(io.BytesIO(seed.read(n))), "<u4") == source["mask_sha256"]]
         if len(channels) == len(wanted) and labels:
             loaded[field_id] = {"channels": channels, "labels": labels[0]}
     return loaded
@@ -313,6 +315,33 @@ def test_the_scale_bar_stands_under_the_images_and_an_earlier_figure_keeps_its_o
     picture = np.asarray(Image.open(tmp_path / "new/figure.png").convert("L"))
     scale = picture.shape[1] / float(re.search(r'width="([\d.]+)pt"', svg)[1])
     assert picture[int(y * scale), int((x0 + x1) / 2 * scale)] < 40
+
+
+def test_long_group_names_wrap_beside_the_images_of_a_single_column(tmp_path):
+    # #347: at 89 mm two stains leave the quantification 38 mm; "Oxaliplatin 10 µM" on one line ran into the next group's
+    # name and the figure was refused. A figure whose names fit keeps them on one line.
+    import re
+
+    result = demo_comparison()
+    images = demo_images(result)
+    if len(images) < 2:
+        pytest.skip("seed images not found by field")
+    names = {}
+    for size in ("single-column", "panel"):
+        asked = copy.deepcopy(result)
+        asked["spec"]["plot"].update(kind="superplot", presentation={"version": "1.0.0", "composition": "images-quantification", "size": size})
+        manifest = render_common_statistics(asked, tmp_path / size, images=images, formats=("svg",))
+        svg = (tmp_path / size / "figure.svg").read_text(encoding="utf-8")
+        names[size] = re.findall(r">([^<>]*(?:Oxaliplatin|10 µM)[^<>]*)</t", svg[svg.index('id="matplotlib.axis_1"'):])[:2]
+        if size == "single-column":
+            assert manifest["style"]["width_mm"] == pytest.approx(89)
+    assert names["single-column"] == ["Oxaliplatin", "10 µM"] and names["panel"][0] == "Oxaliplatin 10 µM"
+    # Also in the default panel, whose axes are narrowed after the labels are set, and for names of wide capitals.
+    for index, (control, treated) in enumerate((("HeLa + DMSO, 24 h", "HeLa + ActD, 24 h"), ("DMSO GAMMA HWM", "MMWW GOMA HWM"))):
+        asked = json.loads(json.dumps(result, ensure_ascii=False).replace("Untreated", control).replace("Oxaliplatin 10 µM", treated))
+        asked["spec"]["plot"].update(kind="superplot", presentation={"version": "1.0.0", "composition": "images-quantification", "size": "panel"},
+                                     style={**(asked["spec"]["plot"].get("style") or {}), "show_legend": False})
+        render_common_statistics(asked, tmp_path / f"wide-{index}", images=images, formats=("svg",))
 
 
 def test_images_without_the_region_stain_or_without_any_are_recorded_as_drawn(tmp_path):

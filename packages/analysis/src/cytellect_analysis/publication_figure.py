@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -375,12 +376,15 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
     # The width each group's label has: the figure less the value axis and the run legend (as the panel is laid out).
     legend_mm = 13 if by_run and (plot.get("style") or {}).get("show_legend", True) else 3
     group_width = (fig.get_figwidth() / MM - 15 - legend_mm) / max(1, len(order))
-    names = [wrap_label(group, max(9.0, group_width), plot.get("font_size") or 7) for group in order]
-    depth = max(name.count("\n") for name in names) + 1
-    # Every group takes as many name lines as the longest, so the n row reads across at one height.
-    labels = [name + "\n" * (depth - name.count("\n")) + f"n = {summaries[group][3]}" + (f" {run_word}" if run_word else "")
-              for name, group in zip(names, order, strict=True)]
-    ax.set_xticks(range(len(order)), labels)
+
+    def group_labels(width_mm: float) -> list[str]:
+        names = [wrap_label(group, width_mm, plot.get("font_size") or 7) for group in order]
+        depth = max(name.count("\n") for name in names) + 1
+        # Every group takes as many name lines as the longest, so the n row reads across at one height.
+        return [name + "\n" * (depth - name.count("\n")) + f"n = {summaries[group][3]}" + (f" {run_word}" if run_word else "")
+                for name, group in zip(names, order, strict=True)]
+
+    ax.set_xticks(range(len(order)), group_labels(max(9.0, group_width)))
     # The title runs along the value axis: about the figure's height less the group labels.
     ax.set_ylabel(plot.get("y_label") or fit_axis_title(_full_title(title, unit_note, ""),
                                                         max(24.0, fig.get_figheight() / MM - 16), plot.get("font_size") or 7))
@@ -407,13 +411,32 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
                 fontsize=max(5.0, (plot.get("font_size") or 7) - .5), linespacing=1.15, zorder=6)
     bind_fonts(fig)
     fig.canvas.draw()
-    fig.set_layout_engine("none")
     # A panel keeps its proportions; a column or custom width is the groups' (each mark keeps its printed size).
     # A group whose name has a long word keeps the room the layout gave that word.
     slot = group_slot(order, float(plot.get("font_size") or 7))
     widest = ((16 + max(0.0, slot - 11)) * len(order) + 8) * MM * fig.dpi
+    narrows = presentation.get("size", "panel") == "panel"
+
+    def spare() -> float:
+        """The least room between neighbouring names, in millimetres, at the spacing the groups will have."""
+        width = ax.get_window_extent().width
+        spacing = (min(width, widest) if narrows else width) / np.diff(ax.get_xlim())[0]
+        widths = [label.get_window_extent().width for label in ax.get_xticklabels()]
+        return min((spacing - (a + b) / 2 for a, b in pairwise(widths)), default=np.inf) / fig.dpi / MM
+
+    # Beside representative images the groups have less room than the figure's width says (#347): names that would run into
+    # each other wrap to the room there is, measured as drawn. Names that fit keep their lines, so no figure drawn before
+    # changes.
+    if spare() <= 0:
+        for width_mm in np.arange(group_width, 3, -1.5):
+            ax.set_xticks(range(len(order)), group_labels(width_mm))
+            bind_fonts(fig)
+            fig.canvas.draw()
+            if spare() >= .7:
+                break
+    fig.set_layout_engine("none")
     current = ax.get_window_extent()
-    if presentation.get("size", "panel") == "panel" and current.width > widest:
+    if narrows and current.width > widest:
         x0, y0, w, h = ax.get_position().bounds
         new_w = w * widest / current.width
         ax.set_position([x0 + (w - new_w) / 2, y0, new_w, h])
