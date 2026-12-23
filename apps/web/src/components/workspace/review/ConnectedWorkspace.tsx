@@ -45,7 +45,7 @@ import {ImageFacts} from "./ImageFacts";
 import {NuclearPicker} from "./NuclearPicker";
 import {automaticSetup,placedByFolders,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
 import type {AcquisitionOverview} from "@/lib/workspace/acquisition";
-import {fitComposer,sendsText} from "./composer";
+import {blockedSend,fitComposer,heldSend,opensWorkspace,sendsText} from "./composer";
 import {shortFieldNames} from "@/lib/workspace/field-names";
 import {enclosedRegions,enclosingOutline,outerRings} from "@/lib/workspace/context-pick";
 import {EmptyStart} from "./EmptyStart";
@@ -472,6 +472,12 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     await act(()=>replacingQueuedPreview(()=>r.run(runTarget,range==="selected"?field?.id:undefined)));}
   function showSettings(){if(ai)setMode("image");dispatchPanel("settings");}
   async function send(){if(instruction.trim())await sendInstruction(instruction);}
+  // Enter while the text cannot be sent (#347): said beside the input, and sent once when the opening ends. Writing on takes it back.
+  const [held,setHeld]=useState<{text:string;wait:boolean;note:string}|null>(null);
+  function pressEnter(){if(canSend){setHeld(null);void send();return;}
+    if(instruction.trim()&&aiAccess.available&&!(held?.wait&&held.text===instruction))setHeld({text:instruction,...blockedSend({opening:isOpening(),editing,answering:!!sending})});}
+  // Read from the runtime itself: an effect of the same moment may have started the next step.
+  function isOpening(){const live=r.getSnapshot();return opensWorkspace(live.operation)||setupWaits&&!live.busy&&!researcherBusy;}
   // The demo answers any wording: it maps the request onto the closest recorded analysis, or explains what this dataset supports.
   const [demoReply,setDemoReply]=useState("");
   // A proposal sends the scope in AI_SCOPE; it is confirmed once before the first request after it widened (L03).
@@ -873,6 +879,13 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
       // Another action took the runtime first: it is saved once the runtime is free. Another failure is the error line's.
       if(error instanceof Error&&error.message==="現在の処理が終わるまでお待ちください。")setSetupTried("");});});
   useEffect(()=>{if(setupWaits&&!r.busy&&!r.loading&&!researcherBusy)saveSetup();},[setupWaits,r.busy,r.loading,researcherBusy]);
+  // The groups and stains the opening proposes are saved before the message goes, which reads them.
+  const settleHeld=useEffectEvent(()=>{if(!held)return;const same=held.text===instruction;
+    if(!held.wait){if(canSend||!same)setHeld(null);return;}
+    const next=heldSend({same,failed:!!r.error||!!localError,available:aiAccess.available,opening:isOpening(),free:canSend&&(!r.getSnapshot().busy||r.detecting)});
+    if(next==="keep")return;
+    setHeld(next==="explain"?{text:held.text,...blockedSend({opening:false,editing,answering:!!sending})}:null);if(next==="send")void send();});
+  useEffect(()=>{settleHeld();},[held,instruction,canSend,setupWaits,researcherBusy,r.operation,r.busy,r.error,localError,aiAccess.available]);
   useEffect(()=>{
     if(demo||!detectable.length||r.busy||r.loading||savingStains||setupWaits||researcherBusy||!data?.workspaceId)return;
     const ids=detectable;setDetectQueue(previous=>previous.filter(id=>!ids.includes(id)));
@@ -994,7 +1007,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
         <section><h3>測定</h3><MetricSelect value={metric} onChange={id=>{setMetric(id);ask(id,target);}} calibrated={calibrated} offered={metricOffered}/><label>背景補正<select value={r.settings.background} disabled={busy} onChange={e=>setSetting("background",e.target.value as RuntimeSettings["background"])}><option value="raw">なし（原値）</option><option value="automatic">自動推定</option><option value="confirmed_roi">背景ROI</option></select></label>{r.settings.background==="confirmed_roi"&&field&&<ConnectedBackground fieldId={field.id} fieldLabel={field.label} channels={field.channels.map(ch=>({...ch,role:ch.role||undefined}))} backgrounds={backgrounds} confirmedChannelIds={storedSpec?.confirmed_channel_ids||[]} disabled={r.busy} drawing={!!backgroundDraw} onDraw={channels=>{setCompare(false);setBackgroundDraw({field:field.id,channels,id:crypto.randomUUID()});}} onRemove={async channels=>{const updated={...backgrounds,[field.id]:{...backgrounds[field.id]}};for(const ch of channels)delete updated[field.id][ch];await r.saveBackgrounds(updated,storedSpec?.confirmed_channel_ids||[]);}}/>}</section>
       </>}
     </div></aside>}
-    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(intakeCount>0||r.importIssues.length>0)&&<button type="button" className={styles.importIssues} aria-expanded={intakeShown} onClick={()=>{setIntakeShown(!intakeShown);if(mode!=="image"&&mode!=="experiment")setMode("image");}}>{intakeCount>0?`取込 ${intakeCount}件`:"取込"}</button>}{intakeLine&&<p role="status" className={styles.intakeResult}>{intakeLine}</p>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>setInstruction(e.target.value)} onKeyDown={e=>{if(!sendsText(e))return;e.preventDefault();if(canSend)void send();}} rows={1}/><button className={styles.send} aria-label="AIへ送信" disabled={!canSend} onClick={()=>void send()}><Icon name="send"/></button></footer>
+    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(intakeCount>0||r.importIssues.length>0)&&<button type="button" className={styles.importIssues} aria-expanded={intakeShown} onClick={()=>{setIntakeShown(!intakeShown);if(mode!=="image"&&mode!=="experiment")setMode("image");}}>{intakeCount>0?`取込 ${intakeCount}件`:"取込"}</button>}{intakeLine&&<p role="status" className={styles.intakeResult}>{intakeLine}</p>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>{setHeld(null);setInstruction(e.target.value);}} onKeyDown={e=>{if(!sendsText(e))return;e.preventDefault();pressEnter();}} rows={1}/>{held&&<p role="status" className={styles.heldNote}>{held.note}</p>}<button className={styles.send} aria-label="AIへ送信" disabled={!canSend} onClick={()=>void send()}><Icon name="send"/></button></footer>
     {demo&&<DemoGuide open={guide} onClose={closeGuide} onStep={guideStep} dataset={showcase.dataset}/>}
     <input hidden type="file" multiple accept=".tif,.tiff" ref={fileInput} data-testid="file-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/><input hidden type="file" multiple ref={folderInput} data-testid="folder-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/>
   </main>;

@@ -70,7 +70,9 @@ to its top; fetching a recorded answer again changes no state and does not move 
 conversation comes into view and takes the focus when it opens; cancelling it gives the focus back to what opened it. Sending
 changes nothing: Enter or the send button sends, Shift+Enter starts a new line, and the Enter that confirms a Japanese
 conversion belongs to the conversion. The public demo sends the same way and answers from its recording: no model is
-called. A message does not wait for the nuclear detection after registration
+called. Pressed while the workspace is still opening, Enter keeps the text and sends it once the opening ends
+(「読み込みが終わりしだい送ります」); writing on takes it back. While anything else holds the sending, it says what it waits
+for and sends nothing later. A message does not wait for the nuclear detection after registration
 ([#347](https://github.com/genellect/cytellect/issues/347)): it reads the instruction, the saved conditions, the adopted
 results and the registered images, never the candidates being detected. Until the answer arrives, adopting, changing
 stains and applying wait as before, because an answer made for other adopted results could not be applied. An action
