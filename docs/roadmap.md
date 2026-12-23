@@ -18,7 +18,7 @@ MVP（画像の登録から検出・修正・測定・統計・作図までの�
 | Docker 版 | [Docker Desktop での利用](docker-desktop.md) |
 | 解析提案と考察（LLM） | 既定で無効。利用者が有効にした場合に限り動作し、月額の利用上限を設定した Worker で提供する。設計の見直し（研究データを LLM に示す）を genellect/cytellect#231 で進めている。提供するモデルと利用上限は、運用者の設定と[デプロイの記録](proposal-deployment.md#production-deployment-record)に従う。結果の考察は 2026-11-16 に本番で有効にした（AC-09、[デプロイの記録](proposal-deployment.md#production-deployment-record)）。Anthropic の Claude への移行は genellect/cytellect#227 で進める |
 | 開発環境 | 研究室の PC と同じ構成を Linux で起動し、公開画像で試せる（`scripts/dev.py serve`、[CONTRIBUTING](../CONTRIBUTING.md#ローカル開発)）。共有する開発環境では、登録済みの公開画像だけを受け付けられる（`CYTELLECT_UPLOAD_ALLOWLIST`、[データ保護](security.md#shared-development-environments)）。共有の起動と研究者による評価の計画は[実装計画（案）](drafts/cloud-development/plan.md)にある。オーナーのクラウド環境は、ネットワークを制限せず、運用の操作まで行える構成にした（[オーナーの環境](../CONTRIBUTING.md#オーナーの環境)）。鍵の登録、新しいセッションでの確認、`doctor --owner`、人が画面を見る方法が残る（genellect/cytellect#220） |
-| CI とマージ | PR では変更したファイルに関係するジョブだけを実行し、最新の `main` を取り込んだ head で成功してからマージする（[CI の構成](ci.md)）。Windows のテスト一式は 4 つに分けて並列に実行する。Linux の `python` ジョブも、同じ分割を 1 つのランナーの中で並列に実行する（genellect/cytellect#248。手元では 18 分 39 秒が 4 分 59 秒になった。CI での所要は、この PR の実行で確かめる）。PR の待ちは、`browser-e2e` と Windows の分割（どちらも約 18 分）で決まるため、`python` を速くしただけでは縮まない。画面の E2E は `fiji-browser` から `browser-e2e` に分け、PR でも実行し、失敗したテストのトレースを残す（必須チェックへの追加はオーナーの設定待ち）。次の段階は、公開デモのホイールをデプロイの中で作ること（PR の競合をなくす）、E2E の棚卸し（研究者の主要な道筋だけを E2E に残し、画面の関門の判定はコンポーネントのテストに移す）、必須チェックの 1 つへの集約（`ci-required`） |
+| CI とマージ | PR では変更したファイルに関係する Linux のジョブだけを実行し、PR の head で成功してからマージする。Windows の試験は `main` で実行し、`main` の取り込みは競合したときだけにする（2026-12-23、オーナーの判断。[CI の構成](ci.md)）。Windows のテスト一式は 4 つに分けて並列に実行する。Linux の Python の試験は 2 つのランナーで 8 つに分け、静的な検査とシークレット走査も別のジョブで並行して実行する。変更の前の PR の待ちは中央値 18 分（2026-12-22 までの 50 件のマージ）で、約 11 分を目標とし、変更の後の実行で測り直す。画面の E2E は `fiji-browser` から `browser-e2e` に分け、PR でも実行し、失敗したテストのトレースを残す（必須チェックへの追加はオーナーの設定待ち）。次の段階は、公開デモのホイールをデプロイの中で作ること（PR の競合をなくす）、E2E の棚卸し（研究者の主要な道筋だけを E2E に残し、画面の関門の判定はコンポーネントのテストに移す）、必須チェックの 1 つへの集約（`ci-required`） |
 | 核小体検出 | NCL の protocol 4.3.0（公式の `cpsam_v2` に、親核による条件付けと境界補正を組み合わせる）。Hugging Face の `ncl-r1-step0750`・`ncl-r1-step0375` を選択する経路を画面・CPU・GPU に追加。既定の公式モデルと既存クライアントの実行経路を保持する。[計算仕様](methods.md)、[モデルの構成と受入記録](segmentation-models.ja.md) |
 
 ## 今後の計画
@@ -82,6 +82,8 @@ genellect/cytellect#317（2026-12-18、デモ動画の撮影での洗い出し�
 
 確認を求める操作をなくす設計（[計画](drafts/no-setup-confirmations/plan.md)、genellect/cytellect#337）は、2026-12-22 に承認され、[#338](https://github.com/genellect/cytellect/pull/338) で実装し、同日にマージして、中継サービスをデプロイした（[記録](proposal-deployment.md#production-deployment-record)）。未完了：AI の指示文 `2026-12-22.1` の有料の評価（オーナーの許可が要る）、EXE の配布と Store への提出の受入、インストールした版での確認、研究者による評価。
 - 画面の見直し（2026-12-22、genellect/cytellect#336。[§13.15](drafts/fast-intuitive-analysis/plan.md#1315-確認を待たない核の検出と画面の見直し2026-12-22)）：核小体は、NPM1（なければ UBF か FBL）が記録されていれば、その染色で決めるのを既定にした（オーナーの判断）。視野の短い名前、表の置き方、足りない情報の示し方も直した。確認のカードと、確認を待つ候補の扱いは、#338 で操作ごとなくした。残り：マージ後の EXE の配布の受入、研究者による評価。
+
+AI に頼んだ図ができないなどの 13 件（2026-12-23、[genellect/cytellect#347](https://github.com/genellect/cytellect/issues/347)）は、原因の調査と設計（[計画](drafts/ai-figure-flow/plan.md)）を 2026-12-23 にオーナーが承認した。図ができること（1 番）から、PR を分けて実装する。
 
 ### Windows 版の初回体験と取り込み
 
