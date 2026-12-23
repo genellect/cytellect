@@ -169,6 +169,78 @@ describe("functional workspace runtime",()=>{
     finish();await detection;await confirming;
     expect(confirmed).toBe(true);expect(runtime.detecting).toBe(false);expect(runtime.getSnapshot().error).toBe("");
   });
+  describe("a message sent while the nuclei are being detected (#347)",()=>{
+    async function detecting(){
+      const context=fixture(false),{adapter,recipe,runtime}=context;
+      const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
+      let finish:()=>void=()=>undefined,answer:()=>void=()=>undefined;const finished=new Promise<void>(resolve=>{finish=resolve;}),answered=new Promise<void>(resolve=>{answer=resolve;});
+      Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>{await finished;return run;}),acceptWorkspaceRun:vi.fn(),listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
+      const reply=adapter.draft.getMockImplementation()!;adapter.draft.mockImplementation(async()=>{await answered;return reply();});
+      await runtime.load("w");const detection=runtime.detectNuclei(["f1"]);await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
+      return {...context,detection,finish,answer};
+    }
+    it("leaves at once, and is answered while the detection goes on and keeps its candidates",async()=>{
+      const {runtime,adapter,detection,finish,answer}=await detecting();
+      const sent=runtime.requestProposal("核を数えて","f1");
+      await vi.waitFor(()=>expect(adapter.draft).toHaveBeenCalledTimes(1));
+      // Another message waits for the answer, as before, and the actions that change what was asked about stay closed.
+      expect(runtime.detecting).toBe(false);await expect(runtime.requestProposal("もう一度","f1")).rejects.toThrow("現在の処理が終わるまで");
+      answer();await sent;
+      expect(runtime.detecting).toBe(true);expect(runtime.getSnapshot().messages).toHaveLength(1);
+      finish();await detection;
+      expect(runtime.getSnapshot()).toMatchObject({busy:false,operation:"",waiting:""});expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
+    });
+    it("stays busy until the answer when the detection ends first",async()=>{
+      const {runtime,detection,finish,answer}=await detecting(),sent=runtime.requestProposal("核を数えて","f1");
+      finish();await detection;
+      expect(runtime.getSnapshot()).toMatchObject({busy:true,operation:"AIに送信中"});await expect(runtime.saveSettings("nuclei")).rejects.toThrow("現在の処理が終わるまで");
+      answer();await sent;expect(runtime.getSnapshot()).toMatchObject({busy:false,operation:""});
+    });
+    it("runs an action chosen meanwhile after both, and says that it waits",async()=>{
+      const {runtime,detection,finish,answer}=await detecting(),order:string[]=[];
+      const saved=runtime.saveSettings("nuclei").then(()=>order.push("saved"));expect(runtime.getSnapshot().waiting).toBe("解析条件を保存中");
+      const sent=runtime.requestProposal("核を数えて","f1").then(()=>order.push("answered"));
+      finish();await detection;await new Promise(resolve=>setTimeout(resolve,10));expect(order).toEqual([]);
+      answer();await Promise.all([saved,sent]);
+      expect(order).toEqual(["answered","saved"]);expect(runtime.getSnapshot()).toMatchObject({busy:false,waiting:"",error:""});
+    });
+    it("実行を中止 also ends an analysis that waits, and keeps what waits to be saved",async()=>{
+      const {runtime,adapter,detection,finish}=await detecting();
+      const run=runtime.run("nuclei").catch(error=>String(error)),saved=runtime.saveSettings("nuclei");expect(runtime.getSnapshot().waiting).not.toBe("");
+      runtime.stop();finish();await detection.catch(()=>undefined);
+      expect(await run).toContain("処理を中止しました");await saved;
+      expect((adapter as unknown as {startWorkspaceRun:unknown}).startWorkspaceRun).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot().busy).toBe(false);
+    });
+    it("an analysis that was stopped stays stopped when another action is chosen after it",async()=>{
+      const {runtime,adapter,detection,finish}=await detecting();
+      const run=runtime.run("nuclei").catch(error=>String(error));runtime.stop();const saved=runtime.saveSettings("nuclei");
+      finish();await detection.catch(()=>undefined);expect(await run).toContain("処理を中止しました");await saved;
+      expect((adapter as unknown as {startWorkspaceRun:unknown}).startWorkspaceRun).toHaveBeenCalledTimes(1);
+    });
+    it("a measure chosen meanwhile does not take the place of the action that waits, and is saved",async()=>{
+      const {runtime,adapter,writeSpecification,detection,finish}=await detecting();
+      // The detection's own save is done: the choice is left to a save of its own.
+      await vi.waitFor(()=>expect((adapter as unknown as {startWorkspaceRun:unknown}).startWorkspaceRun).toHaveBeenCalledTimes(1));
+      const write=writeSpecification.getMockImplementation()!;writeSpecification.mockImplementation(async(...value)=>{await new Promise(resolve=>setTimeout(resolve,5));return write(...value);});
+      void runtime.requestMetric({metric:"area_px",region_set_id:"nuclei",channel_id:null});
+      const run=runtime.run("nuclei");finish();await detection;await run;
+      expect((adapter as unknown as {acceptWorkspaceRun:unknown}).acceptWorkspaceRun).toHaveBeenCalledTimes(1);
+      await vi.waitFor(()=>expect(writeSpecification.mock.calls.at(-1)?.[1].spec).toMatchObject({requested_metric:{metric:"area_px"}}));
+    });
+    it("a message sent while the detection is starting is sent once its run exists",async()=>{
+      const {adapter,runtime}=fixture(false);let started:()=>void=()=>undefined;const start=new Promise<void>(resolve=>{started=resolve;});
+      const run={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[]};
+      Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>{await start;return run;}),waitWorkspaceRun:vi.fn(async()=>run),listWorkspaceRuns:vi.fn(async()=>[])});
+      await runtime.load("w");const detection=runtime.detectNuclei(["f1"]),sent=runtime.requestProposal("核を数えて","f1");
+      await new Promise(resolve=>setTimeout(resolve,10));expect(adapter.draft).not.toHaveBeenCalled();
+      started();await Promise.all([detection,sent]);expect(adapter.draft).toHaveBeenCalledTimes(1);
+    });
+    it("a refused message leaves the detection running",async()=>{
+      const {runtime,adapter,detection,finish}=await detecting();adapter.draft.mockRejectedValueOnce(new Error("offline"));
+      await expect(runtime.requestProposal("核を数えて","f1")).rejects.toThrow();
+      expect(runtime.detecting).toBe(true);finish();await detection;expect(runtime.getSnapshot().busy).toBe(false);
+    });
+  });
   it("defines nucleoli by the recorded NPM1 until the researcher or saved settings decide (A02)",async()=>{
     const channels=[{id:"c4",label:"Hoechst",stain:"Hoechst",role:"nuclear" as const},{id:"c5",label:"NPM1",stain:"NPM1",role:null as "measure"|null}];
     const open=async(initial?:import("./use-workspace-runtime").RuntimeSpecification)=>{const context=fixture(false,initial);

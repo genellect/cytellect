@@ -21,7 +21,7 @@ import {assignFields,labelProblem,openingPair,orderedFields,type ExperimentDesig
 import {shortFieldNames} from "./field-names";
 import {completedFields,fieldProgress,fieldStages,progressLine,readableSteps,type FieldProgress} from "./run-progress";
 import {measureLabel} from "./metric-catalog";
-const BACKGROUND_DETECTION="核を検出中";
+const BACKGROUND_DETECTION="核を検出中",ASKING="AIに送信中";
 import type {AutomaticSetup} from "./automatic-setup";
 
 export interface RuntimeSettings {
@@ -36,7 +36,9 @@ export const defaultRuntimeSettings = (): RuntimeSettings => ({nuclearMaxSide:nu
 const normalizedRuntimeSettings=(settings:RuntimeSettings):RuntimeSettings=>({...defaultRuntimeSettings(),...settings,
   nucleolarDefinition:{...defaultRuntimeSettings().nucleolarDefinition,...settings.nucleolarDefinition},cellDefinition:settings.cellDefinition??{source:"manual",channel:""}});
 export interface RuntimeSnapshot {
-  data: ReviewData | null; busy: boolean; operation: string; error: string; assignments: ChannelAssignments;
+  data: ReviewData | null; busy: boolean; operation: string;
+  /** The action chosen while the nuclei are still being detected, which follows it; empty when none waits. */
+  waiting: string; error: string; assignments: ChannelAssignments;
   /** True while fields and saved results load (nothing to stop; analyses wait). */
   loading: boolean;
   activeTarget: ReviewTarget; settings: RuntimeSettings; proposal: ValidatedProposal | null; processing: ProposalProcessing | null; importIssues: Grouping["issues"];
@@ -228,7 +230,7 @@ export function runtimeProposalProcessing(channel:ChannelDefinition,settings:Run
 }
 export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const adapter=dependencies.adapter ?? createApiAdapter(), loadPreview=dependencies.loadPreview ?? loadReviewPreview, releasePreview=dependencies.releasePreview ?? releaseReviewPreview;
-  let state:RuntimeSnapshot={data:null,busy:false,loading:false,operation:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,importIssues:[],intakeRows:[],intake:null,messages:[],progress:{},stages:{},assignmentSuggestions:[]};
+  let state:RuntimeSnapshot={data:null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,importIssues:[],intakeRows:[],intake:null,messages:[],progress:{},stages:{},assignmentSuggestions:[]};
   const readSpecification=dependencies.readSpecification ?? ((id:string)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`));
   // Only the version and the spec are written: read-only fields of the response (e.g. experiment_sha256) are never sent back.
   const writeSpecification=dependencies.writeSpecification ?? ((id:string,value:RuntimeSpecification)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`,{method:"PUT",body:JSON.stringify({version:value.version,spec:value.spec})}));
@@ -376,12 +378,44 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // The nuclear detection after registration runs in the background of the researcher's work (#333 review): an action the
   // researcher starts meanwhile (an AI request, adopting, applying) waits for it to end instead of being refused.
   let background:Promise<unknown>|null=null;
-  async function exclusive<T>(operation:string,task:()=>Promise<T>){if(background&&operation!==BACKGROUND_DETECTION){const running=background;await running.catch(()=>undefined);if(background===running)background=null;}if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");publish({busy:true,error:"",operation});try{return await task();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,operation:""});saveDeferredRequest();}}
+  // A message to the AI does not wait for it (#347): what is sent (the text, the saved settings, the adopted results, the
+  // images and their design) is read without the candidates being detected. Everything else waits for the answer, because
+  // an answer made for other adopted results or stains could not be applied any more.
+  let detectionRunning=false,stops=0,asking:Promise<unknown>|null=null;
+  // Both save the conditions, and a run is bound to the version it starts from: a message sent while the detection is
+  // still starting is sent once its run exists.
+  let detectionStart:Promise<void>|null=null,detectionStarted:()=>void=()=>undefined;
+  const BUSY="現在の処理が終わるまでお待ちください。",RUN_STOPPED="処理を中止しました。採用済みの領域は保持されています。";
+  async function exclusive<T>(operation:string,task:()=>Promise<T>){
+    const detects=operation===BACKGROUND_DETECTION;
+    if(detectionRunning&&!detects){
+      const before=stops;publish({waiting:operation});
+      // A message sent meanwhile is answered first: what it was asked about does not change under it.
+      while(background||asking){const running:Promise<unknown>|null=background??asking;await running?.catch(()=>undefined);if(background===running)background=null;}
+      publish({waiting:""});
+      // 実行を中止 while an analysis waited ends that analysis too; what was to be saved is still saved.
+      if(stops!==before&&/(解析|試行|実行|プレビュー)中$/.test(operation)){saveDeferredRequest();throw new Error(RUN_STOPPED);}
+    }
+    if(state.busy)throw new Error(BUSY);
+    if(detects){detectionRunning=true;detectionStart=new Promise(resolve=>{detectionStarted=resolve;});}
+    publish({busy:true,error:"",operation});
+    try{return await task();}catch(error){publish({error:message(error)});throw error;}
+    finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
+  }
+  /** Sends to the AI beside the detection after registration, never beside another operation or another message. */
+  async function ask<T>(task:()=>Promise<T>){
+    if(asking||state.busy&&!detectionRunning)throw new Error(BUSY);
+    publish({busy:true,error:"",...(detectionRunning?{}:{operation:ASKING})});
+    const answer=task();asking=answer;
+    try{return await answer;}catch(error){publish({error:message(error)});throw error;}
+    finally{asking=null;publish({busy:detectionRunning,...(detectionRunning?{}:{operation:""})});saveDeferredRequest();}
+  }
   // A measure chosen while another operation ran (#317 B6) is saved as soon as that operation ends, unless it saved the
   // settings itself; it no longer waits for the next save of the settings, so a reload does not lose it.
   let requestDeferred=false;
   function saveDeferredRequest(){
-    if(!requestDeferred||state.busy)return;requestDeferred=false;
+    // An action that waits for the detection goes first; it saves this when it ends.
+    if(!requestDeferred||state.busy||state.waiting)return;requestDeferred=false;
     if(requestedChoice===undefined||!state.data?.workspaceId||sameRequest(requestedChoice,specification.spec?.requested_metric))return;
     void exclusive("表示する指標を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);}).catch(()=>undefined);
   }
@@ -594,7 +628,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const key=fingerprint({workspace:workspace(),version:specification.version,selection:selection??null,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,signature:candidateSignature(id)}))});
     if(!runRequests.has(key))runRequests.set(key,crypto.randomUUID());
     const created=await adapter.startWorkspaceRun(workspace(),{request_id:runRequests.get(key)!,spec_version:specification.version,target,field_ids:ids,purpose:preview?"preview":"measurement"});
-    activeRunId=created.id;activeTargets=new Set(created.steps.map(step=>step.target));if(interrupted&&background)interruptDetection();publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
+    detectionStarted();activeRunId=created.id;activeTargets=new Set(created.steps.map(step=>step.target));if(interrupted&&background)interruptDetection();publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
     // Each reading of the run shows what it finished since, field by field (#317 A2).
     const reader=resultReader(signatures,selection);reader.offer(created);
     const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>{publish({operation:progressLine(value,shortName,targetName,Date.now()/1000),progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});reader.offer(value);},
@@ -619,7 +653,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const signatures=new Map(chosen.map(field=>[field.id,candidateSignature(field.id)]));
     try{let {run,key,reader}=await followRun(target,chosen.map(field=>field.id),preview,signatures);
       await readCandidates(run,signatures,reader);
-      if(run.state==="cancelled"){runRequests.delete(key);throw new Error("処理を中止しました。採用済みの領域は保持されています。");}
+      if(run.state==="cancelled"){runRequests.delete(key);throw new Error(RUN_STOPPED);}
       // A field without a nuclear stain fails its nuclear detection for that reason, not for its settings' values.
       const unstained=(field:string)=>{if(target!=="nuclei")return false;try{nuclearChannel(field);return false;}catch{return true;}};
       const failure=()=>run.steps.filter(step=>step.error).map(step=>`${fieldName(step.field_id)}：${unstained(step.field_id)?NUCLEAR_STAIN_MISSING:errorCodeMessage(step.error!)}`).join("\n");
@@ -1017,7 +1051,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     saveSelection(selection:unknown){return exclusive("対象選択を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);specification=await writeSpecification(workspace(),{version:specification.version,spec:{...specification.spec!,selection}});publish({});});},
     resultRecipe(field:string,target:ReviewTarget){return currentTargets.get(field)?.[target]?.recipe;},
     /** The recipe of what the image shows: the candidate's while there is one, else the adopted result's. */
-    shownRecipe(field:string,target:ReviewTarget){return (candidate(field,target)??currentTargets.get(field)?.[target])?.recipe;},canUndo(field:string,target:ReviewTarget){return history(field,target).undo.length>0;},canRedo(field:string,target:ReviewTarget){return history(field,target).redo.length>0;},stop(){stopped=true;if(activeRunId)void adapter.cancelWorkspaceRun(workspace(),activeRunId).catch(error=>publish({error:message(error)}));},
+    shownRecipe(field:string,target:ReviewTarget){return (candidate(field,target)??currentTargets.get(field)?.[target])?.recipe;},canUndo(field:string,target:ReviewTarget){return history(field,target).undo.length>0;},canRedo(field:string,target:ReviewTarget){return history(field,target).redo.length>0;},stop(){stopped=true;++stops;if(activeRunId)void adapter.cancelWorkspaceRun(workspace(),activeRunId).catch(error=>publish({error:message(error)}));},
     /** Registers the images item by item (#284). A refused image, a name conflict or a copy never stops the others,
      * and the images go to `target` (a run and group) once they are fields, whatever the caller does next. */
     importFiles(list:FileList|File[],mode:"automatic"|"single"="automatic",target?:IntakeTarget|null){return exclusive("画像を登録中",()=>intake(Array.from(list),mode,target??null));},
@@ -1085,7 +1119,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     preview(field:string,target:ReviewTarget){return exclusive("候補をプレビュー中",()=>runInternal(target,field,true));},
     /** Whether a field's nuclear stain is settled enough to detect its nuclei (one channel has the nuclear role). */
     /** The detection after registration is running: the researcher's actions stay available and wait for it. */
-    get detecting(){return state.busy&&background!==null;},
+    get detecting(){return state.busy&&background!==null&&!asking;},
     /** The field has an adopted analysis, or candidates of another region, which nothing measures again by itself. Nuclei
      * candidates are not counted: they are detected again when their stain changes. */
     hasAnalysis(field:string){return Object.keys(currentTargets.get(field)??{}).length>0||OTHER_REGIONS.some(target=>!!candidate(field,target));},
@@ -1127,10 +1161,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(!beforeProposal)return;const previous=beforeProposal;publish({settings:previous.settings,processing:previous.processing,activeTarget:previous.specification.spec?.target??"nuclei"});specificationDirty=true;specification={...specification,spec:previous.specification.spec};requestedChoice=undefined;await persistSpecification(state.activeTarget);beforeProposal=null;candidateStore.clear();publish({});});},
     /** Sends a message to the AI and shows the answer (#284 W2). It changes no setting and runs nothing: the answer
      * is applied, or applied and tried, only by `applyAnswer`, from the researcher's own action (decision 4). */
-    requestProposal(goal:string,selectedFieldId?:string,retryFailed=false,messageId?:string){return exclusive("AIに送信中",async()=>{
+    requestProposal(goal:string,selectedFieldId?:string,retryFailed=false,messageId?:string){return ask(async()=>{
       if(!state.data?.fields.length&&!goal.trim())throw new Error("AI への送信には、画像または指示が必要です。");
       if(!state.data?.workspaceId){const created=await adapter.create();replaceData({...emptyData(),workspaceId:created.id,title:created.title});}
       if(state.data?.fields.length)warmEngine();
+      if(detectionStart)await detectionStart;
       await checkCurrent();await persistSpecification(state.activeTarget);
       const field=selectedFieldId||state.data?.fields.find(value=>!value.exclusionReason)?.id;let currentProcessing:ProposalProcessing|null=null;
       if(field){try{currentProcessing=runtimeProposalProcessing(nuclearChannel(field),state.settings,currentTargets.get(field)??{},state.processing);}catch{const cell=state.settings.cellDefinition?.channel;const channel=definitions(field).find(ch=>ch.token===cell);currentProcessing=channel&&state.settings.cellDefinition?.source==="cellpose"?savedProcessing(undefined,undefined,undefined,runtimeRecipe("cell",channel,state.settings,currentTargets.get(field)??{},state.processing)):null;}}
