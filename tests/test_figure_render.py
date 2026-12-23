@@ -4,6 +4,7 @@ import time
 
 import pytest
 from cytellect_analysis.common_statistics import analyze_region_comparison
+from cytellect_analysis.common_statistics_figures import FIGURE_VERSION
 from cytellect_api.db import Store, jobs
 from cytellect_api.figure_render import validated_plot
 from cytellect_api.storage import read_json, write_json
@@ -39,6 +40,32 @@ def test_render_saved_result_preserves_comparisons(tmp_path, monkeypatch):
     assert read_json(source_dir / "result.json") == untouched
     assert (output / "figure.zip").is_file()
     assert (output / "figure.pdf").is_file()
+
+
+def test_saving_a_figure_keeps_the_version_it_was_drawn_in(tmp_path):
+    # Plan FQ-07 (#347): a figure of 2.0.0 is saved as it stands on the screen; another setting is a new drawing.
+    report, config = comparison_fixture()
+    result = analyze_region_comparison(report, config, request_v2())
+    result.update(revision_id="revision", figure={"common_statistics_figure_version": "2.0.0"})
+    result["spec"]["plot"].update(kind="superplot", presentation={"version": "1.0.0"})
+    store = Store(tmp_path / "data")
+    def save(jid, kind, payload, value, created):
+        folder = store.safe_path("workspaces", "workspace", "figures", jid)
+        folder.mkdir(parents=True)
+        write_json(folder / "result.json", value)
+        with store.transaction() as conn:
+            conn.execute(jobs.insert().values(id=jid, workspace_id="workspace", revision_id="revision", kind=kind, state="succeeded",
+                payload=payload, created=created, result_dir=str(folder.relative_to(store.root))))
+    save("source", "statistics", {}, result, 1)
+    def version(name, **plot):
+        output = tmp_path / name
+        run_figure_render(store, {"workspace_id": "workspace", "revision_id": "revision",
+            "payload": {"source_job_id": "source", "plot": validated_plot(result, plot)}}, output)
+        return read_json(output / "result.json")["figure"]["common_statistics_figure_version"]
+    assert version("same") == "2.0.0"
+    assert version("changed", y_label="Intensity") == FIGURE_VERSION != "2.0.0"
+    save("edited", "figure-render", {"source_job_id": "source", "plot": validated_plot(result, {"y_label": "Intensity"})}, result, 2)
+    assert version("edited-again", y_label="Intensity") == "2.0.0"
 
 
 def test_render_rejects_unknown_style_and_invalid_axis():

@@ -57,7 +57,7 @@ def test_publication_figure_from_a_saved_demo_comparison(tmp_path):
     # As the 「グラフ」 view opens a saved comparison: the run hierarchy with the opening presentation.
     result["spec"]["plot"].update(kind="superplot", presentation=OPENING)
     manifest = render_common_statistics(result, tmp_path)
-    assert manifest["common_statistics_figure_version"] == FIGURE_VERSION == "2.0.0"
+    assert manifest["common_statistics_figure_version"] == FIGURE_VERSION == "2.1.0"
     assert manifest["font"] == "Liberation Sans"
     # A two-group panel is drawn at its printed size (each group as wide as its longest word), not a column wide.
     assert 36 <= manifest["style"]["width_mm"] <= 70
@@ -277,6 +277,44 @@ def test_representative_images_share_one_display_range(tmp_path):
     assert np.array_equal(saved["0-npm1"], images[first["field_id"]]["channels"]["npm1"][y0:y1, x0:x1])
 
 
+def test_the_scale_bar_stands_under_the_images_and_an_earlier_figure_keeps_its_own(tmp_path):
+    # #347: on the image the bar vanished over a bright cell. 2.0.0 replays with the bar where it was (FQ-07).
+    import re
+
+    from PIL import Image
+
+    result = demo_comparison()
+    images = demo_images(result)
+    if len(images) < 2:
+        pytest.skip("seed images not found by field")
+    result["spec"]["plot"].update(kind="superplot", presentation={"version": "1.0.0", "composition": "images-quantification"})
+    drawn_as = {"images": images, "formats": ("svg", "png")}
+    new = render_common_statistics(copy.deepcopy(result), tmp_path / "new", **drawn_as)
+    render_common_statistics(copy.deepcopy(result), tmp_path / "again", **drawn_as)
+    old = render_common_statistics(copy.deepcopy(result), tmp_path / "old", figure_version="2.0.0", **drawn_as)
+    svg, before = ((tmp_path / name / "figure.svg").read_text(encoding="utf-8") for name in ("new", "old"))
+    assert (tmp_path / "again/figure.svg").read_text(encoding="utf-8") == svg
+    assert old["common_statistics_figure_version"] == "2.0.0" and "panel-a-scale" not in before and "µm</text>" in before
+    # One bar (FI-04) of the recorded length, right of centre under the last tile, touching no image.
+    bars = re.findall(r'<g id="panel-a-scale-bar">\s*<path d="M ([\d.]+) ([\d.]+) \s*L ([\d.]+) ([\d.]+)', svg)
+    assert len(bars) == 1
+    x0, y, x1, _ = map(float, bars[0])
+    tiles = [tuple(map(float, match)) for match in re.findall(
+        r'<g id="panel-a-image-\d-\d">\s*<g id="patch_\d+">\s*<path d="M ([\d.]+) ([\d.]+) \s*L ([\d.]+) [\d.]+ \s*L [\d.]+ ([\d.]+)', svg)]
+    left, bottom, right, top = max(tiles, key=lambda tile: (tile[1], tile[0]))
+    assert len(tiles) == 4 and y > bottom + .7 and abs(x1 - right) < .1
+    # The images keep their place and size: the bar uses the margin under them.
+    assert svg.count("<image") == before.count("<image") == 4 and re.findall(r"<image [^>]*transform=\"[^\"]*\"", svg) == re.findall(r"<image [^>]*transform=\"[^\"]*\"", before)
+    crop = new["images"]["fields"][-1]["crop_yx"]
+    source = next(s for s in result["source_fields"] if s["field_id"] == new["images"]["fields"][-1]["field_id"])
+    shown_um = (crop[3] - crop[2]) * source["calibration"]["pixel_size_x_um"]
+    assert (x1 - x0) / (right - left) == pytest.approx(new["images"]["scale_bar_um"] / shown_um, rel=.01)
+    # Drawn in black on the page.
+    picture = np.asarray(Image.open(tmp_path / "new/figure.png").convert("L"))
+    scale = picture.shape[1] / float(re.search(r'width="([\d.]+)pt"', svg)[1])
+    assert picture[int(y * scale), int((x0 + x1) / 2 * scale)] < 40
+
+
 def test_images_without_the_region_stain_or_without_any_are_recorded_as_drawn(tmp_path):
     # #347: a missing counterstain leaves the measured stain alone; unreadable images leave the quantification, said so;
     # a caller that supplies no images (an export, a replay) says nothing about them.
@@ -311,7 +349,7 @@ def test_every_form_is_a_publication_figure_that_says_what_it_summarises(tmp_pat
     # default figure was a publication figure; the box hid under the points).
     result = demo_comparison()
     box, _, box_legend = drawn(result, tmp_path, "box", presentation={"observations": "box"})
-    assert box["common_statistics_figure_version"] == "2.0.0"
+    assert box["common_statistics_figure_version"] == FIGURE_VERSION
     assert "boxes show the median and interquartile range" in box_legend
     _, _, density_legend = drawn(result, tmp_path, "density", presentation={"observations": "violin"})
     assert "grey outlines show the distribution" in density_legend
@@ -367,7 +405,7 @@ def test_a_form_saved_before_is_drawn_as_its_nearest_publication_form(tmp_path, 
     result = demo_comparison()
     result["spec"]["plot"].update(kind=kind, presentation=OPENING)
     manifest = render_common_statistics(result, tmp_path)
-    assert manifest["common_statistics_figure_version"] == "2.0.0"
+    assert manifest["common_statistics_figure_version"] == FIGURE_VERSION
     assert manifest["presentation"]["observations"] == observations
 
 

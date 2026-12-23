@@ -5,7 +5,11 @@ from pathlib import Path
 from typing import Any, Callable
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from cytellect_analysis.common_statistics_figures import render_common_statistics
+from cytellect_analysis.common_statistics_figures import (
+    FIGURE_VERSION,
+    PUBLICATION_VERSIONS,
+    render_common_statistics,
+)
 from cytellect_analysis.descriptive_output import render_descriptive_output
 from cytellect_analysis.figures import render_figures
 from cytellect_analysis.images import sha256
@@ -16,6 +20,24 @@ from cytellect_api.figure_render import validated_plot
 from cytellect_api.storage import read_json, write_json
 
 
+def drawn_version(store, job, source, result):
+    """The version of the saved publication figure this request draws again (plan FQ-07): asked with the settings of a
+    figure drawn before, saving or copying gives that figure, in more formats. Other settings are a new drawing, in the
+    current version."""
+    plot = job["payload"]["plot"]
+    drawings = [row for row in store.rows(jobs, workspace_id=job["workspace_id"], kind="figure-render", state="succeeded")
+                if row["payload"].get("source_job_id") == source["id"] and row["payload"].get("plot") == plot and row["result_dir"]]
+    if drawings:
+        latest = max(drawings, key=lambda row: row["created"])
+        figure = read_json(store.safe_path(latest["result_dir"], "result.json")).get("figure") or {}
+    elif validated_plot(result, {}) == plot:
+        figure = result.get("figure") or {}
+    else:
+        return FIGURE_VERSION
+    recorded = figure.get("common_statistics_figure_version")
+    return recorded if recorded in PUBLICATION_VERSIONS else FIGURE_VERSION
+
+
 def run_figure_render(store, job, output):
     source = store.one(jobs, id=job["payload"]["source_job_id"])
     if (source is None or source["workspace_id"] != job["workspace_id"]
@@ -23,12 +45,14 @@ def run_figure_render(store, job, output):
         raise ValueError("figure_source_mismatch")
     result = deepcopy(read_json(store.safe_path(source["result_dir"], "result.json")))
     recorded = {"figure": result.get("figure", {})}
+    common = result.get("analysis_kind") == "region-association" or result.get("region_comparison_version") == "2.0.0"
+    version = drawn_version(store, job, source, result) if common else FIGURE_VERSION
     result.pop("figure", None)
     result.pop("source_job_id", None)
     result["spec"]["plot"] = validated_plot(result, job["payload"]["plot"])
     renderer: Callable[[Any, Path], Any]
-    if result.get("analysis_kind") == "region-association" or result.get("region_comparison_version") == "2.0.0":
-        renderer = partial(render_common_statistics, images=figure_images(store, job, result))
+    if common:
+        renderer = partial(render_common_statistics, figure_version=version, images=figure_images(store, job, result))
     elif result.get("analysis_kind") == "region-comparison":
         # Edited figures keep the recorded Methods document version, as export and replay do.
         renderer = partial(render_region_comparison, methods_template=saved_methods_template(recorded))
@@ -55,7 +79,7 @@ def run_figure_render(store, job, output):
 
 def figure_images(store, job, result):
     """The original channel arrays and saved label images of the fields a figure shows as
-    representative images (common-statistics figure 2.0.0, composition images-quantification)."""
+    representative images (a publication figure of the common statistics, composition images-quantification)."""
     import numpy as np
     from cytellect_analysis.figure_images import image_channels, representative_fields
     from cytellect_analysis.regions import _array_hash
@@ -162,6 +186,7 @@ for name, digest in manifest['files'].items():
         raise ValueError('source file changed')
 result = json.loads((root / 'figure-result.json').read_text(encoding='utf-8'))
 template = result.get('figure', {}).get('methods_template')
+version = result.get('figure', {}).get('common_statistics_figure_version')
 result.pop('figure', None)
 if result.get('analysis_kind') == 'region-association' or result.get('region_comparison_version') == '2.0.0':
     renderer = render_common_statistics
@@ -174,6 +199,8 @@ else:
 destination = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'regenerated-figure'
 if template is not None and renderer in (render_descriptive_output, render_region_comparison):
     renderer(result, destination, methods_template=template)
+elif version is not None and renderer is render_common_statistics:
+    renderer(result, destination, figure_version=version)
 else:
     renderer(result, destination)
 """
