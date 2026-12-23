@@ -113,7 +113,8 @@ spread); a local diffuse blob is excluded; field-wide diffuse signal is reported
 as background, which is why the candidate is never treated as confirmed.
 On public JUMP images (cpg0016) dense fields with few gaps between cells had tiles on
 the cells retained, so the estimate rose with density and changed the difference between
-a dense and a sparse group (corrected difference = raw difference - difference in `b`).
+a dense and a sparse group (for means and medians, corrected difference = raw difference -
+difference in `b`; an integrated value shifts by `b` times its area).
 No cut-off on the recorded tile statistics separated those fields from correct ones, so
 none is applied: the statistics view shows `b` per field and group instead
 ([measurement](drafts/fast-intuitive-analysis/plan.md)).

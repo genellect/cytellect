@@ -55,7 +55,8 @@ export interface ConnectedResultsProps {
   channelGate?:ChannelGateFilter|null;
   initialSpec?:Pick<components["schemas"]["AnalysisSpec"],"statistics"|"figure"|"additional_analyses"|"figure_proposals"|"figure_presentation">;
   onSaveDraft?:(draft:{statistics?:unknown;figure?:unknown;additional_analyses?:unknown[];figure_proposals?:unknown[]})=>Promise<unknown>;
-  onMetricChange?:(metric:string,channel:string|null)=>void;
+  /** `chosen`: the researcher picked the measure here, so it is not replaced by a default one later. */
+  onMetricChange?:(metric:string,channel:string|null,chosen?:boolean)=>void;
   onAnalysisTargetChange?:(target:ReviewTarget)=>void;
   /** The view opened on the latest saved result: its metric and channel, for a view nobody has changed yet. */
   onOpening?:(metric:string,channel:string|null)=>void;
@@ -696,7 +697,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const usedBackground=saved&&!demo&&mode==="statistics"?automaticBackgrounds(saved.result):null;
   const backgroundNote=usedBackground&&<AutomaticBackground value={usedBackground} stain={stainName(usedBackground.channel)} fieldLabels={fieldLabels}
     onField={field=>onSource(field,undefined,saved!.revision,saved!.target,savedChannel,savedStructure)}
-    onRaw={onMetricChange&&metric===usedBackground.metric&&channel===usedBackground.channel?()=>onMetricChange(usedBackground.raw,usedBackground.channel):undefined}/>;
+    onRaw={onMetricChange&&metric===usedBackground.metric&&channel===usedBackground.channel?()=>onMetricChange(usedBackground.raw,usedBackground.channel,true):undefined}/>;
 
   // The names of the image view (#326 U09), where the whole one is cut off; the control's title keeps it.
   const shortLabels=useMemo(()=>shortFieldNames(allItems.map(item=>({id:item.fieldId,label:item.label}))),[allItems]);

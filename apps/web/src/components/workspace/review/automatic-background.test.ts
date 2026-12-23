@@ -23,6 +23,19 @@ describe("the automatic background beside corrected values", () => {
     expect(automaticBackgrounds({metric: "area_px", channel: null, source_fields: [source("a", "Control", 113)]})).toBeNull();
     expect(automaticBackgrounds({metric: "mean_corrected", channel})).toBeNull();
   });
+  it("reads the stain of a distribution from its request", () => {
+    expect(automaticBackgrounds({metric: "mean_corrected", spec: {selection: {channel_id: "rna"}}, source_fields: [source("a", null, 113), source("b", null, 900), source("c", null, null)],
+      field_summary: [{field_id: "a", status: "selected"}, {field_id: "b", status: "no_selected_values"}, {field_id: "c", status: "no_selected_values"}]}))
+      .toMatchObject({channel: "rna", groups: [{fields: 2, low: 113, high: 113, missing: 1}]});
+  });
+  it("leaves out the fields whose values are not in the comparison", () => {
+    const fields = [source("a", "Control", 113), source("b", "Control", 1312), source("c", "KO", 106), source("d", "Rescue", 500), source("e", "KO", 700)];
+    const ledger = [{field_id: "a", in_scope: true, explicitly_excluded: false, status: "selected"}, {field_id: "b", in_scope: true, explicitly_excluded: true, status: "excluded"},
+      {field_id: "c", in_scope: true, explicitly_excluded: false, status: "selected"}, {field_id: "d", in_scope: false, explicitly_excluded: false, status: "out_of_scope"},
+      {field_id: "e", in_scope: true, explicitly_excluded: false, status: "channel_negative_control"}];
+    expect(automaticBackgrounds({metric: "mean_corrected", channel, source_fields: fields, source_field_ledger: ledger})!.groups)
+      .toMatchObject([{group: "Control", fields: 1, low: 113, high: 113}, {group: "KO", fields: 1, low: 106, high: 106}]);
+  });
   it("reads the corrected axis of an association", () => {
     expect(automaticBackgrounds({x_source: {metric: "area_px", channel: null, source_fields: [source("a", "Control", 113)]},
       y_source: {metric: "mean_corrected", channel, source_fields: [source("a", "Control", 113)]}})).toMatchObject({raw: "mean", groups: [{low: 113}]});
