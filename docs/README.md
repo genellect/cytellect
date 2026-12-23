@@ -7,7 +7,7 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 1. [チーム開発ルール](team-development.md)：開発の流れ、Git とレビュー、研究データの扱い
 2. [CONTRIBUTING](../CONTRIBUTING.md)：開発環境の構築と起動、PR を出す前の検査
 3. [開発の原則](development-principles.md)：人も AI エージェントも守る原則。作業に関係する節を必ず読む
-4. [CI の構成](ci.md)：PR と `main` で実行されるジョブ
+4. [CI の構成](ci.md)：PR と `main` で実行されるジョブ。ブランチ保護の設定は[`main` の取り込み必須を外す手順](branch-protection.md)（オーナー向け）
 
 ## 利用ガイド
 
