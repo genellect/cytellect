@@ -155,3 +155,66 @@ def test_compartment_summary_selection_requires_a_nucleoplasm_from_adopted_nucle
         body = request if path == "common-statistics" else {"mode": "descriptive", "selection": request["selection"]}
         response = client.post(f"/v1/revisions/{rid}/{path}", headers=HEADERS, json=body)
         assert response.status_code == 422 and response.json()["detail"] == "compartment_summary_source_required"
+
+
+def test_the_statistics_job_draws_the_representative_images_it_was_asked_for(tmp_path, monkeypatch):
+    """#347: the first figure of a comparison holds the images its composition names, as a redraw does; when the images
+    cannot be read, what is recorded is what was drawn. The statistics are the same in every case."""
+    client, app, settings = authenticated(tmp_path)
+    wid, rid, _ = reviewed_units(client, app, settings)
+
+    def calculated(composition):
+        plot = {"kind": "superplot", "language": "en", "presentation": {"version": "1.0.0", "composition": composition}}
+        response = client.post(f"/v1/revisions/{rid}/common-statistics?figure=screen", headers=HEADERS,
+                               json={**common_request(), "plot": plot})
+        assert response.status_code == 202, response.text
+        process_one(app.state.store, settings)
+        jid = response.json()["job_id"]
+        return jid, client.get(f"/v1/jobs/{jid}/common-statistics").json()
+
+    def statistics(value):
+        return {key: item for key, item in value.items() if key not in ("figure", "spec")}
+
+    jid, drawn = calculated("images-quantification")
+    figure = drawn["figure"]
+    assert figure["presentation"]["composition"] == "images-quantification" and figure["images"]["fields"]
+    assert "images_missing" not in figure
+    assert "<image" in client.get(f"/v1/jobs/{jid}/files/figure.svg").text
+    # The redraw of the same settings is the same figure.
+    response = client.post(f"/v1/jobs/{jid}/figure-render", headers=HEADERS,
+                           json={"request_id": "again", "plot": drawn["spec"]["plot"]})
+    assert response.status_code == 202, response.text
+    process_one(app.state.store, settings)
+    assert (client.get(f"/v1/jobs/{response.json()['job_id']}/files/figure.svg").content
+            == client.get(f"/v1/jobs/{jid}/files/figure.svg").content)
+    _, plain = calculated("quantification")
+    assert plain["figure"]["images"] is None and "images_missing" not in plain["figure"]
+    # A comparison never fails for its images.
+    from cytellect_analysis import figure_images as panels
+
+    def broken(*_args, **_options):
+        raise ValueError("need at least one array to concatenate")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(panels, "build_panels", broken)
+        run_common_statistics(app.state.store, dict(app.state.store.one(jobs, id=jid)), tmp_path / "broken-panels")
+    from cytellect_worker import figure_render
+    with monkeypatch.context() as patched:
+        patched.setattr(figure_render, "figure_images", broken)
+        run_common_statistics(app.state.store, dict(app.state.store.one(jobs, id=jid)), tmp_path / "broken-files")
+    for name in ("broken-panels", "broken-files"):
+        rescued = json.loads((tmp_path / name / "result.json").read_text(encoding="utf-8"))
+        assert rescued["figure"]["images_missing"] is True and statistics(rescued) == statistics(drawn)
+    # A failure that is not the images' still fails: it is never told as missing images.
+    from cytellect_analysis import publication_figure
+    with monkeypatch.context() as patched:
+        patched.setattr(publication_figure, "draw_comparison", broken)
+        with pytest.raises(ValueError, match="need at least one array"):
+            run_common_statistics(app.state.store, dict(app.state.store.one(jobs, id=jid)), tmp_path / "broken-figure")
+    # Without the stored pixels the comparison is still calculated, and the figure says it has no images.
+    for path in app.state.store.safe_path("workspaces", wid, "fields").glob("*/channel-*.npy"):
+        path.unlink()
+    _, missing = calculated("images-quantification")
+    assert missing["figure"]["presentation"]["composition"] == "quantification"
+    assert missing["figure"]["images_missing"] is True and missing["figure"]["images"] is None
+    assert statistics(drawn) == statistics(plain) == statistics(missing)

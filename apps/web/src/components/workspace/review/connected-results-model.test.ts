@@ -1,6 +1,6 @@
 import {descriptiveSupported} from "../../../lib/workspace/comparison-adapter";
 import {describe,it,expect} from "vitest";
-import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,saturatedGroups,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign} from "./connected-results-model";
+import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,saturatedGroups,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign,defaultPlot,draftComposition} from "./connected-results-model";
 
 const design:ResultDesign={operation:"comparison",metric:"mean",channel:"gfp",regionSet:"nuclei",paired:false,rank:false,unit:"independent cultures",pairing:"",independence:true,acquisition:true,sampling:true,missingness:true,contrasts:[["A","B"]],xMetric:"area_px",xChannel:null};
 const fields={f1:{...emptyMetadata,condition:"A",sample:"s1",experimental_unit:"u1",acquisition_date:"day1"},f2:{...emptyMetadata,condition:"B",sample:"s2",experimental_unit:"u2",acquisition_date:"day1"}};
@@ -210,5 +210,22 @@ describe("the size of the next figure",()=>{
     const size=(width:number,height:number)=>chosenSize({width_inches:width/25.4,height_inches:height/25.4});
     expect(size(183,100)).toEqual({width:null,height:null});expect(size(89,60)).toEqual({width:null,height:null});
     expect(size(183,60).width).toBeCloseTo(183);expect(size(120,80).height).toBeCloseTo(80);
+  });
+});
+
+describe("who decides the figure's composition (#347)",()=>{
+  const plot=(composition?:"quantification"|"images-quantification")=>({kind:"superplot",width_inches:3.5,height_inches:2.4,presentation:composition?{composition}:null});
+  it("keeps what the researcher chose, then follows the applied answer, then what was saved",()=>{
+    expect(draftComposition({composition_by:"researcher",plot:plot("quantification")},"images-quantification")).toBe("quantification");
+    expect(draftComposition({composition_by:"proposal",plot:plot("quantification")},"images-quantification")).toBe("images-quantification");
+    expect(draftComposition({plot:plot("quantification")},"images-quantification")).toBe("quantification");
+    expect(draftComposition({composition_by:"proposal"},"images-quantification")).toBe("images-quantification");
+    expect(draftComposition(null,null)).toBeUndefined();
+  });
+  it("reads the default the API used to write as no choice, and nothing else",()=>{
+    expect(defaultPlot({kind:"distribution",width_inches:7,height_inches:3})).toBe(true);
+    expect(defaultPlot({kind:"distribution",width_inches:183/25.4,height_inches:100/25.4})).toBe(false);
+    expect(defaultPlot({...plot("quantification"),width_inches:7,height_inches:3})).toBe(false);
+    expect(defaultPlot(undefined)).toBe(false);
   });
 });

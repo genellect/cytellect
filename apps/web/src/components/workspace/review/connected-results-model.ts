@@ -170,3 +170,19 @@ export function runTable(design:{groups:Array<{id:string;label:string}>;control_
 export function exploratoryPositivity(metric:string,gate:{method:string}|null|undefined){
   return metric.startsWith("positive_")&&!!gate&&gate.method!=="negative_control";
 }
+
+export type FigureComposition = "quantification" | "images-quantification";
+/** The figure part of a saved specification, as far as it decides how the figure opens. */
+export interface SavedFigureDraft {composition_by?: "researcher" | "proposal" | null; plot?: {kind: string; width_inches: number; height_inches: number; presentation?: {composition?: FigureComposition} | null} | null}
+/** A plot nobody chose: the API used to write its defaults (a 7 × 3 inch distribution) where none was sent (#347). */
+export function defaultPlot(plot: SavedFigureDraft["plot"]): boolean {
+  return !!plot && plot.kind === "distribution" && !plot.presentation && Math.abs(plot.width_inches - 7) < .001 && Math.abs(plot.height_inches - 3) < .001;
+}
+/** The composition a saved specification asks for (#347): what the researcher chose, else the applied AI answer's, else
+ * what was saved with the figure; undefined when nothing decides it. A draft saved before `composition_by` keeps its
+ * saved composition until the next answer is applied. */
+export function draftComposition(figure: SavedFigureDraft | null | undefined, proposed: FigureComposition | null | undefined): FigureComposition | undefined {
+  const saved = figure?.plot?.presentation?.composition;
+  if (figure?.composition_by === "proposal" && proposed) return proposed;
+  return saved ?? proposed ?? undefined;
+}

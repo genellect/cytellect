@@ -277,6 +277,25 @@ def test_representative_images_share_one_display_range(tmp_path):
     assert np.array_equal(saved["0-npm1"], images[first["field_id"]]["channels"]["npm1"][y0:y1, x0:x1])
 
 
+def test_images_without_the_region_stain_or_without_any_are_recorded_as_drawn(tmp_path):
+    # #347: a missing counterstain leaves the measured stain alone; unreadable images leave the quantification, said so;
+    # a caller that supplies no images (an export, a replay) says nothing about them.
+    result = demo_comparison()
+    images = demo_images(result)
+    if len(images) < 2:
+        pytest.skip("seed images not found by field")
+    result["spec"]["plot"].update(kind="superplot", presentation={"version": "1.0.0", "composition": "images-quantification"})
+    first = next(iter(images))
+    alone = {fid: {**value, "channels": {cid: array for cid, array in value["channels"].items() if fid != first or cid != "hoechst"}}
+             for fid, value in images.items()}
+    manifest = render_common_statistics(result, tmp_path / "alone", images=alone)
+    assert manifest["images"]["measured_channel"] == "npm1" and manifest["images"]["counterstain_channel"] is None
+    unread = render_common_statistics(result, tmp_path / "unread", images={})
+    assert unread["images_missing"] is True and unread["presentation"]["composition"] == "quantification"
+    replayed = render_common_statistics(result, tmp_path / "replayed")
+    assert "images_missing" not in replayed and replayed["presentation"]["composition"] == "images-quantification"
+
+
 def drawn(result, tmp_path, name, **plot):
     """Draw the saved demo comparison with one setting changed, as the 「グラフ」 view asks for it."""
     result = copy.deepcopy(result)

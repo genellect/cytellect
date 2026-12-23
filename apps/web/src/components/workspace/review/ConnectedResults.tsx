@@ -13,7 +13,8 @@ import type {ApiAdapter,SavedResult,WorkspaceSelection} from "@/lib/workspace/ap
 import type {ReviewTarget} from "@/lib/workspace/review-preview";
 import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity} from "@/lib/workspace/metric-catalog";
 import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
-import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,exploratoryPositivity,saturatedGroups,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
+import {requestedMetric,type RequestedMetric} from "@/lib/workspace/requested-metric";
+import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,saturatedGroups,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
 import styles from "./connected-results.module.css";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {METRIC_HINTS} from "../../../lib/showcase/terms";
@@ -57,6 +58,8 @@ export interface ConnectedResultsProps {
   measured?:number;
   /** A next step's request to compare the groups (MV-09): the analysis is the group comparison, whatever the saved specification held. */
   compareRequest?:number;
+  /** The comparison on screen, whenever it changes (#347). */
+  onCompared?:(compared:RequestedMetric|null)=>void;
   /** The opening result's region, applied once the statistics view is shown (DM-04); defaults to onAnalysisTargetChange. */
   onOpeningTarget?:(target:ReviewTarget)=>void;
   /** 「必要な測定値を計算」: measures and adopts the fields given, those with neither a result nor a candidate (#326 D4). */
@@ -89,7 +92,7 @@ interface SavedSource {field_id:string;region_set?:{region_set_id:string};metada
 interface SavedChannel {channel_id:string;label?:string;stain?:string|null}
 interface SavedRegion {region_set_id?:string;label?:string}
 interface SavedSelection {metric?:string;channel_id?:string|null;source?:string;region_set_id?:string}
-interface ResultPayload {acquisition?:ResultAcquisition|null;stratum?:{label:string;levels:Array<{factor:string;level:string}>;declared_stratum_count?:number;field_ids:string[];analysed_field_ids:string[];excluded_fields:Array<{field_id:string;reason:string|null}>};selection?:{channel_gate?:{channel?:{channel_id:string;label?:string;stain?:string|null}}};revision_id:string;analysis_kind?:string;source_kind?:string;source_job_id?:string;source_fields?:SavedSource[];x_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null};y_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;plot_data?:Record<string,unknown>[]};figure:{source_files:string[];status?:string;forms?:FigureForm[];presentation?:Presentation;legend_gaps?:string[];style?:{width_mm?:number};compositions?:Composition[]};metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;spec?:{plot?:Record<string,unknown>;conditions?:string[];test?:string;method?:string;design?:{kind?:string;runs?:string};selection?:{metric:string;channel_id?:string|null;source?:string;region_set_id?:string;positivity?:{channel_id?:string;gfp_channel_id?:string}|null};x_selection?:SavedSelection;y_selection?:SavedSelection};field_summary?:Record<string,unknown>[];comparisons?:Record<string,unknown>[];associations?:Record<string,unknown>[];counts?:unknown;omnibus?:Record<string,unknown>|null;warnings?:string[];plot_data?:Record<string,unknown>[];estimates?:ComparisonEstimates|null;unit?:string;source_field_ledger?:FieldLedgerRow[];compartment_missing?:MissingSummary|null;mask_corrections?:{fields:MaskCorrectionRow[]}|null}
+interface ResultPayload {acquisition?:ResultAcquisition|null;stratum?:{label:string;levels:Array<{factor:string;level:string}>;declared_stratum_count?:number;field_ids:string[];analysed_field_ids:string[];excluded_fields:Array<{field_id:string;reason:string|null}>};selection?:{channel_gate?:{channel?:{channel_id:string;label?:string;stain?:string|null}}};revision_id:string;analysis_kind?:string;source_kind?:string;source_job_id?:string;source_fields?:SavedSource[];x_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null};y_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;plot_data?:Record<string,unknown>[]};figure:{source_files:string[];status?:string;forms?:FigureForm[];presentation?:Presentation;images_missing?:boolean;legend_gaps?:string[];style?:{width_mm?:number};compositions?:Composition[]};metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;spec?:{plot?:Record<string,unknown>;conditions?:string[];test?:string;method?:string;design?:{kind?:string;runs?:string};selection?:{metric:string;channel_id?:string|null;source?:string;region_set_id?:string;positivity?:{channel_id?:string;gfp_channel_id?:string}|null};x_selection?:SavedSelection;y_selection?:SavedSelection};field_summary?:Record<string,unknown>[];comparisons?:Record<string,unknown>[];associations?:Record<string,unknown>[];counts?:unknown;omnibus?:Record<string,unknown>|null;warnings?:string[];plot_data?:Record<string,unknown>[];estimates?:ComparisonEstimates|null;unit?:string;source_field_ledger?:FieldLedgerRow[];compartment_missing?:MissingSummary|null;mask_corrections?:{fields:MaskCorrectionRow[]}|null}
 type MissingSummary=components["schemas"]["CompartmentMissingSummary"];
 /** A form the saved result supports (common-statistics figure 2.0.0), as the analysis package lists it (FQ-02). */
 interface FigureForm {id:string;kind:RenderPlot["kind"];observations?:Observations}
@@ -154,7 +157,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null}:ConnectedResultsProps) {
+function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -195,7 +198,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   // The publication figure's presentation; a choice left empty follows the saved result (plan FS, FQ, FA).
   const [size,setSize]=useState<FigureSize>("panel"),[annotation,setAnnotation]=useState<NonNullable<Presentation["annotation"]>>("value");
   const [observations,setObservations]=useState<Observations|null>(null),[colorBy,setColorBy]=useState<"run"|"group"|null>(null);
-  const [composition,setComposition]=useState<Composition>("quantification"),[imageFields,setImageFields]=useState<Record<string,string>>({}),[outlines,setOutlines]=useState(true);
+  const [composition,setComposition]=useState<Composition>("quantification"),[compositionBy,setCompositionBy]=useState<"researcher"|"proposal"|null>(null),[imageFields,setImageFields]=useState<Record<string,string>>({}),[outlines,setOutlines]=useState(true);
   // A figure saved without a presentation (before the publication figure) keeps its own width and height.
   function restorePresentation(value:unknown){const p=(value||{}) as Presentation;setSize(p.size||(value?"panel":"custom"));setAnnotation(p.annotation||"value");setObservations(p.observations??null);setColorBy(p.color_by??null);setComposition(p.composition||"quantification");setImageFields(p.image_fields||{});setOutlines(p.outlines??true);}
   const [xLabel,setXLabel]=useState(""),[yLabel,setYLabel]=useState(""),[yMin,setYMin]=useState(""),[yMax,setYMax]=useState("");
@@ -354,9 +357,18 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       const restored=restoredMetric(stat);if(restored)chooseMetric(restored,stat.channel_id??null);
       const sx=stat as typeof stat & {x_metric?:string|null;x_channel_id?:string|null};if(stat.method.y)chooseMetric(displayMetric(stat.method.y.metric),stat.method.y.channel??null);if(stat.method.x){setXMetric(displayMetric(stat.method.x.metric));setXChannel(stat.method.x.channel??null);}else if(sx.x_metric){setXMetric(sx.x_metric);setXChannel(sx.x_channel_id??null);}
     }
-    const proposed=initialSpec.figure_presentation;
-    if(proposed&&!(figure?.plot as {presentation?:Presentation}|undefined)?.presentation?.composition)setComposition(proposed.composition);
-    if(figure?.plot){const p=figure.plot as typeof figure.plot & {style?:RenderPlot["style"];axes?:RenderPlot["axes"]};setFigureKind(p.kind);restoreSize(p);setFont(p.font_size);setXLabel(p.x_label);setYLabel(p.y_label);setYMin(p.y_min==null?"":String(p.y_min));setYMax(p.y_max==null?"":String(p.y_max));setColors(p.style?.series_colors||{});setLegend(p.style?.show_legend??true);setPointSize(p.point_size??null);restorePresentation((p as {presentation?:unknown}).presentation);setOrder(p.group_order||[]);setXAxis({min:p.axes?.x_min==null?"":String(p.axes.x_min),max:p.axes?.x_max==null?"":String(p.axes.x_max),step:p.axes?.x_tick_step==null?"":String(p.axes.x_tick_step),scale:p.axes?.x_scale||"linear"});setYAxis({min:"",max:"",step:p.y_tick_step==null?"":String(p.y_tick_step),scale:p.axes?.y_scale||"linear"});}
+    const proposed=initialSpec.figure_presentation,draft=figure as SavedFigureDraft|null|undefined;
+    // The recorded demo keeps the order of its recording.
+    const decided=demo?undefined:draftComposition(draft,proposed?.composition),own=stat?.method?.kind==="comparison"&&!demo;
+    if(demo&&proposed&&!draft?.plot?.presentation?.composition)setComposition(proposed.composition);
+    if(!demo)setCompositionBy(draft?.composition_by??null);
+    let form=figureKind;
+    if(figure?.plot&&(demo||!defaultPlot(draft?.plot))){const p=figure.plot as typeof figure.plot & {style?:RenderPlot["style"];axes?:RenderPlot["axes"]};form=own&&p.kind==="distribution"?comparisonKind():p.kind;setFigureKind(form);restoreSize(p);setFont(p.font_size);setXLabel(p.x_label);setYLabel(p.y_label);setYMin(p.y_min==null?"":String(p.y_min));setYMax(p.y_max==null?"":String(p.y_max));setColors(p.style?.series_colors||{});setLegend(p.style?.show_legend??true);setPointSize(p.point_size??null);{const presentation=(p as {presentation?:unknown}).presentation;if(demo||presentation||p.kind!=="distribution")restorePresentation(presentation);}setOrder(p.group_order||[]);setXAxis({min:p.axes?.x_min==null?"":String(p.axes.x_min),max:p.axes?.x_max==null?"":String(p.axes.x_max),step:p.axes?.x_tick_step==null?"":String(p.axes.x_tick_step),scale:p.axes?.x_scale||"linear"});setYAxis({min:"",max:"",step:p.y_tick_step==null?"":String(p.y_tick_step),scale:p.axes?.y_scale||"linear"});}
+    if(decided){setComposition(decided);if(!firstLook&&decided!==composition)compositionChanged.current=true;
+      // Images stand beside the run hierarchy only: an answer that asks for them opens that form.
+      if(decided==="images-quantification"&&draft?.composition_by==="proposal"&&!["superplot","unit-mean-bar"].includes(form)&&own)setFigureKind(comparisonKind());}
+    // Undone to a draft that decides nothing: the answer's composition goes with it.
+    else if(!demo&&compositionBy==="proposal"&&composition!=="quantification"){setComposition("quantification");compositionChanged.current=true;}
   },[initialSpec,onMetricChange]);// eslint-disable-line react-hooks/exhaustive-deps -- measured and onOpening are read for the first look only
   // The request parts that change a result: the horizontal axis only for an association, and not the declarations (a
   // result calculated once they were given stays an answer when one is withdrawn). A tested result no longer answers a
@@ -396,12 +408,20 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     const statistics=primaryInvalid?{...initialSpec?.statistics,method:{kind:"descriptive",test:null,omnibus:null,association:null,x:null,y:null},x_metric:null,x_channel_id:null}:initialSpec?.statistics;
     await onSaveDraft({statistics,additional_analyses:additional.filter(value=>!invalidMethod(value)),figure_proposals:(initialSpec?.figure_proposals??[]).filter(value=>indexes.has(value.analysis_index)&&!(primaryInvalid&&value.analysis_index===0)).map(value=>({...value,analysis_index:indexes.get(value.analysis_index)!}))});setProposedIndex(0);if(primaryInvalid)setOperation("distribution");setError("");
   }
-  async function persist(){if(unsupportedAxes)throw new Error("保存した相関案の横軸と縦軸には同じ測定領域を指定してください。解析案を作り直してください。");if(!onSaveDraft)return;const display={...plot(),kind:operation==="association"?"scatter" as const:figureKind};
+  async function persist(){if(unsupportedAxes)throw new Error("保存した相関案の横軸と縦軸には同じ測定領域を指定してください。解析案を作り直してください。");if(!onSaveDraft)return;const display={...plot(),kind:operation==="association"?"scatter" as const:operation==="comparison"&&figureKind==="distribution"&&!demo?comparisonKind():figureKind};
     const canonicalMetric=metric==="log2_nucleoplasm_over_nucleolus"?"ncl_log2_nucleoplasm_over_nucleoli":metric;
-    const value={statistics:{method:{kind:operation==="distribution"?"descriptive":operation,test:operation==="comparison"?(rank?(paired?"wilcoxon":"mann-whitney-u"):(paired?"paired-t":"welch-t")):null,omnibus:operation==="comparison"&&!paired&&conditions.length>=3?(rank?"kruskal-wallis":"welch-anova"):null,association:operation==="association"?(rank?"spearman":"pearson"):null,x:operation==="association"?{metric:xMetric,channel:xChannel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null,y:operation==="association"?{metric:canonicalMetric,channel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null},metric:canonicalMetric,channel_id:channel,design:paired?"paired":"independent",unit_definition:unit,pairing_basis:pairing,conditions,comparisons:contrasts,field_metadata:fields,x_metric:xMetric,x_channel_id:xChannel},figure:{metric:canonicalMetric,channel_id:channel,plot:display}};
+    const value={statistics:{method:{kind:operation==="distribution"?"descriptive":operation,test:operation==="comparison"?(rank?(paired?"wilcoxon":"mann-whitney-u"):(paired?"paired-t":"welch-t")):null,omnibus:operation==="comparison"&&!paired&&conditions.length>=3?(rank?"kruskal-wallis":"welch-anova"):null,association:operation==="association"?(rank?"spearman":"pearson"):null,x:operation==="association"?{metric:xMetric,channel:xChannel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null,y:operation==="association"?{metric:canonicalMetric,channel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null},metric:canonicalMetric,channel_id:channel,design:paired?"paired":"independent",unit_definition:unit,pairing_basis:pairing,conditions,comparisons:contrasts,field_metadata:fields,x_metric:xMetric,x_channel_id:xChannel},figure:{metric:canonicalMetric,channel_id:channel,plot:display,...(compositionBy?{composition_by:compositionBy}:{})}};
     const key=JSON.stringify(value);if(savedDraft.current===key)return;skipOwnSpec.current=true;try{await onSaveDraft(value);savedDraft.current=key;}catch(cause){skipOwnSpec.current=false;throw cause;}
   }
 
+  /** On a saved result opened again the settings are not saved (they are another calculation's), but a composition chosen
+   * by hand is: it stays over a later answer, and when the workspace opens again (#347). */
+  async function persistComposition(){
+    const draft=initialSpec?.figure,saved=draft as SavedFigureDraft|null|undefined;
+    if(demo||!onSaveDraft||compositionBy!=="researcher"||saved?.composition_by==="researcher"&&saved.plot?.presentation?.composition===composition)return;
+    const shown=draft?.plot??{...plot(),kind:figureKind},presentation=(shown as {presentation?:Presentation|null}).presentation??plot().presentation;
+    skipOwnSpec.current=true;try{await onSaveDraft({figure:{...draft,plot:{...shown,presentation:{version:"1.0.0",...presentation,composition}},composition_by:"researcher"}});savedDraft.current="";}catch(cause){skipOwnSpec.current=false;throw cause;}
+  }
   async function waitJob(id:string) {
     for(;;){const jobs=await request<Job[]>(`/v1/workspaces/${workspace}/jobs`);const job=jobs.find(value=>value.id===id);
       if(!job)throw new Error("保存された処理が見つかりません。");if(job.state==="succeeded")return job;
@@ -433,6 +453,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   // specification's statistics have been applied, a later one (an adopted AI proposal) sets its own analysis.
   const compareWanted=useRef(false),appliedStatistics=useRef(false);
   const receivedStatistics=useRef<string|null>(null);
+  // A specification changed the composition of the figure on screen (an applied answer, or its undo): グラフ draws it.
+  const compositionChanged=useRef(false);
   useEffect(()=>{if(!compareRequest)return;compareWanted.current=!appliedStatistics.current;setOperation("comparison");},[compareRequest]);
   const runPendingReclassify=useEffectEvent(()=>{pendingReclassify.current=0;void classifyForResults();});
   // The request answers that one click: it lapses when the decision is already current or the researcher moves on,
@@ -495,7 +517,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   }
   /** The shown settings drawn from the saved result by a figure-render job, in every format (SVG, PDF, PNG). */
   async function drawFigure(source:Saved){
-    if(!source.historical)await persist();const display={...plot(),kind:figureKind};const key=JSON.stringify([source.job,display]);let rendered=renderCache.current.get(key);
+    if(!source.historical)await persist();else await persistComposition();const display={...plot(),kind:figureKind};const key=JSON.stringify([source.job,display]);let rendered=renderCache.current.get(key);
     if(!rendered){let requestId=renderIds.current.get(key);if(!requestId){requestId=crypto.randomUUID();renderIds.current.set(key,requestId);}
       const accepted=await post<{job_id:string}>(`/v1/jobs/${source.job}/figure-render`,{request_id:requestId,plot:{...display,y_min:display.y_min??null,y_max:display.y_max??null}});await waitJob(accepted.job_id);
       const output=await request<{source_job_id:string;figure:ResultPayload["figure"]}>(`/v1/jobs/${accepted.job_id}/figure-render`);
@@ -525,7 +547,10 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     catch(cause){setError(fail(cause));}finally{if(!drawn){lock.current=false;setBusy("");}}}
   function editMetadata(id:string,key:keyof Metadata,value:string){setMetadata(previous=>({...previous,[id]:{...sources.find(source=>source.field===id)?.metadata??emptyMetadata,[key]:value||null}}));setTypedRuns(null);}
   function restoreSize(plot:{width_inches:number;height_inches:number}){const kept=demo?{width:plot.width_inches*25.4,height:plot.height_inches*25.4}:chosenSize(plot);setWidth(kept.width);setHeight(kept.height);}
-  function restoreFigure(selected:Saved){setSaved(selected);setOperation(selected.operation);setFigureKind(selected.plot.kind);restoreSize(selected.plot);setFont(selected.plot.font_size);setXLabel(selected.plot.x_label);setYLabel(selected.plot.y_label);setYMin(selected.plot.y_min==null?"":String(selected.plot.y_min));setYMax(selected.plot.y_max==null?"":String(selected.plot.y_max));setPointSize(selected.plot.point_size??null);restorePresentation(selected.plot.presentation);setColors(selected.plot.style?.series_colors||{});setLegend(selected.plot.style?.show_legend??true);setOrder(selected.plot.group_order);setXAxis({min:selected.plot.axes?.x_min==null?"":String(selected.plot.axes.x_min),max:selected.plot.axes?.x_max==null?"":String(selected.plot.axes.x_max),step:selected.plot.axes?.x_tick_step==null?"":String(selected.plot.axes.x_tick_step),scale:selected.plot.axes?.x_scale||"linear"});setYAxis({min:"",max:"",step:selected.plot.y_tick_step==null?"":String(selected.plot.y_tick_step),scale:selected.plot.axes?.y_scale||"linear"});}
+  function restoreFigure(selected:Saved){
+    // Opening a result is not choosing its composition: nobody chose the one it brings (#347).
+    if((selected.plot.presentation?.composition??"quantification")!==composition)setCompositionBy(null);
+    setSaved(selected);setOperation(selected.operation);setFigureKind(selected.plot.kind);restoreSize(selected.plot);setFont(selected.plot.font_size);setXLabel(selected.plot.x_label);setYLabel(selected.plot.y_label);setYMin(selected.plot.y_min==null?"":String(selected.plot.y_min));setYMax(selected.plot.y_max==null?"":String(selected.plot.y_max));setPointSize(selected.plot.point_size??null);restorePresentation(selected.plot.presentation);setColors(selected.plot.style?.series_colors||{});setLegend(selected.plot.style?.show_legend??true);setOrder(selected.plot.group_order);setXAxis({min:selected.plot.axes?.x_min==null?"":String(selected.plot.axes.x_min),max:selected.plot.axes?.x_max==null?"":String(selected.plot.axes.x_max),step:selected.plot.axes?.x_tick_step==null?"":String(selected.plot.axes.x_tick_step),scale:selected.plot.axes?.x_scale||"linear"});setYAxis({min:"",max:"",step:selected.plot.y_tick_step==null?"":String(selected.plot.y_tick_step),scale:selected.plot.axes?.y_scale||"linear"});}
   // Statistics and figures open on the latest saved result (as the researcher's last session left it), not an empty view.
   // Saved comparisons are one click apart (in the demo, the opening comparison and the source's other recorded
   // changes, goals C7): the newest figure of each, newest first.
@@ -555,11 +580,18 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   // The settings whose redraw failed: they are not drawn again until one of them changes.
   const failedSignature=useRef("");
   useEffect(()=>{if(!saved){baseline.current=null;return;}
-    if(baseline.current?.job!==saved.figureJob){if(signature)baseline.current={job:saved.figureJob,signature};return;}
+    if(baseline.current?.job!==saved.figureJob){if(!signature)return;
+      const asked=compositionChanged.current&&(saved.plot.presentation?.composition??"quantification")!==composition;
+      baseline.current={job:saved.figureJob,signature:asked?"":signature};if(!asked)return;}
     if(!signature||signature===baseline.current.signature||signature===failedSignature.current||busy||stale||disabled)return;
     const timer=setTimeout(()=>void render(),350);return()=>clearTimeout(timer);},[signature,saved?.figureJob,busy,stale,disabled]);// eslint-disable-line react-hooks/exhaustive-deps
   const openingTarget=useRef<ReviewTarget|null>(null),openingCommit=useRef(false);
   const openLatestSaved=useEffectEvent((entry:Saved)=>{if(saved)return;restoreFigure(entry);openedLatest.current=entry.job;
+    // A composition someone decided is the one the figure opens with, also when another was drawn last (an undone answer
+    // draws nothing new): グラフ draws it. Drafts that name nobody open as they were drawn.
+    const draft=initialSpec?.figure as SavedFigureDraft|null|undefined,decided=!demo&&draft?.composition_by&&entry.operation==="comparison"?draftComposition(draft,initialSpec?.figure_presentation?.composition):undefined;
+    if(decided&&decided!==(entry.plot.presentation?.composition??"quantification")){setComposition(decided);compositionChanged.current=true;}
+    if(decided)setCompositionBy(draft!.composition_by!);
     // The opening comparison (metric, channel, region) is for the first look only (DM-04): once the researcher has
     // measured, it is not applied, even when the saved results load after the measurement.
     if(measured)return;const metric=entry.result.spec?.selection?.metric??entry.result.metric;if(metric)onOpening?.(metric,entry.result.spec?.selection?.channel_id??null);
@@ -597,6 +629,10 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const currentInputs=currentSources.map((source,index)=>({...source,excluded:excludedRegions(sources[index].result.exclusions,source.field),assignment:fieldAssignment(fields[sources[index].field]),pixelSize:pixelSizeOf(source.field)}));
   const outdatedOpening=!!saved?.historical&&openedLatest.current===saved.job&&(changedSources(resultSourceFields(saved.result),currentInputs)||changedInputs(saved.operation,saved.result,currentInputs,contrasts));
   const pending=resultMode&&(!saved||stale||outdatedOpening||(!!saved.historical&&!sameMethod(saved.operation,saved.result.spec,chosenMethod,testWithheld(saved.result)))||(!!shownCondition&&conditionKey(shownCondition)!==choiceKey));
+  // The comparison on screen, as an answer about the figure must name it (#347); none while another choice is pending.
+  const compared=!demo&&saved?.operation==="comparison"&&!stale&&!outdatedOpening&&!condition.filter&&!condition.stratum&&shownCondition&&conditionKey(shownCondition)===choiceKey?requestedMetric(metric,regionSet as ReviewTarget,channel):null;
+  const comparedKey=JSON.stringify(compared),reportCompared=useEffectEvent((value:RequestedMetric|null)=>onCompared?.(value));
+  useEffect(()=>{reportCompared(JSON.parse(comparedKey) as RequestedMetric|null);},[comparedKey]);
   const answers=(entry:Saved)=>entry.historical?sameMethod(entry.operation,entry.result.spec,chosenMethod,testWithheld(entry.result)):(entry.identity===identity&&entry.requestIdentity===requestIdentity&&!(design.inference===false&&tested(entry))&&!described(entry));
   const available=savedFor(history.filter(answers),condition,currentInputs,contrasts);
   const stainOf=(id:string|null)=>id?stainName(id):null;
@@ -732,9 +768,10 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         <nav className={styles.figureParts} aria-label="図の設定対象">{([["figure","図"],["x","横軸"],["y","縦軸"],["series","系列"]] as const).map(([key,label])=><button key={key} aria-pressed={part===key} onClick={()=>setPart(key)}>{label}</button>)}</nav>
         {part==="figure"&&<>
           {/* Composition first, then the form and the size (FU-02); each change redraws the figure (FU-04). */}
-          {publication&&layered&&saved?.operation==="comparison"&&(saved.figure.compositions||[]).length>1&&<label>構成<select value={composition} onChange={event=>setComposition(event.target.value as Composition)}><option value="quantification">定量のみ</option><option value="images-quantification">代表画像と定量</option></select></label>}
+          {publication&&layered&&saved?.operation==="comparison"&&(saved.figure.compositions||[]).length>1&&<label>構成<select value={composition} onChange={event=>{setComposition(event.target.value as Composition);setCompositionBy("researcher");}}><option value="quantification">定量のみ</option><option value="images-quantification">代表画像と定量</option></select></label>}
           {publication&&layered&&composition==="images-quantification"&&(saved?.result.spec?.conditions||[]).map(group=><label key={group}>代表画像（{group}）<select value={imageFields[group]||""} onChange={event=>setImageFields(previous=>{const next={...previous};if(event.target.value)next[group]=event.target.value;else delete next[group];return next;})}><option value="">自動（実験回の平均に近い視野）</option>{resultSources(saved!.result).filter(field=>field.metadata?.condition===group).map(field=><option key={field.field_id} value={field.field_id}>{fieldLabels[field.field_id]||field.field_id}</option>)}</select></label>)}
           {publication&&layered&&composition==="images-quantification"&&<label className={styles.check}><input type="checkbox" checked={outlines} onChange={event=>setOutlines(event.target.checked)}/>測定した領域の輪郭</label>}
+          {saved?.figure.images_missing&&composition==="images-quantification"&&<p role="status" className={styles.figureHint}>代表画像なし：元の画像と輪郭から作れませんでした。</p>}
           {publication&&forms.length>1&&<label>形<select value={currentForm?.id||""} onChange={event=>{const chosen=forms.find(value=>value.id===event.target.value);if(chosen){setFigureKind(chosen.kind);setObservations(chosen.observations??null);}}}>{!currentForm&&<option value="" disabled>保存した形</option>}{forms.map(value=><option key={value.id} value={value.id}>{formNames[value.id]||value.id}</option>)}</select></label>}
           {publication?<label>大きさ<select value={size} onChange={event=>setSize(event.target.value as FigureSize)}>{(Object.keys(sizeNames) as FigureSize[]).map(value=><option key={value} value={value}>{sizeNames[value]}</option>)}</select></label>
             :<label>図の幅<select value={width===89?"89":width===183?"183":"custom"} onChange={event=>{if(event.target.value!=="custom"){setWidth(Number(event.target.value));setHeight(Math.min(height,170));setFont(previous=>Math.min(previous,7));}}}><option value="89">1段幅 · 89 mm</option><option value="183">2段幅 · 183 mm</option><option value="custom">カスタム</option></select></label>}
@@ -780,7 +817,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {/* A figure much wider than tall (a custom size such as 178 × 76 mm from an AI proposal) is shown above the summary at
             the full width, so its text reads as large as the public demo's panel; in the column beside the summary it was drawn
             at about half that size (#326 U23). Display only: the saved figure and its size are unchanged. */}
-        {mode==="statistics"?<div className={styles.resultGrid} data-wide={saved.plot.width_inches>2*saved.plot.height_inches||undefined} data-columns={(!!saved.result.estimates||saved.operation==="distribution"&&!!experiment)&&svgFiles.length>0?2:1}>
+        {mode==="statistics"?<div className={styles.resultGrid} data-figure-first={!demo||undefined} data-wide={saved.plot.width_inches>2*saved.plot.height_inches||undefined} data-columns={(!!saved.result.estimates||saved.operation==="distribution"&&!!experiment)&&svgFiles.length>0?2:1}>
           <div>
             {recorded.length>1&&savedChips}
             {mode==="statistics"&&saved.result.estimates&&<ResultSummaryCard estimates={saved.result.estimates} comparison={(saved.result.comparisons?.[0]??{}) as SavedComparison} metricLabel={resultMetricLabel(saved.result,saved.result.estimates.metric,stainName)} unit={unitLabel(saved.result.unit)} warnings={saved.result.warnings||[]} onEditExperiment={onEditExperiment} untested={untestedReason(saved)} acquisition={acquisitionText(saved)}

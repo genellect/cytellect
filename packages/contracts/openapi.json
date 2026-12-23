@@ -10089,9 +10089,27 @@
               },
               {
                 "$ref": "#/components/schemas/AssociationPlot"
+              },
+              {
+                "type": "null"
               }
             ],
             "title": "Plot"
+          },
+          "composition_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "researcher",
+                  "proposal"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Composition By"
           }
         },
         "additionalProperties": false,
