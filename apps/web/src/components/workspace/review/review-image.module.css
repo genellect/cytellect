@@ -26,6 +26,11 @@
 .valueCount{font:11px/1 ui-monospace,SFMono-Regular,monospace;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap;color:#d5d8dc}
 .zoom{min-width:38px;text-align:center;font:12px/1.2 ui-monospace,SFMono-Regular,monospace;font-variant-numeric:tabular-nums}
 .editToolbar{top:auto;right:auto;bottom:8px;left:8px;max-width:calc(100% - 16px);flex-wrap:wrap}
+/* Beside the image (#347): one column for the view, one for the outlines, or both in one where only one fits; the image, its values and its edge stay clear. */
+.frame[data-beside]{overflow:visible}
+.toolbar.beside,.toolbar.besideSecond,.toolbar.besideBelow{top:0;bottom:auto;left:calc(100% + 6px);right:auto;flex-direction:column;flex-wrap:nowrap;max-width:none}
+.toolbar.besideSecond{left:calc(100% + 50px)}.toolbar.besideBelow{top:auto;bottom:0}
+.beside .zoom{min-width:0;font-size:11px;padding:3px 0}.toolbar.beside .valueToggle{flex-direction:column;gap:1px;width:30px;height:auto;min-height:30px;padding:3px 0}
 .mode{font-size:12px;padding:0 5px;line-height:1.4;color:#fff}
 .error{position:absolute;left:12px;right:12px;bottom:52px;margin:0;padding:8px;background:#24272bed;border-radius:4px;color:#fff;font-size:13px}
 .notice{position:absolute;z-index:2;left:12px;bottom:52px;max-width:calc(100% - 24px);margin:0;padding:6px 10px;background:#24272bed;border-radius:4px;color:#fff;font-size:13px;line-height:1.4;pointer-events:none}

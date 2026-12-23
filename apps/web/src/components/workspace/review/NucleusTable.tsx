@@ -1,8 +1,8 @@
 "use client";
-import {useEffect,useRef,useState,type ReactNode} from "react";
+import {Fragment,useEffect,useRef,useState,type ReactNode} from "react";
 import type {NucleusTableData} from "@/lib/workspace/api-adapter";
 import type {RequestedMetric} from "@/lib/workspace/requested-metric";
-import {nucleusTableKey,nucleusTableView,type NucleusTableChannel,type NucleusTableGate} from "./nucleus-table-model";
+import {headerParts,nucleusTableKey,nucleusTableView,type NucleusTableChannel,type NucleusTableGate} from "./nucleus-table-model";
 import styles from "./nucleus-table.module.css";
 
 /** Every nucleus of one field in one row: area, each stain's signal and the nucleus's confirmed nucleoli.
@@ -23,10 +23,10 @@ export function NucleusTable({table,channels,gate,request,candidates,selected,on
     <div className={styles.ledgerRow}><details className={styles.ledger}><summary aria-live="polite" title={view.ledger}>{view.ledger}</summary><p>{view.ledger}</p></details>
       {onSave&&<button type="button" className={styles.save} disabled={!!saving} onClick={()=>void save()} title="核ごとの表（CSV）、列の単位と定義（CSV）、元の値（JSON）を ZIP で保存">{saving||"CSV を保存"}</button>}{aside}</div>
     {saveError&&<p role="alert">保存できませんでした（{saveError}）。</p>}
-    <table aria-label="核ごとの表" className={styles.cells}><thead><tr>{view.columns.map(column=><th key={column.key} title={column.requested?`頼んだ指標${column.title?`：${column.title}`:""}`:column.title} className={column.requested?styles.requested:undefined}>{column.label}</th>)}</tr></thead>
+    <table aria-label="核ごとの表" className={styles.cells}><thead><tr>{view.columns.map(column=><th key={column.key} title={column.requested?`頼んだ指標${column.title?`：${column.title}`:""}`:column.title} className={column.requested?styles.requested:column.key==="state"?styles.state:undefined}>{headerParts(column.label).map((part,index)=><Fragment key={part}>{index>0&&<wbr/>}<span>{part}</span></Fragment>)}</th>)}</tr></thead>
       <tbody ref={body}>{view.rows.map(row=><tr key={row.id} aria-selected={row.id===selected} data-excluded={row.excluded||undefined} data-gate={row.status}>
         <td><button onClick={()=>onSelect(row.id)}>{row.id}</button></td>
-        {row.cells.map((cell,i)=><td key={view.columns[i+1].key} title={cell.title} className={view.columns[i+1].requested?styles.requested:undefined}>{cell.text}</td>)}
+        {row.cells.map((cell,i)=><td key={view.columns[i+1].key} title={cell.title} className={view.columns[i+1].requested?styles.requested:view.columns[i+1].key==="state"?styles.state:undefined}>{cell.text}</td>)}
       </tr>)}</tbody>
     </table>
   </>;
