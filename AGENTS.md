@@ -59,13 +59,13 @@ Cytellect は、顕微鏡画像の解析から統計、論文用の図までを�
    - [開発の原則](docs/development-principles.md)：作業に関係する節
    - 動作を変える場合は、[要件](docs/requirements.md)・[計算仕様](docs/methods.md)・[セキュリティ](SECURITY.md)と[データ保護と運用](docs/security.md)の該当する節
    - LP を編集する場合は、[LP の美術方針](docs/lp-art-direction.md)
-2. `git status` で未コミットの作業を確認し、`git fetch origin main` を実行する。新しいブランチは最新の `origin/main` から作り、名前は[チーム開発ルール](docs/team-development.md#2-開発の流れ)の手順 2 に従う。継続中のブランチには merge または安全な rebase で `main` を取り込む。他者の変更や未コミットの作業は保持する。
+2. `git status` で未コミットの作業を確認し、`git fetch origin main` を実行する。新しいブランチは最新の `origin/main` から作り、名前は[チーム開発ルール](docs/team-development.md#2-開発の流れ)の手順 2 に従う。継続中のブランチに `main` を取り込むのは、競合したときだけにする（[理由](docs/ci.md)）。他者の変更や未コミットの作業は保持する。
 3. タスクごとの worktree または独立した checkout で作業し、他の人やエージェントが使用中の checkout は編集しない。並行作業では、割り当てられたファイルだけを変更する。
 4. 1 つの目的に絞って変更し、関連する仕様・テスト・文書を同じ PR で更新する。無関係な修正は混ぜない。
 5. 不具合の原因の特定と修正の方針は、開発の原則の「[問題への対処](docs/development-principles.md#問題への対処)」に従う。
 6. 変更に対応する検証を [CONTRIBUTING](CONTRIBUTING.md) のコマンドで実行する。同じコミット・同じ条件で記録した合格結果は、その後の変更で無効にならない限り再利用してよい。
 7. 変更を伴う作業は、検証・コミット・push のあと、PR の作成までを標準とする。依頼に「PR は不要」「調査だけ」とある場合と、コードや文書を変えない質問には作らない。作業途中で共有するときは Draft PR にする。PR は日本語または英語で、[PR テンプレート](.github/pull_request_template.md)のすべての項目を書く。実行したコマンドと結果を示し、未実施・失敗・残る制約を区別する。
-8. オーナーからマージを指示された場合は、最新の `main` を取り込んだ head で必須 CI の成功を確認してから `gh pr merge <番号> --squash --admin --match-head-commit <確認した SHA>` を実行する。GraphQL を使えない Claude Code のクラウドセッションでは、REST で同じ操作を行う（[チーム開発ルール](docs/team-development.md#2-開発の流れ)の手順 6）。CI が失敗・未完了のときは実行せず、状況を報告する。
+8. オーナーからマージを指示された場合は、PR の head で必須 CI の成功を確認してから `gh pr merge <番号> --squash --admin --match-head-commit <確認した SHA>` を実行する。GraphQL を使えない Claude Code のクラウドセッションでは、REST で同じ操作を行う（[チーム開発ルール](docs/team-development.md#2-開発の流れ)の手順 6）。CI の完了前に指示された場合は、指示し直しを求めず、CI が成功した時点でマージする。完了は PR の通知で受け取り、待つための繰り返しの確認をしない。CI が失敗したらマージせず、状況を報告する。
 9. 作業の引き継ぎは PR の説明と [roadmap](docs/roadmap.md) に記録する。セッションごとの引き継ぎ文書は作らない。
 
 ## 報告

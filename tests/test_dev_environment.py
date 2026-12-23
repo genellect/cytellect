@@ -365,7 +365,8 @@ def test_check_changed_runs_only_the_selected_local_areas(monkeypatch, capsys):
     monkeypatch.setattr(dev, "changed_paths", lambda base: ["scripts/ci_changes.py"])
     _check(dev, changed=True)
     assert calls == list(dev.CHECKS["python"])  # the python area already runs the document checks
-    assert "Left to pull-request CI: fiji, windows" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Left to pull-request CI: fiji\n" in output and "Left to CI on main, after merge: windows" in output
 
     # A web change with a document: the web job has no document check, so it is added.
     calls.clear()
@@ -442,7 +443,8 @@ def test_check_related_runs_the_short_loop_and_names_what_ci_keeps(monkeypatch, 
     assert calls == [dev.RUFF, ("uv", "run", "pytest", "tests/test_ci_changes.py", "-m", "not fiji"), *dev.DOC_CHECKS]
     output = capsys.readouterr().out
     assert "Related Python tests: 1" in output
-    assert "Left to pull-request CI: the full suites of python, fiji, windows" in output
+    assert "Left to pull-request CI: the full suites of python, fiji\n" in output
+    assert "Left to CI on main, after merge: windows" in output
 
 
 def test_related_tests_that_all_need_fiji_are_not_a_failure(monkeypatch):
