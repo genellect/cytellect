@@ -434,8 +434,8 @@ class BridgeSession:
     is an owned temporary directory under `scratch_root`, released when the JVM ends. A JVM unused for
     `idle_seconds` (five minutes: a researcher's next run in the same sitting starts warm) or after `max_requests`
     requests is ended, which returns its memory and bounds what a long session can accumulate. Used by one thread.
-    A `short` session starts a prepared engine with the JVM's quick compiler only: the first field comes sooner, and
-    from the sixth or seventh large field in a row the total takes longer.
+    A `short` session starts a prepared engine with the JVM's quick compiler only: the first field comes sooner and
+    each later one takes longer, so that after a few large fields in a row the total is higher.
     """
 
     def __init__(self, scratch_root: Path, *, idle_seconds: float = 300, max_requests: int = 100, short: bool = False):
@@ -558,9 +558,9 @@ def warm_up(executable: str, scratch_root: Path) -> bool:
 
     One ordinary nuclear-only detection runs on the bundled public installation-check image (with a prepared engine, on
     a corner of it) through the same path as a real request (`runtime_info`, `_bridge_launch`, `BridgeSession.run`), so
-    the JVM is keyed and timed as the next real request expects and is not restarted for it. Its output goes to an owned temporary directory under
-    `scratch_root` and is discarded: no researcher image is read and nothing is saved. Without a bridge session (a
-    one-shot JVM would end at once) or without a usable Fiji, it does nothing.
+    the JVM is keyed and timed as the next real request expects and is not restarted for it. Its output goes to an
+    owned temporary directory under `scratch_root` and is discarded: no researcher image is read and nothing is saved.
+    Without a bridge session (a one-shot JVM would end at once) or without a usable Fiji, it does nothing.
     """
     if _session is None or not executable:
         return False

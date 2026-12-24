@@ -390,7 +390,7 @@
    - (1) がなく、`engine-cache/` も渡されていない処理（導入の確認 `install_check` など）は、いまの道で起こす。
    - `engine-cache/` の、1 時間より前に止まった準備と、前の版の部品は、次に起こす時に消す。1 つで 190 MB あるため。
 3. 準備した部品を使う時は、`prepared.json` のハッシュ値を、JVM を起こすたびに確かめる（一覧にないファイルがあっても、違うとみなす）。その代わり、展開しなくなった 141 MB の JAR の確認は省き、部品を作る時だけ確かめる。ほかの部品の確認は、いまのまま。違っていたら、`engine-cache/` のものは 1 回だけ作り直して入れ替え、`cytellect-prepared/` のものは `fiji_artifact_hash_mismatch` で止める。入れ替えは、ファイルのロックで 1 つのプロセスずつ行う（ほかのプロセスが直したばかりの部品を、動かさないため）。
-4. JVM の引数に `-Djava.library.path=<natives>` と `-XX:+UseSerialGC` を足す。`-XX:TieredStopAtLevel=1` は、`enable_bridge_session(scratch_root, short=True)` の時だけ足す。大きい画像が 6 枚か 7 枚より多く続くと、これを付けないほうが合計が短いので、PC 版では付けない。クラウドの台だけが使う。JVM は子プロセスが持つので、`AnalysisSession(short_engine=True)` から、`request.json` と、起こすだけの時の記述に `short_engine` を入れて `worker/child.py` に渡し、そこで `enable_bridge_session` に使う。
+4. JVM の引数に `-Djava.library.path=<natives>` と `-XX:+UseSerialGC` を足す。`-XX:TieredStopAtLevel=1` は、`enable_bridge_session(scratch_root, short=True)` の時だけ足す。大きい画像が続くと、これを付けないほうが合計が短いので（試作では 6 枚か 7 枚を超えた時、検出できる最も大きい画像では 4 枚目から）、PC 版では付けない。クラウドの台だけが使う。JVM は子プロセスが持つので、`AnalysisSession(short_engine=True)` から、`request.json` と、起こすだけの時の記述に `short_engine` を入れて `worker/child.py` に渡し、そこで `enable_bridge_session` に使う。
 5. JAR の一覧の先頭は `protobuf-java-3.25.8.jar`（いまと同じ順の決まり）。一覧は、核、GFP などの陽性の領域、NCL で決める核小体の前の方法、旧形式の 4 つの処理を、作業プロセスと同じように 1 つの JVM で続けて動かし、読まれたクラスの記録（`-Xlog:class+load`。`-verbose:class` と同じもの）から JAR を集めて作る。Fiji の版を変えた時は、`scripts/prepare_engine.py --list-jars` で作り直す（一覧に `runtime.lock.json` のハッシュ値を入れ、作り直していなければ CI が落ちる）。一覧の JAR が 1 つでもないか、並べた長さが Windows の命令の上限に近い 3 万文字を超えれば、いまの一覧（`jars/*`、`plugins/*`）で起こし、結果のエンジンの記録に `class_path` を足す。一覧で起こした時の記録は、いまと同じ。
 6. `warm_up` は、切り替えを入れた時、付属の画像の左上 320 × 320 を使う。答えは使わないので、結果に関係しない。
 7. クラウドの台では、`runner` が、起きた直後に `AnalysisSession(short_engine=True).prepare(None, …)` を裏で呼び、子プロセスの中で `warm_up` を始める。解析の番号を `None` にすると、最初の仕事がどの解析でも、起こした JVM を使える。1 件目の票が来るまで待たない（K12-3 が作る）。`TF_NUM_INTRAOP_THREADS` と `TF_NUM_INTEROP_THREADS` は 2 にする。1 コアの台は、2 つの処理を同時に進められるため。
@@ -413,7 +413,7 @@
   | PC 版の 2 回目からの起動（部品は `engine-cache/`） | 13.8 秒 | 10.0 秒 | 29.1 から 18.5 |
   | PC 版の、部品を作る最初の起動 | 17.5 秒 | 15.0 秒 | 37.9 から 29.7 |
 
-  続けて検出する時も、いまの道より多くは使わない。検出できる最も大きい画像 6 枚を続けた CPU 秒（3 回の中央値）は、いまの道が 147、準備した部品が 122、`short` を足すと 137。2 枚目からだけなら 97、83、110 で、長く続けるほど `short` は損になる。起こした後の最初の 1 枚は、起こす時の画像が小さい分、0.2 から 0.5 秒長い。
+  続けて検出する時も、いまの道より多くは使わない。検出できる最も大きい画像 6 枚を続けた CPU 秒（3 回の中央値）は、いまの道が 147、準備した部品が 122、`short` を足すと 137。`short` は、1 枚目の後は 1 枚ごとに長く、4 枚目で、付けない時の合計を超えた（99 と 93）。1 台が大きい画像を続けて多く受け持つなら、付けないほうがよい（受け持つ枚数は K12-3 で決まる）。起こした後の最初の 1 枚は、起こす時の画像が小さい分、0.2 から 0.5 秒長い。
 
 **完了の条件** Modal の冷えた台で、14 秒以内（95%）。輪郭が一致する。
 
