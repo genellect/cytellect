@@ -246,6 +246,8 @@ jobs:
         run: pnpm --filter @cytellect/proposal-worker check && pnpm --filter @cytellect/proposal-worker test && pnpm --filter @cytellect/proposal-worker test:deployment
       - run: node --test apps/web/scripts/finalize-local-export.test.mjs
       - run: node --test apps/web/scripts/build-cloud.test.mjs
+      - name: The browser judges a chosen image as registration does
+        run: uv run pytest tests/test_browser_intake.py
       - run: pnpm build
       - name: Locate the pinned browser version
         id: playwright

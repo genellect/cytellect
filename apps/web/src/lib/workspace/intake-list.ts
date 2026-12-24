@@ -1,8 +1,8 @@
 /** The list of chosen files before they are added (#284 W5). It lives outside the runtime's one-at-a-time lock, so
  * files can be chosen and judged while images register or an analysis runs. Each file is judged by the API's own
- * readers (W4, nothing stored); the list shows role and state per file, and its breakdown adds up to what was
- * received. Names of files not yet added are kept for this tab (sessionStorage) and shown again after a reload as
- * 「再選択」: the browser cannot keep the files themselves. */
+ * readers (W4, nothing stored) or, in the Web service, in the browser (tiff-header.ts, nothing sent); the list shows
+ * role and state per file, and its breakdown adds up to what was received. Names of files not yet added are kept for
+ * this tab (sessionStorage) and shown again after a reload as 「再選択」: the browser cannot keep the files themselves. */
 import type {IntakeTarget} from "./api-adapter";
 import {intakePath, keepIntakePath} from "./dropped-files";
 import {groupFiles, isSupportedImage, type AddedFile} from "./grouping";
@@ -47,6 +47,8 @@ export interface ListedField {
 export interface Addition {items: IntakeItem[]; separate: boolean; repeated: boolean; target: IntakeTarget | null}
 export interface IntakeDependencies {
   inspect: (file: File, kind: IntakeKind) => Promise<Inspection>;
+  /** How many files are read and judged at once; one when left out. */
+  concurrent?: number;
   /** Hashes of the inputs of registered fields, with the field's name (copies are found against them too). */
   known: () => Map<string, string>;
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
@@ -54,15 +56,19 @@ export interface IntakeDependencies {
   diagnose?: (counts: Record<string, number>) => void;
 }
 
-// One judgement at a time: the upload guard gives judgements two slots of their own (apart from registration), per API process.
-const LIMIT = 256 * 1024 * 1024, CONCURRENT = 1;
+const LIMIT = 256 * 1024 * 1024;
 const storageKey = (workspace: string | null) => `cytellect.intake.v1.${workspace ?? "new"}`;
 const hex = (digest: ArrayBuffer) => Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
 
 export function createIntakeList(dependencies: IntakeDependencies) {
   let state: IntakeListState = {items: [], selections: 0}, workspace: string | null = null;
   const listeners = new Set<() => void>(), queue: IntakeItem[] = [];
-  let running = 0;
+  // One judgement at a time by the API: its upload guard gives judgements two slots of their own (apart from
+  // registration), per API process.
+  const concurrent = dependencies.concurrent ?? 1;
+  let running = 0, reading = 0, lastRead: Promise<void> = Promise.resolve();
+  /** Hashes of the files whose judgement has not ended: a copy read beside its original is found before that. */
+  const hashes = new Map<string, string>(), hashOf = (item: IntakeItem) => item.sha256 ?? hashes.get(item.id) ?? null;
   const publish = (items: IntakeItem[], selections = state.selections) => {
     state = {items, selections};
     try {
@@ -77,14 +83,18 @@ export function createIntakeList(dependencies: IntakeDependencies) {
     for (const listener of listeners) listener();
   };
   const update = (id: string, patch: Partial<IntakeItem>) => publish(state.items.map(item => item.id === id ? {...item, ...patch} : item));
-  async function judge(item: IntakeItem) {
+  /** `earlier` ends once the hash of the file before this one is known, `read` says that this one's is. */
+  async function judge(item: IntakeItem, earlier: Promise<void>, read: () => void) {
     const file = item.file!;let ome = false;
     try {
       const kind: IntakeKind = await tiffHasOmeMetadata(file) ? "ome" : await tiffInputMode(file);
       ome = kind === "ome";
       const digest = hex(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
-      const same = dependencies.known().get(digest) ?? state.items.find(other => other.id !== item.id && other.sha256 === digest && other.state !== "同一内容" && other.selection <= item.selection)?.name;
+      // Of two copies the earlier in the list is the original, whichever was read first.
+      await earlier;
+      const same = dependencies.known().get(digest) ?? state.items.find(other => other.id !== item.id && hashOf(other) === digest && other.state !== "同一内容" && other.selection <= item.selection)?.name;
       if (same && !item.separate) {update(item.id, {sha256: digest, state: "同一内容", sameAs: same, ome: kind === "ome"}); return;}
+      hashes.set(item.id, digest);read();
       const found = await dependencies.inspect(file, kind);
       update(item.id, {sha256: digest, ome: kind === "ome", code: found.code ?? null, shape: found.shape ?? null, channelNames: (found.channel_names ?? []).map((name, index) => name?.trim() || `c${index + 1}`),
         thumbnail: found.thumbnail_png ? `data:image/png;base64,${found.thumbnail_png}` : null,
@@ -94,12 +104,15 @@ export function createIntakeList(dependencies: IntakeDependencies) {
       const code = typeof error === "object" && error && "code" in error && typeof (error as {code: unknown}).code === "string" ? (error as {code: string}).code : null;
       const status = typeof error === "object" && error && "status" in error ? (error as {status: number}).status : 0;
       update(item.id, [403, 413, 415, 422].includes(status) && code ? {state: "読み取れない", code, ome} : {state: "追加待ち", ome});
-    }
+    } finally {hashes.delete(item.id);read();}
   }
   function pump() {
-    while (running < CONCURRENT && queue.length) {
-      const item = queue.shift()!;running++;
-      void judge(item).finally(() => {running--;pump();});
+    // Each file is read whole for its hash: together no more than one file of the largest size.
+    while (queue.length && (!running || running < concurrent && reading + queue[0].size <= LIMIT)) {
+      const item = queue.shift()!, earlier = lastRead;let read = () => {};
+      lastRead = new Promise(resolve => {read = resolve;});
+      running++;reading += item.size;
+      void judge(item, earlier, read).finally(() => {running--;reading -= item.size;pump();});
     }
   }
   /** A copy whose original left the list (and is not a registered field) is a copy of nothing: it is judged again. */
@@ -107,7 +120,7 @@ export function createIntakeList(dependencies: IntakeDependencies) {
     const known = dependencies.known();
     for (const item of state.items) {
       if (item.state !== "同一内容" || !item.file || !item.sha256) continue;
-      if (known.has(item.sha256) || state.items.some(other => other.id !== item.id && other.state !== "同一内容" && other.sha256 === item.sha256)) continue;
+      if (known.has(item.sha256) || state.items.some(other => other.id !== item.id && other.state !== "同一内容" && hashOf(other) === item.sha256)) continue;
       const next = {...item, state: "読み込み中" as const, sameAs: null};
       update(item.id, next);queue.push(next);
     }

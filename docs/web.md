@@ -136,10 +136,11 @@ as a mask with the list's own words for one (マスクの候補 · 32-bit 整数
 the pictures to a band (from 841 px wide) and a width up to 840 px sets them one a row, so the two links stay in view
 in a short window of a laptop's width. Chosen files go to
 the list first.
-Each file is judged by `POST /v1/intake/inspect` (one at a time; nothing is stored) and listed with its thumbnail
-and role: images grouped into the fields they will make with their channels (追加待ち, 読み込み中 while judged), a mask
-candidate with the fields of its size (寸法の一致), a copy with what it copies (同一内容, 別の撮影として追加), an
-unreadable file with its reason (差し替え), and a file that is not a TIFF (対象外). One line adds up the parts
+Each file is judged by `POST /v1/intake/inspect` (one at a time; nothing is stored; the Web service judges it
+[in the browser](#web-service-build)) and listed with its thumbnail and role: images grouped into the fields they
+will make with their channels (追加待ち, 読み込み中 while judged), a mask candidate with the fields of its size
+(寸法の一致), a copy with what it copies (同一内容, 別の撮影として追加), an unreadable file with its reason (差し替え),
+and a file that is not a TIFF (対象外). One line adds up the parts
 (「受け取り：8 · 画像：4（2 視野） · マスクの候補：1 · …」). Choices accumulate across selections, so another stain chosen
 later joins its field; 直前の選択を取り消し takes back the last choice only, and × removes one row. The list groups
 the images as registration will: file names chosen again in a later selection with other content (the same names in
@@ -492,6 +493,14 @@ page, the demo, the planner, the download page, the privacy policy and `/legacy`
 on the address that serves them and none of the PC edition's own routes (`/v1/local/*`); they show no PC account,
 update or connection notice, no demo and no download. A run is read once a second (the other builds: every half
 second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every crawler.
+
+Chosen images are judged in the browser (`apps/web/src/lib/workspace/tiff-header.ts`), four at once and together up to
+256 MiB, instead of by `POST /v1/intake/inspect`: no byte of an image is sent before 追加. The role, reason, shape and
+channel names are the ones registration would give, and the thumbnail is the same to within 1 per pixel
+([inspection before registration](generic-regions.md#inspection-before-registration)). It is left out for tiles, packed
+bits and compressions other than LZW and Deflate. Two things only registration finds: what is broken behind a sound
+header, such as compressed pixels, and what is wrong with a file this reader cannot tell about, such as a maker's own
+format or a description over 2 MiB. Such a file waits as 追加待ち, and a refusal then shows in its row.
 
 The files hold no address, so one build serves every environment. Its version is `CYTELLECT_BUILD_ID`: the full commit
 (40 characters) that the API of the same release reports as `CYTELLECT_CODE_REVISION`, or `development` when it is not
