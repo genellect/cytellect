@@ -93,7 +93,11 @@ genellect/cytellect#317（2026-12-18、デモ動画の撮影での洗い出し�
 確認を求める操作をなくす設計（[計画](drafts/no-setup-confirmations/plan.md)、genellect/cytellect#337）は、2026-12-22 に承認され、[#338](https://github.com/genellect/cytellect/pull/338) で実装し、同日にマージして、中継サービスをデプロイした（[記録](proposal-deployment.md#production-deployment-record)）。未完了：AI の指示文 `2026-12-22.1` の有料の評価（オーナーの許可が要る）、EXE の配布と Store への提出の受入、インストールした版での確認、研究者による評価。
 - 画面の見直し（2026-12-22、genellect/cytellect#336。[§13.15](drafts/fast-intuitive-analysis/plan.md#1315-確認を待たない核の検出と画面の見直し2026-12-22)）：核小体は、NPM1（なければ UBF か FBL）が記録されていれば、その染色で決めるのを既定にした（オーナーの判断）。視野の短い名前、表の置き方、足りない情報の示し方も直した。確認のカードと、確認を待つ候補の扱いは、#338 で操作ごとなくした。残り：マージ後の EXE の配布の受入、研究者による評価。
 
-AI に頼んだ図ができないなどの 13 件（2026-12-23、[genellect/cytellect#347](https://github.com/genellect/cytellect/issues/347)）は、原因の調査と設計（[計画](drafts/ai-figure-flow/plan.md)）を 2026-12-23 にオーナーが承認した。図ができること（1 番）から、PR を分けて実装する。
+AI に頼んだ図ができないなどの 13 件（[genellect/cytellect#347](https://github.com/genellect/cytellect/issues/347)、[設計と結果](drafts/ai-figure-flow/plan.md)）は、12 件を実装して 2026-12-24 に完了した。分裂期らしい核の印は、オーナーの判断で見送った。残る点：
+
+- 別のワークスペースを解析した直後は、比較の結論まで約 8 秒かかることがある（ふだんは 3.7〜4.5 秒）。
+- 公開デモを作り直すための実行環境が古く、データベースの版 `0014` を持たない。来場者の画面では使わないので、いまの公開デモには影響しない。次に作り直す前に更新する。
+- Windows 版と、実際の AI の答えでの確認は未実施。
 
 ### Windows 版の初回体験と取り込み
 
