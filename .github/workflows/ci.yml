@@ -412,6 +412,14 @@ jobs:
           path: ${{ runner.temp }}/fiji-downloads
           key: fiji-downloads-linux-x64-${{ hashFiles('engines/fiji/runtime.lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
       - run: uv run pytest -m fiji
+      # Again on the new ways to calculate (cytellect_analysis/options.py), started from the parts of the engine that
+      # an image ships in its Fiji directory.
+      - name: The same Fiji tests with a prepared engine
+        env:
+          CYTELLECT_FAST_PATHS: measurement,engine-start,corrections
+        run: |
+          uv run python scripts/prepare_engine.py
+          uv run pytest -m fiji
       - name: Published DNA-actin inputs and independent ImageJ arithmetic
         timeout-minutes: 10
         run: |
@@ -439,12 +447,15 @@ jobs:
         # The files `Install pinned Fiji` verified above; the build checks each one again.
         run: docker build --target worker -f infra/Dockerfile.python --build-context "fiji-downloads=$RUNNER_TEMP/fiji-downloads" -t cytellect-worker-ci .
       - name: Actual Fiji in non-root offline read-only container
+        # As distributed, and started from the prepared engine that the image ships.
         run: |
           sudo install -d -m 0700 -o 10001 -g 10001 /tmp/cytellect-container-smoke
-          docker run --rm --network none --read-only --user 10001:10001 \
-            --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 5g \
-            -v /tmp/cytellect-container-smoke:/data \
-            cytellect-worker-ci python /app/scripts/container_smoke.py
+          for paths in , engine-start; do
+            docker run --rm --network none --read-only --user 10001:10001 \
+              --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 5g \
+              -v /tmp/cytellect-container-smoke:/data -e CYTELLECT_FAST_PATHS="$paths" \
+              cytellect-worker-ci python /app/scripts/container_smoke.py
+          done
       - name: Remote Cellpose service returns exactly the local labels (CPU, offline container)
         run: |
           docker run --rm --network none --read-only --user 10001:10001 \

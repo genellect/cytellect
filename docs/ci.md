@@ -33,7 +33,7 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | `main` と手動実行だけ |
 | `windows-tests` → `python-windows-314` | Windows・Python 3.14 でのテスト一式を 4 つに分けて並列に実行し、1 回の完全な実行として照合する | `main` と手動実行だけ |
-| `fiji-browser` | 実際の Fiji と ImageJ との照合、本番のコンテナ、ローカル版の配信 | `main` だけ |
+| `fiji-browser` | 実際の Fiji と ImageJ との照合。Fiji の試験は、配布版と同じ道と、まだ配布していない道（`fast-path-tests` と同じ切り替え。エンジンは `scripts/prepare_engine.py` で準備した部品から起こす）の 2 回。本番のコンテナ（同じ 2 つの起こし方）、ローカル版の配信 | `main` だけ |
 | `browser-e2e` | 実際の API・worker・Fiji と画面の E2E（`pnpm test:e2e`）。失敗したテストだけ Playwright のトレースを成果物 `browser-e2e-failures` に 7 日残す | 画面・API・解析に関わる変更（`fiji` の区分） |
 | `cellpose-gpu-image` | GPU 推論のイメージが CPU 版と同じラベルを返すこと | `main` だけ |
 | `windows-installed` | 配布 ZIP の新規導入と、前の版からの更新 | `main` と手動実行だけ |
