@@ -21,6 +21,8 @@ def test_documentation_selects_no_heavy_area():
         assert areas_for(path) == frozenset(), path
     for path in [".claude/settings.json", ".claude/hooks/session-start.sh", ".claude/cloud-setup.sh"]:
         assert areas_for(path) == ALL, path
+    # A document that a test reads runs that test before the merge.
+    assert areas_for("docs/drafts/cloud-migration/contracts.md") == {"web"}
 
 
 def test_each_area_follows_what_its_jobs_build_or_run():

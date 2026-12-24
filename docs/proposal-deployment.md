@@ -73,8 +73,8 @@ a rollback stays disabled too), empty tariffs, empty
 release a disconnected client's slot) and disabled observability. No scheduled jobs, analytics sinks or research-data storage are added.
 
 All of `0001_init.sql`, `0002_usage_integrity.sql`,
-`0003_budget_reconciliation.sql`, `0004_cloud_access.sql`, `0005_cost_controls.sql` and `0006_web_access.sql`
-must be applied before enabling calls. Apply `0004` **before** deploying code that includes cloud access:
+`0003_budget_reconciliation.sql`, `0004_cloud_access.sql`, `0005_cost_controls.sql`, `0006_web_access.sql` and
+`0007_web_request_lab.sql` must be applied before enabling calls. Apply `0004` **before** deploying code that includes cloud access:
 that code looks up login tokens and records the user on every reservation and
 settlement. Deployed first, every `/v1/proposals` request fails with HTTP 500
 (`no such table: user_devices`) for every installation, including invitation
@@ -96,13 +96,15 @@ database, retain a private D1 export before migration (`d1 export --remote` with
 an output path outside the checkout). It contains access/usage records; do not
 publish it. Never clear reservations to make a budget check pass.
 
-Apply `0006` **before** deploying code that includes the [Web sign-in](#web-sign-in), too. That
-code also ends a person's browser sessions when the owner revokes them: deployed first,
-**取り消す** on `/admin` answers HTTP 500, although the person and their devices are revoked by
-then. `0006` adds columns, indexes, tables and two triggers. The only value it writes to
-existing rows is a random number for each user (`users.id`); the settlement trigger stays as it
-is, and the previous code keeps working on a database with `0006`, where a trigger numbers the
-users it adds.
+Apply `0006` and `0007` **before** deploying code that includes the [Web sign-in](#web-sign-in), too.
+That code also ends a person's browser sessions when the owner stops them: deployed first,
+**利用を停止** on `/admin` answers HTTP 500, although the person and their devices are revoked by
+then, **断る** does nothing, and the page says that it cannot read the labs and the requests for
+the Web app. `0006` adds columns,
+indexes, tables and two triggers. The only value it writes to existing rows is a random number for
+each user (`users.id`); the settlement trigger stays as it is, and the previous code keeps working
+on a database with `0006`, where a trigger numbers the users it adds. `0007` only adds an empty
+column, for the lab's name in a request for the Web app.
 
 ## Deploy and verify without paid requests
 
@@ -170,6 +172,7 @@ Modal's own spend limit stays in place as the outer bound.
 | `DEVICE_MONTHLY_REQUESTS` | variable | Read only by Worker versions before migration `0005`, which disable the service without it. Keep it while a rollback to such a version is possible; the current version ignores it and no longer counts requests |
 | `LEGACY_INVITATIONS` | variable | `"false"` closes `/v1/admin/invitations`, `/v1/devices` and invitation tokens after installations have moved to login |
 | `WEB_ENVIRONMENT` | variable | `staging` or `production`: the Web service this Worker signs in for. Empty, or anything else, keeps the [Web sign-in](#web-sign-in) closed |
+| `WEB_APP_ORIGIN` | variable | Address of the Web app, `https://` and host only, for the mail to a person whom the owner put in a [lab](proposal-service.md#labs). Empty or malformed: that mail is not sent, and `/admin` says so |
 | `IDENTITY_SIGNING_KEY` | secret | Ed25519 private key (a JWK with a `kid`) that signs the statement of user, lab and role for the hosted API. Without it none is issued |
 
 Until `OWNER_EMAIL` and `ADMIN_SIGNING_KEY` are set, the login and admin APIs
@@ -178,7 +181,9 @@ CLI's protected prompt, never as arguments or in tracked files. The global
 proposal budget remains `MONTHLY_BUDGET_USD`.
 
 <a id="web-sign-in"></a>**Web sign-in (in preparation, offered to nobody yet).** `WebSessions`
-signs in the members of a lab (`labs`, `lab_members`) for the planned Web service. It uses the
+signs in the members of a lab (`labs`, `lab_members`) for the planned Web service. Anyone else is
+asked for the name of their lab, and the owner lets them in on `/admin` or from the link in the
+mail ([labs](proposal-service.md#labs)). It uses the
 settings, limits and mail above. The approval for the cloud features plays no part, but a
 revoked person is refused there too. It is a named entrypoint that `src/worker.ts` exports
 beside the public handler: only a Worker of the same account with a Service Binding
@@ -262,11 +267,16 @@ Owner operations, all on `https://<ADMIN_ORIGIN>/admin`:
 
 - **Sign in** with Google through Cloudflare Access as `OWNER_EMAIL`. While Access is
   not configured, sign in instead with `OWNER_EMAIL` and the 6-digit code sent there.
-- **Approve** a request from the e-mail link (one button on the opened page; with
-  Access, the link passes the same sign-in) or with **承認** on the page. The requester receives an e-mail.
-- **Pre-register** an address with **許可する**; that person can log in at once.
-- **Revoke** with **取り消す**. Every device that logged in with that address stops
-  at its next GPU or proposal request. Re-allowing requires a new login.
+- **Approve** a request with **承認**, on the page behind the link in the e-mail (with
+  Access, the link passes the same sign-in) or on `/admin`, which opens on the requests. The
+  requester receives an e-mail. **断る** declines that request and leaves everything else of the
+  person as it is, since anyone can ask with any address. Someone with nothing else cannot ask
+  again until **元に戻す** under **断った申請**.
+- **Add someone who never asked** to the PC edition under **PC 版** with **加える**; that person
+  can log in at once.
+- **Stop** a person of the PC edition: open their line under **PC 版** and press **利用を停止**.
+  Every device that logged in with that address stops at its next GPU or proposal request, and
+  the Web app at once. **利用を再開** gives the access back; it takes a new login.
   Invitation tokens are not bound to a user and keep working for proposals while
   `LEGACY_INVITATIONS` is on: for a hard stop, deploy `LEGACY_INVITATIONS="false"`
   (or set `revoked_at` on the device record in D1).
@@ -277,7 +287,14 @@ Owner operations, all on `https://<ADMIN_ORIGIN>/admin`:
   rotate `ADMIN_SIGNING_KEY` (`pnpm cf secret put ADMIN_SIGNING_KEY`), which clears
   every lock and counter and also voids pending codes and approval links. Device
   tokens and admin sessions stay valid.
-- **Limits**: set per-user GPU seconds and proposal USD; blank uses the defaults.
+- **Limits**: GPU seconds and proposal USD for each person, in their line under **PC 版**; blank uses
+  the defaults.
+- **Labs of the Web app** (in preparation): **承認** makes the lab that the person named and lets
+  them in at once. When they belong to a lab that has another name on the page, choose it with
+  **変更** first. Under **研究室** a lab opens to its members (**外す**, **メンバーを加える**), and
+  **設定** in it holds what is rare: the representative, the name, the AI limit and
+  **利用を停止** for the whole lab. Someone approved into a lab of their own by mistake: stop that
+  lab, take them out, then add them to the right one.
 
 Before enabling, check without paid calls: `/v1/auth/code` for an unlisted
 address returns `pending_approval` and e-mails only the owner; the owner can sign
@@ -298,7 +315,7 @@ call with a token starts a GPU container and counts as GPU time.
   counts its monthly requests in `device_usage` again. The current version does not
   increment those counters, so after a rollback each device starts from its count
   at the time `0005` was deployed, not from the requests made since.
-- A version from before migration `0006` runs on a database with `0006` and ignores what it
+- A version from before migration `0006` runs on a database with `0006` and `0007` and ignores what they
   added. It has no `WebSessions`, so the Web sign-in stops until a newer version is deployed.
 - For actual model enablement, require the live public-case report, confirmed model
   access, production monthly budget, per-device allowance, current pricing, secret

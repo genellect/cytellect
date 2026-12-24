@@ -35,6 +35,8 @@ PY_STACK = frozenset({"python", "web", "fiji", "windows"})  # API/analysis feed 
 
 # First matching pattern wins. Order from specific to general.
 RULES: tuple[tuple[str, frozenset[str]], ...] = (
+    # The web tests hold the Web service's texts against this document's table of codes.
+    ("docs/drafts/cloud-migration/contracts.md", frozenset({"web"})),
     ("docs/*", frozenset()),
     (".github/*.md", frozenset()),  # pull-request and issue templates; workflows and other settings stay unlisted
     (".claude/skills/*.md", frozenset()),  # agent instructions; hooks, settings and setup scripts stay unlisted

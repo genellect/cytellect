@@ -3,6 +3,7 @@ import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {mkdir, readFile, writeFile} from "node:fs/promises";
 import path from "node:path";
+import {openEmptyWorkspace} from "./workspace-session";
 
 /** Opt-in registered-public-image acceptance; no detection or measurement mocks. */
 test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and vector exports", async ({page}) => {
@@ -20,17 +21,14 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
   const original = ["a9-actin.tif", "a9-dna.tif"];
   const bytes = await Promise.all(original.map(name => readFile(path.join(inputs!, name))));
   bytes.forEach((value, index) => expect(createHash("sha256").update(value).digest("hex")).toBe(manifest.files[original[index]]));
-  // One-use token is captured only in memory, never logged or saved in evidence.
-  const token = execFileSync(python!, ["-B", "-c", "import os;from pathlib import Path;from cytellect_api.db import Store;print(Store(Path(os.environ['CYTELLECT_TEST_DATA_DIR']),workspace_retention_mode=('manual' if (Path(os.environ['CYTELLECT_TEST_DATA_DIR'])/'.manual-workspace-retention').exists() else 'ttl')).invite(3600))"], {encoding: "utf8", env: process.env, stdio: ["ignore", "pipe", "ignore"]}).trim();
-  const origin = process.env.CYTELLECT_WEB_URL!;
-  const redeemed = await page.request.post(`${api}/v1/invitations/redeem`, {headers: {Origin: origin, "X-Cytellect-Request": "1"}, data: {token}});
-  expect(redeemed.ok()).toBeTruthy();
+  const entry = await openEmptyWorkspace(page, "Registered BBBC007");
+  const opened = new URL(entry, "http://localhost").searchParams.get("id"), firstRead = opened ? `/v1/workspaces/${opened}` : "/v1/workspaces";
   // Keep the first actual initial workspace read pending, without replacing its
   // response. File intake must stay disabled until hydration and loading finish.
   let releaseInitialization!: () => void;
   const heldInitialization = new Promise<void>(resolve => {releaseInitialization = resolve;});
   let initializationPending = false;
-  await page.route(url => url.pathname === "/v1/workspaces", async route => {
+  await page.route(url => url.pathname === firstRead, async route => {
     if (route.request().method() !== "GET" || initializationPending) {
       await route.continue();
       return;
@@ -41,7 +39,7 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
   });
   try {
     // Waiting for load here could depend on the deliberately held request.
-    await page.goto("/workspace", {waitUntil: "domcontentloaded"});
+    await page.goto(entry, {waitUntil: "domcontentloaded"});
     await expect.poll(() => initializationPending).toBe(true);
     await expect(page.getByTestId("file-input")).toBeDisabled();
     await expect(page.getByTestId("folder-input")).toBeDisabled();

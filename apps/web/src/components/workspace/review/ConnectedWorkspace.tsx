@@ -57,7 +57,7 @@ import type {ReasonPlace} from "@/lib/workspace/assistant-reasons";
 import {ConnectionNotice,useLocalConnection} from "./ConnectionNotice";
 import {outcomeLine} from "@/lib/workspace/intake-record";
 import {PairStage,pairDisplayText,pairRuns,type Historical,type PairDisplay} from "./PairStage";
-import {progressText} from "@/lib/workspace/run-progress";
+import {followingLine,progressText} from "@/lib/workspace/run-progress";
 import {fieldsIn,orderedFields,withRunPreparation,type ExperimentDesign} from "@/lib/workspace/experiment-design";
 import {centre,densestPoint,imageStageLayout} from "./image-stage-layout";
 import {emptyMetadata} from "./connected-results-model";
@@ -348,7 +348,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const sources=useMemo(()=>fields.map(value=>({fieldId:value.id,label:value.label,result:value.results[sourceTarget],metadata:{...emptyMetadata,...Object.fromEntries(Object.keys(emptyMetadata).map(key=>[key,value.metadata?.[key]??null]))},excluded:!!value.exclusionReason,
     pixelSize:value.pixelSizeUm??null,acquiredOn:value.acquiredOn??null})),[fields,sourceTarget]);
   // An action chosen while the nuclei are still being detected says that it follows (#347).
-  const operationText=r.waiting&&r.operation!=="AIに送信中"?`核の検出が終わりしだい${r.waiting==="AIの解析案を実行中"?"実行":"続行"}します${r.operation.match(/ · \d+\/\d+ 視野/)?.[0]??""}`:r.operation;
+  const operationText=r.waiting&&r.operation!=="AIに送信中"?followingLine(r.operation,r.waiting==="AIの解析案を実行中"?"実行":"続行"):r.operation;
   const sideSwitch=<div className={styles.sideSwitch} role="group" aria-label="右の列の切替" data-side-switch>
     <button type="button" aria-pressed={!ai} onClick={()=>dispatchPanel("work")}>設定</button><button type="button" aria-pressed={ai} onClick={()=>dispatchPanel("open-ai")}>AI</button></div>;
   const canSend=!actionBusy&&aiAccess.available&&!!instruction.trim();

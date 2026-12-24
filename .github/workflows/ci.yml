@@ -40,7 +40,7 @@ jobs:
   python-tests:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    name: python-tests (${{ matrix.part }}/2)
+    name: ${{ matrix.paths == ',' && 'python-tests' || 'fast-path-tests' }} (${{ matrix.part }}/2)
     runs-on: ubuntu-latest
     # Font provisioning can consume twelve minutes before the suite.
     timeout-minutes: 30
@@ -48,6 +48,11 @@ jobs:
       fail-fast: false
       matrix:
         part: [0, 1]
+        # The suite as distributed (a comma: none of the new ways to calculate), and with all of them:
+        # cytellect_analysis/options.py. The python job below counts the first and requires both.
+        paths: [",", "measurement,engine-start,corrections"]
+    env:
+      CYTELLECT_FAST_PATHS: ${{ matrix.paths }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: {persist-credentials: false}
@@ -62,7 +67,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: python-tests-${{ matrix.part }}
+          name: ${{ matrix.paths == ',' && 'python-tests' || 'fast-path-tests' }}-${{ matrix.part }}
           path: /tmp/python-shards/
           if-no-files-found: error
           retention-days: 1

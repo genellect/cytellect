@@ -25,9 +25,10 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | ジョブ | 確かめること | PR で実行する条件 |
 |---|---|---|
 | `python-tests` | Linux でのテスト一式。2 つのランナーに分けて並列に実行する | Python に関わる変更 |
+| `fast-path-tests` | 同じテスト一式を、まだ配布していない速い計算の道すじ（環境変数 `CYTELLECT_FAST_PATHS`、`cytellect_analysis/options.py`）を全部有効にして実行する。結果が変わらないことを確かめる | Python に関わる変更 |
 | `python-checks` | lint と型、公開ツリーと文書、待機期間の例外の照合、依存の監査 | 常に（lint・型・依存の監査は Python に関わる変更のとき） |
 | `security-scans` | シークレット走査、悪性パッケージの照合 | 常に |
-| `python` | 上の 3 つがすべて成功したことと、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
+| `python` | 上の 4 つがすべて成功したことと、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
 | `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界、Web サービス用の画面の書き出し、画像の確認がブラウザーと登録で同じこと | Web・API に関わる変更 |
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | `main` と手動実行だけ |
@@ -50,7 +51,7 @@ Linux の `python-tests` は、同じ分割を 8 つにし、2 つのランナ�
 
 PR では、`scripts/ci_changes.py` が、`main` との差分のファイルからジョブを選ぶ。規則の正本はこのスクリプトで、試験は `tests/test_ci_changes.py` にある。
 
-- 文書だけの変更（`docs/**`、ルートの Markdown、PR・Issue のテンプレート、Claude Code のスキル（`.claude/skills` の Markdown）、`LICENSE`、`NOTICE`）では、重いジョブを実行しない。
+- 文書だけの変更（`docs/**`、ルートの Markdown、PR・Issue のテンプレート、Claude Code のスキル（`.claude/skills` の Markdown）、`LICENSE`、`NOTICE`）では、重いジョブを実行しない。例外はクラウド移行の[契約](drafts/cloud-migration/contracts.md)で、`web` を実行する。画面の文を、契約の失敗のコードの表と照合する試験があるため。
 - LP だけの変更では `lp` だけを実行する。LP の素材（`apps/web/public/marketing`）は Windows 版にも含まれるため、そのときは `python` も実行する。
 - LP の部品かどうかは、名前ではなく読み込みの関係で決める。`apps/web/src` のファイルを読み込むのが LP のファイル（`PublicLanding.tsx` など）と、同じく LP だけが読み込むファイルだけなら、そのファイルも LP の変更にする。ほかの画面や Playwright の試験（`apps/web/tests`）が読み込むファイル、どこからも読み込まれないファイルは、Web の変更のまま。単体試験（`*.test.ts`）は `lp` でも実行するので、読み込み元に数えない。
 - UI の書体（`apps/web/public/fonts`）は `lp` だけを選ぶ。書体が UI の文字をすべて含むことの試験（`tests/test_web_font_subset.py`）と、Windows 版の配布物の境界の試験は、`python` のテスト一式を選ばない PR でも常に実行する。
@@ -83,7 +84,7 @@ EXE の自動配布を有効にすると、`Verify` の成功後に、成功し�
 
 Windows のインストーラーと Store の両配布経路は、同じソース SHA の解析提案・考察の版を `proposal-compatibility` で確かめてからパッケージを作る。Store は、ビルド済みのパッケージの提出を再開する実行でも、提出の前に同じ検査を行う。検査先は Windows に組み込む接続先と一致しなければならない。EXE の自動配布と Store への提出は、承認者のない `windows-exe-preflight` を使う。`main` へのマージが配布の承認にあたる（[チーム開発ルール §7](team-development.md#7-本番公開と配布)）。手動配布はオーナーの承認が必要な `proposal-preflight` を使う。接続先 `PROPOSAL_PREFLIGHT_URL` と資格情報 `PROPOSAL_PREFLIGHT_DEVICE_TOKEN` はそれぞれの environment に置く。repository secret は使わない。未設定・不一致は配布を止める。モデル・GPUを呼ばず、利用回数にも数えない。[課金のない検査の手順](proposal-deployment.md#required-prompt-version-check-before-distribution)と、Docker／手動配布でも同じ確認を行う。
 
-Windows 版は、配布する `main` のコミットで次の 9 つのジョブがすべて成功している場合にだけ配布する（`.github/workflows/local-release.yml` が確かめる）。手動配布では実行時の `main` 先頭か入力 `commit` で指定した祖先、自動配布では `Verify` が成功した最新の `main` を選ぶ。どちらも、`.github/workflows` の中身が今の `main` と同じコミットに限る（[理由](release-signing.md#exe-の自動配布)）。成功の確認・ビルド・署名・タグはすべてそのコミットに対して行う（[配布する](release-signing.md#4-配布する)）。ブランチ保護の必須チェックは、`python`、`web`、`fiji-browser`、`local-windows` の 4 つ（2026-12-23 に設定を確認）。`fiji-browser` と `local-windows` は PR では飛ばされ、成功として扱われる。`browser-e2e` は PR でも実行するが、必須チェックへの追加はオーナーが設定で行う（未設定）。それまでは、マージの前に `browser-e2e` の成功も確かめる。
+Windows 版は、配布する `main` のコミットで次の 9 つのジョブがすべて成功している場合にだけ配布する（`.github/workflows/local-release.yml` が確かめる）。手動配布では実行時の `main` 先頭か入力 `commit` で指定した祖先、自動配布では `Verify` が成功した最新の `main` を選ぶ。どちらも、workflow のために GitHub がタグやリリースを拒むコミットは除く（[条件](release-signing.md#exe-の自動配布)）。成功の確認・ビルド・署名・タグはすべてそのコミットに対して行う（[配布する](release-signing.md#4-配布する)）。ブランチ保護の必須チェックは、`python`、`web`、`fiji-browser`、`local-windows` の 4 つ（2026-12-23 に設定を確認）。`fiji-browser` と `local-windows` は PR では飛ばされ、成功として扱われる。`browser-e2e` は PR でも実行するが、必須チェックへの追加はオーナーが設定で行う（未設定）。それまでは、マージの前に `browser-e2e` の成功も確かめる。
 
 `python`、`web`、`fiji-browser`、`browser-e2e`、`cellpose-gpu-image`、`local-windows`、`windows-installed`、`windows-installer`、`python-windows-314`
 

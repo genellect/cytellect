@@ -5,6 +5,7 @@ import shutil
 import time
 
 import numpy as np
+from cytellect_analysis import options
 from cytellect_analysis.contracts import MaskEdit, Recipe, StatisticsRequest
 from cytellect_analysis.descriptive import describe_numeric
 from cytellect_analysis.descriptive_contracts import parse_descriptive_request
@@ -843,6 +844,7 @@ def main():
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--poll-seconds", type=float, default=0.25)
     args = parser.parse_args()
+    options.enabled()  # A misspelt name stops the start, not the first analysis.
     settings = Settings.from_env()
     store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
     if args.once:

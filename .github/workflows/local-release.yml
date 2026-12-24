@@ -67,7 +67,6 @@ jobs:
       REQUESTED_COMMIT: ${{ inputs.commit }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        if: env.AUTOMATIC == 'true'
         with:
           fetch-depth: 0
           sparse-checkout: scripts/windows_exe_release.cjs
@@ -116,11 +115,8 @@ jobs:
                 || comparison.merge_base_commit?.sha !== commit) {
               throw new Error('The requested commit is not on main');
             }
-            // GitHub refuses a tag or release for a commit whose workflows differ from main's (scripts/windows_exe_release.cjs).
-            const workflows = async ref => (await github.rest.repos.getContent({...context.repo, path: '.github', ref}))
-              .data.find(item => item.name === 'workflows' && item.type === 'dir').sha;
-            if (await workflows(commit) !== await workflows('refs/heads/main')) {
-              throw new Error('The workflows of the requested commit differ from those of main; release a newer commit');
+            if (!await require('./scripts/windows_exe_release.cjs').acceptedByGitHub(github, context.repo, commit)) {
+              throw new Error('GitHub refuses a tag for the requested commit: neither main nor another branch has its workflows; release a newer commit');
             }
             const checks = await github.paginate(github.rest.checks.listForRef, {
               ...context.repo, ref: commit, filter: 'latest', per_page: 100

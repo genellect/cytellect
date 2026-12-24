@@ -1,9 +1,11 @@
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
 from cytellect_analysis import install_check
+from cytellect_analysis.engine_diagnostics import current_policy
 
 
 def test_failed_installation_check_removes_only_owned_attempt(tmp_path, monkeypatch):
@@ -115,6 +117,77 @@ def test_diagnostic_write_failure_does_not_replace_execution_error(tmp_path, mon
     report = install_check.run_check("unused", tmp_path, tmp_path / "report.json")
     assert report["error_code"] == "installation_fixture_invalid"
     assert report["report_error_code"] == "installation_report_write_failed"
+
+
+def finished(argv, monkeypatch):
+    """The exit code of a check whose engine passes after three recorded steps."""
+    def passes(*args):
+        for operation in ("compile_bridge", "run_engine", "cleanup_scratch"):
+            current_policy().record({"operation": operation, "state": "passed"})
+        return {"nuclei": 350}
+
+    monkeypatch.setattr(install_check, "verify_installation", passes)
+    monkeypatch.setattr(install_check, "REPLACE_WAITS", (0, 0))
+    monkeypatch.setattr("sys.argv", ["install_check", "--fiji", "unused", *map(str, argv)])
+    return install_check.main()
+
+
+def test_a_missed_progress_text_does_not_fail_the_installation(tmp_path, monkeypatch):
+    """The text is only shown; the report of the check itself is complete."""
+    status = tmp_path / "missing" / "status.txt"
+    argv = ["--scratch", tmp_path, "--result", tmp_path / "check.json", "--status-file", status]
+    assert finished(argv, monkeypatch) == 0
+    report = json.loads((tmp_path / "check.json").read_text())
+    assert report["status"] == "passed" and "report_error_code" not in report
+    assert len(report["attempts"][0]["events"]) == 3
+
+
+@pytest.mark.parametrize(("refused", "code"), [
+    ({1, 2}, 0),  # the first report, then it succeeds
+    ({1, 2, 3, 4, 5, 6}, 0),  # the first two reports are lost; the last one holds everything
+    ({5, 6, 7}, 2),  # the fifth and last report never arrives
+])
+def test_only_the_last_report_has_to_be_written(refused, code, tmp_path, monkeypatch, capsys):
+    calls, replace = [], Path.replace
+
+    def sometimes(self, target):
+        calls.append(target)
+        if len(calls) in refused:
+            raise PermissionError(13, "in use")
+        return replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", sometimes)
+    argv = ["--scratch", tmp_path, "--result", tmp_path / "check.json", "--status-file", tmp_path / "status.txt"]
+    assert finished(argv, monkeypatch) == code
+    assert ("installation_report_write_failed" in capsys.readouterr().err) is (code == 2)
+    if code == 0:
+        report = json.loads((tmp_path / "check.json").read_text())
+        assert report["status"] == "passed" and "report_error_code" not in report
+    assert not list(tmp_path.glob("check-*.tmp"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file sharing")
+def test_the_installer_reading_the_progress_text_does_not_fail_the_installation(tmp_path, monkeypatch):
+    """Inno Setup opens the file for reading and lets others only read meanwhile (LoadStringFromFile)."""
+    import ctypes
+    from ctypes import wintypes
+
+    status = tmp_path / "status.txt"
+    status.write_text("check_analysis", encoding="ascii")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                   wintypes.DWORD, wintypes.HANDLE]
+    generic_read, share_read, open_existing = 0x80000000, 1, 3
+    handle = kernel.CreateFileW(str(status), generic_read, share_read, None, open_existing, 0, None)
+    assert handle not in (None, wintypes.HANDLE(-1).value)
+    try:
+        with pytest.raises(PermissionError):
+            status.write_text("refused", encoding="ascii")
+        argv = ["--scratch", tmp_path, "--result", tmp_path / "check.json", "--status-file", status]
+        assert finished(argv, monkeypatch) == 0
+    finally:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
 
 
 @pytest.mark.parametrize("count", [0, 1, 2000])
