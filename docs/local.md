@@ -263,7 +263,7 @@ and requires a separately accepted release. No OS protection is disabled.
 
 ## Later hosted execution
 
-Preserve the browser workflow and shared analysis packages. Hosted deployment adds a suitable persistent database, private artifacts, durable dispatch and same-origin/domain routing, with access/retention checks on the actual host. Cloud spend controls must not stop required deletion jobs. See [costs and trade-offs](hosting-costs.ja.md), [deployment](deployment.md) and [remaining gates](roadmap.md).
+Preserve the browser workflow and shared analysis packages. Hosted deployment adds a suitable persistent database, private artifacts, durable dispatch and same-origin/domain routing, with access/retention checks on the actual host. Cloud spend controls must not stop required deletion jobs. See the [cloud migration plan](drafts/cloud-migration/plan.md) (Japanese), [deployment](deployment.md) and [remaining gates](roadmap.md).
 
 ## Workspace update banner and cloud sign-in
 

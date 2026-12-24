@@ -8,16 +8,16 @@ The worker persists attempts under short internal IDs, renews a lease, enforces 
 
 ## Replacement boundaries
 
-| Boundary | Current implementation | Possible later replacement |
+| Boundary | Current implementation | Replacement |
 |---|---|---|
-| Identity | Invite exchange and hashed sessions; owner ID | Account provider with verified guest transfer |
-| Database | SQLAlchemy Store and Alembic schema, local SQLite WAL | PostgreSQL adapter/migrations |
-| Artifacts | storage helpers and contained private filesystem | Private object storage, permission-checked retrieval |
-| Jobs | Store leases + supervised worker | Durable queue with the same fencing semantics |
+| Identity | Invite exchange and hashed sessions; owner ID | Web service: laboratory accounts through the relay service (W05, W06) |
+| Database | SQLAlchemy Store and Alembic schema, local SQLite WAL | Web service: the same tables on PostgreSQL (K2) |
+| Artifacts | storage helpers and contained private filesystem | Web service: private object storage behind one file interface (K4, K5) |
+| Jobs | Store leases + supervised worker | Web service: the same leases, taken by containers that start on demand (K6, K12) |
 | Image engine | `engine.detect` and fixed recipe contracts | Separately validated detector recipe |
 | Method proposal | No runtime dependency; validated Recipe is the accepted execution contract | Structured proposals requiring explicit adoption |
 
-These boundaries do not authorize arbitrary plugin code or remote URLs.
+The numbers are work units of the [cloud migration plan](drafts/cloud-migration/plan.md) (Japanese). These boundaries do not authorize arbitrary plugin code or remote URLs.
 
 ## API groups
 

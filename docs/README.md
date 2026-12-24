@@ -32,7 +32,7 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 - [ロードマップ](roadmap.md)：現在の提供状況と今後の計画
 - [解析機能の概要（2026 年 10 月）](implementation-overview.ja.md)
 - [解析モデルの選定と発展方針](segmentation-models.ja.md)：採用モデル、3D・細胞内構造への展開、SaaS の設計方針
-- [費用と上限の一覧](hosting-costs.ja.md)：費用が出るサービス、無料の範囲、上限、当面の枠。2026-10-03 の構成の比較は経緯として残す
+- [費用と上限の一覧](hosting-costs.ja.md)：費用が出るサービス、無料の範囲、上限、当面の枠
 - [要件](requirements.md)（英語）
 - [研究者の作業の流れと改善の進め方](research-workflow.md)（英語）
 - [研究パラメータの拡張計画](drafts/research-measurements/plan.md)：設計レビューを反映した共通測定・層別・受入・並行作業の計画。4 方針は採用済み、具体的な契約は M0 で確定
