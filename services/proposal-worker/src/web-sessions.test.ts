@@ -363,7 +363,7 @@ describe("a session", () => {
   it.each([
     ["the person left the lab", "UPDATE lab_members SET removed_at = 1", { state: "pending_approval", email: USER }, 200],
     ["the person was revoked", "UPDATE users SET state = 'revoked'", { state: "revoked" }, 403],
-    ["the lab was closed", "UPDATE labs SET state = 'closed', closed_at = 1", { state: "pending_approval", email: USER }, 200],
+    ["the lab was closed", "UPDATE labs SET state = 'closed', closed_at = 1", { state: "revoked" }, 200],
   ])("ends at the next check when %s", async (_reason, change, answer, pcStatus) => {
     const t = await setup();
     await t.join(USER);
@@ -381,6 +381,18 @@ describe("a session", () => {
     expect(await t.rows("SELECT COUNT(*) AS n FROM web_sessions")).toEqual([{ n: 1 }]);
     // Leaving a lab is not a matter of the PC edition; being revoked always was.
     expect((await t.pc("GET", "/v1/auth/status", undefined, device)).status).toBe(pcStatus);
+  });
+
+  it("takes no request from a member of a closed lab, which the owner could not answer", async () => {
+    const t = await setup();
+    await t.join(USER);
+    await t.run("UPDATE labs SET state = 'closed', closed_at = 1");
+    expect(await t.code(USER)).toEqual({ status: 200, body: { state: "revoked" } });
+    expect(t.mails).toEqual([]);
+    expect(await t.rows("SELECT web_requested_at, web_notified_at FROM users")).toEqual([{ web_requested_at: null, web_notified_at: null }]);
+    await t.run("UPDATE labs SET state = 'active', closed_at = NULL");
+    pass(MINUTE);
+    expect((await t.code(USER)).body).toMatchObject({ state: "code_sent" });
   });
 
   it("does not come back when a revoked person is allowed again: like a PC, the browser signs in anew", async () => {

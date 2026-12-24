@@ -876,7 +876,7 @@ describe("labs on the admin page", () => {
     t.time.now = closedAt;
     expect(await t.change({ action: "close", lab })).toEqual({ status: 200, body: { lab } });
     expect(await t.signedIn("p")).toBe(false);
-    expect(await t.ask(PI)).toBe("pending_approval");
+    expect(await t.ask(PI)).toBe("revoked");
     // Closing it once more does not move the time that later periods count from.
     t.time.now += 3_600_000;
     await t.change({ action: "close", lab });
@@ -1054,6 +1054,22 @@ describe("labs on the admin page", () => {
       const { $ } = await openLabs(t);
       expect($("waiting").all("select")[0].all("option").map((item) => [item.value, item.textContent])).toEqual([["", "研究室を選択"], [lab, `研究室 A（${PI}）`]]);
       expect($("labs").all("tbody")[0].children.map((row) => row.children[1].textContent)).toEqual(["代表", "メンバー、許可：取り消し"]);
+    });
+
+    it("says when a lab in use has no owner who can sign in", async () => {
+      const t = await labSetup(), lab = await t.create("研究室 A", PI), missing = "ログインできる代表がいません。代表を追加してください。";
+      const texts = async () => (await openLabs(t)).$("labs").all("p").map((item) => item.textContent);
+      expect(await texts()).not.toContain(missing);
+      // Revoking is how access is stopped at once, so it is never refused.
+      await t.auth.revoke(PI, t.time.now);
+      expect(await texts()).toContain(missing);
+      await t.change({ action: "close", lab });
+      expect(await texts()).not.toContain(missing);
+      await t.remove(lab, PI);
+      await t.change({ action: "reopen", lab });
+      expect(await texts()).toContain(missing);
+      await t.add(lab, STUDENT, "owner");
+      expect(await texts()).not.toContain(missing);
     });
 
     it("still lists the PC edition's users when the labs cannot be read", async () => {

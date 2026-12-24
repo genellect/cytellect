@@ -59,6 +59,9 @@ const signedIn = (member: LabMember, environment: string) => answer({
   state: "allowed", email: member.email, role: member.role, lab: { id: member.lab_id, name: member.lab_name }, environment,
 });
 
+/** For a member of a lab that the owner has closed: stopped like a revoked person, not one who asks to be let in. */
+const LAB_CLOSED = { state: "revoked" };
+
 /** Tells the owner once of a request for the Web service. No approval link: the owner has to name a lab. */
 async function notifyWebRequest(ctx: WebContext, cfg: AuthConfig, email: string) {
   if (!ctx.mailer || !(await ctx.auth.claimWebNotice(email, ctx.now))) return;
@@ -91,6 +94,7 @@ export async function webCode(ctx: WebContext, input: { email?: unknown }, clien
   await ctx.auth.pruneRateLimits(ctx.now - 2 * DAY);
   if ((await currentUser(ctx, cfg, email))?.state === "revoked") return answer({ state: "revoked" });
   if (!(await ctx.auth.labMember(email))) {
+    if (await ctx.auth.inLab(email)) return answer(LAB_CLOSED);
     // Never a code. The request is recorded, and the owner told, once; the PC edition's approval stays as it is.
     await ctx.auth.requestWeb(email, ctx.now);
     await notifyWebRequest(ctx, cfg, email);
@@ -112,7 +116,7 @@ export async function webVerify(ctx: WebContext, input: { email?: unknown; code?
   // The code was right, but access may have ended since it was sent: then the answers are those of webCode.
   if ((await currentUser(ctx, cfg, email))?.state === "revoked") return answer({ state: "revoked" });
   const member = await ctx.auth.labMember(email);
-  if (!member) return answer({ state: "pending_approval", email });
+  if (!member) return answer(await ctx.auth.inLab(email) ? LAB_CLOSED : { state: "pending_approval", email });
   const session = token();
   await ctx.auth.addWebSession(await sha256(session), member.user_id, ctx.now, ctx.now + AUTH.deviceTtl);
   return { ...signedIn(member, environment), session };

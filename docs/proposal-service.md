@@ -358,17 +358,18 @@ same checks as `/v1/admin/users`:
 | `remove_member` | `lab`, `email` | Takes the person out and ends their browser sessions. If they ask for the Web app again, that is a new request, of which the owner is told |
 | `rename` | `lab`, `name` | Changes the lab's name |
 | `limits` | `lab`, `limit_usd` | The lab's own monthly USD limit; null or `""` returns to the default |
-| `close`, `reopen` | `lab` | Nobody can sign in to a closed lab. Nothing is deleted |
+| `close`, `reopen` | `lab` | Nobody can sign in to a closed lab: its members are told that their use has been stopped. Nothing is deleted |
 
 `create` and `add_member` also accept an address that never asked. They tell the person by e-mail,
 with the address in `WEB_APP_ORIGIN`, and add `"notified"` to the answer: when no mail could be sent
-the change stands, `notified` is false and the page says so.
+the change stands, `notified` is false and the page says so. Revoking a person's access is never
+refused; the page then says when a lab in use has no owner who can sign in.
 
 | Status | `error` |
 |---|---|
 | 400 | `name_invalid` (1 to 80 characters on one line are allowed), `email_invalid`, `role_invalid`, `limits_invalid`, `action_invalid` |
 | 404 | `lab_not_found`, `member_not_found` |
-| 409 | `already_in_lab` (a person is in one lab at a time, a closed one included), `last_owner` (a lab in use keeps an owner whose access is not revoked), `lab_closed` (`add_member`), `user_revoked` |
+| 409 | `already_in_lab` (a person is in one lab at a time, a closed one included), `last_owner` (nobody is taken out of a lab in use when that leaves it no owner whose access is not revoked), `lab_closed` (`add_member`), `user_revoked` |
 
 **Stored data.** Migration `0004_cloud_access.sql` adds `users` (address, state,
 optional limits, request/notice/approval/revocation times), `login_codes` (keyed

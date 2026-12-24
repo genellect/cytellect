@@ -246,6 +246,11 @@ export class D1AuthStore {
     await this.db.prepare("DELETE FROM web_sessions WHERE hash = ?").bind(hash).run();
   }
 
+  /** Whether the person is in a lab, be it a closed one. */
+  async inLab(email: string) {
+    return await this.db.prepare(`SELECT 1 FROM lab_members WHERE user_id = ${USER_ID} AND removed_at IS NULL`).bind(email).first() !== null;
+  }
+
   lab(id: string) {
     return this.db.prepare("SELECT id, name, state FROM labs WHERE id = ?").bind(id).first<LabRecord>();
   }
@@ -295,15 +300,16 @@ export class D1AuthStore {
       return (await this.db.batch(statements)).at(-1)!.meta.changes === 1;
     } catch (error) {
       // Only selects the answer; the batch has failed and left nothing.
-      if (await this.db.prepare(`SELECT 1 FROM lab_members WHERE user_id = ${USER_ID} AND removed_at IS NULL`).bind(email).first()) return false;
+      if (await this.inLab(email)) return false;
       throw error;
     }
   }
 
   /**
    * Takes the person out of the lab. In the same transaction their browser sessions end and their request for the Web service
-   * is closed: coming back takes a new sign-in, and asking again is a new request, of which the owner is told. An active lab
-   * keeps an owner whose access is not revoked. A closed one lets its last owner go, who could join no other lab otherwise.
+   * is closed: coming back takes a new sign-in, and asking again is a new request, of which the owner is told. Nobody is taken
+   * out of an active lab when that leaves it no owner whose access is not revoked. A closed one lets its last owner go, who
+   * could join no other lab otherwise.
    */
   async leaveLab(lab: string, email: string, now: number): Promise<"ok" | "last_owner" | "member_not_found"> {
     const [left] = await this.db.batch([

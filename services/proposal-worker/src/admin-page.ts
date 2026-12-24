@@ -191,6 +191,10 @@ function labItem(lab, revoked) {
   }
   const head = make("tr", "", "", ...["メールアドレス", "役割", "参加日時", "操作"].map((text) => make("th", text)));
   item.append(usage, make("div", "", "scroll", make("table", "", "", make("thead", "", "", head), members)));
+  // After the owner's access was revoked, or a lab without one was opened again.
+  if (open && !lab.members.some((member) => member.role === "owner" && !revoked.has(member.email))) {
+    item.append(make("p", "ログインできる代表がいません。代表を追加してください。", "state-pending"));
+  }
 
   if (open) {
     const email = field("メールアドレス", "email", ""), role = roleChoice();
