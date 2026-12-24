@@ -332,7 +332,7 @@ const messages:Record<string,string> = {
  split_requires_partial_region:"この囲み方では領域を分けられません。選んだ領域の一部だけを囲んでください。",
  polygon_outside_image:"輪郭が画像の外に出ています。画像の中に描いてください。",
  degenerate_polygon:"囲んだ範囲に面積がありません。線が交わらないように、もう少し広く囲んでください。",
- empty_polygon:"囲んだ範囲が狭すぎます。もう少し広く囲んでください。",
+ empty_polygon:"囲んだ範囲が小さすぎます。もう少し広く囲んでください。",
  invalid_polygon:"輪郭の点が足りないか、正しくありません。描き直してください。",
  unknown_label:"選んだ領域が見つかりません。画面を再読み込みして、選び直してください。",
  select_labels:"領域が選ばれていません。領域を選んでください。",
