@@ -23,7 +23,7 @@ def tiff(pages, links, data=b"", order="<", big=False):
     for tags, link in zip(pages, links, strict=True):
         out += struct.pack(order + count_form, len(tags))
         for code, kind, count, value in sorted(tags):
-            value = starts[-1] + value if code in (270, 273, 324, 34412) else value  # counted from the end of the last page
+            value = starts[-1] + value if code in (270, 273, 324, 330, 34412) else value  # counted from the end of the last page
             field = struct.pack(order + ("H" if kind == 3 and count == 1 else link_form), value)
             out += struct.pack(order + tag_form, code, kind, count) + field.ljust(8 if big else 4, b"\0")
         out += struct.pack(order + link_form, 0 if link is None else starts[link])
@@ -60,13 +60,32 @@ def test_a_page_that_names_itself_is_one_image(form, tmp_path):
 
 def test_the_pages_nested_in_a_page_count_too(tmp_path):
     full, path, pyramid = np.arange(256 * 256, dtype=np.uint16).reshape(256, 256), tmp_path / "nested.tif", tmp_path / "pyramid.tif"
-    path.write_bytes(tiff([[*page(), (330, 4, images.MAX_PAGES, 0)]], [None], PIXELS))
+    path.write_bytes(tiff([[*page(), (330, 4, images.MAX_PAGES, 64)]], [None], PIXELS + bytes(4 * images.MAX_PAGES)))
     with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
         pass
     with tifffile.TiffWriter(pyramid) as out:  # smaller copies, as programs for large images write them
         out.write(full, subifds=1, tile=(64, 64))
         out.write(full[::2, ::2], subfiletype=1, tile=(64, 64))
     assert np.array_equal(read_tiff(pyramid), full)
+
+
+@pytest.mark.parametrize("form", [{}, {"order": ">"}, {"big": True}])
+@pytest.mark.parametrize(("nested", "refused"), [(3, False), (5, True)])
+def test_the_values_of_nested_pages_count_too(form, nested, refused, tmp_path):
+    """The library loads a nested page each time that it is named. Here each brings 4 MiB of numbers."""
+    order, big = form.get("order", "<"), form.get("big", False)
+    size, count = (8, 1 << 19) if big else (4, 1 << 20)
+    outer, kind = [*page(), (330, 18 if big else 13, nested, 64)], 16 if big else 4
+    inner = [tag for tag in page() if tag[0] != 273] + [(273, kind, count, 64 + size * nested)]
+    second = (16 + 8 + 20 * len(outer) + 8) if big else (8 + 2 + 12 * len(outer) + 4)
+    path = tmp_path / "nested.tif"
+    path.write_bytes(tiff([outer, inner], [None, None], PIXELS + struct.pack(f"{order}{nested}{'Q' if big else 'I'}", *[second] * nested) + bytes(size * count), **form))
+    if refused:
+        with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
+            pass
+    else:
+        with open_tiff(path) as tif:
+            assert len(tif.pages) == 1 and tif.pages[0].subifds == (second,) * nested
 
 
 def test_values_shared_by_many_pages_are_not_loaded_again_and_again(tmp_path):
@@ -79,6 +98,24 @@ def test_values_shared_by_many_pages_are_not_loaded_again_and_again(tmp_path):
         else:
             with open_tiff(path) as tif:
                 assert len(tif.pages) == pages
+
+
+def test_a_text_may_be_as_long_as_the_file_and_numbers_may_not(tmp_path):
+    """ImageJ keeps the whole description of an experiment with the image."""
+    path, image = tmp_path / "long.tif", np.arange(64, dtype=np.uint8).reshape(8, 8)
+    tifffile.imwrite(path, image, imagej=True, metadata={"Info": "x" * (images.MAX_VALUES // 2 + 1000)})  # two bytes a letter
+    assert path.stat().st_size > images.MAX_VALUES and np.array_equal(read_tiff(path), image)
+    path.write_bytes(tiff([[*page(), (279, 4, images.MAX_VALUES // 4 + 1, 64)]], [None], PIXELS + bytes(images.MAX_VALUES + 1000)))
+    with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
+        pass
+
+
+@pytest.mark.parametrize("tag", [(305, 2, 0x7FFFFFFF, 100), (282, 5, 0x7FFFFFFF, 100), (330, 4, 0x7FFFFFFF, 100), (305, 99, 0x7FFFFFFF, 100)])
+def test_a_broken_tag_that_the_library_leaves_out_does_no_harm(tag, tmp_path):
+    """Its value would end behind the file, or has a type that there is not."""
+    path = tmp_path / "broken.tif"
+    path.write_bytes(tiff([[*page(), tag]], [None], PIXELS))
+    assert np.array_equal(read_tiff(path), np.arange(64, dtype=np.uint8).reshape(8, 8))
 
 
 def test_no_pixel_is_what_the_memory_held_before(tmp_path, monkeypatch):

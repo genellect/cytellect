@@ -17,12 +17,13 @@ from .display_contracts import PreviewDisplayMetadata, PreviewPlaneDisplay
 MAX_SIDE = 4096
 MAX_PIXELS = MAX_SIDE * MAX_SIDE
 # Far beyond what is written for one field: the pages of a file with those nested in them, their tags, and the bytes of the
-# values that the library loads with each page.
+# numbers that the library loads with each page. The texts that it loads may be as long as the whole file.
 MAX_PAGES, MAX_TAGS, MAX_VALUES = 10_000, 1_000_000, 16 * 1024 * 1024
 # Tiles of one plane: 4,096 pixels a side in tiles of 16, the smallest that the format allows.
 MAX_TILES = 65_536
 SUB_PAGES = 330
-VALUE_BYTES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4, 16: 8, 17: 8, 18: 8}
+VALUE_FORMS = {1: "B", 2: "B", 3: "H", 4: "I", 5: "2I", 6: "b", 7: "B", 8: "h", 9: "i", 10: "2i", 11: "f", 12: "d", 13: "I", 16: "Q",
+               17: "q", 18: "Q"}
 
 
 def _check_pages(path: Path) -> None:
@@ -33,9 +34,49 @@ def _check_pages(path: Path) -> None:
         if order is None or len(head) < 16:
             return  # not a TIFF, or one without a page: the library says so
         big = struct.unpack_from(f"{order}H", head, 2)[0] == 43
-        count_form, tag_form, link_form = (f"{order}Q", f"{order}HHQ8x", f"{order}Q") if big else (f"{order}H", f"{order}HHI4x", f"{order}I")
+        count_form, tag_form, link_form = (f"{order}Q", f"{order}HHQ8s", f"{order}Q") if big else (f"{order}H", f"{order}HHI4s", f"{order}I")
         count_bytes, tag_bytes, link_bytes = map(struct.calcsize, (count_form, tag_form, link_form))
-        link, page, seen, pages, tags, values = struct.unpack_from(link_form, head, 8 if big else 4)[0], 0, set[int](), 0, 0, 0
+        pages = tags = numbers = texts = 0
+
+        def add(page: int, nested: bool) -> int | None:
+            """Counts a page with those nested in it, and what the library loads with them. Says where its tags end."""
+            nonlocal pages, tags, numbers, texts
+            file.seek(page)
+            head = file.read(count_bytes)
+            count = struct.unpack(count_form, head)[0] if len(head) == count_bytes else None
+            if count is None or count > 4096:
+                return None  # broken here: the library takes it for the end of the chain
+            directory = file.read(count * tag_bytes)
+            pages, tags, inside = pages + 1, tags + count, list[tuple[str, int, bytes]]()
+            for code, kind, number, field in struct.iter_unpack(tag_form, directory[:len(directory) // tag_bytes * tag_bytes]):
+                form = VALUE_FORMS.get(kind)
+                if code not in tifffile.TIFF.TAG_LOAD or form is None:
+                    continue
+                length = number * struct.calcsize(form)
+                if length > link_bytes:  # elsewhere in the file, or the tag is broken and the library leaves it out
+                    place = struct.unpack(link_form, field)[0]
+                    if place < 8 or place + length > size:
+                        continue
+                    if kind in (1, 2, 7):
+                        texts += length
+                    else:
+                        numbers += length
+                if code == SUB_PAGES and not nested:
+                    inside.append((form, number, field))
+            if (pages + sum(number for _, number, _ in inside) > MAX_PAGES or tags > MAX_TAGS or numbers > MAX_VALUES
+                    or texts > max(MAX_VALUES, size)):
+                raise ValueError("invalid_pages")
+            for form, number, field in inside:
+                length = number * struct.calcsize(form)
+                if length > link_bytes:
+                    file.seek(struct.unpack(link_form, field)[0])
+                    field = file.read(length)
+                for (place, *_) in struct.iter_unpack(f"{order}{form}", field[:length]):
+                    if 8 <= place < size:
+                        add(int(place), nested=True)
+            return page + count_bytes + count * tag_bytes
+
+        link, page, seen = struct.unpack_from(link_form, head, 8 if big else 4)[0], 0, set[int]()
         while 0 < link < size:
             if link in seen:
                 # The library, too, ends the chain at a page that names itself. Any other loop it follows up to the 100th
@@ -44,22 +85,9 @@ def _check_pages(path: Path) -> None:
                     return
                 raise ValueError("invalid_pages")
             seen.add(page := link)
-            file.seek(page)
-            head = file.read(count_bytes)
-            count = struct.unpack(count_form, head)[0] if len(head) == count_bytes else None
-            if count is None or count > 4096:
-                return  # broken here: the library takes it for the end of the chain
-            directory = file.read(count * tag_bytes)
-            pages, tags = pages + 1, tags + count
-            for code, kind, number in struct.iter_unpack(tag_form, directory[:len(directory) // tag_bytes * tag_bytes]):
-                if code in tifffile.TIFF.TAG_LOAD:
-                    pages += number if code == SUB_PAGES else 0
-                    values += number * VALUE_BYTES.get(kind, 0)
-            if pages > MAX_PAGES or tags > MAX_TAGS or values > MAX_VALUES:
-                raise ValueError("invalid_pages")
+            end = add(page, nested=False)
             # Where the file ends within the tags, the library takes its last bytes for the link.
-            at = min(page + count_bytes + count * tag_bytes, size - link_bytes)
-            if at < page + count_bytes:
+            if end is None or (at := min(end, size - link_bytes)) < page + count_bytes:
                 return
             file.seek(at)
             link = struct.unpack(link_form, file.read(link_bytes))[0]
