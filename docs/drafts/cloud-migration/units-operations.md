@@ -733,7 +733,7 @@ PF-05 は、K13 の輪郭の直しを 20 回行い、依頼を出してから新
 | Fiji と Windows の試験 | この PR のブランチ | [手順書](runbooks.md#13-合流の前に-fiji-と-windows-の試験を動かす)の 9 つのジョブがすべて成功 |
 
 - 3 つのうち 1 つだけが基準に合わない時は、合ったものだけを既定に入れる。
-- 1 台の PC だけで元の道すじに戻す時は、環境変数 `CYTELLECT_FAST_PATHS` に `,` を入れて起動する。Windows は、空の値を「設定なし」とみなすため、空ではなくカンマにする。
+- EXE 版を入れた 1 台の PC だけで元の道すじに戻す時は、環境変数 `CYTELLECT_FAST_PATHS` に `,` を入れて起動する。Windows は、空の値を「設定なし」とみなすため、空ではなくカンマにする。Store 版ではこの方法を使えない（`api/packaged.py` が、起動の時に `CYTELLECT_` で始まる変数をすべて消す）。Store 版は、既定を戻した新しい版を待つ。
 - 配布の版の番号は、自動の配布が決める。説明のファイルは番号が決まった後にしか置けないので、間に合わない時は、公開の後にリリースの本文を、オーナーが直す。
 
 研究者向けの説明に書くこと。解析の開始、測定、輪郭を直した後の数字の更新が速くなったこと。数値、輪郭、保存した結果は変わらないこと。古い結果を計算し直す必要がないこと。速さは、E1 と同じ PC で測った前後の秒数で書く。
@@ -806,7 +806,7 @@ PF-05 は、K13 の輪郭の直しを 20 回行い、依頼を出してから新
 
 **変えるもの**
 - 公開サイトの `apps/web/src/app/terms/page.site.tsx`（新規）：利用規約。`apps/web/src/app/data-handling/page.site.tsx`（新規）：データの扱いの取り決め。Web アプリからは、公開サイトへのリンクで開く。
-- `services/proposal-worker/migrations/0010_terms.sql`（新規）：`labs` に `terms_version`、`terms_accepted_at`、`terms_accepted_by`。`relay/web-entrypoint.ts`、`services/app-worker/src/route.ts`、`api/cloud/identity.py`、`api/principal.py`。
+- `services/proposal-worker/migrations/0011_terms.sql`（新規）：`labs` に `terms_version`、`terms_accepted_at`、`terms_accepted_by`。`relay/web-entrypoint.ts`、`services/app-worker/src/route.ts`、`api/cloud/identity.py`、`api/principal.py`。
 - W09 の最初のログインの画面：2 つへの同意。版と日時を、中継サービスの研究室の行に残す（代表が同意する）。
 - W25-1 の表の最後の行（公開ページと、PC 版の案内）。
 

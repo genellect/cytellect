@@ -126,7 +126,7 @@
 | `0024_row_security` | K17-2 | 行ごとの見える範囲（PostgreSQL だけ）。列を足した版が 7 日動いた後の、別の公開にする |
 | その後 | W17、W19、K18、W26 | 足す列と表は、それぞれの作業に書いた |
 
-中継サービスの D1 は別の系列で、`0006_web_access`（W05-1）、`0007_lab_invitations`（W11-1）、`0008_run_notices`（W17）、`0009_identities`（W29）、`0010_terms`（W25-2）の順に足す。
+中継サービスの D1 は別の系列で、`0006_web_access`（W05-1）、`0007_web_request_lab`（W05-2）、`0008_lab_invitations`（W11-1）、`0009_run_notices`（W17）、`0010_identities`（W29）、`0011_terms`（W25-2）の順に足す。
 
 版の条件に入れる画像の写しは、`api/db.py` の `field_snapshot(row)` で作り、いまの 8 つの列だけを入れる。新しい列（`position`、`storage`、`lab_id`）が、版の条件、書き出し、ハッシュ値に入らないようにするため。最初に列を足す作業が、この関数も足す。
 

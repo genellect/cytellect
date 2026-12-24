@@ -20,12 +20,12 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/NotoSansJPVariable.woff2": {
-    "sha256": "7f89384b1bbc981b11e937660b4d928d332080ffcca911eb949b3c49376db188",
+    "sha256": "a98ace4330e10a1019b6691595c9e42e26b8c9f4cddf019ac7d57fdd9088f110",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "539ad2e283f2a7a78739dbc56f4f824f14c7524a6a0d55e044eecf38d5447c95",
+    "sha256": "903f6f3859a573129c96a888393191da529cd83cb22c1527bcb437f53a008477",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
@@ -1814,5 +1814,11 @@
     "sha256": "eda4e736a31f0eae9e300fb989aa4e0edcf92a25fc377fbc52089623e51744eb",
     "source": "Cytellect original: 3D render of a trophy modelled for this README (three.js), no third-party imagery",
     "license": "AGPL-3.0"
+  },
+  "fixtures/public/baseline/outlines.npz": {
+    "sha256": "0f8b2b2a15002d27cb6e6aff7f3c9972cf17c5e69aae611995c675817359aaae",
+    "source": "https://bbbc.broadinstitute.org/BBBC013 ; https://bbbc.broadinstitute.org/BBBC039 ; https://github.com/broadinstitute/cellpainting-gallery ; https://zenodo.org/records/6643470 ; https://zenodo.org/records/6643490",
+    "license": "CC-BY-3.0 ; CC-BY-4.0 ; CC0-1.0",
+    "note": "Outlines Cytellect detected on these public images (scripts/baseline.py); the adjacent manifest.json lists the fields and the SHA-256 of every image"
   }
 }

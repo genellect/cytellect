@@ -39,6 +39,39 @@ function latestPublicRelease(releases) {
     .sort((a, b) => versionNumber(b.tag_name) - versionNumber(a.tag_name))[0];
 }
 
+// Without the right to change workflows, which the GITHUB_TOKEN of a run cannot be given, GitHub refuses a tag, a release
+// or the publication of a draft (403) for a commit that has a workflow file main does not have, unless another branch
+// holds the same file with the same contents. The second half is documented for the `workflow` scope of tokens and fits
+// every release of 2026-12-24: f55490b8c was published while its local-release.yml was on open branches only, and
+// 86b0278f2 and 79ab18c4a were refused once no branch had their ci.yml.
+async function workflowFiles(github, repo, ref) {
+  const { data } = await github.rest.repos.getContent({ ...repo, path: '.github/workflows', ref });
+  if (!Array.isArray(data) || !data.length) throw new Error(`The workflows of ${ref} cannot be read`);
+  return new Map(data.map(item => [item.path, item.sha]));
+}
+
+async function acceptedByGitHub(github, repo, commit) {
+  const own = await workflowFiles(github, repo, commit);
+  const drop = files => { for (const [path, sha] of files) if (own.get(path) === sha) own.delete(path); };
+  drop(await workflowFiles(github, repo, 'refs/heads/main'));
+  if (!own.size) return true;
+  let unread;
+  for (const { name } of await github.paginate(github.rest.repos.listBranches, { ...repo, per_page: 100 })) {
+    // A branch deleted since it was listed, or one without workflows, holds none of them. One that cannot be read
+    // matters only if no other branch has the files.
+    drop(await workflowFiles(github, repo, `refs/heads/${name}`).catch(error => {
+      if (error.status !== 404) unread = error;
+      return [];
+    }));
+    if (!own.size) return true;
+  }
+  if (unread) throw unread;
+  return false;
+}
+
+const superseded = commit => `Neither main nor another branch has the workflows of ${commit}, so GitHub refuses a tag or release for it; `
+  + 'a newer commit of main is released once its `Verify` run has passed';
+
 // The first-parent history of main, newest first, and the commits whose `Verify` run for the push
 // to main succeeded in this repository. Both release workflows choose their source from these.
 function mainHistory(directory = '.') {
@@ -92,7 +125,7 @@ async function trustedArtifactRun(github, context, history, name, workflow, job,
   return '';
 }
 
-async function select(github, context, core) {
+async function select(github, context, core, mainCommits = mainHistory()) {
   const repo = context.repo;
   const releases = await github.paginate(github.rest.repos.listReleases, { ...repo, per_page: 100 });
   const published = latestPublicRelease(releases);
@@ -101,9 +134,13 @@ async function select(github, context, core) {
   const publishedCommit = published && releaseTags.find(tag => tag.name === published.tag_name)?.commit.sha;
   if (published && !publishedCommit) throw new Error('The published EXE does not have a source tag');
 
-  const { history, verified, runs } = await verifiedMain(github, context);
+  const { history, verified, runs } = await verifiedMain(github, context, mainCommits);
   const commit = chooseCandidate(history, verified, publishedCommit);
   if (!commit) return;
+  if (!await acceptedByGitHub(github, repo, commit)) {
+    core.warning(superseded(commit));
+    return;
+  }
   const run = await requirePassedJobs(github, context, runs, commit);
 
   const candidates = releaseTags.filter(tag => {
@@ -136,10 +173,24 @@ async function reserve(github, context) {
   try {
     await github.rest.git.createRef({ ...context.repo, ref: `refs/${ref}`, sha });
   } catch (error) {
+    if (error.status === 403 && !await acceptedByGitHub(github, context.repo, sha)) {
+      throw new Error(superseded(sha), { cause: error });
+    }
     if (error.status !== 422) throw error;
     const { data } = await github.rest.git.getRef({ ...context.repo, ref });
     if (data.object.type !== 'commit' || data.object.sha !== sha) throw error;
   }
+}
+
+// Before the release is signed and drafted: main may have changed its workflows, and the branches that had the older
+// ones may be gone, since the package was built and tested. An automatic release then ends without a draft, and the newer commit is released instead; a manual one stops.
+async function confirmRelease(github, context, core) {
+  const commit = process.env.RELEASE_COMMIT;
+  if (!shaPattern.test(commit)) throw new Error('Invalid EXE release identity');
+  const current = await acceptedByGitHub(github, context.repo, commit);
+  if (!current && process.env.AUTOMATIC !== 'true') throw new Error(superseded(commit));
+  core.setOutput('current', String(current));
+  if (!current) core.warning(`${superseded(commit)}. v${process.env.RELEASE_VERSION} is not published`);
 }
 
 async function verifyAttached(release, directory) {
@@ -175,7 +226,13 @@ async function publish(github, context, core, directory = 'release') {
     }
   }
   await verifyAttached(draft, directory);
-  await github.rest.repos.updateRelease({ ...repo, release_id: draft.id, draft: false });
+  try {
+    await github.rest.repos.updateRelease({ ...repo, release_id: draft.id, draft: false });
+  } catch (error) {
+    if (error.status !== 403 || await acceptedByGitHub(github, repo, commit)) throw error;
+    core.warning(`${superseded(commit)}. ${tag} stays an unpublished draft`);
+    return;
+  }
   core.info(`Published ${tag} from ${commit}`);
 }
 
@@ -399,6 +456,6 @@ async function confirmStore(github, context, core, history = mainHistory()) {
 }
 
 module.exports = {
-  chooseCandidate, mayAttempt, select, reserve, publish, syncChannel, selectStore, builtStore, confirmStore,
+  chooseCandidate, mayAttempt, select, reserve, acceptedByGitHub, confirmRelease, publish, syncChannel, selectStore, builtStore, confirmStore,
   mainHistory, trustedArtifactRun,
 };

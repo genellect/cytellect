@@ -68,7 +68,7 @@
    | B | 差の絶対値が、限度 × 尺度以下。限度は、測定値 10⁻¹²、統計 10⁻⁹。尺度は、比べる 2 つの値のうち大きいほう。`_corrected` で終わる列は、同じ行の引く前の値（`mean_corrected` なら `mean`）も含めた最大。`log2_` で始まる列は 1。差し引いてほぼ 0 になった値で、割合が意味を失うのを防ぐ |
    | C | 視野ごとに、個数が同じで、面積の合計の差が 0.02% 以内。加えて、全部の視野を合わせて、基準の核の 99% 以上が、対応する核と 0.99 以上重なる |
    | D | 視野ごとの個数の差の絶対値の合計が、基準の個数の合計の 1% 以内。重なりの一致（全部の視野を合わせて 1 つの値）が 0.99 以上 |
-   | E | 比べた 2 群の差の変化が、実験回のばらつき（基準の側の値）の 10 分の 1 以下。加えて、実験回ごとの差の向きと、検定があれば、p 値が 0.05 のどちら側か、95% 信頼区間が 0 を含むかが同じ |
+   | E | 比べた 2 群の差の変化が、実験回のばらつき（基準の側の値）の 10 分の 1 以下。加えて、実験回ごとの差の向き（対応のない比較では、差の向き）と、検定があれば、p 値が 0.05 のどちら側か、95% 信頼区間が 0 を含むかが同じ |
 
    - 重なりは、共通の画素数 ÷ 合わせた画素数。大きい順に 1 対 1 で対応させる。D の「重なりの一致」は、対応した組の共通の画素数の合計 ÷（対応した組の合わせた画素数の合計 + 相手のない領域の画素数の合計）。
    - E の「差」は、対応のある比較では `estimates.runs[].difference` の平均、対応のない比較では `estimates.groups[].mean` の差（介入 − 対照）。`estimates.difference` は、検定のない比較では値がないので使わない。「ばらつき」は、対応のある比較では `estimates.runs[].difference` の標準偏差（`ddof = 1`）、対応のない比較では `estimates.groups[].sd` の小さいほう。実験回が 1 つだけなら「判定できない」とし、合格にしない。
@@ -81,25 +81,27 @@
    python3 scripts/baseline.py csv <PC 版で保存した CSV> <Web アプリで保存した CSV>   # オーナーの PC。標準ライブラリだけで動く
    ```
 
-   - `--outlines` は、輪郭をどの段で比べるかを決める：`exact` は A、`cpu` は核の輪郭を C、`gpu` は核小体と細胞の輪郭を D。C か D で比べる領域では、A のうち輪郭の画素、番号、`area_px`、`touches_border` を比べない。測定値（B）は、輪郭が基準と全画素で同じ視野だけで比べ、比べた視野の数を出す。
+   - `--outlines` は、輪郭をどの段で比べるかを決める：`exact` は A、`cpu` は核の輪郭を C、`gpu` は核小体と細胞の輪郭を D。C か D で比べる領域では、A のうち輪郭の画素、番号、`area_px`、`touches_border` を比べない。その領域から作った領域（核を検出し直した時の核小体と核質）も、元の輪郭が違う視野では比べない。測定値（B）は、輪郭が基準と全画素で同じ視野だけで比べ、比べた視野の数を出す。
    - `--judge` の既定は `AB`。C から E の基準が承認されるまで（手順 0-3）、ほかの段は差を出すだけで、合否に入れない。
    - `conclusion` が読むのは、統計の書き出しにある `estimates-runs.csv`、`estimates-groups.csv`、`estimates.csv`（区間）、`comparisons.csv`（p 値）。どれも BOM 付き。いまの基準の組は、実験回の独立を確かめていないので検定がない。p 値と区間の条件は、作った数値で試験する。
+   - 記録した組の中で視野が欠けていれば、違いとする。わざと一部の視野だけを記録した時は `--partial` を付ける。組、領域、背景を丸ごと記録していなければ、一覧に出すだけにする。
    - 合格なら終了コード 0。不合格なら 1 と、違いの先頭 60 件（組、視野、領域、列、2 つの値）を出す。
-6. `csv` は、非公開のデータを手元で比べるためのもの。どちらにもフォルダーを渡せば、同じ名前の CSV を全部比べる。
+6. `csv` は、非公開のデータを手元で比べるためのもの。どちらにもフォルダーを渡せば、同じ名前の CSV を全部比べる。名前に画像の番号が入るもの（`region-partition-<番号>.csv`）は、中身が最もよく合うものどうしを比べる。
    - 2 つの版では、画像と版の番号が違う。番号、ハッシュ値、JSON、`methods` の列は比べない。残りの文字の列が同じ行どうしを、数値の列の小さい順に対応させる。行の数が違えば、その数を出す。
    - 製品が書く 17 種類、51 個の CSV（公開デモの中のもの）で試した。番号を付け替え、行を混ぜても全部の行が対応し、1 つの値の 100 万分の 1 の変化を見つけた。
-   - 出すのは、CSV の種類、行の数、一致した数、列ごとの最大の相対差、10⁻⁹ を超えた数だけ。値、群の名前、ファイル名、フォルダー名は出さない。出た文字は、そのまま報告に使える。
+   - 出すのは、CSV の種類、行の数、一致した数、列ごとの最大の相対差、10⁻⁹ を超えた数だけ。値、群の名前、ファイル名、フォルダー名は出さない。製品の数値の列ではない列は、名前ではなく位置で出す（列名が群の名前のことがあるため）。出た文字は、そのまま報告に使える。
 7. 基準を作る手順（EQ-01）。いちばん新しい配布版のタグを使い、`manifest.json` に残す。
 
    ```sh
    git worktree add ../cytellect-released <いちばん新しい配布版のタグ> && cd ../cytellect-released
    export CYTELLECT_RUNTIME_DIR=/unused      # Compose の必須の変数。実際の置き場所はボリューム（docs/docker-desktop.md）
+   export CYTELLECT_CODE_REVISION=$(git rev-parse HEAD)      # 版を manifest.json に残す
    C="docker compose --project-name cytellect-baseline -f compose.yaml -f infra/compose.desktop.yaml"
    $C up -d --build --wait --wait-timeout 300 api worker && $C exec -T api cytellect invite --hours 24
    ```
 
-   続けて、作業中のフォルダーから `record` を 2 回行い、`compare <1 回目> <2 回目> --outlines exact` で、値まで 1 つも違わないことを確かめる。違いがなければ `pack <1 回目>` で `fixtures/public/baseline/` に置く。
-8. 基準を作り直すのは、計算の版を上げて結果を意図して変えた時だけ。PR に、理由と `compare` の結果を書く。試験を通すために作り直さない。
+   続けて、作業中のフォルダーから `record` を 2 回行い、`compare <1 回目> <2 回目> --outlines exact` で、値まで 1 つも違わないことを確かめる。違いがなければ `pack <1 回目>` で `fixtures/public/baseline/` に置く。`pack` は、全部の組の全部の視野がそろっていない記録を断る。
+8. 基準を作り直すのは、計算の版を上げて結果を意図して変えた時だけ。まだ配布されていない変更なので、その PR のコミットで作る（`release.tag` は空になる）。PR に、理由と `compare` の結果を書く。試験を通すために作り直さない。
 
 **手順** (1) `compare` と、小さい数値の配列での試験。(2) `drain` と `record`。(3) `actd` を `--here` で 2 回。(4) Docker 版で全部の組を 2 回、`pack`。(5) `tests/test_baseline.py`。(6) `csv`、`conclusion`、文書。
 
@@ -118,7 +120,7 @@
 
 **注意**
 - 計算機の種類が変わると、最後の桁が変わる（[試験 §1](tests.md#1-数値の差の基準)）。違う計算機の間では、値の完全な一致を求めない。
-- 確かめていないこと：Docker 版での `record`（この計算機ではイメージを作っていない）、導入した Windows 版での `record`、全部の組の大きさ。
+- 2026-12-24 に、配布版 `v0.1.0-local.65` の Docker 版で全部の組を記録した（4 つのファイルで 1.78 MB）。確かめていないこと：導入した Windows 版での `record`、ほかの種類の計算機。
 
 ### E1-2 統計を、公表された検証用のデータで確かめる
 
@@ -181,7 +183,7 @@
 | 命令 | 回数 | 残す時間 | 規則 |
 |---|---|---|---|
 | `start`（PF-07） | 40 回。台が 0 になってから次を始める | 渡す、台が動き始める、Python の読み込み、Fiji の起動、付属の画像での 1 回目の答え | 渡してから 1 回目の答えまでを、短い順に並べた 38 番目が 14 秒以内なら合格。外れたら、いちばん長い部分から直す（K10）。合格するまで、PF-01 の「止まった状態」の秒数を決め直さない |
-| `cpu` | 3 つの台で、`actd` と `large` の 1 視野を 1 回ずつ | 領域ごとの秒数と CPU 秒、最大のメモリー。E1-1 の形の結果も返す | 下の 3 と 4 |
+| `cpu` | 3 つの台で、`actd` と `large` の 1 視野を 1 回ずつ（1 視野だけの時は、`baseline.py` の `images`、`open_set`、`measure` を直接呼び、`compare` に `--partial` を付ける） | 領域ごとの秒数と CPU 秒、最大のメモリー。E1-1 の形の結果も返す | 下の 3 と 4 |
 | `dispatch` | 0.5 秒で終わる空の仕事を 54 件、9 台まで。`push` の形で | 台ごとの、1 件の終わりから次の始まりまで。渡す失敗の数 | 中央値が 1.0 秒以内で、失敗が 1% 以下（54 件では 0 件）なら `push`。どちらかを外れたら `pull`。K12-3 で本物の道を測り、同じ規則でもう一度決める |
 | `network` | 200 回ずつ | Modal の台から入口を通した API（`/v1/ready`）、東京の Cloud Run から DB（`SELECT 1`） | 台から API までの中央値の 3 倍（`start`、`outputs`、`finish`）が 1.5 秒を超えたら `pull`。DB の中央値が 5 ミリ秒を超えたら、K15 を段階 2 に早める |
 | `storage` | 場所ごとに、25 MB の PUT、5 MB の GET、0.1 MB の GET を 50 回ずつ、18 本同時を 5 回 | 最初の 1 バイトまで、終わりまで、失敗の数 | 下の 5 |
@@ -215,7 +217,7 @@
 
 **いまの動き** GPU のサーバーは L4 か A10 の 1 台（`infra/modal_cellpose.py:36-40`）。2 つの種類で結果が同じことは、まだ確かめていない（`docs/cloud-gpu.ja.md`）。
 
-**変えるもの** `infra/modal_measure.py`（クラス `Gpu`。種類を引数で選ぶ）、`scripts/cloud_measure.py`（`gpu`）、`scripts/baseline.py`（組 `cellpose`）、`fixtures/public/baseline/`、`tests/test_cloud_measure.py`。
+**変えるもの** `infra/modal_measure.py`（クラス `Gpu`。種類を引数で選ぶ）、`scripts/cloud_measure.py`（`gpu`）、`scripts/baseline.py`（組 `cellpose`）、`fixtures/public/baseline/`（足せるのは、合わせて 3 MB までの残りの約 1.2 MB）、`tests/test_cloud_measure.py`。
 
 **仕様**
 1. イメージは、公開済みの `infra/modal_cellpose.py` の `IMAGE` と同じダイジェスト。台の中で `engines/cellpose/server.py` を起こし、同じ台の中から呼ぶ。計算は、いまの版のまま。
@@ -236,32 +238,29 @@
 
 **注意** 4DN の元画像はリポジトリに置けない。測る時に出どころから取り、SHA-256 を確かめる。置いてよいのは、出どころを書いた計算の結果だけ。ここに書いた時間の見込みは計算で、測っていない。
 
-### K8-1 切り替えと、測定を囲みの中だけで計算すること
+### K8-1 速い計算への切り替えと、囲みの関数
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 1 | 1-6 | 中（約 650 行） | E1-1 | 切り替えを切ったまま合流するので、動きは変わらない。有効にするのは P1-1 |
+| 1 | 1-6 | 小（約 250 行） | E1-1 | なし。切り替えを切ったまま合流する。有効にするのは P1-1 |
 
-**目的** 領域を 1 つ測るたびに画像全体を読むのをやめ、その領域を囲む長方形の中だけを読む。結果は 1 ビットも変えない。新しい計算の道を、配布の前に確かめるための切り替えも作る。
+**目的** 新しい計算の道を、配布の前に確かめるための切り替えを作る。領域を囲む長方形の中だけを読む処理（K8-2、K8-3）が共通に使う関数も置く。
 
 **いまの動き**
-- #359（757d2f60）が、核ごとの要約（`analysis/compartment_summary.py:24-60` の `compartment_regions` と `compartment_summary`）を、囲みの中だけで計算する形に直し、もう配布している。公開画像の 2304 × 2304 画素の 1 視野、28 核で、確かめを含めて 1 視野 66 ミリ秒、1 染色 2 ミリ秒。ここは直さない。
-- それでも、同じ視野で核、核小体、核質を 1 回動かすのに、原値で 10.1 CPU 秒、自動の背景で 18.5 CPU 秒かかる（核の検出を除く）。K8-1 から K8-3 の試作では、2.8 秒と 3.4 秒になり、結果は同じだった。
+- 領域を 1 つ測るたびに画像全体を読んでいた処理のうち、核ごとの要約（#359）と測定（#362。原値、自動の背景、確認した背景）は、囲みの中だけを読む形（`analysis/masks.py` の `region_boxes`）に直り、`main` に入っている。前の道は残っていないので、この 2 つに切り替えは要らない。
+- 1536 × 1536 画素、24 核の公開画像 1 視野で、核小体と核質を 1 回動かすのに、原値で 3.8 CPU 秒、自動の背景で 6.5 CPU 秒かかる（#362 の後。核の検出を除く）。測定は 0.14 秒だけで、多くは核小体の検出（2.6 秒）と自動の背景（2.7 秒）が使う。
 - 残っている所。どれも、領域の数だけ画像全体を比べる。
 
-| 場所 | すること |
+| 場所 | 直す作業 |
 |---|---|
-| `analysis/region_measurement_v2.py:450`（原値）、`500` と `516`（自動の背景） | `labels == 番号` を、領域ごと、染色ごとに作る |
-| `analysis/regions.py:285-310`（確認した背景） | 同じ |
 | `analysis/nucleolar_detector_v2.py:173-180`、`189-231` | K8-2 |
 | `analysis/cellpose_engine.py:412-445`、`448-491`、`analysis/ncl_signal_support.py:47-50`、`worker/regions.py:451-452` | K8-2 |
 | `analysis/background_candidate.py:90-131` | K8-3 |
 
 **変えるもの**
-- 新規 `analysis/options.py`、`analysis/region_windows.py`。
-- 変更 `analysis/region_measurement_v2.py`、`analysis/regions.py`、`analysis/masks.py`（`label_ids`）。
+- 新規 `analysis/options.py`、`analysis/region_windows.py`、`tests/test_options.py`、`tests/test_region_windows.py`。
 - 変更 `api/app.py` の `create_app` と `worker/main.py` の `main`：起動の時に `options.enabled()` を 1 回呼ぶ。名前の打ち間違いを、最初の解析ではなく起動で見つけるため。
-- 新規 `tests/test_options.py`、`tests/test_region_windows.py`。変更 `.github/workflows/ci.yml`、`tests/test_baseline.py`。
+- 変更 `.github/workflows/ci.yml`、`docs/ci.md`。
 
 **仕様**
 1. `analysis/options.py`。`CYTELLECT_FAST_PATHS` を読むのは、ここだけにする。
@@ -279,38 +278,33 @@
 
    ```python
    Window = tuple[slice, slice]
-   def bounding_boxes(labels) -> dict[int, Window]     # 0 でない番号ごとの囲み。番号の小さい順
-   def region_windows(labels) -> dict[int, Window]     # fast("measurement") なら bounding_boxes、違えば、どの番号にも画像全体を返す
+   def region_windows(labels) -> dict[int, Window]     # fast("measurement") なら region_boxes、違えば、どの番号にも画像全体を返す
    def grown(window, margin, shape) -> Window          # 四方に広げ、画像の端で切る
    def inside(inner, outer) -> Window                  # outer の中での inner の場所
    ```
 
-   - `scipy.ndimage.find_objects` は、番号の最大値の数だけ場所を作る。番号が 1,048,576 を超える時は、`np.unique` と `np.searchsorted` で詰めてから渡し、元の番号に戻す。保存した輪郭には、数十億の番号がある。
-   - 前の道と新しい道で、ループを 2 つ書かない。囲みの代わりに画像全体を返すだけにする。
-3. 測定。領域ごとに `window = windows[id]`、`mask = labels[window] == id` を 1 回だけ作り、すべての染色で使う。値は `channels[cid][window][mask]`。画素の並び順が画像全体の時と同じなので、合計と平均は最後の桁まで同じになる。順番を変える書き方（`np.bincount` での合計、`scipy.ndimage.mean`）は使わない。
-4. 端に触れるか（`touches_border`）は、画像の 4 辺にある番号の集合から決める。
-5. `masks.label_ids(labels)` は、画像全体の番号を集める所で共通に使う。`np.unique(labels, return_counts=True)` を使う。いまの NumPy では、数を求めない `np.unique` より 5 倍速い（530 万画素で 11 ミリ秒と 55 ミリ秒）。
-6. CI。`python-tests` の組み合わせに `paths: [",", "measurement,engine-start,corrections"]` を足し、`CYTELLECT_FAST_PATHS` に入れる。いまの試験の全部が、両方の道で動く。
+   - 前の道と新しい道で、ループを 2 つ書かない。どちらの道でも、同じ番号を、小さい順に返す。違うのは読む広さだけ。
+   - 使い始めるのは K8-2 と K8-3。
+3. CI。`python-tests` の組み合わせに `paths: [",", "measurement,engine-start,corrections"]` を足し、`CYTELLECT_FAST_PATHS` に入れる。いまの試験の全部が、両方の道で動く。
    - 1 つ目の結果だけを、いまの名前 `python-tests-<番号>` で残し、`python` の仕事がまとめる。2 つ目は `fast-path-tests-<番号>` にする。`python` は `needs.python-tests.result` を見るので、どちらかが落ちれば合流できない。
    - 手元では `CYTELLECT_FAST_PATHS=measurement,engine-start,corrections python3 scripts/dev.py check --related` を足して動かす。
 
-**手順** (1) `options.py` と試験。(2) CI の組み合わせ（まだ何も変わらない）。(3) `region_windows.py`。(4) 測定の 4 つの関数。(5) `test_region_windows.py`、基準との比較。
+**手順** (1) `options.py` と試験。(2) CI の組み合わせ。(3) `region_windows.py` と試験。
 
 **試験**
 - `tests/test_options.py`：既定、`,`、空白、知らない名前、起動で止まること。
-- `tests/test_region_windows.py::test_both_ways_give_the_same_values`：登録済みの公開画像（`bbbc013`、`bbbc039` の公表された輪郭、`seed.zip` の 2 視野）で、面積だけ、原値、自動、確認した背景の 4 つの測定の表が、両方の道で完全に同じ。番号を 40 億近くまで飛ばした輪郭、1 画素の領域、端に触れる領域、領域のない画像も入れる。
-- EQ-02：`uv run pytest tests/test_baseline.py`
-- 試作では、757d2f60 との間で、公開画像の 1,364 個の照合値（輪郭、値、背景の記録、要約。2304 × 2304 画素の視野を含む）が、すべて一致した。関係する 67 の試験ファイル（1,144 件）は、切り替えを全部切っても、3 つとも入れても合格した。
+- `tests/test_region_windows.py`：番号を 40 億まで飛ばした輪郭、1 画素の領域、端に触れる領域、領域のない画像で、両方の道の囲みが、同じ番号の全部の画素を、同じ並び順で含む。広げた囲みと、その中での場所が正しい。
+- EQ-02：`uv run pytest tests/test_baseline.py` を、`CYTELLECT_FAST_PATHS` が `,` と 3 つ全部の 2 通りで動かす。
 
-**完了の条件** 公開画像のすべてで、結果が完全に一致する。切り替えを切った時の動きが、いまと同じ。
+**完了の条件** 知らない名前では起動しない。CI が、いまの試験の全部を両方の道で動かす。
 
-**戻し方** RB-1。配布の前なら、`CYTELLECT_FAST_PATHS` から `measurement` を外す。
+**戻し方** RB-1。
 
 ### K8-2 核小体の検出と、核との結び付けを囲みの中だけで計算すること
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 1 | 1-6 | 中（約 400 行） | K8-1 | K8-1 と同じ |
+| 1 | 1-6 | 中（約 400 行） | K8-1 | 切り替えを切ったまま合流するので、動きは変わらない。有効にするのは P1-1 |
 
 **目的** 核小体の検出と、Cellpose の答えを核に結び付ける処理を、核を囲む範囲だけで行う。
 
@@ -327,6 +321,7 @@
 | 核染色の暗い所（2.0.0）のぼかし、2.2.0 の雑音の面 | 画像全体で 1 回のまま。核ごとの処理だけを囲みの中で行う |
 | 縁を除く処理（`binary_erosion`） | 囲みの中。核の外は 0 なので、同じ結果になる |
 | Cellpose の候補を除く、結び付ける | 核を 1 画素縮めた形を使う所は、囲みを 1 画素広げて読む |
+| 画像全体の番号を集める | `np.unique(labels, return_counts=True)` を使う。いまの NumPy では、数を求めない `np.unique` より速い（1536 × 1536 画素で 4 ミリ秒と 23 ミリ秒） |
 | 候補の番号の順 | いまと同じ。`detect_nucleoli_v2` は、核の番号の小さい順、中は `regionprops` の順。Cellpose の答えの結び付けは、生のラベルの番号の小さい順、中は連結成分の順 |
 
 - 前の式に戻る条件は、結果の都合では 1 つもない。上の 2 行目だけが、速さのために式を選ぶ。
@@ -336,13 +331,15 @@
 
 試作の CPU 秒（同じ入力の合計）：NPM1 の検出 12.8 から 2.8、2.2.0 が 12.4 から 2.7、暗い所 7.8 から 0.9、結び付け 5.5 から 0.15。
 
-**完了の条件**、**戻し方** K8-1 と同じ。
+**完了の条件** 公開画像のすべてで、両方の道の結果が完全に一致する。切り替えを切った時の動きが、いまと同じ。
+
+**戻し方** RB-1。配布の前なら、`CYTELLECT_FAST_PATHS` から `measurement` を外す。
 
 ### K8-3 自動の背景を、整数のまま速く計算すること
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 1 | 1-6 | 小（約 250 行） | K8-1 | K8-1 と同じ |
+| 1 | 1-6 | 小（約 250 行） | K8-1 | K8-2 と同じ |
 
 **目的** 背景の自動推定（測定の版 4.0.0）が、解析の時間の大半を占める。式を変えずに、整数の画像の性質を使って速くする。
 
@@ -359,7 +356,7 @@
 
 **試験** `tests/test_background_candidate.py::test_integer_images_give_the_same_record`：公開画像と、端の場合（領域がない、区画が足りない、8 ビット、すべて同じ値、奇数と偶数の大きさ）で、記録が両方の道で完全に同じ。試作では 292 通りがすべて一致した。CPU 秒は 33.1 から 9.5。
 
-**完了の条件**、**戻し方** K8-1 と同じ。
+**完了の条件**、**戻し方** K8-2 と同じ。
 
 ### K10 解析の起動を速くすること
 

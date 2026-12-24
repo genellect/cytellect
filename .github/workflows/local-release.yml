@@ -67,7 +67,6 @@ jobs:
       REQUESTED_COMMIT: ${{ inputs.commit }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        if: env.AUTOMATIC == 'true'
         with:
           fetch-depth: 0
           sparse-checkout: scripts/windows_exe_release.cjs
@@ -115,6 +114,9 @@ jobs:
             if (!['identical', 'ahead'].includes(comparison.status) || comparison.behind_by !== 0
                 || comparison.merge_base_commit?.sha !== commit) {
               throw new Error('The requested commit is not on main');
+            }
+            if (!await require('./scripts/windows_exe_release.cjs').acceptedByGitHub(github, context.repo, commit)) {
+              throw new Error('GitHub refuses a tag for the requested commit: neither main nor another branch has its workflows; release a newer commit');
             }
             const checks = await github.paginate(github.rest.checks.listForRef, {
               ...context.repo, ref: commit, filter: 'latest', per_page: 100
@@ -437,7 +439,19 @@ jobs:
           # The installer the package job built and tested must describe the commit signed and tagged here.
           test "$(jq -r .source_commit "release/Cytellect-Setup-$RELEASE_VERSION.json")" = "$RELEASE_COMMIT"
           (cd release && sha256sum --check --strict "Cytellect-$RELEASE_VERSION-gpl-sources.zip.sha256")
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: automation
+          sparse-checkout: scripts/windows_exe_release.cjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Release only while GitHub accepts a tag and release for the commit
+        id: release
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: await require('./automation/scripts/windows_exe_release.cjs').confirmRelease(github, context, core)
       - name: Sign the update manifest with the owner's key, and check it as the application will
+        if: steps.release.outputs.current == 'true'
         shell: bash
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -463,7 +477,7 @@ jobs:
           fi
           uv run --no-sync python scripts/update_manifest.py verify --release-dir release --version "$RELEASE_VERSION" --previous-source "$previous"
       - name: Create the exact source tag without overwriting an existing ref
-        if: env.AUTOMATIC != 'true'
+        if: env.AUTOMATIC != 'true' && steps.release.outputs.current == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
@@ -473,6 +487,7 @@ jobs:
               sha: process.env.RELEASE_COMMIT
             });
       - name: Create a draft prerelease for final review
+        if: steps.release.outputs.current == 'true'
         shell: bash
         run: |
           # The release text is for researchers (packaging/windows/release-notes.ja.md); the test record
@@ -493,6 +508,7 @@ jobs:
             gh release create "$tag" release/* --verify-tag --target "$RELEASE_COMMIT" --draft --prerelease --title "Cytellect $RELEASE_VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
       - name: Stop distribution unless the corresponding source is attached
+        if: steps.release.outputs.current == 'true'
         shell: bash
         run: |
           asset="Cytellect-$RELEASE_VERSION-gpl-sources.zip"
@@ -514,15 +530,8 @@ jobs:
             fi
             exit 1
           fi
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        if: env.AUTOMATIC == 'true'
-        with:
-          path: automation
-          sparse-checkout: scripts/windows_exe_release.cjs
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
       - name: Verify the attached files and publish the EXE
-        if: env.AUTOMATIC == 'true'
+        if: env.AUTOMATIC == 'true' && steps.release.outputs.current == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: await require('./automation/scripts/windows_exe_release.cjs').publish(github, context, core)

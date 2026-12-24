@@ -58,6 +58,8 @@ UPDATE_PUBLIC_KEY = "ssh-ed25519 AAAA... cytellect-update"
 
 オーナーが有効化すると、`main` への push の `Verify` が成功した時点で `Prepare Windows release` が起動する。直近に成功したコミットを `main` の履歴順で選び、同じ SHA の配布を再開するときは、予約済みのタグと有効期限内の検証済み成果物を使う。成果物は、`main` の履歴にあるコミットのワークフロー定義で動いた、このリポジトリの `main` ブランチの実行のものだけを使う。手動の配布と同じインストール試験と署名を通し、下書きの添付物の SHA-256 を照合して公開する。公開済み manifest の署名を `main` または直前の保護済み配布記録のソースに組み込まれた公開鍵で検証し、EXE の記録と一致したら、`windows-exe-channel` ブランチの `windows-exe.json` を更新する。公式サイトはこの記録から版を選び、アプリ内更新は GitHub Releases から選ぶ。
 
+**GitHub が拒むコミットは配布しない。** 実行の `GITHUB_TOKEN` には workflow を変える権限を付けられない（[リリースの REST API](https://docs.github.com/en/rest/releases/releases#create-a-release)）。この権限がないと、`main` にない workflow ファイルを持つコミットへのタグとリリースの作成、下書きの公開は 403 になる。ただし、同じパスで同じ中身のファイルが別のブランチにあれば受け付ける（[`workflow` スコープの説明](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)。`GITHUB_TOKEN` にも当てはまるという記載はないが、2026-12-24 の配布の成功と失敗はすべてこの条件に合う）。`source` は、この条件を満たすコミットだけを選び、`draft` は署名の前にもう一度確かめる。ビルドと試験の間に `main` の workflow が変わり、元の中身を持つブランチもなくなったときは、警告を出し、下書きを作らずに終わる。次のコミットの `Verify` が成功すると、その配布が始まる。
+
 有効化はオーナーが行う。
 
 1. GitHub の `windows-exe-preflight`、`windows-exe-publish`、`windows-exe-channel` environments を作成し、デプロイ元を `main` に限定する。自動経路には実行ごとの承認者を設定しない。`windows-exe-preflight` は [Microsoft Store への提出](windows-msix.md#main-から提出する)も使う。
@@ -86,7 +88,7 @@ ssh-keygen -Y verify -f allowed_signers -I cytellect-update -n cytellect-update 
 マージが続くと、`main` の先頭の CI（約 55 分）が終わる前に次のコミットが入る。その間も、CI がすべて通った前のコミットを `commit` に指定すれば配布できる。`main` の CI は後のマージで取り消されないため、どのコミットにも完全な結果が残る（[CI の構成](ci.md#配布の条件)）。
 
 - 指定できるのは、`main` の先頭か、その祖先のコミットで、[配布の条件](ci.md#配布の条件)の 9 つのジョブがすべて成功したものだけ。候補は **Actions → Verify** で、ブランチ `main`、イベント `push` の成功した実行から探せる（`gh run list --workflow ci.yml --branch main --event push --status success`）。
-- 小文字の 16 進 40 文字以外（短い SHA、大文字、ブランチ名・タグ名）と、`main` にないコミットは、最初の `source` ジョブが何も作らずに止める。8 つのジョブの成功も、ここでそのコミットについて確かめる。
+- 小文字の 16 進 40 文字以外（短い SHA、大文字、ブランチ名・タグ名）と、`main` にないコミット、workflow のために GitHub がタグを拒むコミットは、最初の `source` ジョブが何も作らずに止める（[条件](#exe-の自動配布)）。9 つのジョブの成功も、ここでそのコミットについて確かめる。承認を待つ間に拒まれる状態に変わったときは、`draft` が署名の前に止まる。
 - 以後の `package` と `draft` は、そのコミットだけを checkout する。ZIP、インストーラー、対応するソース、受入のレシート、署名した manifest の `source_commit`、タグ、リリースは、すべてそのコミットを指す。`draft` は、checkout がそのコミットで `main` の祖先であることと、インストーラーのレシートの `source_commit` が一致することを、署名の前にもう一度確かめる。
 - workflow 自体は常に `main` の先頭のものが動き、手動配布では、`release` environment の承認・`main` だけの許可・secret の確認・既存のタグとリリースの拒否は変わらない。署名の検証は、そのコミットに組み込まれた公開鍵か、最後に公開したリリースの鍵で行う。
 - インストーラーや署名の仕組みが入る前の古いコミットは、途中のジョブで止まり、タグもリリースも作らない。

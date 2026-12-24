@@ -1,6 +1,7 @@
 "use client";
 import {createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
-import {post,request} from "@/lib/api";
+import {CLOUD_MODE,post,request} from "@/lib/api";
+import {cloudAiStatusText} from "@/lib/cloud-messages";
 import type {components} from "@/lib/generated";
 import {AI_SCOPE, DISCUSSION_SCOPE, includePreviews, setIncludePreviews, subscribeAiSettings} from "@/lib/workspace/ai-settings";
 import styles from "./ai-settings.module.css";
@@ -44,6 +45,7 @@ export function AiProvider({children,demo,accountState,onLogin,onRefresh}:{child
 }
 
 export function aiStatusText(access:Pick<Access,"checking"|"failed"|"status"|"accountState"|"compatibility"|"checkingService">):string{
+  if(CLOUD_MODE)return cloudAiStatusText(access);
   if(access.checking)return "AI の利用状態を確認中…";
   if(access.failed||access.status?.source==="account"&&access.accountState==="offline")return "AI の利用状態を確認できません。接続状態を確認してください。";
   if(access.status?.source==="account"){
@@ -62,11 +64,11 @@ export function aiStatusText(access:Pick<Access,"checking"|"failed"|"status"|"ac
 }
 
 export function AiAvailabilityHint({onSettings}:{onSettings?:()=>void}={}){
-  const access=useAi();
-  if(access.demo||access.available)return null;
+  const access=useAi(),text=aiStatusText(access);
+  if(access.demo||access.available||!text)return null;
   const login=access.status?.source==="account"&&!access.checking&&
     (access.status.state==="sign_in_required"||access.accountState==="signed_out"||access.accountState==="expired");
-  return <span className={styles.hint} role="status">{aiStatusText(access)}
+  return <span className={styles.hint} role="status">{text}
     {login&&access.login?<button type="button" onClick={access.login}>ログイン</button>:
       access.failed?<button type="button" onClick={access.refresh}>接続を確認</button>:
         onSettings&&!access.checking?<button type="button" onClick={onSettings}>AI の設定</button>:null}</span>;
@@ -77,16 +79,18 @@ export function AiSettings(){
   return <details className={styles.settings}><summary>AI の設定</summary>
     {access.demo?<p>このデモは、用意した解析案と考察のサンプルを表示します。</p>:<>
       {access.available?<p>{aiStatusText(access)}</p>:<AiAvailabilityHint/>}
-      {access.status?.source!=="account"&&access.status?.state!=="available"&&<p>
-        Docker・開発環境では、管理者が提案サービスの接続先と端末の認証情報を設定します。
-        利用開始にはオーナーの招待が必要です。Docker はトークンファイル、開発環境は環境変数で設定します。
-        <a href="https://github.com/genellect/cytellect/blob/main/docs/proposal-service.md" target="_blank" rel="noreferrer">設定方法</a>
-      </p>}
-      <button type="button" onClick={access.refresh}>利用状態を確認</button>
-      {access.status?.state==="available"&&access.checkService&&<p>
-        <button type="button" disabled={access.checking||access.checkingService} onClick={access.checkService}>サービスの対応を確認</button>
-        モデルを呼ばずに、接続と依頼形式への対応を確認します。
-      </p>}
+      {!CLOUD_MODE&&<>
+        {access.status?.source!=="account"&&access.status?.state!=="available"&&<p>
+          Docker・開発環境では、管理者が提案サービスの接続先と端末の認証情報を設定します。
+          利用開始にはオーナーの招待が必要です。Docker はトークンファイル、開発環境は環境変数で設定します。
+          <a href="https://github.com/genellect/cytellect/blob/main/docs/proposal-service.md" target="_blank" rel="noreferrer">設定方法</a>
+        </p>}
+        <button type="button" onClick={access.refresh}>利用状態を確認</button>
+        {access.status?.state==="available"&&access.checkService&&<p>
+          <button type="button" disabled={access.checking||access.checkingService} onClick={access.checkService}>サービスの対応を確認</button>
+          モデルを呼ばずに、接続と依頼形式への対応を確認します。
+        </p>}
+      </>}
       <p>{AI_SCOPE}</p><p>{DISCUSSION_SCOPE}</p>
       <label><input type="checkbox" checked={previews} onChange={event=>setIncludePreviews(event.target.checked)}/>
         AI への相談で代表視野の縮小画像も送る（チャンネルごと、512 px 以下）</label>

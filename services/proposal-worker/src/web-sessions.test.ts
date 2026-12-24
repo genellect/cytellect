@@ -61,7 +61,7 @@ async function setup(changes: Partial<Env> = {}) {
   const run = (sql: string, ...values: unknown[]) => db.prepare(sql).bind(...values).run();
   const rows = async (sql: string, ...values: unknown[]) => (await db.prepare(sql).bind(...values).all()).results;
   const mailedCode = (to: string) => /\d{6}/.exec(mails.filter((mail) => mail.to === to).at(-1)?.text ?? "")?.[0] ?? "";
-  /** What the owner does by hand until the admin page can: put the person in a lab. */
+  /** The person in a lab, without what the admin page does besides. */
   const join = async (email: string, role = "member", lab = LAB) => {
     await run("INSERT INTO users (email, state, created_at) VALUES (?, 'pending', ?) ON CONFLICT (email) DO NOTHING", email, START);
     await run("INSERT OR IGNORE INTO labs (id, name, created_at) VALUES (?, ?, ?)", lab, LAB_NAMES[lab], START);
@@ -69,6 +69,8 @@ async function setup(changes: Partial<Env> = {}) {
   };
   const allowPc = (email: string) => new D1AuthStore(db).allow(email, START);
   const code = (email: unknown, from = ip()) => web.code({ email }, { ip: from });
+  /** Asks for access; the name of the lab is part of it. */
+  const apply = (email: string, lab: unknown = "研究室 A") => web.code({ email, lab }, { ip: ip() });
   const verify = (email: unknown, value: unknown, from = ip()) => web.verify({ email, code: value }, { ip: from });
   const signIn = async (email: string) => {
     expect((await code(email)).body.state).toBe("code_sent");
@@ -81,7 +83,7 @@ async function setup(changes: Partial<Env> = {}) {
     const { body } = await pc("POST", "/v1/auth/verify", { email, code: mailedCode(email) });
     return { authorization: `Bearer ${body!.device_token as string}` };
   };
-  return { db, env, mails, provider, web, pc, run, rows, mailedCode, join, allowPc, code, verify, signIn, pcSignIn };
+  return { db, env, mails, provider, web, pc, run, rows, mailedCode, join, allowPc, code, apply, verify, signIn, pcSignIn };
 }
 
 /** Holds the first `count` callers of a store method after their read until all have read, so that each acts on the same state. */
@@ -101,31 +103,74 @@ const wrongFor = (code: string) => code === "123456" ? "654321" : "123456";
 const claims = (part: string) => JSON.parse(new TextDecoder().decode(fromBase64url(part)!)) as Record<string, unknown>;
 
 describe("a request to use the Web service", () => {
+  it("first asks for the name of the lab, and until then records nothing and tells nobody", async () => {
+    const t = await setup();
+    expect(await t.code("  New.Person@Example.ORG ")).toEqual({ status: 200, body: { state: "lab_required", email: STRANGER } });
+    const wrong = ["", "  ", "あ".repeat(81), "一行目\n二行目", "研究室 https://attacker.example", "WWW.attacker.example", "研究室\u202e", "\u200b", "\u3164", 42, null, ["研究室"]];
+    for (const [index, lab] of wrong.entries()) {
+      expect([lab, await t.apply(`p${index}@example.org`, lab)]).toEqual([lab, { status: 422, body: { detail: "account_lab_invalid" } }]);
+    }
+    expect([await t.rows("SELECT * FROM users"), t.mails]).toEqual([[], []]);
+  });
+
   it("is recorded and told to the owner once; no code is sent and the PC edition's approval is not touched", async () => {
     const t = await setup();
-    expect(await t.code("  New.Person@Example.ORG ")).toEqual({ status: 200, body: { state: "pending_approval", email: STRANGER } });
+    expect(await t.apply("  New.Person@Example.ORG ", " 研究室 A ")).toEqual({ status: 200, body: { state: "pending_approval", email: STRANGER } });
     pass(DAY);
+    // Whoever types the address again changes nothing: neither with another name nor without one.
+    expect((await t.apply(STRANGER, "研究室 B")).body).toEqual({ state: "pending_approval", email: STRANGER });
     expect((await t.code(STRANGER)).body).toEqual({ state: "pending_approval", email: STRANGER });
+    const link = `${ORIGIN.replaceAll(".", "\\.")}/v1/admin/approve\\?t=[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+`;
     expect(t.mails).toEqual([{
       to: OWNER, subject: "Cytellect の Web アプリの利用申請",
-      text: `${STRANGER} から、Web アプリの利用申請がありました。\n\n管理ページの「研究室」で、研究室を作るか、いまの研究室に足してください。\n${ORIGIN}/admin\n`,
+      text: expect.stringMatching(new RegExp(`^${STRANGER.replaceAll(".", "\\.")} から、Web アプリの利用申請がありました。\n申請した人が書いた研究室の名前: 研究室 A\n\n`
+        + `承認する場合は、次のリンクを開いて「承認」を押してください（7 日間、1 回だけ有効）。\n${link}\n\n管理ページ: ${ORIGIN}/admin\n$`)),
     }]);
-    expect(await t.rows("SELECT email, state, created_at, web_requested_at, web_notified_at, requested_at, notified_at, approved_at FROM users"))
-      .toEqual([{ email: STRANGER, state: "pending", created_at: START, web_requested_at: START, web_notified_at: START, requested_at: null, notified_at: null, approved_at: null }]);
+    expect(await t.rows("SELECT email, state, created_at, web_requested_at, web_requested_lab, web_notified_at, requested_at, notified_at, approved_at FROM users"))
+      .toEqual([{
+        email: STRANGER, state: "pending", created_at: START, web_requested_at: START, web_requested_lab: "研究室 A", web_notified_at: START, requested_at: null, notified_at: null, approved_at: null,
+      }]);
     expect(await t.rows("SELECT * FROM web_login_codes")).toEqual([]);
-    // The PC edition's own request goes on as before: recorded apart, with its approval link.
+    // The PC edition's own request goes on as before: recorded apart, with its own approval link.
     expect((await t.pc("POST", "/v1/auth/code", { email: STRANGER })).body).toMatchObject({ state: "pending_approval", request_token: expect.any(String) });
     expect(t.mails.map((mail) => mail.subject)).toEqual(["Cytellect の Web アプリの利用申請", "Cytellect の利用申請"]);
     expect(t.mails[1].text).toContain("/v1/admin/approve?t=");
   });
 
-  it("is told to the owner once when two first requests arrive together", async () => {
+  it("is told to the owner again when the person asks after the link in the first mail has expired", async () => {
     const t = await setup();
-    together("labMember", 2);
-    const answers = await Promise.all([t.code(STRANGER), t.code(STRANGER.toUpperCase())]);
-    expect(answers.map((item) => item.body.state)).toEqual(["pending_approval", "pending_approval"]);
+    await t.apply(STRANGER);
+    pass(7 * DAY - 1);
+    await t.code(STRANGER);
     expect(t.mails).toHaveLength(1);
-    expect(await t.rows("SELECT COUNT(*) AS n FROM users")).toEqual([{ n: 1 }]);
+    pass(1);
+    await t.code(STRANGER);
+    await t.code(STRANGER);
+    expect(t.mails).toHaveLength(2);
+  });
+
+  it("names no link when the owner's page has no address of its own", async () => {
+    const t = await setup({ ADMIN_ORIGIN: undefined });
+    await t.apply(STRANGER);
+    expect(t.mails[0].text).toBe(`${STRANGER} から、Web アプリの利用申請がありました。\n申請した人が書いた研究室の名前: 研究室 A\n\n管理ページの「承認待ち」で、「承認」を押してください。\n`);
+  });
+
+  it("is told to the owner once when two first requests arrive together, with the name that was recorded first", async () => {
+    const t = await setup(), record = D1AuthStore.prototype.requestWeb;
+    together("labMember", 2);
+    // The one that recorded its name goes on last: the other one tells the owner.
+    let recorded!: () => void, told!: () => void;
+    const first = new Promise<void>((resolve) => { recorded = resolve; }), other = new Promise<void>((resolve) => { told = resolve; });
+    vi.spyOn(D1AuthStore.prototype, "requestWeb").mockImplementation(async function (this: D1AuthStore, email, lab, now) {
+      if (lab === "研究室 B") await first;
+      const name = await record.call(this, email, lab, now);
+      if (lab === "研究室 A") { recorded(); await other; }
+      return name;
+    });
+    const answers = await Promise.all([t.apply(STRANGER, "研究室 A"), t.apply(STRANGER.toUpperCase(), "研究室 B").finally(told)]);
+    expect(answers.map((item) => item.body.state)).toEqual(["pending_approval", "pending_approval"]);
+    expect(await t.rows("SELECT web_requested_lab FROM users")).toEqual([{ web_requested_lab: "研究室 A" }]);
+    expect(t.mails.map((mail) => mail.text.split("\n")[1])).toEqual(["申請した人が書いた研究室の名前: 研究室 A"]);
   });
 
   it("from someone who already uses the PC edition leaves that login as it is", async () => {
@@ -133,23 +178,24 @@ describe("a request to use the Web service", () => {
     await t.allowPc(USER);
     await t.run("UPDATE users SET gpu_seconds_month = 600 WHERE email = ?", USER);
     const device = await t.pcSignIn(USER), before = await t.rows("SELECT * FROM users");
-    expect((await t.code(USER)).body).toEqual({ state: "pending_approval", email: USER });
-    expect(await t.rows("SELECT * FROM users")).toEqual([{ ...before[0], web_requested_at: START, web_notified_at: START }]);
+    expect((await t.code(USER)).body).toEqual({ state: "lab_required", email: USER });
+    expect((await t.apply(USER)).body).toEqual({ state: "pending_approval", email: USER });
+    expect(await t.rows("SELECT * FROM users")).toEqual([{ ...before[0], web_requested_at: START, web_requested_lab: "研究室 A", web_notified_at: START }]);
     expect((await t.pc("GET", "/v1/auth/status", undefined, device)).body).toMatchObject({ state: "allowed", limits: { gpu_seconds_month: 600 } });
   });
 
   it("is recorded, and told with the person's next request, when the owner's notices for the day are used up, by both logins together, or cannot be sent", async () => {
     const t = await setup();
     for (let index = 0; index < 10; index += 1) {
-      await t.code(`web-${index}@example.org`);
+      await t.apply(`web-${index}@example.org`);
       await t.pc("POST", "/v1/auth/code", { email: `pc-${index}@example.org` });
     }
     expect(t.mails).toHaveLength(20);
-    expect((await t.code(STRANGER)).body.state).toBe("pending_approval");
+    expect((await t.apply(STRANGER)).body.state).toBe("pending_approval");
     expect(t.mails).toHaveLength(20);
     pass(DAY);
     t.provider.status = 500;
-    expect(await t.code("later@example.org")).toEqual({ status: 200, body: { state: "pending_approval", email: "later@example.org" } });
+    expect(await t.apply("later@example.org")).toEqual({ status: 200, body: { state: "pending_approval", email: "later@example.org" } });
     expect(await t.rows("SELECT email FROM users WHERE web_requested_at IS NOT NULL AND email IN (?, 'later@example.org') ORDER BY email", STRANGER))
       .toEqual([{ email: "later@example.org" }, { email: STRANGER }]);
     expect(t.mails).toHaveLength(20);
@@ -160,11 +206,26 @@ describe("a request to use the Web service", () => {
 });
 
 describe("signing in", () => {
+  it("works for a person who asked after one press of the owner on the admin page, and stops after another", async () => {
+    const t = await setup({ WEB_APP_ORIGIN: "https://app.example.test" }), admin = "a".repeat(43);
+    await t.run("INSERT INTO admin_sessions (hash, email, expires_at) VALUES (?, ?, ?)", await sha256(admin), OWNER, START + DAY);
+    const act = (body: unknown) => t.pc("POST", "/v1/admin/labs", body, { origin: ORIGIN, cookie: `__Host-cytellect_admin=${admin}` });
+    expect((await t.apply(STRANGER)).body.state).toBe("pending_approval");
+    const { status, body } = await act({ action: "create", name: "研究室 A", email: STRANGER });
+    expect([status, body]).toEqual([200, { lab: expect.any(String), notified: true }]);
+    expect(t.mails.at(-1)).toMatchObject({ to: STRANGER, text: expect.stringContaining("\nhttps://app.example.test\n") });
+    const session = await t.signIn(STRANGER);
+    expect((await t.web.me(session)).body).toEqual({ state: "allowed", email: STRANGER, role: "owner", lab: { id: body!.lab, name: "研究室 A" }, environment: "staging" });
+    expect(await t.web.identity(session)).toMatchObject({ statement: expect.any(String) });
+    await act({ action: "close", lab: body!.lab });
+    expect([(await t.web.me(session)).status, await t.web.identity(session)]).toEqual([401, { detail: "session_required" }]);
+  });
+
   it("exchanges a member's code once for a session, of which only the hash is stored", async () => {
     const t = await setup();
     await t.join(USER, "owner");
     expect(await t.code(" Researcher@Example.ORG ")).toEqual({ status: 200, body: { state: "code_sent", email: USER, retry_after_seconds: 60 } });
-    expect(t.mails).toEqual([{ to: USER, subject: "Cytellect のログインコード", text: expect.stringContaining("10 分間有効") }]);
+    expect(t.mails).toEqual([{ to: USER, subject: "Cytellect のログイン番号", text: expect.stringContaining("10 分間有効") }]);
     const code = t.mailedCode(USER);
     expect(await t.verify(USER, wrongFor(code))).toEqual({ status: 400, body: { detail: "account_code_invalid", attempts_left: 4 } });
     const { session, ...answer } = await t.verify(USER.toUpperCase(), ` ${code.slice(0, 3)} ${code.slice(3)} `);
@@ -188,7 +249,7 @@ describe("signing in", () => {
     expect(await t.rows("SELECT state FROM users WHERE email = ?", USER)).toEqual([{ state: "pending" }]);
     expect((await t.pc("POST", "/v1/auth/code", { email: USER })).body).toMatchObject({ state: "pending_approval" });
     // The service's owner is always allowed on the PC, but is in no lab either until someone adds them.
-    expect((await t.code(OWNER)).body).toEqual({ state: "pending_approval", email: OWNER });
+    expect((await t.code(OWNER)).body).toEqual({ state: "lab_required", email: OWNER });
   });
 
   it("gives one session when two verifications of one code arrive together", async () => {
@@ -346,17 +407,19 @@ describe("a session", () => {
   });
 
   it.each([
-    ["the person left the lab", "UPDATE lab_members SET removed_at = 1", { state: "pending_approval", email: USER }, 200],
-    ["the person was revoked", "UPDATE users SET state = 'revoked'", { state: "revoked" }, 403],
-    ["the lab was closed", "UPDATE labs SET state = 'closed', closed_at = 1", { state: "pending_approval", email: USER }, 200],
-  ])("ends at the next check when %s", async (_reason, change, answer, pcStatus) => {
+    ["the person left the lab", ["UPDATE lab_members SET removed_at = 1"], { state: "lab_required", email: USER }, 200],
+    ["the person left the lab and asked again", ["UPDATE lab_members SET removed_at = 1", "UPDATE users SET web_requested_at = 1, web_requested_lab = '研究室 B'"],
+      { state: "pending_approval", email: USER }, 200],
+    ["the person was revoked", ["UPDATE users SET state = 'revoked'"], { state: "revoked" }, 403],
+    ["the lab was closed", ["UPDATE labs SET state = 'closed', closed_at = 1"], { state: "revoked" }, 200],
+  ])("ends at the next check when %s", async (_reason, changes, answer, pcStatus) => {
     const t = await setup();
     await t.join(USER);
     await t.allowPc(USER);
     const session = await t.signIn(USER), device = await t.pcSignIn(USER);
     pass(MINUTE);
     await t.code(USER);
-    await t.run(change);
+    for (const change of changes) await t.run(change);
     expect(await t.web.me(session)).toEqual({ status: 401, body: { detail: "session_required" } });
     expect(await t.web.identity(session)).toEqual({ detail: "session_required" });
     // A code sent before the change no longer signs in, and no new one is sent.
@@ -366,6 +429,18 @@ describe("a session", () => {
     expect(await t.rows("SELECT COUNT(*) AS n FROM web_sessions")).toEqual([{ n: 1 }]);
     // Leaving a lab is not a matter of the PC edition; being revoked always was.
     expect((await t.pc("GET", "/v1/auth/status", undefined, device)).status).toBe(pcStatus);
+  });
+
+  it("takes no request from a member of a closed lab, which the owner could not answer", async () => {
+    const t = await setup();
+    await t.join(USER);
+    await t.run("UPDATE labs SET state = 'closed', closed_at = 1");
+    expect(await t.code(USER)).toEqual({ status: 200, body: { state: "revoked" } });
+    expect(t.mails).toEqual([]);
+    expect(await t.rows("SELECT web_requested_at, web_notified_at FROM users")).toEqual([{ web_requested_at: null, web_notified_at: null }]);
+    await t.run("UPDATE labs SET state = 'active', closed_at = NULL");
+    pass(MINUTE);
+    expect((await t.code(USER)).body).toMatchObject({ state: "code_sent" });
   });
 
   it("does not come back when a revoked person is allowed again: like a PC, the browser signs in anew", async () => {
