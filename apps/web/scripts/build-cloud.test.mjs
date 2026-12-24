@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { finishCloudExport } from "./build-cloud.mjs";
+import { fileURLToPath } from "node:url";
+import { finishCloudExport, OTHER_BUILDS } from "./build-cloud.mjs";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const MIB = 1024 * 1024;
@@ -57,4 +58,15 @@ test("stops at a file over 25 MiB, wherever it is, and records no version", t =>
 test("a file of exactly 25 MiB passes, and a larger one that is removed does not count", t => {
   const out = exported(t, { ...named(SERVED), "_next/static/media/limit.bin": 25 * MIB, "showcase/seed.zip": 26 * MIB });
   assert.equal(finishCloudExport(out, COMMIT).files, SERVED.length + 2);
+});
+
+test("no public value that the screens read is taken from the build's environment", () => {
+  const source = fileURLToPath(new URL("../src", import.meta.url)), read = new Set();
+  for (const entry of fs.readdirSync(source, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) continue;
+    for (const [name] of fs.readFileSync(path.join(entry.parentPath, entry.name), "utf8").matchAll(/NEXT_PUBLIC_[A-Z_]+/g)) read.add(name);
+  }
+  // next.config.ts sets these two for every build.
+  for (const name of ["NEXT_PUBLIC_CYTELLECT_WEB_MODE", "NEXT_PUBLIC_CYTELLECT_BUILD"]) read.delete(name);
+  assert.deepEqual([...read].sort(), Object.keys(OTHER_BUILDS).sort());
 });

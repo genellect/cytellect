@@ -489,7 +489,7 @@ second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every c
 The files hold no address, so one build serves every environment. Its version is `CYTELLECT_BUILD_ID`: the full commit
 (40 characters) that the API of the same release reports as `CYTELLECT_CODE_REVISION`, or `development` when it is not
 set. The version is Next.js's build id, `NEXT_PUBLIC_CYTELLECT_BUILD` in the screens, and `{"commit": "<version>"}` in
-`version.json`.
+`version.json`. Values that other builds take from the environment (`NEXT_PUBLIC_*`) are ignored.
 
 `apps/web/scripts/build-cloud.mjs` then reduces `out/` to a fixed list of names. It removes what `public/` holds for the
 public site (`showcase`, `marketing`, `lp-metrics.*`) and stops at a name on neither list

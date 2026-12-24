@@ -12,6 +12,13 @@ const FLIGHT = /^__next\..+\.txt$/;
 /** What `public/` holds for the public site only: the demo's recordings, the landing page's media and its measurement. */
 const DROPPED = new Set(["showcase", "marketing"]);
 const MEASUREMENT = /^lp-metrics\.[a-z]+$/;
+/**
+ * The values of other builds that the screens read, for example the Docker edition's owner sign-in. Left in the build's
+ * environment or in an `.env` file, they would be fixed into files that serve every environment. Next.js takes nothing
+ * from `.env` files for a name that is set, so each is set, to nothing.
+ */
+export const OTHER_BUILDS = { NEXT_PUBLIC_API_ORIGIN: "", NEXT_PUBLIC_CYTELLECT_DESKTOP_OWNER: "",
+  NEXT_PUBLIC_SHOWCASE_DEV_BACKEND: "", NEXT_PUBLIC_WINDOWS_RELEASE_URL: "" };
 /** The largest file Cloudflare Workers can serve. */
 const MAX_BYTES = 25 * 1024 * 1024;
 
@@ -43,7 +50,8 @@ export function finishCloudExport(out, commit) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const web = fileURLToPath(new URL("..", import.meta.url));
   const result = spawnSync(process.execPath, [createRequire(import.meta.url).resolve("next/dist/bin/next"), "build"], {
-    cwd: web, stdio: "inherit", env: { ...process.env, CYTELLECT_WEB_MODE: "cloud", NEXT_PUBLIC_API_ORIGIN: "" },
+    // Another output folder would leave an earlier build in `out/`, which is what is published.
+    cwd: web, stdio: "inherit", env: { ...process.env, ...OTHER_BUILDS, CYTELLECT_NEXT_DIST_DIR: "", CYTELLECT_WEB_MODE: "cloud" },
   });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
