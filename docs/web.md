@@ -71,8 +71,11 @@ conversation comes into view and takes the focus when it opens; cancelling it gi
 changes nothing: Enter or the send button sends, Shift+Enter starts a new line, and the Enter that confirms a Japanese
 conversion belongs to the conversion. The public demo sends the same way and answers from its recording: no model is
 called. Pressed while the workspace is still opening, Enter keeps the text and sends it once the opening ends
-(「読み込みが終わりしだい送ります」); writing on takes it back. While anything else holds the sending, it says what it waits
-for and sends nothing later. A message does not wait for the nuclear detection after registration
+(「読み込みが終わりしだい送ります」), and pressed while images are being added it sends it once they are all in
+(「画像の追加が終わりしだい送ります」, [#317](https://github.com/genellect/cytellect/issues/317)); writing on takes it back.
+When the adding stops, or a file is refused or left in the list, nothing is sent: the text stays, and the line says that
+images are missing and that Enter sends it anyway. While anything else holds the sending, it says what it waits for and
+sends nothing later. A message does not wait for the nuclear detection after registration
 ([#347](https://github.com/genellect/cytellect/issues/347)): it reads the instruction, the saved conditions, the adopted
 results and the registered images, never the candidates being detected. Until the answer arrives, adopting, changing
 stains and applying wait as before, because an answer made for other adopted results could not be applied. An action

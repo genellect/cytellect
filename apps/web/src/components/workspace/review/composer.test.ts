@@ -22,6 +22,16 @@ describe("Enter while the text cannot be sent (#347)", () => {
     for (const state of [{editing: true, answering: false}, {editing: false, answering: true}, {editing: false, answering: false}]) expect(blockedSend({opening: false, ...state}).wait).toBe(false);
     expect(blockedSend({opening: false, editing: false, answering: true}).note).toContain("回答");
   });
+  it("waits for the images being added, which the request is about, and is sent once they are all in (#317)", () => {
+    expect(blockedSend({adding: true, opening: false, editing: false, answering: false})).toEqual({wait: true, note: "画像の追加が終わりしだい送ります"});
+    const state = {same: true, failed: false, available: true, opening: false, free: false, adding: true, incomplete: true};
+    expect(heldSend(state)).toBe("keep");
+    expect(heldSend({...state, same: false})).toBe("drop");
+    // The groups the folder names propose are saved after the adding: the text waits for that too.
+    expect(heldSend({...state, adding: false, incomplete: false, opening: true})).toBe("keep");
+    expect(heldSend({...state, adding: false, incomplete: false, free: true})).toBe("send");
+    expect(heldSend({...state, adding: false, free: true})).toBe("incomplete");
+  });
   it("counts reading and the automatic saves as the opening, not a run that is resumed", () => {
     for (const operation of ["画像と保存結果を読み込み中", "残りの視野を読み込み中", "群と染色を保存中", "ワークスペースを準備中"]) expect(opensWorkspace(operation)).toBe(true);
     for (const operation of ["", "保存した処理を再開中 · 核 3/18", "AIに送信中", "核を検出中"]) expect(opensWorkspace(operation)).toBe(false);

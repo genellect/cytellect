@@ -310,6 +310,32 @@ for(const rewritten of [false,true])test(`Enter while the workspace opens ${rewr
   await page.waitForTimeout(800);expect(proposals).toEqual(rewritten?[]:["核小体の面積を比べたい"]);await expect(note).toHaveCount(0);
 });
 
+for(const incomplete of [false,true])test(`Enter while images are being added ${incomplete?"sends nothing when one of them was left out":"waits for them and sends once"} (#317)`,async({page,context})=>{
+  await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const proposals:string[]=[];
+  page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);});
+  let register:()=>void=()=>undefined;const registered=new Promise<void>(resolve=>{register=resolve;});
+  await page.route("**/v1/workspaces/w/region-fields",async route=>{if(route.request().method()==="POST")await registered;await route.fallback();});
+  if(incomplete)await page.route("**/v1/intake/inspect",async route=>{
+    if(!route.request().postDataBuffer()?.toString("latin1").includes("broken"))return route.fallback();
+    await route.fulfill({status:200,headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},contentType:"application/json",body:JSON.stringify({kind:"native",role:"unreadable",code:"unsupported_or_invalid_region_image",sha256:"2".repeat(64),bytes:3,shape:null,dtype:null,channel_names:null,thumbnail_png:null})});});
+  await page.goto("/workspace?id=w");await expect(page.locator("[class*=fieldCard]")).toHaveCount(2);
+  const tiff=(name:string,byte:number)=>({name,mimeType:"image/tiff",buffer:Buffer.from([1,2,byte])});
+  await page.getByTestId("file-input").setInputFiles([tiff("B01_c1.tif",3),tiff("B01_c2.tif",4),...(incomplete?[tiff("broken_c1.tif",5)]:[])]);
+  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+  const box=page.getByLabel("AIへの指示",{exact:true}),status=page.getByRole("status");
+  await box.fill("核小体の面積を比べたい");await box.press("Enter");await box.press("Enter");
+  await expect(status.filter({hasText:"画像の追加が終わりしだい送ります"})).toBeVisible();expect(proposals).toEqual([]);
+  register();
+  await expect(page.locator("[class*=fieldCard]")).toHaveCount(3);
+  if(incomplete){
+    await expect(status.filter({hasText:"追加していない画像があります"})).toBeVisible();
+    await page.waitForTimeout(800);expect(proposals).toEqual([]);await expect(box).toHaveValue("核小体の面積を比べたい");
+    await box.press("Enter");}
+  await expect.poll(()=>proposals.length).toBe(1);await page.waitForTimeout(800);expect(proposals).toEqual(["核小体の面積を比べたい"]);
+  await expect(status.filter({hasText:/画像の追加が終わりしだい|追加していない画像/})).toHaveCount(0);
+});
+
 test("while the added images are being detected, the confirmation before the first request can be cancelled or sent (#347)",async({page,context})=>{
   await imageWorkspace(context,page);
   const proposals:string[]=[];
