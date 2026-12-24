@@ -111,7 +111,8 @@ state, the answer's first paragraph (the conclusion; prompts `2026-12-18.1` and 
 fields, the actions, and the other paragraphs folded under 「詳細」. Only paragraphs (lines)
 decide the order; the text is never interpreted. The selected field's facts above the conversation are folded into one
 line (「視野：A01 · 核染色：Hoechst」). While a request is sent, it is listed with 「状態：送信中 · n 秒」, counted on this
-screen (A6; no streaming). The input grows with the text from one to six lines, then scrolls (B5).
+screen (A6; no streaming). The discussion and the statistics count theirs the same way, and a step of more than three
+seconds shows its seconds beside the progress line of the header; the public demo shows none of these. The input grows with the text from one to six lines, then scrolls (B5).
 
 Nothing is confirmed ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337); it replaces the confirmation card
 of #317). Right after images are added, what their names settle is saved and nuclei are detected: a recorded stain name

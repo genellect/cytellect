@@ -11,7 +11,9 @@ export function useElapsed(): number {
   return now - start;
 }
 
-/** Mounted when the wait starts. Not read out each second: what waits announces its own end. */
-export function Elapsed() {
-  return <span aria-live="off" data-elapsed="">{elapsedText(useElapsed())}</span>;
+/** Mounted when the wait starts. Not read out each second: what waits announces its own end. `after`: seconds before it
+ * shows, where most waits are short. */
+export function Elapsed({after = 0}: {after?: number}) {
+  const elapsed = useElapsed();
+  return elapsed < after * 1000 ? null : <span aria-live="off" data-elapsed="">{elapsedText(elapsed)}</span>;
 }
