@@ -7,13 +7,16 @@ import secrets
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
+from contextvars import ContextVar
 from pathlib import Path, PurePath, PureWindowsPath
+from types import MappingProxyType
 
 from sqlalchemy import (
     JSON,
     Boolean,
     Column,
+    Connection,
     Float,
     Index,
     Integer,
@@ -136,6 +139,9 @@ revisions = Table(
     Column("review_record", JSON),
     Column("result_dir", String),
     Column("created", Float, nullable=False),
+    # What later steps ask of this result, so that a write transaction opens no file (outcomes.py). None: not finished,
+    # or saved before 0015 and not yet read (outcomes.ensure_outcomes).
+    Column("outcome", JSON(none_as_null=True)),
 )
 jobs = Table(
     "jobs",
@@ -297,6 +303,30 @@ def run_step(payload):
     return step if isinstance(step, dict) else None
 
 
+# The connection each Store (by its id) has open in this context: a write transaction's or a read()'s. Every read made
+# meanwhile uses it. A second one could wait for the pool while those who hold its connections wait for this lock.
+_OPEN: ContextVar[Mapping[int, Connection]] = ContextVar("cytellect_open_connections", default=MappingProxyType({}))
+# The Stores whose open connection is a write transaction.
+_WRITING: ContextVar[frozenset[int]] = ContextVar("cytellect_writing_stores", default=frozenset())
+
+
+@contextlib.contextmanager
+def _opened(store: "Store", conn: Connection, *, writing: bool) -> Iterator[None]:
+    """Registers the open connection of `store` for the block."""
+    key = id(store)
+    opened = _OPEN.set({**_OPEN.get(), key: conn})
+    written = _WRITING.set(_WRITING.get() | {key} if writing else _WRITING.get() - {key})
+    try:
+        yield
+    finally:
+        # A generator that is ended in another context than it was started in (a streamed response) cannot take its
+        # entry back there; open_connection() does not return a connection that is closed.
+        with contextlib.suppress(ValueError):
+            _WRITING.reset(written)
+        with contextlib.suppress(ValueError):
+            _OPEN.reset(opened)
+
+
 DIRECT_JOBS_WAITING = 10
 """Queued and running jobs a direct request is refused behind (`queue_full`)."""
 
@@ -307,6 +337,24 @@ def direct_jobs_waiting(conn):
     keeps a slot for direct requests, so a run never refuses a correction, a statistic or a figure (#317 A1)."""
     live = conn.execute(select(jobs.c.payload).where(jobs.c.state.in_(["queued", "running"]))).all()
     return sum(1 for (payload,) in live if run_step(payload) is None)
+
+
+def migrations():
+    """The configuration of the one chain of migrations; `attributes["connection"]` takes the connection to run on."""
+    from alembic.config import Config
+
+    config = Config()
+    config.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
+    return config
+
+
+def schema_head() -> str:
+    """The number of the newest migration this version knows."""
+    from alembic.script import ScriptDirectory
+
+    head = ScriptDirectory.from_config(migrations()).get_current_head()
+    assert head is not None
+    return head
 
 
 class Store:
@@ -350,10 +398,8 @@ class Store:
             dbapi.execute("PRAGMA busy_timeout=30000")
 
         from alembic import command
-        from alembic.config import Config
 
-        migration = Config()
-        migration.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
+        migration = migrations()
         with self.transaction() as conn:
             migration.attributes["connection"] = conn
             command.upgrade(migration, "head")
@@ -395,27 +441,69 @@ class Store:
         self.assert_retention_mode()
         return {**dict(record), "expires": None if self.workspace_retention_mode == "manual" else record["expires"]}
 
+    def open_connection(self) -> Connection | None:
+        """The connection of the transaction or read() open in this context, or None."""
+        conn = _OPEN.get().get(id(self))
+        # A task started inside a block keeps its copy of the context after the block, and a later Store can have the
+        # same id: neither may use a connection that is closed or another Store's.
+        return conn if conn is not None and conn.engine is self.engine and not conn.closed else None
+
+    def writing(self) -> bool:
+        """Whether a write transaction of this Store is open in this context."""
+        return id(self) in _WRITING.get() and self.open_connection() is not None
+
     @contextlib.contextmanager
-    def transaction(self):
+    def transaction(self) -> Iterator[Connection]:
+        """The write transaction: short, and database only. The whole service waits for it, so nothing in it opens a
+        stored file, calls the network, starts a thread or opens another transaction (docs/architecture.md)."""
+        if self.open_connection() is not None:
+            raise RuntimeError("nested_store_transaction")
         with self.engine.connect() as conn:
             conn.exec_driver_sql("BEGIN IMMEDIATE")
-            self.assert_retention_mode()
-            if self.workspace_retention_mode == "ttl" and getattr(self, "_policy_recorded", False) and conn.execute(
-                    select(retention_policy.c.mode).where(retention_policy.c.id == 1)).scalar() == "manual":
-                raise ValueError("workspace_retention_manual_to_ttl_forbidden")
-            try:
-                yield conn
-                conn.commit()
-            except BaseException:
-                conn.rollback()
-                raise
+            with _opened(self, conn, writing=True):
+                self.assert_retention_mode()
+                if self.workspace_retention_mode == "ttl" and getattr(self, "_policy_recorded", False) and conn.execute(
+                        select(retention_policy.c.mode).where(retention_policy.c.id == 1)).scalar() == "manual":
+                    raise ValueError("workspace_retention_manual_to_ttl_forbidden")
+                try:
+                    yield conn
+                    conn.commit()
+                except BaseException:
+                    conn.rollback()
+                    raise
+
+    @contextlib.contextmanager
+    def read(self) -> Iterator[Connection]:
+        """Several reads of one state of the database, without the write lock. Inside a transaction or another read()
+        it is that one's connection, so a transaction also sees what it has written itself."""
+        current = self.open_connection()
+        if current is not None:
+            yield current
+            return
+        with self.engine.connect() as conn:
+            conn.exec_driver_sql("BEGIN")
+            with _opened(self, conn, writing=False):
+                try:
+                    yield conn
+                finally:
+                    conn.rollback()
+
+    @contextlib.contextmanager
+    def _statement(self) -> Iterator[Connection]:
+        """A connection for one statement: the open one, or its own."""
+        current = self.open_connection()
+        if current is not None:
+            yield current
+            return
+        with self.engine.connect() as conn:
+            yield conn
 
     def one(self, table, **filters):
-        with self.engine.connect() as conn:
+        with self._statement() as conn:
             return conn.execute(select(table).filter_by(**filters)).mappings().first()
 
     def rows(self, table, **filters):
-        with self.engine.connect() as conn:
+        with self._statement() as conn:
             return list(conn.execute(select(table).filter_by(**filters)).mappings())
 
     def invite(self, ttl=86400):
@@ -566,7 +654,9 @@ class Store:
             )
             return result.rowcount == 1
 
-    def finish(self, job, result_dir=None, error=None):
+    def finish(self, job, result_dir=None, error=None, outcome=None):
+        """Publish one attempt, once and only while its lease is live. `outcome` (outcomes.attempt_outcome) is kept with
+        the revision of an analysis, together with its success and never without it."""
         state = "failed" if error else "succeeded"
         with self.transaction() as c:
             workspace = (
@@ -600,7 +690,7 @@ class Store:
                 c.execute(
                     update(revisions)
                     .where(revisions.c.id == job["revision_id"])
-                    .values(state=state, result_dir=result_dir)
+                    .values(state=state, result_dir=result_dir, outcome=outcome if state == "succeeded" else None)
                 )
             c.execute(
                 events.insert().values(

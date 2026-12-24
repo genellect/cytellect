@@ -12,6 +12,7 @@ from __future__ import annotations
 import time
 
 from cytellect_api.db import attempts, jobs
+from cytellect_api.outcomes import attempt_outcome
 from sqlalchemy import update
 
 MAX_STEPS = 500
@@ -44,6 +45,7 @@ def run_job(store, settings, job) -> bool:
     attempt = store.safe_path("runs", job["lease"])
     error = None
     relative = None
+    outcome = None
     try:
         with store.transaction() as conn:
             conn.execute(attempts.insert().values(
@@ -68,11 +70,12 @@ def run_job(store, settings, job) -> bool:
             error = "worker_process_failed"
         if error is None:
             relative = store.relative_path(output)
+            outcome = attempt_outcome(job, output)
     except Exception:
         error = "worker_supervision_failed"
     committed = False
     try:
-        committed = store.finish(job, relative if error is None else None, error)
+        committed = store.finish(job, relative if error is None else None, error, outcome)
     except Exception:
         committed = False
     finally:

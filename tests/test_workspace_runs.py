@@ -348,6 +348,74 @@ def test_dependency_candidates_pin_parent_masks_and_adopt_together(tmp_path, mon
     assert {step["state"] for step in client.get(f"{path}/{again['id']}").json()["steps"]} == {"reused"}
 
 
+@pytest.mark.parametrize("excluded", [False, True])
+def test_compartments_follow_nuclei_measured_again_unless_a_nucleus_was_excluded(tmp_path, monkeypatch, excluded):
+    """合成の 12×12 画像: nuclei measured under another policy keep their outlines, so the nucleoli and the nucleoplasm made
+    from them are measured again on the new revision and not detected again. A nucleus left out in between changes what
+    they were made from: they are detected again."""
+    import numpy as np
+    from cytellect_analysis.compartment_engine import derive_compartment_masks
+    from cytellect_api.db import revisions
+
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    store = app.state.store
+    assert client.put(f"/v1/workspaces/{wid}/channel-assignments", headers=HEADERS, json={
+        "version": 1, "assignments": [{"channel_id": "actin", "stain": None, "role": "nuclear"}]}).status_code == 200
+    nuclei, nucleoli, detected = np.zeros((12, 12), np.uint32), np.zeros((12, 12), np.uint32), []
+    nuclei[2:5, 2:5], nuclei[7:10, 2:10], nucleoli[8, 5:7] = 17, 18, 53
+
+    def detect_nuclei(*args, **kwargs):
+        detected.append("nuclei")
+        return nuclei, {"engine": "synthetic-test"}
+
+    def detect_compartments(**kwargs):
+        detected.append("nucleoli")
+        states = {int(label): "candidate" if label == 18 else "no_candidate" for label in np.unique(kwargs["nuclei"]) if label}
+        return derive_compartment_masks(kwargs["nuclei"], nucleoli, states)
+
+    monkeypatch.setattr("cytellect_worker.regions.detect_nuclei", detect_nuclei)
+    monkeypatch.setattr("cytellect_worker.regions.detect_compartments", detect_compartments)
+
+    def run(name, version, **measurement):
+        spec = {"channel_assignment_version": 2, "target": "nucleoplasm", **measurement,
+                "settings": {"nuclearMaxSide": 128, "background": "automatic" if measurement else "raw"}}
+        saved = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={"version": version, "spec": spec})
+        assert saved.status_code == 200, saved.text
+        run_id = client.post(path, headers=HEADERS, json={**body, "request_id": name, "target": "nucleoplasm",
+                                                          "spec_version": version + 1}).json()["id"]
+        advance_workspace_runs(store, settings)
+        for _ in range(3):
+            assert finish_analysis(app, settings)["field_failures"] == []
+            advance_workspace_runs(store, settings)
+        result = client.get(f"{path}/{run_id}").json()
+        assert result["state"] == "succeeded", result
+        assert client.post(f"{path}/{run_id}/accept", headers=HEADERS).status_code == 200
+        return [store.one(revisions, id=step["revision_id"]) for step in result["steps"]]
+
+    first = run("first", 1)
+    assert detected == ["nuclei", "nucleoli"]
+    source = first[0]
+    if excluded:
+        assert client.post(f"/v1/workspaces/{wid}/current", headers=HEADERS,
+                           json={"revision_id": source["id"]}).status_code == 200
+        made = client.post(f"/v1/revisions/{source['id']}/region-reconfigure", headers=HEADERS, json={
+            "recipe": source["config"]["recipe"], "measurement": source["config"]["measurement"],
+            "exclusions": [{"field_id": fid, "region_id": 17, "reason": "out of focus"}]})
+        assert made.status_code == 202, made.text
+        finish_analysis(app, settings)
+        source = store.one(revisions, id=made.json()["revision_id"])
+        selection = client.get(f"/v1/workspaces/{wid}/selection").json()
+        selection["entries"][0]["revision_id"] = source["id"]
+        assert client.post(f"/v1/workspaces/{wid}/selection", headers=HEADERS, json=selection).status_code == 200
+    again = run("again", 2, measurement={"version": "1.2.0", "mode": "automatic_background"})
+    reused = [revision["config"]["reuse_revision"] for revision in again]
+    assert reused[0] == source["id"] and again[1]["config"]["recipe"]["nuclear_revision_id"] == again[0]["id"]
+    if excluded:
+        assert detected == ["nuclei", "nucleoli", "nucleoli"] and reused[1:] == [None, None]
+    else:
+        assert detected == ["nuclei", "nucleoli"] and reused[1:] == [first[1]["id"], first[2]["id"]]
+
+
 def test_measurement_policy_change_reuses_original_mask_revision(tmp_path):
     from cytellect_api.db import revisions
     from cytellect_api.storage import read_json

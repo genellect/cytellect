@@ -4,9 +4,10 @@ import json
 
 import numpy as np
 from cytellect_api.app import create_app
-from cytellect_api.db import Store, fields, revisions, workspace_channel_assignments
+from cytellect_api.db import Store, fields, revisions, schema_head, workspace_channel_assignments
 from cytellect_worker.main import cleanup
 from fastapi.testclient import TestClient
+from older_database import older_database
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field, region_request, tiff_bytes
 
@@ -87,22 +88,10 @@ def test_additional_import_uses_corrected_identity_and_retention_removes_assignm
 
 
 def test_upgrade_from_previous_schema(tmp_path):
-    store = Store(tmp_path)
-    with store.transaction() as conn:
-        conn.exec_driver_sql("ALTER TABLE workspaces DROP COLUMN engine_warm_requested")
-        conn.exec_driver_sql("ALTER TABLE fields DROP COLUMN display_name")
-        conn.exec_driver_sql("DROP TABLE result_discussions")
-        conn.exec_driver_sql("DROP TABLE assistant_messages")
-        conn.exec_driver_sql("DROP TABLE retention_policy")
-        conn.exec_driver_sql("DROP TABLE workspace_field_links")
-        conn.exec_driver_sql("DROP TABLE workspace_analysis_runs")
-        conn.exec_driver_sql("DROP TABLE workspace_analysis_specs")
-        conn.exec_driver_sql("DROP TABLE workspace_channel_assignments")
-        conn.exec_driver_sql("UPDATE alembic_version SET version_num = '0004'")
-    store.engine.dispose()
+    older_database(tmp_path, "0004")
     upgraded = Store(tmp_path)
-    with upgraded.engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
+    with upgraded.read() as conn:
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == schema_head()
         assert conn.exec_driver_sql("SELECT count(*) FROM workspace_channel_assignments").scalar_one() == 0
 
 

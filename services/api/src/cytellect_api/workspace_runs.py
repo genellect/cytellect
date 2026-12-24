@@ -24,8 +24,8 @@ from .db import (
     workspaces,
 )
 from .mask_dependencies import can_rebind_compartment
+from .outcomes import ensure_outcomes
 from .region_enqueue import enqueue_region
-from .storage import read_json
 from .workspace_selection import revision_target, selection_at, update_target_adoption
 
 Target = Literal["nuclei", "nucleoli", "nucleoplasm", "cell"]
@@ -170,9 +170,21 @@ def advance_workspace_runs(store, settings):
 
     No in-memory lease is needed: after a restart, committed queued jobs resume via
     the existing worker leases; uncommitted jobs and steps roll back together.
+    What finished steps measured is read from their revisions (outcomes.py); the lock is never held while a file is read.
     """
     from .run_recipes import build_run_request
 
+    with store.read() as conn:
+        waiting = {
+            row.id: row.workspace_id
+            for row in conn.execute(
+                select(workspace_analysis_runs.c.id, workspace_analysis_runs.c.workspace_id)
+                .where(workspace_analysis_runs.c.state.in_(["queued", "running"]))
+            )
+        }
+    if not waiting:
+        return False
+    ensure_outcomes(store, set(waiting.values()))
     progressed = False
     with store.transaction() as conn:
         active = (
@@ -190,6 +202,8 @@ def advance_workspace_runs(store, settings):
                 if value["state"] == "queued":
                     queued[record["workspace_id"]] = queued.get(record["workspace_id"], 0) + 1
         for record in active:
+            if record["id"] not in waiting:
+                continue  # Started since: the results it builds on may have no outcome yet. The next pass takes it.
             run = dict(record)
             wid = run["workspace_id"]
             steps = deepcopy(run["steps"])
@@ -205,6 +219,13 @@ def advance_workspace_runs(store, settings):
             for step in steps:
                 if step["state"] == "queued":
                     job = conn.execute(select(jobs).where(jobs.c.id == step["job_id"])).mappings().first()
+                    outcome = None
+                    if job and job["state"] == "succeeded":
+                        outcome = conn.execute(
+                            select(revisions.c.outcome).where(revisions.c.id == step["revision_id"])
+                        ).scalar()
+                        if outcome is None:
+                            continue  # Finished since ensure_outcomes looked; the next pass takes it.
                     if job and job["state"] in ("succeeded", "failed", "cancelled"):
                         attempt = (
                             conn.execute(select(attempts.c.created).where(attempts.c.id == job["lease"])).first()
@@ -218,16 +239,10 @@ def advance_workspace_runs(store, settings):
                         step["error"] = job.get("error") or (
                             "analysis_run_cancelled" if job["state"] == "cancelled" else None
                         )
-                        if job["state"] == "succeeded":
-                            report = read_json(store.safe_path(job["result_dir"], "measurements.json"))
-                            if step["field_id"] not in report.get("field_tables", {}):
-                                failure: dict[str, Any] = next(
-                                    (value for value in report.get("field_failures", [])
-                                     if value.get("field_id") == step["field_id"]), {}
-                                )
-                                step["state"], step["error"] = (
-                                    "failed", failure.get("reason") or "analysis_run_field_failed"
-                                )
+                        if outcome is not None and step["field_id"] not in outcome["measured"]:
+                            step["state"], step["error"] = (
+                                "failed", outcome["failures"].get(step["field_id"]) or "analysis_run_field_failed"
+                            )
                         changed = True
                 if step["state"] != "pending":
                     continue
@@ -424,7 +439,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
     @api.get("/v1/workspaces/{wid}/runs")
     def list_runs(wid: str, who: Owner):
         workspace(wid, who)
-        with store.engine.connect() as conn:
+        with store.read() as conn:
             current = analysis_spec_at(conn, wid)
             assignments = assignments_at(conn, wid)
             # `spec_current`: the run answers the saved specification (same version, or same content apart from
@@ -439,7 +454,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
     @api.get("/v1/workspaces/{wid}/runs/{run_id}")
     def get_run(wid: str, run_id: str, who: Owner):
         row = owned_run(wid, run_id, who)
-        with store.engine.connect() as conn:
+        with store.read() as conn:
             return run_view(row, conn)
 
     @api.post("/v1/workspaces/{wid}/runs", status_code=202)

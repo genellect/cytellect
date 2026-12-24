@@ -25,8 +25,8 @@ from .channel_assignments import (
 )
 from .db import DIRECT_JOBS_WAITING, direct_jobs_waiting, fields, jobs, revisions, uid, workspaces
 from .mask_dependencies import can_rebind_compartment
+from .outcomes import outcome_of
 from .planning import bind_revision_plan, inherit_plan_resolution
-from .storage import read_json
 
 
 def enqueue_region_job(conn, settings, wid, rid, run_step=None):
@@ -75,8 +75,8 @@ def validate_region_request(store, body, selected, reused_masks=()):
             original = source["config"].get("field_snapshot", {}).get(f["id"])
             if original is None or image_content(original["image_info"]) != image_content(f["image_info"]):
                 raise HTTPException(422, "compartment_source_image_mismatch")
-            report = read_json(store.safe_path(source["result_dir"], "measurements.json"))
-            if f["id"] not in report.get("field_tables", {}) or f["id"] not in report.get("field_masks", {}):
+            outcome = outcome_of(store, source)
+            if outcome is None or f["id"] not in outcome["measured"] or f["id"] not in outcome["masks"]:
                 raise HTTPException(422, "compartment_nuclear_source_invalid")
         if body.recipe.source == "fiji_positive_regions" and info.labels_array is not None:
             raise HTTPException(422, "signal_source_requires_no_imported_labels")
@@ -112,7 +112,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
         if set(body.field_ids) - {f["id"] for f in selected}:
             raise HTTPException(422, "unknown_region_field")
         selected = [f for f in selected if f["id"] in body.field_ids]
-    with store.engine.connect() as read_conn:
+    with store.read() as read_conn:
         assignment_snapshot = assignments_at(read_conn, wid)
     for field in selected:
         # A candidate on a proposed stain (IN-05) is judged with it; what is saved stays the researcher's assignments.
@@ -128,7 +128,6 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
             raise HTTPException(409, "parent_revision_unavailable")
         if parent["workspace_id"] != wid:
             raise HTTPException(404, "revision_not_found")
-        root = store.safe_path(parent["result_dir"])
         if not set(parent["config"]["field_ids"]).issubset({f["id"] for f in selected}):
             raise HTTPException(409, "batch_must_include_reused_fields")
         if (parent["config"]["recipe"] != body.recipe.model_dump(mode="json")
@@ -165,7 +164,10 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
             else:
                 revised_fields.append(field)
         selected = revised_fields
-        reused_masks = read_json(root / "measurements.json").get("field_masks", {})
+        outcome = outcome_of(store, parent)
+        if outcome is None or outcome.get("unreadable"):
+            raise HTTPException(409, "parent_revision_unavailable")
+        reused_masks = outcome["masks"]
     if body.confirmed_channel_ids:
         for field in selected:
             declared = {entry["channel_id"]: entry for entry in effective_assignments(assignment_snapshot, field["id"])["assignments"]}

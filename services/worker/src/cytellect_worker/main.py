@@ -29,7 +29,10 @@ from cytellect_api.db import (
     revisions,
     sessions,
     tables,
+    workspace_analysis_runs,
+    workspace_analysis_specs,
     workspace_channel_assignments,
+    workspace_field_links,
     workspace_selections,
     workspaces,
 )
@@ -38,6 +41,11 @@ from sqlalchemy import delete, select, update
 
 from .errors import SAFE_ERRORS
 from .provenance import software_identity
+
+# Every table with rows of a workspace, besides `workspaces` itself (purge_workspace).
+WORKSPACE_ROWS = (attempts, tables, fields, revisions, jobs, proposal_drafts, assistant_messages, result_discussions,
+                  workspace_selections, workspace_channel_assignments, workspace_analysis_specs, workspace_analysis_runs,
+                  workspace_field_links)
 
 FIELD_ERRORS = {
     "fiji_not_configured",
@@ -760,9 +768,72 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
     return threads, failures
 
 
-def cleanup(store):
-    from cytellect_api.db import workspace_analysis_runs, workspace_analysis_specs, workspace_field_links
+def _delete_folder(path) -> bool:
+    """Delete a folder with what is in it; False when there is none. What another cleanup deletes first is not missed."""
+    def failed(_function, _path, error):
+        if not isinstance(error, FileNotFoundError):
+            raise error
+
+    if not path.exists():
+        return False
+    shutil.rmtree(path, onexc=failed)
+    return True
+
+
+def purge_workspace(store, wid) -> bool:
+    """Remove a deleted or expired workspace: its folders, then its rows. Returns whether its folder was there.
+
+    The files go between two transactions, never inside one. The first closes the workspace, so that no request revives
+    it, and reads which folders are its own. The second removes the rows and empties the title: an empty title marks a
+    finished purge. A purge that stops in between keeps the title and the rows, and the next cleanup starts it again.
+    """
     now = time.time()
+    with store.transaction() as conn:
+        record = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().first()
+        if record is None or store.workspace_is_live(record, now):
+            return False
+        if conn.execute(select(jobs.c.id).where(jobs.c.workspace_id == wid, jobs.c.lease_until > now)).first():
+            return False  # Its worker still writes, and stops at its next heartbeat.
+        conn.execute(update(workspaces).where(workspaces.c.id == wid).values(deleted=True))
+        results = [value for table in (revisions, jobs) for value in conn.execute(
+            select(table.c.result_dir).where(table.c.workspace_id == wid)).scalars() if value]
+        runs = set(conn.execute(select(attempts.c.id).where(attempts.c.workspace_id == wid)).scalars())
+    for value in results:
+        # Results of the first versions; since then a result is part of its attempt (runs).
+        target = store.safe_path(value)
+        if target != store.root and target.parts[len(store.root.parts)] in {"artifacts", "results"}:
+            _delete_folder(target)
+    existed = _delete_folder(store.safe_path("workspaces", wid))
+    for attempt in runs:
+        _delete_folder(store.safe_path("runs", attempt))
+    with store.transaction() as conn:
+        if set(conn.execute(select(attempts.c.id).where(attempts.c.workspace_id == wid)).scalars()) - runs:
+            return existed  # An attempt recorded meanwhile: its row is needed to find its folder next time.
+        for table in WORKSPACE_ROWS:
+            conn.execute(delete(table).where(table.c.workspace_id == wid))
+        conn.execute(update(workspaces).where(workspaces.c.id == wid)
+                     .values(deleted=True, title="", bytes=0, active_revision=None))
+    return existed
+
+
+def _returned_after_purge(store) -> list[str]:
+    """Purged workspaces that hold something again. A request that had passed its checks before the deletion can end
+    after the purge: an upload leaves a folder, a request that failed leaves its row. (purge_workspace refuses one that
+    is alive, whatever its title.)"""
+    folder = store.safe_path("workspaces")
+    folders = {path.name for path in folder.iterdir()} if folder.is_dir() else set()
+    with store.read() as conn:
+        purged = select(workspaces.c.id).where(workspaces.c.title == "")
+        found = folders & set(conn.execute(purged).scalars())
+        for table in WORKSPACE_ROWS:
+            found.update(conn.execute(
+                select(table.c.workspace_id).where(table.c.workspace_id.in_(purged)).distinct()).scalars())
+    return sorted(found)
+
+
+def cleanup(store):
+    now = time.time()
+    due: list[str] = []
     if now >= getattr(store, "_scratch_recovery_after", 0):
         from cytellect_analysis.temporary_storage import reap_owned_temporaries
         store._scratch_recovery_after = now + 60
@@ -784,55 +855,23 @@ def cleanup(store):
         # Inspection copies of a process that stopped mid-inspection belong to no workspace (#284 W4).
         from cytellect_api.intake import remove_stale_intake
         remove_stale_intake(store, now)
-    removed = 0
-    with store.transaction() as conn:
-        expired = (
-            conn.execute(
-                select(workspaces).where(workspaces.c.deleted.is_(True) | store.workspace_expired_filter(now))
-            )
-            .mappings()
-            .all()
-        )
-        for workspace in expired:
-            wid = workspace["id"]
-            if conn.execute(
-                select(jobs.c.id).where(jobs.c.workspace_id == wid, jobs.c.lease_until > now)
-            ).first():
-                continue
-            folder = store.safe_path("workspaces", wid)
-            legacy_paths = [
-                r[0]
-                for r in conn.execute(select(revisions.c.result_dir).where(revisions.c.workspace_id == wid))
-                if r[0]
-            ]
-            legacy_paths += [
-                r[0]
-                for r in conn.execute(select(jobs.c.result_dir).where(jobs.c.workspace_id == wid))
-                if r[0]
-            ]
-            for value in legacy_paths:
-                target = store.safe_path(value)
-                if (
-                    target != store.root
-                    and target.parts[len(store.root.parts)] in {"artifacts", "results"}
-                    and target.exists()
-                ):
-                    shutil.rmtree(target)
-            if folder.exists():
-                shutil.rmtree(folder)
-                removed += 1
-            for record in conn.execute(select(attempts).where(attempts.c.workspace_id == wid)).mappings():
-                run = store.safe_path("runs", record["id"])
-                if run.exists():
-                    shutil.rmtree(run)
-            for table in (attempts, tables, fields, revisions, jobs, proposal_drafts, assistant_messages, result_discussions, workspace_selections, workspace_channel_assignments, workspace_analysis_specs, workspace_analysis_runs, workspace_field_links):
-                conn.execute(delete(table).where(table.c.workspace_id == wid))
-            conn.execute(
-                update(workspaces)
-                .where(workspaces.c.id == wid)
-                .values(deleted=True, title="", bytes=0, active_revision=None)
-            )
-        conn.execute(delete(sessions).where(sessions.c.revoked.is_(True) | (sessions.c.expires <= now)))
+        due += _returned_after_purge(store)
+    ended = sessions.c.revoked.is_(True) | (sessions.c.expires <= now)
+    with store.read() as conn:
+        due += conn.execute(select(workspaces.c.id).where(
+            workspaces.c.deleted.is_(True) | store.workspace_expired_filter(now), workspaces.c.title != "")).scalars()
+        sessions_ended = conn.execute(select(sessions.c.digest).where(ended).limit(1)).first() is not None
+    removed, failed = 0, None
+    for wid in due:
+        try:
+            removed += purge_workspace(store, wid)
+        except (OSError, ValueError) as error:
+            failed = failed or error  # A file in use (Windows), a path that is refused: the others go on.
+    if sessions_ended:
+        with store.transaction() as conn:
+            conn.execute(delete(sessions).where(ended))
+    if failed is not None:
+        raise failed
     return {"workspaces_removed": removed}
 
 

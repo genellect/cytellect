@@ -1,6 +1,7 @@
 """Security and immutable-version integration using synthetic data only."""
 
 import io
+import shutil
 import subprocess
 import sys
 import time
@@ -8,11 +9,29 @@ import zipfile
 from dataclasses import replace
 
 import psutil
-from cytellect_api.db import Store, jobs, revisions, workspaces
-from cytellect_worker.main import cleanup, process_one
+import pytest
+from cytellect_api import regions
+from cytellect_api.app import create_app
+from cytellect_api.db import (
+    Store,
+    attempts,
+    fields,
+    jobs,
+    meta,
+    revisions,
+    schema_head,
+    sessions,
+    tables,
+    uid,
+    workspaces,
+)
+from cytellect_worker import main as worker
+from cytellect_worker.main import cleanup, process_one, purge_workspace
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import JSON, Boolean, Float, Integer, String, update
 from test_api_worker import HEADERS, authenticated
+from test_csv import content
+from test_region_api import make_field
 
 
 def demo(client, app, settings):
@@ -234,6 +253,235 @@ def test_workspace_expiry_stops_active_tree_fences_result_and_then_cleans(tmp_pa
                 terminate_tree(process.pid)
 
 
+@pytest.mark.parametrize("kind", ["synthetic", "tables"])
+def test_refused_samples_and_tables_leave_nothing_and_are_checked_in_the_same_order(tmp_path, monkeypatch, kind):
+    """合成の画像と数値：the files are written before the write transaction opens. Which refusal comes first, its answer and
+    what is left behind are the same as when they were written inside it."""
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    wid = client.post("/v1/workspaces", json={"title": "limits"}, headers=HEADERS).json()["id"]
+    table = fields if kind == "synthetic" else tables
+
+    def send(workspace=wid, **limits):
+        browser = TestClient(create_app(replace(settings, **limits)))
+        browser.cookies.update(client.cookies)
+        upload = {} if kind == "synthetic" else {"files": {"file": ("units.csv", content(), "text/csv")}}
+        response = browser.post(f"/v1/workspaces/{workspace}/{kind}", headers=HEADERS, **upload)
+        return response.status_code, response.json().get("detail")
+
+    def saved():
+        folder = store.safe_path("workspaces", wid, "fields" if kind == "synthetic" else "tables")
+        ids = {row["id"] for row in store.rows(table, workspace_id=wid)}
+        assert {path.name for path in folder.iterdir()} == ids
+        return ids, store.one(workspaces, id=wid)["bytes"]
+
+    assert send() == (201, None)
+    ids, used = saved()
+    if kind == "synthetic":
+        assert send(max_fields=11, max_upload_bytes=1) == (413, "field_limit")
+        named = client.post("/v1/workspaces", json={"title": "named channels"}, headers=HEADERS).json()["id"]
+        assert make_field(client, named).status_code == 201
+        assert send(named, max_fields=1) == (409, "workflow_kind_mismatch")
+    assert send(max_upload_bytes=2 * used - 1) == (413, "workspace_limit")
+    assert saved() == (ids, used)
+    assert send(max_upload_bytes=2 * used) == (201, None)
+    before = saved()
+
+    # Another tab deletes the workspace after this request has passed its first check.
+    opened = Store.transaction
+
+    def deleted_first(self):
+        monkeypatch.setattr(Store, "transaction", opened)
+        with self.transaction() as conn:
+            conn.execute(update(workspaces).where(workspaces.c.id == wid).values(deleted=True))
+        return self.transaction()
+
+    late = create_app(settings)
+    monkeypatch.setattr("test_lifecycle.create_app", lambda _: late)
+    monkeypatch.setattr(Store, "transaction", deleted_first)
+    assert send() == (404, "workspace_not_found")
+    assert saved() == before
+
+
+WORKSPACE_TABLES = [table for table in meta.tables.values() if "workspace_id" in table.c]
+
+
+def ended_workspace(store, *, title="合成の行とファイル", expires=1.0, deleted=False):
+    """A workspace with a row in every table and a file in every folder it can have, by default expired."""
+    wid, blank = uid(), {String: "", Float: 1.0, Integer: 1, Boolean: False, JSON: {}}
+    folders = {name: uid() for name in ("results", "artifacts", "runs")}
+    with store.transaction() as conn:
+        conn.execute(workspaces.insert().values(id=wid, owner="owner", title=title, created=1.0, expires=expires,
+                                                deleted=deleted, bytes=7, active_revision="r"))
+        for table in WORKSPACE_TABLES:
+            row = {column.name: uid() if column.primary_key else blank[type(column.type)]
+                   for column in table.c if not column.nullable}
+            named = {"revisions": {"result_dir": f"results/{folders['results']}"},
+                     "jobs": {"result_dir": f"artifacts/{folders['artifacts']}", "lease_until": 0.0},
+                     "job_attempts": {"id": folders["runs"]}}
+            conn.execute(table.insert().values(**{**row, "workspace_id": wid, **named.get(table.name, {})}))
+    paths = [store.safe_path("workspaces", wid), *(store.safe_path(*value) for value in folders.items())]
+    for path in paths:
+        (path / "inner").mkdir(parents=True)
+        (path / "inner" / "file").write_text("synthetic", encoding="utf-8")
+    return wid, paths
+
+
+def rows_of(store, wid):
+    return {table.name for table in WORKSPACE_TABLES if store.rows(table, workspace_id=wid)}
+
+
+def assert_purged(store, wid, paths):
+    assert rows_of(store, wid) == set() and not [path for path in paths if path.exists()]
+    row = store.one(workspaces, id=wid)
+    assert (row["deleted"], row["title"], row["bytes"], row["active_revision"]) == (True, "", 0, None)
+
+
+@pytest.mark.parametrize("stop", ["results", "artifacts", "workspaces", "runs", "rows"])
+def test_a_purge_that_stops_half_way_is_finished_by_the_next_cleanup(tmp_path, monkeypatch, stop):
+    store = Store(tmp_path)
+    wid, paths = ended_workspace(store)
+    neighbour, kept = ended_workspace(store, expires=time.time() + 3600)
+    with monkeypatch.context() as patch:
+        if stop == "rows":
+            commits = []
+            patch.setattr(worker, "delete", lambda table: commits.append(table) or pytest.fail("the rows' transaction"))
+        else:
+            def in_use(path, **kwargs):
+                if path.parent.name == stop:
+                    (path / "inner" / "file").unlink()  # Part of the folder is gone already.
+                    raise PermissionError("in use")
+                return remove(path, **kwargs)
+            remove = shutil.rmtree
+            patch.setattr(worker.shutil, "rmtree", in_use)
+        with pytest.raises((PermissionError, pytest.fail.Exception)):
+            cleanup(store)
+    # Closed for every request, and still known: its title and all its rows name what is left.
+    row = store.one(workspaces, id=wid)
+    assert row["deleted"] and row["title"] and rows_of(store, wid) == {table.name for table in WORKSPACE_TABLES}
+    cleanup(store)
+    assert_purged(store, wid, paths)
+    assert cleanup(store) == {"workspaces_removed": 0}
+    # Its neighbour is alive.
+    assert rows_of(store, neighbour) == {table.name for table in WORKSPACE_TABLES}
+    assert all((path / "inner" / "file").exists() for path in kept) and store.one(workspaces, id=neighbour)["title"]
+
+
+@pytest.mark.parametrize("error", [PermissionError("in use"), ValueError("invalid_storage_path")])
+def test_one_workspace_that_cannot_be_deleted_does_not_keep_the_others(tmp_path, monkeypatch, error):
+    store = Store(tmp_path)
+    first, _ = ended_workspace(store)
+    second, paths = ended_workspace(store, deleted=True)
+    with store.transaction() as conn:
+        for name, expires, revoked in (("ended", 1.0, False), ("revoked", 1e12, True), ("live", 1e12, False)):
+            conn.execute(sessions.insert().values(digest=name, owner="owner", expires=expires, revoked=revoked))
+    remove = shutil.rmtree
+    with monkeypatch.context() as patch:
+        patch.setattr(worker.shutil, "rmtree", lambda path, **kwargs: remove(path, **kwargs) if path.name != first else (
+            _ for _ in ()).throw(error))
+        with pytest.raises(type(error)):
+            cleanup(store)
+    assert_purged(store, second, paths)
+    assert rows_of(store, first) and [row["digest"] for row in store.rows(sessions)] == ["live"]
+    assert cleanup(store) == {"workspaces_removed": 1}
+
+
+def test_a_live_workspace_or_one_with_a_running_job_is_not_purged(tmp_path):
+    store = Store(tmp_path)
+    live, folders = ended_workspace(store, expires=time.time() + 3600)
+    running, _ = ended_workspace(store)
+    with store.transaction() as conn:
+        conn.execute(update(jobs).where(jobs.c.workspace_id == running).values(
+            state="running", lease="lease", lease_until=time.time() + 60))
+    # Asked for by name too: a request may have kept the workspace after cleanup listed it.
+    assert not purge_workspace(store, live) and not purge_workspace(store, running) and not purge_workspace(store, uid())
+    assert cleanup(store) == {"workspaces_removed": 0}
+    for wid in (live, running):
+        row = store.one(workspaces, id=wid)
+        assert row["title"] and not row["deleted"] and rows_of(store, wid)
+        assert (store.safe_path("workspaces", wid) / "inner" / "file").exists()
+    assert all(path.exists() for path in folders)
+    with store.transaction() as conn:
+        conn.execute(update(jobs).where(jobs.c.workspace_id == running).values(lease_until=0))
+    assert cleanup(store) == {"workspaces_removed": 1}
+
+
+def test_two_cleanups_and_an_attempt_at_the_same_time_leave_nothing(tmp_path, monkeypatch):
+    """Two workers can run by accident, and an attempt can be recorded while its workspace is being purged."""
+    store = Store(tmp_path)
+    remove = shutil.rmtree
+
+    def during(act):
+        def first_act(path, **kwargs):
+            monkeypatch.setattr(worker.shutil, "rmtree", remove)
+            act()
+            remove(path, **kwargs)
+        monkeypatch.setattr(worker.shutil, "rmtree", first_act)
+
+    wid, paths = ended_workspace(store)
+    during(lambda: cleanup(Store(tmp_path)))
+    cleanup(store)
+    assert_purged(store, wid, paths)
+
+    wid, paths = ended_workspace(store)
+    late = store.safe_path("runs", uid())
+
+    def record():
+        with store.transaction() as conn:
+            conn.execute(attempts.insert().values(id=late.name, workspace_id=wid, job_id="late", created=1.0))
+        late.mkdir()
+
+    during(record)
+    cleanup(store)
+    assert late.exists() and rows_of(store, wid) and store.one(workspaces, id=wid)["title"]
+    cleanup(store)
+    assert_purged(store, wid, [*paths, late])
+
+
+def test_an_upload_that_ends_after_the_purge_leaves_nothing(tmp_path, monkeypatch):
+    """The browser still sends an image when the workspace is deleted in another tab and purged."""
+    client, app, _ = authenticated(tmp_path)
+    store = app.state.store
+    wid = client.post("/v1/workspaces", json={"title": "late upload"}, headers=HEADERS).json()["id"]
+    other = client.post("/v1/workspaces", json={"title": "alive"}, headers=HEADERS).json()["id"]
+    assert make_field(client, wid).status_code == make_field(client, other).status_code == 201
+
+    def purged_first():
+        monkeypatch.setattr(regions, "uid", uid)
+        assert client.delete(f"/v1/workspaces/{wid}", headers=HEADERS).status_code == 200
+        assert cleanup(store) == {"workspaces_removed": 1}
+        return uid()
+
+    monkeypatch.setattr(regions, "uid", purged_first)
+    late = make_field(client, wid)
+    assert (late.status_code, late.json()["detail"]) == (404, "workspace_not_found")
+    folder = store.safe_path("workspaces", wid)
+    assert folder.exists() and rows_of(store, wid) == set()
+    # A request that had passed its check can leave a row in the same way, and an attempt its folder.
+    run = store.safe_path("runs", uid())
+    run.mkdir(parents=True)
+    with store.transaction() as conn:
+        conn.execute(attempts.insert().values(id=run.name, workspace_id=wid, job_id="late", created=1.0))
+        conn.execute(update(workspaces).where(workspaces.c.id == other).values(title=""))
+    cleanup(store)
+    assert folder.exists()  # Looked for once a minute.
+    store._scratch_recovery_after = 0
+    cleanup(store)
+    assert_purged(store, wid, [folder, run])
+    # A workspace that is alive is not purged, even with an empty title.
+    assert len(list(store.safe_path("workspaces", other, "fields").iterdir())) == 1 and rows_of(store, other) == {"fields"}
+
+
+def test_a_cleanup_with_nothing_to_do_takes_no_write_lock(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    ended_workspace(store)
+    ended_workspace(store, expires=1e12)
+    cleanup(store)
+    monkeypatch.setattr(store, "transaction", lambda: pytest.fail("a write transaction"))
+    store._scratch_recovery_after = 0
+    assert cleanup(store) == {"workspaces_removed": 0}
+
+
 def test_versioned_migration_upgrades_existing_bootstrap_and_is_idempotent(tmp_path):
     import sqlite3
 
@@ -245,7 +493,7 @@ def test_versioned_migration_upgrades_existing_bootstrap_and_is_idempotent(tmp_p
     first = Store(tmp_path)
     second = Store(tmp_path)
     with second.engine.connect() as connection:
-        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
+        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == schema_head()
         assert {"workspace_id", "version", "entries"}.issubset({r[1] for r in connection.exec_driver_sql("PRAGMA table_info(workspace_selections)")})
         assert "review_record" in {r[1] for r in connection.exec_driver_sql("PRAGMA table_info(revisions)")}
         assert {"workspace_id", "cache_key", "request_id", "state", "proposal"}.issubset(

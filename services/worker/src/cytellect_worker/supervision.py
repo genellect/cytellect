@@ -14,6 +14,7 @@ from pathlib import Path
 
 import psutil
 from cytellect_api.db import attempts, jobs
+from cytellect_api.outcomes import attempt_outcome
 from cytellect_api.storage import read_json, write_json
 from sqlalchemy import update
 
@@ -279,6 +280,7 @@ def execute(store, settings, job, session=None):
     observed = {}
     error = None
     relative = None
+    outcome = None
     committed = False
     stopped = True
     answered = None
@@ -355,6 +357,7 @@ def execute(store, settings, job, session=None):
                 error = "worker_process_failed"
             if not error:
                 relative = store.relative_path(output)
+                outcome = attempt_outcome(job, output)
     except Exception:
         # DB/OS messages may contain private paths or submitted metadata.
         error = "worker_process_start_failed" if process is None else "worker_supervision_failed"
@@ -376,7 +379,7 @@ def execute(store, settings, job, session=None):
         try:
             if stopped:
                 committed = store.finish(job, relative if error is None else None,
-                                         error or ("worker_process_start_failed" if process is None else None))
+                                         error or ("worker_process_start_failed" if process is None else None), outcome)
         except Exception:
             # Keep the failed/unknown attempt unpublished. DB lease recovery retries
             # it later; a database outage must not leave the child computing.

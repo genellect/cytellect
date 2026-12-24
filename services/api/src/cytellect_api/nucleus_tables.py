@@ -59,7 +59,7 @@ def register_nucleus_table_routes(api, store, owner, revision, result_root):
         if field_id not in rev["config"].get("field_ids", []):
             raise HTTPException(404, "field_not_found")
         table, mask, labels, exclusions = _saved_field(store, result_root(rev), rev, field_id)
-        with store.transaction() as conn:
+        with store.read() as conn:
             selection = selection_at(conn, rev["workspace_id"])
             adopted = adopted_for(conn, rev["workspace_id"], field_id, selection)
         # A field excluded on the workspace's selection screen is excluded in the table too, with that

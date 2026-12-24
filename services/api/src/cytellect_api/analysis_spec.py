@@ -313,7 +313,7 @@ def register_analysis_spec_routes(api, store, owner, workspace, touch):
     @api.get("/v1/workspaces/{wid}/analysis-spec", response_model=AnalysisSpecView)
     def get_spec(wid: str, who: Owner):
         workspace(wid, who)
-        with store.engine.connect() as conn:
+        with store.read() as conn:
             return analysis_spec_at(conn, wid)
 
     @api.put("/v1/workspaces/{wid}/analysis-spec", response_model=AnalysisSpecView)
