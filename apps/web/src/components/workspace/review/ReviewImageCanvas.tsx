@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent} from "react";
+import {Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent} from "react";
 import type {Point} from "@/lib/types";
 import type {MaskOperation} from "@/lib/workspace/api-adapter";
 import {compoundOutlines} from "../../../lib/workspace/compound-outlines";
@@ -160,6 +160,8 @@ const VIEW_COLUMN = 206, TOOL_COLUMN = 236, BOTH_IN_ONE = 440;
 
 export function ReviewImageCanvas({src, width, height, contours, selected, classification, colorBy, fills, legend, onSelect, label, showMasks = true, onOpen, className, style, editingKey, loading = false, outlineTone, editDisabled = false, onEdit, onDelete, onUndo, onRedo, canUndo = false, canRedo = false, onEditingChange, viewport: sharedViewport, onViewportChange, backgroundPolygon, backgroundEdit, layers, context, contextSelected, contextNames, onDeselect, active = true, initialZoom, initialFocus, values, anchors, margin = 0}: ReviewImageCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
+  // 領域を描画, and whether a drawing that ended has still to give the focus back to it.
+  const drawButton = useRef<HTMLButtonElement>(null), drew = useRef(false);
   const [available, setAvailable] = useState<Size>({width: 0, height: 0});
   const [manual, setManual] = useState<{source: string; camera: Camera} | null>(null);
   const [masksEnabled, setMasksEnabled] = useState(true);
@@ -339,6 +341,20 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
     setDraft({identity, operation, polygon: [], region: selected, merged: operation === "merge" && selected !== undefined ? [selected] : []});
     setError(""); onEditingChange?.(true);
   };
+  // The button that starts a drawing gives way to the drawing's own, so the image takes the focus: Escape, Enter and
+  // Backspace work from the start (#347). When the drawing ends, its buttons are gone too: the focus goes back to 領域を描画 once that can be pressed (saving
+  // measures the regions again first), unless the researcher has moved on to something else.
+  useEffect(() => {
+    if (draft) {
+      if (draft.operation === "background" || drew.current) return;
+      drew.current = true; viewportRef.current?.focus({preventScroll: true}); return;
+    }
+    if (!drew.current) return;
+    const active = document.activeElement, button = drawButton.current;
+    if (active && active !== document.body && active !== viewportRef.current) {drew.current = false; return;}
+    if (!button || button.disabled) return;
+    drew.current = false; button.focus({preventScroll: true});
+  });
   const commitEdit = async () => {
     if (!canSave || !draft || (draft.operation==="background"?!backgroundEdit:!onEdit) || pending.current) return;
     pending.current = true; setSaving(true); setError("");
@@ -390,10 +406,13 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
   return <div className={[styles.frame, className].filter(Boolean).join(" ")} style={{aspectRatio: `${width} / ${height}`, ...style}} data-beside={margin >= CONTROL_COLUMN && available.height >= VIEW_COLUMN || undefined} data-composite={layers?.length ? outlineTone ?? "marker" : undefined} data-color-by={colorBy && colorBy !== "outline" ? colorBy : undefined} data-review-frame="" aria-busy={loading || saving || (!ready && failedSource !== src)} onKeyDown={event => {
+    // The end of a drawing moves the focus to 領域を描画: an Enter still held down must not press it.
+    if (event.key === "Enter" && event.repeat && event.target instanceof HTMLButtonElement) {event.preventDefault(); return;}
     if (event.key === "Escape" && draft) {event.preventDefault(); cancelEdit(); return;}
     if (interactionBlocked || stale) return;
     if (draft) {
-      if (event.key === "Enter") {event.preventDefault(); void commitEdit();}
+      // Enter on one of the drawing's own buttons presses it.
+      if (event.key === "Enter" && !editToolbarRef.current?.contains(event.target as Node)) {event.preventDefault(); void commitEdit();}
       if (event.key === "Backspace" && draft.operation !== "merge") {event.preventDefault(); setDraft({...draft, polygon: draft.polygon.slice(0, -1)});}
       return;
     }
@@ -475,18 +494,19 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       {onOpen && <button type="button" title="この画像を大きく表示" aria-label="この画像を大きく表示" disabled={!!draft} onClick={onOpen}><Icon kind="open"/></button>}
     </div>
     {(onEdit || onDelete || onUndo || onRedo || backgroundEdit) && <div ref={editToolbarRef} className={[styles.toolbar, styles.editToolbar, draft ? "" : margin >= 2 * CONTROL_COLUMN && available.height >= TOOL_COLUMN ? styles.besideSecond : margin >= CONTROL_COLUMN && available.height >= BOTH_IN_ONE ? styles.besideBelow : ""].join(" ")} role="toolbar" aria-label={`${label}の領域編集`}>
-      {draft ? <>
+      {/* Keyed apart: a button of the drawing never becomes another one that keeps its focus. */}
+      {draft ? <Fragment key="drawing">
         <span className={styles.mode}>{stale ? "描画の取り消し" : draft.operation === "background" ? "背景を囲む" : draft.operation === "merge" ? `結合 · ${draft.merged.length} 領域` : draft.operation === "split" ? "切り離す部分を囲む" : draft.operation === "replace" ? "輪郭を再描画" : "領域を描画"}</span>
         {draft.operation !== "merge" && <button type="button" title="1点戻す" aria-label="1点戻す" disabled={blocked || !draft.polygon.length} onClick={() => setDraft({...draft, polygon: draft.polygon.slice(0, -1)})}><Icon kind="undo"/></button>}
         <button type="button" title="描画を保存" aria-label="描画を保存" disabled={!canSave} onClick={() => void commitEdit()}><Icon kind="save"/></button>
         <button type="button" title="描画の取り消し" aria-label="描画の取り消し" disabled={saving} onClick={cancelEdit}><Icon kind="cancel"/></button>
-      </> : <>
-        {onEdit && <button type="button" title="領域を描画" aria-label="領域を描画" disabled={blocked} onClick={() => startEdit("add")}><Icon kind="add"/></button>}
+      </Fragment> : <Fragment key="tools">
+        {onEdit && <button ref={drawButton} type="button" title="領域を描画" aria-label="領域を描画" disabled={blocked} onClick={() => startEdit("add")}><Icon kind="add"/></button>}
         {onEdit && selectedExists && ([{operation: "replace", title: "輪郭を再描画"}, {operation: "split", title: "領域を分割"}, {operation: "merge", title: "領域を結合"}] as const).map(({operation, title}) => <button key={operation} type="button" title={title} aria-label={title} disabled={blocked} onClick={() => startEdit(operation)}><Icon kind={operation}/></button>)}
         {onDelete && selectedExists && <button type="button" title="選択領域を削除" aria-label="選択領域を削除" disabled={blocked} onClick={() => void runAction(() => onDelete(selected!))}><Icon kind="delete"/></button>}
         {onUndo && <button type="button" title="元に戻す" aria-label="元に戻す" disabled={blocked || !canUndo} onClick={() => void runAction(onUndo)}><Icon kind="undo"/></button>}
         {onRedo && <button type="button" title="やり直す" aria-label="やり直す" disabled={blocked || !canRedo} onClick={() => void runAction(onRedo)}><Icon kind="redo"/></button>}
-      </>}
+      </Fragment>}
     </div>}
   </div>;
 }

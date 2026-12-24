@@ -273,6 +273,40 @@ test("on a low window no control lies over the table, and a phone's strip keeps 
   await page.setViewportSize({width:390,height:844});await expect(page.locator("[class*=fieldCard] img").first()).toBeVisible();await expect(page.locator("[class*=fieldName]").first()).toBeHidden();
 });
 
+// The button pressed disappears with the start of a drawing, and the focus with it: the keys did nothing until the image was clicked (#347).
+test("a drawing takes its keys from the start and gives the focus back at its end",async({page,context})=>{
+  await imageWorkspace(context,page,{pair:true});
+  const edits:Record<string,unknown>[]=[],headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,OPTIONS"});
+  const answer=(body:unknown)=>({status:200,headers:headers(),contentType:"application/json",body:JSON.stringify(body)});
+  await page.route("**/v1/workspaces/w/current",route=>route.fulfill(answer({})));
+  await page.route("**/region-edits",route=>{if(route.request().method()==="POST")edits.push(route.request().postDataJSON());return route.fulfill(answer({job_id:"edit",revision_id:"r2"}));});
+  await page.route("**/v1/workspaces/w/jobs",route=>edits.length?route.fulfill(answer([{id:"edit",revision_id:"r2",kind:"analysis",state:"succeeded",created:9,error:null}])):route.fallback());
+  await page.goto("/workspace?id=w");
+  const pane=page.getByRole("region",{name:"処理",exact:true}),view=pane.getByLabel(/の画像操作$/),draw=pane.getByRole("button",{name:"領域を描画",exact:true}),cancel=pane.getByRole("button",{name:"描画の取り消し",exact:true});
+  await pane.getByRole("region",{name:/の測定値$/}).locator("tbody button").first().click();
+  // A new outline and one drawn again: Escape at once, by the pointer and by the keyboard.
+  for(const name of ["領域を描画","輪郭を再描画"])for(const start of [(button:Locator)=>button.click(),(button:Locator)=>button.press("Enter")]){
+    await start(pane.getByRole("button",{name,exact:true}));await expect(cancel).toBeVisible();await expect(view).toBeFocused();
+    await page.keyboard.press("Escape");await expect(cancel).toHaveCount(0);await expect(draw).toBeFocused();
+  }
+  // Enter on one of the drawing's buttons presses that button; it does not save.
+  await draw.click();await cancel.press("Enter");await expect(cancel).toHaveCount(0);await expect(draw).toBeFocused();expect(edits).toEqual([]);
+  // Its button ends it as well, and the page does not move.
+  await draw.click();const scrolled=()=>page.evaluate(()=>[scrollY,...[...document.querySelectorAll("*")].map(node=>node.scrollTop)].reduce((sum,value)=>sum+value,0));
+  const before=await scrolled();await cancel.click();await expect(draw).toBeFocused();expect(await scrolled()).toBe(before);
+  // An Enter held down past the end of a drawing starts no other one.
+  await draw.click();await cancel.focus();await page.keyboard.down("Enter");await expect(draw).toBeFocused();await page.keyboard.down("Enter");await page.keyboard.up("Enter");await expect(cancel).toHaveCount(0);
+  // Backspace takes back the last point, and Enter saves, also after the view was changed with its button.
+  await draw.click();const box=(await view.boundingBox())!;
+  for(const [x,y] of [[.3,.3],[.6,.3],[.6,.6],[.3,.6]])await page.mouse.click(box.x+box.width*x,box.y+box.height*y);
+  await page.keyboard.press("Backspace");await pane.getByRole("button",{name:"拡大",exact:true}).click();await page.keyboard.press("Enter");
+  await expect.poll(()=>edits.length).toBe(1);expect(edits[0]).toMatchObject({operation:"add"});expect(edits[0].polygon).toHaveLength(3);
+  // The researcher is on another control when the save ends: the focus stays there.
+  await expect(cancel).toHaveCount(0);await expect(pane.getByRole("button",{name:"拡大",exact:true})).toBeFocused();
+  await page.mouse.click(box.x+3,box.y+3);await draw.click();for(const [x,y] of [[.3,.3],[.6,.3],[.6,.6]])await page.mouse.click(box.x+box.width*x,box.y+box.height*y);
+  await page.keyboard.press("Enter");await expect.poll(()=>edits.length).toBe(2);await expect(cancel).toHaveCount(0);await expect(draw).toBeFocused();
+});
+
 test("a drop of image files adds them as the 画像 button does",async({page,context})=>{
   const fixture=await imageWorkspace(context,page);
   await page.goto("/workspace?id=w");

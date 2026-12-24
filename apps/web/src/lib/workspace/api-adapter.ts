@@ -5,6 +5,7 @@ import { showcaseActive } from "../showcase";
 import { descriptiveFigureView, type DescriptiveResult } from "../descriptive-view";
 import type { components } from "../generated";
 import type { Job, Point, Workspace } from "../types";
+import {editOutcome, FieldFailure, sendEdit} from "./region-edit-refusal";
 import { includePreviews } from "./ai-settings";
 import type { ChannelDefinition, GroupedField, Grouping } from "./grouping";
 import type {NclObjectProcessingDetector} from "./nucleolar-definition";
@@ -264,7 +265,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     const report = saved.report;
     if (report.revision_id !== revision) throw new Error("保存された測定値と解析版が一致しません。");
     const failure = report.field_failures.find(item => item.field_id === field);
-    if (failure) throw new Error(`この視野の解析に失敗しました（${failure.reason}）。`);
+    if (failure) throw new FieldFailure(failure.reason);
     const table = report.field_tables[field];
     if (!table || !saved.masks) throw new Error("この視野の測定値がありません。");
     if (!revisionRecipes.has(revision) && saved.config.recipe) revisionRecipes.set(revision, saved.config.recipe);
@@ -423,17 +424,16 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     async correct(workspace: string, result: SavedResult, kind: "exclude" | "delete", region: number, recipe: Recipe) {
       await assertSelection(workspace);
       await client.post(`/v1/workspaces/${workspace}/current`, {revision_id: result.revision});
-      const created = kind === "delete"
-        ? await client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-edits`, {
+      const created = await sendEdit(() => kind === "delete"
+        ? client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-edits`, {
           field_id: result.field, region_set_id: recipe.region_set_id, operation: "delete", ids: [region], polygon: [], expected_mask_revision_id: result.masks.metadata.mask_revision_id,
         })
-        : await client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-reconfigure`, {
+        : client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-reconfigure`, {
           field_ids: [result.field], recipe, measurement: measurementOf(result), backgrounds: result.backgrounds??{},
           ...(result.confirmedChannelIds?.length?{confirmed_channel_ids:result.confirmedChannelIds}:{}),
           exclusions: [...result.exclusions, {field_id: result.field, region_id: region, reason: "ワークスペースで対象から除外（利用者の操作）"}],
-        });
-      await waitJob(workspace, created.job_id);
-      return adopt(workspace, await readResult(created.revision_id, result.field, recipe));
+        }));
+      return adopt(workspace, await editOutcome(async () => {await waitJob(workspace, created.job_id); return readResult(created.revision_id, result.field, recipe);}));
     },
     async selectRevision(workspace: string, revision: string, field: string) {
       await assertSelection(workspace);
@@ -454,13 +454,12 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       if (operation === "merge" ? merged.length < 2 : polygon.length < 3 || (operation !== "add" && !region)) throw new Error("修正する領域と輪郭を指定してください。");
       await assertSelection(workspace);
       await client.post(`/v1/workspaces/${workspace}/current`, {revision_id: result.revision});
-      const created = await client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-edits`, {
+      const created = await sendEdit(() => client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-edits`, {
         field_id: result.field, region_set_id: recipe.region_set_id, operation,
         ids: operation === "add" ? [] : operation === "merge" ? merged : [region], polygon: operation === "merge" ? [] : polygon,
         expected_mask_revision_id: result.masks.metadata.mask_revision_id,
-      });
-      await waitJob(workspace, created.job_id);
-      return adopt(workspace, await readResult(created.revision_id, result.field, recipe));
+      }));
+      return adopt(workspace, await editOutcome(async () => {await waitJob(workspace, created.job_id); return readResult(created.revision_id, result.field, recipe);}));
     },
     async gfpGate(workspace: string, body: {gfp_channel_id: string; percentile: number; unit?: "nucleus" | "cell_roi"; method?: "negative_control" | "manual" | "batch_otsu"; threshold?: number; values?: "raw" | "corrected"; fields: Array<{field_id: string; revision_id: string; control: boolean}>}) {
       return client.post<GfpGateResult>(`/v1/workspaces/${workspace}/gfp-gate`, body);
