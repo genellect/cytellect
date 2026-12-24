@@ -407,13 +407,24 @@ source/caption retrieval and reproducibility ZIP. This remains synthetic numeric
 integration evidence, separate from the BBBC013 real-image field trial.
 
 
+## The three builds
+
+| Build | Command | Result | API it calls |
+|---|---|---|---|
+| Public site, Docker, `dev.py serve` | `pnpm build` | a Next.js server | `NEXT_PUBLIC_API_ORIGIN`, fixed at build time; without it, none: the public site with its demo |
+| PC edition | `pnpm --filter @cytellect/web build:local` (`CYTELLECT_WEB_MODE=local`) | static files in `apps/web/out` | `/v1` on the same loopback address |
+| Web service | `pnpm --filter @cytellect/web build:cloud` (`CYTELLECT_WEB_MODE=cloud`) | static files in `apps/web/out` | `/v1` on the same address |
+
+The file name of a page says which builds hold it (`pageExtensions` in `next.config.ts`): `page.tsx` all three,
+`page.site.tsx` the first two, `page.cloud.tsx` only the Web service. `robots.ts` and `sitemap.ts` keep their plain
+names: as `robots.site.ts` and `sitemap.site.ts` Next.js drops them from the public site.
+
 ## Packaged local browser workspace
 
 `pnpm --filter @cytellect/web build:local` builds a static browser bundle in
-`apps/web/out`. It sets `CYTELLECT_WEB_MODE=local`; the default build continues to
-produce the Vercel-compatible application. The local bundle uses relative `/v1`
-URLs and ignores `NEXT_PUBLIC_API_ORIGIN`. It refuses API requests when opened on
-a non-loopback hostname. No public page probes localhost or creates a local session.
+`apps/web/out`. It uses relative `/v1` URLs and ignores `NEXT_PUBLIC_API_ORIGIN`.
+It refuses API requests when opened on a non-loopback hostname. No public page
+probes localhost or creates a local session.
 
 The local API wrapper serves the static files and `/v1` on the same origin,
 normally `http://127.0.0.1:8765`. The browser reads `/v1/local/setup`, displays
@@ -473,3 +484,24 @@ had no horizontal overflow. Run this integration with `CYTELLECT_TEST_LOCAL=1`,
 `/workspace` and starting it give no 401 and no console error.
 Installer distribution is separate from this browser bundle; the public UI does
 not advertise a download until a concrete release artifact is available.
+
+## Web service build
+
+`build:cloud` exports the screens of the Web service only: the analysis screen, at `/` and `/workspace/`. The landing
+page, the demo, the planner, the download page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
+on the address that serves them and none of the PC edition's own routes (`/v1/local/*`); they show no PC account,
+update or connection notice, no demo and no download. A run is read once a second (the other builds: every half
+second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every crawler.
+
+The files hold no address, so one build serves every environment. Its version is `CYTELLECT_BUILD_ID`: the full commit
+(40 characters) that the API of the same release reports as `CYTELLECT_CODE_REVISION`, or `development` when it is not
+set. The version is Next.js's build id, `NEXT_PUBLIC_CYTELLECT_BUILD` in the screens, and `{"commit": "<version>"}` in
+`version.json`. Values that other builds take from the environment (`NEXT_PUBLIC_*`) are ignored.
+
+`apps/web/scripts/build-cloud.mjs` then reduces `out/` to a fixed list of names. It removes what `public/` holds for the
+public site (`showcase`, `marketing`, `lp-metrics.*`) and stops at a name on neither list
+(`cloud_export_unexpected: <name>`) or at a file over 25 MiB, the most Cloudflare Workers serve. To add a screen, write its
+`page.cloud.tsx` and put its folder in that list; for a new folder in `public/`, put it in one of the two lists.
+
+Screens of the Web service link to each other with a plain `<a>`, not `next/link`. A page that stays open while a new
+version is placed then loads the next screen whole, and does not look for the parts of its own version.

@@ -1,8 +1,10 @@
 import {isShowcaseNoticeCode, showcaseActive, showcaseNotices, showcaseTransport} from "./showcase";
 import {reportConnection} from "./local-connection";
 export const LOCAL_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "local";
-export const API = LOCAL_MODE ? "" : process.env.NEXT_PUBLIC_API_ORIGIN || (process.env.NODE_ENV === "development" ? "http://localhost:8000" : "");
-export const API_CONFIGURED = LOCAL_MODE || !!API;
+/** The Web service: a static export whose address also answers /v1 (docs/web.md). None of the PC edition's own routes exist there. */
+export const CLOUD_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "cloud";
+export const API = LOCAL_MODE || CLOUD_MODE ? "" : process.env.NEXT_PUBLIC_API_ORIGIN || (process.env.NODE_ENV === "development" ? "http://localhost:8000" : "");
+export const API_CONFIGURED = LOCAL_MODE || CLOUD_MODE || !!API;
 /** An analysis API on this computer (Docker Desktop, development): the owner's own installation. */
 export const LOOPBACK_API = (() => {try {return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(API).hostname);} catch {return false;}})();
 /** The public build without an analysis API hosts the serverless demo (/demo). */

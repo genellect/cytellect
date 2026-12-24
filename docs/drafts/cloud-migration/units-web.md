@@ -28,6 +28,7 @@
 - `web/app/page.cloud.tsx`（新規）：`WorkspaceScreen` を出す（W10 が解析の一覧に替える）。
 - `apps/web/scripts/build-cloud.mjs`、`build-cloud.test.mjs`（新規）、`apps/web/package.json` の `build:cloud`。
 - `web/lib/workspace/api-adapter.ts:155`、`web/components/workspace/review/ConnectedWorkspace.tsx:925`：下の表のとおり。
+- `web/lib/site.ts`（`SITE_URL`）、`web/lib/showcase/engine.ts`（デモの計算の部品を、書き出しに入れない）、`web/components/workspace/WorkspaceAccess.tsx`（左上のリンクを `<a>` にする）：1 行ずつ。
 - `.github/workflows/ci.yml` の `web`（`:278-281` の後）と `scripts/dev.py:106-109`：`build:cloud` と、その試験。`tests/test_dev_commands.py` が、両方が同じであることを確かめる。
 - `tests/test_ci_changes.py:28`、`:76`、`tests/test_related_tests.py:49`：新しいファイル名。`docs/web.md:403-411`：3 つ目の作り方の節。
 
@@ -53,9 +54,10 @@ env: { NEXT_PUBLIC_CYTELLECT_WEB_MODE: exported ? mode : "web", NEXT_PUBLIC_CYTE
 | `PUBLIC_SHOWCASE`、`WINDOWS_RELEASE_URL` | 偽、空 | デモと配布の案内は出ない |
 | `SITE_URL` | 空 | `robots.txt` はすべての巡回を断る |
 | `RUN_POLL_MS` | 1000 | 解析が動いている間だけ、1 秒ごとに状態を読む。ほかの作り方は 500 のまま |
+| `comparisonPollDelay` | 変えない | 比較の結果は、始めの 6 秒は 150 ミリ秒ごと、その後は 500 ミリ秒ごとに読む。待ち時間を短くするため。入口の 1 日の回数への影響は W24-1 で数える |
 | 左上の `cytellect` のリンク先 | `/` | ほかは `/workspace` のまま |
 
-`build-cloud.mjs` は、`CYTELLECT_WEB_MODE=cloud`、`NEXT_PUBLIC_API_ORIGIN=""` で `next build` を動かし、`out/` を次の一覧だけに減らす：`_next`、`fonts`、`samples`、`workspace`、`404`、`_not-found`、`index.html`、`404.html`、`index.txt`、`__next.*.txt`、`icon.svg`、`robots.txt`、`sitemap.xml`（W09-1 が `login` と `account` を足す）。`public/` から写る `showcase`、`marketing`、`lp-metrics.*` は消す。一覧にも消す側にもない名前があれば `cloud_export_unexpected: <名前>` で止める。25 MiB を超えるファイルがあれば止める。最後に `version.json`（`{"commit": "<CYTELLECT_BUILD_ID>"}`）を書く。`CYTELLECT_BUILD_ID` には、API の `CYTELLECT_CODE_REVISION` と同じ 40 桁のコミットを渡す（W16-2 が、API の版と比べる）。検証と本番は、1 回作った同じ `out/` を使う。
+`build-cloud.mjs` は、`CYTELLECT_WEB_MODE=cloud` で `next build` を動かし（ほかの作り方が環境から読む `NEXT_PUBLIC_*` は、すべて空にする。残った値が、どの環境でも使うファイルに焼き込まれないように）、`out/` を次の一覧だけに減らす：`_next`、`fonts`、`samples`、`workspace`、`404`、`_not-found`、`index.html`、`404.html`、`index.txt`、`__next.*.txt`、`icon.svg`、`robots.txt`、`sitemap.xml`（W09-1 が `login` と `account` を足す）。`public/` から写る `showcase`、`marketing`、`lp-metrics.*` は消す。一覧にも消す側にもない名前があれば `cloud_export_unexpected: <名前>` で止める。25 MiB を超えるファイルがあれば `cloud_export_too_large: <名前>` で止める。最後に `version.json`（`{"commit": "<CYTELLECT_BUILD_ID>"}`）を書く。`CYTELLECT_BUILD_ID` には、API の `CYTELLECT_CODE_REVISION` と同じ 40 桁のコミットを渡す（W16-2 が、API の版と比べる）。検証と本番は、1 回作った同じ `out/` を使う。
 
 **手順**
 1. 画面のファイルの名前を変え、`next.config.ts` に `pageExtensions` を足す。`pnpm build` と `pnpm --filter @cytellect/web build:local` の画面の一覧が、変える前と同じことを確かめる。
@@ -74,7 +76,7 @@ env: { NEXT_PUBLIC_CYTELLECT_WEB_MODE: exported ? mode : "web", NEXT_PUBLIC_CYTE
 **戻し方** RB-5。前のコミットの `out/` を置き直す。
 
 **注意**
-- `sitemap.ts` と `robots.ts` の名前は変えない。`sitemap.site.ts` にすると、公開サイトから `sitemap.xml` が消える（試作で確かめた）。
+- `sitemap.ts` と `robots.ts` の名前は変えない。`sitemap.site.ts`、`robots.site.ts` にすると、公開サイトから `sitemap.xml` と `robots.txt` が消える（作って確かめた）。
 - `build:local` は `finalize-local-export.mjs` で Windows のファイル名を直す。`cloud` は Linux で作るので使わない。
 - 画面どうしのリンクは、ふつうの `<a>` にする。新しい版が置かれた後も、前の版の部品を探しに行かない。
 

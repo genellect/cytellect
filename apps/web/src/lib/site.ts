@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
-import { LOCAL_MODE, LOOPBACK_API, PUBLIC_SHOWCASE } from "./api";
+import { CLOUD_MODE, LOCAL_MODE, LOOPBACK_API, PUBLIC_SHOWCASE } from "./api";
 
 /** Installations on the user's own computer: never offered to search engines. */
 export const OWN_COMPUTER = LOCAL_MODE || LOOPBACK_API;
 
 // The public origin for robots.txt, the sitemap and canonical links. CYTELLECT_SITE_URL overrides;
-// Vercel builds use the project's production domain. Only a bare https origin is accepted.
+// Vercel builds use the project's production domain. Only a bare https origin is accepted. The Web service
+// has none, whatever the build's environment holds: its screens need a sign-in.
 export function siteUrl(explicit: string | undefined, vercelProduction: string | undefined, ownComputer: boolean): string {
  if(ownComputer) return "";
  const value=explicit || (vercelProduction ? `https://${vercelProduction}` : "");
@@ -14,7 +15,7 @@ export function siteUrl(explicit: string | undefined, vercelProduction: string |
   return url.protocol==="https:" && !url.username && !url.password && url.pathname==="/" && !url.search && !url.hash ? url.origin : "";
  } catch { return ""; }
 }
-export const SITE_URL=siteUrl(process.env.CYTELLECT_SITE_URL,process.env.VERCEL_PROJECT_PRODUCTION_URL,OWN_COMPUTER);
+export const SITE_URL=CLOUD_MODE ? "" : siteUrl(process.env.CYTELLECT_SITE_URL,process.env.VERCEL_PROJECT_PRODUCTION_URL,OWN_COMPUTER);
 
 /** Questions and lab adoption go to the owner's existing contact form (a separate site and repository). */
 export const CONTACT_URL="https://yuto-matsui.com/contact/";

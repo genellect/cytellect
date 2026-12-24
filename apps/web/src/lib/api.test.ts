@@ -21,6 +21,38 @@ describe("private API transport",()=>{
  });
 });
 
+describe("the Web service build",()=>{
+ // Values left in the environment of the build change nothing: the same files serve every address.
+ const load=async()=>{
+  vi.resetModules();vi.stubEnv("NEXT_PUBLIC_CYTELLECT_WEB_MODE","cloud");vi.stubEnv("NEXT_PUBLIC_API_ORIGIN","https://api.example.test");
+  vi.stubEnv("CYTELLECT_SITE_URL","https://site.example.test");vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL","site.example.test");
+  vi.stubGlobal("window",{location:{hostname:"app.example.test"}});
+  return import("./api");
+ };
+ afterEach(()=>{vi.unstubAllEnvs();vi.resetModules();});
+ it("sends every request to /v1 on its own address, with the same credentials and CSRF header",async()=>{
+  const api=await load();
+  const fetch=vi.fn().mockImplementation(async()=>new Response(JSON.stringify([]),{status:200}));vi.stubGlobal("fetch",fetch);
+  await api.request("/v1/workspaces");await api.post("/v1/workspaces",{title:"t"});await api.fetchBlob("/v1/region-fields/f/preview");
+  expect(fetch.mock.calls.map(([path])=>path)).toEqual(["/v1/workspaces","/v1/workspaces","/v1/region-fields/f/preview"]);
+  expect(fetch.mock.calls[1][1].headers.get("X-Cytellect-Request")).toBe("1");
+  for(const [,options] of fetch.mock.calls)expect([options.credentials,options.cache]).toEqual(["include","no-store"]);
+ });
+ it("never opens a session of the PC edition when its own has ended",async()=>{
+  const api=await load(),connection=await import("./local-connection");
+  const fetch=vi.fn().mockResolvedValueOnce(new Response("[]",{status:200})).mockResolvedValueOnce(new Response(JSON.stringify({detail:"session_required"}),{status:401}));vi.stubGlobal("fetch",fetch);
+  await api.request("/v1/workspaces");
+  await expect(api.request("/v1/workspaces")).rejects.toMatchObject({code:"session_required",status:401});
+  expect(fetch).toHaveBeenCalledTimes(2);expect(connection.localConnection()).toBe("connected");
+ });
+ it("is no installation on a PC, offers neither the demo nor a download, and reads a run once a second",async()=>{
+  const api=await load(),site=await import("./site"),release=await import("./release"),adapter=await import("./workspace/api-adapter");
+  expect({cloud:api.CLOUD_MODE,local:api.LOCAL_MODE,loopback:api.LOOPBACK_API,ownComputer:site.OWN_COMPUTER,api:api.API,configured:api.API_CONFIGURED,
+   showcase:api.PUBLIC_SHOWCASE,download:release.WINDOWS_RELEASE_URL,site:site.SITE_URL,indexed:site.INDEXED_PATHS,poll:adapter.RUN_POLL_MS})
+   .toEqual({cloud:true,local:false,loopback:false,ownComputer:false,api:"",configured:true,showcase:false,download:"",site:"",indexed:[],poll:1000});
+ });
+});
+
 it("has a readable message for every proposal/discussion service failure (LP-04)",()=>{
  const source=(path:string)=>readFileSync(new URL(`../../../../${path}`,import.meta.url),"utf8");
  const proposals=source("services/api/src/cytellect_api/proposals.py");
