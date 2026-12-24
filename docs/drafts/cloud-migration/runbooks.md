@@ -1,6 +1,6 @@
 # クラウド移行：手順書
 
-環境の用意、鍵、公開、切り戻し、復元、費用の歯止め、事故の対応の手順。作業の仕様は[計画 §2](plan.md#2-文書の構成)の文書、名前と値は[契約](contracts.md)、試験の番号は[試験](tests.md)にある。
+環境の用意、鍵、公開、切り戻し、復元、費用の歯止め、事故の対応、最初の測定の手順。作業の仕様は[計画 §2](plan.md#2-文書の構成)の文書、名前と値は[契約](contracts.md)、試験の番号は[試験](tests.md)にある。
 
 ## 0. 読み方
 
@@ -905,3 +905,98 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
 **確かめ方** 結果と日付を、非公開の記録に 1 行ずつ書く。前の回から 2 割を超えて変わった数は、理由を書く。
 
 **戻し方** なし。
+
+## 18. クラウドの速さを測る
+
+**目的** 公開画像で、台の起動、解析、往復、保管先の速さを測り、台の数、仕事の渡し方、保管先、台を起こす時を、先に決めた規則で決める（手順 1-3。PF-07）。道具と規則は [M1-1](units-analysis.md#m1-1-最初の測定の道具cpu-の台往復保管先)。
+
+**担当** 許可と、鍵を使う操作はオーナー。準備と、結果のまとめはエージェント。
+
+**始める前に**
+- オーナーの許可がある（手順 0-2）。命令ごとに、下の 1 で出る秒数と、その日の公式の価格表で計算した額を示して、許可を得る。
+- `start`、`cpu`、`dispatch` は「検証環境を用意する」の D まで、`network` と `storage` は G まで済んでいる。
+- 測るコミットを取り出したフォルダーで動かす。変更が残っていると、`--once` のほかは始まらない。
+- この PC の時計が、自動で合っている。大きくずれていると、どの回も `call_expired` で失敗する。
+
+**手順**
+
+1. 使う秒数の上限を出す。通信はしない。続けて、結果の置き場所を、リポジトリの外に決める。
+
+   ```sh
+   python3 scripts/cloud_measure.py plan --once; python3 scripts/cloud_measure.py plan
+   M="uv run --with-requirements infra/modal-requirements.txt --with boto3 python scripts/cloud_measure.py"
+   RESULTS=$HOME/cytellect-measurement; mkdir -p "$RESULTS/all"
+   ```
+
+2. 1 台で 1 回だけ動かし、道具を確かめる。どちらも終了コードが 0 で、`cpu` の終わりに出る `compare` の命令が合格してから、次へ進む。
+
+   ```sh
+   $M start --once --limit-container-seconds <秒数> --output "$RESULTS/once"                                  # オーナーの許可が要る
+   $M cpu --once --limit-container-seconds <秒数> --output "$RESULTS/once" --cache "$RESULTS/images"          # オーナーの許可が要る
+   ```
+
+3. 全部の回を動かす。上限は命令ごとに数えるので、同時に動かさない。
+
+   ```sh
+   $M start --limit-container-seconds <秒数> --output "$RESULTS/all"                                          # オーナーの許可が要る
+   $M cpu --limit-container-seconds <秒数> --output "$RESULTS/all" --cache "$RESULTS/images"                  # オーナーの許可が要る
+   $M dispatch --limit-container-seconds <秒数> --output "$RESULTS/all"                                       # オーナーの許可が要る
+   CYTELLECT_APP_ORIGIN="$APP_ORIGIN" $M network --from container --limit-container-seconds <秒数> --output "$RESULTS/all"     # オーナーの許可が要る
+   ```
+
+4. 東京の Cloud Run から DB までを測る。イメージは、`scripts/cloud_measure.py` を入れた `cytellect-cloud-check`。次の関数は、ジョブを 1 回動かし、その 1 回の記録を手元に写す。
+
+   ```sh
+   read -rp "イメージ（…/cytellect-cloud-check@sha256:…）: " IMAGE
+   job() {   # job <値の入れ物> <命令> [引数…]
+     local secret=$1 kind=$2 name arguments result=0; shift 2
+     arguments=$(IFS=,; echo "python,scripts/cloud_measure.py,$kind,--from,cloud-run,--limit-container-seconds,600,--output,/tmp/cytellect/measure${*:+,$*}")
+     gcloud run jobs deploy cytellect-measure --region="$REGION" --image="$IMAGE" --service-account="$(account jobs)" --cpu=2 --memory=4Gi \
+       --set-secrets="CYTELLECT_SECRETS=$secret:latest" --set-env-vars="CYTELLECT_APP_ORIGIN=$APP_ORIGIN" \
+       --task-timeout=600 --max-retries=0 --args="$arguments" --execute-now --wait || result=$?
+     name=$(gcloud run jobs executions list --job=cytellect-measure --region="$REGION" --limit=1 --format='value(metadata.name)')
+     sleep 10
+     gcloud logging read "resource.type=cloud_run_job AND labels.\"run.googleapis.com/execution_name\"=$name AND jsonPayload.schema=\"cytellect-measurement/1\"" \
+       --limit=1000 --format=json | jq -c '.[].jsonPayload' >> "$RESULTS/all/$kind.jsonl"
+     return "$result"
+   }
+   job cytellect-api network                                                                                 # オーナーの許可が要る
+   ```
+
+5. 保管先を比べる。先に、Tigris の画面で、東京に置く保管先と、その中だけを読み書きできる鍵を作る（オーナーの許可が要る。画面の名前は、作る時に確かめる）。「検証環境を用意する」の 9 と同じ決まり（`labs/` の 14 日の削除の防止と、CORS）を付ける。付けられない決まりがあれば、そのまま進む。道具が、足りない機能として記録する。
+
+   ```sh
+   gcloud secrets versions access latest --secret=cytellect-api |
+     jq '{CYTELLECT_OBJECT_ENDPOINT, CYTELLECT_OBJECT_BUCKET, CYTELLECT_OBJECT_ACCESS_KEY_ID, CYTELLECT_OBJECT_SECRET_ACCESS_KEY}' > "$W/r2.json"
+   jq 'map_values("")' "$W/r2.json" > "$W/tigris.json"; "${EDITOR:-vi}" "$W/tigris.json"      # Tigris の 4 つの値を入れる
+   gcloud secrets create cytellect-measure --replication-policy=user-managed --locations="$REGION" --data-file="$W/tigris.json"
+   gcloud secrets add-iam-policy-binding cytellect-measure --member="serviceAccount:$(account jobs)" --role=roles/secretmanager.secretAccessor > /dev/null
+   storage() {   # storage <会社> <場所> <秒数>
+     CYTELLECT_APP_ORIGIN="$APP_ORIGIN" CYTELLECT_SECRETS=$(cat "$W/$1.json") \
+       $M storage --provider "$1" --from "$2" --limit-container-seconds "$3" --output "$RESULTS/all"
+   }
+   storage r2 pc 0; storage tigris pc 0                                                                       # オーナーの許可が要る
+   storage r2 container <秒数>; storage tigris container <秒数>                                                # オーナーの許可が要る
+   job cytellect-api storage --provider r2; job cytellect-measure storage --provider tigris                   # オーナーの許可が要る
+   ```
+
+   1 行目で `tigris lacks …` と出たら、R2 に決まる。残りの 2 行は動かさない。
+
+6. 決める。通信はしない。表を PR に書き、決まった値を、検証環境の変数（`CPU_CONTAINERS`、`DISPATCH_MODE`）と、表が名前を挙げた所に入れる。
+
+   ```sh
+   python3 scripts/cloud_measure.py decide "$RESULTS/all"
+   ```
+
+**確かめ方**
+- どの命令も、終わりの行（`Recorded … of … runs, … failed`）の、記録した回数と全部の回数が同じ。失敗があると終了コードは 1 になるが、記録はそのまま使う。使った秒数（`at most … container seconds used`）が、許可の範囲に収まる。
+- `cpu` が出した 6 つの `compare` が、すべて合格（EQ-02、EQ-03）。
+- `decide` の表に「決めない」がなく、終了コードが 0。K8 と K10 が入る前の測定では、台の数（検証と本番）、「全部」の秒数、台を起こす時の 4 行だけが「決めない」になり、終了コードは 1。
+- `uv run --with-requirements infra/modal-requirements.txt modal app list --env "$ENVIRONMENT"` に、動いている `cytellect-measure` がない。
+
+**戻し方** 動いている命令は、Ctrl+C で止める。アプリが残った時は、画面に出た `modal app stop …` の命令で止める。終わったら `gcloud run jobs delete cytellect-measure --region="$REGION"` と `gcloud secrets delete cytellect-measure`、選ばなかった保管先の鍵を消す。14 日の削除の防止を確かめた時の 1 つ（`labs/` の下、0.1 MB）が、両方の保管先に残る。15 日目に、選んだほうではその 1 つを、選ばなかったほうでは保管先ごと、画面で消す。
+
+**注意**
+- 失敗した回も、結果として数える。その回だけをやり直さない。道具か設定の誤りで失敗した時は、直してから、新しいフォルダーで、その命令の全部の回をやり直す。
+- `storage` は、会社と場所の組み合わせごとに 3.5 GB を送り、終わりに消す。Cloud Run からは、外へ送る量にも料金がかかる。額を示す時に、これも入れる。
+- 道具の記録は JSON の行なので、`gcloud beta run jobs executions logs read` では中身が出ない（文字の行だけを出す命令のため）。4 の関数のように `gcloud logging read` で読む。
