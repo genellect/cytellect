@@ -6,7 +6,7 @@
 
 画面を変える作業は、登録済みの公開画像で実際に表示して確かめる（`cytellect-screen-check`）。画面の文は、[UI の文言の決まり](../results-and-demo-story/requirements.md#e-ui-の文言uc)に従って決めてある。変える時は、PR に理由を書く。
 
-画面のフォントは、使う文字だけを入れてある。新しい文字が入る作業（W10-2 の「ミ」、W11-2 の「抜」、W13-2 の「ぱ」、W26 の「求」と「刷」など）では、`uv run --with brotli==1.2.1 python scripts/build_marketing_media.py --fonts-only` で作り直す（引数はファイルの先頭の説明にある）。足りない文字は `tests/test_web_font_subset.py` が見つける。
+画面のフォントは、使う文字だけを入れてある。新しい文字が入る作業（W10-2 の「ミ」、W11-2 の「抜」、W26 の「求」と「刷」など）では、`uv run --with brotli==1.2.1 python scripts/build_marketing_media.py --fonts-only` で作り直す（引数はファイルの先頭の説明にある）。足りない文字は `tests/test_web_font_subset.py` が見つける。
 
 ### W02 Web サービス用の画面の作り方
 
@@ -572,6 +572,10 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 - アカウントの画面：見出し「アカウント」。項目は「メールアドレス」「研究室」「役割」（`owner` は代表、`admin` は管理、`member` はメンバー）。検証環境では「環境：検証」「使える画像：登録済みの公開画像」を足す。見出し「AI への送信」の下に、いまの `AI_SCOPE` と `DISCUSSION_SCOPE`、選択「代表的な視野の縮小画像も送信（チャンネルごと、512 px 以下）」（いまの設定と同じ保存先）。ボタン「ログアウト」。
 - ログインの後の行き先 `next` は、この住所の道だけを受ける（`/` で始まり、`//` と `/\` で始まらず、空白を含まない）。`/login` で始まる値と、ほかの値は `/` にする。
 - 画面を開くたびに `me` を 1 回読む。Cookie の期限が延びるのは、この応答だけのため。
+- W09-2 が残した文を、`cloud` の時だけ替える：
+  - `web/lib/workspace/api-adapter.ts` の `waitJob` の「作業の保存期限を確認してください」（Web サービスに保存期限はない）：「処理が見つかりません。画面を再読み込みしてください。」
+  - AI へ送り直す時の「課金される場合があります」（`web/lib/api.ts` の 3 つ、`DiscussionPanel.tsx`、`ConnectedWorkspace.tsx` の「AIへの再送の確認」）：研究者に請求は届かないので、「今月の枠を使う場合があります」
+  - 「お問い合わせください」で終わる文：解析の画面でも、文の横に `CONTACT_URL` へのリンク「お問い合わせ」を出す
 - `scripts/cloud_stack.py` は、メールの代わりの受け口、`cloud` の API、`wrangler dev`（入口と中継サービス。中継サービスの D1 は手元のファイル）を動かし、`http://localhost:8970` を開けるようにする。鍵は起動のたびに作る。研究室 2 つと人 3 人を入れる。API は `Settings(…, runtime="cloud")` を直接作って動かす（K7 が必須にした値のうち、`https://` の住所と PostgreSQL は、手元では使わない）。DB は SQLite、保管先は K5-1 の `tests/fake_s3.py`（K5-1 がまだなら、保管先なしで作り、W14-2 で足す）。
 
 **手順** 1. `web-account.ts` と試験。2. 2 つの画面と `WorkspaceAccess`。3. `cloud_stack.py` を作り、実際の画面で通す。4. CI に足す。5. 画面の確認（`cytellect-screen-check`）。
@@ -595,11 +599,11 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 **目的** Web サービスの画面に、「この PC での解析は続けて使えます」のような、PC 版だけに当てはまる文を出さない。
 
-**いまの動き** 失敗の文は `web/lib/api.ts:115-440` の 1 つの表にあり、PC 版と、自分のサーバーの版の 2 通りしかない。PC、管理者、オーナー、招待、インストーラーなどを含む文が、この表に 34 ある。AI の状態の文は `web/components/workspace/AiSettings.tsx:46-62`、`:80-84`。
+**いまの動き** 失敗の文は `web/lib/api.ts:115-440` の 1 つの表にあり、PC 版と、自分のサーバーの版の 2 通りしかない。PC、管理者、オーナー、招待、インストーラーなどを含む文が、この表に 36 ある。AI の状態の文は `web/components/workspace/AiSettings.tsx:46-62`、`:80-84`。
 
-**変えるもの** `web/lib/cloud-messages.ts`（新規）、`web/lib/api.ts`（`errorCodeMessage`、`aiLimitMessage`、`errorMessage`）、`web/components/workspace/AiSettings.tsx`、`web/lib/workspace/use-workspace-runtime.ts`（工程に `waiting` があれば、進み具合にその文を出す）、`web/lib/cloud-messages.test.ts`（新規）。
+**変えるもの** `web/lib/cloud-messages.ts`（新規）、`web/lib/api.ts`（`errorCodeMessage`、`aiLimitMessage`、`errorMessage`）、`web/components/workspace/AiSettings.tsx`、`web/lib/workspace/run-progress.ts`（工程に `waiting` があれば、進み具合にその文を出す）、`web/lib/cloud-messages.test.ts`（新規）、`docs/web.md`。画面のフォント（「ぱ」が入る）。`scripts/ci_changes.py`、`tests/test_ci_changes.py`、`docs/ci.md`（契約だけを変える PR でも、この試験を動かす）。
 
-**仕様** `cloud` では、`errorCodeMessage` と `errorMessage` が、いまの表より先に `CLOUD_MESSAGES[code]` を見る。`ApiError` でない失敗は `api_unreachable` の文にする。文の置き場所は 2 つに分ける。PC 版でも起きる失敗は、いまの `web/lib/api.ts`。Web サービスだけの失敗は、`cloud-messages.ts`。[契約 §8.3](contracts.md#83-失敗のコード)の文のうち Web サービスだけのものと、後の作業が足すコードの文も、後者に入れる。
+**仕様** `cloud` では、`errorCodeMessage` と `errorMessage` が、いまの表より先に `CLOUD_MESSAGES[code]` を見る。`{日付}` を埋めて返す `cloudMessage(code, date)` を通して読む。`ApiError` でない失敗は `api_unreachable` の文にする。文の置き場所は 2 つに分ける。PC 版でも起きる失敗は、いまの `web/lib/api.ts`。Web サービスだけの失敗は、`cloud-messages.ts`。[契約 §8.3](contracts.md#83-失敗のコード)の文のうち Web サービスだけのものと、後の作業が足すコードの文も、後者に入れる。PC 版でも起きる `worker_interrupted`、`job_time_limit`、`region_exclusion_requires_ids_and_reason` は、いまの表に文がない。PC 版の表示を変えないように、ここでは `cloud-messages.ts` にだけ入れる。公開デモの案内（`showcase_*`）は、`cloud` の表から外す。`cloud-messages.ts` の表は、ほかの作り方では空になり、文は PC 版と公開サイトのファイルに入らない。
 
 | コード | 文 |
 |---|---|
@@ -611,18 +615,21 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 | `proposal_quota_exhausted`、`proposal_allowance_exhausted` | 今月の AI（解析提案・考察）の枠を使い切りました。再開日：{日付} |
 | `proposal_service_budget_exhausted` | 今月の AI（解析提案・考察）は、サービス全体の上限に達しました。再開日：{日付} |
 | `proposal_provider_context_length_exceeded` | AI への入力が長さの上限を超えました。指示を短くしてください。 |
-| `proposal_service_unauthorized`、`_misconfigured`、`_version_mismatch`、`_request_incompatible`、`proposal_provider_*` のうち上にないもの | AI のサービスに問題があります。続く場合は、お問い合わせください。 |
+| `proposal_service_unauthorized`、`_misconfigured`、`_version_mismatch`、`_request_incompatible`、`_unavailable`、`proposal_response_invalid`、`proposal_model_unavailable`、`proposal_provider_*` のうち上にないもの | AI のサービスに問題があります。続く場合は、お問い合わせください。 |
 | `cellpose_remote_failed`、`_output_invalid`、`_unreachable` | 核小体・細胞の検出に失敗しました。もう一度実行してください。 |
 | `cellpose_remote_disabled` | 核小体・細胞の検出：停止中 |
 | `upload_body_limit` | 送る内容が大きいため、受け付けられません。 |
 | 待っている工程の理由（`jobs.waiting`） | `budget`「待機中：サービス全体の今月の枠」、`paused`「待機中：点検」、`workers`「待機中：解析の計算機に接続できません。つながると、自動で始まります。」、`storage`「待機中：画像の保管先に接続できません。つながると、自動で始まります。」 |
 | `stored_file_damaged` | 保存した画像か結果を読めませんでした。お問い合わせください。 |
-| `cellpose_runtime_missing`、`cellpose_remote_url_invalid`、`_rejected`、`_version_mismatch`、`_revoked`、`_quota_exceeded`、`fiji_not_configured` | 検出を実行できませんでした。続く場合は、お問い合わせください。 |
+| `cellpose_runtime_missing`、`cellpose_model_missing`、`_identity_mismatch`、`_integrity_failed`、`cellpose_gpu_unavailable`、`cellpose_remote_url_invalid`、`_rejected`、`_version_mismatch`、`_revoked`、`_quota_exceeded`、`_auth_required`、`fiji_not_configured`、`fiji_temporary_path_invalid`、`_too_long` | 検出を実行できませんでした。続く場合は、お問い合わせください。 |
+| `japanese_font_not_installed`、`sans_serif_font_not_installed` | 図を作成できませんでした。続く場合は、お問い合わせください。 |
+| `figure_font_glyphs_unavailable` | 選択した書体では図中の一部の文字を表示できません。図の言語とラベルを確認してください。 |
 
-- 日付がない時は「再開日：来月 1 日」にする。
-- `aiStatusText` は `cloud` では 3 つだけ：使える「解析提案・考察：利用可」、使えない「AI（解析提案・考察）：停止中」、確かめられない「AI（解析提案・考察）：確認できません」。Docker とトークンファイルの説明、「利用状態を確認」「サービスの対応を確認」のボタンは出さない。
+- 日付がない時は「再開日：来月 1 日」にする。`lab_closing` の断りには日付がないので、「この研究室の利用は終わりました。見ることと書き出しができます。」にする（日付は W07-3 が足す）。
+- `aiStatusText` は `cloud` では 3 つだけ：使える「解析提案・考察：利用可」、使えない「AI（解析提案・考察）：停止中」、確かめられない「AI（解析提案・考察）：確認できません」。状態を読んでいる間は、何も出さない。Docker とトークンファイルの説明、「利用状態を確認」「サービスの対応を確認」のボタンは出さない。確かめられない時の「接続を確認」は残す。
+- 待っている工程の理由は、画面の上の行と、視野ごとの表示に出す。上の行では、動いている工程がなければ先頭に（例：「待機中：点検 · 核 · 0/18 視野」）、あれば最後に置く。検出の後に続ける操作を選んでいる間は、上の行はいまの「核の検出が終わりしだい…」のままで、理由は視野ごとの表示だけに出る。`waiting` がない工程と、文のない値の工程は、いまの表示のままにする。
 
-**試験** `web/lib/cloud-messages.test.ts`（`CYTELLECT_WEB_MODE` を `cloud` にして読み込む）：`messages` の全部のコードについて、出る文に「この PC」「このPC」「管理者」「オーナー」「Docker」「Windows」「招待」「インストーラー」「デスクトップ」「端末」「ローカル」が含まれない。`aiStatusText` の全部の状態も同じ。コマンド：`pnpm --filter @cytellect/web test`、`uv run pytest tests/test_web_font_subset.py`
+**試験** `web/lib/cloud-messages.test.ts`（`NEXT_PUBLIC_CYTELLECT_WEB_MODE` を `cloud` にして読み込む）：`messages`、`CLOUD_MESSAGES`、契約 §8.3 の表の全部のコードと、どの表にもないコードについて、出る文に「この PC」「このPC」「管理者」「オーナー」「Docker」「Windows」「招待」「インストーラー」「デスクトップ」「端末」「ローカル」と、導入した人だけができる操作の言葉（「セットアップ」「接続先」「フォント環境」など）が含まれない。契約の表のコードは、契約の文のとおりに出る。`aiStatusText` の全部の状態も同じ。待っている理由の 4 つの値と、値がない時、知らない値の時の表示。ほかの作り方では、どの文も変わらない。コマンド：`pnpm --filter @cytellect/web test`、`uv run pytest tests/test_web_font_subset.py`
 
 **完了の条件** 「PC で続けられます」という文が、Web サービスの画面に出ない。
 
@@ -957,7 +964,7 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 
 **いまの動き** 接続の知らせ（`web/components/workspace/review/ConnectionNotice.tsx`、`web/lib/local-connection.ts`）は PC 版だけで動く。ほかの版では、`web/lib/api.ts:50-53` が失敗を投げるだけで、画面に知らせが出ない。
 
-**変えるもの** `web/lib/api.ts`（`cloudExchange`）、`web/lib/cloud-connection.ts`、`cloud-connection.test.ts`（新規）、`ConnectionNotice.tsx`（中身を `local` と `cloud` で分ける）、`apps/web/cloud-tests/connection.spec.ts`（新規）。
+**変えるもの** `web/lib/api.ts`（`cloudExchange`）、`web/lib/cloud-connection.ts`、`cloud-connection.test.ts`（新規）、`ConnectionNotice.tsx`（中身を `local` と `cloud` で分ける）、`web/lib/workspace/use-workspace-runtime.ts`（`recoverRun`）、`web/lib/workspace/api-adapter.ts`（読む間隔）、`apps/web/cloud-tests/connection.spec.ts`（新規）。
 
 **仕様**
 - `cloud` の依頼は、`localExchange` と同じ場所で、答えから状態を決める。答えがない：`unreachable`。401 `session_required`：`session`。ほかの答え：`connected`。依頼した処理には、いまと同じ失敗を投げる。
@@ -971,10 +978,12 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 - 「ログイン」は、画面を移らずに、窓で `LoginForm`（W09-1）を開く。ログインが終わったら、いまの `onReconnected`（保存状態の読み直し）を呼ぶ。別の研究室の人が入った時は、`/` を開き直す（元の解析は 404 になるため）。
 - 切れている間も、画像を見る、拡大する、輪郭を描くことはできる。保存を押すと失敗し、描いた線は残る。
 - 解析は、切れている間も進む。つながったら、いまの追い方で続きを読む。画像の送信は、W14-2 のやり直しで続く。
+- 解析が待っている間に画面を開き直しても、操作できるようにする。いまの `recoverRun` は、解析が終わるまで `busy` のままなので、測定、画像の追加、AI への送信が無効で、中止のボタンも出ない。PC 版では数分で終わるが、Web サービスでは、枠（K6-2）や点検（K20-1）で何時間も待つことがある。`cloud` では、開き直した後も、実行を始めた時と同じように「実行を中止」を出し、保存した結果を見ることと書き出しを使えるようにする。
+- 動いている工程がなく、`waiting` の理由で止まっている間は、状態を読む間隔を 30 秒にする。ふだんの 1 秒（`RUN_POLL_MS`）のままだと、1 つのタブで 1 日 86,400 回になり、入口の無料の回数（W03-1 の「注意」）に近づく。
 
-**試験** `cloud-connection.test.ts`：答えと状態の対応。`connection.spec.ts`：RL-02 の一部。輪郭を 3 点まで描き、通信を切り、保存し、つなぎ直すと、同じ線のまま保存できる。Cookie を消してから保存し、その場でログインすると、同じ線のまま保存できる。コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/connection.spec.ts`
+**試験** `cloud-connection.test.ts`：答えと状態の対応。`connection.spec.ts`：RL-02 の一部。輪郭を 3 点まで描き、通信を切り、保存し、つなぎ直すと、同じ線のまま保存できる。Cookie を消してから保存し、その場でログインすると、同じ線のまま保存できる。すべての工程が枠で待っている解析を開き直し、中止できる。その間に状態を読む回数が、1 分に 3 回以下。コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/connection.spec.ts`
 
-**完了の条件** 通信とログインが切れても、描いた輪郭が失われない。
+**完了の条件** 通信とログインが切れても、描いた輪郭が失われない。待っている解析を、開き直した画面から中止できる。
 
 **戻し方** RB-5。
 
@@ -1127,7 +1136,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **目的** 研究室の枚数、容量、AI の使用量と、再開日を見せる。
 
-**変えるもの** `web/components/workspace/UsageSection.tsx`、`web/lib/usage.ts`、`usage.test.ts`（新規）、`WebAccountScreen.tsx`、`WorkspaceList.tsx`、`web/lib/cloud-messages.ts`（`lab_limit_reached` の文）、実行の進み具合の表示（`web/lib/workspace/use-workspace-runtime.ts` の `progress`）。
+**変えるもの** `web/components/workspace/UsageSection.tsx`、`web/lib/usage.ts`、`usage.test.ts`（新規）、`WebAccountScreen.tsx`、`WorkspaceList.tsx`、`web/lib/cloud-messages.ts`（`lab_limit_reached` の文）、実行の進み具合の表示（`web/lib/workspace/run-progress.ts`）。
 
 **仕様**
 - アカウントの画面の見出し「今月の使用量」に、`GET /v1/usage`（W12-1）と `GET /v1/auth/web/usage`（W07-2）の値を並べる。片方が読めなくても、もう片方は出す。
