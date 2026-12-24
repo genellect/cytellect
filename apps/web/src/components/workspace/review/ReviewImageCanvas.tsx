@@ -43,6 +43,8 @@ export interface ReviewImageCanvasProps {
   onEditingChange?: (active: boolean) => void;
   viewport?: ReviewImageViewport | null;
   onViewportChange?: (value: ReviewImageViewport | null) => void;
+  /** The empty width to the right of the image (CSS px): the controls stand there, off the image, where they fit (#347). */
+  margin?: number;
   backgroundPolygon?: Point[];
   backgroundEdit?: {requestId:string;onSave:(polygon:Point[])=>Promise<void>;onCancel:()=>void};
   /** Display-only colour merge of grayscale channel previews (screen blend); `src` stays the measured channel. */
@@ -150,7 +152,13 @@ function Icon({kind}: {kind: keyof typeof iconPaths}) {
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPaths[kind]}/></svg>;
 }
 
-export function ReviewImageCanvas({src, width, height, contours, selected, classification, colorBy, fills, legend, onSelect, label, showMasks = true, onOpen, className, style, editingKey, loading = false, outlineTone, editDisabled = false, onEdit, onDelete, onUndo, onRedo, canUndo = false, canRedo = false, onEditingChange, viewport: sharedViewport, onViewportChange, backgroundPolygon, backgroundEdit, layers, context, contextSelected, contextNames, onDeselect, active = true, initialZoom, initialFocus, values, anchors}: ReviewImageCanvasProps) {
+/** The width a column of controls takes beside an image, with its gap (CSS px). */
+const CONTROL_COLUMN = 44;
+/** The heights a column needs: the view's controls, every outline tool of a chosen region, and both in one. A lower image
+ * keeps them on it, so they never lie over the table under it. */
+const VIEW_COLUMN = 206, TOOL_COLUMN = 236, BOTH_IN_ONE = 440;
+
+export function ReviewImageCanvas({src, width, height, contours, selected, classification, colorBy, fills, legend, onSelect, label, showMasks = true, onOpen, className, style, editingKey, loading = false, outlineTone, editDisabled = false, onEdit, onDelete, onUndo, onRedo, canUndo = false, canRedo = false, onEditingChange, viewport: sharedViewport, onViewportChange, backgroundPolygon, backgroundEdit, layers, context, contextSelected, contextNames, onDeselect, active = true, initialZoom, initialFocus, values, anchors, margin = 0}: ReviewImageCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState<Size>({width: 0, height: 0});
   const [manual, setManual] = useState<{source: string; camera: Camera} | null>(null);
@@ -381,7 +389,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
     drag.current = null; setDragging(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
-  return <div className={[styles.frame, className].filter(Boolean).join(" ")} style={{aspectRatio: `${width} / ${height}`, ...style}} data-composite={layers?.length ? outlineTone ?? "marker" : undefined} data-color-by={colorBy && colorBy !== "outline" ? colorBy : undefined} data-review-frame="" aria-busy={loading || saving || (!ready && failedSource !== src)} onKeyDown={event => {
+  return <div className={[styles.frame, className].filter(Boolean).join(" ")} style={{aspectRatio: `${width} / ${height}`, ...style}} data-beside={margin >= CONTROL_COLUMN && available.height >= VIEW_COLUMN || undefined} data-composite={layers?.length ? outlineTone ?? "marker" : undefined} data-color-by={colorBy && colorBy !== "outline" ? colorBy : undefined} data-review-frame="" aria-busy={loading || saving || (!ready && failedSource !== src)} onKeyDown={event => {
     if (event.key === "Escape" && draft) {event.preventDefault(); cancelEdit(); return;}
     if (interactionBlocked || stale) return;
     if (draft) {
@@ -452,7 +460,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       {failedSource === src && <p className={styles.error} role="alert">画像を読み込めませんでした</p>}
       {(error || stale) && <p className={styles.error} role="alert">{stale ? "画像または領域が更新されました。描画を取り消してから再編集してください。" : error}</p>}
     </div>
-    <div ref={toolbarRef} className={styles.toolbar} role="toolbar" aria-label={`${label}の表示操作`}>
+    <div ref={toolbarRef} className={[styles.toolbar, margin >= CONTROL_COLUMN && available.height >= VIEW_COLUMN ? styles.beside : ""].join(" ")} role="toolbar" aria-label={`${label}の表示操作`}>
       <button type="button" title="縮小" aria-label="縮小" disabled={!measured || camera.scale <= whole.scale} onClick={() => changeZoom(1 / 1.5)}>−</button>
       <span className={styles.zoom}>{zoomLabel ?? "–"}</span>
       <button type="button" title="拡大" aria-label="拡大" disabled={!measured} onClick={() => changeZoom(1.5)}>＋</button>
@@ -466,7 +474,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
         aria-pressed={valuesShown} disabled={!showMasks || !!draft} onClick={() => setValuesEnabled(value => !value)}>値{omitted > 0 && <span className={styles.valueCount} data-value-count="">{valuePlacement.placed.length}/{valuePlacement.shown}</span>}</button>}
       {onOpen && <button type="button" title="この画像を大きく表示" aria-label="この画像を大きく表示" disabled={!!draft} onClick={onOpen}><Icon kind="open"/></button>}
     </div>
-    {(onEdit || onDelete || onUndo || onRedo || backgroundEdit) && <div ref={editToolbarRef} className={[styles.toolbar, styles.editToolbar].join(" ")} role="toolbar" aria-label={`${label}の領域編集`}>
+    {(onEdit || onDelete || onUndo || onRedo || backgroundEdit) && <div ref={editToolbarRef} className={[styles.toolbar, styles.editToolbar, draft ? "" : margin >= 2 * CONTROL_COLUMN && available.height >= TOOL_COLUMN ? styles.besideSecond : margin >= CONTROL_COLUMN && available.height >= BOTH_IN_ONE ? styles.besideBelow : ""].join(" ")} role="toolbar" aria-label={`${label}の領域編集`}>
       {draft ? <>
         <span className={styles.mode}>{stale ? "描画の取り消し" : draft.operation === "background" ? "背景を囲む" : draft.operation === "merge" ? `結合 · ${draft.merged.length} 領域` : draft.operation === "split" ? "切り離す部分を囲む" : draft.operation === "replace" ? "輪郭を再描画" : "領域を描画"}</span>
         {draft.operation !== "merge" && <button type="button" title="1点戻す" aria-label="1点戻す" disabled={blocked || !draft.polygon.length} onClick={() => setDraft({...draft, polygon: draft.polygon.slice(0, -1)})}><Icon kind="undo"/></button>}

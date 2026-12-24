@@ -16,3 +16,11 @@ table td.requested{color:#173f8a;font-weight:600}
 .cells th:first-child,.cells td:first-child{position:sticky;left:0;z-index:1;background:#fff;min-width:2.6em;width:2.6em}
 .cells th.requested,.cells td.requested{position:sticky;left:2.6em;z-index:1;background:#fff;box-shadow:2px 0 0 #e8ebef}
 .cells th.requested{background:#eef4ff}
+/* A header takes two lines where the columns do not fit, so more of them do (#347); each part stays whole. The two lines are
+   set close, so the table keeps the rows it showed under one (N-08). */
+.cells.cells.cells thead th{white-space:normal;padding-block:2px;font-size:13px;line-height:14px;vertical-align:bottom}.cells thead th span{white-space:nowrap}
+/* The unit, the denominator or the correction reads after the name it belongs to. */
+.cells thead th .qualifier{color:#626b78;font-weight:400}
+.cells.cells .state{text-align:left}
+/* With a nucleolar measure asked for, six nucleolar columns stand before the state: set closer, so its note is not cut (#347). */
+.cells.cells.nucleolarFirst :is(th,td){padding-inline:5px}

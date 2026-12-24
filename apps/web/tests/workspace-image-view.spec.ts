@@ -239,6 +239,40 @@ test("side by side, each pane offers the outline tools of one field",async({page
   expect(fixture.unexpected).toEqual([]);
 });
 
+// Nothing lies over the images side by side, and a header's two lines keep its whole name (#347).
+for(const [width,height] of [[1366,768],[1440,900],[1920,1080]] as const)test(`the controls stand beside the images at ${width} px`,async({page,context})=>{
+  const fixture=await imageWorkspace(context,page,{pair:true});await page.setViewportSize({width,height});
+  await page.goto("/workspace?id=w");
+  for(const name of ["対照（対照）","処理"]){
+    const pane=page.getByRole("region",{name,exact:true}),view=pane.getByLabel(/の画像操作$/),bars=pane.getByRole("toolbar");
+    await expect(bars).toHaveCount(2);await expect(pane.getByRole("button",{name:"領域を描画",exact:true})).toBeVisible();
+    const right=async(locator:Locator)=>{const box=(await locator.boundingBox())!;return box.x+box.width;};
+    for(const bar of await bars.all()){expect((await bar.boundingBox())!.x).toBeGreaterThanOrEqual(await right(view));expect(await right(bar)).toBeLessThanOrEqual(await right(pane));}
+    // Choosing a region adds the tools of its outline to the same column, inside the pane's image row.
+    await pane.getByRole("region",{name:/の測定値$/}).locator("tbody button").first().click();
+    await expect(pane.getByRole("button",{name:"選択領域を削除",exact:true})).toBeVisible();
+    const tools=(await bars.last().boundingBox())!,image=(await view.boundingBox())!;expect(tools.y+tools.height).toBeLessThanOrEqual(image.y+image.height+1);
+    const first=(await bars.first().boundingBox())!;expect(tools.x>=first.x+first.width||tools.y>=first.y+first.height).toBe(true);
+  }
+  // Off the image the controls are quiet; drawing brings the outline tools back onto it, on their dark ground.
+  const pane=page.getByRole("region",{name:"処理",exact:true}),tools=pane.getByRole("toolbar",{name:/の領域編集$/}),view=pane.getByRole("toolbar",{name:/の表示操作$/});
+  const ground=(bar:Locator)=>bar.evaluate(node=>getComputedStyle(node).backgroundColor);
+  expect(await ground(tools)).toBe("rgba(0, 0, 0, 0)");expect(await ground(view)).toBe("rgba(0, 0, 0, 0)");
+  await pane.getByRole("button",{name:"領域を描画",exact:true}).click();
+  await expect(tools.getByRole("button",{name:"描画の取り消し",exact:true})).toBeVisible();expect(await ground(tools)).toBe("rgba(36, 39, 43, 0.937)");
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test("on a low window no control lies over the table, and a phone's strip keeps its thumbnails alone",async({page,context})=>{
+  await imageWorkspace(context,page,{pair:true});await page.setViewportSize({width:1272,height:554});
+  await page.goto("/workspace?id=w");
+  const pane=page.getByRole("region",{name:"対照（対照）",exact:true}),table=pane.getByRole("region",{name:/の測定値$/});
+  await table.locator("tbody button").first().click();await expect(pane.getByRole("button",{name:"選択領域を削除",exact:true})).toBeVisible();
+  const area=(await table.boundingBox())!;
+  for(const bar of await pane.getByRole("toolbar").all()){const box=(await bar.boundingBox())!;expect(box.y+box.height<=area.y+1||box.x+box.width<=area.x+1).toBe(true);}
+  await page.setViewportSize({width:390,height:844});await expect(page.locator("[class*=fieldCard] img").first()).toBeVisible();await expect(page.locator("[class*=fieldName]").first()).toBeHidden();
+});
+
 test("a drop of image files adds them as the 画像 button does",async({page,context})=>{
   const fixture=await imageWorkspace(context,page);
   await page.goto("/workspace?id=w");
