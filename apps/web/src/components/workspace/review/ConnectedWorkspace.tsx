@@ -45,7 +45,7 @@ import {ImageFacts} from "./ImageFacts";
 import {NuclearPicker} from "./NuclearPicker";
 import {automaticSetup,placedByFolders,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
 import type {AcquisitionOverview} from "@/lib/workspace/acquisition";
-import {INCOMPLETE_NOTE,blockedSend,fitComposer,heldSend,opensWorkspace,sendsText} from "./composer";
+import {INCOMPLETE_NOTE,blockedSend,fitComposer,heldSend,leftToAdd,opensWorkspace,sendsText} from "./composer";
 import {shortFieldNames} from "@/lib/workspace/field-names";
 import {enclosedRegions,enclosingOutline,outerRings} from "@/lib/workspace/context-pick";
 import {EmptyStart} from "./EmptyStart";
@@ -471,12 +471,12 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     if(!explicitMetric.current&&openedMetric.current&&metric===openedMetric.current&&metricTarget(metric,target)!==target){setMetric("mean");openedMetric.current=null;}
     await act(()=>replacingQueuedPreview(()=>r.run(runTarget,range==="selected"?field?.id:undefined)));}
   function showSettings(){if(ai)setMode("image");dispatchPanel("settings");}
-  async function send(){if(instruction.trim())await sendInstruction(instruction);}
+  async function send(){if(!instruction.trim())return;setHeld(null);await sendInstruction(instruction);}
   // Enter while the text cannot be sent (#347): said beside the input, and sent once when the opening or the adding of images
   // ends. Writing on takes it back. `forImages`: it waited for images, so images left out keep it from being sent.
   const [held,setHeld]=useState<{text:string;wait:boolean;note:string;forImages?:boolean}|null>(null);
   const addedAll=useRef(true);
-  function pressEnter(){if(canSend){setHeld(null);void send();return;}
+  function pressEnter(){if(canSend){void send();return;}
     if(instruction.trim()&&aiAccess.available&&!(held?.wait&&held.text===instruction))setHeld({text:instruction,forImages:adding,...blockedSend({adding,opening:isOpening(),editing,answering:!!sending})});}
   // Read from the runtime itself: an effect of the same moment may have started the next step.
   function isOpening(){const live=r.getSnapshot();return opensWorkspace(live.operation)||setupWaits&&!live.busy&&!researcherBusy;}
@@ -762,7 +762,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const targetLabel=(value:IntakeTarget)=>{const run=experiment?.runs?.find(item=>item.id===value.run_id)?.label,group=experiment?.groups.find(item=>item.id===value.group_id)?.label;return run&&group?`追加先：${group} · ${run}`:"追加先：実験デザインに該当なし";};
   // 追加: the listed fields register together per run and group (so another stain chosen later joins its field), copies
   // kept as separate acquisitions register on their own, and unreadable files become rows with their reason (W1).
-  const addListed=(askAi:boolean)=>{setCancelled(false);addedAll.current=false;setAdding(true);void act(async()=>{
+  const addListed=(askAi:boolean)=>{setCancelled(false);addedAll.current=false;setHeld(value=>value?.note===INCOMPLETE_NOTE?null:value);setAdding(true);void act(async()=>{
     // A field with two files for one channel waits in the list until the researcher keeps one; the others are added.
     const held=new Set(listedFields(intakeItems).filter(value=>value.conflicts.length).flatMap(value=>value.items.map(item=>item.id)));
     const refused=intakeItems.filter(item=>item.state==="読み取れない"&&item.file);
@@ -795,11 +795,11 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
         done.push(...refused.map(item=>item.id));
         // At the record's limit the rest has no row: it is listed with that reason, never counted as recorded.
         total.rejected.push(...refused.map((item,index)=>index<saved?{entry:"recorded",names:[item.name],code:item.code??"unsupported_or_invalid_region_image",stage:"inspect" as const}:{entry:null,names:[item.name],code:"ledger_full",stage:"inspect" as const}));
+        addedAll.current=!!total.registered.length&&!total.rejected.length&&!total.held.length;
       }
     }finally{
       intakeList.clear(done);
       r.reportIntake(total);
-      addedAll.current=!!total.registered.length&&!total.stopped&&!total.rejected.length&&!total.held.length&&!held.size;
       // With a field registered, the image is what shows next; what was not registered waits behind 「取込 n件」 and
       // never stands between the researcher and the images that were read (#284: no clean-up before starting). Files
       // chosen meanwhile, ready to be added, keep the list open.
@@ -883,12 +883,13 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
       if(error instanceof Error&&error.message==="現在の処理が終わるまでお待ちください。")setSetupTried("");});});
   useEffect(()=>{if(setupWaits&&!r.busy&&!r.loading&&!researcherBusy)saveSetup();},[setupWaits,r.busy,r.loading,researcherBusy]);
   // The groups and stains the opening proposes are saved before the message goes, which reads them.
+  const leftOut=leftToAdd(intakeItems)+r.intakeRows.length+(r.intake?r.intake.held.length+r.intake.rejected.filter(item=>!item.entry).length:0);
   const settleHeld=useEffectEvent(()=>{if(!held)return;const same=held.text===instruction;
-    if(!held.wait){if(canSend&&held.note!==INCOMPLETE_NOTE||!same)setHeld(null);return;}
-    const next=heldSend({same,failed:!!r.error||!!localError,available:aiAccess.available,adding,incomplete:held.forImages&&!addedAll.current,opening:isOpening(),free:canSend&&(!r.getSnapshot().busy||r.detecting)});
+    if(!held.wait){if(!same||(held.note===INCOMPLETE_NOTE?!leftOut:canSend))setHeld(null);return;}
+    const next=heldSend({same,failed:!!r.error||!!localError,available:aiAccess.available,adding,incomplete:held.forImages&&(!addedAll.current||leftToAdd(intakeList.getSnapshot().items)>0),opening:isOpening(),free:canSend&&(!r.getSnapshot().busy||r.detecting)});
     if(next==="keep")return;
     setHeld(next==="incomplete"?{text:held.text,wait:false,note:INCOMPLETE_NOTE}:next==="explain"?{text:held.text,...blockedSend({opening:false,editing,answering:!!sending})}:null);if(next==="send")void send();});
-  useEffect(()=>{settleHeld();},[held,instruction,canSend,setupWaits,researcherBusy,r.operation,r.busy,r.error,localError,aiAccess.available]);
+  useEffect(()=>{settleHeld();},[held,instruction,canSend,adding,leftOut,setupWaits,researcherBusy,r.operation,r.busy,r.error,localError,aiAccess.available]);
   useEffect(()=>{
     if(demo||!detectable.length||r.busy||r.loading||savingStains||setupWaits||researcherBusy||!data?.workspaceId)return;
     const ids=detectable;setDetectQueue(previous=>previous.filter(id=>!ids.includes(id)));

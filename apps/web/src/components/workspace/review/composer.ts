@@ -28,12 +28,19 @@ export function opensWorkspace(operation: string): boolean {
  * researcher's to send. */
 export const INCOMPLETE_NOTE = "追加していない画像があります。このまま送るなら、もう一度 Enter";
 
+/** The images in the list of chosen files that are still to be added (a mask candidate or a file of another kind is none). */
+export function leftToAdd(items: readonly {state: string}[]): number {
+  return items.filter(item => ["読み込み中", "追加待ち", "読み取れない", "再選択"].includes(item.state)).length;
+}
+
 /** What becomes of a text that waits (#347). It never outlives the opening or the adding: once that ends it is sent, or it
  * only says why not. `incomplete`: the adding it waited for left images out. */
 export function heldSend(state: {same: boolean; failed: boolean; available: boolean; opening: boolean; free: boolean; adding?: boolean; incomplete?: boolean}): "keep" | "drop" | "send" | "explain" | "incomplete" {
-  if (!state.same || state.failed || !state.available) return "drop";
+  if (!state.same || !state.available) return "drop";
+  // A stopped or interrupted adding reports its error on the way: what it left out is said once it has ended.
   if (state.adding) return "keep";
   if (state.incomplete) return "incomplete";
+  if (state.failed) return "drop";
   return state.opening ? "keep" : state.free ? "send" : "explain";
 }
 

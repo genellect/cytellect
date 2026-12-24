@@ -336,6 +336,28 @@ for(const incomplete of [false,true])test(`Enter while images are being added ${
   await expect(status.filter({hasText:/画像の追加が終わりしだい|追加していない画像/})).toHaveCount(0);
 });
 
+test("a request held for the images is not sent while a file chosen meanwhile waits, and its note goes with that file (#317)",async({page,context})=>{
+  await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const proposals:string[]=[];
+  page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);});
+  let register:()=>void=()=>undefined;const registered=new Promise<void>(resolve=>{register=resolve;});
+  await page.route("**/v1/workspaces/w/region-fields",async route=>{if(route.request().method()==="POST")await registered;await route.fallback();});
+  await page.goto("/workspace?id=w");await expect(page.locator("[class*=fieldCard]")).toHaveCount(2);
+  const tiff=(name:string,byte:number)=>({name,mimeType:"image/tiff",buffer:Buffer.from([1,2,byte])});
+  await page.getByTestId("file-input").setInputFiles([tiff("B01_c1.tif",3),tiff("B01_c2.tif",4)]);
+  const list=page.getByRole("region",{name:"取り込みの一覧"}),status=page.getByRole("status");
+  await list.getByRole("button",{name:"追加",exact:true}).click();
+  const box=page.getByLabel("AIへの指示",{exact:true}),missing=status.filter({hasText:"追加していない画像があります"});
+  await box.fill("核小体の面積を比べたい");await box.press("Enter");
+  await expect(status.filter({hasText:"画像の追加が終わりしだい送ります"})).toBeVisible();
+  await page.getByTestId("file-input").setInputFiles([tiff("C01_c1.tif",6)]);await expect(list.getByRole("status").first()).toContainText("受け取り：3");
+  register();
+  await expect(missing).toBeVisible();await page.waitForTimeout(800);expect(proposals).toEqual([]);
+  // The left-out image is taken off the list: nothing is missing any more, and nothing was sent by itself.
+  await list.getByRole("button",{name:/取り消し/}).last().click();
+  await expect(missing).toHaveCount(0);expect(proposals).toEqual([]);await expect(box).toHaveValue("核小体の面積を比べたい");
+});
+
 test("while the added images are being detected, the confirmation before the first request can be cancelled or sent (#347)",async({page,context})=>{
   await imageWorkspace(context,page);
   const proposals:string[]=[];
