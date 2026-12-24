@@ -69,21 +69,25 @@ def _check_pages(path: Path) -> None:
 def open_tiff(path: Path) -> Iterator[tifffile.TiffFile]:
     """A TIFF with a known, limited number of pages. References to other files are never followed."""
     _check_pages(Path(path))
-    # For a file that calls itself ScanImage's, the library would make up pages to the end of the file.
-    with tifffile.TiffFile(path, _multifile=False, is_scanimage=False) as tif:
+    # In a file that calls itself one of these, the library would change its pages after it has read them, or make up more.
+    with tifffile.TiffFile(path, _multifile=False, is_lsm=False, is_ndpi=False, is_scanimage=False) as tif:
         len(tif.pages)  # only a question about all pages makes the library end a chain at a page that names itself
         yield tif
 
 
-def check_planes(series: tifffile.TiffPageSeries) -> None:
-    """Refuse, before its pixels are read, what the library would return without pixels of the file behind it, or would
-    unpack to far more than the image."""
+def read_pixels(series: tifffile.TiffPageSeries) -> np.ndarray:
+    """The pixels of a series. What the library would return without pixels of the file behind it, or would unpack to far
+    more than the image, is refused first."""
     page = series.keyframe
     if page.samplesperpixel > 1 and page.planarconfig not in (1, 2):
         raise ValueError("invalid_planes")  # neither together nor apart: it fills one plane and leaves the others as they were
     if page.is_tiled and (max(page.tilelength, page.tilewidth) > MAX_SIDE or page.tiledepth > 1
                           or math.prod(page.chunked) > MAX_TILES * max(page.samplesperpixel, 1)):
         raise ValueError("invalid_tiles")
+    # One page in one piece is read whole or not at all. Of strips, tiles or several pages the library makes an array of its
+    # own, and leaves in it what the memory held before wherever it reads nothing.
+    whole = len(series.pages) == 1 and page.is_contiguous
+    return series.asarray(out=None if whole else np.zeros(series.shape, series.dtype))
 
 
 def _validate_ome_planes(tif, root, *, max_channels=3):
@@ -195,8 +199,7 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
         if legacy and axes in ("YXS", "SYX") and dims["S"] in (3, 4) and series.dtype == np.uint8:
             if channel_indices is not None:
                 raise ValueError("rgb_channel_mapping_unsupported")
-            check_planes(series)
-            return np.take(series.asarray(), [0, 1, 2], axis=axes.index("S")).max(axis=axes.index("S"))
+            return np.take(read_pixels(series), [0, 1, 2], axis=axes.index("S")).max(axis=axes.index("S"))
         if any(axis not in "TCZYX" for axis in axes):
             raise ValueError("grayscale_axes_required")
         if channel_indices is not None:
@@ -218,8 +221,7 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
                     or any(page is None or page.offset != tif.pages[ome_mapping[i]].offset
                            for i, page in enumerate(resolved))):
                 raise ValueError("ome_plane_coverage_invalid")
-        check_planes(series)
-        array = series.asarray()
+        array = read_pixels(series)
         for axis in "TZ":
             if axis in axes:
                 index = axes.index(axis)

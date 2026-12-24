@@ -276,7 +276,7 @@ class Tiff {
     const {width, height, samples, planar} = page, color = page.photometric === 2 || samples > 1;
     page.shape = !color ? [height, width] : planar === 1 ? [height, width, samples] : [samples, height, width];
     page.axes = !color ? "YX" : planar === 1 ? "YXS" : "SYX";
-    // Registration refuses these before it reads a pixel (`check_planes`).
+    // Registration refuses these before it reads a pixel (`read_pixels`).
     if (samples > 1 && planar !== 1 && planar !== 2) throw new NotJudged("samples neither together nor apart");
     if (product(page.tile) && (Math.max(...page.tile) > MAX_SIDE || Math.ceil(height / page.tile[0]) * Math.ceil(width / page.tile[1]) > MAX_TILES)) throw new NotJudged("odd tiles");
     const extra = tags.has(338) ? await this.numbers(tags.get(338)!) : [];

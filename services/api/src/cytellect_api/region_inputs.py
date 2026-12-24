@@ -2,7 +2,7 @@
 
 import numpy as np
 import tifffile
-from cytellect_analysis.images import check_planes, open_tiff, read_tiff
+from cytellect_analysis.images import open_tiff, read_pixels, read_tiff
 from cytellect_analysis.masks import validate_label_array
 
 GENERIC_IMAGE_CODE = "unsupported_or_invalid_region_image"
@@ -59,7 +59,6 @@ def read_label_tiff(path, shape):
                 or any(offset <= 0 or size <= 0 or offset + size > tif.filehandle.size
                        for offset, size in zip(page.dataoffsets, page.databytecounts, strict=True))):
             raise ValueError("label_plane_incomplete")
-        check_planes(series)
-        labels = series.asarray()
+        labels = read_pixels(series)
     validate_label_array(labels)
     return labels.astype(np.uint32, copy=False)

@@ -619,7 +619,7 @@ def test_a_file_the_browser_cannot_tell_is_left_to_registration(judge):
 
 
 def test_planes_and_tiles_that_are_no_image_are_refused_by_registration(judge):
-    """Refused before a pixel is read (`check_planes` in cytellect_analysis/images.py). The browser leaves them to it."""
+    """Refused before a pixel is read (`read_pixels` in cytellect_analysis/images.py). The browser leaves them to it."""
     def grid(side, size):
         return tiff(Page(strips=[], tags={256: long(size), 257: long(size), 273: None, 278: None, 279: None,
                                           322: long(side), 323: long(side), 324: long(0), 325: long(0)}))

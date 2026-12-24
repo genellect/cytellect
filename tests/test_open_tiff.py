@@ -2,13 +2,14 @@
 import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis import images
-from cytellect_analysis.images import open_tiff, read_tiff
+from cytellect_analysis.images import open_tiff, read_pixels, read_tiff
 
 PIXELS = bytes(range(64))
 
@@ -22,7 +23,7 @@ def tiff(pages, links, data=b"", order="<", big=False):
     for tags, link in zip(pages, links, strict=True):
         out += struct.pack(order + count_form, len(tags))
         for code, kind, count, value in sorted(tags):
-            value = starts[-1] + value if code in (273, 324) else value  # counted from the end of the last page
+            value = starts[-1] + value if code in (270, 273, 324, 34412) else value  # counted from the end of the last page
             field = struct.pack(order + ("H" if kind == 3 and count == 1 else link_form), value)
             out += struct.pack(order + tag_form, code, kind, count) + field.ljust(8 if big else 4, b"\0")
         out += struct.pack(order + link_form, 0 if link is None else starts[link])
@@ -71,13 +72,45 @@ def test_the_pages_nested_in_a_page_count_too(tmp_path):
 def test_values_shared_by_many_pages_are_not_loaded_again_and_again(tmp_path):
     path = tmp_path / "texts.tif"
     for pages, refused in ((3, False), (300, True)):
-        path.write_bytes(tiff([[*page(), (270, 2, 60_000, 8)]] * pages, [*range(1, pages), None], PIXELS + bytes(60_000)))
+        path.write_bytes(tiff([[*page(), (270, 2, 60_000, 64)]] * pages, [*range(1, pages), None], PIXELS + bytes(60_000)))
         if refused:
             with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
                 pass
         else:
             with open_tiff(path) as tif:
                 assert len(tif.pages) == pages
+
+
+def test_no_pixel_is_what_the_memory_held_before(tmp_path, monkeypatch):
+    """In a file that calls itself a slide scanner's, the library takes 32 samples stored apart for one, and leaves the rows
+    it has no data for as the memory was. Such a file is read as any other, into an array that starts with zeros."""
+    path, row, text = tmp_path / "slide.tif", zlib.compress(np.full(64, 7, "<u2").tobytes()), b'{"shape": [32, 1, 64]}\0'
+    path.write_bytes(tiff([[(256, 3, 1, 64), (257, 3, 1, 1), (258, 3, 1, 16), (259, 3, 1, 8), (262, 3, 1, 1), (270, 2, len(text), len(row)),
+                            (271, 2, 1, 0), (273, 4, 1, 0), (277, 3, 1, 32), (278, 3, 1, 1), (279, 4, 1, len(row)), (284, 3, 1, 2),
+                            (65420, 4, 1, 1), (65441, 4, 1, 7)]], [None], row + text))
+    empty = np.empty
+
+    def used(*args, **options):
+        array = empty(*args, **options)
+        array.fill(0xABCD if array.dtype == np.uint16 else 0)
+        return array
+    monkeypatch.setattr(np, "empty", used)
+    with open_tiff(path) as ours, tifffile.TiffFile(path, _multifile=False) as theirs:
+        assert ours.pages[0].samplesperpixel == 32 and theirs.pages[0].samplesperpixel == 1
+        assert (theirs.series[0].asarray() == 0xABCD).any()
+        assert set(np.unique(read_pixels(theirs.series[0]))) == {0, 7}
+    with pytest.raises(ValueError, match="grayscale_axes_required"):
+        read_tiff(path)
+
+
+@pytest.mark.parametrize(("maker", "tags"), [("lsm", [(34412, 1, 600, 64)]), ("ndpi", [(271, 2, 1, 0), (65420, 4, 1, 1)]),
+                                             ("scanimage", [(305, 2, 4, int.from_bytes(b"SI.\0", "little"))])])
+def test_a_file_that_names_a_maker_is_read_as_any_other(maker, tags, tmp_path):
+    path = tmp_path / "maker.tif"
+    path.write_bytes(tiff([[*page(), *tags]], [None], PIXELS + bytes(600)))
+    with open_tiff(path) as tif:
+        assert getattr(tif.pages[0], f"is_{maker}") and not getattr(tif, f"is_{maker}")
+    assert np.array_equal(read_tiff(path), np.arange(64, dtype=np.uint8).reshape(8, 8))
 
 
 def test_no_page_is_made_up(tmp_path):
