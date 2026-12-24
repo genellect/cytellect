@@ -294,6 +294,12 @@ its 256 MiB file limit, refuses demo installations and applies
 to a fresh folder under the private `tmp` directory under a fixed name, which is
 removed before the answer, whatever the outcome. The file name is not read.
 
+The Web service does not use this route: its screens give the same answer in the browser, before anything is sent
+([Web service build](web.md#web-service-build)). `apps/web/src/lib/workspace/tiff-header.ts` follows the functions
+above and what they use of the tifffile library. A pull request that changes their rules or the version of tifffile
+changes that file too; `tests/test_browser_intake.py` compares both answers and fails in CI where they differ. It runs
+in Node.js with jsdom: what only a browser's own XML parser or decompression does differently, it does not see.
+
 ### Evidence boundaries
 
 The 2026-10-04 area source checkpoint passed 150 focused tests across

@@ -51,6 +51,13 @@ def test_the_web_container_context_check_runs_when_the_container_or_the_check_ch
     assert areas_for("scripts/check_web_container_context.py") == ALL
 
 
+def test_the_comparison_with_the_browsers_judgement_runs_when_either_side_or_the_test_changes():
+    # Only the web job runs tests/test_browser_intake.py: the Python jobs have no Node.js packages and skip it.
+    for path in ["tests/test_browser_intake.py", "services/api/src/cytellect_api/region_inputs.py",
+                 "packages/analysis/src/cytellect_analysis/images.py", "apps/web/src/lib/workspace/tiff-header.ts", "uv.lock"]:
+        assert "web" in areas_for(path), path
+
+
 def test_landing_page_changes_select_only_the_landing_page_checks():
     for path in ["apps/web/src/components/PublicLanding.tsx", "apps/web/src/components/LandingFeatures.tsx",
                  "apps/web/src/components/HeroFilm.tsx", "apps/web/src/components/optical-landing.module.css",

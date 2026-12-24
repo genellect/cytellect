@@ -29,7 +29,7 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `python-checks` | lint と型、公開ツリーと文書、待機期間の例外の照合、依存の監査 | 常に（lint・型・依存の監査は Python に関わる変更のとき） |
 | `security-scans` | シークレット走査、悪性パッケージの照合 | 常に |
 | `python` | 上の 4 つがすべて成功したことと、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
-| `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界、Web サービス用の画面の書き出し | Web・API に関わる変更 |
+| `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界、Web サービス用の画面の書き出し、画像の確認がブラウザーと登録で同じこと | Web・API に関わる変更 |
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | `main` と手動実行だけ |
 | `windows-tests` → `python-windows-314` | Windows・Python 3.14 でのテスト一式を 4 つに分けて並列に実行し、1 回の完全な実行として照合する | `main` と手動実行だけ |
@@ -69,6 +69,7 @@ PR では、`scripts/ci_changes.py` が、`main` との差分のファイルか�
 
 - **ローカル版の Web 出力**（`web`）：生成するファイルが配布物の許可リストに収まるか。例：`sitemap.xml` を加えたとき。パッケージ化のスクリプトを変えたときも実行する。
 - **Web サービス用の画面の書き出し**（`web`）：書き出したファイルが、決めた一覧に収まるか。例：画面や `apps/web/public` のフォルダーを足したとき（[一覧の直し方](web.md#web-service-build)）。
+- **ブラウザーでの画像の確認**（`web`）：Web サービス用の画面が、選んだ画像について登録と同じ答えを出すか（`tests/test_browser_intake.py`）。例：登録の読み取り処理や tifffile の版を変えたとき（[直すファイル](generic-regions.md#inspection-before-registration)）。Node.js 24 と `jsdom` を使うため、それらを入れない `python-tests` では飛ばす。`web` では、足りなければ失敗する。本物のブラウザーは動かさないので、ブラウザーの XML と圧縮の部品だけに出る違いは見つからない。
 - **本番の Web コンテナのビルド範囲**（`web`）：Web と契約のコードが相対パスで読み込むファイルを、`infra/Dockerfile.web` がすべてコピーしているか（`scripts/check_web_container_context.py`）。`next build` は試験ファイルも型検査するため、例えば試験が共有する `fixtures/` の JSON を読むときに要る。`infra/Dockerfile.web` を変えたときも実行する。
 
 公開デモがブラウザで動かす Cytellect のホイールは、PR では作り直しを求めない（Python を変える PR がすべてホイールで競合するため）。`main` への push で解析のソースとのずれを警告として示し、ずれていれば作り直す（[公開デモ](showcase.md)）。デプロイの中で作る形に移す予定。
