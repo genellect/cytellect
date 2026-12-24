@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -77,6 +78,7 @@ def measured(folder, *, cold=10.0, slower=2, awake=100.0, longest=20.0, peak=200
 def decided(folder):
     found, records = {}, tool.Records(folder)
     for name, rule in tool.RULES:
+        records.versions = set()
         try:
             found[name] = rule(records)[0]
         except tool.Undecided:
@@ -164,6 +166,17 @@ def test_records_that_cannot_be_trusted_decide_nothing(spoil, reason, tmp_path, 
     assert reason in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("kind", "runs", "settings"), [
+    ("storage", "tigris/", {STORAGE}), ("cpu", "", {STAGING, PRODUCTION, ALL}), ("network", "api/", {HAND_OVER})])
+def test_one_rule_never_compares_two_commits(kind, runs, settings, tmp_path):
+    """Each command is of one commit, but a rule reads two of them. What reads only one of them is decided."""
+    folder = measured(tmp_path)
+    file = folder / f"{kind}.jsonl"
+    file.write_text("".join(line.replace(COMMIT, "b" * 40) if f'"run": "{runs}' in line else line
+                            for line in file.read_text("utf-8").splitlines(keepends=True)), encoding="utf-8")
+    assert {name for name, value in decided(folder).items() if value is None} == settings
+
+
 def test_an_empty_folder_decides_nothing(tmp_path):
     assert set(decided(tmp_path).values()) == {None}
 
@@ -177,10 +190,11 @@ def test_only_containers_with_the_new_paths_decide_their_number(tmp_path):
 
 
 def test_failures_count_as_the_slowest(tmp_path):
-    """Two failed cold starts are the 39th and 40th; a third is the 38th. A failed set leaves no W and no memory."""
+    """Two failed cold starts are the 39th and 40th; a third is the 38th. A failed set leaves no W and no memory. A call that
+    failed before its container answered says nothing about the paths of that container."""
     for count, answer in ((2, "合格"), (3, "不合格")):
         folder = measured(tmp_path / str(count), slower=0, leave_out={f"cold/{n}" for n in range(1, count + 1)})
-        write(folder, "start", {f"cold/{n}": "time_limit" for n in range(1, count + 1)}, fast_paths=SECOND_TIME)
+        write(folder, "start", {f"cold/{n}": "no_answer" for n in range(1, count + 1)}, fast_paths="")
         assert decided(folder)[COLD].startswith(answer)
         assert (decided(folder)[STAGING] is None) == (count == 3)
     folder = measured(tmp_path / "cpu", leave_out={"actd/3"})
@@ -202,6 +216,13 @@ def test_a_check_that_fails_at_r2_too_is_a_fault_of_the_check(tmp_path):
     assert decided(measured(tmp_path, lacking=("r2", "cors")))[STORAGE] is None
     many = decided(measured(tmp_path / "many", lost_r2=3))
     assert many[STORAGE] is None  # 3 of 50 failed: the 48th of R2 is a failure, and nothing compares with it
+
+
+def test_a_time_is_kept_finer_than_every_limit(tmp_path):
+    """5.04 ms is more than 5 ms."""
+    log = tool.Log("network", tmp_path, ["database/1"], COMMIT)
+    log.add("database/1", {"database": 0.00504})
+    assert json.loads((tmp_path / "network.jsonl").read_text("utf-8"))["parts"] == {"database": 0.00504}
 
 
 def test_the_slowest_five_percent_are_left_out():
@@ -597,6 +618,45 @@ def test_what_a_container_runs_longer_than_expected_is_added(fake, settings, tmp
     assert 0 <= most_used(capsys.readouterr().err) - (50 + 50 + 50) < 10  # two calls with 50 each, and 50 more
 
 
+def test_a_lost_answer_about_the_containers_ends_nothing(fake, settings, tmp_path, capsys):
+    """While the provider does not say, a container may be there: the next start waits, and none is made again."""
+    provider = fake()
+    answers = iter([ProviderError(), 1, ProviderError(), 0])
+
+    def containers(name):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    provider.containers = containers
+    settings.setitem(tool.RUNS, "start", tool.RUNS["start"][:2])
+    assert tool.main(command("start", tmp_path, 35_000)) == 0
+    shown = capsys.readouterr().err
+    assert len(provider.handed) == 2 and not any(marker in shown for marker in ACCOUNT)
+
+
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_every_way_to_end_the_program_is_the_one_of_ctrl_c(name):
+    """Also Ctrl+C where a shell started the command in the background, which has it ignored: the time limit of the build
+    uses it."""
+    number = getattr(signal, name, None)
+    if number is None:
+        pytest.skip("not on this system")
+    before = signal.signal(number, signal.SIG_DFL if name == "SIGHUP" else signal.SIG_IGN)
+    try:
+        ignored = signal.getsignal(number)
+        with pytest.raises(KeyboardInterrupt), tool.one_way_out():
+            signal.raise_signal(number)
+        assert signal.getsignal(number) == ignored
+        if name == "SIGHUP":  # `nohup`
+            signal.signal(number, signal.SIG_IGN)
+            with tool.one_way_out():
+                signal.raise_signal(number)
+    finally:
+        signal.signal(number, before)
+
+
 def test_an_image_that_takes_too_long_is_ended(fake, settings, tmp_path, capsys):
     settings.setattr(tool, "BUILD_SECONDS", 0.2)
     provider = fake()
@@ -764,13 +824,13 @@ def test_a_trip_counts_only_when_the_api_itself_answered(server):
     asked = []
 
     def staging(handler):
-        asked.append((handler.command, handler.path, handler.headers["Authorization"]))
+        asked.append((handler.command, handler.path, handler.headers["Authorization"], handler.headers["User-Agent"]))
         return 401, {"X-Cytellect-Version": COMMIT, "Content-Type": "application/json"}, b'{"detail": "ticket_invalid"}'
 
     trips = list(tool.api_trips({"origin": server(staging)}, time.monotonic() + 60))
     assert [trip["run"] for trip in trips] == [run for run in tool.RUNS["network"] if run.startswith("api/")]
     assert all(trip["code"] is None and 0 < trip["parts"]["api"] < 5 for trip in trips)
-    assert set(asked) == {("POST", "/v1/internal/worker/start", "Bearer v1.measure.measure")}
+    assert set(asked) == {("POST", "/v1/internal/worker/start", "Bearer v1.measure.measure", "Cytellect-measure/1")}
     # The entrance alone, without the version of the API, or an address nobody answers.
     alone = server(lambda handler: (503, {}, b'{"detail": "busy_try_again"}'))
     for origin in (alone, "http://127.0.0.1:9"):
@@ -858,6 +918,25 @@ def test_a_missing_feature_of_the_storage_is_found(without, bucket):
     found = {item["run"]: item["code"] for item in tool.features("tigris", address, "https://app.example.com")}
     assert found == {f"tigris/features/{name}": "not_supported" if name in without else None for name in tool.FEATURES}
     assert all(key.startswith("labs/") for key in held)  # what may not be deleted for 14 days
+
+
+@pytest.mark.parametrize("number", range(3, 9))
+@pytest.mark.parametrize("answer", [429, 503])
+def test_one_busy_moment_of_a_storage_is_no_missing_feature(answer, number, bucket, server, settings, tmp_path, capsys):
+    """Nor a feature that is there: a refusal of a check can be the good answer. The two first requests write; from the
+    third on a check follows the other."""
+    held, address = bucket()
+    asked = iter(range(1, 100))
+
+    def ask(wire, method, target, *arguments, **options):
+        if next(asked) == number:
+            return {"status": answer, "headers": {}, "bytes": 0, "first_byte": 0.0, "all": 0.0}
+        return real(wire, method, target, *arguments, **options)
+
+    real = tool.Wire.ask
+    settings.setattr(tool.Wire, "ask", ask)
+    with pytest.raises(tool.Stopped, match="nothing was checked"):
+        list(tool.features("tigris", address, "https://app.example.com"))
 
 
 @pytest.mark.parametrize("answer", [None, 403, 500])

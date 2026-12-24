@@ -416,7 +416,7 @@ class Objects:                                            # boto3 は作る時�
 
 **いまの動き** Modal にあるのは、GPU の検出だけを行うサーバー（`infra/modal_cellpose.py`）で、1 台、待機 20 秒。CPU の解析は Modal で動かしていない。
 
-**変えるもの** 新規 `infra/modal_analysis.py`、`api/cloud/spawner.py`、`tests/test_modal_analysis.py`、`tests/test_cloud_spawner.py`。変更 `infra/Dockerfile.python`（段 `cloud-worker`）、`pyproject.toml`（依存 `cloud` に `modal`。版は `infra/modal-requirements.txt` と同じ）、`api/cloud/worker_routes.py`（`claim`）、`worker/cloud/runner.py`、`api/cloud/cli.py`（`cloud check` に、台の関数があるかの確認）。
+**変えるもの** 新規 `infra/modal_analysis.py`、`api/cloud/spawner.py`、`tests/test_modal_analysis.py`、`tests/test_cloud_spawner.py`。変更 `infra/Dockerfile.python`（段 `cloud-worker`）、`pyproject.toml`（依存 `cloud` に `modal`。版は `infra/modal-requirements.txt` と同じ）、`api/cloud/worker_routes.py`（`claim`）、`worker/cloud/runner.py`、`api/cloud/cli.py`（`cloud check` に、台の関数があるかの確認）、`scripts/cloud_measure.py`（置いた台を測る引数。M1-1）。
 
 **仕様**
 - 段 `cloud-worker`：`base` に、`fiji-build` の `/opt/fiji`、`engines/fiji`、`engines/cellpose`（検出の版を確かめる一覧だけ）を足す。1.2 GB の Cellpose のモデルと Torch は入れない。最後に `scripts/prepare_engine.py`（K10）を動かし、`/opt/fiji/cytellect-prepared/` を作る。`PATH` は `/usr/local/bin` を先にする（Modal の部品は `python` と `pip` を `PATH` から探し、`/opt/venv` には `pip` がない）。`ENTRYPOINT []`、`CYTELLECT_DATA_DIR=/work`（利用者 10001 のもの）、`CYTELLECT_FAST_PATHS=measurement,engine-start,corrections`。

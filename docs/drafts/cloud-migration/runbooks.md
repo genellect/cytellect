@@ -20,15 +20,19 @@ umask 077; W=$(mktemp -d /dev/shm/cytellect.XXXXXX); trap 'rm -rf "$W"' EXIT
 account() { echo "cytellect-$1@$PROJECT.iam.gserviceaccount.com"; }
 ```
 
-API と同じ設定で `cytellect cloud` のコマンドを動かす時は、次の関数を使う。ジョブを 1 回動かし、その 1 回の記録を出す。
+API と同じ設定で `cytellect cloud` のコマンドを動かす時は、次の関数を使う。ジョブを 1 回動かし、その 1 回の記録を、古い順に出す。
 
 ```sh
+job_output() {   # 文字の行と JSON の行の両方（`gcloud beta run jobs executions logs read` は、文字の行だけを出す）
+  gcloud logging read "resource.type=cloud_run_job AND labels.\"run.googleapis.com/execution_name\"=$1" --order=asc --limit=1000 --format=json \
+    | jq -r '.[] | .textPayload // (.jsonPayload // empty | tojson)'
+}
 cloud() {   # 例：cloud flag accept_analysis false --reason=cost
   local arguments name result=0
   arguments=$(IFS=,; echo "cytellect,cloud,$*")
   gcloud run jobs execute cytellect-migrate --region="$REGION" --args="$arguments" --task-timeout="${CLOUD_TIMEOUT:-600}" --wait || result=$?
   name=$(gcloud run jobs executions list --job=cytellect-migrate --region="$REGION" --limit=1 --format='value(metadata.name)')
-  sleep 10; gcloud beta run jobs executions logs read "$name" --region="$REGION" --order=asc
+  sleep 10; job_output "$name"
   return "$result"
 }
 ```
@@ -836,7 +840,7 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
      --set-secrets=CYTELLECT_TEST_DATABASE_URL=cytellect-check:latest --set-env-vars=CYTELLECT_TEST_DATABASE_SCHEMA=transaction \
      --task-timeout=1800 --max-retries=0 --args=pytest,-q,tests/test_concurrent_actions.py --execute-now --wait          # オーナーの許可が要る
    NAME=$(gcloud run jobs executions list --job=cytellect-check --region="$REGION" --limit=1 --format='value(metadata.name)')
-   gcloud beta run jobs executions logs read "$NAME" --region="$REGION" --order=asc
+   job_output "$NAME"
    ```
 
    手順 4-6 では、検証環境の DB（段階 2 からは、本番と同じ会社）で、`tests/test_row_security.py` に替えて動かす。本番では動かさない。この試験が使う既定の役割は、研究室ごとの制限を受けないため。本番の設定は、`cloud check`（K17-2 が足す確認）が、API の役割で確かめる。
@@ -948,13 +952,16 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
 
    ```sh
    read -rp "イメージ（…/cytellect-cloud-check@sha256:…）: " IMAGE
+   latest() { gcloud run jobs executions list --job=cytellect-measure --region="$REGION" --limit=1 --format='value(metadata.name)' 2>/dev/null; }
    job() {   # job <値の入れ物> <命令> [引数…]
-     local secret=$1 kind=$2 name arguments result=0; shift 2
+     local secret=$1 kind=$2 before name arguments result=0; shift 2
+     before=$(latest)
      arguments=$(IFS=,; echo "python,scripts/cloud_measure.py,$kind,--from,cloud-run,--limit-container-seconds,600,--output,/tmp/cytellect/measure${*:+,$*}")
      gcloud run jobs deploy cytellect-measure --region="$REGION" --image="$IMAGE" --service-account="$(account jobs)" --cpu=2 --memory=4Gi \
        --set-secrets="CYTELLECT_SECRETS=$secret:latest" --set-env-vars="CYTELLECT_APP_ORIGIN=$APP_ORIGIN" \
        --task-timeout=600 --max-retries=0 --args="$arguments" --execute-now --wait || result=$?
-     name=$(gcloud run jobs executions list --job=cytellect-measure --region="$REGION" --limit=1 --format='value(metadata.name)')
+     name=$(latest)
+     if [ "$name" = "$before" ]; then echo "ジョブが始まっていない。写す記録はない" >&2; return 1; fi
      sleep 10
      gcloud logging read "resource.type=cloud_run_job AND labels.\"run.googleapis.com/execution_name\"=$name AND jsonPayload.schema=\"cytellect-measurement/1\"" \
        --limit=1000 --format=json | jq -c '.[].jsonPayload' >> "$RESULTS/all/$kind.jsonl"
@@ -997,6 +1004,5 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
 **戻し方** 動いている命令は、Ctrl+C で止める。アプリが残った時は、画面に出た `modal app stop …` の命令で止める。終わったら `gcloud run jobs delete cytellect-measure --region="$REGION"` と `gcloud secrets delete cytellect-measure`、選ばなかった保管先の鍵を消す。14 日の削除の防止を確かめた時の 1 つ（`labs/` の下、0.1 MB）が、両方の保管先に残る。15 日目に、選んだほうではその 1 つを、選ばなかったほうでは保管先ごと、画面で消す。
 
 **注意**
-- 失敗した回も、結果として数える。その回だけをやり直さない。道具か設定の誤りで失敗した時は、直してから、新しいフォルダーで、その命令の全部の回をやり直す。
+- 失敗した回も、結果として数える。その回だけをやり直さない。道具か設定の誤りで失敗した時は、直してから、新しいフォルダーで、その命令の全部の回をやり直す。コミットが変わった時は、同じ設定を決める命令を、組でやり直す：`start` と `cpu`、`dispatch` と `network --from container`、`storage` の 2 社の全部。`decide` はフォルダーごとに動かし、そろっている組の答えを使う。
 - `storage` は、会社と場所の組み合わせごとに 3.5 GB を送り、終わりに消す。Cloud Run からは、外へ送る量にも料金がかかる。額を示す時に、これも入れる。
-- 道具の記録は JSON の行なので、`gcloud beta run jobs executions logs read` では中身が出ない（文字の行だけを出す命令のため）。4 の関数のように `gcloud logging read` で読む。

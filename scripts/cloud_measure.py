@@ -241,7 +241,7 @@ class Log:
         what their clocks differ."""
         line = json.dumps({
             "schema": SCHEMA, "kind": self.kind, "at": at or now(), "run": run,
-            "parts": {name: round(max(0.0, seconds), 4) for name, seconds in parts.items()},
+            "parts": {name: round(max(0.0, seconds), 6) for name, seconds in parts.items()},
             "ok": code is None, "code": None if code is None else known_code(code),
             "machine": {"cpu": known_processor(cpu), "gpu": None}, "version": self.version, **more},
             ensure_ascii=False)
@@ -389,11 +389,18 @@ class Calls:
         """Waits until the container of the last call is gone. What it runs longer than was counted for it is added."""
         counted, begun = self.limits.container["scaledown_window"] + STOP_SECONDS, time.monotonic()
         time.sleep(self.limits.container["scaledown_window"])  # it stays that long, whatever the statistics say
-        while self.provider.containers(self.work.function):
+        while self.running():
             if time.monotonic() - begun > 300:
                 raise Stopped("a container still runs five minutes after its last call: the command ends it")
             time.sleep(2)
         self.meter.settle(0, max(0.0, time.monotonic() - begun - counted))
+
+    def running(self) -> bool:
+        """Whether a container is there. While the provider does not answer that, there may be one."""
+        try:
+            return bool(self.provider.containers(self.work.function))
+        except Exception:
+            return True
 
     def cancel(self, call) -> bool:
         """A call that could not be cancelled stays among the live ones: the end of the command tries again, and the end
@@ -434,6 +441,23 @@ def begin(args, kind: str, runs: Sequence[str] = (), place: str = "container") -
 
 
 @contextlib.contextmanager
+def one_way_out() -> Iterator[None]:
+    """A program that ends this one and a terminal that closes take the same way out as Ctrl+C. So does Ctrl+C itself where
+    a shell started this in the background, which ignores it: the time limit of the build uses it, too. What `nohup` had
+    this program ignore stays ignored."""
+    before = {}
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)  # Windows has no SIGHUP
+        if number is not None and not (name == "SIGHUP" and signal.getsignal(number) == signal.SIG_IGN):
+            before[number] = signal.signal(number, signal.default_int_handler)
+    try:
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
+@contextlib.contextmanager
 def calling(provider, limits: Limits, work: Work, log: Log) -> Iterator[Calls]:
     """The app and its calls. On every way out, Ctrl+C included, the calls that still run are cancelled with their
     containers, the app ends, and the terminal shows how to stop it by hand."""
@@ -452,8 +476,6 @@ def calling(provider, limits: Limits, work: Work, log: Log) -> Iterator[Calls]:
 
     building = threading.Timer(BUILD_SECONDS, too_long)
     building.daemon = True
-    # A program that ends this one takes the same way out as Ctrl+C.
-    before = signal.signal(signal.SIGTERM, signal.default_int_handler)
     print("Building the image if it changed (some minutes), then starting", file=sys.stderr, flush=True)
     begun = time.monotonic()
     building.start()
@@ -473,7 +495,6 @@ def calling(provider, limits: Limits, work: Work, log: Log) -> Iterator[Calls]:
         raise
     finally:
         building.cancel()
-        signal.signal(signal.SIGTERM, before)
         if not built:
             meter.settle(0, time.monotonic() - begun)
         log.close()
@@ -623,7 +644,9 @@ class Wire:
         parts = urlsplit(address)
         begun = time.perf_counter()
         try:
-            self.connection.request(method, parts.path + (f"?{parts.query}" if parts.query else ""), body, headers or {})
+            # The entrance's network refuses requests of a program that does not say what it is.
+            self.connection.request(method, parts.path + (f"?{parts.query}" if parts.query else ""), body,
+                                    {"User-Agent": "Cytellect-measure/1", **(headers or {})})
             answer = self.connection.getresponse()
             first = time.perf_counter() - begun
             size = len(answer.read())
@@ -813,7 +836,8 @@ def features(provider: str, address: Callable[[str, str], str], origin: str) -> 
 
     def ask(method: str, key: str, headers: dict | None = None, wanted: int = 0) -> dict:
         got = wire.ask(method, address("PUT" if method == "OPTIONS" else method, key), data if method == "PUT" else None, headers)
-        if not got["status"] or (wanted and got["status"] != wanted):
+        # No answer, "too many requests" and an error of its own say nothing about what a storage can do.
+        if got["status"] in (0, 429) or got["status"] >= 500 or (wanted and got["status"] != wanted):
             raise Stopped(f"the storage answered a plain {method} with {got['status'] or 'nothing'}: nothing was checked. See "
                           "that its settings are right and that this machine reaches it")
         return got
@@ -1070,6 +1094,7 @@ class Records:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self.kinds: dict[str, dict[str, dict]] = {}
+        self.versions: set[str] = set()  # of all that the present rule has read
 
     def read(self, kind: str) -> dict[str, dict]:
         path = self.folder / f"{kind}.jsonl"
@@ -1093,7 +1118,8 @@ class Records:
         return found
 
     def complete(self, kind: str, series: str = "") -> list[dict]:
-        """The records of the runs that begin with ``series``: every run once, all of one commit."""
+        """The records of the runs that begin with ``series``: every run once, all of one commit, which is also that of
+        whatever else the same rule has read."""
         if kind not in self.kinds:
             self.kinds[kind] = self.read(kind)
         wanted = [run for run in RUNS[kind] if run.startswith(series)]
@@ -1101,8 +1127,9 @@ class Records:
         if missing:
             raise Undecided(f"`{kind}` の {len(wanted)} 回のうち、{len(missing)} 回の記録がない（{missing[0]} など）")
         found = [self.kinds[kind][run] for run in wanted]
-        if len({record["version"] for record in found}) != 1 or not re.fullmatch("[0-9a-f]{40}", found[0]["version"]):
-            raise Undecided(f"`{kind}` の記録が、1 つのコミットのものではない")
+        self.versions |= {record["version"] for record in found}
+        if len(self.versions) != 1 or not re.fullmatch("[0-9a-f]{40}", found[0]["version"]):
+            raise Undecided(f"この設定を決める記録が、1 つのコミットのものではない（`{kind}`）")
         return found
 
 
@@ -1128,7 +1155,7 @@ def shown(value: Decimal | int, digits: int = 4) -> str:
 
 def second_time(records: Sequence[dict]) -> None:
     """The first measurement, before K8 and K10, only tries the tool."""
-    if any(record.get("fast_paths") != FAST_PATHS for record in records):
+    if any(record["ok"] and record.get("fast_paths") != FAST_PATHS for record in records):
         raise Undecided(f"`{records[0]['kind']}` が、`CYTELLECT_FAST_PATHS` に 3 つを入れた台の記録ではない（K8 と K10 の後に測り直す）")
 
 
@@ -1269,6 +1296,7 @@ def decide_command(args) -> int:
     records, undecided = Records(args.folder), 0
     print("| 設定 | 値 | もとの数 |\n|---|---|---|")
     for name, rule in RULES:
+        records.versions = set()
         try:
             value, source = rule(records)
         except Undecided as reason:
@@ -1328,7 +1356,8 @@ def main(argv: list[str] | None = None) -> int:
     inside.set_defaults(run=inside_command)
     args = parser.parse_args(argv)
     try:
-        return args.run(args)
+        with contextlib.nullcontext() if args.command in ("plan", "decide", "inside") else one_way_out():
+            return args.run(args)
     except Stopped as reason:
         print(f"Stopped: {reason}", file=sys.stderr)
         return 1
