@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 import numpy as np
 import tifffile
+from cytellect_analysis import options
 from cytellect_analysis.contracts import (
     AnalysisRequest,
     FieldMetadata,
@@ -112,6 +113,7 @@ API_CONTENT_SECURITY_POLICY = (
 
 def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     settings = settings or Settings.from_env()
+    options.enabled()  # A misspelt name stops the start, not the first analysis.
     configure_private_tmp(settings)
     store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
     api = FastAPI(title="Cytellect private API", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
