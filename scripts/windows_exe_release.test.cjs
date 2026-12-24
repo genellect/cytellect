@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const {
-  chooseCandidate, mayAttempt, select, reserve, confirmRelease, publish, syncChannel, selectStore, builtStore, confirmStore, trustedArtifactRun,
+  chooseCandidate, mayAttempt, select, reserve, acceptedByGitHub, confirmRelease, publish, syncChannel, selectStore, builtStore, confirmStore, trustedArtifactRun,
 } = require('./windows_exe_release.cjs');
 
 test('selects by main history and never regresses to a release that completed late', () => {
@@ -53,14 +53,17 @@ test('resumes a reserved tag only if it still identifies the candidate commit', 
   await assert.rejects(reserve(github, { repo: {} }), collision);
 });
 
-// The folder .github of each ref, as the contents API lists it; a ref without its own entry has main's workflows.
+// The workflow files of each ref (the last part of a path and its blob), as the contents API lists them; a ref without
+// its own entry has main's.
 const workflowsOf = trees => async ({ path, ref }) => {
-  assert.equal(path, '.github');
-  return { data: [{ name: 'pull_request_template.md', type: 'file', sha: '0'.repeat(40) },
-    { name: 'workflows', type: 'dir', sha: trees[ref] ?? trees['refs/heads/main'] }] };
+  assert.equal(path, '.github/workflows');
+  const files = trees[ref] ?? trees['refs/heads/main'];
+  if (files === 'deleted') throw Object.assign(new Error('Not Found'), { status: 404 });
+  return { data: Object.entries(files).map(([name, sha]) => ({ path: `.github/workflows/${name}`, sha })) };
 };
-const mainTree = '1'.repeat(40);
-const olderTree = '2'.repeat(40);
+const branches = (...names) => names.map(name => ({ name }));
+const mainTree = { 'ci.yml': 'ci-new', 'local-release.yml': 'release-new' };
+const olderTree = { 'ci.yml': 'ci-old', 'local-release.yml': 'release-new' };
 const refused = () => Object.assign(new Error('Resource not accessible by integration'), { status: 403 });
 const recorder = () => {
   const outputs = {}, warnings = [];
@@ -68,7 +71,40 @@ const recorder = () => {
     setOutput: (key, value) => { outputs[key] = value; } } };
 };
 
-test('a commit whose workflows differ from those of main waits for the newer commit', async () => {
+test('a commit is accepted while each workflow file it does not share with main is on another branch', async () => {
+  // The releases of 2026-12-24, with the files on the branches of the time.
+  const trees = {
+    'refs/heads/main': { 'ci.yml': 'ee2b', 'local-release.yml': '2313' },
+    [commit]: { 'ci.yml': 'ee2b', 'local-release.yml': 'fcab' },
+    'refs/heads/gone': 'deleted',
+    'refs/heads/old': { 'ci.yml': '6ad5', 'local-release.yml': '2b66' },
+    'refs/heads/feature': { 'ci.yml': 'da9a', 'local-release.yml': 'fcab' },
+  };
+  let listed = branches('main', 'gone', 'old', 'feature');
+  const github = { paginate: async () => listed, rest: { repos: { getContent: workflowsOf(trees), listBranches: 'branches' } } };
+  const accepted = () => acceptedByGitHub(github, {}, commit);
+  assert.equal(await accepted(), true); // f55490b8c, published as local.71 after main had changed local-release.yml
+  listed = branches('main', 'gone', 'old');
+  assert.equal(await accepted(), false); // 86b0278f2 and 79ab18c4a: the last branch with the file was deleted
+  // The files may be on different branches, and the same contents under another name do not count.
+  trees[commit] = { 'ci.yml': '6ad5', 'local-release.yml': 'fcab' };
+  listed = branches('main', 'old', 'feature');
+  assert.equal(await accepted(), true);
+  trees[commit] = { 'ci.yml': 'fcab', 'local-release.yml': '2313' };
+  assert.equal(await accepted(), false);
+  // A workflow that main alone has is no obstacle.
+  trees[commit] = { 'ci.yml': 'ee2b' };
+  assert.equal(await accepted(), true);
+  // Anything but a deleted branch decides nothing.
+  trees[commit] = { 'ci.yml': '6ad5' };
+  github.rest.repos.getContent = async request => {
+    if (request.ref === 'refs/heads/old') throw Object.assign(new Error('Server Error'), { status: 502 });
+    return workflowsOf(trees)(request);
+  };
+  await assert.rejects(accepted(), /Server Error/);
+});
+
+test('a commit whose workflows no branch has waits for the newer commit', async () => {
   // 2026-12-24: 79ab18c4a had passed Verify while main had already changed ci.yml; the reservation ended in 403.
   // A minute later c1583ba63, which has the workflows of main, was reserved.
   const [tip, changed, older, published] = ['d', 'c', 'b', 'a'].map(letter => letter.repeat(40));
@@ -83,10 +119,11 @@ test('a commit whose workflows differ from those of main waits for the newer com
       jobs: ['python', 'web', 'fiji-browser', 'browser-e2e', 'cellpose-gpu-image', 'local-windows', 'windows-installed',
         'windows-installer', 'python-windows-314'].map(name => ({ name, conclusion: 'success' })),
       artifacts: [],
+      branches: branches('main', 'feature'),
     })[endpoint],
     rest: {
       actions: { listWorkflowRuns: 'runs', listJobsForWorkflowRun: 'jobs', listArtifactsForRepo: 'artifacts' },
-      repos: { listReleases: 'releases', listTags: 'tags', getContent: workflowsOf(trees) },
+      repos: { listReleases: 'releases', listTags: 'tags', listBranches: 'branches', getContent: workflowsOf(trees) },
     },
   };
   const context = { repo: {}, eventName: 'workflow_run', payload: { repository: { id: 1 } } };
@@ -101,21 +138,22 @@ test('a commit whose workflows differ from those of main waits for the newer com
   assert.deepEqual(next.warnings, []);
 });
 
-test('a refused reservation says why only when the workflows differ', async t => {
+test('a refused reservation says why only when no branch has the workflows', async t => {
   candidateEnvironment(t);
   const trees = { 'refs/heads/main': mainTree, [commit]: olderTree };
-  const github = { rest: { git: { createRef: async () => { throw refused(); } }, repos: { getContent: workflowsOf(trees) } } };
-  await assert.rejects(reserve(github, { repo: {} }), /workflows of main differ/);
+  const github = { paginate: async () => branches('main'),
+    rest: { git: { createRef: async () => { throw refused(); } }, repos: { getContent: workflowsOf(trees) } } };
+  await assert.rejects(reserve(github, { repo: {} }), /Neither main nor another branch/);
   trees[commit] = mainTree;
   await assert.rejects(reserve(github, { repo: {} }), /Resource not accessible/);
 });
 
-test('a release is drafted only while its commit has the workflows of main', async t => {
+test('a release is drafted only while GitHub accepts its commit', async t => {
   candidateEnvironment(t);
   const previous = process.env.AUTOMATIC;
   t.after(() => { if (previous === undefined) delete process.env.AUTOMATIC; else process.env.AUTOMATIC = previous; });
   const trees = { 'refs/heads/main': mainTree };
-  const github = { rest: { repos: { getContent: workflowsOf(trees) } } };
+  const github = { paginate: async () => branches('main'), rest: { repos: { getContent: workflowsOf(trees) } } };
   const run = async automatic => {
     process.env.AUTOMATIC = automatic;
     const seen = recorder();
@@ -130,7 +168,7 @@ test('a release is drafted only while its commit has the workflows of main', asy
   const seen = await run('true');
   assert.equal(seen.outputs.current, 'false');
   assert.match(seen.warnings[0], /is not published/);
-  await assert.rejects(run('false'), /workflows of main differ/);
+  await assert.rejects(run('false'), /Neither main nor another branch/);
   // A folder that cannot be read decides nothing.
   github.rest.repos.getContent = async () => ({ data: [] });
   await assert.rejects(run('true'), /cannot be read/);
@@ -154,10 +192,11 @@ test('preserves the current public release unless draft assets match the tested 
   let ordering = 'ahead';
   let published = 0;
   const github = {
-    paginate: async () => [draft, previous],
+    paginate: async endpoint => endpoint === 'branches' ? branches('main') : [draft, previous],
     rest: {
       git: { getRef: async () => ({ data: { object: { sha: commit } } }) },
       repos: {
+        listBranches: 'branches',
         compareCommitsWithBasehead: async () => ({ data: { status: ordering } }),
         updateRelease: async ({ release_id, draft: isDraft }) => {
           assert.equal(release_id, draft.id);
