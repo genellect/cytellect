@@ -47,9 +47,9 @@ Modal の Starter プラン（月額 0 円）を使う。
 | 使い終わった後 | アイドル状態が 20 秒続くと自動停止（`infra/modal_cellpose.py` の `SCALEDOWN_SECONDS`）。処理中の要求がある場合、終了時に最大 1,800 秒の猶予を設ける。止まっている間は 0 円 |
 | 1 視野あたり | 実測後に記載 |
 
-**支出の上限（Spend limit）は必ず 0 ドルにする。** 無料枠を超える処理は止まり、請求は出ない。上限に達すると、その月は Cellpose が使えなくなる。
+**支出の上限（Spend limit）は必ず 0 ドルにする。** 無料枠を超える処理は止まり、請求は出ない。上限に達すると、その月は Cellpose が使えなくなる。上限を変えるのは、オーナーが決めた時だけ（[実装計画](drafts/cloud-migration/plan.md)の手順 4-12）。
 
-同時に動くのは、GPU 1 枚のコンテナ 1 台と要求 1 件まで。GPU は `gpu=["L4", "A10"]` で指定し、Modal は起動のたびに L4、A10 の順に割り当てを試みる。2 台を同時に起動する設定ではなく、どちらにも空きがなければ待ち続ける（[GPU の候補の指定](https://modal.com/docs/examples/gpu_fallbacks)）。
+PC 版が使うこのサーバーで同時に動くのは、GPU 1 枚のコンテナ 1 台と要求 1 件まで。Web アプリの解析は、別のアプリ `cytellect-analysis` で動かす（[実装計画](drafts/cloud-migration/plan.md)。まだない）。GPU は `gpu=["L4", "A10"]` で指定し、Modal は起動のたびに L4、A10 の順に割り当てを試みる。2 台を同時に起動する設定ではなく、どちらにも空きがなければ待ち続ける（[GPU の候補の指定](https://modal.com/docs/examples/gpu_fallbacks)）。
 
 `target_concurrency=1` で処理中の要求を需要として扱い、停止処理に入った場合も `exit_grace_period=1800` で、クライアントの要求期限まで完了を待てるようにする。この猶予は常時起動の設定ではないが、終了待ち中も稼働分は課金対象。1,800 秒をすべて使った場合、GPU 分は L4 で約 0.40 ドル、A10 で約 0.55 ドルで、CPU・メモリ分は別（[料金](https://modal.com/pricing)、[Modal Server の設定](https://modal.com/docs/sdk/py/latest/App#server)）。
 
@@ -78,7 +78,7 @@ GitHub の Actions で「Cellpose GPU image」を `main` から実行する（`m
    5. `python3 scripts/dev.py doctor --owner` で、環境にトークンがあり、リポジトリ全体に残っていないことを確かめる。
 2. GitHub の Actions で「Cellpose Modal deploy」を `main` から実行する（`main` にマージした版のデプロイは、マージの許可で承認済み。デプロイ後の受入で GPU の費用が発生する）。サーバーの URL（`https://genellect--cytellect-cellpose-cellposeserver.us-east.modal.direct`）は、ログの `Created Server CellposeServer` の行に表示される。Server 型の URL は `*.modal.run` ではなく `*.modal.direct` で、ログに出ていれば実行結果の概要にも記録する。
 
-デプロイは `main` から Actions で行い、作業ディレクトリから本番に出さない（[公開の流れ](deployment.md)）。そのため、デプロイ用のトークンは GitHub の `modal-deploy` 環境のシークレットにだけ置き、研究室の PC には置かない。workflow はこの環境を指定して動くので、`main` 以外のブランチの workflow はトークンを読めない。環境にトークンがない間は、デプロイは認証の確認（`modal token info`）で止まる。Claude Code のクラウドセッションでは、Modal の CLI が使う gRPC が環境のプロキシを通らないため、ネットワークを制限しない環境でも `modal deploy` は接続できない（2026-11-16 に確認）。セッションからは Actions を起動して結果を確かめる。
+デプロイは `main` から Actions で行い、作業ディレクトリから本番に出さない（[公開の流れ](deployment.md)）。そのため、このサーバーのデプロイ用のトークンは GitHub の `modal-deploy` 環境のシークレットにだけ置き、研究室の PC には置かない。Web アプリは、環境ごとに別のサービスユーザーの鍵を使う（[手順書の鍵の一覧](drafts/cloud-migration/runbooks.md#4-鍵の一覧と交換)）。workflow はこの環境を指定して動くので、`main` 以外のブランチの workflow はトークンを読めない。環境にトークンがない間は、デプロイは認証の確認（`modal token info`）で止まる。Claude Code のクラウドセッションでは、Modal の CLI が使う gRPC が環境のプロキシを通らないため、ネットワークを制限しない環境でも `modal deploy` は接続できない（2026-11-16 に確認）。セッションからは Actions を起動して結果を確かめる。
 
 ### 4. Cytellect に設定する（旧来の方法）
 
@@ -131,10 +131,10 @@ uv run python scripts/cellpose_remote_check.py --image fixtures/public/bbbc013/A
 
 ## 送ったデータの扱い（Modal）
 
-- Modal の Server 型で動かす。Modal の説明では、Server 型の送受信の中身は保存されず、そのままコンテナに渡される。入出力を最大 7 日間保存する Web Function 型は使わない（`tests/test_cellpose_modal.py` で固定している）。
+- Modal の Server 型で動かす。Modal の説明では、Server 型の送受信の中身は保存されず、そのままコンテナに渡される。入出力を最大 7 日間保存する Web Function 型は使わない（`tests/test_cellpose_modal.py` で固定している）。Web アプリの解析は Function 型を使うが、渡すのは番号と票（期限と署名のついた許可）だけにし、画像、名前、条件、結果を渡さない。
 - サーバーは画像をメモリ上でだけ扱い、ログには処理時間だけを出す。Modal のログは Starter では 1 日で消える。
 - Volume（保存領域）と memory snapshot（メモリの保存）は使わない。
-- 最も注意すべきなのは、Modal のアカウントやデプロイ用トークンの乗っ取り。乗っ取られると、画像を記録する偽のサーバーに置き換えられるおそれがある。2 段階認証、メンバーを増やさないこと、デプロイ用トークンを `main` に限定した GitHub の環境（`modal-deploy`）のシークレットにだけ置くことで防ぐ。
+- 最も注意すべきなのは、Modal のアカウントやデプロイ用トークンの乗っ取り。乗っ取られると、画像を記録する偽のサーバーに置き換えられるおそれがある。2 段階認証、メンバーを増やさないこと、このサーバーのデプロイ用トークンを `main` に限定した GitHub の環境（`modal-deploy`）のシークレットにだけ置くことで防ぐ。
 
 ## 別の方法：Hugging Face Inference Endpoints
 
