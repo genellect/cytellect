@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
+import { mkdtempSync, copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { verifyDisabled } from "./verify-disabled.mjs";
 
@@ -22,6 +23,7 @@ test("disabled configuration is account-bound, secret-free and never overwritten
     assert.equal(config.vars.DEVICE_HOURLY_REQUESTS, "0");
     assert.equal(config.observability.enabled, false);
     assert.equal(config.account_id, "a".repeat(32));
+    assert.equal(config.main, "src/worker.ts");
     assert.equal("OPENAI_API_KEY" in config.vars, false);
     assert.equal(config.vars.GPU_MONTHLY_SECONDS, "0");
     assert.deepEqual(config.compatibility_flags, ["enable_request_signal"]);
@@ -63,4 +65,45 @@ test("remote verification refuses unsafe origins without any request", async () 
   for (const target of ["http://example.com", "https://user:pass@example.com", "https://example.com/?token=x", "https://example.com/path"]) {
     await assert.rejects(verifyDisabled(target, "x".repeat(32), async () => { assert.fail("must not send"); }));
   }
+});
+
+test("the identity key pair is written outside every checkout only, never overwritten, and its secret half stays in one private file", () => {
+  const root = mkdtempSync(join(tmpdir(), "cytellect-identity-"));
+  try {
+    // A checkout of its own, so that a failing check could not leave a key in the real one.
+    const scripts = join(root, "checkout", "services", "proposal-worker", "scripts"), out = join(root, "keys"), link = join(root, "link"), worktree = join(root, "worktree", "notes");
+    for (const folder of [scripts, join(root, "checkout", ".git"), out, worktree]) mkdirSync(folder, { recursive: true });
+    writeFileSync(join(root, "worktree", ".git"), "gitdir: elsewhere\n"); // In a worktree `.git` is a file.
+    symlinkSync(scripts, link);
+    const script = join(scripts, "identity-key.mjs"), secret = join(out, "identity-private.json"), open = join(out, "identity-public.json");
+    copyFileSync(new URL("./identity-key.mjs", import.meta.url), script);
+    const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+
+    for (const refused of [scripts, join(root, "checkout"), worktree, link, join(root, "missing")]) assert.equal(run("--kid", "test-1", "--out", refused).status, 1);
+    for (const args of [[], ["--out", out], ["--kid", "test-1"], ["--kid", "a b", "--out", out], ["--kid", "test-1", "--out", out, "--force"]]) assert.equal(run(...args).status, 1);
+    assert.deepEqual([readdirSync(scripts), readdirSync(join(root, "checkout")).sort(), readdirSync(worktree), readdirSync(out)], [["identity-key.mjs"], [".git", "services"], [], []]);
+
+    const made = run("--kid", "test-1", "--out", out);
+    assert.equal(made.status, 0);
+    assert.deepEqual(readdirSync(out).sort(), ["identity-private.json", "identity-public.json"]);
+    assert.equal(statSync(secret).mode & 0o777, 0o600);
+    const key = JSON.parse(readFileSync(secret, "utf8")), { keys, ...rest } = JSON.parse(readFileSync(open, "utf8"));
+    assert.deepEqual([Object.keys(key).sort(), Object.keys(keys[0]).sort(), keys.length, rest], [["crv", "d", "kid", "kty", "x"], ["crv", "kid", "kty", "x"], 1, {}]);
+    assert.equal(readFileSync(open, "utf8").includes(key.d), false);
+    for (const value of [key.d, key.x]) assert.equal(`${made.stdout}${made.stderr}`.includes(value), false);
+    assert.deepEqual([key.kid, keys[0].kid], ["test-1", "test-1"]);
+    const signature = sign(null, Buffer.from("statement"), createPrivateKey({ key, format: "jwk" }));
+    assert.equal(verify(null, Buffer.from("statement"), createPublicKey({ key: keys[0], format: "jwk" }), signature), true);
+
+    // Neither file is replaced, also when only one of the two is there; then the other is not left behind either.
+    const before = [readFileSync(secret, "utf8"), readFileSync(open, "utf8")];
+    assert.equal(run("--kid", "test-2", "--out", out).status, 1);
+    assert.deepEqual([readFileSync(secret, "utf8"), readFileSync(open, "utf8")], before);
+    for (const kept of [secret, open]) {
+      const folder = mkdtempSync(join(root, "one-")), copy = join(folder, basename(kept));
+      copyFileSync(kept, copy);
+      assert.equal(run("--kid", "test-2", "--out", folder).status, 1);
+      assert.deepEqual([readdirSync(folder), readFileSync(copy, "utf8")], [[basename(kept)], readFileSync(kept, "utf8")]);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

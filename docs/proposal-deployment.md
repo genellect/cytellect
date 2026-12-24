@@ -73,7 +73,7 @@ a rollback stays disabled too), empty tariffs, empty
 release a disconnected client's slot) and disabled observability. No scheduled jobs, analytics sinks or research-data storage are added.
 
 All of `0001_init.sql`, `0002_usage_integrity.sql`,
-`0003_budget_reconciliation.sql`, `0004_cloud_access.sql` and `0005_cost_controls.sql`
+`0003_budget_reconciliation.sql`, `0004_cloud_access.sql`, `0005_cost_controls.sql` and `0006_web_access.sql`
 must be applied before enabling calls. Apply `0004` **before** deploying code that includes cloud access:
 that code looks up login tokens and records the user on every reservation and
 settlement. Deployed first, every `/v1/proposals` request fails with HTTP 500
@@ -95,6 +95,14 @@ that month, while the user and global totals stay correct. On an existing
 database, retain a private D1 export before migration (`d1 export --remote` with
 an output path outside the checkout). It contains access/usage records; do not
 publish it. Never clear reservations to make a budget check pass.
+
+Apply `0006` **before** deploying code that includes the [Web sign-in](#web-sign-in), too. That
+code also ends a person's browser sessions when the owner revokes them: deployed first,
+**取り消す** on `/admin` answers HTTP 500, although the person and their devices are revoked by
+then. `0006` adds columns, indexes, tables and two triggers. The only value it writes to
+existing rows is a random number for each user (`users.id`); the settlement trigger stays as it
+is, and the previous code keeps working on a database with `0006`, where a trigger numbers the
+users it adds.
 
 ## Deploy and verify without paid requests
 
@@ -161,11 +169,34 @@ Modal's own spend limit stays in place as the outer bound.
 | `DEVICE_HOURLY_REQUESTS` | variable | Proposal and discussion requests per device and hour, for every device (60 when empty). A malformed value means 0: every request is refused |
 | `DEVICE_MONTHLY_REQUESTS` | variable | Read only by Worker versions before migration `0005`, which disable the service without it. Keep it while a rollback to such a version is possible; the current version ignores it and no longer counts requests |
 | `LEGACY_INVITATIONS` | variable | `"false"` closes `/v1/admin/invitations`, `/v1/devices` and invitation tokens after installations have moved to login |
+| `WEB_ENVIRONMENT` | variable | `staging` or `production`: the Web service this Worker signs in for. Empty, or anything else, keeps the [Web sign-in](#web-sign-in) closed |
+| `IDENTITY_SIGNING_KEY` | secret | Ed25519 private key (a JWK with a `kid`) that signs the statement of user, lab and role for the hosted API. Without it none is issued |
 
 Until `OWNER_EMAIL` and `ADMIN_SIGNING_KEY` are set, the login and admin APIs
 return JSON 503 `auth_unavailable` and `/admin` returns an HTML 503 page. Enter secrets with `pnpm cf secret put NAME` at the
 CLI's protected prompt, never as arguments or in tracked files. The global
 proposal budget remains `MONTHLY_BUDGET_USD`.
+
+<a id="web-sign-in"></a>**Web sign-in (in preparation, offered to nobody yet).** `WebSessions`
+signs in the members of a lab (`labs`, `lab_members`) for the planned Web service. It uses the
+settings, limits and mail above. The approval for the cloud features plays no part, but a
+revoked person is refused there too. It is a named entrypoint that `src/worker.ts` exports
+beside the public handler: only a Worker of the same account with a Service Binding
+(`entrypoint = "WebSessions"`) can call it, and `/v1/auth/web/*` answers 404 on the public
+addresses. The configuration's `main` must therefore be `src/worker.ts`. A file that still
+names `src/index.ts` deploys the same routes without this entrypoint, and `wrangler dev` does
+not start with it.
+
+Make the key pair for `IDENTITY_SIGNING_KEY` in a private folder outside the checkout:
+
+```sh
+node scripts/identity-key.mjs --kid NAME --out FOLDER
+pnpm cf secret put IDENTITY_SIGNING_KEY --config wrangler.enabled.json < FOLDER/identity-private.json
+```
+
+`identity-private.json` is the secret's value, readable by its owner only; delete it once it is
+stored. `identity-public.json` holds the public half, with which the hosted API is to check the
+statements. The script never replaces an existing file and prints no key.
 
 <a id="owner-sign-in-through-cloudflare-access"></a>**Owner sign-in through Cloudflare Access.**
 The owner signs in to the admin page with Google through Cloudflare Access (Zero Trust,
@@ -267,6 +298,8 @@ call with a token starts a GPU container and counts as GPU time.
   counts its monthly requests in `device_usage` again. The current version does not
   increment those counters, so after a rollback each device starts from its count
   at the time `0005` was deployed, not from the requests made since.
+- A version from before migration `0006` runs on a database with `0006` and ignores what it
+  added. It has no `WebSessions`, so the Web sign-in stops until a newer version is deployed.
 - For actual model enablement, require the live public-case report, confirmed model
   access, production monthly budget, per-device allowance, current pricing, secret
   provisioning and reviewed nonzero configuration. Use a separately reviewed

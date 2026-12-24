@@ -292,8 +292,14 @@ window.
 | Admin codes sent to the owner (only while Cloudflare Access is not configured) | 5 per hour and 10 per day; 10 admin code requests per hour per IP, counting requests during the owner's 60-second resend interval (those get `retry_after_seconds` and send nothing) |
 | Code checks | 30 per hour per IP (admin: 20); at most 5 candidates are compared against one code. Each check claims its attempt before the comparison, so requests that arrive together cannot exceed the 5; the fifth wrong guess voids the code |
 | Invitation redemption (`/v1/devices`, while `LEGACY_INVITATIONS` is on) | 10 per hour per IP. The counters are keyed hashes like the login's: with `ADMIN_SIGNING_KEY` when the e-mail login is configured, otherwise with `ADMIN_TOKEN`, so an installation that only uses invitations (steps 1–7 below) keeps working. They live in the `rate_limits` table of migration `0004` (step 2 applies every migration). Without the database or either key the route answers 503 `auth_unavailable` |
-| Wrong codes per address | 20 within a day lock that address for 24 hours (device and admin separately). The lock also voids the current code and stops new codes |
+| Wrong codes per address | 20 within a day lock that address for 24 hours (device, admin and Web codes separately). The lock also voids the current code and stops new codes |
 | Access requests | 240 request-state checks per hour per IP; 20 owner notices per day in total |
+
+The [Web sign-in](proposal-deployment.md#web-sign-in), which is in preparation and offered to
+nobody yet, counts its code requests, codes sent, code checks and owner notices together
+with the device login's, so using both gives nobody more of them. Its codes, the 60 seconds
+between them and the attempts are its own. It answers with the same three states as
+`/v1/auth/code` below, for the membership of a lab.
 
 `/v1/auth/code` answers with the address's state (`code_sent`, `pending_approval`
 or `revoked`), because the PC shows the matching screen. This is an accepted risk:
@@ -302,7 +308,7 @@ addresses per hour per IP (/64) and 6 requests per hour per address
 ([data protection](security.md#analysis-proposal-service)).
 
 Rotating IP addresses therefore adds neither codes nor guesses for one address: an
-attacker gets at most 20 wrong guesses per address per day (a one-in-50,000 chance). The limits can be used against a person, without any code: anyone can lock an
+attacker gets at most 20 wrong guesses per address and kind of code per day (a one-in-50,000 chance). The limits can be used against a person, without any code: anyone can lock an
 address for a day by guessing wrong, or use up its daily codes (10 requests for
 the owner's admin login without Cloudflare Access, or for a researcher's address) so that no code reaches it until
 that window ends, up to about a day. Rotating `ADMIN_SIGNING_KEY` ends every lock and
@@ -340,7 +346,12 @@ hash, expiry, attempts), `user_devices` and `admin_sessions` (token hashes and
 times; admin sessions only from the e-mail code login), `approval_links` (hash, expiry, use time), `request_tokens` (hash, address, expiry), `rate_limits` (keyed hashes of
 addresses and IPs with counters and lock times), `gpu_slots` (address, kind,
 held seconds, start and expiry time of a GPU request in flight) and `user_usage` (GPU seconds and proposal cost
-per user and month). Images, goals, prompts, outputs, device names and request
+per user and month). Migration `0006_web_access.sql` gives each user a random number and adds
+what the Web sign-in needs, empty until it is offered: the times of a person's request for it and of the notice to the owner,
+`labs` (name, state, monthly proposal limit, times), `lab_members` (user, role, times of
+joining and leaving), `web_login_codes` (like `login_codes`), `web_sessions` (hash, user,
+times) and `lab_ai_usage` (proposal cost and requests per lab and month), with the lab's number
+in the ledger. Images, goals, prompts, outputs, device names and request
 bodies are not stored or logged.
 
 ## Operator deployment (not performed by these PRs)

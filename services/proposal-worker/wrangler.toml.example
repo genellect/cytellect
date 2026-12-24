@@ -1,8 +1,8 @@
 # Copy to wrangler.toml, then fill in the D1 database ID created by the operator.
 # Secrets (never commit): wrangler secret put OPENAI_API_KEY / ANTHROPIC_API_KEY / ADMIN_TOKEN /
-# RESEND_API_KEY / ADMIN_SIGNING_KEY / MODAL_URL / MODAL_PROXY_TOKEN
+# RESEND_API_KEY / ADMIN_SIGNING_KEY / MODAL_URL / MODAL_PROXY_TOKEN / IDENTITY_SIGNING_KEY
 name = "cytellect-proposal"
-main = "src/index.ts"
+main = "src/worker.ts"
 # Not newer than the pinned Wrangler's runtime supports, so `wrangler dev` starts.
 compatibility_date = "2026-09-25"
 # request.signal aborts on client disconnect: the GPU gateway then releases the
@@ -66,6 +66,10 @@ USER_GPU_SECONDS_MONTH = "3600"
 USER_PROPOSAL_USD_MONTH = "5"
 # "false" closes /v1/admin/invitations, /v1/devices and invitation tokens after migration.
 LEGACY_INVITATIONS = "true"
+# Sign-in of the Web service, which is not offered yet: "staging" or "production". Empty keeps it closed.
+# Only a Worker bound to the entrypoint WebSessions can use it; it has no public route. The secret
+# IDENTITY_SIGNING_KEY signs its identity statements (docs/proposal-deployment.md); without it none is issued.
+WEB_ENVIRONMENT = ""
 
 [observability]
 enabled = false

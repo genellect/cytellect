@@ -10,7 +10,7 @@ if (!/^[a-f0-9]{32}$/i.test(accountId ?? "")
   process.exit(1);
 }
 const config = {
-  name: "cytellect-proposal", account_id: accountId, main: "src/index.ts",
+  name: "cytellect-proposal", account_id: accountId, main: "src/worker.ts",
   compatibility_date: "2026-09-25", compatibility_flags: ["enable_request_signal"], workers_dev: true,
   d1_databases: [{ binding: "DB", database_name: "cytellect-proposal", database_id: databaseId, migrations_dir: "migrations" }],
   vars: {

@@ -34,6 +34,7 @@ def test_each_area_follows_what_its_jobs_build_or_run():
     assert areas_for("engines/fiji/runtime.lock.json") == {"python", "fiji", "windows"}
     assert areas_for("infra/Dockerfile.python") == {"python", "fiji"}
     assert areas_for("tests/test_statistics.py") == {"python", "fiji", "windows"}
+    assert areas_for("services/proposal-worker/migrations/0006_web_access.sql") == {"python", "web"}
 
 
 def test_the_local_web_boundary_check_runs_when_the_packager_changes():

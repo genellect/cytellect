@@ -71,6 +71,7 @@
 | `GOOGLE_SERVICE_ACCOUNT_KEY` | 入口の秘密 | API を呼ぶためだけのサービスアカウントの鍵。空か `{}` なら、API への道がすべて 503 になる |
 | `WEB_ENVIRONMENT`、`WEB_APP_ORIGIN` | 中継サービス | `staging` か `production` と、画面の住所（メールの文に入れる） |
 | `IDENTITY_SIGNING_KEY` | 中継サービスの秘密 | 身元の書類（§7.3）の署名の鍵 |
+| `MAIL_ENDPOINT` | 中継サービス（手元と CI だけ） | メールの代わりの受け口。`http://127.0.0.1:<番号>/` か `http://localhost:<番号>/` だけを使い、ほかの値は無視する |
 | `HOSTED_API_TOKEN_SHA256` | 中継サービス | API の鍵（`CYTELLECT_PROPOSAL_TOKEN`）の SHA-256。鍵を替える間だけ、カンマで 2 つ書ける。空なら、API からの依頼を断る |
 | `LAB_PROPOSAL_USD_MONTH`、`LAB_HOURLY_REQUESTS` | 中継サービス | 研究室ごとの AI の月の枠（値は別紙）と、1 時間の回数（空なら 240） |
 | `RUN_NOTICES`、`GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` | 中継サービス | 段階 4 から（W17、W29） |

@@ -23,6 +23,8 @@ export interface CloudEnv extends AccessEnv {
   ADMIN_SIGNING_KEY?: string;
   RESEND_API_KEY?: string;
   MAIL_FROM?: string;
+  /** Local runs and browser tests only: a stand-in for the mail provider on this computer (see mail.ts). */
+  MAIL_ENDPOINT?: string;
   MODAL_URL?: string;
   MODAL_PROXY_TOKEN?: string;
   /** Global monthly GPU wall-clock seconds; the gateway is disabled unless positive. */
@@ -109,10 +111,10 @@ export function normalizeEmail(value: unknown): string | null {
     ? email : null;
 }
 
-interface AuthConfig { owner: string; key: string }
+export interface AuthConfig { owner: string; key: string }
 
 /** Login, approval and the admin page are closed unless the owner and signing key are set. */
-function authConfig(env: CloudEnv): AuthConfig | null {
+export function authConfig(env: CloudEnv): AuthConfig | null {
   const owner = normalizeEmail(env.OWNER_EMAIL);
   const key = env.ADMIN_SIGNING_KEY ?? "";
   return owner && key.length >= 32 ? { owner, key } : null;
@@ -153,7 +155,7 @@ const rateKey = (cfg: AuthConfig, kind: string, value: string) =>
 
 const retryAfter = (until: number, now: number) => Math.max(1, Math.ceil((until - now) / SECOND));
 
-async function limited(ctx: Pick<CloudContext, "auth" | "now">, cfg: AuthConfig, [kind, max, window]: readonly [string, number, number], value: string) {
+export async function limited(ctx: Pick<CloudContext, "auth" | "now">, cfg: AuthConfig, [kind, max, window]: readonly [string, number, number], value: string) {
   const { count, window_start } = await ctx.auth.hit(await rateKey(cfg, kind, value), ctx.now, window);
   if (count <= max) return null;
   return fail(429, "rate_limited", { retry_after_seconds: retryAfter(window_start + window, ctx.now) });
@@ -200,7 +202,7 @@ const codeHash = (cfg: AuthConfig, email: string, purpose: CodePurpose, code: st
   hmac(cfg.key, "login-code", `${purpose}\u0000${email}\u0000${code}`);
 
 /** The owner is always allowed; the row exists so devices can reference it. */
-async function currentUser(ctx: CloudContext, cfg: AuthConfig, email: string): Promise<UserRecord | null> {
+export async function currentUser(ctx: CloudContext, cfg: AuthConfig, email: string): Promise<UserRecord | null> {
   const user = await ctx.auth.user(email);
   if (email !== cfg.owner || user?.state === "allowed") return user;
   await ctx.auth.allow(email, ctx.now);
@@ -208,13 +210,13 @@ async function currentUser(ctx: CloudContext, cfg: AuthConfig, email: string): P
 }
 
 /** 429 during the 60-second resend interval, checked before any counter is consumed. */
-async function resendWait(ctx: CloudContext, email: string, purpose: CodePurpose) {
+export async function resendWait(ctx: CloudContext, email: string, purpose: CodePurpose) {
   const existing = await ctx.auth.code(email, purpose);
   if (!existing || ctx.now - existing.sent_at >= AUTH.codeResend) return null;
   return fail(429, "rate_limited", { retry_after_seconds: Math.ceil((existing.sent_at + AUTH.codeResend - ctx.now) / SECOND) });
 }
 
-async function sendCode(ctx: CloudContext, cfg: AuthConfig, email: string, purpose: CodePurpose): Promise<Response | null> {
+export async function sendCode(ctx: CloudContext, cfg: AuthConfig, email: string, purpose: CodePurpose): Promise<Response | null> {
   const locked = await lockedOut(ctx, cfg, email, purpose);
   if (locked) return locked;
   const waiting = await resendWait(ctx, email, purpose);
@@ -241,7 +243,7 @@ async function sendCode(ctx: CloudContext, cfg: AuthConfig, email: string, purpo
   return null;
 }
 
-async function verifyCode(ctx: CloudContext, cfg: AuthConfig, email: string, code: unknown, purpose: CodePurpose): Promise<Response | null> {
+export async function verifyCode(ctx: CloudContext, cfg: AuthConfig, email: string, code: unknown, purpose: CodePurpose): Promise<Response | null> {
   const locked = await lockedOut(ctx, cfg, email, purpose);
   if (locked) return locked;
   const row = await ctx.auth.code(email, purpose);
@@ -290,7 +292,7 @@ async function readApprovalToken(cfg: AuthConfig, value: unknown, now: number) {
 }
 
 /** The configured admin origin; undefined when unset, null when set but malformed. */
-function adminOrigin(env: CloudEnv): string | null | undefined {
+export function adminOrigin(env: CloudEnv): string | null | undefined {
   const value = env.ADMIN_ORIGIN?.trim();
   if (!value) return undefined;
   try {

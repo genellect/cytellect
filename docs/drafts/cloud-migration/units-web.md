@@ -131,7 +131,7 @@ enabled = false
 | `Content-Length` が 32 MiB を超える | 413 `upload_body_limit` |
 
 - **API へ渡すヘッダー**は、`accept`、`content-type`、`content-length`、`origin`、`x-cytellect-request`、`if-none-match`、`range` だけ。Cookie も、外から来た `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Forwarded-*` も渡らない。入口は `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Request-Id`（依頼ごとの新しい UUID。K7 が応答と記録に使う）を付ける。台の窓口（`/v1/internal/worker/*`）だけは `authorization` も渡す（票が入っている）。ほかの道では渡さない。
-- **ログインの窓口**：`code`、`verify`、`logout` は、`Origin` がこの住所で `X-Cytellect-Request: 1` がある時だけ受ける（違えば 403 `origin_or_csrf_invalid`）。本文は 4,096 バイトまで。`verify` が成功した時と、`me` が 200 の時に Cookie を書き（期限が延びる）、`me` が 401 の時と `logout` で消す。中継サービスが答えない時は、Cookie を消さずに 503 `busy_try_again` を返す。中継サービスへ渡す IP アドレスは `cf-connecting-ip`。
+- **ログインの窓口**：`code`、`verify`、`logout` は、`Origin` がこの住所で `X-Cytellect-Request: 1` がある時だけ受ける（違えば 403 `origin_or_csrf_invalid`）。本文は 4,096 バイトまで。`verify` の答えに `session` がある時と、`me` が 200 の時に Cookie を書き（期限が延びる。`verify` は、研究室から外れた人に、`session` なしの 200 を返す）、`me` が 401 の時と `logout` で消す。中継サービスが答えない時は、Cookie を消さずに 503 `busy_try_again` を返す。中継サービスへ渡す IP アドレスは `cf-connecting-ip`。
 - **身元の書類**は、Cookie の値ごとにメモリーに置き、切れる 60 秒前まで使う。500 件を超えたら古いものから捨てる。中継サービスの答えが `session_required` なら 401、それ以外の失敗は 503 `busy_try_again`。
 - **ID トークン**は、鍵で署名した JWT を `https://oauth2.googleapis.com/token` で 1 時間のトークンに替え、切れる 5 分前まで使う。同時に何件来ても、替えるのは 1 回にする。`API_ORIGIN` が `http://127.0.0.1:<番号>` か `http://localhost:<番号>` の時だけ、トークンを付けない（手元と CI の試験のため）。
 - **応答**：`Set-Cookie`、`Server`、`Via`、`Alt-Svc`、`X-Cloud-Trace-Context` を消す。`Cache-Control` に `no-store` か `private` がなければ `no-store` にする。`fetch` には `cache: "no-store"` を付ける。
@@ -249,6 +249,7 @@ CREATE TRIGGER users_number AFTER INSERT ON users WHEN NEW.id IS NULL BEGIN
     || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))) WHERE email = NEW.email;
 END;
 ALTER TABLE users ADD COLUMN web_requested_at INTEGER;
+ALTER TABLE users ADD COLUMN web_notified_at INTEGER;   -- オーナーへ知らせた時。送れるまで空
 
 CREATE TABLE labs (
   id TEXT PRIMARY KEY CHECK (length(id) = 36),
@@ -308,17 +309,17 @@ END;
 
 | 関数 | 答え |
 |---|---|
-| `code({email}, {ip})` | 研究室に入っている人：コードを送り `{"state": "code_sent", "email", "retry_after_seconds": 60}`。入っていない人：申請を記録し `{"state": "pending_approval", "email"}`。停止した人：`{"state": "revoked"}` |
-| `verify({email, code}, {ip})` | `{"state": "allowed", "email", "role", "lab": {"id", "name"}, "environment"}` と、Cookie に入れる `session` |
+| `code({email}, {ip})` | 研究室に入っている人：コードを送り `{"state": "code_sent", "email", "retry_after_seconds": 60}`。入っていない人と、閉じた研究室の人：申請を記録し `{"state": "pending_approval", "email"}`。停止した人：`{"state": "revoked"}` |
+| `verify({email, code}, {ip})` | `{"state": "allowed", "email", "role", "lab": {"id", "name"}, "environment"}` と、Cookie に入れる `session`。コードは合ったが、その間に研究室から外れた人と停止した人には、`code` と同じ答え（`session` はない） |
 | `me(session)` | 上と同じ本文。なければ 401 `session_required` |
-| `logout(session)` | ログイン状態の行を消す |
-| `identity(session)` | `{"statement", "expires_at"}` か `{"detail"}`。形は[契約 §7.3](contracts.md#73-身元の書類) |
+| `logout(session)` | ログイン状態の行を消す。答えは 204 |
+| `identity(session)` | `{"statement", "expires_at"}`（書類の `exp` と同じ UNIX 秒）か `{"detail"}`。形は[契約 §7.3](contracts.md#73-身元の書類) |
 
 - 答えの形は `{status, body}`。失敗のコードは、PC 版のアカウントの画面と同じ名前にする：`account_email_invalid`（422）、`account_rate_limited`（429、`retry_after_seconds`）、`account_code_invalid`（400、`attempts_left`）、`account_code_expired`、`account_code_attempts_exhausted`（400）、`account_mail_failed`（502）、`account_cloud_unavailable`（503）。
 - コードは 6 桁、10 分、5 回まで、送り直しは 60 秒後。回数の制限は PC 版と同じ `RATE` を使い、IP アドレスは入口が渡した値で数える。
-- Web を使えるのは、研究室に入っていて、`users.state` が `revoked` でない人。PC 版のクラウド機能の許可（`state = 'allowed'`）とは分ける。Web の申請は `web_requested_at` だけを書き、初めての時だけオーナーにメールを送る（`RATE.ownerNotices` の回数まで）。
+- Web を使えるのは、研究室に入っていて、`users.state` が `revoked` でない人。PC 版のクラウド機能の許可（`state = 'allowed'`）とは分ける。Web の申請は `web_requested_at` に、初めての時だけ書く。オーナーへのメールは 1 回だけ送る。`RATE.ownerNotices` の回数を使い切ったか、メールを送れなかった時は、その人の次の申請で送り直す（`web_notified_at`）。許可の取り消し（`revoke`）は、その人の Web のログイン状態も終わらせる。許可し直した時に、前のログインが生き返らないようにするため。
 - ログイン状態は、`last_used_at` から 1 時間たった時だけ延ばす。D1 への書き込みを減らすため（いまの `AUTH.deviceTouch` と同じ）。
-- `IDENTITY_SIGNING_KEY` は Ed25519 の秘密鍵の JWK（`kid` を含む）、`WEB_ENVIRONMENT` は `staging` か `production`。どちらかがなければ、書類を出さない。鍵は `node services/proposal-worker/scripts/identity-key.mjs --kid <名前> --out <checkout の外のフォルダー>` で作る。フォルダーに 2 つのファイルを書く。`identity-private.json` は `IDENTITY_SIGNING_KEY` の値で、所有者だけが読める権限（0600）にする。`identity-public.json` は `CYTELLECT_IDENTITY_KEYS` の値。checkout の中のフォルダーを断り、同じ名前のファイルがあれば上書きせずに止まる。値は画面に出さない。
+- `IDENTITY_SIGNING_KEY` は Ed25519 の秘密鍵の JWK（`kid` を含む）、`WEB_ENVIRONMENT` は `staging` か `production`。`WEB_ENVIRONMENT` がなければ、`code`、`verify`、`me` も 503 `account_cloud_unavailable` を返す（401 にすると、入口が Cookie を消してしまう）。鍵がなければ、書類を出さない。鍵は `node services/proposal-worker/scripts/identity-key.mjs --kid <名前> --out <checkout の外のフォルダー>` で作る。フォルダーに 2 つのファイルを書く。`identity-private.json` は `IDENTITY_SIGNING_KEY` の値で、所有者だけが読める権限（0600）にする。`identity-public.json` は `CYTELLECT_IDENTITY_KEYS` の値。Git の checkout の中のフォルダー（別の worktree や複製も）を断り、同じ名前のファイルがあれば上書きせずに止まる。値は画面に出さない。
 - `relay/worker.ts` は、`export { default } from "./index"` と `export { WebSessions } from "./web-entrypoint"` だけを書き、設定の `main` はこのファイルにする。`index.ts` は数も `export` していて、`main` にすると `wrangler dev` が起動しないため（いまの `main` でも起動しない。手元で確かめた）。
 
 **手順** 1. 移行のファイルと試験を足す。2. `auth-store.ts`、`cloud.ts` の `export`、`identity.ts`、`web-sessions.ts` を作る。3. 入口のクラスと `worker.ts` を作り、W03-1 の Worker と手元でつなぐ。4. 文書を直す。D1 への適用は、コードを置く前に行う（足すだけなので、前の版も動く）。
@@ -326,7 +327,7 @@ END;
 **試験**
 - `relay/web-migration.test.ts`（新規）：0001 から 0005 に行を入れてから 0006 を当てる。古い行と `settle_reservation` が変わらない。全員に番号が付く。前の版の `INSERT` が通る。研究室の精算が 1 回だけ数えられる。同じ人の 2 つ目の研究室を断る。
 - `relay/web-sessions.test.ts`：申請は 1 回だけ知らせる。コードで入り、最後に使ってから 90 日で切れる。抜けた人、停止した人、閉じた研究室は、次の確認で 401。書類の署名と中身。
-- `services/proposal-worker/scripts/deployment.test.mjs` に追加：`identity-key.mjs` が、checkout の中に書かない、上書きしない、秘密鍵の権限が 0600、公開鍵のファイルに秘密の値（`d`）が入らない。
+- `services/proposal-worker/scripts/deployment.test.mjs` に追加：`identity-key.mjs` が、どの checkout の中にも書かない、上書きしない、秘密鍵の権限が 0600、公開鍵のファイルに秘密の値（`d`）が入らない。
 - 既存の試験（283 件）が、0006 を足した DB でもすべて通る。
 - コマンド：`pnpm --filter @cytellect/proposal-worker check`、`pnpm --filter @cytellect/proposal-worker test`、`pnpm --filter @cytellect/proposal-worker test:deployment`
 
@@ -356,7 +357,7 @@ END;
 |---|---|---|
 | `create` | `name`、`email` | 1 つの `db.batch` で、利用者の行（なければ `pending` で作る）、研究室、代表の行を足す。1 つでも失敗すれば何も残らない |
 | `add_member` | `lab`、`email`、`role` | 前に抜けた人は、同じ行を戻す |
-| `remove_member` | `lab`、`email` | `removed_at` を書く。最後の代表は外せない |
+| `remove_member` | `lab`、`email` | `removed_at` を書き、その人の `web_sessions` を消す（足し直した時に、前のログインが生き返らないように）。最後の代表は外せない |
 | `rename`、`limits` | `lab` と `name`、または `limit_usd`（空は既定） | — |
 | `close` | `lab` | `state = 'closed'` と `closed_at` を書く。ログインが止まる。画像と結果は消えない。段階 4 からは、W07-3 が、90 日の間は見ることと書き出しができる形に替える |
 | `reopen` | `lab` | `state = 'active'` にし、`closed_at` を空にする。ボタン「利用を再開」 |
@@ -365,6 +366,7 @@ END;
 - `create` と `add_member` が成功したら、本人にメールを送る（送れなくても操作は成功し、答えの `notified` を偽にする）。件名「Cytellect を利用できるようになりました」。本文「研究室「{研究室名}」に登録されました。次のページで、このメールアドレスを使ってログインしてください。{WEB_APP_ORIGIN}」。
 - オーナーへの申請のメールは、件名「Cytellect の Web アプリの利用申請」、本文「{メールアドレス} から、Web アプリの利用申請がありました。管理ページの「研究室」で、研究室を作るか、いまの研究室に足してください。{ADMIN_ORIGIN}/admin」。承認のリンクは付けない（研究室の名前が要るため）。
 - 画面の区画「研究室」：申請した人ごとに、入力「研究室名」とボタン「研究室を作成」「既存の研究室に追加」。研究室ごとに、名前、状態、メンバー、今月の AI の額と上限、ボタン「メンバーを追加」「外す」「名前を変更」「利用を停止」。外す時と停止する時は、いまの取り消しと同じ `confirm` で確かめる。
+- いまの利用者の一覧では、Web だけを申請した人（`web_requested_at` があり、`requested_at` がない）の行に「承認」を出さず、「Web アプリの申請」と書く。「承認」は PC 版のクラウド機能を許可する操作で、Web アプリは使えるようにならないため。Web だけを使う人を止める時は、「外す」を使う。
 
 **試験** `relay/cloud.test.ts` に追加：`create` が途中で失敗したら、利用者も研究室も増えない。別の研究室にいる人を断る。最後の代表を外せない。抜けて戻った人の役割が新しい値になる。未ログインと別の住所からの依頼を断る。画面に出す値は `textContent` だけで入れる。
 
