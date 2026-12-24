@@ -74,7 +74,9 @@ called. Pressed while the workspace is still opening, Enter keeps the text and s
 (「読み込みが終わりしだい送ります」), and pressed while images are being added it sends it once they are all in
 (「画像の追加が終わりしだい送ります」, [#317](https://github.com/genellect/cytellect/issues/317)); writing on takes it back.
 When the adding stops, or a file is refused or left in the list, nothing is sent: the text stays, and the line says that
-images are missing and that Enter sends it anyway. While anything else holds the sending, it says what it waits for and
+images are missing and that sending again sends it without them. The same holds for images that are chosen and only
+listed: nothing is registered before 追加, so the first press opens the list and says so. 「追加して AI に質問」 with a
+request already written adds them and then sends it. While anything else holds the sending, it says what it waits for and
 sends nothing later. A message does not wait for the nuclear detection after registration
 ([#347](https://github.com/genellect/cytellect/issues/347)): it reads the instruction, the saved conditions, the adopted
 results and the registered images, never the candidates being detected. Until the answer arrives, adopting, changing

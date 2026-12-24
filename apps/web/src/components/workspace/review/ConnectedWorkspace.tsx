@@ -46,7 +46,7 @@ import {NuclearPicker} from "./NuclearPicker";
 import {automaticSetup,placedByFolders,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
 import type {AcquisitionOverview} from "@/lib/workspace/acquisition";
 import {Elapsed} from "./Elapsed";
-import {INCOMPLETE_NOTE,blockedSend,fitComposer,heldSend,leftToAdd,opensWorkspace,sendsText} from "./composer";
+import {ADDING_NOTE,INCOMPLETE_NOTE,blockedSend,chosenNotAdded,fitComposer,heldSend,leftToAdd,opensWorkspace,sendsText} from "./composer";
 import {shortFieldNames} from "@/lib/workspace/field-names";
 import {enclosedRegions,enclosingOutline,outerRings} from "@/lib/workspace/context-pick";
 import {EmptyStart} from "./EmptyStart";
@@ -477,7 +477,11 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // ends. Writing on takes it back. `forImages`: it waited for images, so images left out keep it from being sent.
   const [held,setHeld]=useState<{text:string;wait:boolean;note:string;forImages?:boolean}|null>(null);
   const addedAll=useRef(true);
-  function pressEnter(){if(canSend){void send();return;}
+  // Images chosen and still listed are not in the workspace: nothing is registered or sent for the first press, which shows
+  // the list with its 「追加して AI に質問」; sending the same text again sends it without them (#317).
+  function submit(){if(canSend){
+      if(!demo&&chosenNotAdded(intakeItems)&&!(held?.note===INCOMPLETE_NOTE&&held.text===instruction)){setHeld({text:instruction,wait:false,note:INCOMPLETE_NOTE});setIntakeShown(true);return;}
+      void send();return;}
     if(instruction.trim()&&aiAccess.available&&!(held?.wait&&held.text===instruction))setHeld({text:instruction,forImages:adding,...blockedSend({adding,opening:isOpening(),editing,answering:!!sending})});}
   // Read from the runtime itself: an effect of the same moment may have started the next step.
   function isOpening(){const live=r.getSnapshot();return opensWorkspace(live.operation)||setupWaits&&!live.busy&&!researcherBusy;}
@@ -763,7 +767,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const targetLabel=(value:IntakeTarget)=>{const run=experiment?.runs?.find(item=>item.id===value.run_id)?.label,group=experiment?.groups.find(item=>item.id===value.group_id)?.label;return run&&group?`追加先：${group} · ${run}`:"追加先：実験デザインに該当なし";};
   // 追加: the listed fields register together per run and group (so another stain chosen later joins its field), copies
   // kept as separate acquisitions register on their own, and unreadable files become rows with their reason (W1).
-  const addListed=(askAi:boolean)=>{setCancelled(false);addedAll.current=false;setHeld(value=>value?.note===INCOMPLETE_NOTE?null:value);setAdding(true);void act(async()=>{
+  // 「追加して AI に質問」 with a request already written sends it once the images are in.
+  const addListed=(askAi:boolean)=>{setCancelled(false);addedAll.current=false;setHeld(value=>askAi&&instruction.trim()&&aiAccess.available?{text:instruction,wait:true,note:ADDING_NOTE,forImages:true}:value?.note===INCOMPLETE_NOTE?null:value);setAdding(true);void act(async()=>{
     // A field with two files for one channel waits in the list until the researcher keeps one; the others are added.
     const held=new Set(listedFields(intakeItems).filter(value=>value.conflicts.length).flatMap(value=>value.items.map(item=>item.id)));
     const refused=intakeItems.filter(item=>item.state==="読み取れない"&&item.file);
@@ -888,7 +893,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const leftOut=leftToAdd(intakeItems)+r.intakeRows.length+(r.intake?r.intake.held.length+r.intake.rejected.filter(item=>!item.entry).length:0);
   const settleHeld=useEffectEvent(()=>{if(!held)return;const same=held.text===instruction;
     if(!held.wait){if(!same||(held.note===INCOMPLETE_NOTE?!leftOut:canSend))setHeld(null);return;}
-    const next=heldSend({same,failed:!!r.error||!!localError,available:aiAccess.available,adding,incomplete:held.forImages&&(!addedAll.current||leftToAdd(intakeList.getSnapshot().items)>0),opening:isOpening(),free:canSend&&(!r.getSnapshot().busy||r.detecting)});
+    const next=heldSend({same,failed:!!r.error||!!localError,available:aiAccess.available,adding,incomplete:held.forImages&&(!addedAll.current||leftToAdd(intakeList.getSnapshot().items)>0)||chosenNotAdded(intakeList.getSnapshot().items)>0,opening:isOpening(),free:canSend&&(!r.getSnapshot().busy||r.detecting)});
     if(next==="keep")return;
     setHeld(next==="incomplete"?{text:held.text,wait:false,note:INCOMPLETE_NOTE}:next==="explain"?{text:held.text,...blockedSend({opening:false,editing,answering:!!sending})}:null);if(next==="send")void send();});
   useEffect(()=>{settleHeld();},[held,instruction,canSend,adding,leftOut,setupWaits,researcherBusy,r.operation,r.busy,r.error,localError,aiAccess.available]);
@@ -1013,7 +1018,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
         <section><h3>測定</h3><MetricSelect value={metric} onChange={id=>{setMetric(id);ask(id,target);}} calibrated={calibrated} offered={metricOffered}/><label>背景補正<select value={r.settings.background} disabled={busy} onChange={e=>setSetting("background",e.target.value as RuntimeSettings["background"])}><option value="raw">なし（原値）</option><option value="automatic">自動推定</option><option value="confirmed_roi">背景ROI</option></select></label>{r.settings.background==="confirmed_roi"&&field&&<ConnectedBackground fieldId={field.id} fieldLabel={field.label} channels={field.channels.map(ch=>({...ch,role:ch.role||undefined}))} backgrounds={backgrounds} confirmedChannelIds={storedSpec?.confirmed_channel_ids||[]} disabled={r.busy} drawing={!!backgroundDraw} onDraw={channels=>{setCompare(false);setBackgroundDraw({field:field.id,channels,id:crypto.randomUUID()});}} onRemove={async channels=>{const updated={...backgrounds,[field.id]:{...backgrounds[field.id]}};for(const ch of channels)delete updated[field.id][ch];await r.saveBackgrounds(updated,storedSpec?.confirmed_channel_ids||[]);}}/>}</section>
       </>}
     </div></aside>}
-    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(intakeCount>0||r.importIssues.length>0)&&<button type="button" className={styles.importIssues} aria-expanded={intakeShown} onClick={()=>{setIntakeShown(!intakeShown);if(mode!=="image"&&mode!=="experiment")setMode("image");}}>{intakeCount>0?`取込 ${intakeCount}件`:"取込"}</button>}{intakeLine&&<p role="status" className={styles.intakeResult}>{intakeLine}</p>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>{setHeld(null);setInstruction(e.target.value);}} onKeyDown={e=>{if(!sendsText(e))return;e.preventDefault();pressEnter();}} rows={1}/>{held&&<p role="status" className={styles.heldNote}>{held.note}</p>}<button className={styles.send} aria-label="AIへ送信" disabled={!canSend} onClick={()=>void send()}><Icon name="send"/></button></footer>
+    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(intakeCount>0||r.importIssues.length>0)&&<button type="button" className={styles.importIssues} aria-expanded={intakeShown} onClick={()=>{setIntakeShown(!intakeShown);if(mode!=="image"&&mode!=="experiment")setMode("image");}}>{intakeCount>0?`取込 ${intakeCount}件`:"取込"}</button>}{intakeLine&&<p role="status" className={styles.intakeResult}>{intakeLine}</p>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>{setHeld(null);setInstruction(e.target.value);}} onKeyDown={e=>{if(!sendsText(e))return;e.preventDefault();submit();}} rows={1}/>{held&&<p role="status" className={styles.heldNote}>{held.note}</p>}<button className={styles.send} aria-label="AIへ送信" disabled={!canSend} onClick={submit}><Icon name="send"/></button></footer>
     {demo&&<DemoGuide open={guide} onClose={closeGuide} onStep={guideStep} dataset={showcase.dataset}/>}
     <input hidden type="file" multiple accept=".tif,.tiff" ref={fileInput} data-testid="file-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/><input hidden type="file" multiple ref={folderInput} data-testid="folder-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/>
   </main>;

@@ -426,6 +426,25 @@ test("a request held for the images is not sent while a file chosen meanwhile wa
   await expect(missing).toHaveCount(0);expect(proposals).toEqual([]);await expect(box).toHaveValue("核小体の面積を比べたい");
 });
 
+for(const button of [false,true])test(`a request written while chosen images are only listed is not sent without them; ${button?"「追加して AI に質問」 adds them and sends it":"sending again sends it"} (#317)`,async({page,context})=>{
+  await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const proposals:string[]=[],added:string[]=[];
+  page.on("request",request=>{if(request.method()!=="POST")return;const path=new URL(request.url()).pathname;if(path.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);if(path.endsWith("/region-fields"))added.push(path);});
+  await page.goto("/workspace?id=w");await expect(page.locator("[class*=fieldCard]")).toHaveCount(2);
+  await page.getByTestId("file-input").setInputFiles([3,4].map((byte,index)=>({name:`B01_c${index+1}.tif`,mimeType:"image/tiff",buffer:Buffer.from([1,2,byte])})));
+  const list=page.getByRole("region",{name:"取り込みの一覧"}),box=page.getByLabel("AIへの指示",{exact:true}),send=page.getByRole("button",{name:"AIへ送信"});
+  await expect(list.getByRole("button",{name:"追加",exact:true})).toBeEnabled();
+  await list.getByRole("button",{name:"閉じる",exact:true}).click();await expect(list).toHaveCount(0);
+  await box.fill("核小体の面積を比べたい");if(button)await send.click();else await box.press("Enter");
+  const missing=page.getByRole("status").filter({hasText:"追加していない画像があります"});
+  // Said beside the input, with the list open again; nothing is registered and nothing is sent.
+  await expect(missing).toBeVisible();await expect(list).toBeVisible();await page.waitForTimeout(600);expect([proposals,added]).toEqual([[],[]]);
+  if(button){await list.getByRole("button",{name:"追加して AI に質問",exact:true}).click();await expect(page.locator("[class*=fieldCard]")).toHaveCount(3);}
+  else await box.press("Enter");
+  await expect.poll(()=>proposals.length).toBe(1);await page.waitForTimeout(800);expect(proposals).toEqual(["核小体の面積を比べたい"]);expect(added).toHaveLength(button?1:0);
+  await expect(missing).toHaveCount(0);
+});
+
 test("a request held while only copies of registered images are added is sent: nothing is missing (#317)",async({page,context})=>{
   await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
   const proposals:string[]=[];
@@ -439,6 +458,7 @@ test("a request held while only copies of registered images are added is sent: n
   const box=page.getByLabel("AIへの指示",{exact:true});await box.fill("核小体の面積を比べたい");
   // The list may already say that they are copies and offer nothing to add; the request then goes at once.
   await expect(list.getByRole("status").first()).toContainText("受け取り：2");
+  await expect(list.getByText("読み込み中")).toHaveCount(0);
   if(await add.isEnabled())await add.click();
   await box.press("Enter");
   await expect.poll(()=>proposals.length).toBe(1);await page.waitForTimeout(800);expect(proposals).toEqual(["核小体の面積を比べたい"]);
