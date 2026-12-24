@@ -378,6 +378,92 @@ for(const rewritten of [false,true])test(`Enter while the workspace opens ${rewr
   await page.waitForTimeout(800);expect(proposals).toEqual(rewritten?[]:["核小体の面積を比べたい"]);await expect(note).toHaveCount(0);
 });
 
+for(const incomplete of [false,true])test(`Enter while images are being added ${incomplete?"sends nothing when one of them was left out":"waits for them and sends once"} (#317)`,async({page,context})=>{
+  await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const proposals:string[]=[];
+  page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);});
+  let register:()=>void=()=>undefined;const registered=new Promise<void>(resolve=>{register=resolve;});
+  await page.route("**/v1/workspaces/w/region-fields",async route=>{if(route.request().method()==="POST")await registered;await route.fallback();});
+  if(incomplete)await page.route("**/v1/intake/inspect",async route=>{
+    if(!route.request().postDataBuffer()?.toString("latin1").includes("broken"))return route.fallback();
+    await route.fulfill({status:200,headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},contentType:"application/json",body:JSON.stringify({kind:"native",role:"unreadable",code:"unsupported_or_invalid_region_image",sha256:"2".repeat(64),bytes:3,shape:null,dtype:null,channel_names:null,thumbnail_png:null})});});
+  await page.goto("/workspace?id=w");await expect(page.locator("[class*=fieldCard]")).toHaveCount(2);
+  const tiff=(name:string,byte:number)=>({name,mimeType:"image/tiff",buffer:Buffer.from([1,2,byte])});
+  await page.getByTestId("file-input").setInputFiles([tiff("B01_c1.tif",3),tiff("B01_c2.tif",4),...(incomplete?[tiff("broken_c1.tif",5)]:[])]);
+  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+  const box=page.getByLabel("AIへの指示",{exact:true}),status=page.getByRole("status");
+  await box.fill("核小体の面積を比べたい");await box.press("Enter");await box.press("Enter");
+  await expect(status.filter({hasText:"画像の追加が終わりしだい送ります"})).toBeVisible();expect(proposals).toEqual([]);
+  register();
+  await expect(page.locator("[class*=fieldCard]")).toHaveCount(3);
+  if(incomplete){
+    await expect(status.filter({hasText:"追加していない画像があります"})).toBeVisible();
+    await page.waitForTimeout(800);expect(proposals).toEqual([]);await expect(box).toHaveValue("核小体の面積を比べたい");
+    await box.press("Enter");}
+  await expect.poll(()=>proposals.length).toBe(1);await page.waitForTimeout(800);expect(proposals).toEqual(["核小体の面積を比べたい"]);
+  await expect(status.filter({hasText:/画像の追加が終わりしだい|追加していない画像/})).toHaveCount(0);
+});
+
+test("a request held for the images is not sent while a file chosen meanwhile waits, and its note goes with that file (#317)",async({page,context})=>{
+  await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const proposals:string[]=[];
+  page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);});
+  let register:()=>void=()=>undefined;const registered=new Promise<void>(resolve=>{register=resolve;});
+  await page.route("**/v1/workspaces/w/region-fields",async route=>{if(route.request().method()==="POST")await registered;await route.fallback();});
+  await page.goto("/workspace?id=w");await expect(page.locator("[class*=fieldCard]")).toHaveCount(2);
+  const tiff=(name:string,byte:number)=>({name,mimeType:"image/tiff",buffer:Buffer.from([1,2,byte])});
+  await page.getByTestId("file-input").setInputFiles([tiff("B01_c1.tif",3),tiff("B01_c2.tif",4)]);
+  const list=page.getByRole("region",{name:"取り込みの一覧"}),status=page.getByRole("status");
+  await list.getByRole("button",{name:"追加",exact:true}).click();
+  const box=page.getByLabel("AIへの指示",{exact:true}),missing=status.filter({hasText:"追加していない画像があります"});
+  await box.fill("核小体の面積を比べたい");await box.press("Enter");
+  await expect(status.filter({hasText:"画像の追加が終わりしだい送ります"})).toBeVisible();
+  await page.getByTestId("file-input").setInputFiles([tiff("C01_c1.tif",6)]);await expect(list.getByRole("status").first()).toContainText("受け取り：3");
+  register();
+  await expect(missing).toBeVisible();await page.waitForTimeout(800);expect(proposals).toEqual([]);
+  // The left-out image is taken off the list: nothing is missing any more, and nothing was sent by itself.
+  await list.getByRole("button",{name:/取り消し/}).last().click();
+  await expect(missing).toHaveCount(0);expect(proposals).toEqual([]);await expect(box).toHaveValue("核小体の面積を比べたい");
+});
+
+for(const button of [false,true])test(`a request written while chosen images are only listed is not sent without them; ${button?"「追加して AI に質問」 adds them and sends it":"sending again sends it"} (#317)`,async({page,context})=>{
+  await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const proposals:string[]=[],added:string[]=[];
+  page.on("request",request=>{if(request.method()!=="POST")return;const path=new URL(request.url()).pathname;if(path.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);if(path.endsWith("/region-fields"))added.push(path);});
+  await page.goto("/workspace?id=w");await expect(page.locator("[class*=fieldCard]")).toHaveCount(2);
+  await page.getByTestId("file-input").setInputFiles([3,4].map((byte,index)=>({name:`B01_c${index+1}.tif`,mimeType:"image/tiff",buffer:Buffer.from([1,2,byte])})));
+  const list=page.getByRole("region",{name:"取り込みの一覧"}),box=page.getByLabel("AIへの指示",{exact:true}),send=page.getByRole("button",{name:"AIへ送信"});
+  await expect(list.getByRole("button",{name:"追加",exact:true})).toBeEnabled();
+  await list.getByRole("button",{name:"閉じる",exact:true}).click();await expect(list).toHaveCount(0);
+  await box.fill("核小体の面積を比べたい");if(button)await send.click();else await box.press("Enter");
+  const missing=page.getByRole("status").filter({hasText:"追加していない画像があります"});
+  // Said beside the input, with the list open again; nothing is registered and nothing is sent.
+  await expect(missing).toBeVisible();await expect(list).toBeVisible();await page.waitForTimeout(600);expect([proposals,added]).toEqual([[],[]]);
+  if(button){await list.getByRole("button",{name:"追加して AI に質問",exact:true}).click();await expect(page.locator("[class*=fieldCard]")).toHaveCount(3);}
+  else await box.press("Enter");
+  await expect.poll(()=>proposals.length).toBe(1);await page.waitForTimeout(800);expect(proposals).toEqual(["核小体の面積を比べたい"]);expect(added).toHaveLength(button?1:0);
+  await expect(missing).toHaveCount(0);
+});
+
+test("a request held while only copies of registered images are added is sent: nothing is missing (#317)",async({page,context})=>{
+  await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const proposals:string[]=[];
+  page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);});
+  await page.goto("/workspace?id=w");await expect(page.locator("[class*=fieldCard]")).toHaveCount(2);
+  const files=[3,4].map((byte,index)=>({name:`B01_c${index+1}.tif`,mimeType:"image/tiff",buffer:Buffer.from([1,2,byte])}));
+  const list=page.getByRole("region",{name:"取り込みの一覧"}),add=list.getByRole("button",{name:"追加",exact:true});
+  await page.getByTestId("file-input").setInputFiles(files);await add.click();
+  await expect(page.locator("[class*=fieldCard]")).toHaveCount(3);
+  await page.getByTestId("file-input").setInputFiles(files.map(file=>({...file,name:`copy_${file.name}`})));
+  const box=page.getByLabel("AIへの指示",{exact:true});await box.fill("核小体の面積を比べたい");
+  // The list may already say that they are copies and offer nothing to add; the request then goes at once.
+  await expect(list.getByRole("status").first()).toContainText("受け取り：2");
+  await expect(list.getByText("読み込み中")).toHaveCount(0);
+  if(await add.isEnabled())await add.click();
+  await box.press("Enter");
+  await expect.poll(()=>proposals.length).toBe(1);await page.waitForTimeout(800);expect(proposals).toEqual(["核小体の面積を比べたい"]);
+});
+
 test("while the added images are being detected, the confirmation before the first request can be cancelled or sent (#347)",async({page,context})=>{
   await imageWorkspace(context,page);
   const proposals:string[]=[];

@@ -161,7 +161,11 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
     await expect(page.getByRole("status").filter({hasText: "画像を登録中"})).toHaveCount(0, {timeout: 120_000});
   };
   const combinations = RUNS.flatMap(run => GROUPS.map((_, groupIndex) => [run, groupIndex] as const));
+  // Durations only, kept with the installed release's receipt: how long the product takes on that PC (#317).
+  const seconds: Record<string, number> = {}, since = (start: number) => Math.round((Date.now() - start) / 100) / 10;
+  const adding = Date.now();
   for (const [run, groupIndex] of combinations.slice(0, -1)) await add(run, groupIndex);
+  seconds.first_25_fields_registered = since(adding);
   // E-06: before statistics, the one missing combination is named; it disappears once added.
   await expect(issues.getByText("Run3 に PLK1 KO の画像がありません。この実験回は対にできません。", {exact: true})).toBeVisible();
   await expect(issues.getByText(/の画像がありません。/)).toHaveCount(1);
@@ -227,6 +231,7 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   // 「核 N（候補）」 is the detection after registration (U03); measuring adopts it.
   await expect(sidebar.getByRole("button").filter({hasText: /核\s+\d/, hasNotText: /候補/})).toHaveCount(registeredFields.length, {timeout: 3_000_000});
   const measuredSeconds = Math.round((Date.now() - started) / 1000);
+  seconds.all_fields_measured = since(started);
   await expect(page.getByRole("button", {name: "測定", exact: true})).toBeEnabled({timeout: 300_000});
   await noAlerts();
   const runs = await (await page.request.get(`${api}/v1/workspaces/${workspace}/runs`)).json() as Array<{state: string; steps: Array<{recipe?: {source?: string}}>}>;
@@ -340,6 +345,7 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
 
   // A separate path: once the researcher says the runs were prepared separately, the declared paired t test is made at
   // once, without 計算 (#317 A5, S09). This checks the inferential route only; the JUMP source does not state it.
+  const testing = Date.now();
   const accepted = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/common-statistics"), {timeout: 300_000});
   await cells.getByRole("button", {name: "別々に用意した", exact: true}).click();
   await expect(cells.getByRole("button", {name: "別々に用意した", exact: true})).toHaveAttribute("aria-pressed", "true");
@@ -358,6 +364,8 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   }, {timeout: 300_000}).toBe(1);
   // The descriptive result above is replaced by the tested one.
   await expect(summary.getByText(/^対応のある t 検定 · n = 3 回 · p/)).toBeVisible({timeout: 300_000});
+  seconds.test_result_shown = since(testing);
+  await writeFile(path.join(output, "timings.json"), JSON.stringify({fields: registeredFields.length, image: "1280 x 1080 px, 4 channels", seconds}, null, 2));
   // The heading, then the points with the difference and its interval (RS-02, RS-03).
   await expect(summary.getByRole("heading", {level: 3})).toHaveText(/^PLK1 KO で、視野あたりの核数が約 [\d.]+(?:% | 個／視野)減少$/);
   const headline = (await summary.getByRole("heading", {level: 3}).textContent())!;

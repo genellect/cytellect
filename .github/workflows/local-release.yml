@@ -356,6 +356,9 @@ jobs:
                 expected_cases = 27; passed_cases = $browser.stats.expected; failed_cases = $browser.stats.unexpected
                 skipped_cases = $browser.stats.skipped; flaky_cases = $browser.stats.flaky }
             }
+            # Durations of the public two-group case on this runner (#317): recorded, never a pass condition.
+            $timings = Join-Path $env:CYTELLECT_JUMP_PLK1_OUTPUT 'timings.json'
+            if (Test-Path -LiteralPath $timings) { $receipt.timings = Get-Content -LiteralPath $timings -Raw | ConvertFrom-Json }
             if (-not $receipt.browser.passed) { throw 'Installed browser verification failed or incomplete' }
             & $python -B scripts/verify_installed_regions.py --app $setup.app --expected-source $env:RELEASE_COMMIT --origin $env:CYTELLECT_WEB_URL --output (Join-Path $acceptance 'generated-regions')
             if ($LASTEXITCODE -ne 0) { throw 'Installed independent numerical or replay verification failed' }
