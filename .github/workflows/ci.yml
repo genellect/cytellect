@@ -245,6 +245,7 @@ jobs:
       - name: Verify the proposal service source (not deployed by CI)
         run: pnpm --filter @cytellect/proposal-worker check && pnpm --filter @cytellect/proposal-worker test && pnpm --filter @cytellect/proposal-worker test:deployment
       - run: node --test apps/web/scripts/finalize-local-export.test.mjs
+      - run: node --test apps/web/scripts/build-cloud.test.mjs
       - run: pnpm build
       - name: Locate the pinned browser version
         id: playwright
@@ -279,6 +280,10 @@ jobs:
         run: |
           pnpm --filter @cytellect/web build:local
           uv run python scripts/check_local_web_bundle.py
+      # Replaces apps/web/out, so it follows the local release's check. The build stops when a screen of the
+      # public site or a file the Web service does not know reaches its export (apps/web/scripts/build-cloud.mjs).
+      - name: Web service export holds only its own screens
+        run: pnpm --filter @cytellect/web build:cloud
       - run: pnpm audit --prod --audit-level high
       - name: Verify installed license evidence and generate combined inventory
         run: uv run python scripts/sbom.py --output /tmp/cytellect-compliance/dependency-inventory.json --web-notices /tmp/cytellect-compliance/THIRD_PARTY_WEB_NOTICES.txt

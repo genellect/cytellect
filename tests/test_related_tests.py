@@ -46,7 +46,7 @@ def test_a_changed_test_selects_itself_and_a_named_file_selects_the_tests_that_r
     assert select(SOURCES, ["tests/test_tool.py"]) == ["tests/test_tool.py"]
     assert select(SOURCES, [".github/workflows/ci.yml"]) == ["tests/test_workflow.py"]
     assert select(SOURCES, ["fixtures/public/allowlist.json"]) == ["tests/test_workflow.py"]
-    assert select(SOURCES, ["apps/web/src/app/page.tsx"]) == []
+    assert select(SOURCES, ["apps/web/src/app/page.site.tsx"]) == []
     assert select(SOURCES, ["docs/README.md"]) == []  # a name shared by many files identifies none
 
 

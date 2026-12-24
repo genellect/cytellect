@@ -2,13 +2,16 @@
 import RetentionNotice from "@/components/RetentionNotice";
 import {useEffect, useState, type FormEvent, type ReactNode} from "react";
 import Link from "next/link";
-import {API_CONFIGURED, LOCAL_MODE, ApiError, errorMessage, post, request} from "@/lib/api";
+import {API_CONFIGURED, CLOUD_MODE, LOCAL_MODE, ApiError, errorMessage, post, request} from "@/lib/api";
 import {accountApi, FIRST_RUN_KEY} from "@/lib/cloud-account";
 import type {Session} from "@/lib/types";
 import {CloudAccountProvider, FirstRun} from "./CloudAccount";
 import styles from "./analysis-workspace.module.css";
 
 const DESKTOP_OWNER = process.env.NEXT_PUBLIC_CYTELLECT_DESKTOP_OWNER === "true";
+// The Web service's screens link with plain anchors: a page left open while a new version is placed loads the next screen
+// whole, instead of looking for the parts of its own version (docs/web.md).
+const HomeLink = CLOUD_MODE ? "a" : Link;
 
 function firstRunDismissed() {
   try {return window.localStorage.getItem(FIRST_RUN_KEY) === "1";} catch {return false;}
@@ -77,7 +80,7 @@ export default function WorkspaceAccess({children}: {children: ReactNode}) {
   if (state === "ready") return LOCAL_MODE ? <CloudAccountProvider intro={intro}>{children}</CloudAccountProvider> : children;
   const waitingFirstRun = LOCAL_MODE && state === "login" && firstRun === null;
   return <main className={styles.shell}>
-    <header className={styles.header}><Link href="/" className={styles.brand}>cytellect</Link><h1 className={styles.title}>画像解析</h1></header>
+    <header className={styles.header}><HomeLink href="/" className={styles.brand}>cytellect</HomeLink><h1 className={styles.title}>画像解析</h1></header>
     <section className={styles.empty}>
       {state === "checking" || waitingFirstRun ? <p role="status">接続を確認中…</p> : state === "error" ? <><p role="alert">{error}</p><button className={styles.primary} onClick={() => {setState("checking"); setAttempt(value => value + 1);}}>再接続</button></>
         : LOCAL_MODE && firstRun ? <FirstRun busy={busy} error={error} onChoose={choice => void begin(choice)}/>

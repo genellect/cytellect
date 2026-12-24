@@ -1,6 +1,6 @@
 import {beforeEach, describe, expect, it, vi} from "vitest";
 const calls = vi.hoisted(() => ({request: vi.fn(), post: vi.fn(), preview: vi.fn(), revoke: vi.fn(), create: vi.fn()}));
-vi.mock("../api", () => ({API: "http://localhost:8000", request: calls.request, post: calls.post,
+vi.mock("../api", () => ({API: "http://localhost:8000", CLOUD_MODE: false, request: calls.request, post: calls.post,
   fetchBlob: vi.fn(), fetchPrivateResponse: calls.preview, errorCodeMessage: (value: string) => value,
   ApiError: class extends Error {constructor(public code: string, public status: number) {super(code);}}}));
 import {loadReviewPreview, releaseReviewPreview} from "./review-preview";

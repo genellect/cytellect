@@ -1,10 +1,14 @@
 import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
 const development = process.env.NODE_ENV === "development";
-const local = process.env.CYTELLECT_WEB_MODE === "local";
-const api = local ? "" : process.env.NEXT_PUBLIC_API_ORIGIN || (development ? "http://localhost:8000" : "");
+const mode = process.env.CYTELLECT_WEB_MODE, cloud = mode === "cloud", local = mode === "local";
+/** Both are static exports that call the API at /v1 on the address that serves them (docs/web.md). */
+const exported = local || cloud;
+/** The Web service's version: the same commit as the API's CYTELLECT_CODE_REVISION. */
+const build = process.env.CYTELLECT_BUILD_ID || "development";
+const api = exported ? "" : process.env.NEXT_PUBLIC_API_ORIGIN || (development ? "http://localhost:8000" : "");
 /** The public build without an API hosts the serverless demo (docs/showcase.md). */
-const showcase = !local && !api;
+const showcase = !exported && !api;
 function originOf(value: string, protocols: string[]) {
   try { const url = new URL(value); return protocols.includes(url.protocol) ? url.origin : ""; } catch { return ""; }
 }
@@ -16,12 +20,15 @@ const scriptSources = ["'self'", "'unsafe-inline'", ...(development ? ["'unsafe-
 const connectSources = ["'self'", ...(api ? [api] : []), ...(runtimeCdn ? [runtimeCdn] : []), ...(devShowcase ? [devShowcase] : []), ...(development ? ["ws://localhost:*", "ws://127.0.0.1:*"] : [])].join(" ");
 const config: NextConfig = {
   ...(process.env.CYTELLECT_NEXT_DIST_DIR ? {distDir: process.env.CYTELLECT_NEXT_DIST_DIR} : {}),
-  output: local ? "export" : "standalone",
-  trailingSlash: local,
-  env: { NEXT_PUBLIC_CYTELLECT_WEB_MODE: local ? "local" : "web" },
+  output: exported ? "export" : "standalone",
+  trailingSlash: exported,
+  // `page.cloud.tsx` is a screen of the Web service only, `page.site.tsx` one of the other builds only, `page.tsx` one of all.
+  pageExtensions: [...(cloud ? ["cloud.tsx", "cloud.ts"] : ["site.tsx", "site.ts"]), "tsx", "ts"],
+  generateBuildId: async () => cloud ? build : null,
+  env: { NEXT_PUBLIC_CYTELLECT_WEB_MODE: exported ? mode : "web", NEXT_PUBLIC_CYTELLECT_BUILD: cloud ? build : "" },
   agentRules: false,
   poweredByHeader: false,
-  ...(!local ? {
+  ...(!exported ? {
     // One canonical landing page; earlier /product links keep working. The former review route
     // (/workspace-review, the workspace without its session gate) is the workspace.
     // Without an analysis API the analysis screen is the public demo.

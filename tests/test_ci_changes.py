@@ -25,7 +25,7 @@ def test_documentation_selects_no_heavy_area():
 
 def test_each_area_follows_what_its_jobs_build_or_run():
     assert areas_for("services/proposal-worker/src/index.ts") == {"web"}
-    assert areas_for("apps/web/src/app/page.tsx") == {"web", "fiji"}
+    assert areas_for("apps/web/src/app/page.site.tsx") == {"web", "fiji"}
     assert areas_for("apps/web/scripts/finalize-local-export.mjs") == {"web", "fiji", "windows"}
     assert areas_for("packages/analysis/src/cytellect_analysis/statistics.py") == ALL
     assert areas_for("services/api/src/cytellect_api/app.py") == ALL
@@ -73,7 +73,7 @@ def test_unlisted_paths_and_shared_configuration_select_everything():
 def test_the_full_web_job_replaces_the_landing_page_job():
     # The web job runs the landing-page tests too, so lp never runs beside it (every main push included).
     assert "lp" not in ALL and normalize(ALL) == ALL
-    assert select(["apps/web/src/components/PublicLanding.tsx", "apps/web/src/app/page.tsx"]) == {"web", "fiji"}
+    assert select(["apps/web/src/components/PublicLanding.tsx", "apps/web/src/app/page.site.tsx"]) == {"web", "fiji"}
     assert select(["apps/web/src/components/PublicLanding.tsx", "services/proposal-worker/src/a.ts"]) == {"web"}
 
 

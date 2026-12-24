@@ -1,6 +1,6 @@
 # Cytellect Web configuration
 
-The default production build serves the public microscopy samples with analysis connections disabled unless `NEXT_PUBLIC_API_ORIGIN` is explicitly configured. `pnpm build:local` produces the separate loopback bundle; its UI uses same-origin API paths and never shows release download controls.
+The default production build serves the public microscopy samples with analysis connections disabled unless `NEXT_PUBLIC_API_ORIGIN` is explicitly configured. `pnpm build:local` produces the separate loopback bundle; its UI uses same-origin API paths and never shows release download controls. `pnpm build:cloud` exports the screens of the Web service ([the three builds](../../docs/web.md#the-three-builds)).
 
 ## Windows release link
 

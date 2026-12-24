@@ -1,6 +1,6 @@
 /** Real workspace transport. Pixels, masks, summaries and figures remain server-owned. */
 import type {AcquisitionOverview} from "./acquisition";
-import { API, API_CONFIGURED, ApiError, errorCodeMessage, fetchBlob, post, request } from "../api";
+import { API, API_CONFIGURED, ApiError, CLOUD_MODE, errorCodeMessage, fetchBlob, post, request } from "../api";
 import { showcaseActive } from "../showcase";
 import { descriptiveFigureView, type DescriptiveResult } from "../descriptive-view";
 import type { components } from "../generated";
@@ -151,8 +151,8 @@ export interface Transport {
 }
 const defaults: Transport = {request, post, blob: fetchBlob, wait: (ms = 1200) => new Promise(resolve => setTimeout(resolve, ms))};
 /** How often a followed run is read (#317 A4): its finished steps are shown as they finish, so it is read more often
- * than a single job. */
-export const RUN_POLL_MS = 500;
+ * than a single job. The Web service, where every read crosses the internet to a shared API, reads it once a second. */
+export const RUN_POLL_MS = CLOUD_MODE ? 1000 : 500;
 /** How long to wait before a comparison's job is checked again: often in the seconds it usually takes, so its result is
  * shown as soon as it is there (#347), then every 0.5 s. */
 export const comparisonPollDelay = (elapsed: number) => elapsed < 6000 ? 150 : 500;
