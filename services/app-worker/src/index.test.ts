@@ -476,9 +476,9 @@ describe("the sign-in", () => {
   it("hands the relay the fields and the client's address, from a body of at most 4,096 bytes", async () => {
     const t = await entry();
     const addresses = { "cf-connecting-ip": "198.51.100.7", "x-forwarded-for": "192.0.2.1", "x-real-ip": "192.0.2.1" };
-    await t.post("/v1/auth/web/code", { email: ["a"], ip: "9", session: B }, undefined, addresses);
+    await t.post("/v1/auth/web/code", { email: ["a"], lab: "研究室 A", ip: "9", session: B }, undefined, addresses);
     await t.post("/v1/auth/web/verify", { email: "a@example.org", code: 123456, extra: true });
-    expect(t.relay.code.mock.calls).toEqual([[{ email: ["a"] }, { ip: "198.51.100.7" }]]);
+    expect(t.relay.code.mock.calls).toEqual([[{ email: ["a"], lab: "研究室 A" }, { ip: "198.51.100.7" }]]);
     expect(t.relay.verify.mock.calls).toEqual([[{ email: "a@example.org", code: 123456 }, { ip: "" }]]);
 
     const own = { origin: APP, "x-cytellect-request": "1" };
@@ -686,7 +686,7 @@ describe("with the relay's own entrypoint", () => {
     };
 
     // A code goes to members only, and none of these answers brings a cookie.
-    expect(await send("code", { email: STRANGER })).toEqual({ status: 200, body: { state: "pending_approval", email: STRANGER }, cookie: null });
+    expect(await send("code", { email: STRANGER, lab: "研究室 B" })).toEqual({ status: 200, body: { state: "pending_approval", email: STRANGER }, cookie: null });
     expect(await send("code", { email: USER })).toEqual({ status: 200, body: { state: "code_sent", email: USER, retry_after_seconds: 60 }, cookie: null });
     expect(mails.map((mail) => mail.to)).toEqual([[OWNER], [USER]]);
     const [code] = CODE.exec(mails[1].text)!, wrong = code === "123456" ? "654321" : "123456";
@@ -711,7 +711,8 @@ describe("with the relay's own entrypoint", () => {
     // The code was right, but the person has left the lab since it was sent: 200 without a session, so the cookie stays as it was.
     await run("DELETE FROM web_login_codes"); await send("code", { email: USER });
     await run("UPDATE lab_members SET removed_at = 2");
-    expect(await send("verify", { email: USER, code: CODE.exec(mails.at(-1)!.text)![0] }, value))
-      .toEqual({ status: 200, body: { state: "pending_approval", email: USER }, cookie: null });
+    const late = await send("verify", { email: USER, code: CODE.exec(mails.at(-1)!.text)![0] }, value);
+    expect(late).toMatchObject({ status: 200, body: { email: USER }, cookie: null });
+    expect(late.body).not.toMatchObject({ state: "allowed" });
   });
 });

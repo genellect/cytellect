@@ -118,7 +118,9 @@ async function signIn(name: SignIn, request: Request, origin: string, relay: Rel
   if (!input) return refuse(422, "invalid_request_parameters");
   const client = { ip: request.headers.get("cf-connecting-ip") ?? "" };
   if (name === "code") {
-    const { status, body } = await relay.code({ email: input.email }, client);
+    // The name of the lab comes with a request for access.
+    const asked = { email: input.email, lab: input.lab };
+    const { status, body } = await relay.code(asked, client);
     return json(status, body);
   }
   // A right code brings no session to someone who has lost access since it was sent.
