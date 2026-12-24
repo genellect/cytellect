@@ -26,7 +26,7 @@
 | `AGENTS.md:48`、`docs/team-development.md:81-83` と英語の `:170-172`、`docs/deployment.md:3` | 自動の経路は「公開サイト、EXE の自動配布、Microsoft Store への提出」。手順が残る経路は「AI の中継 Worker、Cellpose の GPU サーバー、公開デモの作り直し、Docker 版など」 | 自動の経路に「Web アプリの検証環境」、手順が残る経路に「Web アプリの本番環境」を足す | 0-1 |
 | `AGENTS.md:49`、`docs/development-principles.md:102`、`docs/team-development.md:84` と英語の `:173` | ロールバックには、いつも個別の指示が要る | 「ロールバック」の後に「（Web アプリの公開で自動の確認に落ちた時に、直前の版へ戻す場合と、検証環境の場合を除く）」を足す | 0-3（自動の切り戻し）。決まるまで変えない |
 | `docs/team-development.md:65` と英語の `:154` | 非公開データの保管場所は「研究室が管理するストレージ（checkout の外）」だけ | 文末に「実装計画の 3-3 の了承の後は、その研究室が使う Web アプリの本番環境にも置く。了承の前は置かない」を足す | 0-1 |
-| `docs/hosting-costs.ja.md:9` | Cloudflare（中継サービス）は、無料プランの範囲に収める。 | Cloudflare（中継サービス、Web アプリの入口と画像）は、手順 4-8 で入口を有料プランにするまで、無料の範囲に収める。 | 0-1 |
+| `docs/hosting-costs.ja.md:9` | Cloudflare（中継サービス）は、無料プランの範囲に収める。 | Cloudflare（中継サービスと、Web アプリの入口）は、手順 4-8 で入口を有料プランにするまで、無料プランの範囲に収める。画像の保管（R2）は、段階 2 まで無料の範囲（10 GB）に収め、段階 3 からは、超えた月に、超えた量の分を払う。 | 0-1 |
 | `docs/hosting-costs.ja.md:11` | GPU（Cellpose）は、Modal の無料枠の内に収める。 | Modal（PC 版の GPU と、Web アプリの解析）は、いまの上限の内に収める。PC 版、検証、本番の枠は、アプリの側で分けて数える。 | 0-1 |
 | `docs/hosting-costs.ja.md:16-24` の表 | Google Cloud、R2、Supabase、PlanetScale、Sentry の行がない | 5 行を足す。「何に払うか」だけを書き、上限の列は「値は別紙」にする | 0-1 |
 | `docs/hosting-costs.ja.md:45-118` | 2026-10-03 の構成の比較。いまの計画と違う結論を含む | `docs/archive/hosting-comparison-2026-10-03.md`（新規）へ移し、`docs/archive/README.md` に 1 行足す | なし |

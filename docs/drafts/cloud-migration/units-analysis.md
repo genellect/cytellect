@@ -130,7 +130,7 @@
 
 **いまの動き** `tests/test_statistics_reference.py` と `tests/test_common_unit_inference.py` は、式から独立に導いた答えと比べる。公表された検証用のデータは使っていない。
 
-**変えるもの** 新規 `fixtures/public/statistics/reference.json`（データ、公表された値、出典）、`tests/test_statistics_published.py`。変更 `docs/statistical-methods.md`（使ったデータと、合った桁）。
+**変えるもの** 新規 `fixtures/public/statistics/reference.json`（データ、公表された値、出典）、`tests/test_statistics_published.py`。変更 `docs/common-statistics.md`（使ったデータと、合った桁）。
 
 **仕様** 手元で、いまのコードに入れた結果。
 
