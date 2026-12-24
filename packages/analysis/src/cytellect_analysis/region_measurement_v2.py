@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter, mod
 from . import background_candidate
 from .masks import region_boxes, validate_label_array
 from .measurement import region_values
+from .options import fast
 from .region_policy import (
     MEASUREMENT_POLICY,
     MODE_BY_PROTOCOL,
@@ -491,16 +492,17 @@ def _measure_automatic_background(channels: dict[str, np.ndarray], labels: np.nd
             raise ValueError("region_background_exclusion_invalid")
         exclusion = exclusion | (background_exclusion != 0)
     exclusion_sha256 = _array_hash(exclusion, "|u1")
+    near = background_candidate.perinuclear(exclusion) if fast("measurement") else None
     backgrounds: dict[str, AutomaticBackgroundProvenance] = {}
     medians: dict[str, float | None] = {}
     for channel in specification.channels:
         image = channels[channel.channel_id]
-        mask, record = background_candidate.automatic_background(image, exclusion)
+        mask, record = background_candidate.automatic_background(image, exclusion, near=near)
         median = None
         if mask is not None:
             if not mask.any() or np.any(mask & exclusion):
                 raise ValueError("automatic_background_provenance_inconsistent")
-            median = float(np.median(image[mask]))
+            median = background_candidate.pixel_median(image[mask])
         medians[channel.channel_id] = median
         backgrounds[channel.channel_id] = AutomaticBackgroundProvenance(
             **{**record, "quadrants": tuple(record["quadrants"])}, status="not_established" if mask is None else "established",

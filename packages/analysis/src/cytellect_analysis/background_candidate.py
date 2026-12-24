@@ -30,8 +30,13 @@ Per field and channel:
 """
 from __future__ import annotations
 
+import math
+from typing import Literal
+
 import numpy as np
 from scipy import ndimage
+
+from .options import fast
 
 ALGORITHM = "cytellect-automatic-background"
 PROTOCOL_VERSION = "1.0.0"
@@ -71,12 +76,86 @@ def _mad(values: np.ndarray, centre: float) -> float:
     return float(np.median(np.abs(values - centre)))
 
 
-def automatic_background(image: np.ndarray, regions: np.ndarray, *,
+# Three steps are calculated in one of two ways (options.py): the earlier function comes first, the new one second. The
+# new ones compare, count and sort whole numbers. The median of 8- or 16-bit pixels is a number of halves and the median
+# distance from it a number of quarters, so nothing is rounded and both ways give the same values.
+
+def _perinuclear_by_distance(regions: np.ndarray) -> np.ndarray:
+    occupied = regions != 0
+    if not occupied.any():
+        return np.zeros(regions.shape, dtype=bool)
+    return ndimage.distance_transform_edt(~occupied) <= PERINUCLEAR_MARGIN_PX
+
+
+def perinuclear(regions: np.ndarray) -> np.ndarray:
+    """Every pixel within ``PERINUCLEAR_MARGIN_PX`` of a region, the regions included; the same for every channel.
+
+    ``down`` rows from a region pixel, the Euclidean margin reaches ``isqrt(margin**2 - down**2)`` columns to each side.
+    """
+    occupied = regions != 0
+    near, reached, across = np.zeros_like(occupied), occupied.copy(), 0
+    for down in range(PERINUCLEAR_MARGIN_PX, -1, -1):
+        while across < math.isqrt(PERINUCLEAR_MARGIN_PX ** 2 - down ** 2):
+            across += 1
+            reached[:, across:] |= occupied[:, :-across]
+            reached[:, :-across] |= occupied[:, across:]
+        rows = max(len(near) - down, 0)
+        near[down:] |= reached[:rows]
+        near[:rows] |= reached[down:]
+    return near
+
+
+def _level(pixels: np.ndarray) -> tuple[float, float]:
+    """Median and MAD of the pixels."""
+    values = pixels.astype(np.float64)
+    centre = float(np.median(values))
+    return centre, _mad(values, centre)
+
+
+def _counted_level(pixels: np.ndarray) -> tuple[float, float]:
+    counts = np.bincount(pixels)
+    twice = _twice_median(counts)
+    away = np.abs(2 * np.arange(counts.size) - twice)  # of every value from the median, doubled
+    return twice / 2, _twice_median(np.bincount(away, counts)) / 4
+
+
+def _twice_median(counts: np.ndarray) -> int:
+    """The two middle numbers added, from how many there are of 0, 1, 2 and so on."""
+    upto = np.cumsum(counts)
+    return int(np.searchsorted(upto, [(upto[-1] - 1) // 2, upto[-1] // 2], side="right").sum())
+
+
+def _tile_levels(values: np.ndarray, kept: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Median and MAD of the kept pixels of every tile (row)."""
+    values = np.where(kept, values.astype(np.float64), np.nan)
+    medians = np.nanmedian(values, axis=1)
+    return medians, np.nanmedian(np.abs(values - medians[:, None]), axis=1)
+
+
+def _sorted_tile_levels(values: np.ndarray, kept: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    rows, count = np.arange(len(kept)), kept.sum(axis=1)
+
+    def twice_median(numbers: np.ndarray, kind: Literal["stable"] | None = None) -> np.ndarray:
+        # The pixels that are not kept become the largest number there is, which sorts them behind the kept ones.
+        ordered = np.sort(np.where(kept, numbers, np.iinfo(numbers.dtype).max), axis=1, kind=kind)
+        return ordered[rows, (count - 1) // 2].astype(np.int32) + ordered[rows, count // 2]
+
+    twice = twice_median(values, "stable")  # a radix sort for 8 and 16 bits: fast on every processor
+    return twice / 2, twice_median(np.abs(2 * values.astype(np.int32) - twice[:, None])) / 4
+
+
+def pixel_median(pixels: np.ndarray) -> float:
+    """The median of 8- or 16-bit pixels."""
+    return _twice_median(np.bincount(pixels)) / 2 if fast("measurement") else float(np.median(pixels))
+
+
+def automatic_background(image: np.ndarray, regions: np.ndarray, *, near: np.ndarray | None = None,
                          protocol: str = PROTOCOL_VERSION) -> tuple[np.ndarray | None, dict]:
     """Return a boolean background candidate mask, or None with a reason.
 
     ``regions`` is a label array or boolean mask in original image coordinates;
-    every nonzero pixel is excluded. Neither input is modified.
+    every nonzero pixel is excluded. ``near`` is ``perinuclear(regions)``, for a
+    caller that computes it once for all its channels. No input is modified.
     """
     if protocol != PROTOCOL_VERSION:
         raise ValueError("automatic_background_protocol_unknown")
@@ -86,11 +165,8 @@ def automatic_background(image: np.ndarray, regions: np.ndarray, *,
     if not isinstance(regions, np.ndarray) or regions.shape != image.shape:
         raise ValueError("region_background_exclusion_invalid")
     height, width = image.shape
-    occupied = regions != 0
-    if occupied.any():
-        excluded = ndimage.distance_transform_edt(~occupied) <= PERINUCLEAR_MARGIN_PX
-    else:
-        excluded = np.zeros(image.shape, dtype=bool)
+    quick = fast("measurement")
+    excluded = near if near is not None else (perinuclear if quick else _perinuclear_by_distance)(regions)
     record: dict = {
         "algorithm": ALGORITHM, "algorithm_version": protocol, "constants": dict(CONSTANTS),
         "bright_threshold": None, "excluded_pixel_count": 0, "eligible_tile_count": 0,
@@ -98,10 +174,10 @@ def automatic_background(image: np.ndarray, regions: np.ndarray, *,
         "quadrants": [], "retained_tile_median_min": None, "retained_tile_median_max": None,
         "reason": INSUFFICIENT_TILES,
     }
-    remaining = image[~excluded].astype(np.float64)
+    remaining = image[~excluded]
     if remaining.size:
-        centre = float(np.median(remaining))
-        threshold = centre + BRIGHT_K * MAD_SCALE * max(_mad(remaining, centre), BRIGHT_MAD_FLOOR)
+        centre, mad = (_counted_level if quick else _level)(remaining)
+        threshold = centre + BRIGHT_K * MAD_SCALE * max(mad, BRIGHT_MAD_FLOOR)
         record["bright_threshold"] = threshold
         excluded = excluded | (image > threshold)
     record["excluded_pixel_count"] = int(excluded.sum())
@@ -114,7 +190,6 @@ def automatic_background(image: np.ndarray, regions: np.ndarray, *,
         return (cropped.reshape(rows, TILE_SIZE_PX, columns, TILE_SIZE_PX)
                 .transpose(0, 2, 1, 3).reshape(rows * columns, TILE_SIZE_PX * TILE_SIZE_PX))
 
-    tile_values = tiles(image).astype(np.float64)
     tile_kept = ~tiles(excluded)
     tile_size = TILE_SIZE_PX * TILE_SIZE_PX
     eligible = np.flatnonzero(MIN_UNEXCLUDED_DENOMINATOR * tile_kept.sum(axis=1)
@@ -122,9 +197,7 @@ def automatic_background(image: np.ndarray, regions: np.ndarray, *,
     record["eligible_tile_count"] = int(eligible.size)
     if eligible.size < MIN_TILES:
         return None, record
-    values = np.where(tile_kept[eligible], tile_values[eligible], np.nan)
-    medians = np.nanmedian(values, axis=1)
-    dispersions = np.nanmedian(np.abs(values - medians[:, None]), axis=1)
+    medians, dispersions = (_sorted_tile_levels if quick else _tile_levels)(tiles(image)[eligible], tile_kept[eligible])
     centre = float(np.median(medians))
     median_rejected = np.abs(medians - centre) > TILE_MEDIAN_K * MAD_SCALE * _mad(medians, centre)
     spread = float(np.median(dispersions))

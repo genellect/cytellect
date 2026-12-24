@@ -1,9 +1,21 @@
-"""Automatic background candidate 1.0.0 and measurement protocol 4.0.0 on synthetic planes only."""
+"""Automatic background candidate 1.0.0 and measurement protocol 4.0.0 on synthetic planes, and the two ways to
+calculate them (options.py) on registered public images and on synthetic number arrays."""
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
-from cytellect_analysis.background_candidate import CONSTANTS, automatic_background
+import tifffile
+from cytellect_analysis import background_candidate
+from cytellect_analysis.background_candidate import (
+    CONSTANTS,
+    _counted_level,
+    _level,
+    _sorted_tile_levels,
+    _tile_levels,
+    automatic_background,
+    perinuclear,
+)
 from cytellect_analysis.region_contracts import RegionAnalysisRequest, region_report_from_json
 from cytellect_analysis.region_measurement_v2 import (
     RegionMeasurementSpecV3,
@@ -24,6 +36,13 @@ from pydantic import ValidationError
 POLICY = AutomaticBackgroundPolicy(version="1.2.0", mode="automatic_background")
 RECIPE = {"version": "1.2.0", "region_set_id": "nuclei", "label": "Nuclei", "source": "stardist_nuclear",
           "defining_channel_id": "ch1", "nuclear_role_source": "recorded_stain"}
+PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
+# Fields with saved nuclei (baseline/outlines.npz) and their stains: 8 bits and 350 nuclei; 153 nuclei in an image that
+# is not a whole number of tiles; six nuclei.
+A09 = "IXMtest_A09_s1_w1CE70AD49-290D-4312-82E6-CDC717F32637"
+SMALL = "ds6b-30min-cis100-294-nuclear-640"
+FIELDS = {"bbbc013/A01": ("bbbc013/A01-dapi.tif", "bbbc013/A01-gfp.tif"),
+          f"bbbc039/{A09}": (f"bbbc039/image/{A09}.tif",), f"nuclear-scale/{SMALL}": (f"nuclear-scale/{SMALL}.tif",)}
 
 
 def plane(shape=(256, 256), offset=100):
@@ -314,3 +333,96 @@ def test_worker_records_automatic_unconfirmed_background(tmp_path, monkeypatch):
     assert not list(output.glob("*/background-*.npy"))
     client.close()
     app.state.store.engine.dispose()
+
+
+def both_ways(calculate, monkeypatch):
+    results = []
+    for paths in (",", "measurement"):
+        monkeypatch.setenv("CYTELLECT_FAST_PATHS", paths)
+        results.append(calculate())
+    return results
+
+
+def assert_same_record(image, regions, monkeypatch):
+    (mask, record), (new_mask, new_record) = both_ways(lambda: automatic_background(image, regions), monkeypatch)
+    assert json.dumps(record) == json.dumps(new_record)
+    np.testing.assert_array_equal(mask, new_mask, strict=True)
+
+
+@pytest.mark.parametrize("field", FIELDS)
+def test_integer_images_give_the_same_record(field, monkeypatch):
+    labels = np.load(PUBLIC / "baseline/outlines.npz")[f"{field}/nuclei"]
+    images = {f"ch{index}": tifffile.imread(PUBLIC / name) for index, name in enumerate(FIELDS[field], 1)}
+    for image in images.values():
+        assert_same_record(image, labels, monkeypatch)
+        assert_same_record(image, np.zeros_like(labels), monkeypatch)
+        for height, width in ((127, 191), (129, 192), (31, 400), (96, 5)):  # too few tiles, odd and even sizes
+            assert_same_record(image[-height:, -width:], labels[-height:, -width:], monkeypatch)
+    # Every other nucleus is measured, and all of them stay out of the background.
+    table, new_table = both_ways(lambda: measure_regions_versioned(
+        images, np.where(labels % 2, labels, 0), {}, spec(*images), background_exclusion=labels), monkeypatch)
+    assert {item.background.status for item in table.channel_provenance} == {"established"}
+    assert table.model_dump_json() == new_table.model_dump_json()
+
+
+# Synthetic numbers and labels, only to check the arithmetic where a public image has no such case.
+SIDE = (160, 160)
+BETWEEN = np.where(np.indices(SIDE).sum(axis=0) % 2, 7, 8)  # as many pixels at 7 as at 8: their median is 7.5
+CORNERS = np.zeros(SIDE, np.uint32)
+CORNERS[0, 0], CORNERS[-1, 77] = 4_000_000_000, 5
+SPOTS = np.zeros(SIDE, bool)
+SPOTS[::40, ::40] = True
+EDGES = {
+    "no region": (plane(SIDE), np.zeros(SIDE, np.uint32)), "only regions": (plane(SIDE), np.ones(SIDE, np.uint32)),
+    "single pixels at the border": (plane(SIDE), CORNERS), "single pixels of a mask": (plane(SIDE), SPOTS),
+    "8 bits": (plane(SIDE).astype(np.uint8), SPOTS), "between two values": (BETWEEN.astype(np.uint16), CORNERS),
+    "one value": (np.full(SIDE, 9, np.uint16), SPOTS), "zero": (np.zeros(SIDE, np.uint8), CORNERS),
+    "saturated, 8 bits": (np.full(SIDE, 255, np.uint8), SPOTS), "saturated": (np.full(SIDE, 65535, np.uint16), SPOTS),
+    "partly saturated": (np.where(BETWEEN == 7, 65535, 65532).astype(np.uint16), CORNERS),
+    "one row": (plane((1, 160)), SPOTS[:1]), "one column": (plane((160, 1)), SPOTS[:, :1]),
+}
+
+
+@pytest.mark.parametrize("case", EDGES)
+def test_edge_cases_give_the_same_record(case, monkeypatch):
+    image, regions = EDGES[case]
+    assert_same_record(image, regions, monkeypatch)
+    assert_same_record(image[1:, 1:], regions[1:, 1:], monkeypatch)
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16])
+def test_counting_and_sorting_give_the_medians(dtype):
+    """Synthetic numbers over the whole range of the pixels, with odd and even numbers of kept ones."""
+    values = np.random.default_rng(8).integers(0, np.iinfo(dtype).max, (50, 1024), dtype, endpoint=True)
+    kept = np.random.default_rng(3).random(values.shape) < 0.95
+    np.testing.assert_array_equal(_sorted_tile_levels(values, kept), _tile_levels(values, kept), strict=True)
+    pixels = [tile[used] for tile, used in zip(values, kept)]
+    assert [_counted_level(tile) for tile in pixels] == [_level(tile) for tile in pixels]
+
+
+@pytest.mark.parametrize("shape", [(40, 60), (5, 40), (40, 5), (1, 1)])
+def test_the_margin_is_every_pixel_within_eight_pixels(shape):
+    regions = np.zeros(shape, np.uint32)
+    centres = [(0, 0), (shape[0] // 2, shape[1] // 2), (shape[0] - 1, shape[1] // 3)]
+    for row, column in centres:
+        regions[row, column] = 7
+    expected = np.any([disk(shape, row, column, 8) for row, column in centres], axis=0)
+    np.testing.assert_array_equal(perinuclear(regions), expected, strict=True)
+    assert not perinuclear(np.zeros(shape, np.uint32)).any()
+
+
+@pytest.mark.parametrize(("paths", "unused"), [
+    (",", ("perinuclear", "_counted_level", "_sorted_tile_levels", "_twice_median")),
+    ("measurement", ("_perinuclear_by_distance", "_level", "_tile_levels"))])
+def test_the_switch_chooses_the_way(paths, unused, monkeypatch):
+    image, labels = nuclei_field()
+    margins = []
+    monkeypatch.setattr(background_candidate, "perinuclear", lambda regions: margins.append(perinuclear(regions)) or margins[-1])
+    for name in unused:
+        monkeypatch.setattr(background_candidate, name, None)
+    monkeypatch.setenv("CYTELLECT_FAST_PATHS", paths)
+    table = measure_regions_versioned({"ch1": image, "ch2": image.T.copy()}, labels, {}, spec("ch1", "ch2"))
+    assert [item.background.background_median for item in table.channel_provenance] == [100.0, 100.0]
+    # The new way finds the margin once for all channels, and no channel changes it.
+    assert len(margins) == (paths == "measurement")
+    assert all((margin == perinuclear(labels)).all() for margin in margins)
