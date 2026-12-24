@@ -123,6 +123,9 @@ downloaded release contains it; see the exact release source in [local delivery]
 
 - Incomplete OME plane mappings are rejected before tifffile can create zero-filled missing channels.
   Valid explicitly reordered channels and self-referencing UUID metadata remain covered.
+- Headers that describe no image are refused before tifffile reads pixels: pages that lead back, more than 10,000 pages
+  with those nested in them, values of more than 16 MiB loaded with the pages, colour samples stored neither together nor
+  in planes, and tiles smaller than the format allows or larger than the largest image (`open_tiff` and `check_planes` in `images.py`).
 - Re-segmenting only some fields cannot adopt new global detection parameters. Background ROI and
   exclusion changes travel atomically with the new immutable revision.
 - Measurement tests cover nucleoplasmic area, distinct candidate states and a manual GFP upper

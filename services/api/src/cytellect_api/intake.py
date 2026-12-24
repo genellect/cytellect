@@ -14,8 +14,7 @@ import time
 from typing import Annotated, Literal
 
 import numpy as np
-import tifffile
-from cytellect_analysis.images import render_preview_with_display, sha256
+from cytellect_analysis.images import open_tiff, render_preview_with_display, sha256
 from fastapi import Depends, File, Form, HTTPException, UploadFile
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -82,7 +81,7 @@ def _label_thumbnail(path, shape):
 
 def _label_header(path):
     try:
-        with tifffile.TiffFile(path, _multifile=False) as tif:
+        with open_tiff(path) as tif:
             series = tif.series[0]
             return series.dtype, tuple(int(n) for n in series.shape)
     except Exception:

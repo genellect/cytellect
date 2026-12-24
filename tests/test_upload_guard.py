@@ -71,7 +71,7 @@ def status(messages):
 
 @pytest.mark.parametrize("case,expected", [("no-session", 401), ("foreign", 404), ("deleted", 404),
                                           ("expired", 404), ("oversized-header", 413)])
-@pytest.mark.parametrize("route", ["fields", "region-fields", "region-fields/ome", "tables"])
+@pytest.mark.parametrize("route", ["fields", "region-fields", "region-fields/ome", "tables", "fields\n"])
 def test_rejects_before_first_body_read(case, expected, route):
     store = AuthStore()
     scope = context(auth=case != "no-session", route=route)
@@ -246,16 +246,20 @@ def test_every_route_that_accepts_a_file_is_guarded(tmp_path):
     """A new upload route cannot be added without the guard: the guard's pattern is checked against the app."""
     from cytellect_api.app import create_app
     from cytellect_api.config import Settings
-    from cytellect_api.upload_guard import INTAKE_ROUTE, UPLOAD_ROUTE
+    from cytellect_api.upload_guard import INTAKE_PATH, INTAKE_ROUTE, UPLOAD_ROUTE
     from fastapi.routing import APIRoute
 
     app = create_app(Settings(tmp_path / "private", app_origin="http://localhost:3000", secure_cookies=False))
-    uploads = [route.path for route in app.routes
-               if isinstance(route, APIRoute) and route.body_field is not None
-               and any(getattr(param.field_info, "media_type", "") == "multipart/form-data"
-                       for param in route.dependant.body_params)]
+    routes = [route for route in app.routes
+              if isinstance(route, APIRoute) and route.body_field is not None
+              and any(getattr(param.field_info, "media_type", "") == "multipart/form-data"
+                      for param in route.dependant.body_params)]
+    uploads = [route.path for route in routes]
     assert len(uploads) >= 5
     # The inspection before registration (#284 W4) names no workspace: the guard matches it by its own path.
     assert INTAKE_ROUTE in uploads
-    for path in uploads:
-        assert path == INTAKE_ROUTE or UPLOAD_ROUTE.fullmatch(path.replace("{wid}", "workspace")), path
+    for route in routes:
+        path = route.path.replace("{wid}", "workspace")
+        # The router also takes a path with a line break at its end.
+        for asked in (path, f"{path}\n"):
+            assert route.path_regex.match(asked) and (UPLOAD_ROUTE.match(asked) or INTAKE_PATH.match(asked)), asked

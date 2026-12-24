@@ -761,6 +761,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 5. `store.files.draft(wid, "fields", <field_id>, received={"ch0.tif": "<incoming/ の名前>", …})`（K5-2）と `register_field(…, keep_arrays=False)`。`publish()` は何も書かず、送られた場所を指す `storage` を返す。読めない画像は、いまと同じ 422 のコード。この時は受け付けも取り消す。
 6. 画像の行を足すのと同じ取引で（`register_field` の `confirm`）、受け付けがまだ `reserved` で期限内であることを確かめ、`completed` にする。違えば 410 `upload_expired` で、行を足さない。画像を 201 で返す。`incoming/` のファイルは消さない。
 
+- 5 の画像を読む所は、メモリーと時間に上限のある子プロセスで動かす（`forkserver`。部品を先に読み込み、起こす時間を短くする）。1 つの台で、ほかの研究室の依頼も動いているため。上限を超えたら、読めない画像と同じ 422 にする。上限の値は、下の「メモリー」の試験で測って決める。
 - どこで止まっても、もう一度呼べば続きから終わる。画像は、行が入るまで見えない。6 を 1 つの取引にするのは、登録と取り消しが同時に来た時に、消えたファイルを指す画像を残さないため。
 - 既存の画像が返った時も、受け付けを `completed` にする（同じ取引で。`confirm` は呼ばれないため）。
 - 同じ受け付けが 2 回同時に終わろうとしても、行は 1 つになる（`register_field` の 2 回目の確認）。保管先に書かないので、置き場所の食い違いは起きない。
@@ -774,6 +775,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - 1 から 6 の各段の直後で止め、もう一度呼ぶと、画像が 1 件になる。中途半端な画像が一覧に出ない。
 - 申告したハッシュ値だけを公開画像のものにし、中身を替えたファイルは登録できない。
 - `complete` が、保管先に 1 バイトも書かない。
+- 読み取りが上限を超えた 1 件だけが 422 になり、同時に動いているほかの登録は終わる。
 - メモリー：`scripts/measure_upload_memory.py --fields 18 --parallel 18` を、メモリー 1 GiB のコンテナで動かす。手元の試作では、25 MB の視野 18 件を同時に終えて、台の全体で 333〜368 MiB、134 MB の視野 4 件で 398 MiB（始まりは 206 MiB）。`MALLOC_MMAP_THRESHOLD_` がないと、同じ 18 件で 728 MiB になった。解放した配列を、スレッドごとに持ち続けるため。
 - コマンド：`uv run --extra cloud pytest tests/test_cloud_uploads.py tests/test_cloud_app.py tests/test_route_access.py`
 

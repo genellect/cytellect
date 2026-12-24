@@ -618,6 +618,22 @@ def test_a_file_the_browser_cannot_tell_is_left_to_registration(judge):
     assert set(roles(answers).values()) == {"image", "label", "unreadable"}
 
 
+def test_planes_and_tiles_that_are_no_image_are_refused_by_registration(judge):
+    """Refused before a pixel is read (`check_planes` in cytellect_analysis/images.py). The browser leaves them to it."""
+    def grid(side, size):
+        return tiff(Page(strips=[], tags={256: long(size), 257: long(size), 273: None, 278: None, 279: None,
+                                          322: long(side), 323: long(side), 324: long(0), 325: long(0)}))
+    files = {f"rgb, planes {value} {kind}": (tiff(Page(COLORS, tags={284: short(value)})), kind) for value in (0, 3) for kind in KINDS}
+    files |= {"tiles of 2": grid(2, 4096), "tiles of 8": grid(8, 2056), "a tile of 4112": grid(4112, 64)}
+    answers = judge(files)
+    assert compared(answers, left=files) == {}
+    assert set(roles(answers).values()) == {"unreadable"}
+    # One sample has nothing to tell apart, and the smallest tiles of the format are read up to the largest image.
+    one, smallest = judge({"one sample": tiff(Page(tags={284: short(3)}))}), written(np.zeros((4096, 4096), np.uint8), tile=(16, 16))
+    assert compared(one) == {} == compared(judge({"tiles of 16": smallest}), thumbnails=False)
+    assert set(roles(one).values()) == {"image"}
+
+
 def test_broken_compressed_pixels_are_found_by_registration(judge):
     """The one thing only registration sees: the header is right, and the compressed data inside the file is not."""
     files = {}

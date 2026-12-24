@@ -2,6 +2,9 @@
 import hashlib
 import io
 import math
+import struct
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +16,74 @@ from .display_contracts import PreviewDisplayMetadata, PreviewPlaneDisplay
 
 MAX_SIDE = 4096
 MAX_PIXELS = MAX_SIDE * MAX_SIDE
+# Far beyond what is written for one field: the pages of a file with those nested in them, their tags, and the bytes of the
+# values that the library loads with each page.
+MAX_PAGES, MAX_TAGS, MAX_VALUES = 10_000, 1_000_000, 16 * 1024 * 1024
+# Tiles of one plane: 4,096 pixels a side in tiles of 16, the smallest that the format allows.
+MAX_TILES = 65_536
+SUB_PAGES = 330
+VALUE_BYTES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4, 16: 8, 17: 8, 18: 8}
+
+
+def _check_pages(path: Path) -> None:
+    """Refuse pages that lead back, and more pages, tags or values than a field can have, before the library reads them."""
+    with path.open("rb") as file:
+        size, head = path.stat().st_size, file.read(16)
+        order = {b"II": "<", b"EP": "<", b"MM": ">"}.get(head[:2])
+        if order is None or len(head) < 16:
+            return  # not a TIFF, or one without a page: the library says so
+        big = struct.unpack_from(f"{order}H", head, 2)[0] == 43
+        count_form, tag_form, link_form = (f"{order}Q", f"{order}HHQ8x", f"{order}Q") if big else (f"{order}H", f"{order}HHI4x", f"{order}I")
+        count_bytes, tag_bytes, link_bytes = map(struct.calcsize, (count_form, tag_form, link_form))
+        link, page, seen, pages, tags, values = struct.unpack_from(link_form, head, 8 if big else 4)[0], 0, set[int](), 0, 0, 0
+        while 0 < link < size:
+            if link in seen:
+                # The library, too, ends the chain at a page that names itself. Any other loop it follows up to the 100th
+                # page, and how many pages it then keeps depends on the length of the loop.
+                if link == page and len(seen) < 100:
+                    return
+                raise ValueError("invalid_pages")
+            seen.add(page := link)
+            file.seek(page)
+            head = file.read(count_bytes)
+            count = struct.unpack(count_form, head)[0] if len(head) == count_bytes else None
+            if count is None or count > 4096:
+                return  # broken here: the library takes it for the end of the chain
+            directory = file.read(count * tag_bytes)
+            pages, tags = pages + 1, tags + count
+            for code, kind, number in struct.iter_unpack(tag_form, directory[:len(directory) // tag_bytes * tag_bytes]):
+                if code in tifffile.TIFF.TAG_LOAD:
+                    pages += number if code == SUB_PAGES else 0
+                    values += number * VALUE_BYTES.get(kind, 0)
+            if pages > MAX_PAGES or tags > MAX_TAGS or values > MAX_VALUES:
+                raise ValueError("invalid_pages")
+            # Where the file ends within the tags, the library takes its last bytes for the link.
+            at = min(page + count_bytes + count * tag_bytes, size - link_bytes)
+            if at < page + count_bytes:
+                return
+            file.seek(at)
+            link = struct.unpack(link_form, file.read(link_bytes))[0]
+
+
+@contextmanager
+def open_tiff(path: Path) -> Iterator[tifffile.TiffFile]:
+    """A TIFF with a known, limited number of pages. References to other files are never followed."""
+    _check_pages(Path(path))
+    # For a file that calls itself ScanImage's, the library would make up pages to the end of the file.
+    with tifffile.TiffFile(path, _multifile=False, is_scanimage=False) as tif:
+        len(tif.pages)  # only a question about all pages makes the library end a chain at a page that names itself
+        yield tif
+
+
+def check_planes(series: tifffile.TiffPageSeries) -> None:
+    """Refuse, before its pixels are read, what the library would return without pixels of the file behind it, or would
+    unpack to far more than the image."""
+    page = series.keyframe
+    if page.samplesperpixel > 1 and page.planarconfig not in (1, 2):
+        raise ValueError("invalid_planes")  # neither together nor apart: it fills one plane and leaves the others as they were
+    if page.is_tiled and (max(page.tilelength, page.tilewidth) > MAX_SIDE or page.tiledepth > 1
+                          or math.prod(page.chunked) > MAX_TILES * max(page.samplesperpixel, 1)):
+        raise ValueError("invalid_tiles")
 
 
 def _validate_ome_planes(tif, root, *, max_channels=3):
@@ -88,8 +159,7 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3) -> np.ndarray:
-    # Do not follow references to other files from untrusted OME metadata.
-    with tifffile.TiffFile(path, _multifile=False) as tif:
+    with open_tiff(path) as tif:
         if tif.is_ome:
             xml = tif.ome_metadata
             if not xml or len(xml) > 4 * 1024 * 1024:
@@ -125,6 +195,7 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
         if legacy and axes in ("YXS", "SYX") and dims["S"] in (3, 4) and series.dtype == np.uint8:
             if channel_indices is not None:
                 raise ValueError("rgb_channel_mapping_unsupported")
+            check_planes(series)
             return np.take(series.asarray(), [0, 1, 2], axis=axes.index("S")).max(axis=axes.index("S"))
         if any(axis not in "TCZYX" for axis in axes):
             raise ValueError("grayscale_axes_required")
@@ -147,6 +218,7 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
                     or any(page is None or page.offset != tif.pages[ome_mapping[i]].offset
                            for i, page in enumerate(resolved))):
                 raise ValueError("ome_plane_coverage_invalid")
+        check_planes(series)
         array = series.asarray()
         for axis in "TZ":
             if axis in axes:

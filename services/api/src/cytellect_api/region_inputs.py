@@ -2,7 +2,7 @@
 
 import numpy as np
 import tifffile
-from cytellect_analysis.images import read_tiff
+from cytellect_analysis.images import check_planes, open_tiff, read_tiff
 from cytellect_analysis.masks import validate_label_array
 
 GENERIC_IMAGE_CODE = "unsupported_or_invalid_region_image"
@@ -45,7 +45,7 @@ def read_region_channel(path, input_mode):
 
 
 def read_label_tiff(path, shape):
-    with tifffile.TiffFile(path, _multifile=False) as tif:
+    with open_tiff(path) as tif:
         if tif.is_ome or len(tif.series) != 1 or len(tif.pages) != 1:
             raise ValueError("single_label_plane_required")
         series, page = tif.series[0], tif.pages[0]
@@ -59,6 +59,7 @@ def read_label_tiff(path, shape):
                 or any(offset <= 0 or size <= 0 or offset + size > tif.filehandle.size
                        for offset, size in zip(page.dataoffsets, page.databytecounts, strict=True))):
             raise ValueError("label_plane_incomplete")
+        check_planes(series)
         labels = series.asarray()
     validate_label_array(labels)
     return labels.astype(np.uint32, copy=False)

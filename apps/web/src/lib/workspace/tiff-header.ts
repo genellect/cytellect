@@ -20,7 +20,7 @@ const IMAGE = "unsupported_or_invalid_region_image", OME = "unsupported_or_inval
 const MAX_SIDE = 4096, THUMBNAIL_SIDE = 256;
 // What the header of one file may make this reader do: directories to read, bytes of one text and of all values together.
 // A file beyond these limits is not judged here.
-const MAX_PAGES = 10_000, MAX_TEXT = 2 * 1024 * 1024, MAX_VALUES = 16 * 1024 * 1024;
+const MAX_PAGES = 10_000, MAX_TILES = 65_536, MAX_TEXT = 2 * 1024 * 1024, MAX_VALUES = 16 * 1024 * 1024;
 
 /** Registration refuses the file, with this reason code. */
 class Refused extends Error {}
@@ -258,7 +258,7 @@ class Tiff {
       if (!tags.has(262) || page.photometric === 2) page.photometric = 6;
       if (!tags.has(277) && [0, 1, 2, 6].includes(page.photometric)) page.samples = 3;
     }
-    if (tags.has(32997)) throw new NotJudged("a volume");
+    if (tags.has(32997) || tags.has(32998)) throw new NotJudged("a volume");
     /** A value given once, or once per sample. */
     const shared = async (code: number, missing: number) => {
       const tag = tags.get(code);
@@ -276,6 +276,9 @@ class Tiff {
     const {width, height, samples, planar} = page, color = page.photometric === 2 || samples > 1;
     page.shape = !color ? [height, width] : planar === 1 ? [height, width, samples] : [samples, height, width];
     page.axes = !color ? "YX" : planar === 1 ? "YXS" : "SYX";
+    // Registration refuses these before it reads a pixel (`check_planes`).
+    if (samples > 1 && planar !== 1 && planar !== 2) throw new NotJudged("samples neither together nor apart");
+    if (product(page.tile) && (Math.max(...page.tile) > MAX_SIDE || Math.ceil(height / page.tile[0]) * Math.ceil(width / page.tile[1]) > MAX_TILES)) throw new NotJudged("odd tiles");
     const extra = tags.has(338) ? await this.numbers(tags.get(338)!) : [];
     page.key = JSON.stringify([color && planar !== 1 ? samples : 1, height, width, color && planar === 1 ? samples : 1, page.rows,
       page.tile, format, page.bits, page.fillOrder, page.predictor, page.compression, extra, page.photometric]);

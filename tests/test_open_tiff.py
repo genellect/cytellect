@@ -1,0 +1,152 @@
+"""Headers that describe no image: refused at once, whatever the library would make of them. Small made-up files."""
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import tifffile
+from cytellect_analysis import images
+from cytellect_analysis.images import open_tiff, read_tiff
+
+PIXELS = bytes(range(64))
+
+
+def tiff(pages, links, data=b"", order="<", big=False):
+    """`pages`: the tags of each page, (code, type, 1, value). `links`: the page that follows each one, or None."""
+    count_form, tag_form, link_form, head = ("Q", "HHQ", "Q", 16) if big else ("H", "HHI", "I", 8)
+    sizes = [struct.calcsize(order + count_form) + len(tags) * (20 if big else 12) + struct.calcsize(order + link_form) for tags in pages]
+    starts = [head + sum(sizes[:index]) for index in range(len(pages) + 1)]
+    out = (b"II" if order == "<" else b"MM") + (struct.pack(f"{order}HHHQ", 43, 8, 0, head) if big else struct.pack(f"{order}HI", 42, head))
+    for tags, link in zip(pages, links, strict=True):
+        out += struct.pack(order + count_form, len(tags))
+        for code, kind, count, value in sorted(tags):
+            value = starts[-1] + value if code in (273, 324) else value  # counted from the end of the last page
+            field = struct.pack(order + ("H" if kind == 3 and count == 1 else link_form), value)
+            out += struct.pack(order + tag_form, code, kind, count) + field.ljust(8 if big else 4, b"\0")
+        out += struct.pack(order + link_form, 0 if link is None else starts[link])
+    return out + data
+
+
+def page(width=8, height=8, *more):
+    return [(256, 3, 1, width), (257, 3, 1, height), (258, 3, 1, 8), (259, 3, 1, 1), (262, 3, 1, 1), (273, 4, 1, 0),
+            (277, 3, 1, 1), (278, 3, 1, height), (279, 4, 1, width * height), *more]
+
+
+def refused_soon(path, legacy=False):
+    """In a process of its own: without the check the library may never come back."""
+    code = ("import sys, pathlib; from cytellect_analysis.images import read_tiff\n"
+            "try: read_tiff(pathlib.Path(sys.argv[1]), legacy=sys.argv[2] == 'True')\nexcept ValueError as error: print(error)")
+    return subprocess.run([sys.executable, "-c", code, str(path), str(legacy)], capture_output=True, text=True, timeout=60).stdout.strip()
+
+
+@pytest.mark.parametrize("form", [{}, {"order": ">"}, {"big": True}])
+@pytest.mark.parametrize("links", [[1, 0], [1, 2, 0], [*range(1, 120), 0], [*range(1, 151), 30]], ids=["2", "3", "120", "150 to 30"])
+def test_pages_that_lead_back_are_refused(form, links, tmp_path):
+    """The library would leave out all but the first of the three pages, and take it for the whole image."""
+    path = tmp_path / "ring.tif"
+    path.write_bytes(tiff([page(8, 8), page(16, 4), *[page(4, 8)] * (len(links) - 2)], links, PIXELS, **form))
+    assert refused_soon(path) == "invalid_pages"
+
+
+@pytest.mark.parametrize("form", [{}, {"order": ">"}, {"big": True}])
+def test_a_page_that_names_itself_is_one_image(form, tmp_path):
+    path = tmp_path / "self.tif"
+    path.write_bytes(tiff([page()], [0], PIXELS, **form))
+    assert np.array_equal(read_tiff(path), np.arange(64, dtype=np.uint8).reshape(8, 8))
+
+
+def test_the_pages_nested_in_a_page_count_too(tmp_path):
+    full, path, pyramid = np.arange(256 * 256, dtype=np.uint16).reshape(256, 256), tmp_path / "nested.tif", tmp_path / "pyramid.tif"
+    path.write_bytes(tiff([[*page(), (330, 4, images.MAX_PAGES, 0)]], [None], PIXELS))
+    with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
+        pass
+    with tifffile.TiffWriter(pyramid) as out:  # smaller copies, as programs for large images write them
+        out.write(full, subifds=1, tile=(64, 64))
+        out.write(full[::2, ::2], subfiletype=1, tile=(64, 64))
+    assert np.array_equal(read_tiff(pyramid), full)
+
+
+def test_values_shared_by_many_pages_are_not_loaded_again_and_again(tmp_path):
+    path = tmp_path / "texts.tif"
+    for pages, refused in ((3, False), (300, True)):
+        path.write_bytes(tiff([[*page(), (270, 2, 60_000, 8)]] * pages, [*range(1, pages), None], PIXELS + bytes(60_000)))
+        if refused:
+            with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
+                pass
+        else:
+            with open_tiff(path) as tif:
+                assert len(tif.pages) == pages
+
+
+def test_no_page_is_made_up(tmp_path):
+    """Behind the pages of a file that calls itself ScanImage's, the library counts on to the end of the file."""
+    path = tmp_path / "scan.tif"
+    with tifffile.TiffWriter(path) as out:
+        for index in range(6):
+            out.write(np.full((8, 8), index, np.uint8), software="SI.x", metadata=None, contiguous=False)
+    with path.open("ab") as file:
+        file.write(bytes(100_000))
+    with open_tiff(path) as ours, tifffile.TiffFile(path, _multifile=False) as theirs:
+        assert len(ours.pages) == 6 < len(theirs.pages)
+
+
+def test_more_pages_or_tags_than_a_field_has_are_not_read(tmp_path, monkeypatch):
+    path = tmp_path / "many.tif"
+    path.write_bytes(tiff([page()] * 20, [*range(1, 20), None], PIXELS))
+    with open_tiff(path) as tif:
+        assert len(tif.pages) == 20
+    monkeypatch.setattr(images, "MAX_PAGES", 19)
+    with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
+        pass
+    monkeypatch.setattr(images, "MAX_PAGES", 20)
+    monkeypatch.setattr(images, "MAX_TAGS", 20 * 9 - 1)
+    with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
+        pass
+
+
+@pytest.mark.parametrize("planar", [0, 3])
+def test_samples_neither_together_nor_apart_are_no_image(planar, tmp_path):
+    """The library would fill one of the three planes, and leave in the others what the memory held before."""
+    path, color = tmp_path / "rgb.tif", np.arange(64 * 64 * 3, dtype=np.uint32).reshape(64, 64, 3).astype(np.uint8)
+    tifffile.imwrite(path, color, photometric="rgb", planarconfig="contig", rowsperstrip=8, compression="zlib")
+    assert np.array_equal(read_tiff(path, legacy=True), color.max(axis=2))
+    with tifffile.TiffFile(path, mode="r+b") as tif:
+        tif.pages[0].tags["PlanarConfiguration"].overwrite(planar)
+    with pytest.raises(ValueError, match="invalid_planes"):
+        read_tiff(path, legacy=True)
+
+
+def test_a_grid_of_tiny_tiles_is_not_read(tmp_path):
+    tiles = [(256, 3, 1, 4096), (257, 3, 1, 4096), (258, 3, 1, 8), (259, 3, 1, 1), (262, 3, 1, 1), (277, 3, 1, 1),
+             (322, 3, 1, 2), (323, 3, 1, 2), (324, 4, 1, 0), (325, 4, 1, 0)]
+    path = tmp_path / "tiles.tif"
+    path.write_bytes(tiff([tiles], [None]))
+    with pytest.raises(ValueError, match="invalid_tiles"):
+        read_tiff(path)
+    whole = np.arange(256 * 256, dtype=np.uint16).reshape(256, 256)
+    tifffile.imwrite(path, whole, tile=(16, 16))
+    assert np.array_equal(read_tiff(path), whole)
+
+
+@pytest.mark.parametrize(("side", "depth", "refused"), [
+    ((16, 16), 1, False), ((16, images.MAX_SIDE + 16), 1, True), ((images.MAX_SIDE + 16, 16), 1, True), ((16, 16), 2, True)])
+def test_a_tile_far_larger_than_any_image_is_not_unpacked(side, depth, refused, tmp_path):
+    path = tmp_path / "tile.tif"
+    path.write_bytes(tiff([[(256, 3, 1, 8), (257, 3, 1, 8), (258, 3, 1, 8), (259, 3, 1, 1), (262, 3, 1, 1), (277, 3, 1, 1), (322, 3, 1, side[1]),
+                            (323, 3, 1, side[0]), (324, 4, 1, 0), (325, 4, 1, 256), (32998, 4, 1, depth)]], [None], bytes(range(256))))
+    if refused:
+        with pytest.raises(ValueError, match="invalid_tiles"):
+            read_tiff(path)
+    else:  # larger than the image, as the format allows
+        assert np.array_equal(read_tiff(path), np.arange(256, dtype=np.uint8).reshape(16, 16)[:8, :8])
+
+
+def test_every_public_image_reads_as_before(monkeypatch):
+    """The checks are in front of the library, not in its place."""
+    root = Path(__file__).resolve().parents[1] / "fixtures/public"
+    for path in sorted(root.rglob("*.tif"))[::7]:
+        with open_tiff(path) as ours, tifffile.TiffFile(path, _multifile=False) as theirs:
+            assert [page.offset for page in ours.pages] == [page.offset for page in theirs.pages], path.name
+            assert ours.series[0].shape == theirs.series[0].shape

@@ -139,8 +139,8 @@ describe("the judgement of a chosen TIFF in the browser", () => {
       expect(file.asked, name).toBeLessThan(bytes.length * 60);
     }
     expect(answers).toEqual({
-      "a huge image": REFUSED.code, "huge tiles": REFUSED.code, "tiles of one pixel": "image", "a huge strip": "image",
-      "a huge strip of a BigTIFF": "left to registration", "many samples": "region_image_not_grayscale", "a far strip": REFUSED.code,
+      "a huge image": REFUSED.code, "huge tiles": "left to registration", "tiles of one pixel": "left to registration",
+      "a huge strip": "image", "a huge strip of a BigTIFF": "left to registration", "many samples": "region_image_not_grayscale", "a far strip": REFUSED.code,
       "4096 tags": REFUSED.code, "65535 tags": REFUSED.code, "many values": "region_image_bit_depth_unsupported",
     });
   });
