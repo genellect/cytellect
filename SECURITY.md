@@ -72,7 +72,7 @@ Cytellect は、未発表の顕微鏡画像を研究者の PC 上で解析する
 
 | 攻撃 | 対策 | 実装と試験 |
 |---|---|---|
-| ログインコードの総当たり | 5 回の誤入力でログインコードを無効にし、同じメールアドレスで 1 日 20 回の誤入力があれば 24 時間ロックする。誤入力はメールアドレス単位で数えるため、接続元の IP アドレスを変えても試行できる回数は増えない。ログインコードの送信は、IP アドレス単位（IPv6 は /64 単位）で 1 時間 20 回、メールアドレス単位で 1 時間 6 回かつ 1 日 10 回に制限し、検証は IP アドレス単位で 1 時間 30 回に制限する。6 桁のログインコードに対する 1 日あたりの成功確率は、1 つのメールアドレスにつき 2×10⁻⁵ 以下である。 | [`cloud.ts`](services/proposal-worker/src/cloud.ts) [`auth-store.ts`](services/proposal-worker/src/auth-store.ts) [`cloud.test.ts`](services/proposal-worker/src/cloud.test.ts) |
+| ログインコードの総当たり | 5 回の誤入力でログインコードを無効にし、同じメールアドレスで 1 日 20 回の誤入力があれば 24 時間ロックする（準備中の Web アプリのログインコードは、別に数える）。誤入力はメールアドレス単位で数えるため、接続元の IP アドレスを変えても試行できる回数は増えない。ログインコードの送信は、IP アドレス単位（IPv6 は /64 単位）で 1 時間 20 回、メールアドレス単位で 1 時間 6 回かつ 1 日 10 回に制限し、検証は IP アドレス単位で 1 時間 30 回に制限する。6 桁のログインコードに対する 1 日あたりの成功確率は、それぞれのログインについて、1 つのメールアドレスにつき 2×10⁻⁵ 以下である。 | [`cloud.ts`](services/proposal-worker/src/cloud.ts) [`auth-store.ts`](services/proposal-worker/src/auth-store.ts) [`cloud.test.ts`](services/proposal-worker/src/cloud.test.ts) |
 | パスワードリスト攻撃 | パスワードを使用しない。認証は、メールで受け取る 1 回限りのログインコード（有効期間 10 分。暗号論的に安全な乱数から偏りなく生成する）と、端末ごとに発行する 256 bit のトークンで行う。ログインコードは、Cytellect の管理者が許可したメールアドレスにのみ送信する。 | [`cloud.ts`](services/proposal-worker/src/cloud.ts) [`http.ts`](services/proposal-worker/src/http.ts) [`mail.ts`](services/proposal-worker/src/mail.ts) [`cloud.test.ts`](services/proposal-worker/src/cloud.test.ts) |
 | トークンの窃取 | 端末トークンは、256 bit の乱数である。中継サービスには SHA-256 のハッシュだけを保存する。PC では、研究データとは別の設定領域に保存し、PC 上のサーバーは応答にもログにも含めない。端末トークンは発行元の URL にのみ送信し、リダイレクトには従わない。90 日間使用しなければ失効し、ログアウトで PC と中継サービスの双方から削除する。 | [`cloud_account.py`](services/api/src/cytellect_api/cloud_account.py) [`cloud.ts`](services/proposal-worker/src/cloud.ts) [`http.ts`](services/proposal-worker/src/http.ts) [`test_cloud_account.py`](tests/test_cloud_account.py) [`cloud.test.ts`](services/proposal-worker/src/cloud.test.ts) |
 | セッションの固定と乗っ取り | ログインのたびに、サーバーが新しいトークンを発行する。クライアントが指定したセッションは採用しない。セッションは HttpOnly かつ SameSite=Strict の Cookie で保持し、サーバーにはトークンの SHA-256 だけを保存する。ログアウトでセッションを失効させ、Windows 版はアプリの終了時にすべてのセッションを失効させる。 | [`app.py`](services/api/src/cytellect_api/app.py) [`local.py`](services/api/src/cytellect_api/local.py) [`db.py`](services/api/src/cytellect_api/db.py) [`test_local.py`](tests/test_local.py) |
@@ -248,14 +248,15 @@ AI への相談で送信する情報は、次のとおりである。
 
 ### 5.4 クラウドが保存する情報
 
-Cytellect のクラウドが保存する情報は、次の 4 区分に限る。研究データは含まない。
+Cytellect のクラウドが保存する情報は、次の 5 区分に限る。研究データは含まない。最後の区分は、準備中の Web アプリのためのもので、提供を始めるまで記録はない。
 
 | 区分 | 内容 | 用途 |
 |---|---|---|
-| アカウント情報 | メールアドレス、承認の状態、申請・承認・失効の日時、アカウントごとの利用枠 | 承認、失効、利用枠の管理 |
+| アカウント情報 | メールアドレス、アカウントごとの無作為な番号（UUID）、承認の状態、申請・承認・失効の日時、アカウントごとの利用枠 | 承認、失効、利用枠の管理 |
 | 認証の記録 | 端末トークン、ログインコード、承認リンク、招待のハッシュと、その有効期限 | 認証 |
 | レート制限と再送防止の記録 | HMAC で計算した識別子と回数、要求の識別子（UUID） | 総当たりと再送の防止 |
 | 利用量の記録 | 月ごとの GPU の秒数、実行中の GPU の要求の開始時刻、解析の提案ごとの費用・AI の入出力トークン数・モデル名・プロンプトのバージョン | 利用枠と費用の管理 |
+| 研究室と Web アプリのログイン（準備中） | 研究室の名前・状態・利用枠、メンバーの役割と参加・離脱の日時、利用の申請の日時、ログインコードとブラウザのセッションのハッシュとその期限、研究室ごと・月ごとの AI の費用と回数 | 研究室ごとの利用の管理と認証 |
 
 実装と試験：[`migrations/`](services/proposal-worker/migrations) [`auth-store.ts`](services/proposal-worker/src/auth-store.ts) [`store.ts`](services/proposal-worker/src/store.ts) [`store.test.ts`](services/proposal-worker/src/store.test.ts)
 

@@ -1,11 +1,14 @@
 /**
- * Accounts for cloud access. Only e-mail addresses, hashes of codes and tokens,
- * request/approval timestamps and usage counters are written here.
+ * Accounts for cloud access and the Web service. Only e-mail addresses, hashes of codes,
+ * tokens and sessions, lab names and roles, request/approval timestamps and usage counters
+ * are written here.
  */
 import type { D1Database } from "./store";
 
 export type UserState = "pending" | "allowed" | "revoked";
-export type CodePurpose = "device" | "admin";
+export type CodePurpose = "device" | "admin" | "web";
+/** Web codes have their own table of the same shape: the CHECK of login_codes allows no third purpose. */
+const codeTable = (purpose: CodePurpose) => purpose === "web" ? "web_login_codes" : "login_codes";
 
 export interface UserRecord {
   email: string;
@@ -31,6 +34,13 @@ export interface DeviceRecord {
   revoked_at: number | null;
 }
 
+export type LabRole = "owner" | "admin" | "member";
+
+/** Someone who may use the Web service, with their current lab. */
+export interface LabMember { user_id: string; email: string; role: LabRole; lab_id: string; lab_name: string }
+
+export interface WebSessionRecord extends LabMember { last_used_at: number }
+
 export interface Usage { gpu_seconds: number; proposal_usd: number }
 
 export interface UserListing extends UserRecord { gpu_seconds: number; proposal_usd: number }
@@ -45,6 +55,11 @@ export interface ProposalLedger {
   models: { model: string | null; requests: number; calls: number; spent_usd: number }[];
   legacy_devices: { device: string; created_at: number; spent_usd: number; held_usd: number; requests: number }[];
 }
+
+const MEMBER_COLUMNS = "u.id AS user_id, u.email, m.role, l.id AS lab_id, l.name AS lab_name";
+/** Who among `users u` may use the Web service: a current member of an active lab who is not revoked. */
+const MAY_USE_WEB = "JOIN lab_members m ON m.user_id = u.id AND m.removed_at IS NULL "
+  + "JOIN labs l ON l.id = m.lab_id AND l.state = 'active' WHERE u.state <> 'revoked'";
 
 export class D1AuthStore {
   constructor(private readonly db: D1Database) {}
@@ -79,8 +94,9 @@ export class D1AuthStore {
   }
 
   /**
-   * Revokes the user, then every device of the user. The user state alone already
-   * blocks all devices, so a failure between the two statements cannot leave access.
+   * Revokes the user, then every device and browser session of the user. The user state
+   * alone already blocks all of them, so a failure between the statements cannot leave
+   * access; ending each one keeps them from working again when the user is re-allowed.
    */
   async revoke(email: string, now: number) {
     await this.db.prepare(
@@ -88,6 +104,8 @@ export class D1AuthStore {
       + "ON CONFLICT (email) DO UPDATE SET state = 'revoked', revoked_at = excluded.revoked_at",
     ).bind(email, now, now).run();
     await this.db.prepare("UPDATE user_devices SET revoked_at = ? WHERE email = ? AND revoked_at IS NULL").bind(now, email).run();
+    await this.db.prepare("UPDATE web_sessions SET revoked_at = ? WHERE user_id = (SELECT id FROM users WHERE email = ?) AND revoked_at IS NULL")
+      .bind(now, email).run();
   }
 
   async setLimits(email: string, gpuSeconds: number | null, proposalUsd: number | null) {
@@ -108,14 +126,14 @@ export class D1AuthStore {
 
   async putCode(email: string, purpose: CodePurpose, hash: string, now: number, expiresAt: number) {
     await this.db.prepare(
-      "INSERT INTO login_codes (email, purpose, code_hash, sent_at, expires_at, attempts) VALUES (?, ?, ?, ?, ?, 0) "
+      `INSERT INTO ${codeTable(purpose)} (email, purpose, code_hash, sent_at, expires_at, attempts) VALUES (?, ?, ?, ?, ?, 0) `
       + "ON CONFLICT (email, purpose) DO UPDATE SET code_hash = excluded.code_hash, sent_at = excluded.sent_at, "
       + "expires_at = excluded.expires_at, attempts = 0",
     ).bind(email, purpose, hash, now, expiresAt).run();
   }
 
   code(email: string, purpose: CodePurpose) {
-    return this.db.prepare("SELECT code_hash, sent_at, expires_at, attempts FROM login_codes WHERE email = ? AND purpose = ?")
+    return this.db.prepare(`SELECT code_hash, sent_at, expires_at, attempts FROM ${codeTable(purpose)} WHERE email = ? AND purpose = ?`)
       .bind(email, purpose).first<CodeRecord>();
   }
 
@@ -125,7 +143,7 @@ export class D1AuthStore {
    */
   async claimAttempt(email: string, purpose: CodePurpose, hash: string, max: number) {
     const row = await this.db.prepare(
-      "UPDATE login_codes SET attempts = attempts + 1 WHERE email = ? AND purpose = ? AND code_hash = ? AND attempts < ? RETURNING attempts",
+      `UPDATE ${codeTable(purpose)} SET attempts = attempts + 1 WHERE email = ? AND purpose = ? AND code_hash = ? AND attempts < ? RETURNING attempts`,
     ).bind(email, purpose, hash, max).first<{ attempts: number }>();
     return row?.attempts ?? null;
   }
@@ -133,13 +151,13 @@ export class D1AuthStore {
   /** Consumes a matching, unexpired code exactly once; the caller holds a claimed attempt. */
   async consumeCode(email: string, purpose: CodePurpose, hash: string, now: number) {
     const result = await this.db.prepare(
-      "DELETE FROM login_codes WHERE email = ? AND purpose = ? AND code_hash = ? AND expires_at > ?",
+      `DELETE FROM ${codeTable(purpose)} WHERE email = ? AND purpose = ? AND code_hash = ? AND expires_at > ?`,
     ).bind(email, purpose, hash, now).run();
     return result.meta.changes === 1;
   }
 
   async deleteCode(email: string, purpose: CodePurpose) {
-    await this.db.prepare("DELETE FROM login_codes WHERE email = ? AND purpose = ?").bind(email, purpose).run();
+    await this.db.prepare(`DELETE FROM ${codeTable(purpose)} WHERE email = ? AND purpose = ?`).bind(email, purpose).run();
   }
 
   async addDevice(hash: string, email: string, now: number, expiresAt: number) {
@@ -161,6 +179,45 @@ export class D1AuthStore {
 
   async removeDevice(hash: string) {
     await this.db.prepare("DELETE FROM user_devices WHERE hash = ?").bind(hash).run();
+  }
+
+  /**
+   * Records that the person asked for the Web service. True only for the first request, also when
+   * two arrive together. Read from the row, not from meta.changes: the insert fires a trigger.
+   */
+  async requestWeb(email: string, now: number) {
+    return await this.db.prepare(
+      "INSERT INTO users (email, state, created_at, web_requested_at) VALUES (?, 'pending', ?, ?) "
+      + "ON CONFLICT (email) DO UPDATE SET web_requested_at = excluded.web_requested_at WHERE web_requested_at IS NULL "
+      + "RETURNING web_requested_at",
+    ).bind(email, now, now).first() !== null;
+  }
+
+  /** The person and their current lab; null for anyone who may not use the Web service. */
+  labMember(email: string) {
+    return this.db.prepare(`SELECT ${MEMBER_COLUMNS} FROM users u ${MAY_USE_WEB} AND u.email = ?`).bind(email).first<LabMember>();
+  }
+
+  async addWebSession(hash: string, userId: string, now: number, expiresAt: number) {
+    await this.db.prepare("INSERT INTO web_sessions (hash, user_id, created_at, last_used_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(hash, userId, now, now, expiresAt).run();
+  }
+
+  /** A live session with the person and lab as they are now; null when either no longer gives access. */
+  webSession(hash: string, now: number) {
+    return this.db.prepare(
+      `SELECT s.last_used_at, ${MEMBER_COLUMNS} FROM web_sessions s JOIN users u ON u.id = s.user_id ${MAY_USE_WEB} `
+      + "AND s.hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?",
+    ).bind(hash, now).first<WebSessionRecord>();
+  }
+
+  async touchWebSession(hash: string, now: number, expiresAt: number) {
+    await this.db.prepare("UPDATE web_sessions SET last_used_at = ?, expires_at = ? WHERE hash = ? AND revoked_at IS NULL")
+      .bind(now, expiresAt, hash).run();
+  }
+
+  async removeWebSession(hash: string) {
+    await this.db.prepare("DELETE FROM web_sessions WHERE hash = ?").bind(hash).run();
   }
 
   async addAdminSession(hash: string, email: string, expiresAt: number) {

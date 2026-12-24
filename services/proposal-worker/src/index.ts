@@ -44,6 +44,10 @@ export interface Env extends CloudEnv {
   LOW_EFFORT_EVALUATED?: string;
   PRICE_CACHED_INPUT_USD_PER_MTOK?: string;
   PRICE_CACHE_WRITE_USD_PER_MTOK?: string;
+  /** "staging" or "production": the Web service this Worker signs in for. Anything else keeps the Web sign-in closed. */
+  WEB_ENVIRONMENT?: string;
+  /** Secret: the Ed25519 private key (a JWK with a kid) that signs identity statements. Without it none is issued. */
+  IDENTITY_SIGNING_KEY?: string;
   /** "false" closes the invitation flow and its device tokens after migration. */
   LEGACY_INVITATIONS?: string;
 }
