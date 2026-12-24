@@ -347,7 +347,7 @@ times; admin sessions only from the e-mail code login), `approval_links` (hash, 
 addresses and IPs with counters and lock times), `gpu_slots` (address, kind,
 held seconds, start and expiry time of a GPU request in flight) and `user_usage` (GPU seconds and proposal cost
 per user and month). Migration `0006_web_access.sql` gives each user a random number and adds
-what the Web sign-in needs, empty until it is offered: the time of a person's request for it,
+what the Web sign-in needs, empty until it is offered: the times of a person's request for it and of the notice to the owner,
 `labs` (name, state, monthly proposal limit, times), `lab_members` (user, role, times of
 joining and leaving), `web_login_codes` (like `login_codes`), `web_sessions` (hash, user,
 times) and `lab_ai_usage` (proposal cost and requests per lab and month), with the lab's number

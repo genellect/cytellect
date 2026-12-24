@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
-import { mkdtempSync, copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { mkdtempSync, copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -67,21 +67,21 @@ test("remote verification refuses unsafe origins without any request", async () 
   }
 });
 
-test("the identity key pair is written outside the checkout only, never overwritten, and its secret half stays in one private file", () => {
+test("the identity key pair is written outside every checkout only, never overwritten, and its secret half stays in one private file", () => {
   const root = mkdtempSync(join(tmpdir(), "cytellect-identity-"));
   try {
     // A checkout of its own, so that a failing check could not leave a key in the real one.
-    const scripts = join(root, "checkout", "services", "proposal-worker", "scripts"), out = join(root, "keys"), link = join(root, "link");
-    mkdirSync(scripts, { recursive: true });
-    mkdirSync(out);
+    const scripts = join(root, "checkout", "services", "proposal-worker", "scripts"), out = join(root, "keys"), link = join(root, "link"), worktree = join(root, "worktree", "notes");
+    for (const folder of [scripts, join(root, "checkout", ".git"), out, worktree]) mkdirSync(folder, { recursive: true });
+    writeFileSync(join(root, "worktree", ".git"), "gitdir: elsewhere\n"); // In a worktree `.git` is a file.
     symlinkSync(scripts, link);
     const script = join(scripts, "identity-key.mjs"), secret = join(out, "identity-private.json"), open = join(out, "identity-public.json");
     copyFileSync(new URL("./identity-key.mjs", import.meta.url), script);
     const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
 
-    for (const refused of [scripts, join(root, "checkout"), link, join(root, "missing")]) assert.equal(run("--kid", "test-1", "--out", refused).status, 1);
+    for (const refused of [scripts, join(root, "checkout"), worktree, link, join(root, "missing")]) assert.equal(run("--kid", "test-1", "--out", refused).status, 1);
     for (const args of [[], ["--out", out], ["--kid", "test-1"], ["--kid", "a b", "--out", out], ["--kid", "test-1", "--out", out, "--force"]]) assert.equal(run(...args).status, 1);
-    assert.deepEqual([readdirSync(scripts), readdirSync(join(root, "checkout")), readdirSync(out)], [["identity-key.mjs"], ["services"], []]);
+    assert.deepEqual([readdirSync(scripts), readdirSync(join(root, "checkout")).sort(), readdirSync(worktree), readdirSync(out)], [["identity-key.mjs"], [".git", "services"], [], []]);
 
     const made = run("--kid", "test-1", "--out", out);
     assert.equal(made.status, 0);

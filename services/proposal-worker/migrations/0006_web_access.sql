@@ -20,6 +20,8 @@ CREATE TRIGGER users_number AFTER INSERT ON users WHEN NEW.id IS NULL BEGIN
 END;
 -- When the person first asked to use the Web service; NULL for someone who only uses the PC edition.
 ALTER TABLE users ADD COLUMN web_requested_at INTEGER;
+-- When the owner was told of it; NULL until a notice has gone out, so that the next request sends one.
+ALTER TABLE users ADD COLUMN web_notified_at INTEGER;
 
 CREATE TABLE labs (
   id TEXT PRIMARY KEY CHECK (length(id) = 36),

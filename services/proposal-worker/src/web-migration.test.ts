@@ -63,7 +63,7 @@ describe("migration 0006", () => {
       const added = Object.keys(after[table][0] ?? {}).filter((column) => before[table].length > 0 && !(column in before[table][0]));
       expect(after[table].map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => !added.includes(column))))).toEqual(before[table]);
       for (const column of added.filter((name) => name !== "id")) expect(after[table].map((row) => row[column])).toEqual(after[table].map(() => null));
-      expect(added).toEqual({ users: ["id", "web_requested_at"], reservations: ["lab_id"], settlements: ["lab_id"] }[table] ?? []);
+      expect(added).toEqual({ users: ["id", "web_requested_at", "web_notified_at"], reservations: ["lab_id"], settlements: ["lab_id"] }[table] ?? []);
     }
     const now = await definitions(db);
     for (const name of Object.keys(defined).filter((item) => !["users", "reservations", "settlements"].includes(item))) expect(now[name]).toBe(defined[name]);

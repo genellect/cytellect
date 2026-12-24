@@ -110,8 +110,8 @@ describe("a request to use the Web service", () => {
       to: OWNER, subject: "Cytellect の Web アプリの利用申請",
       text: `${STRANGER} から、Web アプリの利用申請がありました。\n\n管理ページの「研究室」で、研究室を作るか、いまの研究室に足してください。\n${ORIGIN}/admin\n`,
     }]);
-    expect(await t.rows("SELECT email, state, created_at, web_requested_at, requested_at, notified_at, approved_at FROM users"))
-      .toEqual([{ email: STRANGER, state: "pending", created_at: START, web_requested_at: START, requested_at: null, notified_at: null, approved_at: null }]);
+    expect(await t.rows("SELECT email, state, created_at, web_requested_at, web_notified_at, requested_at, notified_at, approved_at FROM users"))
+      .toEqual([{ email: STRANGER, state: "pending", created_at: START, web_requested_at: START, web_notified_at: START, requested_at: null, notified_at: null, approved_at: null }]);
     expect(await t.rows("SELECT * FROM web_login_codes")).toEqual([]);
     // The PC edition's own request goes on as before: recorded apart, with its approval link.
     expect((await t.pc("POST", "/v1/auth/code", { email: STRANGER })).body).toMatchObject({ state: "pending_approval", request_token: expect.any(String) });
@@ -134,11 +134,11 @@ describe("a request to use the Web service", () => {
     await t.run("UPDATE users SET gpu_seconds_month = 600 WHERE email = ?", USER);
     const device = await t.pcSignIn(USER), before = await t.rows("SELECT * FROM users");
     expect((await t.code(USER)).body).toEqual({ state: "pending_approval", email: USER });
-    expect(await t.rows("SELECT * FROM users")).toEqual([{ ...before[0], web_requested_at: START }]);
+    expect(await t.rows("SELECT * FROM users")).toEqual([{ ...before[0], web_requested_at: START, web_notified_at: START }]);
     expect((await t.pc("GET", "/v1/auth/status", undefined, device)).body).toMatchObject({ state: "allowed", limits: { gpu_seconds_month: 600 } });
   });
 
-  it("is still recorded when the owner's notices for the day are used up, by both logins together, or cannot be sent", async () => {
+  it("is recorded, and told with the person's next request, when the owner's notices for the day are used up, by both logins together, or cannot be sent", async () => {
     const t = await setup();
     for (let index = 0; index < 10; index += 1) {
       await t.code(`web-${index}@example.org`);
@@ -152,6 +152,10 @@ describe("a request to use the Web service", () => {
     expect(await t.code("later@example.org")).toEqual({ status: 200, body: { state: "pending_approval", email: "later@example.org" } });
     expect(await t.rows("SELECT email FROM users WHERE web_requested_at IS NOT NULL AND email IN (?, 'later@example.org') ORDER BY email", STRANGER))
       .toEqual([{ email: "later@example.org" }, { email: STRANGER }]);
+    expect(t.mails).toHaveLength(20);
+    t.provider.status = 200;
+    for (const email of [STRANGER, "later@example.org", STRANGER, "later@example.org"]) await t.code(email);
+    expect(t.mails.slice(20).map((mail) => [mail.to, mail.text.split(" ")[0]])).toEqual([[OWNER, STRANGER], [OWNER, "later@example.org"]]);
   });
 });
 

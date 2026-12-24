@@ -59,11 +59,12 @@ const signedIn = (member: LabMember, environment: string) => answer({
   state: "allowed", email: member.email, role: member.role, lab: { id: member.lab_id, name: member.lab_name }, environment,
 });
 
-/** Tells the owner of a request for the Web service. No approval link: the owner has to name a lab. */
+/** Tells the owner once of a request for the Web service. No approval link: the owner has to name a lab. */
 async function notifyWebRequest(ctx: WebContext, cfg: AuthConfig, email: string) {
-  if (!ctx.mailer || await limited(ctx, cfg, RATE.ownerNotices, "all")) return;
+  if (!ctx.mailer || !(await ctx.auth.claimWebNotice(email, ctx.now))) return;
   const origin = adminOrigin(ctx.env);
   try {
+    if (await limited(ctx, cfg, RATE.ownerNotices, "all")) throw new Error("owner_notices_used_up");
     await ctx.mailer.send({
       to: cfg.owner,
       subject: "Cytellect の Web アプリの利用申請",
@@ -72,7 +73,8 @@ async function notifyWebRequest(ctx: WebContext, cfg: AuthConfig, email: string)
         + (origin ? `${origin}/admin\n` : ""),
     });
   } catch {
-    // The request itself is recorded (web_requested_at), whether or not the mail arrives.
+    // The request stays recorded, and the person's next one tries again, as for the PC login.
+    await ctx.auth.releaseWebNotice(email);
   }
 }
 
@@ -90,7 +92,8 @@ export async function webCode(ctx: WebContext, input: { email?: unknown }, clien
   if ((await currentUser(ctx, cfg, email))?.state === "revoked") return answer({ state: "revoked" });
   if (!(await ctx.auth.labMember(email))) {
     // Never a code. The request is recorded, and the owner told, once; the PC edition's approval stays as it is.
-    if (await ctx.auth.requestWeb(email, ctx.now)) await notifyWebRequest(ctx, cfg, email);
+    await ctx.auth.requestWeb(email, ctx.now);
+    await notifyWebRequest(ctx, cfg, email);
     return answer({ state: "pending_approval", email });
   }
   const failed = await sendCode(ctx, cfg, email, "web");

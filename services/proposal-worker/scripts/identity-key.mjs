@@ -1,7 +1,6 @@
 /** Makes the key pair of the identity statements: the relay signs with one half, the hosted API checks with the other. */
-import { closeSync, openSync, realpathSync, unlinkSync, writeSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { closeSync, existsSync, openSync, realpathSync, unlinkSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
 /** Fixed texts only: nothing of a key is ever printed. */
@@ -18,15 +17,14 @@ function readArguments() {
   return stop("Usage: node scripts/identity-key.mjs --kid NAME --out FOLDER (NAME: up to 64 letters, digits, '.', '_' or '-')");
 }
 
-/** The real folder, so that a link into the checkout does not pass. */
-function outsideCheckout(out) {
+/** The real folder, so that a link into a checkout does not pass. Any Git checkout is refused, a worktree or another clone too. */
+function outsideCheckouts(out) {
   let folder;
   try { folder = realpathSync(out); } catch { stop("No key was written: the folder does not exist."); }
-  const inside = relative(realpathSync(fileURLToPath(new URL("../../..", import.meta.url))), folder);
-  if (inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)) {
-    stop("No key was written: the folder is inside this checkout, from where a key could be committed.");
+  for (let at = folder; ; at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) stop("No key was written: the folder is inside a Git checkout, from where a key could be committed.");
+    if (dirname(at) === at) return folder;
   }
-  return folder;
 }
 
 /** Writes all the files or none, each for its owner only (0600), and never replaces an existing one. */
@@ -48,7 +46,7 @@ function writeNew(files) {
 }
 
 const { kid, out } = readArguments();
-const folder = outsideCheckout(out);
+const folder = outsideCheckouts(out);
 const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
 const { x, d } = await crypto.subtle.exportKey("jwk", pair.privateKey);
 const publicKey = { kty: "OKP", crv: "Ed25519", kid, x };

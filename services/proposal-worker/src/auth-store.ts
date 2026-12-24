@@ -181,16 +181,23 @@ export class D1AuthStore {
     await this.db.prepare("DELETE FROM user_devices WHERE hash = ?").bind(hash).run();
   }
 
-  /**
-   * Records that the person asked for the Web service. True only for the first request, also when
-   * two arrive together. Read from the row, not from meta.changes: the insert fires a trigger.
-   */
+  /** Records that the person asked for the Web service; the time of the first request stays. */
   async requestWeb(email: string, now: number) {
-    return await this.db.prepare(
+    await this.db.prepare(
       "INSERT INTO users (email, state, created_at, web_requested_at) VALUES (?, 'pending', ?, ?) "
-      + "ON CONFLICT (email) DO UPDATE SET web_requested_at = excluded.web_requested_at WHERE web_requested_at IS NULL "
-      + "RETURNING web_requested_at",
-    ).bind(email, now, now).first() !== null;
+      + "ON CONFLICT (email) DO UPDATE SET web_requested_at = excluded.web_requested_at WHERE web_requested_at IS NULL",
+    ).bind(email, now, now).run();
+  }
+
+  /** True for the one request that is to tell the owner, also when two arrive together. */
+  async claimWebNotice(email: string, now: number) {
+    return await this.db.prepare("UPDATE users SET web_notified_at = ? WHERE email = ? AND web_notified_at IS NULL RETURNING web_notified_at")
+      .bind(now, email).first() !== null;
+  }
+
+  /** The claimed notice did not go out. */
+  async releaseWebNotice(email: string) {
+    await this.db.prepare("UPDATE users SET web_notified_at = NULL WHERE email = ?").bind(email).run();
   }
 
   /** The person and their current lab; null for anyone who may not use the Web service. */
