@@ -970,7 +970,7 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
    job cytellect-api network                                                                                 # オーナーの許可が要る
    ```
 
-5. 保管先を比べる。先に、Tigris の画面で、東京に置く保管先と、その中だけを読み書きできる鍵を作る（オーナーの許可が要る。画面の名前は、作る時に確かめる）。「検証環境を用意する」の 9 と同じ決まり（`labs/` の 14 日の削除の防止と、CORS）を付ける。付けられない決まりがあれば、そのまま進む。道具が、足りない機能として記録する。
+5. 保管先を比べる。先に、Tigris の画面で、東京に置く保管先と、その中だけを読み書きできる鍵を作る（オーナーの許可が要る。画面の名前は、作る時に確かめる）。「検証環境を用意する」の 9 と同じ決まり（`labs/` の 14 日の削除の防止と、CORS）を付ける。Tigris の削除の防止は、保管先を作る時に [Object Lock](https://www.tigrisdata.com/docs/buckets/object-lock/) を有効にし、既定の保持を 14 日（`GOVERNANCE`）にする。`labs/` だけには付けられず、保管先の全体にかかる。付けられない決まりがあれば、そのまま進む。道具が、足りない機能として記録する。
 
    ```sh
    gcloud secrets versions access latest --secret=cytellect-api |
@@ -1001,8 +1001,8 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
 - `decide` の表に「決めない」がなく、終了コードが 0。K8 と K10 が入る前の測定では、台の数（検証と本番）、「全部」の秒数、台を起こす時の 4 行だけが「決めない」になり、終了コードは 1。
 - `uv run --with-requirements infra/modal-requirements.txt modal app list --env "$ENVIRONMENT"` に、動いている `cytellect-measure` がない。
 
-**戻し方** 動いている命令は、Ctrl+C で止める。アプリが残った時は、画面に出た `modal app stop …` の命令で止める。終わったら `gcloud run jobs delete cytellect-measure --region="$REGION"` と `gcloud secrets delete cytellect-measure`、選ばなかった保管先の鍵を消す。14 日の削除の防止を確かめた時の 1 つ（`labs/` の下、0.1 MB）が、両方の保管先に残る。15 日目に、選んだほうではその 1 つを、選ばなかったほうでは保管先ごと、画面で消す。
+**戻し方** 動いている命令は、Ctrl+C で止める。アプリが残った時は、画面に出た `modal app stop …` の命令で止める。終わったら `gcloud run jobs delete cytellect-measure --region="$REGION"` と `gcloud secrets delete cytellect-measure`、選ばなかった保管先の鍵を消す。14 日の削除の防止を確かめた時の 1 つ（`labs/` の下、0.1 MB）が、両方の保管先に残る。Tigris では、測るために書いた分（3 つの場所で 10.5 GB）も、前の版として 14 日残る。15 日目に、選んだほうでは残ったものを、選ばなかったほうでは保管先ごと消す。Tigris の前の版は、画面では消せないので、[説明](https://www.tigrisdata.com/docs/buckets/object-lock/)のとおり、版を指定して消す。
 
 **注意**
 - 失敗した回も、結果として数える。その回だけをやり直さない。道具か設定の誤りで失敗した時は、直してから、新しいフォルダーで、その命令の全部の回をやり直す。コミットが変わった時は、同じ設定を決める命令を、組でやり直す：`start` と `cpu`、`dispatch` と `network --from container`、`storage` の 2 社の全部。`decide` はフォルダーごとに動かし、そろっている組の答えを使う。
-- `storage` は、会社と場所の組み合わせごとに 3.5 GB を送り、終わりに消す。Cloud Run からは、外へ送る量にも料金がかかる。額を示す時に、これも入れる。
+- `storage` は、会社と場所の組み合わせごとに 3.5 GB を送り、終わりに消す。Cloud Run からは、外へ送る量にも料金がかかる。Tigris では、消した分の 14 日の保存料もかかる。額を示す時に、これらも入れる。

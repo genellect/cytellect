@@ -26,6 +26,7 @@ import json
 import logging
 import math
 import os
+import pickle
 import platform
 import queue
 import random
@@ -60,6 +61,9 @@ BUILD_SECONDS = 1800  # building the image, which any command can have to do; a 
 CLOUD_RUN_SECONDS = 600  # the time limit of the Cloud Run job (runbooks.md §18)
 CLOCK_SECONDS = 30  # how far two machines' clocks may differ
 RETRY_SECONDS = 2  # between two tries to delete an object that was written
+SAME_OBJECT_SECONDS = 1.1  # R2 takes one write a second for one object and answers 429 to more
+SLOWEST_UPLOAD = 250_000  # bytes a second: how long the input of a call may be on its way (2 Mbps)
+SENT_AT_ONCE = 1_000_000  # bytes of a body: the time limit of a connection counts for each part
 
 PROVIDERS, PLACES = ("r2", "tigris"), ("pc", "cloud-run", "container")
 FEATURES = ("no-overwrite", "signed-condition", "kept-14-days", "cors")
@@ -353,7 +357,9 @@ class Calls:
             if self.over.is_set():
                 raise Stopped("the command has ended")
             # A call the provider delivers again after this moment does nothing (infra/modal_measure.py).
-            expires = time.time() + self.limits.container["startup_timeout"] + CLOCK_SECONDS
+            # The hand-over returns only when the input is sent, with that of the other slots on the same line.
+            sending = len(pickle.dumps(arguments)) * self.work.at_once // SLOWEST_UPLOAD
+            expires = time.time() + sending + self.limits.container["startup_timeout"] + CLOCK_SECONDS
             used = most  # from here on it can run, and as long as its end was not seen it does
             call = self.provider.spawn(self.work.function, expires, *arguments)
             with self.lock:
@@ -642,11 +648,14 @@ class Wire:
     def ask(self, method: str, address: str, body: bytes | None = None, headers: dict | None = None) -> dict:
         """The status, headers and size of the answer, and the seconds to its first byte and to its end."""
         parts = urlsplit(address)
+        length = {} if body is None else {"Content-Length": str(len(body))}
+        # In parts: sent as one, 25 MB would have to be gone within the time limit of the connection.
+        pieces = None if body is None else (body[at:at + SENT_AT_ONCE] for at in range(0, len(body), SENT_AT_ONCE))
         begun = time.perf_counter()
         try:
             # The entrance's network refuses requests of a program that does not say what it is.
-            self.connection.request(method, parts.path + (f"?{parts.query}" if parts.query else ""), body,
-                                    {"User-Agent": "Cytellect-measure/1", **(headers or {})})
+            self.connection.request(method, parts.path + (f"?{parts.query}" if parts.query else ""), pieces,
+                                    {"User-Agent": "Cytellect-measure/1", **length, **(headers or {})})
             answer = self.connection.getresponse()
             first = time.perf_counter() - begun
             size = len(answer.read())
@@ -714,21 +723,24 @@ def database_trips(url: str, until: float) -> Iterator[dict]:
 
 def transfers(place: str, objects: dict, address: Callable[[str, str], str], until: float) -> Iterator[dict]:
     """Files as an analysis moves them: 25 MB written, one after another and 18 at once, then the first 5 MB and 0.1 MB
-    read, each from another object. The bytes are random numbers, not an image."""
+    read, each from another object as far as they were written. The bytes are random numbers, not an image."""
     data = random.Random(0).randbytes(PUT_BYTES)
-    wire = Wire(address("PUT", objects["alone"][0]))
+    wire: Wire
+    written: dict[str, list[str]] = {"alone": [], "together": []}  # a failed PUT is one failure, not that of a GET, too
 
     def put(line: Wire, key: str) -> dict:
         return line.ask("PUT", address("PUT", key), data, {"If-None-Match": "*"})
 
     def alone(number: int) -> tuple[dict, str | None]:
         got = put(wire, objects["alone"][number])
+        written["alone"] += [objects["alone"][number]] if got["status"] == 200 else []
         return {"first_byte": got["first_byte"], "all": got["all"]}, None if got["status"] == 200 else "put_failed"
 
     def together(number: int) -> tuple[dict, str | None]:
         keys = objects["together"][number * AT_ONCE:(number + 1) * AT_ONCE]
         begun = time.perf_counter()
         got = side_by_side(lambda key: put(Wire(address("PUT", key)), key), keys, AT_ONCE)
+        written["together"] += [key for key, item in zip(keys, got) if item["status"] == 200]
         return ({"first_byte": max(item["first_byte"] for item in got), "all": time.perf_counter() - begun},
                 None if all(item["status"] == 200 for item in got) else "put_failed")
 
@@ -736,14 +748,19 @@ def transfers(place: str, objects: dict, address: Callable[[str, str], str], unt
         size = READ_BYTES[name]
 
         def trip(number: int) -> tuple[dict, str | None]:
-            got = wire.ask("GET", address("GET", keys[number]), headers={"Range": f"bytes=0-{size - 1}"})
+            got = wire.ask("GET", address("GET", keys[number % len(keys)]), headers={"Range": f"bytes=0-{size - 1}"})
             return ({"first_byte": got["first_byte"], "all": got["all"]},
                     None if got["status"] == 206 and got["bytes"] == size else "get_failed")
         return trip
 
-    trips = {"put-25mb": alone, "put-25mb-18-at-once": together, "get-5mb": read("get-5mb", objects["alone"]),
-             "get-0.1mb": read("get-0.1mb", objects["together"])}
+    trips = {"put-25mb": alone, "put-25mb-18-at-once": together, "get-5mb": read("get-5mb", written["alone"]),
+             "get-0.1mb": read("get-0.1mb", written["together"])}
+    reads = {"get-5mb": written["alone"], "get-0.1mb": written["together"]}
     for name, count in TRANSFERS.items():
+        if name in reads and not reads[name]:
+            continue  # nothing to read: the missing runs keep `decide` from deciding
+        # Not the one of the kind before: the storage may have closed it while 18 others were at work.
+        wire = Wire(address("PUT", objects["alone"][0]))
         yield from repeated(numbered(f"{objects['provider']}/{place}/{name}", count), trips[name], until)
 
 
@@ -803,8 +820,9 @@ def network_command(args) -> int:
     return log.close()
 
 
-def signer() -> Callable[[str, str], str]:
-    """Addresses for one object and 15 minutes, as contracts.md §5.3 makes them. A PUT is signed with If-None-Match."""
+def signer() -> Callable[..., str]:
+    """Addresses for one object, or one version of it, and 15 minutes, as contracts.md §5.3 makes them. A PUT is signed with
+    If-None-Match."""
     made_by = "the bucket of the test environment and its key, which runbooks.md §1 makes"
     values = {name: setting(f"CYTELLECT_OBJECT_{name}", "https://" if name == "ENDPOINT" else "", made_by)
               for name in ("ENDPOINT", "BUCKET", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY")}
@@ -816,17 +834,18 @@ def signer() -> Callable[[str, str], str]:
     client = boto3.client(
         "s3", endpoint_url=values["ENDPOINT"], region_name=given("CYTELLECT_OBJECT_REGION") or "auto",
         aws_access_key_id=values["ACCESS_KEY_ID"], aws_secret_access_key=values["SECRET_ACCESS_KEY"],
-        config=Config(signature_version="s3v4", s3={"addressing_style": "path"},
+        # The bucket in the host's name: Tigris takes no other form for a new bucket, and R2 takes it, too.
+        config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"},
                       request_checksum_calculation="when_required", response_checksum_validation="when_required"))
 
-    def address(method: str, key: str) -> str:
-        condition = {"IfNoneMatch": "*"} if method == "PUT" else {}
+    def address(method: str, key: str, version: str = "") -> str:
+        condition = {"IfNoneMatch": "*"} if method == "PUT" else {"VersionId": version} if version else {}
         return client.generate_presigned_url(f"{method.lower()}_object", ExpiresIn=900,
                                              Params={"Bucket": values["BUCKET"], "Key": key, **condition})
     return address
 
 
-def features(provider: str, address: Callable[[str, str], str], origin: str) -> Iterator[dict]:
+def features(provider: str, address: Callable[..., str], origin: str) -> Iterator[dict]:
     """What the product needs from the storage. A storage that does not answer, or does not take a first object, shows
     nothing about them. The 14 days leave one object of 0.1 MB behind for that long."""
     data, wire = random.Random(1).randbytes(100_000), Wire(address("PUT", "x"))
@@ -834,8 +853,8 @@ def features(provider: str, address: Callable[[str, str], str], origin: str) -> 
     written, kept = f"incoming/{lab}/{uuid.uuid4()}/0.tif", f"labs/{lab}/{uuid.uuid4()}/runs/{uuid.uuid4()}/0.cyz"
     bare = written.replace("/0.tif", "/1.tif")
 
-    def ask(method: str, key: str, headers: dict | None = None, wanted: int = 0) -> dict:
-        got = wire.ask(method, address("PUT" if method == "OPTIONS" else method, key), data if method == "PUT" else None, headers)
+    def ask(method: str, key: str, headers: dict | None = None, wanted: int = 0, version: tuple[str, ...] = ()) -> dict:
+        got = wire.ask(method, address("PUT" if method == "OPTIONS" else method, key, *version), data if method == "PUT" else None, headers)
         # No answer, "too many requests" and an error of its own say nothing about what a storage can do.
         if got["status"] in (0, 429) or got["status"] >= 500 or (wanted and got["status"] != wanted):
             raise Stopped(f"the storage answered a plain {method} with {got['status'] or 'nothing'}: nothing was checked. See "
@@ -847,16 +866,27 @@ def features(provider: str, address: Callable[[str, str], str], origin: str) -> 
             "Origin": from_origin, "Access-Control-Request-Method": "PUT",
             "Access-Control-Request-Headers": "content-type,if-none-match"})["headers"].get("access-control-allow-origin")
 
+    def still_there(version: str) -> bool:
+        """After a DELETE: R2 refuses it. The lock of Tigris keeps versions: the DELETE hides the object, and the one that
+        names the version is refused."""
+        if ask("GET", kept)["status"] == 200:
+            return True
+        if not version:
+            return False
+        ask("DELETE", kept, version=(version,))
+        return ask("GET", kept, version=(version,))["status"] == 200
+
     only_once = {"If-None-Match": "*"}
     try:
         ask("PUT", written, only_once, wanted=200)
-        ask("PUT", kept, only_once, wanted=200)
+        version = ask("PUT", kept, only_once, wanted=200)["headers"].get("x-amz-version-id", "")
+        time.sleep(SAME_OBJECT_SECONDS)  # both objects are written to again
         ask("DELETE", kept)
         found = {
             "no-overwrite": ask("PUT", written, only_once)["status"] == 412,
             # An address that was signed with the condition is refused without it.
             "signed-condition": ask("PUT", bare)["status"] in (400, 403),
-            "kept-14-days": ask("GET", kept)["status"] == 200,
+            "kept-14-days": still_there(version),
             "cors": allowed(origin) == origin and allowed("https://example.com") is None,
         }
     finally:
