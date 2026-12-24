@@ -204,7 +204,10 @@ table opens statistics with the same metric, and for positivity states that the 
 fields are judged again by the same rule, once per click and only when the decision is not current; that decision stays with the comparison and its saved result, while the workspace keeps the decision made on the image's fields, which colours the image again after a reload. Exploratory thresholds are named on the image legend too. The view only draws saved API values.
 The measure the researcher asked for (an AI proposal applied or run, or a measure chosen; [#317](https://github.com/genellect/cytellect/issues/317) B6,
 `requested_metric` in the analysis settings) is display state apart from the primary-measure declaration: saving it
-changes no detection or measurement, so candidates stay adoptable. Its column leads the table (the nucleus table for a
+changes no detection or measurement, so candidates stay adoptable. A nucleolar measure is followed by the nucleoli's
+other values, the state, the nuclear area and the stains, none left out ([#347](https://github.com/genellect/cytellect/issues/347),
+owner approval 2026-12-23). Side by side, an image's controls stand in the empty width to its right where they fit,
+which keeps outlines and values clear of them. The measure's column leads the table (the nucleus table for a
 value of each nucleus, also for candidates), every nucleus with a value shows it on the image (the selected and the
 pointed nucleus with their number too), side by side each group's nuclei are dots on one range, and the next step
 compares it. Each value is written just above its nucleus's outline (below it when there is no room), never over the

@@ -106,6 +106,9 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
   const roundness=nucleoli&&circularityIn(table);
   if(roundness)columns.push({key:"circularity",label:"核小体の円形度",title:"64 px 以上の核小体の円形度（面積と輪郭の長さで決める丸さ）を面積で重み付けした平均。1 が円、小さいほど細長いか輪郭が複雑"});
   columns.push({key:"state",label:"状態"});
+  // Said once for the table, not on every row (#347): when every nucleus shows candidate nucleoli the ledger above the rows
+  // says 「採用前の候補」, and each value's title too. A nucleus without values always keeps its reason.
+  const allCandidates=nucleoliAreCandidates(table)&&table.rows.every(row=>!row.excluded&&row.nucleoli.status==="measured");
   const rows=table.rows.map(row=>{
     const byChannel=new Map(row.channels.map(item=>[item.channel_id,item]));
     const area=calibrated?number(row.nucleus_area_um2,1,row.area_missing_reason):number(row.nucleus_area_px,0);
@@ -118,8 +121,9 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
     const nucleolar=nucleoli?[m.count===null?missing(reason):{text:String(m.count)},union,percent(m.area_fraction,reason),percent(m.largest_object_fraction,reason),
       number(m.eccentricity,3,m.status==="measured"?m.eccentricity_missing_reason:reason),
       ...(roundness?[number(m.circularity??null,3,m.status==="measured"?m.circularity_missing_reason??null:reason)]:[])].map(cell=>candidate&&!cell.title?{...cell,title:CANDIDATE_VALUE}:cell):[];
-    const notes=[row.excluded?`${row.exclusion_scope==="field"?"視野を除外":"除外"}${row.exclusion_reason?`：${row.exclusion_reason}`:""}`:m.status==="missing"?reasonText(m.reason):candidate?reasonText("nucleolar_revision_not_adopted"):"",
-      m.excluded_objects?`除外した核小体 ${m.excluded_objects}`:"",!row.excluded&&row.touches_border?"画像の端に接する":""];
+    // The edge first: a cut nucleus is the note a reader looks for (#347).
+    const notes=[!row.excluded&&row.touches_border?"画像の端に接する":"",row.excluded?`${row.exclusion_scope==="field"?"視野を除外":"除外"}${row.exclusion_reason?`：${row.exclusion_reason}`:""}`:m.status==="missing"?reasonText(m.reason):candidate&&!allCandidates?reasonText("nucleolar_revision_not_adopted"):"",
+      m.excluded_objects?`除外した核小体 ${m.excluded_objects}`:""];
     const state=notes.filter(Boolean).join("・");
     const decision=gate?.nuclei[row.nucleus_id];
     const judged:Cell[]=!gate?[]:decision?[{text:gateLabels[decision.status]??decision.status,title:decision.reason||undefined},number(decision.value,1),number(decision.threshold,1)]
@@ -135,7 +139,26 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
       row.cells.unshift(cell);
       row.requested={value:candidate&&cell!==removed?candidate.value:columnValue(source,key,calibrated),text:cell.text};});
   }
-  return {columns,rows,ledger:ledger(table,nucleoli,order.map(({id})=>({id,name:name(id)}))),requested:key&&position>0?columns[1]:null};
+  // A nucleolar measure was asked for (#347): its table reads the nucleoli through, then what the nucleus says (its state,
+  // area and stains), so none of the nucleoli's values stand behind the stains'. No column is left out.
+  if(key&&position>0&&NUCLEOLAR.includes(key)){
+    const rank=(column:Column)=>column.requested?0:column.key.startsWith("gate")?1:NUCLEOLAR.includes(column.key)?2:column.key==="state"?3:column.key==="area"?4:5;
+    const order=columns.slice(1).map((column,index)=>({index,rank:rank(column)})).sort((a,b)=>a.rank-b.rank||a.index-b.index).map(({index})=>index);
+    const [id,...rest]=columns;columns.splice(0,columns.length,id,...order.map(index=>rest[index]));
+    for(const row of rows)row.cells=order.map(index=>row.cells[index]);
+  }
+  return {columns,rows,ledger:ledger(table,nucleoli,order.map(({id})=>({id,name:name(id)}))),requested:key&&position>0?columns[1]:null,
+    /** A nucleolar measure was asked for: every nucleolar value stands before the state. */nucleolarFirst:!!key&&position>0&&NUCLEOLAR.includes(key)};
+}
+
+/** The nucleolar summaries of a nucleus, as the table's columns. */
+const NUCLEOLAR=["count","union","fraction","largest","eccentricity","circularity"];
+
+/** A column's name in at most two parts that each stay whole, so a header takes two lines where the columns do not fit (#347):
+ * before its unit or denominator, its bracket, or the statistic. */
+export function headerParts(label:string):string[]{
+  const at=label.indexOf(" / ")>0?label.indexOf(" / ")+1:label.indexOf("（")>0?label.indexOf("（"):label.lastIndexOf(" ")>0?label.lastIndexOf(" ")+1:label.length>5&&label.indexOf("の")>0?label.indexOf("の")+1:0;
+  return at?[label.slice(0,at),label.slice(at)]:[label];
 }
 
 /** Every nucleus is accounted for: resolved, missing by reason, excluded; saturated pixels by stain. */
