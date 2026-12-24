@@ -55,7 +55,8 @@ const github = {
     git: {getRef: () => input.tagExists ? Promise.resolve({data: {}}) : notFound()},
     repos: {
       getReleaseByTag: () => notFound(),
-      getContent: ({ref}) => Promise.resolve({data: [{name: 'workflows', type: 'dir', sha: input.workflows[ref] || 'main'}]}),
+      getContent: ({ref}) => Promise.resolve({data: [{path: '.github/workflows/ci.yml', sha: input.workflows[ref] || 'main'}]}),
+      listBranches: 'branches',
       compareCommitsWithBasehead: ({basehead}) => {
         calls.basehead = basehead;
         const base = basehead.split('...')[0];
@@ -66,6 +67,7 @@ const github = {
     checks: {listForRef: 'listForRef'}
   },
   paginate: (endpoint, {ref}) => {
+    if (endpoint === 'branches') return Promise.resolve([{name: 'main'}, {name: 'feature'}]);
     calls.checksRef = ref;
     return Promise.resolve(input.checks.map(name => ({name, conclusion: 'success', app: {slug: 'github-actions'}})));
   }
@@ -75,7 +77,8 @@ const context = {repo: {owner: 'genellect', repo: 'cytellect'}, sha: input.head}
 process.env.RELEASE_VERSION = input.version;
 process.env.REQUESTED_COMMIT = input.requested;
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-new AsyncFunction('github', 'context', 'core', input.script)(github, context, core)
+new AsyncFunction('github', 'context', 'core', 'require', input.script)(github, context, core,
+  path => require(require('path').resolve(path)))
   .then(() => console.log(JSON.stringify({ok: true, outputs, calls})))
   .catch(error => console.log(JSON.stringify({ok: false, error: error.message, calls})));
 """
@@ -95,7 +98,7 @@ def run_resolve(requested: str, *, checks: list[str] = CHECKS, tag_exists: bool 
     payload = {"script": resolve_script(), "requested": requested, "head": HEAD, "checks": checks,
                "tagExists": tag_exists, "version": version, "compare": compare, "workflows": workflows or {}}
     result = subprocess.run([node, "-e", HARNESS], input=json.dumps(payload), capture_output=True, text=True,
-                            check=True, timeout=60)
+                            check=True, timeout=60, cwd=ROOT)
     return json.loads(result.stdout)
 
 
@@ -128,11 +131,14 @@ def test_a_commit_that_is_not_main_or_one_of_its_ancestors_is_refused(requested)
     assert "not on main" in result["error"] or "does not exist" in result["error"]
 
 
-def test_a_commit_whose_workflows_differ_from_main_is_refused_before_it_is_built():
+def test_a_commit_whose_workflows_no_branch_has_is_refused_before_it_is_built():
     # GitHub would refuse its tag after the package was built and tested and the owner had approved it.
     refused = run_resolve(OLDER, workflows={OLDER: "older"})
-    assert not refused["ok"] and "workflows of the requested commit differ" in refused["error"]
+    assert not refused["ok"] and "neither main nor another branch has its workflows" in refused["error"]
     assert refused["calls"]["checksRef"] is None
+    # GitHub accepts it while an open branch still holds the same file.
+    accepted = run_resolve(OLDER, workflows={OLDER: "older", "refs/heads/feature": "older"})
+    assert accepted["ok"] and accepted["outputs"]["commit"] == OLDER
 
 
 def test_a_missing_check_on_the_requested_commit_refuses_the_release():
