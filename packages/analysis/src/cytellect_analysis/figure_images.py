@@ -12,6 +12,8 @@ from typing import Any
 
 import numpy as np
 
+from .masks import region_boxes
+
 OUTLINE = "#FFD400"
 GREEN = np.array([0.10, 0.85, 0.25])
 MAGENTA = np.array([0.90, 0.10, 0.85])
@@ -100,15 +102,17 @@ def _regions_of(canonical, field_id) -> list[tuple[int, float]]:
             and row.get("selection_status", "selected") == "selected" and row.get("value") is not None]
 
 
-def _centroid(labels: np.ndarray, region: int) -> tuple[int, int] | None:
-    ys, xs = np.nonzero(labels == region)
-    return (int(round(ys.mean())), int(round(xs.mean()))) if len(ys) else None
+def _centroid(labels: np.ndarray, region: int, boxes: dict[int, tuple[slice, slice]]) -> tuple[int, int] | None:
+    box = boxes.get(region)
+    if box is None:
+        return None
+    ys, xs = np.nonzero(labels[box] == region)
+    return int(round((ys + box[0].start).mean())), int(round((xs + box[1].start).mean()))
 
 
-def _crop_box(labels: np.ndarray, centre_region: int | None, side: int) -> tuple[int, int, int, int]:
-    height, width = labels.shape
+def _crop_box(shape: tuple[int, ...], centre: tuple[int, int] | None, side: int) -> tuple[int, int, int, int]:
+    height, width = shape
     side = min(side, height, width)
-    centre = _centroid(labels, centre_region) if centre_region is not None else None
     cy, cx = centre if centre else (height // 2, width // 2)
     y0 = int(np.clip(cy - side // 2, 0, height - side))
     x0 = int(np.clip(cx - side // 2, 0, width - side))
@@ -135,7 +139,8 @@ def build_panels(canonical, order, loaded: dict[str, dict[str, Any]], chosen=Non
     # A third of the field (or four region diameters, if larger), the same in micrometres everywhere.
     first = loaded[next(iter(picks.values()))[0]]
     height, width = first["labels"].shape
-    areas = [int(np.sum(first["labels"] == region)) for region, _ in _regions_of(canonical, next(iter(picks.values()))[0])[:50]]
+    sizes = dict(zip(*(values.tolist() for values in np.unique(first["labels"], return_counts=True)), strict=True))
+    areas = [sizes.get(region, 0) for region, _ in _regions_of(canonical, next(iter(picks.values()))[0])[:50]]
     diameter = 2 * math.sqrt(float(np.median(areas)) / math.pi) if areas else 0
     side_px = int(min(height, width, max(min(height, width) / 3, 4 * diameter)))
     first_um = ((sources.get(next(iter(picks.values()))[0]) or {}).get("calibration") or {}).get("pixel_size_x_um")
@@ -152,11 +157,12 @@ def build_panels(canonical, order, loaded: dict[str, dict[str, Any]], chosen=Non
         labels = np.asarray(data["labels"])
         # The crop centres on the region closest to the condition's mean of runs, preferring one the
         # crop can show whole (away from the field's edge).
-        inner = [item for item in regions if (c := _centroid(labels, item[0])) is not None
+        boxes = region_boxes(labels)
+        inner = [item for item in regions if (c := _centroid(labels, item[0], boxes)) is not None
                  and side // 2 <= c[0] <= labels.shape[0] - side // 2 and side // 2 <= c[1] <= labels.shape[1] - side // 2]
         pool = inner or regions
         centre = min(pool, key=lambda item: (abs(item[1] - target), item[0]))[0] if pool else None
-        box = _crop_box(labels, centre, side)
+        box = _crop_box(labels.shape, _centroid(labels, centre, boxes) if centre is not None else None, side)
         y0, y1, x0, x1 = box
         channels = {cid: np.asarray(array)[y0:y1, x0:x1] for cid, array in data["channels"].items()
                     if cid in (measured, counterstain)}
