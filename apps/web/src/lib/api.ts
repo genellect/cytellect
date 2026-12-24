@@ -1,5 +1,6 @@
 import {isShowcaseNoticeCode, showcaseActive, showcaseNotices, showcaseTransport} from "./showcase";
 import {reportConnection} from "./local-connection";
+import {cloudMessage} from "./cloud-messages";
 export const LOCAL_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "local";
 /** The Web service: a static export whose address also answers /v1 (docs/web.md). None of the PC edition's own routes exist there. */
 export const CLOUD_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "cloud";
@@ -114,7 +115,8 @@ export async function download(path: string, name: string) {
  const anchor = document.createElement("a"); anchor.href=url;anchor.download=name;anchor.click();
  setTimeout(() => URL.revokeObjectURL(url),1000);
 }
-const messages:Record<string,string> = {
+/** The texts by code. The Web service reads its own first (`cloud-messages.ts`, whose test reads every text here). */
+export const messages:Record<string,string> = {
  // Declared strata (experiment design 1.1.0): what to check or recalculate next.
  cohort_stratum_required:"層別の実験では層の選択が必要です。「統計」で比較する層を選んでください。",
  cohort_stratum_without_design:"保存した実験デザインに層がありません。「実験」で層の設定を確認してください。",
@@ -140,7 +142,7 @@ const messages:Record<string,string> = {
  experiment_design_factor_limit:"因子は 3 つまでです。層を増やすには、既存の因子に水準を追加してください。",
  experiment_design_already_stratified:"層はすでにあります。「実験」の層の欄で編集してください。",
  experiment_design_run_in_use:"視野が割り当てられた実験回は削除できません。先に視野の割り当てを外してください。",
- ...showcaseNotices,
+ ...(CLOUD_MODE ? {} : showcaseNotices),
  partition_memberships_overlap:"対象と参照が重なっています。画像で領域を確認してください。",
  partition_membership_outside_nuclei:"選んだ領域に親核の外側が含まれています。同じ核の中の領域を選んでください。",
  partition_native_channel_required:"表示用のRGB画像では分配を測定できません。撮影時の原チャンネルを登録してください。",
@@ -460,7 +462,9 @@ const messages:Record<string,string> = {
  fiji_not_configured:LOCAL_MODE?"検出に使う Fiji が見つかりません。インストーラーをもう一度開いてください。研究データは保たれます。":"Fiji解析環境が見つかりません。解析環境のセットアップを確認してください。",
 };
 const providerHttpMessage = (code:string) => /^proposal_provider_http_[45]\d{2}$/.test(code) ? `AI のモデル提供元が HTTP ${code.slice(-3)} を返しました。管理者がサービス設定と接続状態を確認してください。` : undefined;
-export const errorCodeMessage = (code:string):string => messages[code] || providerHttpMessage(code) || code;
+/** The text of a known code. `date`: when a limit lifts, which only the Web service's texts name. */
+const knownMessage = (code:string, date?:string) => cloudMessage(code, date) || messages[code] || providerHttpMessage(code);
+export const errorCodeMessage = (code:string):string => knownMessage(code) || code;
 /** Japanese date of a reset or request, in the PC's time zone unless one is given (tests). */
 export function formatDate(value: string | number | null | undefined, timeZone?: string, withTime = false): string {
  if (value === null || value === undefined || value === "") return "";
@@ -472,7 +476,9 @@ export function formatDate(value: string | number | null | undefined, timeZone?:
 export const AI_LIMIT_CODES: ReadonlySet<string> = new Set(["proposal_allowance_exhausted", "proposal_service_budget_exhausted", "proposal_rate_limited",
  "proposal_quota_exhausted", "proposal_budget_reconciliation_required"]);
 export function aiLimitMessage(code: string, details: ErrorDetails = {}, timeZone?: string): string | undefined {
- const date = formatDate(details.resets_at, timeZone), resumes = `${date ? `${date}から` : "来月から"}再び使えます。`;
+ const date = formatDate(details.resets_at, timeZone), own = AI_LIMIT_CODES.has(code) && cloudMessage(code, date);
+ if (own) return own;
+ const resumes = `${date ? `${date}から` : "来月から"}再び使えます。`;
  const local = "このPCでの解析は続けて使えます。";
  if (code === "proposal_allowance_exhausted") return `${LOCAL_MODE ? "このアカウント" : "この端末"}の今月の AI（解析提案・考察）の利用枠を使い切りました。${resumes}${local}`;
  if (code === "proposal_service_budget_exhausted") return `今月は、サービス全体で AI（解析提案・考察）の利用が上限に達しました。${resumes}${local}`;
@@ -482,4 +488,7 @@ export function aiLimitMessage(code: string, details: ErrorDetails = {}, timeZon
  }
  return undefined;
 }
-export function errorMessage(error:unknown) { return error instanceof ApiError ? (aiLimitMessage(error.code, error.details) || messages[error.code] || providerHttpMessage(error.code) || `処理できませんでした（${error.code}）。入力条件を確認してください。`) : LOCAL_MODE ? LOCAL_UNREACHABLE_TEXT : "APIに接続できません。解析サーバーの起動と接続先を確認してください。"; }
+export function errorMessage(error:unknown) {
+ if (!(error instanceof ApiError)) return errorCodeMessage(UNREACHABLE_CODE);
+ return aiLimitMessage(error.code, error.details) || knownMessage(error.code, formatDate(error.details.resets_at)) || `処理できませんでした（${error.code}）。入力条件を確認してください。`;
+}

@@ -493,6 +493,15 @@ on the address that serves them and none of the PC edition's own routes (`/v1/lo
 update or connection notice, no demo and no download. A run is read once a second (the other builds: every half
 second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every crawler.
 
+The Web service has its own texts where those of the other builds speak of the PC, its administrator, an invitation
+or the installation: `apps/web/src/lib/cloud-messages.ts`, read before the table in `lib/api.ts`. A failure that only
+the Web service has gets its text there, one that the PC edition has too in `api.ts`. The screens say that the AI is
+usable, stopped or cannot be read, and offer no set-up and no check of its service. A run's step that the service
+holds back (`waiting`) says why for its field, and in the header unless a chosen action waits behind the detection.
+`cloud-messages.test.ts` reads every code of both tables and of the
+[contract](drafts/cloud-migration/contracts.md#83-失敗のコード); it fails on a word of the PC edition, and on a
+sentence that differs from the contract's.
+
 The files hold no address, so one build serves every environment. Its version is `CYTELLECT_BUILD_ID`: the full commit
 (40 characters) that the API of the same release reports as `CYTELLECT_CODE_REVISION`, or `development` when it is not
 set. The version is Next.js's build id, `NEXT_PUBLIC_CYTELLECT_BUILD` in the screens, and `{"commit": "<version>"}` in
