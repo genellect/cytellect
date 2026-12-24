@@ -16,7 +16,7 @@ import type {ReviewTarget} from "@/lib/workspace/review-preview";
 import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity} from "@/lib/workspace/metric-catalog";
 import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
 import {requestedMetric,type RequestedMetric} from "@/lib/workspace/requested-metric";
-import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,saturatedGroups,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
+import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,saturatedGroups,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
 import styles from "./connected-results.module.css";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {AutomaticBackground} from "./AutomaticBackground";
@@ -394,8 +394,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const stale=!!saved&&!saved.historical&&(saved.identity!==identity||saved.requestIdentity!==requestIdentity||(design.inference===false&&tested(saved))||described(saved));
   const excludedCount=items.filter(item=>item.excluded).length;
   const ready=(!stratifiedDesign||!!stratumRequest&&!unstratified)&&!!sources.length&&!missing&&!disabled&&!busy&&stated.regions&&!remaining&&ledgerReady&&!unsupportedAxes&&!positivityMissing&&(!channelGate||!!currentGate);
-  // The fields behind a comparison (fields.svg) are a check inside the result, not a figure of its own (owner decisions 15, 19).
-  const svgFiles=saved?.figure.source_files.filter(name=>name.endsWith(".svg")&&name!=="fields.svg")||[];
+  const svgFiles=figurePages(saved?.figure.source_files||[]);
   const fieldCheck=!!saved?.figure.source_files.includes("fields.svg");
   // Publication figures list their forms; the saved presentation tells which one is drawn.
   const forms=saved?.figure.forms||[],publication=forms.length>0;
@@ -548,13 +547,16 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   }
   /** The drawn figure as an image on the clipboard, for a slide (FU-08). A figure drawn for the screen has its SVG only
    * (SP-08): its PNG is drawn first, from the same saved result. The clipboard is given the image as it arrives, so the
-   * click still counts as the researcher's. */
-  async function copyPng(){if(!saved||lock.current)return;const source=saved,drawn=source.figure.source_files.includes("figure.png");
-    if(!drawn){lock.current=true;setBusy("PNG を作成中…");}setError("");setSavedNote("");
-    try{const png=(drawn?Promise.resolve(source.figureJob):drawFigure(source).then(rendered=>rendered.job))
-        .then(job=>fetchBlob(`/v1/jobs/${job}/files/figure.png`)).then(blob=>blob.type==="image/png"?blob:new Blob([blob],{type:"image/png"}));
-      await navigator.clipboard.write([new ClipboardItem({"image/png":png})]);setSavedNote("PNG をコピーしました。");}
-    catch(cause){setError(fail(cause));}finally{if(!drawn){lock.current=false;setBusy("");}}}
+   * click still counts as the researcher's. Of a figure on several pages, `page` is the one whose button was pressed, and
+   * the answer stands beside that button: the pages are read by scrolling. One copy runs at a time, so the clipboard holds
+   * the page pressed last. */
+  async function copyPng(page?:string){if(!saved||lock.current)return;const source=saved,shown=page??svgFiles[0],drawn=pagePng(source.figure.source_files,shown);
+    lock.current=true;setBusy(drawn?"PNG をコピー中…":"PNG を作成中…");setError("");setSavedNote("");setPageNote(null);
+    let job=source.figureJob;const tell=(text:string,failed:boolean)=>page?setPageNote({job,page,text,failed}):failed?setError(text):setSavedNote(text);
+    try{const png=(drawn?Promise.resolve(drawn):drawFigure(source).then(rendered=>{job=rendered.job;return pagePng(rendered.figure.source_files,shown);}))
+        .then(file=>{if(!file)throw new Error("この図の PNG がありません。");return fetchBlob(`/v1/jobs/${job}/files/${encodeURIComponent(file)}`);}).then(blob=>blob.type==="image/png"?blob:new Blob([blob],{type:"image/png"}));
+      await navigator.clipboard.write([new ClipboardItem({"image/png":png})]);tell("PNG をコピーしました。",false);}
+    catch(cause){tell(fail(cause),true);}finally{lock.current=false;setBusy("");}}
   function editMetadata(id:string,key:keyof Metadata,value:string){setMetadata(previous=>({...previous,[id]:{...sources.find(source=>source.field===id)?.metadata??emptyMetadata,[key]:value||null}}));setTypedRuns(null);}
   function restoreSize(plot:{width_inches:number;height_inches:number}){const kept=demo?{width:plot.width_inches*25.4,height:plot.height_inches*25.4}:chosenSize(plot);setWidth(kept.width);setHeight(kept.height);}
   function restoreFigure(selected:Saved){
@@ -582,6 +584,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     if(metric)onMetricChange?.(metric,entry.result.spec?.selection?.channel_id??null);
   }
   const [savedNote,setSavedNote]=useState("");
+  const [pageNote,setPageNote]=useState<{job:string;page:string;text:string;failed:boolean}|null>(null);
   // The demo choice whose recorded result could not be replayed.
   const [unrecorded,setUnrecorded]=useState("");
   // A changed setting redraws the figure (FU-04); the drawn figure stays until the new one is ready.
@@ -817,7 +820,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
       {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
       {!noticesAbove&&notices}
-      {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&(saved.figure.source_files.includes("figure.png")||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!saved.figure.source_files.includes("figure.png"))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
+      {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,svgFiles[0]))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
       {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
       <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
@@ -861,7 +864,11 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
           </div>
           <div>{svgFiles.map(file=><VectorFigure key={`${saved.figureJob}:${file}`} widthMm={saved.figure.style?.width_mm} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`}/>)}
             {fieldCheck&&<details className={styles.fieldCheck}><summary>視野ごとの分布</summary><VectorFigure key={`${saved.figureJob}:fields`} alt="視野ごとの測定値と中央値" path={`/v1/jobs/${saved.figureJob}/files/fields.svg`}/></details>}</div>
-        </div>:svgFiles.map(file=>mode==="figure"?<div key={`${saved.figureJob}:${file}`} className={styles.figureFrame} style={saved.figure.style?.width_mm?{maxWidth:`${Math.round(saved.figure.style.width_mm*8)}px`}:undefined}><EditableFigure path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`} onSelect={setPart} onSource={openPoint}/></div>:<VectorFigure key={`${saved.figureJob}:${file}`} widthMm={saved.figure.style?.width_mm} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`}/>)}
+        </div>:svgFiles.map((file,index)=>mode==="figure"?<div key={`${saved.figureJob}:${file}`} className={styles.figureFrame} style={saved.figure.style?.width_mm?{maxWidth:`${Math.round(saved.figure.style.width_mm*8)}px`}:undefined}>
+          {/* Several pages are shown one below another, often more than one at a time: each has its own copy button. */}
+          {svgFiles.length>1&&<div className={styles.pageHead}><span>{index+1} / {svgFiles.length} ページ</span><button type="button" aria-label={`PNG をコピー：${index+1} ページ`} disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,file))} onClick={()=>void copyPng(file)}>PNG をコピー</button>
+            {pageNote?.job===saved.figureJob&&pageNote.page===file&&<span role={pageNote.failed?"alert":"status"}>{pageNote.text}</span>}</div>}
+          <EditableFigure path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`} onSelect={setPart} onSource={openPoint}/></div>:<VectorFigure key={`${saved.figureJob}:${file}`} widthMm={saved.figure.style?.width_mm} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`}/>)}
         {mode==="figure"&&saved.figure.source_files.includes("figure-legend.md")&&<FigureLegend key={saved.job} path={`/v1/jobs/${saved.figureJob}/files/figure-legend.md`} gaps={saved.figure.legend_gaps||[]} terms={initialSpec?.figure_presentation?.legend_terms??null}/>}
         {pointSource?.job===saved.figureJob&&pointRows.length>0&&<section aria-label="選択した点の試料・視野"><strong>この点の元データ</strong><button onClick={()=>setPointSource(null)} aria-label="点の元データを閉じる">×</button><SavedTable rows={pointRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/></section>}
         {!svgFiles.length&&<p>この設定では図を表示できません。測定表と出力条件を確認してください。</p>}
