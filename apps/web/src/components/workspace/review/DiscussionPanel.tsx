@@ -9,6 +9,7 @@ import {DISCUSSION_SCOPE, discussionScopeSeen, markDiscussionScopeSeen, remember
 import {AiAvailabilityHint,useAi} from "../AiSettings";
 import {useCloudAccount} from "../CloudAccount";
 import {afterAiRequest} from "@/lib/cloud-account";
+import {Elapsed} from "./Elapsed";
 import {GeneratedContentReportLink} from "./GeneratedContentReportLink";
 import styles from "./discussion.module.css";
 
@@ -73,6 +74,7 @@ export function DiscussionPanel({adapter, job, demo, workspace = "", goal = "", 
       <label>実験の目的（任意）<textarea disabled={busy||!access.available} maxLength={2000} rows={2} value={purpose} onChange={event => rememberPurpose(workspace, event.target.value)}/></label>
       <div className={styles.actions}>
         <button type="button" disabled={busy||!access.available} onClick={() => void make(false)}>{busy?"生成中…":"考察を生成"}</button>
+        {busy&&<Elapsed/>}
       </div>
       {/* The purpose and the action come first (#347); what is sent stands under them, in full until the researcher has sent
           once, and one click away afterwards. */}

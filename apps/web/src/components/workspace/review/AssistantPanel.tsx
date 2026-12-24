@@ -1,5 +1,5 @@
 "use client";
-import {useEffect, useRef, useState, type ReactNode} from "react";
+import {useEffect, useRef, type ReactNode} from "react";
 import type {AssistantMessage} from "@/lib/workspace/api-adapter";
 import {aiAllowanceNotice} from "@/lib/cloud-account";
 import {modelName} from "@/lib/workspace/ai-model";
@@ -7,6 +7,7 @@ import {reasonView, type ReasonPlace} from "@/lib/workspace/assistant-reasons";
 import type {ReviewField} from "@/lib/workspace/review-preview";
 import type {AnswerView, ChannelConfirmation, RunTargets} from "@/lib/workspace/use-workspace-runtime";
 import {useCloudAccount} from "../CloudAccount";
+import {useElapsed} from "./Elapsed";
 import styles from "./connected-workspace.module.css";
 
 const SOURCES: Record<string, string> = {filename: "ファイル名", ome_metadata: "OME メタデータ", user_entered: "入力", unresolved: "未確定", assignment: "染色対応"};
@@ -99,10 +100,9 @@ export function waitingText(seconds: number): string {
 
 /** The seconds since this request started to be sent, updated each second. */
 function Waiting() {
-  const [start] = useState(() => Date.now()), [now, setNow] = useState(start);
-  useEffect(() => {const timer = setInterval(() => setNow(Date.now()), 1000);return () => clearInterval(timer);}, []);
+  const elapsed = useElapsed();
   // The count is not read out each second: the list announces the answer when it arrives.
-  return <p className={styles.messageState} aria-live="off">{waitingText((now - start) / 1000)}</p>;
+  return <p className={styles.messageState} aria-live="off">{waitingText(elapsed / 1000)}</p>;
 }
 
 /** The fields a run request covers: 「選択した視野 · A01」 or 「全視野 · 2 視野 · 対象外 1」. */

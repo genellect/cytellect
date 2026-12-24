@@ -13,7 +13,7 @@ from typing import Annotated, Final, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter, field_validator, model_validator
 
-from .masks import validate_label_array
+from .masks import region_boxes, validate_label_array
 from .measurement import region_values
 
 Id = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")]
@@ -282,17 +282,19 @@ def measure_regions(
     ) for channel in specification.channels)
     by_channel = {record.channel.channel_id: record for record in provenance}
     rows = []
-    for object_id in np.unique(labels[labels > 0]):
-        mask = labels == object_id
+    height, width = labels.shape
+    # Each region is read inside its bounding box: the same pixels in the same order, so the same values.
+    for object_id, box in region_boxes(labels).items():
+        mask = labels[box] == object_id
         area_px = int(mask.sum())
         calibration = specification.calibration
         area_um2 = (area_px * (calibration.pixel_size_x_um * calibration.pixel_size_y_um)
                     if calibration is not None else None)
         if area_um2 is not None and (not math.isfinite(area_um2) or area_um2 <= 0):
             raise ValueError("calibrated_region_area_unrepresentable")
-        border = bool(mask[0].any() or mask[-1].any() or mask[:, 0].any() or mask[:, -1].any())
+        border = box[0].start == 0 or box[1].start == 0 or box[0].stop == height or box[1].stop == width
         for channel in specification.channels:
-            image = channels[channel.channel_id]
+            image = channels[channel.channel_id][box]
             origin = by_channel[channel.channel_id]
             saturation = channel.acquisition_saturation_value
             rows.append(RegionMeasurementRow(
