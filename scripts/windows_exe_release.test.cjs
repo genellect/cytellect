@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const {
-  chooseCandidate, mayAttempt, reserve, publish, syncChannel, selectStore, builtStore, confirmStore, trustedArtifactRun,
+  chooseCandidate, mayAttempt, select, reserve, confirmRelease, publish, syncChannel, selectStore, builtStore, confirmStore, trustedArtifactRun,
 } = require('./windows_exe_release.cjs');
 
 test('selects by main history and never regresses to a release that completed late', () => {
@@ -53,6 +53,89 @@ test('resumes a reserved tag only if it still identifies the candidate commit', 
   await assert.rejects(reserve(github, { repo: {} }), collision);
 });
 
+// The folder .github of each ref, as the contents API lists it; a ref without its own entry has main's workflows.
+const workflowsOf = trees => async ({ path, ref }) => {
+  assert.equal(path, '.github');
+  return { data: [{ name: 'pull_request_template.md', type: 'file', sha: '0'.repeat(40) },
+    { name: 'workflows', type: 'dir', sha: trees[ref] ?? trees['refs/heads/main'] }] };
+};
+const mainTree = '1'.repeat(40);
+const olderTree = '2'.repeat(40);
+const refused = () => Object.assign(new Error('Resource not accessible by integration'), { status: 403 });
+const recorder = () => {
+  const outputs = {}, warnings = [];
+  return { outputs, warnings, core: { info() {}, warning: text => warnings.push(text),
+    setOutput: (key, value) => { outputs[key] = value; } } };
+};
+
+test('a commit whose workflows differ from those of main waits for the newer commit', async () => {
+  // 2026-12-24: 79ab18c4a had passed Verify while main had already changed ci.yml; the reservation ended in 403.
+  // A minute later c1583ba63, which has the workflows of main, was reserved.
+  const [tip, changed, older, published] = ['d', 'c', 'b', 'a'].map(letter => letter.repeat(40));
+  const history = [tip, changed, older, published];
+  const trees = { 'refs/heads/main': mainTree, [older]: olderTree, [published]: olderTree };
+  const verified = [older, published];
+  const github = {
+    paginate: async endpoint => ({
+      releases: [{ tag_name: 'v0.1.0-local.68', draft: false, assets: [{ name: 'Cytellect-Setup-0.1.0-local.68.exe' }] }],
+      tags: [{ name: 'v0.1.0-local.68', commit: { sha: published } }],
+      runs: verified.map((sha, id) => ({ id, head_sha: sha, head_repository: { id: 1 } })),
+      jobs: ['python', 'web', 'fiji-browser', 'browser-e2e', 'cellpose-gpu-image', 'local-windows', 'windows-installed',
+        'windows-installer', 'python-windows-314'].map(name => ({ name, conclusion: 'success' })),
+      artifacts: [],
+    })[endpoint],
+    rest: {
+      actions: { listWorkflowRuns: 'runs', listJobsForWorkflowRun: 'jobs', listArtifactsForRepo: 'artifacts' },
+      repos: { listReleases: 'releases', listTags: 'tags', getContent: workflowsOf(trees) },
+    },
+  };
+  const context = { repo: {}, eventName: 'workflow_run', payload: { repository: { id: 1 } } };
+  const waiting = recorder();
+  await select(github, context, waiting.core, history);
+  assert.deepEqual(waiting.outputs, {});
+  assert.match(waiting.warnings[0], new RegExp(older));
+  verified.unshift(changed);
+  const next = recorder();
+  await select(github, context, next.core, history);
+  assert.deepEqual(next.outputs, { commit: changed, version: '0.1.0-local.69', 'artifact-run': '' });
+  assert.deepEqual(next.warnings, []);
+});
+
+test('a refused reservation says why only when the workflows differ', async t => {
+  candidateEnvironment(t);
+  const trees = { 'refs/heads/main': mainTree, [commit]: olderTree };
+  const github = { rest: { git: { createRef: async () => { throw refused(); } }, repos: { getContent: workflowsOf(trees) } } };
+  await assert.rejects(reserve(github, { repo: {} }), /workflows of main differ/);
+  trees[commit] = mainTree;
+  await assert.rejects(reserve(github, { repo: {} }), /Resource not accessible/);
+});
+
+test('a release is drafted only while its commit has the workflows of main', async t => {
+  candidateEnvironment(t);
+  const previous = process.env.AUTOMATIC;
+  t.after(() => { if (previous === undefined) delete process.env.AUTOMATIC; else process.env.AUTOMATIC = previous; });
+  const trees = { 'refs/heads/main': mainTree };
+  const github = { rest: { repos: { getContent: workflowsOf(trees) } } };
+  const run = async automatic => {
+    process.env.AUTOMATIC = automatic;
+    const seen = recorder();
+    await confirmRelease(github, { repo: {} }, seen.core);
+    return seen;
+  };
+  for (const automatic of ['true', 'false']) {
+    const seen = await run(automatic);
+    assert.deepEqual([seen.outputs.current, seen.warnings], ['true', []]);
+  }
+  trees[commit] = olderTree;
+  const seen = await run('true');
+  assert.equal(seen.outputs.current, 'false');
+  assert.match(seen.warnings[0], /is not published/);
+  await assert.rejects(run('false'), /workflows of main differ/);
+  // A folder that cannot be read decides nothing.
+  github.rest.repos.getContent = async () => ({ data: [] });
+  await assert.rejects(run('true'), /cannot be read/);
+});
+
 test('preserves the current public release unless draft assets match the tested files', async t => {
   candidateEnvironment(t);
   const directory = mkdtempSync(join(tmpdir(), 'cytellect-release-test-'));
@@ -92,6 +175,18 @@ test('preserves the current public release unless draft assets match the tested 
   await assert.rejects(run(), /older than/);
   assert.equal(published, 0);
   ordering = 'ahead';
+  // main changed its workflows after the draft was made: the draft stays and the run says so. Another 403 is an error.
+  const update = github.rest.repos.updateRelease;
+  const trees = { 'refs/heads/main': mainTree, [commit]: olderTree };
+  const seen = recorder();
+  github.rest.repos.updateRelease = async () => { throw refused(); };
+  github.rest.repos.getContent = workflowsOf(trees);
+  await publish(github, { repo: {} }, seen.core, directory);
+  assert.match(seen.warnings[0], /stays an unpublished draft/);
+  assert.equal(draft.draft, true);
+  trees[commit] = mainTree;
+  await assert.rejects(run(), /Resource not accessible/);
+  github.rest.repos.updateRelease = update;
   await run();
   await run();
   assert.equal(published, 1);
