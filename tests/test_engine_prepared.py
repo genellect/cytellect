@@ -142,6 +142,50 @@ def earlier_command(fiji: Fiji, compiled: Path, *own: str) -> list[str]:
             "CytellectEngine"]
 
 
+def noted(info: dict) -> tuple:
+    """What the engine record of a result says when a prepared engine, or its list of JARs, could not be used."""
+    return info.get("prepared_engine"), info.get("class_path")
+
+
+def went_on(fiji: Fiji, info: dict) -> bool:
+    """Whether the last JVM was started the earlier way in full, from its own copy of the bridge, and the record says so."""
+    return (fiji.command() == earlier_command(fiji, fiji.compiled[-1]) and fiji.compiled[-1].name == "classes"
+            and fiji.compiled[-1].is_relative_to(fiji.work) and noted(info) == ("not-used", "whole-distribution"))
+
+
+class Windows:
+    """Moves no folder while a program holds a file in it open: the JVM started from it, or, until the given second, a
+    virus scanner or the JVM of another worker (`held`). Waiting takes no time here."""
+
+    def __init__(self):
+        self.now, self.held, self.time = 0.0, {}, time.time
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def holds(self, folder: Path) -> bool:
+        session = engine._session
+        return self.now < self.held.get(folder.name, 0) or (
+            session is not None and session.running and Path(session._key[2]).is_relative_to(folder))
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    system = Windows()
+
+    def rename(path, target, original=Path.rename):
+        if system.holds(path):
+            raise PermissionError(13, "a file in it is open")
+        return original(path, target)
+
+    monkeypatch.setattr(engine, "time", system)
+    monkeypatch.setattr(Path, "rename", rename)
+    return system
+
+
 def test_without_the_switch_the_engine_starts_as_before(fiji, monkeypatch):
     monkeypatch.setenv("CYTELLECT_FAST_PATHS", ",")
     fiji.ship()
@@ -150,7 +194,7 @@ def test_without_the_switch_the_engine_starts_as_before(fiji, monkeypatch):
     compiled = fiji.cache / f"bridge-{fiji.identity}"
     assert fiji.command() == earlier_command(fiji, compiled)
     assert list(fiji.cache.iterdir()) == [compiled] and len(fiji.compiled) == 1
-    assert listing(fiji.path) == before and "class_path" not in info
+    assert listing(fiji.path) == before and noted(info) == (None, None)
     engine.configure_bridge_cache(None)
     fiji.detect()
     assert fiji.command() == earlier_command(fiji, fiji.compiled[-1]) and fiji.compiled[-1].name == "classes"
@@ -171,7 +215,7 @@ def test_the_store_package_starts_as_before(fiji, monkeypatch, paths):
     before = listing(fiji.path)
     info = fiji.detect()
     assert fiji.command() == earlier_command(fiji, compiled, f"-Djava.library.path={natives}", "-Dcytellect.packaged=true")
-    assert listing(fiji.path) == before and not fiji.cache.exists() and not fiji.compiled and "class_path" not in info
+    assert listing(fiji.path) == before and not fiji.cache.exists() and not fiji.compiled and noted(info) == (None, None)
     (fiji.path / engine.TENSORFLOW_JAR).write_bytes(b"changed")
     with pytest.raises(engine.EngineUnavailable, match="fiji_artifact_hash_mismatch"):
         fiji.detect()
@@ -185,7 +229,7 @@ def test_an_engine_is_prepared_once_and_starts_every_jvm(fiji):
                        f"-Djava.library.path={fiji.place / 'natives'}", "-XX:+UseSerialGC",
                        "-cp", os.pathsep.join(map(str, [fiji.place / "classes", *(fiji.path / name for name in LISTED)])),
                        "-Xmx2g", "CytellectEngine"]
-    assert "class_path" not in info
+    assert noted(info) == (None, None)
     record = json.loads((fiji.place / "prepared.json").read_text())
     parts = listing(fiji.place)
     parts.pop("prepared.json")
@@ -263,9 +307,41 @@ def test_a_changed_engine_of_an_image_stops_the_start(fiji, how):
     assert not fiji.commands and not fiji.compiled and not fiji.cache.exists() and listing(fiji.path) == changed
 
 
-def test_an_engine_that_cannot_be_kept_intact_is_made_only_once_more(fiji, monkeypatch):
+def test_an_engine_that_changed_while_its_jvm_ran_is_made_again(fiji, windows):
+    session = engine.enable_bridge_session(fiji.work / "runs", max_requests=1)
     fiji.detect()
-    fiji.commands.clear()
+    before = fiji.command()
+    change(fiji.place, "classes/CytellectEngine.class")
+    assert session.running  # and holds the library that has to be moved away
+    info = fiji.detect()
+    assert engine._intact(fiji.place) and len(fiji.compiled) == 2 and windows.now == 0
+    assert fiji.command() == before and noted(info) == (None, None)
+
+
+def test_a_detection_goes_on_while_another_jvm_holds_a_changed_engine(fiji, windows):
+    session = engine.enable_bridge_session(fiji.work / "runs", max_requests=3)
+    fiji.detect()
+    session.close()
+    fiji.command()
+    change(fiji.place, LIBRARY[0])
+    changed = listing(fiji.cache)
+    windows.held[fiji.place.name] = float("inf")
+    info = fiji.detect()
+    assert went_on(fiji, info) and windows.now == pytest.approx(10)
+    process, compiled = session._process, len(fiji.compiled)
+    # Not tried again for every field: this JVM serves its other requests, whose records say the same.
+    for _ in range(2):
+        assert noted(fiji.detect()) == ("not-used", "whole-distribution")
+    assert session._process is process and not fiji.commands and len(fiji.compiled) == compiled
+    assert windows.now == pytest.approx(10)
+    changed.setdefault(".lock", sha(b""))
+    assert listing(fiji.cache) == changed
+    windows.held.clear()  # the other worker has ended its JVM
+    assert noted(fiji.detect()) == (None, None)
+    assert f"-Djava.library.path={fiji.place / 'natives'}" in fiji.command() and engine._intact(fiji.place)
+
+
+def damage_every_new_engine(monkeypatch) -> list[Path]:
     made = []
 
     def damaged(runtime, java, assets, target, env, prepare=engine.prepare_engine):
@@ -274,10 +350,33 @@ def test_an_engine_that_cannot_be_kept_intact_is_made_only_once_more(fiji, monke
         made.append(target)
 
     monkeypatch.setattr(engine, "prepare_engine", damaged)
+    return made
+
+
+def test_an_engine_that_cannot_be_kept_intact_is_made_only_once_more(fiji, monkeypatch):
+    fiji.detect()
+    fiji.commands.clear()
+    made = damage_every_new_engine(monkeypatch)
     change(fiji.place, LIBRARY[0])
-    with pytest.raises(engine.EngineUnavailable, match="fiji_artifact_hash_mismatch"):
-        fiji.detect()
-    assert len(made) == 1 and not fiji.commands
+    assert went_on(fiji, fiji.detect()) and len(made) == 1
+
+
+@pytest.mark.parametrize("short", [False, True])
+def test_a_detection_goes_on_without_a_folder_for_the_cache(fiji, windows, short):
+    fiji.cache.parent.mkdir()
+    fiji.cache.write_bytes(b"not a folder")
+    engine.enable_bridge_session(fiji.work / "runs", short=short)
+    assert went_on(fiji, fiji.detect()) and windows.now == 0
+
+
+def test_a_detection_goes_on_when_the_bridge_cannot_be_compiled_in_the_cache(fiji, monkeypatch):
+    def compile_bridge(runtime, java, assets, target, env):
+        if target.is_relative_to(fiji.cache):
+            raise engine.EngineUnavailable("fiji_execution_failed")
+        fiji.compile(runtime, java, assets, target, env)
+
+    monkeypatch.setattr(engine, "compile_fiji_bridge", compile_bridge)
+    assert went_on(fiji, fiji.detect()) and not list(fiji.cache.iterdir())
 
 
 def test_the_library_comes_only_from_the_pinned_jar(fiji):
@@ -301,9 +400,7 @@ def test_a_library_that_was_not_written_completely_is_not_used(fiji, monkeypatch
 
     with monkeypatch.context() as during:
         during.setattr(Path, "open", cut)
-        with pytest.raises(engine.EngineUnavailable, match="fiji_artifact_hash_mismatch"):
-            fiji.detect()
-    assert not fiji.commands
+        assert went_on(fiji, fiji.detect())
     fiji.detect()
     assert all((fiji.place / name).read_bytes() == data for name, data in fiji.library.items())
 
@@ -321,7 +418,9 @@ def compile_bridge(runtime, java, assets, target, env):
         time.sleep(0.005)
 engine.compile_fiji_bridge = compile_bridge
 engine.configure_bridge_cache(cache)
-print((engine._prepared_engine(runtime, java, engine._assets(), {}) / "classes/CytellectEngine.class").read_text())
+place = engine._engine_place(runtime, java, engine._assets())
+assert engine._prepared_engine(runtime, java, engine._assets(), place, {})
+print((place / "classes/CytellectEngine.class").read_text())
 """
 
 
@@ -381,41 +480,71 @@ def test_an_engine_that_another_process_has_replaced_stays(fiji, tmp_path):
     assert process.communicate(timeout=60)[0].strip() == "compiled CytellectEngine.class" and not process.returncode
 
 
+def aged(folder: Path, hours: float) -> Path:
+    folder.mkdir(exist_ok=True)
+    os.utime(folder, (time.time() - hours * 3600,) * 2)
+    return folder
+
+
 @pytest.mark.parametrize("in_a_session", [False, True])
-def test_the_engine_of_an_earlier_bridge_leaves_the_cache(fiji, in_a_session):
+def test_the_engine_of_another_version_leaves_the_cache_after_a_day_without_a_start(fiji, monkeypatch, in_a_session):
+    """Its worker may be running. Each start of a JVM renews the time of the engine that it uses."""
+    def files(folder, original=Path.iterdir):
+        yield folder / "engine-another-worker-has-just-removed"
+        yield from original(folder)
+
     if in_a_session:
-        engine.enable_bridge_session(fiji.work / "runs")
+        engine.enable_bridge_session(fiji.work / "runs", max_requests=1)
     fiji.detect()
-    earlier = fiji.place
-    (fiji.cache / "bridge-0123456789abcdef01234567").mkdir()
+    in_use, unused = (aged(fiji.cache / f"engine-{hours:024x}", hours) for hours in (23, 25))
+    bridge = aged(fiji.cache / "bridge-0123456789abcdef01234567", 1000)
+    aged(fiji.place, 1000)
+    with monkeypatch.context() as during:
+        during.setattr(Path, "iterdir", files)
+        fiji.detect()
+    assert {path.name for path in fiji.cache.iterdir()} == {fiji.place.name, in_use.name, bridge.name}
+    assert time.time() - fiji.place.stat().st_mtime < 600 and len(fiji.compiled) == 1 and not unused.exists()
+
+
+def test_an_engine_whose_time_cannot_be_renewed_stays(fiji, monkeypatch):
+    def refused(*arguments, **options):
+        raise PermissionError(13, "refused")
+
+    fiji.detect()
+    aged(fiji.place, 1000)
+    monkeypatch.setattr(os, "utime", refused)
+    assert noted(fiji.detect()) == (None, None) and len(fiji.compiled) == 1
+
+
+def test_a_changed_bridge_has_an_engine_of_its_own(fiji):
+    engine.enable_bridge_session(fiji.work / "runs")
+    fiji.detect()
     with (fiji.assets / "CytellectEngine.java").open("a") as source:
         source.write("// changed")
     fiji.detect()
-    names = {path.name for path in fiji.cache.iterdir()}
-    assert not earlier.exists() and len(names) == 2 and "bridge-0123456789abcdef01234567" in names
-    assert len(fiji.compiled) == len(fiji.commands) == 2
+    assert len(list(fiji.cache.glob("engine-*"))) == len(fiji.compiled) == len(fiji.commands) == 2
 
 
-@pytest.mark.parametrize("failures", [2, 3])
-def test_a_file_that_windows_holds_open_is_waited_for(fiji, monkeypatch, failures):
-    waited, renamed = [], []
-    monkeypatch.setattr(engine.time, "sleep", waited.append)
-
-    def rename(path, target, original=Path.rename):
-        renamed.append(path.name)
-        if len(renamed) <= failures:
-            raise PermissionError(13, "in use")
-        return original(path, target)
-
-    monkeypatch.setattr(Path, "rename", rename)
-    if failures == 3:
-        with pytest.raises(engine.EngineUnavailable, match="fiji_process_unavailable"):
-            fiji.detect()
-        assert not list(fiji.cache.iterdir())
+@pytest.mark.parametrize("seconds", [9, 11])
+def test_a_virus_scanner_that_reads_the_new_files_is_waited_for(fiji, windows, seconds):
+    fiji.cache.mkdir(parents=True)
+    interrupted = aged(fiji.cache / ".prepare-0123456789ab", 2)
+    windows.held["engine"] = seconds
+    info = fiji.detect()
+    if seconds == 9:
+        assert noted(info) == (None, None) and engine._intact(fiji.place) and 9 <= windows.now < 10
     else:
-        fiji.detect()
-        assert engine._intact(fiji.place)
-    assert renamed == ["engine"] * 3 and waited.count(0.5) == 2
+        assert went_on(fiji, info) and windows.now == pytest.approx(10)
+        assert not list(fiji.cache.iterdir()) and not interrupted.exists()
+
+
+def test_another_process_that_replaces_the_engine_is_waited_for_no_longer(fiji, windows):
+    fiji.detect()
+    fiji.command()
+    change(fiji.place, LIBRARY[0])
+    with (fiji.cache / ".lock").open("a+") as handle, _lock(handle):
+        info = fiji.detect()
+    assert went_on(fiji, info) and windows.now == pytest.approx(10)
 
 
 def test_a_session_checks_the_engine_before_every_start_of_its_jvm(fiji):
@@ -432,6 +561,17 @@ def test_a_session_checks_the_engine_before_every_start_of_its_jvm(fiji):
     change(fiji.place, LIBRARY[0])
     fiji.detect()
     assert len(fiji.commands) == 3 and len(fiji.compiled) == 3 and engine._intact(fiji.place)
+
+
+def test_a_jvm_of_the_earlier_way_does_not_stand_for_a_checked_engine(fiji, monkeypatch):
+    engine.enable_bridge_session(fiji.work / "runs")
+    fiji.detect()
+    change(fiji.place, LIBRARY[0])
+    monkeypatch.setenv("CYTELLECT_FAST_PATHS", ",")
+    fiji.detect()
+    monkeypatch.setenv("CYTELLECT_FAST_PATHS", "engine-start")
+    fiji.detect()
+    assert engine._intact(fiji.place) and len(fiji.commands) == 3
 
 
 def test_the_two_ways_do_not_share_a_check_of_the_runtime(fiji, monkeypatch):
@@ -469,7 +609,28 @@ def test_without_its_list_of_jars_the_engine_reads_the_whole_distribution(fiji, 
     command = fiji.command()
     assert command[command.index("-cp") + 1] == earlier_command(fiji, fiji.place / "classes")[-2]
     assert f"-Djava.library.path={fiji.place / 'natives'}" in command
-    assert info["class_path"] == "whole-distribution"
+    assert noted(info) == (None, "whole-distribution")
+
+
+@pytest.mark.parametrize("in_a_session", [False, True])
+@pytest.mark.parametrize("reason", ["a missing jar", "a cache that cannot be written"])
+def test_the_library_of_the_whole_distribution_is_checked(fiji, reason, in_a_session):
+    """The class path has its JAR then, and the record of the result names the pinned hash."""
+    if in_a_session:
+        engine.enable_bridge_session(fiji.work / "runs", max_requests=1)
+    fiji.detect()
+    fiji.command()
+    if reason == "a missing jar":
+        (fiji.path / "jars/ij-1.54p.jar").unlink()
+    else:
+        shutil.rmtree(fiji.cache)
+        fiji.cache.write_bytes(b"not a folder")
+    fiji.detect()
+    fiji.command()
+    (fiji.path / engine.TENSORFLOW_JAR).write_bytes(b"changed")
+    with pytest.raises(engine.EngineUnavailable, match="fiji_artifact_hash_mismatch"):
+        fiji.detect()
+    assert not fiji.commands
 
 
 def script(name="prepare_engine"):
@@ -505,6 +666,17 @@ def test_the_image_command_puts_the_engine_where_a_worker_looks_first(fiji):
     engine.configure_bridge_cache(fiji.cache)
     fiji.detect()
     assert f"-Djava.library.path={shipped / 'natives'}" in fiji.command() and not fiji.cache.exists()
+
+
+def test_the_image_command_fails_without_an_intact_engine(fiji, monkeypatch):
+    """A worker goes on without one; an image is not to be published without one."""
+    (fiji.path / "cytellect-prepared").write_bytes(b"not a folder")
+    with pytest.raises(OSError):
+        script().prepare(str(fiji.path))
+    (fiji.path / "cytellect-prepared").unlink()
+    damage_every_new_engine(monkeypatch)
+    with pytest.raises(SystemExit):
+        script().prepare(str(fiji.path))
 
 
 def test_the_worker_image_runs_the_command_and_ends_unprivileged():

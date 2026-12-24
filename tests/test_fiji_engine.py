@@ -210,8 +210,10 @@ def test_a_prepared_engine_gives_the_same_labels_and_records(tmp_path, fiji, mon
     engine.configure_bridge_cache(tmp_path / "cache")
     try:
         for way, paths, short in (("earlier", ",", False), ("prepared", "engine-start", False),
-                                  ("short", "engine-start", True)):
+                                  ("short", "engine-start", True), ("not prepared", "engine-start", False)):
             monkeypatch.setenv("CYTELLECT_FAST_PATHS", paths)
+            if way == "not prepared":  # as when the cache cannot be written
+                monkeypatch.setattr(engine, "_prepared_engine", lambda *arguments: False)
             session = engine.enable_bridge_session(runs, short=short)
             assert engine.warm_up(fiji, runs)
             process = session._process
@@ -220,16 +222,20 @@ def test_a_prepared_engine_gives_the_same_labels_and_records(tmp_path, fiji, mon
                 found[way, kind] = labels, info, (tmp_path / way / kind / "engine-result.json").read_bytes()
             assert session._process is process
             # The earlier way unpacks TensorFlow's library into the JVM's scratch.
-            assert bool(list(runs.rglob("*tensorflow_jni*"))) == (way == "earlier")
+            assert bool(list(runs.rglob("*tensorflow_jni*"))) == (way in ("earlier", "not prepared"))
             engine.close_bridge_session()
     finally:
         engine.close_bridge_session()
         engine.configure_bridge_cache(None)
-    for way in ("prepared", "short"):
-        for kind in kinds:
-            for actual, expected in zip(found[way, kind][0], found["earlier", kind][0], strict=True):
-                np.testing.assert_array_equal(actual, expected)
-            assert found["earlier", kind][0][0].any() and found[way, kind][1:] == found["earlier", kind][1:]
+    for way, kind in found:
+        for actual, expected in zip(found[way, kind][0], found["earlier", kind][0], strict=True):
+            np.testing.assert_array_equal(actual, expected)
+        assert found["earlier", kind][0][0].any()
+        if way == "not prepared":  # its bridge was compiled into the output of the warm-up, which is gone
+            assert found[way, kind][1] == {
+                **found["earlier", kind][1], "class_path": "whole-distribution", "prepared_engine": "not-used"}
+        else:
+            assert found[way, kind][1:] == found["earlier", kind][1:]
 
 
 @pytest.mark.fiji

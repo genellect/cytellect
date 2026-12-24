@@ -64,7 +64,7 @@ def detect_positive_regions(
             or (info.get("status") == "candidate") != bool(labels.any())
             or info.get("biological_positivity_established") is not False):
         raise engine.EngineUnavailable("fiji_invalid_output_provenance")
-    identity = engine._engine_identity(assets, runtime, java, lock, automatic=False)
+    identity = engine._engine_identity(assets, java, lock, automatic=False)
     # This operation never loads StarDist. Do not imply its model made these masks.
     identity.pop("model_sha256")
     info.update(identity)

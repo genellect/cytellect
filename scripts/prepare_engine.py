@@ -34,13 +34,18 @@ CLASS_LOG = "classes.log"  # in the scratch directory of the JVM
 def prepare(fiji: str) -> dict:
     os.environ["CYTELLECT_FAST_PATHS"] = "engine-start"
     runtime, java, _ = engine.runtime_info(fiji)
+    assets = engine._assets()
     engine.configure_bridge_cache(runtime / engine.SHIPPED_ENGINES)
-    made = engine._prepared_engine(runtime, java, engine._assets(), pinned_java_environment(os.environ.copy()))
+    place = engine._engine_place(runtime, java, assets)
+    if place is None:
+        raise SystemExit("The Microsoft Store package ships these parts in its own way.")
+    if not engine._intact(place):
+        engine._make_engine(runtime, java, assets, place, pinned_java_environment(os.environ.copy()))
     # The place where a worker, whose cache is another directory, looks first.
     engine.configure_bridge_cache(None)
-    if made is None or made != engine._engine_place(runtime, java, engine._assets()):
-        raise SystemExit("A worker would not find the prepared engine: is this the Microsoft Store package?")
-    return {"prepared": str(made), "bytes": sum(path.stat().st_size for path in made.rglob("*") if path.is_file())}
+    if engine._engine_place(runtime, java, assets) != place or not engine._intact(place):
+        raise SystemExit("A worker would not start from this prepared engine.")
+    return {"prepared": str(place), "bytes": sum(path.stat().st_size for path in place.rglob("*") if path.is_file())}
 
 
 def loaded_jars(log: Path, runtime: Path) -> set[str]:

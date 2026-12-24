@@ -120,7 +120,7 @@ def _verify_runtime(executable: str) -> tuple[Path, Path, dict]:
     lock = json.loads((_assets() / "runtime.lock.json").read_text(encoding="utf-8"))
     java_name = "java.exe" if os.name == "nt" else "java"
     candidates = sorted((runtime / "java").glob("**/bin/" + java_name))
-    # Where a prepared engine is kept, only prepare_engine reads this JAR, and checks it then.
+    # Where a prepared engine is kept, _tensorflow_jar checks this JAR whenever it is read or on the class path.
     unread = TENSORFLOW_JAR if candidates and _engine_place(runtime, candidates[0], _assets()) is not None else None
     for entry in lock["plugins"]:
         path = runtime / entry["path"]
@@ -264,17 +264,23 @@ def _compiled_bridge(runtime: Path, java: Path, assets: Path, output: Path, env:
     return compiled
 
 
-def prepare_engine(runtime: Path, java: Path, assets: Path, target: Path, env: dict) -> None:
-    """Make a prepared engine in the new directory `target`: classes/, natives/ and prepared.json, the SHA-256 of each.
-
-    The library's pinned JAR is checked here, where it is read. The recorded hash of the library is that of the bytes
-    in the JAR, so a copy that was not written completely fails its first check.
-    """
+def _tensorflow_jar(runtime: Path, assets: Path) -> Path:
+    """The pinned JAR of TensorFlow's library, checked now."""
     lock = json.loads((assets / "runtime.lock.json").read_text(encoding="utf-8"))
     pinned = {entry["path"]: entry["sha256"] for entry in lock["plugins"]}
     container = runtime / TENSORFLOW_JAR
     if not container.is_file() or _sha(container) != pinned.get(TENSORFLOW_JAR):
         raise EngineUnavailable("fiji_artifact_hash_mismatch")
+    return container
+
+
+def prepare_engine(runtime: Path, java: Path, assets: Path, target: Path, env: dict) -> None:
+    """Make a prepared engine in the new directory `target`: classes/, natives/ and prepared.json, the SHA-256 of each.
+
+    The recorded hash of the library is that of the bytes in its JAR, so a copy that was not written completely fails its
+    first check.
+    """
+    container = _tensorflow_jar(runtime, assets)
     (target / "natives").mkdir(parents=True)
     compile_fiji_bridge(runtime, java, assets, target / "classes", env)
     files = {path.relative_to(target).as_posix(): _sha(path)
@@ -319,80 +325,114 @@ def _engine_place(runtime: Path, java: Path, assets: Path) -> Path | None:
     return None if _bridge_cache is None else _bridge_cache / name
 
 
-def _prepared_engine(runtime: Path, java: Path, assets: Path, env: dict) -> Path | None:
-    """This runtime's prepared engine, checked before every start of a JVM, or None (`_engine_place`)."""
-    place = _engine_place(runtime, java, assets)
-    if place is None or (_session is not None and _session.started_from(place / "classes")):
-        return place
+def _prepared_engine(runtime: Path, java: Path, assets: Path, place: Path, env: dict) -> bool:
+    """Whether the prepared engine of `place` is there and intact. One in the worker's cache is made, or made again, when
+    it is not. It only saves time, so a failure to do so stops no detection (`_prepared_launch`). One that an image ships
+    is never made here, and a changed file stops the start."""
     cached = place.parent == _bridge_cache
-    if not _intact(place):
-        if not cached:
-            raise EngineUnavailable("fiji_artifact_hash_mismatch")
-        _make_engine(runtime, java, assets, place, env)  # missing, or no longer as it was made
-        if not _intact(place):
-            raise EngineUnavailable("fiji_artifact_hash_mismatch")
     if cached:
-        _discard_unused(place)
-    return place
+        _tidy_cache(place)
+    if _intact(place):
+        return True
+    if not cached:
+        raise EngineUnavailable("fiji_artifact_hash_mismatch")
+    try:
+        _make_engine(runtime, java, assets, place, env)
+    except (OSError, EngineUnavailable):
+        return False
+    return _intact(place)
 
 
 def _make_engine(runtime: Path, java: Path, assets: Path, place: Path, env: dict) -> None:
     """Prepare an engine under another name and rename it when it is complete: one whose preparation was interrupted is
-    never used, and of two that were prepared at once the first stays."""
+    never used, and of two that were prepared at once the first stays. An OSError when that is not possible within ten
+    seconds: on Windows a virus scanner can hold the new files open, and the JVM of another worker the present ones."""
     staging = place.parent / f".prepare-{uuid.uuid4().hex[:12]}"
     try:
         prepare_engine(runtime, java, assets, staging / "engine", env)
-        for attempt in range(1, 4):
+        deadline, attempts = time.monotonic() + 10, 0
+        while True:
             try:
                 if not place.exists():
                     (staging / "engine").rename(place)
                     break
                 # One process at a time, so that none moves away the engine that another has just put there.
-                with (place.parent / ".lock").open("a+") as handle, _lock(handle, wait_seconds=30):
+                with (place.parent / ".lock").open("a+") as handle, _lock(handle):
                     if not _intact(place):
                         place.rename(staging / "replaced")
                         (staging / "engine").rename(place)
                 break
             except OSError:
-                # On Windows another program, a virus scanner for one, can hold a file open for a moment.
-                if attempt == 3:
+                attempts, remaining = attempts + 1, deadline - time.monotonic()
+                if remaining <= 0:
                     raise
-                time.sleep(0.5)
-    except OSError as exc:
-        raise EngineUnavailable("fiji_process_unavailable") from exc
+                time.sleep(min(0.25 * attempts, 1, remaining))
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def _discard_unused(place: Path) -> None:
-    """Remove from the cache what no start uses any more: a preparation interrupted over an hour ago, and the engine of
-    an earlier bridge or Fiji. Each can hold 190 MB."""
-    for path in place.parent.iterdir():
-        with suppress(OSError):
-            if ((path != place and re.fullmatch("engine-[0-9a-f]{24}", path.name))
-                    or (path.name.startswith(".prepare-") and time.time() - path.stat().st_mtime > 3600)):
-                shutil.rmtree(path, ignore_errors=True)
+def _tidy_cache(place: Path) -> None:
+    """Before each start of a JVM from this engine: renew its time, and remove what no worker uses any more. That is an
+    engine of another version from which none was started for a day, far longer than a JVM runs, and a preparation
+    interrupted over an hour ago. Each can hold 190 MB."""
+    with suppress(OSError):
+        os.utime(place)
+    with suppress(OSError):
+        for path in place.parent.iterdir():
+            with suppress(OSError):
+                hours = (time.time() - path.stat().st_mtime) / 3600
+                if (hours > 24 and path != place and re.fullmatch("engine-[0-9a-f]{24}", path.name)
+                        or hours > 1 and path.name.startswith(".prepare-")):
+                    shutil.rmtree(path, ignore_errors=True)
+
+
+def _prepared_launch(runtime: Path, java: Path, assets: Path, place: Path, output: Path,
+                     env: dict) -> tuple[Path, list[str]]:
+    """The bridge's classes and the arguments of a new JVM where a prepared engine is kept.
+
+    Without that engine it starts the earlier way, from a bridge compiled into this output and the whole distribution, so
+    that a detection always goes on. TensorFlow's JAR is checked whenever it is on the class path.
+    """
+    if _session is not None:
+        _session.close()  # on Windows the JVM that ends now holds open the library that may have to be replaced
+    if not _prepared_engine(runtime, java, assets, place, env):
+        _tensorflow_jar(runtime, assets)
+        compile_fiji_bridge(runtime, java, assets, output / "classes", env)
+        return output / "classes", []
+    compiled = place / "classes"
+    native_args = ["-Djava.library.path=" + str(place / "natives"), "-XX:+UseSerialGC"]
+    if _session is not None and _session.short:
+        native_args.append("-XX:TieredStopAtLevel=1")
+    if (classpath := _listed_classpath(runtime, compiled, assets)) is not None:
+        native_args += ["-cp", classpath]
+    else:
+        _tensorflow_jar(runtime, assets)
+    return compiled, native_args
+
+
+# Where a prepared engine is kept: its place, and how the last JVM was started (_prepared_launch). A session's later
+# requests have the same launch for as long as that JVM serves them.
+_launched: tuple[Path, Path, list[str]] | None = None
 
 
 def _bridge_launch(runtime: Path, java: Path, output: Path) -> tuple[Path, Path, dict, list[str]]:
+    global _launched
     packaged = (runtime.parent / "store-package.json").is_file()
     assets = _assets()
     env = pinned_java_environment(os.environ.copy())
     env.update({"CUDA_VISIBLE_DEVICES": "-1", "TF_CPP_MIN_LOG_LEVEL": "3", "OMP_NUM_THREADS": "1"})
-    native_args = []
+    native_args: list[str] = []
     if packaged:
         compiled = runtime / "cytellect-classes"
         natives = runtime / "cytellect-natives"
         if not (natives / "tensorflow_jni.dll").is_file() or not (compiled / "CytellectEngine.class").is_file():
             raise EngineUnavailable("fiji_package_incomplete")
         native_args = ["-Djava.library.path=" + str(natives), "-Dcytellect.packaged=true"]
-    elif (engine := _prepared_engine(runtime, java, assets, env)) is not None:
-        compiled = engine / "classes"
-        native_args = ["-Djava.library.path=" + str(engine / "natives"), "-XX:+UseSerialGC"]
-        if _session is not None and _session.short:
-            native_args.append("-XX:TieredStopAtLevel=1")
-        if (classpath := _listed_classpath(runtime, compiled, assets)) is not None:
-            native_args += ["-cp", classpath]
+    elif (place := _engine_place(runtime, java, assets)) is not None:
+        if (_launched is None or _launched[0] != place
+                or _session is None or not _session.started_from(_launched[1])):
+            _launched = (place, *_prepared_launch(runtime, java, assets, place, output, env))
+        _, compiled, native_args = _launched
     else:
         compiled = _compiled_bridge(runtime, java, assets, output, env)
     return assets, compiled, env, native_args
@@ -417,10 +457,17 @@ def _execute_bridge(output: Path, runtime: Path, java: Path, scratch_root: Path 
     timeout = policy.execution_seconds if policy is not None else 1800
     if _session is not None and policy is None:
         _session.run(output / "request.json", (runtime, java, compiled, env, native_args), timeout)
-        return assets
-    with _private_java_scratch(output, scratch_root) as scratch:
-        _run([*_java_command(runtime, java, compiled, scratch, native_args), str(output / "request.json")],
-             output, timeout, env)
+    else:
+        with _private_java_scratch(output, scratch_root) as scratch:
+            _run([*_java_command(runtime, java, compiled, scratch, native_args), str(output / "request.json")],
+                 output, timeout, env)
+    if "-cp" not in native_args and _engine_place(runtime, java, assets) is not None:
+        # The record says when a prepared engine, or only its list of JARs, could not be used.
+        result = output / "engine-result.json"
+        info = json.loads(result.read_text(encoding="utf-8"))
+        info.update({"class_path": "whole-distribution"} if native_args else
+                    {"class_path": "whole-distribution", "prepared_engine": "not-used"})
+        result.write_text(json.dumps(info), encoding="utf-8")
     return assets
 
 
@@ -577,10 +624,7 @@ def warm_up(executable: str, scratch_root: Path) -> bool:
     return True
 
 
-def _engine_identity(assets: Path, runtime: Path, java: Path, lock: dict, *, automatic: bool) -> dict:
-    engine = _engine_place(runtime, java, assets)
-    # Kept only when a prepared engine could not use its list of JARs.
-    unlisted = engine is not None and _listed_classpath(runtime, engine / "classes", assets) is None
+def _engine_identity(assets: Path, java: Path, lock: dict, *, automatic: bool) -> dict:
     return {
         "model_sha256": lock["model"]["sha256"],
         "runtime_lock_sha256": _sha(assets / "runtime.lock.json"),
@@ -592,7 +636,6 @@ def _engine_identity(assets: Path, runtime: Path, java: Path, lock: dict, *, aut
             "profile": AUTOMATIC_DETECTION_PROFILE, "applied": automatic,
             "max_side_px": MAX_AUTOMATIC_DETECTION_SIDE, "max_pixels": MAX_AUTOMATIC_DETECTION_PIXELS,
         },
-        **({"class_path": "whole-distribution"} if unlisted else {}),
     }
 
 
@@ -634,7 +677,7 @@ def detect_nuclei(image: np.ndarray, parameters: NuclearDetectorSpec, output_dir
     if (info.get("operation") != "nuclear-only" or info.get("model") != parameters.model
             or info.get("parameters") != parameters.model_dump(mode="json")):
         raise EngineUnavailable("fiji_invalid_output_provenance")
-    info.update(_engine_identity(assets, runtime, java, lock, automatic=True))
+    info.update(_engine_identity(assets, java, lock, automatic=True))
     info.update({"nuclear_detector_protocol_version": "1.0.0", "input_shape_yx": list(image.shape),
                  "input_dtype": image.dtype.name,
                  "input_sha256": _array_hash(image, "|u1" if image.dtype.itemsize == 1 else "<u2")})
@@ -750,7 +793,7 @@ def detect(
         raise EngineUnavailable("fiji_modified_preserved_nuclei")
     info = json.loads((output / "engine-result.json").read_text(encoding="utf-8"))
     info["nucleolar_states"] = normalize_nucleolar_states(info)
-    info.update(_engine_identity(assets, runtime, java, lock, automatic=nuclei is None))
+    info.update(_engine_identity(assets, java, lock, automatic=nuclei is None))
     # No local paths, image names, or submitted metadata in exported provenance.
     (output / "engine-result.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     return labels[0], labels[1], info

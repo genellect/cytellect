@@ -75,21 +75,30 @@ their SHA-256 (`prepared.json`). The labels and records are the same on both way
 | Place, the first that exists | Made | When a file is not as recorded |
 |---|---|---|
 | `<Fiji>/cytellect-prepared/engine-<id>/` | by `scripts/prepare_engine.py` while an image is built (`infra/Dockerfile.python`) | the engine stops: `fiji_artifact_hash_mismatch` |
-| `engine-cache/engine-<id>/` in the private data directory | by a worker at its first start, under another name until it is complete | it is made again, once |
+| `engine-cache/engine-<id>/` in the private data directory | by a worker at its first start, under another name until it is complete | the worker ends its own JVM and makes the engine again, once |
 
 `<id>` is made as that of the compiled bridge above. All files are checked before every
-start of a JVM. TensorFlow's JAR is read, and its pinned hash checked, only when the
-library is taken from it; the other pinned files are checked as before. A worker adds
-nothing to the Fiji directory, whose files the Windows setup compares, and removes from its
-cache the engine of an earlier bridge or Fiji. The Store package, which ships these parts
-in its own way, starts as before, and so does the installation check, which has no cache.
+start of a JVM. The pinned hash of TensorFlow's JAR is checked whenever the JAR is read or
+on the class path; the other pinned files are checked as before. A worker adds nothing to
+the Fiji directory, whose files the Windows setup compares. Each start renews the time of
+the engine's directory in the cache, and an engine of another version leaves the cache
+after a day without a start. The Store package, which ships these parts in its own way,
+starts as before, and so does the installation check, which has no cache.
 
-The class path is then the 120 JARs (131 MB) in
+A prepared engine in the cache never stops a detection. A rename that is refused because a
+program holds a file open (on Windows a virus scanner, or the JVM of another worker) is
+tried for ten seconds. When the engine cannot be made, put in place or replaced, the JVM
+starts the way it does without the switch, from a bridge compiled into the output of that
+detection, and the engine records of its results have `"prepared_engine": "not-used"`.
+The next JVM tries again.
+
+With a prepared engine, the class path is the 120 JARs (131 MB) in
 [classpath.lock.json](../engines/fiji/classpath.lock.json): those that Java loaded classes
 from while it ran the four kinds of detection (nuclei, positive regions, nucleoli defined
-by NCL, the legacy recipe). When one of them is missing, the whole distribution is used
-and the engine record of the result has `"class_path": "whole-distribution"`. After a
-change of the runtime lock, make the list again:
+by NCL, the legacy recipe). Without a prepared engine, or when one of these JARs is
+missing, the whole distribution is used and the engine record of the result has
+`"class_path": "whole-distribution"`. After a change of the runtime lock, make the list
+again:
 
 ```bash
 uv run python scripts/prepare_engine.py --list-jars
