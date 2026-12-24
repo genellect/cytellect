@@ -308,28 +308,37 @@
 
 **目的** 核小体の検出と、Cellpose の答えを核に結び付ける処理を、核を囲む範囲だけで行う。
 
-**いまの動き** `detect_nucleoli_v2`（`analysis/nucleolar_detector_v2.py:153`）は、目印の染色の背景を画像全体で引き（`rolling_ball` とガウスのぼかし、178-180 行）、核ごとに画像全体を比べる（190、230 行）。結び付け（`cellpose_engine.py:412`、`448`）も、候補ごとに画像全体を比べる。
+**いまの動き** `detect_nucleoli_v2`（`analysis/nucleolar_detector_v2.py`）は、目印の染色の背景を画像全体で引き（`rolling_ball` とガウスのぼかし）、核ごとに画像全体を比べ、縮め、連結成分を数える。結び付け（`cellpose_engine.py` の `exclude_nuclear_scale_candidates`、`bind_nucleolar_candidates`）も、候補ごとに画像全体を比べる。目印の染色の検出は、1536 × 1536 画素、24 核の公開画像 1 視野で約 3 CPU 秒（背景が 6 割）、1280 × 1080 画素、452 核の画像では約 13 CPU 秒（核ごとの処理が 9 割）かかる。
 
-**変えるもの** `analysis/nucleolar_detector_v2.py`、`analysis/cellpose_engine.py`、`analysis/ncl_signal_support.py`、`worker/regions.py:451-452`、`tests/test_region_windows.py`。
+**変えるもの** `analysis/nucleolar_detector_v2.py`、`analysis/cellpose_engine.py`、`analysis/ncl_signal_support.py`（最初の確かめ）、`worker/regions.py`（核と細胞の重なり）、`tests/test_region_windows.py`、`tests/test_region_compartment_worker.py`。
 
 **仕様** 結果を変えないための決まり。
 
 | 処理 | 決まり |
 |---|---|
-| 目印の染色の背景とぼかし | 核の囲みを `reach` だけ広げた範囲で計算し、囲みの中だけを使う。`reach = background_radius_px + int(4.0 × sigma + 0.5)`。後ろの項は、`scipy` のガウスが読む幅。画像の端で切れる所は、画像全体の時と同じ端の扱いになる |
-| 広げた囲みの面積の合計が、画像の面積以上の時 | 画像全体で 1 回だけ計算する（いまの式のまま）。核が密な画像で、かえって遅くならないように。どちらの式でも結果は同じ |
-| 核染色の暗い所（2.0.0）のぼかし、2.2.0 の雑音の面 | 画像全体で 1 回のまま。核ごとの処理だけを囲みの中で行う |
+| 目印の染色の背景とぼかし、核染色の暗い所（2.0.0）のぼかし | 核の囲みを `reach` だけ広げた範囲で計算し、囲みの中だけを使う。`reach` は、目印の染色で `background_radius_px + int(4.0 × sigma + 0.5)`、暗い所で後ろの項だけ。後ろの項は、`scipy` のガウスが読む幅。画像の端で切れる所は、画像全体の時と同じ端の扱いになる |
+| 広げた囲みの面積の合計が、画像の面積以上の時 | 画像全体で 1 回だけ計算する（いまの式のまま）。核が密な画像で、かえって遅くならないように。どちらの式でも結果は同じ。前の道では囲みが画像全体なので、いつもこちらになる |
+| 2.2.0 の雑音の面 | 画像全体で 1 回のまま。核ごとの処理だけを囲みの中で行う |
 | 縁を除く処理（`binary_erosion`） | 囲みの中。核の外は 0 なので、同じ結果になる |
 | Cellpose の候補を除く、結び付ける | 核を 1 画素縮めた形を使う所は、囲みを 1 画素広げて読む |
-| 画像全体の番号を集める | `np.unique(labels, return_counts=True)` を使う。いまの NumPy では、数を求めない `np.unique` より速い（1536 × 1536 画素で 4 ミリ秒と 23 ミリ秒） |
+| 番号を集める | `region_windows` が返す番号を使う。0 を除いてから集めるので、`np.unique(labels)` より速い（1536 × 1536 画素で 3 ミリ秒と 23 ミリ秒） |
 | 候補の番号の順 | いまと同じ。`detect_nucleoli_v2` は、核の番号の小さい順、中は `regionprops` の順。Cellpose の答えの結び付けは、生のラベルの番号の小さい順、中は連結成分の順 |
 
 - 前の式に戻る条件は、結果の都合では 1 つもない。上の 2 行目だけが、速さのために式を選ぶ。
-- 2.1.0、2.0.0 の 2 つの決め方、2.2.0、確認した背景、密な画像、飛び飛びの番号のすべてで、一致を確かめた。
+- 局所輝度差・形状で決める検出（`ncl_objects.py`、3.0.0）も、核ごとに画像全体を読む。この作業では変えない。
 
-**試験** `tests/test_region_windows.py`：`test_nucleoli_are_the_same_both_ways`（4 つの版、縁の幅 0 と 4、ぼかし 0、半径を大きくして 1 回の式に入る場合）、`test_binding_is_the_same_both_ways`（生のラベルは、公開画像から作った数値の配列）。続けて `uv run pytest tests/test_nucleolar_detector_v2.py tests/test_cellpose_runtime.py tests/test_baseline.py`。
+**試験** `tests/test_region_windows.py`
+- `test_nucleoli_are_the_same_both_ways`：公開画像 3 枚（核が離れたもの、密なもの、8 ビット）で、2.0.0 の 2 つの決め方、2.1.0、2.2.0、縁の幅 0 と 4、ぼかし 0。番号は大きく飛び飛びにし、核がない時も比べる。輪郭、状態、しきい値の記録が、並び順まで同じ。
+- `test_a_window_is_filtered_as_in_the_whole_image`：囲みの中の値が、画像全体でぼかした値と、全画素で同じ。
+- `test_the_filters_read_the_windows_or_the_image_once`：核が離れた画像では囲みだけ、密な画像では画像を 1 回だけ読む。
+- `test_binding_is_the_same_both_ways`：生のラベルは、公開画像の明るい所から作った数値の配列。断る理由のすべてと、核の大きさの候補が出る。
+- `tests/test_region_compartment_worker.py::test_cells_record_their_overlap_with_every_nucleus`：細胞と核の重なりの記録。
 
-試作の CPU 秒（同じ入力の合計）：NPM1 の検出 12.8 から 2.8、2.2.0 が 12.4 から 2.7、暗い所 7.8 から 0.9、結び付け 5.5 から 0.15。
+続けて `uv run pytest tests/test_nucleolar_detector_v2.py tests/test_cellpose_runtime.py tests/test_baseline.py`。
+
+2026-12-24 に手元で確かめた。登録済みの公開画像 87 視野のすべてで、変更の前のソース、切った時、入れた時の 3 つを比べ、検出 696 通りと結び付け 2,125 通りが一致した（染色が 1 つの組では、その染色を目印の代わりの数値に使った）。画像の切り抜き、8 ビット、すべて同じ値、飛び飛びの番号、1 画素の核、核なしの 6,030 通りも一致した。
+
+72 視野（核が密な `plk1` は 3 視野だけ）の合計の CPU 秒：目印の染色の検出（2.1.0）が 90.6 から 14.6、2.2.0 が 73.8 から 15.3、暗い所が 51.1 から 2.1、結び付けが 34.2 から 1.7。
 
 **完了の条件** 公開画像のすべてで、両方の道の結果が完全に一致する。切り替えを切った時の動きが、いまと同じ。
 

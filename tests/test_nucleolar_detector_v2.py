@@ -30,8 +30,9 @@ def field():
 
 
 def test_dapi_poor_finds_nucleoli_whether_or_not_ncl_has_left_them():
-    nuclei, dapi, _, holes = field()
+    nuclei, dapi, ncl, holes = field()
     labels, info = detect_nucleoli_v2(dapi, None, nuclei, NucleolarDetectorV20(smoothing_sigma_px=0))
+    assert np.array_equal(detect_nucleoli_v2(dapi, ncl, nuclei, NucleolarDetectorV20(smoothing_sigma_px=0))[0], labels)
     assert info["nucleolar_states"] == {1: "candidate", 2: "candidate"}
     assert np.array_equal(labels > 0, holes & (nuclei > 0))
     assert set(np.unique(nuclei[labels > 0])) == {1, 2}

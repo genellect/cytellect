@@ -21,6 +21,7 @@ from pydantic import Field, FiniteFloat, model_validator
 from scipy import ndimage as ndi
 
 from .masks import validate_label_array
+from .region_windows import grown, region_windows
 from .regions import RegionModel, _array_hash
 
 MODEL_SHA256: Literal["0f1cc3f7ecdd8a037a57c6c48d9d8921391be4cbce3fa9f13c3e3a2e1253c667"] = "0f1cc3f7ecdd8a037a57c6c48d9d8921391be4cbce3fa9f13c3e3a2e1253c667"
@@ -426,18 +427,18 @@ def exclude_nuclear_scale_candidates(raw: np.ndarray, nuclei: np.ndarray, maximu
     filtered = raw.copy()
     parent_area = {int(v): int(count) for v, count in zip(*np.unique(nuclei, return_counts=True)) if v}
     excluded = []
-    for source in (int(v) for v in np.unique(raw) if v):
-        pieces, count = ndi.label(raw == source, np.ones((3, 3), bool))
+    for source, window in region_windows(raw).items():
+        pieces, count = ndi.label(raw[window] == source, np.ones((3, 3), bool))
         for component in range(1, count + 1):
             mask = pieces == component
-            ids, overlaps = np.unique(nuclei[mask], return_counts=True)
+            ids, overlaps = np.unique(nuclei[window][mask], return_counts=True)
             for parent, overlap in zip(ids, overlaps):
                 if not parent:
                     continue
                 coverage = float(overlap / parent_area[int(parent)])
                 purity = float(overlap / mask.sum())
                 if coverage > maximum_coverage and purity >= 0.9:
-                    filtered[mask] = 0
+                    filtered[window][mask] = 0
                     excluded.append({"source_label_id": source, "component": component,
                                      "parent_id": int(parent), "reason": "nuclear_scale_candidate",
                                      "nuclear_coverage": coverage, "parent_purity": purity})
@@ -452,17 +453,19 @@ def bind_nucleolar_candidates(raw: np.ndarray, nuclei: np.ndarray) -> tuple[np.n
     if raw.shape != nuclei.shape:
         raise ValueError("cellpose_parent_shape_invalid")
     labels = np.zeros_like(raw, dtype=np.uint32)
-    states = {int(value): "no_candidate" for value in np.unique(nuclei) if value}
+    states = dict.fromkeys(region_windows(nuclei), "no_candidate")
     parents: dict[int, int] = {}
     objects: dict[int, dict] = {}
     review: list[dict] = []
     next_id = 1
-    for source_id in (int(value) for value in np.unique(raw) if value):
+    for source_id, window in region_windows(raw).items():
+        # One pixel more on each side: whether a pixel is at the boundary of its nucleus depends on its neighbours.
+        window = grown(window, 1, raw.shape)
         # Defensive split: disconnected pixels must never share one object ID.
-        pieces, count = ndi.label(raw == source_id, np.ones((3, 3), dtype=bool))
+        pieces, count = ndi.label(raw[window] == source_id, np.ones((3, 3), dtype=bool))
         for piece in range(1, count + 1):
             mask = pieces == piece
-            present = np.unique(nuclei[mask])
+            present = np.unique(nuclei[window][mask])
             nonzero = [int(value) for value in present if value]
             reason = None
             if not nonzero:
@@ -471,7 +474,7 @@ def bind_nucleolar_candidates(raw: np.ndarray, nuclei: np.ndarray) -> tuple[np.n
                 reason = "multiple_parent_nuclei"
             elif 0 in present:
                 reason = "crosses_nuclear_boundary"
-            elif (mask & ~ndi.binary_erosion(nuclei == nonzero[0], np.ones((3, 3), bool))).any():
+            elif (mask & ~ndi.binary_erosion(nuclei[window] == nonzero[0], np.ones((3, 3), bool))).any():
                 reason = "touches_nuclear_boundary"
             if reason:
                 review.append({"source_label_id": source_id, "component": piece,
@@ -480,7 +483,7 @@ def bind_nucleolar_candidates(raw: np.ndarray, nuclei: np.ndarray) -> tuple[np.n
                     states[parent] = "review_required"
                 continue
             parent = nonzero[0]
-            labels[mask] = next_id
+            labels[window][mask] = next_id
             parents[next_id] = parent
             objects[next_id] = {"parent_id": parent, "source_label_id": source_id, "component": piece}
             if states[parent] != "review_required":

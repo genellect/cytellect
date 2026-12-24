@@ -45,6 +45,7 @@ from cytellect_analysis.region_contracts import (
 from cytellect_analysis.region_measurement_v2 import measure_regions_versioned
 from cytellect_analysis.region_metadata import channel_pixel_identity, image_content, validate_region_reuse
 from cytellect_analysis.region_policy import measurement_protocol
+from cytellect_analysis.region_windows import region_windows
 from cytellect_analysis.regions import _array_hash
 from cytellect_analysis.signal_engine import detect_positive_regions
 from cytellect_api.db import fields, jobs, revisions
@@ -448,8 +449,8 @@ def run_region_analysis(store, settings, job, output):
                         labels, engine_info = detect_cellpose(image, request.recipe.detector, destination / "engine")
                         if source_nuclei is not None:
                             pairs = {}
-                            for nucleus_id in (int(v) for v in np.unique(source_nuclei) if v):
-                                values, counts = np.unique(labels[source_nuclei == nucleus_id], return_counts=True)
+                            for nucleus_id, window in region_windows(source_nuclei).items():
+                                values, counts = np.unique(labels[window][source_nuclei[window] == nucleus_id], return_counts=True)
                                 pairs[nucleus_id] = {int(v): int(n) for v, n in zip(values, counts, strict=True)}
                             engine_info["nuclear_cell_overlap_pixels"] = pairs
                             engine_info["nuclear_association_policy"] = "record_all_overlaps_no_forced_one_to_one"
