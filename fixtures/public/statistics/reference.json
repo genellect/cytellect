@@ -1,0 +1,136 @@
+{
+ "schema": "cytellect-published-statistics/1",
+ "nist_terms": "NIST Standard Reference Database 140, https://doi.org/10.18434/T43G6C. The pages carry no copyright notice; NIST states that such information may be copied, with credit (https://www.nist.gov/copyrights-disclaimers).",
+ "cases": {
+  "lew": {
+   "title": "Lew: 200 deflections of a steel-concrete beam",
+   "source": "https://www.itl.nist.gov/div898/strd/univ/data/Lew.dat",
+   "sha256": "081b231f686d01fa00247b8072909206947c8321bd62e060d9aaae5f4866c44e",
+   "lines": {
+    "data": "61-260",
+    "certified": "41-42"
+   },
+   "data": {
+    "y": [-213, -564, -35, -15, 141, 115, -420, -360, 203, -338, -431, 194, -220, -513, 154, -125, -559, 92, -21, -579, -52, 99, -543, -175, 162, -457, -346, 204, -300, -474, 164, -107, -572, -8, 83, -541, -224, 180, -420, -374, 201, -236, -531, 83, 27, -564, -112, 131, -507, -254, 199, -311, -495, 143, -46, -579, -90, 136, -472, -338, 202, -287, -477, 169, -124, -568, 17, 48, -568, -135, 162, -430, -422, 172, -74, -577, -13, 92, -534, -243, 194, -355, -465, 156, -81, -578, -64, 139, -449, -384, 193, -198, -538, 110, -44, -577, -6, 66, -552, -164, 161, -460, -344, 205, -281, -504, 134, -28, -576, -118, 156, -437, -381, 200, -220, -540, 83, 11, -568, -160, 172, -414, -408, 188, -125, -572, -32, 139, -492, -321, 205, -262, -504, 142, -83, -574, 0, 48, -571, -106, 137, -501, -266, 190, -391, -406, 194, -186, -553, 83, -13, -577, -49, 103, -515, -280, 201, 300, -506, 131, -45, -578, -80, 138, -462, -361, 201, -211, -554, 32, 74, -533, -235, 187, -372, -442, 182, -147, -566, 25, 68, -535, -244, 194, -351, -463, 174, -125, -570, 15, 72, -550, -190, 172, -424, -385, 198, -218, -536, 96]
+   },
+   "published": {
+    "mean": "-177.435000000000",
+    "sd": "277.332168044316"
+   }
+  },
+  "michelso": {
+   "title": "Michelso: 100 measurements of the speed of light",
+   "source": "https://www.itl.nist.gov/div898/strd/univ/data/Michelso.dat",
+   "sha256": "68cad435641539ca020adafb4c9a6b7fcc4fefe1d6ab8f2af8fb858d4f1b12ab",
+   "lines": {
+    "data": "61-160",
+    "certified": "41-42"
+   },
+   "data": {
+    "y": [299.85, 299.74, 299.90, 300.07, 299.93, 299.85, 299.95, 299.98, 299.98, 299.88, 300.00, 299.98, 299.93, 299.65, 299.76, 299.81, 300.00, 300.00, 299.96, 299.96, 299.96, 299.94, 299.96, 299.94, 299.88, 299.80, 299.85, 299.88, 299.90, 299.84, 299.83, 299.79, 299.81, 299.88, 299.88, 299.83, 299.80, 299.79, 299.76, 299.80, 299.88, 299.88, 299.88, 299.86, 299.72, 299.72, 299.62, 299.86, 299.97, 299.95, 299.88, 299.91, 299.85, 299.87, 299.84, 299.84, 299.85, 299.84, 299.84, 299.84, 299.89, 299.81, 299.81, 299.82, 299.80, 299.77, 299.76, 299.74, 299.75, 299.76, 299.91, 299.92, 299.89, 299.86, 299.88, 299.72, 299.84, 299.85, 299.85, 299.78, 299.89, 299.84, 299.78, 299.81, 299.76, 299.81, 299.79, 299.81, 299.82, 299.85, 299.87, 299.87, 299.81, 299.74, 299.81, 299.94, 299.95, 299.80, 299.81, 299.87]
+   },
+   "published": {
+    "mean": "299.852400000000",
+    "sd": "0.0790105478190518"
+   }
+  },
+  "atmwtag": {
+   "title": "AtmWtAg: atomic weight of silver on two instruments, 24 measurements each",
+   "source": "https://www.itl.nist.gov/div898/strd/anova/AtmWtAg.dat",
+   "sha256": "5a1083c9062d3966f244bffa376fc9b033244abf86a0d0dd016af39cd71fb8a7",
+   "lines": {
+    "data": "61-108",
+    "certified": "42"
+   },
+   "data": {
+    "instrument_1": [107.8681568, 107.8681465, 107.8681572, 107.8681785, 107.8681446, 107.8681903, 107.8681526, 107.8681494, 107.8681616, 107.8681587, 107.8681519, 107.8681486, 107.8681419, 107.8681569, 107.8681508, 107.8681672, 107.8681385, 107.8681518, 107.8681662, 107.8681424, 107.8681360, 107.8681333, 107.8681610, 107.8681477],
+    "instrument_2": [107.8681079, 107.8681344, 107.8681513, 107.8681197, 107.8681604, 107.8681385, 107.8681642, 107.8681365, 107.8681151, 107.8681082, 107.8681517, 107.8681448, 107.8681198, 107.8681482, 107.8681334, 107.8681609, 107.8681101, 107.8681512, 107.8681469, 107.8681360, 107.8681254, 107.8681261, 107.8681450, 107.8681368]
+   },
+   "published": {
+    "f": "15.9467335677930"
+   }
+  },
+  "norris": {
+   "title": "Norris: calibration of ozone monitors, 36 pairs",
+   "source": "https://www.itl.nist.gov/div898/strd/lls/data/LINKS/DATA/Norris.dat",
+   "sha256": "5ab6906c68a9c4b2eb1661c0cd7d2a09f5a469a6d4e05b6b691f190f5f7b944f",
+   "lines": {
+    "data": "61-96",
+    "certified": "37"
+   },
+   "data": {
+    "y": [0.1, 338.8, 118.1, 888.0, 9.2, 228.1, 668.5, 998.5, 449.1, 778.9, 559.2, 0.3, 0.1, 778.1, 668.8, 339.3, 448.9, 10.8, 557.7, 228.3, 998.0, 888.8, 119.6, 0.3, 0.6, 557.6, 339.3, 888.0, 998.5, 778.9, 10.2, 117.6, 228.9, 668.4, 449.2, 0.2],
+    "x": [0.2, 337.4, 118.2, 884.6, 10.1, 226.5, 666.3, 996.3, 448.6, 777.0, 558.2, 0.4, 0.6, 775.5, 666.9, 338.0, 447.5, 11.6, 556.0, 228.1, 995.8, 887.6, 120.2, 0.3, 0.3, 556.8, 339.1, 887.2, 999.0, 779.0, 11.1, 118.3, 229.2, 669.1, 448.9, 0.5]
+   },
+   "published": {
+    "r_squared": "0.999993745883712"
+   }
+  },
+  "tuna": {
+   "title": "Lightness (Hunter L) and panel score of nine lots of canned tuna",
+   "source": "Hollander, M. and Wolfe, D. A. (1973), Nonparametric Statistical Methods, John Wiley & Sons, New York, pages 185-194",
+   "restated_in": [
+    "https://stat.ethz.ch/R-manual/R-devel/library/stats/html/cor.test.html",
+    "https://svn.r-project.org/R/trunk/tests/Examples/stats-Ex.Rout.save"
+   ],
+   "data": {
+    "lightness": [44.4, 45.9, 41.9, 53.3, 44.7, 44.1, 50.7, 45.2, 60.1],
+    "score": [2.6, 3.1, 2.5, 5.0, 3.6, 4.0, 5.2, 2.8, 3.8]
+   },
+   "published": {
+    "rho": "0.6"
+   },
+   "basis": "The squared rank differences sum to 48, so rho = 1 - 6 x 48 / (9 x 80). R prints S = 48 and rho = 0.6."
+  },
+  "depression": {
+   "title": "Depression scale factor of nine patients at the first and second visit",
+   "source": "Hollander, M. and Wolfe, D. A. (1973), Nonparametric Statistical Methods, John Wiley & Sons, New York, pages 27-33",
+   "restated_in": [
+    "https://stat.ethz.ch/R-manual/R-devel/library/stats/html/wilcox.test.html",
+    "https://svn.r-project.org/R/trunk/tests/Examples/stats-Ex.Rout.save"
+   ],
+   "data": {
+    "first": [1.83, 0.50, 1.62, 2.48, 1.68, 1.88, 1.55, 3.06, 1.30],
+    "second": [0.878, 0.647, 0.598, 2.05, 1.06, 1.29, 1.06, 3.14, 1.29]
+   },
+   "published": {
+    "p_two_sided": "10/256"
+   },
+   "basis": "Exact signed-rank distribution: 10 of the 512 sign patterns reach the rank sum 40. R prints V = 40 and the one-sided p = 0.01953."
+  },
+  "permeability": {
+   "title": "Permeability of the human chorioamnion at term (10) and at 12 to 26 weeks (5)",
+   "source": "Hollander, M. and Wolfe, D. A. (1973), Nonparametric Statistical Methods, John Wiley & Sons, New York, pages 68-75",
+   "restated_in": [
+    "https://stat.ethz.ch/R-manual/R-devel/library/stats/html/wilcox.test.html",
+    "https://svn.r-project.org/R/trunk/tests/Examples/stats-Ex.Rout.save"
+   ],
+   "data": {
+    "term": [0.80, 0.83, 1.89, 1.04, 1.45, 1.38, 1.91, 1.64, 0.73, 1.46],
+    "early": [1.15, 0.88, 0.90, 0.74, 1.21]
+   },
+   "published": {
+    "u": "35",
+    "p_two_sided": "764/3003"
+   },
+   "basis": "Exact rank-sum distribution: 382 of the 3003 allocations reach U = 35. R prints W = 35 and the one-sided p = 0.1272."
+  },
+  "mucociliary": {
+   "title": "Mucociliary efficiency of normal subjects (5), obstructive airway disease (4) and asbestosis (5)",
+   "source": "Hollander, M. and Wolfe, D. A. (1973), Nonparametric Statistical Methods, John Wiley & Sons, New York, pages 115-120",
+   "restated_in": [
+    "https://stat.ethz.ch/R-manual/R-devel/library/stats/html/kruskal.test.html",
+    "https://svn.r-project.org/R/trunk/tests/Examples/stats-Ex.Rout.save"
+   ],
+   "data": {
+    "normal": [2.9, 3.0, 2.5, 2.6, 3.2],
+    "obstructive": [3.8, 2.7, 4.0, 2.4],
+    "asbestosis": [2.8, 3.4, 3.7, 2.2, 2.0]
+   },
+   "published": {
+    "h": "27/35"
+   },
+   "basis": "The rank sums are 36, 36 and 33. R prints H = 0.77143."
+  }
+ }
+}
