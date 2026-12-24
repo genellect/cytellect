@@ -55,14 +55,17 @@ async function acceptedByGitHub(github, repo, commit) {
   const drop = files => { for (const [path, sha] of files) if (own.get(path) === sha) own.delete(path); };
   drop(await workflowFiles(github, repo, 'refs/heads/main'));
   if (!own.size) return true;
+  let unread;
   for (const { name } of await github.paginate(github.rest.repos.listBranches, { ...repo, per_page: 100 })) {
-    // A branch deleted since it was listed, or one without workflows, holds none of them.
+    // A branch deleted since it was listed, or one without workflows, holds none of them. One that cannot be read
+    // matters only if no other branch has the files.
     drop(await workflowFiles(github, repo, `refs/heads/${name}`).catch(error => {
-      if (error.status === 404) return [];
-      throw error;
+      if (error.status !== 404) unread = error;
+      return [];
     }));
     if (!own.size) return true;
   }
+  if (unread) throw unread;
   return false;
 }
 

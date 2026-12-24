@@ -95,13 +95,15 @@ test('a commit is accepted while each workflow file it does not share with main 
   // A workflow that main alone has is no obstacle.
   trees[commit] = { 'ci.yml': 'ee2b' };
   assert.equal(await accepted(), true);
-  // Anything but a deleted branch decides nothing.
+  // A branch that cannot be read decides nothing: another one with the file is enough, and without one it is an error.
   trees[commit] = { 'ci.yml': '6ad5' };
   github.rest.repos.getContent = async request => {
     if (request.ref === 'refs/heads/old') throw Object.assign(new Error('Server Error'), { status: 502 });
     return workflowsOf(trees)(request);
   };
   await assert.rejects(accepted(), /Server Error/);
+  trees['refs/heads/feature'] = trees['refs/heads/old'];
+  assert.equal(await accepted(), true);
 });
 
 test('a commit whose workflows no branch has waits for the newer commit', async () => {
