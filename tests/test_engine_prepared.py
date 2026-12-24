@@ -508,8 +508,8 @@ def test_the_image_command_puts_the_engine_where_a_worker_looks_first(fiji):
 
 
 def test_the_worker_image_runs_the_command_and_ends_unprivileged():
-    stage = (ROOT / "infra/Dockerfile.python").read_text(encoding="utf-8").split("\nFROM base AS worker\n", 1)[1]
-    lines = stage.splitlines()
+    dockerfile = (ROOT / "infra/Dockerfile.python").read_text(encoding="utf-8")
+    lines = dockerfile.split("\nFROM base AS worker\n", 1)[1].split("\nFROM ", 1)[0].splitlines()
     prepared = lines.index("RUN /opt/venv/bin/python /app/scripts/prepare_engine.py")
     assert any("CYTELLECT_FIJI_EXECUTABLE=/opt/fiji" in line for line in lines[:prepared])
     assert [line for line in lines if line.startswith("USER ")][-1] == "USER 10001"
