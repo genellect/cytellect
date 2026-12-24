@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
+from cytellect_analysis import engine
 from cytellect_analysis.exports_csv import write_csv
 from cytellect_analysis.regions import _array_hash
 from cytellect_showcase import build
@@ -355,11 +356,13 @@ def test_a_recording_that_lacks_a_field_does_not_replace_the_baseline(tmp_path, 
 @pytest.mark.parametrize(("changes", "commit"), [("", "a" * 40), (" M services/api/app.py", None)])
 def test_a_recording_in_this_process_names_the_commit_of_its_source_only(changes, commit, tmp_path, monkeypatch):
     """Not one left in the shell by the recording of a release, and none for a source with uncommitted changes."""
+    monkeypatch.setattr(engine, "_bridge_cache", None)
     monkeypatch.setenv("CYTELLECT_CODE_REVISION", "b" * 40)
     monkeypatch.setenv("CYTELLECT_FIJI_EXECUTABLE", "fiji")
     monkeypatch.setattr(baseline, "git", lambda *arguments: changes if arguments[0] == "status" else "a" * 40)
     monkeypatch.setattr(build, "open_api", lambda *arguments: os.environ.get("CYTELLECT_CODE_REVISION"))
     assert baseline.open_server(argparse.Namespace(here=True), tmp_path) == (commit, "checkout")
+    assert engine._bridge_cache == tmp_path / "engine-cache"  # a prepared engine needs a place, as a worker has one
 
 
 # --- the files ---
