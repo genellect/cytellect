@@ -9,6 +9,7 @@ import platform
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +70,10 @@ def verify_installation(fiji: str, scratch: Path) -> dict:
                 "bridge_sha256": info["bridge_sha256"]}
 
 
+# Windows refuses to replace a file while another program (a virus scanner, for example) has it open.
+REPLACE_WAITS = (0.1, 0.2, 0.4, 0.8)
+
+
 def _write_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
@@ -79,6 +84,12 @@ def _write_json(path: Path, value: dict) -> None:
             json.dump(value, output, ensure_ascii=True, indent=2, allow_nan=False)
             output.flush()
             os.fsync(output.fileno())
+        for wait in REPLACE_WAITS:
+            try:
+                temporary.replace(path)
+                return
+            except PermissionError:
+                time.sleep(wait)
         temporary.replace(path)
     finally:
         if temporary is not None:
@@ -116,10 +127,15 @@ def run_check(fiji: str, scratch: Path, result: Path, *, attempts: int = 2, comp
                               "maximum_seconds": attempts * (compile_seconds + execution_seconds) + 120}
 
     def publish(phase: str) -> None:
+        if status_file is not None:
+            # Only the text shown while setup waits. The installer reads this file twice a second, and Windows
+            # refuses a write at that moment: a missed text must not fail the installation.
+            with suppress(OSError):
+                status_file.write_text(phase, encoding="ascii")
+        # Each report holds all of the earlier ones, so only the last one has to arrive.
+        report.pop("report_error_code", None)
         try:
             _write_json(result, report)
-            if status_file is not None:
-                status_file.write_text(phase, encoding="ascii")
         except OSError:
             # Keep execution's first fixed code even if diagnostic I/O also fails.
             report["report_error_code"] = "installation_report_write_failed"
