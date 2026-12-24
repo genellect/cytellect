@@ -25,7 +25,6 @@ def test_documentation_selects_no_heavy_area():
 
 def test_each_area_follows_what_its_jobs_build_or_run():
     assert areas_for("services/proposal-worker/src/index.ts") == {"web"}
-    assert areas_for("services/proposal-worker/migrations/0006_web_access.sql") == {"python", "web"}
     assert areas_for("apps/web/src/app/page.tsx") == {"web", "fiji"}
     assert areas_for("apps/web/scripts/finalize-local-export.mjs") == {"web", "fiji", "windows"}
     assert areas_for("packages/analysis/src/cytellect_analysis/statistics.py") == ALL
@@ -35,6 +34,7 @@ def test_each_area_follows_what_its_jobs_build_or_run():
     assert areas_for("engines/fiji/runtime.lock.json") == {"python", "fiji", "windows"}
     assert areas_for("infra/Dockerfile.python") == {"python", "fiji"}
     assert areas_for("tests/test_statistics.py") == {"python", "fiji", "windows"}
+    assert areas_for("services/proposal-worker/migrations/0006_web_access.sql") == {"python", "web"}
 
 
 def test_the_local_web_boundary_check_runs_when_the_packager_changes():
