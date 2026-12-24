@@ -147,7 +147,8 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
     const [id,...rest]=columns;columns.splice(0,columns.length,id,...order.map(index=>rest[index]));
     for(const row of rows)row.cells=order.map(index=>row.cells[index]);
   }
-  return {columns,rows,ledger:ledger(table,nucleoli,order.map(({id})=>({id,name:name(id)}))),requested:key&&position>0?columns[1]:null};
+  return {columns,rows,ledger:ledger(table,nucleoli,order.map(({id})=>({id,name:name(id)}))),requested:key&&position>0?columns[1]:null,
+    /** A nucleolar measure was asked for: every nucleolar value stands before the state. */nucleolarFirst:!!key&&position>0&&NUCLEOLAR.includes(key)};
 }
 
 /** The nucleolar summaries of a nucleus, as the table's columns. */

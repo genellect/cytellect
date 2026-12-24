@@ -173,13 +173,22 @@ test("values of candidate nucleoli are named as candidates on the image, for a m
   const adopted=false;
   await page.route("**/nucleus-table?**",async route=>{const url=new URL(route.request().url()),table=nucleusTableFixture({fieldId:url.searchParams.get("field_id")??"f1",revision:url.pathname.split("/")[3],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}],nuclei:[1,2]});
     const child=url.searchParams.get("nucleolar_revision_id");
-    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify(child?{...table,nuclear_adopted:adopted,nucleolar_source:{revision_id:child,mask_revision_id:child,mask_sha256:"b".repeat(64),adopted,field_excluded:false},
-      rows:table.rows.map(row=>({...row,nucleoli:{status:"measured",reason:null,count:1,union_area_px:9,union_area_um2:null,union_area_um2_missing_reason:"calibration_unknown",area_fraction:.1,largest_object_area_px:9,largest_object_fraction:1,eccentricity:.512,eccentricity_missing_reason:null,excluded_objects:0}}))}:table)});});
+    await route.fulfill({headers:headers(),contentType:"application/json",body:JSON.stringify(child?{...table,nuclear_adopted:adopted,calibration:{pixel_size_x_um:.1625,pixel_size_y_um:.1625},nucleolar_source:{revision_id:child,mask_revision_id:child,mask_sha256:"b".repeat(64),adopted,field_excluded:false},
+      rows:table.rows.map(row=>({...row,touches_border:row.nucleus_id===1,nucleus_area_um2:168.9,area_missing_reason:null,nucleoli:{circularity:.732,circularity_missing_reason:null,status:"measured",reason:null,count:12,union_area_px:9,union_area_um2:37.21,union_area_um2_missing_reason:null,area_fraction:.1,largest_object_area_px:9,largest_object_fraction:1,eccentricity:.512,eccentricity_missing_reason:null,excluded_objects:0}}))}:table)});});
   await page.goto("/workspace?id=w");
   const pane=page.getByRole("region",{name:"Control（対照）",exact:true});
   await expect(pane.getByRole("cell",{name:"0.512",exact:true}).first()).toBeVisible();
   await expect(pane.getByText(/離心率（候補）/).first()).toBeVisible();
   // That they are candidates is said by the pane and the field list, so the table need not repeat it on every row (#347).
   await expect(pane.getByText(/検出候補/).first()).toBeVisible();await expect(page.getByRole("complementary",{name:"視野一覧",exact:true}).getByText(/（候補）/).first()).toBeVisible();
+  // The note of a cut nucleus is read whole beside the six nucleolar values, and the two fixed columns stay side by side.
+  for(const [width,height] of [[1366,768],[1440,900]]){
+    await page.setViewportSize({width,height});const note=pane.getByRole("cell",{name:"画像の端に接する",exact:true});await expect(note).toBeVisible();
+    const seen=await note.evaluate(cell=>{const range=document.createRange();range.selectNodeContents(cell);const text=range.getBoundingClientRect().right;
+      let area=cell.parentElement;while(area&&!/auto|scroll/.test(getComputedStyle(area).overflowX))area=area.parentElement;const edge=area!.getBoundingClientRect().right;
+      area!.scrollLeft=200;const [id,asked]=[...cell.parentElement!.children].slice(0,2).map(item=>item.getBoundingClientRect()),left=area!.getBoundingClientRect().left;area!.scrollLeft=0;
+      return {room:edge-text,id:id.left-left,gap:asked.left-id.right};});
+    expect(seen.room).toBeGreaterThanOrEqual(0);expect(Math.abs(seen.id)).toBeLessThanOrEqual(1.5);expect(Math.abs(seen.gap)).toBeLessThanOrEqual(1.5);
+  }
   expect(fixture.unexpected).toEqual([]);
 });

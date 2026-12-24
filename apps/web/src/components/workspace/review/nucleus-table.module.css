@@ -22,3 +22,5 @@ table td.requested{color:#173f8a;font-weight:600}
 /* The unit, the denominator or the correction reads after the name it belongs to. */
 .cells thead th .qualifier{color:#626b78;font-weight:400}
 .cells.cells .state{text-align:left}
+/* With a nucleolar measure asked for, six nucleolar columns stand before the state: set closer, so its note is not cut (#347). */
+.cells.cells.nucleolarFirst :is(th,td){padding-inline:5px}
