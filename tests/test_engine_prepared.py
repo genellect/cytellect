@@ -472,8 +472,16 @@ def test_without_its_list_of_jars_the_engine_reads_the_whole_distribution(fiji, 
     assert info["class_path"] == "whole-distribution"
 
 
+def script(name="prepare_engine"):
+    spec = importlib.util.spec_from_file_location(name, ROOT / f"scripts/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_the_list_of_jars_belongs_to_the_pinned_runtime():
     """The Windows edition reads the same list: its distribution has every JAR on it (corresponding-source.lock.json)."""
+    assert script("build_local_bundle").source_allowed("engines/fiji/classpath.lock.json")
     assets = ROOT / "engines/fiji"
     listed, lock, windows = (json.loads((assets / f"{name}.lock.json").read_text(encoding="utf-8"))
                              for name in ("classpath", "runtime", "corresponding-source"))
@@ -486,13 +494,6 @@ def test_the_list_of_jars_belongs_to_the_pinned_runtime():
     # The order of the whole class path, and never the JAR that a prepared engine leaves unchecked.
     assert names == ["jars/protobuf-java-3.25.8.jar", *sorted(set(names) - {"jars/protobuf-java-3.25.8.jar"})]
     assert engine.TENSORFLOW_JAR in pinned and engine.TENSORFLOW_JAR not in names
-
-
-def script():
-    spec = importlib.util.spec_from_file_location("prepare_engine", ROOT / "scripts/prepare_engine.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def test_the_image_command_puts_the_engine_where_a_worker_looks_first(fiji):

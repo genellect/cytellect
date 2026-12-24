@@ -362,44 +362,58 @@
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 1 | 1-6 | 中（約 550 行） | E1-1、K8-1（`options.py`） | 切り替えを切ったまま合流する。P1-1 で有効にすると、起動のたびの展開がなくなり、最初の核が早く出る |
+| 1 | 1-6 | 中（約 1,000 行。半分は試験） | E1-1、K8-1（`options.py`） | 切り替えを切ったまま合流する。P1-1 で有効にすると、起動のたびの展開がなくなり、最初の核が早く出る |
 
 **目的** 核の検出に使う Fiji の起動を短くする。台を起こしてから 1 回目の答えまで、40 回中 38 回を 14 秒以内にする（PF-07）。輪郭は変えない。
 
-**いまの動き** `analysis/engine.py`
-- `_verify_runtime`（104 行）は、起動のたびに、固定した部品のハッシュ値を計算する。141 MB の TensorFlow の JAR も含む。
-- `_compiled_bridge`（200 行）は、橋渡しの Java を、新しい台ごとに 1 回コンパイルする。
-- `_classpath`（123 行）は、`jars/*` と `plugins/*` の 658 個（677 MB）を渡す。
+**いまの動き** `analysis/engine.py`（切り替えを入れない時は、この作業の後も同じ）
+- `_verify_runtime` は、起動のたびに、固定した部品のハッシュ値を計算する。141 MB の TensorFlow の JAR も含む。
+- `_compiled_bridge` は、橋渡しの Java を、新しい台ごとに 1 回コンパイルする。
+- `_classpath` は、`jars/*` と `plugins/*` の 658 個（555 MB）を渡す。
 - TensorFlow のネイティブの部品 189 MB を、JVM が起動のたびに一時フォルダーへ展開する。
-- `warm_up`（396 行）は、付属の 640 × 640 の画像で 1 回検出する。
-- Store 版だけは、作る時に `cytellect-classes` と `cytellect-natives` を用意し、それを使う（`_bridge_launch`、234 行、`scripts/build_windows_msix.py:121-138`）。
+- `warm_up` は、付属の 640 × 640 の画像で 1 回検出する。
+- Store 版だけは、作る時に `cytellect-classes` と `cytellect-natives` を用意し、それを使う（`_bridge_launch`、`scripts/build_windows_msix.py` の `stage_runtime`）。
 
 **変えるもの**
 - `analysis/engine.py`：`prepare_engine`、`_prepared_engine`、起動の引数。どれも `fast("engine-start")` の時だけ使う。
-- 新規 `engines/fiji/classpath.lock.json`：使う JAR 119 個（129 MB）の一覧。`scripts/build_local_bundle.py:60` が `engines/fiji/` の JSON を入れるので、EXE 版にも入る。
-- 新規 `scripts/prepare_engine.py`：イメージを作る時に呼ぶ命令。変更 `infra/Dockerfile.python`（`worker` と、K12-3 の `cloud-worker`）。
-- 変更 `worker/supervision.py`（`AnalysisSession(short_engine=False)`）、`worker/child.py`（`short_engine`）、`tests/test_fiji_engine.py`、新規 `tests/test_engine_prepared.py`。変更 `.github/workflows/ci.yml`（`fiji-browser` で、`pytest -m fiji` を切り替えを入れてもう 1 回）。
+- 新規 `engines/fiji/classpath.lock.json`：使う JAR 120 個（131 MB）の一覧。`scripts/build_local_bundle.py` が `engines/fiji/` の JSON を入れるので、EXE 版にも入る。Windows 用の Fiji にも、同じ名前と中身で全部ある。
+- 新規 `scripts/prepare_engine.py`：イメージを作る時に呼ぶ命令と、JAR の一覧を作り直す命令。変更 `infra/Dockerfile.python`（`worker`。`cloud-worker` は K12-3）。
+- 変更 `worker/supervision.py`（`AnalysisSession(short_engine=False)`）、`worker/child.py`（`short_engine`）、`tests/test_fiji_engine.py`、新規 `tests/test_engine_prepared.py`。変更 `.github/workflows/ci.yml`（`fiji-browser` で、`pytest -m fiji` を切り替えを入れてもう 1 回。イメージの確認 `scripts/container_smoke.py` も 2 つの起こし方で）。
+- 変更 `scripts/baseline.py`：`record --here` が、作業プロセスと同じに、部品の置き場所を渡す。置き場所がないと、切り替えを入れても、いまの道のまま記録されるため。
 
 **仕様**
 1. `prepare_engine(runtime, java, assets, target, env)` は、`target` に次を書く。
    - `classes/`：コンパイルした橋渡し。
    - `natives/`：TensorFlow の JAR から取り出した部品。Linux は `libtensorflow_jni.so` と `libtensorflow_framework.so.1`、Windows は `tensorflow_jni.dll`。
-   - `prepared.json`：`{"schema": "cytellect-engine-prepared/1", "files": {"<名前>": "<SHA-256>"}}`。
+   - `prepared.json`：`{"schema": "cytellect-engine-prepared/1", "files": {"<名前>": "<SHA-256>"}}`。`natives/` の値は、JAR の中のバイトから計算する（書き終わらなかったファイルを、最初の確認で見つけるため）。
 2. 置き場所の名前は `engine-<識別>`。識別は、いまの `_compiled_bridge` と同じもの（部品の一覧、2 つの Java のソース、Fiji と Java の場所）から作る。探す順は、(1) `<Fiji>/cytellect-prepared/`（イメージを作る時に置く）、(2) `engine-cache/`（なければ 1 回だけ作り、`.prepare-<乱数>` に書いてから名前を替える）。EXE 版の共有の Fiji のフォルダーには書かない。入っているファイルを数える検査（`fiji_setup.verify_existing_runtime`）に落ちるため。
-3. 準備した部品を使う時は、`prepared.json` のハッシュ値を、起動のたびに確かめる。その代わり、展開しなくなった 141 MB の JAR の確認は省く。ほかの部品の確認は、いまのまま。違っていたら、`engine-cache/` のものは消して 1 回だけ作り直し、`cytellect-prepared/` のものは `fiji_artifact_hash_mismatch` で止める。
+   - (1) がなく、`engine-cache/` も渡されていない処理（導入の確認 `install_check` など）は、いまの道で起こす。
+   - `engine-cache/` の、1 時間より前に止まった準備と、前の版の部品は、次に起こす時に消す。1 つで 190 MB あるため。
+3. 準備した部品を使う時は、`prepared.json` のハッシュ値を、JVM を起こすたびに確かめる（一覧にないファイルがあっても、違うとみなす）。その代わり、展開しなくなった 141 MB の JAR の確認は省き、部品を作る時だけ確かめる。ほかの部品の確認は、いまのまま。違っていたら、`engine-cache/` のものは 1 回だけ作り直して入れ替え、`cytellect-prepared/` のものは `fiji_artifact_hash_mismatch` で止める。入れ替えは、ファイルのロックで 1 つのプロセスずつ行う（ほかのプロセスが直したばかりの部品を、動かさないため）。
 4. JVM の引数に `-Djava.library.path=<natives>` と `-XX:+UseSerialGC` を足す。`-XX:TieredStopAtLevel=1` は、`enable_bridge_session(scratch_root, short=True)` の時だけ足す。大きい画像が 6 枚か 7 枚より多く続くと、これを付けないほうが合計が短いので、PC 版では付けない。クラウドの台だけが使う。JVM は子プロセスが持つので、`AnalysisSession(short_engine=True)` から、`request.json` と、起こすだけの時の記述に `short_engine` を入れて `worker/child.py` に渡し、そこで `enable_bridge_session` に使う。
-5. JAR の一覧の先頭は `protobuf-java-3.25.8.jar`（いまと同じ順の決まり）。一覧は、核、GFP などの陽性の領域、NCL で決める核小体の前の方法、旧形式の 4 つの処理を `-verbose:class` で動かし、読まれた JAR を集めて作った。Fiji の版を変えた時は、`scripts/prepare_engine.py --list-jars` で作り直す。一覧の JAR が 1 つでもなければ、いまの一覧（`jars/*`、`plugins/*`）で起こし、記録に残す。
+5. JAR の一覧の先頭は `protobuf-java-3.25.8.jar`（いまと同じ順の決まり）。一覧は、核、GFP などの陽性の領域、NCL で決める核小体の前の方法、旧形式の 4 つの処理を、作業プロセスと同じように 1 つの JVM で続けて動かし、読まれたクラスの記録（`-Xlog:class+load`。`-verbose:class` と同じもの）から JAR を集めて作る。Fiji の版を変えた時は、`scripts/prepare_engine.py --list-jars` で作り直す（一覧に `runtime.lock.json` のハッシュ値を入れ、作り直していなければ CI が落ちる）。一覧の JAR が 1 つでもないか、並べた長さが Windows の命令の上限に近い 3 万文字を超えれば、いまの一覧（`jars/*`、`plugins/*`）で起こし、結果のエンジンの記録に `class_path` を足す。一覧で起こした時の記録は、いまと同じ。
 6. `warm_up` は、切り替えを入れた時、付属の画像の左上 320 × 320 を使う。答えは使わないので、結果に関係しない。
 7. クラウドの台では、`runner` が、起きた直後に `AnalysisSession(short_engine=True).prepare(None, …)` を裏で呼び、子プロセスの中で `warm_up` を始める。解析の番号を `None` にすると、最初の仕事がどの解析でも、起こした JVM を使える。1 件目の票が来るまで待たない（K12-3 が作る）。`TF_NUM_INTRAOP_THREADS` と `TF_NUM_INTEROP_THREADS` は 2 にする。1 コアの台は、2 つの処理を同時に進められるため。
-8. PF-07 で測るのは、台を渡した時から `warm_up` の答えまで（M1-1 の `start`）。14 秒を超えた時は、いちばん長い部分から、次の順で直す：(1) イメージの大きさ（一覧にない 539 個の JAR のうち、`runtime.lock.json` が確かめないものを消す）、(2) Python の読み込みを、Modal の CPU のメモリーの保存（スナップショット）で省く、(3) 台の CPU を起動の間だけ増やす。(3) は費用が変わるので、オーナーの許可を得る。
+8. PF-07 で測るのは、台を渡した時から `warm_up` の答えまで（M1-1 の `start`）。14 秒を超えた時は、いちばん長い部分から、次の順で直す：(1) イメージの大きさ（一覧にない 538 個の JAR のうち、`runtime.lock.json` が確かめないものを消す）、(2) Python の読み込みを、Modal の CPU のメモリーの保存（スナップショット）で省く、(3) 台の CPU を起動の間だけ増やす。(3) は費用が変わるので、オーナーの許可を得る。
 
 **手順** (1) `prepare_engine` と、作ったものを確かめる試験。(2) `_bridge_launch` と引数。(3) JAR の一覧。(4) イメージ。(5) CI。
 
 **試験**
-- `tests/test_engine_prepared.py`（CI、Fiji なし。小さい ZIP と偽の JVM で）：壊れた部品、途中で止まった準備、2 つのプロセスが同時に準備する時、Store 版の道が変わらないこと。
-- `tests/test_fiji_engine.py`（印 `fiji`）：切り替えの前後で、同じ画像のラベルと記録が同じ。`uv run pytest -m fiji`。
-- EQ-03：`baseline.py record --here` を両方の道で動かし、`compare --outlines exact`。
-- 手元の試作：核 28 回、陽性の領域 3 回、核小体の前の方法 3 回、旧形式 2 回の 36 回で、ラベルと記録がすべて一致した。起動から 1 回目の検出まで、ディスクの控えがない時に、13.6 から 14.1 秒が 7.4 から 7.5 秒、CPU 秒は 24 から 25 が 7.5 から 7.8 になった。2 つの処理だけに絞っても 7.5 秒。
+- `tests/test_engine_prepared.py`（CI、Fiji なし。小さい ZIP と偽の JVM で）：切り替えを入れない時の引数とフォルダーが前の版と同じこと、Store 版の道が変わらないこと、壊れた部品（9 通り）、途中で止まった準備、3 つのプロセスが同時に準備する時、JAR の一覧。
+- `tests/test_fiji_engine.py::test_a_prepared_engine_gives_the_same_labels_and_records`（印 `fiji`）：いまの道、準備した部品、`short` の 3 通りで、5 つの処理のラベルと記録が同じ。`uv run pytest -m fiji`。
+- `tests/test_analysis_sessions.py::test_a_child_started_before_its_workspace_is_known_runs_the_first_job`：`short_engine` の受け渡しと、番号を `None` にした時。
+- EQ-03：`baseline.py record --here` を両方の道で動かし、`compare --outlines exact`。87 視野の全部の組で、2 つの記録のファイルは 1 バイトも違わず、配布版の基準とも、輪郭 219、値 181,393、比較 9 のすべてが同じだった。かかった CPU は、いまの道の 43.0 分に対して 35.9 分。
+- 登録済みの公開画像で、核 37 回、陽性の領域 9 回、核小体の前の方法 18 回、核と核小体を続けて 3 回、旧形式 3 回の 70 回を、準備した部品と、`short` を足した時の 2 通りでいまの道と比べ、140 回ともラベルと記録が一致した。検出できる最も大きい画像（1643 × 1643、2048 × 1318、1500 × 1800 画素など 5 枚）でも同じで、JVM の使うメモリーの最大は、いまの道の 2.8 GB に対して 2.6 GB。
+- 起動の速さ（手元。3 回ずつ交互に動かした中央値。ディスクの控えを消してから、プロセスの始まりから `warm_up` の答えまで。同じ計算機で、ほかの処理も動いていた）：
+
+  | 起こし方 | いまの道 | 準備した部品 | CPU 秒 |
+  |---|---|---|---|
+  | 新しい台（部品はイメージの中。`short`） | 17.5 秒 | 9.1 秒 | 37.9 から 10.3 |
+  | 同じ。2 つの処理だけに絞る（1 コアの台に近い） | 34.9 秒 | 11.6 秒 | 37.7 から 11.4 |
+  | PC 版の 2 回目からの起動（部品は `engine-cache/`） | 13.8 秒 | 10.0 秒 | 29.1 から 18.5 |
+  | PC 版の、部品を作る最初の起動 | 17.5 秒 | 15.0 秒 | 37.9 から 29.7 |
+
+  続けて検出する時も、いまの道より多くは使わない。検出できる最も大きい画像 6 枚を続けた CPU 秒（3 回の中央値）は、いまの道が 147、準備した部品が 122、`short` を足すと 137。2 枚目からだけなら 97、83、110 で、長く続けるほど `short` は損になる。起こした後の最初の 1 枚は、起こす時の画像が小さい分、0.2 から 0.5 秒長い。
 
 **完了の条件** Modal の冷えた台で、14 秒以内（95%）。輪郭が一致する。
 
@@ -407,7 +421,9 @@
 
 **注意**
 - JVM は、検出の後に 1.5 から 2.8 GB を使う。4 GiB の台では、画像を 1 枚ずつ処理する。
-- 試していないこと：Modal、Windows、Docker のイメージの中での準備、320 × 320 の `warm_up`、`short` による引数の使い分け（試作は、2 つの引数をいつも付けて測った）。Windows では、名前を替える時にウイルス対策がファイルを開いていて失敗することがある。3 回まで、0.5 秒おきにやり直す。
+- Windows では、名前を替える時にウイルス対策がファイルを開いていて失敗することがある。3 回まで、0.5 秒おきにやり直す。
+- PC 版で有効にすると（P1-1）、データのフォルダーの `engine-cache/` に、部品を置く（Linux は 189 MB、Windows は 79 MB）。いまは、JVM が動いている間だけ、同じ大きさのファイルを一時フォルダーに置いている。
+- 確かめていないこと：Modal（PF-07 は M1-1 で測る）、Windows での実際の起動（部品の取り出し、`java.library.path`、JAR の一覧。Store 版では、同じ部品を同じ引数で使っている）。イメージは、手元では、E1-1 で作った配布版の `worker` のイメージ（Cellpose の層なし）に、この作業の行だけを足して組み立て、読み取り専用、利用者 10001、通信なしのコンテナで、2 つの起こし方を確かめた。`infra/Dockerfile.python` の全部を組み立てるのは、`main` の CI が初めて。
 
 ### K13-1 触った部分だけを測り直す計算
 
@@ -837,7 +853,7 @@ arrivalRuns({save, run, show}): {add(field: string): void; stop(): void; done():
 **始める条件** P1-1 の版を配布してから 14 日たち、`CYTELLECT_FAST_PATHS=,` に戻した報告も、基準との違いの報告もない。1 つでもあれば、その道だけを残して直す。
 
 **変えるもの**
-- 消す：`analysis/options.py`、`tests/test_options.py`、`analysis/region_windows.py` の「画像全体を返す」道、`analysis/background_candidate.py` の前の式、`analysis/engine.py` の `_compiled_bridge` と、JAR の全部を渡す道。
+- 消す：`analysis/options.py`、`tests/test_options.py`、`analysis/region_windows.py` の「画像全体を返す」道、`analysis/background_candidate.py` の前の式、`analysis/engine.py` の `_compiled_bridge` と、JAR の全部を渡す起動。導入の確認（`install_check`）は、部品の置き場所を持たず、この道で動くので、先に、確認の一時フォルダーに部品を作る形へ替える。JAR の全部を渡す `_classpath` は、橋渡しのコンパイルと、一覧の JAR がない時のために残す。
 - 残す：`Correction` がない時に元の TIFF のハッシュ値を計算し直す道（解析の仕事が使う）、Store 版の道。
 - 画面の、6 つの依頼で直す道（`web/lib/workspace/api-adapter.ts` の `editMask` と `correct` の前の形）と、`SessionView.corrections`。`POST …/region-edits` の窓口は、公開デモと、前の版の画面のために残す。
 - `.github/workflows/ci.yml` の 2 つ目の組み合わせ、`infra/` と[契約 §1](contracts.md#1-2-つの実行の形)、[§2](contracts.md#2-設定環境変数)の `CYTELLECT_FAST_PATHS`。

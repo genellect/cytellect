@@ -419,7 +419,7 @@ class Objects:                                            # boto3 は作る時�
 **変えるもの** 新規 `infra/modal_analysis.py`、`api/cloud/spawner.py`、`tests/test_modal_analysis.py`、`tests/test_cloud_spawner.py`。変更 `infra/Dockerfile.python`（段 `cloud-worker`）、`pyproject.toml`（依存 `cloud` に `modal`。版は `infra/modal-requirements.txt` と同じ）、`api/cloud/worker_routes.py`（`claim`）、`worker/cloud/runner.py`、`api/cloud/cli.py`（`cloud check` に、台の関数があるかの確認）。
 
 **仕様**
-- 段 `cloud-worker`：`base` に、`fiji-build` の `/opt/fiji`、`engines/fiji`、`engines/cellpose`（検出の版を確かめる一覧だけ）を足す。1.2 GB の Cellpose のモデルと Torch は入れない。最後に `scripts/prepare_engine.py`（K10）を動かし、`/opt/fiji/cytellect-prepared/` を作る。`PATH` は `/usr/local/bin` を先にする（Modal の部品は `python` と `pip` を `PATH` から探し、`/opt/venv` には `pip` がない）。`ENTRYPOINT []`、`CYTELLECT_DATA_DIR=/work`（利用者 10001 のもの）、`CYTELLECT_FAST_PATHS=measurement,engine-start,corrections`。
+- 段 `cloud-worker`：`base` に、`fiji-build` の `/opt/fiji`、`engines/fiji`、`engines/cellpose`（検出の版を確かめる一覧だけ）を足す。1.2 GB の Cellpose のモデルと Torch は入れない。最後に `scripts/prepare_engine.py`（K10）を動かし、`/opt/fiji/cytellect-prepared/` を作る（`/opt/fiji` は root のものなので、段 `worker` と同じに、root で動かして利用者 10001 に戻す）。`PATH` は `/usr/local/bin` を先にする（Modal の部品は `python` と `pip` を `PATH` から探し、`/opt/venv` には `pip` がない）。`ENTRYPOINT []`、`CYTELLECT_DATA_DIR=/work`（利用者 10001 のもの）、`CYTELLECT_FAST_PATHS=measurement,engine-start,corrections`。
 - `infra/modal_analysis.py`：アプリ `cytellect-analysis`、クラス `Cpu`、メソッド `run(ticket: str, base: str) -> None`。イメージは、公開の手順（W20-2）が渡すダイジェストの `CYTELLECT_WORKER_IMAGE`。Fiji を含む非公開のパッケージなので、`Image.from_registry(…, secret=Secret.from_dict(…))` に、置く時の環境変数 `REGISTRY_USERNAME` と `REGISTRY_PASSWORD` を渡す。どれかがなければ、置く時に失敗させる（台の中で読み込まれた時は確かめない）。
 
 | 設定 | 値 | 理由 |
