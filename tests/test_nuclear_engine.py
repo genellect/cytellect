@@ -11,6 +11,7 @@ import pytest
 import tifffile
 from cytellect_analysis import engine
 from cytellect_analysis.contracts import Recipe
+from cytellect_analysis.options import fast
 from cytellect_analysis.region_contracts import NuclearDetectorSpec
 from cytellect_analysis.regions import _array_hash
 
@@ -484,8 +485,9 @@ def test_warm_up_starts_the_session_jvm_as_a_real_request_would(tmp_path, monkey
         assert time.monotonic() - session._last < 30 and session._requests == 1
         session.close_if_idle()
         assert session.running
-        # The bundled public install-check image, nothing else; its output is discarded.
-        assert log.read_text().split("\n")[0].endswith("(640, 640)")
+        # The bundled public install-check image, or its corner, nothing else; its output is discarded.
+        shape = "(320, 320)" if fast("engine-start") else "(640, 640)"
+        assert log.read_text().split("\n")[0].endswith(shape)
         assert not list(runs.glob("warm-*"))
         engine.detect_nuclei(np.zeros((16, 16), dtype=np.uint16), NuclearDetectorSpec(), tmp_path / "next", "fiji")
         pids = {line.split()[0] for line in log.read_text().splitlines()}

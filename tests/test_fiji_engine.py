@@ -184,6 +184,55 @@ def test_legacy_actual_stardist_restores_original_coordinates(tmp_path, fiji):
 
 
 @pytest.mark.fiji
+def test_a_prepared_engine_gives_the_same_labels_and_records(tmp_path, fiji, monkeypatch):
+    """Nuclei, positive regions, nucleoli defined by NCL and the legacy procedure, one JVM for each way to start it."""
+    from pathlib import Path
+
+    import tifffile
+    from cytellect_analysis import engine
+    from cytellect_analysis.region_contracts import NuclearDetectorSpec
+    from cytellect_analysis.signal_engine import SignalDetectorSpec, detect_positive_regions
+
+    public = Path(__file__).resolve().parents[1] / "fixtures/public"
+    dense, gfp = (tifffile.imread(public / f"bbbc013/{name}.tif") for name in ("A12-dapi", "A01-gfp"))
+    fine = tifffile.imread(public / "nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif")
+    channels, nuclei, _ = synthetic_field()
+    double = {name: np.kron(plane, np.ones((2, 2), plane.dtype)) for name, plane in channels.items()}
+    signal = SignalDetectorSpec(threshold_method="otsu", smoothing_sigma_px=1, split_touching=True, minimum_area_px=5)
+    kinds = {
+        "nuclei": lambda output: engine.detect_nuclei(dense, NuclearDetectorSpec(), output, fiji),
+        "scaled": lambda output: engine.detect_nuclei(fine, NuclearDetectorSpec(), output, fiji, detection_max_side=256),
+        "signal": lambda output: detect_positive_regions(gfp, signal, output, fiji),
+        "ncl": lambda output: detect(channels, Recipe(smoothing_sigma_px=1, split_touching=True), output, fiji, nuclei=nuclei),
+        "legacy": lambda output: detect(double, Recipe(id="ncl-legacy-rgb"), output, fiji),
+    }
+    runs, found = tmp_path / "runs", {}
+    engine.configure_bridge_cache(tmp_path / "cache")
+    try:
+        for way, paths, short in (("earlier", ",", False), ("prepared", "engine-start", False),
+                                  ("short", "engine-start", True)):
+            monkeypatch.setenv("CYTELLECT_FAST_PATHS", paths)
+            session = engine.enable_bridge_session(runs, short=short)
+            assert engine.warm_up(fiji, runs)
+            process = session._process
+            for kind, run in kinds.items():
+                *labels, info = run(tmp_path / way / kind)
+                found[way, kind] = labels, info, (tmp_path / way / kind / "engine-result.json").read_bytes()
+            assert session._process is process
+            # The earlier way unpacks TensorFlow's library into the JVM's scratch.
+            assert bool(list(runs.rglob("*tensorflow_jni*"))) == (way == "earlier")
+            engine.close_bridge_session()
+    finally:
+        engine.close_bridge_session()
+        engine.configure_bridge_cache(None)
+    for way in ("prepared", "short"):
+        for kind in kinds:
+            for actual, expected in zip(found[way, kind][0], found["earlier", kind][0], strict=True):
+                np.testing.assert_array_equal(actual, expected)
+            assert found["earlier", kind][0][0].any() and found[way, kind][1:] == found["earlier", kind][1:]
+
+
+@pytest.mark.fiji
 @pytest.mark.parametrize("fatal", [False, True])
 def test_candidate_failure_retains_nuclei_but_fatal_errors_stop_field(tmp_path, fiji, monkeypatch, fatal):
     from pathlib import Path
@@ -191,6 +240,7 @@ def test_candidate_failure_retains_nuclei_but_fatal_errors_stop_field(tmp_path, 
     from cytellect_analysis import engine
     from cytellect_analysis.measurement import measure
 
+    monkeypatch.setenv("CYTELLECT_FAST_PATHS", ",")  # compiles the helper with the bridge; a prepared one is compiled
     # The fixed package-private function boundary is injectable only by this
     # compiled test helper; no API parameter, user code or source rewriting.
     exception = "OutOfMemoryError" if fatal else "IllegalStateException"
