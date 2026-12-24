@@ -25,6 +25,27 @@ export function workspaceTestRuntime(env:Record<string,string|undefined>=process
  return {api,python,dataDir,local};
 }
 
+/** A one-use invitation, held in memory only: it never reaches a log or a receipt. */
+function invitation(runtime:ReturnType<typeof workspaceTestRuntime>){
+ if(!runtime.dataDir)throw Error("An isolated browser test data directory is required");
+ return execFileSync(runtime.python,["-B","-c","import os;from pathlib import Path;from cytellect_api.db import Store;print(Store(Path(os.environ['CYTELLECT_TEST_DATA_DIR']),workspace_retention_mode=('manual' if (Path(os.environ['CYTELLECT_TEST_DATA_DIR'])/'.manual-workspace-retention').exists() else 'ttl')).invite(300))"],
+  {encoding:"utf8",env:process.env,stdio:["ignore","pipe","ignore"]}).trim();
+}
+
+/** Signs in as the edition under test does, and returns the address of an empty workspace for the /workspace screens.
+ * The installed app has one person, the PC's owner, whose session its 「解析を開始」 opens. An invitation would be another
+ * owner: the PC owner's routes answer them 401, the screen takes that for an ended session and opens the owner's, and the
+ * invited person's workspace is gone, or not, by the order of the answers. The owner already holds the workspaces of
+ * earlier tests, so a new one is opened instead of the newest. */
+export async function openEmptyWorkspace(page:Page,title:string){
+ const runtime=workspaceTestRuntime(),headers={Origin:new URL(process.env.CYTELLECT_WEB_URL||"http://localhost:3000").origin,"X-Cytellect-Request":"1"};
+ const post=async(path:string,data?:unknown)=>{const response=await page.request.post(`${runtime.api}${path}`,{headers,data});expect(response.ok()).toBeTruthy();return response;};
+ if(!runtime.local){await post("/v1/invitations/redeem",{token:invitation(runtime)});return "/workspace";}
+ await post("/v1/local/session");
+ const created=await (await post("/v1/workspaces",{title})).json() as {id:string};
+ return `/workspace?id=${encodeURIComponent(created.id)}`;
+}
+
 export async function createRegionWorkspace(page:Page,title:string){
  const runtime=workspaceTestRuntime();
  await page.goto("/legacy");
@@ -36,11 +57,7 @@ export async function createRegionWorkspace(page:Page,title:string){
   await expect(page.getByLabel("招待コード",{exact:true})).toHaveCount(0);
   await page.getByRole("button",{name:"解析を開始",exact:false}).click();
  }else{
-  if(!runtime.dataDir)throw Error("An isolated browser test data directory is required");
-  // Capture the one-use value in memory only. Do not emit it to logs or receipts.
-  const token=execFileSync(runtime.python,["-c","import os;from pathlib import Path;from cytellect_api.db import Store;print(Store(Path(os.environ['CYTELLECT_TEST_DATA_DIR']),workspace_retention_mode=('manual' if (Path(os.environ['CYTELLECT_TEST_DATA_DIR'])/'.manual-workspace-retention').exists() else 'ttl')).invite(300))"],
-   {encoding:"utf8",env:process.env,stdio:["ignore","pipe","ignore"]}).trim();
-  await page.getByLabel("招待コード",{exact:true}).fill(token);
+  await page.getByLabel("招待コード",{exact:true}).fill(invitation(runtime));
   await page.getByRole("button",{name:"ワークスペースに接続"}).click();
  }
  await page.getByLabel("作業名",{exact:true}).fill(title);

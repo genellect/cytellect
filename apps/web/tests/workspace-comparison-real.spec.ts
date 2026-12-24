@@ -2,6 +2,7 @@ import {expect, test} from "@playwright/test";
 import {execFileSync} from "node:child_process";
 import {mkdir, readFile, writeFile} from "node:fs/promises";
 import path from "node:path";
+import {openEmptyWorkspace} from "./workspace-session";
 
 /** Real API/Fiji with seeded synthetic images: execution and statistics, never biological validity. */
 test("synthetic fields reach real independent-unit comparison and editable exports", async ({page}) => {
@@ -26,13 +27,10 @@ test("synthetic fields reach real independent-unit comparison and editable expor
       "token=secrets.token_urlsafe(32)", "with store.transaction() as conn: conn.execute(sessions.insert().values(digest=digest(token),owner=w['owner'],expires=time.time()+1800,revoked=False))", "print(token)"
     ].join("\n"), resume, path.join(output, "inputs")], {encoding: "utf8", env: process.env, stdio: ["ignore", "pipe", "ignore"]}).trim();
     await page.context().addCookies([{name: "cytellect_dev", value: session, url: api, httpOnly: true, sameSite: "Strict"}]);
-  } else {
-    const token = execFileSync(python, ["-B", "-c", "import os;from pathlib import Path;from cytellect_api.db import Store;print(Store(Path(os.environ['CYTELLECT_TEST_DATA_DIR']),workspace_retention_mode=('manual' if (Path(os.environ['CYTELLECT_TEST_DATA_DIR'])/'.manual-workspace-retention').exists() else 'ttl')).invite(3600))"], {encoding: "utf8", env: process.env, stdio: ["ignore", "pipe", "ignore"]}).trim();
-    expect((await page.request.post(`${api}/v1/invitations/redeem`, {headers: {Origin: origin, "X-Cytellect-Request": "1"}, data: {token}})).ok()).toBeTruthy();
   }
   const writes: string[] = []; page.on("request", request => {if (request.method() === "POST") writes.push(new URL(request.url()).pathname);});
   const files = [1,2,3,4].flatMap(i => [1,2].map(c => path.join(output, "inputs", `f${i}_c${c}.tif`)));
-  await page.goto(resume ? `/workspace?id=${resume}` : "/workspace");
+  await page.goto(resume ? `/workspace?id=${resume}` : await openEmptyWorkspace(page, "Synthetic comparison"));
   if (!resume) {
     await expect(page.getByTestId("file-input")).toBeEnabled();
     await page.getByTestId("file-input").setInputFiles(files);

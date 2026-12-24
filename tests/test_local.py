@@ -3,6 +3,7 @@ import errno
 import io
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -109,6 +110,16 @@ def test_an_invitation_session_is_not_the_pc_owner_for_the_cloud_account(tmp_pat
     assert client.get("/v1/account").status_code == 401
     client.post("/v1/local/session", headers=HEADERS)
     assert client.get("/v1/account").status_code == 200
+
+
+def test_the_release_tests_of_the_installed_app_never_sign_in_by_invitation():
+    """The screen answers such a 401 with the PC owner's own session (apps/web/src/lib/api.ts), after which the invited
+    person's workspace is not found. Whether that happens depends on the order of the answers, so a test may pass."""
+    root = Path(__file__).resolve().parents[1]
+    names = set(re.findall(r"tests/[a-z0-9-]+\.spec\.ts", (root / ".github/workflows/local-release.yml").read_text(encoding="utf-8")))
+    assert "tests/workspace-comparison-real.spec.ts" in names
+    assert [name for name in sorted(names) if "/v1/invitations" in (root / "apps/web" / name).read_text(encoding="utf-8")] == []
+
 
 @pytest.mark.parametrize("headers", [
     {}, {"Origin": ORIGIN}, {"X-Cytellect-Request": "1"},
