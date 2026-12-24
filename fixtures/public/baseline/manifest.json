@@ -1,0 +1,1320 @@
+{
+ "schema": "cytellect-baseline/1",
+ "release": {
+  "tag": "v0.1.0-local.65",
+  "commit": "757d2f60eb43d309c6f6ddd6230a7bd9a4a2e99a"
+ },
+ "software": {
+  "edition": "docker",
+  "platform": "Linux",
+  "python": "3.12.14",
+  "source_sha256": "e6f66ccb898fcce00d03dd0a57f425c8f52ffdc6573b47c4803f665fed705ab1",
+  "version": "0.1.0",
+  "packages": {
+   "cytellect": "0.1.0",
+   "matplotlib": "3.11.2",
+   "numpy": "2.5.3",
+   "pandas": "2.3.3",
+   "pydantic": "2.13.5",
+   "roifile": "2026.9.22",
+   "scikit-image": "0.26.0",
+   "scipy": "1.18.1",
+   "statsmodels": "0.15.0",
+   "tifffile": "2026.9.20"
+  }
+ },
+ "engine": {
+  "engine": "Fiji / StarDist 2D",
+  "model": "Versatile (fluorescent nuclei)",
+  "model_sha256": "b0eb820e455db0ec8326d3b6f456a1b2d4aff8d7dd818a71481f8041958309e3",
+  "runtime_lock_sha256": "a449aebd0a0cf82cca81e86dfae1a0f17a06c50bc309aa7765bbd36e300cd4b3",
+  "bridge_sha256": "d08a49d340d72914f2358f5719c2dbfa29569575b8530aa9c81d41a39c1a51cc",
+  "java_version": "21.0.7"
+ },
+ "machine": {
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "flags": [
+   "amx_bf16",
+   "amx_int8",
+   "amx_tile",
+   "avx",
+   "avx2",
+   "avx512_bf16",
+   "avx512_bitalg",
+   "avx512_fp16",
+   "avx512_vbmi2",
+   "avx512_vnni",
+   "avx512_vpopcntdq",
+   "avx512bw",
+   "avx512cd",
+   "avx512dq",
+   "avx512f",
+   "avx512ifma",
+   "avx512vbmi",
+   "avx512vl",
+   "avx_vnni",
+   "bmi1",
+   "bmi2",
+   "f16c",
+   "fma",
+   "sse",
+   "sse2",
+   "sse4_1",
+   "sse4_2",
+   "ssse3"
+  ],
+  "os": "Linux x86_64"
+ },
+ "recorded": "2026-12-24T07:09:00Z",
+ "recipes": {
+  "actd": {
+   "measurement": {
+    "raw": {
+     "protocol": "3.0.0",
+     "version": "1.1.0",
+     "mode": "raw_intensity"
+    },
+    "automatic": {
+     "protocol": "4.0.0",
+     "version": "1.2.0",
+     "mode": "automatic_background"
+    }
+   },
+   "nuclei": {
+    "id": "region-2d",
+    "version": "1.7.0",
+    "region_set_id": "nuclei",
+    "label": "核",
+    "source": "stardist_nuclear",
+    "defining_channel_id": "hoechst",
+    "nuclear_role_source": "user_selected_role",
+    "detection_scale": "nuclear-size/1.1.0",
+    "detector": {
+     "engine": "fiji-stardist-2d",
+     "model": "Versatile (fluorescent nuclei)",
+     "probability": 0.5,
+     "nms": 0.3,
+     "percentile_low": 1.0,
+     "percentile_high": 99.8
+    }
+   },
+   "nucleoli": {
+    "id": "region-2d",
+    "version": "1.4.0",
+    "region_set_id": "nucleoli",
+    "label": "核小体",
+    "source": "fiji_nuclear_compartment",
+    "compartment": "nucleoli",
+    "nuclear_channel_id": "hoechst",
+    "defining_channel_id": "npm1",
+    "detector": {
+     "engine": "cytellect-nucleolar-v2",
+     "protocol_version": "2.1.0",
+     "source": "marker",
+     "smoothing_sigma_px": 0.7,
+     "rim_exclusion_px": 4,
+     "relative_threshold": 0.7,
+     "marker_fraction": 0.4,
+     "background_radius_px": 10,
+     "minimum_area_px": 4,
+     "maximum_area_px": null,
+     "minimum_solidity": 0.6
+    }
+   },
+   "nucleoplasm": {
+    "id": "region-2d",
+    "version": "1.4.0",
+    "region_set_id": "nucleoplasm",
+    "label": "核質",
+    "source": "fiji_nuclear_compartment",
+    "compartment": "nucleoplasm",
+    "nuclear_channel_id": "hoechst",
+    "defining_channel_id": "npm1",
+    "detector": {
+     "engine": "cytellect-nucleolar-v2",
+     "protocol_version": "2.1.0",
+     "source": "marker",
+     "smoothing_sigma_px": 0.7,
+     "rim_exclusion_px": 4,
+     "relative_threshold": 0.7,
+     "marker_fraction": 0.4,
+     "background_radius_px": 10,
+     "minimum_area_px": 4,
+     "maximum_area_px": null,
+     "minimum_solidity": 0.6
+    }
+   }
+  },
+  "cisplatin": {
+   "measurement": {
+    "automatic": {
+     "protocol": "4.0.0",
+     "version": "1.2.0",
+     "mode": "automatic_background"
+    }
+   },
+   "nuclei": {
+    "id": "region-2d",
+    "version": "1.7.0",
+    "region_set_id": "nuclei",
+    "label": "核",
+    "source": "stardist_nuclear",
+    "defining_channel_id": "hoechst",
+    "nuclear_role_source": "user_selected_role",
+    "detection_scale": "nuclear-size/1.1.0",
+    "detector": {
+     "engine": "fiji-stardist-2d",
+     "model": "Versatile (fluorescent nuclei)",
+     "probability": 0.5,
+     "nms": 0.3,
+     "percentile_low": 1.0,
+     "percentile_high": 99.8
+    }
+   },
+   "nucleoli": {
+    "id": "region-2d",
+    "version": "1.4.0",
+    "region_set_id": "nucleoli",
+    "label": "核小体",
+    "source": "fiji_nuclear_compartment",
+    "compartment": "nucleoli",
+    "nuclear_channel_id": "hoechst",
+    "defining_channel_id": "npm1",
+    "detector": {
+     "engine": "cytellect-nucleolar-v2",
+     "protocol_version": "2.1.0",
+     "source": "marker",
+     "smoothing_sigma_px": 0.7,
+     "rim_exclusion_px": 4,
+     "relative_threshold": 0.7,
+     "marker_fraction": 0.4,
+     "background_radius_px": 10,
+     "minimum_area_px": 4,
+     "maximum_area_px": null,
+     "minimum_solidity": 0.6
+    }
+   },
+   "nucleoplasm": {
+    "id": "region-2d",
+    "version": "1.4.0",
+    "region_set_id": "nucleoplasm",
+    "label": "核質",
+    "source": "fiji_nuclear_compartment",
+    "compartment": "nucleoplasm",
+    "nuclear_channel_id": "hoechst",
+    "defining_channel_id": "npm1",
+    "detector": {
+     "engine": "cytellect-nucleolar-v2",
+     "protocol_version": "2.1.0",
+     "source": "marker",
+     "smoothing_sigma_px": 0.7,
+     "rim_exclusion_px": 4,
+     "relative_threshold": 0.7,
+     "marker_fraction": 0.4,
+     "background_radius_px": 10,
+     "minimum_area_px": 4,
+     "maximum_area_px": null,
+     "minimum_solidity": 0.6
+    }
+   }
+  },
+  "oxaliplatin": {
+   "measurement": {
+    "automatic": {
+     "protocol": "4.0.0",
+     "version": "1.2.0",
+     "mode": "automatic_background"
+    }
+   },
+   "nuclei": {
+    "id": "region-2d",
+    "version": "1.7.0",
+    "region_set_id": "nuclei",
+    "label": "核",
+    "source": "stardist_nuclear",
+    "defining_channel_id": "hoechst",
+    "nuclear_role_source": "user_selected_role",
+    "detection_scale": "nuclear-size/1.1.0",
+    "detector": {
+     "engine": "fiji-stardist-2d",
+     "model": "Versatile (fluorescent nuclei)",
+     "probability": 0.5,
+     "nms": 0.3,
+     "percentile_low": 1.0,
+     "percentile_high": 99.8
+    }
+   },
+   "nucleoli": {
+    "id": "region-2d",
+    "version": "1.4.0",
+    "region_set_id": "nucleoli",
+    "label": "核小体",
+    "source": "fiji_nuclear_compartment",
+    "compartment": "nucleoli",
+    "nuclear_channel_id": "hoechst",
+    "defining_channel_id": "npm1",
+    "detector": {
+     "engine": "cytellect-nucleolar-v2",
+     "protocol_version": "2.1.0",
+     "source": "marker",
+     "smoothing_sigma_px": 0.7,
+     "rim_exclusion_px": 4,
+     "relative_threshold": 0.7,
+     "marker_fraction": 0.4,
+     "background_radius_px": 10,
+     "minimum_area_px": 4,
+     "maximum_area_px": null,
+     "minimum_solidity": 0.6
+    }
+   },
+   "nucleoplasm": {
+    "id": "region-2d",
+    "version": "1.4.0",
+    "region_set_id": "nucleoplasm",
+    "label": "核質",
+    "source": "fiji_nuclear_compartment",
+    "compartment": "nucleoplasm",
+    "nuclear_channel_id": "hoechst",
+    "defining_channel_id": "npm1",
+    "detector": {
+     "engine": "cytellect-nucleolar-v2",
+     "protocol_version": "2.1.0",
+     "source": "marker",
+     "smoothing_sigma_px": 0.7,
+     "rim_exclusion_px": 4,
+     "relative_threshold": 0.7,
+     "marker_fraction": 0.4,
+     "background_radius_px": 10,
+     "minimum_area_px": 4,
+     "maximum_area_px": null,
+     "minimum_solidity": 0.6
+    }
+   }
+  },
+  "plk1": {
+   "measurement": {
+    "raw": {
+     "protocol": "3.0.0",
+     "version": "1.1.0",
+     "mode": "raw_intensity"
+    },
+    "automatic": {
+     "protocol": "4.0.0",
+     "version": "1.2.0",
+     "mode": "automatic_background"
+    }
+   },
+   "nuclei": {
+    "id": "region-2d",
+    "version": "1.7.0",
+    "region_set_id": "nuclei",
+    "label": "核",
+    "source": "stardist_nuclear",
+    "defining_channel_id": "dna",
+    "nuclear_role_source": "user_selected_role",
+    "detection_scale": "nuclear-size/1.1.0",
+    "detector": {
+     "engine": "fiji-stardist-2d",
+     "model": "Versatile (fluorescent nuclei)",
+     "probability": 0.5,
+     "nms": 0.3,
+     "percentile_low": 1.0,
+     "percentile_high": 99.8
+    }
+   }
+  },
+  "large": {
+   "measurement": {
+    "raw": {
+     "protocol": "3.0.0",
+     "version": "1.1.0",
+     "mode": "raw_intensity"
+    }
+   },
+   "nuclei": {
+    "id": "region-2d",
+    "version": "1.7.0",
+    "region_set_id": "nuclei",
+    "label": "核",
+    "source": "stardist_nuclear",
+    "defining_channel_id": "hoechst",
+    "nuclear_role_source": "user_selected_role",
+    "detection_scale": "nuclear-size/1.1.0",
+    "detector": {
+     "engine": "fiji-stardist-2d",
+     "model": "Versatile (fluorescent nuclei)",
+     "probability": 0.5,
+     "nms": 0.3,
+     "percentile_low": 1.0,
+     "percentile_high": 99.8
+    }
+   },
+   "nucleoli": {
+    "id": "region-2d",
+    "version": "1.4.0",
+    "region_set_id": "nucleoli",
+    "label": "核小体",
+    "source": "fiji_nuclear_compartment",
+    "compartment": "nucleoli",
+    "nuclear_channel_id": "hoechst",
+    "defining_channel_id": "npm1",
+    "detector": {
+     "engine": "cytellect-nucleolar-v2",
+     "protocol_version": "2.1.0",
+     "source": "marker",
+     "smoothing_sigma_px": 0.7,
+     "rim_exclusion_px": 4,
+     "relative_threshold": 0.7,
+     "marker_fraction": 0.4,
+     "background_radius_px": 10,
+     "minimum_area_px": 4,
+     "maximum_area_px": null,
+     "minimum_solidity": 0.6
+    }
+   },
+   "nucleoplasm": {
+    "id": "region-2d",
+    "version": "1.4.0",
+    "region_set_id": "nucleoplasm",
+    "label": "核質",
+    "source": "fiji_nuclear_compartment",
+    "compartment": "nucleoplasm",
+    "nuclear_channel_id": "hoechst",
+    "defining_channel_id": "npm1",
+    "detector": {
+     "engine": "cytellect-nucleolar-v2",
+     "protocol_version": "2.1.0",
+     "source": "marker",
+     "smoothing_sigma_px": 0.7,
+     "rim_exclusion_px": 4,
+     "relative_threshold": 0.7,
+     "marker_fraction": 0.4,
+     "background_radius_px": 10,
+     "minimum_area_px": 4,
+     "maximum_area_px": null,
+     "minimum_solidity": 0.6
+    }
+   },
+   "nucleoli-dark": {
+    "id": "region-2d",
+    "version": "1.4.0",
+    "region_set_id": "nucleoli",
+    "label": "核小体",
+    "source": "fiji_nuclear_compartment",
+    "compartment": "nucleoli",
+    "nuclear_channel_id": "hoechst",
+    "defining_channel_id": "hoechst",
+    "detector": {
+     "engine": "cytellect-nucleolar-v2",
+     "protocol_version": "2.0.0",
+     "source": "dapi_poor",
+     "smoothing_sigma_px": 2.0,
+     "rim_exclusion_px": 4,
+     "relative_threshold": 0.7,
+     "marker_fraction": 0.4,
+     "background_radius_px": 10,
+     "minimum_area_px": 4,
+     "maximum_area_px": null,
+     "minimum_solidity": 0.6
+    }
+   },
+   "nucleoplasm-dark": {
+    "id": "region-2d",
+    "version": "1.4.0",
+    "region_set_id": "nucleoplasm",
+    "label": "核質",
+    "source": "fiji_nuclear_compartment",
+    "compartment": "nucleoplasm",
+    "nuclear_channel_id": "hoechst",
+    "defining_channel_id": "hoechst",
+    "detector": {
+     "engine": "cytellect-nucleolar-v2",
+     "protocol_version": "2.0.0",
+     "source": "dapi_poor",
+     "smoothing_sigma_px": 2.0,
+     "rim_exclusion_px": 4,
+     "relative_threshold": 0.7,
+     "marker_fraction": 0.4,
+     "background_radius_px": 10,
+     "minimum_area_px": 4,
+     "maximum_area_px": null,
+     "minimum_solidity": 0.6
+    }
+   }
+  },
+  "bbbc013": {
+   "measurement": {
+    "raw": {
+     "protocol": "3.0.0",
+     "version": "1.1.0",
+     "mode": "raw_intensity"
+    }
+   },
+   "nuclei": {
+    "id": "region-2d",
+    "version": "1.7.0",
+    "region_set_id": "nuclei",
+    "label": "核",
+    "source": "stardist_nuclear",
+    "defining_channel_id": "dapi",
+    "nuclear_role_source": "user_selected_role",
+    "detection_scale": "nuclear-size/1.1.0",
+    "detector": {
+     "engine": "fiji-stardist-2d",
+     "model": "Versatile (fluorescent nuclei)",
+     "probability": 0.5,
+     "nms": 0.3,
+     "percentile_low": 1.0,
+     "percentile_high": 99.8
+    }
+   }
+  },
+  "bbbc039": {
+   "measurement": {
+    "raw": {
+     "protocol": "3.0.0",
+     "version": "1.1.0",
+     "mode": "raw_intensity"
+    }
+   },
+   "nuclei": {
+    "id": "region-2d",
+    "version": "1.7.0",
+    "region_set_id": "nuclei",
+    "label": "核",
+    "source": "stardist_nuclear",
+    "defining_channel_id": "dna",
+    "nuclear_role_source": "user_selected_role",
+    "detection_scale": "nuclear-size/1.1.0",
+    "detector": {
+     "engine": "fiji-stardist-2d",
+     "model": "Versatile (fluorescent nuclei)",
+     "probability": 0.5,
+     "nms": 0.3,
+     "percentile_low": 1.0,
+     "percentile_high": 99.8
+    }
+   }
+  },
+  "nuclear-scale": {
+   "measurement": {
+    "raw": {
+     "protocol": "3.0.0",
+     "version": "1.1.0",
+     "mode": "raw_intensity"
+    }
+   },
+   "nuclei": {
+    "id": "region-2d",
+    "version": "1.7.0",
+    "region_set_id": "nuclei",
+    "label": "核",
+    "source": "stardist_nuclear",
+    "defining_channel_id": "dna",
+    "nuclear_role_source": "user_selected_role",
+    "detection_scale": "nuclear-size/1.1.0",
+    "detector": {
+     "engine": "fiji-stardist-2d",
+     "model": "Versatile (fluorescent nuclei)",
+     "probability": 0.5,
+     "nms": 0.3,
+     "percentile_low": 1.0,
+     "percentile_high": 99.8
+    }
+   }
+  }
+ },
+ "fields": {
+  "actd/40x_1.4_Rep1_Untreated_20211201_01_01": {
+   "hoechst": {
+    "sha256": "d0383a542d785390751c56334e9cf19105a6657940ac731660cd7306c3e7a730"
+   },
+   "npm1": {
+    "sha256": "81b6734227e686668bd4464c8b136dd6007ec0432c9990f91bb60e0b52511267"
+   },
+   "eu5": {
+    "sha256": "111ee9897922ee7635bab4cb1ea1bc9351a999dacf9e8e8a732cd4bb3fa8945d"
+   }
+  },
+  "actd/40x_1.4_Rep1_Untreated_20211201_01_02": {
+   "hoechst": {
+    "sha256": "e7bf39288e3eb658bfa077d149e8a89b665b883bbfdd59321352e83d27eddfc5"
+   },
+   "npm1": {
+    "sha256": "f37e2f9e490ebdfa0783a20d99746a18af1659f0aa63316dd7457acc9d368aef"
+   },
+   "eu5": {
+    "sha256": "16b8e668e4ceda2d9cecb0dc464e438d3d03c4efe7dd8e665dbcf785c1795576"
+   }
+  },
+  "actd/40x_1.4_Rep1_Untreated_20211201_01_03": {
+   "hoechst": {
+    "sha256": "344733bd1d475c5819b09123b555a3c136a322dab3b1d9e017dc98e0c652193e"
+   },
+   "npm1": {
+    "sha256": "d1ae59da5ddc33afa30d2a37b3d585e30b82b309e6fdd4c124f9dd796cc81926"
+   },
+   "eu5": {
+    "sha256": "6382e65e6366cf4e2cd01844adc6857dfd83aac1883aeec139372782ea2271bd"
+   }
+  },
+  "actd/40x_1.4_Rep1_ActD1_20211201_01_51": {
+   "hoechst": {
+    "sha256": "edc203593345c73ff1ed2b3f3dc00a0b03e61b73100f0038b3ffeb849f5c10ad"
+   },
+   "npm1": {
+    "sha256": "45fa0ed628690cd68f753018e9bdc81478f5c0fd06a7968ca333a00a8b23ce6e"
+   },
+   "eu5": {
+    "sha256": "8deb75f7834b732c329a8f69279e42986d0693c885773abda4aa095bb9f839b9"
+   }
+  },
+  "actd/40x_1.4_Rep1_ActD1_20211201_01_52": {
+   "hoechst": {
+    "sha256": "86fe5472c54ed6d5a1bde315e2d91da71b6aa2431443897f4579bbb738e63af2"
+   },
+   "npm1": {
+    "sha256": "d5f7e0914c073ca16a791a9fa82c9b3d3316054669b063a01758d94de7fc1052"
+   },
+   "eu5": {
+    "sha256": "1e7fd686b815a7a3c136954ce0b41efbcfce80a03ba9ff9f99cd479e1176e43e"
+   }
+  },
+  "actd/40x_1.4_Rep1_ActD1_20211201_01_53": {
+   "hoechst": {
+    "sha256": "f3f2b21fac6d6e2de192a194943d2daed46efea56d6dd885e3287937a1a6bae3"
+   },
+   "npm1": {
+    "sha256": "afbee4956ef0a22e866d5f5fc217832627fd97c3c478b2230c01ed5745eca9ed"
+   },
+   "eu5": {
+    "sha256": "f7c4efbce35ed3475ea2875559effa5038fd398932bddf4b53b083dd1a2ae42f"
+   }
+  },
+  "actd/40x_1.4_Rep2_Untreated_20211201_01_61": {
+   "hoechst": {
+    "sha256": "be25597489c1ef39904d326878e4f76ad0a8a501a4c77ac61975a2efc89457b5"
+   },
+   "npm1": {
+    "sha256": "5fc9c0effb1c890e8ef3937ab6457ff9565a1e1a222d2f25be7834dcc7ceabd4"
+   },
+   "eu5": {
+    "sha256": "30a5ec646e3ccafc0616cd1c64890ecd715f787e6e056a660dc01d830c7e5a10"
+   }
+  },
+  "actd/40x_1.4_Rep2_Untreated_20211201_01_62": {
+   "hoechst": {
+    "sha256": "377623e869e88db80e47d1814ac9f511a5575915bac8e03151c86e40929cf4f2"
+   },
+   "npm1": {
+    "sha256": "a8233209e949838402c11ead324a616edcbb03a2af7850381282d8e48cc39892"
+   },
+   "eu5": {
+    "sha256": "580ac23d4179daa32edd51fcf566241a5de89e81144efee297c863b4dbb4423c"
+   }
+  },
+  "actd/40x_1.4_Rep2_Untreated_20211201_01_63": {
+   "hoechst": {
+    "sha256": "0260eb1a91cfb8c7597d1767d8d8b9d5e4fba4554a9c850d877c9773eae5e3db"
+   },
+   "npm1": {
+    "sha256": "0b1f2dc4ba9ef666f237a69164a45ff100a4a1ff85cc9cf78bcbddcc50c9f13e"
+   },
+   "eu5": {
+    "sha256": "fc50de8166bb7539e9791aad363d177b85494765c0394f2b5a3cba056e66a765"
+   }
+  },
+  "actd/40x_1.4_Rep2_ActD1_20211201_01_111": {
+   "hoechst": {
+    "sha256": "7b7a04e1fa7f14618fbaf6776f633ae2f4b92870acc131fc9813c0c7e36464a2"
+   },
+   "npm1": {
+    "sha256": "187894bd844a5231ea3ac56650b8a6fe1ffa8600031107037380703b2fb92008"
+   },
+   "eu5": {
+    "sha256": "692b87f929f4e6577569e0fceb3658f7fdc626c40b9a3b6f031b5662c81a13f9"
+   }
+  },
+  "actd/40x_1.4_Rep2_ActD1_20211201_01_112": {
+   "hoechst": {
+    "sha256": "ece4a7403465e1dfb438f7ce53a9f7c3946510d87cbe81aa20a45e5654fac044"
+   },
+   "npm1": {
+    "sha256": "74fda115ee0b4b7d6c547ca5655efe5b27ab351a9420d06ea630c9f09c3ecc27"
+   },
+   "eu5": {
+    "sha256": "f1ee22d6d6ac4c3420cecf2c824a97c4aeb910ba43fc56987ace00837c6e5beb"
+   }
+  },
+  "actd/40x_1.4_Rep2_ActD1_20211201_01_113": {
+   "hoechst": {
+    "sha256": "c9a5e9b79f94f8830a12c7283356300e3edb0dc466bb642e44dae5efbad62e85"
+   },
+   "npm1": {
+    "sha256": "79588e96edb78570e43354383aa662ae63eafef1952f6d1756a4c87e776b5b82"
+   },
+   "eu5": {
+    "sha256": "8e8d3d05f283b16014433ff790b81f881dc1011d690606bc9af871a6ac7d591e"
+   }
+  },
+  "actd/40x_1.4_Rep3_Untreated_20211201_01_121": {
+   "hoechst": {
+    "sha256": "c0dd7896d857daccf65c3d3f9d0d0abd03d6e6f41795c9cbaea99512231cb057"
+   },
+   "npm1": {
+    "sha256": "dac8c0987bd7f568162adad1cc582743058ac7bc4d777bad3aba6535aa77aaf2"
+   },
+   "eu5": {
+    "sha256": "d7d113c96d6b00f3f7d669ded3f3aca9285107be9add52b09f51d19ce7d15eca"
+   }
+  },
+  "actd/40x_1.4_Rep3_Untreated_20211201_01_122": {
+   "hoechst": {
+    "sha256": "9893380c99e350dcac89a09c95bea9356c01e05ac67955d7956a815e96b8afd7"
+   },
+   "npm1": {
+    "sha256": "0c222619688a27c2c2faa9beb59130ad896a659eed82e4c3b5e00340764663fd"
+   },
+   "eu5": {
+    "sha256": "56e4a142a36c9f10f7d3360771e81034a6e9b6360f3b5e09fcb4c371a79f6288"
+   }
+  },
+  "actd/40x_1.4_Rep3_Untreated_20211201_01_123": {
+   "hoechst": {
+    "sha256": "567bad3af2e79b9ebb079754970bf89acaf5d736883d8c70ba5fd1d70946f36d"
+   },
+   "npm1": {
+    "sha256": "feb2ad2d0bcce6b6ea491b21c4f0842e0dca7736a67dfb3acee59b23b19deb74"
+   },
+   "eu5": {
+    "sha256": "89fd275afa4b0997ed03e71da690ad3cd9da0b9756207f8e5d4944b4e2b6e16f"
+   }
+  },
+  "actd/40x_1.4_Rep3_ActD1_20211201_01_171": {
+   "hoechst": {
+    "sha256": "143933b8fc8c0dd5d8251596e0739765e3b880954038a778427945be97614753"
+   },
+   "npm1": {
+    "sha256": "3f7eb3223e4b5b6e55fed4d0f59b2fd8f89ac1b5afe973377b5f4a81b607c0ce"
+   },
+   "eu5": {
+    "sha256": "a008e7efe1a26e4e171878303e0d1f8902bbe659ededdd0effb57e196626ca34"
+   }
+  },
+  "actd/40x_1.4_Rep3_ActD1_20211201_01_172": {
+   "hoechst": {
+    "sha256": "ca5c21bb41ec93dfb5c0615e14d9dd7861370c944d63304b6ca241bec2a0e1a8"
+   },
+   "npm1": {
+    "sha256": "5a7d7b39060166dfd2e4fe1174a2cd86f1af579b0f88ee49fc17ebca0542b52a"
+   },
+   "eu5": {
+    "sha256": "934968847256bf852f66c9ccedc7cc22404e6f1ec9a325e0b89306b2d74cfec2"
+   }
+  },
+  "actd/40x_1.4_Rep3_ActD1_20211201_01_173": {
+   "hoechst": {
+    "sha256": "bc08524e8ced216e85da466d3a98d36bf156af8d888bacacc4ca75ed55cf3b5d"
+   },
+   "npm1": {
+    "sha256": "e1c2082d4e28fc0386a6e245713669dcbd7d62fb1def2eb045712831e04f4e96"
+   },
+   "eu5": {
+    "sha256": "c5f7b23e821a93304a5823dfad6e6269f31a9544f92cbdade2b59c4c4dc9d4ab"
+   }
+  },
+  "cisplatin/40x_1.4_Rep1_Untreated_20211201_01_01": {
+   "hoechst": {
+    "sha256": "d0383a542d785390751c56334e9cf19105a6657940ac731660cd7306c3e7a730"
+   },
+   "npm1": {
+    "sha256": "81b6734227e686668bd4464c8b136dd6007ec0432c9990f91bb60e0b52511267"
+   },
+   "eu5": {
+    "sha256": "111ee9897922ee7635bab4cb1ea1bc9351a999dacf9e8e8a732cd4bb3fa8945d"
+   }
+  },
+  "cisplatin/40x_1.4_Rep1_Untreated_20211201_01_02": {
+   "hoechst": {
+    "sha256": "e7bf39288e3eb658bfa077d149e8a89b665b883bbfdd59321352e83d27eddfc5"
+   },
+   "npm1": {
+    "sha256": "f37e2f9e490ebdfa0783a20d99746a18af1659f0aa63316dd7457acc9d368aef"
+   },
+   "eu5": {
+    "sha256": "16b8e668e4ceda2d9cecb0dc464e438d3d03c4efe7dd8e665dbcf785c1795576"
+   }
+  },
+  "cisplatin/40x_1.4_Rep1_Untreated_20211201_01_03": {
+   "hoechst": {
+    "sha256": "344733bd1d475c5819b09123b555a3c136a322dab3b1d9e017dc98e0c652193e"
+   },
+   "npm1": {
+    "sha256": "d1ae59da5ddc33afa30d2a37b3d585e30b82b309e6fdd4c124f9dd796cc81926"
+   },
+   "eu5": {
+    "sha256": "6382e65e6366cf4e2cd01844adc6857dfd83aac1883aeec139372782ea2271bd"
+   }
+  },
+  "cisplatin/40x_1.4_Rep2_Untreated_20211201_01_61": {
+   "hoechst": {
+    "sha256": "be25597489c1ef39904d326878e4f76ad0a8a501a4c77ac61975a2efc89457b5"
+   },
+   "npm1": {
+    "sha256": "5fc9c0effb1c890e8ef3937ab6457ff9565a1e1a222d2f25be7834dcc7ceabd4"
+   },
+   "eu5": {
+    "sha256": "30a5ec646e3ccafc0616cd1c64890ecd715f787e6e056a660dc01d830c7e5a10"
+   }
+  },
+  "cisplatin/40x_1.4_Rep2_Untreated_20211201_01_62": {
+   "hoechst": {
+    "sha256": "377623e869e88db80e47d1814ac9f511a5575915bac8e03151c86e40929cf4f2"
+   },
+   "npm1": {
+    "sha256": "a8233209e949838402c11ead324a616edcbb03a2af7850381282d8e48cc39892"
+   },
+   "eu5": {
+    "sha256": "580ac23d4179daa32edd51fcf566241a5de89e81144efee297c863b4dbb4423c"
+   }
+  },
+  "cisplatin/40x_1.4_Rep2_Untreated_20211201_01_63": {
+   "hoechst": {
+    "sha256": "0260eb1a91cfb8c7597d1767d8d8b9d5e4fba4554a9c850d877c9773eae5e3db"
+   },
+   "npm1": {
+    "sha256": "0b1f2dc4ba9ef666f237a69164a45ff100a4a1ff85cc9cf78bcbddcc50c9f13e"
+   },
+   "eu5": {
+    "sha256": "fc50de8166bb7539e9791aad363d177b85494765c0394f2b5a3cba056e66a765"
+   }
+  },
+  "cisplatin/40x_1.4_Rep3_Untreated_20211201_01_121": {
+   "hoechst": {
+    "sha256": "c0dd7896d857daccf65c3d3f9d0d0abd03d6e6f41795c9cbaea99512231cb057"
+   },
+   "npm1": {
+    "sha256": "dac8c0987bd7f568162adad1cc582743058ac7bc4d777bad3aba6535aa77aaf2"
+   },
+   "eu5": {
+    "sha256": "d7d113c96d6b00f3f7d669ded3f3aca9285107be9add52b09f51d19ce7d15eca"
+   }
+  },
+  "cisplatin/40x_1.4_Rep3_Untreated_20211201_01_122": {
+   "hoechst": {
+    "sha256": "9893380c99e350dcac89a09c95bea9356c01e05ac67955d7956a815e96b8afd7"
+   },
+   "npm1": {
+    "sha256": "0c222619688a27c2c2faa9beb59130ad896a659eed82e4c3b5e00340764663fd"
+   },
+   "eu5": {
+    "sha256": "56e4a142a36c9f10f7d3360771e81034a6e9b6360f3b5e09fcb4c371a79f6288"
+   }
+  },
+  "cisplatin/40x_1.4_Rep3_Untreated_20211201_01_123": {
+   "hoechst": {
+    "sha256": "567bad3af2e79b9ebb079754970bf89acaf5d736883d8c70ba5fd1d70946f36d"
+   },
+   "npm1": {
+    "sha256": "feb2ad2d0bcce6b6ea491b21c4f0842e0dca7736a67dfb3acee59b23b19deb74"
+   },
+   "eu5": {
+    "sha256": "89fd275afa4b0997ed03e71da690ad3cd9da0b9756207f8e5d4944b4e2b6e16f"
+   }
+  },
+  "cisplatin/40x_1.4_Rep1_Cis10_20211201_01_11": {
+   "hoechst": {
+    "sha256": "191e30ee021a93f10ec7b58ccca54b10bbb5b420cc5d4c03be84fdc353515f47"
+   },
+   "npm1": {
+    "sha256": "92d698afb73001474e7d34be665903f7225423e17df3afd92b490f40a876f278"
+   },
+   "eu5": {
+    "sha256": "cb5b635683c03e6b5be07d3fff22f62b44b405eb0cc2371ede73566d3ba21c99"
+   }
+  },
+  "cisplatin/40x_1.4_Rep1_Cis10_20211201_01_12": {
+   "hoechst": {
+    "sha256": "e3fe8ead19acba254acc0983b3b9c8a0f1b33e7df979ffca66c8956dd67898b3"
+   },
+   "npm1": {
+    "sha256": "a3e39994a1ad1968a1bb65fac7c4bfa6d8c5356c3b0df0d702fad00509b8bdbb"
+   },
+   "eu5": {
+    "sha256": "7a09105fde35d0237d10796d836c097a4cf7fe66bdc9b315e1ec1d52c7120369"
+   }
+  },
+  "cisplatin/40x_1.4_Rep1_Cis10_20211201_01_13": {
+   "hoechst": {
+    "sha256": "816f2c10decbd6fc24575e945359ac5174ea07a991a1c9f5d4ce8b9ba116d579"
+   },
+   "npm1": {
+    "sha256": "b9b4a64280614e6c54eae253a5fcdf59e7b9879045abc2e02c603ab72c7a148a"
+   },
+   "eu5": {
+    "sha256": "3dab8ffd7ea695778b8292ae6f66837dd41ba07950bee3f155f14218d6f0001a"
+   }
+  },
+  "cisplatin/40x_1.4_Rep2_Cis10_20211201_01_71": {
+   "hoechst": {
+    "sha256": "a2fcf5609a66c11c0f63662c20b3801b2ecfef54f68852d0f5bc97153a7299b8"
+   },
+   "npm1": {
+    "sha256": "b12b73aca196885626e010cce2d383870a78155ebfdafe504e02bbf27ce98d90"
+   },
+   "eu5": {
+    "sha256": "205949a328dfa9982e155fd75d532c24ce67b837b46cfcd30e6990bdda2e6d23"
+   }
+  },
+  "cisplatin/40x_1.4_Rep2_Cis10_20211201_01_72": {
+   "hoechst": {
+    "sha256": "69dd9c67c8be688a865f35323cf2d0331bb15754564561760307fcfdbe38ac35"
+   },
+   "npm1": {
+    "sha256": "199954e6bf2fd8fe2ae369c95cdf6c4a7b47c4a42166e1a2a3fec600f22d7a59"
+   },
+   "eu5": {
+    "sha256": "e29a884db3a23b1e731e511992cf0a572aaab2450b1ebc0ad73a16c2c9d478c4"
+   }
+  },
+  "cisplatin/40x_1.4_Rep2_Cis10_20211201_01_73": {
+   "hoechst": {
+    "sha256": "63a5f59e3d1d2311295f1fa39b6e6bd7379ef9fb31def3ed48c08527b35997bf"
+   },
+   "npm1": {
+    "sha256": "7fd505460c34460353d79284e4d2c67fed59ece915b4afda2216100130c75161"
+   },
+   "eu5": {
+    "sha256": "22fdeecafeb5dbbe2c86c9a801c64c48f58af75ee6c7eca4aff1bb08358a8c3c"
+   }
+  },
+  "cisplatin/40x_1.4_Rep3_Cis10_20211201_01_131": {
+   "hoechst": {
+    "sha256": "0f62ca86a8f3e2872c816669ce1dee4f8f84e0b0c5ab92ffc6abc9f7910f2c24"
+   },
+   "npm1": {
+    "sha256": "070fbb2af7c355e7e03a4662daa1c02e93ed1b2fb19e95f8e9bcde357dd360b9"
+   },
+   "eu5": {
+    "sha256": "e69714e6aad899b2ae628f1f868bfcc7a1e41c5b16b74a8fcc7d3434b3ed1c08"
+   }
+  },
+  "cisplatin/40x_1.4_Rep3_Cis10_20211201_01_132": {
+   "hoechst": {
+    "sha256": "7f5c56e1d33ea90c8918ba0c173201dea4d4b0d220ee4adc2ca82adde4a6b35c"
+   },
+   "npm1": {
+    "sha256": "c979175d2c79cd2cd11398d9f504b2ca582cb2a6d0cfea6cd3925b310730318a"
+   },
+   "eu5": {
+    "sha256": "e2df860431d0086da7c6aee47fd84ce893a03875b006b5774c47c6141b2267fc"
+   }
+  },
+  "cisplatin/40x_1.4_Rep3_Cis10_20211201_01_133": {
+   "hoechst": {
+    "sha256": "9f0812c5c5881359d23eb7ae63569a0638783721f7e27572c1bb72929750f8af"
+   },
+   "npm1": {
+    "sha256": "30aa3d0e653c8ad69330e37dfc306bb4b2436d03b1556fe232d00aab030a3973"
+   },
+   "eu5": {
+    "sha256": "f0096da6ec23cad624ad643413bc828c61c3f22255fc503d4edb9e3f3298dff3"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep1_Untreated_20211201_01_01": {
+   "hoechst": {
+    "sha256": "d0383a542d785390751c56334e9cf19105a6657940ac731660cd7306c3e7a730"
+   },
+   "npm1": {
+    "sha256": "81b6734227e686668bd4464c8b136dd6007ec0432c9990f91bb60e0b52511267"
+   },
+   "eu5": {
+    "sha256": "111ee9897922ee7635bab4cb1ea1bc9351a999dacf9e8e8a732cd4bb3fa8945d"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep1_Untreated_20211201_01_02": {
+   "hoechst": {
+    "sha256": "e7bf39288e3eb658bfa077d149e8a89b665b883bbfdd59321352e83d27eddfc5"
+   },
+   "npm1": {
+    "sha256": "f37e2f9e490ebdfa0783a20d99746a18af1659f0aa63316dd7457acc9d368aef"
+   },
+   "eu5": {
+    "sha256": "16b8e668e4ceda2d9cecb0dc464e438d3d03c4efe7dd8e665dbcf785c1795576"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep1_Untreated_20211201_01_03": {
+   "hoechst": {
+    "sha256": "344733bd1d475c5819b09123b555a3c136a322dab3b1d9e017dc98e0c652193e"
+   },
+   "npm1": {
+    "sha256": "d1ae59da5ddc33afa30d2a37b3d585e30b82b309e6fdd4c124f9dd796cc81926"
+   },
+   "eu5": {
+    "sha256": "6382e65e6366cf4e2cd01844adc6857dfd83aac1883aeec139372782ea2271bd"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep2_Untreated_20211201_01_61": {
+   "hoechst": {
+    "sha256": "be25597489c1ef39904d326878e4f76ad0a8a501a4c77ac61975a2efc89457b5"
+   },
+   "npm1": {
+    "sha256": "5fc9c0effb1c890e8ef3937ab6457ff9565a1e1a222d2f25be7834dcc7ceabd4"
+   },
+   "eu5": {
+    "sha256": "30a5ec646e3ccafc0616cd1c64890ecd715f787e6e056a660dc01d830c7e5a10"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep2_Untreated_20211201_01_62": {
+   "hoechst": {
+    "sha256": "377623e869e88db80e47d1814ac9f511a5575915bac8e03151c86e40929cf4f2"
+   },
+   "npm1": {
+    "sha256": "a8233209e949838402c11ead324a616edcbb03a2af7850381282d8e48cc39892"
+   },
+   "eu5": {
+    "sha256": "580ac23d4179daa32edd51fcf566241a5de89e81144efee297c863b4dbb4423c"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep2_Untreated_20211201_01_63": {
+   "hoechst": {
+    "sha256": "0260eb1a91cfb8c7597d1767d8d8b9d5e4fba4554a9c850d877c9773eae5e3db"
+   },
+   "npm1": {
+    "sha256": "0b1f2dc4ba9ef666f237a69164a45ff100a4a1ff85cc9cf78bcbddcc50c9f13e"
+   },
+   "eu5": {
+    "sha256": "fc50de8166bb7539e9791aad363d177b85494765c0394f2b5a3cba056e66a765"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep3_Untreated_20211201_01_121": {
+   "hoechst": {
+    "sha256": "c0dd7896d857daccf65c3d3f9d0d0abd03d6e6f41795c9cbaea99512231cb057"
+   },
+   "npm1": {
+    "sha256": "dac8c0987bd7f568162adad1cc582743058ac7bc4d777bad3aba6535aa77aaf2"
+   },
+   "eu5": {
+    "sha256": "d7d113c96d6b00f3f7d669ded3f3aca9285107be9add52b09f51d19ce7d15eca"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep3_Untreated_20211201_01_122": {
+   "hoechst": {
+    "sha256": "9893380c99e350dcac89a09c95bea9356c01e05ac67955d7956a815e96b8afd7"
+   },
+   "npm1": {
+    "sha256": "0c222619688a27c2c2faa9beb59130ad896a659eed82e4c3b5e00340764663fd"
+   },
+   "eu5": {
+    "sha256": "56e4a142a36c9f10f7d3360771e81034a6e9b6360f3b5e09fcb4c371a79f6288"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep3_Untreated_20211201_01_123": {
+   "hoechst": {
+    "sha256": "567bad3af2e79b9ebb079754970bf89acaf5d736883d8c70ba5fd1d70946f36d"
+   },
+   "npm1": {
+    "sha256": "feb2ad2d0bcce6b6ea491b21c4f0842e0dca7736a67dfb3acee59b23b19deb74"
+   },
+   "eu5": {
+    "sha256": "89fd275afa4b0997ed03e71da690ad3cd9da0b9756207f8e5d4944b4e2b6e16f"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep1_Ox10_20211201_01_31": {
+   "hoechst": {
+    "sha256": "f90f50d9c1db7034c120345364fcfb3e34663c808c36e95b042d00828bf6e0b2"
+   },
+   "npm1": {
+    "sha256": "1f11c296312821486bd5d4c65f13d5024eb3799a8fc742bf1b5ba14cb472cf7e"
+   },
+   "eu5": {
+    "sha256": "e30f6e034e841b6049abb6b16186c591ed89e28415ed3da303dcb3f1ead6797e"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep1_Ox10_20211201_01_32": {
+   "hoechst": {
+    "sha256": "aed8606924ad616293e0d5459e51d02e646409c890f26aa92f56f53dd23f3dff"
+   },
+   "npm1": {
+    "sha256": "303d702884f12fb897f92f7879de61ef56677ce72c5d0511227c7c36af17aa4b"
+   },
+   "eu5": {
+    "sha256": "5554cb813cda2cf04063e18e3565751d37fbb1b56dbba0687b2f6998493257e6"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep1_Ox10_20211201_01_33": {
+   "hoechst": {
+    "sha256": "1ff088e1d0e81bce95654f1e6006416875db2b933382c33273a4f9c02f610037"
+   },
+   "npm1": {
+    "sha256": "86b5d6f4757c020726c21d388b73e7edeab0e0d46de4d38d7665b7e298524c09"
+   },
+   "eu5": {
+    "sha256": "84be761ebae8b39fcec30acc0e5bef80fe835e6e214c8ceb364121eed2366945"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep2_Ox10_20211201_01_91": {
+   "hoechst": {
+    "sha256": "499d2e6a7ca276043434e325d193c92d6520e01d6fe8cf1cab519e8e281b109b"
+   },
+   "npm1": {
+    "sha256": "d050f0cdfb82312443cdcbff109d5174bccbcead2558db0a641e01f378c7aa8d"
+   },
+   "eu5": {
+    "sha256": "dc9731397986526744114126d99ee52cea2cac93b5577b3b878eb7ae8b4d69a6"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep2_Ox10_20211201_01_92": {
+   "hoechst": {
+    "sha256": "ee0605ebe38a7251f8c2f801a66aab48094f2b83c37159446956957c6b7970b2"
+   },
+   "npm1": {
+    "sha256": "7564fa8ada3ae301357b75ae17e13cc54f4e16bdfc07beccfbaae17bcfe9630a"
+   },
+   "eu5": {
+    "sha256": "e1a27d5a99c2f24cfbb158c77afb617217d102e7df9e14788922a31dc47b6cd4"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep2_Ox10_20211201_01_93": {
+   "hoechst": {
+    "sha256": "2f00be0a3542c1929000fdc5642368953d6255c5302e0dfa32eea36c58910e79"
+   },
+   "npm1": {
+    "sha256": "dc582e2fb4b51890a0e7dc043c5c0f0d906c06957c6e33b1a6433ad56560cb75"
+   },
+   "eu5": {
+    "sha256": "96e5c71ce895e0c490c9bb2e0f6f83e1bfd1cbf331b07223d374bab11cf4ba0b"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep3_Ox10_20211201_01_151": {
+   "hoechst": {
+    "sha256": "587fd408f5b22d084261cabce64192bf92185b9aa58eca2c04b8232b46802617"
+   },
+   "npm1": {
+    "sha256": "988bd285395aaf6a70d6269dab3e6a4cea6ceb136a54da1e177867b67753ff78"
+   },
+   "eu5": {
+    "sha256": "038030a9390b8d8b27731668c227e15bac88731f29ec417a9ebaa4cb7a89010b"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep3_Ox10_20211201_01_152": {
+   "hoechst": {
+    "sha256": "4043bbb13ece2fded901efe9080adefb9791b328e3e7fe71556bb03d6fc865b1"
+   },
+   "npm1": {
+    "sha256": "cca69b805e06b8a4280aeb635b8fb646860e0aa30d05191d32c552ddd1bba3ca"
+   },
+   "eu5": {
+    "sha256": "0421911f823ffd220a7bc7af8e1d8a58fb4f16a8a3679f565ca716195c72400b"
+   }
+  },
+  "oxaliplatin/40x_1.4_Rep3_Ox10_20211201_01_153": {
+   "hoechst": {
+    "sha256": "e92af10c4b27f0c0d18c63bfc5766a48e219d61d3a5cb3bf561cbbeb5af51c30"
+   },
+   "npm1": {
+    "sha256": "47a43e00469301025d095a4b0bc97811747b02567402f30631e2ed2151e5023d"
+   },
+   "eu5": {
+    "sha256": "4b26ad15cf47c1a9523bf3eea29202e37cc83c0a2e3f0cb5ba52dd24ebea239a"
+   }
+  },
+  "plk1/CP-CC9-R1-01_A02_F004": {
+   "dna": {
+    "sha256": "a6deda1bfed01394767e4d7676c6099fc174e0e3ed1b0e9136a328187995a519"
+   }
+  },
+  "plk1/CP-CC9-R1-01_A02_F005": {
+   "dna": {
+    "sha256": "84d2c65cbc67dd069d971dfb665923fe44d8815b1fcd009729166ad32811d3d3"
+   }
+  },
+  "plk1/CP-CC9-R1-01_A02_F006": {
+   "dna": {
+    "sha256": "0748ce1254ffc95ff64ddfc0217a10ef6d370ad3f128114dc41cfecddfc01eec"
+   }
+  },
+  "plk1/CP-CC9-R1-01_A23_F004": {
+   "dna": {
+    "sha256": "270905fcb5e602ad59f963a9b6f0b317d811052914e9d5d631ad819d3d2888c5"
+   }
+  },
+  "plk1/CP-CC9-R1-01_A23_F005": {
+   "dna": {
+    "sha256": "18560603780f62f33969e71f3ac07de25d2135ad5e3f868f6931f6554a0db26d"
+   }
+  },
+  "plk1/CP-CC9-R1-01_A23_F006": {
+   "dna": {
+    "sha256": "16479de4b7807fc22cc2683233c07acc05ae57ad52e543874a9b6bb70be68f3e"
+   }
+  },
+  "plk1/CP-CC9-R2-01_A02_F004": {
+   "dna": {
+    "sha256": "571f4b12aad2ad8ace92d1e4980ea85bed051c4ea6859d1942664b8430aa85fa"
+   }
+  },
+  "plk1/CP-CC9-R2-01_A02_F005": {
+   "dna": {
+    "sha256": "afaaa05c32be9f14f97e715d7c2ba1ff303aba5e85f633a17dcdcf645ec63084"
+   }
+  },
+  "plk1/CP-CC9-R2-01_A02_F006": {
+   "dna": {
+    "sha256": "29c09368b780fa4f5407ff25f591a635e9ce916855276a98d11413586b5b2452"
+   }
+  },
+  "plk1/CP-CC9-R2-01_A23_F004": {
+   "dna": {
+    "sha256": "52af0ef79073e154adf12b2f460fee81a6919eede93a6784648ca3b16fad3982"
+   }
+  },
+  "plk1/CP-CC9-R2-01_A23_F005": {
+   "dna": {
+    "sha256": "0e515637702a7ccbb2667e49c1dcfaa7961564d19996a75b94cc5a1963d138e4"
+   }
+  },
+  "plk1/CP-CC9-R2-01_A23_F006": {
+   "dna": {
+    "sha256": "b1a75e217dd5799a39d2c88c84b27b6ea4ac6768c2b0e986e19639c87f602b4d"
+   }
+  },
+  "plk1/CP-CC9-R3-01_A02_F004": {
+   "dna": {
+    "sha256": "63eb0bd24c15e4b44767d5b325da9a268bc702c11af4b5d690eb877510ec8ff1"
+   }
+  },
+  "plk1/CP-CC9-R3-01_A02_F005": {
+   "dna": {
+    "sha256": "a025ba1bc83ac5bc31a99bf5afa8af6eec22394889caf4463722cebb875475bc"
+   }
+  },
+  "plk1/CP-CC9-R3-01_A02_F006": {
+   "dna": {
+    "sha256": "0dac8eaa41a9db3208df6f5451fb9683fe9adeee84b333cf541a2cecbe4296ed"
+   }
+  },
+  "plk1/CP-CC9-R3-01_A23_F004": {
+   "dna": {
+    "sha256": "4fb97492778970b69432bedcf0d04e07ed3f203d6b3212503624979f79472e31"
+   }
+  },
+  "plk1/CP-CC9-R3-01_A23_F005": {
+   "dna": {
+    "sha256": "f40302b9d9f43f8f4e6dcb685a59d3de2da49ab3902a79ab7f8bc790866d6f58"
+   }
+  },
+  "plk1/CP-CC9-R3-01_A23_F006": {
+   "dna": {
+    "sha256": "d11695e4a7f5457221a217894b21326fc96454bfa8999368b7d01dd82d0e9edf"
+   }
+  },
+  "large/40x_1.4_Rep1_Untreated_20211201_01_05": {
+   "hoechst": {
+    "sha256": "78c71bd3fd9fc0cfad0262732d2fda8b9580c8685544cb84b0573bc65d4e7795"
+   },
+   "npm1": {
+    "sha256": "d0b999fa8826072c248ed70b008634b882647fdb7f535ac79a283e8a1138cb4d"
+   }
+  },
+  "large/40x_1.4_Rep2_Untreated_20211201_01_61": {
+   "hoechst": {
+    "sha256": "82b0ae53e02c962f1e4ba7ccf937454b3a97d1b7ce621db9ada334e4a1074041"
+   },
+   "npm1": {
+    "sha256": "b03bb7620d6404fd099a410614767d526e67195a3bfbf26c7a3af6388ca674c5"
+   }
+  },
+  "large/40x_1.4_Rep3_Untreated_20211201_01_121": {
+   "hoechst": {
+    "sha256": "a7ce5571980244fd76575c1a5565a56e5395ff42013597842d27cfbf39038573"
+   },
+   "npm1": {
+    "sha256": "3e9565080fc7a57780e0e49cfaa8a4ba1649931e3a986b9273f3832576ff76f1"
+   }
+  },
+  "large/40x_1.4_Rep1_ActD1_20211201_01_51": {
+   "hoechst": {
+    "sha256": "d7193eeafe5ae5d5a463f4390b03baed99caf95d3d7f96eab03a7b2bd2c162c9"
+   },
+   "npm1": {
+    "sha256": "32e7b18a9ada3b32a5b210cf66de5e5ddf5a6bdb5d67566947e3fb1d9b7bff0a"
+   }
+  },
+  "large/40x_1.4_Rep2_ActD1_20211201_01_111": {
+   "hoechst": {
+    "sha256": "d030bf625e15f3c3cfff7e42a85cd872e20bf380366f40118644cdf9589bb3bb"
+   },
+   "npm1": {
+    "sha256": "095e910be695325e14e8a89aa22c9d0855f133d858674adacdc7873dc80c8074"
+   }
+  },
+  "large/40x_1.4_Rep3_ActD1_20211201_01_171": {
+   "hoechst": {
+    "sha256": "6f634e4ef6a60f3342c0a65013c239c433afea6be43afa042de2afa11c39c9d0"
+   },
+   "npm1": {
+    "sha256": "4e857912d4c437df4570a006f64dbbb3b8e0aaf40aaf67c4e9765674c794e427"
+   }
+  },
+  "bbbc013/A01": {
+   "dapi": {
+    "sha256": "06fbe48a163131acf02934765458b3a8f22c542b895ce607614e1e7b06afb21e"
+   },
+   "gfp": {
+    "sha256": "ef0bd8c6903d78fb5145e65eae8f7dd8aa721cbe7693783799b9a965c19e1616"
+   }
+  },
+  "bbbc013/A06": {
+   "dapi": {
+    "sha256": "6b9a76bce10d42d378f974ee0b92d37d9b85e426eb142b1cbd8b81bdbd14b37a"
+   },
+   "gfp": {
+    "sha256": "16806dcfa7db483270393b3596d3a621c9bd3a884301fe2f6fffd38a6803145c"
+   }
+  },
+  "bbbc013/A12": {
+   "dapi": {
+    "sha256": "ce90a36a347e1dc0c9ca7323070ae5eebb410c04960e8e22d5133da2f730a88e"
+   },
+   "gfp": {
+    "sha256": "20d3d969bc265752cb408e965818afb3ac73badd9338b401eeb9701f3b85b371"
+   }
+  },
+  "bbbc039/IXMtest_A09_s1_w1CE70AD49-290D-4312-82E6-CDC717F32637": {
+   "dna": {
+    "sha256": "51787b533f38efc0d934a9cc0f760e704ef5fca97d561aa868f2099f2e6bb1ce"
+   }
+  },
+  "bbbc039/IXMtest_A12_s7_w1EAEEA614-51ED-43B3-A4FF-088730911E4C": {
+   "dna": {
+    "sha256": "d49d90f12cde7176191b0acbf2ed783c39fe8bdf0caf968ca5f8a1627429b8f1"
+   }
+  },
+  "bbbc039/IXMtest_A16_s2_w15AF20A10-82AE-48FA-AC50-7AE8AC3AA544": {
+   "dna": {
+    "sha256": "69329412d32aff2e6ce272576062f54d43453d4126313bae405389091c79843a"
+   }
+  },
+  "bbbc039/IXMtest_A22_s8_w1E2AFE190-831D-4D9C-961E-3AA2ECB3599D": {
+   "dna": {
+    "sha256": "fbc992000fe626926d56ece5f1731af9284add61d1b8096b3d99e943a47435e5"
+   }
+  },
+  "bbbc039/IXMtest_B02_s9_w124B5080D-EBE1-47D2-B147-C0F342039EDF": {
+   "dna": {
+    "sha256": "f6c668b78aa2f19af2ed936b758e024d00ffc1a2db091ee04d8f6c6ced342003"
+   }
+  },
+  "nuclear-scale/ds6b-30min-cis100-294-nuclear-640": {
+   "dna": {
+    "sha256": "68ab05b0efc42b14019f91af3fc0660a70928e6ed3bbce49abf104a85adfd3c5"
+   }
+  }
+ },
+ "files": {
+  "outlines.npz": "0f8b2b2a15002d27cb6e6aff7f3c9972cf17c5e69aae611995c675817359aaae",
+  "values.json.gz": "1914df042d36b317da5bf84710291c9822738996ad52f617656517a56a5a89bb",
+  "results.json.gz": "d3bc4ac537216853a359b820f0f54762b16a8fa2eca3b58cbaa668fe338fef84"
+ }
+}
