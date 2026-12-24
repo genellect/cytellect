@@ -1,0 +1,32 @@
+# The entry of the Web service. Copy to wrangler.toml, which Git ignores.
+# The two names (the Worker's and the relay's) are those of the staging environment. An address is in no file:
+# a deployment passes the API's with --var API_ORIGIN:https://..., and the first one the screens' own with --domain.
+# Secret (never commit): wrangler secret put GOOGLE_SERVICE_ACCOUNT_KEY, the JSON key of the service account that may
+# call the API and nothing else. While it is empty or {}, every /v1 request except the sign-in answers 503.
+name = "cytellect-app-staging"
+main = "src/index.ts"
+# Not newer than the pinned Wrangler's runtime supports, so `wrangler dev` starts.
+compatibility_date = "2026-09-25"
+workers_dev = false
+preview_urls = false
+
+# dist holds the static export of apps/web (docs/web.md, "Web service build"). Its files, and its 404 page for any other
+# address outside /v1, are served without running the Worker: they cost nothing and are not counted.
+[assets]
+directory = "dist"
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+not_found_handling = "404-page"
+run_worker_first = ["/v1", "/v1/*"]
+
+# Run next to the API in Tokyo. This does not move the files or the relay.
+[placement]
+region = "gcp:asia-northeast1"
+
+[[services]]
+binding = "RELAY"
+service = "cytellect-proposal-staging"
+entrypoint = "WebSessions"
+
+[observability]
+enabled = false

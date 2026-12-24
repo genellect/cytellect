@@ -91,7 +91,7 @@ env: { NEXT_PUBLIC_CYTELLECT_WEB_MODE: exported ? mode : "web", NEXT_PUBLIC_CYTE
 **いまの動き** 入口はない。公開サイトは `next.config.ts:30-60` のヘッダーを付けて別の場所で動き、PC 版は `api/local.py` が画面と `/v1` を同じ住所で配る。
 
 **変えるもの**
-- `services/app-worker/`（新規）：`package.json`、`tsconfig.json`、`.gitignore`（`wrangler.toml`、`dist`、`.wrangler`、`.dev.vars`）、`wrangler.toml.example`、`src/index.ts`、`src/route.ts`、`src/google-token.ts`、`src/index.test.ts`。道具は `services/proposal-worker` と同じ版（`typescript`、`vitest`、`wrangler`）で、依存を増やさない。`package.json` に、`services/proposal-worker` と同じ命令 `cf` を置く（手順書が使う）。
+- `services/app-worker/`（新規）：`package.json`、`tsconfig.json`、`.gitignore`（`wrangler.toml`、`dist`、`.wrangler`、`.dev.vars`）、`wrangler.toml.example`、`src/index.ts`、`src/route.ts`、`src/google-token.ts`、`src/kept.ts`（メモリーに置く答え）、`src/index.test.ts`。道具は `services/proposal-worker` と同じ版（`typescript`、`vitest`、`wrangler`）で、依存を増やさない。中継サービスの関数の型は、`WebSessions` から型だけを読み込む。名前や答えの形が食い違うと、`check` が失敗する。`package.json` に、`services/proposal-worker` と同じ命令 `cf` を置く（手順書が使う）。
 - `pnpm-workspace.yaml`、`pnpm-lock.yaml`：パッケージを足す（lockfile は 12 行増えるだけ）。
 - `.github/workflows/ci.yml:246` と `scripts/dev.py:79`、`:104`、`:239-248`：`check` と `test`。`scripts/ci_changes.py:61` の次：`services/app-worker/*` は `web`（ここで足すので、W20-2 では足さない）。`tests/test_ci_changes.py`、`tests/test_dev_environment.py`：その試験。
 - `README.md` の構成、`docs/web.md`：1 行ずつ。
@@ -121,24 +121,26 @@ entrypoint = "WebSessions"
 enabled = false
 ```
 
-`API_ORIGIN`（Cloud Run の住所。ID トークンの宛先にも使う）は、公開する時に `--var` で渡す。`GOOGLE_SERVICE_ACCOUNT_KEY`（サービスアカウントの鍵の JSON）は Worker の秘密に置く。画面のファイルは Worker を通らないので、無料で、回数に数えられない。
+`API_ORIGIN`（Cloud Run の住所。ID トークンの宛先にも使う）は、公開する時に `--var` で渡す。`GOOGLE_SERVICE_ACCOUNT_KEY`（サービスアカウントの鍵の JSON）は Worker の秘密に置く。画面のファイルと、`/v1` の外にない道の 404 は、Worker を通らないので、無料で、回数に数えられない。
 
 `route(method, path, headers)` が行き先を決める。[契約 §8.2](contracts.md#82-入口servicesapp-workerの振り分け)の表に、次を足す。
 
 | 道 | すること |
 |---|---|
-| `/v1`、`//`、`/./`、`/../`、`%2f`、`%5c`、`\` を含む `/v1` の道 | 404 `not_found`。別の書き方で `/v1/internal` に届かせない |
+| `/v1`、`//`、`/./`、`/../`、`%2f`、`%5c`、`\`、終わりの `/`、そのまま書ける文字の `%` の形（`%69nternal` など）を含む `/v1` の道 | 404 `not_found`。別の書き方で `/v1/internal` に届かせない（API は、道の `%` を戻してから読む）。`..` と `\` は、住所を読む時に解決される。行き先は、解決した後の、API へそのまま送る道で決める |
 | `GET /v1/ready` | ログインなしで API へ。答えは 10 秒だけメモリーで使い回す（監視と公開の手順が呼ぶ） |
 | `/v1/auth/` で表にないもの、方法が違うもの | 404 `not_found`、405 `method_not_allowed` |
 | `Content-Length` が 32 MiB を超える | 413 `upload_body_limit` |
+| 方法が `GET`、`HEAD`、`POST`、`PUT`、`PATCH`、`DELETE` のどれでもない | 405 `method_not_allowed`（`TRACE` は、受けた依頼をそのまま返させる方法で、入口が付けたトークンが見えるおそれがある） |
 
 - **API へ渡すヘッダー**は、`accept`、`content-type`、`content-length`、`origin`、`x-cytellect-request`、`if-none-match`、`range` だけ。Cookie も、外から来た `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Forwarded-*` も渡らない。入口は `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Request-Id`（依頼ごとの新しい UUID。K7 が応答と記録に使う）を付ける。台の窓口（`/v1/internal/worker/*`）だけは `authorization` も渡す（票が入っている）。ほかの道では渡さない。
-- **ログインの窓口**：`code`、`verify`、`logout` は、`Origin` がこの住所で `X-Cytellect-Request: 1` がある時だけ受ける（違えば 403 `origin_or_csrf_invalid`）。本文は 4,096 バイトまで。`verify` の答えに `session` がある時と、`me` が 200 の時に Cookie を書き（期限が延びる。`verify` は、研究室から外れた人に、`session` なしの 200 を返す）、`me` が 401 の時と `logout` で消す。中継サービスが答えない時は、Cookie を消さずに 503 `busy_try_again` を返す。中継サービスへ渡す IP アドレスは `cf-connecting-ip`。
-- **身元の書類**は、Cookie の値ごとにメモリーに置き、切れる 60 秒前まで使う。500 件を超えたら古いものから捨てる。中継サービスの答えが `session_required` なら 401、それ以外の失敗は 503 `busy_try_again`。
+- **ログインの窓口**：`code`、`verify`、`logout` は、`Origin` がこの住所で `X-Cytellect-Request: 1` がある時だけ受ける（違えば 403 `origin_or_csrf_invalid`）。本文は 4,096 バイトまで（超えたら 413 `upload_body_limit`、JSON でなければ 422 `invalid_request_parameters`）。`verify` の答えに `session` がある時に Cookie を書き（`verify` は、研究室から外れた人に、`session` なしの 200 を返す）、`logout` で消す。`me` は Cookie に触らない（別のタブのログインと行き違うと、新しい Cookie を、前の人の値で上書きするか、消すため。Cookie の期限は、ブラウザーが許す最長の 400 日にし、使わなくなって 90 日で終わらせるのは中継サービス。終わったログイン状態の Cookie は、残っていても何も開けない）。`verify` が成功した時、そのブラウザーに前のログイン状態があれば、中継サービスの `logout` で終わらせる（答えを返した後に続ける。前の Cookie は上書きされ、後から終わらせる人がいなくなるため。終わらせられなくても、新しいログインは成功する）。中継サービスが答えない時は、Cookie を消さずに 503 `busy_try_again` を返す。中継サービスへ渡す IP アドレスは `cf-connecting-ip`。
+- **身元の書類**は、Cookie の値ごとにメモリーに置き、切れる 60 秒前まで使う。500 件を超えたら古いものから捨てる。`logout` と、`me` の 401 でも捨て、その時に取りに行っている分も残さない。Workers は入口を同時にいくつも動かすので、ほかの入口には最長 4 分残る。中継サービスの答えが `session_required` なら 401、それ以外の失敗は 503 `busy_try_again`。
 - **ID トークン**は、鍵で署名した JWT を `https://oauth2.googleapis.com/token` で 1 時間のトークンに替え、切れる 5 分前まで使う。同時に何件来ても、替えるのは 1 回にする。`API_ORIGIN` が `http://127.0.0.1:<番号>` か `http://localhost:<番号>` の時だけ、トークンを付けない（手元と CI の試験のため）。
+- **同時の依頼**：トークン、書類、`/v1/ready` の答えは、最初の依頼が取りに行き、ほかの依頼は一緒に待つ。画面を閉じて依頼が切れると、その依頼が始めた通信も消え、待っている依頼が終わらなくなる（手元の `workerd` で確かめた）。取りに行く処理は `waitUntil` に渡して続けさせ、待つのは 30 秒までにする。
 - **応答**：`Set-Cookie`、`Server`、`Via`、`Alt-Svc`、`X-Cloud-Trace-Context` を消す。`Cache-Control` に `no-store` か `private` がなければ `no-store` にする。`fetch` には `cache: "no-store"` を付ける。
 - **失敗**：API の断りは JSON なので、そのまま返す。JSON でない 401 と 403 は Cloud Run の断りなので、トークンを捨て、本文のない依頼だけを 1 回やり直し、だめなら 503 `busy_try_again`。JSON でない 429 と 5xx、つながらない時も 503 `busy_try_again`。
-- **鍵が使えない時**：`GOOGLE_SERVICE_ACCOUNT_KEY` が空か `{}` なら、API に何も送らず、`/v1/auth/web/*` を除くすべての `/v1/*` が 503 `busy_try_again` になる。ログインと画面のファイルは動く。事故の時に、[手順書](runbooks.md)がこれを使って入口を閉じる。
+- **鍵が使えない時**：`GOOGLE_SERVICE_ACCOUNT_KEY` が空か `{}` なら、API に何も送らず、ログインの窓口を除くすべての `/v1/*` が 503 `busy_try_again` になる（`API_ORIGIN` が `https://` の住所でない時も同じ）。ログインと画面のファイルは動く。事故の時に、[手順書](runbooks.md)がこれを使って入口を閉じる。
 - 依頼の本文、Cookie、書類、トークンを記録に書かない。入口の記録は W22 で足す。
 
 **手順**
@@ -147,12 +149,13 @@ enabled = false
 3. 手元で、W02 の `out/`、中継サービス、代わりの API と一緒に `wrangler dev` で動かす（中継サービスの設定も `-c` で渡すと、Service Binding がつながる）。
 
 **試験** `services/app-worker/src/index.test.ts`（代わりの `fetch` と中継サービスを渡す）
-- 41 件の依頼で、トークンの交換と身元の確認が 1 回ずつ。期限の前にだけ取り直す。
+- 同時の 41 件の依頼で、トークンの交換と身元の確認が 1 回ずつ。期限の前にだけ取り直す。取りに行った依頼が切れても、ほかの依頼は終わる。
 - TN-04：2 人が同じ住所を交互に開いても、書類が入れ替わらない。API が `public` と答えても `no-store` になる。
 - Cloud Run の断りは 1 回だけやり直す。API の 404 はそのまま返る。Cookie がなければ、API にも中継サービスにも届かない。
 - 鍵が `{}`、空、JSON でない時は、`/v1/ready` を含む API の道が 503 になり、外への通信が 0 回。ログインの窓口は答える。
 - 台の窓口では `Authorization: Bearer v1.…` が API に届き、`/v1/workspaces` では届かない。
-- 中継サービスの失敗では、ログアウトしない。`/v1/ready` は 10 秒に 1 回だけ API に届く。振り分けの表の全部の行。
+- 中継サービスの失敗では、ログアウトしない。中継サービスの答えごとに、Cookie を書く、消す、触らないのどれか。ログアウトの後に、前の書類を使わない。`/v1/ready` は 10 秒に 1 回だけ API に届く。振り分けの表の全部の行。
+- 中継サービスの本物の `WebSessions` につなぎ、コードの送信からログアウトまでを通す。
 - TN-12：検証環境で、API の住所をトークンなしで呼ぶ（W20-1 の `cloud_check.py closed`）。
 - コマンド：`pnpm --filter @cytellect/app-worker check`、`pnpm --filter @cytellect/app-worker test`
 
@@ -321,7 +324,7 @@ END;
 - コードは 6 桁、10 分、5 回まで、送り直しは 60 秒後。回数の制限は PC 版と同じ `RATE` を使い、IP アドレスは入口が渡した値で数える。
 - Web を使えるのは、研究室に入っていて、`users.state` が `revoked` でない人。PC 版のクラウド機能の許可（`state = 'allowed'`）とは分ける。Web の申請は、日時を `web_requested_at`、研究室の名前を `web_requested_lab` に、初めての時だけ書く（メールアドレスは誰でも入力できるので、後の入力で書き換えない）。オーナーへのメールは 1 回送り、その中の承認のリンクの期限（7 日）が切れた後の申請で、もう一度送る。`RATE.ownerNotices` の回数を使い切ったか、メールを送れなかった時は、その人の次の申請で送り直す（`web_notified_at`）。許可の取り消し（`revoke`）は、その人の Web のログイン状態も終わらせる。許可し直した時に、前のログインが生き返らないようにするため。
 - ログイン状態は、`last_used_at` から 1 時間たった時だけ延ばす。D1 への書き込みを減らすため（いまの `AUTH.deviceTouch` と同じ）。
-- `IDENTITY_SIGNING_KEY` は Ed25519 の秘密鍵の JWK（`kid` を含む）、`WEB_ENVIRONMENT` は `staging` か `production`。`WEB_ENVIRONMENT` がなければ、`code`、`verify`、`me` も 503 `account_cloud_unavailable` を返す（401 にすると、入口が Cookie を消してしまう）。鍵がなければ、書類を出さない。鍵は `node services/proposal-worker/scripts/identity-key.mjs --kid <名前> --out <checkout の外のフォルダー>` で作る。フォルダーに 2 つのファイルを書く。`identity-private.json` は `IDENTITY_SIGNING_KEY` の値で、所有者だけが読める権限（0600）にする。`identity-public.json` は `CYTELLECT_IDENTITY_KEYS` の値。Git の checkout の中のフォルダー（別の worktree や複製も）を断り、同じ名前のファイルがあれば上書きせずに止まる。値は画面に出さない。
+- `IDENTITY_SIGNING_KEY` は Ed25519 の秘密鍵の JWK（`kid` を含む）、`WEB_ENVIRONMENT` は `staging` か `production`。`WEB_ENVIRONMENT` がなければ、`code`、`verify`、`me` も 503 `account_cloud_unavailable` を返す（401 は「ログインが終わった」という意味で、画面がログインへ移ってしまう）。鍵がなければ、書類を出さない。鍵は `node services/proposal-worker/scripts/identity-key.mjs --kid <名前> --out <checkout の外のフォルダー>` で作る。フォルダーに 2 つのファイルを書く。`identity-private.json` は `IDENTITY_SIGNING_KEY` の値で、所有者だけが読める権限（0600）にする。`identity-public.json` は `CYTELLECT_IDENTITY_KEYS` の値。Git の checkout の中のフォルダー（別の worktree や複製も）を断り、同じ名前のファイルがあれば上書きせずに止まる。値は画面に出さない。
 - `relay/worker.ts` は、`export { default } from "./index"` と `export { WebSessions } from "./web-entrypoint"` だけを書き、設定の `main` はこのファイルにする。`index.ts` は数も `export` していて、`main` にすると `wrangler dev` が起動しないため（いまの `main` でも起動しない。手元で確かめた）。
 
 **手順** 1. 移行のファイルと試験を足す。2. `auth-store.ts`、`cloud.ts` の `export`、`identity.ts`、`web-sessions.ts` を作る。3. 入口のクラスと `worker.ts` を作り、W03-1 の Worker と手元でつなぐ。4. 文書を直す。D1 への適用は、コードを置く前に行う（足すだけなので、前の版も動く）。
@@ -571,7 +574,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 - WCAG 2.2 の AA：段が変わったら、欄か見出しへフォーカスを移す。欄は `autocomplete="email"`、`one-time-code`、`organization`。貼り付けられる。失敗は、欄のすぐ下に `role="alert"` で出し、欄に `aria-invalid` を付ける。キーボードだけで操作でき、押す所の高さは 44 px 以上。幅 320 px でも横に動かさずに読める。
 - アカウントの画面：見出し「アカウント」。項目は「メールアドレス」「研究室」「役割」（`owner` は代表、`admin` は管理、`member` はメンバー）。検証環境では「環境：検証」「使える画像：登録済みの公開画像」を足す。見出し「AI への送信」の下に、いまの `AI_SCOPE` と `DISCUSSION_SCOPE`、選択「代表的な視野の縮小画像も送信（チャンネルごと、512 px 以下）」（いまの設定と同じ保存先）。ボタン「ログアウト」。
 - ログインの後の行き先 `next` は、この住所の道だけを受ける（`/` で始まり、`//` と `/\` で始まらず、空白を含まない）。`/login` で始まる値と、ほかの値は `/` にする。
-- 画面を開くたびに `me` を 1 回読む。Cookie の期限が延びるのは、この応答だけのため。
+- 画面を開くたびに `me` を 1 回読む。ログイン状態の期限（最後に使ってから 90 日）は中継サービスが延ばし、Cookie は書き直さない。
 - W09-2 が残した文を、`cloud` の時だけ替える：
   - `web/lib/workspace/api-adapter.ts` の `waitJob` の「作業の保存期限を確認してください」（Web サービスに保存期限はない）：「処理が見つかりません。画面を再読み込みしてください。」
   - AI へ送り直す時の「課金される場合があります」（`web/lib/api.ts` の 3 つ、`DiscussionPanel.tsx`、`ConnectedWorkspace.tsx` の「AIへの再送の確認」）：研究者に請求は届かないので、「今月の枠を使う場合があります」

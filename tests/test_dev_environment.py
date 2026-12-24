@@ -429,6 +429,10 @@ def test_related_checks_are_lint_types_related_tests_contracts_and_documents():
         ("pnpm", "--filter", "@cytellect/proposal-worker", "exec", "vitest", "related", "--run", "--passWithNoTests",
          "src/access.ts"),
         dev.WORKER_CHECK, *dev.DOC_CHECKS]
+    assert dev.related_commands(["services/app-worker/src/route.ts"], frozenset({"web"}), []) == [
+        ("pnpm", "--filter", "@cytellect/app-worker", "exec", "vitest", "related", "--run", "--passWithNoTests",
+         "src/route.ts"),
+        dev.ENTRY_CHECK, *dev.DOC_CHECKS]
     assert dev.related_commands(["docs/methods.md"], frozenset(), []) == list(dev.DOC_CHECKS)
 
 
