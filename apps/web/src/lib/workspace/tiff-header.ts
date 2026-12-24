@@ -21,16 +21,13 @@ const MAX_SIDE = 4096, THUMBNAIL_SIDE = 256;
 // What the header of one file may make this reader do: directories to read, bytes of one text and of all values together.
 // A file beyond these limits is not judged here.
 const MAX_PAGES = 10_000, MAX_TEXT = 2 * 1024 * 1024, MAX_VALUES = 16 * 1024 * 1024;
-/** An image can have this many smaller copies of itself at most, each half as wide or less; more are images of their own. */
-const MAX_LEVELS = 40;
 
 /** Registration refuses the file, with this reason code. */
 class Refused extends Error {}
-/** A page that names no bits or no format for its samples. Where the library goes through the pages, it takes one for their end. */
-class NoSamples extends Refused {}
 /** This reader cannot tell what registration would say of the file, because of what is named. */
 class NotJudged extends Error {}
 const refuse = (code = IMAGE): never => {throw new Refused(code);};
+const notJudged = (what: string): never => {throw new NotJudged(what);};
 
 const product = (values: readonly number[]) => values.reduce((all, value) => all * value, 1);
 /** Python's `str.strip()`: other characters than JavaScript's `trim()`. */
@@ -58,10 +55,10 @@ interface Tag {type: number; count: number; at: number}
 /** One directory of the file: one image, as the library reads its tags. A number it cannot use is NaN. */
 interface Page {
   offset: number; nested: boolean; tags: Map<number, Tag>; texts: Tag[]; nestedAt: number[]; reduced: boolean;
-  width: number; height: number; depth: number; samples: number; bits: number; type: string; compression: number;
+  width: number; height: number; samples: number; bits: number; type: string; compression: number;
   photometric: number; planar: number; predictor: number; fillOrder: number;
-  /** Rows per strip (0 for tiles) and depth, length and width of a tile. */
-  rows: number; tile: [number, number, number];
+  /** Rows per strip (0 for tiles) and length and width of a tile. */
+  rows: number; tile: [number, number];
   shape: number[]; axes: string;
   /** Pages with the same key are stored in the same way; the library joins them into one image. */
   key: string;
@@ -75,7 +72,6 @@ class Tiff {
   /** Where the directories known so far begin. The chain is followed only as far as it is asked for. */
   private offsets: number[] = [];
   private ended = false;
-  private leadsBack = false;
   private pages = new Map<number, Page>();
   private directories = 0;
   private valueBytes = 0;
@@ -128,7 +124,6 @@ class Tiff {
 
   /** The numbers of a tag, or the first `most` of them (below 0: all but the last ones, as a slice in Python). */
   async numbers(tag: Tag, most = Infinity): Promise<number[]> {
-    if (Number.isNaN(most)) refuse();
     const count = Math.max(0, Math.min(tag.count, most < 0 ? tag.count + most : most)), size = TYPE_BYTES[tag.type], {little} = this;
     if (NOT_WHOLE.includes(tag.type)) throw new NotJudged("a tag's value");
     const view = await this.value(tag, count);
@@ -147,10 +142,10 @@ class Tiff {
     });
   }
 
-  /** The number of a tag that holds one; NaN when it holds several or none. */
+  /** The number of a tag that holds one. */
   private async number(tag: Tag): Promise<number> {
-    if (tag.type === 1 || tag.type === 7) throw new NotJudged("a number stored as bytes");
-    return tag.count === 1 ? (await this.numbers(tag))[0] : NaN;
+    if (tag.count !== 1 || tag.type === 1 || tag.type === 7) throw new NotJudged("a tag's value");
+    return (await this.numbers(tag))[0];
   }
 
   /** The text of a tag, or "" when it is missing or not text. */
@@ -178,27 +173,12 @@ class Tiff {
     return known;
   }
 
-  /** The same where the library looks for pages of a kind: also null for a page it takes for the end. */
-  async lookAt(index: number): Promise<Page | null> {
-    try {return await this.page(index);} catch (error) {
-      if (error instanceof NoSamples) return null;
-      throw error;
-    }
-  }
-
   /** Whether there is a page at an index, without reading it. */
   async has(index: number): Promise<boolean> {await this.follow(index);return index < this.offsets.length;}
 
   async count(): Promise<number> {await this.follow(-1);return this.offsets.length;}
 
-  /** The number of pages, all of which are read next. The library fails when it finds only now that the chain leads back. */
-  async countToRead(): Promise<number> {
-    const known = this.ended, count = await this.count();
-    return this.leadsBack && !known ? refuse() : count;
-  }
-
-  /** Follows the chain until `index` is known (-1: to its end). Where it returns to an earlier page, the first 100 pages
-   * decide as they do in the library, which then keeps the pages up to that one. A longer chain that returns is refused. */
+  /** Follows the chain until `index` is known (-1: to its end). */
   private async follow(index: number): Promise<void> {
     const head = this.big ? 8 : 2, step = this.big ? 20 : 12;
     while (!this.ended && (index < 0 || index >= this.offsets.length)) {
@@ -209,11 +189,8 @@ class Tiff {
       const size = this.big ? 8 : 4, at = Math.min(offset + head + count * step, this.file.size - size);
       const next = at < offset + head ? 0 : this.word(await this.read(at, size), 0);
       if (!next || next >= this.file.size) {this.ended = true;return;}
+      if (this.offsets.includes(next)) throw new NotJudged("pages that lead back");
       this.offsets.push(next);
-      if (this.offsets.length === 100 && index < 0) {
-        const back = this.offsets.indexOf(next);
-        if (back < 99) {this.offsets.length = back + 1;this.ended = this.leadsBack = true;}
-      } else if (this.offsets.length > 100 && this.offsets.indexOf(next) < this.offsets.length - 1) refuse();
       if (this.offsets.length > MAX_PAGES) throw new NotJudged("many pages");
     }
   }
@@ -263,9 +240,9 @@ class Tiff {
     const {tags, texts} = await this.table(offset);
     const one = async (code: number, missing: number) => tags.has(code) ? this.number(tags.get(code)!) : missing;
     const page: Page = {offset, nested, tags, texts, nestedAt: tags.has(330) ? await this.numbers(tags.get(330)!) : [], reduced: false,
-      width: await one(256, 0), height: await one(257, 0), depth: await one(32997, 1), samples: await one(277, 1), bits: 1, type: "",
+      width: await one(256, 0), height: await one(257, 0), samples: await one(277, 1), bits: 1, type: "",
       compression: await one(259, 1), photometric: await one(262, 0), planar: await one(284, 1), predictor: await one(317, 1),
-      fillOrder: await one(266, 1), rows: 0, tile: [await one(32998, 1), await one(323, 0), await one(322, 0)], shape: [], axes: "", key: ""};
+      fillOrder: await one(266, 1), rows: 0, tile: [await one(323, 0), await one(322, 0)], shape: [], axes: "", key: ""};
     // The library keeps a directory without tags, and one with only a signature of its origin, as a page without an image.
     if (!tags.size || tags.size === 1 && tags.has(52545)) return page;
     const subfile = await one(254, 0) || 0, older = await one(255, 0);
@@ -281,45 +258,35 @@ class Tiff {
       if (!tags.has(262) || page.photometric === 2) page.photometric = 6;
       if (!tags.has(277) && [0, 1, 2, 6].includes(page.photometric)) page.samples = 3;
     }
-    if (page.depth !== 1 && await this.text(tags.get(305)) === "ISS Vista") page.depth = 1;
-    if (Number.isNaN(page.samples)) refuse();
-    /** A value given once, or once per sample: the one they share, or null when they differ. */
+    if (tags.has(32997)) throw new NotJudged("a volume");
+    /** A value given once, or once per sample. */
     const shared = async (code: number, missing: number) => {
       const tag = tags.get(code);
       if (!tag || tag.count === 1) return one(code, missing);
       const values = await this.numbers(tag, page.samples);
-      if (!values.length) throw new NoSamples(IMAGE);
-      return values.every(value => value === values[0]) ? values[0] : null;
+      return values.length && values.every(value => value === values[0]) ? values[0] : notJudged("unequal samples");
     };
-    const bits = await shared(258, page.compression === 6 ? 8 : 1), format = await shared(339, 1) ?? refuse();
-    page.bits = bits ?? NaN;
-    page.type = bits === null ? await this.packedRgb(tags.get(258)!, format) : sampleType(format, bits);
+    const format = await shared(339, 1);
+    page.bits = await shared(258, page.compression === 6 ? 8 : 1);
+    page.type = sampleType(format, page.bits);
     const rows = tags.get(278);
     if (tags.has(322)) page.rows = 0;
     else if (!tags.has(257)) page.rows = await one(278, 2 ** 32 - 1);
-    else if (Number.isNaN(page.rows = Math.min(rows && rows.count <= 1 ? await one(278, 0) : page.height, page.height))) refuse();
-    const {width, height, depth, samples, planar} = page, color = page.photometric === 2 || samples > 1;
-    const plane = depth === 1 ? [height, width] : [depth, height, width], axes = depth === 1 ? "YX" : "ZYX";
-    page.shape = !color ? plane : planar === 1 ? [...plane, samples] : [samples, ...plane];
-    page.axes = !color ? axes : planar === 1 ? `${axes}S` : `S${axes}`;
-    // Without the sizes of the strips it works out one size for all, which takes numbers.
-    if (![325, 279, 514].some(code => tags.get(code)?.count) && Number.isNaN(product(page.shape) * page.bits)) refuse();
+    else page.rows = Math.min(rows && rows.count <= 1 ? await one(278, 0) : page.height, page.height);
+    const {width, height, samples, planar} = page, color = page.photometric === 2 || samples > 1;
+    page.shape = !color ? [height, width] : planar === 1 ? [height, width, samples] : [samples, height, width];
+    page.axes = !color ? "YX" : planar === 1 ? "YXS" : "SYX";
     const extra = tags.has(338) ? await this.numbers(tags.get(338)!) : [];
-    page.key = JSON.stringify([color && planar !== 1 ? samples : 1, depth, height, width, color && planar === 1 ? samples : 1, page.rows,
+    page.key = JSON.stringify([color && planar !== 1 ? samples : 1, height, width, color && planar === 1 ? samples : 1, page.rows,
       page.tile, format, page.bits, page.fillOrder, page.predictor, page.compression, extra, page.photometric]);
     return page;
-  }
-
-  /** Red, green and blue in 5, 6 and 5 bits are the only samples of unequal size the library unpacks. */
-  private async packedRgb(tag: Tag, format: number): Promise<string> {
-    return format === 1 && String(await this.numbers(tag, 3)) === "5,6,5" ? "uint8" : "";
   }
 
   /** Where the strips or tiles of a page lie. Numbers beyond those the image needs are left out. */
   async pieces(page: Page): Promise<{offsets: number[]; counts: number[]}> {
     if (page.pieces) return page.pieces;
     const {tags, height, rows} = page, first = (codes: number[]) => tags.get(codes.find(code => tags.has(code)) ?? -1);
-    const most = height && rows ? Math.ceil(height / rows) * page.depth * (page.planar === 2 ? page.samples : 1) : Infinity;
+    const most = height && rows ? Math.ceil(height / rows) * (page.planar === 2 ? page.samples : 1) : Infinity;
     const offsets = first([324, 273, 513]), counts = first([325, 279, 514]), all = product(page.shape) * Math.floor(page.bits / 8);
     return page.pieces = {offsets: offsets ? await this.numbers(offsets, most) : [],
       counts: counts?.count ? await this.numbers(counts, most) : [all].slice(0, most)};
@@ -335,13 +302,12 @@ class Tiff {
 
   /** Whether the pixels stand one after another from the first offset. The library then ignores the size of each strip. */
   async inOnePiece(page: Page): Promise<boolean> {
-    const {tags, height, tile: [depth, length, width]} = page;
+    const {tags, height, tile: [length, width]} = page;
     if (page.compression !== 1 || ![8, 16, 32, 64].includes(page.bits)) return false;
     if (tags.has(322)) {
       if (page.width !== width) return false;
       if (!length) refuse();
       if (height % length || width % 16 || length % 16) return false;
-      if (tags.has(32997) && tags.has(32998) && (height !== length || page.depth % depth)) return false;
     }
     const {offsets, counts} = await this.pieces(page);
     if (offsets.length < 2 || tags.has(33628)) return offsets.length > 0;
@@ -377,36 +343,29 @@ const sampleBytes = (type: string) => type === "bool" ? 1 : Number(/\d+$/.exec(t
 
 /** Pages that are one image of one or more dimensions (`I`, `Q`: pages in a row whose meaning the file does not say). Of a
  * stack only the first page is kept: registration takes no stack but the channels of an OME file. */
-interface Series {pages: Page[]; shape: number[]; axes: string; levels: Series[]}
-const series = (pages: Page[], shape: number[], axes: string): Series =>
-  Number.isNaN(product(pages[0].shape)) ? refuse() : {pages, shape, axes, levels: []};
+interface Series {pages: Page[]; shape: number[]; axes: string}
+const series = (pages: Page[], shape: number[], axes: string): Series => ({pages, shape, axes});
 
-/** The images of the file. The first format that knows the file decides, in the library's order. */
-async function imagesOf(tiff: Tiff, ome: OmePlanes | null): Promise<Series[]> {
+/** The image of the file. The first format that knows the file decides, in the library's order. */
+async function imageOf(tiff: Tiff, ome: OmePlanes | null): Promise<Series> {
   const first = (await tiff.page(0))!, {tags} = first;
   const texts = [await tiff.text(first.texts[0]), await tiff.text(first.texts[1])];
-  if (texts.some(isShaped)) {
-    const found = await shapedImages(tiff);
-    return found ? joinLevels(found, true) : groupedImages(tiff, first);
-  }
+  const shaped = texts.find(isShaped);
+  if (shaped) return shapedImage(tiff, first, shaped);
   if (tags.has(34412) || tags.has(51123) && await isMicroManagerStack(tiff)) throw new NotJudged("a maker's format");
-  if (ome?.ownPages) return [await omeImage(tiff, ome, first)];
+  if (ome) return omeImage(tiff, ome, first);
   const imagej = texts.find(text => /^(?:ImageJ|SCIFIO)=/.test(text));
-  if (imagej) {
-    const found = await imagejImage(tiff, first, imagej);
-    return found ? [squeezed(found)] : groupedImages(tiff, first);
-  }
-  if (ome) return groupedImages(tiff, first);
+  if (imagej) return squeezed(await imagejImage(tiff, first, imagej));
   if (await isMakersOwn(tiff, first, texts[0])) throw new NotJudged("a maker's format");
   // MetaMorph: planes are counted by its own tag, not by pages. A stack is left to registration.
   if (tags.has(33628)) {
     if ((tags.get(33629)?.count ?? 1) !== 1) throw new NotJudged("a MetaMorph stack");
-    return [squeezed(series([first], [1, ...first.shape], `I${first.axes}`))];
+    return squeezed(series([first], first.shape, first.axes));
   }
   if (tags.has(33560) || tags.has(33471)) return olympusImage(tiff, first);
   // MD Gel, whose tag can also stand in the second page.
-  if ([first, await tiff.lookAt(1)].some(page => page?.tags.has(33445) && !page.tags.has(37701))) throw new NotJudged("a maker's format");
-  return plainImages(tiff, first);
+  if ([first, await tiff.page(1)].some(page => page?.tags.has(33445) && !page.tags.has(37701))) throw new NotJudged("a maker's format");
+  return plainImage(tiff, first);
 }
 
 /** Dimensions of length 1 are dropped, except X and Y. */
@@ -415,155 +374,35 @@ function squeezed(image: Series): Series {
   return {...image, shape: image.shape.filter((_, index) => kept[index]), axes: [...image.axes].filter((_, index) => kept[index]).join("")};
 }
 
-/** Files without a format of their own. A look at three pages decides whether all of them are taken for one stack. */
-async function plainImages(tiff: Tiff, first: Page): Promise<Series[]> {
-  if (first.nestedAt.length) return groupedImages(tiff, first);
-  let known = 1;
-  for (const index of [1, 7, -1]) {
-    const page = await tiff.lookAt(index);
-    if (!page && index === 1) break;
-    if (page?.key !== first.key) return groupedImages(tiff, first);
-    known = 2;
+/** Files without a format of their own. Pages stored in the same way are one stack. Other pages, such as smaller copies of
+ * the image, are left to registration. */
+async function plainImage(tiff: Tiff, first: Page): Promise<Series> {
+  const count = await tiff.count(), strips = ({tags}: Page) => (tags.get(324) ?? tags.get(273))?.count;
+  for (let index = 0; index < count; index++) {
+    const page = await tiff.page(index).catch(error => {throw error instanceof Refused ? new NotJudged("a broken page") : error;});
+    if (page!.key !== first.key || page!.nestedAt.length || strips(page!) !== strips(first)) throw new NotJudged("pages of different kinds");
   }
-  const count = await tiff.count();
-  if (count === 1) return [squeezed(series([first], first.shape, first.axes))];
-  for (let index = known; index < count; index++) await tiff.frame(index, first);
-  return [squeezed(series([first], [count, ...first.shape], `I${first.axes}`))];
-}
-
-/** Equal pages are one image, others are images of their own. */
-async function groupedImages(tiff: Tiff, first: Page): Promise<Series[]> {
-  const groups = new Map<string, Page[]>(), seen = new Set<number>();
-  const add = (page: Page) => {
-    if (!page.shape.length || seen.has(page.offset)) return;
-    seen.add(page.offset);
-    const group = groups.get(page.key);
-    if (group) group.push(page); else groups.set(page.key, [page]);
-    if (groups.size > MAX_LEVELS) refuse();
-  };
-  for (let index = 0; ; index++) {
-    const page = await tiff.lookAt(index);
-    if (!page) break;
-    add(page);
-    for (const offset of page.nestedAt) {
-      if (offset < 8) continue;
-      try {add(await tiff.directory(offset, true));} catch (error) {if (!(error instanceof Refused)) throw error;}
-    }
-  }
-  const images = [...groups.values()].map(pages => {
-    const colors = pages[0].axes.includes("S");
-    return series(pages, [pages.length, ...pages[0].shape, ...(colors ? [] : [1])], `I${pages[0].axes}${colors ? "" : "S"}`);
-  });
-  return (first.tags.has(285) && first.tags.has(37701) ? images : joinLevels(images, false)).map(squeezed);
-}
-
-/** Smaller copies of an image (each a half, a third or a quarter of the one before) are its levels, not images. */
-function joinLevels(images: Series[], reducedOnly: boolean): Series[] {
-  if (images.length > MAX_LEVELS) refuse();
-  const left = [...images];
-  for (let index = 0; index < left.length; index++) {
-    const image = left[index];
-    if (image.pages[0].nested) continue;
-    let factor = 0;
-    for (let other = index + 1; other < left.length;) {
-      const candidate = left[other], last = image.levels.at(-1) ?? image, factors = factor ? [factor] : [2, 3, 4];
-      const found = reducedOnly && !candidate.pages[0].reduced ? undefined : factors.find(value => oneLevelBelow(last, candidate, value));
-      if (found) {factor = found;image.levels.push(candidate);left.splice(other, 1);} else other++;
-    }
-  }
-  return left;
-}
-function oneLevelBelow(above: Series, below: Series, factor: number): boolean {
-  if (above.axes !== below.axes || above.pages[0].type !== below.pages[0].type) return false;
-  const at = (length: number, level: number) => [Math.floor(length / factor ** level), Math.ceil(length / factor ** level)];
-  let level = -1;
-  for (const [index, axis] of [...above.axes].entries()) {
-    const from = above.shape[index], to = below.shape[index];
-    if (!"XYZ".includes(axis)) {if (from !== to) return false;continue;}
-    if (level < 0) level = [0, 1].find(value => factor ** value <= from && at(from, value).includes(to)) ?? -1;
-    if (level < 0 || factor ** level > from || !at(from, level).includes(to)) return false;
-  }
-  return level === 1;
+  return squeezed(series([first], count > 1 ? [count, ...first.shape] : first.shape, count > 1 ? `I${first.axes}` : first.axes));
 }
 
 /** JSON as Python writes it: a value that is missing can stand there as NaN, which JSON does not know. */
 const pythonJson = (text: string) => JSON.parse(text.replace(/([[:,]\s*)(?:NaN|-?Infinity)(?=\s*[\]},])/g, "$1null"));
 const isShaped = (text: string) => !text.includes('"mibi.') && (text.startsWith("{") && text.includes('"shape":') || text.startsWith("shape="));
-/** Files written by tifffile itself (also by scikit-image) name their dimensions in the description. Null: they do not add up. */
-async function shapedImages(tiff: Tiff): Promise<Series[] | null> {
-  const images: Series[] = [], total = await tiff.count();
-  for (let index = 0; index < total;) {
-    const first = (await tiff.page(index))!, text = [await tiff.text(first.texts[0]), await tiff.text(first.texts[1])].find(isShaped);
-    if (text === undefined) return null;
-    let described: {shape?: unknown; axes?: unknown; truncated?: unknown};
-    try {described = text.startsWith("shape=") ? {shape: text.slice(7, -1).split(",").map(whole)} : pythonJson(text);} catch {return null;}
-    const {shape, axes} = described;
-    if (shape === undefined) refuse();
-    if (!Array.isArray(shape) || !shape.every(Number.isSafeInteger) || axes !== undefined && typeof axes !== "string"
-      || first.nestedAt.length) throw new NotJudged("a description");
-    const size = product(shape), one = product(first.shape);
-    if (size > 0 && !one || !first.shape.length) refuse();
-    if (size > 0 && size % one) return null;
-    let count = size > 0 ? size / one : 1, pages = 1;
-    if (count > 1 && count <= total - index) {
-      if (!first.type) refuse();
-      if (described.truncated) count = 1;
-      else if (first.offset + size * sampleBytes(first.type) >= await tiff.frame(index + 1, first) || !await tiff.asStored(first)) {
-        for (let next = index + 2; next < index + count; next++) await tiff.frame(next, first);
-        pages = count;
-      }
-    }
-    images.push(await shapedImage(tiff, first, pages, axes?.length === shape.length ? axes : null, shape));
-    index += count;
-  }
-  return images;
-}
-async function shapedImage(tiff: Tiff, page: Page, pages: number, axes: string | null, described: number[]): Promise<Series> {
-  const fits = describes(page.shape, described);
-  let shape = described, letters = axes ?? "";
-  if (!fits || axes === null) {
-    shape = pages > 1 ? [pages, ...page.shape] : page.shape;
-    letters = pages > 1 ? `Q${page.axes}` : page.axes;
-  }
-  const target = fits ? described : shape, size = product(shape), all = product(target);
-  if (all > size && all % size === 0 && await tiff.inOnePiece(page)) {letters = `Q${letters}`;shape = [all / size, ...shape];}
-  const renamed = axesFor(letters, shape, target);
-  return renamed === null ? series([page], shape, letters) : series([page], target, renamed);
-}
-/** Whether whole pages of one shape fill the described one. */
-function describes(page: number[], described: number[]): boolean {
-  const one = product(page), all = product(described);
-  if (!one || !all) return !one && !all;
-  if (all % one) return false;
-  const lengths = [...described].reverse();
-  let used = 0, wanted = 1, got = 1;
-  for (const length of [...page].reverse()) {
-    wanted *= length;
-    for (const next of lengths.slice(used)) {
-      used++;got *= next;
-      if (length === next || wanted === got) break;
-      if (next !== 1 && got !== wanted) return false;
-    }
-  }
-  return true;
-}
-/** The letters of `shape` carried over to `target`, `Q` where they do not say. */
-function axesFor(axes: string, shape: number[], target: number[]): string | null {
-  if (axes.length !== shape.length || product(shape) !== product(target)) return null;
-  const extra = Math.max(0, shape.length - target.length), found: string[] = [];
-  let index = shape.length - 1, wanted = 1, got = 1;
-  for (const length of [...target, ...Array<number>(extra).fill(1)].reverse()) {
-    wanted *= length;
-    while (index > 0 && shape[index] === 1 && length !== 1) index--;
-    // Below the first dimension the library's index goes on from the last one.
-    const at = index < 0 ? index + shape.length : index;
-    if (length === shape[at] && wanted === got * shape[at]) {got *= shape[at];found.push(axes[at]);index--;} else found.push("Q");
-  }
-  return found.slice(extra).reverse().join("");
+/** Files written by tifffile itself (also by scikit-image) name their dimensions in the description. Followed where the
+ * pages of the file fill the described shape one by one. */
+async function shapedImage(tiff: Tiff, first: Page, text: string): Promise<Series> {
+  let described: {shape?: unknown; axes?: unknown; truncated?: unknown} = {};
+  try {described = text.startsWith("shape=") ? {shape: text.slice(7, -1).split(",").map(whole)} : pythonJson(text);} catch {/* not judged */}
+  const {shape, axes} = described;
+  if (described.truncated || !Array.isArray(shape) || !shape.every(Number.isSafeInteger) || axes !== undefined && typeof axes !== "string") return notJudged("a description");
+  const lead = shape.slice(0, Math.max(0, shape.length - first.shape.length)), pages = product(lead);
+  if (String(shape.slice(lead.length)) !== String(first.shape) || first.nestedAt.length || pages !== await tiff.count()) throw new NotJudged("a description");
+  for (let index = 1; index < pages; index++) await tiff.frame(index, first);
+  return series([first], shape, axes?.length === shape.length ? axes : "Q".repeat(lead.length) + first.axes);
 }
 
-/** ImageJ and Fiji count channels, slices and frames in the description. Null: the counts do not fit the file. */
-async function imagejImage(tiff: Tiff, first: Page, text: string): Promise<Series | null> {
+/** ImageJ and Fiji count channels, slices and frames in the description. */
+async function imagejImage(tiff: Tiff, first: Page, text: string): Promise<Series> {
   const values = new Map<string, string>();
   for (const line of text.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/)) {
     const at = line.indexOf("=");
@@ -575,11 +414,11 @@ async function imagejImage(tiff: Tiff, first: Page, text: string): Promise<Serie
     if (/^(?:true|false)$/i.test(value)) return value.toLowerCase() === "true" ? 1 : 0;
     // Python takes these for numbers too.
     if (/^[+-]?(?:inf|nan)|\d_\d|e\+?\d{3}/i.test(value)) throw new NotJudged("an odd count");
-    return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) ? Number(value) : refuse();
+    return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) ? Number(value) : refuse();
   };
   const frames = count("frames"), slices = count("slices"), order = (values.get("order") ?? "czt").toLowerCase();
   let channels = count("channels"), images = count("images");
-  if (Math.min(images, frames, slices, channels) < 1) return null;
+  if (Math.min(images, frames, slices, channels) < 1) throw new NotJudged("a count of 0");
   const planes = first.planar === 1 ? 1 : first.axes.includes("S") ? first.samples : 1, colors = first.axes.endsWith("S") ? first.samples : 1;
   if (channels === 1 || planes > 1 && planes === channels) images = frames * slices;
   else if (images === frames * slices && colors === channels) channels = 1;
@@ -587,10 +426,10 @@ async function imagejImage(tiff: Tiff, first: Page, text: string): Promise<Serie
   if (images === 1 && await tiff.has(1)) images = await tiff.count();
   const stored = await tiff.asStored(first), length = images * product(first.shape) * sampleBytes(first.type);
   const end = stored ? (await tiff.pieces(first)).offsets[0] + length : 0;
-  if (end > tiff.file.size) return null;
+  if (end > tiff.file.size) throw new NotJudged("counts that do not fit the file");
   // Of a stack stored in one piece ImageJ writes only the first directory.
   if (!stored || images > 1 && await tiff.has(1) && end > await tiff.frame(1, first)) {
-    for (let index = 1, pages = await tiff.countToRead(); index < pages; index++) await tiff.frame(index, first);
+    for (let index = 1, pages = await tiff.count(); index < pages; index++) await tiff.frame(index, first);
   }
   const sizes: Record<string, number> = {T: frames, Z: slices, C: channels};
   let axes = ({ctz: "ZTC", zct: "TCZ", ztc: "CTZ", tcz: "ZCT", tzc: "CZT"} as Record<string, string>)[order] ?? "TZC";
@@ -606,16 +445,15 @@ async function imagejImage(tiff: Tiff, first: Page, text: string): Promise<Serie
 }
 
 /** Olympus (cellSens, analySIS). An image with sizes of its own, or of several pages, is left to registration. */
-async function olympusImage(tiff: Tiff, first: Page): Promise<Series[]> {
+async function olympusImage(tiff: Tiff, first: Page): Promise<Series> {
   const sizes = /\[Dimension\]([^[]*)/.exec(await tiff.text(first.tags.get(33471)))?.[1] ?? "";
   if (await tiff.has(1) || [...sizes.matchAll(/=(.*)/g)].some(([, size]) => !(Number(size) <= 1))) throw new NotJudged("an Olympus stack");
-  return [squeezed(series([first], first.shape, first.axes))];
+  return squeezed(series([first], first.shape, first.axes));
 }
 
 /** Formats with rules of their own that this reader does not follow: stacks and slides of particular makers. */
 async function isMakersOwn(tiff: Tiff, first: Page, text: string): Promise<boolean> {
-  const {tags} = first, software = await tiff.text(tags.get(305)), tiled = first.tile[2] > 0;
-  if (Number.isNaN(first.tile[2])) refuse();
+  const {tags} = first, software = await tiff.text(tags.get(305)), tiled = first.tile[1] > 0;
   if (/^(?:SI\.|PerkinElmer-QPI|IndicaLabsImageWriter|Philips DP|ScanOutputManager)|Ventana/.test(software)) return true;
   if (/^(?:state\.|FLIMimage parameters)/.test(text) || text.slice(-256).includes("scanimage.SI")) return true;
   if (strip(text.slice(-10)).endsWith("</scn>")) return true;
@@ -633,11 +471,7 @@ async function isMicroManagerStack(tiff: Tiff): Promise<boolean> {
 
 // ---- OME-TIFF ------------------------------------------------------------------------------------------------------
 
-/** `ownPages`: false when the library takes the pages for another file's and groups them itself. `readable`: false when it
- * fails at something registration's own checks do not look at. */
-interface OmePlanes {
-  names: Array<string | null>; width: number; height: number; type: string; planes: number[]; ownPages: boolean; readable: boolean;
-}
+interface OmePlanes {names: Array<string | null>; width: number; height: number; type: string; planes: number[]}
 const isOme = (text: string) => strip(text.slice(-10)).endsWith("OME>");
 
 /** The document, or null when it is broken. */
@@ -651,24 +485,13 @@ function textOf(node: Element): string | null {
   const texts = nodes.slice(0, end < 0 ? nodes.length : end).filter(child => child.nodeType === 3 || child.nodeType === 4);
   return texts.map(child => child.nodeValue ?? "").join("") || null;
 }
-/** Names both parsers know, and refuse where they do not belong. */
-const RESERVED = ["http://www.w3.org/XML/1998/namespace", "http://www.w3.org/2000/xmlns/"];
-/** The same description for a stricter parser. Python's takes any name of a namespace; Chromium and Safari only take web
- * addresses, and would refuse a file that can be registered. */
-const forBrowsers = (xml: string): string => xml
-  .replace(/(\sxmlns(?::[^\s=]+)?\s*=\s*)(?:"([^"<&}]+)"|'([^'<&}]+)')/g, (written: string, start: string, double?: string, single?: string) => {
-    const name = double ?? single ?? "";
-    // A letter that no parser takes stays where it is.
-    return RESERVED.includes(name) || /[\0-\x08\x0b\f\x0e-\x1f\ufffe\uffff]/.test(name) ? written : `${start}"urn:${encodeURIComponent(name)}"`;
-  });
-
 /** The planes an OME description promises, checked as registration does before any pixel is read. */
 async function omePlanes(tiff: Tiff, text: string, most: number): Promise<OmePlanes> {
   // Registration refuses entities. A document type can declare them, so it is not handed to the browser's parser.
   if (text.includes("<!DOCTYPE")) throw new NotJudged("a document type");
   // Whether Python's parser takes another version than 1.0 changes with its own version.
   if (/^<\?xml\s+version\s*=\s*(["'])(?!1\.0\1)/.test(text)) throw new NotJudged("a version of XML");
-  const document = parsed(text) ?? parsed(forBrowsers(text)) ?? refuse(), root = document.documentElement;
+  const document = parsed(text) ?? notJudged("the description"), root = document.documentElement;
   const children = (node: Element, name: string) => Array.from(node.children).filter(child => child.localName === name);
   const uuid = root.getAttribute("UUID"), own = strip(uuid ?? "");
   for (const reference of Array.from(document.getElementsByTagNameNS("*", "UUID"))) {
@@ -684,15 +507,14 @@ async function omePlanes(tiff: Tiff, text: string, most: number): Promise<OmePla
   if (c < 1 || c > most || width < 1 || width > MAX_SIDE || height < 1 || height > MAX_SIDE) refuse();
   if (type !== "uint8" && type !== "uint16") {
     const page = (await tiff.page(0))!;
-    throw new BitDepth({pages: [page], shape: page.shape, axes: page.axes, levels: []}, true);
+    throw new BitDepth({pages: [page], shape: page.shape, axes: page.axes}, true);
   }
   if (!order.startsWith("XY") || order.length !== 5 || new Set(order).size !== 5 || !/^[XYZTC]+$/.test(order)) refuse();
   const channels = children(pixel, "Channel"), records = children(pixel, "TiffData"), pages = await tiff.count();
   if (channels.length !== c || channels.some(channel => whole(channel.getAttribute("SamplesPerPixel") ?? "1") !== 1)) refuse(NOT_GRAY);
   if (!records.length || pages !== c) refuse();
-  const planes = new Map<number, number>(), names = Array.from(root.children, child => child.localName);
-  // With this element in front of the image, the file is a part of another one.
-  let ownPages = !names.slice(0, names.indexOf("Image")).includes("BinaryOnly");
+  const planes = new Map<number, number>();
+  if (children(root, "BinaryOnly").length) throw new NotJudged("a part of another file");
   for (const record of records) {
     const number = (name: string, missing: number) => record.hasAttribute(name) ? whole(record.getAttribute(name)!) : missing;
     const first = number("FirstC", 0), ifd = number("IFD", 0), count = number("PlaneCount", record.hasAttribute("IFD") ? 1 : pages);
@@ -705,26 +527,25 @@ async function omePlanes(tiff: Tiff, text: string, most: number): Promise<OmePla
     }
     // The library compares the text as written: with other spaces it takes the pages for another file's.
     const [reference] = children(record, "UUID");
-    if (reference && textOf(reference) !== uuid) ownPages = false;
+    if (reference && textOf(reference) !== uuid) throw new NotJudged("a name with spaces");
   }
   if (planes.size !== c) refuse();
   // Annotations of this kind split a dimension into two.
   const annotations = Array.from(document.getElementsByTagNameNS("*", "StructuredAnnotations")).flatMap(node => Array.from(node.children));
   if (annotations.some(node => node.getAttribute("Namespace")?.endsWith("modulo"))) throw new NotJudged("modulo dimensions");
-  const [annotation] = children(images[0], "AnnotationRef"), readable = (!annotation || annotation.hasAttribute("ID"))
-    && children(pixel, "Plane").every(plane => !plane.hasAttribute("DeltaT") || isWhole(plane.getAttribute("TheT") ?? "0"));
+  const [annotation] = children(images[0], "AnnotationRef");
+  if (annotation && !annotation.hasAttribute("ID") || children(pixel, "Plane").some(plane => plane.hasAttribute("DeltaT") && !isWhole(plane.getAttribute("TheT") ?? "0"))) refuse();
   for (const index of planes.values()) {
     const page = (await tiff.page(index))!;
     if (page.axes !== "YX" || page.height !== height || page.width !== width || page.type !== type || page.samples !== 1) refuse();
     if (!await tiff.complete(page)) refuse();
   }
-  return {names: channels.map(channel => strip(channel.getAttribute("Name") ?? "") || null), width, height, type, ownPages, readable,
+  return {names: channels.map(channel => strip(channel.getAttribute("Name") ?? "") || null), width, height, type,
     planes: Array.from({length: c}, (_, index) => planes.get(index)!)};
 }
 
 /** The one image of an OME file whose planes were found: channels in the order of the description. */
 async function omeImage(tiff: Tiff, ome: OmePlanes, first: Page): Promise<Series> {
-  if (!ome.readable) refuse();
   const pages: Page[] = [];
   for (const index of ome.planes) {
     const page = (await tiff.page(index))!;
@@ -747,8 +568,7 @@ async function readImage(tiff: Tiff, rgb: boolean, channels: boolean): Promise<{
   const first = await tiff.page(0), text = first ? await tiff.text(first.texts[0]) : "", most = channels ? 4 : 3;
   if (!first || channels && !isOme(text)) refuse();
   const ome = isOme(text) ? await omePlanes(tiff, text, most) : null;
-  const images = await imagesOf(tiff, ome), [image] = images;
-  if (images.length !== 1) refuse();
+  const image = await imageOf(tiff, ome);
   const {pages, shape, axes} = image, layout = ome ? first! : pages[0], size = (axis: string) => axes.includes(axis) ? shape[axes.indexOf(axis)] : 1;
   if (layout.type !== "uint8" && layout.type !== "uint16") throw new BitDepth(image, ome !== null);
   if (axes.length !== shape.length || new Set(axes).size !== axes.length || shape.some(length => !(length >= 1))) refuse();
@@ -801,9 +621,8 @@ async function checkPixels(tiff: Tiff, page: Page, layout: Page, alone: boolean)
   }
   const formats = layout.tags.get(339);
   if (formats && new Set(await tiff.numbers(formats)).size > 1) refuse();
-  if (Number.isNaN(layout.bits)) throw new NotJudged("samples of unequal size");
-  const [tileDepth, tileHeight, tileWidth] = layout.tile, tiled = tileWidth > 0, rows = tiled ? tileHeight : layout.rows;
-  if (!(rows >= 1) || Number.isNaN(tileDepth)) refuse();
+  const [tileHeight, tileWidth] = layout.tile, tiled = tileWidth > 0, rows = tiled ? tileHeight : layout.rows;
+  if (!(rows >= 1)) refuse();
   const colors = layout.planar === 1 ? Math.max(samples, 1) : 1, down = Math.ceil(height / rows), across = tiled ? Math.ceil(width / tileWidth) : 1;
   const total = down * across * (layout.planar === 2 && samples > 1 ? samples : 1);
   // The library fills the pieces that are not in the file, but for a single one it needs a size.
@@ -819,12 +638,7 @@ async function checkPixels(tiff: Tiff, page: Page, layout: Page, alone: boolean)
       // A tile at the edge may hold only what is inside the image.
       const inside = tiled ? [Math.min(tileWidth, width - index % across * tileWidth), tileWidth] : [];
       if (held < wanted && !inside.some(columns => held === rowsHere * rowBytes(columns * colors))) refuse();
-    } else if (held < count) {
-      // Compressed data that runs past the end of the file is accepted when what is there is complete.
-      if (tiled || compression !== 5 && !DEFLATE.includes(compression)) throw new NotJudged("compressed data past the end");
-      const size = rowsHere * rowBytes(width * colors), open = await unpack(tiff, offset, held, compression, size, true);
-      if (open.length < size) refuse();
-    }
+    } else if (held < count) throw new NotJudged("compressed data past the end");
   }
 }
 
@@ -867,7 +681,7 @@ async function labelThumbnail(tiff: Tiff, page: Page): Promise<string | null> {
 async function thumbnail(tiff: Tiff, {page, layout, rgb}: Plane, label: boolean): Promise<string | null> {
   const {width, height, samples, compression, predictor, bits} = layout;
   if (![1, 5, ...DEFLATE].includes(compression) || ![1, 2].includes(predictor) || ![8, 16, 32].includes(bits)) return null;
-  if (layout.tile[2] > 0 || layout.fillOrder !== 1 || layout.tags.has(42113)) return null; // The last names a value for missing strips.
+  if (layout.tile[1] > 0 || layout.fillOrder !== 1 || layout.tags.has(42113)) return null; // The last names a value for missing strips.
   try {
     const {offsets, counts} = await tiff.pieces(page), contiguous = await tiff.inOnePiece(layout), {little} = tiff;
     // A strip with an address but no bytes: what stands behind it is read in another way than here.
@@ -927,27 +741,27 @@ async function pause(): Promise<void> {
   workUntil = performance.now() + 8;
 }
 
-/** At most `size` bytes of a compressed strip, however much it would unpack to. `complete`: also reads it to its end, to
- * see whether something is missing there. */
-async function unpack(tiff: Tiff, offset: number, count: number, compression: number, size: number, complete = false) {
+/** At most `size` bytes of a compressed strip, however much it would unpack to. */
+async function unpack(tiff: Tiff, offset: number, count: number, compression: number, size: number) {
   // Neither compression makes data more than half again as long, so what lies beyond is never needed.
-  const packed = tiff.file.slice(offset, offset + Math.min(count, size * 2 + 65536));
-  if (compression === 5) return unpackLzw(new Uint8Array(await packed.arrayBuffer()), size);
-  const out = new Uint8Array(size), reader = packed.stream().pipeThrough(new DecompressionStream("deflate")).getReader();
-  let written = 0;
+  const packed = new Uint8Array(await tiff.file.slice(offset, offset + Math.min(count, size * 2 + 65536)).arrayBuffer());
+  if (compression === 5) return unpackLzw(packed, size);
+  // In small pieces: a browser unpacks the whole of each one before its first byte can be read.
+  let from = 0, written = 0;
+  const pieces = new ReadableStream<Uint8Array<ArrayBuffer>>({pull(stream) {
+    if (from >= packed.length) {stream.close();return;}
+    stream.enqueue(packed.subarray(from, from + 4096));from += 4096;
+  }}, {highWaterMark: 0});
+  const out = new Uint8Array(size), reader = pieces.pipeThrough(new DecompressionStream("deflate")).getReader();
   try {
     for (;;) {
       const {done, value} = await reader.read();
       if (done) break;
       out.set(value.subarray(0, size - written), written);
       written = Math.min(size, written + value.length);
-      if (written === size && !complete) break;
+      if (written === size) break;
       await pause();
     }
-  } catch (error) {
-    // All of the strip came, and then something else: a broken end, or other data behind a complete one.
-    if (complete && written === size) throw new NotJudged("the end of compressed data");
-    if (!complete) throw error;
   } finally {void reader.cancel().catch(() => undefined);}
   return out.subarray(0, written);
 }

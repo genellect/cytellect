@@ -91,17 +91,25 @@ describe("the judgement of a chosen TIFF in the browser", () => {
     expect(await inspectInBrowser(new Blob([whole]), "native")).toMatchObject({role: "image", shape: [5, 6]});
   });
 
-  it("ends at pages that lead back to an earlier one", async () => {
+  it("ends at pages that lead back to an earlier one, and leaves them to registration", async () => {
     const small = () => gray(4, 4), other = () => gray(6, 5);
     const judged = async (pages: Page[]) => {
       const file = new Counted([tiff(pages)]), found = await inspectInBrowser(file, "native");
       expect(file.reads).toBeLessThan(1000);
       return found;
     };
-    expect(await judged([{...small(), next: 0}])).toMatchObject({role: "image", shape: [4, 4]});
-    expect(await judged([small(), {...other(), next: 0}])).toEqual(REFUSED);
-    expect(await judged([small(), {...other(), next: 1}])).toEqual(REFUSED);
-    expect(await judged([...Array.from({length: 149}, small), {...small(), next: 0}])).toEqual(REFUSED);
+    expect(await judged([{...small(), next: 0}])).toEqual(LEFT);
+    expect(await judged([small(), {...other(), next: 0}])).toEqual(LEFT);
+    expect(await judged([small(), {...other(), next: 1}])).toEqual(LEFT);
+    expect(await judged([...Array.from({length: 149}, small), {...small(), next: 0}])).toEqual(LEFT);
+  });
+
+  it("reads a long description in no more time than its length asks for", async () => {
+    // A number that ends in a letter only after a million digits.
+    const text = `ImageJ=1.54f\nimages=${"9".repeat(1 << 20)}x`, page = gray(4, 4, undefined, [270, 2, 0, 0, 0, 0, 0]);
+    const bytes = named(tiff([page]), 270, text.length, new TextEncoder().encode(text)), start = performance.now();
+    expect(await inspectInBrowser(new Blob([bytes]), "native")).toEqual(REFUSED);
+    expect(performance.now() - start).toBeLessThan(2000);
   });
 
   it("reads no more than there is, whatever numbers the header holds", async () => {
@@ -165,22 +173,28 @@ describe("the judgement of a chosen TIFF in the browser", () => {
     }
   });
 
-  it("unpacks no more of a strip than the image needs", async () => {
+  it("unpacks no more of a strip than the image needs, and hands it over in small pieces", async () => {
+    // Node.js unpacks a piece bit by bit. Chromium unpacks all of it first, up to a thousand times its size.
     const packed = new Uint8Array(deflateSync(new Uint8Array(64 << 20))), Unpack = DecompressionStream;
-    let unpacked = 0;
+    let unpacked = 0, largest = 0;
     vi.stubGlobal("DecompressionStream", class {
       constructor(format: CompressionFormat) {
         const real = new Unpack(format), counter = new TransformStream<Uint8Array, Uint8Array>({
           transform(chunk, next) {unpacked += chunk.length;next.enqueue(chunk);},
         });
+        const pieces = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+          transform(chunk, next) {largest = Math.max(largest, chunk.length);next.enqueue(chunk);},
+        });
         real.readable.pipeTo(counter.writable).catch(() => undefined);
-        return {writable: real.writable, readable: counter.readable};
+        pieces.readable.pipeTo(real.writable).catch(() => undefined);
+        return {writable: pieces.writable, readable: counter.readable};
       }
     });
     const found = await inspectInBrowser(new Blob([tiff([gray(64, 64, packed, [259, 3, 8])])]), "native");
     expect(found).toMatchObject({role: "image", shape: [64, 64], thumbnail_png: expect.any(String)});
     expect(unpacked).toBeGreaterThan(0);
-    expect(unpacked).toBeLessThan(4 << 20);
+    expect(unpacked).toBeLessThan(8 << 20);
+    expect(largest).toBeLessThanOrEqual(4096);
   });
 
   it("leaves the page time while it opens a large strip", async () => {
@@ -201,26 +215,25 @@ describe("the judgement of a chosen TIFF in the browser", () => {
     expect(turns).toBeGreaterThan(1);
   });
 
-  it("reads a description that the browser's own parser is too strict for", async () => {
+  it("refuses nothing because the browser's own parser is stricter than Python's", async () => {
     // Chromium and Safari refuse a namespace that is not an address. Python's parser takes it, and jsdom's too.
-    const {DOMParser} = new JSDOM("").window, asked: string[] = [];
+    const {DOMParser} = new JSDOM("").window;
     vi.stubGlobal("DOMParser", class {
       parseFromString(text: string, type: DOMParserSupportedType) {
-        asked.push(text);
-        return new DOMParser().parseFromString(/xmlns(?::\w+)?="[^"]* /.test(text) ? "<parsererror/>" : text, type);
+        return new DOMParser().parseFromString(/xmlns="[^"]* /.test(text) ? "<parsererror/>" : text, type);
       }
     });
-    const judged = (namespace: string, more = "") => {
-      const text = `<OME xmlns="${namespace}"><Image><Pixels DimensionOrder="XYCZT" Type="uint8" SizeX="3" SizeY="2" SizeC="1" SizeZ="1" SizeT="1">
+    const judged = (namespace: string, declaration = "", more = "") => {
+      const text = `${declaration}<OME xmlns="${namespace}"><Image><Pixels DimensionOrder="XYCZT" Type="uint8" SizeX="3" SizeY="2" SizeC="1" SizeZ="1" SizeT="1">
         <Channel Name="DAPI"/><TiffData/></Pixels></Image>${more}</OME>`;
       return inspectInBrowser(new Blob([tiff([gray(3, 2, undefined, [270, 2, ...Buffer.from(text)])])]), "ome");
     };
-    const image = {role: "image", shape: [2, 3], channel_names: ["DAPI"]};
-    expect(await judged("http://www.openmicroscopy.org/Schemas/OME/2016-06")).toMatchObject(image);
-    expect(asked).toHaveLength(1);
-    expect(await judged("my schema", '<a xmlns:b="other names" b:c="1"/>')).toMatchObject(image);
-    expect(asked).toHaveLength(3);
-    // What is broken stays refused.
-    expect(await judged("my schema", "<a>")).toMatchObject({role: "unreadable", code: "unsupported_or_invalid_region_ome"});
+    const schema = "http://www.openmicroscopy.org/Schemas/OME/2016-06", image = {role: "image", shape: [2, 3], channel_names: ["DAPI"]};
+    expect(await judged(schema)).toMatchObject(image);
+    expect(await judged(schema, "<?xml version='1.0' encoding='UTF-8'?>")).toMatchObject(image);
+    expect(await judged("my schema")).toEqual(LEFT);
+    expect(await judged(schema, "", "<a>")).toEqual(LEFT);
+    // Whether Python's parser takes another version changes with its own version.
+    expect(await judged(schema, '<?xml version="1.1"?>')).toEqual(LEFT);
   });
 });

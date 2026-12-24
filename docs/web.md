@@ -500,7 +500,8 @@ channel names are the ones registration would give, and the thumbnail is the sam
 ([inspection before registration](generic-regions.md#inspection-before-registration)). It is left out for tiles, packed
 bits and compressions other than LZW and Deflate. Two things only registration finds: what is broken behind a sound
 header, such as compressed pixels, and what is wrong with a file this reader cannot tell about, such as a maker's own
-format or a description over 2 MiB. Such a file waits as 追加待ち, and a refusal then shows in its row.
+format, pages of different kinds or a description over 2 MiB. Such a file waits as 追加待ち, and a refusal then shows
+in its row. The other builds never load this file.
 
 The files hold no address, so one build serves every environment. Its version is `CYTELLECT_BUILD_ID`: the full commit
 (40 characters) that the API of the same release reports as `CYTELLECT_CODE_REVISION`, or `development` when it is not

@@ -68,7 +68,7 @@ PR では、`scripts/ci_changes.py` が、`main` との差分のファイルか�
 
 - **ローカル版の Web 出力**（`web`）：生成するファイルが配布物の許可リストに収まるか。例：`sitemap.xml` を加えたとき。パッケージ化のスクリプトを変えたときも実行する。
 - **Web サービス用の画面の書き出し**（`web`）：書き出したファイルが、決めた一覧に収まるか。例：画面や `apps/web/public` のフォルダーを足したとき（[一覧の直し方](web.md#web-service-build)）。
-- **ブラウザーでの画像の確認**（`web`）：Web サービス用の画面が、選んだ画像について登録と同じ答えを出すか（`tests/test_browser_intake.py`）。例：登録の読み取り処理や tifffile の版を変えたとき（[直すファイル](generic-regions.md#inspection-before-registration)）。Node.js 24 と `jsdom` を使うため、それらを入れない `python-tests` では飛ばす。`web` では、足りなければ失敗する。
+- **ブラウザーでの画像の確認**（`web`）：Web サービス用の画面が、選んだ画像について登録と同じ答えを出すか（`tests/test_browser_intake.py`）。例：登録の読み取り処理や tifffile の版を変えたとき（[直すファイル](generic-regions.md#inspection-before-registration)）。Node.js 24 と `jsdom` を使うため、それらを入れない `python-tests` では飛ばす。`web` では、足りなければ失敗する。本物のブラウザーは動かさないので、ブラウザーの XML と圧縮の部品だけに出る違いは見つからない。
 - **本番の Web コンテナのビルド範囲**（`web`）：Web と契約のコードが相対パスで読み込むファイルを、`infra/Dockerfile.web` がすべてコピーしているか（`scripts/check_web_container_context.py`）。`next build` は試験ファイルも型検査するため、例えば試験が共有する `fixtures/` の JSON を読むときに要る。`infra/Dockerfile.web` を変えたときも実行する。
 
 公開デモがブラウザで動かす Cytellect のホイールは、PR では作り直しを求めない（Python を変える PR がすべてホイールで競合するため）。`main` への push で解析のソースとのずれを警告として示し、ずれていれば作り直す（[公開デモ](showcase.md)）。デプロイの中で作る形に移す予定。

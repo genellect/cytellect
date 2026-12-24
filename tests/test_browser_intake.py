@@ -2,7 +2,8 @@
 
 Both judge the same files. Role, reason code, shape and channel names are the same, and the thumbnails differ by at most
 1 per pixel. A change of the readers behind `inspect_region_file`, or of the tifffile library, that the browser does not
-follow fails here.
+follow fails here. Files that the browser leaves to registration are named in each test (`left`): such a file waits in the
+list as an image without a size or picture, and is never refused.
 
 The files are the registered public images, other containers written from their pixels, and small synthetic arrays. What
 is compared is how a header is read; that does not depend on what the pixels show.
@@ -103,14 +104,21 @@ def pixels(png):
     return np.asarray(image).astype(int)
 
 
-def compared(answers, thumbnails=True):
-    """What differs, by file. `thumbnails`: False when the browser leaves the pictures of these files out."""
+LEFT = {"role": "image", "code": None, "shape": None, "channel_names": None, "thumbnail_png": None}
+
+
+def compared(answers, thumbnails=True, left=()):
+    """What differs, by file. `thumbnails`: False when the browser leaves the pictures of these files out. `left`: the files
+    it leaves to registration, these and no others."""
     different = {}
     for name, (registration, browser) in answers.items():
         expected = {key: registration.get(key) for key in ("role", "code", "shape", "channel_names")}
         found = {key: browser[key] for key in expected}
         mine, theirs = browser["thumbnail_png"], registration.get("thumbnail")
-        if expected != found:
+        if name in left:
+            if {key: browser[key] for key in LEFT} != LEFT:
+                different[name] = "judged, and not left to registration"
+        elif expected != found:
             different[name] = {"registration": expected, "browser": found}
         elif not thumbnails:
             if mine or not theirs:
@@ -270,26 +278,30 @@ def test_sample_types_byte_orders_and_layouts(judge):
 
 ODD = {
     254: [long(0), long(1), long(4)],
-    256: [None, short(70), long(70, 70), long(), long(0), long(69), long(71), long(5000), (9, [-70]), (16, [70])],
-    257: [None, short(90), long(90, 90), long(0), long(89), long(91), long(1)],
-    258: [None, short(8), short(1), short(0), short(33), short(64), short(16, 16), short(16, 8), short(), long(16)],
-    259: [None, short(0), short(1, 1), short(999)],
+    256: [None, short(70), long(0), long(69), long(71), long(5000), (9, [-70]), (16, [70])],
+    257: [None, short(90), long(0), long(89), long(91), long(1)],
+    258: [None, short(8), short(1), short(0), short(33), short(64), short(16, 16), short(16, 8), long(16)],
+    259: [None, short(0), short(999)],
     262: [None, short(0), short(2), short(6), short(99)],
     273: [None, long(), long(9), long(8, 8), long(10**6), short(8)],
-    277: [None, short(0), short(3), short(1, 1), long(1), (9, [-1])],
+    277: [None, short(0), short(3), long(1), (9, [-1])],
     278: [None, long(0), long(1), long(30), long(2**32 - 1), short(30, 30)],
     279: [None, long(), long(5), long(12600, 5), long(6000, 6600), long(10**6), short(12600)],
     284: [short(1), short(2), short(0)],
     317: [short(1), short(0), short(4)],
     322: [long(0), long(64), long(70)],
     338: [short(0)],
-    339: [None, short(2), short(3), short(4), short(5), short(0), short(1, 1), short(1, 2), short()],
+    339: [None, short(2), short(3), short(4), short(5), short(0), short(1, 1), short(1, 2)],
     530: [short(1, 1), short(2, 2)],
-    32997: [long(1), long(2)],
     33560: [long(0)],
     33628: [long(0, 0)],
     37701: [(7, b"123456789")],
 }
+
+
+# Several numbers where one belongs, or none; a volume.
+ODD_AND_LEFT = {256: [long(70, 70), long()], 257: [long(90, 90)], 258: [short()], 259: [short(1, 1)], 277: [short(1, 1)],
+                339: [short()], 32997: [long(1), long(2)]}
 
 
 def test_missing_and_odd_tags(judge):
@@ -310,8 +322,9 @@ def test_missing_and_odd_tags(judge):
         """Rows of packed samples fill whole bytes; with one byte fewer it is not an image."""
         return tiff(Page(strips=[bytes(90 * -(-70 * bits // 8) - fewer)], tags={258: short(bits), **tags}))
     files |= {f"{bits} bits, one byte fewer": packed(bits, 1) for bits in (4, 12, 14)}
-    answers = judge(files)
-    assert compared(answers) == {}
+    left = {f"{code} {value}, left": tiff(Page(tags={code: value})) for code, values in ODD_AND_LEFT.items() for value in values}
+    answers = judge(files | left)
+    assert compared(answers, left=left) == {}
     assert set(roles(answers).values()) == {"image", "unreadable"}
     # The browser shows no picture of these.
     files = {f"{bits} bits": packed(bits) for bits in (4, 12, 14)}
@@ -336,23 +349,31 @@ def test_strips_of_uneven_length_and_files_cut_short(judge):
         files |= {f"{name} without the last {cut}": data[:-cut] for cut in (1, 2, 5, 20, 100, 200, 5000)}
         files |= {f"{name}, first {length}": data[:length] for length in (0, 1, 2, 4, 7, 8, 9, 15, 16, 32, 200)}
 
-    def at_the_end(code, packed, count):
-        """The compressed strip behind its directory, so that the file can end within it."""
-        head = tiff(Page(strips=[], tags={259: short(code), 273: long(0), 279: long(count)}))
-        place = struct.pack("<HHII", 273, 4, 1, len(head))
-        return head.replace(struct.pack("<HHII", 273, 4, 1, 0), place) + packed
-    # LZW data ends itself; what is lost of its last bytes does not matter. Deflate data ends with a sum.
-    for name, code, packed in (("lzw", 5, imagecodecs.lzw_encode(WORDS.tobytes())),
-                               ("deflate", 8, imagecodecs.zlib_encode(WORDS.tobytes()))):
-        whole = at_the_end(code, packed, len(packed))
-        files |= {f"{name}: {more} more announced": at_the_end(code, packed, len(packed) + more) for more in (0, 1, 1000)}
-        files |= {f"{name}: {cut} missing": whole[:-cut] for cut in ((1, 2, 3, 50) if name == "lzw" else (50,))}
-        files[f"{name}: nothing"] = at_the_end(code, b"", 9)
     answers = judge(files)
     assert compared(answers) == {}
-    assert {name for name, role in roles(answers).items() if role == "image" and name.startswith(("lzw", "deflate"))} == {
-        "lzw: 0 more announced", "lzw: 1 more announced", "lzw: 1000 more announced", "lzw: 1 missing", "lzw: 2 missing",
-        "deflate: 0 more announced", "deflate: 1 more announced", "deflate: 1000 more announced"}
+    assert set(roles(answers).values()) == {"image", "unreadable"}
+
+
+def test_compressed_strips_that_run_past_the_end(judge):
+    """Registration takes them when what is there is complete. To tell, the browser would have to open the whole strip."""
+    def at_the_end(code, packed, sizes):
+        """The compressed strip behind its directory, so that the file can end within it."""
+        head = tiff(Page(strips=[], tags={259: short(code), 273: long(0), 279: sizes}))
+        place = struct.pack("<HHII", 273, 4, 1, len(head))
+        return head.replace(struct.pack("<HHII", 273, 4, 1, 0), place) + packed
+    files, left = {}, {}
+    for name, code, packed in (("lzw", 5, imagecodecs.lzw_encode(WORDS.tobytes())),
+                               ("deflate", 8, imagecodecs.zlib_encode(WORDS.tobytes()))):
+        whole = at_the_end(code, packed, long(len(packed)))
+        files |= {f"{name}: whole": whole, f"{name}: nothing": at_the_end(code, b"", long(9))}
+        left |= {f"{name}: {more} more announced": at_the_end(code, packed, long(len(packed) + more)) for more in (1, 1000)}
+        left |= {f"{name}: {cut} missing": whole[:-cut] for cut in (1, 50)}
+        left[f"{name}: no size"] = at_the_end(code, packed, None)
+    answers = judge(files | left)
+    assert compared(answers, left=left) == {}
+    assert {name for name, role in roles(answers).items() if role == "image"} == {
+        "lzw: whole", "lzw: 1 more announced", "lzw: 1000 more announced", "lzw: 1 missing", "lzw: no size",
+        "deflate: whole", "deflate: 1 more announced", "deflate: 1000 more announced", "deflate: no size"}
 
 
 def test_a_last_page_that_is_cut_off(judge):
@@ -362,56 +383,51 @@ def test_a_last_page_that_is_cut_off(judge):
         for rows in (90, 30):
             whole = tiff(Page(rows=rows, tags={270: (2, text)} if text else {}), Page(rows=rows))
             files |= {f"{name} {rows} without the last {cut}": whole[:-cut] for cut in (4, 5, 15, 17, 27, 39, 60, 100, 130)}
+    # Cut within the second page's size or behind the first page, tifffile's own description no longer fits the pages.
+    left = {f"tifffile {rows} without the last {cut}" for rows in (90, 30) for cut in (5, 100, 130)}
     answers = judge(files)
-    assert compared(answers) == {}
+    assert compared(answers, left=left) == {}
     assert codes(answers) >= {IMAGE, NOT_2D, NOT_GRAY}
 
 
 def test_several_pages(judge):
+    """Equal pages are a stack. Pages of different kinds are left to registration: it takes exact smaller copies of the
+    first page for a part of the image, and other pages for images of their own."""
     def sizes(*shapes, kind="u2"):
         return tiff(*(Page(WORDS[:height, :width].astype(kind)) for height, width in shapes))
-    full, half, quarter = (90, 70), (45, 35), (23, 18)
+    full, half, quarter, small = (90, 70), (45, 35), (23, 18), BYTES[:4, :4]
     files = {f"{count} equal pages of {kind}": sizes(*[full] * count, kind=kind)
              for count in (2, 3, 7, 8, 9) for kind in ("u2", "u4")}
-    # A page of half the size, or a third or a quarter, is a smaller copy of the image and not a second one.
-    files |= {f"{shapes} {kind}": sizes(*shapes, kind=kind) for kind in ("u2", "u4", "f4") for shapes in (
-        (full, half), (full, half, quarter), (full, (30, 24)), (full, half, (15, 12)), (full, (50, 40)), (half, full),
-        (full, full, half), (full, full, half, half))}
-    # A chain that returns to an earlier page is counted to 100 pages, which leaves 1 of 3 and 2 of 7.
-    small = BYTES[:4, :4]
-    files |= {f"a loop of {count} to {back}": tiff(*[Page(small) for _ in range(count - 1)], Page(small, link=back))
-              for count, back in ((1, 0), (2, 0), (3, 0), (7, 0), (9, 0), (2, 1), (5, 3), (12, 4))}
-    files["120 pages"] = tiff(*[Page(small) for _ in range(120)])
-    others = {"in other strips": Page(rows=30), "of bytes": Page(BYTES), "narrower": Page(WORDS[:, :60]),
-              "without bits": Page(tags={258: short()}), "of no width": Page(tags={256: None})}
-    for name, other in others.items():
-        files |= {f"nine pages, the {place + 1}th {name}": tiff(*[Page()] * place, other, *[Page()] * (8 - place))
-                  for place in (1, 4, 7, 8)}
-        files |= {f"a second page {name}": tiff(Page(), other),
-                  f"a page {name} behind a smaller copy": tiff(Page(), Page(WORDS[::2, ::2]), other)}
-    empty = Page(strips=[], tags=dict.fromkeys(Page().tags))
-    files |= {"no page": tiff(), "a first page past the end": b"II*\0\xff\xff\xff\x7f",
-              "a next page past the end": tiff(Page(link=10**8)), "a next page in the pixels": tiff(Page(link=4000)),
-              "a next page in the header": tiff(Page(link=10)), "an empty second page": tiff(Page(), empty)}
+    files |= {"120 pages": tiff(*[Page(small) for _ in range(120)]), "no page": tiff(),
+              "a first page past the end": b"II*\0\xff\xff\xff\x7f", "a next page past the end": tiff(Page(link=10**8)),
+              "a next page in the pixels": tiff(Page(link=4000))}
+    left = {f"{shapes} {kind}": sizes(*shapes, kind=kind) for kind in ("u2", "u4") for shapes in (
+        (full, half), (full, half, quarter), (full, (50, 40)), (half, full), (full, full, half))}
+    left |= {f"a loop of {count} to {back}": tiff(*[Page(small) for _ in range(count - 1)], Page(small, link=back))
+             for count, back in ((1, 0), (2, 0), (9, 0), (5, 3), (12, 4))}
+    others = {"in other strips": Page(rows=30), "of bytes": Page(BYTES), "without bits": Page(tags={258: short()}),
+              "of no width": Page(tags={256: None}), "without tags": Page(strips=[], tags=dict.fromkeys(Page().tags))}
+    left |= {f"nine pages, the {place + 1}th {name}": tiff(*[Page()] * place, other, *[Page()] * (8 - place))
+             for name, other in others.items() for place in (1, 4, 8)}
+    left["a next page in the header"] = tiff(Page(link=10))
+    left |= {f"the fifth of nine pages with {code} {value}": tiff(*[Page()] * 4, Page(tags={code: value}), *[Page()] * 4)
+             for code, value in ((273, long(8, 8)), (339, short(5)))}
     for nested in (None, {}):
         stream = io.BytesIO()
         with tifffile.TiffWriter(stream) as writer:
             writer.write(WORDS, metadata=None)
             writer.write(WORDS[::2, ::2], subfiletype=1, metadata=nested)
-        files[f"a smaller copy, described {nested}"] = stream.getvalue()
+        left[f"a smaller copy, described {nested}"] = stream.getvalue()
     stream = io.BytesIO()
     with tifffile.TiffWriter(stream) as writer:
-        writer.write(WORDS, subifds=2, metadata=None)
-        for step in (2, 4):
-            writer.write(WORDS[::step, ::step], subfiletype=1, metadata=None)
-    files["smaller copies inside"] = stream.getvalue()
-    answers = judge(files)
-    assert compared(answers) == {}
+        writer.write(WORDS, subifds=1, metadata=None)
+        writer.write(WORDS[::2, ::2], subfiletype=1, metadata=None)
+    left["a smaller copy inside"] = stream.getvalue()
+    answers = judge(files | left)
+    assert compared(answers, left=left) == {}
     found = roles(answers)
-    assert found["a loop of 3 to 0"] == "image" and found["a loop of 2 to 0"] == "unreadable"
-    # The library takes a page without bits for the end of the file.
-    assert found["a page without bits behind a smaller copy"] == "image"
-    assert found["a page of bytes behind a smaller copy"] == "unreadable"
+    assert found["((90, 70), (45, 35)) u2"] == found["a smaller copy inside"] == found["a loop of 1 to 0"] == "image"
+    assert found["((90, 70), (50, 40)) u2"] == found["nine pages, the 2th of bytes"] == "unreadable"
 
 
 def test_sizes_and_headers(judge):
@@ -444,25 +460,30 @@ def test_dimensions_named_in_the_description(judge):
             if axes and set(axes) <= set("TZCYX") and axes != "XY":
                 files[f"imagej {shape} {axes}"] = written(data, metadata=named, imagej=True)
     stack = np.broadcast_to(WORDS, (3, 90, 70))
-    files |= {"tifffile 90 x 70 x 1": written(WORDS[..., None]), "tifffile rgb": written(COLORS),
-              "tifffile labels": written(stack.astype("u4")),
+    files |= {"tifffile rgb": written(COLORS), "tifffile labels": written(stack.astype("u4")),
               # Python writes a missing number as NaN, which is no JSON.
               "tifffile not a number": written(stack, metadata={"axes": "ZYX", "spacing": float("nan")})}
-    texts = ('{"shape": [90, 70]}', '{"shape": [90, 71]}', '{"shape": [45, 140]}', '{"shape": [2, 90, 70]}',
-             '{"shape": [90, 70], "axes": "ZY"}', '{"shape": [3, 90, 70], "truncated": true}', '{"shape": [90, 70',
-             '{"a": {"shape": [1]}}', '{"shape": [0, 70]}', "shape=(90, 70)", "shape=(1, 90, 70)", "shape=(90, 70,)",
-             "ImageJ=1.53t\nunit=um\nmin=0.0", "ImageJ=1\nimages=3\nslices=3", "ImageJ=1\nimages=2\nframes=2\norder=zct",
-             "ImageJ=1\nimages=2\nchannels=2", "ImageJ=1\nimages=0", "ImageJ=1\nslices=many", "ImageJ=1\nslices=0x2",
-             "ImageJ=1\nframes=1.0\nslices=true", "ImageJ=1\nimages=900\nslices=900", "SCIFIO=1\nslices=2", "any text", "OME>")
-    for text in texts:
+    # Each description with the numbers of pages that it fits. With others, and where it is broken, the library falls back on
+    # the pages alone: left to registration.
+    every, left = (1, 3, 9), {"tifffile 90 x 70 x 1": written(WORDS[..., None])}
+    for text, fits in {
+            '{"shape": [90, 70]}': (1,), '{"shape": [90, 70], "axes": "ZY"}': (1,), "shape=(90, 70)": (1,), "shape=(1, 90, 70)": (1,),
+            '{"shape": [3, 90, 70], "truncated": true}': (), '{"shape": [90, 71]}': (), '{"shape": [45, 140]}': (),
+            '{"shape": [2, 90, 70]}': (), '{"shape": [0, 70]}': (), '{"shape": [90, 70': (), '{"a": {"shape": [1]}}': (),
+            "ImageJ=1.53t\nunit=um\nmin=0.0": every, "ImageJ=1\nimages=3\nslices=3": (3, 9),
+            "ImageJ=1\nimages=2\nframes=2\norder=zct": (3, 9), "ImageJ=1\nimages=2\nchannels=2": (3, 9),
+            "SCIFIO=1\nslices=2": (3, 9), "ImageJ=1\nslices=many": every, "ImageJ=1\nslices=0x2": every,
+            "ImageJ=1\nframes=1.0\nslices=true": every, "ImageJ=1\nimages=0": (), "ImageJ=1\nimages=900\nslices=900": (),
+            "any text": every, "OME>": ()}.items():
         for pages, rows in ((1, 90), (3, 90), (3, 30), (9, 90)):
             first = Page(rows=rows, tags={270: (2, text.encode() + b"\0")})
-            files[f"{pages} pages of {rows}, {text}"] = tiff(first, *[Page(rows=rows) for _ in range(pages - 1)])
-    # A second description under the same code.
+            name, file = f"{pages} pages of {rows}, {text}", tiff(first, *[Page(rows=rows) for _ in range(pages - 1)])
+            (files if pages in fits else left)[name] = file
+    # A second description under the same code. It names two slices, and the file has room for one.
     two = tiff(Page(tags={270: (2, b"any text\0"), 271: (2, b"ImageJ=1\nslices=2\0")}))
-    files["imagej in the second description"] = two.replace(struct.pack("<HH", 271, 2), struct.pack("<HH", 270, 2))
-    answers = judge(files)
-    assert compared(answers) == {}
+    left["imagej in the second description"] = two.replace(struct.pack("<HH", 271, 2), struct.pack("<HH", 270, 2))
+    answers = judge(files | left)
+    assert compared(answers, left=left) == {}
     assert codes(answers) == {None, IMAGE, NOT_2D, NOT_GRAY, CHANNELS, BIT_DEPTH}
     # A first dimension of length 1 stays when it has no name, and registration refuses it.
     assert answers["tifffile (1, 90, 70) None None"][1]["code"] == NOT_GRAY
@@ -532,6 +553,12 @@ def descriptions(count):
     }
 
 
+# What no parser takes. The browser's is stricter than Python's, so it refuses nothing for this reason.
+BROKEN = ("not closed", "an unknown entity", "a zero byte in the schema")
+# What only the library reads, in a way of its own.
+UNUSUAL = ("own planes, with spaces", "an empty name", "a part of another file", "loop")
+
+
 def test_ome_descriptions(judge):
     files = {}
     lzw = [imagecodecs.lzw_encode(WORDS.tobytes())]
@@ -557,9 +584,14 @@ def test_ome_descriptions(judge):
               for name in ("x" * 120, "x" * 121, "\U0001f52c" * 120, "a&#9;b", "µm")}
     files |= {"unequal strips": ome(described(2), Page(), Page(rows=30)),
               "bytes for a text": tiff(Page(tags={270: (7, described(1))}))}
-    assert compared(judge(files)) == {}
+
+    def left(kind):
+        """More planes than are taken are refused before the browser looks at what is unusual."""
+        most = 4 if kind == "ome" else 3
+        return {f"{count} {name}" for count in (1, 2, 4, 5) for name in (*BROKEN, *(UNUSUAL if count <= most else ()))}
+    assert compared(judge(files), left=left("ome")) == {}
     answers = judge(every_kind(files))
-    assert compared(answers) == {}
+    assert compared(answers, left={f"{name} as {kind}" for kind in KINDS for name in left(kind)}) == {}
     assert codes(answers) == {None, IMAGE, OME, NOT_2D, BIT_DEPTH, NOT_GRAY, CHANNELS}
     readable = {name for name in descriptions(2) if roles(answers)[f"2 {name} as ome"] == "image"}
     assert readable >= {"plain", "own planes", "another encoding", "a schema that is no address"}

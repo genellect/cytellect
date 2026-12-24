@@ -52,7 +52,6 @@ import {enclosedRegions,enclosingOutline,outerRings} from "@/lib/workspace/conte
 import {EmptyStart} from "./EmptyStart";
 import {IntakeList} from "./IntakeList";
 import {additions,createIntakeList,listedFields} from "@/lib/workspace/intake-list";
-import {inspectInBrowser} from "@/lib/workspace/tiff-header";
 import type {IntakeTarget} from "@/lib/workspace/api-adapter";
 import type {ReasonPlace} from "@/lib/workspace/assistant-reasons";
 import {ConnectionNotice,useLocalConnection} from "./ConnectionNotice";
@@ -159,7 +158,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // The files chosen and not yet added (#284 W5): judged by the API without saving, outside the runtime's lock, so
   // choosing goes on while images register or an analysis runs. 追加 registers them; the list is the 取込 list too.
   // The Web service judges them here, four at once: nothing of an image is sent before 追加.
-  const [intakeList]=useState(()=>createIntakeList({inspect:CLOUD_MODE?inspectInBrowser:(file,kind)=>r.adapter.inspect(file,kind),concurrent:CLOUD_MODE?4:1,known:()=>r.registeredFacts().known,
+  const [intakeList]=useState(()=>createIntakeList({inspect:CLOUD_MODE?async(file,kind)=>(await import("@/lib/workspace/tiff-header")).inspectInBrowser(file,kind):(file,kind)=>r.adapter.inspect(file,kind),concurrent:CLOUD_MODE?4:1,known:()=>r.registeredFacts().known,
     storage:(()=>{try{return typeof window==="undefined"?null:window.sessionStorage;}catch{return null;}})(),
     // Development builds count what a choice delivered (Issue input 6, step 2): counts only, never names or paths.
     diagnose:process.env.NODE_ENV==="development"?counts=>console.debug("intake",counts):undefined}));
