@@ -17,11 +17,13 @@ from .display_contracts import PreviewDisplayMetadata, PreviewPlaneDisplay
 MAX_SIDE = 4096
 MAX_PIXELS = MAX_SIDE * MAX_SIDE
 # Far beyond what is written for one field: the pages of a file with those nested in them, their tags, and the bytes of the
-# numbers that the library loads with each page. The texts that it loads may be as long as the whole file.
+# values that the library loads with each page.
 MAX_PAGES, MAX_TAGS, MAX_VALUES = 10_000, 1_000_000, 16 * 1024 * 1024
 # Tiles of one plane: 4,096 pixels a side in tiles of 16, the smallest that the format allows.
 MAX_TILES = 65_536
-SUB_PAGES = 330
+# ImageJ keeps all that it was told about an experiment in the second one, as bytes: they may be as long as the file.
+SUB_PAGES, IMAGEJ_METADATA = 330, 50839
+LOADED = tifffile.TIFF.TAG_LOAD | tifffile.TIFF.TAG_ATTRIBUTES.keys()
 VALUE_FORMS = {1: "B", 2: "B", 3: "H", 4: "I", 5: "2I", 6: "b", 7: "B", 8: "h", 9: "i", 10: "2i", 11: "f", 12: "d", 13: "I", 16: "Q",
                17: "q", 18: "Q"}
 
@@ -36,42 +38,42 @@ def _check_pages(path: Path) -> None:
         big = struct.unpack_from(f"{order}H", head, 2)[0] == 43
         count_form, tag_form, link_form = (f"{order}Q", f"{order}HHQ8s", f"{order}Q") if big else (f"{order}H", f"{order}HHI4s", f"{order}I")
         count_bytes, tag_bytes, link_bytes = map(struct.calcsize, (count_form, tag_form, link_form))
-        pages = tags = numbers = texts = 0
+        pages = tags = values = metadata = 0
 
         def add(page: int, nested: bool) -> int | None:
-            """Counts a page with those nested in it, and what the library loads with them. Says where its tags end."""
-            nonlocal pages, tags, numbers, texts
+            """Counts what the library loads with a page and those nested in it. Says where the tags of the page end."""
+            nonlocal pages, tags, values, metadata
             file.seek(page)
             head = file.read(count_bytes)
             count = struct.unpack(count_form, head)[0] if len(head) == count_bytes else None
             if count is None or count > 4096:
                 return None  # broken here: the library takes it for the end of the chain
             directory = file.read(count * tag_bytes)
-            pages, tags, inside = pages + 1, tags + count, list[tuple[str, int, bytes]]()
+            pages, tags, inside = pages + (not nested), tags + count, list[tuple[str, int, bytes]]()
             for code, kind, number, field in struct.iter_unpack(tag_form, directory[:len(directory) // tag_bytes * tag_bytes]):
                 form = VALUE_FORMS.get(kind)
-                if code not in tifffile.TIFF.TAG_LOAD or form is None:
+                if code not in LOADED or form is None:
                     continue
                 length = number * struct.calcsize(form)
                 if length > link_bytes:  # elsewhere in the file, or the tag is broken and the library leaves it out
                     place = struct.unpack(link_form, field)[0]
                     if place < 8 or place + length > size:
                         continue
-                    if kind in (1, 2, 7):
-                        texts += length
+                    if code == IMAGEJ_METADATA and kind == 1:
+                        metadata += length
                     else:
-                        numbers += length
+                        values += length
                 if code == SUB_PAGES and not nested:
-                    inside.append((form, number, field))
-            if (pages + sum(number for _, number, _ in inside) > MAX_PAGES or tags > MAX_TAGS or numbers > MAX_VALUES
-                    or texts > max(MAX_VALUES, size)):
+                    # Every number is one for the library, also of a pair, and wherever it leads.
+                    pages += length // struct.calcsize(form[-1])
+                    inside.append((form[-1], length, field))
+            if pages > MAX_PAGES or tags > MAX_TAGS or values > MAX_VALUES or metadata > max(MAX_VALUES, size):
                 raise ValueError("invalid_pages")
-            for form, number, field in inside:
-                length = number * struct.calcsize(form)
+            for form, length, field in inside:
                 if length > link_bytes:
                     file.seek(struct.unpack(link_form, field)[0])
                     field = file.read(length)
-                for (place, *_) in struct.iter_unpack(f"{order}{form}", field[:length]):
+                for (place,) in struct.iter_unpack(order + form, field[:length]):
                     if 8 <= place < size:
                         add(int(place), nested=True)
             return page + count_bytes + count * tag_bytes

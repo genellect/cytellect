@@ -23,7 +23,7 @@ def tiff(pages, links, data=b"", order="<", big=False):
     for tags, link in zip(pages, links, strict=True):
         out += struct.pack(order + count_form, len(tags))
         for code, kind, count, value in sorted(tags):
-            value = starts[-1] + value if code in (270, 273, 324, 330, 34412) else value  # counted from the end of the last page
+            value = starts[-1] + value if code in (270, 273, 324, 330, 34412, 50839) else value  # counted from the end of the last page
             field = struct.pack(order + ("H" if kind == 3 and count == 1 else link_form), value)
             out += struct.pack(order + tag_form, code, kind, count) + field.ljust(8 if big else 4, b"\0")
         out += struct.pack(order + link_form, 0 if link is None else starts[link])
@@ -69,13 +69,13 @@ def test_the_pages_nested_in_a_page_count_too(tmp_path):
     assert np.array_equal(read_tiff(pyramid), full)
 
 
-@pytest.mark.parametrize("form", [{}, {"order": ">"}, {"big": True}])
-@pytest.mark.parametrize(("nested", "refused"), [(3, False), (5, True)])
-def test_the_values_of_nested_pages_count_too(form, nested, refused, tmp_path):
-    """The library loads a nested page each time that it is named. Here each brings 4 MiB of numbers."""
+@pytest.mark.parametrize(("form", "pairs"), [({}, False), ({"order": ">"}, False), ({"big": True}, False), ({}, True)])
+@pytest.mark.parametrize(("nested", "refused"), [(2, False), (6, True)])
+def test_the_values_of_nested_pages_count_too(form, pairs, nested, refused, tmp_path):
+    """The library loads a nested page each time that it is named, here by one number or two at a time. Each brings 4 MiB."""
     order, big = form.get("order", "<"), form.get("big", False)
     size, count = (8, 1 << 19) if big else (4, 1 << 20)
-    outer, kind = [*page(), (330, 18 if big else 13, nested, 64)], 16 if big else 4
+    outer, kind = [*page(), (330, 18 if big else 5 if pairs else 13, nested // (1 + pairs), 64)], 16 if big else 4
     inner = [tag for tag in page() if tag[0] != 273] + [(273, kind, count, 64 + size * nested)]
     second = (16 + 8 + 20 * len(outer) + 8) if big else (8 + 2 + 12 * len(outer) + 4)
     path = tmp_path / "nested.tif"
@@ -88,10 +88,26 @@ def test_the_values_of_nested_pages_count_too(form, nested, refused, tmp_path):
             assert len(tif.pages) == 1 and tif.pages[0].subifds == (second,) * nested
 
 
-def test_values_shared_by_many_pages_are_not_loaded_again_and_again(tmp_path):
-    path = tmp_path / "texts.tif"
+@pytest.mark.parametrize(("kind", "number"), [(4, 40), (5, 20)])
+def test_nested_pages_count_wherever_they_lead(kind, number, tmp_path, monkeypatch):
+    """The library tries each one, for every page that names the same list."""
+    path = tmp_path / "nowhere.tif"
+    path.write_bytes(tiff([[*page(), (330, kind, number, 64)]] * 3, [1, 2, None], PIXELS + b"\xf0\xff\xff\xff" * 40))
+    monkeypatch.setattr(images, "MAX_PAGES", 3 * 41)
+    with open_tiff(path) as tif:
+        assert len(tif.pages) == 3
+    monkeypatch.setattr(images, "MAX_PAGES", 3 * 41 - 1)
+    with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
+        pass
+
+
+@pytest.mark.parametrize("tag", [(270, 2, 60_000, 64), (273, 4, 15_000, 64), (278, 4, 15_000, 0), (50839, 1, 60_000, 64)])
+def test_values_shared_by_many_pages_are_not_loaded_again_and_again(tag, tmp_path):
+    path = tmp_path / "shared.tif"
     for pages, refused in ((3, False), (300, True)):
-        path.write_bytes(tiff([[*page(), (270, 2, 60_000, 64)]] * pages, [*range(1, pages), None], PIXELS + bytes(60_000)))
+        tags = [other for other in page() if other[0] != tag[0]]
+        place = 8 + pages * (2 + 12 * (len(tags) + 1) + 4) + 64 if tag[0] == 278 else tag[3]
+        path.write_bytes(tiff([[*tags, (*tag[:3], place)]] * pages, [*range(1, pages), None], PIXELS + bytes(60_000)))
         if refused:
             with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
                 pass
@@ -100,14 +116,15 @@ def test_values_shared_by_many_pages_are_not_loaded_again_and_again(tmp_path):
                 assert len(tif.pages) == pages
 
 
-def test_a_text_may_be_as_long_as_the_file_and_numbers_may_not(tmp_path):
-    """ImageJ keeps the whole description of an experiment with the image."""
+def test_only_the_metadata_of_imagej_may_be_as_long_as_the_file(tmp_path):
+    """ImageJ keeps all that it was told about an experiment with the image."""
     path, image = tmp_path / "long.tif", np.arange(64, dtype=np.uint8).reshape(8, 8)
     tifffile.imwrite(path, image, imagej=True, metadata={"Info": "x" * (images.MAX_VALUES // 2 + 1000)})  # two bytes a letter
     assert path.stat().st_size > images.MAX_VALUES and np.array_equal(read_tiff(path), image)
-    path.write_bytes(tiff([[*page(), (279, 4, images.MAX_VALUES // 4 + 1, 64)]], [None], PIXELS + bytes(images.MAX_VALUES + 1000)))
-    with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
-        pass
+    for tag in ((279, 4, images.MAX_VALUES // 4 + 1, 64), (270, 2, images.MAX_VALUES + 1, 64), (50839, 4, images.MAX_VALUES // 4 + 1, 64)):
+        path.write_bytes(tiff([[*[other for other in page() if other[0] != tag[0]], tag]], [None], PIXELS + bytes(images.MAX_VALUES + 1000)))
+        with pytest.raises(ValueError, match="invalid_pages"), open_tiff(path):
+            pass
 
 
 @pytest.mark.parametrize("tag", [(305, 2, 0x7FFFFFFF, 100), (282, 5, 0x7FFFFFFF, 100), (330, 4, 0x7FFFFFFF, 100), (305, 99, 0x7FFFFFFF, 100)])
