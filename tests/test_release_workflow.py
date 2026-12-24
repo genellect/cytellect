@@ -55,6 +55,7 @@ const github = {
     git: {getRef: () => input.tagExists ? Promise.resolve({data: {}}) : notFound()},
     repos: {
       getReleaseByTag: () => notFound(),
+      getContent: ({ref}) => Promise.resolve({data: [{name: 'workflows', type: 'dir', sha: input.workflows[ref] || 'main'}]}),
       compareCommitsWithBasehead: ({basehead}) => {
         calls.basehead = basehead;
         const base = basehead.split('...')[0];
@@ -81,7 +82,7 @@ new AsyncFunction('github', 'context', 'core', input.script)(github, context, co
 
 
 def run_resolve(requested: str, *, checks: list[str] = CHECKS, tag_exists: bool = False,
-                version: str = "0.1.0-local.21") -> dict:
+                version: str = "0.1.0-local.21", workflows: dict[str, str] | None = None) -> dict:
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js is required to evaluate the github-script step")
@@ -92,7 +93,7 @@ def run_resolve(requested: str, *, checks: list[str] = CHECKS, tag_exists: bool 
         "d" * 40: {"status": "behind", "behind_by": 1, "merge_base_commit": {"sha": HEAD}},
     }
     payload = {"script": resolve_script(), "requested": requested, "head": HEAD, "checks": checks,
-               "tagExists": tag_exists, "version": version, "compare": compare}
+               "tagExists": tag_exists, "version": version, "compare": compare, "workflows": workflows or {}}
     result = subprocess.run([node, "-e", HARNESS], input=json.dumps(payload), capture_output=True, text=True,
                             check=True, timeout=60)
     return json.loads(result.stdout)
@@ -125,6 +126,13 @@ def test_a_commit_that_is_not_main_or_one_of_its_ancestors_is_refused(requested)
     result = run_resolve(requested)
     assert not result["ok"] and result["calls"]["checksRef"] is None
     assert "not on main" in result["error"] or "does not exist" in result["error"]
+
+
+def test_a_commit_whose_workflows_differ_from_main_is_refused_before_it_is_built():
+    # GitHub would refuse its tag after the package was built and tested and the owner had approved it.
+    refused = run_resolve(OLDER, workflows={OLDER: "older"})
+    assert not refused["ok"] and "workflows of the requested commit differ" in refused["error"]
+    assert refused["calls"]["checksRef"] is None
 
 
 def test_a_missing_check_on_the_requested_commit_refuses_the_release():
@@ -170,7 +178,13 @@ def test_every_job_that_builds_signs_or_tags_uses_the_resolved_commit():
     assert draft.index("test -f scripts/release_notes.py") < draft.index("sha: process.env.RELEASE_COMMIT")
     assert "GITHUB_SHA" not in draft
     helper_checkout = next(step for step in draft.split("      - ") if "path: automation" in step)
-    assert "if: env.AUTOMATIC == 'true'" in helper_checkout
+    # Nothing is signed, tagged or drafted for a commit that GitHub would refuse a tag or release for.
+    steps = draft.split("      - ")
+    confirm = next(i for i, step in enumerate(steps) if "confirmRelease(github, context, core)" in step)
+    assert steps.index(helper_checkout) < confirm and "id: release" in steps[confirm]
+    writing = [step for step in steps[confirm + 1:] if "uses: actions/upload" not in step]
+    assert len(writing) == 5 and all("steps.release.outputs.current == 'true'" in step for step in writing)
+    assert not any("createRef" in step or "gh release create" in step or "UPDATE_SIGNING_KEY" in step for step in steps[:confirm])
     assert "sparse-checkout: scripts/windows_exe_release.cjs" in helper_checkout
     assert "persist-credentials: false" in helper_checkout
     assert "UPDATE_SIGNING_KEY" not in helper_checkout
@@ -192,7 +206,7 @@ def test_manual_and_automatic_routes_enforce_their_release_protections():
     assert "needs: [source, proposal-compatibility, package]" in draft
     assert "inputs.automatic) && 'windows-exe-publish' || 'release'" in draft
     assert "needs.proposal-compatibility.result == 'success'" in draft
-    assert "if: env.AUTOMATIC == 'true'" in draft
+    assert "if: env.AUTOMATIC == 'true' && steps.release.outputs.current == 'true'" in draft
     assert 'if [ -z "$UPDATE_SIGNING_KEY" ]' in draft
     assert "update_manifest.py verify --release-dir release" in draft and '--previous-source "$previous"' in draft
     assert "format('windows-release-idle-{0}', github.run_id) || 'windows-release' }}\n  cancel-in-progress: false" in RELEASE
