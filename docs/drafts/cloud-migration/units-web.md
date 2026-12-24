@@ -1053,9 +1053,9 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 |---|---|---|---|---|
 | `invite`（`email`、`role`） | できる | できる | — | 前の招待を取り消し、新しい招待を作る。期限は 14 日。メールを送る |
 | `cancel`（`invitation`） | できる | できる | — | 招待を取り消す |
-| `remove`（`user`） | できる | メンバーだけ外せる | — | `removed_at` を書き、その人の `web_sessions` を消す |
+| `remove`（`user`） | できる | メンバーだけ外せる | — | W05-2 の `leaveLab` を使う（`removed_at` を書き、その人の `web_sessions` を消し、申請の記録を空にする） |
 | `role`（`user`、`role`） | できる | — | — | 代表を増やすこともできる |
-| `leave` | できる | できる | できる | 自分が抜ける |
+| `leave` | できる | できる | できる | 自分が抜ける。同じ `leaveLab` を使う |
 | `move`（`invitation`） | できる | できる | できる | 1 つの `db.batch` で、いまの研究室から抜け、招待された研究室に入る |
 
 - 最後の代表は、外す、抜ける、移る、役割を下げる、のどれもできない（409 `last_owner`）。権限がない操作は 403 `role_required`。研究室のメンバーでない番号は 404 `member_not_found`。
