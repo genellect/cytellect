@@ -466,12 +466,18 @@ def drain_store(store, settings) -> int:
         log(f"job {job['kind']} {time.perf_counter() - started:.1f}s")
 
 
-def drain(api: Api) -> int:
-    return drain_store(api.app.state.store, api.settings)
+def drain(api: Api, wid: str | None = None) -> int:
+    """Finish the queued work: in this process, or (an API without ``app``) by waiting for its own worker."""
+    if api.app is not None:
+        return drain_store(api.app.state.store, api.settings)
+    while any(item["state"] in ("queued", "running") for kind in ("runs", "jobs")
+              for item in api.get(f"/v1/workspaces/{wid}/{kind}")):
+        time.sleep(1)
+    return 0
 
 
 def wait_job(api: Api, wid: str, job_id: str) -> dict:
-    drain(api)
+    drain(api, wid)
     job = next(item for item in api.get(f"/v1/workspaces/{wid}/jobs") if item["id"] == job_id)
     if job["state"] != "succeeded":
         raise ApiError(f"job {job['kind']} {job['state']} {job.get('error')}")
@@ -593,7 +599,7 @@ class Workspace:
         body = {"request_id": str(uuid.uuid4()), "spec_version": self.spec["version"], "target": target,
                 "field_ids": ids, "purpose": purpose}
         created = self.api.post(f"/v1/workspaces/{self.wid}/runs", body)
-        drain(self.api)
+        drain(self.api, self.wid)
         run = self.api.get(f"/v1/workspaces/{self.wid}/runs/{created['id']}")
         if run["state"] != "succeeded":
             errors = sorted({str(step.get("error")) for step in run["steps"] if step.get("error")})

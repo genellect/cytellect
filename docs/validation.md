@@ -4,6 +4,7 @@
 |---|---|---|
 | Numerical unit tests | Precisely defined synthetic pixels/masks | Equations, area/intensity arithmetic, invalid states, weighting, correction and replay |
 | Image integration | Published real microscopy, source/axes/stains recorded | TIFF/engine/editor behavior on actual cells; detector comparison where annotation exists |
+| [Baseline of a release](#baseline-of-a-release) | Registered public images and what one release measured on them | A change to the code left outlines, measured values and statistics as they were |
 | Public interface | Redistribution-cleared real images with attribution | Browser display, selection, layout and accurate explanation of supported channels |
 | Private scientific validation | User-provided raw images outside repo/Cloud | Suitability for the actual experiment, manual/Fiji agreement and legacy reconciliation |
 | Researcher PoC | Accepted local installation or approved private host, and participants | Completion, correction time, comprehensibility and reuse demand |
@@ -13,6 +14,95 @@ Public image availability does not make an RGB figure an unmodified quantitative
 Required software checks are in [contributing](../CONTRIBUTING.md). Browser evidence must include upload → detection → edit → explicit review → measurement → statistics → private export, plus mobile/desktop display and console errors. Public demo inspection is a separate check. A compiled UI is not proof of browser behavior.
 
 Private acceptance remains open until raw images are supplied and evaluated. Provisional F1 goals (.90 nuclei/.80 nucleoli at IoU.5) are targets, not achieved performance. Final quantitative acceptance prioritizes agreement between reviewed masks/original pixels and reference calculations. Never force prior p-values or fixed cohort counts.
+
+## Baseline of a release
+
+`fixtures/public/baseline` keeps what one release measured on registered public images: the outlines, every measured
+value with its background record, the per-nucleus summaries and the planned comparisons. `scripts/baseline.py` records
+it and compares later results with it, on a developer's machine, in CI, on a server or on the owner's PC. It answers one
+question: did a change to the code change a result? It shows neither that a detection is accurate nor that a conclusion
+is true.
+
+`manifest.json` names the release, the edition and its libraries, the machine, the recipes, and the SHA-256 of every
+input image and file. Images, pixels, paths and generated identifiers are not kept.
+
+| Set | Fields | What is run | CI |
+|---|---|---|---|
+| `actd` | 18, 640 × 640, 3 stains | nuclei, nucleoli defined by NPM1, nucleoplasm; raw and automatic background; the planned comparisons | yes |
+| `cisplatin`, `oxaliplatin` | 18 each, 640 × 640, 3 stains | the same, automatic background only | no |
+| `plk1` | 18, 1280 × 1080, 1 stain | nuclei; raw and automatic background; the planned comparison | yes |
+| `large` | 6, 1536 × 1536, 2 stains | nuclei, nucleoli defined by NPM1 and by the dark places of the nuclear stain (`-dark`), nucleoplasm; raw values | no |
+| `bbbc013`, `bbbc039`, `nuclear-scale` | 3, 5 and 1 | nuclei; raw values | yes |
+
+### Levels
+
+| Level | What is compared | Limit |
+|---|---|---|
+| A | input images, outlines, region numbers, `area_px`, `touches_border`, reasons for missing values, exclusions, groups | identical |
+| B | measured values and statistics | measured values 10⁻¹², statistics 10⁻⁹, relative to the larger of the two values. A `_corrected` value is judged against the value before subtraction when that is larger, a `log2_` value against 1: both can be close to 0, where a ratio says nothing |
+| C | nuclei detected again on a CPU | per field the same number and a total area within 0.02 %; 99 % of all nuclei overlap their partner by 0.99 or more |
+| D | nucleoli or cells detected again on a GPU | changes of the number per field add up to at most 1 %; over all fields the shared pixels are 0.99 or more of the joined ones |
+| E | the conclusion of a comparison of two groups | the difference moves by at most a tenth of the baseline's spread between runs; the direction in every run and, with a test, the side of 0.05 and whether the 95 % interval holds 0 stay the same |
+
+Only A and B decide by default. The others are reported until the owner has approved their limits. A limit is not
+changed after reading a result. Different processors change the last digits of a value, so results are compared at
+level B between machines, not for equality.
+
+### Compare
+
+```sh
+B="uv run python scripts/baseline.py"
+uv run pytest tests/test_baseline.py                                      # what CI runs: from the saved nuclei, without Fiji
+$B record --here --output <folder> --cache <folder> [--sets actd,plk1]    # detect again; needs CYTELLECT_FIJI_EXECUTABLE
+$B compare fixtures/public/baseline <folder> --outlines cpu [--judge ABC]
+$B conclusion fixtures/public/baseline actd/comparison <folder of saved CSV files>
+python3 scripts/baseline.py csv <file or folder> <file or folder>         # private data, on the PC that holds it
+```
+
+- `--outlines` says how the outlines came about: `exact` when they were kept (level A), `cpu` when the nuclei were
+  detected again (C), `gpu` when the nucleoli or cells were (D). Values are compared only where the outlines are the
+  same, and the output says for how many fields. `--judge` names the levels that decide the exit code.
+- The output lists what was recorded and what was not. The exit code is 1 when a judged level differs, with the first
+  60 differences.
+- `csv` needs only Python's standard library. It pairs the rows of two saved tables by their text columns, ignores
+  generated identifiers, and prints counts and relative differences: no value, group, file or folder name. Its output
+  can be copied into a report as it is.
+
+### Record a new baseline
+
+The baseline is recorded again only when a change is meant to change results, with a new version of the calculation. The
+pull request gives the reason and the output of `compare`. It is not recorded again to make a test pass.
+
+1. Start the Docker edition of the newest release. For a change meant to change results, which no release has yet, use
+   the commit of that change: the manifest then has no tag.
+
+   ```sh
+   git worktree add ../cytellect-released <tag or commit> && cd ../cytellect-released
+   export CYTELLECT_RUNTIME_DIR=/unused CYTELLECT_CODE_REVISION=$(git rev-parse HEAD)   # the revision is kept in the manifest
+   C="docker compose --project-name cytellect-baseline -f compose.yaml -f infra/compose.desktop.yaml"
+   $C up -d --build --wait --wait-timeout 300 api worker && $C exec -T api cytellect invite --hours 24
+   ```
+
+2. From the working checkout, record twice on the same machine, one after the other, and compare: no value may differ.
+
+   ```sh
+   $B record --api http://127.0.0.1:8001 --origin http://127.0.0.1:3087 --invite <invitation> --output <first> --cache <folder>
+   $B compare <first> <second> --outlines exact
+   $B pack <first>        # copies it to fixtures/public/baseline and registers outlines.npz in the public allowlist
+   ```
+
+An installed Windows edition is recorded with `--api http://127.0.0.1:<port> --local`.
+The images of `large` are downloaded from Zenodo once; the others are in the repository.
+
+### The baseline in the repository
+
+| Item | Record |
+|---|---|
+| Release | `v0.1.0-local.65`, Docker edition, built from the tag without its Cellpose layer, which no set uses |
+| Two recordings | 2026-12-24, the same machine, new containers for each. 87 fields, 219 outlines, 181,393 values and 9 comparisons: no value differed |
+| Nuclei detected again | The source of the same day, run outside a container on the same machine: the same 6,239 nuclei, no value differed |
+| Measured again from the saved nuclei | The five CI sets: no value differed. With NumPy's newer processor instructions turned off, 15 of 114,564 values change, by at most 2.5 × 10⁻¹⁵, and no outline |
+| Not recorded | An installed Windows edition; GPU detection |
 
 ## Recorded external and independent checks
 
