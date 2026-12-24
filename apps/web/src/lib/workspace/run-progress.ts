@@ -101,6 +101,12 @@ function singleStage(run: Pick<WorkspaceRun, "state" | "steps">, target: string,
     ...(elapsed >= 3 ? [`${elapsed} 秒`] : []), ...(failed ? [`失敗：${failed} 視野`] : [])], held, running).join(" · ");
 }
 
+/** The header line while an action chosen during the detection of the nuclei waits for it (#347): that it follows and how
+ * many fields are done, after the reason when the Web service holds the detection back. */
+export function followingLine(line: string, action: "実行" | "続行"): string {
+  return `${line.match(/待機中：[^·]+ · /)?.[0] ?? ""}核の検出が終わりしだい${action}します${line.match(/ · \d+\/\d+ 視野/)?.[0] ?? ""}`;
+}
+
 /** The fields whose steps all succeeded or were reused (they can be adopted although another field failed). */
 export function completedFields(run: Pick<WorkspaceRun, "steps">): string[] {
   const states = fieldProgress({state: "failed", steps: run.steps});

@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import type {WorkspaceRun} from "./api-adapter";
-import {completedFields, fieldProgress, fieldStages, progressLine, progressText, readableSteps} from "./run-progress";
+import {completedFields, fieldProgress, fieldStages, followingLine, progressLine, progressText, readableSteps} from "./run-progress";
 
 type Step = WorkspaceRun["steps"][number];
 const step = (field_id: string, target: Step["target"], state: Step["state"], extra: Partial<Step> = {}): Step =>
@@ -66,6 +66,19 @@ describe("the step a worker executes and the stages done (#317 A3)", () => {
   });
 });
 
+
+describe("an action chosen while the nuclei are detected (#347)", () => {
+  it.each([
+    ["検出を開始中", "続行", "核の検出が終わりしだい続行します"],
+    ["核を検出中 · 3/18 視野 · 8 秒", "実行", "核の検出が終わりしだい実行します · 3/18 視野"],
+    ["待機中：点検 · 核 · 0/18 視野", "続行", "待機中：点検 · 核の検出が終わりしだい続行します · 0/18 視野"],
+    ["保存した処理を再開中 · 待機中：点検 · 核 · 0/18 視野", "続行", "待機中：点検 · 核の検出が終わりしだい続行します · 0/18 視野"],
+    // A step runs: the reason closes the line and concerns the others.
+    ["核を検出中 · 3/18 視野 · 待機中：点検", "続行", "核の検出が終わりしだい続行します · 3/18 視野"],
+  ] as const)("says that it follows, and why the detection is held back: %s", (line, action, text) => {
+    expect(followingLine(line, action)).toBe(text);
+  });
+});
 
 describe("elapsed time of the running step (#317 A3)", () => {
   const run = {state: "running" as const, steps: [

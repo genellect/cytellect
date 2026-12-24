@@ -546,6 +546,10 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 - アカウントの画面：見出し「アカウント」。項目は「メールアドレス」「研究室」「役割」（`owner` は代表、`admin` は管理、`member` はメンバー）。検証環境では「環境：検証」「使える画像：登録済みの公開画像」を足す。見出し「AI への送信」の下に、いまの `AI_SCOPE` と `DISCUSSION_SCOPE`、選択「代表的な視野の縮小画像も送信（チャンネルごと、512 px 以下）」（いまの設定と同じ保存先）。ボタン「ログアウト」。
 - ログインの後の行き先 `next` は、この住所の道だけを受ける（`/` で始まり、`//` と `/\` で始まらず、空白を含まない）。`/login` で始まる値と、ほかの値は `/` にする。
 - 画面を開くたびに `me` を 1 回読む。Cookie の期限が延びるのは、この応答だけのため。
+- W09-2 が残した文を、`cloud` の時だけ替える：
+  - `web/lib/workspace/api-adapter.ts` の `waitJob` の「作業の保存期限を確認してください」（Web サービスに保存期限はない）：「処理が見つかりません。画面を再読み込みしてください。」
+  - AI へ送り直す時の「課金される場合があります」（`web/lib/api.ts` の 3 つ、`DiscussionPanel.tsx`、`ConnectedWorkspace.tsx` の「AIへの再送の確認」）：研究者に請求は届かないので、「今月の枠を使う場合があります」
+  - 「お問い合わせください」で終わる文：解析の画面でも、文の横に `CONTACT_URL` へのリンク「お問い合わせ」を出す
 - 段が変わったら、欄か見出しへフォーカスを移す。欄は `autocomplete="email"` と `one-time-code`。失敗は `role="alert"`。
 - `scripts/cloud_stack.py` は、メールの代わりの受け口、`cloud` の API、`wrangler dev`（入口と中継サービス。中継サービスの D1 は手元のファイル）を動かし、`http://localhost:8970` を開けるようにする。鍵は起動のたびに作る。研究室 2 つと人 3 人を入れる。API は `Settings(…, runtime="cloud")` を直接作って動かす（K7 が必須にした値のうち、`https://` の住所と PostgreSQL は、手元では使わない）。DB は SQLite、保管先は K5-1 の `tests/fake_s3.py`（K5-1 がまだなら、保管先なしで作り、W14-2 で足す）。
 
@@ -935,7 +939,7 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 
 **いまの動き** 接続の知らせ（`web/components/workspace/review/ConnectionNotice.tsx`、`web/lib/local-connection.ts`）は PC 版だけで動く。ほかの版では、`web/lib/api.ts:50-53` が失敗を投げるだけで、画面に知らせが出ない。
 
-**変えるもの** `web/lib/api.ts`（`cloudExchange`）、`web/lib/cloud-connection.ts`、`cloud-connection.test.ts`（新規）、`ConnectionNotice.tsx`（中身を `local` と `cloud` で分ける）、`apps/web/cloud-tests/connection.spec.ts`（新規）。
+**変えるもの** `web/lib/api.ts`（`cloudExchange`）、`web/lib/cloud-connection.ts`、`cloud-connection.test.ts`（新規）、`ConnectionNotice.tsx`（中身を `local` と `cloud` で分ける）、`web/lib/workspace/use-workspace-runtime.ts`（`recoverRun`）、`web/lib/workspace/api-adapter.ts`（読む間隔）、`apps/web/cloud-tests/connection.spec.ts`（新規）。
 
 **仕様**
 - `cloud` の依頼は、`localExchange` と同じ場所で、答えから状態を決める。答えがない：`unreachable`。401 `session_required`：`session`。ほかの答え：`connected`。依頼した処理には、いまと同じ失敗を投げる。
@@ -949,10 +953,12 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 - 「ログイン」は、画面を移らずに、窓で `LoginForm`（W09-1）を開く。ログインが終わったら、いまの `onReconnected`（保存状態の読み直し）を呼ぶ。別の研究室の人が入った時は、`/` を開き直す（元の解析は 404 になるため）。
 - 切れている間も、画像を見る、拡大する、輪郭を描くことはできる。保存を押すと失敗し、描いた線は残る。
 - 解析は、切れている間も進む。つながったら、いまの追い方で続きを読む。画像の送信は、W14-2 のやり直しで続く。
+- 解析が待っている間に画面を開き直しても、操作できるようにする。いまの `recoverRun` は、解析が終わるまで `busy` のままなので、測定、画像の追加、AI への送信が無効で、中止のボタンも出ない。PC 版では数分で終わるが、Web サービスでは、枠（K6-2）や点検（K20-1）で何時間も待つことがある。`cloud` では、開き直した後も、実行を始めた時と同じように「実行を中止」を出し、保存した結果を見ることと書き出しを使えるようにする。
+- 動いている工程がなく、`waiting` の理由で止まっている間は、状態を読む間隔を 30 秒にする。ふだんの 1 秒（`RUN_POLL_MS`）のままだと、1 つのタブで 1 日 86,400 回になり、入口の無料の回数（W03-1 の「注意」）に近づく。
 
-**試験** `cloud-connection.test.ts`：答えと状態の対応。`connection.spec.ts`：RL-02 の一部。輪郭を 3 点まで描き、通信を切り、保存し、つなぎ直すと、同じ線のまま保存できる。Cookie を消してから保存し、その場でログインすると、同じ線のまま保存できる。コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/connection.spec.ts`
+**試験** `cloud-connection.test.ts`：答えと状態の対応。`connection.spec.ts`：RL-02 の一部。輪郭を 3 点まで描き、通信を切り、保存し、つなぎ直すと、同じ線のまま保存できる。Cookie を消してから保存し、その場でログインすると、同じ線のまま保存できる。すべての工程が枠で待っている解析を開き直し、中止できる。その間に状態を読む回数が、1 分に 3 回以下。コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/connection.spec.ts`
 
-**完了の条件** 通信とログインが切れても、描いた輪郭が失われない。
+**完了の条件** 通信とログインが切れても、描いた輪郭が失われない。待っている解析を、開き直した画面から中止できる。
 
 **戻し方** RB-5。
 
@@ -1104,7 +1110,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **目的** 研究室の枚数、容量、AI の使用量と、再開日を見せる。
 
-**変えるもの** `web/components/workspace/UsageSection.tsx`、`web/lib/usage.ts`、`usage.test.ts`（新規）、`WebAccountScreen.tsx`、`WorkspaceList.tsx`、`web/lib/cloud-messages.ts`（`lab_limit_reached` の文）、実行の進み具合の表示（`web/lib/workspace/use-workspace-runtime.ts` の `progress`）。
+**変えるもの** `web/components/workspace/UsageSection.tsx`、`web/lib/usage.ts`、`usage.test.ts`（新規）、`WebAccountScreen.tsx`、`WorkspaceList.tsx`、`web/lib/cloud-messages.ts`（`lab_limit_reached` の文）、実行の進み具合の表示（`web/lib/workspace/run-progress.ts`）。
 
 **仕様**
 - アカウントの画面の見出し「今月の使用量」に、`GET /v1/usage`（W12-1）と `GET /v1/auth/web/usage`（W07-2）の値を並べる。片方が読めなくても、もう片方は出す。
