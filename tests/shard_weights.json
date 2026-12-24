@@ -9,6 +9,7 @@
  "tests/test_automatic_background_statistics.py": 44.3,
  "tests/test_background_candidate.py": 0.6,
  "tests/test_background_image_confirmation.py": 0.3,
+ "tests/test_baseline.py": 98.0,
  "tests/test_cellpose_local_config.py": 0.0,
  "tests/test_cellpose_modal.py": 0.0,
  "tests/test_cellpose_modal_check.py": 1.5,
