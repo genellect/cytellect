@@ -76,6 +76,11 @@ def _stop_attempt_processes(process, observed):
     return True
 
 
+def engine_option(session):
+    """What a session's child is told about its engine, with each job and warm-up: nothing unless it is short-lived."""
+    return {"short_engine": True} if session is not None and session.short_engine else {}
+
+
 class AnalysisSession:
     """One analysis child kept for the successive jobs of one workspace (#317 A1, requirement SP-01).
 
@@ -84,7 +89,8 @@ class AnalysisSession:
     memory limits as a one-shot child (`execute`). A job that fails, times out, exceeds memory, loses its lease or
     is cancelled stops the session's whole process tree, as a one-shot child is stopped; the next job starts a new
     session. A session serves one workspace: a job of another workspace starts a new one. One session per worker
-    thread.
+    thread. `short_engine` starts the engine for a short life (`BridgeSession`), as a cloud machine that is started
+    for a few jobs needs it.
     """
 
     MAX_JOBS = 200
@@ -92,7 +98,8 @@ class AnalysisSession:
     # has just ended as warm.
     WARM_SECONDS = 240
 
-    def __init__(self):
+    def __init__(self, short_engine=False):
+        self.short_engine = short_engine
         self.process: subprocess.Popen[str] | None = None
         self.observed: dict[int, psutil.Process] = {}
         self.workspace: str | None = None
@@ -194,8 +201,9 @@ class AnalysisSession:
             return
 
     def prepare(self, workspace_id, settings, store, timeout, stopped=None):
-        """Start the analysis engine for `workspace_id` before its first job (#317, requirement SP-10). Returns whether
-        the engine started: the child answered "done" within `timeout`.
+        """Start the analysis engine for `workspace_id` before its first job (#317, requirement SP-10); None starts it
+        before it is known which workspace's job comes first. Returns whether the engine started: the child answered
+        "done" within `timeout`.
 
         As for a job, a child that served another workspace (or ended, or reached its job limit) is replaced first. The
         child receives a warm descriptor (settings, no job) and starts its engine on the bundled public image
@@ -218,7 +226,7 @@ class AnalysisSession:
         descriptor = Path(name)
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                json.dump({"settings": configuration, "warm": True}, stream)
+                json.dump({"settings": configuration, "warm": True, **engine_option(self)}, stream)
             self.process.stdin.write(str(descriptor) + "\n")
             self.process.stdin.flush()
             self.workspace = workspace_id
@@ -290,7 +298,7 @@ def execute(store, settings, job, session=None):
         attempt.mkdir(parents=True, exist_ok=False)
         configuration = asdict(settings)
         configuration["data_dir"] = str(settings.data_dir)
-        write_json(descriptor, {"settings": configuration, "job": job})
+        write_json(descriptor, {"settings": configuration, "job": job, **engine_option(session)})
         if session is None:
             process = subprocess.Popen(
                 [sys.executable, *interpreter_flags(), "-m", "cytellect_worker.child", str(descriptor),

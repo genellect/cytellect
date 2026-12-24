@@ -971,6 +971,46 @@ def test_a_real_child_answers_a_warm_descriptor_and_then_runs_jobs(tmp_path):
         session.stop()
 
 
+@pytest.mark.parametrize("short", [False, True])
+def test_a_child_started_before_its_workspace_is_known_runs_the_first_job(tmp_path, monkeypatch, short):
+    """合成の 12×12 画像: a cloud machine starts its engine before it has a job (`prepare` with None). The same child then
+    runs the first job, whichever workspace that is of. Only a short engine is mentioned to the child."""
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    told = tmp_path / "told.jsonl"
+    fake_child(tmp_path, monkeypatch, f"""
+        import json, sys
+        from cytellect_analysis import engine
+        from cytellect_worker import child
+        told = open({str(told)!r}, "a", encoding="utf-8", buffering=1)
+        def read(path, original=child.read_json):
+            data = original(path)
+            told.write(json.dumps({{key: value is True for key, value in data.items()}}) + "\\n")
+            return data
+        def enable(root, original=engine.enable_bridge_session, **options):
+            told.write(json.dumps(options) + "\\n")
+            return original(root, **options)
+        child.read_json, engine.enable_bridge_session = read, enable
+        sys.argv = ["child", *sys.argv[3:]]
+        child.main()
+    """)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "first job"}).json()["id"]
+    session = AnalysisSession(short_engine=True) if short else AnalysisSession()
+    try:
+        assert not session.prepare(None, warm_settings(settings, fiji=str(tmp_path / "no-fiji")), store, 60)
+        child = session.process
+        assert child is not None and session.serves(wid) and session.serves("another")
+        run_id = manual_run(client, wid, [make_field(client, wid, labels=False).json()["id"]])
+        drain(store, settings, session)
+        assert client.get(f"/v1/workspaces/{wid}/runs/{run_id}").json()["state"] == "succeeded"
+        assert session.process is child and session.serves(wid) and not session.serves("another")
+    finally:
+        session.stop()
+    option = {"short_engine": True} if short else {}
+    assert [json.loads(line) for line in told.read_text().splitlines()] == [
+        {"settings": False, "warm": True, **option}, {"short": short}, {"settings": False, "job": False, **option}]
+
+
 def test_cleanup_removes_a_warm_descriptor_left_by_a_stopped_worker(tmp_path):
     from cytellect_worker.main import WARM_AHEAD_SECONDS, cleanup
 
