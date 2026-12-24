@@ -425,6 +425,26 @@ describe("the sign-in", () => {
     }
   });
 
+  it("ends the session the browser had when someone signs in there again", async () => {
+    const verify = vi.fn<Relay["verify"]>(async () => ({ status: 200, body: { state: "allowed" }, session: B }));
+    const signIn = { email: "b@example.org", code: "123456" }, path = "/v1/auth/web/verify";
+    const t = await entry({ relay: { verify } });
+    await t.as(A, "/v1/session");
+    const again = await t.post(path, signIn, A);
+    expect([again.headers.get("set-cookie"), t.relay.logout.mock.calls]).toEqual([written(B), [[A]]]);
+    await t.as(A, "/v1/session");
+    expect(t.relay.identity.mock.calls).toEqual([[A], [A]]);
+    // Nothing to end for a new browser, and a wrong code ends nothing.
+    await t.post(path, signIn);
+    verify.mockResolvedValueOnce({ status: 400, body: { detail: "account_code_invalid", attempts_left: 4 } });
+    await t.post(path, signIn, A);
+    expect(t.relay.logout).toHaveBeenCalledTimes(1);
+    // The new session is there already: that the old one could not be ended is no reason to refuse it.
+    t.relay.logout.mockRejectedValueOnce(new Error("d1"));
+    const kept = await t.post(path, signIn, A);
+    expect([kept.status, kept.headers.get("set-cookie")]).toEqual([200, written(B)]);
+  });
+
   it("asks nothing of the relay for a browser without a session", async () => {
     const t = await entry();
     const me = await t.ask("/v1/auth/web/me");

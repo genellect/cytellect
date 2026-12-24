@@ -59,6 +59,16 @@ const identity = (relay: Relay, value: string, ctx: Context) => statements.get(v
   throw new Error(answer.detail);
 }, ctx);
 
+/** Ends a session, at the relay and in memory. */
+async function end(relay: Relay, value: string) {
+  try {
+    return await relay.logout(value);
+  } finally {
+    // After the relay's answer: a statement it issued while it was ending the session must not be kept either.
+    statements.forget(value);
+  }
+}
+
 const SIGN_IN_BYTES = 4096;
 
 /** The text of a body of at most `limit` bytes, whatever its Content-Length says, or null. */
@@ -97,13 +107,8 @@ async function signIn(name: SignIn, request: Request, origin: string, relay: Rel
   }
   if (name === "logout") {
     if (!value) return json(204, null, signedOut());
-    try {
-      const { status, body } = await relay.logout(value);
-      return json(status, body, status === 204 ? signedOut() : {});
-    } finally {
-      // After the relay's answer: a statement it issued while it was ending the session must not be kept either.
-      statements.forget(value);
-    }
+    const { status, body } = await end(relay, value);
+    return json(status, body, status === 204 ? signedOut() : {});
   }
   const text = await boundedText(request.body, SIGN_IN_BYTES);
   if (text === null) return refuse(413, "upload_body_limit");
@@ -116,6 +121,8 @@ async function signIn(name: SignIn, request: Request, origin: string, relay: Rel
   }
   // A right code brings no session to someone who has lost access since it was sent.
   const { status, body, session: created } = await relay.verify({ email: input.email, code: input.code }, client);
+  // Whoever was signed in here before is so no longer: an answer of `me` that is still under way would bring their cookie back.
+  if (created && value) await end(relay, value).catch(() => undefined);
   return json(status, body, created ? signedIn(created) : {});
 }
 
