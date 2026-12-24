@@ -503,5 +503,8 @@ public site (`showcase`, `marketing`, `lp-metrics.*`) and stops at a name on nei
 (`cloud_export_unexpected: <name>`) or at a file over 25 MiB, the most Cloudflare Workers serve. To add a screen, write its
 `page.cloud.tsx` and put its folder in that list; for a new folder in `public/`, put it in one of the two lists.
 
+The entry Worker (`services/app-worker`, not deployed yet) puts these files and `/v1` on one address: it checks the
+sign-in at the relay and passes the requests on to the API.
+
 Screens of the Web service link to each other with a plain `<a>`, not `next/link`. A page that stays open while a new
 version is placed then loads the next screen whole, and does not look for the parts of its own version.

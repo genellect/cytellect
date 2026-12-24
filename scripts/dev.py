@@ -77,6 +77,7 @@ CONTRACT_CHECKS: tuple[tuple[str, ...], ...] = (
 )
 WEB_CHECK = ("pnpm", "check")
 WORKER_CHECK = ("pnpm", "--filter", "@cytellect/proposal-worker", "check")
+ENTRY_CHECK = ("pnpm", "--filter", "@cytellect/app-worker", "check")
 # The checks each pull-request CI area runs, in CI order.
 RUFF = ("uv", "run", "ruff", "check", ".")
 MYPY = ("uv", "run", "mypy", "packages/analysis/src", "services")
@@ -103,6 +104,8 @@ CHECKS: dict[str, tuple[tuple[str, ...], ...]] = {
         WORKER_CHECK,
         ("pnpm", "--filter", "@cytellect/proposal-worker", "test"),
         ("pnpm", "--filter", "@cytellect/proposal-worker", "test:deployment"),
+        ENTRY_CHECK,
+        ("pnpm", "--filter", "@cytellect/app-worker", "test"),
         ("node", "--test", "apps/web/scripts/finalize-local-export.test.mjs"),
         ("node", "--test", "apps/web/scripts/build-cloud.test.mjs"),
         ("pnpm", "build"),
@@ -239,16 +242,20 @@ def related_commands(paths: list[str], selected: frozenset[str],
     if "web" in selected and under("services/api/", "packages/analysis/", "packages/contracts/"):
         commands += CONTRACT_CHECKS
     web, worker = under("apps/web/"), under("services/proposal-worker/")
+    entry = under("services/app-worker/")
     if web:
         commands.append(WEB_CHECK)
     for package, directory, changed_here in (("@cytellect/web", "apps/web/", web),
-                                             ("@cytellect/proposal-worker", "services/proposal-worker/", worker)):
+                                             ("@cytellect/proposal-worker", "services/proposal-worker/", worker),
+                                             ("@cytellect/app-worker", "services/app-worker/", entry)):
         sources = [path[len(directory):] for path in changed_here if (ROOT / path).is_file()]
         if sources:
             commands.append(("pnpm", "--filter", package, "exec", "vitest", "related", "--run",
                              "--passWithNoTests", *sources))
     if worker:
         commands.append(WORKER_CHECK)
+    if entry:
+        commands.append(ENTRY_CHECK)
     return [*commands, *DOC_CHECKS]
 
 

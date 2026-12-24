@@ -1,7 +1,7 @@
 """Select CI job areas from the files a pull request changes.
 
-Areas: python (Linux lint/types/tests/SBOM), web (contracts, Next.js, proposal
-Worker, public-site browser tests), lp (the landing page only: Next.js checks and
+Areas: python (Linux lint/types/tests/SBOM), web (contracts, Next.js, the two
+Workers, public-site browser tests), lp (the landing page only: Next.js checks and
 build, landing-page browser tests), fiji (real Fiji, API/browser workflow,
 containers), windows (Windows setup/launcher and Python 3.14 suite; its jobs run on
 main and in manual runs, not on pull requests). The web job already runs the
@@ -61,6 +61,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     # `dev.py costs` reads the tables these make; its Python test applies all of them.
     ("services/proposal-worker/migrations/*", frozenset({"python", "web"})),
     ("services/proposal-worker/*", frozenset({"web"})),
+    ("services/app-worker/*", frozenset({"web"})),
     ("packages/analysis/*", PY_STACK),
     ("services/api/*", PY_STACK),
     ("services/worker/*", PY_STACK),

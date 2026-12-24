@@ -70,6 +70,7 @@ cytellect/
 │   ├── proposal-worker/              LLM と GPU 推論の中継（TypeScript · Cloudflare Workers）
 │   │   ├── src/
 │   │   └── migrations/               D1 のマイグレーション
+│   ├── app-worker/                   準備中の Web アプリの入口（TypeScript · Cloudflare Workers）
 │   └── showcase/                     公開デモの記録と再生
 │       ├── src/cytellect_showcase/   記録の構築（Python）
 │       ├── pyodide/                  ブラウザでの再生（Pyodide）

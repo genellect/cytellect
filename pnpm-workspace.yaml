@@ -1,5 +1,6 @@
 packages:
   - apps/*
+  - services/app-worker
   - services/proposal-worker
   - services/showcase/pyodide
 allowBuilds:

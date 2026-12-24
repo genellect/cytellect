@@ -1,0 +1,693 @@
+/**
+ * The entry between a browser, the relay, Google and the API. The network and the relay are stand-ins, except in the last part,
+ * where the relay's own entrypoint answers from real SQLite. `entry()` is one isolate: a copy of the Worker with an empty memory.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Env as RelayEnv } from "../../proposal-worker/src/index";
+import { sqliteDatabase } from "../../proposal-worker/src/test-support";
+import { WebSessions } from "../../proposal-worker/src/web-entrypoint";
+import { BODY_LIMIT, route, type SignIn } from "./route";
+
+// The runtime provides this module; it does not exist in Node.
+vi.mock("cloudflare:workers", () => ({ WorkerEntrypoint: class { constructor(readonly ctx: unknown, readonly env: unknown) {} } }));
+
+type Relay = Pick<WebSessions, "code" | "verify" | "me" | "logout" | "identity">;
+interface Sent extends Pick<RequestInit, "cache" | "redirect"> { url: string; method: string; headers: Headers; body: string | null }
+
+const APP = "https://app.example.org", API = "https://api.example.org", GOOGLE = "https://oauth2.googleapis.com/token";
+const START = Date.UTC(2027, 0, 5, 12), SECOND = 1000, MINUTE = 60 * SECOND;
+/** Sessions of two people. */
+const A = "a".repeat(43), B = "B-_9".repeat(10) + "xyz";
+const NAME = "__Host-cytellect-session";
+const written = (value: string) => `${NAME}=${value}; Max-Age=7776000; Path=/; Secure; HttpOnly; SameSite=Strict`;
+const REMOVED = `${NAME}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict`;
+const BUSY = { status: 503, body: { detail: "busy_try_again" } };
+
+const pair = await crypto.subtle.generateKey(
+  { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"],
+) as CryptoKeyPair;
+const der = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey))));
+const line = (word: string) => `-----${word} PRIVATE KEY-----`;
+const ACCOUNT = {
+  type: "service_account", client_email: "entry@example.org", private_key_id: "key-1",
+  private_key: [line("BEGIN"), ...der.match(/.{1,64}/g)!, line("END"), ""].join("\n"),
+};
+const bytes = (part: string) => Uint8Array.from(atob(part.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0));
+const claims = (part: string) => JSON.parse(new TextDecoder().decode(bytes(part))) as Record<string, unknown>;
+/** Google's answer to the nth exchange, for an hour. */
+const googleToken = (n: number) => `h.${btoa(JSON.stringify({ exp: Date.now() / 1000 + 3600, n })).replace(/=+$/, "")}.s`;
+const in5Minutes = () => Date.now() / 1000 + 300;
+const tokenOf = (sent: Sent) => claims(sent.headers.get("x-serverless-authorization")!.replace(/^Bearer /, "").split(".")[1]);
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: START }); });
+const pass = (milliseconds: number) => vi.advanceTimersByTimeAsync(milliseconds);
+const logged = (["log", "info", "warn", "error", "debug"] as const).map((name) => vi.spyOn(console, name).mockImplementation(() => undefined));
+afterEach(() => {
+  vi.useRealTimers(); vi.unstubAllGlobals();
+  // The entry writes nothing, in none of the situations below.
+  for (const spy of logged) expect(spy).not.toHaveBeenCalled();
+});
+
+type Answer = Response | Promise<Response>;
+interface World { api?: (sent: Sent) => Answer; google?: (n: number) => Answer; relay?: Partial<Relay>; env?: Record<string, unknown> }
+
+async function entry({ api = () => Response.json({ ok: true }), google = (n) => Response.json({ id_token: googleToken(n) }), relay = {}, env = {} }: World = {}) {
+  /** What reached the API, what Google was asked, and what the entry handed to waitUntil. */
+  const sent: Sent[] = [], exchanges: RequestInit[] = [], kept: Promise<unknown>[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+    if (url === GOOGLE) return google(exchanges.push(init));
+    const body = init.body ? await new Response(init.body).text() : null;
+    sent.push({ url, method: init.method ?? "GET", headers: new Headers(init.headers), body, cache: init.cache, redirect: init.redirect });
+    return api(sent.at(-1)!);
+  });
+  const answers = {
+    code: vi.fn<Relay["code"]>(relay.code ?? (async () => ({ status: 200, body: { state: "code_sent" } }))),
+    verify: vi.fn<Relay["verify"]>(relay.verify ?? (async () => ({ status: 200, body: { state: "allowed" }, session: A }))),
+    me: vi.fn<Relay["me"]>(relay.me ?? (async () => ({ status: 200, body: { state: "allowed" } }))),
+    logout: vi.fn<Relay["logout"]>(relay.logout ?? (async () => ({ status: 204, body: {} }))),
+    identity: vi.fn<Relay["identity"]>(relay.identity ?? (async (value) => ({ statement: `statement of ${value}`, expires_at: in5Minutes() }))),
+  };
+  vi.resetModules();
+  const { default: worker } = await import("./index");
+  const bindings = {
+    ASSETS: { fetch: async (request: Request) => new Response(`file ${new URL(request.url).pathname}`) },
+    RELAY: answers, API_ORIGIN: API, GOOGLE_SERVICE_ACCOUNT_KEY: JSON.stringify(ACCOUNT), ...env,
+  };
+  const ctx = { waitUntil: (work: Promise<unknown>) => { kept.push(work); } };
+  const ask = (path: string, init: RequestInit = {}) =>
+    worker.fetch(new Request(`${APP}${path}`, init), bindings as Parameters<typeof worker.fetch>[1], ctx);
+  /** A request with a person's cookie, as the screens send it. */
+  const as = (value: string, path: string, { headers, ...init }: { method?: string; body?: string; headers?: Record<string, string> } = {}) =>
+    ask(path, { ...init, headers: { cookie: `${NAME}=${value}`, ...headers } });
+  /** A request that changes something, written by a page of this address. */
+  const post = (path: string, body: unknown, value?: string, headers: Record<string, string> = {}) => ask(path, {
+    method: "POST", body: JSON.stringify(body),
+    headers: { origin: APP, "x-cytellect-request": "1", "content-type": "application/json", ...(value ? { cookie: `${NAME}=${value}` } : {}), ...headers },
+  });
+  return { sent, exchanges, kept, relay: answers, ask, as, post };
+}
+async function read(response: Response) {
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) as unknown : null };
+}
+const html = (status: number) => new Response("<html>", { status, headers: { "content-type": "text/html; charset=UTF-8" } });
+
+describe("the token of Cloud Run", () => {
+  it("is exchanged once for 41 requests at once, like the identity check, and again only shortly before it ends", async () => {
+    const t = await entry();
+    const answers = await Promise.all(Array.from({ length: 41 }, (_, n) => t.as(A, `/v1/workspaces/${n}`)));
+    expect(answers.map((answer) => answer.status)).toEqual(Array(41).fill(200));
+    expect([t.sent.length, t.exchanges.length, t.relay.identity.mock.calls]).toEqual([41, 1, [[A]]]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(new Set(t.sent.map((item) => item.headers.get("x-serverless-authorization")))).toEqual(new Set([`Bearer ${googleToken(1)}`]));
+
+    // A statement lasts five minutes and is used for four.
+    await pass(4 * MINUTE - 1); await t.as(A, "/v1/session");
+    expect(t.relay.identity).toHaveBeenCalledTimes(1);
+    await pass(1); await t.as(A, "/v1/session");
+    expect(t.relay.identity).toHaveBeenCalledTimes(2);
+    // The token lasts an hour and is used for 55 minutes.
+    await pass(51 * MINUTE - 1); await t.as(A, "/v1/session");
+    expect(t.exchanges).toHaveLength(1);
+    await pass(1); await t.as(A, "/v1/session");
+    expect(t.exchanges).toHaveLength(2);
+    expect(tokenOf(t.sent.at(-1)!).n).toBe(2);
+  });
+
+  it("is asked for with an assertion for this API, signed with the account's key", async () => {
+    const t = await entry();
+    await t.as(A, "/v1/session");
+    const [{ method, redirect, body }] = t.exchanges, { assertion, ...form } = Object.fromEntries(body as URLSearchParams);
+    expect([method, redirect, form]).toEqual(["POST", "manual", { grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer" }]);
+    const [head, payload, signature] = assertion.split(".");
+    expect(claims(head)).toEqual({ alg: "RS256", typ: "JWT", kid: "key-1" });
+    expect(claims(payload)).toEqual({ iss: ACCOUNT.client_email, aud: GOOGLE, target_audience: API, iat: START / 1000, exp: START / 1000 + 3600 });
+    const signed = new TextEncoder().encode(`${head}.${payload}`);
+    expect(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", pair.publicKey, bytes(signature), signed)).toBe(true);
+  });
+
+  it("is replaced once when Cloud Run refuses it; a body is not sent twice", async () => {
+    // Cloud Run no longer accepts the first token.
+    const cloudRun = (sent: Sent) => tokenOf(sent).n === 1 ? html(401) : Response.json({ ok: true });
+    // Three requests hold the refused token. Those that hear of it later neither ask Google again nor throw the newer token away.
+    const refusals: (() => void)[] = [];
+    let issue!: () => void;
+    const t = await entry({
+      api: (sent) => {
+        const answer = cloudRun(sent);
+        return answer.ok ? answer : new Promise((done) => { refusals.push(() => done(answer)); });
+      },
+      google: (n) => {
+        const answer = Response.json({ id_token: googleToken(n) });
+        return n === 1 ? answer : new Promise((done) => { issue = () => done(answer); });
+      },
+    });
+    const [first, second, third] = [1, 2, 3].map((n) => t.as(A, `/v1/workspaces/${n}`));
+    await vi.waitFor(() => expect(refusals).toHaveLength(3));
+    refusals[0]();
+    await vi.waitFor(() => expect(issue).toBeTypeOf("function"));
+    refusals[1]();
+    await pass(SECOND);
+    issue();
+    expect([(await first).status, (await second).status]).toEqual([200, 200]);
+    refusals[2]();
+    expect([(await third).status, t.sent.length, t.exchanges.length]).toEqual([200, 6, 2]);
+    // Without a body, a request that changes something is sent again too: Cloud Run refused it before the API saw it.
+    const empty = await entry({ api: cloudRun });
+    expect((await empty.as(A, "/v1/workspaces/w", { method: "DELETE" })).status).toBe(200);
+    expect(empty.sent.map((item) => item.method)).toEqual(["DELETE", "DELETE"]);
+
+    const body = await entry({ api: cloudRun });
+    expect(await read(await body.post("/v1/workspaces", { title: "a" }, A))).toEqual(BUSY);
+    expect([body.sent.length, body.exchanges.length]).toEqual([1, 1]);
+    expect((await body.post("/v1/workspaces", { title: "a" }, A)).status).toBe(200);
+    expect(body.exchanges).toHaveLength(2);
+  });
+
+  it("refused twice, or not issued, is a busy service", async () => {
+    for (const status of [401, 403]) {
+      const t = await entry({ api: () => html(status) });
+      expect(await read(await t.as(A, "/v1/session"))).toEqual(BUSY);
+      expect([t.sent.length, t.exchanges.length]).toEqual([2, 2]);
+    }
+    const refusal = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+    for (const google of [refusal, () => Response.json({}), () => html(502), () => { throw new TypeError("network"); }]) {
+      const t = await entry({ google });
+      expect(await read(await t.as(A, "/v1/session"))).toEqual(BUSY);
+      expect(t.sent).toEqual([]);
+    }
+  });
+
+  it("is not sent to a stand-in for the API on this computer, and to no other address without https", async () => {
+    for (const origin of ["http://127.0.0.1:8971", "http://localhost:8000"]) {
+      const t = await entry({ env: { API_ORIGIN: origin, GOOGLE_SERVICE_ACCOUNT_KEY: undefined } });
+      expect((await t.as(A, "/v1/session")).status).toBe(200);
+      expect([t.sent[0].url, t.sent[0].headers.has("x-serverless-authorization"), t.exchanges.length]).toEqual([`${origin}/v1/session`, false, 0]);
+    }
+    const others = [
+      undefined, "", "http://localhost", "http://127.0.0.1", "http://127.0.0.2:80", "http://localhost:80.example.org", "http://api.example.org",
+      `${API}/`, "api.example.org",
+    ];
+    for (const origin of others) {
+      const t = await entry({ env: { API_ORIGIN: origin } });
+      expect(await read(await t.as(A, "/v1/session"))).toEqual(BUSY);
+      expect([t.sent.length, t.exchanges.length]).toEqual([0, 0]);
+    }
+  });
+});
+
+describe("a request to the API", () => {
+  it("carries the statement of its own session: two people on one address in turn (TN-04)", async () => {
+    const shared = { headers: { "cache-control": "public, max-age=600" } };
+    const t = await entry({ api: (sent) => Response.json({ who: sent.headers.get("x-cytellect-identity") }, shared) });
+    for (const value of [A, B, A, B]) {
+      const answer = await t.as(value, "/v1/workspaces/w");
+      expect(answer.headers.get("cache-control")).toBe("no-store");
+      expect(await answer.json()).toEqual({ who: `statement of ${value}` });
+    }
+    expect(t.relay.identity.mock.calls).toEqual([[A], [B]]);
+    // Neither does Cloudflare keep the API's answers for the entry's own requests.
+    expect(t.sent.map((item) => [item.url, item.cache, item.redirect])).toEqual(Array(4).fill([`${API}/v1/workspaces/w`, "no-store", "manual"]));
+  });
+
+  it("takes along nothing but the listed headers", async () => {
+    const t = await entry();
+    const passed = {
+      accept: "text/csv", "content-type": "application/json", origin: APP, "x-cytellect-request": "1", "if-none-match": "\"v1\"", range: "bytes=0-9",
+    };
+    const hostile = {
+      authorization: "Bearer v1.a.b", "x-cytellect-identity": "forged", "x-serverless-authorization": "Bearer forged", "x-request-id": "mine",
+      "x-forwarded-for": "192.0.2.1", "x-forwarded-host": "evil.example", "x-forwarded-proto": "http", forwarded: "for=192.0.2.1",
+      "x-cytellect-lab": "1", "cf-connecting-ip": "192.0.2.1", "x-goog-authenticated-user-email": "a@example.org", host: "evil.example",
+    };
+    const given = { path: "/v1/workspaces?state=trash&x=%2F", body: "{\"title\":\"é\"}" };
+    await t.as(A, given.path, { method: "POST", body: given.body, headers: { ...passed, ...hostile, "content-length": "14" } });
+    const [{ url, method, body, headers }] = t.sent;
+    expect([url, method, body]).toEqual([`${API}${given.path}`, "POST", given.body]);
+    const { "x-request-id": id, ...rest } = Object.fromEntries(headers);
+    const own = { "x-cytellect-identity": `statement of ${A}`, "x-serverless-authorization": `Bearer ${googleToken(1)}` };
+    expect(rest).toEqual({ ...passed, "content-length": "14", ...own });
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    await t.as(A, "/v1/workspaces", { headers: { "content-length": "5" } });
+    expect(t.sent[1].headers.get("x-request-id")).not.toBe(id);
+    // A length is announced only for a body that follows.
+    expect(t.sent[1].headers.has("content-length")).toBe(false);
+  });
+
+  it("gets the API's answer unchanged, without the marks of the servers in between", async () => {
+    const marks = { server: "Google Frontend", via: "1.1 google", "alt-svc": "h3=\":443\"", "x-cloud-trace-context": "1/2", "set-cookie": "a=1" };
+    const file = {
+      "content-type": "text/csv", "content-range": "bytes 0-2/9", etag: "\"v1\"", "cache-control": "Private, max-age=60", "x-cytellect-version": "0123",
+    };
+    const t = await entry({ api: () => new Response("a,b", { status: 206, headers: { ...marks, ...file } }) });
+    const answer = await t.as(A, "/v1/jobs/j/files/t.csv");
+    expect([answer.status, await answer.text(), Object.fromEntries(answer.headers)]).toEqual([206, "a,b", file]);
+    // Only what forbids a shared cache stays as the API wrote it.
+    for (const given of [null, "max-age=60", "no-cache", "s-maxage=9", "private, PUBLIC", "max-age=0, no-store"]) {
+      const other = await entry({ api: () => new Response(null, { status: 304, headers: given ? { "cache-control": given } : {} }) });
+      const { status, headers } = await other.as(A, "/v1/session");
+      expect([given, status, headers.get("cache-control")]).toEqual([given, 304, given?.includes("no-store") ? given : "no-store"]);
+    }
+  });
+
+  it("passes on every refusal of the API; a page of Cloud Run in its place reads as busy", async () => {
+    for (const status of [401, 403, 404, 409, 422, 429, 500, 503]) {
+      const t = await entry({ api: () => Response.json({ detail: "of_the_api" }, { status }) });
+      const answer = await t.as(A, "/v1/workspaces/w");
+      expect([await read(answer), answer.headers.get("set-cookie"), t.sent.length]).toEqual([{ status, body: { detail: "of_the_api" } }, null, 1]);
+    }
+    for (const status of [429, 500, 502, 503, 504]) {
+      const t = await entry({ api: () => html(status) });
+      expect([await read(await t.as(A, "/v1/workspaces/w")), t.sent.length]).toEqual([BUSY, 1]);
+    }
+    const lost = await entry({ api: () => { throw new TypeError("connection lost"); } });
+    expect([await read(await lost.post("/v1/workspaces", {}, A)), lost.sent.length]).toEqual([BUSY, 1]);
+  });
+
+  it("without one well-formed session cookie reaches neither the API nor the relay", async () => {
+    const t = await entry(), NO_SESSION = { status: 401, body: { detail: "session_required" } };
+    expect(await read(await t.ask("/v1/workspaces"))).toEqual(NO_SESSION);
+    const none = [
+      "", NAME, `${NAME}=`, `${NAME}=${A.slice(1)}`, `${NAME}=${A}a`, `${NAME}=${A.slice(1)}.`, `${NAME}="${A}"`, `${NAME}=${A}=b`,
+      `x${NAME}=${A}`, `other=${NAME}=${A}`, `cytellect-session=${A}`,
+    ];
+    for (const cookie of none) expect([cookie, await read(await t.ask("/v1/workspaces", { headers: { cookie } }))]).toEqual([cookie, NO_SESSION]);
+    expect([t.sent, t.exchanges, t.relay.identity.mock.calls]).toEqual([[], [], []]);
+    expect((await t.ask("/v1/workspaces", { headers: { cookie: `a=1; ${NAME}=${B}; b=2` } })).status).toBe(200);
+    expect(t.relay.identity.mock.calls).toEqual([[B]]);
+  });
+
+  it("is refused 401 when the session has ended and 503 when the relay cannot tell; neither is remembered", async () => {
+    const t = await entry();
+    t.relay.identity.mockResolvedValueOnce({ detail: "session_required" });
+    const ended = await t.as(A, "/v1/session");
+    // Only `me` takes the cookie away.
+    expect([await read(ended), ended.headers.get("set-cookie")]).toEqual([{ status: 401, body: { detail: "session_required" } }, null]);
+    t.relay.identity.mockResolvedValueOnce({ detail: "account_cloud_unavailable" });
+    expect(await read(await t.as(A, "/v1/session"))).toEqual(BUSY);
+    t.relay.identity.mockRejectedValueOnce(new Error("d1"));
+    expect(await read(await t.as(A, "/v1/session"))).toEqual(BUSY);
+    expect(t.sent).toEqual([]);
+    expect((await t.as(A, "/v1/session")).status).toBe(200);
+    // A statement that is about to end serves the request that asked for it and no later one.
+    t.relay.identity.mockImplementation(async () => ({ statement: "short", expires_at: Date.now() / 1000 + 60 }));
+    for (let n = 0; n < 2; n += 1) expect((await t.as(B, "/v1/session")).status).toBe(200);
+    expect(t.relay.identity).toHaveBeenCalledTimes(6);
+  });
+
+  it("finds the statements of the last 500 sessions in memory", async () => {
+    const t = await entry();
+    /** Requests of the nth session, and how often the relay was asked for them. */
+    const asked = async (...numbers: number[]) => {
+      t.relay.identity.mockClear();
+      for (const n of numbers) await t.as(String(n).padStart(43, "0"), "/v1/session");
+      return t.relay.identity.mock.calls.length;
+    };
+    expect(await asked(...Array.from({ length: 501 }, (_, n) => n))).toBe(501);
+    // Sessions that have ended take no place.
+    const ended = { detail: "session_required" };
+    t.relay.identity.mockResolvedValueOnce(ended).mockResolvedValueOnce(ended);
+    expect(await asked(901, 902)).toBe(2);
+    expect(await asked(1, 500)).toBe(0);
+    expect(await asked(0)).toBe(1);
+    // The oldest is the one whose statement is oldest: 2 has just got a new one, 3 has not.
+    await pass(4 * MINUTE);
+    expect(await asked(2, 600)).toBe(2);
+    expect(await asked(2, 600)).toBe(0);
+  });
+});
+
+describe("the ways without a session", () => {
+  it("let an analysis worker through with its ticket, and nothing else of the caller", async () => {
+    const t = await entry();
+    for (const name of ["start", "claim", "heartbeat", "outputs", "finish"]) {
+      const path = `/v1/internal/worker/${name}`, authorization = "Bearer v1.e30.c2ln";
+      expect((await t.post(path, { files: [] }, A, { authorization, "x-cytellect-identity": "forged" })).status).toBe(200);
+      const { url, headers, body } = t.sent.at(-1)!;
+      expect([url, body, headers.get("authorization"), headers.get("x-serverless-authorization")])
+        .toEqual([`${API}${path}`, "{\"files\":[]}", authorization, `Bearer ${googleToken(1)}`]);
+      expect([headers.has("x-cytellect-identity"), headers.has("cookie")]).toEqual([false, false]);
+    }
+    expect(t.relay.identity).not.toHaveBeenCalled();
+    await t.post("/v1/workspaces", {}, A, { authorization: "Bearer v1.e30.c2ln" });
+    expect(t.sent.at(-1)!.headers.has("authorization")).toBe(false);
+  });
+
+  it("answer /v1/ready from memory for ten seconds, however many ask at the same time", async () => {
+    const version = { "x-cytellect-version": "0123abc" };
+    let answer = () => Response.json({ status: "ready" }, { headers: { ...version, "cache-control": "public", "x-request-id": "1" } });
+    const t = await entry({ api: () => answer() });
+    const ask = async () => {
+      const got = await t.as(A, "/v1/ready?x=1", { headers: { authorization: "Bearer v1.a.b", range: "bytes=0-0" } });
+      return [await read(got), Object.fromEntries(got.headers)];
+    };
+    const headers = { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff", ...version };
+    for (const got of await Promise.all(Array.from({ length: 20 }, ask))) expect(got).toEqual([{ status: 200, body: { status: "ready" } }, headers]);
+    // Nothing of those who ask goes along.
+    expect(t.sent.map((item) => [item.url, item.method, [...item.headers.keys()].sort()]))
+      .toEqual([[`${API}/v1/ready`, "GET", ["x-request-id", "x-serverless-authorization"]]]);
+    expect(t.relay.identity).not.toHaveBeenCalled();
+    await pass(10 * SECOND - 1); await ask();
+    expect(t.sent).toHaveLength(1);
+    // A failure is remembered as long, so that asking again and again does not wake the API.
+    const down = { status: 503, body: { detail: "database_unreachable" } };
+    answer = () => Response.json(down.body, { status: 503, headers: version });
+    await pass(1);
+    for (let n = 0; n < 2; n += 1) expect(await ask()).toEqual([down, headers]);
+    expect(t.sent).toHaveLength(2);
+    answer = () => { throw new TypeError("network"); };
+    await pass(10 * SECOND);
+    for (let n = 0; n < 2; n += 1) expect((await ask())[0]).toEqual(BUSY);
+    expect(t.sent).toHaveLength(3);
+  });
+});
+
+describe("a key that cannot be used", () => {
+  it("closes every way to the API and nothing else", async () => {
+    const { private_key: _, ...incomplete } = ACCOUNT;
+    for (const key of ["{}", "", undefined, "not json", "null", "[]", JSON.stringify(incomplete)]) {
+      const t = await entry({ env: { GOOGLE_SERVICE_ACCOUNT_KEY: key } });
+      for (const path of ["/v1", "/v1/ready", "/v1/session", "/v1/workspaces", "/v1/internal/maintenance/tick", "/v1/a%2fb"]) {
+        expect([path, await read(await t.as(A, path))]).toEqual([path, BUSY]);
+        expect([path, await read(await t.ask(path))]).toEqual([path, BUSY]);
+      }
+      expect(await read(await t.post("/v1/internal/worker/start", {}, undefined, { authorization: "Bearer v1.a.b" }))).toEqual(BUSY);
+      expect([t.sent, t.exchanges, t.relay.identity.mock.calls]).toEqual([[], [], []]);
+
+      expect((await t.post("/v1/auth/web/code", { email: "a@example.org" })).status).toBe(200);
+      expect((await t.post("/v1/auth/web/verify", { email: "a@example.org", code: "123456" })).headers.get("set-cookie")).toBe(written(A));
+      expect((await t.as(A, "/v1/auth/web/me")).status).toBe(200);
+      expect((await t.post("/v1/auth/web/logout", {}, A)).status).toBe(204);
+      expect(await (await t.ask("/workspace/?id=1")).text()).toBe("file /workspace/");
+    }
+  });
+});
+
+describe("the sign-in", () => {
+  it("writes, renews and removes the cookie by the relay's answer, and leaves it alone otherwise", async () => {
+    type Row = [SignIn, { status: number; body: Record<string, unknown>; session?: string } | "no answer", string | null];
+    const pending = { state: "pending_approval", email: "a@example.org" };
+    const refusal = (status: number, detail: string, extra = {}) => ({ status, body: { detail, ...extra } });
+    const rows: Row[] = [
+      ["code", { status: 200, body: { state: "code_sent", email: "a@example.org", retry_after_seconds: 60 } }, null],
+      ["code", { status: 200, body: pending }, null],
+      ["code", { status: 200, body: { state: "revoked" } }, null],
+      ["code", refusal(422, "account_email_invalid"), null],
+      ["code", refusal(429, "account_rate_limited", { retry_after_seconds: 60 }), null],
+      ["code", refusal(502, "account_mail_failed"), null],
+      ["code", refusal(503, "account_cloud_unavailable"), null],
+      ["code", "no answer", null],
+      ["verify", { status: 200, body: { state: "allowed" }, session: B }, written(B)],
+      ["verify", { status: 200, body: pending }, null],
+      ["verify", { status: 200, body: { state: "revoked" } }, null],
+      ["verify", refusal(400, "account_code_invalid", { attempts_left: 4 }), null],
+      ["verify", refusal(400, "account_code_expired"), null],
+      ["verify", refusal(400, "account_code_attempts_exhausted"), null],
+      ["verify", refusal(429, "account_rate_limited", { retry_after_seconds: 60 }), null],
+      ["verify", refusal(503, "account_cloud_unavailable"), null],
+      ["verify", "no answer", null],
+      ["me", { status: 200, body: { state: "allowed" } }, written(A)],
+      ["me", refusal(401, "session_required"), REMOVED],
+      ["me", refusal(503, "account_cloud_unavailable"), null],
+      ["me", "no answer", null],
+      ["logout", { status: 204, body: {} }, REMOVED],
+      ["logout", refusal(503, "account_cloud_unavailable"), null],
+      ["logout", "no answer", null],
+    ];
+    for (const [name, answer, cookie] of rows) {
+      const relay = { [name]: async () => { if (answer === "no answer") throw new Error("d1"); return answer; } };
+      const t = await entry({ relay }), path = `/v1/auth/web/${name}`;
+      const got = await (name === "me" ? t.as(A, path) : t.post(path, { email: "a@example.org", code: "123456" }, A));
+      const expected = answer === "no answer" ? BUSY : { status: answer.status, body: answer.status === 204 ? null : answer.body };
+      expect([name, answer, got.headers.get("set-cookie"), got.headers.get("cache-control")]).toEqual([name, answer, cookie, "no-store"]);
+      // The value for the cookie is in no body.
+      expect([name, answer, await read(got)]).toEqual([name, answer, expected]);
+    }
+  });
+
+  it("asks nothing of the relay for a browser without a session", async () => {
+    const t = await entry();
+    const me = await t.ask("/v1/auth/web/me");
+    // No removal either: this answer could arrive after that of a sign-in in another tab and take its cookie away.
+    expect([await read(me), me.headers.get("set-cookie")]).toEqual([{ status: 401, body: { detail: "session_required" } }, null]);
+    const logout = await t.post("/v1/auth/web/logout", {});
+    expect([logout.status, logout.headers.get("set-cookie")]).toEqual([204, REMOVED]);
+    expect([t.relay.me.mock.calls, t.relay.logout.mock.calls]).toEqual([[], []]);
+  });
+
+  it("takes requests that change something only from its own pages", async () => {
+    const t = await entry();
+    const foreign: Record<string, string>[] = [
+      {}, { origin: APP }, { "x-cytellect-request": "1" }, { origin: APP, "x-cytellect-request": "2" },
+      ...["null", "https://evil.example", `${APP}.evil.example`, "http://app.example.org"].map((origin) => ({ origin, "x-cytellect-request": "1" })),
+    ];
+    const refused = { status: 403, body: { detail: "origin_or_csrf_invalid" } };
+    for (const headers of foreign) for (const name of ["code", "verify", "logout"]) {
+      const answer = await t.as(A, `/v1/auth/web/${name}`, { method: "POST", body: "{}", headers });
+      expect([name, headers, await read(answer), answer.headers.get("set-cookie")]).toEqual([name, headers, refused, null]);
+    }
+    expect([t.relay.code.mock.calls, t.relay.verify.mock.calls, t.relay.logout.mock.calls]).toEqual([[], [], []]);
+  });
+
+  it("hands the relay the fields and the client's address, from a body of at most 4,096 bytes", async () => {
+    const t = await entry();
+    const addresses = { "cf-connecting-ip": "198.51.100.7", "x-forwarded-for": "192.0.2.1", "x-real-ip": "192.0.2.1" };
+    await t.post("/v1/auth/web/code", { email: ["a"], ip: "9", session: B }, undefined, addresses);
+    await t.post("/v1/auth/web/verify", { email: "a@example.org", code: 123456, extra: true });
+    expect(t.relay.code.mock.calls).toEqual([[{ email: ["a"] }, { ip: "198.51.100.7" }]]);
+    expect(t.relay.verify.mock.calls).toEqual([[{ email: "a@example.org", code: 123456 }, { ip: "" }]]);
+
+    const own = { origin: APP, "x-cytellect-request": "1" };
+    const send = (body: BodyInit) => t.ask("/v1/auth/web/code", { method: "POST", body, headers: own, duplex: "half" } as RequestInit);
+    /** `{"email":"é…"}` of that many bytes, two for each é. */
+    const filled = (length: number) => JSON.stringify({ email: "é".repeat((length - 12) / 2) });
+    expect((await send(filled(4096))).status).toBe(200);
+    // A stream has no Content-Length.
+    const endless = new ReadableStream({ pull(controller) { controller.enqueue(new Uint8Array(1000).fill(32)); } });
+    for (const body of [filled(4098), endless]) expect(await read(await send(body))).toEqual({ status: 413, body: { detail: "upload_body_limit" } });
+    for (const body of ["", "{", "null", "[]", "\"a\"", new Uint8Array([255, 254])]) {
+      expect(await read(await send(body))).toEqual({ status: 422, body: { detail: "invalid_request_parameters" } });
+    }
+    expect(t.relay.code).toHaveBeenCalledTimes(2);
+  });
+
+  it("ends what the entry remembers of a session at logout, also what it is asking for at that moment", async () => {
+    const t = await entry();
+    await t.as(A, "/v1/session"); await t.as(B, "/v1/session");
+    await t.post("/v1/auth/web/logout", {}, A);
+    t.relay.identity.mockImplementation(async (value) => value === A ? { detail: "session_required" } : { statement: "b", expires_at: in5Minutes() });
+    expect((await t.as(A, "/v1/session")).status).toBe(401);
+    expect((await t.as(B, "/v1/session")).status).toBe(200);
+    expect(t.relay.identity.mock.calls).toEqual([[A], [B], [A]]);
+
+    // The relay signs a statement for another request just before it ends the session. It reaches the entry after the logout,
+    const after = await entry();
+    let sign!: () => void;
+    after.relay.identity.mockImplementationOnce(() => new Promise((done) => { sign = () => done({ statement: "late", expires_at: in5Minutes() }); }));
+    const early = after.as(A, "/v1/session");
+    await vi.waitFor(() => expect(sign).toBeTypeOf("function"));
+    await after.post("/v1/auth/web/logout", {}, A);
+    sign();
+    expect((await early).status).toBe(200);
+    // or before the relay has answered it.
+    let end!: () => void;
+    const before = await entry({ relay: { logout: () => new Promise((done) => { end = () => done({ status: 204, body: {} }); }) } });
+    const leaving = before.post("/v1/auth/web/logout", {}, A);
+    await vi.waitFor(() => expect(end).toBeTypeOf("function"));
+    expect((await before.as(A, "/v1/session")).status).toBe(200);
+    end();
+    expect((await leaving).status).toBe(204);
+    for (const race of [after, before]) {
+      race.relay.identity.mockResolvedValue({ detail: "session_required" });
+      expect((await race.as(A, "/v1/session")).status).toBe(401);
+    }
+
+    // The same when `me` learns that the session has ended, and when nobody knows whether the relay has ended it.
+    const ended = await entry({ relay: { me: async () => ({ status: 401, body: { detail: "session_required" } }) } });
+    const unknown = await entry({ relay: { logout: async () => { throw new Error("d1"); } } });
+    for (const other of [ended, unknown]) {
+      await other.as(A, "/v1/session");
+      await (other === ended ? other.as(A, "/v1/auth/web/me") : other.post("/v1/auth/web/logout", {}, A));
+      await other.as(A, "/v1/session");
+      expect(other.relay.identity.mock.calls).toEqual([[A], [A]]);
+    }
+  });
+});
+
+describe("a browser that leaves", () => {
+  it("does not take along what others wait for", async () => {
+    // The runtime drops the work of a request that is over, except what waitUntil keeps.
+    let issue!: () => void;
+    const t = await entry({ google: () => new Promise((done) => { issue = () => done(Response.json({ id_token: googleToken(1) })); }) });
+    const first = t.as(A, "/v1/workspaces"), second = t.as(A, "/v1/session");
+    await vi.waitFor(() => expect(issue).toBeTypeOf("function"));
+    expect(t.kept).toHaveLength(2);
+    let settled = false;
+    void t.kept[1].then(() => { settled = true; });
+    await pass(0);
+    expect(settled).toBe(false);
+    issue();
+    await t.kept[1];
+    expect([(await first).status, (await second).status, t.exchanges.length]).toEqual([200, 200, 1]);
+  });
+
+  it("holds up the others for 30 seconds at most when its work is lost all the same", async () => {
+    const lost = { google: (n: number) => n === 1 ? new Promise<Response>(() => undefined) : Response.json({ id_token: googleToken(n) }) };
+    const t = await entry(lost), first = t.as(A, "/v1/session");
+    await vi.waitFor(() => expect(t.exchanges).toHaveLength(1));
+    await pass(20 * SECOND);
+    const second = t.as(A, "/v1/session");
+    await pass(10 * SECOND);
+    expect([await read(await first), await read(await second)]).toEqual([BUSY, BUSY]);
+    // The next one asks again instead of waiting for the lost answer,
+    expect((await t.as(A, "/v1/session")).status).toBe(200);
+    expect(t.exchanges).toHaveLength(2);
+
+    // also when all who waited are gone, and nobody has noticed that the time is up.
+    const other = await entry(lost);
+    void other.as(A, "/v1/session");
+    await vi.waitFor(() => expect(other.exchanges).toHaveLength(1));
+    vi.setSystemTime(Date.now() + 30 * SECOND);
+    expect((await other.as(A, "/v1/session")).status).toBe(200);
+  });
+});
+
+describe("route", () => {
+  const none = new Headers(), ticket = new Headers({ authorization: "Bearer v1.e30.c2ln" });
+  const NOT_FOUND = { to: "refuse", status: 404, detail: "not_found" }, NOT_ALLOWED = { to: "refuse", status: 405, detail: "method_not_allowed" };
+
+  it("follows the table of the contract", () => {
+    const files = [
+      "/", "/workspace/", "/_next/static/chunks/a.js", "/version.json", "/v1x", "/v10/session", "/V1/session", "//v1/session", "/%761/session", "/v1%2fsession",
+    ];
+    for (const path of files) expect([path, route("GET", path, none)]).toEqual([path, { to: "files" }]);
+    for (const [name, method] of [["code", "POST"], ["verify", "POST"], ["logout", "POST"], ["me", "GET"]]) {
+      for (const other of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+        expect([name, other, route(other, `/v1/auth/web/${name}`, none)]).toEqual([name, other, other === method ? { to: "sign-in", name } : NOT_ALLOWED]);
+      }
+    }
+    for (const path of ["/v1/auth", "/v1/auth/web", "/v1/auth/code", "/v1/auth/status", "/v1/auth/web/identity", "/v1/auth/web/me.json", "/v1/auth/web/constructor"]) {
+      expect([path, route("GET", path, none)]).toEqual([path, NOT_FOUND]);
+    }
+    expect(route("GET", "/v1/ready", none)).toEqual({ to: "ready" });
+    for (const path of ["/v1/ready.json", "/v1/health", "/v1/session", "/v1/workspaces/w", "/v1/internals", "/v1/jobs/j/files/%E6%A0%B8%20(1)+50%25.svg"]) {
+      for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]) {
+        expect([method, path, route(method, path, ticket)]).toEqual([method, path, { to: "api" }]);
+      }
+    }
+    for (const method of ["HEAD", "POST"]) expect([method, route(method, "/v1/ready", none)]).toEqual([method, { to: "api" }]);
+    for (const method of ["TRACE", "CONNECT", "OPTIONS", "PROPFIND", "patch"]) {
+      for (const path of ["/v1/session", "/v1/ready"]) expect([method, path, route(method, path, none)]).toEqual([method, path, NOT_ALLOWED]);
+    }
+  });
+
+  it("opens the five routes of the analysis workers to a POST with a ticket, and no other internal one", () => {
+    for (const name of ["start", "claim", "heartbeat", "outputs", "finish"]) {
+      const path = `/v1/internal/worker/${name}`;
+      expect(route("POST", path, ticket)).toEqual({ to: "worker", ticket: "Bearer v1.e30.c2ln" });
+      expect(route("GET", path, ticket)).toEqual(NOT_FOUND);
+      expect(route("POST", path, none)).toEqual(NOT_FOUND);
+      for (const authorization of ["", "v1.e30.c2ln", "Bearer v2.e30.c2ln", "Bearer eyJhbGciOi.e30.c2ln", "Basic v1.", "Bearer  v1.a.b"]) {
+        expect([authorization, route("POST", path, new Headers({ authorization }))]).toEqual([authorization, NOT_FOUND]);
+      }
+    }
+    for (const path of ["", "/maintenance/tick", "/ai/run", "/worker", "/worker/start2", "/worker/start/x"]) {
+      for (const method of ["GET", "POST"]) expect([path, route(method, `/v1/internal${path}`, ticket)]).toEqual([path, NOT_FOUND]);
+    }
+  });
+
+  it("knows one spelling of a path", async () => {
+    const others = [
+      "/v1", "/v1/", "/v1//session", "/v1/session/", "/v1/./session", "/v1/a/../session", "/v1/..", "/v1/a/.", "/v1/a%2fb", "/v1/a%2Fb", "/v1/a%5cb", "/v1/a%5Cb",
+      "/v1/a\\b", "/v1/%2e%2e/session",
+      // An escape of a character that needs none: the API would read it as the character itself.
+      ..."ABCXYZabcxyz0189-._~".split("").map((char) => `/v1/a%${char.charCodeAt(0).toString(16)}b`),
+    ];
+    for (const path of others) expect([path, route("GET", path, none)]).toEqual([path, NOT_FOUND]);
+    // However the internal routes are written, they are closed. The runtime resolves dots and backslashes before the entry decides.
+    const t = await entry(), TICK = "internal/maintenance/tick";
+    const internal = [
+      `/v1/${TICK}`, `/v1//${TICK}`, `//v1/${TICK}`, `/v1/./${TICK}`, `/v1/a/../${TICK}`, `/x/../v1/${TICK}`, `/x/%2e%2e/v1/${TICK}`, `/v1/%2E%2e/v1/${TICK}`,
+      `/v1\\${TICK}`, `/\\v1/${TICK}`, `/v1/${TICK}/`, `/v1/${TICK}?x=1`, `/v1/${TICK}#x`, "/v1/%69nternal/maintenance/tick", "/v1/interna%6C/maintenance/tick",
+      "/v1/internal/%6daintenance/tick", "/%76%31/internal/maintenance/tick", "/v1/internal%2fmaintenance%2ftick", "/v1%2finternal/maintenance/tick",
+      "/v1/a%2f..%2finternal/maintenance/tick", "/v1/in\tternal/maintenance/tick",
+    ];
+    for (const path of internal) {
+      const answer = await t.post(path, {}, A, { authorization: "Bearer v1.e30.c2ln" }), text = await answer.text();
+      // A path that is not under /v1 is a file that does not exist.
+      expect([path, text.startsWith("file ") || (answer.status === 404 && text === "{\"detail\":\"not_found\"}")]).toEqual([path, true]);
+    }
+    expect([t.sent, t.exchanges, t.relay.identity.mock.calls]).toEqual([[], [], []]);
+  });
+
+  it("refuses a body over 32 MiB before it is read", async () => {
+    expect(BODY_LIMIT).toBe(33_554_432);
+    const length = (value: string) => new Headers({ "content-length": value, authorization: "Bearer v1.a.b" });
+    const TOO_LARGE = { to: "refuse", status: 413, detail: "upload_body_limit" };
+    for (const path of ["/v1/workspaces", "/v1/internal/worker/start", "/v1/auth/web/code"]) {
+      expect(route("POST", path, length(String(BODY_LIMIT)))).not.toMatchObject({ to: "refuse" });
+      for (const value of [String(BODY_LIMIT + 1), "1e99", "many"]) expect([path, value, route("POST", path, length(value))]).toEqual([path, value, TOO_LARGE]);
+    }
+  });
+});
+
+describe("with the relay's own entrypoint", () => {
+  it("a code opens the API with a statement signed by the relay, until the logout", async () => {
+    vi.useRealTimers();
+    const LAB = "11111111-1111-4111-8111-111111111111";
+    const OWNER = "owner@example.org", USER = "researcher@example.org", STRANGER = "new.person@example.org", CODE = /\d{6}/;
+    const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
+    const { kty, crv, x, d } = await crypto.subtle.exportKey("jwk", keys.privateKey);
+    const db = await sqliteDatabase();
+    const run = (sql: string, ...values: unknown[]) => db.prepare(sql).bind(...values).run();
+    await run("INSERT INTO users (email, state, created_at) VALUES (?, 'pending', 1)", USER);
+    await run("INSERT INTO labs (id, name, created_at) VALUES (?, '研究室 A', 1)", LAB);
+    await run("INSERT INTO lab_members (lab_id, user_id, role, joined_at) SELECT ?, id, 'admin', 1 FROM users WHERE email = ?", LAB, USER);
+    const settings: RelayEnv = {
+      DB: db, OWNER_EMAIL: OWNER, ADMIN_SIGNING_KEY: "s".repeat(48), RESEND_API_KEY: "re_test", MAIL_FROM: "Cytellect <noreply@mail.example.org>",
+      WEB_ENVIRONMENT: "staging", IDENTITY_SIGNING_KEY: JSON.stringify({ kty, crv, kid: "test-1", x, d }),
+    };
+    const relay = new WebSessions({ waitUntil() {} }, settings), mails: { to: string[]; text: string }[] = [];
+    const names = ["code", "verify", "me", "logout", "identity"] as const;
+    const t = await entry({ relay: Object.fromEntries(names.map((name) => [name, relay[name].bind(relay)])) });
+    const network = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url !== "https://api.resend.com/emails") return network(url, init);
+      mails.push(JSON.parse(init.body as string)); return new Response("{}");
+    });
+    /** The answer to the browser, and what it does to the cookie. */
+    const send = async (name: "code" | "verify" | "logout", body: unknown, value?: string) => {
+      const answer = await t.post(`/v1/auth/web/${name}`, body, value, { "cf-connecting-ip": "198.51.100.7" });
+      return { ...await read(answer), cookie: answer.headers.get("set-cookie") };
+    };
+
+    // A code goes to members only, and none of these answers brings a cookie.
+    expect(await send("code", { email: STRANGER })).toEqual({ status: 200, body: { state: "pending_approval", email: STRANGER }, cookie: null });
+    expect(await send("code", { email: USER })).toEqual({ status: 200, body: { state: "code_sent", email: USER, retry_after_seconds: 60 }, cookie: null });
+    expect(mails.map((mail) => mail.to)).toEqual([[OWNER], [USER]]);
+    const [code] = CODE.exec(mails[1].text)!, wrong = code === "123456" ? "654321" : "123456";
+    expect(await send("verify", { email: USER, code: wrong })).toEqual({ status: 400, body: { detail: "account_code_invalid", attempts_left: 4 }, cookie: null });
+
+    const verified = await send("verify", { email: USER, code }), [value] = /[\w-]{43}/.exec(verified.cookie!)!;
+    const person = { state: "allowed", email: USER, role: "admin", lab: { id: LAB, name: "研究室 A" }, environment: "staging" };
+    expect(verified).toEqual({ status: 200, body: person, cookie: written(value) });
+    const me = await t.as(value, "/v1/auth/web/me");
+    expect([await read(me), me.headers.get("set-cookie")]).toEqual([{ status: 200, body: person }, written(value)]);
+
+    expect((await t.as(value, "/v1/workspaces")).status).toBe(200);
+    const [head, payload, signature] = t.sent[0].headers.get("x-cytellect-identity")!.split(".");
+    const signed = new TextEncoder().encode(`${head}.${payload}`);
+    expect(await crypto.subtle.verify("Ed25519", keys.publicKey, bytes(signature), signed)).toBe(true);
+    expect(claims(payload)).toMatchObject({ iss: "cytellect-relay", aud: "cytellect-api:staging", lab: LAB, role: "admin" });
+
+    expect(await send("logout", {}, value)).toEqual({ status: 204, body: null, cookie: REMOVED });
+    for (const path of ["/v1/workspaces", "/v1/auth/web/me"]) expect([path, (await t.as(value, path)).status]).toEqual([path, 401]);
+    expect(t.sent).toHaveLength(1);
+
+    // The code was right, but the person has left the lab since it was sent: 200 without a session, so the cookie stays as it was.
+    await run("DELETE FROM web_login_codes"); await send("code", { email: USER });
+    await run("UPDATE lab_members SET removed_at = 2");
+    expect(await send("verify", { email: USER, code: CODE.exec(mails.at(-1)!.text)![0] }, value))
+      .toEqual({ status: 200, body: { state: "pending_approval", email: USER }, cookie: null });
+  });
+});
