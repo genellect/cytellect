@@ -1210,14 +1210,17 @@ describe("adopting a run's candidates (#326 D4)",()=>{
   }
   const step=(recipe:Recipe,field_id:string,state:Step["state"]="succeeded",extra:Partial<Step>={}):Step=>({field_id,target:"nuclei",state,revision_id:state==="failed"?null:`rev-${field_id}`,job_id:null,recipe:state==="failed"?null:recipe,error:state==="failed"?"field_image_unreadable":null,...extra});
   it("offers the whole run once it is done and adopts it only from the researcher's action, leaving no candidate behind",async()=>{
-    const {runtime,acceptWorkspaceRun}=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id)));
+    const {runtime,adapter,acceptWorkspaceRun}=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id)));
     await runtime.load("w");
     expect(runtime.adoption("nuclei")).toBeNull();
     // The candidates of every field come from one run, as 「適用して実行」 makes them; nothing is adopted yet.
     await runtime.preview("f1","nuclei");
     expect(acceptWorkspaceRun).not.toHaveBeenCalled();
     expect(runtime.adoption("nuclei")).toEqual({fields:["f1","f2","f3"],state:"ready",blocking:[]});
+    const reads=adapter.restore.mock.calls.length;
     await runtime.acceptRun("nuclei");
+    // The workspace is read again once after the adoption, not twice (#347).
+    expect(adapter.restore.mock.calls.length-reads).toBe(1);
     expect(acceptWorkspaceRun).toHaveBeenCalledTimes(1);expect(acceptWorkspaceRun).toHaveBeenCalledWith("w","preview");
     // The fields not on screen do not keep their candidates (candidateStore) after the run was adopted.
     for(const id of ["f1","f2","f3"])expect(runtime.candidateResult(id,"nuclei")).toBeUndefined();

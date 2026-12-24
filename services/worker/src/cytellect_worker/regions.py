@@ -13,7 +13,7 @@ import numpy as np
 from cytellect_analysis.cellpose_engine import detect_cellpose
 from cytellect_analysis.compartment_engine import detect_compartments, nucleoplasm_from_adopted_nucleoli
 from cytellect_analysis.compartment_review import comparable_region_recipe
-from cytellect_analysis.compartment_summary import compartment_summary
+from cytellect_analysis.compartment_summary import compartment_regions, compartment_summary
 from cytellect_analysis.engine import detect_nuclei
 from cytellect_analysis.images import sha256
 from cytellect_analysis.masks import (
@@ -171,15 +171,16 @@ def _compartment_summary_report(inputs, nucleoplasm, channels, table) -> dict:
     only from an established automatic background (protocol 4.0.0); a channel
     without one keeps its corrected summary missing with the reason."""
     nuclei, nucleoli, identity = inputs
+    regions = compartment_regions(nuclei, nucleoli, nucleoplasm)
     report = {"nucleolar_revision": identity,
-              "channels": {cid: compartment_summary(nuclei, nucleoli, nucleoplasm, plane)
+              "channels": {cid: compartment_summary(nuclei, nucleoli, nucleoplasm, plane, regions=regions)
                            for cid, plane in channels.items()}}
     if table.protocol_version == "4.0.0":
         corrected = {}
         for item in table.channel_provenance:
             cid, background = item.channel.channel_id, item.background
             corrected[cid] = (compartment_summary(nuclei, nucleoli, nucleoplasm, channels[cid],
-                                                  background.background_median)
+                                                  background.background_median, regions=regions)
                               if background.status == "established"
                               else {"protocol": "compartment-summary/1.0.0", "rows": [],
                                     "missing_reason": background.reason})

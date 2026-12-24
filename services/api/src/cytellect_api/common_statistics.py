@@ -39,7 +39,7 @@ def register_common_statistics_routes(api, store, owner, revision, result_root, 
         saved (``figure-render``), from the same saved result (genellect/cytellect#317 SP-08). The statistics and the
         saved request are the same either way."""
         from cytellect_analysis.common_statistics_figures import SCREEN_FORMATS
-        from cytellect_analysis.region_comparison import source_fingerprint
+        from cytellect_analysis.region_source import source_fingerprint
 
         rev = revision(rid, who)
         if not is_region(rev):

@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {ApiError} from "../api";
-import {assertWorkspaceConnection, automaticBackground, channelSpecification, createApiAdapter, displayNameOf, figureIdentity, nuclearRecipe, type SavedResult, type Transport} from "./api-adapter";
+import {comparisonPollDelay, assertWorkspaceConnection, automaticBackground, channelSpecification, createApiAdapter, displayNameOf, figureIdentity, nuclearRecipe, type SavedResult, type Transport} from "./api-adapter";
 import {setIncludePreviews} from "./ai-settings";
 import type {ChannelDefinition} from "./grouping";
 
@@ -22,6 +22,18 @@ function fake(handler: (path: string, options?: RequestInit) => Promise<unknown>
   return {adapter: createApiAdapter({request, post, wait: async () => {}}), request, post};
 }
 describe("real workspace transport boundaries", () => {
+  it("reads again only the fields whose selected revision changes before a comparison (#347)",async()=>{
+    const {adapter,request,post}=fake(async path=>path.endsWith("/region-measurements")
+      ?{revision_id:"r2",protocol_version:"4.0.0",field_failures:[],exclusions:[],field_tables:{f1:{rows:[]}}}:path.includes("/region-masks?")?{metadata:{}}:{});
+    const read=()=>vi.mocked(request).mock.calls.filter(([path])=>path.includes("/region-result?")).map(([path])=>path);
+    await adapter.selectRevisions("w1",[{revision:"r1",field:"f1"}]);
+    expect(read()).toEqual([]);expect(post).not.toHaveBeenCalled();
+    const selection=await adapter.selectRevisions("w1",[{revision:"r2",field:"f1"}]);
+    expect(read()).toEqual(["/v1/revisions/r2/region-result?field_id=f1"]);expect(selection!.entries[0].revision_id).toBe("r2");
+  });
+  it("checks a comparison's job often at first, then every half second (#347)",()=>{
+    expect([0,5999,6000,60000].map(comparisonPollDelay)).toEqual([150,150,500,500]);
+  });
   it("sends one file and its registration route to the inspection without a workspace or a selection write",async()=>{
     const file=new File([new Uint8Array([1,2,3])],"synthetic-bytes.tif");
     const answer={kind:"ome",role:"image",code:null,sha256:"a".repeat(64),bytes:3,shape:[2,2],dtype:"uint16",channel_names:["DAPI",null],thumbnail_png:null};

@@ -146,6 +146,22 @@ test("Enter sends the instruction, and Shift+Enter starts a new line in it",asyn
   await expect(sent).toBeVisible();await expect(box).toHaveValue("");expect(fixture.unexpected).toEqual([]);
 });
 
+test("why a figure could not be drawn is said above the figure",async({page,context})=>{
+  const fixture=await comparedWorkspace(context,page);await compareArea(page);
+  await expect.poll(()=>fixture.drawn.length).toBe(1);
+  await open(page,"グラフ");
+  await page.route("**/figure-render",route=>route.request().method()==="POST"?route.fulfill({status:500,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:"{}"}):route.fallback());
+  const size=page.getByRole("combobox",{name:"大きさ",exact:true});await size.selectOption({index:1});
+  const alert=page.getByRole("region",{name:"図の作成・保存"}).getByRole("alert");await expect(alert).toBeVisible();
+  // In the figure's own column, not among the settings beside it, and in view.
+  const said=(await alert.boundingBox())!,control=(await size.boundingBox())!;
+  expect(said.x+said.width<=control.x||said.x>=control.x+control.width).toBe(true);await expect(alert).toBeInViewport();
+  // Scrolled down a tall figure, it is still in view: a save that fails there is not silent.
+  await page.setViewportSize({width:1100,height:320});
+  const moved=await alert.evaluate(node=>{let box=node.parentElement;while(box&&!/auto|scroll/.test(getComputedStyle(box).overflowY))box=box.parentElement;box!.scrollTop=box!.scrollHeight;return box!.scrollTop;});
+  expect(moved).toBeGreaterThan(40);await expect(alert).toBeInViewport();
+});
+
 test("going from the settings to the AI saves what was set, and a failure is said beside the results",async({page,context})=>{
   const fixture=await comparedWorkspace(context,page);await compareArea(page);
   await expect.poll(()=>fixture.drawn.length).toBe(1);
