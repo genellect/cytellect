@@ -1266,8 +1266,10 @@ describe("GPU admission under concurrency", () => {
     await t.auth.allow(USER, t.time.now);
     const device = await t.login(USER);
     await t.auth.addGpuSeconds(USER, "2026-10", 3599);
-    const pending = Array.from({ length: 20 }, () => infer(t, device));
-    await tick();
+    let answered = 0;
+    const pending = Array.from({ length: 20 }, () => infer(t, device).finally(() => { answered += 1; }));
+    // Every request has been decided while the one admitted still runs, however slow the machine is.
+    await vi.waitFor(() => expect([answered, t.gpuFetcher.mock.calls.length]).toEqual([19, 1]), { timeout: 4000 });
     t.time.wall += 4_000;
     open();
     const responses = await Promise.all(pending);
@@ -1292,7 +1294,7 @@ describe("GPU admission under concurrency", () => {
     const first = await t.login(USER);
     const second = await t.login("second@example.org");
     const running = infer(t, first);
-    await tick();
+    await vi.waitFor(() => expect(t.gpuFetcher).toHaveBeenCalledTimes(1), { timeout: 4000 });
     // 0 used + 300 (running) + 300 (this one) > 400.
     const refused = await infer(t, second);
     expect([refused.status, await refused.json()]).toMatchObject([429, { error: "quota_exceeded", scope: "global" }]);
