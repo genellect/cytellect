@@ -131,7 +131,7 @@ enabled = false
 | `Content-Length` が 32 MiB を超える | 413 `upload_body_limit` |
 
 - **API へ渡すヘッダー**は、`accept`、`content-type`、`content-length`、`origin`、`x-cytellect-request`、`if-none-match`、`range` だけ。Cookie も、外から来た `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Forwarded-*` も渡らない。入口は `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Request-Id`（依頼ごとの新しい UUID。K7 が応答と記録に使う）を付ける。台の窓口（`/v1/internal/worker/*`）だけは `authorization` も渡す（票が入っている）。ほかの道では渡さない。
-- **ログインの窓口**：`code`、`verify`、`logout` は、`Origin` がこの住所で `X-Cytellect-Request: 1` がある時だけ受ける（違えば 403 `origin_or_csrf_invalid`）。本文は 4,096 バイトまで。`verify` が成功した時と、`me` が 200 の時に Cookie を書き（期限が延びる）、`me` が 401 の時と `logout` で消す。中継サービスが答えない時は、Cookie を消さずに 503 `busy_try_again` を返す。中継サービスへ渡す IP アドレスは `cf-connecting-ip`。
+- **ログインの窓口**：`code`、`verify`、`logout` は、`Origin` がこの住所で `X-Cytellect-Request: 1` がある時だけ受ける（違えば 403 `origin_or_csrf_invalid`）。本文は 4,096 バイトまで。`verify` の答えに `session` がある時と、`me` が 200 の時に Cookie を書き（期限が延びる。`verify` は、研究室から外れた人に、`session` なしの 200 を返す）、`me` が 401 の時と `logout` で消す。中継サービスが答えない時は、Cookie を消さずに 503 `busy_try_again` を返す。中継サービスへ渡す IP アドレスは `cf-connecting-ip`。
 - **身元の書類**は、Cookie の値ごとにメモリーに置き、切れる 60 秒前まで使う。500 件を超えたら古いものから捨てる。中継サービスの答えが `session_required` なら 401、それ以外の失敗は 503 `busy_try_again`。
 - **ID トークン**は、鍵で署名した JWT を `https://oauth2.googleapis.com/token` で 1 時間のトークンに替え、切れる 5 分前まで使う。同時に何件来ても、替えるのは 1 回にする。`API_ORIGIN` が `http://127.0.0.1:<番号>` か `http://localhost:<番号>` の時だけ、トークンを付けない（手元と CI の試験のため）。
 - **応答**：`Set-Cookie`、`Server`、`Via`、`Alt-Svc`、`X-Cloud-Trace-Context` を消す。`Cache-Control` に `no-store` か `private` がなければ `no-store` にする。`fetch` には `cache: "no-store"` を付ける。
