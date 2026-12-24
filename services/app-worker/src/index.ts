@@ -93,13 +93,15 @@ function parseObject(text: string): Record<string, unknown> | null {
 }
 
 /** The sign-in, which the relay answers. The cookie changes only as written here; while the relay does not answer, it stays. */
-async function signIn(name: SignIn, request: Request, origin: string, relay: Relay): Promise<Response> {
+async function signIn(name: SignIn, request: Request, origin: string, relay: Relay, ctx: Context): Promise<Response> {
   const value = session(request);
   if (name === "me") {
     if (!value) return refuse(401, "session_required");
     const { status, body } = await relay.me(value);
     if (status === 401) statements.forget(value);
-    return json(status, body, status === 200 ? signedIn(value) : status === 401 ? signedOut() : {});
+    // A session that has ended keeps its cookie, which opens nothing: this answer could arrive after that of a sign-in in
+    // another tab, and a removal would take the new cookie away.
+    return json(status, body, status === 200 ? signedIn(value) : {});
   }
   // Sent by a page of this address: what the API, too, asks of every request that changes something.
   if (request.headers.get("origin") !== origin || request.headers.get("x-cytellect-request") !== "1") {
@@ -122,7 +124,7 @@ async function signIn(name: SignIn, request: Request, origin: string, relay: Rel
   // A right code brings no session to someone who has lost access since it was sent.
   const { status, body, session: created } = await relay.verify({ email: input.email, code: input.code }, client);
   // Whoever was signed in here before is so no longer: an answer of `me` that is still under way would bring their cookie back.
-  if (created && value) await end(relay, value).catch(() => undefined);
+  if (created && value) ctx.waitUntil(end(relay, value).catch(() => undefined));
   return json(status, body, created ? signedIn(created) : {});
 }
 
@@ -196,7 +198,7 @@ async function handle(request: Request, env: Env, ctx: Context): Promise<Respons
   const url = new URL(request.url), path = `${url.pathname}${url.search}`;
   const chosen = route(request.method, url.pathname, request.headers);
   if (chosen.to === "files") return env.ASSETS.fetch(request);
-  if (chosen.to === "sign-in") return signIn(chosen.name, request, url.origin, env.RELAY);
+  if (chosen.to === "sign-in") return signIn(chosen.name, request, url.origin, env.RELAY, ctx);
   const target = api(env);
   // While it is closed, the rest of /v1 has this one answer, for a path that does not exist too.
   if (!target) return busy();
