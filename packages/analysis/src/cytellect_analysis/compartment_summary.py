@@ -14,9 +14,8 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy.ndimage import find_objects
 
-from .masks import validate_labels
+from .masks import region_boxes, validate_labels
 
 PROTOCOL = "compartment-summary/1.0.0"
 
@@ -28,19 +27,14 @@ def compartment_regions(nuclei: np.ndarray, nucleoli: np.ndarray, nucleoplasm: n
         raise ValueError("compartment_summary_shape_mismatch")
     if np.any((nucleoplasm > 0) & (nucleoli > 0)) or np.any((nucleoplasm > 0) & (nucleoplasm != nuclei)):
         raise ValueError("compartment_summary_masks_inconsistent")
-    # Saved labels can be large and sparse, so they are compacted for find_objects.
-    inside = nuclei > 0
-    present = np.unique(nuclei[inside])
-    compact = np.zeros(nuclei.shape, np.int64)
-    compact[inside] = np.searchsorted(present, nuclei[inside]) + 1
     regions = []
-    for parent, box in zip(present, find_objects(compact), strict=True):
+    for parent, box in region_boxes(nuclei).items():
         nucleus = nuclei[box] == parent
         labels = nucleoli[box]
         union = nucleus & (labels > 0)
         count = int(len({int(value) for value in np.unique(labels[union]) if value}))
         # The nucleoplasm lies within its nucleus (checked above), so the box holds all of it.
-        regions.append((int(parent), box, nucleus, union, nucleoplasm[box] == parent, count))
+        regions.append((parent, box, nucleus, union, nucleoplasm[box] == parent, count))
     return regions
 
 

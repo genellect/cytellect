@@ -9,7 +9,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter, model_validator
 
 from . import background_candidate
-from .masks import validate_label_array
+from .masks import region_boxes, validate_label_array
 from .measurement import region_values
 from .region_policy import (
     MEASUREMENT_POLICY,
@@ -446,8 +446,11 @@ def measure_regions_versioned(channels: dict[str, np.ndarray], labels: np.ndarra
                "measurement": RegionMeasurementPolicy(version="1.0.0", mode="area_only")})
         area = measure_regions_area(channels, labels, area_spec)
         rows = []
+        # Each region is read inside its bounding box: the same pixels in the same order, so the same values.
+        boxes = region_boxes(labels)
         for row in area.rows:
-            values = channels[row.channel_id][labels == row.region_id].astype(np.float64)
+            box = boxes[row.region_id]
+            values = np.asarray(channels[row.channel_id][box])[labels[box] == row.region_id].astype(np.float64)
             channel = next(c for c in specification.channels if c.channel_id == row.channel_id)
             limit = channel.acquisition_saturation_value
             rows.append(RegionMeasurementRowV3(**{**row.model_dump(),
@@ -507,13 +510,15 @@ def _measure_automatic_background(channels: dict[str, np.ndarray], labels: np.nd
             background_median=median,
         )
     rows = []
+    boxes = region_boxes(labels)
     for row in raw.rows:
         b = medians[row.channel_id]
         if b is None:
             corrected = {"mean_corrected": None, "median_corrected": None, "integrated_corrected": None,
                          "correction_missing_reason": backgrounds[row.channel_id].reason}
         else:
-            values = region_values(channels[row.channel_id], labels == row.region_id, b)
+            box = boxes[row.region_id]
+            values = region_values(channels[row.channel_id][box], labels[box] == row.region_id, b)
             corrected = {key: values[key] for key in ("mean_corrected", "median_corrected", "integrated_corrected")}
             corrected["correction_missing_reason"] = None
         rows.append(RegionMeasurementRowV4(**{**row.model_dump(), **corrected}))

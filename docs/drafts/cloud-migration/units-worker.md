@@ -1,0 +1,694 @@
+# クラウド移行：作業の仕様（ファイル、保管先、解析の台）
+
+[実装計画](plan.md)の作業のうち、ファイルの窓口、オブジェクトの保管、解析の台、バックアップと復元、Modal が止まった時の備えの仕様。1 つの節が 1 つの PR になる。進め方の決まりは[計画 §4](plan.md#4-進め方の決まり)、名前・値・形は[契約](contracts.md)、試験の番号は[試験](tests.md)、環境の操作は[手順書](runbooks.md)にある。
+
+行番号は `757d2f60`。ずれていたら、書いてある関数か文で探す。
+
+### K4-1 ファイルの窓口と、API の読み取り
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 1 | 1-5 | 大 | K2-1、E1-1 | 動きは変わらない |
+
+**目的** 保存したファイルの読み書きを `store.files` の 1 か所にまとめ、K5 で保管先を差し替えられるようにする。K4-1 は窓口を作り、API の読み取りを移す。置き場所、名前、中身は変えない。
+
+**いまの動き**
+- API と作業プロセスは、`Store.safe_path()`（`api/db.py:615`）で手元のパスを作り、直接読み書きする。構文木で数えると、31 のファイルに 394 か所ある（パスを作る 130、読む 146、メモリーに割り当てて読む 5、有無や大きさを確かめる 71、書く 27、消す 15）。
+- K2-1 が入ると、`region_enqueue.py`、`mask_dependencies.py`、`workspace_runs.py` の 8 か所が、`api/outcomes.py` の 2 か所にまとまる。ほかの数は変わらない（K2-1 の試作に当てて数えた）。
+- 版の結果は、`result_root(rev)`（`api/app.py:234`）がフォルダーを返し、呼ぶ側がファイル名を足す。8 つの登録関数に引数で渡している。
+- PC 版だけのモジュール（`local*.py`、`app_update.py`、`packaged.py`、`desktop.py`、`process_owner.py`、`cloud_account.py` など）は `safe_path` を使わない。この作業の対象にしない。
+
+**変えるもの**
+- 新規 `api/files.py`：`Files`、`LocalFiles`、`StoredLinkError`。`fastapi` は、応答を作る関数の中で読み込む（子プロセスの起動を遅くしない）。
+- 新規 `api/results.py`：`require_result(rev)`（いまと同じ条件で 409 `analysis_not_ready`）と `result_file(store, rev, *names)`。`result_root` を消し、8 つの登録関数の引数から外す。
+- 変更 `api/db.py`：`Store.__init__` で `self.files = LocalFiles(self)` を持つ。
+- 変更：次の API のモジュール（`api/` を省く。か所は `b513c349` の数で、合計 228）。
+
+| ファイル | か所 | 変え方 |
+|---|---|---|
+| `app.py` | 69 | 読み取りは `result_file`。結果を使わず確かめるだけの 5 か所（`start_analysis`、`edit`、`export`、`reconfigure`、`resegment`）は `require_result`。`preview` は `files.field`、`table_statistics` は `files.table`、`job_result` と `job_file` は `files.has`、`get`、`record`、`send`。書く所と消す所は K4-3 |
+| `regions.py` | 55 | 読み取りの窓口は `result_file`。`edit` の `labels.npy` の有無は `files.has`。`preview` は `files.field`、縮小画像の控えは `files.work`。登録は K4-3 |
+| `region_partitions.py` | 18 | `_plain_file` を消し、`files.get` と `files.field` の例外を、いまのコードに読み替える |
+| `region_ome.py`、`intake.py` | 15、12 | K4-3 |
+| `figure_render.py` | 8 | `result.json` は `files.get`、`analysis.zip` の有無は `files.has` |
+| `common_statistics.py`、`descriptive.py`、`region_comparisons.py` | 6、6、4 | 版の結果は `result_file`、仕事の `result.json` は `files.get` |
+| `nucleus_tables.py` | 6 | `_saved_field` の引数 `root` をやめ、`rev` から `result_file` で読む |
+| `region_cohorts.py`、`channel_gates.py` | 5、3 | `result_file` を 1 ファイルに 1 回だけ呼び、中身とハッシュ値の両方に同じパスを使う |
+| `proposals.py`、`region_sensitivity.py` | 4、4 | `files.field_has` と `files.field`、`files.folder` |
+| `outcomes.py`（K2-1 の前は `region_enqueue.py` 4、`mask_dependencies.py` 2、`workspace_runs.py` 2）、`acquisition.py`、`discussions.py` | 2、3、2 | 名前を替えるだけ |
+
+**仕様**
+
+```python
+class Files(Protocol):
+    def get(self, *parts: str) -> Path: ...                      # 記録した相対の場所と名前
+    def has(self, *parts: str) -> bool: ...
+    def record(self, *parts: str) -> dict[str, int | str]: ...   # {"bytes", "sha256"}
+    def folder(self, result_dir: str, names: Iterable[str]) -> Path: ...
+    def field(self, wid: str, fid: str, name: str) -> Path: ...
+    def field_has(self, wid: str, fid: str, name: str) -> bool: ...
+    def table(self, wid: str, tid: str, name: str) -> Path: ...
+    def work(self, *parts: str) -> Path: ...                     # 公開しない作業場所
+    def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
+    # draft、publish_run、delete_workspace は K4-3
+```
+
+- `LocalFiles.get`：データの置き場所に名前をつなぐ。`..`、絶対パス、空の名前は `ValueError("invalid_storage_path")`。途中のどこかがリンクか Windows のジャンクションなら `StoredLinkError`（`FileNotFoundError` の子）、ファイルでなければ `FileNotFoundError`。返すのは、いまの `safe_path` と同じパス。製品のコードはデータの置き場所にリンクを作らないので、保存済みのデータでは動きが変わらない。
+- `has` は、`get` が返せる時だけ真。ファイルの有無で決まったコードを返している所（`get_masks` の `field_failed`、`preview` の `region_original_image_mismatch` など）は、先に `has` で確かめ、いまと同じコードを返す。`field` は `workspaces/<解析>/fields/<画像>/<名前>`、`table` は `workspaces/<解析>/tables/<表>/<名前>`。`send` は `FileResponse`。
+- `folder` は、フォルダーを受け取る `analysis/` の関数（`validate_region_masks`、`build_export_bundle` と `build_region_bundle` の `statistics_roots`）にだけ使う。`names` は、その関数が読むファイル。`local` は確かめずにフォルダーを返す。足りない時は、いまと同じく受け取った関数が失敗を出す。
+- `work` は、`runs`、`engine-cache`、`tmp`、縮小画像の控え（`workspaces/<解析>/fields/<画像>/previews`）に使う。あるかどうかは確かめない。
+- `region_partitions.py` の読み替え：`StoredLinkError` は `partition_source_link_forbidden`、ほかの `FileNotFoundError` は `partition_source_file_missing`、`ValueError` は `partition_source_path_invalid`。大きさの上限とハッシュ値の検査は残す。
+- `job_file`：`figure.zip` と `publication.zip` は、`files.record()` と記録（`figure-archive.json`、`publication-archive.json`）を比べてから `files.send()` で返す。ほかの名前の検査と順番は変えない。
+
+**手順**
+1. `tests/test_local_layout.py` を足し、変更前のコードで期待値を記録する。
+2. `api/files.py`、`api/results.py`、`Store.files`、`tests/test_files.py` を足す。
+3. 表の下から上へ、1 ファイルずつ移す。そのたびに、そのファイルの試験を動かす。
+4. `result_root` と `_plain_file` を消す。試験の代役 3 つ（`tests/test_gfp_gated_statistics_api.py`、`tests/test_nucleolar_indeterminate.py`、`tests/test_showcase_figure_text.py`）に `files` を持たせる。
+
+**試験**
+- `tests/test_files.py`（新規）：`test_get_returns_the_recorded_file`、`test_a_link_or_a_missing_file_is_not_found`、`test_a_path_outside_the_data_folder_is_refused`、`test_has_is_false_for_a_link_and_a_folder`、`test_record_is_the_size_and_hash`。
+- `tests/test_local_layout.py::test_saved_files_keep_their_names_and_bytes`（新規）：最小の数値配列（合成と明記）で、チャンネル別と OME の登録、輪郭の取り込み、解析、編集、複数の画像のまとめ、比較の統計、図、書き出し、論文用のまとめ、数値の表、旧形式の登録と解析を 1 回ずつ動かす。相対の名前の一覧（番号は、現れた順の記号に替える）と、元画像、`channel-<id>.npy`、`labels.npy`、`input.csv` の SHA-256 が、手順 1 の記録と同じ。
+- `uv run pytest tests/test_files.py tests/test_local_layout.py tests/test_region_partitions_api.py tests/test_region_api.py` と `python3 scripts/dev.py check --related`。
+
+**完了の条件**
+- 既存の試験がすべて合格し、`result_root` が残っていない。
+- 保存した輪郭から測り直した値が、E1 の基準と一致する（EQ-02）。
+- 合流の前に、ブランチで `gh workflow run ci.yml --ref <ブランチ>` と `gh workflow run windows-msix.yml --ref <ブランチ>` を動かし、Fiji と Windows のジョブが成功する。合流すると、Windows 版へ自動で配布されるため。
+
+**戻し方** RB-1。直した新しい版を出す。DB と保存の形は変えないので、前のコードに戻しても、保存済みのデータはそのまま読める。
+
+**注意** 書き込みの取引（`store.transaction()`）の中で、`store.files` と `safe_path` を呼ばない。K2-1 の見張りが、試験を失敗させる。
+
+### K4-2 作業プロセスの読み書き
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 1 | 1-5 | 中 | K4-1 | 動きは変わらない |
+
+**目的** 作業プロセスの読み書きを `store.files` に移す。K12-1 が、同じ処理を、渡されたファイルだけで動かせるようになる。
+
+**いまの動き** `worker/` の 12 のファイルに 166 か所ある。結果と画像を `store.safe_path()` で読み、作業場所（`runs/<試行>`、`engine-cache`）も同じ関数で作る。2 か所（`worker/regions.py:625`、`worker/region_export_sources.py:36`）は、記録した相対の場所ではなく、絶対パスを `safe_path` に渡している。
+
+**変えるもの**（`worker/` を省く）
+
+| ファイル | か所 | 変え方 |
+|---|---|---|
+| `main.py` | 44 | 旧形式の解析、統計、書き出しは `files.get` と `files.field`。数値の表は `files.table`。`purge_workspace` は K4-3 |
+| `regions.py` | 39 | `files.get` と `files.field`。`_verify_file` の失敗のコードを保つ（下） |
+| `figure_render.py` | 20 | 図のファイルを 1 つずつ `files.has` と `files.get` で扱う |
+| `compartment_sources.py`、`region_export_sources.py` | 12、9 | フォルダーを作るのをやめ、`result_dir` と名前から 1 つずつ引く |
+| `supervision.py`、`child.py` | 9、6 | `runs` と `engine-cache` を `files.work` に。結果の場所を記録する 1 か所は K4-3 |
+| `descriptive.py`、`common_statistics.py`、`region_comparisons.py` | 8、4、2 | 名前を替えるだけ |
+| `gfp_sources.py`、`feature_sources.py` | 7、6 | 有無は `files.has`、読むのは `files.get` と `files.field` |
+
+- 新規 `analysis/saved_files.py`：`statistics_files(result: dict, field_ids: list[str]) -> list[str]`。保存した統計の結果のうち、書き出しが写すファイルの名前を返す。`spec` に `figure_policy` がある結果は `descriptive-output.json` と `figure.files` の全部、`region_sensitivity_sources` がある結果は `alternatives/<番号>/` の `revision.json`、`measurements.json`、`provenance.json`、`masks/<画像>/labels.npz`。どちらでもなければ空。K12-1 の束も、この関数を使う。
+
+**仕様**
+- `_verify_file(path, record)` と `_load_array(path, record)` は、パスを受け取るまま残す。呼ぶ側で、`files.field(...)` と `files.get(...)` を新しい `_stored(find, *parts)` に通す。`_stored` は、`FileNotFoundError` を `ValueError("region_input_file_missing")` に替えるだけの関数にする。これで、画面に出る失敗のコードは変わらない。
+- 旧形式の書き出し（`run_export`）は、`root.glob("*/masks.npz")` をやめ、`sorted(config["field_ids"])` のうち `files.has(result_dir, fid, "masks.npz")` が真のものを、その順に読む。いまの並び（フォルダー名の順）と同じになる。
+- `statistics_roots` には、`files.folder(record["result_dir"], statistics_files(result, field_ids))` を渡す。
+- `mmap_mode="r"` で読む所は、返ったパスのまま使う。
+
+**手順** 出どころを読む小さいファイル、`figure_render.py`、`regions.py`、`main.py`、`child.py` と `supervision.py` の順に移す。
+
+**試験**
+- `tests/test_saved_files.py::test_every_file_an_export_copies_is_named`（新規）：ページに分けた図を持つ統計と、旧形式の領域の比較を持つ統計で、返した名前のファイルだけを別のフォルダーに写し、そこから書き出しを作って `replay` が成功する。
+- `uv run pytest tests/test_region_worker.py tests/test_region_compartment_worker.py tests/test_region_nuclear_worker.py tests/test_descriptive_pages_api.py tests/test_region_sensitivity.py tests/test_figure_render.py`。
+
+**完了の条件** `worker/` で `safe_path` が残るのは、`main.py` の `purge_workspace` と `cleanup`、`supervision.py` の結果の場所の記録だけ。K4-1 と同じ基準との比較と、ブランチでの Fiji と Windows の試験に合格する。
+
+**戻し方** RB-1。
+
+### K4-3 書き込み、削除と、直接の読み書きを禁じる試験
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 1 | 1-5 | 中 | K4-2 | 動きは変わらない |
+
+**目的** 登録、結果の公開、削除も窓口に通し、窓口を通らない読み書きが増えないことを、試験で守る。
+
+**いまの動き**
+- 画像と表の登録は、公開先のフォルダーに直接書き、失敗したら消す（`api/regions.py:181`、`api/region_ome.py:157`、`api/app.py:406`、`505`、`979`）。どれも、K2-1 の後は、書き終えてから取引を開く。
+- 結果の場所は `store.relative_path(output)` で記録する（`worker/supervision.py:357`、`services/showcase/src/cytellect_showcase/_executor.py:70`、`services/showcase/src/cytellect_showcase/build.py:442`）。
+- 削除は、`cleanup`（`worker/main.py:763`）が呼ぶ `purge_workspace`（K2-1）が、2 つの取引の間で行う。
+
+**変えるもの**
+- `api/files.py`：`Draft`、`draft`、`publish_run`、`delete_workspace` を足す。
+- 上の 5 つの登録、`api/intake.py`（作業場所を `files.work` に）、`worker/supervision.py`、`worker/main.py` の `purge_workspace` と `cleanup`、公開デモの 2 か所。
+- 新規 `tests/test_file_access.py`。
+
+**仕様**
+
+```python
+class Draft:
+    folder: Path                          # 書いてよいフォルダー
+    def publish(self) -> dict | None: ... # DB の取引の前に 1 回。local は何もせず None
+    def keep(self) -> None: ...           # DB への記録が終わった後に呼ぶ
+
+@contextmanager
+def draft(self, wid: str, kind: Literal["fields", "tables"], item: str) -> Iterator[Draft]: ...
+def publish_run(self, job: Mapping, output: Path) -> str: ...
+def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] = ()) -> int: ...
+```
+
+- `local` の `draft`：`workspaces/<解析>/<kind>/<番号>` を作り、最初からそこに書く。`keep()` を呼ばずに抜けたら、フォルダーごと消す。別の場所に書いてから名前を替える方法は使わない（Windows では、開いているファイルがあると失敗する）。
+- 登録の順番は、(1) `draft` に書く、(2) 中身を確かめる、(3) `publish()`、(4) 取引で行を足す、(5) `keep()`。同じ画像の送り直しで既存の行を返す時は、`publish()` も `keep()` も呼ばない。行に入れる `storage` は、`publish()` の返した値（`local` では空）。
+- `publish_run` は、`local` では `store.relative_path(output)` を返すだけ。
+- `delete_workspace` は、`workspaces/<解析>`、`runs/<試行>`、旧形式の場所（`artifacts` か `results` の下にある `result_dir` だけ）を消し、消したフォルダーの数を返す。ないものは飛ばす。`purge_workspace` は、1 つ目の取引で読んだ番号を渡し、2 つの取引の間でこれを呼ぶ。`cloud` の側は K5-2、呼ぶ所は K16-1。
+- `tests/test_file_access.py`：`api/` と `worker/` のすべてのファイルの構文木から、`safe_path` と `relative_path` の呼び出しと、`store.root` や `settings.data_dir` に名前をつなぐ式を探す。`safe_path` と `relative_path` を使ってよいのは `api/files.py` と `api/db.py` だけ。`data_dir` に名前をつないでよいのは、この 2 つと `api/config.py`、K4-1 に挙げた PC 版だけのモジュール。ほかで見つけたら、ファイルと行を示して失敗する。
+
+**手順** `api/files.py` に 3 つの関数を足す。表、チャンネル別、OME、旧形式、合成の登録の順に移す。`publish_run`、`purge_workspace` を移す。最後に `tests/test_file_access.py` を足す。
+
+**試験**
+- `tests/test_files.py`：`test_a_draft_without_keep_leaves_nothing`、`test_a_kept_draft_stays`、`test_delete_workspace_can_be_repeated`、`test_only_results_folders_of_the_old_layout_are_deleted`。
+- `tests/test_file_access.py`：`test_only_the_window_builds_stored_paths` と、短いコードの文字列で検査そのものが見つけることを確かめる `test_the_check_finds_a_direct_use`。
+- `tests/test_local_layout.py` が、記録したまま合格する。`uv run pytest tests/test_files.py tests/test_file_access.py tests/test_local_layout.py tests/test_region_api.py tests/test_lifecycle.py`。
+
+**完了の条件** 直接の読み書きがあると CI が失敗する。K4-1 と同じ基準との比較と、ブランチでの Fiji と Windows の試験に合格する。
+
+**戻し方** RB-1。
+
+### K5-1 オブジェクトの窓口と圧縮の形
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 1 | 1-7 | 中 | K4-3、K2-2 | なし |
+
+**目的** `cloud` の時だけ、保存したファイルを S3 互換の保管先に置く窓口を作る。圧縮は、戻すと 1 バイトも違わない形にする。
+
+**いまの動き** 保存先は手元のフォルダーだけ。元画像と、そこから作った配列（`channel-<id>.npy`）の両方を残す（`api/regions.py:255` から `268`）。結果のファイルの大きさとハッシュ値は、DB に記録していない。
+
+**変えるもの**
+- `pyproject.toml` と `uv.lock`：任意の依存 `cloud`（K2-2）に `boto3` を足す。
+- 新規 `api/cloud/objects.py`、`api/cloud/compression.py`、`api/cloud/files.py`、`api/stored_arrays.py`。
+- 変更 `api/cloud/app.py` の `install`（K7。まだなければ、この 1 行を K7 が足す）と `api/cloud/cli.py`：`connect_files(store, settings)`（`api/cloud/files.py`）を呼び、`store.files` を `CloudFiles` に替える。`cytellect cloud check` に、保管先の確認（`incoming/` に 1 つ書き、読み、消す）を足す。
+- 新規の移行 `0017_field_storage` と `api/db.py`：`fields.storage`、`numerical_tables.storage`、`job_attempts.outputs`、`job_attempts.worker`（どれも JSON、値がなくてもよい）。
+- 変更 `api/region_enqueue.py:188`、`api/app.py:627`、`api/proposals.py:706`：版の条件と、AI の答えを引く鍵に入れる画像の写しを、`api/db.py` の `field_snapshot(row)`（K2-2）で作る。`api/app.py:1013` の `list_tables` は、いまの 5 つの列（`id`、`workspace_id`、`metadata`、`row_count`、`created`）だけを返す。
+- 新規 `tests/fake_s3.py`、`tests/test_cloud_objects.py`、`tests/test_cloud_files.py`、`tests/test_stored_arrays.py`。
+
+**仕様**
+
+オブジェクトの名前（[契約 §5.1](contracts.md)）。
+
+```text
+incoming/<研究室>/<受付>/<スロット>.tif                  受け付けた元画像。圧縮（K5-3）が終わるまで、ここに置く
+labs/<研究室>/<解析>/fields/<画像>/<試行>/<名前>.cyz     名前は ch0.tif から ch3.tif、ome.tif、labels.tif、array0.npy から array3.npy
+labs/<研究室>/<解析>/tables/<表>/<名前>.cyz              名前は table.json、input.csv
+labs/<研究室>/<解析>/runs/<試行>/<番号>.cyz              番号は 0 からの整数。.zip は圧縮せず <番号>.zip
+```
+
+- 結果のファイル名をオブジェクトの名前に使わない。`background-<染色>.npy` の `<染色>` は、画面がファイル名や染色の名前から作る（`web/lib/workspace/grouping.ts`）ため。
+- `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` は、どれも同じ形にする：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。ファイルの名前とオブジェクトの名前の対応は、この 3 つの列だけに置く。
+- 名前を作る関数は `api/cloud/objects.py` の `incoming_key`、`field_key`、`table_key`、`run_key`、`workspace_prefix`、`deletion_key` だけ。番号が UUID の形でない時と、上の一覧にない名前は `ValueError("object_name_invalid")`。`key` の中の研究室の番号が `workspaces.lab_id` と違う時は、`event = "lab_mismatch"` を残し、`ValueError("lab_mismatch")` で止める。
+
+```python
+class Objects:                                            # boto3 は作る時に 1 回だけ読み込む（約 1 秒かかる）
+    def put(self, key, data: bytes, *, content_type="application/octet-stream", disposition=None) -> None: ...
+    def get(self, key) -> bytes: ...                      # ない時は FileNotFoundError
+    def stream(self, key) -> Iterator[bytes]: ...         # 1 MiB ずつ
+    def size(self, key) -> int | None: ...
+    def list(self, prefix) -> Iterator[tuple[str, int, float]]: ...   # 名前、大きさ、書いた時刻
+    def delete(self, keys) -> list[str]: ...              # 消せなかった名前を返す
+    def url(self, method: Literal["GET", "PUT", "HEAD"], key, *, headers=None) -> str: ...   # 900 秒で切れる
+```
+
+- `put` と PUT の住所は `If-None-Match: *` を付ける。保管先が 412 を返したら `ObjectExists`。署名は v4、住所はパスの形、つなぐまで 5 秒、読むまで 30 秒、やり直しは `standard` で合計 3 回、同時の接続は 16 本。検査値の設定は[契約 §5.3](contracts.md)。
+- `api/cloud/compression.py`：`encode(data, width)`、`decode(stored, limit)`、`pack(data, name) -> bytes`。形は[契約 §5.2](contracts.md)。`pack` の幅は、TIFF は 1 と 2 の両方で圧縮して小さいほう（TIFF の中を読まなくてよい）、`labels.npy` は 4、ほかの配列は画素の大きさ、残りは 1。`pack` は、圧縮したものを戻し、SHA-256 が元と同じことを確かめてから返す。違えば `ValueError("compression_failed")`。zstd は壊れた 1 バイトを見逃すことがあるので、読む側も、戻した後に必ず SHA-256 を比べる。
+- `CloudFiles.get(result_dir, *names)`：`result_dir` の最後の番号で `job_attempts` を引き、`outputs` に名前がなければ `FileNotFoundError`。`field` と `table` は、`storage` を引く。手元の控えがあれば返し、なければ取得して戻す。保管先にない時は、行を 1 回だけ読み直す（K5-3 が、置き場所を差し替えた直後のことがある）。大きさか SHA-256 が違えば 1 回だけ取り直し、それでも違えば `ValueError("stored_file_damaged")`。
+- 手元の控えは `<data_dir>/cache/` の下に、PC 版と同じ相対の名前で置く。`.partial` に書いてから名前を替える。合計が `CYTELLECT_FILE_CACHE_BYTES` を超えたら、使った時刻の古い順に消す。60 秒以内に使ったものは消さない。`cloud` の `work` は、縮小画像の控えも `<data_dir>/cache/` の下に置き、同じ上限に数え、同じ順に消す（Cloud Run では、手元のファイルもメモリーを使うため）。同じファイルを同時に取りに行かない。同時に戻す元の大きさの合計は 192 MiB まで（1 つで超えるものは単独で扱う）。
+- `channel-<id>.npy` と `labels.npy` は、`storage` になければ、`api/stored_arrays.py` の `rebuild_array(info, name, original)` で元画像から作り直す。チャンネルは `image_info.channels` の並び順で `ch<番号>.tif` か `ome.tif` の面に対応し、読み取りは登録と同じ `read_region_channel`、`read_region_ome_channels`、`read_label_tiff`、書き方は `np.save(..., allow_pickle=False)`。`image_info` に記録したハッシュ値と違えば `stored_file_damaged`。
+- 書き込みの取引の中（`store.writing()` が真）で `CloudFiles` を呼んだら `RuntimeError("stored_file_inside_transaction")`。
+- `field_snapshot(row)` は、いまの 8 つの列（`id`、`workspace_id`、`metadata`、`image_info`、`synthetic`、`client_upload_id`、`upload_fingerprint`、`display_name`）だけを返す。`fields` に足した列（`position`、`storage`）が、版の条件、書き出し、ハッシュ値に入らないようにする。この関数は、`position` を足す K2-2 が作る。
+- `tests/fake_s3.py` は標準ライブラリだけで書く（試作は 117 行）。PUT、GET、HEAD、一覧（続きの印）、削除（1 件と複数）、`If-None-Match`、署名 v4（ヘッダーと住所の両方）、期限、削除の防止、指定した回数だけ返す 503 を備える。待ち受けの数（`request_queue_size`）は 128 にする（既定の 5 では、同時の 8 本が 1 秒待たされる）。
+
+**手順** 圧縮、名前と `Objects`、移行、`CloudFiles`、`connect_files` の順に作る。
+
+**試験**（CI。`uv run --extra cloud pytest tests/test_cloud_objects.py tests/test_cloud_files.py tests/test_stored_arrays.py`）
+- `test_cloud_objects.py`：`test_a_second_write_is_refused`、`test_a_name_with_an_empty_number_is_refused`、`test_a_link_opens_only_its_own_object`（別の名前、別の操作、署名なし、901 秒後が 403。TN-03）、`test_every_kind_of_file_comes_back_byte_for_byte`、`test_a_changed_byte_is_found`。
+- `test_cloud_files.py`：同じ試験の組を、手元のフォルダーと `fake_s3` の両方で動かす。控えの上限、取り直し、差し替えの直後の読み直し、取引の中の呼び出し、同時の 8 本の読み取り、別の研究室の `key`。
+- `test_stored_arrays.py`：登録済みの公開画像（8 ビット、16 ビット、RGB、OME の 1 面と 3 面）で、作り直した配列のハッシュ値が登録の時と同じ。`np.save` の見出しが変わらないことを、3 行 5 列の 0 の配列で確かめる。`uint8` 143 バイト `30207ebe…`、`uint16` 158 バイト `58505ecc…`、`uint32` 188 バイト `fabe44a8…`、`bool` 143 バイト `ba748a27…`（SHA-256 の先頭）。`numpy` を上げてこの試験が落ちたら、作り直しに頼れないので、上げる前に、配列も保管する形へ替える。
+- 本物の保管先では、`CYTELLECT_TEST_OBJECTS=real` を付けた時だけ、検証環境の `incoming/` の下で `test_cloud_objects.py` を動かす。手で行い、オーナーの許可が要る。
+
+**完了の条件** 手元のフォルダーと `fake_s3` で同じ試験に合格し、`local` の起動で `api/cloud/` と `boto3` が読み込まれない。検証環境ができたら（W20）、本物でも合格した記録を PR に残す。
+
+**戻し方** RB-2。まだどこからも使わないので、PR を戻すだけでよい。
+
+### K5-2 残すファイルと公開
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 1 | 1-7 | 中 | K5-1 | なし |
+
+**目的** 後で読むファイルだけを残し、途中で止まっても、中途半端な結果が見えないようにする。
+
+**いまの動き** 作業のフォルダー（`runs/<試行>/output`）を、そのまま結果にする（`worker/supervision.py:352` から `378`）。2048 × 2048 画素、3 チャンネルの公開画像では、1 枚あたり、元画像 25 MB、配列 25 MB、解析の結果 74 MB になる。
+
+**変えるもの**
+- 新規 `api/cloud/outputs.py`。変更 `api/cloud/files.py`（`draft`、`publish_run`、`delete_workspace`、`record`、`send`）、`api/app.py` の `job_file` と新しい窓口、`api/figure_render.py`、`web/lib/api.ts`（`.zip` の保存）、`web/lib/cloud-messages.ts`（文）、`docs/security.md`（書き出しの期限）。
+- 新規 `tests/test_cloud_outputs.py`、`tests/test_cloud_publish.py`。
+
+**仕様**
+
+残すファイル（[契約 §6.6](contracts.md)を、名前の形まで決めたもの）。ここにないものは送らない。
+
+| 仕事 | 相対の名前 |
+|---|---|
+| `analysis` | `measurements.json`、`provenance.json`、画像ごとの `labels.npy`、`compartment-summary.json`、`background-<染色>.npy`、`engine/` の `cellpose-raw-labels.npy`、`cellpose-anchor-labels.npy`、`cellpose-signal-support-labels.npy`、`cellpose-receipt.json`。旧形式は画像ごとの `masks.npz` |
+| `statistics`、`figure-render` | 直下にある、英小文字、数字、ハイフンの名前で、拡張子が `csv`、`svg`、`pdf`、`png`、`md`、`json`、`npz` のもの。`figure.zip`。旧形式の `alternatives/<番号>/` の 4 種類 |
+| `table-statistics` | 上と同じものと、`analysis.zip` |
+| `export` | `result.json`、`methods.md`、`analysis.zip` |
+| `publication-package` | `result.json`、`publication.zip`、`publication-archive.json` |
+
+- `allowed(kind, stage, path) -> bool` は API が、`kept_files(kind, stage, output) -> list[str]` は台が使う。`kept_files` はリンクを除く。図のある結果では、`result.json` の `files`、`figure.source_files`、`figure.files`、`figure.formats` が指すファイルが 1 つでも足りなければ `output_missing`。新しい種類の図のファイルが増えた時に、黙って落とさないため。
+- `declare(conn, store, job, attempt, files) -> dict`：ファイルごとにオブジェクトの名前を決め、`job_attempts.outputs` に入れて返す。同じ一覧でもう一度呼んだら同じものを返し、違う一覧なら `ValueError("outputs_changed")`。残す一覧にない名前、重なった名前、4,000 件を超えるもの、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` は `output_not_allowed`。
+- `missing(objects, outputs) -> list[str]`：保管先の一覧を引き（1,000 件ごとに 1 回）、足りないものと大きさの違うものを返す。
+- `CloudFiles.publish_run(job, output)`：`kept_files`、`pack`、`declare`（1 つ目の取引）、PUT（8 本ずつ。`ObjectExists` は、大きさが同じなら終わったものとする）、`missing`、の順に行い、`labs/<研究室>/<解析>/runs/<試行>` を返す。DB に結果を記録するのは、その後の `Store.finish(…, outcome=…)`（K2-1）の 1 つの取引だけ。台が行う時（K12-2）も、同じ関数を同じ順で使う。API がこれを使うのは、東京で計算する小さい結果（K13、K22）だけ。
+
+| 止まった時 | 保管先に残るもの | 画面に見えるもの |
+|---|---|---|
+| `declare` の前後、PUT の途中、`missing` の後 | どこからも参照しないオブジェクト。K16-2 の掃除が 14 日後に消す | 実行中のまま。期限が来ると、新しい試行の番号でやり直す |
+| `finish` の後、応答の前 | すべて | 終わった結果。`finish` をもう一度呼んでも変わらない |
+
+- `CloudFiles.draft(wid, kind, item, received=None)`：作業場所にフォルダーを作る。
+  - 画像（`fields`）：`received` は `{"ch0.tif": "<incoming/ の key>"}`。`publish()` は、保管先に何も書かず、`codec` が `none` の `storage` を返す。元画像は、送られた場所にそのまま置く。東京から外への通信には料金がかかるので、東京で圧縮して書き戻さない。圧縮は K5-3 が Modal で行う。
+  - 表（`tables`）：2 つのファイル（合わせて 10 MB ほどまで）を `pack` して置き、`storage` を返す。
+  - 書いたファイルは、手元の控えへ移す（すぐ後の縮小画像で、取り直さないため）。
+- `CloudFiles.delete_workspace(wid, runs)`：`labs/<研究室>/<解析>/` の下のすべてと、その解析の `fields.storage` が指す、この外の `key`（圧縮の前の `incoming/`）を消し、消した数を返す。消せなかった名前があれば `ValueError("objects_left")`（`purges.state` は `objects` のまま残り、次の夜に続ける）。行を消す前に呼ぶ（K16-1）。
+- 書き出し、論文用のまとめ、まとめてのダウンロードは 14 日で期限切れにする（`EXPORT_KINDS`、`EXPORT_DAYS = 14`。試行の `created` から数える）。1 回の書き出しと論文用のまとめで、元画像を含めると 1 枚あたり 19 MB 増え、残し続けると 20 MB の基準を超えるため。期限が過ぎたら、`job_file` と下の窓口は 410 `export_expired`、`POST /v1/jobs/{jid}/publication-package` は 409 `publication_source_unavailable` を返す。PC 版では期限を付けない。オブジェクトは、`expire_exports(store, objects, now)` が、15 日を過ぎた試行の分を消し、`outputs` を空にする（夜間に K19-1 が呼ぶ）。画面の文：「書き出したファイルの保存期間（14 日）が過ぎました。もう一度書き出してください。」
+- `GET /v1/jobs/{jid}/files/{name}/link`（`cloud` だけ、`.zip` だけ）：いまの `job_file` と同じ確認の後に、`{"url", "expires"}` を返す。住所は 15 分で切れる GET。画面は、`.zip` の保存の時だけこれを呼び、返った住所を開く。元画像を含む ZIP が、API のメモリーと、東京から外への通信に載らないようにするため。`local` と公開デモは、いまの窓口のまま。
+- `send`：ほかのファイルは、手元の控えから `FileResponse` で返す。30 MiB を超えるファイルは、長さのヘッダーを付けずに流す（Cloud Run は、長さを付けた応答を 32 MiB までしか返せない）。`.zip` は 404 `artifact_not_found`。`record` は `job_attempts.outputs` の値を返し、取得しない。
+
+**手順** `outputs.py`、`publish_run`、`draft`、`delete_workspace`、`job_file` と `link`、画面の順に作る。
+
+**試験**（CI）
+- `tests/test_cloud_publish.py::test_stopping_at_each_point_shows_no_partial_result`（OS-04）：`declare` の前後、PUT の 1 件目と最後、`missing` の後、`finish` の直前と直後の 7 か所で例外を起こす。どこで止めても、画面の窓口に途中の結果が出ない。新しい試行で最後まで終わる。前の試行のオブジェクトは、掃除の候補として挙がる。
+- `tests/test_cloud_outputs.py`：表のとおりに残すこと、`result.json` の指すファイルが足りない時の失敗、2 回の `declare`、上限、期限切れ、画像の `publish()` が保管先に何も書かないこと、`delete_workspace` が `incoming/` の `key` も消すこと。`link` は、別の研究室には 404 を返す（W06-2 が先に入っていれば、`tests/route_access_cases.py` にも 1 行足す）。
+
+**完了の条件** OS-04 に合格し、表にないファイルが保管先に 1 つもない。
+
+**戻し方** RB-2。公開画像だけの間は、前の版のコードに戻し、登録し直す。
+
+### K5-3 元画像を Modal で圧縮する
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 1 | 1-7 | 中 | K12-3、K23、W13-3 | なし |
+
+**目的** 元画像を、東京から外へ送らずに小さくする。Modal の台から保管先への通信には毎月の無料の範囲があり、東京からの通信には始めから料金がかかる。
+
+**いまの動き** W13 は、送られた元画像を `incoming/` に置いたまま登録する（`codec` は `none`）。解析も表示も、この形で読める。
+
+**変えるもの** 新規 `api/cloud/originals.py`、`worker/cloud/originals.py`、`tests/test_cloud_originals.py`、`tests/test_cloud_storage_size.py`。変更 `worker/child.py`（`bundle` がある時だけの種類）、`api/cloud/bundle.py`、`api/cloud/outputs.py`、`api/cloud/worker_routes.py`、`api/cloud/maintenance.py`、`api/cloud/job_queue.py`、`api/db.py` の `direct_jobs_waiting`、`api/app.py`（仕事の一覧）。
+
+**仕様**
+1. 仕事：`kind = "originals-compress"`、`revision_id` は解析の番号、`payload = {"keys": {"<画像>": {"ch0.tif": "<incoming/ の key>"}}}`。1 件は、1 つの解析の画像 20 枚まで、元画像の `bytes` の合計で 400 MiB まで（1 枚で超える画像は、1 枚で 1 件にする）。`run_seconds` は 540。
+2. 作る：`tick` が、`dispatch` の前の取引で `enqueue_originals(conn, now) -> int` を呼ぶ。`codec` が `none` の画像があり、消されておらず、この種類の待ちと実行中の仕事がない解析ごとに 1 件、画像の並び順に作る。`service_flags` の `read_only` か `workers_on_cloudrun`（K21）が真の間と、`originals_compress` が偽の間は作らない。前の 24 時間に、同じ解析でこの種類が失敗していたら、1 枚ずつの仕事にする。24 時間に 3 回失敗した画像は飛ばし、次の画像へ進む（失敗は `event = "job_failed"` で分かる）。`tick` の答えに `"originals"`（作った数）を足す。
+3. 順番：`claim` は、待っているほかの仕事を渡し終えた後にだけ渡す。解析を止めるスイッチ（`accept_analysis`）では止めない。待つ仕事の上限（`direct_jobs_waiting`）、研究室の同時の数（W07）、待ちの通知（K20-2）には数えない。画面の仕事の窓口（`GET /v1/workspaces/{wid}/jobs` と、`/v1/jobs/{jid}` の下）からは見えず、番号で呼ばれても 404 を返す。
+4. 束（K12-1）：`payload.keys` の画像の `fields` の行と元画像だけ。`BundleStore` は、開く時に配列を作り直して記録したハッシュ値と比べるので、圧縮の前に、元画像から配列が戻ることも確かめられる。
+5. 台：`worker/cloud/originals.py` は、確かめた元画像を `<画像>/<名前>` に写すだけ。圧縮は、ほかの結果と同じ `pack`（K5-1）が行う。元画像の圧縮が、なし、LZW、Deflate、PackBits、LZMA、Zstandard のどれでもない時（JPEG など、読み取りの部品の版で画素が変わりうるもの）だけ、作り直した `channel-<id>.npy` も足す。残す一覧は `<画像>/` の下の `ch0.tif` から `ch3.tif`、`ome.tif`、`labels.tif`、`channel-<id>.npy`。
+6. 置き場所：`declare` は、この種類だけ `field_key(研究室, 解析, 画像, 試行, 名前)` を使う。`channel-<id>.npy` は `array<番号>.npy`。
+7. `finish`：`job_queue.finish` と同じ取引で `swap_originals(conn, job, outputs) -> list[str]` を呼ぶ。`fields.storage` のうち、`key` が `payload.keys` のままのものだけを、新しい値に替える。替わっていたものは、そのままにする。`channel-<id>.npy` は、その画像の元画像がすべて替えられた時だけ足す。戻り値は、外れた `key`。
+   - 確定した後、同じ解析に動いている仕事がなければ、外れた `key` を保管先から消す。あれば残す（始まったばかりの解析が、15 分の住所でまだ読んでいることがある）。残したものと、消すのに失敗したものは、K16-2 の `incoming/` の掃除が消す。
+8. 保存量：`stored_bytes(store) -> (画像の数, バイト)`。`fields.storage` と、成功した仕事の `job_attempts.outputs` が指すオブジェクトの `stored_bytes` を、同じ `key` は 1 回だけ数えて足す。期限のある `EXPORT_KINDS` は除く。夜間の処理が、毎晩 `event = "nightly_step"`、`code = "stored_bytes"` で残す。
+
+**手順** 束と台の処理、`declare` と `finish`、`tick`、順番と数えない所、`stored_bytes` の順。
+
+**試験**（CI。`uv run --extra cloud pytest tests/test_cloud_originals.py tests/test_cloud_storage_size.py`）
+- `tests/test_cloud_originals.py`：公開画像 18 枚で、`tick` が 1 件を作り、2 回目の `tick` は作らない。待っている解析の後に渡る。終わると 18 枚の `codec` が `cyz` になり、`incoming/` が空になる。途中で 1 枚の `key` が替わったら、その 1 枚だけが残る。同じ解析が動いている間は `incoming/` を消さない。台が途中で消えても、次の試行が最後まで終わる。圧縮の前と後の画像から、同じ解析の結果が出る。`accept_analysis` が偽でも動く。壊れた 1 枚があっても、ほかの画像は圧縮される。
+- `tests/test_cloud_storage_size.py::test_one_image_stays_below_20_mb`（CO-08）：登録済みの公開画像を並べて 2048 × 2048 画素、3 チャンネルの 25 MB にし、登録、圧縮、取り込んだ輪郭からの解析、比較の統計、図まで動かして、`stored_bytes` を枚数で割る。手元の試作では 15.6 MB（元画像 15.2、解析 0.3、統計と図 0.2）。
+- 手元の試作：18 枚の元画像 14.8 MB が、K12-2 と同じ票と窓口だけで 9.1 MB になり、替わっていた 1 枚は残り、同じ解析の結果が 1 バイトも違わなかった。
+
+**完了の条件** CO-08 に合格する。検証環境で、登録した 18 枚が、解析の後の 2 回の `tick` までに `cyz` になる。その間に、Cloud Run から外への通信が、元画像の大きさに応じて増えていない（Google Cloud の画面の値で確かめる）。
+
+**戻し方** RB-2。`cytellect cloud flag originals_compress false --reason <文>` で、新しい仕事を作らない。圧縮の前の元画像も、後の元画像も、そのまま読める。
+
+### K12-1 束と、束だけで動く実行
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 1 | 1-10 | 大 | K2-1、K4-3、K5-2 | 動きは変わらない |
+
+**目的** 1 件の仕事に必要な行とファイル（束）だけを渡せば、どの計算機でも、PC 版と同じ子プロセスが同じ結果を出すようにする。解析のコードは分けない。
+
+**いまの動き** `Store.claim` が仕事を 1 件取り、`supervision.execute`（`worker/supervision.py:274`）が子プロセス（`worker/child.py`）か、起こしてある解析のセッション（`AnalysisSession`）に渡す。処理は、同じ SQLite と同じフォルダーから、必要な行とファイルを自分で探す。
+
+**変えるもの**
+- 新規 `api/cloud/bundle.py`、`worker/cloud/__init__.py`、`worker/cloud/bundle_store.py`、`worker/cloud/run.py`。
+- 変更 `worker/supervision.py`：`execute(store, settings, job, session=None, extra=None)`。`extra` は `request.json` に足す項目で、いまの呼び方では何も変わらない。
+- 変更 `worker/child.py`：`request.json` に `bundle` があれば、`Store` の代わりに `BundleStore` を開く。セッション（`session`）では、仕事ごとに開き直す。処理の後に `store.missing` が空でなければ、`bundle_incomplete` で失敗にする（1 枚ごとの失敗として飲み込まれた読み取りも、見逃さないため）。`worker/cloud/` は、`bundle` がある時だけ読み込む。`ERROR_CODES` に `bundle_incomplete`、`bundle_file_damaged`、`stored_file_damaged` を足す。
+- 新規 `tests/bundle_plugin.py`、`tests/test_cloud_bundle.py`、`tests/test_cloud_run.py`。変更 `.github/workflows/ci.yml`。
+
+**仕様**
+
+`job_bundle(store, job) -> Bundle`（`rows`、`files`、`absent`）。行は `store.one()`、`store.rows()`、`store.read()` で読む。保存した結果も読むので、書き込みの取引の外で呼ぶ。どの仕事にも、その `jobs` の 1 行と、`title`、`owner`、`created_by`、`analysis_plan` を空にした `workspaces` の 1 行を入れる。版の行は、`outcome`（K2-1）も含めてそのまま入れる。
+
+| 仕事 | ほかの行 | ファイル |
+|---|---|---|
+| 解析 | 対象の版、画像の `fields`、前の版（`reuse_revision`）、まとめる元の版（`cohort_sources`）、核と核小体の出どころの版。出どころを付け替える時は、前と後の両方の版（`outcome` で比べるので、ファイルは要らない） | 元画像。取り込みの輪郭を使う時は `labels.tif`。前の版とまとめる元の版の `measurements.json`、`provenance.json`、画像ごとの `labels.npy`。核の出どころは `measurements.json` と `labels.npy`、核小体の出どころは `provenance.json` も |
+| 統計 | 対象の版、`workspace_analysis_specs`、輪郭を作った版、GFP の判定に使う核の版。版が採用の記録（`workspace_selection`）を持つ時は、`selection_at()` の結果を 1 行にした `workspace_selections` | `measurements.json`、`provenance.json`。核小体の要約を使う時は `compartment-summary.json` と両方の `labels.npy`。形の値を使う時は出どころ一式。代表画像を載せる図では、測った画像すべての `labels.npy` と元画像（載せる画像は計算の後に決まる） |
+| 数値の表 | `numerical_tables` の 1 行 | `table.json`、`input.csv` |
+| 図 | 元の統計の仕事、同じ設定で描いた最も新しい図の仕事、代表画像の版と `fields` | 2 つの `result.json`、代表画像の `labels.npy` と元画像 |
+| 論文用のまとめ | 図の仕事、書き出しの仕事 | 図の `result.json` と、それが指す図のファイル、`analysis.zip` |
+| 書き出し | 対象の版、終わった統計の仕事すべて、依存する核と核小体の版 | `measurements.json`、`provenance.json`、`labels.npy`、統計の `result.json` と `statistics_files()` の名前（K4-2）、依存する版の `measurements.json` と `labels.npy`。元画像を含める時は元画像 |
+
+- 旧形式の版では、`<役割>.npy`、`masks.npz`、`synthetic-truth.npz` を入れる。`cloud` では旧形式の登録の窓口を外す（K7）ので、使うのは PC から写した時（W19）だけになる。
+- ほかの解析の版を指す番号は、行を入れずに `absent` に入れる。ない行とないファイルも `absent` に入れ、台は、PC 版で見つからなかった時と同じように扱う。
+- `BundleStore(Store)`：`run_bundle` が行を入れた手元の SQLite を、子プロセスの側で開く `Store`。行を入れ直さない（子プロセスの見張りが、親の延ばした期限を、同じ DB で読むため）。開くのは `_run_job` の `try` の中（開く時の失敗も、状態のファイルに書くため）。`files` は、宣言した名前だけを返す `BundleFiles`。宣言にも `absent` にもない行やファイルを引いたら、`missing` に書き足して `ValueError("bundle_incomplete")`。`rows()` は、`jobs` を（`revision_id`、`kind`、`state`）と（`workspace_id`、`kind`、`state`）で引く 2 つだけを許す。ファイルは、開く時に 8 本ずつ取り、`.cyz` を戻し、大きさと SHA-256 を確かめ、配列は `rebuild_array`（K5-1）で作る。違えば `bundle_file_damaged`。同じ解析の次の仕事では、手元に残ったファイルを、ハッシュ値を確かめてから使い回す。
+- `run_bundle(root, work, session=None, cancel=None, memory_mb=4096) -> Ended(error, output, outcome, peak_rss_mb)`：手元の SQLite（`Store(root)`）の全部の行を消し、束の行を入れ、仕事を `running` にして、いまの `supervision.execute` を `extra={"bundle": …}` で呼ぶ。`cancel` が立ったら手元の仕事を `cancelled` にする（監視が 1 秒以内に子を止める）。`outcome` は、K2-1 の `outcomes.attempt_outcome(job, output)` の値。`workspaces` の行は、`deleted` を偽、`expires` を今から 1 日後に替えて入れる（クラウドの `expires` は作った時の 24 時間後のまま延びず、手元の `Store` は `ttl` なので、替えないと、1 日たった解析の仕事がすべて止まる）。設定は `Settings(root, fiji_executable=os.environ.get("CYTELLECT_FIJI_EXECUTABLE", ""), job_timeout_seconds=work["run_seconds"], worker_memory_mb=memory_mb)` を手元で作り、AI の鍵などを渡さない。`memory_mb` は、K22 だけが 600 にする。
+
+**手順** `worker/` の 2 つの小さな変更、`bundle.py`、`bundle_store.py`、`run.py`、`tests/bundle_plugin.py`、CI の順。
+
+**試験**
+- `tests/bundle_plugin.py` は、`PYTHONPATH=tests` と `-p bundle_plugin` で読み込むと、試験の中の `supervision.execute` を「束を作り、空のフォルダーで `run_bundle` を動かし、`kept_files` だけを戻す」形に替える。既存の試験をそのまま使えるので、処理が新しい行を読むようになった時に気づける。
+- JB-10：CI に、変更が `services/` か `packages/analysis/` にある時の仕事 `bundle` を足し、`scripts/run_test_shards.py`（`-p` はそのまま `pytest` に渡る）の 4 並列で、解析を最後まで動かす 24 の試験のファイル（一覧は `tests/bundle_plugin.py` に置く）を動かす。手元の試作では、K2-1 を当てる前も後も、150 件のうち 148 件が合格した。残る 2 件は、残さないと決めたファイルを直接見る試験（`tests/test_common_statistics_api.py::test_the_statistics_job_draws_the_representative_images_it_was_asked_for`、`tests/test_gfp_gated_statistics_api.py::test_gated_comparison_description_and_export_through_jobs`）で、理由を書いて外す。
+- `tests/test_cloud_bundle.py`：表の行ごとに、足りない行かファイルを 1 つ抜くと `bundle_incomplete` になる。ほかの解析の番号を条件に入れても、その行が束に入らない。ログイン、招待、AI との会話の表が束に入らない。仕事の処理が `store.read()` で直接問い合わせる所が、いまの 5 か所（`common_statistics.py`、`descriptive.py`、`region_comparisons.py`）から増えたら失敗する。
+- `tests/test_cloud_run.py`：作ってから 2 日たった解析の仕事が、束だけで終わる。公開画像で、核、核小体、核質、まとめ、編集の 5 つの解析と統計を、いまの動かし方と束の両方で動かし、残すファイルが 1 バイトも違わない。書き出しと図は、時刻の入る ZIP と描画の記録を除いて中身を比べる。
+
+**完了の条件** JB-10 に合格する。`local` の起動と試験で `worker/cloud/` が読み込まれない。
+
+**戻し方** RB-1（`worker/` の 2 つの変更）。束は、まだどこからも使わない。
+
+### K12-2 台の窓口と票
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 1 | 1-10 | 大 | K12-1、K6-2、K7 | なし |
+
+**目的** 解析の台が、票だけを持って仕事を受け取り、結果を 1 回だけ確定できるようにする。
+
+**いまの動き** 作業プロセスは DB と同じ計算機にあり、`Store.heartbeat` と `Store.finish` を直接呼ぶ。
+
+**変えるもの** 新規 `api/cloud/tickets.py`（K6-1 の `dispatch` も、渡す票をここで作る）、`api/cloud/worker_routes.py`（K7 の `install` が登録）、`worker/cloud/runner.py`、`tests/test_cloud_worker_routes.py`、`tests/test_cloud_runner.py`。変更 `worker/errors.py`（`RUN_ERRORS`）、`web/lib/cloud-messages.ts`（新しいコードの文）。
+
+**仕様**
+- 票は[契約 §6.3](contracts.md)の形。中身に `use`（`start`、`session`、`claim`）を足し、窓口ごとに違う票だけを受け付ける。`tickets.make(key, claims)` と `tickets.read(key, text, *, use, environment, now)`。署名は `hmac.compare_digest` で比べ、形、署名、`use`、`env`、期限のどれが違っても `ticket_invalid` だけを返す。
+- 状態を変えるのは、K6-1 の `job_queue` の関数だけ。窓口は、`store.transaction()` を開いてそれを呼び、`now` には `store.now(conn)` を渡す。
+- `start`：依頼の `worker` に、台が 1 回の実行ごとに作る乱数 `nonce` を足す。(1) 1 つの取引で `job_queue.start(...)` を呼び、返った行があれば、`job_attempts.worker` に `image`、`version`、`cpu`、`gpu`、`nonce` を書く。返らなければ、同じ試行が動いていて `nonce` が同じ時だけ、同じ応答を返す（応答だけが失われた時のやり直し）。それ以外は 409。(2) 取引を閉じてから `job_bundle` を作り、ファイルごとの GET の住所を付ける。束を作れなければ、その失敗のコードで仕事を終わらせ、409 を返す。応答には[契約 §6.4](contracts.md)の項目のほかに `absent` を入れる。`files` の `channel-<id>.npy` は、保管していなければ入れない。
+- `heartbeat`：`job_queue.heartbeat(...)` が真なら `{"continue": true}`。偽でも、`lease` が同じで仕事が取り消されていれば `{"continue": false}`、ほかは 409。
+- `outputs`：取引の中で `declare()`（K5-2）を呼び、取引の外で、ファイルごとの PUT の住所を作って返す。住所に、`If-None-Match: *` と `Content-Type` を含める。`.zip` には `Content-Disposition: attachment; filename="cytellect.zip"` も含める（研究室や解析の名前を入れない）。
+- `finish`：(1) 取引の外で、`missing()` で確かめる。足りなければ `error` を `output_missing` に替える。`outcome` は、形（K2-1）と、画像の番号が版の `field_ids` にあることを確かめる。(2) 1 つの取引で `job_queue.finish(…, seconds=<台が伝えた秒数>)` を呼ぶ。台帳の `settle` は、この関数の中だけで行う（K6-2）。GPU の工程の次へ進めること、取り消された仕事の台を空けることは、`job_queue.finish` が行う。(3) `dispatch(store, settings, spawner, [解析の番号])` を呼ぶ。
+  - 同じ試行がもう確定しているか、`payload.gpu_result_dir` がその試行を指していれば、記録を変えずに (3) だけを行い、`{"accepted": true}`（確定した直後に API が止まっても、次の工程が 10 分待たないように）。
+  - `error` が `worker_interrupted` か `storage_unavailable` の時は、失敗として確定しない（後のほうは、回数を数えず、`waiting = "storage"` を付ける。[契約 §6.4](contracts.md#64-台が呼ぶ窓口)）。実際の秒数で `settle` し、`lease_until` を過去にして `job_queue.expire` を呼ぶ。240 秒を待たずに、期限切れと同じ決まり（合計 2 回まで）で待ち行列へ戻る。
+- 記録：`start` は `event = "job_started"`、`finish` は `job_finished` か `job_failed` を残す（`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`seconds`）。
+- `error` は、`ERROR_CODES`、`SAFE_ERRORS`、`worker/errors.py` に足す `RUN_ERRORS` にあるものだけを受け取り、ほかは `analysis_failed` に替える。`RUN_ERRORS` は、`job_time_limit`、`job_memory_limit`、`job_resource_monitor_failed`、`worker_process_failed`、`worker_process_start_failed`、`worker_process_stop_failed`、`worker_supervision_failed`、`worker_interrupted`、`job_cancelled`、`storage_unavailable`、`output_not_allowed`、`output_missing`、`compression_failed`。`outputs` が断る時は 422 `output_not_allowed` を返し、台は `finish(error="output_not_allowed")` で終える。台から来た文は、記録にも残さない。
+- 窓口の本文の上限は 8 MiB。応答の `rows` は、版の条件と採用の記録だけなので、100 枚の解析でも数 MB に収まる。
+- `worker/cloud/runner.py`：標準入力から `{"ticket", "base", "boot_seconds"}` を 1 行ずつ読み、1 件ごとに、`start`、`run_bundle`、`pack`（K5-1）、`outputs`、PUT（16 本ずつ）、`finish` を行い、`ok`、`refused`、`failed` のどれかを 1 行返す。`usage.seconds` は、`start` から出力を送り終えるまでの秒数に、最初の 1 件だけ `boot_seconds`（台の起動にかかった秒数）を足す。`heartbeat` は別のスレッドで 30 秒ごとに呼ぶ。`false` なら子を止めて `finish(error="job_cancelled")` を呼び、止まったことを知らせる（台の数は、これで空く）。409 なら子を止めて終える。`start` の 401 と 409 は、何も計算せずに終える。5xx と通信の失敗は、0.5 秒から倍にして 4 回までやり直す。保管先への GET と PUT が 4 回とも失敗したら、`finish(error="storage_unavailable")`。PUT の 412 は、もう書けていたものとして進む。DB の住所も、保管先の鍵も持たない。
+- セッションの使い回し：同じ解析の仕事が続く間だけ、起こした `AnalysisSession` と手元のファイルを使う。別の解析の仕事が来たら、セッションを止め、作業のフォルダーを消してから始める。
+
+**手順** 票、4 つの窓口（`start`、`heartbeat`、`outputs`、`finish`）、`runner.py` の順。`claim` の窓口は K12-3 で足す。
+
+**試験**（CI）
+- `tests/test_cloud_worker_routes.py`：`test_the_same_request_twice_gives_one_result_and_one_ledger_row`（JB-01。4 つの窓口それぞれを 2 回ずつ）、`test_a_used_or_replaced_ticket_is_refused`、`test_a_changed_signature_environment_or_use_is_refused`、`test_an_undeclared_output_is_refused`、`test_a_missing_output_fails_the_job`、`test_an_interrupted_attempt_goes_back_to_the_queue_at_once`。
+- `tests/test_cloud_runner.py`：`fake_s3` と手元の HTTP サーバーで、解析 4 種、統計、図、書き出し、論文用のまとめを、1 つの `runner` に続けて渡す。手元の試作では 8 件すべてが終わり、受け渡しに足した時間は、保管先が同じ計算機にある時で 1 件 0.2 秒以内だった。途中で応答を 1 回落としても、結果は 1 つ。
+
+**完了の条件** JB-01 に合格する。`runner` を動かすのに、保管先の鍵も DB の住所も要らない。
+
+**戻し方** RB-11。`CYTELLECT_DISPATCH_MODE=off` にすると、新しい仕事を渡さない。
+
+### K12-3 受け渡しと Modal の CPU の台
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 1 | 1-10 | 大 | K12-2、K10。検証環境で確かめる時は W20-2 | なし |
+
+**目的** 待っている仕事を、東京の API から Modal の台へ渡し、使わない時は 0 台に戻す。
+
+**いまの動き** Modal にあるのは、GPU の検出だけを行うサーバー（`infra/modal_cellpose.py`）で、1 台、待機 20 秒。CPU の解析は Modal で動かしていない。
+
+**変えるもの** 新規 `infra/modal_analysis.py`、`api/cloud/spawner.py`、`tests/test_modal_analysis.py`、`tests/test_cloud_spawner.py`。変更 `infra/Dockerfile.python`（段 `cloud-worker`）、`pyproject.toml`（依存 `cloud` に `modal`。版は `infra/modal-requirements.txt` と同じ）、`api/cloud/worker_routes.py`（`claim`）、`worker/cloud/runner.py`、`api/cloud/cli.py`（`cloud check` に、台の関数があるかの確認）。
+
+**仕様**
+- 段 `cloud-worker`：`base` に、`fiji-build` の `/opt/fiji`、`engines/fiji`、`engines/cellpose`（検出の版を確かめる一覧だけ）を足す。1.2 GB の Cellpose のモデルと Torch は入れない。最後に `scripts/prepare_engine.py`（K10）を動かし、`/opt/fiji/cytellect-prepared/` を作る。`PATH` は `/usr/local/bin` を先にする（Modal の部品は `python` と `pip` を `PATH` から探し、`/opt/venv` には `pip` がない）。`ENTRYPOINT []`、`CYTELLECT_DATA_DIR=/work`（利用者 10001 のもの）、`CYTELLECT_FAST_PATHS=measurement,engine-start,corrections`。
+- `infra/modal_analysis.py`：アプリ `cytellect-analysis`、クラス `Cpu`、メソッド `run(ticket: str, base: str) -> None`。イメージは、公開の手順（W20-2）が渡すダイジェストの `CYTELLECT_WORKER_IMAGE`。Fiji を含む非公開のパッケージなので、`Image.from_registry(…, secret=Secret.from_dict(…))` に、置く時の環境変数 `REGISTRY_USERNAME` と `REGISTRY_PASSWORD` を渡す。どれかがなければ、置く時に失敗させる（台の中で読み込まれた時は確かめない）。
+
+| 設定 | 値 | 理由 |
+|---|---|---|
+| `cpu` | `(1.0, 1.0)` | 既定では、頼んだ数より 16 コア多くまで使え、費用が読めない |
+| `memory` | `(4096, 5120)` | 子プロセスの上限 4,096 MB に、`runner` の分を足す |
+| `max_containers` | 9（検証）、27（本番） | 置く時の `CYTELLECT_CPU_CONTAINERS` |
+| `min_containers`、`buffer_containers`、`retries` | 0 | 使わない時は 0 台。やり直しは DB の側で数える |
+| `scaledown_window`、`timeout`、`startup_timeout` | 10、600、180 秒 | [契約 §6.1](contracts.md)の時間より長い |
+| `restrict_modal_access` | 真 | 台から Modal の操作をさせない |
+
+- `@modal.enter` で、`/opt/venv/bin/python -m cytellect_worker.cloud.runner` を利用者 10001 として起こす（`infra/modal_cellpose.py` と同じ形）。渡す環境変数は、`PATH`、`HOME`、`TMPDIR`、`MPLCONFIGDIR` 、`TF_NUM_INTRAOP_THREADS`、`TF_NUM_INTEROP_THREADS`（どちらも 2）と、`CYTELLECT_` の 7 つ（`DATA_DIR`、`FIJI_EXECUTABLE`、`ENGINE_ASSETS`、`CELLPOSE_ASSETS`、`FAST_PATHS`、`CODE_REVISION`、`WORKER_IMAGE`）だけ。`CODE_REVISION` は段 `cloud-worker` を作る時に入れ（結果の `git_commit` になる）、`WORKER_IMAGE` は置く時に `image.env` で入れる（`start` で伝える）。`runner` は、起きた直後に `AnalysisSession(short_engine=True).prepare(None, …)` を裏で呼ぶ（K10）。橋渡しの JVM は子プロセスが持つので、`runner` の中では起こさない（2 つ目の JVM がメモリーを使うため）。`MODAL_` で始まるものを渡さない。`run` は、`boot_seconds`（ファイルを読み込んだ時から、起動が終わるまで。2 件目からは 0）とともに 1 行書いて、1 行待つ。`@modal.exit` は `runner` に SIGTERM を送り、`runner` は、動いている仕事を `worker_interrupted` で `finish` する（猶予は 30 秒）。
+- 台が落ちた時：Modal は `retries=0` でも、同じ入力を何度でも届け直す。使い終わった票は `start` が断るので、計算は増えない。`@modal.enter` と `run` は、`runner` が起きない時も断られた時も例外を出さず、入力を普通に終える（例外にすると、Modal が台を起こし続ける）。始まらなかった仕事は、280 秒で待ち行列に戻る。5 回続いたら、失敗にせず、理由を付けて待たせる（[契約 §6.2](contracts.md#62-渡す順番と台数)）。
+- `api/cloud/spawner.py`：K6-1 の `Protocol` `Spawner` を実装する。`spawn(pool, ticket) -> call_id`、`wake(pool, n) -> None`。台に渡す `base` は、作る時に `CYTELLECT_APP_ORIGIN`（入口の住所）から取る。`ModalSpawner` は `modal.Cls.from_name("cytellect-analysis", …)` の `run.spawn(...)` と `pull.spawn(...)` を使い、`modal` は最初に渡す時に読み込む（約 2 秒かかる）。`LocalSpawner` は同じ計算機で `runner` を動かし、試験と手元の確認に使う。
+- 渡し方：最初は `push`。検証環境で公開画像 54 枚を流し、台ごとに、1 件の `finish` から次の `start` までの時間と、`spawn` の失敗を数える。中央値が 1.0 秒以内で、失敗が 1% 以下なら `push` のままにする。どちらかを超えたら `pull` にする。
+- `pull`：`wake(pool, n)` が、15 分で切れる `claim` の票で、クラスのメソッド `pull(ticket, base)` を `n` 回渡す。台は、`claim` と、その仕事の実行をくり返す。`claim` の窓口は、1 つの取引で `job_queue.claim(…, containers={その pool: 数}, limit=1)` と `job_queue.start` を行い、`start` と同じ応答を返す。同じ `nonce` で始めた仕事がまだ動いていれば、新しい仕事を取らずに、同じ応答を返す（応答だけが失われた時のやり直し）。仕事がなければ 204。台は、204 か、始めてから 600 秒を過ぎた所で終わる。`pull` にする時は、`timeout` を 1,200 秒に替える（最後に取った 540 秒の仕事が終わるように）。続けて取る台は `finish` に `"next": true` を付け、API はその時だけ、`dispatch` の代わりに `advance_workspace_runs` だけを呼ぶ（同じ仕事のために、もう 1 台を起こさない）。
+
+**手順** `cloud-worker` の段、`spawner.py`、`modal_analysis.py`、検証環境での測定、必要なら `claim` の順。
+
+**試験**
+- CI：`tests/test_modal_analysis.py` は、`modal` を読み込み、表の値と、イメージの指定がない時の失敗を確かめる（ネットワークは使わない）。`tests/test_cloud_spawner.py` は、`LocalSpawner` で 18 件を 9 台に、`push` と `pull` の両方で渡し、1 件ずつ 1 回だけ終わること、`runner` が起きない台で入力が普通に終わることを確かめる。`cloud-worker` を作り、`docker run … /opt/venv/bin/python -m cytellect_worker.cloud.runner --self-test` で、Fiji の起動、書き込めるフォルダー、`pip` の有無を見る。イメージに `/opt/cellpose-models` がないことも見る。
+- 検証環境（オーナーの許可が要る）：公開画像 18 枚で、動いた台が 9 を超えない。48 時間使わない時の台は 0（CO-06）。冷えた台を 40 回起こす（PF-07 は M1 と K10）。
+
+**完了の条件** 18 枚が、決めた台数だけで 1 回ずつ終わる。渡し方を、測った値とともに PR に記録する。
+
+**戻し方** RB-11。止める時は `CYTELLECT_DISPATCH_MODE=off`、台を戻す時は、前のダイジェストで置き直す。
+
+**注意** Modal の、前の版へ戻す機能は、契約の種類によって使えない。置いたイメージのダイジェストを公開のたびに記録し、置き直しで戻せるようにする。
+
+### K12-4 GPU の工程
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 1 | 1-10 | 大 | K12-3、K6-1 | 動きは変わらない |
+
+**目的** GPU の台では検出だけを行い、生の答えを残す。結び付けと測定は、CPU の台で、いまと同じコードが行う。
+
+**いまの動き** `cellpose_engine._remote_inference`（`analysis/cellpose_engine.py:310`）が、画像を GPU のサーバーに送り、版を確かめ、生のラベルを受け取る。その間、CPU の側は待っている。
+
+**変えるもの**
+- `analysis/cellpose_engine.py`：答えを残す、読み返す、の 2 つの動き（約 45 行）。環境変数がなければ、いまと同じ。
+- `worker/regions.py` の `REGION_FIELD_ERRORS` に `cellpose_answer_missing`、`worker/child.py`（`answers`）、`web/lib/cloud-messages.ts` に文。
+- `infra/modal_analysis.py` のクラス `Gpu`、`worker/cloud/runner.py`、`api/cloud/outputs.py`、`api/cloud/bundle.py`、`api/region_enqueue.py` と `api/app.py` の `retry`（断る所）、`api/cloud/job_queue.py`、`api/views.py`、`web/lib/workspace/use-workspace-runtime.ts`。
+- 新規 `tests/test_cellpose_answers.py`、`tests/test_cloud_gpu_stage.py`。
+
+**仕様**
+- `CYTELLECT_CELLPOSE_ANSWERS`（フォルダー）と `CYTELLECT_CELLPOSE_ANSWERS_MODE`（`record` か `replay`）を、`_remote_inference` だけが読む。`worker/child.py` は、`request.json` の `answers`（`folder` と `mode`）に従って、仕事の間だけこの 2 つと、`CYTELLECT_CELLPOSE_REMOTE_URL=http://127.0.0.1:8080` を設定する（`record` と `replay` で同じ値）。この住所がないと、`detect_cellpose` は `_remote_inference` に進まず、`cellpose_runtime_missing` で終わる。`replay` は、ここへつながない。受領の記録の `execution_backend.host` にも、この値が入る。答えの名前は、`cytellect-cellpose-answer/1`、送る条件の JSON、画像、核の輪郭（それぞれの型と形を付ける）の SHA-256。条件や画素が 1 つでも違えば、別の名前になる。
+  - `record`：いまと同じにサーバーを呼び、版の検査に合格した応答を、受け取ったまま `<名前>.npz` に書き、`ValueError("cellpose_answer_recorded")` でその画像を終える。サーバーが失敗のコード（`cellpose_memory_exhausted` など）を返した時は、コードだけを `<名前>.json` に書く。つながらない時（502 から 504 を含む）は、待つのを合計 10 秒までにし、だめなら `<フォルダー>/interrupted` を作ってから `ValueError("cellpose_remote_unreachable")` を出す。`worker/child.py` は、処理の後にこのファイルがあれば、状態のファイルに `worker_interrupted` を書く（画像ごとの失敗は、`run_region_analysis` が飲み込むため）。`ERROR_CODES` に `worker_interrupted` を足す。
+  - `replay`：サーバーを呼ばず、`<名前>.npz` を、いまと同じ検査に通して使う。`<名前>.json` なら、そのコードで失敗させる。どちらもなければ `cellpose_answer_missing`。
+- 受領の記録（使った GPU、部品の版、モデルのハッシュ値）は、応答に入っているので、1 回で動かした時と同じものが残る。
+- GPU の工程が要るかどうか、工程を次へ進めること、やり直しの回数は、K6-1 の `job_queue` が決める。ここでは、工程の中身だけを作る。
+- `gpu` の工程：同じ束を渡し、同じ子プロセスを `record` で動かす。台の中で、公開済みの `engines/cellpose/server.py` を `127.0.0.1:8080` に起こす。終わったら `gpu/<名前>.npz` と `.json` だけを `outputs` で送る。`allowed(kind, "gpu", path)` は、この 2 つの形だけを許す。答えが 1 つもなくても `main` へ進む（検出の前に失敗した画像は、`main` でも同じコードで失敗する）。
+- 受け渡し：`gpu` の工程の `finish` に渡す `result_dir` が、`jobs.payload.gpu_result_dir` に残る。`main` の束は、その試行の `job_attempts.outputs` にある答えを足し、`replay` で動かす。台が落ちた時（`worker_interrupted`、期限切れ）は、`gpu` のまま合計 2 回まで。計算の時間切れは、監視の `job_time_limit` だけで扱い、1 回で失敗にする。時間切れの後は、答えを待っていたサーバーがまだ計算していることがあるので、台は次の入力の前にサーバーを起こし直す。
+- クラス `Gpu`：`gpu` と `max_containers` は、M1-2 が決めた値（決まるまでは `L40S` と 4）。K6-2 の単価も、同じ種類にする。`cpu=(2.0, 2.0)`、`memory=(8192, 10240)`。ほかは `Cpu` と同じ。1 回の上限は 180 秒。`@modal.enter` で、サーバーを起こし、`/health` が返ってから入力を受ける。
+- イメージは、`infra/modal_cellpose.py` の `IMAGE` と同じダイジェストから始め、`Image.dockerfile_commands(…, context_dir=<リポジトリ>)` で、`infra/Dockerfile.python` の `base` と同じ行（`uv` の導入、`COPY pyproject.toml uv.lock README.md LICENSE`、`packages/analysis`、`services`、`uv sync --frozen --no-dev --no-editable`）と、`engines/cellpose` の写し（`/opt/cytellect/engines/cellpose`。サーバーの側のものを上書きしない）を足す。組み立ては Modal の中だけで行い、重みの入った新しいイメージをどこにも置かない。`base` の行が変わったら、`tests/test_modal_analysis.py` が違いを見つける。
+- GPU の検出を外す時は、`CYTELLECT_GPU_CONTAINERS=0` だけでよい。API は、`gpu` の工程が要る新しい解析を 409 `gpu_detection_unavailable` で断り、`GET /v1/session` に `gpu_detection: false` を入れる。画面は、細胞の Cellpose を選べなくし、核小体を NCL で決める時の既定を、GPU を使わない `objects` に替える。保存した結果の表示、編集、測り直しは続けられる。`claim` は、`gpu` の工程で待っている仕事を `gpu_detection_unavailable` で失敗にする（版も `failed`）。`POST /v1/jobs/{jid}/retry` も、GPU の工程が要る解析を 409 `gpu_detection_unavailable` で断る。
+
+**手順** 答えの 2 つの動き、束と残す一覧、クラス `Gpu`、外す設定の順。
+
+**試験**
+- `tests/test_cellpose_answers.py`（CI）：残してから読み返すと、ラベルも記録も、サーバーを直接呼んだ時と同じ。画素を 1 つ変えると `cellpose_answer_missing`。環境変数がなければ、いまの試験（`tests/test_cellpose_remote.py`）がそのまま合格する。サーバーにつながらない時は、1 枚ごとの失敗として飲み込まれず、工程が `worker_interrupted` で終わる。
+- `tests/test_cloud_gpu_stage.py`（CI）：細胞と核小体のそれぞれで、2 つの工程で動かした結果のファイルが、1 回で動かした時と 1 バイトも違わない（手元の試作で確かめた）。`test_a_stopped_gpu_stage_is_repeated_once`（JB-02）：1 回目の台を途中で止めると、もう 1 回だけ動き、2 回とも止めると失敗で終わる。`test_waiting_gpu_jobs_fail_when_the_gpu_is_turned_off`。`test_the_gpu_image_starts_from_the_published_digest`：`IMAGE` と同じ。
+- 検証環境：18 枚のうち 1 枚の応答を止める印を付け、残り 17 枚が終わり、止まった 1 枚で使う GPU が 360 秒以内（JB-03）。
+
+**完了の条件** JB-02 と JB-03 に合格し、公開済みの GPU のサーバーと、PC 版の GPU の経路が変わっていない。
+
+**戻し方** RB-6。`Gpu` を前のダイジェストで置き直す。GPU だけを止める時は `CYTELLECT_GPU_CONTAINERS=0`。
+
+### K19-1 画像と結果のバックアップ
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 2 | 2-4 | 中 | K5-3、K16-2 | なし |
+
+**目的** 元画像と結果を、毎晩、本体と別の会社の保管先（Google Cloud Storage、東京）に写す。解析を消した時は、そこからも 30 日以内に消す。
+
+**いまの動き** バックアップはない。夜間の処理 `cytellect cloud nightly`（K16-2）は、ゴミ箱を空にし、使われないファイルを掃除する。3 つ目と 4 つ目の段（DB の書き出し、画像のバックアップ）は、K19 が作るまで何もしない。
+
+**変えるもの** 新規 `api/cloud/gcs.py`、`api/cloud/backup.py`、`infra/cloud/backup-lifecycle.json`、`tests/fake_gcs.py`、`tests/test_cloud_backup.py`。変更 `api/cloud/nightly.py`（4 つ目の段）、`api/db.py` と次に空いている番号の移行（`workspaces.backed_up`、`purges.backup_deleted`。UNIX 秒、値がなくてもよい）、`docs/security.md`。設定 `CYTELLECT_BACKUP_BUCKET`、`CYTELLECT_BACKUP_SKIP_LABS`（研究室の番号のカンマ区切り。確認用の研究室を外す）を、夜間の処理だけに足す。
+
+**仕様**
+
+```text
+fields/<研究室>/<解析>/<画像>.tar      置く時から Archive
+raw/<研究室>/<解析>/<画像>.tar         標準。30 日で消える。その夜までに圧縮が終わっていない元画像
+tables/<研究室>/<解析>/<表>.tar        置く時から Archive
+runs/<研究室>/<解析>/<試行>.tar        標準。30 日で Archive
+database/<YYYY-MM-DD>-<HHMM>.dump      標準。14 日で消える（K19-2）。時刻は UTC
+deletions/<解析>/<ミリ秒>-<出来事>.json  標準。`ledger/deletions/` の写し
+```
+
+- `.tar` の中身は、保管先にあるままのバイトと、`record.json`（`kind`、番号、ファイルごとの `name`、`key`、`codec`、`sha256`、`bytes`、`stored_bytes`）。1 枚を 1 つにまとめるのは、Archive では 1 件ごとの操作にも料金がかかるため。
+- 写す解析：消されておらず（`deleted` が偽）、外す研究室でなく、`backed_up` が空か `updated`（K16-1）より前のもの。1 つの解析ごとに、次の順に行う。
+  1. `read()` で `updated` と、`fields`、`numerical_tables`、`jobs`、`job_attempts` の行を読む。
+  2. バックアップの一覧を引き、まだない画像、表、試行だけを写す。試行は、成功した仕事の `result_dir` が指すもので、`EXPORT_KINDS`（K5-2）を除く。書き出しは作り直せるため。
+  3. 元画像は、`codec` が `cyz` になったものを、`fields/` に 1 回だけ写す。その夜までに圧縮が終わっていないもの（`none`）は、そのままの形で `raw/` に写し、圧縮の後に `fields/` へ 1 回写す。登録した日のうちに、別の会社に 1 つは写しがあるようにするため。
+  4. 写すものが残っていなければ、`backed_up` に 1 で読んだ `updated` を書く。`none` の画像が残る間は書かず、次の晩にもう一度見る（`raw/` に同じ画像があれば、写し直さない）。
+- 同時に 4 件、合わせて 256 MiB まで。40 分で新しい写しを始めるのを止め、残りは次の晩に回す。残った数を記録する。R2 から Cloud Run への通信と、東京の中の Cloud Run から Cloud Storage への通信なので、外への通信の料金はかからない。
+- 書き込みは、標準の `urllib` で `PUT https://storage.googleapis.com/<バケット>/<名前>` を呼ぶ（依存を足さない）。ヘッダーは `x-goog-if-generation-match: 0`（同じ名前への 2 回目を断る）、`x-goog-storage-class`、`Content-MD5`。412 の時は、大きさと MD5 が同じなら写し終えたものとし、違えばその解析を失敗にして次へ進む。鍵は、Cloud Run の中からだけ使えるメタデータサーバー（`metadata.google.internal`）で、専用のサービスアカウントの短い時間のトークンを取る。鍵のファイルを作らない。
+- バケットの設定（オーナーが行う。手順は手順書）：東京、14 日の保持（固定はしない）、論理削除なし、公開の禁止、`infra/cloud/backup-lifecycle.json`（`runs/` は 30 日で Archive、`raw/` は 30 日、`database/` は 14 日で削除）。書けるのは夜間のサービスアカウントだけで、API のサービスアカウントには何の権限も付けない。
+- 4 つ目の段の始めに、`expire_exports`（K5-2）を呼び、`ledger/deletions/` のうち、バックアップにまだないものを写す。
+- 消した解析：`purges.state` が `done` で、`finished` から 13.5 日を過ぎ、`backup_deleted` が空の解析について、`fields/`、`raw/`、`tables/`、`runs/` の下のその解析の分を消し、`backup_deleted` を書く。13.5 日にするのは、毎晩同じ時刻に動かす時、14 日ちょうどでは 1 晩遅れるため。ゴミ箱の 14 日と合わせて、30 日を超えない。番号と時刻だけの控え（`purges` の行、`ledger/deletions/`、`deletions/`）は残す（K16-1）。
+- DB の書き出しと画像のバックアップが両方とも成功した時に、`service_flags` の `nightly_done` の `value` と `updated` に終わった時刻を書き、`event = "nightly_done"` を残す。どれかの段が失敗したら、`nightly_failed` も残す。`tick` が見る 25 時間の期限（`backup_stale`）は K20-2 が作る。
+
+**手順** `gcs.py` と `fake_gcs.py`、写し、消した解析の削除、`nightly_done`、バケットの設定の順。
+
+**試験**（CI。`fake_s3` と `fake_gcs`。`uv run --extra cloud pytest tests/test_cloud_backup.py`）
+- `tests/test_cloud_backup.py`：`test_an_original_is_copied_once_and_compressed`、`test_an_original_not_yet_compressed_is_copied_the_same_night`、`test_only_changed_analyses_and_finished_results_are_copied`、`test_a_stopped_night_continues_the_next_night`、`test_a_different_object_with_the_same_name_is_reported`、`test_a_purged_analysis_leaves_nothing_after_30_days`（OS-08。時刻を進めた DB で、本体、DB、バックアップを番号で探す。控えは除く）、`test_a_skipped_laboratory_is_not_copied`。
+- 検証環境：夜間のジョブを止め、26 時間以内に知らせが届く（RS-05。K20-2 と一緒に）。
+
+**完了の条件** OS-08 と RS-05 に合格し、1 件を写しから戻して、すべてのハッシュ値が一致する（K19-2 の `restore-files`）。
+
+**戻し方** RB-10。夜間のジョブを止める。写しは、14 日の間は誰も消せない。
+
+### K19-2 DB の書き出しと戻し方
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 2 | 2-4 | 中 | K19-1 | なし |
+
+**目的** DB の全体を毎晩書き出して 14 日残し、1 つの解析だけでも、DB の全体でも、戻せるようにする。
+
+**いまの動き** DB の提供元の標準のバックアップは 2 日で消える。戻す道具はない。
+
+**変えるもの** 新規 `api/cloud/dump.py`、`api/cloud/restore.py`、`tests/test_cloud_restore.py`。変更 `api/cloud/nightly.py`（3 つ目の段）、`api/cloud/cli.py`（`restore-database`、`restore-workspace`、`restore-files`、`verify`）、`infra/Dockerfile.python`（段 `cloud-api` に `pg_dump`、`pg_restore`）、手順書。
+
+**仕様**
+- 書き出し：`pg_dump --format=custom --compress=zstd:3 --no-owner --no-privileges --lock-wait-timeout=30s`。つなぐ先は `CYTELLECT_DATABASE_DIRECT_URL`（中継を通さない）。住所と鍵は、命令の引数ではなく `PGHOST`、`PGUSER`、`PGPASSWORD` などの環境変数で渡す。書いたファイルを `pg_restore --list` で読めることを確かめてから、`database/<日付>-<時刻>.dump` に置く。大きさを `event = "nightly_step"`、`code = "database_dump"` の `bytes` に残す。
+- 役割は、DB の既定の役割を使う（K17-2）。行ごとの見える範囲を受ける API の役割では、行が欠けるか、`pg_dump` が失敗する。
+- 道具の版：`pg_dump` の版は、サーバーの版（17）以上が要る。CI と同じ `postgres:17-bookworm` のダイジェスト（K2-2）を、ビルドの段にして写す。`libpq.so.5` も同じイメージのものを `/opt/pg/lib` に置き、この道具を呼ぶ時だけ使う。ビルドの中で `pg_dump --version` と `pg_restore --version` を動かし、足りない共有ライブラリがあれば失敗させる。
+- `restore-database --prepared`：提供元の機能で別の場所に戻した DB（`CYTELLECT_RESTORE_DATABASE_URL`）に使う。書き出しは入れず、下の 1 と 2 だけを行う。この時は、表があっても始める。`restore-workspace` と、つなぎ先の切り替えの前に、必ず動かす。
+- `restore-database --dump <名前>`：空の別の DB（`CYTELLECT_RESTORE_DATABASE_URL`）に `pg_restore --single-transaction --exit-on-error` で戻す。表が 1 つでもあれば始めない。続けて、戻した DB で次を行う。
+  1. 実行中と待ちの仕事を `worker_interrupted` で失敗にし、解析の実行を `cancelled` にする（古い依頼が勝手に動き出さないように）。`service_flags` を空にする。
+  2. `settle_originals`：`fields.storage` の `incoming/` の `key` が保管先になければ、`labs/<研究室>/<解析>/fields/<画像>/` の下で同じ名前の `.cyz` を探し、戻した SHA-256 が記録と同じなら、それに替える。書き出しの後に圧縮（K5-3）が終わると、`incoming/` の元画像は消えているため。
+- 戻した後に、必ず `cytellect cloud replay-deletions --since <書き出しを始めた時刻> --apply`（K16-1）を、戻した DB に向けて動かす。その後に消した解析が、戻ったままにならないようにするため。
+- `restore-workspace --workspace <番号>`：戻した別の DB から、`workspace_id` がその番号の行を、すべての表について（`workspaces` は `id` で）、いまの DB へ 1 つの取引で写す。いまの DB に同じ番号の行があれば止まり、`--replace` を付けた時だけ、いまの行を消してから写す。表の一覧は `api/db.py` の表の定義から作り、`workspace_id` のない表（`sessions`、`invitations` など）と、`usage_ledger`、`purges` は写さない。最後に、その解析だけ `settle_originals` を行う。
+- `restore-files --workspace <番号>`：DB の `storage` と `outputs` が指す `key` のうち、保管先にないものを、バックアップの `.tar` から戻す。元画像は `fields/`、なければ `raw/` を見る。`.tar` の中は、名前ではなく `sha256` で探す。圧縮の前に写した画像（`codec` が `none`）は、`pack` してから DB の `key` に書き、`stored_bytes` が違えば行も直す。
+- `verify [--workspace <番号>] [--sample 20]`：DB が指すオブジェクト（`fields.storage`、`numerical_tables.storage`、成功した仕事の `job_attempts.outputs`）と、保管先の一覧の大きさを比べ、`--sample` の数だけ取り出してハッシュ値を確かめる。`EXPORT_KINDS` は、期限の内のものだけを見る。食い違いの数と番号を出し、1 件でもあれば失敗で終わる。
+- `restore-workspace`、`restore-files`、`verify` は、`CYTELLECT_ENVIRONMENT=production` では、`--yes-production` と、つないでいる DB の `service_flags.read_only` が真であることを求める。`restore-database` は、空の別の DB だけに書くので、`--yes-production` だけを求める（いまの DB が壊れて、読めない時に使うため）。本番で動かすのは、オーナーの許可を得てから。
+
+戻し方の選び方（手順書に書く）。先に、夜間の処理を止める。
+
+| 起きたこと | すること |
+|---|---|
+| 1 つの解析の中身を誤って変えた | 提供元の機能で指定の時刻の状態（2 日以内）を別の場所に戻して `restore-database --prepared` を動かすか、`restore-database` で書き出しを別の DB に戻す。`restore-workspace`、`verify --workspace` の順 |
+| DB の全体が壊れた | 同じように別の DB に戻し、`replay-deletions`、`verify` に合格してから、つなぎ先を替える。戻した時点より後の編集は失われる |
+| 保管先のファイルが足りない | `restore-files`、`verify` |
+
+`labs/` のオブジェクトは上書きしない。掃除が消すのは、どの行も指しておらず、書かれてから 14 日を過ぎたものだけで、画像と結果の行は、できた後に指す先を変えない。そのため、14 日以内のどの時点の DB に戻しても、その DB が指すファイルは残っている。例外は、`incoming/` の元画像（`settle_originals` が直す）と、その間に消した解析（`replay-deletions` が消し直す）だけ。
+
+**手順** 書き出し、`verify`、`restore-database`、`restore-workspace`、`restore-files`、手順書の順。
+
+**試験**
+- `tests/test_cloud_restore.py`（CI の `postgres-tests` と `fake_s3`、`fake_gcs`）：`test_a_dump_restores_the_same_rows`、`test_one_analysis_returns_without_touching_others`、`test_originals_compressed_after_the_dump_are_found_again`、`test_an_analysis_deleted_after_the_dump_stays_deleted`、`test_waiting_jobs_do_not_start_after_a_restore`（`--dump` と `--prepared` の両方）、`test_a_raw_copy_restores_a_compressed_original`、`test_verify_finds_a_missing_and_a_changed_object`。書き出し、全行の復元、1 解析の写し戻しは、手元の PostgreSQL 16 と公開画像の解析で試した（書き出し 0.1 秒、全行が一致、1 解析 101 行）。
+- 手（検証環境、四半期ごと）：指定した時刻の状態に戻す（RS-01）。3 日前の書き出しと、同じ時点の画像をそろえる（RS-08）。空のアカウントから作り直す（RS-03）時も、この命令を使う。かかった時間を[様式](runbooks.md)に残す。
+
+**完了の条件** RS-01 と RS-08 で、`verify` の食い違いが 0。3 日前に戻した後、その後に消した解析が残っていない。
+
+**戻し方** RB-3 そのもの。誤って戻した時は、つなぎ先を元の DB に戻す（元の DB は、判定が終わるまで消さない）。
+
+### W18 まとめてのダウンロード
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 3 | 3-1 | 中 | K12-3、W10-2 | なし |
+
+**目的** 1 つの解析を、元画像と一緒に 1 つの ZIP で手元に写し、それだけで計算し直せるようにする。
+
+**いまの動き** 書き出し（`api/app.py:816`、`run_region_export`）は、1 つの版について、測定表、輪郭、条件、統計を `analysis.zip` にまとめる。元画像は、選んだ時だけ入る。画像ごとに採用した版が違う時は、版の数だけ書き出す必要がある。
+
+**変えるもの** 新規 `worker/archive.py`、`tests/test_workspace_archive.py`。変更 `api/app.py`（窓口）、`api/views.py`（`JobView.kind`）、`worker/child.py` と `services/showcase/src/cytellect_showcase/_executor.py`（仕事の種類）、`api/cloud/bundle.py`、`api/cloud/outputs.py`、`web/lib/api.ts`、W10 が作る解析の一覧の部品。型は `python3 scripts/dev.py contracts` で作り直す。
+
+**仕様**
+- `POST /v1/workspaces/{wid}/archive`、本文 `{"request_id"}`。応答は 202 と `{"job_id"}`。仕事の種類は `workspace-archive`、`revision_id` には解析の番号を入れる。同じ `request_id` なら同じ仕事を返す（`api/figure_render.py` と同じ形）。終わった解析が 1 つもなければ 409 `archive_empty`、`workspaces.bytes` が 3.5 GiB を超えれば 413 `archive_too_large`。
+- 入れる版：採用中の版（`selection_at()` の `revision_id` と `target_revisions`）、終わった統計が使った版、いま選んでいる版（`active_revision`）。重なりを除く。
+
+```text
+README.md                     中身と、計算し直す手順
+workspace.json                題名、実験の情報、採用の記録、版と仕事の一覧（AI との会話は入れない）
+fields.csv                    画像の番号、表示名、群、実験回、元のファイルのハッシュ値
+originals/<画像>/<名前>.tif     元画像。登録したファイルと 1 バイトも違わない
+analyses/<版>.zip              版ごとの、いまの書き出し（元画像なし）
+figures/<仕事>/…              図の仕事の figure.zip の中身
+```
+
+- 版ごとの書き出しは、いまの `run_region_export`（旧形式は `run_export`）を、作業のフォルダーに向けて呼ぶ。新しい形式を作らない。元画像は `ZIP_STORED` で 1 回だけ入れる。題名と表示名は `workspace.json` と `fields.csv` の中だけに書き、ZIP の中の名前には使わない。
+- 束（K12-1）：入れる版ごとの、書き出しの束を合わせたもの。加えて、`workspaces` の題名、`workspace_analysis_specs`、`workspace_selections`、画像すべての `fields` の行と元画像、図の仕事と `figure.zip`。残すファイルは `result.json` と `archive.zip`。
+- 保存は、K5-2 の `GET /v1/jobs/{jid}/files/{name}/link` で行う。`job_file` の名前の一覧に `archive.zip` を足す（`link` は、同じ一覧で確かめる）。
+- 画面：解析の一覧の項目に「まとめてダウンロード」を置く。名前の下に「元画像、輪郭、測定値、統計、図」と中身を示す。押すと、できあがるまで「準備中」を出し、できたら保存を始める。期限は 14 日（K5-2）。`local` と公開デモでは出さない。
+- 動かす所は、いつも `cpu`（元画像を含むので、東京では動かさない。例外は K22）。1 回の上限は 540 秒。
+
+**手順** `worker/archive.py` と試験、窓口、束と残すファイルの一覧、画面の順。
+
+**試験**
+- `tests/test_workspace_archive.py`（CI）：`test_an_archive_alone_replays_every_analysis`。公開画像の解析から作った ZIP を別のフォルダーに開き、`replay_region_bundle(analyses/<版>, originals, …)` が、入れた版のすべてで、保存した値と一致する。`test_the_originals_are_the_registered_bytes`、`test_the_same_request_makes_one_archive`、`test_no_messages_or_owner_are_included`。手元の試作では、20 の版と元画像で 17 MB、20 版の計算し直しは 3.7 秒で、すべて一致した。
+- 検証環境：ダウンロードした ZIP を、PC の Python で `README.md` のとおりに計算し直す。
+
+**完了の条件** ダウンロードした ZIP だけで、手元で開き、計算し直せる。
+
+**戻し方** RB-5。
+
+### K22 統計、図、書き出しを東京で動かす
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 4 | 4-1 | 中 | K12-3、K6-2、K7、K23 | なし |
+
+**目的** Modal が止まっていても、比較、図、書き出しを最後まで終えられるようにする。
+
+**いまの動き** 統計（`run_statistics`）、図（`run_figure_render`、`run_publication_package`）、書き出し（`run_export`）は、解析と同じ作業プロセスで動く。`cloud` では、K12-3 のとおり Modal の CPU の台で動く。新しい比較は、統計の前に、複数の画像をまとめる解析（`POST /v1/workspaces/{wid}/region-cohorts`）を 1 件作る（`web/lib/workspace/comparison-adapter.ts` の `cohort`）。
+
+**変えるもの** 変更 `api/cloud/worker_routes.py`、`worker/cloud/runner.py`、`api/app.py`、`web/lib/workspace/api-adapter.ts`、`web/lib/workspace/comparison-adapter.ts`、`web/components/workspace/review/ConnectedResults.tsx`、`web/components/workspace/review/ConnectedCsvResults.tsx`。新規 `api/cloud/inline.py`、`web/lib/workspace/run-job.ts`、`tests/test_cloud_inline.py`。
+
+**仕様**
+- 置き場所 `pool` に `api` を足す（決めるのは、K6-1 の `claim` の 2 番目の段）。`claim` は、待っている仕事の `pool` を、渡す前に毎回決め直す。`CYTELLECT_API_JOBS=0` に戻した時に、前に `api` と書いた仕事が `cpu` で渡るようにするため。`api` にする仕事：統計、数値の表、図、比較のために画像をまとめる解析（`config.cohort_sources` がある `analysis`）、元画像を含まない書き出しと、それを入れる論文用のまとめ。まとめる解析を入れないと、Modal が止まった時に、新しい比較を 1 つも作れない。`api` の仕事は、Modal の費用の台帳に書かない。
+- 元画像を含む書き出し、それを入れる論文用のまとめ、まとめてのダウンロードは `cpu` のまま。東京で作ると、元画像の大きさの分だけ、東京から外への通信に料金がかかるため。ただし、作られてから 10 分たっても始まらない時は、下の `run` が東京で動かす（Modal が止まった時の備え）。束のファイルの元の大きさの合計が 3 GiB を超える仕事は、この時も `cpu` で待つ。
+- `POST /v1/jobs/{jid}/run`（`cloud` だけ）：待っている `api` の仕事を、その依頼の中で動かす。Cloud Run は、依頼を受けている間しか計算を続けないため。
+  - 新しい `job_queue.claim_one(conn, now, job_id)` が、その 1 件だけを `claim` と同じ値で `running` にする。`accept_analysis` と、研究室の同時の数（W07-1）も、`claim` と同じに確かめる。この窓口は、見るだけの間も、書き出しの種類なら受け付ける（K20-1）。続けて、K12-2 と同じ 4 つの処理（`start`、`heartbeat`、`outputs`、`finish`）を、HTTP を通さずに関数として呼ぶ。動かすのは、台と同じ `run_bundle`。終わったら 200 と仕事の状態。
+  - 同時に動かすのは、1 つのインスタンスで 2 件まで（`CYTELLECT_API_JOBS=2`）。空きがない時、まだ東京で動かす条件に当たらない時、すでに動いているか終わっている時は、何もせず 200 と `{"state", "retry_after": 3}` を返す（202 にすると、K6-1 の層が `dispatch` を呼ぶ）。何回呼んでも、実行は 1 回。
+- 画面：4 つの待つ所（`api-adapter.ts` の `waitJob`、`comparison-adapter.ts` の `accepted`、`ConnectedResults.tsx` の `waitJob`、`ConnectedCsvResults.tsx` の `wait`）が、仕事が `queued` の間、新しい `web/lib/workspace/run-job.ts` の `runJob(id)` を 3 秒に 1 回まで呼ぶ。応答は待たず、状態は、いまと同じ読み方で確かめる。`local` と公開デモでは呼ばない。
+- 画面が閉じて依頼が切れた時：途中の仕事は、期限（240 秒）の後に待ち行列へ戻る。`tick`（K23）は、最後に、待っている `api` の仕事を 1 件ずつ動かす（Cloud Scheduler の時間切れを 600 秒に延ばす）。1 件の上限は、540 秒と、`tick` の残りの時間（始めてから 570 秒まで）の短いほうにし、切れたら `worker_interrupted` で待ち行列へ戻す。次の `tick` は、その仕事から始める。1 週間に、`tick` が動かした割合が 1% を超えたら、`run` の呼び出しを Cloud Tasks に替える作業を起こす。
+- Cloud Run の設定：メモリー 2 GiB、同時 10、時間切れ 900 秒。作業の場所は、メモリーを使わない一時ディスク（`--add-volume=name=work,type=ephemeral-disk,size=10Gi` を `/work` に）で、`CYTELLECT_DATA_DIR=/work`。子プロセスの上限は 600 MB（`worker_memory_mb`）。
+- メモリーの決め方：公開画像で、統計、代表画像のある図、元画像を含む書き出しを 2 件同時に動かし、インスタンスの最大の使用量を見る。80%（1.6 GiB）を超えたら `CYTELLECT_API_JOBS=1`、それでも超えたら 4 GiB にする。子が 600 MB を超えて止まった仕事は、`pool` を `cpu` に替えて 1 回だけやり直す。手元の測定では、1 件の最大が 238 MB から 315 MB。
+- `CYTELLECT_API_JOBS` の既定は 0 で、その時は `api` を使わず、すべて Modal で動く。
+
+**手順** `inline.py` と `run` の窓口、`pool` の決め方、`tick`、画面、検証環境でのメモリーの測定、`CYTELLECT_API_JOBS=2` の順。
+
+**試験**
+- `tests/test_cloud_inline.py`（CI）：`test_statistics_figures_and_exports_finish_without_modal`（RS-07 の CI の分。渡す側を、必ず失敗するものに替え、比較、図、書き出しまで終える。元画像を含む書き出しは、時刻を 10 分進めると終わる）、`test_ten_calls_run_a_job_once`、`test_a_third_job_is_told_to_wait`、`test_a_closed_screen_leaves_the_job_to_the_tick`、`test_too_much_memory_moves_the_job_once`、`test_turning_it_off_sends_waiting_jobs_to_the_workers`、`test_a_job_cut_by_the_tick_starts_first_the_next_time`。JB-10 と同じ比べ方で、Modal の台と同じ結果になる。
+- 検証環境：`CYTELLECT_DISPATCH_MODE=off` にして、比較から書き出しまで終える（RS-07）。
+
+**完了の条件** RS-07 に合格し、メモリーが上限の 80% 以内。
+
+**戻し方** RB-5。`CYTELLECT_API_JOBS=0` で Modal に戻る。
+
+### K21 Modal が止まった時の予備
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 4 | 4-11 | 小〜中 | K12-4、K22 | なし |
+
+**目的** Modal が長く止まった時に、同じイメージを Cloud Run のジョブ（CPU は東京、GPU はシンガポール）で動かす。
+
+**いまの動き** 台は Modal だけ。止まっている間、解析は待ち行列に残る。
+
+**変えるもの** 変更 `api/cloud/spawner.py`、`worker/cloud/runner.py`（`--once`）、`api/cloud/ledger.py`（単価）、`api/workspace_runs.py`（使い回しの条件）、`tests/test_cloud_spawner.py`、手順書。新規 `infra/cloudrun_analysis.sh`（2 つのジョブを作る命令）。
+
+**仕様**
+- `service_flags` の `workers_on_cloudrun`（なければ偽）が真なら、`dispatch()` は、渡す時に `CloudRunSpawner` を使う。切り替えは手で行い（`cytellect cloud flag workers_on_cloudrun true --reason <文>`）、自動にしない（短い不調で行き来すると、GPU の種類が混ざるため）。
+- `CloudRunSpawner.spawn(pool, ticket)`：`POST https://run.googleapis.com/v2/projects/<番号>/locations/<場所>/jobs/<名前>:run` を、メタデータサーバーで取ったトークンで呼び、環境変数 `CYTELLECT_TICKET` と `CYTELLECT_APP_BASE` だけを上書きする。`wake` は、`claim` の票で同じことをする。
+- 台は、`runner --once` で環境変数の票を 1 件だけ処理して終わる。票、窓口、束、出力は Modal と同じ。元画像の圧縮（K5-3）だけは、東京から外への通信が増えるので、この間は渡さない。
+- ジョブは 2 つ。やり直しは 0、時間切れは 600 秒。
+
+| 名前 | 場所 | 大きさ | 同時の数 |
+|---|---|---|---|
+| `cytellect-analysis-cpu` | 東京 | 2 vCPU、4 GiB、`/work` は一時ディスク 10 GiB | 9 |
+| `cytellect-analysis-gpu` | シンガポール | L4 1 枚、4 vCPU、16 GiB | 3（最初の割り当ての数） |
+
+- GPU の上限は、L4 では 1 件 300 秒にする。検証環境の公開画像 18 枚で、1 件の最大の時間を 1.5 倍した値が 300 秒を超えたら、その値（上限 540 秒）にする。
+- イメージは、`cloud-worker` と、K12-4 と同じ手順で作った GPU 用のもの。どちらも非公開なので、その環境の Artifact Registry に写して使う（この機能を有効にするのも、この作業で行う）。Cloud Run が鍵なしで読める GitHub のイメージは、公開のものだけのため。
+- 1 つの実行の中に、2 種類の GPU の検出を混ぜない。切り替えた時、GPU の検出が 1 枚も終わっていない実行は、そのまま新しい側で続ける。1 枚でも終わっていて、まだ残りがある実行は `cancelled` にし、画面でもう一度実行してもらう。前の検出の使い回し（`advance_workspace_runs` の `previous_runs`。K9 の後は `api/earlier_results.py`）も、Cellpose の結果では、作った試行の `job_attempts.worker.gpu` が、いま使う側の種類と同じ時だけにする。使った GPU は、いまと同じ受領の記録に残る。
+- 切り替える目安：`tick` の記録で、`waiting` が 1 以上、`running` が 0 の回が 6 回（1 時間）続く。戻す時は、動いている仕事が終わるのを待ってから値を替える。
+
+**手順** `runner --once`、`CloudRunSpawner`、2 つのジョブ、手順書、検証環境での練習の順。
+
+**試験**
+- CI：`tests/test_cloud_spawner.py` で、呼び出しの形、票のほかに何も渡さないこと、途中で値を替えても 1 件が 2 か所で動かないこと、1 つの実行に 2 種類の GPU の結果が入らないこと。
+- 検証環境（オーナーの許可が要る）：Modal の鍵を外して解析を始め、画面に理由が出て待つ。手順書どおりに切り替え、公開画像 18 枚が終わる（RS-06）。保管先の鍵を外した時も、送信と解析が待ち、理由が出て、鍵を戻すと続きから終わる。結果は、[試験 §1](tests.md#1-数値の差の基準)の B から D の基準の中。
+
+**完了の条件** 手順書だけで切り替えと戻しができ、RS-06 に合格する。
+
+**戻し方** `cytellect cloud flag workers_on_cloudrun false --reason <文>`。

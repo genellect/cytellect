@@ -26,6 +26,20 @@ def validate_label_array(labels):
         raise ValueError("invalid_label_array")
 
 
+def region_boxes(labels: np.ndarray) -> dict[int, tuple[slice, slice]]:
+    """The bounding box of every nonzero label, in label order.
+
+    ``labels[box] == label`` selects the same pixels in the same (row) order as ``labels == label``, so every value read
+    through it is the same, without reading the whole field once per region.
+    """
+    # Saved labels can be large and sparse, so they are compacted for find_objects.
+    inside = labels > 0
+    present = np.unique(labels[inside])
+    compact = np.zeros(labels.shape, np.int64)
+    compact[inside] = np.searchsorted(present, labels[inside]) + 1
+    return {int(label): box for label, box in zip(present, ndi.find_objects(compact), strict=True)}
+
+
 def validate_labels(nuclei, nucleoli):
     validate_label_array(nuclei)
     validate_label_array(nucleoli)
