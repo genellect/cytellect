@@ -9,8 +9,8 @@
  * Login codes are never logged.
  */
 import { accessConfig, accessEmail, type AccessConfig, type AccessEnv } from "./access";
-import { adminPage, messagePage } from "./admin-page";
-import { D1AuthStore, LAB_ROLES, type CodePurpose, type LabRole, type UserRecord, type UserState } from "./auth-store";
+import { adminPage, messagePage, type MessageButton } from "./admin-page";
+import { D1AuthStore, type CodePurpose, type LabListing, type UserRecord, type UserState } from "./auth-store";
 import { base64url, bearer, boundedText, equal, fromBase64url, hmac, json, month, nextMonth, readObject, sha256, token } from "./http";
 import type { Mailer } from "./mail";
 
@@ -231,11 +231,13 @@ export async function sendCode(ctx: CloudContext, cfg: AuthConfig, email: string
   if (capped) return capped;
   const code = sixDigits();
   await ctx.auth.putCode(email, purpose, await codeHash(cfg, email, purpose, code), ctx.now, ctx.now + AUTH.codeTtl);
+  // The word on the screen that asks for it: コード in the PC edition, 番号 in the browser.
+  const word = purpose === "device" ? "コード" : "番号";
   try {
     await ctx.mailer.send({
       to: email,
-      subject: purpose === "admin" ? "Cytellect 管理ページのログインコード" : "Cytellect のログインコード",
-      text: `ログインコード: ${code}\n\nこのコードは 10 分間有効です。心当たりがない場合は、このメールを無視してください。\n`,
+      subject: `Cytellect ${purpose === "admin" ? "管理ページ" : ""}のログイン${word}`,
+      text: `ログイン${word}: ${code}\n\nこの${word}は 10 分間有効です。心当たりがない場合は、このメールを無視してください。\n`,
     });
   } catch {
     // An undelivered code must not block a retry by the cooldown.
@@ -273,11 +275,14 @@ export async function verifyCode(ctx: CloudContext, cfg: AuthConfig, email: stri
   return fail(400, "code_invalid", { attempts_left: AUTH.maxAttempts - attempts });
 }
 
+/** What a link approves. The two are signed apart: neither opens the other, also not on a version that knows only the first. */
+const APPROVALS = { pc: "approval-link", web: "web-approval-link" } as const;
+
 /** Signed, single-use approval link token: payload.signature. */
-async function approvalToken(ctx: CloudContext, cfg: AuthConfig, email: string) {
+export async function approvalToken(ctx: CloudContext, cfg: AuthConfig, email: string, kind: keyof typeof APPROVALS) {
   const expires = ctx.now + AUTH.approvalTtl;
   const payload = base64url(new TextEncoder().encode(`${email}\n${expires}\n${token()}`));
-  const signed = `${payload}.${await hmac(cfg.key, "approval-link", payload)}`;
+  const signed = `${payload}.${await hmac(cfg.key, APPROVALS[kind], payload)}`;
   await ctx.auth.addApprovalLink(await sha256(signed), email, expires);
   return signed;
 }
@@ -285,12 +290,14 @@ async function approvalToken(ctx: CloudContext, cfg: AuthConfig, email: string) 
 async function readApprovalToken(cfg: AuthConfig, value: unknown, now: number) {
   if (typeof value !== "string" || value.length > 1200) return null;
   const [payload, signature, extra] = value.split(".");
-  if (!payload || !signature || extra !== undefined || !equal(signature, await hmac(cfg.key, "approval-link", payload))) return null;
+  if (!payload || !signature || extra !== undefined) return null;
+  const web = equal(signature, await hmac(cfg.key, APPROVALS.web, payload));
+  if (!web && !equal(signature, await hmac(cfg.key, APPROVALS.pc, payload))) return null;
   const bytes = fromBase64url(payload);
   if (!bytes) return null;
   const [email, expires] = new TextDecoder().decode(bytes).split("\n");
   if (normalizeEmail(email) !== email || !(Number(expires) > now)) return null;
-  return { email, hash: await sha256(value) };
+  return { email, web, hash: await sha256(value) };
 }
 
 /** A configured origin; undefined when unset, null when set but malformed. */
@@ -344,12 +351,12 @@ async function notifyOwner(ctx: CloudContext, cfg: AuthConfig, user: UserRecord,
   // requests are still recorded and listed on the admin page.
   if (await limited(ctx, cfg, RATE.ownerNotices, "all")) return;
   try {
-    const link = `${origin}/v1/admin/approve?t=${encodeURIComponent(await approvalToken(ctx, cfg, user.email))}`;
+    const link = `${origin}/v1/admin/approve?t=${encodeURIComponent(await approvalToken(ctx, cfg, user.email, "pc"))}`;
     await ctx.mailer.send({
       to: cfg.owner,
       subject: "Cytellect の利用申請",
       text: `${user.email} から、Cytellect のクラウド機能（GPU 推論と解析提案）の利用申請がありました。\n\n`
-        + `承認する場合は、次のリンクを開いて「承認する」を押してください（7 日間、1 回だけ有効）。\n${link}\n\n`
+        + `承認する場合は、次のリンクを開いて「承認」を押してください（7 日間、1 回だけ有効）。\n${link}\n\n`
         + `管理ページ: ${origin}/admin\n`,
     });
     await ctx.auth.markNotified(user.email, ctx.now);
@@ -689,13 +696,19 @@ async function adminChange(request: Request, ctx: CloudContext, cfg: AuthConfig)
   if (!email) return fail(400, "email_invalid");
   if (body!.action === "allow") {
     const previous = await ctx.auth.allow(email, ctx.now);
-    const notified = previous !== "allowed" && email !== cfg.owner ? await notifyAllowed(ctx, email) : false;
-    return json(200, { email, state: "allowed", notified });
+    // `notified` only when there was something to tell: whether the mail went out.
+    return json(200, { email, state: "allowed", ...(previous !== "allowed" && email !== cfg.owner ? { notified: await notifyAllowed(ctx, email) } : {}) });
   }
   if (body!.action === "revoke") {
     if (email === cfg.owner) return fail(400, "owner_cannot_be_revoked");
     await ctx.auth.revoke(email, ctx.now);
     return json(200, { email, state: "revoked" });
+  }
+  if (body!.action === "restore") {
+    const state = await ctx.auth.restore(email);
+    if (!state) return fail(409, "not_revoked");
+    // A declined request only waits again; there is nothing to tell the person yet.
+    return json(200, { email, state, ...(state === "allowed" ? { notified: await notifyAllowed(ctx, email) } : {}) });
   }
   if (body!.action === "limits") {
     const gpu = limitValue(body!.gpu_seconds_month, true, 100_000_000);
@@ -707,53 +720,75 @@ async function adminChange(request: Request, ctx: CloudContext, cfg: AuthConfig)
   return fail(400, "action_invalid");
 }
 
+/** Two spellings of one name: letter width, case and spaces do not make another lab. */
+const sameName = (a: string, b: string) => {
+  const [one, other] = [a, b].map((name) => name.normalize("NFKC").replace(/\s+/g, "").toLowerCase());
+  return one === other;
+};
+
+/** Who waits for the Web service, each with the name they gave and the lab in use that has it already. */
+async function webRequests(ctx: CloudContext, labs: LabListing[]) {
+  return (await ctx.auth.listWaiting()).map((person) => ({
+    ...person, same: labs.find((lab) => lab.state === "active" && sameName(lab.name, person.lab)) ?? null,
+  }));
+}
+
 async function adminLabs(ctx: CloudContext) {
   const period = month(ctx.now);
-  const labs = await ctx.auth.listLabs(period), waiting = await ctx.auth.listWaiting();
+  const labs = await ctx.auth.listLabs(period), waiting = await webRequests(ctx, labs);
   return json(200, {
     month: period,
     labs: labs.map((lab) => ({
       ...lab, created_at: iso(lab.created_at), members: lab.members.map((member) => ({ ...member, joined_at: iso(member.joined_at) })),
     })),
-    waiting: waiting.map((person) => ({ email: person.email, requested_at: iso(person.web_requested_at) })),
+    waiting: waiting.map(({ email, lab, same, requested_at }) => ({ email, lab, same_lab: same?.id ?? null, requested_at: iso(requested_at) })),
   });
 }
 
-/** 1 to 80 characters, counted as the database does, on one line: the name also goes into a mail. */
-function labName(value: unknown): string | null {
+/**
+ * 1 to 80 characters, counted as the database does, on one line. The name comes from anyone who asks for access and goes into
+ * mails and onto the owner's page: nothing that reorders the text around it, and no web address.
+ */
+export function labName(value: unknown): string | null {
   const name = typeof value === "string" ? value.trim() : "", { length } = [...name];
-  return length >= 1 && length <= 80 && !/[\p{Cc}\u2028\u2029]/u.test(name) ? name : null;
+  return length >= 1 && length <= 80 && !/[\p{Cc}\p{Bidi_Control}\u2028\u2029]|:\/\/|www\./iu.test(name) ? name : null;
 }
 
-/** Puts the person in the lab, which `isNew` creates, and tells them. */
-async function putInLab(ctx: CloudContext, cfg: AuthConfig, lab: { id: string; name: string }, email: string, role: LabRole, isNew = false) {
-  if ((await currentUser(ctx, cfg, email))?.state === "revoked") return fail(409, "user_revoked");
-  if (!(await ctx.auth.joinLab(lab.id, email, role, ctx.now, isNew ? lab.name : undefined))) return fail(409, "already_in_lab");
-  return json(200, { lab: lab.id, notified: await notifyLabMember(ctx, email, lab.name) });
+/** Puts the person in the lab, a new one of that name when it has no number yet, and tells them. */
+async function putInLab(ctx: CloudContext, cfg: AuthConfig, lab: { id?: string; name: string }, email: string): Promise<{ error: string } | { lab: string; notified: boolean }> {
+  if ((await currentUser(ctx, cfg, email))?.state === "revoked") return { error: "user_revoked" };
+  const id = lab.id ?? crypto.randomUUID();
+  if (!(await ctx.auth.joinLab(id, email, ctx.now, lab.id ? undefined : lab.name))) return { error: "already_in_lab" };
+  return { lab: id, notified: await notifyLabMember(ctx, email, lab.name) };
 }
 
 async function adminLabChange(request: Request, ctx: CloudContext, cfg: AuthConfig) {
   const body = await readObject(request, AUTH.bodyBytes) ?? {};
   const { action } = body, name = labName(body.name), email = normalizeEmail(body.email);
+  const join = async (lab: { id?: string; name: string }, person: string) => {
+    const joined = await putInLab(ctx, cfg, lab, person);
+    return "error" in joined ? fail(409, joined.error) : json(200, joined);
+  };
   if (action === "create") {
     if (!name) return fail(400, "name_invalid");
-    if (!email) return fail(400, "email_invalid");
-    return putInLab(ctx, cfg, { id: crypto.randomUUID(), name }, email, "owner", true);
+    return email ? join({ name }, email) : fail(400, "email_invalid");
   }
   const lab = typeof body.lab === "string" ? await ctx.auth.lab(body.lab) : null;
   if (!lab) return fail(404, "lab_not_found");
   if (action === "add_member") {
-    const role = LAB_ROLES.find((item) => item === body.role);
     if (!email) return fail(400, "email_invalid");
-    if (!role) return fail(400, "role_invalid");
     // Nobody can sign in to it: the mail would not be true, and the person could join no other lab.
-    if (lab.state === "closed") return fail(409, "lab_closed");
-    return putInLab(ctx, cfg, lab, email, role);
+    return lab.state === "closed" ? fail(409, "lab_closed") : join(lab, email);
   }
   if (action === "remove_member") {
     if (!email) return fail(400, "email_invalid");
     const left = await ctx.auth.leaveLab(lab.id, email, ctx.now);
     if (left !== "ok") return fail(left === "last_owner" ? 409 : 404, left);
+  } else if (action === "representative") {
+    if (!email) return fail(400, "email_invalid");
+    // The lab would be left without anyone who can sign in and look after it.
+    if ((await currentUser(ctx, cfg, email))?.state === "revoked") return fail(409, "user_revoked");
+    if (!(await ctx.auth.setRepresentative(lab.id, email))) return fail(404, "member_not_found");
   } else if (action === "rename") {
     if (!name) return fail(400, "name_invalid");
     await ctx.auth.renameLab(lab.id, name);
@@ -768,31 +803,35 @@ async function adminLabChange(request: Request, ctx: CloudContext, cfg: AuthConf
   return json(200, { lab: lab.id });
 }
 
+/** The page behind the link in the owner's mail. Opening it only shows the request: mail scanners that follow links cannot approve. */
 async function approvePage(request: Request, url: URL, ctx: CloudContext, cfg: AuthConfig) {
-  if (request.method === "GET") {
-    const value = url.searchParams.get("t");
-    const link = await readApprovalToken(cfg, value, ctx.now);
-    if (!link || !(await ctx.auth.approvalLinkUsable(link.hash, ctx.now))) {
-      return messagePage(400, "リンクが無効です", "このリンクは期限切れか、すでに使われています。管理ページで申請を確認してください。");
-    }
-    // Opening the link only shows the request: mail scanners that follow links cannot approve.
-    return messagePage(200, "利用申請の承認", `${link.email} に、GPU 推論と解析提案の利用を許可します。承認すると、申請者にメールで知らせます。`,
-      { action: "/v1/admin/approve", token: value!, label: "承認する" });
+  const posted = request.method === "POST" ? await boundedText(request.body, AUTH.bodyBytes) : null;
+  const form = request.method === "POST" ? new URLSearchParams(posted ?? "") : null;
+  const value = (form ?? url.searchParams).get("t"), link = await readApprovalToken(cfg, value, ctx.now);
+  const usable = link && (form ? await ctx.auth.useApprovalLink(link.hash, ctx.now) === link.email : await ctx.auth.approvalLinkUsable(link.hash, ctx.now));
+  if (!link || !usable) return messagePage(400, "リンクが無効です", "このリンクは期限切れか、すでに使われています。管理ページで確認してください。");
+  const { email } = link, done = () => messagePage(409, "処理済みの申請です", `${email} の申請は、すでに処理されています。管理ページで確認してください。`);
+  const approved = (notified: boolean) => messagePage(200, "承認しました",
+    `${email} は、Cytellect を使えるようになりました。\n${notified ? "本人にメールで知らせました。" : "本人へのメールは送れませんでした。直接お知らせください。"}`);
+  const ask = (text: string, ...buttons: MessageButton[]) => messagePage(200, "利用の承認", text, { action: "/v1/admin/approve", token: value!, about: email, buttons });
+  if (!link.web) {
+    if (!form) return ask("PC 版で、細胞の検出（GPU）と解析の提案（AI）を使えるようになります。承認すると、本人にメールで知らせます。", { label: "承認" });
+    return await ctx.auth.allow(email, ctx.now, true) === "pending" ? approved(await notifyAllowed(ctx, email)) : done();
   }
-  const text = await boundedText(request.body, AUTH.bodyBytes);
-  const form = text === null ? null : new URLSearchParams(text);
-  const link = await readApprovalToken(cfg, form?.get("t"), ctx.now);
-  const email = link && await ctx.auth.useApprovalLink(link.hash, ctx.now);
-  if (!link || email !== link.email) {
-    return messagePage(400, "リンクが無効です", "このリンクは期限切れか、すでに使われています。管理ページで申請を確認してください。");
+  const person = (await webRequests(ctx, await ctx.auth.listLabs(month(ctx.now)))).find((item) => item.email === email);
+  if (!person) return done();
+  const { same } = person;
+  if (!form) {
+    if (!same) return ask(`${person.lab}（新しく登録）\n承認すると、本人にメールで知らせます。`, { label: "承認" });
+    const owner = same.members.find((member) => member.role === "owner");
+    return ask(`${same.name}\n同じ名前の研究室が、もうあります${owner ? `（代表：${owner.email}）` : ""}。加えると、この研究室の画像と結果を見られます。`,
+      { label: "この研究室に加える", lab: same.id }, { label: "別の研究室として登録" });
   }
-  const previous = await ctx.auth.allow(email, ctx.now, true);
-  if (previous !== "pending") {
-    return messagePage(409, "この申請は処理済みです", "この利用者の状態は、承認の前に変更されています。管理ページで確認してください。");
-  }
-  const notified = await notifyAllowed(ctx, email);
-  return messagePage(200, "承認しました", `${email} は、クラウド機能を利用できます。`
-    + (notified ? "申請者にメールで知らせました。" : "申請者へのメールは送れませんでした。直接お知らせください。"));
+  // Only what the page offered. A lab that was closed since then is not the one of that name any more.
+  const lab = form.get("lab") || null;
+  if (lab && lab !== same?.id) return messagePage(409, "承認できませんでした", "研究室の状態が、ページを開いた後に変わりました。管理ページで承認してください。");
+  const joined = await putInLab(ctx, cfg, lab ? same! : { name: person.lab }, email);
+  return "error" in joined ? done() : approved(joined.notified);
 }
 
 async function admin(request: Request, url: URL, ctx: CloudContext, cfg: AuthConfig, viaAccess: boolean) {

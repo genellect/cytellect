@@ -21,6 +21,7 @@ export interface UserRecord {
   approved_at: number | null;
   revoked_at: number | null;
   web_requested_at: number | null;
+  web_requested_lab: string | null;
 }
 
 export interface CodeRecord { code_hash: string; sent_at: number; expires_at: number; attempts: number }
@@ -36,7 +37,6 @@ export interface DeviceRecord {
 }
 
 export type LabRole = "owner" | "admin" | "member";
-export const LAB_ROLES: readonly LabRole[] = ["owner", "admin", "member"];
 
 export interface LabRecord { id: string; name: string; state: "active" | "closed" }
 
@@ -97,6 +97,15 @@ export class D1AuthStore {
 
   async markNotified(email: string, now: number) {
     await this.db.prepare("UPDATE users SET notified_at = ? WHERE email = ?").bind(now, email).run();
+  }
+
+  /** Undoes a revocation: the person's access, or the request that was declined, is back. Returns their state; null when nothing was revoked. */
+  async restore(email: string) {
+    const row = await this.db.prepare(
+      "UPDATE users SET state = CASE WHEN approved_at IS NULL THEN 'pending' ELSE 'allowed' END, revoked_at = NULL "
+      + "WHERE email = ? AND state = 'revoked' RETURNING state",
+    ).bind(email).first<{ state: UserState }>();
+    return row?.state ?? null;
   }
 
   /** Pre-registers or approves. Returns the previous state (null when new). */
@@ -200,18 +209,20 @@ export class D1AuthStore {
     await this.db.prepare("DELETE FROM user_devices WHERE hash = ?").bind(hash).run();
   }
 
-  /** Records that the person asked for the Web service; the time of the first request stays. */
-  async requestWeb(email: string, now: number) {
+  /** Records that the person asked for the Web service, and for which lab; returns the recorded name. The first request stays: anyone can type an address. */
+  async requestWeb(email: string, lab: string, now: number) {
     await this.db.prepare(
-      "INSERT INTO users (email, state, created_at, web_requested_at) VALUES (?, 'pending', ?, ?) "
-      + "ON CONFLICT (email) DO UPDATE SET web_requested_at = excluded.web_requested_at WHERE web_requested_at IS NULL",
-    ).bind(email, now, now).run();
+      "INSERT INTO users (email, state, created_at, web_requested_at, web_requested_lab) VALUES (?1, 'pending', ?2, ?2, ?3) "
+      + "ON CONFLICT (email) DO UPDATE SET web_requested_at = ?2, web_requested_lab = ?3 WHERE web_requested_at IS NULL",
+    ).bind(email, now, lab).run();
+    return (await this.user(email))!.web_requested_lab!;
   }
 
-  /** True for the one request that is to tell the owner, also when two arrive together. */
-  async claimWebNotice(email: string, now: number) {
-    return await this.db.prepare("UPDATE users SET web_notified_at = ? WHERE email = ? AND web_notified_at IS NULL RETURNING web_notified_at")
-      .bind(now, email).first() !== null;
+  /** True for the one request that is to tell the owner, also when two arrive together: the first, and one after `before`. */
+  async claimWebNotice(email: string, now: number, before: number) {
+    return await this.db.prepare(
+      "UPDATE users SET web_notified_at = ? WHERE email = ? AND (web_notified_at IS NULL OR web_notified_at <= ?) RETURNING web_notified_at",
+    ).bind(now, email, before).first() !== null;
   }
 
   /** The claimed notice did not go out. */
@@ -274,27 +285,29 @@ export class D1AuthStore {
   /** Who asked for the Web service and is in no lab, the earliest request first. A revoked person has had their answer. */
   async listWaiting() {
     const rows = await this.db.prepare(
-      `SELECT u.email, u.web_requested_at FROM users u WHERE u.web_requested_at IS NOT NULL AND u.state <> 'revoked' AND ${inNoLab("u.id")} `
-      + "ORDER BY u.web_requested_at, u.email",
-    ).all<{ email: string; web_requested_at: number }>();
+      "SELECT u.email, u.web_requested_at AS requested_at, u.web_requested_lab AS lab FROM users u "
+      + `WHERE u.web_requested_at IS NOT NULL AND u.state <> 'revoked' AND ${inNoLab("u.id")} ORDER BY u.web_requested_at, u.email`,
+    ).all<{ email: string; requested_at: number; lab: string }>();
     return rows.results;
   }
 
   /**
    * Puts the person in a lab, in a new one when its name is given; someone who left this lab gets the same row back. The
-   * user's row (when there is none), the new lab and the membership are written together or not at all. False when the
-   * person is in a lab already: the unique indexes of lab_members decide that, also between requests that arrive together.
+   * first person in a lab is its representative (owner), everyone after that a member. The user's row (when there is none),
+   * the new lab and the membership are written together or not at all. False when the person is in a lab already: the unique
+   * indexes of lab_members decide that, also between requests that arrive together.
    */
-  async joinLab(lab: string, email: string, role: LabRole, now: number, newLabName?: string) {
+  async joinLab(lab: string, email: string, now: number, newLabName?: string) {
     const statements = [
       this.db.prepare("INSERT INTO users (email, state, created_at) VALUES (?, 'pending', ?) ON CONFLICT (email) DO NOTHING").bind(email, now),
       ...(newLabName === undefined ? [] : [this.db.prepare("INSERT INTO labs (id, name, created_at) VALUES (?, ?, ?)").bind(lab, newLabName, now)]),
       // leaveLab has ended them, except one from a sign-in that was under way at that moment.
       this.endSessions(email),
       this.db.prepare(
-        `INSERT INTO lab_members (lab_id, user_id, role, joined_at) VALUES (?, ${USER_ID}, ?, ?) `
+        `INSERT INTO lab_members (lab_id, user_id, role, joined_at) VALUES (?, ${USER_ID}, `
+        + "CASE WHEN EXISTS (SELECT 1 FROM lab_members WHERE lab_id = ? AND removed_at IS NULL) THEN 'member' ELSE 'owner' END, ?) "
         + "ON CONFLICT (lab_id, user_id) DO UPDATE SET role = excluded.role, joined_at = excluded.joined_at, removed_at = NULL WHERE removed_at IS NOT NULL",
-      ).bind(lab, email, role, now),
+      ).bind(lab, email, lab, now),
     ];
     try {
       return (await this.db.batch(statements)).at(-1)!.meta.changes === 1;
@@ -321,7 +334,7 @@ export class D1AuthStore {
       ).bind(now, lab, email),
       this.endSessions(email),
       this.db.prepare(
-        "UPDATE users SET web_requested_at = NULL, web_notified_at = NULL WHERE email = ? "
+        "UPDATE users SET web_requested_at = NULL, web_requested_lab = NULL, web_notified_at = NULL WHERE email = ? "
         + "AND id IN (SELECT user_id FROM lab_members WHERE lab_id = ? AND removed_at = ?)",
       ).bind(email, lab, now),
     ]);
@@ -334,6 +347,15 @@ export class D1AuthStore {
   /** Ends the browser sessions of a person who is in no lab. */
   private endSessions(email: string) {
     return this.db.prepare(`DELETE FROM web_sessions WHERE user_id = ${USER_ID} AND ${inNoLab("web_sessions.user_id")}`).bind(email);
+  }
+
+  /** Makes one of the lab's members its only representative, in one statement: the lab is never without one. */
+  async setRepresentative(lab: string, email: string) {
+    const changed = await this.db.prepare(
+      `UPDATE lab_members SET role = CASE WHEN user_id = ${USER_ID} THEN 'owner' ELSE 'member' END WHERE lab_id = ? AND removed_at IS NULL `
+      + `AND (role = 'owner' OR user_id = ${USER_ID}) AND EXISTS (SELECT 1 FROM lab_members n WHERE n.lab_id = lab_members.lab_id AND n.user_id = ${USER_ID} AND n.removed_at IS NULL)`,
+    ).bind(email, lab, email, email).run();
+    return changed.meta.changes > 0;
   }
 
   async renameLab(id: string, name: string) {

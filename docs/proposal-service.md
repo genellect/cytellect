@@ -327,49 +327,61 @@ Access without `ADMIN_ORIGIN`, answers 503 `access_config_invalid` there
 ([deployment](proposal-deployment.md#owner-sign-in-through-cloudflare-access)).
 While Access is not configured, the owner opens `/admin`, enters `OWNER_EMAIL` and the
 code sent there (a 12-hour session cookie; codes for other addresses are never sent).
-The page lists users with state, monthly usage and limits; it approves requests,
-pre-registers addresses, revokes, and sets per-user limits (blank = default). It
-also shows the month's proposal cost against the budget (settled, held and the
-percentage), settled requests and model calls, cost per model, cost per invitation
-device (only the first 8 characters of the token hash and its registration time),
-and whether budget notices can be sent. A person who uses only the Web app is listed without
-**承認**, which would allow the cloud features of the PC edition.
-An approval e-mail links to `GET /v1/admin/approve?t=…`: a signed (HMAC with
-`ADMIN_SIGNING_KEY`), single-use token valid for 7 days. Opening the link shows
-the address and one **承認する** button, so mail scanners that follow links cannot
-approve. Approval e-mails the requester that the cloud features are available. At
-most 20 request notices per day reach the owner; further requests remain listed on
-the page.
+The page opens on **承認待ち**: who asked for the cloud features of the PC edition or for the
+Web app (in preparation), the earliest first, each with the button **承認** and nothing to
+type. **断る** declines: that person cannot ask again, and **断った申請** lists them with
+**元に戻す**. The other views are **研究室** ([labs](#labs)); **PC 版**, with everyone who may use
+the cloud features there or once did (monthly usage, limits with blank = default,
+**利用を停止**, **利用を再開**, and a field that adds an address that never asked); and **費用**:
+the month's proposal cost against the budget (settled, held and the percentage), settled
+requests and model calls, cost per model, cost per invitation device (only the first 8
+characters of the token hash and its registration time), and whether budget notices can be
+sent. `POST /v1/admin/users {"email","action"}` makes one change: `allow`, `revoke`, `limits`
+(`gpu_seconds_month`, `proposal_usd_month`) or `restore`, which undoes a revocation. Access
+that had been approved is back and the person is told; a declined request waits again. When
+nothing was revoked the answer is 409 `not_revoked`.
+A request e-mails the owner a link to `GET /v1/admin/approve?t=…`: a signed (HMAC with
+`ADMIN_SIGNING_KEY`), single-use token valid for 7 days. Opening the link only shows whom it
+is about and the button **承認**, so mail scanners that follow links cannot approve. The links
+for the PC edition and for the Web app are signed apart, and neither opens the other. Approval
+e-mails the requester. At most 20 request notices per day reach the owner; further requests
+remain listed on the page.
 
-<a id="labs"></a>**Labs of the Web app** (in preparation). The section 研究室 of `/admin` puts
-people in labs. Being in a lab is what lets a person use the [Web sign-in](proposal-deployment.md#web-sign-in);
-it gives no access to the cloud features of the PC edition. The page uses these routes, behind the
-same checks as `/v1/admin/users`:
+<a id="labs"></a>**Labs of the Web app** (in preparation). Being in a lab is what lets a person use
+the [Web sign-in](proposal-deployment.md#web-sign-in); it gives no access to the cloud features of
+the PC edition. Whoever asks for the Web app writes the name of their lab, so that the owner only
+has to press **承認**: it makes a lab of that name with the person as its representative (role
+`owner`). When a lab in use has the name already (letter width, case and spaces aside), the page
+and the link say so and offer **この研究室に加える**, which opens that lab's images and results to
+the person, and **別の研究室として登録**. The page uses these routes, behind the same checks as
+`/v1/admin/users`:
 
-- `GET /v1/admin/labs` returns `{"month","labs":[{"id","name","state","created_at","limit_usd","usage_usd","requests","members":[{"email","role","joined_at"}]}],"waiting":[{"email","requested_at"}]}`.
+- `GET /v1/admin/labs` returns `{"month","labs":[{"id","name","state","created_at","limit_usd","usage_usd","requests","members":[{"email","role","joined_at"}]}],"waiting":[{"email","lab","same_lab","requested_at"}]}`.
   `limit_usd` is null while the default applies, and `usage_usd` is the month's settled cost plus
-  holds. `waiting` lists who asked for the Web app and is in no lab, except revoked people.
+  holds. `waiting` lists who asked for the Web app and is in no lab, except revoked people, with the
+  name they gave and the ID of the lab in use that has it, or null.
 - `POST /v1/admin/labs {"action",…}` makes one change and returns `{"lab":"<id>"}`:
 
 | `action` | Fields | Effect |
 |---|---|---|
-| `create` | `name`, `email` | A new lab with this person as its owner. Everything is written or nothing |
-| `add_member` | `lab`, `email`, `role` (`owner`, `admin` or `member`) | Adds the person. Someone who left this lab gets the same membership back, with the new role |
+| `create` | `name`, `email` | A new lab with this person as its representative. Everything is written or nothing |
+| `add_member` | `lab`, `email` | Adds the person as a member; the first person in an empty lab is its representative. Someone who left this lab gets the same membership back |
 | `remove_member` | `lab`, `email` | Takes the person out and ends their browser sessions. If they ask for the Web app again, that is a new request, of which the owner is told |
+| `representative` | `lab`, `email` | Makes this member the lab's only representative; the earlier one becomes a member |
 | `rename` | `lab`, `name` | Changes the lab's name |
 | `limits` | `lab`, `limit_usd` | The lab's own monthly USD limit; null or `""` returns to the default |
-| `close`, `reopen` | `lab` | Nobody can sign in to a closed lab: its members are told that their use has been stopped. Nothing is deleted |
+| `close`, `reopen` | `lab` | Nobody can sign in to a closed lab: its members are told that they cannot use it. Nothing is deleted |
 
 `create` and `add_member` also accept an address that never asked. They tell the person by e-mail,
 with the address in `WEB_APP_ORIGIN`, and add `"notified"` to the answer: when no mail could be sent
-the change stands, `notified` is false and the page says so. Revoking a person's access is never
-refused; the page then says when a lab in use has no owner who can sign in.
+the change stands, `notified` is false and the page says so. Stopping a person's access is never
+refused; the page then says when a lab in use has no representative who can sign in.
 
 | Status | `error` |
 |---|---|
-| 400 | `name_invalid` (1 to 80 characters on one line are allowed), `email_invalid`, `role_invalid`, `limits_invalid`, `action_invalid` |
+| 400 | `name_invalid` (allowed are 1 to 80 characters on one line, without a web address or characters that reorder text), `email_invalid`, `limits_invalid`, `action_invalid` |
 | 404 | `lab_not_found`, `member_not_found` |
-| 409 | `already_in_lab` (a person is in one lab at a time, a closed one included), `last_owner` (nobody is taken out of a lab in use when that leaves it no owner whose access is not revoked), `lab_closed` (`add_member`), `user_revoked` |
+| 409 | `already_in_lab` (a person is in one lab at a time, a closed one included), `last_owner` (nobody is taken out of a lab in use when that leaves it no representative whose access is not revoked), `lab_closed` (`add_member`), `user_revoked` |
 
 **Stored data.** Migration `0004_cloud_access.sql` adds `users` (address, state,
 optional limits, request/notice/approval/revocation times), `login_codes` (keyed
@@ -382,7 +394,8 @@ what the Web sign-in needs, empty until the owner makes a lab or the sign-in is 
 `labs` (name, state, monthly proposal limit, times), `lab_members` (user, role, times of
 joining and leaving), `web_login_codes` (like `login_codes`), `web_sessions` (hash, user,
 times) and `lab_ai_usage` (proposal cost and requests per lab and month), with the lab's number
-in the ledger. Images, goals, prompts, outputs, device names and request
+in the ledger. Migration `0007_web_request_lab.sql` adds the lab's name that the person wrote in
+their request. Images, goals, prompts, outputs, device names and request
 bodies are not stored or logged.
 
 ## Operator deployment (not performed by these PRs)

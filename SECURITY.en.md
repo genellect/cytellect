@@ -256,7 +256,7 @@ The Cytellect cloud stores only the following five classes of information. Resea
 | Authentication records | Hashes of device tokens, sign-in codes, approval links and invitations, with their expiry times | Authentication |
 | Rate-limit and replay-prevention records | Identifiers computed with HMAC and their counts, and request identifiers (UUID) | Preventing brute force and replay |
 | Usage records | Monthly GPU seconds, the start time of a GPU request in flight, and per analysis proposal the cost, AI input and output token counts, model name and prompt version | Quota and cost management |
-| Labs and Web sign-in (in preparation) | A lab's name, state and quota, its members' roles and times of joining and leaving, times of requests for access and of the notices of them, hashes of sign-in codes and browser sessions with their expiry times, and AI cost and request counts per lab and month | Managing use by each lab, and authentication |
+| Labs and Web sign-in (in preparation) | A lab's name, state and quota, its members' roles and times of joining and leaving, requests for access with the lab's name that the person wrote, their times and those of the notices of them, hashes of sign-in codes and browser sessions with their expiry times, and AI cost and request counts per lab and month | Managing use by each lab, and authentication |
 
 Implementation and tests: [`migrations/`](services/proposal-worker/migrations) [`auth-store.ts`](services/proposal-worker/src/auth-store.ts) [`store.ts`](services/proposal-worker/src/store.ts) [`store.test.ts`](services/proposal-worker/src/store.test.ts)
 

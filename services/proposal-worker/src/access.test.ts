@@ -368,7 +368,7 @@ describe("admin routes under Access", () => {
     expect(await state()).toBe("pending_approval");
     const page = await open(await t.ownerToken());
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain("承認する");
+    expect(await page.text()).toContain('<button class="main">承認</button>');
     const approved = await submit(await t.ownerToken());
     expect(approved.status).toBe(200);
     expect(await approved.text()).toContain("承認しました");

@@ -806,7 +806,7 @@ PF-05 は、K13 の輪郭の直しを 20 回行い、依頼を出してから新
 
 **変えるもの**
 - 公開サイトの `apps/web/src/app/terms/page.site.tsx`（新規）：利用規約。`apps/web/src/app/data-handling/page.site.tsx`（新規）：データの扱いの取り決め。Web アプリからは、公開サイトへのリンクで開く。
-- `services/proposal-worker/migrations/0010_terms.sql`（新規）：`labs` に `terms_version`、`terms_accepted_at`、`terms_accepted_by`。`relay/web-entrypoint.ts`、`services/app-worker/src/route.ts`、`api/cloud/identity.py`、`api/principal.py`。
+- `services/proposal-worker/migrations/0011_terms.sql`（新規）：`labs` に `terms_version`、`terms_accepted_at`、`terms_accepted_by`。`relay/web-entrypoint.ts`、`services/app-worker/src/route.ts`、`api/cloud/identity.py`、`api/principal.py`。
 - W09 の最初のログインの画面：2 つへの同意。版と日時を、中継サービスの研究室の行に残す（代表が同意する）。
 - W25-1 の表の最後の行（公開ページと、PC 版の案内）。
 

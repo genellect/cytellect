@@ -12,8 +12,8 @@ import { configuredMailer } from "./mail";
 import { webCode, webIdentity, webLogout, webMe, webVerify, type WebClient, type WebContext } from "./web-sessions";
 
 export class WebSessions extends WorkerEntrypoint<Env> {
-  /** Sends a sign-in code to a member of a lab; the first request of anyone else goes to the owner. */
-  code(input: { email?: unknown }, client: WebClient) {
+  /** Sends a sign-in code to a member of a lab; anyone else asks for access, with the name of their lab. */
+  code(input: { email?: unknown; lab?: unknown }, client: WebClient) {
     return webCode(this.#context(), input, client);
   }
 
