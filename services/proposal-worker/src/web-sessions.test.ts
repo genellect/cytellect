@@ -155,13 +155,22 @@ describe("a request to use the Web service", () => {
     expect(t.mails[0].text).toBe(`${STRANGER} から、Web アプリの利用申請がありました。\n申請した人が書いた研究室の名前: 研究室 A\n\n管理ページの「承認待ち」で、「承認」を押してください。\n`);
   });
 
-  it("is told to the owner once when two first requests arrive together, with the name that was recorded", async () => {
-    const t = await setup();
+  it("is told to the owner once when two first requests arrive together, with the name that was recorded first", async () => {
+    const t = await setup(), record = D1AuthStore.prototype.requestWeb;
     together("labMember", 2);
-    const answers = await Promise.all([t.apply(STRANGER, "研究室 A"), t.apply(STRANGER.toUpperCase(), "研究室 B")]);
+    // The one that recorded its name goes on last: the other one tells the owner.
+    let recorded!: () => void, told!: () => void;
+    const first = new Promise<void>((resolve) => { recorded = resolve; }), other = new Promise<void>((resolve) => { told = resolve; });
+    vi.spyOn(D1AuthStore.prototype, "requestWeb").mockImplementation(async function (this: D1AuthStore, email, lab, now) {
+      if (lab === "研究室 B") await first;
+      const name = await record.call(this, email, lab, now);
+      if (lab === "研究室 A") { recorded(); await other; }
+      return name;
+    });
+    const answers = await Promise.all([t.apply(STRANGER, "研究室 A"), t.apply(STRANGER.toUpperCase(), "研究室 B").finally(told)]);
     expect(answers.map((item) => item.body.state)).toEqual(["pending_approval", "pending_approval"]);
-    const [row, ...more] = await t.rows("SELECT web_requested_lab AS lab FROM users");
-    expect([more, t.mails.length, t.mails[0].text.split("\n")[1]]).toEqual([[], 1, `申請した人が書いた研究室の名前: ${row.lab as string}`]);
+    expect(await t.rows("SELECT web_requested_lab FROM users")).toEqual([{ web_requested_lab: "研究室 A" }]);
+    expect(t.mails.map((mail) => mail.text.split("\n")[1])).toEqual(["申請した人が書いた研究室の名前: 研究室 A"]);
   });
 
   it("from someone who already uses the PC edition leaves that login as it is", async () => {

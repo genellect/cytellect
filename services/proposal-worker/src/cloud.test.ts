@@ -1225,8 +1225,8 @@ describe("labs on the admin page", () => {
       const { press, card, button } = await openOwnerPage(t);
       const labels = (email: string) => card(email).all("div").find((item) => item.className === "actions")!.children.map((item) => item.textContent);
       const note = (email: string) => card(email).children.find((item) => item.className === "note")!;
-      expect([note("a@example.org").textContent, labels("a@example.org")]).toEqual([
-        `同じ名前の研究室が、もうあります（代表：${PI}）。加えると、この研究室の画像と結果を見られます。`, ["この研究室に加える", "別の研究室として登録", "断る"],
+      expect([note("a@example.org").hidden, note("a@example.org").textContent, labels("a@example.org")]).toEqual([
+        false, `同じ名前の研究室が、もうあります（代表：${PI}）。加えると、この研究室の画像と結果を見られます。`, ["この研究室に加える", "別の研究室として登録", "断る"],
       ]);
       expect(await press(card("a@example.org"), "この研究室に加える")).toEqual([{ action: "add_member", lab, email: "a@example.org" }]);
       expect(await press(card("b@example.org"), "別の研究室として登録")).toEqual([{ action: "create", name: "研究室Ａ", email: "b@example.org" }]);
@@ -1237,7 +1237,8 @@ describe("labs on the admin page", () => {
       expect(list.all("option").map((item) => item.textContent)).toEqual(["研究室 C（新しく登録）", `研究室 A（代表：${PI}）`, "研究室Ａ（代表：b@example.org）"]);
       list.value = lab;
       list.act();
-      expect([note("c@example.org").textContent, labels("c@example.org")]).toEqual(["加えると、この研究室の画像と結果を見られます。", ["この研究室に加える", "断る"]]);
+      expect([note("c@example.org").hidden, note("c@example.org").textContent, labels("c@example.org")])
+        .toEqual([false, "加えると、この研究室の画像と結果を見られます。", ["この研究室に加える", "断る"]]);
       list.value = "";
       list.act();
       expect([note("c@example.org").hidden, labels("c@example.org")]).toEqual([true, ["承認", "断る"]]);
