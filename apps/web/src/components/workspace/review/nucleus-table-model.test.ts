@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
 import type {NucleusTableData} from "@/lib/workspace/api-adapter";
-import {nucleusTableKey,nucleusTableView,requestedColumn,sizeBreakdown} from "./nucleus-table-model";
+import {headerParts,nucleusTableKey,nucleusTableView,requestedColumn,sizeBreakdown} from "./nucleus-table-model";
 
 const values=(channel_id:string,role:"nuclear_stain"|"measure",mean:number,integrated:number,corrected:number|null,saturation=0)=>({
   channel_id,role,mean,integrated,mean_corrected:corrected,integrated_corrected:corrected===null?null:corrected*4,
@@ -96,6 +96,17 @@ describe("nucleus table view",()=>{
     expect(view.rows[1].cells[4]).toEqual({text:"—",title:"核小体の候補なし"});
     expect(view.ledger).toContain("核小体は採用前の候補 1 · 欠測 1（核小体の候補なし 1）");expect(view.ledger).not.toContain("確定");
   });
+  it("says once above the rows that every nucleolus is a candidate, and on the rows when only some are (#347)",()=>{
+    const source={...table.nucleolar_source!,adopted:false},states=(rows:typeof table.rows,adopted=false)=>nucleusTableView({...table,nucleolar_source:{...source,adopted},rows},channels);
+    const every=states([row(1,{...measured,excluded_objects:0}),row(2,measured),row(3,{...measured,excluded_objects:0},{touches_border:true})]);
+    expect(every.rows.map(item=>item.cells.at(-1)?.text)).toEqual(["","除外した核小体 1","画像の端に接する"]);
+    // The table still says it, above the rows and on each value.
+    expect(every.ledger).toContain("核小体は採用前の候補 3");expect(every.rows[0].cells[4].title).toContain("採用前の候補の値");
+    const some=states([row(1,{...measured,excluded_objects:0}),row(2,missing("no_candidate"))]);
+    expect(some.rows.map(item=>item.cells.at(-1)?.text)).toEqual(["核小体は未採用","核小体の候補なし"]);
+    // Without values, "not adopted" is why they are missing: it stays.
+    expect(states([row(1,missing("nucleolar_revision_not_adopted"))]).rows[0].cells.at(-1)?.text).toBe("核小体は未採用");
+  });
   it("counts pixels at the file's maximum as saturated and names an unconfirmed automatic background",()=>{
     const capped={...values("npm1","measure",40,1000,30),acquisition_saturation_fraction:null,acquisition_saturation_missing_reason:"acquisition_limit_unknown",storage_limit_fraction:0.02};
     const view=nucleusTableView({...table,backgrounds:[{channel_id:"npm1",source:"automatic_candidate",confirmed_by_researcher:false,median:8}],
@@ -138,12 +149,15 @@ describe("the requested measure in the nucleus table (#317 B6)",()=>{
   const fraction={metric:"nucleolar_area_fraction",region_set_id:"nucleoplasm" as const,channel_id:null};
   it("puts the requested column first, with each nucleus's value and its text as the table shows it",()=>{
     const view=nucleusTableView(table,channels,undefined,fraction);
-    expect(view.columns.slice(0,3).map(column=>column.label)).toEqual(["核","核小体の面積 / 核","核面積 / µm²"]);
+    // A nucleolar measure brings the nucleoli's other values forward, then the state (#347); every column stays.
+    expect(view.columns.map(column=>column.label)).toEqual(["核","核小体の面積 / 核","核小体数","核小体の面積 / µm²","最大の核小体 / 核小体全体","核小体の離心率","状態","核面積 / µm²","Hoechst 積算","NPM1 平均","NPM1 平均（背景補正）"]);
     expect(view.requested).toMatchObject({key:"fraction",requested:true});
-    expect(view.rows[0].cells.slice(0,2).map(cell=>cell.text)).toEqual(["20.0%","6.3"]);
+    expect(view.rows[0].cells.map(cell=>cell.text)).toEqual(["20.0%","2","1.25","80.0%","0.500","除外した核小体 1","6.3","2,500","40.3","30.0"]);
     expect(view.rows.map(row=>row.requested)).toEqual([{value:0.2,text:"20.0%"},{value:null,text:"—"},{value:null,text:"—"}]);
-    // The other columns keep their order and values.
-    expect(view.rows[0].cells.slice(1).map(cell=>cell.text)).toEqual(nucleusTableView(table,channels).rows[0].cells.filter(cell=>cell.text!=="20.0%").map(cell=>cell.text));
+    // A measure of another kind only moves its own column; the others keep their order and values.
+    const area=nucleusTableView(table,channels,undefined,{metric:"mean",region_set_id:"nuclei",channel_id:"npm1"}),plain=nucleusTableView(table,channels);
+    expect(area.columns.slice(2).map(column=>column.key)).toEqual(plain.columns.slice(1).map(column=>column.key).filter(key=>key!=="npm1:mean"));
+    expect(area.rows[0].cells.slice(1).map(cell=>cell.text)).toEqual(plain.rows[0].cells.filter((_,index)=>plain.columns[index+1].key!=="npm1:mean").map(cell=>cell.text));
   });
   it("finds a stain's column by its role and the area in the table's unit, and nothing the table does not show",()=>{
     expect(requestedColumn(table,{metric:"mean",region_set_id:"nuclei",channel_id:"npm1"})).toBe("npm1:mean");
@@ -174,5 +188,13 @@ describe("candidate values of the requested measure (#317 B6)", () => {
     expect(view.rows[0].requested).toEqual({value: 0.134, text: "13.4%"});
     // A confirmed value is never replaced.
     expect(view.rows[1].cells[0]).toEqual(plain.rows[1].cells[0]);
+  });
+});
+
+describe("the headers of the nucleus table (#347)",()=>{
+  it("take two lines at most, and read as their whole name",()=>{
+    const labels:Array<[string,string[]]>=[["核",["核"]],["状態",["状態"]],["核小体数",["核小体数"]],["核小体の面積 / µm²",["核小体の面積 ","/ µm²"]],["最大の核小体 / 核小体全体",["最大の核小体 ","/ 核小体全体"]],
+      ["核小体の離心率",["核小体の","離心率"]],["Hoechst 積算",["Hoechst ","積算"]],["NPM1 平均（背景補正）",["NPM1 平均","（背景補正）"]]];
+    for(const [label,parts] of labels){expect(headerParts(label)).toEqual(parts);expect(headerParts(label).join("")).toBe(label);}
   });
 });

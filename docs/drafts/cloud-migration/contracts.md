@@ -1,0 +1,472 @@
+# クラウド移行：共通の契約
+
+[実装計画](plan.md)の作業が共有する約束をまとめる。[作業の仕様](plan.md#2-文書の構成)は、ここに書いた名前・値・形をそのまま使い、書き換えない。変える必要が出たら、先にこの文書を直す PR を出す。
+
+場所の表記：`api/` = `services/api/src/cytellect_api/`、`worker/` = `services/worker/src/cytellect_worker/`、`analysis/` = `packages/analysis/src/cytellect_analysis/`、`web/` = `apps/web/src/`、`relay/` = `services/proposal-worker/src/`。
+
+## 1. 2 つの実行の形
+
+| | `local`（既定） | `cloud` |
+|---|---|---|
+| 使う場面 | Windows 版、Docker 版、公開デモ、試験 | 検証環境と本番 |
+| DB | `data_dir` の SQLite | PostgreSQL 17 |
+| ファイル | `data_dir` | オブジェクトの保管先（R2。S3 互換の呼び方だけを使う） |
+| 解析 | 同じ計算機の作業プロセス | Modal の台 |
+| 利用者 | 招待コード、または PC の所有者 | 研究室（ログインは中継サービス） |
+
+- 形は設定 `CYTELLECT_RUNTIME` で決める。値がなければ `local`。
+- 測定、検出、統計、作図のコードは分けない。差は、DB・ファイル・ジョブの受け渡し・利用者の 4 つの窓口だけに置く。`analysis/` は `CYTELLECT_RUNTIME` を読まない。
+- 計算の道すじを変える変更（K8-1、K8-2、K8-3、K10、K13）は、`CYTELLECT_FAST_PATHS` で切り替える。値は `measurement`、`engine-start`、`corrections` のカンマ区切りで、読むのは `analysis/options.py` の `fast(name)` だけ。既定は空（いまの道すじ）で、クラウドの API と台は 3 つとも有効にする。`main` に合流した変更は PC 版へ自動で配布されるため、PC 版で有効にするのは、検証環境で基準と一致した後（P1-1）にする。前の道は、その次の公開で消す（P1-2）。
+- クラウドだけのコードは `api/cloud/` と `worker/cloud/` に置く。`local` の経路は、この 2 つを読み込まない（読み込みの試験で守る。PC 版の起動を遅くしない）。
+
+## 2. 設定（環境変数）
+
+`cloud` のときに必須の値がなければ、起動を失敗させる（コード `cloud_setting_missing` と変数の名前だけを出し、値は出さない）。値のうち、金額、住所、アカウント、プロジェクトの名前は公開しない（[計画 §3](plan.md#3-公開しない値)）。
+
+### 2.1 API、解析の台、夜間の処理
+
+| 名前 | 使う所 | 既定 | 意味 |
+|---|---|---|---|
+| `CYTELLECT_RUNTIME` | API、台 | `local` | 実行の形 |
+| `CYTELLECT_FAST_PATHS` | API、台 | 空 | 新しい計算の道すじ（§1）。クラウドは `measurement,engine-start,corrections` |
+| `CYTELLECT_ENVIRONMENT` | API、台、入口 | — | `staging` か `production`。オブジェクト、票、身元の書類の宛先に含める |
+| `CYTELLECT_APP_ORIGIN` | API | — | 既存。画面の住所（`https://` で始まる）。送り元の確認に使う |
+| `CYTELLECT_CODE_REVISION` | API、台 | — | 既存。40 桁の Git のコミット。イメージを作る時に入れる。版（§10）に使う |
+| `CYTELLECT_DATABASE_URL` | API | — | `postgresql+psycopg://…`。取引ごとの中継（プーラー）の住所 |
+| `CYTELLECT_DATABASE_DIRECT_URL` | 移行、夜間の書き出し | — | 中継を通さない住所。API には渡さない |
+| `CYTELLECT_DATA_DIR` | API、台 | — | `cloud` では消えてよい作業場所。API は `/tmp/cytellect`（K22 から `/work`）、台は `/work` |
+| `CYTELLECT_OBJECT_ENDPOINT` / `_BUCKET` / `_REGION` | API | リージョンは `auto` | 保管先 |
+| `CYTELLECT_OBJECT_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` | API | — | 保管先の鍵。台には渡さない |
+| `CYTELLECT_FILE_CACHE_BYTES` | API | `268435456`（256 MiB） | 取得したファイルを手元に置く上限。古い順に消す |
+| `CYTELLECT_IDENTITY_KEYS` | API | — | 身元の書類（§7）を確かめる公開鍵の JWKS |
+| `CYTELLECT_TICKET_KEY` | API | — | 解析の票（§6.3）の署名の鍵。32 バイトの base64url |
+| `CYTELLECT_MAINTENANCE_CALLERS` | API | — | 定期処理の窓口を呼べるサービスアカウント（カンマ区切り） |
+| `CYTELLECT_DISPATCH_MODE` | API | `push` | `push`（1 件ずつ渡す）、`pull`（台が取りに来る）、`off` |
+| `CYTELLECT_CPU_CONTAINERS` / `CYTELLECT_GPU_CONTAINERS` | API、台を置く時 | `9` / `4` | 同時に動かす台の上限。GPU が `0` なら、GPU を使う検出を受け付けない |
+| `CYTELLECT_BUDGET_USD` | API | — | 用途ごとの月の枠（JSON：`{"production": …}`）。値は別紙 |
+| `CYTELLECT_UPLOAD_ALLOWLIST` | API | — | 既存。受け付ける公開画像の一覧。どの環境でも必須。`none`（一覧を使わない）は `production` だけで使え、入れるのは、研究データを置いてよいと決まった後にする |
+| `CYTELLECT_LAB_LIMITS` | API | — | 段階 4 から。研究室ごとの枠の既定の値（JSON：`images_per_month`、`storage_bytes`、`concurrent_jobs`）。値は別紙 |
+| `CYTELLECT_WORKSPACE_RETENTION_MODE` | API | `ttl` | 既存。`cloud` では `manual`（消すまで残す）だけを受け付ける |
+| `CYTELLECT_TRASH_DAYS` | API、夜間 | `14` | 消した解析を戻せる日数。14 より小さい値は断る |
+| `CYTELLECT_BACKUP_BUCKET` | 夜間 | — | バックアップの置き場所。API と台には渡さない |
+| `CYTELLECT_BACKUP_SKIP_LABS` | 夜間 | 空 | バックアップから外す研究室の番号（カンマ区切り）。確認用の研究室だけに使う |
+| `CYTELLECT_API_JOBS` | API | `0` | 東京で同時に動かす統計、図、書き出しの数。`0` ならすべて Modal で動かす。K22 で `2` にする |
+| `CYTELLECT_RESTORE_DATABASE_URL` | 復元の命令 | — | 戻す先の、空の別の DB |
+| `CYTELLECT_WORKER_IMAGE` | 台を置く時 | — | 台のイメージのダイジェスト |
+| `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` / `MODAL_ENVIRONMENT` | API | — | 環境ごとのサービスユーザーの鍵 |
+| `CYTELLECT_PROPOSAL_URL` / `CYTELLECT_PROPOSAL_TOKEN` | API | — | 既存。AI の中継サービスの住所と、API の鍵。どちらかがなければ、AI の機能だけが止まる |
+| `CYTELLECT_AI_QUEUE` | API | — | 段階 5 から（K18）。AI の依頼を並べる Cloud Tasks の列。なければ、いまの待つ形のまま |
+| `CYTELLECT_DAILY_PLAN_USD` | API | — | 1 日の費用の予定。2 倍を超えたら知らせる（K20-2）。値は別紙 |
+| `CYTELLECT_ERROR_DSN` | API、ジョブ | — | エラーの連絡（Sentry）の宛先。なければ送らない |
+| `CYTELLECT_PRICE_LIST` / `CYTELLECT_BILLING` | API、夜間 | — / `draft` | 段階 5 から（W26）。料金表（JSON）と、明細だけか、請求書も出すか。値は別紙 |
+| `CYTELLECT_SECRETS` | API、ジョブ | — | 秘密の値を 1 つにまとめた JSON（`{"CYTELLECT_DATABASE_URL": "…"}`）。起動の最初に、中の名前を環境変数へ移して消す（W20-1）。クラウドでは、この表の鍵と接続先を、すべてこの形で渡す |
+| `CYTELLECT_JOB_SECRETS` | ジョブ | — | 同じ形。ジョブだけが使う値（`CYTELLECT_DATABASE_DIRECT_URL`）を入れる |
+
+### 2.2 画面、入口、中継サービス
+
+| 名前 | 使う所 | 意味 |
+|---|---|---|
+| `CYTELLECT_WEB_MODE=cloud`、`CYTELLECT_BUILD_ID` | 画面を作る時 | 作り方（W02）と、画面の版。版は、API の `CYTELLECT_CODE_REVISION` と同じ 40 桁 |
+| `API_ORIGIN` | 入口（公開する時に渡す） | Cloud Run の住所。ID トークンの宛先にも使う |
+| `GOOGLE_SERVICE_ACCOUNT_KEY` | 入口の秘密 | API を呼ぶためだけのサービスアカウントの鍵。空か `{}` なら、API への道がすべて 503 になる |
+| `WEB_ENVIRONMENT`、`WEB_APP_ORIGIN` | 中継サービス | `staging` か `production` と、画面の住所（メールの文に入れる） |
+| `IDENTITY_SIGNING_KEY` | 中継サービスの秘密 | 身元の書類（§7.3）の署名の鍵 |
+| `HOSTED_API_TOKEN_SHA256` | 中継サービス | API の鍵（`CYTELLECT_PROPOSAL_TOKEN`）の SHA-256。鍵を替える間だけ、カンマで 2 つ書ける。空なら、API からの依頼を断る |
+| `LAB_PROPOSAL_USD_MONTH`、`LAB_HOURLY_REQUESTS` | 中継サービス | 研究室ごとの AI の月の枠（値は別紙）と、1 時間の回数（空なら 240） |
+| `RUN_NOTICES`、`GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` | 中継サービス | 段階 4 から（W17、W29） |
+
+金額の枠、1 回の上限、通知先などの値は、環境の設定に置き、コードと公開文書に書かない。必須の一覧（`api/config.py` の `CLOUD_REQUIRED`）に足すのは、その値を初めて使う作業：`CYTELLECT_OBJECT_*` は K5-1、`CYTELLECT_TICKET_KEY` は K6-1、`CYTELLECT_BUDGET_USD` は K6-2、`CYTELLECT_MAINTENANCE_CALLERS` は K23、`MODAL_*` は K12-3、`CYTELLECT_LAB_LIMITS` は W07-1、ほかは K7。足す時は、同じ PR で、値の置き場所（`infra/cloud/run/*.json` か、手順書の鍵の表）も足す。
+
+## 3. DB
+
+### 3.1 つなぎ方
+
+- `Store` は、`CYTELLECT_DATABASE_URL` があれば PostgreSQL、なければ `data_dir` の SQLite を使う。
+- ドライバーは `psycopg`（3 系）。`pyproject.toml` の任意の依存 `cloud` に入れ、PC 版には入れない。
+- PostgreSQL の接続：`pool_size=5, max_overflow=5, pool_timeout=10, pool_pre_ping=True, pool_recycle=300`、`connect_args={"prepare_threshold": None, "connect_timeout": 10}`。`prepare_threshold=None` は、取引ごとの中継が事前に準備した文を扱えないため。検証と本番で同じ設定にする。
+- 書き込みの取引（`Store.transaction()`）は、PostgreSQL では先頭で次を実行する。SQLite はいまの `BEGIN IMMEDIATE` のまま。
+
+  ```sql
+  SET LOCAL lock_timeout = '10s';
+  SET LOCAL statement_timeout = '30s';
+  SET LOCAL idle_in_transaction_session_timeout = '30s';
+  SELECT pg_advisory_xact_lock(1129927729);  -- 'CYT1'。サービス全体で 1 本
+  ```
+
+- 読むだけの処理（`Store.read()`、`one()`、`rows()`）はロックを取らない。`read()` は、PostgreSQL では `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY` を付け、中の読み取りがすべて同じ時点の状態を見るようにする。
+- 取引か `read()` の中で `one()`・`rows()`・`read()` を呼んだときは、2 本目の接続を開かず、開いている接続を使う（`contextvars.ContextVar` で渡す）。取引の入れ子は例外にする。2 本目を開くと、接続の数に達したときに、ロックを持つ側と待つ側が互いに待つ。
+- 時刻は `Store.now(conn)` で読む。PostgreSQL は `extract(epoch from clock_timestamp())`、SQLite は `time.time()`。貸し出しの期限の計算と比較は、すべてこの時刻で行う。
+- ロックの待ちが 10 秒を超えたら、HTTP 503 と `busy_try_again` を返す。
+
+### 3.2 取引の規則
+
+1. 取引の中で、保存したファイル、ネットワーク、別の接続に触らない。
+2. 読んでから書く処理は、同じ取引の中で読む。
+3. 並び順は列で決める。`ORDER BY` のない一覧を返さない。
+4. JSON の NaN・Infinity は null にする（`storage.clean()` を通す）。文字列の列に NUL を入れる依頼は、422 で断る。
+5. 列を足す変更と、列を消す変更を、同じ公開に入れない。
+
+### 3.3 移行
+
+- 移行は 1 本の系列で、SQLite と PostgreSQL の両方で動かす。番号は、マージの時点で空いている次の番号を使う（下の番号は 2026-12-24 の `main` の続き）。
+- `local` は、いまのとおり `Store` の起動時に移行する。`cloud` は、公開の手順の中で `cytellect cloud migrate` を 1 回だけ動かし、API の起動時には移行しない。API は起動時に版を比べ、DB が古ければ `/v1/ready` を 503 にする。
+
+| 番号 | 作業 | 中身 |
+|---|---|---|
+| `0015_revision_outcome` | K2-1 | `revisions.outcome`（JSON。測った画像、輪郭の記録、失敗の理由）。結果のファイルを読まずに、実行を先へ進めるため |
+| `0016_cloud_base` | K2-2 | `workspaces.bytes` を 64 ビットに（PostgreSQL だけ）。`workspaces` に `lab_id`、`created_by`、`updated`。`fields` に `position`（既存の行は登録した順に埋める）。索引：`jobs(state, created)`、`jobs(revision_id)`、`workspace_analysis_runs(state)`、`workspaces(deleted, expires)`、`workspaces(lab_id)`、`sessions(expires)` |
+| `0017_field_storage` | K5-1 | `fields.storage` と `numerical_tables.storage`（JSON。ファイル名から置き場所を引く）、`job_attempts.outputs`（JSON。残したファイルの番号と名前）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
+| `0018_job_queue` | K6-1 | `jobs` に `lab_id`、`pool`、`stage`、`dispatches`、`started`、`call_id`、`version`、`waiting`。表 `usage_ledger`、`service_flags` |
+| `0019_uploads` | W13 | 表 `uploads` |
+| `0020_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
+| `0021_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
+| `0022_lab_limits` | W07-1 | 表 `lab_limits`、`lab_usage` |
+| `0023_lab_columns` | K17-1 | 研究室の番号の列（解析の行がある表すべて） |
+| `0024_row_security` | K17-2 | 行ごとの見える範囲（PostgreSQL だけ）。列を足した版が 7 日動いた後の、別の公開にする |
+| その後 | W17、W19、K18、W26 | 足す列と表は、それぞれの作業に書いた |
+
+中継サービスの D1 は別の系列で、`0006_web_access`（W05-1）、`0007_lab_invitations`（W11-1）、`0008_run_notices`（W17）、`0009_identities`（W29）、`0010_terms`（W25-2）の順に足す。
+
+版の条件に入れる画像の写しは、`api/db.py` の `field_snapshot(row)` で作り、いまの 8 つの列だけを入れる。新しい列（`position`、`storage`、`lab_id`）が、版の条件、書き出し、ハッシュ値に入らないようにするため。最初に列を足す作業が、この関数も足す。
+
+新しい列は、値がなくても読めるようにする（`nullable=True` か既定値）。型は、時刻が `Float`（UNIX 秒）、番号が `String`、金額が `Float`（ドル）で、いまの表に合わせる。
+
+| 表 | 列 |
+|---|---|
+| `usage_ledger` | `id`（試行の番号 + 工程、主キー）、`month`（`2027-01`）、`lab_id`、`workspace_id`、`job_id`、`pool`（`cpu` / `gpu`）、`state`（`reserved` / `settled`）、`seconds`、`reserved_usd`、`usd`、`created`、`settled` |
+| `service_flags` | `key`（主キー。`accept_analysis`、`read_only`、`purge`、`sweep_delete`、`originals_compress`、`nightly_done`、`workers_on_cloudrun`、`warm_until`）、`value`（JSON）、`reason`、`updated`、`updated_by` |
+| `uploads` | `id`、`lab_id`、`workspace_id`、`client_upload_id`、`kind`（`channels` / `ome`。W19 が `import` を足す）、`specification`（JSON）、`files`（JSON）、`state`（`reserved` / `completed` / `expired`）、`field_id`、`created`、`expires`。`(workspace_id, client_upload_id)` は一意 |
+| `purges` | `workspace_id`（主キー）、`lab_id`、`trashed`、`purge_after`、`state`（`waiting` / `objects` / `rows` / `done`）、`objects_deleted`、`finished` |
+
+## 4. ファイルの窓口（K4）
+
+保存したファイルは `store.files` だけを通して読み書きする。`Store.safe_path()` と `Store.relative_path()` を使ってよいのは、`api/files.py` と `api/db.py` だけ。守られていることは、構文木を調べる試験（K4-3）で確かめる。
+
+```python
+class Files(Protocol):
+    def get(self, *parts: str) -> Path: ...                      # DB に記録した相対の場所と、中の名前
+    def has(self, *parts: str) -> bool: ...
+    def record(self, *parts: str) -> dict[str, int | str]: ...   # {"bytes", "sha256"}
+    def folder(self, result_dir: str, names: Iterable[str]) -> Path: ...
+    def field(self, wid: str, fid: str, name: str) -> Path: ...  # 画像のファイル
+    def field_has(self, wid: str, fid: str, name: str) -> bool: ...
+    def table(self, wid: str, tid: str, name: str) -> Path: ...  # 数値の表のファイル
+    def work(self, *parts: str) -> Path: ...                     # 公開しない作業場所
+    def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
+    def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
+              received: Mapping[str, str] | None = None) -> ContextManager[Draft]: ...   # received は cloud だけ（送られた元画像の名前）
+    def publish_run(self, job: Mapping, output: Path) -> str: ...  # result_dir に入れる値
+    def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] = ()) -> int: ...
+
+class Draft:
+    folder: Path                          # 書いてよいフォルダー
+    def publish(self) -> dict | None: ... # DB の取引の前に 1 回。storage に入れる値。local は None
+    def keep(self) -> None: ...           # DB への記録が終わった後に呼ぶ。呼ばずに抜けると消える
+```
+
+- 返すパスは読み取り専用として扱う。書き換えない。ないときは `FileNotFoundError`。
+- 公開したファイルは上書きしない。直すときは、新しい試行の番号で別の場所に書く。
+- 登録の順番は、`draft` に書く、中身を確かめる、`publish()`、取引で行を足す、`keep()`。
+- `local` の置き場所、名前、中身は、いまと同じにする（配布済みの PC 版のデータがそのまま読める）。
+- `cloud` は、必要な時に保管先から取り、ハッシュ値を確かめて手元に置く。`channel-<id>.npy` が保管されていなければ、元の画像から作り直し、`image_info.channel_arrays` のハッシュ値と一致することを確かめる。
+- 書き込みの取引の中で呼ばない（§3.2）。
+
+## 5. オブジェクト（K5）
+
+### 5.1 名前
+
+```text
+incoming/<研究室>/<受付>/<スロット>.tif                 送られたままの元画像。圧縮の仕事（K5-3）が終わるまで、ここが置き場所になる
+labs/<研究室>/<解析>/fields/<画像>/<試行>/<名前>.cyz     元画像（ch0.tif から ch3.tif、ome.tif、labels.tif）、array0.npy など
+labs/<研究室>/<解析>/fields/<画像>/<試行>/preview<番号>.png  縮小画像。段階 4 から（K14）。圧縮しない
+labs/<研究室>/<解析>/tables/<表>/<名前>.cyz              table.json、input.csv
+labs/<研究室>/<解析>/runs/<試行>/<番号>.cyz              輪郭、測定値、統計、図。番号は 0 からの整数
+labs/<研究室>/<解析>/runs/<試行>/<番号>.zip              書き出し（二重に圧縮しない）
+ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、戻した、消し終えた記録（DB の外の控え）
+```
+
+- 研究室、解析、画像、表、試行、受付の番号はすべて UUID。ファイル名、条件、染色の名前を、オブジェクトの名前とメタデータに入れない。結果のファイル名（`background-<染色>.npy` の `<染色>` は、画面がファイル名から作ることがある）とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` だけに置く。3 つとも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`codec` は `cyz` か `none`。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。
+- 名前は `api/cloud/objects.py` の関数だけが作る。番号が UUID の形でなければ例外にする（空の番号で広い範囲を消さないため）。
+- `result_dir` には、`cloud` では `labs/<研究室>/<解析>/runs/<試行>` を入れる。
+- 書き込みは `If-None-Match: *` を付け、同じ名前への 2 回目を断る。
+- `labs/` と `ledger/` には 14 日の削除の防止（バケットロック）を付ける。`incoming/` には付けない。保管先の自動の削除（ライフサイクル）は使わず、消すのは、DB を確かめる夜間の処理と、`incoming/` だけを消す 3 つ（圧縮を終えた仕事の `finish`、送信の取り消し、ハッシュ値が違った時の `complete`）にする。
+
+### 5.2 圧縮の形式（`.cyz`）
+
+```text
+4 バイト  "CYZ1"
+1 バイト  並べ替えの幅（1、2、4）
+8 バイト  元の長さ（リトルエンディアン）
+残り      バイトを並べ替えた後の zstd（水準 3）
+```
+
+- 圧縮するのはファイルの中身そのもの。戻すと、1 バイトも違わない。DB に記録したハッシュ値（元のファイルの SHA-256）は、そのまま使える。
+- 幅は、TIFF は 1 と 2 の小さくなるほう、`labels.npy` は 4、ほかの配列は画素の大きさ、残りは 1。端数のバイトは、並べ替えずに末尾に付ける。
+- 圧縮するのは、解析の台（結果と元画像）と、API が自分で作る小さい結果（輪郭の修正、数値の表、東京で動かす統計と図）だけ。東京から外への通信には料金がかかるので、元画像を東京で圧縮して書き戻さない。
+- 実装は、既存の依存 `imagecodecs` の zstd と `numpy` で行う。依存を足さない。
+- 元の長さが 512 MiB を超える宣言は、展開せずに断る。
+
+### 5.3 一時的な住所
+
+- 15 分で切れる署名付きの住所（PUT、GET、HEAD）だけを渡す。API は、1 つのオブジェクトにつき 1 つを作る。
+- 住所の発行の前に、研究室とオブジェクトの関係を DB で確かめる。
+- PUT の住所は、`If-None-Match: *` を署名に含める。送る側は同じヘッダーを付ける。中身の大きさは、住所では縛らず、`complete` と `finish` で保管先に問い合わせて確かめる。
+- 保管先の CORS は、`app` の住所からの PUT、GET、HEAD だけを許し、依頼のヘッダーは `content-type` と `if-none-match`、見せるヘッダーは `etag` だけにする。切れた住所への応答には CORS のヘッダーが付かないので、画面は、読めない失敗を「期限切れか通信の失敗」として扱う。受け付けを読み直し、届いていなければ、新しい住所で送り直す。通信の失敗は、間隔を空けて約 2 分まで続ける。
+- S3 の呼び出しには `boto3` を使い（依存 `cloud`）、`request_checksum_calculation="when_required"`、`response_checksum_validation="when_required"` にする。中身の一致は、保管先の検査値に頼らず、API か台が SHA-256 を計算して確かめる。
+
+## 6. 解析の受け渡し（K6、K12、K23）
+
+### 6.1 状態と期限
+
+`jobs.state` の種類（`queued`、`running`、`succeeded`、`failed`、`cancelled`）は増やさない。`cloud` では、`running` を `started` の有無で 2 つに分ける。
+
+| 場面 | すること | `lease_until` |
+|---|---|---|
+| 渡す（`claim`） | `running`、`lease` = 試行の番号、`started` = 空、`attempts` + 1、`dispatches` + 1 | 今 + 280 秒（受付の期限） |
+| 台が始める（`start`） | `started` = 今。`lease` が違う、始まっている、期限切れなら断る | 今 + 240 秒（貸し出しの期限） |
+| 続いている（`heartbeat`、30 秒ごと） | 取り消されていれば `continue: false` を返す | 今 + 240 秒。ただし `started` + 実行の上限 + 60 秒まで |
+| 終わる（`finish`） | いまの `Store.finish` と同じ条件（`lease` が一致し、期限内）で 1 回だけ確定する | 0 |
+| 期限切れ：`started` が空 | `queued` へ戻し、`attempts` − 1。`dispatches` が 5 以上なら、失敗にせず `waiting = "workers"` を付けて残す | — |
+| 期限切れ：`started` がある | `attempts` が 1 なら `queued` へ戻す。2 なら `failed`（`worker_interrupted`） | — |
+
+- 1 回の実行の上限（`run_seconds`）：画像 1 枚の解析と GPU の工程は 180 秒。複数の画像をまとめる解析、統計、図、書き出し、元画像の圧縮は 540 秒。台の側の時間切れ（600 秒）より短くする。
+- 1 件の実行は 2 回まで（GPU の工程と CPU の工程は、別に数える）。提供元の自動のやり直しは使わない（`retries=0`）。台が落ちて同じ入力がもう一度届いても、使い終わった票は `start` が断る。
+- 期限切れの処理は、`claim` のたびと、10 分ごとの定期処理で行う。最も遅い場合で、台が消えてから 240 秒 + 10 分 = 14 分、渡しただけで始まっていない仕事は 280 秒 + 10 分 = 14 分 40 秒で待ち行列へ戻る。
+
+### 6.2 渡す順番と台数
+
+- `dispatch()` は、解析を待ち行列に入れた依頼の最後、`finish` の最後、定期処理の 3 か所で呼ぶ。Cloud Run は応答を返した後に計算を続けないので、応答の前に終える。
+- 1 回の取引で、空いている台の数だけ `claim` し、取引を閉じてから、並行して `spawn` する。`spawn` は、失敗したら 1 秒後に 1 回だけやり直す。それでも失敗した分は、`queued` へ戻し（`attempts` と `dispatches` を 1 ずつ減らす）、`waiting = "workers"` を付ける。
+- 台の数は、`pool` ごとに、`running` と、期限の残る `cancelled`（まだ止まったと知らせてこない台）の数で数える。`cpu` は `CYTELLECT_CPU_CONTAINERS`、`gpu` は `CYTELLECT_GPU_CONTAINERS` まで。
+- 順番：(1) 解析の実行に属さない仕事（統計、図、1 件の直し）を、作った順。(2) 解析の実行の工程は、動いている仕事が少ない研究室から。同じ研究室の中は、いまと同じ（実行、画像、工程の順）。(3) 元画像の圧縮（`originals-compress`）は、待っているほかの仕事を渡し終えた後にだけ渡す。
+- `service_flags.accept_analysis` が偽なら、`claim` は、種類が `analysis` の仕事を渡さない。ただし `config.cohort_sources` がある `analysis`（比べるために、保存した結果をまとめる仕事）は統計の一部として、停止の間も受け付けて渡す。統計、図、書き出し、元画像の圧縮は渡し続ける。受け付けと表示も続ける。
+- 外の会社の不調では、解析を失敗にせず、待たせる。台が始まらない仕事には `waiting = "workers"`、保管先につながらない仕事には `waiting = "storage"` を付ける。この 2 つが付いた仕事は、ふだんの `claim` では渡さず、定期処理が `pool` ごとに 1 件だけ渡して試す。`workers` はどれかの `start` が届いた時、`storage` はどれかの `finish` が成功した時に、同じ `pool` の残りからも印を外し、`dispatches` を 0 にする。
+- `jobs.waiting` の値は、`budget`（サービス全体の月の枠）、`paused`（停止中）、`lab_images`（研究室の枠。W07-1）、`workers`、`storage`。渡した時に空にする。
+
+### 6.3 票
+
+- 中身の `use`（`start`、`session`、`claim`）で使い道を分け、窓口ごとに違う票だけを受け付ける。
+- 形：`v1.<中身の base64url>.<署名の base64url>`。署名は `HMAC-SHA256(CYTELLECT_TICKET_KEY, "cytellect-ticket.v1." + 中身)`。
+- 渡す時の票：`{"use", "env", "job", "attempt", "stage", "exp"}`。`exp` は受付の期限。台に渡すのは、この票と、呼び出し先の住所だけ。提供元に入力が残ることがあるため、画像、ファイル名、条件、結果は渡さない。
+- `start` が返す `session`：同じ形で、`exp` は開始 + `run_seconds` + 120 秒（最長 15 分）。`heartbeat`、`outputs`、`finish` に使う。
+- `pull` の時は、仕事を決めずに台を起こし、`claim` の票（`{"use", "env", "pool", "exp"}`、15 分）を渡す。台は `claim` で 1 件を受け取り、終わったら、次の `claim` を呼ぶ。仕事がないか、始めてから 600 秒を過ぎたら終わる。
+
+### 6.4 台が呼ぶ窓口
+
+住所は `https://<app の住所>/v1/internal/worker/…`。入口は、この 5 つの道だけをログインなしで通し、API が票を確かめる。
+
+| 窓口 | 依頼 | 応答 |
+|---|---|---|
+| `POST start` | `{"worker": {"image", "version", "cpu", "gpu", "nonce"}}` | `{"session", "heartbeat_seconds", "run_seconds", "job", "rows", "files", "absent"}` |
+| `POST claim` | 同上（`pull` だけ） | 同上。仕事がなければ 204 |
+| `POST heartbeat` | `{}` | `{"continue": true}` |
+| `POST outputs` | `{"files": [{"path", "bytes", "sha256", "stored_bytes"}]}` | `{"uploads": [{"path", "url", "headers"}]}` |
+| `POST finish` | `{"error", "outcome", "usage": {"seconds", "peak_rss_mb"}, "next"}` | `{"accepted": true}` |
+
+- `files` は `{"path", "url", "codec", "sha256", "bytes"}` の並び。`path` は DB に記録した相対の場所。
+- `nonce` は、台が 1 回の実行ごとに作る乱数。応答だけが失われて `start` を呼び直した時に、同じ台だと分かるようにする。
+- `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。API は、その時は新しい台を起こさない。
+- `absent` は、PC 版でも見つからない行とファイル。台は、見つからなかった時と同じように扱う。
+- `outputs` は、§6.6 の一覧にない名前、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。
+- `outcome` は、`revisions.outcome` に入れる。
+- `finish` は、宣言したすべての出力を保管先に問い合わせ、大きさが一致してから、1 つの取引で確定する。足りなければ `output_missing` で失敗にする。`error` が `worker_interrupted` の時は、期限を待たずに、その場で待ち行列へ戻す（回数は数える）。`storage_unavailable`（保管先の 5xx か通信の失敗が、4 回のやり直しの後も続いた）の時は、回数を数えずに戻し、`waiting = "storage"` を付ける。
+- 断る時：票の署名か期限が違う 401 `ticket_invalid`、別の試行に替わった 409 `ticket_superseded`。台は、どちらでも何も計算せずに終わる。
+
+### 6.5 束（台に渡す行とファイル）
+
+- `api/cloud/bundle.py` の `job_bundle(store, job)` が、仕事の種類ごとに、必要な行とファイルを決める（一覧は K12-1）。保存した結果を読んで決めるので、取引の外で呼ぶ。台は、渡された行を手元の SQLite に、ファイルを手元の作業フォルダーに置き、PC 版と同じ子プロセスを動かす。
+- 束に含めない：ログイン、招待、利用者、AI との会話、ほかの解析の行。
+- 束だけで同じ結果になることを、すべての仕事の種類で試験する（[試験](tests.md)の JB-10）。束にない行やファイルを読もうとしたら、`bundle_incomplete` で失敗させる。
+
+### 6.6 残すファイル
+
+- 後で読むファイルだけを残す。仕事の種類ごとの一覧は K5-2 の表が正本で、`api/cloud/outputs.py` に 1 つだけ置き、台と API の両方が使う。
+- 残さない：`engine/` の作業ファイル（Cellpose の生のラベルと受領の記録を除く）、展開したままの書き出し、`channel-<id>.npy`、`request.json`（子プロセスに渡す指示の写し）、`status.json`、Java の一時ファイル。
+- 書き出し、論文用のまとめ、まとめてのダウンロードは、いつでも作り直せるので、14 日で期限切れにする。
+
+### 6.7 GPU の工程
+
+- `jobs.stage` は、GPU を使う解析では `gpu` → `main`、それ以外は `main` だけ。
+- `gpu`：元の 1 チャンネルと、必要なら核の輪郭を受け取り、Cellpose の生のラベルと受領の記録を `runs/<試行>/gpu/` に残す。終わると、同じ仕事を `stage = main` で `queued` に戻す（`attempts` は 0 から数え直す）。
+- `main`：残した生のラベルを読み、いまと同じ処理で核と結び付けて測る。GPU は使わない。
+- 使った GPU の種類、精度、コンテナの版は、いまと同じ受領の記録に残す。
+
+### 6.8 費用の台帳
+
+- 渡す時に、最悪の額（`run_seconds` × 単価）を `reserved` で書き、`finish` で実際の秒数に直して `settled` にする。始まった後に戻らなかった試行は、最悪の額のまま `settled` にする。始まらなかった試行は、行を消す。
+- 単価は、公式の公開価格を `api/cloud/ledger.py` の定数に、確かめた日とともに置く。CPU の台は 1 コア + 4 GiB、GPU の台は、M1-2 が決めた種類（決まるまでは L40S）+ 2 コア + 8 GiB の合計。
+- `claim` は、その月の `settled` + `reserved` + 今回の最悪の額が枠（`CYTELLECT_BUDGET_USD`）を超える仕事を渡さず、`jobs.waiting = "budget"` を付けて残す。枠を直すか月が替わると、そのまま続く。
+- PC 版の GPU の枠は、いまの中継サービスの上限で止める。検証と本番は DB が別なので、それぞれの枠を、それぞれの DB で数える。1 つを使い切っても、ほかは止まらない。
+
+## 7. 利用者と研究室（W05、W06）
+
+### 7.1 流れ
+
+1. ブラウザーは `https://<app の住所>` だけと話す。画面と `/v1/*` は同じ住所になる。
+2. ログインと研究室の記録は、中継サービス（`relay/`）の D1 が持つ。入口の Worker は、Service Binding の名前付きの入口（`WebSessions`）で中継サービスを呼ぶ。この入口は、外の住所からは呼べない。
+3. 入口は、Cookie を中継サービスで確かめ、5 分で切れる「身元の書類」を受け取り、API への依頼に付ける。書類は、切れる 1 分前まで入口のメモリーで使い回す。
+4. 入口は、専用のサービスアカウントの ID トークンを `X-Serverless-Authorization` に付けて Cloud Run を呼ぶ。Cloud Run は、このトークンのない依頼を断る。
+5. Web サービスを使えるのは、研究室に入っていて、利用を止められていない人。PC 版のクラウド機能の許可とは、別に扱う。
+6. 抜けた人や止めた人の依頼は、最長 5 分で断られる（書類の期限と同じ）。
+
+### 7.2 Cookie
+
+`__Host-cytellect-session`。`Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=7776000`（90 日。使うたびに延ばす。PC 版のログインと同じ）。値は 32 バイトの乱数の base64url。D1 には SHA-256 だけを置く。
+
+### 7.3 身元の書類
+
+- ヘッダー `X-Cytellect-Identity`。JWS の短い形（`EdDSA`、Ed25519）。
+- 中身：`iss` = `cytellect-relay`、`aud` = `cytellect-api:<環境>`、`sub` = 利用者の番号、`lab` = 研究室の番号、`role` = `owner` / `admin` / `member`、`iat`、`exp`（`iat` + 300 秒）。利用を終えた研究室だけは、`access` = `read` を足す（W07-3）。段階 4 から、規約への同意 `terms`（真偽）を足す（W25-2）。どちらも、項目がなければ制限しない。名前とメールアドレスは入れない。
+- API（`api/cloud/identity.py`）は、`alg` が `EdDSA` であること、`kid` が `CYTELLECT_IDENTITY_KEYS` にあること、署名、`iss`、`aud`、期限（ずれは 30 秒まで）を確かめる。1 つでも違えば 401 `session_required`。署名は既存の依存 `cryptography` で確かめる。
+- 鍵の交換：新しい公開鍵を `CYTELLECT_IDENTITY_KEYS` に足す → 中継サービスの署名を新しい鍵に替える → 10 分後に古い公開鍵を消す。
+
+### 7.4 API の中の持ち主
+
+- 持ち主を表す文字列は、`cloud` では `lab:<研究室の番号>`、`local` ではいまのまま。`workspaces.owner` に入れ、いまの「同じ持ち主か」の比較をそのまま使う。これで、同じ研究室の人は開け、別の研究室には 404 が返る。
+- 持ち主は 1 つの関数 `principal(request)` だけが決める。`app.py` の `owner()`、`upload_guard.py` のセッションの読み取り、`local` の招待コードと PC の所有者は、すべてこの関数を通す。
+- `workspaces.lab_id` と `created_by`（利用者の番号）も書く。`lab_id` は、置き場所、枠、台帳、DB の側の区切り（K17）に使う。
+- 役割で断るのは、メンバーと枠の操作だけ（段階 4）。解析の操作は、研究室の全員ができる。
+
+### 7.5 API から中継サービスへ
+
+API は、AI の依頼、完了のメール、1 日のまとめのために、中継サービスの公開の住所を `CYTELLECT_PROPOSAL_TOKEN` で呼ぶ。AI の依頼には、ヘッダー `X-Cytellect-Lab`（研究室の番号）を付ける。番号は、解析の持ち主（§7.4）から取り、本文やブラウザーの値から取らない。中継サービスは、鍵が `HOSTED_API_TOKEN_SHA256` と一致した時だけ、この番号を読み、金額と回数を研究室ごとに数える。
+
+## 8. HTTP の窓口
+
+### 8.1 新しい窓口
+
+| 窓口 | 作業 | 呼ぶ人 |
+|---|---|---|
+| `GET /v1/ready` | K7 | 公開の手順、監視 |
+| `POST /v1/internal/maintenance/tick` | K23 | 定期処理（Cloud Scheduler） |
+| `POST /v1/internal/worker/{start,claim,heartbeat,outputs,finish}` | K12 | 解析の台 |
+| `POST /v1/workspaces/{wid}/uploads` | W13 | 画面 |
+| `GET /v1/workspaces/{wid}/uploads` | W13 | 画面（続きから送る） |
+| `POST /v1/workspaces/{wid}/uploads/{upload_id}/complete`、`DELETE /v1/workspaces/{wid}/uploads/{upload_id}` | W13 | 画面 |
+| `POST /v1/revisions/{rid}/region-corrections` | K13-2 | 画面。応答は 200（仕事を待ち行列に入れない） |
+| `PATCH /v1/workspaces/{wid}`、`GET /v1/workspaces?state=trash`、`POST /v1/workspaces/{wid}/restore` | W10 | 画面 |
+| `POST /v1/workspaces/{wid}/archive` | W18 | 画面 |
+| `GET /v1/jobs/{jid}/files/{name}/link` | K5-2 | 画面（`.zip` を保管先から直接受け取る） |
+| `POST /v1/jobs/{jid}/run` | K22 | 画面（東京で動かす仕事を始める） |
+| `GET /v1/workspaces/{wid}/previews` | K14 | 画面（全部の視野の縮小画像の住所を 1 回で受け取る） |
+| `GET /v1/usage` | W12 | 画面 |
+| `POST /v1/workspaces/imports` | W19 | 画面 |
+| `POST /v1/internal/ai/run` | K18 | Cloud Tasks |
+| `/v1/auth/web/{code,verify,logout,me}`、`{usage}`（W07-2）、`{members}`（W11-1）、`{settings}`（W17）、`{google/start,google/callback,google/unlink}`（W29）、`{terms}`（W25-2） | W05、W09 と、かっこの作業 | 画面（入口が中継サービスへ渡す） |
+| `/v1/admin/labs` | W05-2 | 中継サービスの管理の画面 |
+| `GET /v1/billing/invoices`、`GET /v1/billing/invoices/{id}` | W26 | 画面（代表と管理だけ） |
+| `POST /v1/service/summary`（K20-2）、`POST /v1/service/notices`（W17）、`GET /v1/service/usage`（W26） | かっこの作業 | API（中継サービスの公開の住所で受ける） |
+
+- `/v1/internal/*` は OpenAPI に出さない。`local` では登録しない。Cookie を使わず、票か ID トークンで確かめる窓口なので、送り元（`Origin`）の確認はしない。
+- 入口は、`/v1/internal/maintenance/*` を 404 にする。`tick` は、Cloud Run が確かめた ID トークンの `email` が `CYTELLECT_MAINTENANCE_CALLERS` にある時だけ動く。読むのは `X-Serverless-Authorization`、なければ `Authorization`（Cloud Run は、前者があればそれだけを確かめ、署名を消してからコンテナへ渡す）。
+- 画面から使う窓口は `register_contract_schemas` に入れ、`python3 scripts/dev.py contracts` で型を作り直す。
+
+### 8.2 入口（`services/app-worker`）の振り分け
+
+| 道 | すること |
+|---|---|
+| `/v1/auth/web/*` | 中継サービスの `WebSessions` へ |
+| `/v1/internal/worker/{start,claim,heartbeat,outputs,finish}` | `Authorization: Bearer v1.` で始まる POST だけを、身元の書類なしで API へ |
+| `/v1/internal/*`（そのほか） | 404 |
+| `GET /v1/ready` | ログインなしで API へ。答えは 10 秒だけ使い回す |
+| `/v1/*` | Cookie を確かめ、身元の書類を付けて API へ。Cookie がなければ 401 `session_required` |
+| そのほか | 静的なファイル |
+
+- 依頼の本文の上限は 32 MiB（Cloud Run の上限）。画像は、保管先へ直接送る。
+- 外から来た `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Forwarded-*` は消してから、入口が付け直す。
+- `/v1/*` の応答は `Cache-Control: private` か `no-store` のままにし、共用のキャッシュに置かない。
+
+### 8.3 失敗のコード
+
+形はいまと同じ `{"detail": "<コード>"}`。画面の文は、PC 版でも起きる失敗を `web/lib/api.ts`、Web サービスだけの失敗を `web/lib/cloud-messages.ts`（W09-2）に足す。Web サービスの文に、PC 版だけに当てはまる言葉（この PC、管理者、招待コードなど）を使わない。
+
+| コード | 状態 | 画面の文 |
+|---|---|---|
+| `session_required` | 401 | ログインの期限が切れました。ログインし直してください。 |
+| `workspace_not_found` | 404 | 解析が見つかりません。 |
+| `busy_try_again` | 503 | 混み合っています。少し待ってから、もう一度試してください。 |
+| `analysis_paused` | 503 | 点検のため、新しい解析を止めています。保存した結果は見られます。 |
+| `service_read_only` | 503 | いまは見るだけの状態です。新しい解析と変更は止めています。 |
+| `upload_hash_mismatch` | 422 | 送信の途中で画像が変わりました。もう一度送ってください。 |
+| `upload_expired` | 410 | 送信の期限が切れました。もう一度送ってください。 |
+| `upload_incomplete` | 409 | 届いていない画像があります。もう一度送ってください。 |
+| `upload_completed` | 409 | この画像は登録済みです。 |
+| `upload_body_limit` | 413 | 送る内容が大きいため、受け付けられません。 |
+| `worker_interrupted` | 結果 | 解析が途中で止まりました。もう一度実行してください。 |
+| `job_time_limit` | 結果 | 解析が制限時間を超えました。 |
+| `region_exclusion_requires_ids_and_reason` | 422 | 除外する領域と理由を指定してください。 |
+| `gpu_detection_unavailable` | 409 | GPU を使う検出は、いま使えません。ほかの検出を選んでください。 |
+| `export_expired` | 410 | 書き出したファイルの保存期間（14 日）が過ぎました。もう一度書き出してください。 |
+| `archive_empty` | 409 | 終わった解析がありません。 |
+| `archive_too_large` | 413 | 画像の合計が大きいため、まとめてダウンロードできません。 |
+| `stored_file_damaged` | 結果 | 保存した画像か結果を読めませんでした。お問い合わせください。 |
+| `bundle_incomplete`、`bundle_file_damaged`、`compression_failed`、`output_missing`、`output_not_allowed`、`cellpose_answer_missing` | 結果 | 解析を続けられませんでした。もう一度実行してください。 |
+| `lab_limit_reached` | 429 | 今月の枠を使い切りました。再開日：{日付}（日付は `GET /v1/usage` の `resets`） |
+| `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |
+| `lab_closing` | 403 | この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。（W07-3） |
+| `terms_required` | 403 | 利用規約への同意が必要です。（段階 4 から。W25-2） |
+
+ログインの失敗（`account_*`）と、メンバー、招待、Google のログインの失敗は、W09-1、W11、W29 に書いた。
+
+## 9. 記録（W22）
+
+- 1 行に 1 つの JSON。残してよい項目は次だけ：`time`、`severity`、`event`、`route`（番号を入れる前の型）、`method`、`status`、`ms`、`request_id`、`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`version`、`instance`、`count`、`bytes`、`seconds`、`error`（例外の型の名前）、`where`（自分たちのコードのファイルと行）、`tick` の数（`returned`、`handed`、`running`、`waiting`、`originals`、`uploads_expired`）。
+- `job_id`、`workspace_id`、`lab_id`、`request_id` は、UUID の形だけを通す。ほかの文字は、英数字と `-_.:/{}` だけで 200 文字まで。外れた値は `"invalid"` にする。URL の番号の所に書かれた文字が、そのまま残るのを防ぐ。
+- 残さない：ファイル名、フォルダー名、目的、条件、群の名前、測定値、画像、メールアドレス、利用者の IP アドレス、依頼の本文と問い合わせ文字列、例外の文と変数の中身。
+- 一覧にない項目を渡すと、`local` の試験では例外、`cloud` では項目を捨てて `event = "log_field_dropped"` を残す。
+
+出来事の名前。足す時は、この表も直す。
+
+| `event` | 出す所 | 通知（K20-2） |
+|---|---|---|
+| `request`、`library`、`process_error`、`log_field_dropped` | W22 | — |
+| `job_started`、`job_finished`、`job_failed` | K12 | — |
+| `tick` | K23 | 停止（30 分出ない時） |
+| `queue_wait` | K20-2 | 待ち |
+| `db_lock_wait`（100 ミリ秒以上待った時。`ms`） | K2-2 | 待ち（5 秒以上の時だけ） |
+| `cross_lab_refused` | W06-1 が呼び、W22 が記録する | 研究室 |
+| `lab_mismatch` | K5、K12 | 研究室 |
+| `cost_over_plan` | K20-2 | 費用 |
+| `nightly_step`（段ごと。`code` に `purge`、`sweep`、`database_dump`、`backup`、`stored_bytes` など） | K16-2、K19 | — |
+| `nightly_done`（書き出しとバックアップが成功した時）、`nightly_failed`（どれかの段が失敗した時） | K19-1 | バックアップ（`nightly_failed` だけ） |
+| `backup_stale` | K20-2 | バックアップ |
+| `flag_changed`（`code` にスイッチの名前、`count` に 0 か 1） | K20-1 | — |
+
+## 10. 版と互換
+
+- 版は Git のコミット。応答のヘッダー `X-Cytellect-Version` に入れる。画面は、自分の版と違う応答を続けて受けたら、読み直しを促す（描きかけの輪郭は残す）。
+- 1 つ前の版の画面と 1 つ前の版の台は、新しい API でも動く。窓口の応答から項目を消すのは、次の公開にする。
+- 配布済みの PC 版が使う住所 `api.cytellect.app`、依頼の形、90 日のログインは変えない。
+
+## 11. 置く場所と名前
+
+| もの | 名前 | 作る所 |
+|---|---|---|
+| API | Cloud Run のサービス `cytellect-api`（東京 `asia-northeast1`） | `infra/Dockerfile.python` の新しい段 `cloud-api` |
+| DB の移行 | Cloud Run のジョブ `cytellect-migrate` | 同じイメージ |
+| 夜間の処理 | Cloud Run のジョブ `cytellect-nightly` | 同じイメージ |
+| 定期処理 | Cloud Scheduler `cytellect-tick`（10 分ごと）、`cytellect-nightly`（毎日 3:00 JST） | — |
+| 画面と入口 | Workers `cytellect-app-staging` / `cytellect-app` | `services/app-worker` |
+| 公開サイト（段階 5） | Workers `cytellect-site` | `services/app-worker`（W27） |
+| AI の依頼の列（段階 5） | Cloud Tasks `cytellect-ai`（東京） | K18 |
+| 本物の DB での試験 | Cloud Run のジョブ `cytellect-check`（東京） | `infra/Dockerfile.python` の新しい段 `cloud-check`（W20-1。`cloud-api` に試験を足したもの。本番の API には使わない） |
+| 解析の台 | Modal のアプリ `cytellect-analysis`（環境 `staging` / `production`） | `infra/modal_analysis.py`、`infra/Dockerfile.python` の新しい段 `cloud-worker` |
+| 測定（段階 1 の最初だけ） | Modal のアプリ `cytellect-measure`（環境 `staging` だけ） | `infra/modal_measure.py`（M1-1） |
+| 保管先 | R2 のバケット（検証と本番で別） | — |
+| 中継サービス | 本番はいまの `cytellect-proposal`（住所は `api.cytellect.app` のまま）。検証は `cytellect-proposal-staging`（AI の上限は 0） | `services/proposal-worker` |
+| イメージ | `ghcr.io/<所有者>/cytellect-cloud-api`、`-check`（公開）、`-worker`（非公開。Fiji を含むため） | `infra/Dockerfile.python` |
+
+### 11.1 `cytellect cloud` のコマンド
+
+| コマンド | 作る作業 | すること |
+|---|---|---|
+| `migrate` | K2-2 | 移行を 1 回当てる。最新なら何もしない |
+| `check [--skip-workers]` | W20-1（K5-1、K12-3、K17-2 が足す） | その環境の設定で動くかを確かめる |
+| `nightly [--only <段>] [--accept <数>]` | K16-2（K19 が足す） | 夜間の処理。`--accept` は、掃除の上限を 1 回だけ超える時 |
+| `flag <名前> <true か false> --reason <文>` | K20-1 と、先に必要になった作業 | スイッチを変える |
+| `ledger --month <YYYY-MM>` | K6-2 | 台帳の合計 |
+| `limits show`、`limits set` | W07-1 | 研究室ごとの枠 |
+| `close-lab`、`purge-report` | W07-3 | 利用を終えた研究室の解析を消す、消した記録を出す |
+| `replay-deletions` | K16-1 | 消した記録を、戻した DB に当て直す |
+| `restore-database --dump <名前> / --prepared`、`restore-workspace`、`restore-files`、`verify` | K19-2 | 復元と、食い違いの確認 |
+| `billing draft`、`billing issue`、`billing paid` | W26 | 明細と請求書 |
