@@ -19,7 +19,7 @@ const START = Date.UTC(2027, 0, 5, 12), SECOND = 1000, MINUTE = 60 * SECOND;
 /** Sessions of two people. */
 const A = "a".repeat(43), B = "B-_9".repeat(10) + "xyz";
 const NAME = "__Host-cytellect-session";
-const written = (value: string) => `${NAME}=${value}; Max-Age=7776000; Path=/; Secure; HttpOnly; SameSite=Strict`;
+const written = (value: string) => `${NAME}=${value}; Max-Age=34560000; Path=/; Secure; HttpOnly; SameSite=Strict`;
 const REMOVED = `${NAME}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict`;
 const BUSY = { status: 503, body: { detail: "busy_try_again" } };
 
@@ -384,7 +384,7 @@ describe("a key that cannot be used", () => {
 });
 
 describe("the sign-in", () => {
-  it("writes, renews and removes the cookie by the relay's answer, and leaves it alone otherwise", async () => {
+  it("writes and removes the cookie by the relay's answer, and leaves it alone otherwise", async () => {
     type Row = [SignIn, { status: number; body: Record<string, unknown>; session?: string } | "no answer", string | null];
     const pending = { state: "pending_approval", email: "a@example.org" };
     const refusal = (status: number, detail: string, extra = {}) => ({ status, body: { detail, ...extra } });
@@ -406,7 +406,8 @@ describe("the sign-in", () => {
       ["verify", refusal(429, "account_rate_limited", { retry_after_seconds: 60 }), null],
       ["verify", refusal(503, "account_cloud_unavailable"), null],
       ["verify", "no answer", null],
-      ["me", { status: 200, body: { state: "allowed" } }, written(A)],
+      // It could arrive after the answer to a sign-in in another tab: it must not bring the previous session back.
+      ["me", { status: 200, body: { state: "allowed" } }, null],
       ["me", refusal(401, "session_required"), null],
       ["me", refusal(503, "account_cloud_unavailable"), null],
       ["me", "no answer", null],
@@ -696,7 +697,7 @@ describe("with the relay's own entrypoint", () => {
     const person = { state: "allowed", email: USER, role: "admin", lab: { id: LAB, name: "研究室 A" }, environment: "staging" };
     expect(verified).toEqual({ status: 200, body: person, cookie: written(value) });
     const me = await t.as(value, "/v1/auth/web/me");
-    expect([await read(me), me.headers.get("set-cookie")]).toEqual([{ status: 200, body: person }, written(value)]);
+    expect([await read(me), me.headers.get("set-cookie")]).toEqual([{ status: 200, body: person }, null]);
 
     expect((await t.as(value, "/v1/workspaces")).status).toBe(200);
     const [head, payload, signature] = t.sent[0].headers.get("x-cytellect-identity")!.split(".");

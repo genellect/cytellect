@@ -44,8 +44,11 @@ const session = (request: Request) => SESSION.exec(request.headers.get("cookie")
 const cookie = (value: string, seconds: number) => ({
   "set-cookie": `__Host-cytellect-session=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=Strict`,
 });
-/** For 90 days from now: the screens ask `me` when they open, so a session in use does not end. */
-const signedIn = (value: string) => cookie(value, 90 * 24 * 60 * 60);
+/**
+ * Written once, at the sign-in, for the 400 days that browsers allow at most. The relay ends the session 90 days after its last
+ * use. A renewal could arrive after the answer to a sign-in in another tab and put the previous session in place of the new one.
+ */
+const signedIn = (value: string) => cookie(value, 400 * 24 * 60 * 60);
 const signedOut = () => cookie("", 0);
 
 /** Identity statements by the whole value of the session cookie, each used until a minute before it ends. */
@@ -101,7 +104,7 @@ async function signIn(name: SignIn, request: Request, origin: string, relay: Rel
     if (status === 401) statements.forget(value);
     // A session that has ended keeps its cookie, which opens nothing: this answer could arrive after that of a sign-in in
     // another tab, and a removal would take the new cookie away.
-    return json(status, body, status === 200 ? signedIn(value) : {});
+    return json(status, body);
   }
   // Sent by a page of this address: what the API, too, asks of every request that changes something.
   if (request.headers.get("origin") !== origin || request.headers.get("x-cytellect-request") !== "1") {
@@ -125,7 +128,7 @@ async function signIn(name: SignIn, request: Request, origin: string, relay: Rel
   }
   // A right code brings no session to someone who has lost access since it was sent.
   const { status, body, session: created } = await relay.verify({ email: input.email, code: input.code }, client);
-  // Whoever was signed in here before is so no longer: an answer of `me` that is still under way would bring their cookie back.
+  // Whoever was signed in here before is so no longer. Their cookie is gone, so nobody could end that session later.
   if (created && value) ctx.waitUntil(end(relay, value).catch(() => undefined));
   return json(status, body, created ? signedIn(created) : {});
 }

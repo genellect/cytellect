@@ -134,7 +134,7 @@ enabled = false
 | 方法が `GET`、`HEAD`、`POST`、`PUT`、`PATCH`、`DELETE` のどれでもない | 405 `method_not_allowed`（`TRACE` は、受けた依頼をそのまま返させる方法で、入口が付けたトークンが見えるおそれがある） |
 
 - **API へ渡すヘッダー**は、`accept`、`content-type`、`content-length`、`origin`、`x-cytellect-request`、`if-none-match`、`range` だけ。Cookie も、外から来た `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Forwarded-*` も渡らない。入口は `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Request-Id`（依頼ごとの新しい UUID。K7 が応答と記録に使う）を付ける。台の窓口（`/v1/internal/worker/*`）だけは `authorization` も渡す（票が入っている）。ほかの道では渡さない。
-- **ログインの窓口**：`code`、`verify`、`logout` は、`Origin` がこの住所で `X-Cytellect-Request: 1` がある時だけ受ける（違えば 403 `origin_or_csrf_invalid`）。本文は 4,096 バイトまで（超えたら 413 `upload_body_limit`、JSON でなければ 422 `invalid_request_parameters`）。`verify` の答えに `session` がある時と、`me` が 200 の時に Cookie を書き（期限が延びる。`verify` は、研究室から外れた人に、`session` なしの 200 を返す）、`logout` で消す。`me` の 401 では消さない（別のタブのログインと行き違うと、新しい Cookie を消すため。終わったログイン状態の Cookie は、残っていても何も開けない）。`verify` が成功した時、そのブラウザーに前のログイン状態があれば、中継サービスの `logout` で終わらせる（答えを返した後に続ける。共用の PC で別の人が入った後に、遅れて届いた `me` の答えで、前の人の Cookie に戻らないように。終わらせられなくても、新しいログインは成功する）。中継サービスが答えない時は、Cookie を消さずに 503 `busy_try_again` を返す。中継サービスへ渡す IP アドレスは `cf-connecting-ip`。
+- **ログインの窓口**：`code`、`verify`、`logout` は、`Origin` がこの住所で `X-Cytellect-Request: 1` がある時だけ受ける（違えば 403 `origin_or_csrf_invalid`）。本文は 4,096 バイトまで（超えたら 413 `upload_body_limit`、JSON でなければ 422 `invalid_request_parameters`）。`verify` の答えに `session` がある時に Cookie を書き（`verify` は、研究室から外れた人に、`session` なしの 200 を返す）、`logout` で消す。`me` は Cookie に触らない（別のタブのログインと行き違うと、新しい Cookie を、前の人の値で上書きするか、消すため。Cookie の期限は、ブラウザーが許す最長の 400 日にし、使わなくなって 90 日で終わらせるのは中継サービス。終わったログイン状態の Cookie は、残っていても何も開けない）。`verify` が成功した時、そのブラウザーに前のログイン状態があれば、中継サービスの `logout` で終わらせる（答えを返した後に続ける。前の Cookie は上書きされ、後から終わらせる人がいなくなるため。終わらせられなくても、新しいログインは成功する）。中継サービスが答えない時は、Cookie を消さずに 503 `busy_try_again` を返す。中継サービスへ渡す IP アドレスは `cf-connecting-ip`。
 - **身元の書類**は、Cookie の値ごとにメモリーに置き、切れる 60 秒前まで使う。500 件を超えたら古いものから捨てる。`logout` と、`me` の 401 でも捨て、その時に取りに行っている分も残さない。Workers は入口を同時にいくつも動かすので、ほかの入口には最長 4 分残る。中継サービスの答えが `session_required` なら 401、それ以外の失敗は 503 `busy_try_again`。
 - **ID トークン**は、鍵で署名した JWT を `https://oauth2.googleapis.com/token` で 1 時間のトークンに替え、切れる 5 分前まで使う。同時に何件来ても、替えるのは 1 回にする。`API_ORIGIN` が `http://127.0.0.1:<番号>` か `http://localhost:<番号>` の時だけ、トークンを付けない（手元と CI の試験のため）。
 - **同時の依頼**：トークン、書類、`/v1/ready` の答えは、最初の依頼が取りに行き、ほかの依頼は一緒に待つ。画面を閉じて依頼が切れると、その依頼が始めた通信も消え、待っている依頼が終わらなくなる（手元の `workerd` で確かめた）。取りに行く処理は `waitUntil` に渡して続けさせ、待つのは 30 秒までにする。
@@ -548,7 +548,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 - アカウントの画面：見出し「アカウント」。項目は「メールアドレス」「研究室」「役割」（`owner` は代表、`admin` は管理、`member` はメンバー）。検証環境では「環境：検証」「使える画像：登録済みの公開画像」を足す。見出し「AI への送信」の下に、いまの `AI_SCOPE` と `DISCUSSION_SCOPE`、選択「代表的な視野の縮小画像も送信（チャンネルごと、512 px 以下）」（いまの設定と同じ保存先）。ボタン「ログアウト」。
 - ログインの後の行き先 `next` は、この住所の道だけを受ける（`/` で始まり、`//` と `/\` で始まらず、空白を含まない）。`/login` で始まる値と、ほかの値は `/` にする。
-- 画面を開くたびに `me` を 1 回読む。Cookie の期限が延びるのは、この応答だけのため。
+- 画面を開くたびに `me` を 1 回読む。ログイン状態の期限（最後に使ってから 90 日）は中継サービスが延ばし、Cookie は書き直さない。
 - 段が変わったら、欄か見出しへフォーカスを移す。欄は `autocomplete="email"` と `one-time-code`。失敗は `role="alert"`。
 - `scripts/cloud_stack.py` は、メールの代わりの受け口、`cloud` の API、`wrangler dev`（入口と中継サービス。中継サービスの D1 は手元のファイル）を動かし、`http://localhost:8970` を開けるようにする。鍵は起動のたびに作る。研究室 2 つと人 3 人を入れる。API は `Settings(…, runtime="cloud")` を直接作って動かす（K7 が必須にした値のうち、`https://` の住所と PostgreSQL は、手元では使わない）。DB は SQLite、保管先は K5-1 の `tests/fake_s3.py`（K5-1 がまだなら、保管先なしで作り、W14-2 で足す）。
 

@@ -312,7 +312,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 ### 7.2 Cookie
 
-`__Host-cytellect-session`。`Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=7776000`（90 日。使うたびに延ばす。PC 版のログインと同じ）。値は 32 バイトの乱数の base64url。D1 には SHA-256 だけを置く。
+`__Host-cytellect-session`。`Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000`（ブラウザーが許す最長の 400 日。ログインの時にだけ書き、延ばさない）。ログイン状態は、最後に使ってから 90 日で、中継サービスが終わらせる（PC 版のログインと同じ）。使い続けていても、400 日に 1 回はログインし直す。値は 32 バイトの乱数の base64url。D1 には SHA-256 だけを置く。
 
 ### 7.3 身元の書類
 
