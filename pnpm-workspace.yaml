@@ -7,8 +7,6 @@ allowBuilds:
   esbuild: false
   unrs-resolver: true
   workerd: false
-overrides:
-  'miniflare>undici': 7.29.1
 # Supply-chain cooldown: install only releases published at least 3 days (4320 minutes) ago.
 # A security fix that cannot wait is excepted by exact name@version under minimumReleaseAgeExclude
 # and listed with its advisory in scripts/dependency-cooldown-exceptions.json (CONTRIBUTING.md).
