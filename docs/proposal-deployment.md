@@ -8,14 +8,14 @@ required before enabling paid proposals. No OpenAI key is needed for this deploy
 ## Reproducible local preparation
 
 Node.js 24 and the repository's pinned pnpm are required. Wrangler **4.176.0** is a
-development dependency of `services/proposal-worker` (MIT OR Apache-2.0); the root
-lockfile records its CLI, bundler and runtime dependencies. Application/runtime
+development dependency of `services/proposal-worker` and `services/app-worker` (MIT OR
+Apache-2.0); update both pins together. The root lockfile records its CLI, bundler and runtime dependencies. Application/runtime
 dependencies have not been changed. Installer scripts for esbuild/workerd are
 disabled; supported-platform binaries come from locked optional packages. Do not
 install with `--no-optional`. The CLI is not bundled in the Windows application.
-Wrangler 4.176.0 itself depends on patched `sharp`, `undici` and `ws` releases, so
-no override is needed. `pnpm audit` for the full tree, development tools included,
-reported no known advisories on 2026-12-24; rerun it before relying on that result.
+Wrangler pins its own `sharp`, `undici` and `ws` releases, so fix their advisories by
+updating Wrangler before adding a pnpm override. Run `pnpm audit` for the current state
+of the full tree, development tools included; CI checks production dependencies only.
 Wrangler's npm archive declares its dual license but does not ship license text;
 the upstream [Workers SDK licenses](https://github.com/cloudflare/workers-sdk) apply.
 This CLI pin is build tooling, not authorization to redistribute its binaries
