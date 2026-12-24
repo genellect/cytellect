@@ -242,6 +242,62 @@ def test_a_report_in_use_for_a_moment_is_read_again(tmp_path, monkeypatch):
     assert store.one(revisions, id=revision["id"])["outcome"] == analysis_outcome(report_of(store, revision))
 
 
+def test_a_report_that_was_held_for_longer_is_looked_at_once_more_when_a_run_starts(tmp_path, monkeypatch):
+    """Otherwise a virus scanner that holds a file for two seconds would make an adopted result unusable for good."""
+    client, app, settings, wid, _, _, rid, nucleoli, _ = nuclei_and_requests(tmp_path, monkeypatch)
+    store, request, waits = app.state.store, RegionAnalysisRequest.model_validate(nucleoli), []
+    monkeypatch.setattr(outcomes.time, "sleep", waits.append)
+    reads = count_reads(monkeypatch, *[PermissionError("in use")] * 4)
+
+    def built_on_it():
+        with contextlib.suppress(HTTPException), store.transaction() as conn:
+            return bool(enqueue_region(store, settings, wid, request, conn=conn, activate=False)["revision_id"])
+        return False
+
+    ensure_outcomes(store, [wid], starting=[wid])
+    assert store.one(revisions, id=rid)["outcome"] == UNREADABLE and not built_on_it() and (len(reads), len(waits)) == (3, 2)
+    ensure_outcomes(store, [wid])  # A run under way does not ask again.
+    ensure_outcomes(store, [wid, "other"], starting=["other"])
+    assert len(reads) == 3
+    ensure_outcomes(store, [wid], starting=[wid])  # Still held: one look, without a wait.
+    assert store.one(revisions, id=rid)["outcome"] == UNREADABLE and (len(reads), len(waits)) == (4, 2)
+    ensure_outcomes(store, [wid], starting=[wid])
+    assert store.one(revisions, id=rid)["outcome"] == analysis_outcome(report_of(store, store.one(revisions, id=rid)))
+    assert built_on_it() and len(reads) == 5
+    ensure_outcomes(store, [wid], starting=[wid])
+    assert len(reads) == 5
+
+
+def test_only_the_first_pass_of_a_run_looks_again(tmp_path, monkeypatch):
+    client, app, settings, wid, _, path, body = setup(tmp_path)
+    store = app.state.store
+    client.post(path, headers=HEADERS, json=body).raise_for_status()
+    complete(app, settings)
+    earlier = store.one(revisions, workspace_id=wid)
+
+    def not_readable():
+        with store.transaction() as conn:
+            conn.execute(update(revisions).where(revisions.c.id == earlier["id"]).values(outcome=UNREADABLE))
+
+    def start(name, **changes):
+        run = client.post(path, headers=HEADERS, json={**body, "request_id": name, **changes})
+        assert run.status_code == 202, run.text
+        assert advance_workspace_runs(store, settings)
+        return client.get(f"{path}/{run.json()['id']}").json()["state"]
+
+    not_readable()
+    reads = count_reads(monkeypatch, PermissionError("in use"))
+    assert start("held") == "succeeded" and store.one(revisions, id=earlier["id"])["outcome"] == UNREADABLE
+    assert start("free") == "succeeded" and store.one(revisions, id=earlier["id"]) == earlier and len(reads) == 2
+    spec = {"channel_assignment_version": 1, "target": "cell", "settings": {"background": "automatic"},
+            "measurement": {"version": "1.2.0", "mode": "automatic_background"}}
+    saved = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={"version": 1, "spec": spec})
+    assert saved.status_code == 200, saved.text
+    assert start("another-policy", spec_version=2) == "running" and len(reads) == 2
+    not_readable()
+    assert not advance_workspace_runs(store, settings) and len(reads) == 2
+
+
 def test_the_workers_slots_read_a_report_once_between_them(tmp_path, monkeypatch):
     store, settings, view, _ = run_step_finished(tmp_path)
     reads, together = [], threading.Barrier(4)
@@ -264,7 +320,7 @@ def test_the_workers_slots_read_a_report_once_between_them(tmp_path, monkeypatch
 def test_a_step_that_finishes_while_the_run_advances_waits_for_the_next_pass(tmp_path, monkeypatch):
     store, settings, view, _ = run_step_finished(tmp_path)
     with monkeypatch.context() as patch:
-        patch.setattr(workspace_runs, "ensure_outcomes", lambda *_: None)
+        patch.setattr(workspace_runs, "ensure_outcomes", lambda *_, **__: None)
         assert not advance_workspace_runs(store, settings)
     assert view()["state"] == "running" and view()["steps"][0]["state"] == "queued"
     assert advance_workspace_runs(store, settings) and view()["state"] == "succeeded"
@@ -288,8 +344,8 @@ def test_a_run_that_starts_while_reports_are_read_waits_for_the_next_pass(tmp_pa
     other.post(other_path, headers=HEADERS, json=other_body).raise_for_status()
     started, ensure = [], workspace_runs.ensure_outcomes
 
-    def start_meanwhile(*args):
-        ensure(*args)
+    def start_meanwhile(*args, **options):
+        ensure(*args, **options)
         if not started:
             started.append(client.post(path, headers=HEADERS, json={**body, "request_id": "second", "spec_version": 2}))
 

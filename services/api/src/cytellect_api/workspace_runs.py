@@ -175,16 +175,16 @@ def advance_workspace_runs(store, settings):
     from .run_recipes import build_run_request
 
     with store.read() as conn:
-        waiting = {
-            row.id: row.workspace_id
-            for row in conn.execute(
-                select(workspace_analysis_runs.c.id, workspace_analysis_runs.c.workspace_id)
-                .where(workspace_analysis_runs.c.state.in_(["queued", "running"]))
-            )
-        }
-    if not waiting:
+        under_way = conn.execute(
+            select(workspace_analysis_runs.c.id, workspace_analysis_runs.c.workspace_id, workspace_analysis_runs.c.state)
+            .where(workspace_analysis_runs.c.state.in_(["queued", "running"]))
+        ).all()
+    if not under_way:
         return False
-    ensure_outcomes(store, set(waiting.values()))
+    waiting = {row.id for row in under_way}
+    # A run is "queued" for one pass only: its first.
+    ensure_outcomes(store, {row.workspace_id for row in under_way},
+                    starting={row.workspace_id for row in under_way if row.state == "queued"})
     progressed = False
     with store.transaction() as conn:
         active = (

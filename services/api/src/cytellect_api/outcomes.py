@@ -8,7 +8,7 @@ analysis (`Store.finish`). Exclusions are not copied: a report repeats its revis
 import threading
 import time
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 
 from .db import revisions
 from .storage import read_json
@@ -16,6 +16,7 @@ from .storage import read_json
 VERSION = 1
 # Waits before a report that another program holds for a moment (a virus scanner on Windows) is read again.
 READ_AGAIN_SECONDS = (0.2, 0.8)
+_UNREADABLE = revisions.c.outcome["unreadable"].as_boolean()
 _filling = threading.Lock()
 
 
@@ -49,29 +50,35 @@ def outcome_of(store, revision) -> dict | None:
     return _read(store, revision["result_dir"])
 
 
-def ensure_outcomes(store, workspace_ids) -> None:
+def ensure_outcomes(store, workspace_ids, starting=()) -> None:
     """Give the results of these workspaces that have no outcome theirs, before the write transaction that asks for it.
-    Each report is read once. One that cannot be read is recorded as unreadable, so that nothing waits for it."""
-    if not _missing(store, workspace_ids):
+    Each report is read once. One that cannot be read is recorded as unreadable, so that nothing waits for it, but not for
+    good: where a run is `starting`, it is looked at once more, since another program may have held it only for a while."""
+    if not _missing(store, workspace_ids, starting):
         return
     with _filling:  # One thread reads the reports; the worker's other slots then find nothing missing.
-        found = {rid: _read(store, result_dir) for rid, result_dir in _missing(store, workspace_ids)}
+        found = {}
+        for row in _missing(store, workspace_ids, starting):
+            outcome = _read(store, row.result_dir, READ_AGAIN_SECONDS if row.outcome is None else ())
+            if outcome != row.outcome:
+                found[row.id] = outcome
         if found:
             with store.transaction() as conn:
                 for rid, outcome in found.items():
-                    conn.execute(update(revisions).where(revisions.c.id == rid, revisions.c.outcome.is_(None))
-                                 .values(outcome=outcome))
+                    conn.execute(update(revisions).where(
+                        revisions.c.id == rid, or_(revisions.c.outcome.is_(None), _UNREADABLE)).values(outcome=outcome))
 
 
-def _missing(store, workspace_ids):
+def _missing(store, workspace_ids, starting):
+    again = and_(revisions.c.workspace_id.in_(list(starting)), _UNREADABLE)
     with store.read() as conn:
-        return conn.execute(select(revisions.c.id, revisions.c.result_dir).where(
+        return conn.execute(select(revisions.c.id, revisions.c.result_dir, revisions.c.outcome).where(
             revisions.c.workspace_id.in_(list(workspace_ids)), revisions.c.state == "succeeded",
-            revisions.c.outcome.is_(None))).all()
+            or_(revisions.c.outcome.is_(None), again))).all()
 
 
-def _read(store, result_dir) -> dict:
-    for wait in (*READ_AGAIN_SECONDS, None):
+def _read(store, result_dir, waits=READ_AGAIN_SECONDS) -> dict:
+    for wait in (*waits, None):
         try:
             return analysis_outcome(read_json(store.safe_path(result_dir, "measurements.json")))
         except FileNotFoundError:
