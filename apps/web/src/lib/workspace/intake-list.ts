@@ -85,11 +85,11 @@ export function createIntakeList(dependencies: IntakeDependencies) {
   const update = (id: string, patch: Partial<IntakeItem>) => publish(state.items.map(item => item.id === id ? {...item, ...patch} : item));
   /** `earlier` ends once the hash of the file before this one is known, `read` says that this one's is. */
   async function judge(item: IntakeItem, earlier: Promise<void>, read: () => void) {
-    const file = item.file!;let ome = false;
+    const file = item.file!;let ome = false, digest: string | undefined;
     try {
       const kind: IntakeKind = await tiffHasOmeMetadata(file) ? "ome" : await tiffInputMode(file);
       ome = kind === "ome";
-      const digest = hex(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+      digest = hex(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
       // Of two copies the earlier in the list is the original, whichever was read first.
       await earlier;
       const same = dependencies.known().get(digest) ?? state.items.find(other => other.id !== item.id && hashOf(other) === digest && other.state !== "同一内容" && other.selection <= item.selection)?.name;
@@ -103,7 +103,8 @@ export function createIntakeList(dependencies: IntakeDependencies) {
       // A refusal of this file names its reason; an unanswered judgement leaves the file to registration's own check.
       const code = typeof error === "object" && error && "code" in error && typeof (error as {code: unknown}).code === "string" ? (error as {code: string}).code : null;
       const status = typeof error === "object" && error && "status" in error ? (error as {status: number}).status : 0;
-      update(item.id, [403, 413, 415, 422].includes(status) && code ? {state: "読み取れない", code, ome} : {state: "追加待ち", ome});
+      // The hash stays: copies of this file, found while it was judged or chosen later, are still its copies.
+      update(item.id, {...([403, 413, 415, 422].includes(status) && code ? {state: "読み取れない", code} : {state: "追加待ち"}), ome, ...(digest ? {sha256: digest} : {})});
     } finally {hashes.delete(item.id);read();}
   }
   function pump() {

@@ -292,6 +292,21 @@ describe("intake list before adding (#284 W5)", () => {
     expect(states()).toEqual([["BBBC007-a9-C01.tif", "追加待ち", null], ["copy/BBBC007-a9-C01.tif", "同一内容", "BBBC007-a9-C01.tif"]]);
     expect(held.sent).toEqual(["BBBC007-a9-C01.tif", "BBBC007-a9-C02.tif"]);
   });
+  it.each([undefined, 4])("a file whose judgement fails stays the original of its copies (%s at once)", async concurrent => {
+    const inspect = vi.fn(async (value: File) => {await flush();if (value.name === "BBBC007-a9-C01.tif") throw new Error("not answered");return judge(value);});
+    const list = createIntakeList({inspect, concurrent, known: () => new Map(), storage: null});
+    list.add([file("BBBC007-a9-C01.tif", 1), file("copy/BBBC007-a9-C01.tif", 1), file("BBBC007-a9-C02.tif", 3)]);
+    await settling();await settling();
+    const states = () => list.getSnapshot().items.map(item => [item.name, item.state, item.sameAs]);
+    const original = ["BBBC007-a9-C01.tif", "追加待ち", null], copy = ["copy/BBBC007-a9-C01.tif", "同一内容", "BBBC007-a9-C01.tif"];
+    expect(states()).toEqual([original, copy, ["BBBC007-a9-C02.tif", "追加待ち", null]]);
+    // Another row removed, or a copy chosen later, does not make a second image of it.
+    list.remove(list.getSnapshot().items[2].id);
+    list.add([file("later/BBBC007-a9-C01.tif", 1)]);
+    await settling();await settling();
+    expect(states()).toEqual([original, copy, ["later/BBBC007-a9-C01.tif", "同一内容", "BBBC007-a9-C01.tif"]]);
+    expect(inspect).toHaveBeenCalledTimes(2);
+  });
   it("reads no more at once than one file of the largest size, and goes on after a file that cannot be read", async () => {
     const held = heldJudgement(), list = createIntakeList({inspect: held.inspect, concurrent: 4, known: () => new Map(), storage: null});
     const large = [1, 3, 5].map(byte => Object.defineProperty(file(`A0${byte}-dna.tif`, byte), "size", {value: 120 * 1024 * 1024}));
