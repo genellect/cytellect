@@ -139,7 +139,7 @@ JSON bodies; addresses are trimmed and lowercased. Errors are `{"error": "…"}`
 | `POST /v1/auth/code {email}` | `{"state":"code_sent","retry_after_seconds":60}` for an allowed address (code valid 10 minutes, stored only as a keyed hash); `{"state":"pending_approval","request_token":"…"}` otherwise (request recorded, no code sent; the token is random, stored only as a hash, valid 14 days and good only for the next route); `{"state":"revoked"}`. 429 `rate_limited` with `retry_after_seconds` (see [limits](#login-limits)). 503 `mail_unavailable` without a mail sender; 502 `mail_failed` if sending fails |
 | `POST /v1/auth/verify {email, code, device_name?}` | `{"device_token","email","expires_at"}`. 400 `code_invalid` with `attempts_left`, `code_expired` (also when no code is active) or `too_many_attempts` (the 5th wrong code voids it). 429 `rate_limited` while the address is locked. `device_name` is accepted but not stored |
 | `GET /v1/auth/status` (Bearer) | `{"state":"allowed","email","limits":{"gpu_seconds_month","proposal_usd_month"},"usage":{"gpu_seconds","proposal_usd"},"resets_at"}`. 401 `auth_required` (missing, unknown, expired or logged-out token); 403 `revoked` |
-| `POST /v1/auth/request {request_token}` | `{"state":"pending_approval"\|"allowed"\|"revoked"\|"none"}` for the request the token was issued for, so the PC can show that it was approved without a login. Unknown, malformed or expired tokens return `none`. The address never appears in a URL, and no other address's state can be read. Rate-limited per IP (/64) |
+| `POST /v1/auth/request {request_token}` | `{"state":"pending_approval"\|"allowed"\|"revoked"\|"none"}` for the request the token was issued for, so the PC can show that it was approved without a login. `none` for a request that was declined while the person has a lab or a Web request (the PC app then lets them ask again), and for unknown, malformed or expired tokens. The address never appears in a URL, and no other address's state can be read. Rate-limited per IP (/64) |
 | `POST /v1/auth/logout` (Bearer) | 204; the token is deleted |
 | `GET /v1/cellpose/health`, `POST /v1/cellpose/` and `POST /v1/cellpose/v1/cellpose` | GPU gateway: the Modal server's routes (`GET /health`, `POST /`, `POST /v1/cellpose`) under the `/v1/cellpose` prefix, so the PC can use `<base>/v1/cellpose` as its Cellpose service URL unchanged |
 | `POST /v1/proposals` | Unchanged request and response; also accepts login tokens (below) |
@@ -330,8 +330,8 @@ While Access is not configured, the owner opens `/admin`, enters `OWNER_EMAIL` a
 code sent there (a 12-hour session cookie; codes for other addresses are never sent).
 The page opens on **承認待ち**: who asked for the cloud features of the PC edition or for the
 Web app (in preparation), the earliest first, each with the button **承認** and nothing to
-type. **断る** declines that one request. Anyone can ask with any address, so whatever else the
-person has stays: their use of the PC edition, their lab, their other request. Only someone with
+type. **断る** declines that one request, which the link in its e-mail then cannot approve either. Anyone
+can ask with any address, so whatever else the person has stays: their use of the PC edition, their lab, their other request. Only someone with
 nothing else is refused for good, and **断った申請** lists them with **元に戻す**. The other views are **研究室** ([labs](#labs)); **PC 版**, with everyone who may use
 the cloud features there or once did (monthly usage, limits with blank = default,
 **利用を停止**, **利用を再開**, and a field that adds an address that never asked); and **費用**:
@@ -384,7 +384,7 @@ refused; the page then says when a lab in use has no representative who can sign
 
 | Status | `error` |
 |---|---|
-| 400 | `name_invalid` (allowed are 1 to 80 characters on one line, without `://`, `www.` or invisible characters; in mails, a sign after each dot keeps programs from making a link of the name), `email_invalid`, `limits_invalid`, `action_invalid` |
+| 400 | `name_invalid` (allowed are 1 to 80 characters on one line, one of them a letter or a digit, without `://`, `www.` or control and format characters; in mails, a sign after each dot keeps programs from making a link of the name), `email_invalid`, `limits_invalid`, `action_invalid` |
 | 404 | `lab_not_found`, `member_not_found` |
 | 409 | `already_in_lab` (a person is in one lab at a time, a closed one included), `last_owner` (nobody is taken out of a lab in use when that leaves it no representative whose access is not revoked), `lab_closed` (`add_member`), `user_revoked`, `name_taken` (`create` with `same`) |
 

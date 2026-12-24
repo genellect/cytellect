@@ -752,12 +752,13 @@ async function adminLabs(ctx: CloudContext) {
 }
 
 /**
- * 1 to 80 characters, counted as the database does, on one line. The name comes from anyone who asks for access and goes into
- * mails and onto the owner's page: nothing invisible, which could also reorder the text around it, and no web address.
+ * 1 to 80 characters, counted as the database does, on one line, with a letter or a digit that can be seen. The name comes from
+ * anyone who asks for access and goes into mails and onto the owner's page: no control or format characters, which could reorder
+ * the text around it, and no web address.
  */
 export function labName(value: unknown): string | null {
   const name = typeof value === "string" ? value.trim() : "", { length } = [...name];
-  return length >= 1 && length <= 80 && !/[\p{Cc}\p{Cf}\u2028\u2029]|:\/\/|www\./iu.test(name) ? name : null;
+  return length <= 80 && /[\p{L}\p{N}]/u.test(plainName(name)) && !/[\p{Cc}\p{Cf}\u2028\u2029]|:\/\/|www\./iu.test(name) ? name : null;
 }
 
 /** The name in a mail. A mail program makes a link of "example.com"; the invisible sign after each dot keeps it a name. */
@@ -831,9 +832,11 @@ async function approvePage(request: Request, url: URL, ctx: CloudContext, cfg: A
   const ask = (status: number, text: string, shown: Record<string, string>, ...buttons: MessageButton[]) =>
     messagePage(status, "利用の承認", text, { action: "/v1/admin/approve", about: email, fields: { t: value!, ...shown }, buttons });
   if (!link.web) {
+    const user = await ctx.auth.user(email);
+    if (user?.state !== "pending" || user.requested_at === null) return done();
     if (!form) return ask(200, "PC 版で、細胞の検出（GPU）と解析の提案（AI）を使えるようになります。承認すると、本人にメールで知らせます。", {}, { label: "承認", main: true });
     if (!(await use())) return invalid();
-    return await ctx.auth.allow(email, ctx.now, true) === "pending" ? approved(await notifyAllowed(ctx, email)) : done();
+    return await ctx.auth.allowRequest(email, ctx.now) ? approved(await notifyAllowed(ctx, email)) : done();
   }
   const person = (await webRequests(ctx, await ctx.auth.listLabs(month(ctx.now)))).find((item) => item.email === email);
   if (!person) return done();

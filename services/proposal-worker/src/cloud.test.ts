@@ -979,7 +979,8 @@ describe("labs on the admin page", () => {
       expect(page.html).toContain(`${PI}</h2><p>&lt;b&gt;研究室&lt;/b&gt; A（新しく登録）<br>`);
       // Following the link (for example by a mail scanner) does not approve.
       expect(await t.stored()).toBe(before);
-      const [done, again] = await Promise.all([press(page.html), press(page.html)]);
+      // Two presses at once: either of them may be the first.
+      const [done, again] = (await Promise.all([press(page.html), press(page.html)])).sort((a, b) => a.status - b.status);
       expect([done.status, done.html.includes("承認しました"), done.html.includes("本人にメールで知らせました。"), again.status >= 400]).toEqual([200, true, true, true]);
       expect((await t.list()).labs.map((lab) => [lab.name, lab.members.map((member) => [member.email, member.role])])).toEqual([["<b>研究室</b> A", [[PI, "owner"]]]]);
       expect(t.mailer.to(PI).map((mail) => mail.subject)).toEqual(["Cytellect を利用できるようになりました"]);
@@ -1050,6 +1051,20 @@ describe("labs on the admin page", () => {
       const declined = await open(t.mailer.link());
       await t.auth.decline(STUDENT, "web", t.time.now);
       expect([(await open(t.mailer.link())).status, (await press(declined.html)).status, (await t.list()).labs.length]).toEqual([409, 409, 1]);
+      // The PC edition's request of a member was declined: the link and the page that is still open bring nothing back.
+      await t.auth.decline(PI, "pc", t.time.now);
+      const member = "member@example.org";
+      await t.create("研究室 E", member);
+      const waits = await t.requestAccess(member), pcLink = t.mailer.link(), pcPage = await open(pcLink);
+      expect([buttons(pcPage.html), await t.auth.decline(member, "pc", t.time.now)]).toEqual([['<button class="main">承認'], "pending"]);
+      for (const answer of [await open(pcLink), await press(pcPage.html)]) expect([answer.status, answer.html.includes("処理済みの申請です"), buttons(answer.html)]).toEqual([409, true, null]);
+      expect([t.mailer.to(member).filter((mail) => mail.subject.includes("利用できる")).length, await t.rows("SELECT state, approved_at FROM users WHERE email = ?", member)])
+        .toEqual([1, [{ state: "pending", approved_at: null }]]);
+      // The PC that asked is told, so that the person can ask again, which is a new question to the owner.
+      expect(await t.requestState(waits)).toBe("none");
+      t.time.now += 61_000;
+      const asked = await t.requestAccess(member);
+      expect([await t.requestState(asked), (await press((await open(t.mailer.link())).html)).status, await t.requestState(asked)]).toEqual(["pending_approval", 200, "allowed"]);
       await t.ask("late@example.org", "研究室 D");
       const old = await open(t.mailer.link());
       t.time.now += 7 * 86_400_000;
@@ -1163,13 +1178,13 @@ describe("labs on the admin page", () => {
   it("accepts a name of 1 to 80 characters on one line, and keeps markup as text", async () => {
     const t = await labSetup(), lab = await t.create("研究室 A", PI);
     const refused = { status: 400, body: { error: "name_invalid" } }, before = await t.stored();
-    for (const name of ["", " \t\u3000 ", "あ".repeat(81), "一行目\n二行目", "a\u0000b", "a\u2028b", "a\u202eb", "研究\u200b室", "\u200b", "https://attacker.example", 42, null, undefined, ["研究室"]]) {
+    for (const name of ["", " \t\u3000 ", "あ".repeat(81), "一行目\n二行目", "a\u0000b", "a\u2028b", "a\u202eb", "研究\u200b室", "\u200b", "\u3164", "\u2800 \ufe0f", "https://attacker.example", 42, null, undefined, ["研究室"]]) {
       expect(await t.change({ action: "rename", lab, name })).toEqual(refused);
       expect(await t.change({ action: "create", name, email: STUDENT })).toEqual(refused);
     }
     expect(await t.stored()).toBe(before);
     // Counted as the database counts: a character outside the basic plane is one.
-    for (const name of ["𠮷".repeat(80), "<img src=x onerror=alert(1)>", "\"'; DROP TABLE labs; --"]) {
+    for (const name of ["𠮷".repeat(80), "<img src=x onerror=alert(1)>", "\"'; DROP TABLE labs; --", "渡邉\u{e0100}研", "3"]) {
       expect(await t.change({ action: "rename", lab, name: ` ${name} ` })).toEqual({ status: 200, body: { lab } });
       expect((await t.list()).labs.map((item) => item.name)).toEqual([name]);
     }
@@ -1575,6 +1590,18 @@ describe("labs on the admin page", () => {
       await press(card(USER), "承認");
       expect(says()).toBe("ログインの期限が切れました。ページを開き直してください。");
       expect(await t.rows("SELECT state FROM users WHERE email = ?", USER)).toEqual([{ state: "pending" }]);
+    });
+
+    it("says that the owner is logged out only when it is so", async () => {
+      const t = await labSetup(), { $, network, says } = await openOwnerPage(t), sessions = () => t.rows("SELECT COUNT(*) AS n FROM admin_sessions");
+      network.down = true;
+      $("logout").act();
+      await soon(() => expect([says(), $("dashboard").hidden]).toEqual(["サーバーに接続できません。通信の状態を確認してください。", false]));
+      expect(await sessions()).toEqual([{ n: 1 }]);
+      network.down = false;
+      $("logout").act();
+      await soon(() => expect([says(), $("dashboard").hidden, $("login").hidden]).toEqual(["ログアウトしました。", true, false]));
+      expect(await sessions()).toEqual([{ n: 0 }]);
     });
   });
 });

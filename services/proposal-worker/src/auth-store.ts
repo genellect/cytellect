@@ -73,6 +73,8 @@ export interface ProposalLedger {
 
 /** Binds the address. */
 const USER_ID = "(SELECT id FROM users WHERE email = ?)";
+/** An open request for the PC edition, on a row of `users`. */
+const PC_REQUEST = "state = 'pending' AND requested_at IS NOT NULL";
 const inNoLab = (user: string) => `NOT EXISTS (SELECT 1 FROM lab_members m WHERE m.user_id = ${user} AND m.removed_at IS NULL)`;
 const MEMBER_COLUMNS = "u.id AS user_id, u.email, m.role, l.id AS lab_id, l.name AS lab_name";
 /** Who among `users u` may use the Web service: a current member of an active lab who is not revoked. */
@@ -108,7 +110,7 @@ export class D1AuthStore {
     const [open, more, clear] = request === "web"
       ? [`web_requested_lab IS NOT NULL AND state <> 'revoked' AND ${inNoLab("users.id")}`, "(state = 'allowed' OR requested_at IS NOT NULL)",
         "web_requested_at = NULL, web_requested_lab = NULL, web_notified_at = NULL"]
-      : ["requested_at IS NOT NULL AND state = 'pending'", `(web_requested_lab IS NOT NULL OR NOT ${inNoLab("users.id")})`, "requested_at = NULL, notified_at = NULL"];
+      : [PC_REQUEST, `(web_requested_lab IS NOT NULL OR NOT ${inNoLab("users.id")})`, "requested_at = NULL, notified_at = NULL"];
     const row = await this.db.prepare(`UPDATE users SET ${clear} WHERE email = ? AND ${open} AND ${more} RETURNING state`).bind(email).first<{ state: UserState }>()
       ?? await this.db.prepare(`UPDATE users SET state = 'revoked', revoked_at = ? WHERE email = ? AND ${open} AND NOT ${more} RETURNING state`)
         .bind(now, email).first<{ state: UserState }>();
@@ -125,15 +127,19 @@ export class D1AuthStore {
   }
 
   /** Pre-registers or approves. Returns the previous state (null when new). */
-  async allow(email: string, now: number, onlyIfPending = false): Promise<UserState | null | false> {
+  async allow(email: string, now: number): Promise<UserState | null> {
     const previous = await this.user(email);
-    if (onlyIfPending && previous?.state !== "pending") return false;
     await this.db.prepare(
       "INSERT INTO users (email, state, created_at, approved_at) VALUES (?, 'allowed', ?, ?) "
-      + "ON CONFLICT (email) DO UPDATE SET state = 'allowed', approved_at = excluded.approved_at, revoked_at = NULL"
-      + (onlyIfPending ? " WHERE state = 'pending'" : ""),
+      + "ON CONFLICT (email) DO UPDATE SET state = 'allowed', approved_at = excluded.approved_at, revoked_at = NULL",
     ).bind(email, now, now).run();
     return previous?.state ?? null;
+  }
+
+  /** Approves an open request for the PC edition; false when there is none (any more). */
+  async allowRequest(email: string, now: number) {
+    const result = await this.db.prepare(`UPDATE users SET state = 'allowed', approved_at = ? WHERE email = ? AND ${PC_REQUEST}`).bind(now, email).run();
+    return result.meta.changes === 1;
   }
 
   /**
@@ -411,9 +417,11 @@ export class D1AuthStore {
   }
 
   /** State of the request the token was issued for, or null when unknown or expired. */
+  /** What became of the request that the token was issued for. Without a state it was declined: nobody will answer it. */
   async requestTokenState(hash: string, now: number) {
     return this.db.prepare(
-      "SELECT t.email, u.state FROM request_tokens t LEFT JOIN users u ON u.email = t.email WHERE t.hash = ? AND t.expires_at > ?",
+      `SELECT t.email, CASE WHEN u.state <> 'pending' OR ${PC_REQUEST} THEN u.state END AS state `
+      + "FROM request_tokens t LEFT JOIN users u ON u.email = t.email WHERE t.hash = ? AND t.expires_at > ?",
     ).bind(hash, now).first<{ email: string; state: UserState | null }>();
   }
 

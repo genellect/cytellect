@@ -28,11 +28,11 @@ nav a:hover{color:var(--ink)}nav a[aria-current]{border-color:var(--act);color:v
 .facts{display:grid;grid-template-columns:max-content 1fr;align-items:baseline;gap:4px 16px;margin:12px 0 0}.facts dt{color:var(--soft)}.facts dd{margin:0;overflow-wrap:anywhere}.facts button{margin:-10px 0}
 .actions{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
 .done{display:flex;gap:12px;margin-bottom:16px;padding:16px 24px;border-radius:6px;background:var(--good-tint);color:var(--good);font-weight:600;overflow-wrap:anywhere}
-button{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 20px;border:1px solid var(--field);border-radius:6px;background:var(--sheet);color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:8px 20px;overflow-wrap:anywhere;border:1px solid var(--field);border-radius:6px;background:var(--sheet);color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
 button:hover{border-color:var(--ink)}button:disabled{opacity:.5;cursor:default}
 button.main{min-width:168px;border-color:var(--act);background:var(--act);color:var(--on-act)}button.main:hover{border-color:var(--act-over);background:var(--act-over)}
 button.stop{border-color:var(--stop);background:var(--stop);color:var(--on-stop)}
-button.text{min-height:44px;padding:0 10px;border-color:transparent;background:none;color:var(--act);text-decoration:underline;text-underline-offset:3px}
+button.text{min-height:44px;padding:6px 10px;border-color:transparent;background:none;color:var(--act);text-decoration:underline;text-underline-offset:3px}
 .careful{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.careful p{flex-basis:100%}
 .careful.open{flex-basis:100%;padding:16px;border-radius:6px;background:var(--stop-tint)}
 label{display:block;font-weight:600}.hint{margin-top:4px;color:var(--soft);font-size:15px}.pair{display:flex;gap:12px;margin-top:4px}.pair>button{flex:none}.pair input,.pair select{flex:1;min-width:0;margin-top:0}
@@ -350,7 +350,9 @@ $("add-pc").addEventListener("submit", (event) => {
 });
 $("logout").addEventListener("click", async () => {
   if (ACCESS) { location.href = "/cdn-cgi/access/logout"; return; }
-  await api("/v1/admin/session/logout", {}); data = null; await load(); say("ログアウトしました。");
+  const result = await api("/v1/admin/session/logout", {});
+  if (result.status !== 204) { say(explain(result), true); return; }
+  data = null; await load(); say("ログアウトしました。");
 });
 addEventListener("hashchange", () => show(true));
 load().then((problem) => say(problem, true));`;
