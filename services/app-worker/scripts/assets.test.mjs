@@ -30,7 +30,7 @@ const kept = (text, until) => ({ until, sha256: createHash("sha256").update(text
 const own = (text) => kept(text, null);
 const listed = (files) => new Response(JSON.stringify({ files }));
 
-let root, out, dist, site, asked;
+let root, out, dist, site, asked, waited;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "cytellect-assets-"));
   out = join(root, "out");
@@ -59,9 +59,9 @@ function exported(parts, more = {}) {
   write(out, { ...SCREENS, ...below(parts), ...more });
 }
 
-/** The live address. `instead` has other answers by path: a response, or an error to throw. */
+/** The live address. `instead` makes other answers by path: a response, an error to throw, or nothing for the usual answer. */
 const live = (instead = {}) => async (address, { redirect, signal } = {}) => {
-  const path = address.slice(LIVE.length + 1), answer = instead[path], file = join(site, path);
+  const path = address.slice(LIVE.length + 1), answer = instead[path]?.(), file = join(site, path);
   expect(address).toBe(`${LIVE}/${path}`);
   expect(signal).toBeInstanceOf(AbortSignal);
   asked.push(path);
@@ -72,7 +72,9 @@ const live = (instead = {}) => async (address, { redirect, signal } = {}) => {
 };
 function make(options = {}) {
   asked = [];
-  return makeAssets({ out, dist, objectOrigin: OBJECTS, live: LIVE, today: "2027-02-01", get: live(), ...options });
+  waited = [];
+  const pause = async (time) => { waited.push(time); };
+  return makeAssets({ out, dist, objectOrigin: OBJECTS, live: LIVE, today: "2027-02-01", get: live(), pause, ...options });
 }
 /** Makes the folder for a version with these parts, and places it. */
 async function release(today, parts) {
@@ -96,6 +98,7 @@ describe("the parts of earlier versions", () => {
     expect(await release("2027-01-01", { ...shared, "chunks/a.js": "a", "1111/_buildManifest.js": "1" })).toEqual({
       files: 9, kept: 0, first: true, list: { ...both, "chunks/a.js": own("a"), "1111/_buildManifest.js": own("1") },
     });
+    expect(asked).toEqual([LIST]);
 
     // The first version has run for a month.
     const first = { "chunks/a.js": kept("a", "2027-02-15"), "1111/_buildManifest.js": kept("1", "2027-02-15") };
@@ -138,7 +141,7 @@ describe("the parts of earlier versions", () => {
   it("bring nothing into the new list but their day and hash", async () => {
     await release("2027-01-01", { "a.js": "a" });
     exported({ "b.js": "b" });
-    await make({ get: live({ [LIST]: listed({ "a.js": { ...kept("a", "2027-02-03"), more: "?" } }) }) });
+    await make({ get: live({ [LIST]: () => listed({ "a.js": { ...kept("a", "2027-02-03"), more: "?" } }) }) });
     expect(JSON.parse(read(dist)[LIST])).toEqual({ files: { "b.js": own("b"), "a.js": kept("a", "2027-02-03") } });
   });
 });
@@ -159,18 +162,20 @@ describe("a release that cannot tell which parts are in use", () => {
     ["UND_ERR_SOCKET", () => new Response(new ReadableStream({ pull: (body) => body.error(failure({ code: "UND_ERR_SOCKET" })) }))],
     ["unreachable", () => failure()],
   ])("stops when the list does not come: %s", async (state, answer) => {
-    await stops(`previous_list_unavailable_${state}`, { get: live({ [LIST]: answer() }) });
+    await stops(`previous_list_unavailable_${state}`, { get: live({ [LIST]: answer }) });
+    expect(asked).toEqual([LIST, LIST, LIST]);
+    expect(waited).toEqual([1_000, 4_000]);
   });
 
   it.each(["", "<html>", "null", "{}", '{"files":1}', '{"files":{}}'])("stops when the answer is no list: %j", async (text) => {
-    await stops("previous_list_invalid", { get: live({ [LIST]: new Response(text) }) });
+    await stops("previous_list_invalid", { get: live({ [LIST]: () => new Response(text) }) });
   });
 
   it.each([
     null, {}, { until: null }, { sha256 }, { until: null, sha256: sha256.slice(1) }, { until: null, sha256: `${sha256}0` },
     { until: "", sha256 }, { until: "2027-02", sha256 }, { until: "2027-02-15T00:00:00Z", sha256 },
   ])("stops when one entry is not right: %j", async (entry) => {
-    await stops("previous_list_invalid", { get: live({ [LIST]: listed({ "a.js": part, "b.js": entry }) }) });
+    await stops("previous_list_invalid", { get: live({ [LIST]: () => listed({ "a.js": part, "b.js": entry }) }) });
   });
 
   it.each([
@@ -178,15 +183,33 @@ describe("a release that cannot tell which parts are in use", () => {
     "//other.example.com/a.js", "https://other.example.com/a.js", "%2e%2e/a.js", "chunks%2fa.js", "..\\a.js", "chunks\\a.js",
     "a.js?x=1", "a.js#x", "a:b.js", "a b.js", "a.js\n", "é.js",
   ])("takes no name but a plain one: %j", async (name) => {
-    await stops("previous_list_invalid", { get: live({ [LIST]: listed({ [name]: part }) }) });
+    await stops("previous_list_invalid", { get: live({ [LIST]: () => listed({ [name]: part }) }) });
     expect(asked).toEqual([LIST]);
   });
 
   it("stops when a part does not come, or is not the one in the list", async () => {
     const answers = (answer) => ({ get: live({ [`${PARTS}/a.js`]: answer }) });
-    await stops("previous_file_unavailable_404_a.js", answers(new Response("a", { status: 404 })));
-    await stops("previous_file_unavailable_unreachable_a.js", answers(failure()));
-    await stops("previous_file_changed_a.js", answers(new Response("b")));
+    await stops("previous_file_unavailable_404_a.js", answers(() => new Response("a", { status: 404 })));
+    await stops("previous_file_unavailable_unreachable_a.js", answers(() => failure()));
+    await stops("previous_file_changed_a.js", answers(() => new Response("b")));
+  });
+
+  it("asks up to three times before it stops, for the list and for a part", async () => {
+    // Another answer at the first and the second try, and the usual one from then on.
+    const late = (...answers) => () => answers.shift()?.();
+    const list = late(() => failure({ code: "ECONNRESET" }), () => new Response("", { status: 503 }));
+    // For a moment after a release, a place can still have the version before it.
+    const missing = late(() => new Response("", { status: 404 }), () => new Response("", { status: 404 }));
+    expect(await make({ get: live({ [LIST]: list, [`${PARTS}/a.js`]: missing }) })).toMatchObject({ kept: 1, first: false });
+    expect(asked).toEqual([LIST, LIST, LIST, `${PARTS}/a.js`, `${PARTS}/a.js`, `${PARTS}/a.js`]);
+    expect(waited).toEqual([1_000, 4_000, 1_000, 4_000]);
+    expect(read(dist)).toMatchObject(below({ "a.js": "a", "b.js": "b" }));
+  });
+
+  it("takes nothing over when it is told so, and asks for nothing", async () => {
+    expect(await make({ live: "none" })).toEqual({ files: 6, kept: 0, first: true });
+    expect(asked).toEqual([]);
+    expect(read(dist)).toEqual({ ...read(out), [LIST]: JSON.stringify({ files: { "b.js": own("b") } }), _headers: HEADERS });
   });
 });
 
@@ -209,9 +232,22 @@ describe("the folder", () => {
   });
 
   it("is not removed when it holds something else", async () => {
-    write(dist, { "package.json": "{}" });
+    for (const folder of [dist, `${dist}.partial`]) write(folder, { "package.json": "{}" });
     await expect(make()).rejects.toThrow(new Error("dist_is_another_folder"));
-    expect(read(dist)).toEqual({ "package.json": "{}" });
+    for (const folder of [dist, `${dist}.partial`]) expect(read(folder)).toEqual({ "package.json": "{}" });
+  });
+
+  it.each(["out", "out/", ".", "out/dist"])("is neither the export, nor above or in it: %s", async (folder) => {
+    exported({ "a.js": "a" });
+    write(root, { "index.html": "" });
+    const before = read(root);
+    await expect(make({ dist: join(root, folder) })).rejects.toThrow(new Error("dist_is_another_folder"));
+    expect(read(root)).toEqual(before);
+  });
+
+  it("can stand beside an export whose name begins the same", async () => {
+    exported({ "a.js": "a" });
+    expect(await make({ dist: `${out}-dist` })).toMatchObject({ files: 6 });
   });
 
   it("is not made from an export that was cut off", async () => {
@@ -255,12 +291,11 @@ describe("the folder", () => {
 });
 
 describe("the command", () => {
-  /** Runs it with a stand-in for fetch: what it does with the address. */
-  function run(fetch) {
-    write(root, { "fetch.mjs": `globalThis.fetch = async (address) => { ${fetch} };` });
+  /** Runs it with a stand-in for fetch, which is told what it does with the address, and for the waits, which take no time. */
+  function run(fetch, args = ["--out", out, "--dist", dist, "--object-origin", OBJECTS, "--live", LIVE]) {
+    write(root, { "fetch.mjs": `globalThis.setTimeout = setImmediate; globalThis.fetch = async (address) => { ${fetch} };` });
     const { status, stdout, stderr } = spawnSync(process.execPath, [
-      "--import", join(root, "fetch.mjs"), fileURLToPath(new URL("./assets.mjs", import.meta.url)),
-      "--out", out, "--dist", dist, "--object-origin", OBJECTS, "--live", LIVE,
+      "--import", join(root, "fetch.mjs"), fileURLToPath(new URL("./assets.mjs", import.meta.url)), ...args,
     ], { encoding: "utf8" });
     return { status, stdout, stderr };
   }
@@ -276,5 +311,16 @@ describe("the command", () => {
     expect(run('throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND", message: `getaddrinfo ENOTFOUND ${address}` } });'))
       .toEqual({ status: 1, stdout: "", stderr: "previous_list_unavailable_ENOTFOUND\n" });
     expect(existsSync(dist)).toBe(false);
+  });
+
+  it.each([
+    ["without a name for a value", () => ["--out", out, "--dist", dist, "--object-origin", OBJECTS, LIVE]],
+    ["with an option that there is not", () => ["--out", out, "--dist", dist, `--alive=${LIVE}`]],
+    ["without a value", () => ["--out", out, "--dist", dist, "--object-origin", OBJECTS, "--live"]],
+    ["without a folder", () => ["--out", out, "--object-origin", OBJECTS, "--live", LIVE]],
+  ])("does nothing %s, and names no address then either", (_, args) => {
+    write(dist, { "index.html": "an earlier run" });
+    expect(run("throw new Error(address);", args())).toEqual({ status: 1, stdout: "", stderr: "arguments_invalid\n" });
+    expect(read(dist)).toEqual({ "index.html": "an earlier run" });
   });
 });

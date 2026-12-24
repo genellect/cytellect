@@ -543,9 +543,13 @@ The command prints neither, but pnpm prints the command line. A release whose lo
   They are fetched from the live version, whose `/_next/static/kept.json` lists every file with its SHA-256 and, for those
   of earlier versions, the last day. The command writes this list anew for the next release.
 
-It prints how many files the folder has. `"first":true` means that the live address has no such list (a 404): nothing has
-been released there yet. Any other failure stops the command, so that a release never drops a file in use unnoticed.
-`dist` exists only when it is complete. A run that stops leaves none, and removes that of an earlier run.
+It prints how many files the folder has. `"first":true` means that nothing of an earlier version is in it: the live address
+has no such list (a 404), so nothing has been released there yet. The command asks for each file up to three times. Any
+other failure stops it, so that a release never drops a file in use unnoticed. When the live version cannot be read, or is
+not to be trusted, `--live none` takes nothing over from it. A page that is open then has to be loaded again.
+
+`dist` exists only when it is complete. A run that stops leaves none, and removes that of an earlier run. Only the last two
+reasons in this table stop it before it touches anything.
 
 | Message | Reason |
 |---|---|
@@ -554,7 +558,8 @@ been released there yet. Any other failure stops the command, so that a release 
 | `file_too_large_<name>`, `too_many_files_<number>` | Over Cloudflare's limits for one version of a Worker: 25 MiB a file, 20,000 files |
 | `export_unfinished`, `part_name_unsupported_<name>` | `out/` is not the result of a finished build, or has a file name that the next release would refuse in the list |
 | `object_origin_invalid`, `live_address_invalid` | An address is not `https://` and a host |
-| `dist_is_another_folder` | `dist` holds something other than screens (no `index.html`). It is left as it is |
+| `dist_is_another_folder` | `dist` holds something other than screens (no `index.html`), or is the export itself, a folder in it or one above it |
+| `arguments_invalid` | An option is missing, has no value or does not exist |
 
 Screens of the Web service link to each other with a plain `<a>`, not `next/link`. A page that stays open while a new
 version is placed then loads the next screen whole, and needs files of its own version only for what it shows.

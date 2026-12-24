@@ -192,7 +192,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 
 **変えるもの**
 - `.github/workflows/cloud-staging.yml`（新規）：選ぶ、組み立てる、置く、失敗したら戻す。
-- `.github/workflows/cloud-place.yml`（新規。ほかの workflow から呼ぶ）：1 つの環境に 1 つの版を置く手順。向き（`back`）を受け取り、戻す時も同じ手順を使う。
+- `.github/workflows/cloud-place.yml`（新規。ほかの workflow から呼ぶ）：1 つの環境に 1 つの版を置く手順。向き（`back`）を受け取り、戻す時も同じ手順を使う。手動の実行の入力 `live`（空か `none`）は、`CLOUD_LIVE` として `front` に渡す。
 - `scripts/cloud_place.sh`（新規）：手順の中身。GitHub が使えない時に、手でも動かせる。部分は次だけ：`fetch`（成果物を取り、形と digest を確かめる。取ってあれば取りに行かない）、`database`、`api`、`containers`、`relay`、`front-settings`（入口の設定のファイルを書くだけ）、`front`、`check`、`api-kept`、`back`（`front`、`containers`、`api-kept`、ジョブの設定）。API の版にはラベル `commit` を付ける。`api-kept` は、`commit` が同じで、名前に `-off-` を含まない、最も新しい版を選ぶ（鍵の交換と、全部を止める操作は、同じコミットの版を増やすため）。
 - `scripts/cloud_release.py`：`decide`、`serving`、`artifact` を足す。
 - `scripts/ci_changes.py`：`scripts/cloud_*` を `python`（`scripts/*` より前）、`infra/cloud/*` を `python`（`infra/*` より前）にする。`services/app-worker/*` は W03-1 が足す。
@@ -226,7 +226,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | 2 | `api` | 新しい版を通信なしで置き、動いたら全部の通信を向ける | 戻す |
 | 3 | `containers` | `modal deploy --env <環境> --tag <コミット> infra/modal_analysis.py`。イメージの digest（`CYTELLECT_WORKER_IMAGE`）と、台の数の上限（`CYTELLECT_CPU_CONTAINERS`、`CYTELLECT_GPU_CONTAINERS`。API と同じ値）を渡す。続けて `cloud check`（台の関数があるかまで） | 戻す |
 | 4 | `relay` | 検証環境だけ。ログインの記録の移行を先に当て、中継サービスを置く | 前の版の入口でも動くので、そのまま残す |
-| 5 | `front` | `front` で設定を書き出し、W03-2 の `assets` で画面のファイルをそろえる。通信 0% で置き、版を指定するヘッダー（`Cloudflare-Workers-Version-Overrides`。Worker の名前と版の番号）で `cloud_check.py page` を通し、100% にする | 通信は前の版のまま |
+| 5 | `front` | `front` で設定を書き出し、W03-2 の `assets` で画面のファイルをそろえる。通信 0% で置き、版を指定するヘッダー（`Cloudflare-Workers-Version-Overrides`。Worker の名前と版の番号）で `cloud_check.py page` を通し、100% にする。版を指定しなくても新しい版が答えるまで待つ（次の確認と、次の公開の `assets` が、前の版を見ないため）。`CLOUD_LIVE=none` があれば、前の版の部品を引き継がない（`--live none`） | 通信は前の版のまま |
 | 6 | 確認 | `cloud_check.py closed` と、変数 `CHECK_LEVEL` の確認 | 戻す |
 
 - まだない部品は飛ばす。解析の台（`infra/modal_analysis.py`、段 `cloud-worker`）は、K12-3 が入った時から組み立てて置く。
@@ -345,7 +345,7 @@ Cloud Run と Workers が自動で残す記録。
 
 **変えるもの**
 - `.github/workflows/cloud-production.yml`（新規）：版を選び、`cloud-place.yml` を `production` で呼ぶ。最後に、W23 の仕事 `labs` を動かす。
-- `.github/workflows/cloud-return.yml`（新規、手動だけ）：環境とコミットを受け取り、`cloud-place.yml` を `back: true` で呼ぶ。その環境の公開と同じ `concurrency` の列に入り、`cancel-in-progress: true` にする。動いている公開を止めてから戻すため。
+- `.github/workflows/cloud-return.yml`（新規、手動だけ）：環境とコミット、入力 `live`（W20-2）を受け取り、`cloud-place.yml` を `back: true` で呼ぶ。その環境の公開と同じ `concurrency` の列に入り、`cancel-in-progress: true` にする。動いている公開を止めてから戻すため。
 - `scripts/cloud_release.py`：`failures`（失敗の割合）と `migrations`（列を消す移行の確認）を足す。
 - `scripts/cloud_place.sh`：`database` の前に `migrations` を、最後の確認（`closed`、`cpu`）の後に `failures` を呼ぶ。
 - `tests/previous_version.py`（新規）と、それを動かす CI の段（K2-2 のジョブ `postgres-tests` の、1 つ目の分割の中）。

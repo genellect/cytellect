@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -14,6 +14,8 @@ import { parseArgs } from "node:util";
 const PARTS = "_next/static", LIST = `${PARTS}/kept.json`;
 /** For how long a part stays after the release that no longer uses it. */
 const DAYS = 14;
+/** The waits before the second and the third try. A release asks for up to hundreds of parts: one lost connection does not stop it. */
+const WAITS = [1_000, 4_000];
 /** Cloudflare's limits for one version of a Worker: the size of a file, and the number of files. */
 const MAX_BYTES = 25 * 1024 * 1024, MAX_FILES = 20_000;
 
@@ -44,7 +46,7 @@ const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const filesIn = (folder) => readdirSync(folder, { recursive: true }).filter((name) => statSync(join(folder, name)).isFile());
 
 /** What an address answers: a status, or the reason why there is no answer. A redirect is not followed to another site. */
-async function load(address, get) {
+async function ask(address, get) {
   try {
     const answer = await get(address, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
     return { state: answer.status, bytes: Buffer.from(await answer.arrayBuffer()) };
@@ -53,9 +55,20 @@ async function load(address, get) {
   }
 }
 
+/** The same, asked again while it is none of the `expected` states. */
+async function load(address, expected, { get, pause }) {
+  let answer = await ask(address, get);
+  for (const wait of WAITS) {
+    if (expected.includes(answer.state)) break;
+    await pause(wait);
+    answer = await ask(address, get);
+  }
+  return answer;
+}
+
 /** The list of the live version, null before the first release. A release that cannot read it stops: it would drop parts in use. */
-async function listed(live, get) {
-  const { state, bytes } = await load(`${live}/${LIST}`, get);
+async function listed(live, network) {
+  const { state, bytes } = await load(`${live}/${LIST}`, [200, 404], network);
   if (state === 404) return null;
   if (state !== 200) throw new Error(`previous_list_unavailable_${state}`);
   let parts = [];
@@ -64,18 +77,25 @@ async function listed(live, get) {
   return parts;
 }
 
-/** Makes `dist` of the export `out`. `today` is a day in UTC; `get` asks the live version. */
-export async function makeAssets({ out, dist, objectOrigin, live, today = new Date().toISOString().slice(0, 10), get = fetch }) {
+/**
+ * Makes `dist` of the export `out`. `live` is the address of the live version, or "none" to take nothing over from it, when it
+ * cannot be read or trusted. `today` is a day in UTC.
+ */
+export async function makeAssets({
+  out, dist, objectOrigin, live, today = new Date().toISOString().slice(0, 10),
+  get = fetch, pause = (time) => new Promise((done) => { setTimeout(done, time); }),
+}) {
+  const source = resolve(out), whole = resolve(dist), unfinished = `${whole}.partial`;
+  if ((source + sep).startsWith(whole + sep) || (whole + sep).startsWith(source + sep)
+    || (existsSync(whole) && !existsSync(join(whole, "index.html")))) throw new Error("dist_is_another_folder");
   // What is in `dist` can be released, so at every moment it is whole or not there. That of an earlier run goes first.
-  const whole = resolve(dist), unfinished = `${whole}.partial`;
   rmSync(unfinished, { recursive: true, force: true });
   if (existsSync(whole)) {
-    if (!existsSync(join(whole, "index.html"))) throw new Error("dist_is_another_folder");
     renameSync(whole, unfinished);
     rmSync(unfinished, { recursive: true });
   }
   if (!ADDRESS.test(objectOrigin)) throw new Error("object_origin_invalid");
-  if (!ADDRESS.test(live)) throw new Error("live_address_invalid");
+  if (live !== "none" && !ADDRESS.test(live)) throw new Error("live_address_invalid");
   // The build writes this file last.
   if (!existsSync(join(out, "version.json"))) throw new Error("export_unfinished");
 
@@ -87,7 +107,7 @@ export async function makeAssets({ out, dist, objectOrigin, live, today = new Da
     own.set(name, { until: null, sha256: digest(readFileSync(join(unfinished, PARTS, name))) });
   }
 
-  const before = await listed(live, get);
+  const network = { get, pause }, before = live === "none" ? null : await listed(live, network);
   const last = new Date(Date.parse(today) + DAYS * 86_400_000).toISOString().slice(0, 10);
   const kept = [];
   for (const [name, part] of before ?? []) {
@@ -95,7 +115,7 @@ export async function makeAssets({ out, dist, objectOrigin, live, today = new Da
     if (!own.has(name) && until >= today) kept.push([name, { until, sha256: part.sha256 }]);
   }
   const keep = async ([name, { sha256 }]) => {
-    const { state, bytes } = await load(`${live}/${PARTS}/${name}`, get), file = join(unfinished, PARTS, name);
+    const { state, bytes } = await load(`${live}/${PARTS}/${name}`, [200], network), file = join(unfinished, PARTS, name);
     if (state !== 200) throw new Error(`previous_file_unavailable_${state}_${name}`);
     if (digest(bytes) !== sha256) throw new Error(`previous_file_changed_${name}`);
     mkdirSync(dirname(file), { recursive: true });
@@ -113,11 +133,19 @@ export async function makeAssets({ out, dist, objectOrigin, live, today = new Da
   return { files: files.length, kept: kept.length, first: !before };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+/** What the command is given. The message of `parseArgs` would repeat an argument, which can be an address. */
+function given() {
   const text = { type: "string" };
   try {
     const { values } = parseArgs({ options: { out: text, dist: text, "object-origin": text, live: text } });
-    console.log(JSON.stringify({ assets: await makeAssets({ ...values, objectOrigin: values["object-origin"] }) }));
+    if (values.out && values.dist) return { ...values, objectOrigin: values["object-origin"] };
+  } catch { /* An option that there is not, or one without its value. */ }
+  throw new Error("arguments_invalid");
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  try {
+    console.log(JSON.stringify({ assets: await makeAssets(given()) }));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
