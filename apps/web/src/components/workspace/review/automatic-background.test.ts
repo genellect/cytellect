@@ -24,8 +24,10 @@ describe("the automatic background beside corrected values", () => {
     expect(automaticBackgrounds({metric: "mean_corrected", channel})).toBeNull();
   });
   it("reads the stain of a distribution from its request", () => {
-    expect(automaticBackgrounds({metric: "mean_corrected", spec: {selection: {channel_id: "rna"}}, source_fields: [source("a", null, 113), source("b", null, 900), source("c", null, null)],
-      field_summary: [{field_id: "a", status: "selected"}, {field_id: "b", status: "no_selected_values"}, {field_id: "c", status: "no_selected_values"}]}))
+    expect(automaticBackgrounds({metric: "mean_corrected", spec: {selection: {channel_id: "rna"}}, source_fields: [source("a", null, 113), source("b", null, 900), source("c", null, null), source("d", null, null), source("e", null, null)],
+      field_summary: [{field_id: "a", status: "selected"}, {field_id: "b", status: "no_selected_values", excluded: 3, missing_metric_selected: 0},
+        // c: selected regions without a value; d: every region excluded, with no estimate either; e: no region found.
+        {field_id: "c", status: "no_selected_values", excluded: 0, missing_metric_selected: 4}, {field_id: "d", status: "no_selected_values", excluded: 5, missing_metric_selected: 0}, {field_id: "e", status: "no_regions", excluded: 0, missing_metric_selected: 0}]}))
       .toMatchObject({channel: "rna", groups: [{fields: 2, low: 113, high: 113, missing: 1}]});
   });
   it("leaves out the fields whose values are not in the comparison", () => {
