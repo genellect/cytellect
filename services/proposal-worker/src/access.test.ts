@@ -319,6 +319,18 @@ describe("admin routes under Access", () => {
     expect(await t.auth.user(USER)).toBeNull();
   });
 
+  it("covers the lab routes like the user routes", async () => {
+    const t = await setup(), create = { action: "create", name: "研究室 A", email: USER };
+    const ask = async (options: { token?: string; origin?: string } = {}) =>
+      [(await t.send("GET", "/v1/admin/labs", options)).status, (await t.send("POST", "/v1/admin/labs", { ...options, body: create })).status];
+    expect(await ask()).toEqual([401, 401]);
+    expect(await ask({ token: await t.ownerToken({ email: USER }) })).toEqual([401, 401]);
+    expect(await ask({ token: await t.ownerToken(), origin: WORKERS_DEV })).toEqual([404, 404]);
+    expect(await t.db.prepare("SELECT COUNT(*) AS n FROM labs").first()).toEqual({ n: 0 });
+    expect(await ask({ token: await t.ownerToken() })).toEqual([200, 200]);
+    expect(await t.db.prepare("SELECT COUNT(*) AS n FROM labs").first()).toEqual({ n: 1 });
+  });
+
   it("requires the owner's token, besides ADMIN_TOKEN, for the legacy invitation route", async () => {
     const t = await setup();
     const invite = (headers: Record<string, string>, method = "POST") =>

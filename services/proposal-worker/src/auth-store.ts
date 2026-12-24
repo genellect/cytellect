@@ -20,6 +20,7 @@ export interface UserRecord {
   notified_at: number | null;
   approved_at: number | null;
   revoked_at: number | null;
+  web_requested_at: number | null;
 }
 
 export interface CodeRecord { code_hash: string; sent_at: number; expires_at: number; attempts: number }
@@ -35,6 +36,20 @@ export interface DeviceRecord {
 }
 
 export type LabRole = "owner" | "admin" | "member";
+export const LAB_ROLES: readonly LabRole[] = ["owner", "admin", "member"];
+
+export interface LabRecord { id: string; name: string; state: "active" | "closed" }
+
+/** A lab as the owner's admin page lists it. */
+export interface LabListing extends LabRecord {
+  created_at: number;
+  /** The lab's own monthly limit; null means that the default applies. */
+  limit_usd: number | null;
+  /** The month's settled cost plus outstanding holds, as for a user. */
+  usage_usd: number;
+  requests: number;
+  members: { email: string; role: LabRole; joined_at: number }[];
+}
 
 /** Someone who may use the Web service, with their current lab. */
 export interface LabMember { user_id: string; email: string; role: LabRole; lab_id: string; lab_name: string }
@@ -56,6 +71,9 @@ export interface ProposalLedger {
   legacy_devices: { device: string; created_at: number; spent_usd: number; held_usd: number; requests: number }[];
 }
 
+/** Binds the address. */
+const USER_ID = "(SELECT id FROM users WHERE email = ?)";
+const inNoLab = (user: string) => `NOT EXISTS (SELECT 1 FROM lab_members m WHERE m.user_id = ${user} AND m.removed_at IS NULL)`;
 const MEMBER_COLUMNS = "u.id AS user_id, u.email, m.role, l.id AS lab_id, l.name AS lab_name";
 /** Who among `users u` may use the Web service: a current member of an active lab who is not revoked. */
 const MAY_USE_WEB = "JOIN lab_members m ON m.user_id = u.id AND m.removed_at IS NULL "
@@ -119,7 +137,8 @@ export class D1AuthStore {
       "SELECT u.*, COALESCE(g.gpu_seconds, 0) AS gpu_seconds, COALESCE(g.proposal_usd, 0) + "
       + "COALESCE((SELECT SUM(amount_usd) FROM reservations r WHERE r.user_email = u.email AND r.month = ?), 0) AS proposal_usd "
       + "FROM users u LEFT JOIN user_usage g ON g.email = u.email AND g.month = ? "
-      + "ORDER BY CASE u.state WHEN 'pending' THEN 0 WHEN 'allowed' THEN 1 ELSE 2 END, u.email",
+      // Whoever waits for an approval first; a pending row without a request belongs to the Web app only and comes last.
+      + "ORDER BY CASE WHEN u.state = 'pending' AND u.requested_at IS NULL THEN 3 WHEN u.state = 'pending' THEN 0 WHEN u.state = 'allowed' THEN 1 ELSE 2 END, u.email",
     ).bind(month, month).all<UserListing>();
     return rows.results;
   }
@@ -225,6 +244,107 @@ export class D1AuthStore {
 
   async removeWebSession(hash: string) {
     await this.db.prepare("DELETE FROM web_sessions WHERE hash = ?").bind(hash).run();
+  }
+
+  lab(id: string) {
+    return this.db.prepare("SELECT id, name, state FROM labs WHERE id = ?").bind(id).first<LabRecord>();
+  }
+
+  /** Every lab, active ones first, with the month's AI use and its current members, owners first. */
+  async listLabs(month: string): Promise<LabListing[]> {
+    const labs = await this.db.prepare(
+      "SELECT l.id, l.name, l.state, l.created_at, l.proposal_usd_month AS limit_usd, COALESCE(g.requests, 0) AS requests, "
+      + "COALESCE(g.proposal_usd, 0) + COALESCE((SELECT SUM(amount_usd) FROM reservations r WHERE r.lab_id = l.id AND r.month = ?), 0) AS usage_usd "
+      + "FROM labs l LEFT JOIN lab_ai_usage g ON g.lab_id = l.id AND g.month = ? ORDER BY l.state, l.name, l.created_at",
+    ).bind(month, month).all<Omit<LabListing, "members">>();
+    const members = await this.db.prepare(
+      "SELECT m.lab_id, u.email, m.role, m.joined_at FROM lab_members m JOIN users u ON u.id = m.user_id WHERE m.removed_at IS NULL "
+      + "ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.email",
+    ).all<LabListing["members"][number] & { lab_id: string }>();
+    return labs.results.map((lab) => ({
+      ...lab, members: members.results.filter((item) => item.lab_id === lab.id).map(({ email, role, joined_at }) => ({ email, role, joined_at })),
+    }));
+  }
+
+  /** Who asked for the Web service and is in no lab, the earliest request first. A revoked person has had their answer. */
+  async listWaiting() {
+    const rows = await this.db.prepare(
+      `SELECT u.email, u.web_requested_at FROM users u WHERE u.web_requested_at IS NOT NULL AND u.state <> 'revoked' AND ${inNoLab("u.id")} `
+      + "ORDER BY u.web_requested_at, u.email",
+    ).all<{ email: string; web_requested_at: number }>();
+    return rows.results;
+  }
+
+  /**
+   * Puts the person in a lab, in a new one when its name is given; someone who left this lab gets the same row back. The
+   * user's row (when there is none), the new lab and the membership are written together or not at all. False when the
+   * person is in a lab already: the unique indexes of lab_members decide that, also between requests that arrive together.
+   */
+  async joinLab(lab: string, email: string, role: LabRole, now: number, newLabName?: string) {
+    const statements = [
+      this.db.prepare("INSERT INTO users (email, state, created_at) VALUES (?, 'pending', ?) ON CONFLICT (email) DO NOTHING").bind(email, now),
+      ...(newLabName === undefined ? [] : [this.db.prepare("INSERT INTO labs (id, name, created_at) VALUES (?, ?, ?)").bind(lab, newLabName, now)]),
+      // leaveLab has ended them, except one from a sign-in that was under way at that moment.
+      this.endSessions(email),
+      this.db.prepare(
+        `INSERT INTO lab_members (lab_id, user_id, role, joined_at) VALUES (?, ${USER_ID}, ?, ?) `
+        + "ON CONFLICT (lab_id, user_id) DO UPDATE SET role = excluded.role, joined_at = excluded.joined_at, removed_at = NULL WHERE removed_at IS NOT NULL",
+      ).bind(lab, email, role, now),
+    ];
+    try {
+      return (await this.db.batch(statements)).at(-1)!.meta.changes === 1;
+    } catch (error) {
+      // Only selects the answer; the batch has failed and left nothing.
+      if (await this.db.prepare(`SELECT 1 FROM lab_members WHERE user_id = ${USER_ID} AND removed_at IS NULL`).bind(email).first()) return false;
+      throw error;
+    }
+  }
+
+  /**
+   * Takes the person out of the lab. In the same transaction their browser sessions end and their request for the Web service
+   * is closed: coming back takes a new sign-in, and asking again is a new request, of which the owner is told. An active lab
+   * keeps an owner whose access is not revoked. A closed one lets its last owner go, who could join no other lab otherwise.
+   */
+  async leaveLab(lab: string, email: string, now: number): Promise<"ok" | "last_owner" | "member_not_found"> {
+    const [left] = await this.db.batch([
+      this.db.prepare(
+        `UPDATE lab_members SET removed_at = ? WHERE lab_id = ? AND user_id = ${USER_ID} AND removed_at IS NULL AND (role <> 'owner' `
+        + "OR EXISTS (SELECT 1 FROM labs l WHERE l.id = lab_members.lab_id AND l.state = 'closed') "
+        + "OR EXISTS (SELECT 1 FROM lab_members o JOIN users u ON u.id = o.user_id WHERE o.lab_id = lab_members.lab_id "
+        + "AND o.user_id <> lab_members.user_id AND o.role = 'owner' AND o.removed_at IS NULL AND u.state <> 'revoked'))",
+      ).bind(now, lab, email),
+      this.endSessions(email),
+      this.db.prepare(
+        "UPDATE users SET web_requested_at = NULL, web_notified_at = NULL WHERE email = ? "
+        + "AND id IN (SELECT user_id FROM lab_members WHERE lab_id = ? AND removed_at = ?)",
+      ).bind(email, lab, now),
+    ]);
+    if (left.meta.changes === 1) return "ok";
+    // Only selects the reason; the statement above decided.
+    return await this.db.prepare(`SELECT 1 FROM lab_members WHERE lab_id = ? AND user_id = ${USER_ID} AND removed_at IS NULL`)
+      .bind(lab, email).first() ? "last_owner" : "member_not_found";
+  }
+
+  /** Ends the browser sessions of a person who is in no lab. */
+  private endSessions(email: string) {
+    return this.db.prepare(`DELETE FROM web_sessions WHERE user_id = ${USER_ID} AND ${inNoLab("web_sessions.user_id")}`).bind(email);
+  }
+
+  async renameLab(id: string, name: string) {
+    await this.db.prepare("UPDATE labs SET name = ? WHERE id = ?").bind(name, id).run();
+  }
+
+  async setLabLimit(id: string, proposalUsd: number | null) {
+    await this.db.prepare("UPDATE labs SET proposal_usd_month = ? WHERE id = ?").bind(proposalUsd, id).run();
+  }
+
+  /** Closing a closed lab again keeps the time of the first closing. */
+  async closeLab(id: string, now: number) {
+    await this.db.prepare("UPDATE labs SET state = 'closed', closed_at = COALESCE(closed_at, ?) WHERE id = ?").bind(now, id).run();
+  }
+
+  async reopenLab(id: string) {
+    await this.db.prepare("UPDATE labs SET state = 'active', closed_at = NULL WHERE id = ?").bind(id).run();
   }
 
   async addAdminSession(hash: string, email: string, expiresAt: number) {

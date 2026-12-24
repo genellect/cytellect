@@ -60,7 +60,7 @@ Cytellect is provided as the Windows release (Microsoft Store and EXE) and as th
 | Cloudflare | Running the relay service, recording account information and usage, authenticating the admin page | Requests in transit (not stored), account information and usage records |
 | Modal | GPU inference for cell detection | The image plane to detect, nuclear labels and detection parameters (only while processed) |
 | Anthropic, OpenAI | Generating analysis proposals and discussion drafts | The data transmitted to the AI as listed in [5.1 Information transmitted from the PC](#51-information-transmitted-from-the-pc) |
-| Resend | Delivering sign-in codes by e-mail | The e-mail address and the sign-in code |
+| Resend | Delivering sign-in codes and mail about access approval | The e-mail address and the sign-in code; for the Web application in preparation, also the name of the lab |
 | GitHub | Source code hosting, CI and distribution of the EXE release | None |
 | Microsoft Store | Distribution and updates of the Windows release | None |
 | Vercel | Serving the public site | None |

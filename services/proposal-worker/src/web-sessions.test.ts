@@ -61,7 +61,7 @@ async function setup(changes: Partial<Env> = {}) {
   const run = (sql: string, ...values: unknown[]) => db.prepare(sql).bind(...values).run();
   const rows = async (sql: string, ...values: unknown[]) => (await db.prepare(sql).bind(...values).all()).results;
   const mailedCode = (to: string) => /\d{6}/.exec(mails.filter((mail) => mail.to === to).at(-1)?.text ?? "")?.[0] ?? "";
-  /** What the owner does by hand until the admin page can: put the person in a lab. */
+  /** The person in a lab, without what the admin page does besides. */
   const join = async (email: string, role = "member", lab = LAB) => {
     await run("INSERT INTO users (email, state, created_at) VALUES (?, 'pending', ?) ON CONFLICT (email) DO NOTHING", email, START);
     await run("INSERT OR IGNORE INTO labs (id, name, created_at) VALUES (?, ?, ?)", lab, LAB_NAMES[lab], START);
@@ -160,6 +160,21 @@ describe("a request to use the Web service", () => {
 });
 
 describe("signing in", () => {
+  it("works for a person who asked after one action of the owner on the admin page, and stops after another", async () => {
+    const t = await setup({ WEB_APP_ORIGIN: "https://app.example.test" }), admin = "a".repeat(43);
+    await t.run("INSERT INTO admin_sessions (hash, email, expires_at) VALUES (?, ?, ?)", await sha256(admin), OWNER, START + DAY);
+    const act = (body: unknown) => t.pc("POST", "/v1/admin/labs", body, { origin: ORIGIN, cookie: `__Host-cytellect_admin=${admin}` });
+    expect((await t.code(STRANGER)).body.state).toBe("pending_approval");
+    const { status, body } = await act({ action: "create", name: "研究室 A", email: STRANGER });
+    expect([status, body]).toEqual([200, { lab: expect.any(String), notified: true }]);
+    expect(t.mails.at(-1)).toMatchObject({ to: STRANGER, text: expect.stringContaining("\nhttps://app.example.test\n") });
+    const session = await t.signIn(STRANGER);
+    expect((await t.web.me(session)).body).toEqual({ state: "allowed", email: STRANGER, role: "owner", lab: { id: body!.lab, name: "研究室 A" }, environment: "staging" });
+    expect(await t.web.identity(session)).toMatchObject({ statement: expect.any(String) });
+    await act({ action: "close", lab: body!.lab });
+    expect([(await t.web.me(session)).status, await t.web.identity(session)]).toEqual([401, { detail: "session_required" }]);
+  });
+
   it("exchanges a member's code once for a session, of which only the hash is stored", async () => {
     const t = await setup();
     await t.join(USER, "owner");

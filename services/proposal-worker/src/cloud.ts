@@ -1,16 +1,16 @@
 /**
  * Cloud access for installations: e-mail login codes, owner approval, user-bound
- * device tokens, the owner's admin page (behind Cloudflare Access when configured, see
- * access.ts) and the GPU (Cellpose on Modal) gateway.
+ * device tokens, the owner's admin page with the labs of the Web app (behind Cloudflare
+ * Access when configured, see access.ts) and the GPU (Cellpose on Modal) gateway.
  *
- * Nothing but e-mail addresses, hashes of codes and tokens, request/approval
- * timestamps and usage counters is stored. Request and response bodies of the
+ * Nothing but e-mail addresses, hashes of codes and tokens, lab names and roles,
+ * request/approval timestamps and usage counters is stored. Request and response bodies of the
  * GPU gateway are streamed through unchanged and never read, stored or logged.
  * Login codes are never logged.
  */
 import { accessConfig, accessEmail, type AccessConfig, type AccessEnv } from "./access";
 import { adminPage, messagePage } from "./admin-page";
-import { D1AuthStore, type CodePurpose, type UserRecord, type UserState } from "./auth-store";
+import { D1AuthStore, LAB_ROLES, type CodePurpose, type LabRole, type UserRecord, type UserState } from "./auth-store";
 import { base64url, bearer, boundedText, equal, fromBase64url, hmac, json, month, nextMonth, readObject, sha256, token } from "./http";
 import type { Mailer } from "./mail";
 
@@ -20,6 +20,8 @@ export interface CloudEnv extends AccessEnv {
    * this origin, so one access policy in front of it covers every way in, and approval
    * links point to it. Other origins (such as workers.dev) get 404 for those paths. */
   ADMIN_ORIGIN?: string;
+  /** Address of the Web app ("https://app.example.org"), told to a person who was put in a lab. */
+  WEB_APP_ORIGIN?: string;
   ADMIN_SIGNING_KEY?: string;
   RESEND_API_KEY?: string;
   MAIL_FROM?: string;
@@ -291,9 +293,9 @@ async function readApprovalToken(cfg: AuthConfig, value: unknown, now: number) {
   return { email, hash: await sha256(value) };
 }
 
-/** The configured admin origin; undefined when unset, null when set but malformed. */
-export function adminOrigin(env: CloudEnv): string | null | undefined {
-  const value = env.ADMIN_ORIGIN?.trim();
+/** A configured origin; undefined when unset, null when set but malformed. */
+function httpsOrigin(setting: string | undefined): string | null | undefined {
+  const value = setting?.trim();
   if (!value) return undefined;
   try {
     const url = new URL(value);
@@ -302,6 +304,8 @@ export function adminOrigin(env: CloudEnv): string | null | undefined {
     return null;
   }
 }
+
+export const adminOrigin = (env: CloudEnv) => httpsOrigin(env.ADMIN_ORIGIN);
 
 /**
  * Refuses every admin path (the admin page, /v1/admin/* and the legacy invitation
@@ -362,6 +366,20 @@ async function notifyAllowed(ctx: CloudContext, email: string) {
       subject: "Cytellect のクラウド機能が利用できるようになりました",
       text: "Cytellect のクラウド機能（GPU 推論と解析提案）が利用できるようになりました。\n\n"
         + "作業画面の「クラウド機能を有効にする」から、このメールアドレスでログインしてください。\n",
+    });
+    return true;
+  } catch { return false; }
+}
+
+/** Tells a person that they can sign in to the Web app. Without the app's address nothing is sent. */
+async function notifyLabMember(ctx: CloudContext, email: string, lab: string) {
+  const origin = httpsOrigin(ctx.env.WEB_APP_ORIGIN);
+  if (!ctx.mailer || !origin) return false;
+  try {
+    await ctx.mailer.send({
+      to: email,
+      subject: "Cytellect を利用できるようになりました",
+      text: `研究室「${lab}」に登録されました。\n\n次のページで、このメールアドレスを使ってログインしてください。\n${origin}\n`,
     });
     return true;
   } catch { return false; }
@@ -635,6 +653,8 @@ async function adminUsers(ctx: CloudContext, cfg: AuthConfig) {
     users: users.map((user) => ({
       email: user.email, state: user.email === cfg.owner ? "allowed" : user.state,
       requested_at: iso(user.requested_at), approved_at: iso(user.approved_at), revoked_at: iso(user.revoked_at),
+      // Undefined on a database without migration 0006: this list must not depend on it.
+      web_requested_at: iso(user.web_requested_at ?? null),
       limits: { ...userLimits(ctx.env, user), custom: user.gpu_seconds_month !== null || user.proposal_usd_month !== null },
       usage: { gpu_seconds: user.gpu_seconds, proposal_usd: user.proposal_usd },
     })),
@@ -687,6 +707,67 @@ async function adminChange(request: Request, ctx: CloudContext, cfg: AuthConfig)
   return fail(400, "action_invalid");
 }
 
+async function adminLabs(ctx: CloudContext) {
+  const period = month(ctx.now);
+  const labs = await ctx.auth.listLabs(period), waiting = await ctx.auth.listWaiting();
+  return json(200, {
+    month: period,
+    labs: labs.map((lab) => ({
+      ...lab, created_at: iso(lab.created_at), members: lab.members.map((member) => ({ ...member, joined_at: iso(member.joined_at) })),
+    })),
+    waiting: waiting.map((person) => ({ email: person.email, requested_at: iso(person.web_requested_at) })),
+  });
+}
+
+/** 1 to 80 characters, counted as the database does, on one line: the name also goes into a mail. */
+function labName(value: unknown): string | null {
+  const name = typeof value === "string" ? value.trim() : "", { length } = [...name];
+  return length >= 1 && length <= 80 && !/[\p{Cc}\u2028\u2029]/u.test(name) ? name : null;
+}
+
+/** Puts the person in the lab, which `isNew` creates, and tells them. */
+async function putInLab(ctx: CloudContext, cfg: AuthConfig, lab: { id: string; name: string }, email: string, role: LabRole, isNew = false) {
+  if ((await currentUser(ctx, cfg, email))?.state === "revoked") return fail(409, "user_revoked");
+  if (!(await ctx.auth.joinLab(lab.id, email, role, ctx.now, isNew ? lab.name : undefined))) return fail(409, "already_in_lab");
+  return json(200, { lab: lab.id, notified: await notifyLabMember(ctx, email, lab.name) });
+}
+
+async function adminLabChange(request: Request, ctx: CloudContext, cfg: AuthConfig) {
+  const body = await readObject(request, AUTH.bodyBytes) ?? {};
+  const { action } = body, name = labName(body.name), email = normalizeEmail(body.email);
+  if (action === "create") {
+    if (!name) return fail(400, "name_invalid");
+    if (!email) return fail(400, "email_invalid");
+    return putInLab(ctx, cfg, { id: crypto.randomUUID(), name }, email, "owner", true);
+  }
+  const lab = typeof body.lab === "string" ? await ctx.auth.lab(body.lab) : null;
+  if (!lab) return fail(404, "lab_not_found");
+  if (action === "add_member") {
+    const role = LAB_ROLES.find((item) => item === body.role);
+    if (!email) return fail(400, "email_invalid");
+    if (!role) return fail(400, "role_invalid");
+    // Nobody can sign in to it: the mail would not be true, and the person could join no other lab.
+    if (lab.state === "closed") return fail(409, "lab_closed");
+    return putInLab(ctx, cfg, lab, email, role);
+  }
+  if (action === "remove_member") {
+    if (!email) return fail(400, "email_invalid");
+    const left = await ctx.auth.leaveLab(lab.id, email, ctx.now);
+    if (left !== "ok") return fail(left === "last_owner" ? 409 : 404, left);
+  } else if (action === "rename") {
+    if (!name) return fail(400, "name_invalid");
+    await ctx.auth.renameLab(lab.id, name);
+  } else if (action === "limits") {
+    // An omitted value is a mistake of the caller; null or "" is the default.
+    const limit = body.limit_usd === undefined ? undefined : limitValue(body.limit_usd, false, 10_000);
+    if (limit === undefined) return fail(400, "limits_invalid");
+    await ctx.auth.setLabLimit(lab.id, limit);
+  } else if (action === "close") await ctx.auth.closeLab(lab.id, ctx.now);
+  else if (action === "reopen") await ctx.auth.reopenLab(lab.id);
+  else return fail(400, "action_invalid");
+  return json(200, { lab: lab.id });
+}
+
 async function approvePage(request: Request, url: URL, ctx: CloudContext, cfg: AuthConfig) {
   if (request.method === "GET") {
     const value = url.searchParams.get("t");
@@ -721,6 +802,9 @@ async function admin(request: Request, url: URL, ctx: CloudContext, cfg: AuthCon
   if (path === "/v1/admin/approve" && (method === "GET" || method === "POST")) return approvePage(request, url, ctx, cfg);
   if (path === "/v1/admin/users" && method === "GET") {
     return await adminEmail(request, ctx, cfg, viaAccess) ? adminUsers(ctx, cfg) : fail(401, "auth_required");
+  }
+  if (path === "/v1/admin/labs" && method === "GET") {
+    return await adminEmail(request, ctx, cfg, viaAccess) ? adminLabs(ctx) : fail(401, "auth_required");
   }
   if (method !== "POST") return fail(405, "method_not_allowed");
   if (!sameOriginJson(request, url)) return fail(403, "forbidden");
@@ -759,6 +843,9 @@ async function admin(request: Request, url: URL, ctx: CloudContext, cfg: AuthCon
   }
   if (path === "/v1/admin/users") {
     return await adminEmail(request, ctx, cfg, viaAccess) ? adminChange(request, ctx, cfg) : fail(401, "auth_required");
+  }
+  if (path === "/v1/admin/labs") {
+    return await adminEmail(request, ctx, cfg, viaAccess) ? adminLabChange(request, ctx, cfg) : fail(401, "auth_required");
   }
   return fail(404, "not_found");
 }

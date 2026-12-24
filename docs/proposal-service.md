@@ -332,13 +332,43 @@ pre-registers addresses, revokes, and sets per-user limits (blank = default). It
 also shows the month's proposal cost against the budget (settled, held and the
 percentage), settled requests and model calls, cost per model, cost per invitation
 device (only the first 8 characters of the token hash and its registration time),
-and whether budget notices can be sent.
+and whether budget notices can be sent. A person who uses only the Web app is listed without
+**承認**, which would allow the cloud features of the PC edition.
 An approval e-mail links to `GET /v1/admin/approve?t=…`: a signed (HMAC with
 `ADMIN_SIGNING_KEY`), single-use token valid for 7 days. Opening the link shows
 the address and one **承認する** button, so mail scanners that follow links cannot
 approve. Approval e-mails the requester that the cloud features are available. At
 most 20 request notices per day reach the owner; further requests remain listed on
 the page.
+
+<a id="labs"></a>**Labs of the Web app** (in preparation). The section 研究室 of `/admin` puts
+people in labs. Being in a lab is what lets a person use the [Web sign-in](proposal-deployment.md#web-sign-in);
+it gives no access to the cloud features of the PC edition. The page uses these routes, behind the
+same checks as `/v1/admin/users`:
+
+- `GET /v1/admin/labs` returns `{"month","labs":[{"id","name","state","created_at","limit_usd","usage_usd","requests","members":[{"email","role","joined_at"}]}],"waiting":[{"email","requested_at"}]}`.
+  `limit_usd` is null while the default applies, and `usage_usd` is the month's settled cost plus
+  holds. `waiting` lists who asked for the Web app and is in no lab, except revoked people.
+- `POST /v1/admin/labs {"action",…}` makes one change and returns `{"lab":"<id>"}`:
+
+| `action` | Fields | Effect |
+|---|---|---|
+| `create` | `name`, `email` | A new lab with this person as its owner. Everything is written or nothing |
+| `add_member` | `lab`, `email`, `role` (`owner`, `admin` or `member`) | Adds the person. Someone who left this lab gets the same membership back, with the new role |
+| `remove_member` | `lab`, `email` | Takes the person out and ends their browser sessions. If they ask for the Web app again, that is a new request, of which the owner is told |
+| `rename` | `lab`, `name` | Changes the lab's name |
+| `limits` | `lab`, `limit_usd` | The lab's own monthly USD limit; null or `""` returns to the default |
+| `close`, `reopen` | `lab` | Nobody can sign in to a closed lab. Nothing is deleted |
+
+`create` and `add_member` also accept an address that never asked. They tell the person by e-mail,
+with the address in `WEB_APP_ORIGIN`, and add `"notified"` to the answer: when no mail could be sent
+the change stands, `notified` is false and the page says so.
+
+| Status | `error` |
+|---|---|
+| 400 | `name_invalid` (1 to 80 characters on one line are allowed), `email_invalid`, `role_invalid`, `limits_invalid`, `action_invalid` |
+| 404 | `lab_not_found`, `member_not_found` |
+| 409 | `already_in_lab` (a person is in one lab at a time, a closed one included), `last_owner` (a lab in use keeps an owner whose access is not revoked), `lab_closed` (`add_member`), `user_revoked` |
 
 **Stored data.** Migration `0004_cloud_access.sql` adds `users` (address, state,
 optional limits, request/notice/approval/revocation times), `login_codes` (keyed
@@ -347,7 +377,7 @@ times; admin sessions only from the e-mail code login), `approval_links` (hash, 
 addresses and IPs with counters and lock times), `gpu_slots` (address, kind,
 held seconds, start and expiry time of a GPU request in flight) and `user_usage` (GPU seconds and proposal cost
 per user and month). Migration `0006_web_access.sql` gives each user a random number and adds
-what the Web sign-in needs, empty until it is offered: the times of a person's request for it and of the notice to the owner,
+what the Web sign-in needs, empty until the owner makes a lab or the sign-in is offered: the times of a person's request for it and of the notice to the owner,
 `labs` (name, state, monthly proposal limit, times), `lab_members` (user, role, times of
 joining and leaving), `web_login_codes` (like `login_codes`), `web_sessions` (hash, user,
 times) and `lab_ai_usage` (proposal cost and requests per lab and month), with the lab's number

@@ -6,7 +6,8 @@ import { handle, type Env } from "./index";
 import { sha256 } from "./http";
 import { configuredMailer, MailError, RESEND_ENDPOINT, type MailMessage, type Mailer } from "./mail";
 import { D1Store, type D1Database } from "./store";
-import { sqliteDatabase } from "./test-support";
+import { openPage, sqliteDatabase, type PageElement } from "./test-support";
+import { webCode, webMe } from "./web-sessions";
 
 const ORIGIN = "https://api.example.test";
 const OWNER = "owner@example.org";
@@ -652,6 +653,487 @@ describe("admin page", () => {
     expect((await t.adminChange(cookie, { email: "unknown@example.org", action: "limits", gpu_seconds_month: 60 })).status).toBe(404);
     expect((await t.send("POST", "/v1/admin/session/logout", {}, { cookie, origin: ORIGIN })).status).toBe(204);
     expect((await t.send("GET", "/v1/admin/users", undefined, { cookie })).status).toBe(401);
+  });
+});
+
+describe("labs on the admin page", () => {
+  const PI = "pi@example.org", STUDENT = "student@example.org", APP = "https://app.example.test";
+  const LAB_ENV: Env = { ...BASE_ENV, ADMIN_ORIGIN: ORIGIN, WEB_APP_ORIGIN: APP, WEB_ENVIRONMENT: "staging" };
+  /** The value of a session cookie. */
+  const sessionOf = (letter: string) => letter.repeat(43);
+  interface Listing {
+    month: string; waiting: { email: string; requested_at: string }[];
+    labs: { id: string; name: string; state: string; created_at: string; limit_usd: number | null; usage_usd: number; requests: number; members: { email: string; role: string; joined_at: string }[] }[];
+  }
+
+  async function labSetup(env: Env = LAB_ENV) {
+    const t = await setup(env), headers = { cookie: await t.adminLogin(), origin: ORIGIN };
+    const change = async (body: unknown) => {
+      const response = await t.send("POST", "/v1/admin/labs", body, headers);
+      return { status: response.status, body: await response.json() as { lab?: string; notified?: boolean; error?: string } };
+    };
+    const list = async () => await (await t.send("GET", "/v1/admin/labs", undefined, headers)).json() as Listing;
+    const rows = async (sql: string, ...values: unknown[]) => (await t.db.prepare(sql).bind(...values).all()).results;
+    const create = async (name: string, email: string) => {
+      const { status, body } = await change({ action: "create", name, email });
+      expect(status).toBe(200);
+      return body.lab!;
+    };
+    const add = (lab: string, email: string, role = "member") => change({ action: "add_member", lab, email, role });
+    const remove = (lab: string, email: string) => change({ action: "remove_member", lab, email });
+    // The Web app's sign-in on the same database.
+    const web = () => ({ env, auth: t.auth, mailer: t.mailer, now: t.time.now, clock: () => t.time.wall, gpuFetcher: t.gpuFetcher, environment: "staging", signingKey: undefined });
+    const ask = async (email: string) => (await webCode(web(), { email }, { ip: "198.51.100.1" })).body.state;
+    /** A browser signed in as the person, whether or not they are in a lab at this moment. */
+    const browser = async (email: string, letter: string) => {
+      const [{ id }] = await rows("SELECT id FROM users WHERE email = ?", email);
+      await t.auth.addWebSession(await sha256(sessionOf(letter)), id as string, t.time.now, t.time.now + 90 * 86_400_000);
+    };
+    const signedIn = async (letter: string) => (await webMe(web(), sessionOf(letter))).status === 200;
+    const requests = () => t.mailer.to(OWNER).filter((mail) => mail.subject === "Cytellect の Web アプリの利用申請").map((mail) => mail.text.split(" ")[0]);
+    /** Everything these actions may write. */
+    const stored = async () => JSON.stringify([await rows("SELECT * FROM users ORDER BY email"), await rows("SELECT * FROM labs ORDER BY id"), await rows("SELECT * FROM lab_members ORDER BY lab_id, user_id"), await rows("SELECT * FROM web_sessions")]);
+    return { ...t, headers, change, list, rows, create, add, remove, ask, browser, signedIn, requests, stored };
+  }
+
+  it("lists every lab with the month's AI use and its current members, and who waits for a lab", async () => {
+    const t = await labSetup(), at = new Date(t.time.now).toISOString();
+    expect(await t.list()).toEqual({ month: "2026-10", labs: [], waiting: [] });
+    await t.ask("later@example.org");
+    const lab = await t.create("  研究室 A ", PI), closed = await t.create("研究室 B", "old@example.org");
+    await t.add(lab, STUDENT);
+    await t.add(lab, "manager@example.org", "admin");
+    await t.change({ action: "close", lab: closed });
+    await t.change({ action: "limits", lab, limit_usd: 2.5 });
+    // Settled cost and what requests in flight still hold, of this month and this lab only.
+    await t.rows("INSERT INTO lab_ai_usage (lab_id, month, proposal_usd, requests) VALUES (?1, '2026-10', 1.25, 7), (?1, '2026-09', 9, 9), ('another', '2026-10', 9, 9) RETURNING lab_id", lab);
+    await t.rows("INSERT INTO reservations (id, month, amount_usd, created_at, lab_id) VALUES ('a', '2026-10', 0.5, 1, ?1), ('b', '2026-09', 9, 1, ?1), ('c', '2026-10', 9, 1, NULL) RETURNING id", lab);
+    const member = (email: string, role: string) => ({ email, role, joined_at: at });
+    expect(await t.list()).toEqual({
+      month: "2026-10",
+      labs: [
+        { id: lab, name: "研究室 A", state: "active", created_at: at, limit_usd: 2.5, usage_usd: 1.75, requests: 7, members: [member(PI, "owner"), member("manager@example.org", "admin"), member(STUDENT, "member")] },
+        { id: closed, name: "研究室 B", state: "closed", created_at: at, limit_usd: null, usage_usd: 0, requests: 0, members: [member("old@example.org", "owner")] },
+      ],
+      waiting: [{ email: "later@example.org", requested_at: at }],
+    });
+    expect(lab).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  it("creates a lab for someone who asked, or whom nobody knew, and tells them", async () => {
+    const t = await labSetup();
+    expect(await t.ask(PI)).toBe("pending_approval");
+    const { status, body } = await t.change({ action: "create", name: "研究室 A", email: " PI@Example.ORG " });
+    expect([status, body]).toEqual([200, { lab: expect.any(String), notified: true }]);
+    expect(t.mailer.to(PI)).toEqual([{
+      to: PI, subject: "Cytellect を利用できるようになりました",
+      text: `研究室「研究室 A」に登録されました。\n\n次のページで、このメールアドレスを使ってログインしてください。\n${APP}\n`,
+    }]);
+    expect((await t.list()).waiting).toEqual([]);
+    expect(await t.ask(PI)).toBe("code_sent");
+    await t.create("研究室 B", STUDENT);
+    // Neither may use the cloud features of the PC edition by it, and neither is recorded as having asked for them.
+    expect(await t.rows("SELECT email, state, requested_at, approved_at, web_requested_at FROM users WHERE email <> ? ORDER BY email", OWNER)).toEqual([
+      { email: PI, state: "pending", requested_at: null, approved_at: null, web_requested_at: t.time.now },
+      { email: STUDENT, state: "pending", requested_at: null, approved_at: null, web_requested_at: null },
+    ]);
+    // Nor does it take anything from someone who already uses them.
+    await t.auth.allow(USER, t.time.now);
+    await t.auth.setLimits(USER, 600, 2);
+    const before = await t.rows("SELECT * FROM users WHERE email = ?", USER);
+    await t.create("研究室 C", USER);
+    expect(await t.rows("SELECT * FROM users WHERE email = ?", USER)).toEqual(before);
+  });
+
+  it.each(["labs", "lab_members"])("leaves nothing behind when creating fails at %s", async (table) => {
+    const t = await labSetup(), before = await t.stored();
+    await t.db.prepare(`CREATE TRIGGER fail_here BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'stopped in the middle'); END`).run();
+    await expect(t.change({ action: "create", name: "研究室 A", email: PI })).rejects.toThrow("stopped in the middle");
+    expect(await t.stored()).toBe(before);
+    expect(t.mailer.to(PI)).toEqual([]);
+    await t.db.prepare("DROP TRIGGER fail_here").run();
+    await t.create("研究室 A", PI);
+    expect(await t.rows("SELECT (SELECT COUNT(*) FROM labs) AS labs, (SELECT COUNT(*) FROM lab_members) AS members, (SELECT COUNT(*) FROM users WHERE email = ?) AS people", PI))
+      .toEqual([{ labs: 1, members: 1, people: 1 }]);
+  });
+
+  it("refuses a person who is in a lab already, whichever way they would join, and writes nothing", async () => {
+    const t = await labSetup(), a = await t.create("研究室 A", PI), b = await t.create("研究室 B", "other@example.org");
+    await t.add(a, STUDENT);
+    await t.browser(STUDENT, "s");
+    const before = await t.stored(), mails = t.mailer.sent.length;
+    const refused = { status: 409, body: { error: "already_in_lab" } };
+    expect(await t.change({ action: "create", name: "研究室 C", email: STUDENT })).toEqual(refused);
+    expect(await t.add(b, STUDENT, "owner")).toEqual(refused);
+    // The same lab again, for example by a second click: neither the role nor the sign-in changes.
+    expect(await t.add(a, STUDENT, "admin")).toEqual(refused);
+    // Nor out of a closed lab: it may open again.
+    await t.change({ action: "close", lab: b });
+    expect(await t.change({ action: "create", name: "研究室 C", email: "other@example.org" })).toEqual(refused);
+    await t.change({ action: "reopen", lab: b });
+    expect(await t.stored()).toBe(before);
+    expect(t.mailer.sent).toHaveLength(mails);
+    expect(await t.signedIn("s")).toBe(true);
+  });
+
+  it("puts a person in one lab when several requests arrive together", async () => {
+    const t = await labSetup(), a = await t.create("研究室 A", PI);
+    const answers = await Promise.all([
+      t.change({ action: "create", name: "研究室 B", email: STUDENT }), t.change({ action: "create", name: "研究室 B", email: STUDENT }), t.add(a, STUDENT), t.add(a, STUDENT),
+    ]);
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409, 409, 409]);
+    expect(t.mailer.to(STUDENT)).toHaveLength(1);
+    expect(await t.rows("SELECT COUNT(*) AS n FROM lab_members JOIN users ON id = user_id WHERE email = ?", STUDENT)).toEqual([{ n: 1 }]);
+    // No lab without a member is left of the refused ones.
+    expect(await t.rows("SELECT id FROM labs WHERE id NOT IN (SELECT lab_id FROM lab_members)")).toEqual([]);
+  });
+
+  it("ends the browser sessions of a person who is removed, and lets them come back with a new role and a new sign-in", async () => {
+    const t = await labSetup(), lab = await t.create("研究室 A", PI);
+    expect(await t.ask(STUDENT)).toBe("pending_approval");
+    await t.add(lab, STUDENT, "admin");
+    await t.browser(STUDENT, "s");
+    await t.browser(PI, "p");
+    expect([await t.signedIn("s"), await t.signedIn("p")]).toEqual([true, true]);
+    t.time.now += 60_000;
+    expect(await t.remove(lab, " Student@Example.org ")).toEqual({ status: 200, body: { lab } });
+    expect([await t.signedIn("s"), await t.signedIn("p")]).toEqual([false, true]);
+    expect(await t.rows("SELECT hash FROM web_sessions")).toEqual([{ hash: await sha256(sessionOf("p")) }]);
+    expect(await t.remove(lab, STUDENT)).toEqual({ status: 404, body: { error: "member_not_found" } });
+    expect((await t.list()).labs[0].members.map((member) => member.email)).toEqual([PI]);
+    // A sign-in that was under way when they were removed.
+    await t.browser(STUDENT, "u");
+    t.time.now += 60_000;
+    expect(await t.add(lab, STUDENT, "member")).toEqual({ status: 200, body: { lab, notified: true } });
+    expect([await t.signedIn("s"), await t.signedIn("u")]).toEqual([false, false]);
+    expect(await t.rows("SELECT m.role, m.joined_at, m.removed_at FROM lab_members m JOIN users u ON u.id = m.user_id WHERE u.email = ?", STUDENT))
+      .toEqual([{ role: "member", joined_at: t.time.now, removed_at: null }]);
+    // By way of another lab, too: each lab keeps its one row.
+    const other = await t.create("研究室 B", "other@example.org");
+    await t.remove(lab, STUDENT);
+    expect((await t.add(other, STUDENT)).status).toBe(200);
+    expect(await t.add(lab, STUDENT)).toEqual({ status: 409, body: { error: "already_in_lab" } });
+    await t.remove(other, STUDENT);
+    expect((await t.add(lab, STUDENT, "owner")).status).toBe(200);
+    expect(await t.rows("SELECT m.lab_id, m.role, m.removed_at IS NULL AS current FROM lab_members m JOIN users u ON u.id = m.user_id WHERE u.email = ? ORDER BY current", STUDENT))
+      .toEqual([{ lab_id: other, role: "member", current: 0 }, { lab_id: lab, role: "owner", current: 1 }]);
+  });
+
+  it("removes nobody whose browser sessions it cannot end", async () => {
+    const t = await labSetup(), lab = await t.create("研究室 A", PI);
+    await t.add(lab, STUDENT);
+    await t.browser(STUDENT, "s");
+    const before = await t.stored();
+    await t.db.prepare("CREATE TRIGGER fail_here BEFORE DELETE ON web_sessions BEGIN SELECT RAISE(ABORT, 'stopped in the middle'); END").run();
+    await expect(t.remove(lab, STUDENT)).rejects.toThrow("stopped in the middle");
+    expect(await t.stored()).toBe(before);
+  });
+
+  it("does not list a removed person as waiting until they ask again, and then tells the owner again", async () => {
+    const t = await labSetup(), lab = await t.create("研究室 A", PI);
+    await t.ask(STUDENT);
+    await t.ask("waiting@example.org");
+    await t.add(lab, STUDENT);
+    // A refused removal answers nobody's request.
+    expect((await t.remove(lab, "waiting@example.org")).body).toEqual({ error: "member_not_found" });
+    expect((await t.remove(lab, PI)).body).toEqual({ error: "last_owner" });
+    await t.remove(lab, STUDENT);
+    expect((await t.list()).waiting.map((person) => person.email)).toEqual(["waiting@example.org"]);
+    expect(t.requests()).toEqual([STUDENT, "waiting@example.org"]);
+    t.time.now += 3_600_000;
+    expect(await t.ask(STUDENT)).toBe("pending_approval");
+    expect((await t.list()).waiting).toEqual([
+      { email: "waiting@example.org", requested_at: "2026-10-15T12:00:00.000Z" }, { email: STUDENT, requested_at: "2026-10-15T13:00:00.000Z" },
+    ]);
+    expect(t.requests()).toEqual([STUDENT, "waiting@example.org", STUDENT]);
+  });
+
+  it("keeps the last owner in an active lab, also when two leave at once", async () => {
+    const t = await labSetup(), lab = await t.create("研究室 A", PI), last = { status: 409, body: { error: "last_owner" } };
+    await t.create("研究室 B", "elsewhere@example.org");
+    await t.add(lab, STUDENT);
+    await t.browser(PI, "p");
+    const before = await t.stored();
+    expect(await t.remove(lab, PI)).toEqual(last);
+    expect(await t.stored()).toBe(before);
+    expect(await t.signedIn("p")).toBe(true);
+    await t.add(lab, "second@example.org", "owner");
+    const both = await Promise.all([t.remove(lab, PI), t.remove(lab, "second@example.org")]);
+    expect(both.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect((await t.list()).labs[0].members.map((member) => member.role)).toEqual(["owner", "member"]);
+    // An owner whose access was revoked cannot sign in: the lab still needs the other one.
+    const left = (await t.list()).labs[0].members[0].email;
+    await t.add(lab, "third@example.org", "owner");
+    await t.auth.revoke("third@example.org", t.time.now);
+    expect(await t.remove(lab, left)).toEqual(last);
+    expect((await t.remove(lab, "third@example.org")).status).toBe(200);
+  });
+
+  it("closes a lab and opens it again", async () => {
+    const t = await labSetup(), lab = await t.create("研究室 A", PI), closedAt = t.time.now + 60_000;
+    const state = async () => (await t.rows("SELECT state, closed_at FROM labs WHERE id = ?", lab))[0];
+    await t.browser(PI, "p");
+    t.time.now = closedAt;
+    expect(await t.change({ action: "close", lab })).toEqual({ status: 200, body: { lab } });
+    expect(await t.signedIn("p")).toBe(false);
+    expect(await t.ask(PI)).toBe("pending_approval");
+    // Closing it once more does not move the time that later periods count from.
+    t.time.now += 3_600_000;
+    await t.change({ action: "close", lab });
+    expect(await state()).toEqual({ state: "closed", closed_at: closedAt });
+    // Nobody can sign in to it, so nobody is told that they could.
+    const mails = t.mailer.sent.length;
+    expect(await t.add(lab, STUDENT)).toEqual({ status: 409, body: { error: "lab_closed" } });
+    expect([t.mailer.sent.length, await t.rows("SELECT * FROM users WHERE email = ?", STUDENT)]).toEqual([mails, []]);
+    await t.change({ action: "reopen", lab });
+    expect(await state()).toEqual({ state: "active", closed_at: null });
+    expect(await t.ask(PI)).toBe("code_sent");
+    // The last owner of a closed lab is free to join another one: otherwise a lab made by mistake would hold them for good.
+    await t.change({ action: "close", lab });
+    expect((await t.remove(lab, PI)).status).toBe(200);
+    await t.create("研究室 B", PI);
+  });
+
+  it("refuses someone whose access was revoked, and does not list them as waiting", async () => {
+    const t = await labSetup(), lab = await t.create("研究室 A", PI);
+    await t.ask(STUDENT);
+    await t.auth.revoke(STUDENT, t.time.now);
+    const before = await t.stored(), refused = { status: 409, body: { error: "user_revoked" } };
+    expect(await t.add(lab, STUDENT)).toEqual(refused);
+    expect(await t.change({ action: "create", name: "研究室 B", email: STUDENT })).toEqual(refused);
+    expect(await t.stored()).toBe(before);
+    expect(t.mailer.to(STUDENT)).toEqual([]);
+    expect((await t.list()).waiting).toEqual([]);
+    // The service's owner is always allowed, whatever an earlier row says.
+    await t.auth.revoke(OWNER, t.time.now);
+    expect((await t.add(lab, OWNER)).status).toBe(200);
+  });
+
+  it("accepts a name of 1 to 80 characters on one line, and keeps markup as text", async () => {
+    const t = await labSetup(), lab = await t.create("研究室 A", PI);
+    const refused = { status: 400, body: { error: "name_invalid" } }, before = await t.stored();
+    for (const name of ["", " \t\u3000 ", "あ".repeat(81), "一行目\n二行目", "a\u0000b", "a\u2028b", 42, null, undefined, ["研究室"]]) {
+      expect(await t.change({ action: "rename", lab, name })).toEqual(refused);
+      expect(await t.change({ action: "create", name, email: STUDENT })).toEqual(refused);
+    }
+    expect(await t.stored()).toBe(before);
+    // Counted as the database counts: a character outside the basic plane is one.
+    for (const name of ["𠮷".repeat(80), "<img src=x onerror=alert(1)>", "\"'; DROP TABLE labs; --"]) {
+      expect(await t.change({ action: "rename", lab, name: ` ${name} ` })).toEqual({ status: 200, body: { lab } });
+      expect((await t.list()).labs.map((item) => item.name)).toEqual([name]);
+    }
+    await t.change({ action: "rename", lab, name: "<b>A</b> & B" });
+    await t.add(lab, STUDENT);
+    expect(t.mailer.to(STUDENT)[0].text).toMatch(/^研究室「<b>A<\/b> & B」に登録されました。\n/);
+  });
+
+  it("sets and clears a lab's own limit", async () => {
+    const t = await labSetup(), lab = await t.create("研究室 A", PI);
+    const limit = async () => (await t.list()).labs[0].limit_usd;
+    for (const [value, kept] of [[3, 3], [0, 0], [null, null], [0.5, 0.5], ["", null], [10_000, 10_000]]) {
+      expect(await t.change({ action: "limits", lab, limit_usd: value })).toEqual({ status: 200, body: { lab } });
+      expect(await limit()).toBe(kept);
+    }
+    // A value that is missing or misspelt in the request must not quietly give the default.
+    for (const wrong of [{}, { limit: 3 }, { limit_usd: -1 }, { limit_usd: "3" }, { limit_usd: 10_001 }, { limit_usd: true }]) {
+      expect(await t.change({ action: "limits", lab, ...wrong })).toEqual({ status: 400, body: { error: "limits_invalid" } });
+    }
+    expect(await limit()).toBe(10_000);
+  });
+
+  it("refuses what it cannot read or find", async () => {
+    const t = await labSetup(), lab = await t.create("研究室 A", PI), before = await t.stored();
+    const unknown = "11111111-1111-4111-8111-111111111111";
+    for (const [body, status, error] of [
+      [{ action: "create", name: "研究室 B", email: "not an address" }, 400, "email_invalid"],
+      [{ action: "add_member", lab, email: "", role: "member" }, 400, "email_invalid"],
+      [{ action: "remove_member", lab }, 400, "email_invalid"],
+      ...[undefined, "", "Owner", "guest", ["owner"]].map((role) => [{ action: "add_member", lab, email: STUDENT, role }, 400, "role_invalid"] as const),
+      ...["add_member", "remove_member", "rename", "limits", "close", "reopen"].flatMap((action) =>
+        [unknown, undefined, { lab }].map((id) => [{ action, lab: id, email: PI, role: "member", name: "研究室 B", limit_usd: 1 }, 404, "lab_not_found"] as const)),
+      [{ action: "remove_member", lab, email: "nobody@example.org" }, 404, "member_not_found"],
+      [{ action: "delete", lab }, 400, "action_invalid"],
+      [[], 404, "lab_not_found"],
+    ] as const) expect([body, await t.change(body)]).toEqual([body, { status, body: { error } }]);
+    expect(await t.stored()).toBe(before);
+  });
+
+  it("succeeds and says so when the person could not be told", async () => {
+    const logs = (["log", "info", "warn", "error", "debug"] as const).map((name) => vi.spyOn(console, name));
+    for (const origin of [undefined, "", "app.example.test", "http://app.example.test", `${APP}/login`]) {
+      const t = await labSetup({ ...LAB_ENV, WEB_APP_ORIGIN: origin });
+      expect((await t.change({ action: "create", name: "研究室 A", email: PI })).body).toEqual({ lab: expect.any(String), notified: false });
+      expect(t.mailer.to(PI)).toEqual([]);
+    }
+    const t = await labSetup();
+    t.mailer.failing = true;
+    const { status, body } = await t.change({ action: "create", name: "研究室 A", email: PI });
+    expect([status, body.notified]).toEqual([200, false]);
+    expect(await t.add(body.lab!, STUDENT)).toEqual({ status: 200, body: { lab: body.lab, notified: false } });
+    const unconfigured = await t.call(new Request(`${ORIGIN}/v1/admin/labs`, {
+      method: "POST", headers: { ...t.headers, "content-type": "application/json" }, body: JSON.stringify({ action: "add_member", lab: body.lab, email: USER, role: "member" }),
+    }), null);
+    expect(await unconfigured.json()).toEqual({ lab: body.lab, notified: false });
+    expect((await t.list()).labs[0].members).toHaveLength(3);
+    for (const spy of logs) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("answers only the signed-in owner, on the admin origin, and changes only by JSON from there", async () => {
+    const t = await labSetup(), lab = await t.create("研究室 A", PI), close = { action: "close", lab };
+    await t.auth.allow(USER, t.time.now);
+    const device = await t.login(USER);
+    await t.browser(PI, "p");
+    const before = await t.stored();
+    const others: Record<string, string>[] = [{}, { cookie: `__Host-cytellect_admin=${sessionOf("x")}` }, { cookie: `__Host-cytellect-session=${sessionOf("p")}` }, t.bearer(device), t.bearer(BASE_ENV.ADMIN_TOKEN!)];
+    for (const headers of others) {
+      const read = await t.send("GET", "/v1/admin/labs", undefined, headers), write = await t.send("POST", "/v1/admin/labs", close, { ...headers, origin: ORIGIN });
+      expect([read.status, await read.json(), write.status, await write.json()]).toEqual([401, { error: "auth_required" }, 401, { error: "auth_required" }]);
+    }
+    const { cookie } = t.headers;
+    const send = (origin: string, headers: Record<string, string>, body = JSON.stringify(close)) => t.call(new Request(`${origin}/v1/admin/labs`, { method: "POST", headers: { cookie, ...headers }, body }));
+    expect((await send(ORIGIN, { origin: "https://attacker.example", "content-type": "application/json" })).status).toBe(403);
+    expect((await send(ORIGIN, { origin: ORIGIN, "content-type": "text/plain" })).status).toBe(403);
+    expect((await send(ORIGIN, { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" }, `action=close&lab=${lab}`)).status).toBe(403);
+    const other = "https://cytellect-proposal.example.workers.dev";
+    expect((await send(other, { origin: other, "content-type": "application/json" })).status).toBe(404);
+    expect((await t.call(new Request(`${other}/v1/admin/labs`, { headers: { cookie } }))).status).toBe(404);
+    expect((await t.send("DELETE", "/v1/admin/labs", undefined, t.headers)).status).toBe(405);
+    expect(await t.stored()).toBe(before);
+  });
+
+  describe("the page", () => {
+    const soon = (check: () => unknown) => vi.waitFor(check, { timeout: 4000, interval: 5 });
+
+    /** The page as the signed-in owner sees it, its script run against this service. */
+    async function openLabs(t: Awaited<ReturnType<typeof labSetup>>, answer = true) {
+      const asked: string[] = [], sent: unknown[] = [];
+      const html = await (await t.send("GET", "/admin", undefined, t.headers)).text();
+      const $ = openPage(html, async (path, init) => {
+        if (init?.body) sent.push(JSON.parse(init.body as string));
+        return t.call(new Request(`${ORIGIN}${path as string}`, { ...init, headers: { ...init?.headers as Record<string, string>, ...t.headers } }));
+      }, (text) => { asked.push(text); return answer; });
+      await soon(() => expect($("labs").children.length > 0 || !$("labs-empty").hidden).toBe(true));
+      const button = (within: PageElement, label: string) => within.all("button").find((item) => item.textContent === label)!;
+      const says = (text: string) => soon(() => expect([$("status").textContent, $("lab-lists").inert]).toEqual([text, false]));
+      return { $, html, asked, sent, button, says };
+    }
+
+    it("offers no approval for the PC edition to someone who only asked for the Web app, or never asked", async () => {
+      const t = await labSetup();
+      await t.requestAccess("pc@example.org");
+      await t.ask("web@example.org");
+      await t.requestAccess("both@example.org");
+      await t.ask("both@example.org");
+      await t.auth.allow(USER, t.time.now);
+      await t.create("研究室 A", PI);
+      const { $ } = await openLabs(t);
+      expect($("users").all("tr").map((row) => [row.children[0].textContent, row.children[1].textContent, row.children[6].textContent])).toEqual([
+        ["both@example.org", "承認待ち", "承認"], ["pc@example.org", "承認待ち", "承認"], [USER, "許可", "取り消す"],
+        [PI, "—", ""], ["web@example.org", "Web アプリの申請", ""],
+      ]);
+    });
+
+    it("shows every value as text", async () => {
+      const t = await labSetup(), name = "<img src=x onerror=alert(1)>";
+      await t.create(name, PI);
+      await t.ask(STUDENT);
+      const { $, html } = await openLabs(t);
+      expect($("labs").all("h4").map((item) => item.textContent)).toEqual([name]);
+      expect($("waiting").all("option").map((item) => item.textContent)).toContain(`${name}（${PI}）`);
+      expect([...$("labs").all("img"), ...$("waiting").all("img")]).toEqual([]);
+      expect(html).not.toContain(name);
+      expect(html).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|setHTML|document\.write|DOMParser|createContextualFragment|srcdoc/);
+    });
+
+    it("offers an applicant only labs in use, and marks a member whose access was revoked", async () => {
+      const t = await labSetup(), lab = await t.create("研究室 A", PI);
+      await t.change({ action: "close", lab: await t.create("研究室 B", "other@example.org") });
+      await t.add(lab, USER);
+      await t.auth.revoke(USER, t.time.now);
+      await t.ask(STUDENT);
+      const { $ } = await openLabs(t);
+      expect($("waiting").all("select")[0].all("option").map((item) => [item.value, item.textContent])).toEqual([["", "研究室を選択"], [lab, `研究室 A（${PI}）`]]);
+      expect($("labs").all("tbody")[0].children.map((row) => row.children[1].textContent)).toEqual(["代表", "メンバー、許可：取り消し"]);
+    });
+
+    it("still lists the PC edition's users when the labs cannot be read", async () => {
+      const t = await labSetup();
+      await t.requestAccess(USER);
+      // As before migration 0006.
+      for (const change of ["DROP TABLE lab_members", "ALTER TABLE users DROP COLUMN web_requested_at"]) await t.db.prepare(change).run();
+      const html = await (await t.send("GET", "/admin", undefined, t.headers)).text();
+      const $ = openPage(html, async (path) => t.call(new Request(`${ORIGIN}${path as string}`, { headers: t.headers })).catch(() => new Response("", { status: 500 })), () => true);
+      await soon(() => expect($("status").textContent).toBe("処理できませんでした（HTTP 500）。"));
+      expect($("users").all("tr").map((row) => [row.children[0].textContent, row.children[1].textContent, row.children[6].textContent])).toEqual([[USER, "承認待ち", "承認"]]);
+    });
+
+    it("does what its buttons say", async () => {
+      const t = await labSetup();
+      await t.ask(PI);
+      await t.ask(STUDENT);
+      const { $, asked, sent, button, says } = await openLabs(t);
+      const [first] = $("waiting").children, form = button(first, "研究室を作成").parentNode!;
+      // Without a lab there is none to add them to.
+      expect(button(first, "既存の研究室に追加")).toBeUndefined();
+      form.all("input")[0].value = " 研究室 A ";
+      form.act();
+      // A second click while the first is on its way does not reach the lists.
+      expect($("lab-lists").inert).toBe(true);
+      await says(`研究室「研究室 A」を作成し、${PI} を代表にしました。本人にメールで知らせました。`);
+      const [{ id }] = (await t.list()).labs;
+
+      t.mailer.failing = true;
+      const add = button($("waiting").children[0], "既存の研究室に追加").parentNode!, [lab, role] = add.all("select");
+      expect([lab.value, role.value]).toEqual(["", "member"]);
+      lab.value = id;
+      add.act();
+      await says(`${STUDENT} を研究室「研究室 A」に追加しました。本人へのメールは送れませんでした。直接お知らせください。`);
+      expect([$("waiting").children.length, $("waiting-empty").hidden]).toEqual([0, false]);
+
+      const item = () => $("labs").children[0], press = (label: string, row = 0) => item().all("button").filter((one) => one.textContent === label)[row].act();
+      press("外す", 0);
+      await says("最後の代表は外せません。先に、別の代表の追加か、研究室の「利用を停止」が必要です。");
+      press("外す", 1);
+      await says(`${STUDENT} を研究室「研究室 A」から外しました。`);
+      const rename = button(item(), "名前を変更").parentNode!;
+      rename.all("input")[0].value = "研究室 B";
+      rename.act();
+      await says("研究室「研究室 A」の名前を「研究室 B」に変更しました。");
+      const limits = button(item(), "保存").parentNode!;
+      limits.all("input")[0].value = "2.5";
+      limits.act();
+      await says("研究室「研究室 B」の上限を保存しました。");
+      expect((await t.list()).labs[0].limit_usd).toBe(2.5);
+      const cleared = button(item(), "保存").parentNode!;
+      cleared.all("input")[0].value = "";
+      cleared.act();
+      await soon(() => expect($("lab-lists").inert).toBe(false));
+      expect((await t.list()).labs[0].limit_usd).toBeNull();
+      press("利用を停止");
+      await says("研究室「研究室 B」の利用を停止しました。");
+      expect([button(item(), "メンバーを追加"), item().all("p")[0].textContent]).toEqual([undefined, expect.stringMatching(/^状態：停止中、/)]);
+      press("利用を再開");
+      await says("研究室「研究室 B」の利用を再開しました。");
+      expect(asked).toHaveLength(3);
+      expect(sent).toEqual([
+        { action: "create", name: " 研究室 A ", email: PI }, { action: "add_member", lab: id, email: STUDENT, role: "member" },
+        { action: "remove_member", lab: id, email: PI }, { action: "remove_member", lab: id, email: STUDENT },
+        { action: "rename", lab: id, name: "研究室 B" }, { action: "limits", lab: id, limit_usd: 2.5 }, { action: "limits", lab: id, limit_usd: null }, { action: "close", lab: id }, { action: "reopen", lab: id },
+      ]);
+    });
+
+    it("asks before it removes a person or closes a lab", async () => {
+      const t = await labSetup(), lab = await t.create("研究室 A", PI);
+      await t.add(lab, STUDENT);
+      const { $, asked, sent, button } = await openLabs(t, false);
+      button($("labs"), "外す").act();
+      button($("labs"), "利用を停止").act();
+      expect(asked).toEqual([
+        `${PI} を研究室「研究室 A」から外します。この人は Web アプリを使えなくなります。この人の解析は研究室に残ります。`,
+        "研究室「研究室 A」の利用を停止します。メンバー全員が Web アプリを使えなくなります。画像と結果は消えません。",
+      ]);
+      expect(sent).toEqual([]);
+    });
   });
 });
 

@@ -99,7 +99,7 @@ publish it. Never clear reservations to make a budget check pass.
 Apply `0006` **before** deploying code that includes the [Web sign-in](#web-sign-in), too. That
 code also ends a person's browser sessions when the owner revokes them: deployed first,
 **取り消す** on `/admin` answers HTTP 500, although the person and their devices are revoked by
-then. `0006` adds columns, indexes, tables and two triggers. The only value it writes to
+then, and the section 研究室 of that page does not work. `0006` adds columns, indexes, tables and two triggers. The only value it writes to
 existing rows is a random number for each user (`users.id`); the settlement trigger stays as it
 is, and the previous code keeps working on a database with `0006`, where a trigger numbers the
 users it adds.
@@ -170,6 +170,7 @@ Modal's own spend limit stays in place as the outer bound.
 | `DEVICE_MONTHLY_REQUESTS` | variable | Read only by Worker versions before migration `0005`, which disable the service without it. Keep it while a rollback to such a version is possible; the current version ignores it and no longer counts requests |
 | `LEGACY_INVITATIONS` | variable | `"false"` closes `/v1/admin/invitations`, `/v1/devices` and invitation tokens after installations have moved to login |
 | `WEB_ENVIRONMENT` | variable | `staging` or `production`: the Web service this Worker signs in for. Empty, or anything else, keeps the [Web sign-in](#web-sign-in) closed |
+| `WEB_APP_ORIGIN` | variable | Address of the Web app, `https://` and host only, for the mail to a person whom the owner put in a [lab](proposal-service.md#labs). Empty or malformed: that mail is not sent, and `/admin` says so |
 | `IDENTITY_SIGNING_KEY` | secret | Ed25519 private key (a JWK with a `kid`) that signs the statement of user, lab and role for the hosted API. Without it none is issued |
 
 Until `OWNER_EMAIL` and `ADMIN_SIGNING_KEY` are set, the login and admin APIs
@@ -178,7 +179,8 @@ CLI's protected prompt, never as arguments or in tracked files. The global
 proposal budget remains `MONTHLY_BUDGET_USD`.
 
 <a id="web-sign-in"></a>**Web sign-in (in preparation, offered to nobody yet).** `WebSessions`
-signs in the members of a lab (`labs`, `lab_members`) for the planned Web service. It uses the
+signs in the members of a lab (`labs`, `lab_members`) for the planned Web service. The owner makes
+labs and puts people in them on `/admin` ([labs](proposal-service.md#labs)). It uses the
 settings, limits and mail above. The approval for the cloud features plays no part, but a
 revoked person is refused there too. It is a named entrypoint that `src/worker.ts` exports
 beside the public handler: only a Worker of the same account with a Service Binding
@@ -278,6 +280,10 @@ Owner operations, all on `https://<ADMIN_ORIGIN>/admin`:
   every lock and counter and also voids pending codes and approval links. Device
   tokens and admin sessions stay valid.
 - **Limits**: set per-user GPU seconds and proposal USD; blank uses the defaults.
+- **Labs of the Web app** (in preparation), in the section 研究室: make a lab for a person who asked
+  (**研究室を作成**) or add them to one (**既存の研究室に追加**); they can sign in at once. Remove a
+  person with **外す** and stop a whole lab with **利用を停止**. A lab made for the wrong person:
+  stop it, remove them, then add them to the right one.
 
 Before enabling, check without paid calls: `/v1/auth/code` for an unlisted
 address returns `pending_approval` and e-mails only the owner; the owner can sign

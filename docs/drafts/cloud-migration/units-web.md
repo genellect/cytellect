@@ -349,28 +349,28 @@ END;
 
 **いまの動き** `/admin` は、メールアドレスごとの許可、取り消し、上限を扱う（`relay/cloud.ts:622-686`、`relay/admin-page.ts`）。申請のメールの承認のリンクは、PC 版のクラウド機能だけを許可する（`relay/cloud.ts:333-354`）。
 
-**変えるもの** `relay/auth-store.ts`（研究室の読み書き）、`relay/cloud.ts`（`GET` と `POST /v1/admin/labs`、メール）、`relay/admin-page.ts`（区画「研究室」）、`relay/cloud.test.ts`、`docs/proposal-service.md`、`wrangler.toml.example`（`WEB_APP_ORIGIN`）。
+**変えるもの** `relay/auth-store.ts`（研究室の読み書き）、`relay/cloud.ts`（`GET` と `POST /v1/admin/labs`、メール）、`relay/admin-page.ts`（区画「研究室」）、`relay/cloud.test.ts`、`relay/access.test.ts`、`relay/web-sessions.test.ts`、`relay/test-support.ts`（管理ページのスクリプトを試験で動かすための、小さな DOM の代わり）、`docs/proposal-service.md`、`docs/proposal-deployment.md`、`docs/security.md`、`SECURITY.md` と `SECURITY.en.md`（Resend が受け取る情報）、`wrangler.toml.example`（`WEB_APP_ORIGIN`）。
 
 **仕様**
-- `GET /v1/admin/labs`：`{"month", "labs": [{"id", "name", "state", "created_at", "limit_usd", "usage_usd", "requests", "members": [{"email", "role", "joined_at"}]}], "waiting": [{"email", "requested_at"}]}`。`waiting` は、申請したがどの研究室にも入っていない人。
-- `POST /v1/admin/labs` の本文と動き。どれも、いまの `/v1/admin/users` と同じ確認（Cloudflare Access かログイン、同じ住所からの JSON）を通す。
+- `GET /v1/admin/labs`：`{"month", "labs": [{"id", "name", "state", "created_at", "limit_usd", "usage_usd", "requests", "members": [{"email", "role", "joined_at"}]}], "waiting": [{"email", "requested_at"}]}`。`limit_usd` は、その研究室だけの上限で、既定なら `null`。`usage_usd` は、いまの利用者と同じく、精算済みと確保中の合計。`waiting` は、申請したがどの研究室にも入っていない人（許可を取り消した人は除く）。
+- `POST /v1/admin/labs` の本文と動き。どれも、いまの `/v1/admin/users` と同じ確認（Cloudflare Access かログイン、同じ住所からの JSON）を通す。成功の答えは `{"lab": "<番号>"}` で、`create` と `add_member` は `notified` を足す。
 
 | `action` | 本文 | 動き |
 |---|---|---|
 | `create` | `name`、`email` | 1 つの `db.batch` で、利用者の行（なければ `pending` で作る）、研究室、代表の行を足す。1 つでも失敗すれば何も残らない |
-| `add_member` | `lab`、`email`、`role` | 前に抜けた人は、同じ行を戻す |
-| `remove_member` | `lab`、`email` | `removed_at` を書き、その人の `web_sessions` を消す（足し直した時に、前のログインが生き返らないように）。最後の代表は外せない |
+| `add_member` | `lab`、`email`、`role` | 利用者の行がなければ、`create` と同じく `pending` で作る。前に抜けた人は、同じ行を、新しい役割と日時で戻す。閉じた研究室には足せない（誰もログインできず、メールの文が誤りになるため。W07-3 で見直す） |
+| `remove_member` | `lab`、`email` | `removed_at` を書き、その人の `web_sessions` を消す（足し直した時に、前のログインが生き返らないように）。申請の記録（`web_requested_at` と `web_notified_at`）も空にする（外した人が `waiting` に戻らず、もう一度申請した時に、新しい申請としてオーナーに知らせるため）。利用中の研究室の最後の代表は外せない（許可を取り消した代表は数えない）。閉じた研究室からは、最後の代表も外せる（間違えて作った研究室の代表を、別の研究室に移せるように） |
 | `rename`、`limits` | `lab` と `name`、または `limit_usd`（空は既定） | — |
-| `close` | `lab` | `state = 'closed'` と `closed_at` を書く。ログインが止まる。画像と結果は消えない。段階 4 からは、W07-3 が、90 日の間は見ることと書き出しができる形に替える |
-| `reopen` | `lab` | `state = 'active'` にし、`closed_at` を空にする。ボタン「利用を再開」 |
+| `close` | `lab` | `state = 'closed'` と `closed_at` を書く（すでに閉じていれば、最初の `closed_at` を残す）。ログインが止まる。画像と結果は消えない。段階 4 からは、W07-3 が、90 日の間は見ることと書き出しができる形に替える |
+| `reopen` | `lab` | `state = 'active'` にし、`closed_at` を空にする。ボタン「利用を再開」。止めている間に代表を外した研究室には、続けて代表を足す |
 
-- 失敗：`name_invalid`、`email_invalid`、`role_invalid`（400）、`lab_not_found`、`member_not_found`（404）、`already_in_lab`、`last_owner`、`user_revoked`（409）。形は、いまの管理の窓口と同じ `{"error": "<コード>"}`。
-- `create` と `add_member` が成功したら、本人にメールを送る（送れなくても操作は成功し、答えの `notified` を偽にする）。件名「Cytellect を利用できるようになりました」。本文「研究室「{研究室名}」に登録されました。次のページで、このメールアドレスを使ってログインしてください。{WEB_APP_ORIGIN}」。
-- オーナーへの申請のメールは、件名「Cytellect の Web アプリの利用申請」、本文「{メールアドレス} から、Web アプリの利用申請がありました。管理ページの「研究室」で、研究室を作るか、いまの研究室に足してください。{ADMIN_ORIGIN}/admin」。承認のリンクは付けない（研究室の名前が要るため）。
-- 画面の区画「研究室」：申請した人ごとに、入力「研究室名」とボタン「研究室を作成」「既存の研究室に追加」。研究室ごとに、名前、状態、メンバー、今月の AI の額と上限、ボタン「メンバーを追加」「外す」「名前を変更」「利用を停止」。外す時と停止する時は、いまの取り消しと同じ `confirm` で確かめる。
-- いまの利用者の一覧では、Web だけを申請した人（`web_requested_at` があり、`requested_at` がない）の行に「承認」を出さず、「Web アプリの申請」と書く。「承認」は PC 版のクラウド機能を許可する操作で、Web アプリは使えるようにならないため。Web だけを使う人を止める時は、「外す」を使う。
+- 失敗：`name_invalid`、`email_invalid`、`role_invalid`（400）、`lab_not_found`、`member_not_found`（404）、`already_in_lab`、`last_owner`、`lab_closed`、`user_revoked`（409）。上限の値と `action` の誤りは、いまの窓口と同じ `limits_invalid` と `action_invalid`（400）。形も、いまの管理の窓口と同じ `{"error": "<コード>"}`。
+- `create` と `add_member` が成功したら、本人にメールを送る（送れなくても操作は成功し、答えの `notified` を偽にする）。件名「Cytellect を利用できるようになりました」。本文「研究室「{研究室名}」に登録されました。次のページで、このメールアドレスを使ってログインしてください。{WEB_APP_ORIGIN}」。`WEB_APP_ORIGIN` が空か、`https://` の住所でなければ、送らずに `notified` を偽にする。
+- オーナーへの申請のメール（W05-1 が送る）は、件名「Cytellect の Web アプリの利用申請」、本文「{メールアドレス} から、Web アプリの利用申請がありました。管理ページの「研究室」で、研究室を作るか、いまの研究室に足してください。{ADMIN_ORIGIN}/admin」。承認のリンクは付けない（研究室の名前が要るため）。
+- 画面の区画「研究室」：申請した人ごとに、入力「研究室名」とボタン「研究室を作成」「既存の研究室に追加」。研究室ごとに、名前、状態、メンバー、今月の AI の額と上限、ボタン「メンバーを追加」「外す」「名前を変更」「利用を停止」。外す時と停止する時は、いまの取り消しと同じ `confirm` で確かめる。操作の結果は、ページのどこで操作しても見えるように、画面の下端に重ねて出す。
+- いまの利用者の一覧では、Web だけを申請した人（`web_requested_at` があり、`requested_at` がない）の行に「承認」を出さず、「Web アプリの申請」と書く。「承認」は PC 版のクラウド機能を許可する操作で、Web アプリは使えるようにならないため。Web だけを使う人を止める時は、「外す」を使う。どちらも申請していない人（オーナーが直接足した人と、外した人）にも「承認」を出さず、状態を「—」にする。どちらの行も、承認を待つ人が埋もれないように、一覧の最後に置く。
 
-**試験** `relay/cloud.test.ts` に追加：`create` が途中で失敗したら、利用者も研究室も増えない。別の研究室にいる人を断る。最後の代表を外せない。抜けて戻った人の役割が新しい値になる。未ログインと別の住所からの依頼を断る。画面に出す値は `textContent` だけで入れる。
+**試験** `relay/cloud.test.ts` に追加：`create` が途中で失敗したら、利用者も研究室も増えない。別の研究室にいる人を断る。最後の代表を外せない。抜けて戻った人の役割が新しい値になる。未ログインと別の住所からの依頼を断る。画面に出す値は `textContent` だけで入れる（管理ページのスクリプトを DOM の代わりの上で動かし、送る本文と出す文も確かめる）。同時に届いた依頼は 1 つだけが通る。申請からログインまでは、`relay/web-sessions.test.ts` で `WebSessions` を通して確かめる。コマンド：`pnpm --filter @cytellect/proposal-worker check`、`pnpm --filter @cytellect/proposal-worker test`
 
 **完了の条件** 申請した人が、オーナーの操作 1 回でログインできる。
 
