@@ -5,7 +5,7 @@
     $B record --api http://127.0.0.1:8001 --origin http://127.0.0.1:3087 --invite CODE --output DIR --cache DIR  # Docker
     $B record --api http://127.0.0.1:PORT --local --output DIR --cache DIR              # an installed Windows edition
     $B pack DIR                                                      # DIR becomes fixtures/public/baseline
-    $B compare fixtures/public/baseline DIR [--outlines exact|cpu|gpu] [--judge AB]
+    $B compare fixtures/public/baseline DIR [--outlines exact|cpu|gpu] [--judge AB] [--partial]
     $B conclusion fixtures/public/baseline actd/comparison CSV_DIR
     python3 scripts/baseline.py csv A B                              # two CSV files or folders; standard library only
 
@@ -289,10 +289,15 @@ def compare_outlines(base: Record, new: Record, outlines: str, report: Report) -
     return same, levels, comparable
 
 
-def compare(base: Record, new: Record, outlines: str = "exact") -> tuple[dict, Report]:
+def compare(base: Record, new: Record, outlines: str = "exact", partial: bool = False) -> tuple[dict, Report]:
     """What ``new`` recorded, against the baseline at every level but E. A set, region or background it did not record
-    at all is listed; one it recorded for some of its fields only is a difference."""
+    at all is listed; one it recorded for some of its fields only is a difference. ``partial``: fields were left out on
+    purpose, so they are only counted."""
     report = Report()
+    sets, all_sets = ([*dict.fromkeys(place.split("/")[0] for place in record.fields)] for record in (new, base))
+    for place in base.fields:
+        if not partial and place not in new.fields and place.split("/")[0] in sets:
+            report.differs("A", place, "images", "recorded", "missing")
     for place, inputs in new.fields.items():
         if place in base.fields:
             walk(base.fields[place], inputs, place, "image", COMPUTED, report)
@@ -305,7 +310,6 @@ def compare(base: Record, new: Record, outlines: str = "exact") -> tuple[dict, R
         name, _, region, background = key.split("/")
         return f"{name}/{region}/{background}"
 
-    sets, all_sets = ([*dict.fromkeys(place.split("/")[0] for place in record.fields)] for record in (new, base))
     recorded, left_out = {recording(key) for key in new.values}, set(all_sets) - set(sets)
     for key, value in base.values.items():
         if key.rsplit("/", 2)[0] not in new.fields:
@@ -358,7 +362,7 @@ def compare_command(args) -> int:
     if not judged <= set("ABCD") or (judged & set("CD")) - set(DETECTED[args.outlines].values()):
         raise SystemExit("--judge takes A and B, C with --outlines cpu and D with --outlines gpu")
     base, new = load(args.baseline), load(args.folder)
-    summary, report = compare(base, new, args.outlines)
+    summary, report = compare(base, new, args.outlines, args.partial)
     found = sorted(report.found, key=lambda item: (item[0] not in judged, item[0]))
     passed = bool(new.values) and not any(item[0] in judged for item in found)
     print(json.dumps({**summary, "judged": "".join(sorted(judged)), "passed": passed}, ensure_ascii=False, indent=1))
@@ -453,7 +457,21 @@ KINDS = frozenset("""associations comparisons compartment-missing counts differe
     model-coefficients model-predictions nucleus-table columns observations omnibus pair-ledger plot-data region-partition
     regions repeat-trend sample-summary selection sensitivity-comparisons sensitivity-counts sensitivity-status
     source-fields unit-ledger unit-summary""".split())
-KNOWN_COLUMN = re.compile(r"[a-z][a-z0-9_]{0,60}")
+# The number columns of those files. Any other column is printed by its position: its name may be that of a group.
+COLUMNS = frozenset("""acquisition_saturation_fraction area_px area_um2 background_median bandwidth bin_left bin_right
+    ci_high ci_low coefficient complete_pairs confidence_level control corrected_k corrected_log2_k count
+    degrees_of_freedom difference effect estimate excluded excluded_fields excluded_nucleoli excluded_observations
+    experimental_units explicitly_excluded_units fields gate_selected gate_unselected gfp_gate_maximum
+    gfp_gate_threshold grid_points input_fields input_observations input_rows input_units integrated
+    integrated_corrected largest_nucleolus_area_px largest_nucleolus_fraction max maximum mean mean_corrected median
+    median_corrected min minimum missing missing_fraction missing_metric_selected missing_observations n n_a n_b n_units
+    nuclei nucleolar_area_fraction nucleolar_area_px nucleolar_area_um2 nucleolar_circularity nucleolar_count
+    nucleolar_eccentricity nucleus_area_px nucleus_area_um2 observations p_holm p_value pair pixel_size_x_um
+    pixel_size_y_um q1 q3 ratio raw_k raw_log2_k reference_area_px reference_area_um2 reference_corrected_integrated
+    reference_corrected_mean reference_raw_integrated reference_raw_mean resolved run sample samples scale sd selected_fields
+    selected_observations selected_rows standard_error statistic storage_limit_fraction target_area_px target_area_um2
+    target_corrected_integrated target_corrected_mean target_raw_integrated target_raw_mean treatment units value
+    whisker_high whisker_low""".split())
 
 
 def as_number(text: str | None) -> float | None:
@@ -512,10 +530,10 @@ def compare_tables(first: list[dict], second: list[dict], kind: str) -> dict:
     stains = list(dict.fromkeys(name.split("__")[0] for name in names[0] if "__" in name))
 
     def shown(name: str) -> str:
-        if kind == "other" or not KNOWN_COLUMN.fullmatch(name):
-            return f"column {names[0].index(name) + 1}"
         # A column of the per-nucleus table starts with its stain: print which one, not what it is called.
         stain, _, measure = name.partition("__")
+        if kind == "other" or (measure or name) not in COLUMNS:
+            return f"column {names[0].index(name) + 1}"
         return f"stain {stains.index(stain) + 1} {measure}" if measure else name
 
     return {"csv": kind, "rows": [len(first), len(second)], "matched": matched, "over 1e-9": over,
@@ -530,31 +548,58 @@ def csv_command(args) -> int:
         return ({found.relative_to(path).as_posix(): found for found in path.rglob("*.csv")} if path.is_dir()
                 else {"": path})
 
+    def table(path: Path) -> list[dict]:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        if any(None in row for row in rows):
+            raise csv.Error("a row is longer than the header")
+        return rows
+
+    def by_name(found: dict[str, Path]) -> dict[str, list[Path]]:
+        """A generated number in a name (region-partition-<field>.csv) differs between two editions."""
+        names = defaultdict(list)
+        for name in sorted(found):
+            names[UUID.sub("*", name)].append(found[name])
+        return names
+
     try:
         first, second = files(args.first), files(args.second)
         if ("" in first) != ("" in second):
             raise SystemExit("give two files or two folders")
-        common = sorted(first.keys() & second.keys(), key=lambda name: (kind_of(name), name))
-        passed = bool(common) and first.keys() == second.keys()
-        for name in common:
-            tables = []
-            for path in (first[name], second[name]):
-                with path.open(encoding="utf-8-sig", newline="") as stream:
-                    tables.append(list(csv.DictReader(stream)))
-                if any(None in row for row in tables[-1]):
-                    raise csv.Error("a row is longer than the header")
-            result = compare_tables(tables[0], tables[1], kind_of(name or first[name].name))
-            passed &= (result["rows"] == [result["matched"]] * 2 and not result["over 1e-9"]
-                       and not result["columns in one file only"])
-            print(json.dumps(result))
+        left, right = by_name(first), by_name(second)
+        compared, passed = 0, len(first) == len(second)
+        for name in sorted(left.keys() & right.keys(), key=lambda name: (kind_of(left[name][0].name), name)):
+            sides = [[table(path) for path in found[name]] for found in (left, right)]
+            # Of several files with one name, those that agree best are compared with each other.
+            results = [(compare_tables(one, other, kind_of(left[name][0].name)), i, j)
+                       for i, one in enumerate(sides[0]) for j, other in enumerate(sides[1])]
+            used: tuple[set[int], set[int]] = (set(), set())
+            for result, i, j in sorted(results, key=lambda item: (sum(item[0]["rows"]) - 2 * item[0]["matched"],
+                                                                 item[0]["over 1e-9"])):
+                if i in used[0] or j in used[1]:
+                    continue
+                used[0].add(i)
+                used[1].add(j)
+                compared += 1
+                passed &= (result["rows"] == [result["matched"]] * 2 and not result["over 1e-9"]
+                           and not result["columns in one file only"])
+                print(json.dumps(result))
     except (OSError, UnicodeError, csv.Error) as error:
         # The message of the error would name the file.
         raise SystemExit(f"a CSV file could not be read ({type(error).__name__}); it has to be UTF-8") from None
-    print(json.dumps({"compared": len(common), "in one folder only": len(first.keys() ^ second.keys()), "passed": passed}))
+    passed = passed and compared == len(first) > 0
+    print(json.dumps({"compared": compared, "in one folder only": len(first) + len(second) - 2 * compared, "passed": passed}))
     return 0 if passed else 1
 
 
 # --- record and pack -------------------------------------------------------------------------------------------------
+
+def listed(name: str) -> list[str]:
+    """The fields of a set, as its list names them."""
+    entry = SETS[name]
+    return (list(entry["files"]) if "files" in entry
+            else [item["id"] for item in read_json(DATASETS / entry["list"])["fields"]])
+
 
 def images(name: str, cache: Path) -> tuple[dict, list[dict]]:
     """The set's dataset list and its 2D TIFFs, as ``build.prepare`` returns them."""
@@ -797,8 +842,10 @@ def open_server(args, work: Path):
         fiji = os.environ.get("CYTELLECT_FIJI_EXECUTABLE")
         if not fiji:
             raise SystemExit("set CYTELLECT_FIJI_EXECUTABLE (python3 scripts/dev.py doctor)")
+        # The commit is kept only for the source as committed. One left in the shell would name another version.
+        os.environ.pop("CYTELLECT_CODE_REVISION", None)
         if not git("status", "--porcelain", "--", "packages", "services"):
-            os.environ.setdefault("CYTELLECT_CODE_REVISION", git("rev-parse", "HEAD"))
+            os.environ["CYTELLECT_CODE_REVISION"] = git("rev-parse", "HEAD")
         return build.open_api(work / "data", "http://127.0.0.1", fiji), "checkout"
     import httpx
 
@@ -852,6 +899,10 @@ def record_command(args) -> int:
 def pack_command(args) -> int:
     """Put a recording into the repository and register its outlines as a public file (scripts/check_public_tree.py)."""
     record = load(args.folder)
+    missing = [place for name in SETS for key in listed(name) if (place := f"{name}/{key}") not in record.fields]
+    if missing:
+        raise SystemExit(f"the recording lacks {len(missing)} fields, the first of them {missing[0]}; "
+                         "the baseline holds every field of every set")
     size = sum((args.folder / name).stat().st_size for name in (*FILES, "manifest.json"))
     if size > MAXIMUM_BYTES:
         raise SystemExit(f"the recording has {size:,} bytes, more than {MAXIMUM_BYTES:,}")
@@ -900,6 +951,8 @@ def main(argv: list[str] | None = None) -> int:
         "exact: the outlines were kept; cpu: the nuclei were detected again; gpu: the nucleoli or cells were"))
     comparison.add_argument("--judge", default="AB", help=(
         "the levels that decide the exit code (default: AB); the others are only reported"))
+    comparison.add_argument("--partial", action="store_true", help=(
+        "fields of a set were left out on purpose: count them instead of reporting each as a difference"))
     comparison.set_defaults(run=compare_command)
     concluded = commands.add_parser("conclusion", help="level E, from saved CSV files")
     concluded.add_argument("baseline", type=Path)

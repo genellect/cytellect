@@ -2,11 +2,16 @@
 
 CI measures the sets marked "ci" again from their saved nuclei, without Fiji: every change to the packages or the
 services keeps the released outlines and values, or explains a new baseline (docs/validation.md)."""
+import argparse
+import csv
 import hashlib
 import importlib.util
+import io
 import json
+import os
 import re
 import sys
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -224,16 +229,22 @@ def test_values_are_compared_only_where_the_outlines_are_the_same():
     assert summary["B"]["fields"] == 0 and summary["A"]["outlines made from another outline, not compared"] == 1
 
 
-def test_a_region_missing_in_some_fields_is_a_difference():
+def test_a_field_or_region_missing_in_some_fields_is_a_difference():
     """A set, region or background that was not recorded at all is only listed."""
-    def fields(*names):
-        return baseline.Record({f"set/{name}": {} for name in "ab"}, {}, {
+    def fields(*names, of="ab"):
+        return baseline.Record({f"set/{name}": {} for name in of}, {}, {
             f"set/{name}": next(iter(recorded().values.values())) for name in names})
 
     old = fields("a/nuclei/raw", "b/nuclei/raw", "a/nuclei/automatic", "b/nuclei/automatic")
     assert differing(old, fields("a/nuclei/raw", "b/nuclei/raw", "a/nuclei/automatic"), "exact") == {"A"}
     summary, report = baseline.compare(old, fields("a/nuclei/raw", "b/nuclei/raw"))
     assert report.found == [] and summary["not recorded"] == ["set/nuclei/automatic"]
+    lost = fields("a/nuclei/raw", "a/nuclei/automatic", of="a")
+    assert baseline.compare(old, lost)[1].found == [("A", "set/b", "images", "recorded", "missing")]
+    summary, report = baseline.compare(old, lost, partial=True)
+    assert report.found == [] and summary["recorded fields"] == {"set": "1 of 2"}
+    old.add(baseline.Record({"other/c": {}}))
+    assert baseline.compare(old, fields("a/nuclei/raw", "b/nuclei/raw"))[0]["not recorded"] == ["other", "set/nuclei/automatic"]
 
 
 def test_only_judged_levels_decide_the_exit_code(tmp_path, capsys):
@@ -290,12 +301,74 @@ def test_the_csv_comparison_prints_no_value(tmp_path, capsys):
     assert not re.search("hidden|12345|77\\.25|98\\.76|pc|web|[12]{8}", text, re.IGNORECASE)
 
 
+def test_the_csv_comparison_names_only_the_products_columns(tmp_path, capsys):
+    """A table of the researcher's own can have a name that the product uses, and groups as columns."""
+    for folder, value in (("pc", 1.0), ("web", 2.0)):
+        write_csv(tmp_path / folder / "counts.csv", [{"count": value, "sitp53_dmso": value, "sitp53__mean": value}])
+    assert baseline.main(["csv", str(tmp_path / "pc"), str(tmp_path / "web")]) == 1
+    printed = capsys.readouterr().out
+    assert json.loads(printed.splitlines()[0])["largest relative difference"] == {
+        "count": 0.5, "column 2": 0.5, "stain 1 mean": 0.5}
+    assert "sitp53" not in printed
+
+
+def test_every_number_column_of_the_demos_csv_files_has_a_name_in_the_output():
+    with zipfile.ZipFile(build.PUBLIC / "seed.zip") as archive:
+        files = [name for name in archive.namelist() if name.endswith(".csv")]
+        assert files
+        for name in files:
+            rows = list(csv.DictReader(io.StringIO(archive.read(name).decode("utf-8-sig"))))
+            numbers = {key for key in rows[0] if baseline.column_kind(key, [row[key] for row in rows]) == "number"}
+            assert baseline.kind_of(name) != "other" and numbers <= baseline.COLUMNS, name
+
+
+def test_files_with_a_generated_number_in_their_name_are_paired_by_content(tmp_path, capsys):
+    """The browser names a saved partition table after its field, whose number differs between two editions."""
+    def saved_tables(folder, first, *values):
+        for index, value in enumerate(values):
+            write_csv(tmp_path / folder / f"region-partition-{first + index:08d}-1111-1111-1111-111111111111.csv",
+                      [{"nucleus_id": "1", "raw_k": value}, {"nucleus_id": "2", "raw_k": value + 1}])
+
+    def compared(second):
+        code = baseline.main(["csv", str(tmp_path / "pc"), str(tmp_path / second)])
+        return code, json.loads(capsys.readouterr().out.splitlines()[-1])
+
+    saved_tables("pc", 1, 0.5, 0.75)
+    saved_tables("same", 3, 0.75, 0.5)
+    saved_tables("changed", 5, 0.75, 0.6)
+    saved_tables("fewer", 7, 0.5)
+    assert compared("same") == (0, {"compared": 2, "in one folder only": 0, "passed": True})
+    assert compared("changed") == (1, {"compared": 2, "in one folder only": 0, "passed": False})
+    assert compared("fewer") == (1, {"compared": 1, "in one folder only": 1, "passed": False})
+
+
+# --- recording ---
+
+def test_a_recording_that_lacks_a_field_does_not_replace_the_baseline(tmp_path, monkeypatch):
+    monkeypatch.setattr(baseline, "BASELINE", tmp_path / "baseline")  # nothing of the repository, should this fail
+    baseline.write(recorded(), tmp_path / "part", {})
+    with pytest.raises(SystemExit, match="lacks 87 fields, the first of them actd/"):
+        baseline.main(["pack", str(tmp_path / "part")])
+    assert not (tmp_path / "baseline").exists()
+
+
+@pytest.mark.parametrize(("changes", "commit"), [("", "a" * 40), (" M services/api/app.py", None)])
+def test_a_recording_in_this_process_names_the_commit_of_its_source_only(changes, commit, tmp_path, monkeypatch):
+    """Not one left in the shell by the recording of a release, and none for a source with uncommitted changes."""
+    monkeypatch.setenv("CYTELLECT_CODE_REVISION", "b" * 40)
+    monkeypatch.setenv("CYTELLECT_FIJI_EXECUTABLE", "fiji")
+    monkeypatch.setattr(baseline, "git", lambda *arguments: changes if arguments[0] == "status" else "a" * 40)
+    monkeypatch.setattr(build, "open_api", lambda *arguments: os.environ.get("CYTELLECT_CODE_REVISION"))
+    assert baseline.open_server(argparse.Namespace(here=True), tmp_path) == (commit, "checkout")
+
+
 # --- the files ---
 
 def test_the_files_match_the_manifest(saved):
     """Each file is the one the manifest describes, small enough to keep, without generated numbers or paths, and made
     from registered images only."""
     folder = baseline.BASELINE
+    assert set(saved.fields) == {f"{name}/{key}" for name in baseline.SETS for key in baseline.listed(name)}
     assert sum(path.stat().st_size for path in folder.iterdir()) <= baseline.MAXIMUM_BYTES
     allowed = baseline.read_json(ROOT / "fixtures/public/allowlist.json")
     scenes = {scene["id"]: scene for scene in baseline.read_json(build.PUBLIC / "manifest.json")["scenes"]}

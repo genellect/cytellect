@@ -62,11 +62,12 @@ python3 scripts/baseline.py csv <file or folder> <file or folder>         # priv
 - `--outlines` says how the outlines came about: `exact` when they were kept (level A), `cpu` when the nuclei were
   detected again (C), `gpu` when the nucleoli or cells were (D). Values are compared only where the outlines are the
   same, and the output says for how many fields. `--judge` names the levels that decide the exit code.
-- The output lists what was recorded and what was not. The exit code is 1 when a judged level differs, with the first
-  60 differences.
+- The output lists what was recorded and what was not. A set that was recorded without some of its fields differs;
+  with `--partial`, for fields left out on purpose, they are only counted. The exit code is 1 when a judged level
+  differs, with the first 60 differences.
 - `csv` needs only Python's standard library. It pairs the rows of two saved tables by their text columns, ignores
-  generated identifiers, and prints counts and relative differences: no value, group, file or folder name. Its output
-  can be copied into a report as it is.
+  generated identifiers, and prints counts and relative differences: no value, group, file or folder name, and a
+  column that is not the product's by its position. Its output can be copied into a report as it is.
 
 ### Record a new baseline
 
@@ -88,7 +89,7 @@ pull request gives the reason and the output of `compare`. It is not recorded ag
    ```sh
    $B record --api http://127.0.0.1:8001 --origin http://127.0.0.1:3087 --invite <invitation> --output <first> --cache <folder>
    $B compare <first> <second> --outlines exact
-   $B pack <first>        # copies it to fixtures/public/baseline and registers outlines.npz in the public allowlist
+   $B pack <first>        # copies it to fixtures/public/baseline and registers outlines.npz; it needs every set
    ```
 
 An installed Windows edition is recorded with `--api http://127.0.0.1:<port> --local`.
