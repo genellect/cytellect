@@ -761,27 +761,31 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 
 **いまの動き** `web/lib/workspace/intake-list.ts:80-98` の `judge` が、1 枚ずつ `POST /v1/intake/inspect` へ送る（同時に 1 枚。`:58`）。答えは `api/intake.py:92-113` の `inspect_region_file` が、登録と同じ読み取り処理で作る。ブラウザーで見ているのは、OME の印と、RGB かどうかだけ（`web/lib/workspace/tiff-intake.ts`）。
 
-**変えるもの** `web/lib/workspace/tiff-header.ts`、`tiff-header.test.ts`（新規）、`web/components/workspace/review/ConnectedWorkspace.tsx:159`（`cloud` の時だけ `inspect` を差し替える）、`web/lib/workspace/intake-list.ts:58`（同時の数を引数にする。`cloud` は 4）、`tests/test_browser_intake.py`（新規）、`.github/workflows/ci.yml` の `web` と `scripts/dev.py` の `web`（この試験を足す）。
+**変えるもの** `web/lib/workspace/tiff-header.ts`、`tiff-header.test.ts`（新規）、`web/components/workspace/review/ConnectedWorkspace.tsx:159`（`cloud` の時だけ `inspect` を差し替える）、`web/lib/workspace/intake-list.ts:58` と `intake-list.test.ts`（同時の数を引数にする。`cloud` は 4）、`tests/test_browser_intake.py`（新規）、`.github/workflows/ci.yml` の `web` と `scripts/dev.py` の `web`（この試験を足す）、`scripts/ci_changes.py` と `tests/test_ci_changes.py`（この試験だけを変えた PR でも `web` を動かす）。
 
 **仕様**
-- `inspectInBrowser(file, kind): Promise<Inspection>`。いまの `Inspection` と同じ形を返すので、一覧の側は変えない。
-- ヘッダーは、BigTIFF を含む TIFF のすべての頁の、幅、高さ、画素あたりの数、ビット数、型、圧縮、色の種類を読む。調べる条件とコードの名前は、`api/region_inputs.py`、`api/region_ome.py`、`packages/analysis` の `images.py` と同じにする：種類、2 次元、1 辺 4,096 画素、8 ビットか 16 ビット、チャンネル 4 つまで、OME の Z と T が 1。32 ビットの整数は `label`、ほかの理由は `unreadable` と、いまのコード。
-- 縮小画像は、圧縮なし、LZW、Deflate（差分の前処理を含む）の 8、16、32 ビットを、行の帯ごとに読んで作る。大きさと明るさの合わせ方は `api/intake.py` の `_thumbnail` と同じ。タイルと zstd は作らず、欄を空けておく（登録はできる）。
-- ヘッダーが指す位置が、ファイルの大きさを超える時は `unsupported_or_invalid_region_image`。OME の XML は 2 MiB まで。
-- ブラウザーの判定は案内で、最後に決めるのは API（W13-3）。画素が壊れているファイルは、登録の時に断られ、その行に理由が出る。
+- `inspectInBrowser(file, kind): Promise<Inspection>`。いまの `Inspection` と同じ形を返すので、一覧の見せ方は変えない。
+- 同時に 4 つまで読む。ハッシュ値のためにファイル全体を読むので、同時に読む合計は 256 MiB まで（1 つなら、これまでどおり 1 ファイルの上限まで）。同じ中身のファイルは、読み終わる順ではなく、一覧の順で先のものを元とする。
+- ヘッダーは、BigTIFF を含む TIFF のすべての頁の、幅、高さ、画素あたりの数、ビット数、型、圧縮、色の種類を読む。調べる条件とコードの名前は、`api/region_inputs.py`、`api/region_ome.py`、`packages/analysis` の `images.py` と同じにする：種類、2 次元、1 辺 4,096 画素、8 ビットか 16 ビット、チャンネル 4 つまで、OME の Z と T が 1。32 ビットの整数は `label`、ほかの理由は `unreadable` と、いまのコード。登録が使う tifffile の読み方（切れた表、前へ戻る頁の並び、縮小版の頁、ImageJ と tifffile の説明文など）にも合わせる。
+- 縮小画像は、圧縮なし、LZW、Deflate（差分の前処理を含む）の 8、16、32 ビットを、行の帯ごとに読んで作る。大きさと明るさの合わせ方は `api/intake.py` の `_thumbnail` と同じ。タイル、詰めたビット、ほかの圧縮（zstd など）は作らず、欄を空けておく（登録はできる）。
+- 画素がファイルの終わりまでに足りない時は `unsupported_or_invalid_region_image`。値の位置がファイルの外にあるタグは、API と同じく、ないものとして読む。
+- ブラウザーの判定は案内で、最後に決めるのは API（W13-3）。ヘッダーが正しくても中が壊れているもの（圧縮した画素、メーカー独自の記録）は、登録の時に断られ、その行に理由が出る。
+- ブラウザーで答えを決められないファイルは、断らずに登録に任せる。`role` は `image`、`code`、`shape`、`channel_names`、縮小画像は `null` で、一覧では「追加待ち」になる。メーカー独自の形式、2 MiB を超える説明文（OME の XML を含む）、文書型の宣言がある OME など。
+- ヘッダーの数字をそのまま信じない。読む頁は 10,000、タグの値は合計 16 MiB まで。圧縮は、画像に要る大きさまでしか開かない。8 ミリ秒ごとに画面へ手を返す。
 - `cloud` では `/v1/intake/inspect` を呼ばない。
 
 **試験**
-- `tests/test_browser_intake.py`：登録済みの公開画像、`fixtures/public` の TIFF、小さな配列から作った TIFF（BigTIFF、上下の順、RGB、32 ビット、4,097 画素、Z が 2 など）を、API の `inspect_region_file` と、`node` 24 で動かした `tiff-header.ts` の両方で調べ、`role`、`code`、`shape`、`channel_names` が同じ。縮小画像は、画素ごとの差が 1 以下。試作では、101 個の判定がすべて一致し、縮小画像 85 枚の差が 1 以下だった。`node` 24 か `jsdom` がない所（CI の `python-tests`）では飛ばし、`web` の仕事で動かす。
-- `web/lib/workspace/tiff-header.test.ts`：途中で切れたファイル、位置が輪になった頁の並びで止まらない。
-- 速さ：42 MB の OME-TIFF で、判定は 5 ミリ秒、縮小画像は 100 ミリ秒以内（手元では 1 ミリ秒と 28 ミリ秒）。
+- `tests/test_browser_intake.py`：登録済みの公開画像、`fixtures/public` の TIFF、小さな配列から作った TIFF（BigTIFF、上下の順、RGB、32 ビット、4,097 画素、Z が 2 など）を、API の `inspect_region_file` と、`node` 24 で動かした `tiff-header.ts` の両方で調べ、`role`、`code`、`shape`、`channel_names` が同じ。縮小画像は、画素ごとの差が 1 以下。`node` 24 か `jsdom` がない所（CI の `python-tests`）では飛ばし、`web` の仕事と `dev.py check web` で動かす。この 2 つはファイルを名指しで動かし、`node` 24 か `jsdom` がなければ失敗にする（飛ばしたまま合格にしない）。
+- 実装の時に Chromium で比べた結果：公開画像 93 枚は、判定がすべて同じで、縮小画像 87 枚は差がない。手で作った 5,077 ファイル（3 通りの読み方で 15,231 件）は、14,588 件が同じ。ほかは、決めずに登録に任せたものが 500 件、圧縮した画素が壊れていて登録だけが断るものが 142 件、タグの値があり得ないものが 1 件。
+- `web/lib/workspace/tiff-header.test.ts`：途中で切れたファイル、位置が輪になった頁の並び、あり得ない数で止まらない。読む量と開く量が決めた範囲に収まる。大きな圧縮を開く間も、画面に手を返す。
+- 速さ：42 MB の OME-TIFF で、判定は 5 ミリ秒、縮小画像は 100 ミリ秒以内を目安にする。手元の Chromium（4 枚を 40 回ずつ）では、判定の中央値が 7 ミリ秒で、うち 6 ミリ秒はファイルを 6 か所読む時間。縮小画像まで合わせた中央値は 50〜57 ミリ秒。
 - コマンド：`uv run pytest tests/test_browser_intake.py`、`pnpm --filter @cytellect/web test`
 
 **完了の条件** 画像を選んでから「追加」までに、画像を 1 バイトも送らない。
 
 **戻し方** RB-5。
 
-**注意** API の判定の規則を変える PR は、`tiff-header.ts` も同じ PR で直す。`tests/test_browser_intake.py` が、食い違いを CI で止める。
+**注意** API の判定の規則か、tifffile の版を変える PR は、`tiff-header.ts` も同じ PR で直す。`tests/test_browser_intake.py` が、食い違いを CI で止める。
 
 ### W14-2 保管先へ直接送る
 

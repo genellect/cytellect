@@ -79,6 +79,8 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     # The web job checks the web imports against this container's COPY lines.
     ("scripts/check_web_container_context.py", PY_STACK),
     ("scripts/*", frozenset({"python", "fiji", "windows"})),
+    # The web job compares the browser's judgement of an image with registration's.
+    ("tests/test_browser_intake.py", PY_STACK),
     ("tests/*", frozenset({"python", "fiji", "windows"})),
     ("validation/*", frozenset({"python"})),
     ("fixtures/public/allowlist.json", frozenset({"python", "lp"})),
