@@ -163,6 +163,29 @@ oracle. Adapter tests cover version isolation, actual synthetic pixel-derived
 unit matching, explicit pooling and omissions; renderer tests inspect editable
 vectors, saved unit values, source hashes and histogram counts.
 
+`tests/test_statistics_published.py` compares the same functions with answers that
+other people published for their own data. Each must agree within a relative
+difference of 1e-9. Data, answers and sources are in
+`fixtures/public/statistics/reference.json`.
+
+| Function | Data | Published answer | Digits in agreement |
+|---|---|---|---|
+| Mean and SD of a group | NIST Lew, 200 values | −177.435 and 277.332168044316 | 15 |
+| Mean and SD of a group | NIST Michelso, 100 values | 299.8524 and 0.0790105478190518 | 13 |
+| Welch t, squared | NIST AtmWtAg, 2 × 24 values | F = 15.9467335677930; the groups have the same size, so F equals t² | 8 as printed, 14 after subtracting 107.868 |
+| Pearson, squared | NIST Norris, 36 pairs | R² = 0.999993745883712 | 15 |
+| Spearman | Canned tuna, 9 pairs | 0.6 | 16 |
+| Wilcoxon signed-rank | Depression scale, 9 pairs | two-sided p = 10/256 | all |
+| Mann–Whitney U | Membrane permeability, 10 and 5 values | U = 35, two-sided p = 764/3003 | 16 |
+| Kruskal–Wallis | Mucociliary efficiency, 5, 4 and 5 values | H = 27/35 | 15 |
+
+The first seven digits of every AtmWtAg value are the same. The difference of the
+two means therefore keeps only about eight digits of a double, and the test
+accepts 1e-8 for the values as printed. The last four rows are examples of
+Hollander and Wolfe (1973), which the R manual restates. No published answer with
+nine digits was found for Welch ANOVA and the paired t test; they stay checked
+against the closed forms above and in `tests/test_statistics_reference.py`.
+
 - [SciPy Mann–Whitney](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.mannwhitneyu.html)
 - [SciPy Wilcoxon](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.wilcoxon.html)
 - [SciPy Welch ANOVA](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.f_oneway.html)
