@@ -42,6 +42,41 @@ def _metric_text(metric: str) -> tuple[str | None, str | None]:
     return label, definition[:500] if definition else None
 
 
+def _number(value: float) -> str:
+    return f"{value:g}" if abs(value) < 1e5 else f"{value:.0f}"
+
+
+def _automatic_background(result: dict[str, Any], metric: str, channel_id: Any) -> str | None:
+    """What values corrected with the automatic estimate had subtracted, by group, from the saved result.
+
+    The estimate is not confirmed by a person and rises in fields with few gaps between cells (docs/methods.md), so a
+    difference between groups can come from it; the workspace shows the same saved values beside the result. Fields
+    that gave no value to the comparison are left out, as there.
+    """
+    if not metric.endswith("_corrected"):
+        return None
+    ledger = {row.get("field_id"): row for row in result.get("source_field_ledger") or [] if isinstance(row, dict)}
+    groups: dict[str, list[float]] = {}
+    for field in result.get("source_fields") or []:
+        row = _record(ledger.get(field.get("field_id")))
+        if row and row.get("status") != "selected":
+            continue
+        for item in field.get("channel_provenance") or []:
+            background = _record(item.get("background"))
+            value = background.get("background_median")
+            if (_record(item.get("channel")).get("channel_id") == channel_id and isinstance(value, (int, float))
+                    and background.get("background_source") == "automatic_candidate"):
+                groups.setdefault(_short(_record(field.get("metadata")).get("condition")) or "—", []).append(value)
+    if not groups:
+        return None
+    shift = "background × region area in pixels" if metric.startswith("integrated") else "background"
+    listed = "; ".join(f"{name} {_number(min(values))} to {_number(max(values))} ({len(values)} fields)"
+                       for name, values in groups.items())
+    return (f"Raw value minus {shift}. Background: automatic estimate per field, not confirmed by a person; it can be too "
+            "high where cells leave few gaps, and a background that differs between groups changes the group difference. "
+            f"Subtracted background: {listed}.")[:500]
+
+
 def _clip(value: Any, limit: int) -> str | None:
     """A recorded text without surrounding space, cut to `limit` characters; None when it is not text or is blank."""
     return value.strip()[:limit] if isinstance(value, str) and value.strip() else None
@@ -158,6 +193,7 @@ def discussion_context(result: dict[str, Any], experiment: ExperimentNote | None
     p_value = comparison.get("p_value")
     effect = comparison.get("effect")
     metric_label, metric_definition = _metric_text(estimates["metric"])
+    metric_definition = metric_definition or _automatic_background(result, estimates["metric"], channel.get("channel_id"))
     recorded_region = result.get("region")
     region_record: dict[str, Any] = recorded_region if isinstance(recorded_region, dict) else {}
     method = _method(result, comparison)

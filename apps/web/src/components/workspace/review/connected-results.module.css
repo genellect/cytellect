@@ -63,6 +63,8 @@
 .points{margin:0 0 8px;padding-left:20px;font-variant-numeric:tabular-nums}.points li{margin:2px 0}
 .basis{margin:0 0 8px;font-size:13px;color:#4b5563}.basis summary{cursor:pointer;list-style-position:inside}.basis p{margin:4px 0 0}
 .methodNone details{font-size:13px;color:#4b5563}.methodNone p{margin:4px 0}
+/* The background behind corrected values: a plain card, so the result card stays the first thing read (#317). */
+.background.background{margin-top:12px;border-color:#dfe3e8;background:#fff;font-size:14px}.background h4{margin:0 0 4px;font-size:14px;font-weight:600;color:#1d2b45}.background ul{margin:0 0 8px;padding:0;list-style:none;font-size:13px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.background li{padding:3px 0}.background.background li button{padding:0;border:0;min-height:0;background:none;color:#1757b6;font-size:13px;text-align:left;text-decoration:underline}
 .summary .hint{margin:-2px 0 6px;font-size:13px;color:#4c5663}
 
 /* Publication figures: shown at the proportions of their printed size, with the legend draft below (FU-05, FU-07). */

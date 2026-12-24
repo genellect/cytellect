@@ -1179,6 +1179,8 @@ test("an AI example on another field, then measuring and statistics of each regi
   await measure("nuclei", "selected");
   await statistics("nuclei", "area_px", null, "comparison");
   await statistics("nucleoplasm", "mean_corrected", "npm1", "comparison");
+  // The recorded demo keeps its recorded screen: the background card of corrected values is the workspace's only.
+  await expect(page.getByRole("region", {name: "背景の推定値"})).toHaveCount(0);
   await header.getByRole("button", {name: "グラフ", exact: true}).click();
   await renderFigure(page);
   // An example choosing rank-based methods: the statistics that follow keep them.
