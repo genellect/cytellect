@@ -96,6 +96,17 @@ describe("nucleus table view",()=>{
     expect(view.rows[1].cells[4]).toEqual({text:"—",title:"核小体の候補なし"});
     expect(view.ledger).toContain("核小体は採用前の候補 1 · 欠測 1（核小体の候補なし 1）");expect(view.ledger).not.toContain("確定");
   });
+  it("says once above the rows that every nucleolus is a candidate, and on the rows when only some are (#347)",()=>{
+    const source={...table.nucleolar_source!,adopted:false},states=(rows:typeof table.rows,adopted=false)=>nucleusTableView({...table,nucleolar_source:{...source,adopted},rows},channels);
+    const every=states([row(1,{...measured,excluded_objects:0}),row(2,measured),row(3,{...measured,excluded_objects:0},{touches_border:true})]);
+    expect(every.rows.map(item=>item.cells.at(-1)?.text)).toEqual(["","除外した核小体 1","画像の端に接する"]);
+    // The table still says it, above the rows and on each value.
+    expect(every.ledger).toContain("核小体は採用前の候補 3");expect(every.rows[0].cells[4].title).toContain("採用前の候補の値");
+    const some=states([row(1,{...measured,excluded_objects:0}),row(2,missing("no_candidate"))]);
+    expect(some.rows.map(item=>item.cells.at(-1)?.text)).toEqual(["核小体は未採用","核小体の候補なし"]);
+    // Without values, "not adopted" is why they are missing: it stays.
+    expect(states([row(1,missing("nucleolar_revision_not_adopted"))]).rows[0].cells.at(-1)?.text).toBe("核小体は未採用");
+  });
   it("counts pixels at the file's maximum as saturated and names an unconfirmed automatic background",()=>{
     const capped={...values("npm1","measure",40,1000,30),acquisition_saturation_fraction:null,acquisition_saturation_missing_reason:"acquisition_limit_unknown",storage_limit_fraction:0.02};
     const view=nucleusTableView({...table,backgrounds:[{channel_id:"npm1",source:"automatic_candidate",confirmed_by_researcher:false,median:8}],

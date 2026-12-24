@@ -106,6 +106,9 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
   const roundness=nucleoli&&circularityIn(table);
   if(roundness)columns.push({key:"circularity",label:"核小体の円形度",title:"64 px 以上の核小体の円形度（面積と輪郭の長さで決める丸さ）を面積で重み付けした平均。1 が円、小さいほど細長いか輪郭が複雑"});
   columns.push({key:"state",label:"状態"});
+  // Said once for the table, not on every row (#347): when every nucleus shows candidate nucleoli the ledger above the rows
+  // says 「採用前の候補」, and each value's title too. A nucleus without values always keeps its reason.
+  const allCandidates=nucleoliAreCandidates(table)&&table.rows.every(row=>!row.excluded&&row.nucleoli.status==="measured");
   const rows=table.rows.map(row=>{
     const byChannel=new Map(row.channels.map(item=>[item.channel_id,item]));
     const area=calibrated?number(row.nucleus_area_um2,1,row.area_missing_reason):number(row.nucleus_area_px,0);
@@ -119,7 +122,7 @@ export function nucleusTableView(table:NucleusTableData,channels:NucleusTableCha
       number(m.eccentricity,3,m.status==="measured"?m.eccentricity_missing_reason:reason),
       ...(roundness?[number(m.circularity??null,3,m.status==="measured"?m.circularity_missing_reason??null:reason)]:[])].map(cell=>candidate&&!cell.title?{...cell,title:CANDIDATE_VALUE}:cell):[];
     // The edge first: a cut nucleus is the note a reader looks for (#347).
-    const notes=[!row.excluded&&row.touches_border?"画像の端に接する":"",row.excluded?`${row.exclusion_scope==="field"?"視野を除外":"除外"}${row.exclusion_reason?`：${row.exclusion_reason}`:""}`:m.status==="missing"?reasonText(m.reason):candidate?reasonText("nucleolar_revision_not_adopted"):"",
+    const notes=[!row.excluded&&row.touches_border?"画像の端に接する":"",row.excluded?`${row.exclusion_scope==="field"?"視野を除外":"除外"}${row.exclusion_reason?`：${row.exclusion_reason}`:""}`:m.status==="missing"?reasonText(m.reason):candidate&&!allCandidates?reasonText("nucleolar_revision_not_adopted"):"",
       m.excluded_objects?`除外した核小体 ${m.excluded_objects}`:""];
     const state=notes.filter(Boolean).join("・");
     const decision=gate?.nuclei[row.nucleus_id];

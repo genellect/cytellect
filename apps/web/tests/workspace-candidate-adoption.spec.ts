@@ -179,5 +179,7 @@ test("values of candidate nucleoli are named as candidates on the image, for a m
   const pane=page.getByRole("region",{name:"Control（対照）",exact:true});
   await expect(pane.getByRole("cell",{name:"0.512",exact:true}).first()).toBeVisible();
   await expect(pane.getByText(/離心率（候補）/).first()).toBeVisible();
+  // That they are candidates is said by the pane and the field list, so the table need not repeat it on every row (#347).
+  await expect(pane.getByText(/検出候補/).first()).toBeVisible();await expect(page.getByRole("complementary",{name:"視野一覧",exact:true}).getByText(/（候補）/).first()).toBeVisible();
   expect(fixture.unexpected).toEqual([]);
 });

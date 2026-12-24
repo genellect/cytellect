@@ -254,6 +254,12 @@ for(const [width,height] of [[1366,768],[1440,900],[1920,1080]] as const)test(`t
     const tools=(await bars.last().boundingBox())!,image=(await view.boundingBox())!;expect(tools.y+tools.height).toBeLessThanOrEqual(image.y+image.height+1);
     const first=(await bars.first().boundingBox())!;expect(tools.x>=first.x+first.width||tools.y>=first.y+first.height).toBe(true);
   }
+  // Off the image the controls are quiet; drawing brings the outline tools back onto it, on their dark ground.
+  const pane=page.getByRole("region",{name:"処理",exact:true}),tools=pane.getByRole("toolbar",{name:/の領域編集$/}),view=pane.getByRole("toolbar",{name:/の表示操作$/});
+  const ground=(bar:Locator)=>bar.evaluate(node=>getComputedStyle(node).backgroundColor);
+  expect(await ground(tools)).toBe("rgba(0, 0, 0, 0)");expect(await ground(view)).toBe("rgba(0, 0, 0, 0)");
+  await pane.getByRole("button",{name:"領域を描画",exact:true}).click();
+  await expect(tools.getByRole("button",{name:"描画の取り消し",exact:true})).toBeVisible();expect(await ground(tools)).toBe("rgba(36, 39, 43, 0.937)");
   expect(fixture.unexpected).toEqual([]);
 });
 
