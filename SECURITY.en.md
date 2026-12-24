@@ -60,7 +60,7 @@ Cytellect is provided as the Windows release (Microsoft Store and EXE) and as th
 | Cloudflare | Running the relay service, recording account information and usage, authenticating the admin page | Requests in transit (not stored), account information and usage records |
 | Modal | GPU inference for cell detection | The image plane to detect, nuclear labels and detection parameters (only while processed) |
 | Anthropic, OpenAI | Generating analysis proposals and discussion drafts | The data transmitted to the AI as listed in [5.1 Information transmitted from the PC](#51-information-transmitted-from-the-pc) |
-| Resend | Delivering sign-in codes by e-mail | The e-mail address and the sign-in code |
+| Resend | Delivering sign-in codes and mail about access approval | The e-mail address and the sign-in code; for the Web application in preparation, also the name of the lab |
 | GitHub | Source code hosting, CI and distribution of the EXE release | None |
 | Microsoft Store | Distribution and updates of the Windows release | None |
 | Vercel | Serving the public site | None |
@@ -256,7 +256,7 @@ The Cytellect cloud stores only the following five classes of information. Resea
 | Authentication records | Hashes of device tokens, sign-in codes, approval links and invitations, with their expiry times | Authentication |
 | Rate-limit and replay-prevention records | Identifiers computed with HMAC and their counts, and request identifiers (UUID) | Preventing brute force and replay |
 | Usage records | Monthly GPU seconds, the start time of a GPU request in flight, and per analysis proposal the cost, AI input and output token counts, model name and prompt version | Quota and cost management |
-| Labs and Web sign-in (in preparation) | A lab's name, state and quota, its members' roles and times of joining and leaving, times of requests for access and of the notices of them, hashes of sign-in codes and browser sessions with their expiry times, and AI cost and request counts per lab and month | Managing use by each lab, and authentication |
+| Labs and Web sign-in (in preparation) | A lab's name, state and quota, its members' roles and times of joining and leaving, requests for access with the lab's name that the person wrote, their times and those of the notices of them, hashes of sign-in codes and browser sessions with their expiry times, and AI cost and request counts per lab and month | Managing use by each lab, and authentication |
 
 Implementation and tests: [`migrations/`](services/proposal-worker/migrations) [`auth-store.ts`](services/proposal-worker/src/auth-store.ts) [`store.ts`](services/proposal-worker/src/store.ts) [`store.test.ts`](services/proposal-worker/src/store.test.ts)
 

@@ -1,4 +1,4 @@
-/** Migration 0006 on a database that already holds rows of the previous version, and the previous version's statements after it. */
+/** Migrations 0006 and 0007 on a database that already holds rows of the previous version, and the previous version's statements after them. */
 import { describe, expect, it } from "vitest";
 import { MIGRATIONS, sqliteDatabase, type TestDatabase } from "./test-support";
 
@@ -160,5 +160,20 @@ describe("migration 0006", () => {
       ["INSERT INTO web_sessions (hash, user_id, created_at, last_used_at, expires_at) VALUES ('h', 'nobody', 1, 1, 2)"],
     ] as [string, ...unknown[]][]) await expect(run(db, sql, ...values)).rejects.toThrow(/constraint failed/);
     await run(db, "INSERT INTO labs (id, name, created_at) VALUES (?, ?, 1)", OTHER_LAB, "あ".repeat(80));
+  });
+});
+
+describe("migration 0007", () => {
+  it("only adds an empty column, and the previous version's statements go on", async () => {
+    const db = await previousDatabase();
+    db.migrate(["0006_web_access.sql"]);
+    const before = await rows(db, "SELECT * FROM users ORDER BY email");
+    db.migrate(["0007_web_request_lab.sql"]);
+    expect(await rows(db, "SELECT * FROM users ORDER BY email")).toEqual(before.map((row) => ({ ...row, web_requested_lab: null })));
+    await run(db, PREVIOUS.request, "d@example.org", NOW, NOW);
+    await run(db, PREVIOUS.allow, B, NOW, NOW);
+    expect(await rows(db, "SELECT email, state, web_requested_lab FROM users WHERE email IN (?, 'd@example.org') ORDER BY email", B))
+      .toEqual([{ email: B, state: "allowed", web_requested_lab: null }, { email: "d@example.org", state: "pending", web_requested_lab: null }]);
+    for (const name of ["", "あ".repeat(81)]) await expect(run(db, "UPDATE users SET web_requested_lab = ?", name)).rejects.toThrow("CHECK constraint failed");
   });
 });

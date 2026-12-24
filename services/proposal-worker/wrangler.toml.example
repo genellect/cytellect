@@ -70,6 +70,9 @@ LEGACY_INVITATIONS = "true"
 # Only a Worker bound to the entrypoint WebSessions can use it; it has no public route. The secret
 # IDENTITY_SIGNING_KEY signs its identity statements (docs/proposal-deployment.md); without it none is issued.
 WEB_ENVIRONMENT = ""
+# Address of the Web app (for example "https://app.example.org"), for the mail to a person whom the owner put in a
+# lab on /admin. Empty or malformed: that mail is not sent, and /admin says so.
+WEB_APP_ORIGIN = ""
 
 [observability]
 enabled = false

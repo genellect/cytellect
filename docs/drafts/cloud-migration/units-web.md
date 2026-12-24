@@ -311,15 +311,15 @@ END;
 
 | 関数 | 答え |
 |---|---|
-| `code({email}, {ip})` | 研究室に入っている人：コードを送り `{"state": "code_sent", "email", "retry_after_seconds": 60}`。入っていない人と、閉じた研究室の人：申請を記録し `{"state": "pending_approval", "email"}`。停止した人：`{"state": "revoked"}` |
+| `code({email, lab?}, {ip})` | 研究室に入っている人：コードを送り `{"state": "code_sent", "email", "retry_after_seconds": 60}`。入っていない人：まだ申請していなければ、何も記録せずに `{"state": "lab_required", "email"}` を返す。研究室の名前 `lab` を付けて呼ぶと、申請を記録し `{"state": "pending_approval", "email"}`（`lab` は W05-2 が足した）。停止した人と、閉じた研究室の人：`{"state": "revoked"}`（申請にせず、オーナーにも知らせない） |
 | `verify({email, code}, {ip})` | `{"state": "allowed", "email", "role", "lab": {"id", "name"}, "environment"}` と、Cookie に入れる `session`。コードは合ったが、その間に研究室から外れた人と停止した人には、`code` と同じ答え（`session` はない） |
 | `me(session)` | 上と同じ本文。なければ 401 `session_required` |
 | `logout(session)` | ログイン状態の行を消す。答えは 204 |
 | `identity(session)` | `{"statement", "expires_at"}`（書類の `exp` と同じ UNIX 秒）か `{"detail"}`。形は[契約 §7.3](contracts.md#73-身元の書類) |
 
-- 答えの形は `{status, body}`。失敗のコードは、PC 版のアカウントの画面と同じ名前にする：`account_email_invalid`（422）、`account_rate_limited`（429、`retry_after_seconds`）、`account_code_invalid`（400、`attempts_left`）、`account_code_expired`、`account_code_attempts_exhausted`（400）、`account_mail_failed`（502）、`account_cloud_unavailable`（503）。
+- 答えの形は `{status, body}`。失敗のコードは、PC 版のアカウントの画面と同じ名前にする：`account_email_invalid`、`account_lab_invalid`（422）、`account_rate_limited`（429、`retry_after_seconds`）、`account_code_invalid`（400、`attempts_left`）、`account_code_expired`、`account_code_attempts_exhausted`（400）、`account_mail_failed`（502）、`account_cloud_unavailable`（503）。
 - コードは 6 桁、10 分、5 回まで、送り直しは 60 秒後。回数の制限は PC 版と同じ `RATE` を使い、IP アドレスは入口が渡した値で数える。
-- Web を使えるのは、研究室に入っていて、`users.state` が `revoked` でない人。PC 版のクラウド機能の許可（`state = 'allowed'`）とは分ける。Web の申請は `web_requested_at` に、初めての時だけ書く。オーナーへのメールは 1 回だけ送る。`RATE.ownerNotices` の回数を使い切ったか、メールを送れなかった時は、その人の次の申請で送り直す（`web_notified_at`）。許可の取り消し（`revoke`）は、その人の Web のログイン状態も終わらせる。許可し直した時に、前のログインが生き返らないようにするため。
+- Web を使えるのは、研究室に入っていて、`users.state` が `revoked` でない人。PC 版のクラウド機能の許可（`state = 'allowed'`）とは分ける。Web の申請は、日時を `web_requested_at`、研究室の名前を `web_requested_lab` に、初めての時だけ書く（メールアドレスは誰でも入力できるので、後の入力で書き換えない）。オーナーへのメールは 1 回送り、その中の承認のリンクの期限（7 日）が切れた後の申請で、もう一度送る。`RATE.ownerNotices` の回数を使い切ったか、メールを送れなかった時は、その人の次の申請で送り直す（`web_notified_at`）。許可の取り消し（`revoke`）は、その人の Web のログイン状態も終わらせる。許可し直した時に、前のログインが生き返らないようにするため。
 - ログイン状態は、`last_used_at` から 1 時間たった時だけ延ばす。D1 への書き込みを減らすため（いまの `AUTH.deviceTouch` と同じ）。
 - `IDENTITY_SIGNING_KEY` は Ed25519 の秘密鍵の JWK（`kid` を含む）、`WEB_ENVIRONMENT` は `staging` か `production`。`WEB_ENVIRONMENT` がなければ、`code`、`verify`、`me` も 503 `account_cloud_unavailable` を返す（401 にすると、入口が Cookie を消してしまう）。鍵がなければ、書類を出さない。鍵は `node services/proposal-worker/scripts/identity-key.mjs --kid <名前> --out <checkout の外のフォルダー>` で作る。フォルダーに 2 つのファイルを書く。`identity-private.json` は `IDENTITY_SIGNING_KEY` の値で、所有者だけが読める権限（0600）にする。`identity-public.json` は `CYTELLECT_IDENTITY_KEYS` の値。Git の checkout の中のフォルダー（別の worktree や複製も）を断り、同じ名前のファイルがあれば上書きせずに止まる。値は画面に出さない。
 - `relay/worker.ts` は、`export { default } from "./index"` と `export { WebSessions } from "./web-entrypoint"` だけを書き、設定の `main` はこのファイルにする。`index.ts` は数も `export` していて、`main` にすると `wrangler dev` が起動しないため（いまの `main` でも起動しない。手元で確かめた）。
@@ -343,36 +343,58 @@ END;
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 1 | 1-11 | 小 | W05-1 | 変わらない。管理ページに 1 区画増える |
+| 1 | 1-11 | 中 | W05-1 | 動きは変わらない。管理ページの画面と、承認のページが新しくなる |
 
-**目的** 管理ページ `/admin` で、申請した人の研究室を作り、メンバーを足し、外す。段階 4 の招待（W11）までは、この画面だけで行う。
+**目的** 申請した人を、オーナーがボタン 1 回で使えるようにする。研究室とメンバーの管理も、段階 4 の招待（W11）までは管理ページ `/admin` で行う。
 
-**いまの動き** `/admin` は、メールアドレスごとの許可、取り消し、上限を扱う（`relay/cloud.ts:622-686`、`relay/admin-page.ts`）。申請のメールの承認のリンクは、PC 版のクラウド機能だけを許可する（`relay/cloud.ts:333-354`）。
+**考え方** オーナーが最初の版の画面を「操作が複雑で、誰も操作できない」と退けた（2026-12-24）。そこで、次の 3 つを守って作り直した。1 つの画面で決めることは 1 つ。オーナーに入力させない（研究室の名前は、申請する人が書く）。めったに使わない操作は、開いた時だけ出す。W09-1 と W11-2 の画面も、同じ考え方で作る。
 
-**変えるもの** `relay/auth-store.ts`（研究室の読み書き）、`relay/cloud.ts`（`GET` と `POST /v1/admin/labs`、メール）、`relay/admin-page.ts`（区画「研究室」）、`relay/cloud.test.ts`、`docs/proposal-service.md`、`wrangler.toml.example`（`WEB_APP_ORIGIN`）。
+**変えるもの** `services/proposal-worker/migrations/0007_web_request_lab.sql`（新規。`users.web_requested_lab`）、`relay/auth-store.ts`（研究室の読み書き、`restore`）、`relay/web-sessions.ts`（`lab`、申請のメール）、`relay/cloud.ts`（`GET` と `POST /v1/admin/labs`、承認のリンク、メール）、`relay/admin-page.ts`（全体）、`relay/test-support.ts`（管理ページのスクリプトを試験で動かすための、小さな DOM の代わり）、それぞれの試験、`docs/proposal-service.md`、`docs/proposal-deployment.md`、`docs/security.md`、`SECURITY.md` と `SECURITY.en.md`、`wrangler.toml.example`（`WEB_APP_ORIGIN`）。
 
-**仕様**
-- `GET /v1/admin/labs`：`{"month", "labs": [{"id", "name", "state", "created_at", "limit_usd", "usage_usd", "requests", "members": [{"email", "role", "joined_at"}]}], "waiting": [{"email", "requested_at"}]}`。`waiting` は、申請したがどの研究室にも入っていない人。
-- `POST /v1/admin/labs` の本文と動き。どれも、いまの `/v1/admin/users` と同じ確認（Cloudflare Access かログイン、同じ住所からの JSON）を通す。
+**仕様：申請と承認**
+- 申請する人は、ログインの画面（W09-1）で研究室の名前を書く（`code` の `lab`）。1 から 80 文字の 1 行で、文字か数字を 1 つは含む。`://` と `www.`、制御文字、並びを変える文字は断る（オーナーへのメールと管理ページに出るため）。メールでは、名前の中の「.」の後に見えない印を入れ、リンクにならないようにする。
+- オーナーへのメール：件名「Cytellect の Web アプリの利用申請」、本文「{メールアドレス} から、Web アプリの利用申請がありました。申請した人が書いた研究室の名前: {名前}」と、承認のリンク（7 日間、1 回だけ有効）。リンクを開くと、相手、研究室、ボタン「承認」だけのページが出る。開いただけでは承認にならない。押すと、ページが見せた内容だけを承認する。開いている間に、申請か、同じ名前の研究室が変わっていたら、新しい内容でもう一度尋ねる。PC 版の承認のリンクとは、別の用途の署名にする（片方のリンクで、もう片方を許可できないように）。
+- 承認すると、その名前の研究室を作り、申請した人を代表にして、本人にメールで知らせる。
+- 利用中の研究室に同じ名前（全角と半角、大文字と小文字、空白の違いを除く）があれば、承認の代わりに「この研究室に加える」と「別の研究室として登録」を出し、「同じ名前の研究室が、もうあります（代表：{メールアドレス}）。加えると、この研究室の画像と結果を見られます。」と書く。名前は誰でも書けるので、黙って加えない。同じ名前の研究室が 2 つ以上ある時は、代表のメールアドレスを付けたボタンを、研究室ごとに出す。
+- 断る時は、その申請だけを消す（`decline`）。申請は誰のメールアドレスでも送れるので、その人の PC 版の利用、研究室、もう 1 つの申請には触らない。断った申請は、そのメールのリンクからも承認できない。PC 版の申請なら、その PC の「承認待ち」も終わり、申請し直せる。ほかに何もない人だけを、申請し直せないように `revoked` にする。オーナーのアドレスで送られた申請も、これで消せる。
+
+**仕様：窓口**
+- `GET /v1/admin/labs`：`{"month", "labs": [{"id", "name", "state", "created_at", "limit_usd", "usage_usd", "requests", "members": [{"email", "role", "joined_at"}]}], "waiting": [{"email", "lab", "same_labs", "requested_at"}]}`。`limit_usd` は、その研究室だけの上限で、既定なら `null`。`usage_usd` は、いまの利用者と同じく、精算済みと確保中の合計。`waiting` は、申請したがどの研究室にも入っていない人（停止した人は除く）で、`same_labs` は同じ名前の利用中の研究室の番号（書き方までまったく同じものを先に）。
+- `POST /v1/admin/labs` の本文と動き。どれも、いまの `/v1/admin/users` と同じ確認（Cloudflare Access かログイン、同じ住所からの JSON）を通す。成功の答えは `{"lab": "<番号>"}` で、`create` と `add_member` は `notified` を足す。
 
 | `action` | 本文 | 動き |
 |---|---|---|
-| `create` | `name`、`email` | 1 つの `db.batch` で、利用者の行（なければ `pending` で作る）、研究室、代表の行を足す。1 つでも失敗すれば何も残らない |
-| `add_member` | `lab`、`email`、`role` | 前に抜けた人は、同じ行を戻す |
-| `remove_member` | `lab`、`email` | `removed_at` を書き、その人の `web_sessions` を消す（足し直した時に、前のログインが生き返らないように）。最後の代表は外せない |
+| `create` | `name`、`email`、`same`（なくてもよい） | 1 つの `db.batch` で、利用者の行（なければ `pending` で作る）、研究室、代表の行を足す。1 つでも失敗すれば何も残らない。`same` は、画面が見せた `same_labs`。いまの番号と違えば、何もせずに 409 `name_taken`（同じ研究室の 2 人が申請した時に、2 つ目の研究室を黙って作らないため） |
+| `add_member` | `lab`、`email` | メンバーとして足す。誰もいない研究室では代表になる。利用者の行がなければ、`create` と同じく `pending` で作る。前に抜けた人は、同じ行を新しい日時で戻す。閉じた研究室には足せない（誰もログインできず、メールの文が誤りになるため。W07-3 で見直す） |
+| `remove_member` | `lab`、`email` | `removed_at` を書き、その人の `web_sessions` を消す（足し直した時に、前のログインが生き返らないように）。申請の記録（`web_requested_at`、`web_requested_lab`、`web_notified_at`）も空にする（外した人が `waiting` に戻らず、もう一度申請した時に、新しい申請としてオーナーに知らせるため）。利用中の研究室の最後の代表は外せない（停止した代表は数えない）。閉じた研究室からは、最後の代表も外せる（間違えて作った研究室の代表を、別の研究室に移せるように） |
+| `representative` | `lab`、`email` | 1 つの文で、その人を代表に、前の代表をメンバーにする |
 | `rename`、`limits` | `lab` と `name`、または `limit_usd`（空は既定） | — |
-| `close` | `lab` | `state = 'closed'` と `closed_at` を書く。ログインが止まる。画像と結果は消えない。段階 4 からは、W07-3 が、90 日の間は見ることと書き出しができる形に替える |
-| `reopen` | `lab` | `state = 'active'` にし、`closed_at` を空にする。ボタン「利用を再開」 |
+| `close` | `lab` | `state = 'closed'` と `closed_at` を書く（すでに閉じていれば、最初の `closed_at` を残す）。ログインが止まる。画像と結果は消えない。段階 4 からは、W07-3 が、90 日の間は見ることと書き出しができる形に替える |
+| `reopen` | `lab` | `state = 'active'` にし、`closed_at` を空にする |
 
-- 失敗：`name_invalid`、`email_invalid`、`role_invalid`（400）、`lab_not_found`、`member_not_found`（404）、`already_in_lab`、`last_owner`、`user_revoked`（409）。形は、いまの管理の窓口と同じ `{"error": "<コード>"}`。
-- `create` と `add_member` が成功したら、本人にメールを送る（送れなくても操作は成功し、答えの `notified` を偽にする）。件名「Cytellect を利用できるようになりました」。本文「研究室「{研究室名}」に登録されました。次のページで、このメールアドレスを使ってログインしてください。{WEB_APP_ORIGIN}」。
-- オーナーへの申請のメールは、件名「Cytellect の Web アプリの利用申請」、本文「{メールアドレス} から、Web アプリの利用申請がありました。管理ページの「研究室」で、研究室を作るか、いまの研究室に足してください。{ADMIN_ORIGIN}/admin」。承認のリンクは付けない（研究室の名前が要るため）。
-- 画面の区画「研究室」：申請した人ごとに、入力「研究室名」とボタン「研究室を作成」「既存の研究室に追加」。研究室ごとに、名前、状態、メンバー、今月の AI の額と上限、ボタン「メンバーを追加」「外す」「名前を変更」「利用を停止」。外す時と停止する時は、いまの取り消しと同じ `confirm` で確かめる。
-- いまの利用者の一覧では、Web だけを申請した人（`web_requested_at` があり、`requested_at` がない）の行に「承認」を出さず、「Web アプリの申請」と書く。「承認」は PC 版のクラウド機能を許可する操作で、Web アプリは使えるようにならないため。Web だけを使う人を止める時は、「外す」を使う。
+- 失敗：`name_invalid`、`email_invalid`（400）、`lab_not_found`、`member_not_found`（404）、`already_in_lab`、`last_owner`、`lab_closed`、`user_revoked`（409）。上限の値と `action` の誤りは、いまの窓口と同じ `limits_invalid` と `action_invalid`（400）。形も、いまの管理の窓口と同じ `{"error": "<コード>"}`。
+- `POST /v1/admin/users` に、`decline`（`request` は `pc` か `web`。もう処理されていれば 409 `request_not_found`）と `restore` を足す。`restore` は、停止を取り消し、許可していた人は使える状態に、断った申請は承認待ちに戻す（`allow` で戻すと、Web だけを申請した人に、PC 版のクラウド機能まで許可してしまうため）。停止していない人には 409 `not_revoked`。
+- `create` と `add_member` が成功したら、本人にメールを送る（送れなくても操作は成功し、答えの `notified` を偽にする）。件名「Cytellect を利用できるようになりました」。本文「研究室「{研究室名}」に登録されました。次のページで、このメールアドレスを使ってログインしてください。{WEB_APP_ORIGIN}」。`WEB_APP_ORIGIN` が空か、`https://` の住所でなければ、送らずに `notified` を偽にする。
 
-**試験** `relay/cloud.test.ts` に追加：`create` が途中で失敗したら、利用者も研究室も増えない。別の研究室にいる人を断る。最後の代表を外せない。抜けて戻った人の役割が新しい値になる。未ログインと別の住所からの依頼を断る。画面に出す値は `textContent` だけで入れる。
+**仕様：画面**
+- 4 つの画面を上の並びで切り替える。最初に「承認待ち」を開く。
 
-**完了の条件** 申請した人が、オーナーの操作 1 回でログインできる。
+| 画面 | 出すもの |
+|---|---|
+| 承認待ち（件数） | 申請を古い順に 1 件ずつ。メールアドレス、「Web アプリ」か「PC 版」、研究室、申請の日時、ボタン「承認」と「断る」。申請した人が、別の名前で登録済みの研究室の人なら、「変更」で研究室を選べる。承認した申請は、その場所に「{メールアドレス} を承認しました。本人にメールで知らせました。」と残す。申請し直せなくなった人は、下の「断った申請」に畳み、「元に戻す」で戻せる |
+| 研究室 | 研究室ごとに 1 行（名前、人数、停止中の印）。開くと、メンバーと「外す」、欄「メンバーを加える」。その下の「設定」を開くと、代表、研究室の名前、AI の上限、「利用を停止」 |
+| PC 版 | PC 版のクラウド機能を許可した人と、停止した人。開くと、今月の利用と上限、「利用を停止」か「利用を再開」。下に、欄「申請のない人を加える」 |
+| 費用 | 今月の AI の額と予算、GPU の秒数。「内訳」を開くと、モデルごとと、招待コードの端末ごと |
+
+- 断る、外す、停止するは、押すと、その場所に何が起きるかの 1 文と、同じ名前のボタンと「やめる」を出す。フォーカスは「やめる」に置く（ブラウザーの確認の窓は使わない）。
+- 停止は、すぐに止めるための操作なので、最後の代表でも断らない。利用中の研究室に、ログインできる代表がいなければ、その研究室に「ログインできる代表がいません。「設定」で代表を選んでください。」と出す。選べる人もいなければ「ログインできる人がいません。「メンバーを加える」で加えてください。」と出す。
+- 研究室と Web アプリの申請を読めなかった時は、その場所にそう書き、「もう一度読み込む」を出す（「ありません」とは書かない）。操作が成功して一覧だけを読み直せなかった時は、成功したことを消さない。答えが「もう処理されている」などだった時は、一覧を描き直す。
+- 画面に出す値は、すべて文字として入れる（`textContent`）。操作の結果は、画面の下端に出し、読み上げにも伝える。変更の後のフォーカスは、変えたものの行に置く。失敗した時は、押したボタンに戻す。
+- WCAG 2.2 の AA：すべての操作がキーボードだけでできる、押す所の高さは 44 px 以上、同じ名前のボタンには誰のものかの説明を付ける、色だけで伝えない、幅 320 px でも横に動かさずに読める。
+
+**試験** `relay/cloud.test.ts`：`create` が途中で失敗したら、利用者も研究室も増えない。別の研究室にいる人を断る。最後の代表を外せない。同時に届いた依頼は 1 つだけが通る。未ログインと別の住所からの依頼を断る。承認のリンクは 1 回だけ使え、もう片方の許可を与えず、ページが見せた内容のほかは承認しない。断っても、その人のほかの利用と申請が残る。管理ページのスクリプトを DOM の代わりの上で動かし、送る本文、出す文、フォーカスを確かめる。`relay/web-sessions.test.ts`：名前がなければ何も記録しない。後の入力で申請を書き換えない。申請から承認、ログインまでを `WebSessions` を通して確かめる。`relay/web-migration.test.ts`：0007 は空の列を足すだけ。画面は、手元の中継サービスにつないだブラウザーで、キーボードだけの操作、幅 320 px と 390 px、暗い配色、アクセシビリティの検査（axe）を通す。コマンド：`pnpm --filter @cytellect/proposal-worker check`、`pnpm --filter @cytellect/proposal-worker test`
+
+**完了の条件** 申請した人が、オーナーがボタンを 1 回押すだけでログインできる。オーナーは何も入力しない。
 
 **戻し方** RB-5。作った研究室の行は残る。
 
@@ -507,7 +529,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 |---|---|---|---|---|
 | 1 | 1-11 | 中 | W02、W03-1、W05-1、W06-1 | なし。PC 版のアカウントの画面は変えない |
 
-**目的** メールのコードで入り、アカウントを見て、ログアウトする画面を作る。
+**目的** メールに届く番号で入り、アカウントを見て、ログアウトする画面を作る。はじめての人は、同じ画面から利用を申請する。画像解析にも、アカウントの管理にも慣れていない人が、説明を読まずに進めること。
 
 **いまの動き**
 - PC 版は `web/components/workspace/CloudAccount.tsx:304-415` の `LoginDialog`。送り先は PC の `/v1/account/*` で、文は PC での利用が前提になっている。
@@ -515,7 +537,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 **変えるもの**
 - `web/lib/web-account.ts`（新規）：`/v1/auth/web/*` の呼び出し、失敗の文、ログインの後の行き先。`web/lib/web-account.test.ts`（新規）。
-- `web/components/workspace/WebLogin.tsx`、`WebAccountScreen.tsx`（新規）、`web/app/login/page.cloud.tsx`、`web/app/account/page.cloud.tsx`（新規）、`cloud-account.module.css`（4 つの見た目を足す）。
+- `web/components/workspace/WebLogin.tsx`、`WebAccountScreen.tsx`、`web-login.module.css`（新規）、`web/app/login/page.cloud.tsx`、`web/app/account/page.cloud.tsx`（新規）。
 - `web/components/workspace/WorkspaceAccess.tsx`：`cloud` では `/v1/session` の代わりに `me` を読む。401 なら `/login/?next=<いまの道>` へ移る。招待コードの欄は出さない。
 - `web/components/workspace/review/ConnectedWorkspace.tsx:925`：`cloud` では、右上に「アカウント」（`/account/`）、検証環境では左上の名前の横に「検証環境」を出す。
 - `apps/web/scripts/build-cloud.mjs`：残す一覧に `login` と `account`。
@@ -524,39 +546,42 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 **仕様**
 
-`LoginForm` は 1 つの部品にし、`/login/` の画面と、作業の途中で開く窓（W16-1）の両方が使う。段は 4 つ。
+`LoginForm` は 1 つの部品にし、`/login/` の画面と、作業の途中で開く窓（W16-1）の両方が使う。1 つの画面で頼むことは 1 つにし、欄も主なボタンも 1 つずつにする（[W05-2](#w05-2-オーナーの承認で研究室を作る)の考え方）。
 
-| 段 | 見出し | 文 | 操作 |
+| 段（`code` か `verify` の答え） | 見出し | 文 | 操作 |
 |---|---|---|---|
-| メール | ログイン | 6 桁のコードをメールで送信します。初めての利用には、Cytellect の承認が必要です。 | 欄「メールアドレス」、「コードを送信」（送信中は「送信中…」） |
-| コード | コードの入力 | 送信先：{メールアドレス}。コードの有効期限：10 分。届かない場合は迷惑メールのフォルダーを確認してください。 | 欄「6 桁のコード」、「ログイン」（「確認中…」）、「コードを再送（{n} 秒後）」、「メールアドレスを修正」 |
-| 申請 | 承認待ち | 利用を申請しました（{メールアドレス}）。承認時にメールで通知します。 | 「メールアドレスを修正」 |
-| 停止 | 利用停止 | このメールアドレスの利用は停止されています。 | 「お問い合わせ」（`web/lib/site.ts:20` の `CONTACT_URL`） |
+| メール | ログイン | メールアドレスに、6 桁の番号を送ります。パスワードは使いません。 | 欄「メールアドレス」、「次へ」（送信中は「送信中…」） |
+| 番号（`code_sent`） | 番号の入力 | {メールアドレス} に届いた 6 桁の番号を入力してください。 | 大きな 1 つの欄「6 桁の番号」。6 桁目が入ったら、押さなくても進む。「ログイン」（「確認中…」）。畳んだ「番号が届かない時」の中に「迷惑メールのフォルダーを確認してください。」、「もう一度送る」（60 秒の間は「送りました（{n} 秒後にもう一度）」）、「メールアドレスを直す」 |
+| 申請（`lab_required`） | 利用の申請 | {メールアドレス} は、はじめての利用です。研究室の名前を入れて申請してください。 | 欄「研究室の名前」（下に「例：山田研究室」）、「申請」、「メールアドレスを直す」 |
+| 受付（`pending_approval`） | 申請を受け付けました | 承認されると、{メールアドレス} にメールが届きます。この画面は閉じてかまいません。 | — |
+| 利用できない（`revoked`） | 利用できません | {メールアドレス} では、Cytellect を利用できません。 | 「お問い合わせ」（`web/lib/site.ts:20` の `CONTACT_URL`） |
 
 | 失敗 | 文 |
 |---|---|
-| `account_email_invalid` | メールアドレスの形式を確認してください。 |
-| `account_rate_limited` | 試した回数が上限に達しました。再開：{約 n 分後} |
-| `account_code_invalid` | コードが一致しません。残り {n} 回 |
-| `account_code_expired`、`account_code_attempts_exhausted` | コードの有効期限が切れました。／入力回数の上限に達しました。どちらも「「コードを再送」で新しいコードを受け取ってください。」を続け、欄を閉じる |
-| `account_mail_failed` | メールを送信できませんでした。少し待ってから、もう一度試してください。 |
+| `account_email_invalid` | メールアドレスを確認してください。例：name@example.ac.jp |
+| `account_lab_invalid` | 研究室の名前を確認してください。80 文字までです。 |
+| `account_rate_limited` | 続けて試した回数が上限に達しました。{約 n 分後}に、もう一度試してください。 |
+| `account_code_invalid` | 番号が違います。あと {n} 回試せます。 |
+| `account_code_expired`、`account_code_attempts_exhausted` | 番号の期限が切れました。／まちがいが続いたため、この番号は使えません。どちらも「もう一度送ってください。」を続け、「もう一度送る」を主なボタンにする |
+| `account_mail_failed` | メールを送れませんでした。少し待ってから、もう一度試してください。 |
 | `account_cloud_unavailable` | ログインを一時的に受け付けていません。少し待ってから、もう一度試してください。 |
 | つながらない | サーバーに接続できません。通信の状態を確認してください。 |
 
+- 見た目：左に 1 列の欄（幅 416 px まで）、右に、LP で使っている登録済みの公開画像の蛍光画像を大きく置く（飾り。読み上げに出さない）。スマートフォンでは、画像を上の帯にする。画面とメールで、言葉を「番号」にそろえる（PC 版は「コード」のまま）。
+- WCAG 2.2 の AA：段が変わったら、欄か見出しへフォーカスを移す。欄は `autocomplete="email"`、`one-time-code`、`organization`。貼り付けられる。失敗は、欄のすぐ下に `role="alert"` で出し、欄に `aria-invalid` を付ける。キーボードだけで操作でき、押す所の高さは 44 px 以上。幅 320 px でも横に動かさずに読める。
 - アカウントの画面：見出し「アカウント」。項目は「メールアドレス」「研究室」「役割」（`owner` は代表、`admin` は管理、`member` はメンバー）。検証環境では「環境：検証」「使える画像：登録済みの公開画像」を足す。見出し「AI への送信」の下に、いまの `AI_SCOPE` と `DISCUSSION_SCOPE`、選択「代表的な視野の縮小画像も送信（チャンネルごと、512 px 以下）」（いまの設定と同じ保存先）。ボタン「ログアウト」。
 - ログインの後の行き先 `next` は、この住所の道だけを受ける（`/` で始まり、`//` と `/\` で始まらず、空白を含まない）。`/login` で始まる値と、ほかの値は `/` にする。
 - 画面を開くたびに `me` を 1 回読む。Cookie の期限が延びるのは、この応答だけのため。
-- 段が変わったら、欄か見出しへフォーカスを移す。欄は `autocomplete="email"` と `one-time-code`。失敗は `role="alert"`。
 - `scripts/cloud_stack.py` は、メールの代わりの受け口、`cloud` の API、`wrangler dev`（入口と中継サービス。中継サービスの D1 は手元のファイル）を動かし、`http://localhost:8970` を開けるようにする。鍵は起動のたびに作る。研究室 2 つと人 3 人を入れる。API は `Settings(…, runtime="cloud")` を直接作って動かす（K7 が必須にした値のうち、`https://` の住所と PostgreSQL は、手元では使わない）。DB は SQLite、保管先は K5-1 の `tests/fake_s3.py`（K5-1 がまだなら、保管先なしで作り、W14-2 で足す）。
 
 **手順** 1. `web-account.ts` と試験。2. 2 つの画面と `WorkspaceAccess`。3. `cloud_stack.py` を作り、実際の画面で通す。4. CI に足す。5. 画面の確認（`cytellect-screen-check`）。
 
 **試験**
 - `web/lib/web-account.test.ts`：失敗の文の表の全部の行。`next` に `//example.org`、`/\example.org`、`https:…`、`/login/` を入れると `/` になる。
-- `apps/web/cloud-tests/login.spec.ts`：`cloud_stack.py` の上で、`/workspace/?id=abc` を開くとログインへ移る、コードを 1 回間違える、入ると同じ住所へ戻る、アカウントに研究室と役割が出る、ログアウトで Cookie が消える、知らないメールアドレスは承認待ちになる。
+- `apps/web/cloud-tests/login.spec.ts`：`cloud_stack.py` の上で、`/workspace/?id=abc` を開くとログインへ移る、番号を 1 回間違える、入ると同じ住所へ戻る、アカウントに研究室と役割が出る、ログアウトで Cookie が消える、知らないメールアドレスは研究室の名前を聞かれ、申請を受け付けた画面になる。5 つの段を、アクセシビリティの検査（axe）に通す。
 - コマンド：`pnpm --filter @cytellect/web test`、`uv run python scripts/cloud_stack.py`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/login.spec.ts`
 
-**完了の条件** ログインからログアウトまでを、実際の画面で通した。キーボードだけで操作できる。
+**完了の条件** 申請、承認、ログイン、ログアウトを、実際の画面で通した。キーボードだけで操作できる。オーナーが画面を見て、この形でよいと答えた。
 
 **戻し方** RB-5。
 
@@ -1029,7 +1054,7 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 
 **目的** 研究室の代表と管理が、メンバーを招き、外し、役割を変えられるようにする。いまは、オーナーが `/admin` で行うしかない（W05-2）。
 
-**変えるもの** `services/proposal-worker/migrations/0007_lab_invitations.sql`（新規）、`relay/auth-store.ts`、`relay/lab-members.ts`、`lab-members.test.ts`（新規）、`relay/web-entrypoint.ts`、`relay/web-sessions.ts`、`services/app-worker/src/route.ts`、`src/index.ts` と試験。
+**変えるもの** `services/proposal-worker/migrations/0008_lab_invitations.sql`（新規）、`relay/auth-store.ts`、`relay/lab-members.ts`、`lab-members.test.ts`（新規）、`relay/web-entrypoint.ts`、`relay/web-sessions.ts`、`services/app-worker/src/route.ts`、`src/index.ts` と試験。
 
 **仕様**
 
@@ -1053,12 +1078,13 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 |---|---|---|---|---|
 | `invite`（`email`、`role`） | できる | できる | — | 前の招待を取り消し、新しい招待を作る。期限は 14 日。メールを送る |
 | `cancel`（`invitation`） | できる | できる | — | 招待を取り消す |
-| `remove`（`user`） | できる | メンバーだけ外せる | — | `removed_at` を書き、その人の `web_sessions` を消す |
+| `remove`（`user`） | できる | メンバーだけ外せる | — | W05-2 の `leaveLab` を使う（`removed_at` を書き、その人の `web_sessions` を消し、申請の記録を空にする） |
 | `role`（`user`、`role`） | できる | — | — | 代表を増やすこともできる |
-| `leave` | できる | できる | できる | 自分が抜ける |
+| `leave` | できる | できる | できる | 自分が抜ける。同じ `leaveLab` を使う |
 | `move`（`invitation`） | できる | できる | できる | 1 つの `db.batch` で、いまの研究室から抜け、招待された研究室に入る |
 
 - 最後の代表は、外す、抜ける、移る、役割を下げる、のどれもできない（409 `last_owner`）。権限がない操作は 403 `role_required`。研究室のメンバーでない番号は 404 `member_not_found`。
+- W05-2 の `joinLab` は、最初の人を代表、あとの人をメンバーにする。招待から入る時のために、役割を渡せるようにする。
 - 招待は、メールアドレスに結び付く。住所に鍵を入れない（転送されたメールで、ほかの人が入れないように）。どの研究室にも入っていない人が、招待されたメールアドレスのコードでログインした時に、期限内の最も新しい招待で研究室に入る。招待があれば、オーナーの承認は要らない。`code` は、期限内の招待がある人にもコードを送る。`me` の答えに `"invitation": {"id", "lab", "expires_at"} | null` を足す（`lab` は研究室の名前。`move` に使う）。
 - 招待のメール：件名「Cytellect への招待」。本文「研究室「{研究室名}」に招待されました。次のページで、このメールアドレスを使ってログインしてください。招待の期限：{日付}。{WEB_APP_ORIGIN}/login/」。
 - 回数：研究室ごとに 1 日 20 通まで、期限内の招待は 30 件まで（429 `account_rate_limited`、409 `invitation_limit`）。
@@ -1082,7 +1108,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **仕様**
 - 見出し「メンバー」。表の列は、メールアドレス、役割、参加日。代表と管理には、欄「メールアドレス」、選択「役割」（管理、メンバー）、ボタン「招待」を出す。招待中の人は、下の表「招待中」に、期限とボタン「取り消す」で示す。
-- 「外す」を押すと、行の中で「{メールアドレス} を外す：この人は、研究室の解析を見られなくなります。解析は残ります。」と、ボタン「外す」「取消」を出す。
+- 「外す」を押すと、行の中で「{メールアドレス} を外す：この人は、研究室の解析を見られなくなります。解析は残ります。」と、ボタン「外す」「やめる」を出す（[W05-2](#w05-2-オーナーの承認で研究室を作る)と同じ形）。
 - メンバーの役割の人には、一覧だけを見せる。押せない操作は出さない。
 - アカウントの画面に「研究室を抜ける」と、招待がある時は「招待：{研究室名}（期限：{日付}）」とボタン「移る」を足す。「移る」の確認は「いまの研究室の解析は見られなくなります。」。
 - 失敗の文：`last_owner`「代表が 1 人だけのため、変更できません。」、`role_required`「この操作には、代表か管理の役割が必要です。」、`invitation_limit`「招待中の人が上限に達しました。」、`member_not_found`「メンバーが見つかりません。画面を再読み込みしてください。」。
@@ -1139,7 +1165,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 - 月の区切りは、いまの中継サービスと同じ UTC の月。画面に出す再開日は、日本時間に直した月日（1 日の 9 時なので、日付は同じ）。
 - 既定の枠 `LAB_PROPOSAL_USD_MONTH` は、段階 3 の最初の研究室の、月の最大の 2 倍にする（W07-1 と同じ決め方。値は別紙）。研究室ごとの値は `/admin` の `limits`（W05-2）で変える。
 - 全体の予算は、これまでどおり `MONTHLY_BUDGET_USD` で止まる。研究室の枠の合計が全体の予算を超えていたら、`/admin` に「研究室の枠の合計：全体の予算を超過」と出す。
-- `/admin` の研究室の表に、今月の割合と、80% を超えた印を足す。
+- `/admin` の「研究室」の行に、80% を超えた印を、その「設定」に、今月の割合を足す。
 - 指示文の使い回しを、5 分から 1 時間に替える。いまは `relay/anthropic.ts` の `toMessages` が、指示文に `cache_control: {type: "ephemeral"}`（5 分）を付けている。`ttl: "1h"` を足し、`CLAUDE` と `CLAUDE_WHEN_DECLINED` の `cacheWrite` を、入力の単価の 1.25 倍から 2 倍に直す（読み出しの単価は同じ）。本番の `PRICE_CACHE_WRITE_USD_PER_MTOK` も同じ値にする。依頼の中身と答えの形は変えない。
   - 替えるのは、段階 3 の記録で得になる時だけ。前の依頼から 5〜60 分後に来た依頼の数が、60 分より後に来た依頼の数の 0.63 倍より多ければ替える（書き込みが 1.25 倍と 2 倍、読み出しが 0.05 倍の時の、費用の分かれ目）。少なければ、5 分のまま残し、ほかの研究室が増えた後にもう一度数える。
 
@@ -1167,7 +1193,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 3. 画面：解析の一覧の上に「この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。」。403 `lab_closing` の文も同じ。
 4. 消す：90 日を過ぎたら、オーナーが `cytellect cloud close-lab --lab <番号> --confirm` を動かす。その研究室のすべての解析を、K16-1 の「消す」でゴミ箱に移す。以後は、夜間の処理が、14 日後に本体と DB、30 日以内にバックアップから消す。`--confirm` がなければ、数と大きさだけを出す。自動では動かさない。
 5. 示す：`cytellect cloud purge-report --lab <番号>` は、`purges` から、解析の番号、ゴミ箱に入れた日時、本体から消えた日時、バックアップから消えた日時を JSON で出す。全部に `backup_deleted` があれば `"complete": true`。研究室へ渡す書類の形は、別紙。
-6. 中継サービスの側の利用者の行は、最後の解析が消えた後に、`/admin` の新しいボタン「利用者の記録を消す」で消す。`POST /v1/admin/labs` の新しい `action` の `erase`（`lab`）が、その研究室にいた人のうち、PC 版のクラウド機能の許可（`users.state` が `allowed`）も端末の行もない人の `email` を `removed:<利用者の番号>` に替え（`email` は主キーなので、空にできない）、ログイン状態とコードの行を消す。番号と日時は残す。
+6. 中継サービスの側の利用者の行は、最後の解析が消えた後に、`/admin` の新しいボタン「利用者の記録を消す」で消す。`POST /v1/admin/labs` の新しい `action` の `erase`（`lab`）が、その研究室にいた人のうち、PC 版のクラウド機能の許可（`users.state` が `allowed`）も端末の行もない人の `email` を `removed:<利用者の番号>` に替え（`email` は主キーなので、空にできない）、申請に書いた研究室の名前（`web_requested_lab`）を空にし、ログイン状態とコードの行を消す。番号と日時は残す。
 
 **試験** `tests/test_cloud_closing.py`：`read` の人が、すべての書き込みの窓口で 403、見ることと書き出しは通る（窓口の一覧は、K20-1 の試験と同じ集め方）。ほかの研究室に影響しない。`close-lab` を 2 回動かしても同じ。`purge-report` が、途中では `complete` が偽、31 日進めると真。`relay/web-sessions.test.ts`：90 日の境目。`relay/cloud.test.ts`：`erase` の後に、その人のメールアドレスがどの表にも残らない。PC 版を使っている人は残る。コマンド：`uv run --extra cloud pytest tests/test_cloud_closing.py`、`pnpm --filter @cytellect/proposal-worker test`
 
@@ -1205,7 +1231,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **目的** コードのメールが届かない研究機関の人が、Google のアカウントで入れるようにする。同じ人を 2 つに分けない。
 
-**変えるもの** `services/proposal-worker/migrations/0009_identities.sql`（新規）、`relay/google-login.ts`、`google-login.test.ts`（新規）、`relay/web-entrypoint.ts`、`services/app-worker/src/route.ts`、`src/index.ts`、`WebLogin.tsx`、`WebAccountScreen.tsx`、`SECURITY.md` と `SECURITY.en.md`。
+**変えるもの** `services/proposal-worker/migrations/0010_identities.sql`（新規）、`relay/google-login.ts`、`google-login.test.ts`（新規）、`relay/web-entrypoint.ts`、`services/app-worker/src/route.ts`、`src/index.ts`、`WebLogin.tsx`、`WebAccountScreen.tsx`、`SECURITY.md` と `SECURITY.en.md`。
 
 **仕様**
 - 表 `user_identities (provider TEXT CHECK (provider = 'google'), subject TEXT, user_id TEXT REFERENCES users (id), email TEXT, created_at INTEGER, PRIMARY KEY (provider, subject))`（`email` は画面に出すだけ）。人を見分けるのは、Google の `sub` だけ。メールアドレスでは見分けない（[Google の説明](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)）。
