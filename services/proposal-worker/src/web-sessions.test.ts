@@ -106,7 +106,7 @@ describe("a request to use the Web service", () => {
   it("first asks for the name of the lab, and until then records nothing and tells nobody", async () => {
     const t = await setup();
     expect(await t.code("  New.Person@Example.ORG ")).toEqual({ status: 200, body: { state: "lab_required", email: STRANGER } });
-    const wrong = ["", "  ", "あ".repeat(81), "一行目\n二行目", "研究室 https://attacker.example", "WWW.attacker.example", "研究室\u202e", 42, null, ["研究室"]];
+    const wrong = ["", "  ", "あ".repeat(81), "一行目\n二行目", "研究室 https://attacker.example", "WWW.attacker.example", "研究室\u202e", "\u200b", 42, null, ["研究室"]];
     for (const [index, lab] of wrong.entries()) {
       expect([lab, await t.apply(`p${index}@example.org`, lab)]).toEqual([lab, { status: 422, body: { detail: "account_lab_invalid" } }]);
     }

@@ -98,8 +98,9 @@ publish it. Never clear reservations to make a budget check pass.
 
 Apply `0006` and `0007` **before** deploying code that includes the [Web sign-in](#web-sign-in), too.
 That code also ends a person's browser sessions when the owner stops them: deployed first,
-**断る** and **利用を停止** on `/admin` answer HTTP 500, although the person and their devices are
-revoked by then, and the page shows no request for the Web app and no lab. `0006` adds columns,
+**利用を停止** on `/admin` answers HTTP 500, although the person and their devices are revoked by
+then, **断る** does nothing, and the page says that it cannot read the labs and the requests for
+the Web app. `0006` adds columns,
 indexes, tables and two triggers. The only value it writes to existing rows is a random number for
 each user (`users.id`); the settlement trigger stays as it is, and the previous code keeps working
 on a database with `0006`, where a trigger numbers the users it adds. `0007` only adds an empty
@@ -268,8 +269,9 @@ Owner operations, all on `https://<ADMIN_ORIGIN>/admin`:
   not configured, sign in instead with `OWNER_EMAIL` and the 6-digit code sent there.
 - **Approve** a request with **承認**, on the page behind the link in the e-mail (with
   Access, the link passes the same sign-in) or on `/admin`, which opens on the requests. The
-  requester receives an e-mail. **断る** declines it: the person cannot ask again until
-  **元に戻す** under **断った申請**.
+  requester receives an e-mail. **断る** declines that request and leaves everything else of the
+  person as it is, since anyone can ask with any address. Someone with nothing else cannot ask
+  again until **元に戻す** under **断った申請**.
 - **Add someone who never asked** to the PC edition under **PC 版** with **加える**; that person
   can log in at once.
 - **Stop** a person of the PC edition: open their line under **PC 版** and press **利用を停止**.

@@ -72,10 +72,11 @@ const MESSAGES = {
   limits_invalid: "上限には 0 以上の数を入れてください。", user_not_found: "この人は登録されていません。", not_revoked: "この人は停止中ではありません。画面を開き直してください。",
   name_invalid: "研究室の名前を確認してください。80 文字までです。Web の住所は入れられません。",
   lab_not_found: "この研究室は登録されていません。", member_not_found: "この人は、この研究室のメンバーではありません。",
-  lab_closed: "停止中の研究室です。先に「利用を再開」を押してください。",
+  lab_closed: "停止中の研究室です。先に「利用を再開」を押してください。", request_not_found: "この申請は、すでに処理されています。",
+  name_taken: "同じ名前の研究室の登録が、ページを開いた後に変わりました。もう一度確かめてください。",
   already_in_lab: "この人は、すでに研究室に入っています。",
   last_owner: "代表は外せません。先に「設定」で代表を変更してください。",
-  user_revoked: "この人は利用停止中です。先に「利用を再開」を押してください。",
+  user_revoked: "利用を停止したか、申請を断った人です。先に、「PC 版」の「利用を再開」か、「承認待ち」の「元に戻す」を押してください。",
 };
 function explain(result) {
   const data = result.data || {};
@@ -144,56 +145,66 @@ function line(key, title, inside, ...marks) {
 const tag = (text) => make("span", text, "tag");
 
 let data = null, labs = [], waiting = [], view = "requests";
+/** Why the labs and the requests for the Web app could not be read; "" when they are what the page shows. */
+let unread = "";
 /** Requests answered since the page was opened: each stays as a sentence in its place. */
 const answered = [];
 
 /**
  * One change at a time: the answer to a second click would hide that the first one worked. The focus goes to what the change
- * was about, else to the title of the view; after a failure back to where it was.
+ * was about, else to the title of the view. A refusal says that something changed since the page was drawn, so it is drawn
+ * anew, except for a form ("typed"): there what was typed stays, and so does the focus.
  */
-async function change(path, body, done, focus) {
+async function change(path, body, { done, focus, typed, inPlace }) {
   const page = $("dashboard"); let target = document.activeElement;
   page.inert = true;
   try {
-    const result = await api(path, body);
-    if (result.status !== 200) { say(explain(result), true); return; }
-    say(done(result.data));
-    await load();
-    target = focus() || $("title-" + view);
+    const result = await api(path, body), fine = result.status === 200;
+    if (!fine && (typed || (result.status !== 404 && result.status !== 409))) { say(explain(result), true); return; }
+    const text = fine ? done(result.data) : explain(result), problem = await load();
+    if (problem) say(text + "一覧を読み直せませんでした。ページを開き直してください。", true); else say(fine && inPlace ? "" : text, !fine);
+    target = (fine && !problem && focus && focus()) || $("title-" + view);
   } finally { page.inert = false; target.focus(); }
 }
-const changeUser = (body, text, key) => change("/v1/admin/users", body, (answer) => text + told(answer), () => lines[key]);
-const changeLab = (lab, body, text) => change("/v1/admin/labs", { lab: lab.id, ...body }, (answer) => text + told(answer), () => lines["lab:" + lab.id]);
+const changeUser = (body, text, key, typed) => change("/v1/admin/users", body, { done: (answer) => text + told(answer), focus: () => lines[key], typed });
+const changeLab = (lab, body, text, typed) => change("/v1/admin/labs", { lab: lab.id, ...body }, { done: (answer) => text + told(answer), focus: () => lines["lab:" + lab.id], typed });
 const told = (answer) => answer.notified === undefined ? "" : answer.notified ? "本人にメールで知らせました。" : "本人へのメールは送れませんでした。直接お知らせください。";
 
 // 1. Requests.
 const owners = (lab) => lab.members.filter((member) => member.role === "owner");
 const ownerOf = (lab) => owners(lab).length ? "（代表：" + owners(lab)[0].email + "）" : "";
 function answer(item, path, body) {
-  return change(path, body, (result) => { answered.unshift(item.email + " を承認しました。" + told(result)); return ""; }, () => $("requests").children[0]);
+  const done = (result) => { const text = item.email + " を承認しました。" + told(result); answered.unshift(text); return text; };
+  return change(path, body, { done, focus: () => $("requests").children[0], inPlace: true });
 }
 function requestCard(item) {
   const who = named(make("h3", item.email)), facts = make("dl", "", "facts"), fact = (name, value) => facts.append(make("dt", name), make("dd", "", "", value));
   const note = make("p", "", "note"), actions = make("div", "", "actions");
-  const decline = careful("断る", "断ると、この人は申請し直せなくなります。本人には知らせません。", () => changeUser({ email: item.email, action: "revoke" }, item.email + " の申請を断りました。"), "", who);
+  // Anyone can ask with any address: declining takes away nothing that the person has besides this request.
+  const same = (one) => one.email === item.email, user = data.users.find(same) || {};
+  const more = item.web ? user.state === "allowed" || user.requested_at : waiting.some(same) || labs.some((lab) => lab.members.some(same));
+  const consequence = more ? "この申請だけを消します。この人のほかの利用や申請は変わりません。" : unread ? "" : "断ると、この人は申請し直せなくなります。";
+  const decline = careful("断る", consequence + "本人には知らせません。", () => changeUser({ email: item.email, action: "decline", request: item.web ? "web" : "pc" }, item.email + " の申請を断りました。"), "", who);
   if (item.web) {
-    const active = labs.filter((lab) => lab.state === "active"), same = active.find((lab) => lab.id === item.same);
-    const create = () => answer(item, "/v1/admin/labs", { action: "create", name: item.lab, email: item.email });
-    /** Joining a lab opens its images to the person: the button and the line above it say so. */
-    const offer = (lab) => {
-      note.hidden = !lab;
-      note.textContent = lab ? (lab === same ? "同じ名前の研究室が、もうあります" + ownerOf(lab) + "。" : "") + "加えると、この研究室の画像と結果を見られます。" : "";
-      actions.replaceChildren(lab ? button("この研究室に加える", "main", () => answer(item, "/v1/admin/labs", { action: "add_member", lab: lab.id, email: item.email }), who) : button("承認", "main", create, who),
-        ...(lab && lab === same ? [button("別の研究室として登録", "", create, who)] : []), decline);
+    const active = labs.filter((lab) => lab.state === "active"), found = item.same.map((id) => active.find((lab) => lab.id === id)), typed = item.lab + (found.length ? "" : "（新しく登録）");
+    const create = (label, className) => button(label, className, () => answer(item, "/v1/admin/labs", { action: "create", name: item.lab, email: item.email, same: item.same }), who);
+    const join = (lab, label, className) => button(label, className, () => answer(item, "/v1/admin/labs", { action: "add_member", lab: lab.id, email: item.email }), who);
+    /** Asks about the lab that was picked, else about those that have the name. Joining one opens its images to the person: the line above the button says so. */
+    const offer = (picked) => {
+      const ofName = !picked || found.includes(picked), choices = picked ? [picked] : found, one = choices.length === 1;
+      note.hidden = !choices.length;
+      note.textContent = choices.length ? (ofName ? "同じ名前の研究室が、もうあります" + (one ? ownerOf(choices[0]) : "") + "。" : "") + "加えると、" + (one ? "この" : "その") + "研究室の画像と結果を見られます。" : "";
+      actions.replaceChildren(...choices.map((lab) => one ? join(lab, "この研究室に加える", "main") : join(lab, lab.name + ownerOf(lab) + "に加える", "")),
+        ...(!choices.length ? [create("承認", "main")] : ofName ? [create("別の研究室として登録", "")] : []), decline);
     };
-    const place = make("div", "", "", make("span", same ? same.name : item.lab + "（新しく登録）"));
-    if (active.length > (same ? 1 : 0)) place.append(button("変更", "text", () => {
-      const list = choice([["", item.lab + "（新しく登録）"], ...active.map((lab) => [lab.id, lab.name + ownerOf(lab)])], same ? same.id : "");
+    const only = found.length === 1 ? found[0] : null, place = make("div", "", "", make("span", only ? only.name : typed));
+    if (active.length > found.length) place.append(button("変更", "text", () => {
+      const list = choice([...(only ? [] : [["", typed]]), ...active.map((lab) => [lab.id, lab.name + ownerOf(lab)])], only ? only.id : "");
       list.setAttribute("aria-label", item.email + " の研究室");
       list.addEventListener("change", () => offer(active.find((lab) => lab.id === list.value)));
       place.replaceChildren(list); list.focus();
     }, who));
-    fact("研究室", place); offer(same);
+    fact("研究室", place); offer();
   } else {
     note.hidden = true;
     actions.append(button("承認", "main", () => answer(item, "/v1/admin/users", { email: item.email, action: "allow" }), who), decline);
@@ -201,15 +212,21 @@ function requestCard(item) {
   fact("申請", make("span", when(item.at)));
   return make("article", "", "sheet request", make("div", "", "head", who, tag(item.web ? "Web アプリ" : "PC 版")), facts, note, actions);
 }
+/** In the place of what could not be read, so that nobody takes it for "none". */
+function unreadNotice() {
+  return make("div", "", "sheet request", make("p", "研究室と、Web アプリの申請を読み込めませんでした。" + unread, "notice"), button("もう一度読み込む", "", async () => {
+    const problem = await load(); say(problem, true); $("title-" + view).focus();
+  }));
+}
 function showRequests() {
-  const items = [...waiting.map((person) => ({ web: true, email: person.email, at: person.requested_at, lab: person.lab, same: person.same_lab })),
+  const items = [...waiting.map((person) => ({ web: true, email: person.email, at: person.requested_at, lab: person.lab, same: person.same_labs })),
     ...data.users.filter((user) => user.state === "pending" && user.requested_at).map((user) => ({ email: user.email, at: user.requested_at }))]
     .sort((a, b) => a.at < b.at ? -1 : 1);
-  $("requests").replaceChildren(...answered.map((text) => { const p = make("p", text, "done"); p.tabIndex = -1; return p; }), ...items.map(requestCard));
-  $("title-requests").textContent = items.length ? "申請が " + items.length + " 件あります" : "申請はありません";
+  $("requests").replaceChildren(...answered.map((text) => { const p = make("p", text, "done"); p.tabIndex = -1; return p; }), ...(unread ? [unreadNotice()] : []), ...items.map(requestCard));
+  $("title-requests").textContent = items.length ? "申請が " + items.length + " 件あります" : unread ? "申請" : "申請はありません";
   $("count").textContent = String(items.length); $("count").hidden = items.length === 0;
   const members = new Set(labs.flatMap((lab) => lab.members.map((member) => member.email)));
-  const declined = data.users.filter((user) => user.state === "revoked" && !user.approved_at && !members.has(user.email));
+  const declined = unread ? [] : data.users.filter((user) => user.state === "revoked" && !user.approved_at && !members.has(user.email));
   $("declined").hidden = declined.length === 0;
   $("declined").replaceChildren(...(declined.length ? [line("declined", "断った申請", [make("ul", "", "people", ...declined.map((user) => {
     const who = named(make("span", user.email));
@@ -222,7 +239,8 @@ function labLine(lab) {
   const open = lab.state === "active", stopped = new Set(data.users.filter((user) => user.state === "revoked").map((user) => user.email));
   const canSignIn = lab.members.filter((member) => !stopped.has(member.email)), inside = [];
   if (!open) inside.push(make("p", "停止中です。メンバーは使えません。画像と結果は残っています。", "notice"), button("利用を再開", "main", () => changeLab(lab, { action: "reopen" }, lab.name + " の利用を再開しました。")));
-  else if (!owners(lab).some((owner) => !stopped.has(owner.email))) inside.push(make("p", "ログインできる代表がいません。「設定」で代表を選んでください。", "notice"));
+  else if (!canSignIn.length) inside.push(make("p", "ログインできる人がいません。「メンバーを加える」で加えてください。", "notice"));
+  else if (!canSignIn.some((member) => member.role === "owner")) inside.push(make("p", "ログインできる代表がいません。「設定」で代表を選んでください。", "notice"));
   inside.push(make("ul", "", "people", ...lab.members.map((member) => {
     const who = named(make("span", member.email)), row = make("li", "", "", who);
     if (stopped.has(member.email)) row.append(tag("利用停止中"), button("利用を再開", "text", () => changeUser({ email: member.email, action: "restore" }, member.email + " の利用を再開しました。", "lab:" + lab.id), who));
@@ -232,24 +250,26 @@ function labLine(lab) {
   })));
   if (open) {
     const email = entry("email", ""); email.autocomplete = "off";
-    inside.push(oneField("メンバーを加える", email, "メールアドレス。本人にメールで知らせます。", "加える", () => changeLab(lab, { action: "add_member", email: email.value }, email.value.trim() + " を加えました。")));
+    inside.push(oneField("メンバーを加える", email, "メールアドレス。本人にメールで知らせます。", "加える", () => changeLab(lab, { action: "add_member", email: email.value }, email.value.trim() + " を加えました。", true)));
     const settings = [];
-    if (canSignIn.length > 1 || !owners(lab).some((owner) => !stopped.has(owner.email))) {
-      const current = owners(lab).find((owner) => !stopped.has(owner.email)), list = choice(canSignIn.map((member) => [member.email, member.email]), current ? current.email : "");
-      if (canSignIn.length) settings.push(oneField("代表", list, "", "変更", () => changeLab(lab, { action: "representative", email: list.value }, list.value + " を代表にしました。")));
+    const current = canSignIn.find((member) => member.role === "owner");
+    if (canSignIn.length > (current ? 1 : 0)) {
+      const list = choice(canSignIn.map((member) => [member.email, member.email]), current ? current.email : canSignIn[0].email);
+      settings.push(oneField("代表", list, "", "変更", () => changeLab(lab, { action: "representative", email: list.value }, list.value + " を代表にしました。", true)));
     }
     const name = entry("text", lab.name); name.maxLength = 80;
-    settings.push(oneField("研究室の名前", name, "", "変更", () => changeLab(lab, { action: "rename", name: name.value }, "名前を「" + name.value.trim() + "」に変更しました。")));
+    settings.push(oneField("研究室の名前", name, "", "変更", () => changeLab(lab, { action: "rename", name: name.value }, "名前を「" + name.value.trim() + "」に変更しました。", true)));
     const limit = entry("number", lab.limit_usd === null ? "" : lab.limit_usd); limit.required = false; limit.min = "0"; limit.step = "any";
     settings.push(oneField("AI の上限（1 か月、USD）", limit, "今月の利用：" + usd(lab.usage_usd) + "。空欄は標準の上限。", "変更",
-      () => changeLab(lab, { action: "limits", limit_usd: limit.value === "" ? null : Number(limit.value) }, "AI の上限を変更しました。")));
+      () => changeLab(lab, { action: "limits", limit_usd: limit.value === "" ? null : Number(limit.value) }, "AI の上限を変更しました。", true)));
     settings.push(careful("利用を停止", "メンバー全員が使えなくなります。画像と結果は残り、後で再開できます。", () => changeLab(lab, { action: "close" }, lab.name + " の利用を停止しました。")));
     inside.push(line("lab-settings:" + lab.id, "設定", settings));
   }
   return line("lab:" + lab.id, lab.name, inside, ...(open ? [] : [tag("停止中")]), make("span", lab.members.length + " 人", "soft"));
 }
 function showLabs() {
-  $("labs").replaceChildren(...labs.map(labLine)); $("labs").hidden = labs.length === 0; $("labs-empty").hidden = labs.length > 0;
+  $("labs").replaceChildren(...labs.map(labLine)); $("labs").hidden = labs.length === 0;
+  $("labs-empty").hidden = labs.length > 0 || unread !== ""; $("labs-unread").replaceChildren(...(unread ? [unreadNotice()] : []));
 }
 
 // 3. People who use the cloud features of the PC edition.
@@ -258,7 +278,7 @@ function pcLine(user) {
   const gpu = entry("number", custom ? limits.gpu_seconds_month : ""), ai = entry("number", custom ? limits.proposal_usd_month : "");
   for (const input of [gpu, ai]) { input.required = false; input.min = "0"; input.step = "any"; }
   const inside = [form(() => changeUser({ email: user.email, action: "limits", gpu_seconds_month: gpu.value === "" ? null : Number(gpu.value),
-    proposal_usd_month: ai.value === "" ? null : Number(ai.value) }, user.email + " の上限を変更しました。", key),
+    proposal_usd_month: ai.value === "" ? null : Number(ai.value) }, user.email + " の上限を変更しました。", key, true),
     make("div", "", "two", field("GPU の上限（1 か月、秒）", gpu, "今月の利用：" + user.usage.gpu_seconds + " / " + limits.gpu_seconds_month + " 秒。空欄は標準の上限。"),
       field("AI の上限（1 か月、USD）", ai, "今月の利用：" + user.usage.proposal_usd.toFixed(2) + " / " + limits.proposal_usd_month + " USD。空欄は標準の上限。")), make("button", "上限を変更"))];
   if (!running) inside.unshift(make("p", "停止中です。この人は、クラウド機能を使えません。", "notice"), button("利用を再開", "main", () => changeUser({ email: user.email, action: "restore" }, user.email + " の利用を再開しました。", key)));
@@ -294,18 +314,18 @@ function show(focus) {
   }
   if (focus) { say(""); $("title-" + view).focus(); }
 }
+/** Reads everything anew and draws it. Returns what went wrong, "" when nothing did. */
 async function load() {
   const result = await api("/v1/admin/users");
-  if (result.status === 401 && ACCESS) { say("オーナーのサインインを確かめられませんでした。ページを開き直してください。", true); return; }
-  if (result.status === 401) { $("login").hidden = false; $("who").hidden = true; $("dashboard").hidden = true; $("email").focus(); return; }
-  if (result.status !== 200) { say(explain(result), true); return; }
+  if (result.status === 401 && !ACCESS && !data) { $("login").hidden = false; $("who").hidden = true; $("dashboard").hidden = true; $("email").focus(); return ""; }
+  if (result.status !== 200) return explain(result);
   data = result.data;
-  const found = await api("/v1/admin/labs"), fine = found.status === 200;
-  labs = fine ? found.data.labs : []; waiting = fine ? found.data.waiting : [];
+  const found = await api("/v1/admin/labs");
+  unread = found.status === 200 ? "" : explain(found);
+  labs = unread ? [] : found.data.labs; waiting = unread ? [] : found.data.waiting;
   $("login").hidden = true; $("who").hidden = false; $("dashboard").hidden = false; $("owner").textContent = data.owner;
   showRequests(); showLabs(); showPc(); showCost(); show(false);
-  // The people of the PC edition are listed all the same.
-  if (!fine) say("研究室を読み込めませんでした。" + explain(found), true);
+  return "";
 }
 function step(sent) { $("send").hidden = sent; $("verify").hidden = !sent; $(sent ? "code" : "email").focus(); }
 $("send").addEventListener("submit", async (event) => {
@@ -319,21 +339,21 @@ $("verify").addEventListener("submit", async (event) => {
   const result = await api("/v1/admin/session/verify", { email: $("email").value, code: $("code").value });
   $("code").value = "";
   if (result.status !== 204) { say(explain(result), true); $("code").focus(); return; }
-  say(""); step(false); await load();
+  step(false); say(await load(), true);
   if (!$("dashboard").hidden) $("title-" + view).focus();
 });
 $("back").addEventListener("click", () => { say(""); step(false); });
 $("add-pc").addEventListener("submit", (event) => {
   event.preventDefault();
   const email = $("new-email").value.trim();
-  change("/v1/admin/users", { email, action: "allow" }, (answer) => { $("new-email").value = ""; return email + " を加えました。" + told(answer); }, () => $("new-email"));
+  change("/v1/admin/users", { email, action: "allow" }, { done: (answer) => { $("new-email").value = ""; return email + " を加えました。" + told(answer); }, focus: () => $("new-email"), typed: true });
 });
 $("logout").addEventListener("click", async () => {
   if (ACCESS) { location.href = "/cdn-cgi/access/logout"; return; }
-  await api("/v1/admin/session/logout", {}); say("ログアウトしました。"); await load();
+  await api("/v1/admin/session/logout", {}); data = null; await load(); say("ログアウトしました。");
 });
 addEventListener("hashchange", () => show(true));
-load();`;
+load().then((problem) => say(problem, true));`;
 
 function securityHeaders(nonce: string, script: boolean): Record<string, string> {
   return {
@@ -366,7 +386,7 @@ export function adminPage(access = false): Response {
 <section id="view-requests" aria-labelledby="title-requests"><h2 id="title-requests" tabindex="-1">申請</h2>
 <div id="requests"></div><div id="declined" class="sheet list" hidden></div></section>
 <section id="view-labs" aria-labelledby="title-labs" hidden><h2 id="title-labs" tabindex="-1">研究室</h2>
-<div id="labs" class="sheet list"></div><p id="labs-empty" hidden>研究室はまだありません。申請を承認すると、ここに並びます。</p></section>
+<div id="labs-unread"></div><div id="labs" class="sheet list"></div><p id="labs-empty" hidden>研究室はまだありません。申請を承認すると、ここに並びます。</p></section>
 <section id="view-pc" aria-labelledby="title-pc" hidden><h2 id="title-pc" tabindex="-1">PC 版の利用者</h2>
 <div id="pc" class="sheet list"></div><p id="pc-empty" hidden>利用者はまだいません。</p>
 <form id="add-pc" class="sheet request"><label for="new-email">申請のない人を加える</label><div class="pair"><input id="new-email" type="email" autocomplete="off" aria-describedby="new-email-hint" required><button>加える</button></div><p id="new-email-hint" class="hint">メールアドレス。本人にメールで知らせます。</p></form></section>
@@ -379,15 +399,16 @@ ${table("models", ["モデル", "依頼", "呼び出し", "費用"], "今月の�
   return new Response(htmlDocument("Cytellect 管理", body, value, `const ACCESS = ${access ? "true" : "false"};\n${SCRIPT}`), { status: 200, headers: securityHeaders(value, true) });
 }
 
-/** One answer to the question of a message page; `lab` goes with it as a form value. */
-export interface MessageButton { label: string; lab?: string }
+/** One answer to the question of a message page; `lab` goes with it as a form value. `main` is the expected one. */
+export interface MessageButton { label: string; lab?: string; main?: boolean }
 
-/** A page with one message, and for a question whom it is about and the buttons that answer it, the expected one first. */
-export function messagePage(status: number, title: string, text: string, form?: { action: string; token: string; about: string; buttons: MessageButton[] }): Response {
+/** A page with one message, and for a question whom it is about, what is sent back with the answer, and the buttons that answer it. */
+export function messagePage(status: number, title: string, text: string, form?: { action: string; about: string; fields: Record<string, string>; buttons: MessageButton[] }): Response {
   const value = nonce();
-  const buttons = form?.buttons.map(({ label, lab }, index) =>
-    `<button${index ? "" : ` class="main"`}${lab ? ` name="lab" value="${escapeHtml(lab)}"` : ""}>${escapeHtml(label)}</button>`).join("");
-  const action = form ? `<form method="post" action="${escapeHtml(form.action)}" class="actions"><input type="hidden" name="t" value="${escapeHtml(form.token)}">${buttons}</form>` : "";
+  const fields = Object.entries(form?.fields ?? {}).map(([name, field]) => `<input type="hidden" name="${name}" value="${escapeHtml(field)}">`).join("");
+  const buttons = form?.buttons.map(({ label, lab, main }) =>
+    `<button${main ? ` class="main"` : ""}${lab ? ` name="lab" value="${escapeHtml(lab)}"` : ""}>${escapeHtml(label)}</button>`).join("");
+  const action = form ? `<form method="post" action="${escapeHtml(form.action)}" class="actions">${fields}${buttons}</form>` : "";
   const body = `<p class="soft">Cytellect</p><h1 class="title">${escapeHtml(title)}</h1><div class="sheet request">${form ? `<h2 class="about">${escapeHtml(form.about)}</h2>` : ""}<p>${escapeHtml(text).replaceAll("\n", "<br>")}</p>${action}</div>`
     + `<p class="after"><a href="/admin">管理ページを開く</a></p>`;
   return new Response(htmlDocument(title, body, value), { status, headers: securityHeaders(value, false) });

@@ -299,7 +299,8 @@ The [Web sign-in](proposal-deployment.md#web-sign-in), which is in preparation a
 nobody yet, counts its code requests, codes sent, code checks and owner notices together
 with the device login's, so using both gives nobody more of them. Its codes, the 60 seconds
 between them and the attempts are its own. It answers with the same three states as
-`/v1/auth/code` below, for the membership of a lab.
+`/v1/auth/code` below, for the membership of a lab, and with `lab_required` for someone who has not
+asked for access yet.
 
 `/v1/auth/code` answers with the address's state (`code_sent`, `pending_approval`
 or `revoked`), because the PC shows the matching screen. This is an accepted risk:
@@ -329,22 +330,25 @@ While Access is not configured, the owner opens `/admin`, enters `OWNER_EMAIL` a
 code sent there (a 12-hour session cookie; codes for other addresses are never sent).
 The page opens on **承認待ち**: who asked for the cloud features of the PC edition or for the
 Web app (in preparation), the earliest first, each with the button **承認** and nothing to
-type. **断る** declines: that person cannot ask again, and **断った申請** lists them with
-**元に戻す**. The other views are **研究室** ([labs](#labs)); **PC 版**, with everyone who may use
+type. **断る** declines that one request. Anyone can ask with any address, so whatever else the
+person has stays: their use of the PC edition, their lab, their other request. Only someone with
+nothing else is refused for good, and **断った申請** lists them with **元に戻す**. The other views are **研究室** ([labs](#labs)); **PC 版**, with everyone who may use
 the cloud features there or once did (monthly usage, limits with blank = default,
 **利用を停止**, **利用を再開**, and a field that adds an address that never asked); and **費用**:
 the month's proposal cost against the budget (settled, held and the percentage), settled
 requests and model calls, cost per model, cost per invitation device (only the first 8
 characters of the token hash and its registration time), and whether budget notices can be
-sent. `POST /v1/admin/users {"email","action"}` makes one change: `allow`, `revoke`, `limits`
-(`gpu_seconds_month`, `proposal_usd_month`) or `restore`, which undoes a revocation. Access
-that had been approved is back and the person is told; a declined request waits again. When
-nothing was revoked the answer is 409 `not_revoked`.
+sent. `POST /v1/admin/users {"email","action"}` makes one change: `allow`; `decline` with
+`"request":"pc"` or `"web"` (409 `request_not_found` when it was answered already); `revoke`, which
+stops a person everywhere; `limits` (`gpu_seconds_month`, `proposal_usd_month`); or `restore`, which
+undoes a revocation. Access that had been approved is back and the person is told; a declined
+request waits again. When nothing was revoked the answer is 409 `not_revoked`.
 A request e-mails the owner a link to `GET /v1/admin/approve?t=…`: a signed (HMAC with
 `ADMIN_SIGNING_KEY`), single-use token valid for 7 days. Opening the link only shows whom it
-is about and the button **承認**, so mail scanners that follow links cannot approve. The links
-for the PC edition and for the Web app are signed apart, and neither opens the other. Approval
-e-mails the requester. At most 20 request notices per day reach the owner; further requests
+is about and the button **承認**, so mail scanners that follow links cannot approve. The button
+approves what the page showed: when the request or the labs changed meanwhile, the page asks once
+more. The links for the PC edition and for the Web app are signed apart, and neither opens the
+other. Approval e-mails the requester. At most 20 request notices per day reach the owner; further requests
 remain listed on the page.
 
 <a id="labs"></a>**Labs of the Web app** (in preparation). Being in a lab is what lets a person use
@@ -353,18 +357,19 @@ the PC edition. Whoever asks for the Web app writes the name of their lab, so th
 has to press **承認**: it makes a lab of that name with the person as its representative (role
 `owner`). When a lab in use has the name already (letter width, case and spaces aside), the page
 and the link say so and offer **この研究室に加える**, which opens that lab's images and results to
-the person, and **別の研究室として登録**. The page uses these routes, behind the same checks as
+the person, and **別の研究室として登録**. When several have it, there is a button for each, with its
+representative. The page uses these routes, behind the same checks as
 `/v1/admin/users`:
 
-- `GET /v1/admin/labs` returns `{"month","labs":[{"id","name","state","created_at","limit_usd","usage_usd","requests","members":[{"email","role","joined_at"}]}],"waiting":[{"email","lab","same_lab","requested_at"}]}`.
+- `GET /v1/admin/labs` returns `{"month","labs":[{"id","name","state","created_at","limit_usd","usage_usd","requests","members":[{"email","role","joined_at"}]}],"waiting":[{"email","lab","same_labs","requested_at"}]}`.
   `limit_usd` is null while the default applies, and `usage_usd` is the month's settled cost plus
   holds. `waiting` lists who asked for the Web app and is in no lab, except revoked people, with the
-  name they gave and the ID of the lab in use that has it, or null.
+  name they gave and the IDs of the labs in use that have it.
 - `POST /v1/admin/labs {"action",…}` makes one change and returns `{"lab":"<id>"}`:
 
 | `action` | Fields | Effect |
 |---|---|---|
-| `create` | `name`, `email` | A new lab with this person as its representative. Everything is written or nothing |
+| `create` | `name`, `email`, optionally `same` | A new lab with this person as its representative. Everything is written or nothing. `same` are the IDs that `same_labs` gave: when the labs of that name are others by now, nothing is done |
 | `add_member` | `lab`, `email` | Adds the person as a member; the first person in an empty lab is its representative. Someone who left this lab gets the same membership back |
 | `remove_member` | `lab`, `email` | Takes the person out and ends their browser sessions. If they ask for the Web app again, that is a new request, of which the owner is told |
 | `representative` | `lab`, `email` | Makes this member the lab's only representative; the earlier one becomes a member |
@@ -379,9 +384,9 @@ refused; the page then says when a lab in use has no representative who can sign
 
 | Status | `error` |
 |---|---|
-| 400 | `name_invalid` (allowed are 1 to 80 characters on one line, without a web address or characters that reorder text), `email_invalid`, `limits_invalid`, `action_invalid` |
+| 400 | `name_invalid` (allowed are 1 to 80 characters on one line, without `://`, `www.` or invisible characters; in mails, a sign after each dot keeps programs from making a link of the name), `email_invalid`, `limits_invalid`, `action_invalid` |
 | 404 | `lab_not_found`, `member_not_found` |
-| 409 | `already_in_lab` (a person is in one lab at a time, a closed one included), `last_owner` (nobody is taken out of a lab in use when that leaves it no representative whose access is not revoked), `lab_closed` (`add_member`), `user_revoked` |
+| 409 | `already_in_lab` (a person is in one lab at a time, a closed one included), `last_owner` (nobody is taken out of a lab in use when that leaves it no representative whose access is not revoked), `lab_closed` (`add_member`), `user_revoked`, `name_taken` (`create` with `same`) |
 
 **Stored data.** Migration `0004_cloud_access.sql` adds `users` (address, state,
 optional limits, request/notice/approval/revocation times), `login_codes` (keyed

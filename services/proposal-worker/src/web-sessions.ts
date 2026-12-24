@@ -9,7 +9,7 @@
  */
 import type { LabMember } from "./auth-store";
 import {
-  AUTH, RATE, adminOrigin, approvalToken, authConfig, currentUser, ipBucket, labName, limited, normalizeEmail, resendWait, sendCode, verifyCode,
+  AUTH, RATE, adminOrigin, approvalToken, authConfig, currentUser, ipBucket, labName, limited, mailedName, normalizeEmail, resendWait, sendCode, verifyCode,
   type AuthConfig, type CloudContext,
 } from "./cloud";
 import { sha256, token } from "./http";
@@ -72,7 +72,7 @@ async function notifyWebRequest(ctx: WebContext, cfg: AuthConfig, email: string,
     await ctx.mailer.send({
       to: cfg.owner,
       subject: "Cytellect の Web アプリの利用申請",
-      text: `${email} から、Web アプリの利用申請がありました。\n申請した人が書いた研究室の名前: ${lab}\n\n`
+      text: `${email} から、Web アプリの利用申請がありました。\n申請した人が書いた研究室の名前: ${mailedName(lab)}\n\n`
         + (link ? `承認する場合は、次のリンクを開いて「承認」を押してください（7 日間、1 回だけ有効）。\n${link}\n\n管理ページ: ${origin}/admin\n`
           : "管理ページの「承認待ち」で、「承認」を押してください。\n"),
     });

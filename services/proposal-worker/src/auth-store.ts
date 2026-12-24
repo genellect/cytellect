@@ -99,6 +99,22 @@ export class D1AuthStore {
     await this.db.prepare("UPDATE users SET notified_at = ? WHERE email = ?").bind(now, email).run();
   }
 
+  /**
+   * Declines one open request, for the PC edition or for the Web service. Anyone can type any address, so nothing else of the
+   * person is touched: with access to the other edition, a lab or the other request open, only this request goes. Someone
+   * with nothing else is refused for good, until `restore`. Returns the person's state; null when there is no such request.
+   */
+  async decline(email: string, request: "pc" | "web", now: number) {
+    const [open, more, clear] = request === "web"
+      ? [`web_requested_lab IS NOT NULL AND state <> 'revoked' AND ${inNoLab("users.id")}`, "(state = 'allowed' OR requested_at IS NOT NULL)",
+        "web_requested_at = NULL, web_requested_lab = NULL, web_notified_at = NULL"]
+      : ["requested_at IS NOT NULL AND state = 'pending'", `(web_requested_lab IS NOT NULL OR NOT ${inNoLab("users.id")})`, "requested_at = NULL, notified_at = NULL"];
+    const row = await this.db.prepare(`UPDATE users SET ${clear} WHERE email = ? AND ${open} AND ${more} RETURNING state`).bind(email).first<{ state: UserState }>()
+      ?? await this.db.prepare(`UPDATE users SET state = 'revoked', revoked_at = ? WHERE email = ? AND ${open} AND NOT ${more} RETURNING state`)
+        .bind(now, email).first<{ state: UserState }>();
+    return row?.state ?? null;
+  }
+
   /** Undoes a revocation: the person's access, or the request that was declined, is back. Returns their state; null when nothing was revoked. */
   async restore(email: string) {
     const row = await this.db.prepare(
@@ -213,7 +229,8 @@ export class D1AuthStore {
   async requestWeb(email: string, lab: string, now: number) {
     await this.db.prepare(
       "INSERT INTO users (email, state, created_at, web_requested_at, web_requested_lab) VALUES (?1, 'pending', ?2, ?2, ?3) "
-      + "ON CONFLICT (email) DO UPDATE SET web_requested_at = ?2, web_requested_lab = ?3 WHERE web_requested_at IS NULL",
+      // A request without a name is one that a version before 0007 recorded: complete it, and tell the owner of it.
+      + "ON CONFLICT (email) DO UPDATE SET web_requested_at = ?2, web_requested_lab = ?3, web_notified_at = NULL WHERE web_requested_lab IS NULL",
     ).bind(email, now, lab).run();
     return (await this.user(email))!.web_requested_lab!;
   }
@@ -286,7 +303,7 @@ export class D1AuthStore {
   async listWaiting() {
     const rows = await this.db.prepare(
       "SELECT u.email, u.web_requested_at AS requested_at, u.web_requested_lab AS lab FROM users u "
-      + `WHERE u.web_requested_at IS NOT NULL AND u.state <> 'revoked' AND ${inNoLab("u.id")} ORDER BY u.web_requested_at, u.email`,
+      + `WHERE u.web_requested_lab IS NOT NULL AND u.state <> 'revoked' AND ${inNoLab("u.id")} ORDER BY u.web_requested_at, u.email`,
     ).all<{ email: string; requested_at: number; lab: string }>();
     return rows.results;
   }

@@ -386,7 +386,7 @@ async function notifyLabMember(ctx: CloudContext, email: string, lab: string) {
     await ctx.mailer.send({
       to: email,
       subject: "Cytellect を利用できるようになりました",
-      text: `研究室「${lab}」に登録されました。\n\n次のページで、このメールアドレスを使ってログインしてください。\n${origin}\n`,
+      text: `研究室「${mailedName(lab)}」に登録されました。\n\n次のページで、このメールアドレスを使ってログインしてください。\n${origin}\n`,
     });
     return true;
   } catch { return false; }
@@ -704,6 +704,12 @@ async function adminChange(request: Request, ctx: CloudContext, cfg: AuthConfig)
     await ctx.auth.revoke(email, ctx.now);
     return json(200, { email, state: "revoked" });
   }
+  if (body!.action === "decline") {
+    const { request } = body!;
+    if (request !== "pc" && request !== "web") return fail(400, "action_invalid");
+    const state = await ctx.auth.decline(email, request, ctx.now);
+    return state ? json(200, { email, state }) : fail(409, "request_not_found");
+  }
   if (body!.action === "restore") {
     const state = await ctx.auth.restore(email);
     if (!state) return fail(409, "not_revoked");
@@ -720,17 +726,17 @@ async function adminChange(request: Request, ctx: CloudContext, cfg: AuthConfig)
   return fail(400, "action_invalid");
 }
 
-/** Two spellings of one name: letter width, case and spaces do not make another lab. */
-const sameName = (a: string, b: string) => {
-  const [one, other] = [a, b].map((name) => name.normalize("NFKC").replace(/\s+/g, "").toLowerCase());
-  return one === other;
-};
+/** How names are compared: letter width, case, spaces and signs that show nothing do not make another lab. */
+const plainName = (name: string) => name.normalize("NFKC").replace(/[\s\p{Default_Ignorable_Code_Point}]+/gu, "").toLowerCase();
 
-/** Who waits for the Web service, each with the name they gave and the lab in use that has it already. */
+/** The labs in use that have the name, one that is spelt exactly so first. Two labs may have one name. */
+const labsNamed = (labs: LabListing[], name: string) => labs.filter((lab) => lab.state === "active" && plainName(lab.name) === plainName(name))
+  .sort((a, b) => Number(b.name === name) - Number(a.name === name));
+const idsOf = (labs: { id: string }[]) => labs.map((lab) => lab.id).sort().join(",");
+
+/** Who waits for the Web service, each with the name they gave and the labs in use that have it already. */
 async function webRequests(ctx: CloudContext, labs: LabListing[]) {
-  return (await ctx.auth.listWaiting()).map((person) => ({
-    ...person, same: labs.find((lab) => lab.state === "active" && sameName(lab.name, person.lab)) ?? null,
-  }));
+  return (await ctx.auth.listWaiting()).map((person) => ({ ...person, same: labsNamed(labs, person.lab) }));
 }
 
 async function adminLabs(ctx: CloudContext) {
@@ -741,18 +747,21 @@ async function adminLabs(ctx: CloudContext) {
     labs: labs.map((lab) => ({
       ...lab, created_at: iso(lab.created_at), members: lab.members.map((member) => ({ ...member, joined_at: iso(member.joined_at) })),
     })),
-    waiting: waiting.map(({ email, lab, same, requested_at }) => ({ email, lab, same_lab: same?.id ?? null, requested_at: iso(requested_at) })),
+    waiting: waiting.map(({ email, lab, same, requested_at }) => ({ email, lab, same_labs: same.map(({ id }) => id), requested_at: iso(requested_at) })),
   });
 }
 
 /**
  * 1 to 80 characters, counted as the database does, on one line. The name comes from anyone who asks for access and goes into
- * mails and onto the owner's page: nothing that reorders the text around it, and no web address.
+ * mails and onto the owner's page: nothing invisible, which could also reorder the text around it, and no web address.
  */
 export function labName(value: unknown): string | null {
   const name = typeof value === "string" ? value.trim() : "", { length } = [...name];
-  return length >= 1 && length <= 80 && !/[\p{Cc}\p{Bidi_Control}\u2028\u2029]|:\/\/|www\./iu.test(name) ? name : null;
+  return length >= 1 && length <= 80 && !/[\p{Cc}\p{Cf}\u2028\u2029]|:\/\/|www\./iu.test(name) ? name : null;
 }
+
+/** The name in a mail. A mail program makes a link of "example.com"; the invisible sign after each dot keeps it a name. */
+export const mailedName = (name: string) => name.replaceAll(".", ".\u2060");
 
 /** Puts the person in the lab, a new one of that name when it has no number yet, and tells them. */
 async function putInLab(ctx: CloudContext, cfg: AuthConfig, lab: { id?: string; name: string }, email: string): Promise<{ error: string } | { lab: string; notified: boolean }> {
@@ -771,7 +780,13 @@ async function adminLabChange(request: Request, ctx: CloudContext, cfg: AuthConf
   };
   if (action === "create") {
     if (!name) return fail(400, "name_invalid");
-    return email ? join({ name }, email) : fail(400, "email_invalid");
+    if (!email) return fail(400, "email_invalid");
+    // `same`: the labs of that name that the owner was shown. One that came since then may be the person's.
+    const { same } = body;
+    if (same !== undefined && (!Array.isArray(same) || idsOf(same.map((id) => ({ id: String(id) }))) !== idsOf(labsNamed(await ctx.auth.listLabs(month(ctx.now)), name)))) {
+      return fail(409, "name_taken");
+    }
+    return join({ name }, email);
   }
   const lab = typeof body.lab === "string" ? await ctx.auth.lab(body.lab) : null;
   if (!lab) return fail(404, "lab_not_found");
@@ -805,32 +820,38 @@ async function adminLabChange(request: Request, ctx: CloudContext, cfg: AuthConf
 
 /** The page behind the link in the owner's mail. Opening it only shows the request: mail scanners that follow links cannot approve. */
 async function approvePage(request: Request, url: URL, ctx: CloudContext, cfg: AuthConfig) {
-  const posted = request.method === "POST" ? await boundedText(request.body, AUTH.bodyBytes) : null;
-  const form = request.method === "POST" ? new URLSearchParams(posted ?? "") : null;
+  const form = request.method === "POST" ? new URLSearchParams(await boundedText(request.body, AUTH.bodyBytes) ?? "") : null;
   const value = (form ?? url.searchParams).get("t"), link = await readApprovalToken(cfg, value, ctx.now);
-  const usable = link && (form ? await ctx.auth.useApprovalLink(link.hash, ctx.now) === link.email : await ctx.auth.approvalLinkUsable(link.hash, ctx.now));
-  if (!link || !usable) return messagePage(400, "リンクが無効です", "このリンクは期限切れか、すでに使われています。管理ページで確認してください。");
-  const { email } = link, done = () => messagePage(409, "処理済みの申請です", `${email} の申請は、すでに処理されています。管理ページで確認してください。`);
+  const invalid = () => messagePage(400, "リンクが無効です", "このリンクは期限切れか、すでに使われています。管理ページで確認してください。");
+  if (!link || !(await ctx.auth.approvalLinkUsable(link.hash, ctx.now))) return invalid();
+  const { email } = link, use = async () => await ctx.auth.useApprovalLink(link.hash, ctx.now) === email;
+  const done = () => messagePage(409, "処理済みの申請です", `${email} の申請は、すでに処理されています。管理ページで確認してください。`);
   const approved = (notified: boolean) => messagePage(200, "承認しました",
     `${email} は、Cytellect を使えるようになりました。\n${notified ? "本人にメールで知らせました。" : "本人へのメールは送れませんでした。直接お知らせください。"}`);
-  const ask = (text: string, ...buttons: MessageButton[]) => messagePage(200, "利用の承認", text, { action: "/v1/admin/approve", token: value!, about: email, buttons });
+  const ask = (status: number, text: string, shown: Record<string, string>, ...buttons: MessageButton[]) =>
+    messagePage(status, "利用の承認", text, { action: "/v1/admin/approve", about: email, fields: { t: value!, ...shown }, buttons });
   if (!link.web) {
-    if (!form) return ask("PC 版で、細胞の検出（GPU）と解析の提案（AI）を使えるようになります。承認すると、本人にメールで知らせます。", { label: "承認" });
+    if (!form) return ask(200, "PC 版で、細胞の検出（GPU）と解析の提案（AI）を使えるようになります。承認すると、本人にメールで知らせます。", {}, { label: "承認", main: true });
+    if (!(await use())) return invalid();
     return await ctx.auth.allow(email, ctx.now, true) === "pending" ? approved(await notifyAllowed(ctx, email)) : done();
   }
   const person = (await webRequests(ctx, await ctx.auth.listLabs(month(ctx.now)))).find((item) => item.email === email);
   if (!person) return done();
-  const { same } = person;
-  if (!form) {
-    if (!same) return ask(`${person.lab}（新しく登録）\n承認すると、本人にメールで知らせます。`, { label: "承認" });
-    const owner = same.members.find((member) => member.role === "owner");
-    return ask(`${same.name}\n同じ名前の研究室が、もうあります${owner ? `（代表：${owner.email}）` : ""}。加えると、この研究室の画像と結果を見られます。`,
-      { label: "この研究室に加える", lab: same.id }, { label: "別の研究室として登録" });
+  const { same } = person, shown = { name: person.lab, same: idsOf(same) };
+  const question = (status: number, before = "") => {
+    if (!same.length) return ask(status, `${before}${person.lab}（新しく登録）\n承認すると、本人にメールで知らせます。`, shown, { label: "承認", main: true });
+    const titled = (lab: LabListing) => `（代表：${lab.members.find((member) => member.role === "owner")?.email ?? "なし"}）`, one = same.length === 1;
+    return ask(status, `${before}${one ? same[0].name : person.lab}\n同じ名前の研究室が、もうあります${one ? titled(same[0]) : ""}。加えると、${one ? "この" : "その"}研究室の画像と結果を見られます。`,
+      shown, ...same.map((lab) => ({ label: one ? "この研究室に加える" : `${lab.name}${titled(lab)}に加える`, lab: lab.id, main: one })), { label: "別の研究室として登録" });
+  };
+  if (!form) return question(200);
+  // Approves what the page showed, and nothing else: the request or the labs may have changed while it was open.
+  const lab = form.get("lab") || null, chosen = same.find((item) => item.id === lab);
+  if (form.get("name") !== shown.name || form.get("same") !== shown.same || (lab && !chosen)) {
+    return question(409, "ページを開いた後に、内容が変わりました。もう一度確かめてください。\n");
   }
-  // Only what the page offered. A lab that was closed since then is not the one of that name any more.
-  const lab = form.get("lab") || null;
-  if (lab && lab !== same?.id) return messagePage(409, "承認できませんでした", "研究室の状態が、ページを開いた後に変わりました。管理ページで承認してください。");
-  const joined = await putInLab(ctx, cfg, lab ? same! : { name: person.lab }, email);
+  if (!(await use())) return invalid();
+  const joined = await putInLab(ctx, cfg, chosen ?? { name: person.lab }, email);
   return "error" in joined ? done() : approved(joined.notified);
 }
 
