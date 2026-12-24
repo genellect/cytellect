@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "vitest run src",
+    "test": "vitest run src scripts",
+    "assets": "node scripts/assets.mjs",
     "cf": "node node_modules/wrangler/bin/wrangler.js"
   },
   "devDependencies": {

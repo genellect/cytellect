@@ -10,8 +10,9 @@ compatibility_date = "2026-09-25"
 workers_dev = false
 preview_urls = false
 
-# dist holds the static export of apps/web (docs/web.md, "Web service build"). Its files, and its 404 page for any other
-# address outside /v1, are served without running the Worker: they cost nothing and are not counted.
+# scripts/assets.mjs makes dist of the static export of apps/web, with the headers and the parts of earlier versions
+# (docs/web.md, "Web service build"). Its files, and its 404 page for any other address outside /v1, are served without
+# running the Worker: they cost nothing and are not counted.
 [assets]
 directory = "dist"
 binding = "ASSETS"
