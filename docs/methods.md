@@ -1122,26 +1122,31 @@ and area (its other values are used); the number is kept in `counts[].cut_observ
 together: over which values, within the units or as independent, or why not at all. The tests, n, the differences, the
 percentages, the sentences and what the figure says about the images are read from it.
 
-1. Groups of which all images were taken alike ("How the images were taken" below) are compared within the units or as
-   independent. A unit that holds only one of them says nothing within units. They are compared within units when this sets
-   aside at most one value in five, leaves each group three units, and the units join all groups; a unit that lacks some of
-   three or more groups still counts for those that it holds. The groups with three units or more decide this (where fewer than
-   two groups have as many, those with two). Otherwise all values are compared as independent, those of units that hold several
-   groups too.
+1. Two groups of which all images were taken alike ("How the images were taken" below) are compared within the units or as
+   independent, and their own values decide it. A value says something within units when its unit holds another group too, also a
+   third one that joins the two (A shares some units with the control, and B others). They are compared within units when units
+   join them, when this sets aside at most one value in five of the two, and when it leaves three values to each (two, where one
+   of them has no more than two). Otherwise all their values are compared as independent. No other group takes a comparison
+   within units away, nor does a second cell line with units of its own.
 2. Where images of the groups were not all taken alike, a comparison stays within the units that hold all of its groups, from
    three such units on and however many values this sets aside: side by side, values of other units could differ by the way in
    which they were taken. Only where fewer units hold the groups are they compared as independent, and named. Two units that hold
    them count where this is not possible with three units in each group, so that a P value from two never changes one from three.
 3. Groups that were mostly taken differently are not compared, not through a third group that was taken like both of them
    either, and then there is no test of all groups.
-4. The spread is that of the groups compared and of all others with two units or more that were taken exactly like them: in all
+4. The spread is that of the groups compared and of all others with two values or more that were taken exactly like them: in all
    images (1), or in every unit that is compared (2). Of two others that were taken differently from each other neither takes
-   part. A request for these groups alone gives the same P value, before the adjustment for the number of differences. Only a
-   group with two units that shares fewer than two with the others has no part in a comparison within units.
+   part. Within units a set of groups that shares no unit with the two counts as well: with two cell lines, each with units of
+   its own, the model falls into two parts, and the residual is that of both. As independent only groups count that are
+   independent of each other. Two groups that are compared within units are not, their values move together: the control of one
+   line is tested against that of the other with the spread of these two alone, without the drugs. A request for the groups of
+   the spread alone gives the same P value, before the adjustment for the number of differences.
 5. A P value needs three units in both groups, or two when the researcher asks for it (`p_from: 2`; `p_value.from_two` says
    that this would add one). Asking changes no mean, no estimate and no P value that was there; only the adjustment for the
    number of differences counts the added ones. The test of all groups holds those with three units (where fewer than three
-   groups have as many, those with two).
+   groups have as many, those with two): within units when every two of them are compared so, as independent when no two of them
+   are. Where some are and others are not, as with two cell lines that have units of their own, there is none: whether the
+   control of one line equals the drug of the other is a question that nobody asked and that no unit can answer.
 6. The line of a group (`means`) is always the plain mean of the values drawn full, and n is their number. These are the values
    that its comparisons rest on; in a group without a comparison all, but those whose unit holds no other group. A difference is
    that of the values that it compares: `mean_b` is the mean of the second group, `mean_a` that of the first (where the two are
@@ -1151,7 +1156,8 @@ percentages, the sentences and what the figure says about the images are read fr
    Methods then say that the difference is that within the units. Where the two lines of a tested difference stand the other way
    round, they say this and why, and its P value or stars never stand on the bracket without the signed difference.
 
-**The test** follows from the number of groups and from whether the units hold several of them, never from the values:
+**The test** follows from the number of groups that count for the spread and from whether the units hold several of them, never
+from the values:
 
 | Groups | Units hold | Test | Differences |
 |---|---|---|---|
@@ -1195,6 +1201,13 @@ difference of 2.5 times the spread within a day; the part of the studies that fi
 | 4 / 4 | 33% | 65% / 90% | 65% / 60% | 65% / 18% |
 | 3 / 4 | 40% | 40% / 81% | 40% / 47% | 40% / 14% |
 
+Two cell lines, each with three units of its own that hold the control and the drug (the third table of the script): a
+difference of 3 SD in one line is found in 61 of 100 studies, however much the days differ, and in 30 when each line stands alone;
+all values as independent find it in 63, 28 and 5 of 100 (days that differ 0.7, 1.5 and 3 times as much as within a day). One
+that is not there is found in 4.5 of 100. Between the controls of the two lines a difference that is not there is found in 3.4 to
+3.7 of 100; with the spread of all groups it would be up to 7.4 with one drug and 8.9 with three, and a one-way test of all groups
+finds one in up to 8.4 (the fourth table).
+
 **How the images were taken.** What the files record is compared for every two groups: the exposure, gain, binning, detector
 and objective for a brightness or a positive nucleus; the size of a pixel for everything counted, measured in pixels or read
 from the outline of a nucleolus; the area that an image shows for a count per image (within 5%). Exactly the images behind their
@@ -1219,10 +1232,9 @@ against every one of the others. A note is all entries of a kind together; the l
 Correction for background and exposure is not part of this version.
 
 **Known limits.** Settings that no file records cannot be judged: groups with other settings are then compared like all others,
-and only groups without a record beside groups that have one are named. Two sets of groups that share no unit (the left and the
-right side of wild-type mice, and those of knock-out mice) are compared as independent, all four with one spread; each set
-alone would be compared within its animals and can find more. Methods say that the groups were compared as independent. Three
-differences of three groups that rest on different units (A − B, B − C, A − C) need not add up; each states its own n.
+and only groups without a record beside groups that have one are named. Where the settings differ between units, the spread is that
+of the units that hold both groups: a second cell line with units of its own does not add to it. Three differences of three
+groups that rest on different units (A − B, B − C, A − C) need not add up; each states its own n.
 
 **The threshold of a positive nucleus** can be set by the researcher, by the distribution of the images or by a control
 without the primary antibody. Versions 2.x test a positive number or proportion only with the last one. Version 3.0.0 tests
