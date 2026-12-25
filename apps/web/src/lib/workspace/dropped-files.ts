@@ -14,24 +14,31 @@ const relativePaths = new WeakMap<File, string>();
 /** The path of a file to add: inside a dropped or chosen folder, else its name. */
 export const intakePath = (file: File) => relativePaths.get(file) ?? (file.webkitRelativePath || file.name);
 
+/** What a drop holds. `unopened`: the paths of what the browser could not open, such as a file that is kept in the cloud only. */
+export interface Dropped {files: File[]; unopened: string[]}
+const joined = (all: readonly Dropped[]): Dropped => ({files: all.flatMap(({files}) => files), unopened: all.flatMap(({unopened}) => unopened)});
+const pathOf = (entry: FileSystemEntry) => entry.fullPath.replace(/^\/+/, "");
+
 /** The dropped files; the items are taken at once, because a drop's items are readable only while its event runs. */
-export function droppedFiles(transfer: DropSource): Promise<File[]> {
+export function droppedFiles(transfer: DropSource): Promise<Dropped> {
   const items = transfer.items ? Array.from(transfer.items).filter(item => item.kind === "file") : [];
-  if (!items.length) return Promise.resolve(Array.from(transfer.files));
+  if (!items.length) return Promise.resolve({files: Array.from(transfer.files), unopened: []});
   const taken = items.map(item => ({entry: item.webkitGetAsEntry?.() ?? null, file: item.getAsFile()}));
-  return Promise.all(taken.map(({entry, file}) => entry?.isDirectory ? folderFiles(entry as FileSystemDirectoryEntry) : Promise.resolve(file ? [file] : []))).then(lists => lists.flat());
+  return Promise.all(taken.map(({entry, file}) => entry?.isDirectory ? folderFiles(entry as FileSystemDirectoryEntry)
+    : {files: file ? [file] : [], unopened: !file && entry ? [pathOf(entry)] : []})).then(joined);
 }
 
-async function folderFiles(folder: FileSystemDirectoryEntry): Promise<File[]> {
-  const reader = folder.createReader(), entries: FileSystemEntry[] = [];
-  // A folder's entries arrive in batches until an empty one.
-  for (;;) {
-    const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
-    if (!batch.length) break;
-    entries.push(...batch);
-  }
-  const lists = await Promise.all(entries.map(entry => entry.isDirectory ? folderFiles(entry as FileSystemDirectoryEntry)
-    : entry.isFile ? new Promise<File[]>((resolve, reject) => (entry as FileSystemFileEntry).file(file => {relativePaths.set(file, entry.fullPath.replace(/^\/+/, "")); resolve([file]);}, reject))
-    : Promise.resolve([])));
-  return lists.flat();
+async function folderFiles(folder: FileSystemDirectoryEntry): Promise<Dropped> {
+  const reader = folder.createReader(), entries: FileSystemEntry[] = [], unopened: string[] = [];
+  // A folder's entries arrive in batches until an empty one. What cannot be opened keeps nothing else back.
+  try {
+    for (;;) {
+      const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) break;
+      entries.push(...batch);
+    }
+  } catch {unopened.push(pathOf(folder));}
+  return joined([{files: [], unopened}, ...await Promise.all(entries.map(entry => entry.isDirectory ? folderFiles(entry as FileSystemDirectoryEntry)
+    : entry.isFile ? new Promise<Dropped>(resolve => (entry as FileSystemFileEntry).file(file => {relativePaths.set(file, pathOf(entry)); resolve({files: [file], unopened: []});}, () => resolve({files: [], unopened: [pathOf(entry)]})))
+    : {files: [], unopened: []}))]);
 }

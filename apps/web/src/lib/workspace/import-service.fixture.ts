@@ -221,6 +221,10 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     /** Ends the reading that runs, as when the disk is full. */
     fail(code: "disk_full" | "import_failed") {if (pass) {pass.job.state = "failed";pass.job.error = code;pass.job.lease = false;pass = null;}},
     imports: () => imports, view: (id: string) => view(stored(id)), fields: () => fields, readings: () => readings,
+    /** Whether an import was read to its end once. */
+    finished: (id: string) => jobs.some(job => job.import === id && job.state === "succeeded"),
+    /** What the worker does at its next step: it takes up a job, reads an image, or ends the reading. */
+    next: () => pass ? pass.units.length ? "read" as const : "end" as const : jobs.some(({state}) => state === "queued") ? "begin" as const : null,
     /** Whether a reading runs or waits for its turn. */
     busy: () => pass !== null || jobs.some(({state}) => state === "queued"),
   };

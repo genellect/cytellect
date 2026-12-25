@@ -1,173 +1,495 @@
 import {describe, expect, it, vi} from "vitest";
-import {ApiError, UNREACHABLE_CODE} from "../api";
-import {createImports, folderOf, type ImportView} from "./imports";
+import {UNREACHABLE_CODE} from "../api";
+import {createWorld, type Window} from "./import-world.fixture";
+import {createImports, folderOf, underWay} from "./imports";
 
-interface Stored {path: string; bytes: number; modified?: number | null; got: number[]}
-/** The service as the screens meet it: it keeps the bytes, and one image comes of every file that is asked about. */
-function service() {
-  const imports = new Map<string, {view: ImportView; files: Stored[]; ready: string[]}>(), asked: string[] = [], plans: unknown[] = [];
-  let lost = 0, silent = 0, held = 0;
-  const view = (id: string): ImportView => ({id, client_import_id: id, created: 1, state: "receiving", job_id: null, piece_bytes: 4, progress: {files: 0, bytes: 0, read: 0, fields: 0, now: null}, fields: [], aside: [], without_picture: [], problem: null});
-  const listed = (files: Stored[]) => files.map((file, number) => ({number, path: file.path, bytes: file.bytes, modified: file.modified, received: file.got.length}));
-  const send = vi.fn(async (path: string, options: RequestInit = {}): Promise<unknown> => {
-    const [, id, rest = ""] = /\/imports(?:\/([^/?]+))?(.*)$/.exec(path) ?? [], method = options.method ?? "GET";
-    asked.push(`${method} ${path.replace("/v1/workspaces/w", "")}`);
-    if (path.includes("/jobs/")) return {};
-    if (!id) {
-      if (method === "GET") return [...imports.values()].map(own => own.view);
-      const body = JSON.parse(options.body as string), made = `i${imports.size + 1}`;
-      plans.push(body.plan);
-      imports.set(made, {view: {...view(made), progress: {...view(made).progress, files: body.files.length}}, files: body.files.map((file: Stored) => ({...file, got: []})), ready: []});
-      return imports.get(made)!.view;
-    }
-    const own = imports.get(id)!;
-    if (rest.startsWith("/files/")) {
-      if (lost > 0) {lost--;throw new ApiError(UNREACHABLE_CODE, 0);}
-      const [, number, offset] = /\/files\/(\d+)\?offset=(\d+)/.exec(rest)!, file = own.files[+number];
-      expect(+offset).toBe(file.got.length);file.got.push(...new Uint8Array(options.body as ArrayBuffer));
-      return {number: +number, received: file.got.length, bytes: file.bytes};
-    }
-    if (rest === "/files") {
-      if (method === "GET") return listed(own.files);
-      const wanted = JSON.parse(options.body as string).files as Stored[];
-      return wanted.map(one => {let at = own.files.findIndex(file => file.path === one.path && file.bytes === one.bytes && file.modified === one.modified);if (at < 0) at = own.files.push({...one, got: []}) - 1;return listed(own.files)[at];});
-    }
-    if (rest === "/start") {
-      own.view = {...own.view, state: "queued", job_id: `job-${id}`};
-      own.ready = own.files.filter(file => file.got.length === file.bytes && /\.(tif|czi)$/.test(file.path)).map(file => file.path);
-      return own.view;
-    }
-    if (rest === "/arrangement") {own.view = {...own.view, state: "queued"};return own.view;}
-    if (method === "DELETE") {if (held > 0) {held--;throw new ApiError("import_is_being_read", 409);}imports.delete(id);return {deleted: true};}
-    if (silent > 0) {silent--;throw new ApiError(UNREACHABLE_CODE, 0);}
-    // Each look finds one image more.
-    const from = Number(/fields_from=(\d+)/.exec(rest)?.[1] ?? 0);
-    if (own.view.state !== "receiving" && own.view.fields.length < own.ready.length) {
-      const path = own.ready[own.view.fields.length];
-      own.view = {...own.view, state: "reading", fields: [...own.view.fields, {field_id: `${id}:${path}`, name: null, path, form: "f", replaces: []}]};
-    } else if (own.view.state !== "receiving") own.view = {...own.view, state: "done", without_picture: own.files.filter(file => !own.ready.includes(file.path)).map(file => ({why: "not_an_image" as const, reason: "画像ではない", next: null, files: [file.path], needs: []}))};
-    own.view = {...own.view, progress: {...own.view.progress, files: own.files.length, read: own.view.state === "done" ? own.files.length : own.view.fields.length, fields: own.view.fields.length}};
-    return {...own.view, fields: own.view.fields.slice(from)};
-  });
-  return {imports, asked, plans, send: send as unknown as <T>(path: string, options?: RequestInit) => Promise<T>, lose: (count: number) => {lost = count;}, silence: (count: number) => {silent = count;}, hold: (count: number) => {held = count;}};
+/** A window with the workspace open. */
+async function opened(world = createWorld()) {
+  const window = world.window();
+  void window.imports.open("w");await world.rest();
+  return {world, window, imports: window.imports, item: (at = 0) => window.state().items[at], line: () => underWay(window.state()),
+    /** What was asked of the service, in its order. */
+    asked: (of = "") => world.log.filter(line => line.startsWith(`${window.number}: request `)).map(line => line.slice(11)).filter(line => line.startsWith(of)),
+    choose: (...files: Array<[string, string, number?]>) => files.map(([path, content, modified]) => world.file(path, content, modified))};
 }
-const file = (name: string, content = "12345", modified = 1) => new File([content], name, {lastModified: modified});
-function set() {
-  const own = service(), fields: string[][] = [], waits: number[] = [];
-  const imports = createImports({workspace: async () => "w", onFields: () => fields.push([...imports.getSnapshot().arrived]), send: own.send, wait: async ms => {waits.push(ms);}, plan: paths => ({fields: [{name: "a", files: paths.map(path => ({path}))}]})});
-  return {...own, imports, fields, waits, state: () => imports.getSnapshot()};
+/** Lets things happen until this holds. */
+async function until(world: ReturnType<typeof createWorld>, now: () => boolean) {
+  for (let turn = 0; !now(); turn++) {
+    expect(turn).toBeLessThan(2000);
+    if (!await world.next() && !now()) throw new Error("Nothing is left to happen.");
+  }
 }
+const paths = (window: Window) => window.state().views.flatMap(({fields}) => fields.map(({path}) => path));
+const whys = (window: Window, at = 0) => window.state().items[at].view!.without_picture.map(({why, files}) => [why, ...files]);
 
 describe("images on their way", () => {
-  it("sends every file whatever it is, and tells about each image as soon as it is there", async () => {
-    const own = set();
-    await own.imports.add([file("a.tif"), file("b.czi", "123456789"), file("notes.txt", "")]);
-    expect([...own.imports.getSnapshot().views[0].fields].map(({path}) => path)).toEqual(["a.tif", "b.czi"]);
-    expect(own.fields).toEqual([["i1:a.tif"], ["i1:a.tif", "i1:b.czi"]]);
-    expect(own.state()).toMatchObject({under: null, error: "", unreadable: [], views: [{state: "done", without_picture: [{files: ["notes.txt"]}]}]});
-    expect(own.imports && own.asked.filter(line => line.startsWith("PUT")).sort()).toEqual(["PUT /imports/i1/files/0?offset=0", "PUT /imports/i1/files/0?offset=4", "PUT /imports/i1/files/1?offset=0", "PUT /imports/i1/files/1?offset=4", "PUT /imports/i1/files/1?offset=8", "PUT /imports/i1/files/2?offset=0"]);
-    expect(own.plans).toEqual([{fields: [{name: "a", files: [{path: "a.tif"}, {path: "b.czi"}, {path: "notes.txt"}]}]}]);
+  it("are sent whatever they are, and shown one by one; what surely is no image stays on the computer and is named", async () => {
+    const {world, window, imports, item, asked, choose} = await opened(), seen: string[][] = [];
+    imports.subscribe(() => {if (seen.at(-1)?.join() !== window.state().arrived.join()) seen.push([...window.state().arrived]);});
+    void imports.add(choose(["day 1/a.tif", "image 1"], ["day 1/b.czi", "image 2"], ["day 1/notes.txt", "text"], ["day 1/memo.docx", "names of patients"], ["day 1/Thumbs.db", "x"]));
+    await world.rest();
+    expect(paths(window)).toEqual(["day 1/a.tif", "day 1/b.czi"]);expect(seen).toEqual([[], ["field-1"], ["field-1", "field-2"]]);
+    expect(item()).toMatchObject({stage: "done", error: "", failed: [], left: ["day 1/memo.docx", "day 1/Thumbs.db"], holds: false});
+    expect(whys(window)).toEqual([["not_an_image", "day 1/notes.txt"]]);
+    expect(world.service.imports()[0].files.map(({path}) => path)).toEqual(["day 1/a.tif", "day 1/b.czi", "day 1/notes.txt"]);
+    // In pieces, each file from its beginning, and nothing twice.
+    expect(asked("PUT").sort()).toEqual(["PUT /imports/i1/files/0?offset=0", "PUT /imports/i1/files/0?offset=4", "PUT /imports/i1/files/1?offset=0", "PUT /imports/i1/files/1?offset=4", "PUT /imports/i1/files/2?offset=0"]);
   });
-  it("calls a new analysis like the folder that was chosen", () => {
+  it("are named when there is nothing to send at all", async () => {
+    const {world, window, imports, item, asked, choose} = await opened(), named = vi.fn();
+    void imports.add(choose(["memo.docx", "x"]), named);await world.rest();
+    expect(item()).toMatchObject({stage: "done", view: null, left: ["memo.docx"]});expect(named).toHaveBeenCalledWith(item().key);
+    expect(asked("POST")).toEqual([]);expect(world.service.imports()).toEqual([]);
+    await imports.forget(item().key);expect(window.state().items).toEqual([]);
+  });
+  it("call a new analysis like the folder that was chosen", () => {
     expect(folderOf(["2026-11-02 Ki67/DMSO/1.czi", "2026-11-02 Ki67/notes.txt"])).toBe("2026-11-02 Ki67");
     expect(folderOf(["1.czi", "2.czi"])).toBeUndefined();
     expect(folderOf(["a/1.czi", "b/2.czi"])).toBeUndefined();
   });
-  it("says how far it is", async () => {
-    const own = set(), seen: string[] = [];
-    own.imports.subscribe(() => {const {under} = own.state();const text = under ? `${under.phase} ${under.done}/${under.of}` : "-";if (seen.at(-1) !== text) seen.push(text);});
-    await own.imports.add([file("a.tif"), file("b.tif")]);
-    expect(seen).toEqual(["-", "sending 0/2", "sending 1/2", "sending 2/2", "reading 0/2", "reading 1/2", "reading 2/2", "-"]);
+  it("say how far they are, and of large files how much of them has arrived", async () => {
+    const {world, window, imports, choose} = await opened(), seen: string[] = [];
+    imports.subscribe(() => {const line = underWay(window.state());if (seen.at(-1) !== line) seen.push(line);});
+    void imports.add(choose(["a.tif", "image 1"], ["b.tif", "image 2"]));await world.rest();
+    expect(seen).toEqual(["ファイルを取り込み中：0 / 2", "ファイルを取り込み中：1 / 2", "ファイルを取り込み中：2 / 2", "画像を読み取り中：0 / 2", "画像を読み取り中：1 / 2", "画像を読み取り中：2 / 2", ""]);
+    expect(underWay({under: {phase: "sending", done: 0, of: 1, now: null, bytes: {done: 3 * 1024 ** 3, of: 4 * 1024 ** 3}}})).toBe("ファイルを取り込み中：0 / 1（75%）");
   });
-  it("asks again after a lost connection, from where the file stopped", async () => {
-    const own = set();own.lose(3);
-    await own.imports.add([file("a.tif", "123456789")]);
-    expect(own.imports.getSnapshot()).toMatchObject({error: "", views: [{state: "done", fields: [{path: "a.tif"}]}]});
-    expect(own.waits.slice(0, 3)).toEqual([1000, 2000, 4000]);
+});
+
+describe("a file that cannot be sent", () => {
+  it.each([["internal_error", 500], ["disk_full", 413]])("ends alone (%s): the others go on, the import is read, and going on sends this one alone", async (code, status) => {
+    const {world, window, imports, item, line, asked, choose} = await opened();
+    world.faults.set("3.tif", {code, status});
+    void imports.add(choose(...Array.from({length: 12}, (_, at): [string, string] => [`${at}.tif`, `image ${at}`])));await world.rest();
+    expect(line()).toBe("");expect(item()).toMatchObject({stage: "done", error: "", failed: [{path: "3.tif", why: code}], holds: true});
+    expect(paths(window)).toHaveLength(11);expect(whys(window)).toEqual([["not_received", "3.tif"]]);
+    world.faults.clear();world.log.length = 0;
+    void imports.resume(item().key);await until(world, () => line().startsWith("ファイルを取り込み中"));await until(world, () => asked("PUT").length === 1);
+    expect(item().failed).toEqual([]);await world.rest();
+    expect(new Set(asked("PUT").map(own => own.split("?")[0]))).toEqual(new Set(["PUT /imports/i1/files/3"]));
+    expect(paths(window)).toHaveLength(12);expect(item()).toMatchObject({stage: "done", failed: [], holds: false});expect(whys(window)).toEqual([]);
   });
-  it("goes on without a file that the browser cannot read, and names it", async () => {
-    const own = set(), gone = file("gone.tif");
-    gone.slice = () => ({arrayBuffer: async () => {throw new DOMException("", "NotReadableError");}}) as unknown as Blob;
-    await own.imports.add([gone, file("a.tif")]);
-    expect(own.state()).toMatchObject({unreadable: ["gone.tif"], views: [{state: "done", fields: [{path: "a.tif"}]}]});
+  it("may be one that the browser cannot open, or one that it reads only in part", async () => {
+    const {world, window, imports, item, choose} = await opened(), short = choose(["short.tif", "image 12345"])[0], slice = short.slice.bind(short);
+    world.unreadable.add("gone.tif");
+    short.slice = (start, end) => {const part = slice(start, end);if (start) part.arrayBuffer = async () => new ArrayBuffer(1);return part;};
+    void imports.add([...choose(["gone.tif", "image 1"], ["a.tif", "image 2"]), short]);await world.rest();
+    expect(item()).toMatchObject({stage: "done", failed: [{path: "short.tif", why: "unreadable"}, {path: "gone.tif", why: "unreadable"}].sort(() => item().failed[0].path === "short.tif" ? 0 : -1)});
+    expect(paths(window)).toEqual(["a.tif"]);expect(whys(window)).toEqual([["not_received", "gone.tif", "short.tif"]]);
   });
-  it("keeps what arrived when the connection ends, and goes on with the same files", async () => {
-    const own = set(), files = [file("a.tif"), file("b.tif")];own.lose(100);
-    await own.imports.add(files);
-    expect(own.state()).toMatchObject({under: null, error: UNREACHABLE_CODE, views: [{state: "receiving"}]});
-    own.lose(0);await own.imports.resume("i1");
-    expect(own.state()).toMatchObject({error: "", views: [{state: "done", fields: [{path: "a.tif"}, {path: "b.tif"}]}]});
-    expect(own.imports.getSnapshot().views).toHaveLength(1);
+  it("is found by its name when it is chosen alone, and not with its folder", async () => {
+    const {world, window, imports, item, choose} = await opened();
+    world.unreadable.add("day 1/a.tif");
+    void imports.add(choose(["day 1/a.tif", "image 1"], ["day 1/b.tif", "image 2"]));await world.rest();
+    world.unreadable.clear();
+    void imports.complete(item().key, choose(["a.tif", "image 1"]));await world.rest();
+    expect(paths(window).sort()).toEqual(["day 1/a.tif", "day 1/b.tif"]);expect(item()).toMatchObject({failed: [], view: {without_picture: []}});
   });
-  it("completes an import of an earlier visit when its files are chosen again", async () => {
-    const own = service(), files = [file("a.tif", "12345", 7), file("b.tif", "12345", 8)], options = {workspace: async () => "w", onFields: () => {}, send: own.send, wait: async () => {}};
-    own.lose(100);await createImports(options).add(files);own.lose(0);
-    const later = createImports(options);await later.open("w");
-    expect(later.getSnapshot().views).toMatchObject([{state: "receiving"}]);
-    await later.add([...files, file("c.tif")]);
-    expect(own.imports.size).toBe(1);
-    expect(later.getSnapshot().views).toMatchObject([{state: "done", fields: [{path: "a.tif"}, {path: "b.tif"}, {path: "c.tif"}]}]);
-    // Another day's file of the same name and size is another file, and another import.
-    await later.add([file("a.tif", "12345", 9)]);
-    expect(own.imports.size).toBe(2);
+});
+
+describe("a connection that ends", () => {
+  it("for a moment costs nothing: each file goes on from what the service has", async () => {
+    const {world, window, imports, asked, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 123456"]));
+    // The piece arrives, and its answer is lost.
+    await until(world, () => world.pending().some(({what, kind}) => kind === "answer" && what.includes("offset=4")));
+    world.offline = true;await until(world, () => world.timers().length > 0);world.offline = false;
+    const start = world.time();await world.rest();
+    expect(paths(window)).toEqual(["a.tif"]);expect(asked("PUT")).toEqual(["PUT /imports/i1/files/0?offset=0", "PUT /imports/i1/files/0?offset=4", "PUT /imports/i1/files/0?offset=4", "PUT /imports/i1/files/0?offset=8"]);
+    expect(world.timers()).toEqual([]);expect(world.time()).toBeGreaterThanOrEqual(start + 1000);
   });
-  it("gives up the import of an earlier visit, and names every other before its first image", async () => {
-    const own = set();own.lose(9);
-    await own.imports.add([file("a.tif")]);await own.imports.open(null);await own.imports.open("w");
-    expect(own.state().views).toMatchObject([{id: "i1", state: "receiving"}]);
-    await own.imports.forget("i1");expect(own.state().views).toEqual([]);expect(own.asked.at(-1)).toBe("DELETE /imports/i1");
-    own.lose(0);const named: Array<[string, number]> = [];
-    await own.imports.add([file("b.tif")], id => named.push([id, own.state().arrived.length]));
-    expect(named).toEqual([["i1", 0]]);expect(own.state().arrived).toEqual(["i1:b.tif"]);
+  it("for longer stops the import with what arrived, and it goes on when the service answers again", async () => {
+    const {world, window, imports, item, line, asked, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 1"], ["b.tif", "image 2"]));
+    await until(world, () => asked("PUT").length === 3);world.offline = true;await world.rest();
+    expect(line()).toBe("");expect(item()).toMatchObject({stage: "stopped", error: UNREACHABLE_CODE, holds: true, failed: []});expect(window.state().error).toBe(UNREACHABLE_CODE);
+    world.offline = false;world.log.length = 0;
+    void imports.reconnected();await world.rest();
+    expect(asked("PUT")).toHaveLength(1);expect(window.state()).toMatchObject({error: "", items: [{stage: "done"}]});expect(paths(window)).toEqual(["a.tif", "b.tif"]);
+    expect(world.service.imports()).toHaveLength(1);
   });
-  it("follows a reading that runs when the workspace is opened", async () => {
-    const own = service(), options = {workspace: async () => "w", send: own.send, wait: async () => {}};
-    own.lose(100);await createImports({...options, onFields: () => {}}).add([file("a.tif")]);own.lose(0);
-    const stored = own.imports.get("i1")!;stored.files[0].got.push(1, 2, 3, 4, 5);stored.ready = ["a.tif"];stored.view = {...stored.view, state: "queued"};
-    const later = createImports({...options, onFields: () => {}});
-    await later.open("w");
-    expect(later.getSnapshot()).toMatchObject({under: null, arrived: ["i1:a.tif"], views: [{state: "done"}]});
+  it("for a moment at the service, which says so, costs nothing either", async () => {
+    const {world, window, imports, asked, choose} = await opened();
+    world.faults.set("a.tif", {code: "service_unavailable", status: 503});
+    void imports.add(choose(["a.tif", "image 1"]));await until(world, () => world.timers().length > 0);world.faults.clear();await world.rest();
+    expect(paths(window)).toEqual(["a.tif"]);expect(asked("PUT").filter(line => line.endsWith("offset=0"))).toHaveLength(2);expect(asked("POST").filter(line => line.endsWith("/start"))).toHaveLength(1);
   });
-  it("goes on with a reading once more that the connection ended, and says nothing of one that was stopped", async () => {
-    const own = set();
-    await own.imports.add([file("a.tif")]);
-    own.silence(100);await own.imports.use("i1", ["label"]);
-    expect(own.state()).toMatchObject({under: null, error: UNREACHABLE_CODE, views: [{state: "queued", fields: [{path: "a.tif"}]}]});
-    own.silence(0);await own.imports.resume("i1");
-    expect(own.state()).toMatchObject({under: null, error: "", arrived: ["i1:a.tif"], views: [{state: "done"}]});
-    let stopped: Promise<void> | null = null;
-    const watching = own.imports.subscribe(() => {if (own.state().under?.phase === "reading") stopped ??= own.imports.cancel();});
-    await own.imports.use("i1", []);await stopped;watching();
-    expect(stopped).not.toBeNull();expect(own.state()).toMatchObject({under: null, error: "", views: [{fields: [{path: "a.tif"}]}]});
+  it("and a service that lost a part of a file: it is sent from what is there", async () => {
+    const {world, window, imports, asked, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 1234567890"]));await until(world, () => asked("PUT").length === 3);
+    const [stored] = world.service.imports()[0].files;stored.content = stored.content.slice(0, 2);await world.rest();
+    expect(new TextDecoder().decode(stored.content)).toBe("image 1234567890");expect(paths(window)).toEqual(["a.tif"]);expect(asked("PUT")).toContain("PUT /imports/i1/files/0?offset=2");
   });
-  it("keeps an import that begins while the earlier ones are listed", async () => {
-    const own = service(), options = {workspace: async () => "w", onFields: () => {}, wait: async () => {}};
-    await createImports({...options, send: own.send}).add([file("a.tif")]);
-    let answer = () => {};const listing = new Promise<void>(resolve => {answer = resolve;});
-    const later = createImports({...options, send: async <T,>(path: string, request?: RequestInit) => {const result = await own.send<T>(path, request);if (path.endsWith("/imports") && !request?.method) await listing;return result;}});
-    const opening = later.open("w");await later.add([file("b.tif")]);answer();await opening;
-    expect(later.getSnapshot().views).toMatchObject([{id: "i1", fields: [{path: "a.tif"}]}, {id: "i2", fields: [{path: "b.tif"}]}]);
+  it("again when the researcher goes on: nothing is read before the files are sent", async () => {
+    const {world, window, imports, item, asked, choose} = await opened();
+    world.offline = true;
+    void imports.add(choose(["a.tif", "image 1"]));await world.rest();
+    expect(item()).toMatchObject({stage: "stopped", view: null, error: UNREACHABLE_CODE});
+    world.offline = false;void imports.resume(item().key);await until(world, () => asked("PUT").length === 1);world.offline = true;await world.rest();
+    world.log.length = 0;void imports.resume(item().key);await world.rest();
+    expect(item()).toMatchObject({stage: "stopped", error: UNREACHABLE_CODE});expect(asked("POST")).toEqual([]);
+    world.offline = false;void imports.resume(item().key);await world.rest();
+    expect(item()).toMatchObject({stage: "done", error: "", failed: []});expect(paths(window)).toEqual(["a.tif"]);
   });
-  it("forgets an import that is stopped before it gave an image", async () => {
-    const own = set();let release = () => {};
-    const slow = file("a.tif");slow.slice = () => ({arrayBuffer: () => new Promise<ArrayBuffer>(resolve => {release = () => resolve(new ArrayBuffer(4));})}) as unknown as Blob;
-    const adding = own.imports.add([slow]);
-    await vi.waitFor(() => expect(own.state().under?.phase).toBe("sending"));
-    await own.imports.cancel();release();await adding;
-    expect(own.state()).toMatchObject({under: null, views: [], error: ""});
-    expect(own.imports && own.asked.at(-1)).toBe("DELETE /imports/i1");
+  it("before the first answer: the import is announced once more, and is the same", async () => {
+    const {world, window, imports, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 1"]));await until(world, () => world.pending().some(({what, kind}) => kind === "answer" && what.startsWith("POST")));
+    world.offline = true;await until(world, () => world.timers().length > 0);world.offline = false;await world.rest();
+    expect(world.service.imports()).toHaveLength(1);expect(paths(window)).toEqual(["a.tif"]);
   });
-  it("forgets one that is stopped while it is read, once the reading has let go of it, and keeps one that gave an image", async () => {
-    const own = set();own.hold(2);
-    /** Stops as soon as this holds, once. */
-    const stopWhen = (now: () => boolean) => {let stopping: Promise<void> | null = null, done = false;
-      const leave = own.imports.subscribe(() => {if (!done && now()) {done = true;stopping = own.imports.cancel();}});
-      return async () => {expect(done).toBe(true);await stopping;leave();};};
-    let stopped = stopWhen(() => own.state().under?.phase === "reading");
-    await own.imports.add([file("notes.txt")]);await stopped();
-    expect(own.asked.filter(line => line.startsWith("DELETE"))).toHaveLength(3);expect(own.state()).toMatchObject({under: null, views: [], error: ""});
-    stopped = stopWhen(() => own.state().arrived.length > 0);
-    await own.imports.add([file("a.tif"), file("b.tif")]);await stopped();
-    expect(own.asked.filter(line => line.startsWith("DELETE"))).toHaveLength(3);expect(own.state().views).toMatchObject([{fields: [{path: "a.tif"}, {path: "b.tif"}]}]);
+});
+
+describe("files that are chosen again", () => {
+  it("go on where they stopped, in every import that lacks them, and what is new among them is arranged with them", async () => {
+    const world = createWorld(), first = await opened(world), sets: Array<Array<[string, string, number?]>> = [[["a.tif", "image 1", 7], ["A06_c1.tif", "image 2", 7]], [["b.tif", "image 3", 8]]];
+    for (const set of sets) {void first.imports.add(first.choose(...set));await until(world, () => first.asked("PUT").length === (set === sets[0] ? 1 : 3));}
+    world.close(first.window);
+    const {window, imports, asked, choose} = await opened(world);
+    expect(window.state().items.map(({stage}) => stage)).toEqual(["waiting", "waiting"]);
+    const named: string[] = [];
+    void imports.add(choose(...sets[1]), key => named.push(key));await world.rest();
+    void imports.add(choose(...sets[0], ["A06_c2.tif", "image 4", 7], ["memo.docx", "x"]), key => named.push(key));await world.rest();
+    expect(world.service.imports()).toHaveLength(2);expect(named).toEqual([window.state().items[1].key, window.state().items[0].key]);
+    expect(window.state().items.map(({stage}) => stage)).toEqual(["done", "done"]);expect(window.state().items[0].left).toEqual(["memo.docx"]);
+    // Two files of one image, though one of them came later.
+    expect(world.service.fields().filter(({import: own}) => own === "i1").map(({name, files}) => [name, files.length])).toEqual([["A06", 2], ["a", 1]]);
+    expect(asked("PUT").filter(line => line.includes("/i2/"))).toEqual(["PUT /imports/i2/files/0?offset=0", "PUT /imports/i2/files/0?offset=4"]);
   });
+  it("go on in all imports that lack one of them, also when they are chosen together", async () => {
+    const world = createWorld(), first = await opened(world), sets: Array<[string, string]> = ["a.tif", "b.tif"].map((name, at) => [name, `image ${at} ${"x".repeat(40)}`]);
+    for (const set of sets) void first.imports.add(first.choose(set));
+    await until(world, () => first.asked("PUT").length === 2);world.close(first.window);
+    const {window, imports, choose} = await opened(world), named: string[] = [];
+    void imports.add(choose(...sets), key => named.push(key));await world.rest();
+    expect(window.state().items.map(({stage}) => stage)).toEqual(["done", "done"]);expect(paths(window)).toEqual(["a.tif", "b.tif"]);expect(named).toEqual(window.state().items.map(({key}) => key));
+  });
+  it("are others when they were changed at another time: images of one camera have one size, and two days one name", async () => {
+    const world = createWorld(), first = await opened(world);
+    void first.imports.add(first.choose(["a.tif", "image 1", 7]));await until(world, () => first.asked("PUT").length === 1);world.close(first.window);
+    const {window, imports, choose} = await opened(world);
+    void imports.add(choose(["a.tif", "image 2", 8]));await world.rest();
+    expect(window.state().items.map(({stage}) => stage)).toEqual(["waiting", "done"]);expect(world.service.imports()).toHaveLength(2);
+  });
+  it("are read when all of them had arrived already", async () => {
+    const world = createWorld(), first = await opened(world);
+    void first.imports.add(first.choose(["a.tif", "image 1"]));await until(world, () => world.pending().some(({what}) => what.endsWith("/start")));world.close(first.window);
+    const {window} = await opened(world);
+    expect(window.state().items).toMatchObject([{stage: "done"}]);expect(paths(window)).toEqual(["a.tif"]);
+  });
+});
+
+describe("an import that waits for files", () => {
+  /** One image is there, a second file was announced and never sent. */
+  async function halved() {
+    const world = createWorld(), first = await opened(world);
+    void first.imports.add(first.choose(["a.tif", "stack 1"], ["label.jpg", "label"]));await world.rest();
+    void first.imports.complete(first.item().key, first.choose(["b.tif", "stack 2"]));await until(world, () => first.asked("PUT").some(line => line.includes("/files/2")));world.close(first.window);
+    return opened(world);
+  }
+  it("is read when something of it is changed, and comes to its end", async () => {
+    const {world, window, imports, item, line} = await halved();
+    expect(item().stage).toBe("waiting");
+    void imports.use(item().key, [item().view!.aside[0].id]);await world.rest();
+    expect(line()).toBe("");expect(item().stage).toBe("done");expect(paths(window)).toEqual(["a.tif", "label.jpg"]);expect(whys(window)).toEqual([["not_received", "b.tif"]]);
+  });
+  it("takes files that are chosen at the moment when it comes to its end", async () => {
+    const {world, window, imports, item, choose} = await opened();let asks = true;
+    imports.subscribe(() => {if (asks && window.state().items[0]?.stage === "done") {asks = false;void imports.complete(item().key, choose(["b.tif", "image 2"]));}});
+    void imports.add(choose(["a.tif", "image 1"]));await world.rest();
+    expect(asks).toBe(false);expect(paths(window)).toEqual(["a.tif", "b.tif"]);expect(world.service.imports()).toHaveLength(1);
+  });
+  it("is read with what has arrived when the researcher wants it so", async () => {
+    const {world, window, imports, item} = await halved();
+    void imports.resume(item().key);await world.rest();
+    expect(item().stage).toBe("done");expect(whys(window)).toEqual([["not_received", "b.tif"]]);
+  });
+  it("names what a drop could not open, until it is chosen again; alone it begins with what is chosen then", async () => {
+    const {world, window, imports, item, choose} = await opened(), lost = () => window.state().items.map(({failed, left}) => [failed.map(({path, why}) => `${path} ${why}`), left]);
+    void imports.add(choose(["plate/a.tif", "image 1"]), undefined, ["plate/b.tif", "plate/memo.docx"]);await world.rest();
+    expect(paths(window)).toEqual(["plate/a.tif"]);expect(lost()).toEqual([[["plate/b.tif unreadable"], ["plate/memo.docx"]]]);
+    void imports.complete(item().key, choose(["b.tif", "image 2"]));await world.rest();
+    expect(paths(window)).toEqual(["plate/a.tif", "b.tif"]);expect(lost()).toEqual([[[], ["plate/memo.docx"]]]);
+    void imports.add([], undefined, ["c.tif"]);await world.rest();
+    expect(window.state().items.map(({stage, view}) => [stage, !!view])).toEqual([["done", true], ["done", false]]);
+    void imports.complete(window.state().items[1].key, choose(["c.tif", "image 3"]));await world.rest();
+    expect(paths(window)).toEqual(["plate/a.tif", "b.tif", "c.tif"]);expect(lost()[1]).toEqual([[], []]);
+  });
+  it("waits as before when it could not be given up", async () => {
+    const world = createWorld(), first = await opened(world), told = vi.fn();
+    void first.imports.add(first.choose(["a.tif", "image 1"]));await until(world, () => first.asked("PUT").length === 1);world.close(first.window);
+    const {window, imports, item} = await opened(world);
+    world.offline = true;void imports.forget(item().key).catch(({code}) => told(code));await world.rest();
+    expect(told).toHaveBeenCalledWith(UNREACHABLE_CODE);expect(item().stage).toBe("waiting");
+    world.offline = false;void imports.forget(item().key);await world.rest();expect(window.state().items).toEqual([]);
+  });
+  it("waits also when that was tried while it was not clear yet whether another window sends its files", async () => {
+    const world = createWorld(), first = await opened(world);
+    void first.imports.add(first.choose(["a.tif", "image 1"]));await until(world, () => first.asked("PUT").length === 1);world.close(first.window);
+    const window = world.window();void window.imports.open("w");await until(world, () => window.state().items[0]?.stage === "unclear");
+    world.offline = true;void window.imports.forget(window.state().items[0].key).catch(() => {});await world.rest();
+    expect(window.state().items).toMatchObject([{stage: "waiting"}]);
+  });
+  it("can be given up while it has no image", async () => {
+    const world = createWorld(), first = await opened(world);
+    void first.imports.add(first.choose(["a.tif", "image 1"]));await until(world, () => first.asked("PUT").length === 1);world.close(first.window);
+    const {window, imports, item, asked} = await opened(world);
+    void imports.forget(item().key);await world.rest();
+    expect(asked().at(-1)).toBe("DELETE /imports/i1");expect(window.state().items).toEqual([]);expect(world.service.imports()).toEqual([]);
+  });
+});
+
+describe("stopping", () => {
+  it("forgets an import without an image, whatever is still on its way", async () => {
+    const {world, window, imports, line, choose} = await opened(), seen: string[] = [];
+    void imports.add(choose(["cloud.tif", "image 1"], ["b.tif", "image 2"]));
+    // One file is slow to open: it lies in the cloud only.
+    const slow = () => world.pending().find(({what, kind}) => kind === "file" && what.startsWith("cloud.tif"));
+    await until(world, () => !!slow());const late = slow()!;
+    void imports.cancel();expect(line()).toBe("");imports.subscribe(() => seen.push(underWay(window.state())));
+    world.unreadable.add("cloud.tif");late.go();await world.rest();
+    expect(window.state()).toMatchObject({under: null, items: [], error: ""});expect(world.service.imports()).toEqual([]);expect(new Set(seen)).toEqual(new Set([""]));
+  });
+  it("forgets one that is being read and has no image yet, once the reading has let go of it", async () => {
+    const {world, window, imports, line, asked, choose} = await opened();
+    void imports.add(choose(...Array.from({length: 9}, (_, at): [string, string] => [`${at}.txt`, "text"])));await until(world, () => line() === "画像を読み取り中：2 / 9");
+    void imports.cancel();await world.rest();
+    expect(window.state().items).toEqual([]);expect(world.service.imports()).toEqual([]);expect(asked("DELETE")).toHaveLength(2);
+  });
+  it("forgets one whose announcement was not answered yet", async () => {
+    const {world, window, imports, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 1"]));await until(world, () => world.pending().some(({what, kind}) => kind === "answer" && what.startsWith("POST")));
+    void imports.cancel();await world.rest();
+    expect(window.state().items).toEqual([]);expect(world.service.imports()).toEqual([]);
+  });
+  it("ends the reading, keeps its images, and lets the researcher go on", async () => {
+    const {world, window, imports, item, line, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 1"], ["b.tif", "image 2"], ["c.tif", "image 3"]));await until(world, () => paths(window).length === 1);
+    void imports.cancel();await world.rest();
+    expect(line()).toBe("");expect(world.service.busy()).toBe(false);expect(item()).toMatchObject({stage: "stopped", error: "", view: {state: "cancelled"}});
+    const there = paths(window).length;expect(there).toBeLessThan(3);
+    void imports.resume(item().key);await world.rest();
+    expect(paths(window)).toEqual(["a.tif", "b.tif", "c.tif"]);expect(item().stage).toBe("done");
+  });
+  it("leaves one alone that came to its end before the word arrived", async () => {
+    const {world, window, imports, item, choose} = await opened();
+    void imports.add(choose(["notes.txt", "text"]));await until(world, () => window.state().under?.phase === "reading");
+    while (world.service.work());void imports.cancel();await world.rest();
+    expect(item()).toMatchObject({stage: "done", view: {state: "done"}});expect(whys(window)).toEqual([["not_an_image", "notes.txt"]]);
+  });
+  it.each([false, true])("comes to its end before files are read that were added meanwhile (without a connection at first: %s)", async lost => {
+    const {world, window, imports, item, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 1"], ["b.tif", "image 2"]));await until(world, () => paths(window).length === 1);
+    world.offline = lost;void imports.cancel();if (lost) await until(world, () => world.timers().length > 0 && !world.pending().length);
+    void imports.complete(item().key, choose(["c.tif", "image 3"]));await world.settle();
+    if (lost) {world.offline = false;void imports.reconnected();}
+    await world.rest();expect(item()).toMatchObject({stage: "done", error: ""});expect(paths(window)).toEqual(["a.tif", "b.tif", "c.tif"]);
+  });
+  it.each([["is announced", "POST /imports"], ["is sent", "PUT /imports/i1/files/0?offset=4"]])("keeps an import that got other files meanwhile, though it had no image yet (while it %s)", async (_, at) => {
+    const {world, window, imports, item, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 1"]));await until(world, () => world.pending().some(({what}) => what === at));
+    void imports.cancel();void imports.complete(item().key, choose(["b.tif", "image 2"]));await world.rest();
+    expect(window.state().items).toMatchObject([{stage: "done", error: ""}]);expect(paths(window)).toEqual(["a.tif", "b.tif"]);expect(world.service.imports()).toHaveLength(1);
+  });
+  it("holds: what was under way does not go on by itself when the window is looked at again", async () => {
+    const {world, imports, item, asked, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 1"], ["b.tif", "broken"]));await world.rest();
+    void imports.resume(item().key);await until(world, () => world.pending().some(({what}) => what.endsWith("/start")));
+    void imports.cancel();await world.rest();const before = asked("POST").length;
+    void imports.refresh();await world.rest();expect(asked("POST")).toHaveLength(before);
+  });
+  it("leaves files behind that go on with those that are added later", async () => {
+    const {world, window, imports, item, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 1"]));await world.rest();
+    void imports.complete(item().key, choose(["b.tif", "image 2"], ["c.tif", "image 3"]));await until(world, () => world.pending().some(({kind}) => kind === "file"));
+    void imports.cancel();await world.rest();expect(item()).toMatchObject({stage: "stopped", holds: true, missing: ["b.tif", "c.tif"]});
+    void imports.complete(item().key, choose(["d.tif", "image 4"]));await world.rest();
+    expect(item()).toMatchObject({stage: "done", holds: false});expect(paths(window)).toEqual(["a.tif", "b.tif", "c.tif", "d.tif"]);
+  });
+  it("tells the service once it answers again", async () => {
+    const {world, window, imports, item, choose} = await opened();
+    void imports.add(choose(...Array.from({length: 20}, (_, at): [string, string] => [`${at}.tif`, `image ${at}`])));await until(world, () => paths(window).length === 1);
+    world.offline = true;void imports.cancel();await until(world, () => !world.pending().length && !world.timers().length);
+    expect(item()).toMatchObject({stage: "stopping", error: UNREACHABLE_CODE});
+    world.offline = false;void imports.reconnected();await world.rest();
+    expect(item()).toMatchObject({stage: "stopped", error: "", view: {state: "cancelled"}});expect(world.service.busy()).toBe(false);
+  });
+});
+
+describe("another way of reading", () => {
+  const plane = {heights: {mode: "plane" as const, first: 1, last: null}};
+  async function stacks() {
+    const own = await opened();
+    void own.imports.add(own.choose(["a.tif", "stack 1"], ["b.tif", "stack 2"], ["label.jpg", "label"]));await own.world.rest();
+    return own;
+  }
+  it("is followed to its end, and the new images take the places of the old", async () => {
+    const {world, window, imports} = await stacks();
+    void imports.read({field_id: "field-1", scope: "form", reading: plane}, null);await world.rest();
+    expect(window.state().views[0].fields.map(({field_id, replaces}) => [field_id, replaces])).toEqual([["field-3", ["field-1"]], ["field-4", ["field-2"]]]);
+    expect([...window.seen]).toEqual(["field-3", "field-4"]);expect(window.state().arrived).toEqual(["field-1", "field-2", "field-3", "field-4"]);
+  });
+  it("is taken back when it is stopped: nothing read later follows it", async () => {
+    const {world, window, imports, item, line, choose} = await stacks();
+    void imports.read({field_id: "field-1", scope: "form", reading: plane}, null);await until(world, () => line().startsWith("画像を読み取り中"));
+    void imports.cancel();await world.rest();
+    expect(item()).toMatchObject({stage: "done", error: ""});expect(world.service.readings().size).toBe(0);
+    void imports.use(item().key, [item().view!.aside[0].id]);await world.rest();void imports.add(choose(["c.tif", "stack 3"]));await world.rest();
+    // The images are the same ones as before, and the new one is read as they are.
+    expect(window.state().views.flatMap(({fields}) => fields.map(({field_id}) => field_id))).toEqual(["field-1", "field-2", "field-3", "field-4"]);
+    expect(world.service.fields().map(({way}) => JSON.parse(way)[1])).toEqual([null, null, null, null]);
+  });
+  it("is taken back to the one that was chosen before, also where some images were read already", async () => {
+    const {world, window, imports, choose} = await stacks(), other = {heights: {mode: "plane" as const, first: 0, last: null}};
+    void imports.add(choose(["c.tif", "stack 3"]));await world.rest();
+    void imports.read({field_id: "field-1", scope: "form", reading: plane}, null);await world.rest();
+    const [first] = window.state().views[0].fields.map(({field_id}) => field_id);
+    // The images of the first import are there in the new way, those of the second are not.
+    void imports.read({field_id: first, scope: "form", reading: other}, plane);await until(world, () => window.state().views[0].fields[0].field_id !== first);
+    void imports.cancel();await world.rest();
+    expect(world.service.readings()).toEqual(new Map([["stack", plane]]));
+    expect(world.service.fields().map(({way}) => JSON.parse(way)[1])).toEqual([plane, plane, plane]);expect(window.state().items.map(({stage}) => stage)).toEqual(["done", "done"]);
+  });
+  it("stays when it was read before the word to stop arrived", async () => {
+    const {world, window, imports, line} = await stacks();
+    void imports.read({field_id: "field-1", scope: "form", reading: plane}, null);await until(world, () => line().startsWith("画像を読み取り中"));
+    while (world.service.work());void imports.cancel();await world.rest();
+    expect(world.service.readings()).toEqual(new Map([["stack", plane]]));expect(window.state().views[0].fields.map(({field_id}) => field_id)).toEqual(["field-3", "field-4"]);
+  });
+  it("of a picture that was set aside is taken back as well", async () => {
+    const {world, window, imports, item} = await stacks();
+    void imports.use(item().key, [item().view!.aside[0].id]);await until(world, () => window.state().under !== null);
+    void imports.cancel();await world.rest();
+    expect(item()).toMatchObject({stage: "done", view: {aside: [{used: false}]}});expect(world.service.imports()[0].use).toEqual([]);expect(paths(window)).toEqual(["a.tif", "b.tif"]);
+  });
+  it("that is asked for while another one is being stopped is read, and not stopped with it", async () => {
+    const {world, window, imports, line} = await stacks(), other = {heights: {mode: "plane" as const, first: 0, last: null}};
+    void imports.read({field_id: "field-1", scope: "form", reading: plane}, null);await until(world, () => line().startsWith("画像を読み取り中"));
+    void imports.cancel();void imports.read({field_id: "field-1", scope: "form", reading: other}, null);await world.rest();
+    expect(world.service.readings()).toEqual(new Map([["stack", other]]));expect(window.state().items.map(({stage}) => stage)).toEqual(["done"]);
+    expect(world.service.fields().map(({way}) => JSON.parse(way)[1])).toEqual([other, other]);
+  });
+  it("is not asked for any more when it waited for another one that was stopped", async () => {
+    const {world, window, imports, item, line, asked} = await stacks(), id = item().view!.aside[0].id;
+    void imports.read({field_id: "field-1", scope: "form", reading: plane}, null);await until(world, () => line().startsWith("画像を読み取り中"));
+    void imports.use(item().key, [id]);void imports.cancel();await world.rest();
+    expect(asked("PUT /imports/i1/arrangement")).toEqual([]);expect(item()).toMatchObject({stage: "done", view: {aside: [{used: false}]}});expect(paths(window)).toEqual(["a.tif", "b.tif"]);
+  });
+  it("once more that is stopped deletes nothing: the import had come to its end", async () => {
+    const {world, window, imports, item, choose} = await opened();
+    void imports.add(choose(["label.jpg", "label"], ["notes.txt", "text"]));await world.rest();
+    void imports.resume(item().key);await until(world, () => world.service.busy());void imports.cancel();await world.rest();
+    expect(world.service.imports()).toHaveLength(1);expect(item()).toMatchObject({stage: "stopped", error: ""});
+    void imports.resume(item().key);await world.rest();expect(item()).toMatchObject({stage: "done", view: {aside: [{path: "label.jpg"}]}});expect(whys(window)).toEqual([["not_an_image", "notes.txt"]]);
+  });
+  it("that the service refuses changes nothing, and is told to the one who asked", async () => {
+    const {world, imports, item} = await stacks(), told = vi.fn();
+    void imports.read({field_id: "gone", scope: "form", reading: plane}, null).catch(({code}) => told(code));await world.rest();
+    expect(told).toHaveBeenCalledWith("field_not_found");expect(item().stage).toBe("done");
+  });
+});
+
+describe("another window", () => {
+  it("shows what this one sends as under way, brings its images, and leaves them to it", async () => {
+    const world = createWorld(), first = await opened(world);
+    void first.imports.add(first.choose(["a.tif", "image 1"], ["b.tif", "image 2"]));await until(world, () => first.asked("PUT").length === 2);
+    const other = world.window();void other.imports.open("w");await until(world, () => other.state().items[0]?.stage === "elsewhere");
+    expect(other.state()).toMatchObject({under: null, elsewhere: {phase: "sending", of: 2}, error: ""});
+    await world.rest();
+    expect(other.state()).toMatchObject({elsewhere: null, arrived: [], items: [{stage: "done", theirs: true}]});expect([...other.seen]).toEqual(["field-1", "field-2"]);
+    expect(first.window.state().arrived).toEqual(["field-1", "field-2"]);
+  });
+  it("offers to go on once the one that sent it is closed", async () => {
+    const world = createWorld(), first = await opened(world);
+    void first.imports.add(first.choose(["a.tif", `image ${"1".repeat(400)}`]));await until(world, () => first.asked("PUT").length === 1);
+    const other = world.window();void other.imports.open("w");await until(world, () => other.state().items[0]?.stage === "elsewhere");
+    world.close(first.window);const closed = world.time();await world.rest();
+    expect(other.state().items[0]).toMatchObject({stage: "waiting", theirs: false});expect(world.time() - closed).toBeLessThan(10_000);
+  });
+  it("on another computer is known by what arrives", async () => {
+    const world = createWorld(), {service} = world;
+    service.answer("POST", "/imports", {client_import_id: "other", files: [{path: "a.tif", bytes: 8, modified: 1}], plan: null});
+    const window = world.window();void window.imports.open("w");
+    const bytes = new TextEncoder().encode("image 12");
+    await until(world, () => window.state().items[0]?.stage === "unclear" && world.timers().length > 0);
+    service.answer("PUT", "/imports/i1/files/0?offset=0", bytes.slice(0, 4));await until(world, () => window.state().items[0].stage === "elsewhere");
+    // It is not given up while it is sent, however long the next piece takes.
+    service.answer("PUT", "/imports/i1/files/0?offset=4", bytes.slice(4));service.answer("POST", "/imports/i1/start");await world.rest();
+    expect(window.state().items[0].stage).toBe("done");expect(paths(window)).toEqual(["a.tif"]);
+  });
+  it("may have gone on with an import that this one gives up: then nothing is deleted", async () => {
+    const world = createWorld(), first = await opened(world);
+    void first.imports.add(first.choose(["a.tif", "image 1"]));await until(world, () => first.asked("PUT").length === 1);world.close(first.window);
+    const one = await opened(world), two = await opened(world);
+    void two.imports.add(two.choose(["a.tif", "image 1"]));await until(world, () => two.window.state().items[0].stage === "sending" && two.asked("PUT").length === 1);
+    void one.imports.forget(one.item().key);await world.rest();
+    expect(world.service.imports()).toHaveLength(1);expect(world.log.some(line => line.includes("DELETE"))).toBe(false);expect(one.item().stage).toBe("done");expect(paths(one.window)).toEqual(["a.tif"]);
+  });
+  it("has done something meanwhile: it is shown when this one is looked at again", async () => {
+    const world = createWorld(), one = await opened(world), two = await opened(world);
+    void two.imports.add(two.choose(["a.tif", "image 1"]));await world.rest();
+    expect(one.window.state().items).toEqual([]);
+    void one.imports.refresh();await world.rest();
+    expect(one.window.state()).toMatchObject({arrived: [], items: [{stage: "done"}]});expect([...one.window.seen]).toEqual(["field-1"]);
+    void two.imports.add(two.choose(["notes.txt", "text"]));await world.rest();void two.imports.forget(two.item(1).key);await world.rest();
+    void one.imports.refresh();await world.rest();expect(one.window.state().items).toHaveLength(1);
+  });
+});
+
+describe("another workspace", () => {
+  it("does not end what is being sent, and hears nothing of it", async () => {
+    let now = "w";
+    const world = createWorld(), window = world.window(() => now), {imports} = window, told = vi.fn();
+    void imports.open("w");await world.rest();
+    void imports.add([world.file("a.tif", "image 1")]);await until(world, () => window.state().under !== null && world.pending().some(({what}) => what.includes("/files/0")));
+    now = "v";void imports.open("v");imports.subscribe(() => told(window.state().items.length, underWay(window.state()), window.state().arrived.length));
+    await world.rest();
+    expect(new Set(told.mock.calls.map(call => call.join()))).toEqual(new Set(["0,,0"]));expect(world.service.fields()).toHaveLength(1);
+    now = "w";void imports.open("w");await world.rest();
+    expect(window.state()).toMatchObject({items: [{stage: "done", view: {fields: [{path: "a.tif"}]}}]});
+  });
+  it("is left and opened again: what is still being sent is seen there as before", async () => {
+    let now = "w";
+    const world = createWorld(), window = world.window(() => now), {imports} = window;
+    void imports.open("w");await world.rest();void imports.add([world.file("a.tif", `image ${"x".repeat(200)}`)]);await until(world, () => world.service.imports()[0]?.files[0].content.length > 8);
+    now = "v";void imports.open("v");await until(world, () => world.service.imports()[0].files[0].content.length > 40);
+    now = "w";void imports.open("w");await until(world, () => world.service.imports()[0].files[0].content.length > 100);
+    expect(window.state()).toMatchObject({items: [{stage: "sending"}], elsewhere: null, under: {phase: "sending", of: 1}});
+    await world.rest();expect(window.state().items).toMatchObject([{stage: "done"}]);
+  });
+  it("that was left answers too late: nothing of the open one is lost by it", async () => {
+    let now = "v";
+    const world = createWorld(), window = world.window(() => now), {imports} = window;
+    void imports.open("v");await world.rest();void imports.add([world.file("a.tif", "image 1")]);await world.rest();
+    now = "w";void imports.open("w");await world.settle();const [late] = world.pending();expect(late.what).toContain("/imports");
+    // The first one is opened again before the other has answered.
+    now = "v";void imports.open("v");await world.settle();for (const one of world.pending().filter(own => own !== late)) await world.happen(one);
+    for (const one of world.pending().filter(own => own !== late)) await world.happen(one);
+    expect(window.state().items).toHaveLength(1);await world.happen(late);await world.rest();
+    expect(window.state().items).toMatchObject([{stage: "done", view: {fields: [{path: "a.tif"}]}}]);
+  });
+  it("that cannot be read says so, and is read when it is opened again", async () => {
+    const world = createWorld(), window = world.window();
+    world.offline = true;void window.imports.open("w");await world.rest();
+    expect(window.state()).toMatchObject({error: UNREACHABLE_CODE, items: []});
+    world.offline = false;void window.imports.reconnected();await world.rest();expect(window.state().error).toBe("");
+  });
+  it("is made for the first images, which are shown in it at once", async () => {
+    const world = createWorld(), window = world.window();
+    void window.imports.open(null);void window.imports.add([world.file("a.tif", "image 1")]);
+    expect(underWay(window.state())).toBe("ファイルを取り込み中：0 / 1");
+    await world.settle();void window.imports.open("w");await world.rest();
+    expect(window.state().items).toMatchObject([{stage: "done"}]);expect(paths(window)).toEqual(["a.tif"]);
+    window.imports.dispose();expect(window.state().items).toEqual([]);
+  });
+});
+
+it("gives up on a file whose pieces never arrive, and on nothing else", async () => {
+  const own = createWorld(), send = vi.fn(async (path: string, options: RequestInit = {}) => {
+    if (options.method === "PUT") return {received: 0};
+    return own.service.answer(options.method ?? "GET", path.replace("/v1/workspaces/w", ""), options.body ? JSON.parse(options.body as string) : undefined);
+  });
+  const imports = createImports({workspace: async () => "w", onFields: () => {}, send: send as never, wait: async () => {own.service.work();}});
+  await imports.add([new File(["image 1"], "a.tif")]);
+  expect(imports.getSnapshot().items).toMatchObject([{stage: "done", failed: [{path: "a.tif", why: "import_piece_missing"}]}]);
+  expect(send.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(5);
 });

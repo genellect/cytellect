@@ -1,52 +1,109 @@
 /**
- * The images on their way into a workspace (docs/drafts/open-any-image/plan.md). Every chosen file is sent as it is and
- * nothing is judged here: the service finds the pictures inside, and new images appear one by one. What gave no picture
- * comes back with its reason and what helps, in the service's words.
+ * The images on their way into a workspace (docs/drafts/open-any-image/plan.md). Every file that may hold a picture is sent as it is:
+ * the service finds the pictures inside, and new images appear one by one. What gave no picture comes back with its reason and what
+ * helps, in the service's words.
+ *
+ * The files of one choice are one import, and what goes on with it is one state, its `stage`. One walk takes an import from step to
+ * step. Each step looks at what is left to do and at what the service says of the import, and the service always wins over what this
+ * page believed. A file that cannot be sent stays behind with its reason and holds nothing up; whatever broke off goes on from what the
+ * service has.
  */
 import {ApiError, UNREACHABLE_CODE, request} from "../api";
 import type {components} from "../generated";
 import {intakePath} from "./dropped-files";
+import {browserClaims, type Claims} from "./import-claims";
+import {surelyNoImage} from "./not-images";
 
 export type ImportView = components["schemas"]["ImportView"];
 export type ImportPlan = components["schemas"]["ImportPlan"];
 type FileView = components["schemas"]["ImportFileView"] & {modified?: number | null};
 type Announced = components["schemas"]["ImportFile"] & {modified?: number | null};
+type ReadingChange = components["schemas"]["ReadingChange"];
 type Send = <T>(path: string, options?: RequestInit) => Promise<T>;
+
+export type Stage =
+  /** This page sends its files. */
+  | "sending"
+  /** The service takes the pictures out of them. */
+  | "reading"
+  /** The researcher stopped it, and the service is being told. */
+  | "stopping"
+  /** Another window takes care of it. */
+  | "elsewhere"
+  /** Files are missing, and whether another window sends them is being looked at. */
+  | "unclear"
+  /** Files are missing that nobody sends and this page does not have: the researcher chooses them, or it is read without them. */
+  | "waiting"
+  /** It broke off or was stopped, and can go on from there. */
+  | "stopped"
+  /** Nothing is left to do. */
+  | "done";
 
 export interface UnderWay {
   /** The files travel first; then the pictures are taken out of them. */
   phase: "sending" | "reading";
   /** Files of how many. */
   done: number; of: number;
+  /** How much of the files has arrived, while they travel. */
+  bytes?: {done: number; of: number};
   /** The file that is read at this moment. */
   now: string | null;
 }
+/** An import as the screen shows it. */
+export interface ImportItem {
+  /** Given by the page that began it (`client_import_id`): it has a name before the service has answered. */
+  readonly key: string;
+  readonly stage: Stage;
+  /** As the service has it; null until it has answered, and when nothing of the choice was sent. */
+  readonly view: ImportView | null;
+  /** The code of what broke it off, such as `api_unreachable`; empty when the researcher stopped it, or nothing did. */
+  readonly error: string;
+  /** Files, and folders of a drop, that this page could not send. `why`: `unreadable` when the browser could not open one, else the code of the service. */
+  readonly failed: ReadonlyArray<{readonly path: string; readonly why: string}>;
+  /** Files that are surely no images: they were not sent. */
+  readonly left: readonly string[];
+  /** Files that did not arrive whole, of an import that did not come to its end. */
+  readonly missing: readonly string[];
+  /** This page has files that the service lacks: they can be sent once more. */
+  readonly holds: boolean;
+  /** Another window brings these images and prepares them. */
+  readonly theirs: boolean;
+}
 export interface ImportsState {
-  under: UnderWay | null;
+  /** The imports of the open workspace. */
+  items: readonly ImportItem[];
   views: readonly ImportView[];
-  /** The images that came since the workspace was opened. */
+  /** What this page has under way; null when nothing is. */
+  under: UnderWay | null;
+  /** What another window has under way. */
+  elsewhere: UnderWay | null;
+  /** The images that this page brought since the workspace was opened. */
   arrived: readonly string[];
   /** The files of the images that are still to come, as far as their names tell: one list for each. */
   promised: ReadonlyArray<readonly string[]>;
-  /** Files that the browser could not read from the disk: moved, renamed, or kept in the cloud only. */
-  unreadable: readonly string[];
-  /** The code of what stopped the sending: ``api_unreachable``, ``disk_full``… */
+  /** The code of what broke off and does not go on by itself. */
   error: string;
 }
 export interface ImportsOptions {
   /** The workspace of the images, made when there is none yet. */
   workspace: (title?: string) => Promise<string>;
-  /** The images of the workspace are others now: new ones came, or took the place of the ones before. */
+  /** The images of the open workspace are others now: new ones came, or took the place of the ones before. */
   onFields: () => void;
   /** Which files are one field, read from their names. */
   plan?: (paths: readonly string[]) => ImportPlan;
   send?: Send;
   wait?: (ms: number) => Promise<void>;
+  claims?: Claims;
 }
 export type Imports = ReturnType<typeof createImports>;
 
-/** What is under way, in one line; empty when nothing is. */
-export const underWay = ({under}: Pick<ImportsState, "under">) => !under ? "" : `${under.phase === "sending" ? "ファイルを取り込み中" : "画像を読み取り中"}：${under.done} / ${under.of}`;
+const LARGE = 200 * 1024 ** 2;
+/** What is under way, in one line; empty when nothing is. Where the files are large, their number alone would stand still. */
+export const underWay = ({under}: Pick<ImportsState, "under">): string => {
+  if (!under) return "";
+  const share = under.bytes && under.bytes.of >= LARGE ? `（${Math.floor(100 * under.bytes.done / under.bytes.of)}%）` : "";
+  return `${under.phase === "sending" ? "ファイルを取り込み中" : "画像を読み取り中"}：${under.done} / ${under.of}${share}`;
+};
 
 /** The folder that was chosen: a new analysis is called like it. */
 export const folderOf = (paths: readonly string[]): string | undefined => {
@@ -61,225 +118,557 @@ function imagesOf(paths: readonly string[], {fields = []}: ImportPlan): string[]
   const named = new Set(fields.flatMap(({files, overlays}) => [...files.map(({path}) => path), ...overlays ?? []]));
   return [...fields.map(({files}) => files.map(({path}) => path)), ...paths.filter(path => !named.has(path) && IMAGE.test(path)).map(path => [path])];
 }
-const AT_ONCE = 4, TRIES = 5;
-const ended = (view: ImportView) => view.state === "done" || view.state === "failed" || view.state === "cancelled";
+
+/** A change of what is read or used, which the researcher can stop: `former` is what the service is asked for to take it back. */
+interface Change {path: string; former: () => unknown; all: Own[]; stopped: boolean}
+/** An import with all that this page knows of it. */
+interface Own {
+  readonly key: string;
+  /** Null until the workspace of its files is made. */
+  workspace: string | null;
+  stage: Stage; error: string; view: ImportView | null; theirs: boolean;
+  /** By the number of each file in the import: what this page can send, how the import calls it, and how much of it the service has. */
+  files: Map<number, File>; known: Map<number, {path: string; bytes: number}>; there: Map<number, number>;
+  /** What is left to do: files that the import is given, files to be sent, a look at what the service has, a reading. */
+  given: File[]; todo: Set<number>; again: boolean; read: boolean;
+  /** The files are others than those that were planned. */
+  replan: boolean;
+  /** The service may have it, though its answer did not come; it was read to its end once. */
+  asked: boolean; finished: boolean;
+  failed: Map<number, {path: string; why: string}>; left: string[]; arrived: string[]; images: string[][];
+  /** What the browser could not even open to announce it. */
+  unopened: string[];
+  change: Change | null;
+  /** The one walk that takes it on, and what ends that; the stop that the service is being told of. */
+  walk: Promise<void> | null; stop: AbortController; ending: Promise<void> | null;
+  /** How often its reading was looked at, and how many looks it may still seem that nobody sends its files. */
+  looks: number; patience: number;
+  named?: (key: string) => void;
+}
+
+const AT_ONCE = 4, TRIES = 5, LOOK_MS = 3000;
+const ended = ({state}: ImportView) => state === "done" || state === "failed" || state === "cancelled";
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 /** Two files are one only when all of this agrees: uncompressed images of a camera all have the same size. */
 const same = (a: Announced | FileView, b: Announced) => a.path === b.path && a.bytes === b.bytes && a.modified === b.modified;
+const asked = (file: File): Announced => ({path: intakePath(file), bytes: file.size, modified: file.lastModified});
+const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+const sum = (values: Iterable<number>) => {let all = 0;for (const value of values) all += value;return all;};
+const base = (workspace: string, id?: string) => `/v1/workspaces/${workspace}/imports${id ? `/${id}` : ""}`;
+const json = (body: unknown, method = "POST"): RequestInit => ({method, body: JSON.stringify(body)});
+/** The browser could not read a file from the disk: moved, renamed, changed, or kept in the cloud only. */
+class Unreadable extends Error {}
+const codeOf = (error: unknown) => error instanceof Unreadable ? "unreadable" : error instanceof ApiError ? error.code : "import_failed";
+/** No answer, or none for now: the service may answer when it is asked again. */
+const away = (error: unknown) => error instanceof ApiError && (error.code === UNREACHABLE_CODE || error.status === 429 || error.status >= 502);
+/** What ends the sending of all files, and not of one. */
+const ofAll = (error: unknown) => away(error) || error instanceof ApiError && [401, 403, 404].includes(error.status);
+/** What is under way is waited for only until it is stopped, whether it can be stopped or not. */
+const within = <T>(work: Promise<T>, signal: AbortSignal) => new Promise<T>((resolve, reject) => {
+  const stop = () => reject(signal.reason);
+  if (signal.aborted) stop();else signal.addEventListener("abort", stop, {once: true});
+  work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+});
+const holds = ({files, there}: Own) => [...files].some(([number, file]) => (there.get(number) ?? 0) < file.size);
+/** All files have arrived, as far as this page knows. */
+const complete = ({known, there}: Own) => known.size > 0 && [...known].every(([number, {bytes}]) => (there.get(number) ?? 0) >= bytes);
+/** The files that had not arrived when the import was read. */
+const unread = (view: ImportView | null) => new Set(view?.without_picture.flatMap(({why, files}) => why === "not_received" ? files : []));
+/** Files are missing that nobody sends now. */
+const lacks = ({view, stage}: Own) => !!view && ["unclear", "waiting", "stopped", "done"].includes(stage) && (view.state === "receiving" || unread(view).size > 0);
+/** Where an import stands when nothing is left to do for this page. */
+const rest = (own: Own): Stage => !own.view || own.view.state === "done" || own.view.state === "failed" ? "done" : own.view.state === "receiving" && !holds(own) && !complete(own) ? "waiting" : "stopped";
+const EMPTY: ImportsState = {items: [], views: [], under: null, elsewhere: null, arrived: [], promised: [], error: ""};
 
-export function createImports({workspace, onFields, plan = () => ({fields: []}), send = request, wait = pause}: ImportsOptions) {
-  let state: ImportsState = {under: null, views: [], arrived: [], promised: [], unreadable: [], error: ""}, opened: string | null = null, stop = new AbortController();
-  /** The images that the names of the chosen files promise, by import. */
-  const expected = new Map<string, readonly string[][]>();
-  /** The imports that send or are read now, with how far they are. */
-  const running = new Map<string, UnderWay>(), listeners = new Set<() => void>(), chosen = new Map<string, File[]>();
-  const publish = (next: Partial<ImportsState>) => {state = {...state, ...next};for (const listener of listeners) listener();};
-  const under = (): UnderWay | null => {
-    const all = [...running.values()], sending = all.filter(({phase}) => phase === "sending"), own = sending.length ? sending : all;
-    return own.length ? {phase: own[0].phase, done: own.reduce((sum, {done}) => sum + done, 0), of: own.reduce((sum, {of}) => sum + of, 0), now: own.find(({now}) => now)?.now ?? null} : null;
-  };
-  const promised = () => [...expected].flatMap(([id, images]) => {
-    if (!running.has(id)) return [];
-    const there = new Set(state.views.find(view => view.id === id)?.fields.map(({path}) => path));
-    return images.filter(paths => !paths.some(path => there.has(path)));
-  });
-  const step = (id: string, next: UnderWay | null) => {if (next) running.set(id, next);else running.delete(id);publish({under: under(), promised: promised()});};
-  /** An import as the service has it now; the screen is told when its images are others than before. */
-  const keep = (view: ImportView) => {
-    const before = state.views.find(({id}) => id === view.id)?.fields ?? [], had = new Set(before.map(({field_id}) => field_id)), has = new Set(view.fields.map(({field_id}) => field_id));
-    const fresh = [...has].filter(id => !had.has(id));
-    publish({views: state.views.some(({id}) => id === view.id) ? state.views.map(own => own.id === view.id ? view : own) : [...state.views, view], arrived: [...state.arrived, ...fresh]});
-    if (fresh.length || [...had].some(id => !has.has(id))) onFields();
-  };
-  const base = (own: string, id?: string) => `/v1/workspaces/${own}/imports${id ? `/${id}` : ""}`;
-  const json = (body: unknown, method = "POST"): RequestInit => ({method, body: JSON.stringify(body)});
+export function createImports({workspace, onFields, plan = () => ({fields: []}), send = request, wait = pause, claims = browserClaims()}: ImportsOptions) {
+  /** The imports of all workspaces that this page has something to do with: one that is sent goes on when another workspace is opened. */
+  let owns: Own[] = [], opened: string | null = null, listed = true, trouble = "", leaving = new AbortController(), state = EMPTY;
+  /** How often the researcher has stopped what was under way. */
+  let stops = 0;
+  const listeners = new Set<() => void>();
+  const here = () => owns.filter(own => own.workspace === opened), find = (key: string) => owns.find(own => own.key === key || own.view?.id === key);
+  const make = (key: string, workspaceId: string | null, view: ImportView | null = null): Own => ({key, workspace: workspaceId, stage: "done", error: "", view, theirs: false, files: new Map(), known: new Map(), there: new Map(), given: [], todo: new Set(),
+    again: false, read: false, replan: false, asked: !!view, finished: view?.state === "done", failed: new Map(), left: [], arrived: [], images: [], unopened: [], change: null, walk: null, stop: new AbortController(), ending: null, looks: 0, patience: 1});
+
+  function progressOf(own: Own): UnderWay {
+    const {view, files, known, there} = own;
+    if (own.stage === "sending") {
+      const of = files.size + own.given.length;
+      return {phase: "sending", done: view ? of - own.todo.size - own.given.length : 0, of, bytes: {done: sum([...files.keys()].map(number => there.get(number) ?? 0)), of: sum([...files.values()].map(({size}) => size))}, now: null};
+    }
+    if (view?.state === "receiving") return {phase: "sending", done: [...known].filter(([number, {bytes}]) => (there.get(number) ?? 0) >= bytes).length, of: view.progress.files, now: null};
+    return {phase: "reading", done: view?.progress.read ?? 0, of: view?.progress.files ?? 0, now: view?.progress.now ?? null};
+  }
+  function together(all: readonly UnderWay[]): UnderWay | null {
+    const sending = all.filter(({phase}) => phase === "sending"), own = sending.length ? sending : all, total = (of: (one: UnderWay) => number) => sum(own.map(of));
+    if (!own.length) return null;
+    return {phase: own[0].phase, done: total(({done}) => done), of: total(({of}) => of), now: own.find(({now}) => now)?.now ?? null,
+      ...(own.some(({bytes}) => bytes) ? {bytes: {done: total(({bytes}) => bytes?.done ?? 0), of: total(({bytes}) => bytes?.of ?? 0)}} : {})};
+  }
+  const active = ({stage}: Own) => stage === "sending" || stage === "reading";
+  function publish() {
+    const shown = here(), views = shown.flatMap(({view}) => view ?? []);
+    state = {
+      items: shown.map((own): ImportItem => ({key: own.key, stage: own.stage, view: own.view, error: own.error, failed: [...own.failed.values(), ...own.unopened.map(path => ({path, why: "unreadable"}))], left: [...own.left],
+        missing: own.stage === "waiting" || own.stage === "stopped" ? [...own.known].flatMap(([number, {path, bytes}]) => (own.there.get(number) ?? 0) < bytes ? [path] : []) : [], holds: holds(own), theirs: own.theirs})), views,
+      under: together(shown.filter(active).map(progressOf)), elsewhere: together(shown.filter(({stage}) => stage === "elsewhere").map(progressOf)),
+      arrived: shown.flatMap(({arrived}) => arrived),
+      promised: shown.filter(active).flatMap(({images, view}) => {const there = new Set(view?.fields.map(({path}) => path));return images.filter(paths => !paths.some(path => there.has(path)));}),
+      error: trouble || (shown.find(({stage, error}) => stage === "stopped" && error)?.error ?? ""),
+    };
+    for (const listener of listeners) listener();
+  }
+  /** The one place that changes what goes on with an import. */
+  function enter(own: Own, stage: Stage, error = "") {own.stage = stage;own.error = error;publish();}
+  /** They are listed as the service has them; one that it does not have yet comes last. */
+  const inOrder = () => {owns.sort((one, other) => (one.view?.created ?? Infinity) - (other.view?.created ?? Infinity) || 0);};
+  function remove(own: Own) {owns = owns.filter(one => one !== own);publish();}
+  /** An import as the service has it now. The screen is told when its images are others than before. */
+  function keep(own: Own, view: ImportView) {
+    const had = new Set(own.view?.fields.map(({field_id}) => field_id)), has = new Set(view.fields.map(({field_id}) => field_id)), fresh = [...has].filter(id => !had.has(id));
+    own.view = view;
+    if (view.state === "done") {
+      own.finished = true;
+      // What it does not lack any more has arrived, whoever sent it.
+      const lacking = unread(view);
+      for (const [number, {path, bytes}] of own.known) if (!lacking.has(path)) {own.there.set(number, bytes);own.failed.delete(number);}
+    }
+    if (!own.theirs) own.arrived.push(...fresh);
+    publish();
+    if (own.workspace === opened && (fresh.length || [...had].some(id => !has.has(id)))) onFields();
+  }
 
   /** Asks again when no answer comes: a computer that sleeps or a network that ends for a moment loses nothing. */
-  async function surely<T>(ask: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  async function ask<T>(path: string, signal: AbortSignal, options: RequestInit = {}): Promise<T> {
     for (let turn = 1; ; turn++) {
-      try {return await ask();}
+      signal.throwIfAborted();
+      try {return await within(send<T>(path, {...options, signal}), signal);}
       catch (error) {
-        const again = error instanceof ApiError && (error.code === UNREACHABLE_CODE || error.status === 429 || error.status >= 502);
-        if (signal.aborted || !again || turn === TRIES) throw error;
-        await wait(1000 * 2 ** (turn - 1));
+        if (signal.aborted || !away(error) || turn === TRIES) throw error;
+        await within(wait(1000 * 2 ** (turn - 1)), signal);
       }
     }
   }
-  /** Sends one file in pieces from where the service has it. False when the browser cannot read it. */
-  async function sendFile(own: string, id: string, {number, bytes, received}: FileView, file: File, piece: number, signal: AbortSignal): Promise<boolean> {
-    let at = received;
+  const place = (own: Own) => base(own.workspace!, own.view!.id);
+  /** What the service has of each file. */
+  async function filesOf(own: Own, signal: AbortSignal): Promise<FileView[]> {
+    const kept = await ask<FileView[]>(`${place(own)}/files`, signal);
+    for (const {number, path, bytes, received} of kept) {own.there.set(number, received);own.known.set(number, {path, bytes});}
+    return kept;
+  }
+  /** How the import stands. Of one that is being read only the images that are new are asked for. */
+  async function look(own: Own, signal: AbortSignal) {
+    const known = own.view!.state === "receiving" ? [] : own.view!.fields;
+    let view = await ask<ImportView>(`${place(own)}${known.length ? `?fields_from=${known.length}` : ""}`, signal);
+    // Images that were read in another way take the place of the ones before when all of them are there.
+    if (known.length) view = ended(view) || view.state === "receiving" ? await ask<ImportView>(place(own), signal) : {...view, fields: [...known, ...view.fields]};
+    keep(own, view);
+  }
+
+  /** Sends one file in pieces from where the service has it. */
+  async function sendFile(own: Own, number: number, signal: AbortSignal) {
+    const file = own.files.get(number)!, piece = own.view!.piece_bytes;
+    let at = own.there.get(number) ?? 0, missed = 0;
     do {
+      const part = file.slice(at, Math.min(file.size, at + piece));
       let content: ArrayBuffer;
-      try {content = await file.slice(at, Math.min(bytes, at + piece)).arrayBuffer();} catch {return false;}
-      if (content.byteLength < Math.min(piece, bytes - at)) return false;
-      signal.throwIfAborted();
-      const answer = await surely(() => send<{received: number}>(`${base(own, id)}/files/${number}?offset=${at}`, {method: "PUT", body: content, headers: {"Content-Type": "application/octet-stream"}, signal}), signal);
-      at = Math.max(at + content.byteLength, answer.received);
-    } while (at < bytes);
+      try {content = await within(part.arrayBuffer(), signal);} catch (error) {throw signal.aborted ? error : new Unreadable();}
+      if (content.byteLength < part.size) throw new Unreadable();
+      let received = at;
+      try {({received} = await ask<{received: number}>(`${place(own)}/files/${number}?offset=${at}`, signal, {method: "PUT", body: content, headers: {"Content-Type": "application/octet-stream"}}));}
+      catch (error) {
+        if (codeOf(error) !== "import_piece_missing") throw error;
+        // The service has less than this page believed: what it has is what counts.
+        received = (await filesOf(own, signal)).find(one => one.number === number)?.received ?? 0;
+      }
+      if (received <= at && file.size && ++missed === TRIES) throw new ApiError("import_piece_missing", 409);
+      at = received;own.there.set(number, at);publish();
+    } while (at < file.size);
+  }
+  /** Sends what is left, a few files at once. A file that cannot be sent ends alone; only what concerns all of them ends the others. */
+  async function sendAll(own: Own, signal: AbortSignal) {
+    const broken = new AbortController(), stop = () => broken.abort(signal.reason);
+    let cause: unknown = null;
+    signal.addEventListener("abort", stop, {once: true});
+    void claims.take(own.view!.id);
+    own.theirs = false;enter(own, "sending");
+    const waiting = [...own.todo];
+    await Promise.all(Array.from({length: AT_ONCE}, async () => {
+      for (let number = waiting.shift(); number !== undefined && !broken.signal.aborted; number = waiting.shift()) {
+        try {await sendFile(own, number, broken.signal);}
+        catch (error) {
+          if (broken.signal.aborted) return;
+          if (ofAll(error)) {cause = error;broken.abort();return;}
+          own.failed.set(number, {path: own.known.get(number)!.path, why: codeOf(error)});
+        }
+        own.todo.delete(number);publish();
+      }
+    })).finally(() => signal.removeEventListener("abort", stop));
+    signal.throwIfAborted();
+    if (cause) throw cause;
+  }
+
+  /** Files that an earlier import still lacks go on there, from where they stopped, and so does what was chosen with them: it is
+   * arranged with them. Answers the imports that took all of them; none when they are an import of their own. */
+  async function takers(own: Own, signal: AbortSignal): Promise<Own[]> {
+    const shares = new Map<Own, File[]>();
+    let left = [...own.files.values()];
+    for (const other of owns.filter(one => one !== own && one.workspace === own.workspace && lacks(one))) {
+      const kept = await filesOf(other, signal), missing = new Set(kept.filter(({bytes, received}) => received < bytes).map(({path}) => path));
+      // One may have arrived after the reading, which names it still.
+      const late = new Set([...unread(other.view)].filter(path => !missing.has(path))), of = (file: File) => kept.find(one => same(one, asked(file)));
+      if (!left.some(file => {const one = of(file);return !!one && (one.received < one.bytes || late.has(one.path));})) continue;
+      shares.set(other, left.filter(of));left = left.filter(file => !of(file));
+    }
+    const all = [...shares.keys()];
+    if (!all.length) return [];
+    shares.get(all[0])!.push(...left);all[0].left.push(...own.left);all[0].unopened.push(...own.unopened);
+    for (const [other, files] of shares) other.given.push(...files);
+    return all;
+  }
+  /** Finds or makes the import of the chosen files. False when earlier imports took them. */
+  async function begin(own: Own, signal: AbortSignal): Promise<boolean> {
+    enter(own, "sending");
+    const files = [...own.files.values()], paths = files.map(intakePath);
+    if (!own.workspace) {
+      const made = await within(workspace(folderOf(paths)), signal);
+      own.workspace = made;
+      // The workspace that was made for these files is the one that is open now.
+      if (opened === null) opened = made;
+      publish();
+    }
+    if (!own.asked) {
+      const others = await takers(own, signal);
+      if (others.length) {
+        remove(own);
+        for (const other of others) own.named?.(other.key);
+        await Promise.all(others.map(onward));
+        return false;
+      }
+      own.named?.(own.key);
+    }
+    const arrangement = plan(paths);
+    own.asked = true;own.images = imagesOf(paths, arrangement);
+    own.view = await ask<ImportView>(base(own.workspace), signal, json({client_import_id: own.key, files: files.map(asked), plan: arrangement}));
+    files.forEach((file, number) => own.known.set(number, {path: paths[number], bytes: file.size}));inOrder();
+    own.todo = new Set(own.files.keys());own.read = true;
     return true;
   }
-  async function sendAll(own: string, view: ImportView, files: ReadonlyArray<{at: FileView; file: File}>, signal: AbortSignal) {
-    const left = files.filter(({at}) => at.received < at.bytes || !at.bytes), lost: string[] = [];
-    let done = files.length - left.length;
-    const show = () => step(view.id, {phase: "sending", done, of: files.length, now: null});
-    show();
-    await Promise.all(Array.from({length: AT_ONCE}, async () => {
-      for (let next = left.shift(); next; next = left.shift()) {
-        signal.throwIfAborted();
-        if (!await sendFile(own, view.id, next.at, next.file, view.piece_bytes, signal)) lost.push(next.at.path);
-        done++;show();
-      }
-    }));
-    if (lost.length) publish({unreadable: [...state.unreadable, ...lost]});
-  }
-  /** Looks at a reading until it ends, and tells about every new image. */
-  async function follow(own: string, first: ImportView, signal: AbortSignal) {
-    let view = first;
-    keep(view);
-    for (let turn = 0; ; turn++) {
-      step(view.id, {phase: "reading", done: view.progress.read, of: view.progress.files, now: view.progress.now ?? null});
-      if (ended(view)) return;
-      await wait(turn < 10 ? 400 : 1000);
-      signal.throwIfAborted();
-      const known = view.fields, ask = (from: number) => surely(() => send<ImportView>(`${base(own, view.id)}${from ? `?fields_from=${from}` : ""}`, {signal}), signal);
-      let next = await ask(known.length);
-      next = {...next, fields: [...known, ...next.fields]};
-      // Images that were read in another way take the place of the ones before when all of them are there.
-      if (ended(next)) next = await ask(0);
-      view = next;keep(view);
-    }
-  }
-  /** Does something with an import until it ends. Whatever stops it leaves what arrived, and it goes on from there; what the
-   * researcher stopped is no error. */
-  async function until(id: string, work: (signal: AbortSignal) => Promise<void>) {
-    const {signal} = stop;
-    try {await work(signal);}
-    catch (error) {if (!signal.aborted) publish({error: error instanceof ApiError ? error.code : "import_failed"});}
-    finally {step(id, null);}
-  }
-  /** One import from its files to its images. */
-  async function run(own: string, view: ImportView, files: ReadonlyArray<{at: FileView; file: File}>) {
-    keep(view);
-    await until(view.id, async signal => {
-      if (files.length) await sendAll(own, view, files, signal);
-      await follow(own, await surely(() => send<ImportView>(`${base(own, view.id)}/start`, {method: "POST", signal}), signal), signal);
+  /** What could not be opened was chosen again. */
+  function found(own: Own, files: readonly File[]) {const names = new Set(files.map(({name}) => name));own.unopened = own.unopened.filter(path => !names.has(nameOf(path)));}
+  /** Gives the import more files: those that it lacks go on where they stopped, the others are new in it. */
+  async function take(own: Own, signal: AbortSignal) {
+    const files = [...own.given], kept = await filesOf(own, signal);
+    const wanted = files.map(file => {
+      const one = asked(file);
+      // Asked for one file, the researcher chooses it alone, and not with the folder that it was chosen with before.
+      const missing = kept.find(other => same(other, one)) ?? kept.find(other => other.received < other.bytes && nameOf(other.path) === nameOf(one.path) && other.bytes === one.bytes && other.modified === one.modified);
+      return missing ? {...one, path: missing.path} : one;
     });
+    const at = await ask<FileView[]>(`${place(own)}/files`, signal, json({files: wanted}));
+    at.forEach(({number, path, bytes, received}, index) => {
+      own.files.set(number, files[index]);own.there.set(number, received);own.known.set(number, {path, bytes});own.failed.delete(number);
+      if (received < bytes || !bytes) own.todo.add(number);
+    });
+    if (at.some(({number}) => number >= kept.length)) own.replan = true;
+    found(own, files);
+    own.given = own.given.slice(files.length);own.read = true;
   }
-  /** Imports that the service reads now, each until it ended. */
-  const readings = (own: string, views: readonly ImportView[]) => Promise.all(views.map(view => until(view.id, signal => follow(own, view, signal))));
+  /** What the service has decides what is left to do: the files that it lacks and this page still has, and then the reading. */
+  async function compare(own: Own, signal: AbortSignal) {
+    const kept = await filesOf(own, signal);
+    await look(own, signal);
+    own.todo = new Set(kept.flatMap(({number, received, bytes}) => received < bytes && own.files.has(number) ? [number] : []));
+    for (const number of own.todo) own.failed.delete(number);
+    own.again = false;own.read = !!own.todo.size || own.view!.state === "receiving" || ended(own.view!);
+  }
+  /** Has the service read what has arrived. Files that came later are arranged with those that were there. */
+  async function start(own: Own, signal: AbortSignal) {
+    own.read = false;
+    try {
+      if (own.replan) {
+        const paths = (await filesOf(own, signal)).map(({path}) => path), arrangement = plan(paths);
+        await ask(`${place(own)}/arrangement`, signal, json({plan: arrangement}, "PUT"));
+        own.replan = false;own.images = imagesOf(paths, arrangement);
+      }
+      keep(own, await ask<ImportView>(`${place(own)}/start`, signal, {method: "POST"}));
+    } catch (error) {own.read = true;throw error;}
+    own.looks = 0;
+  }
+  /** Files are missing that this page does not send. Another window may send them, here or on another computer: that shows in its claim, or
+   * in what arrives. False when nobody does. */
+  async function watch(own: Own, signal: AbortSignal): Promise<boolean> {
+    const before = own.there.size ? sum(own.there.values()) : Infinity;
+    await filesOf(own, signal);
+    const claimed = (await within(claims.others(), signal)).has(own.view!.id), grows = sum(own.there.values()) > before;
+    if (claimed || grows) {own.patience = claimed ? 1 : 10;own.theirs = true;enter(own, "elsewhere");}
+    else if (own.patience-- <= 0) {
+      own.theirs = false;
+      // The window was closed when all had arrived, and before it asked for the reading.
+      own.read = complete(own);
+      return own.read;
+    }
+    else if (!own.theirs) enter(own, "unclear");
+    await within(wait(LOOK_MS), signal);
+    await look(own, signal);
+    return true;
+  }
+  /** The next step of an import, by what is left to do and by what the service says of it. False when nothing is. */
+  async function step(own: Own, signal: AbortSignal): Promise<boolean> {
+    if (own.given.length) await take(own, signal);
+    else if (own.again) await compare(own, signal);
+    else if (own.todo.size) await sendAll(own, signal);
+    else if (own.read) await start(own, signal);
+    else if (own.view!.state === "receiving") return watch(own, signal);
+    else if (ended(own.view!)) return false;
+    else {
+      own.theirs = !await within(claims.take(own.view!.id), signal);
+      enter(own, own.theirs ? "elsewhere" : "reading");
+      await within(wait(own.looks++ < 10 ? 400 : 1000), signal);
+      await look(own, signal);
+    }
+    return true;
+  }
+  const waits = ({given, todo, again, read}: Own) => given.length > 0 || todo.size > 0 || again || read;
+  /** Takes an import on until nothing is left to do. What breaks off leaves what arrived, and says why. */
+  async function walk(own: Own, signal: AbortSignal) {
+    try {
+      if (!own.view && !await begin(own, signal)) return;
+      if (waits(own)) enter(own, own.given.length || own.todo.size || holds(own) ? "sending" : "reading");
+      while (await step(own, signal)) {/* one after the other */}
+      own.change = null;enter(own, rest(own));
+    } catch (error) {
+      // Who stopped it says what becomes of it.
+      if (signal.aborted) return;
+      if (codeOf(error) === "import_not_found") remove(own);else enter(own, "stopped", codeOf(error));
+    } finally {if (own.view) claims.leave(own.view.id);}
+  }
+  /** Goes on with an import: there is one walk for each, and what is asked for meanwhile is done by it. */
+  function carry(own: Own): Promise<void> {
+    if (own.walk) return own.walk;
+    const {signal} = own.stop, walking: Promise<void> = walk(own, signal).then(() => {
+      if (own.walk !== walking) return;
+      own.walk = null;
+      // Asked for while the walk came to its end. (One that was ended goes on only when it is asked to.)
+      if (!signal.aborted && own.stage !== "stopped" && waits(own) && owns.includes(own)) return carry(own);
+    });
+    own.walk = walking;
+    return walking;
+  }
+  /** Ends the walk of an import, whatever it waits for. */
+  async function halt(own: Own) {
+    own.stop.abort();own.stop = new AbortController();
+    await own.walk;
+  }
+  /** Goes on at once with something new to do, also with an import that is only watched. A stop comes to its end first. */
+  async function onward(own: Own) {
+    while (own.ending) await own.ending;
+    if (own.stage === "elsewhere" || own.stage === "unclear") await halt(own);
+    own.patience = 1;
+    await carry(own);
+  }
+
   /** Forgets an import that gave no image. One that was stopped is held for a moment by the reading that ends. */
-  async function drop(own: string, id: string) {
+  async function drop(own: Own, signal: AbortSignal) {
     for (let turn = 1; ; turn++) {
-      try {await send(base(own, id), {method: "DELETE"});break;}
+      try {await ask(place(own), signal, {method: "DELETE"});break;}
       catch (error) {
-        if (error instanceof ApiError && error.status === 404) break;
-        if (!(error instanceof ApiError && error.code === "import_is_being_read") || turn === TRIES) throw error;
-        await wait(1000);
+        if (codeOf(error) === "import_not_found") break;
+        if (codeOf(error) !== "import_is_being_read" || turn === TRIES) throw error;
+        await within(wait(1000), signal);
       }
     }
-    publish({views: state.views.filter(one => one.id !== id)});
+    remove(own);
   }
-  const announce = (files: readonly File[]) => files.map((file): Announced => ({path: intakePath(file), bytes: file.size, modified: file.lastModified}));
+  /** Tells the service that an import is stopped. Its images stay; one that came to nothing yet is forgotten with its files, unless the
+   * researcher gave it others meanwhile. */
+  async function quit(own: Own) {
+    await halt(own);
+    // The step that was interrupted wants nothing any more.
+    own.again = own.read = false;
+    const {signal} = own.stop;
+    try {
+      if (!own.view) {
+        // The service may have the import whose answer did not come.
+        const known = own.asked ? (await ask<ImportView[]>(base(own.workspace!), signal)).find(view => view.client_import_id === own.key) : undefined;
+        if (!known) {if (own.given.length) {own.asked = false;enter(own, "stopped");}else remove(own);return;}
+        own.view = known;inOrder();
+      }
+      await look(own, signal);
+      if (own.view!.job_id && !ended(own.view!)) {
+        await ask(`/v1/jobs/${own.view!.job_id}/cancel`, signal, {method: "POST"});
+        await look(own, signal);
+      }
+      if (own.change) {if (own.view!.state === "cancelled") own.change.stopped = true;}
+      else if (!own.view!.fields.length && !own.finished && !own.given.length) await drop(own, signal);
+      else enter(own, rest(own));
+    } catch (error) {
+      if (signal.aborted) return;
+      if (codeOf(error) === "import_not_found") remove(own);else enter(own, "stopping", codeOf(error));
+    }
+  }
+  /** Takes a change back that was stopped before it was read: the service has saved it already. */
+  async function undo(change: Change) {
+    const {all, stopped} = change, concerned = all.filter(own => owns.includes(own));
+    if (concerned.some(({stage, error}) => stage === "stopping" && error)) return;
+    const {signal} = leaving;
+    try {
+      const views = stopped ? [await ask<ImportView | ImportView[]>(change.path, signal, json(change.former(), "PUT"))].flat() : [];
+      for (const own of concerned) {
+        const view = views.find(({id}) => id === own.view!.id);
+        own.change = null;
+        if (view) keep(own, view);else enter(own, rest(own));
+      }
+      await Promise.all(concerned.filter(own => views.some(({id}) => id === own.view!.id)).map(carry));
+    } catch (error) {if (!signal.aborted) for (const own of concerned) enter(own, "stopping", codeOf(error));}
+  }
+  async function quitAll(list: readonly Own[]) {
+    const changes = new Set(list.flatMap(({change}) => change ?? []));
+    for (const own of list) {own.given = [];own.todo.clear();enter(own, "stopping");}
+    const ending = Promise.all(list.map(quit)).then(() => Promise.all([...changes].map(undo))).then(() => {for (const own of list) if (own.ending === ending) own.ending = null;});
+    for (const own of list) own.ending = ending;
+    await ending;
+  }
+  /** Has images read in another way, or others used, and follows what comes of it. */
+  async function change(path: string, body: unknown, former: () => unknown) {
+    // What is under way ends first: a stop then takes back this change, and nothing else. One that comes meanwhile is meant for this too.
+    const before = stops;
+    await Promise.all(here().map(own => own.ending ?? (active(own) ? own.walk : null)));
+    if (stops !== before) return;
+    const views = [await ask<ImportView | ImportView[]>(path, leaving.signal, json(body, "PUT"))].flat(), made: Change = {path, former, all: [], stopped: false};
+    for (const view of views) {
+      let own = owns.find(({key}) => key === view.client_import_id);
+      if (!own) owns.push(own = make(view.client_import_id, opened, view));
+      keep(own, view);
+      if (own.stage === "elsewhere") continue;
+      own.change = made;made.all.push(own);
+      // The service goes on waiting for files that nobody sends: what has arrived is read.
+      if (view.state === "receiving") own.read = true;
+    }
+    await Promise.all(made.all.map(onward));
+  }
+
+  /** Takes over what the service lists. `shown`: the workspace is being opened, and these are the images that were read with it. */
+  async function list(shown?: ReadonlySet<string>) {
+    const id = opened!, {signal} = leaving, views = await ask<ImportView[]>(base(id), signal), others = await within(claims.others(), signal);
+    if (opened !== id) return;
+    listed = true;
+    const busy = ({walk, ending}: Own) => !!walk || !!ending;
+    for (const own of here().filter(own => own.view && !busy(own))) {
+      if (!views.some(view => view.id === own.view!.id)) remove(own);else if (!others.has(own.view!.id)) own.theirs = false;
+    }
+    const concerned = views.flatMap(view => {
+      let own = owns.find(({key}) => key === view.client_import_id);
+      // One that this page has under way is newer than this answer.
+      if (own && busy(own)) return [];
+      if (!own) {
+        // What another window brought meanwhile is shown here, and prepared by that one.
+        own = Object.assign(make(view.client_import_id, id, shown ? view : null), {asked: true, theirs: !shown, stage: view.state === "receiving" ? "unclear" : "done"} satisfies Partial<Own>);
+        owns.push(own);
+      }
+      if (own.view !== view) keep(own, view);
+      return [own];
+    });
+    inOrder();publish();
+    // Images that came between the two answers.
+    if (shown && views.some(({fields}) => fields.some(({field_id}) => !shown.has(field_id)))) onFields();
+    await Promise.all(concerned.map(carry));
+  }
 
   const imports = {
     subscribe(listener: () => void) {listeners.add(listener);return () => {listeners.delete(listener);};},
     getSnapshot: () => state,
-    /** Shows the imports of a workspace that is opened, and goes on with the ones that are being read. */
-    async open(id: string | null) {
-      if (id === opened) return;
-      // The workspace that was made for these files is the one that is open now.
-      if (opened === null && running.size) {opened = id;return;}
-      stop.abort();stop = new AbortController();
-      const {signal} = stop;
-      opened = id;running.clear();chosen.clear();
-      publish({under: null, views: [], arrived: [], promised: [], unreadable: [], error: ""});
-      if (!id) return;
-      let views: ImportView[];
-      try {views = await send<ImportView[]>(base(id), {signal});} catch {return;}
-      if (signal.aborted) return;
-      // An import that began meanwhile is newer than this answer.
-      const begun = new Set(state.views.map(view => view.id)), earlier = views.filter(view => !begun.has(view.id));
-      publish({views: [...earlier, ...state.views]});
-      await readings(id, earlier.filter(view => view.state === "queued" || view.state === "reading"));
+    /** Shows the imports of a workspace that is opened, and goes on with what is under way there. `shown`: the images on the screen. */
+    async open(id: string | null, shown: ReadonlySet<string> = new Set()) {
+      if (id === opened && listed) return;
+      opened = id;listed = id === null;trouble = "";
+      // What this page still sends goes on, and what it can send once more is kept.
+      owns = owns.filter(own => own.workspace === id || !!own.walk || holds(own));
+      publish();
+      if (id === null) return;
+      const {signal} = leaving;
+      try {await list(shown);} catch (error) {if (opened === id && !signal.aborted) {trouble = codeOf(error);publish();}}
     },
-    /** Sends the files and has their pictures taken out. Files that an import still waits for go on where they stopped.
-     * ``named``: told the import that they are in, before the first image comes. */
-    async add(list: ArrayLike<File>, named?: (id: string) => void) {
-      const files = Array.from(list);
-      if (!files.length) return;
-      publish({error: "", unreadable: []});
-      let own: string;
-      try {own = await workspace(folderOf(files.map(file => intakePath(file))));} catch (error) {publish({error: error instanceof ApiError ? error.code : "import_failed"});return;}
-      opened ??= own;
-      const {signal} = stop, asked = announce(files);
-      try {
-        const waiting = state.views.find(view => view.state === "receiving" && !running.has(view.id));
-        const kept = waiting ? await send<FileView[]>(`${base(own, waiting.id)}/files`, {signal}) : [];
-        if (waiting && kept.some(one => one.received < one.bytes && asked.some(file => same(one, file)))) {
-          const at = await send<FileView[]>(`${base(own, waiting.id)}/files`, {...json({files: asked}), signal});
-          named?.(waiting.id);
-          await run(own, waiting, at.map((one, index) => ({at: one, file: files[index]})));
-          return;
-        }
-        const paths = asked.map(({path}) => path), arrangement = plan(paths), id = crypto.randomUUID();
-        const view = await surely(() => send<ImportView>(base(own), {...json({client_import_id: id, files: asked, plan: arrangement}), signal}), signal);
-        chosen.set(view.id, files);expected.set(view.id, imagesOf(paths, arrangement));named?.(view.id);
-        await run(own, view, files.map((file, index) => ({at: {number: index, received: 0, ...asked[index]} as FileView, file})));
-      } catch (error) {
-        if (!signal.aborted) publish({error: error instanceof ApiError ? error.code : "import_failed"});
-      }
+    /** What other windows did meanwhile. */
+    async refresh() {if (opened && listed) await list().catch(() => {/* it is asked for again */});},
+    /** Sends the files and has their pictures taken out. `named` is told the import that they are in, before the first image comes.
+     * `unopened`: what was dropped with them and could not be opened. */
+    async add(list: ArrayLike<File>, named?: (key: string) => void, unopened: readonly string[] = []) {
+      const chosen = Array.from(list), files = chosen.filter(file => !surelyNoImage(intakePath(file)));
+      if (!chosen.length && !unopened.length) return;
+      const own = make(crypto.randomUUID(), opened);
+      own.files = new Map(files.entries());own.named = named;
+      own.left = [...chosen.filter(file => !files.includes(file)).map(intakePath), ...unopened.filter(surelyNoImage)];own.unopened = unopened.filter(path => !surelyNoImage(path));
+      owns.push(own);
+      if (files.length) {await carry(own);return;}
+      named?.(own.key);publish();
     },
     /** Files that one import lacks, such as the folder that belongs to one of its files. */
-    async complete(id: string, list: ArrayLike<File>) {
-      const files = Array.from(list), view = state.views.find(own => own.id === id);
-      if (!files.length || !view || !opened) return;
-      publish({error: "", unreadable: []});
-      try {
-        const at = await send<FileView[]>(`${base(opened, id)}/files`, {...json({files: announce(files)}), signal: stop.signal});
-        await run(opened, view, at.map((one, index) => ({at: one, file: files[index]})));
-      } catch (error) {if (!stop.signal.aborted) publish({error: error instanceof ApiError ? error.code : "import_failed"});}
+    async complete(key: string, list: ArrayLike<File>) {
+      const own = find(key), chosen = Array.from(list), files = chosen.filter(file => !surelyNoImage(intakePath(file)));
+      if (!own) return;
+      own.left.push(...chosen.filter(file => !files.includes(file)).map(intakePath));
+      // Nothing of it was sent yet: it begins with these.
+      if (!own.view && !own.files.size) {own.files = new Map(files.entries());found(own, files);}else own.given.push(...files);
+      publish();
+      if (!files.length) return;
+      // A stop comes to its end first; then the import goes on with all that it lacks.
+      while (own.ending) await own.ending;
+      if (own.view && (own.stage === "stopped" || own.stage === "stopping")) own.again = true;
+      await onward(own);
     },
-    /** Goes on with an import that stopped: with the files that this page still has, else with what arrived. */
-    async resume(id: string) {
-      const view = state.views.find(own => own.id === id), files = chosen.get(id) ?? [];
-      if (!view || !opened || running.has(id)) return;
-      publish({error: "", unreadable: []});
-      const asked = announce(files), at = files.length ? await send<FileView[]>(`${base(opened, id)}/files`, {signal: stop.signal}).catch(() => []) : [];
-      await run(opened, view, at.flatMap(one => {const index = asked.findIndex(file => same(one, file));return index < 0 ? [] : [{at: one, file: files[index]}];}));
+    /** Goes on with an import from what the service has: it is sent what it lacks and this page still has, and read once more. */
+    async resume(key: string) {
+      const own = find(key);
+      if (!own || active(own) || own.stage === "stopping") return;
+      own.again = !!own.view;
+      await onward(own);
     },
     /** Uses pictures that were set aside, all that are named and no others. */
-    async use(id: string, pictures: readonly string[]) {await imports.again(id, "/arrangement", {use: pictures});},
-    /** Reads fields in another way; their import is read again. */
-    async read(change: components["schemas"]["ReadingChange"]) {
-      if (!opened) return;
-      const own = opened;
-      publish({error: ""});
-      await readings(own, await send<ImportView[]>(`/v1/workspaces/${own}/reading`, {...json(change, "PUT"), signal: stop.signal}));
+    async use(key: string, pictures: readonly string[]) {
+      const own = find(key), before = own?.view?.aside.filter(({used}) => used).map(({id}) => id);
+      if (own?.view) await change(`${place(own)}/arrangement`, {use: pictures}, () => ({use: before}));
     },
-    /** Another arrangement of the files of an import, and what comes of it. */
-    async again(id: string, path: string, body: unknown) {
+    /** Reads fields in another way. `before` is how they are read now: a change that is stopped is taken back. */
+    async read(wanted: ReadingChange, before: ReadingChange["reading"]) {
       if (!opened) return;
-      const own = opened;
-      publish({error: ""});
-      await readings(own, [await send<ImportView>(`${base(own, id)}${path}`, {...json(body, "PUT"), signal: stop.signal})]);
+      const now = () => state.views.flatMap(({fields}) => fields).find(({field_id, replaces}) => field_id === wanted.field_id || replaces?.includes(wanted.field_id))?.field_id ?? wanted.field_id;
+      const usual = !before || Object.values(before).every(value => value === null || value === undefined);
+      await change(`/v1/workspaces/${opened}/reading`, wanted, () => ({...wanted, field_id: now(), reading: usual ? null : before}));
     },
-    /** Stops what is under way. Images that are there stay; an import without any is forgotten. */
-    async cancel() {
-      const own = opened, ids = [...running.keys()], views = state.views;
-      stop.abort();stop = new AbortController();
-      running.clear();publish({under: null});
-      if (!own) return;
-      for (const id of ids) {
-        const view = views.find(one => one.id === id), look = () => send<ImportView>(base(own, id)).catch(() => null);
-        if (view?.job_id && !ended(view)) await send(`/v1/jobs/${view.job_id}/cancel`, {method: "POST"}).catch(() => {});
-        let now = await look();
-        if (now && !now.fields.length) now = await drop(own, id).then(() => null, look);
-        if (now) keep(now);
+    /** Stops what this page has under way. Images that are there stay; an import without any is forgotten. */
+    async cancel() {stops++;await quitAll(here().filter(active));},
+    /** Gives up an import without images, with its files. */
+    async forget(key: string) {
+      const own = find(key);
+      if (!own || active(own) || own.stage === "stopping") return;
+      if (!own.view) {if (own.asked) await quitAll([own]);else remove(own);return;}
+      await halt(own);
+      const {signal} = own.stop;
+      try {
+        if (own.view.state === "receiving" && !holds(own)) {
+          // Another window may have gone on with it since it was looked at.
+          const before = sum(own.there.values());
+          await filesOf(own, signal);
+          if (sum(own.there.values()) > before || (await claims.others()).has(own.view.id)) {own.theirs = true;own.patience = 10;enter(own, "elsewhere");void carry(own);return;}
+        }
+        await drop(own, signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        enter(own, rest(own));
+        throw error;
       }
     },
-    /** Gives up an import whose files did not all arrive. */
-    async forget(id: string) {if (opened) await drop(opened, id);},
-    dispose() {stop.abort();stop = new AbortController();opened = null;running.clear();state = {...state, under: null};},
+    /** The service answers again: what broke off for want of an answer goes on, and what was stopped is told to it. */
+    async reconnected() {
+      const lost = owns.filter(({error}) => error), stopped = lost.filter(({stage}) => stage === "stopping");
+      await Promise.all([listed ? imports.refresh() : imports.open(opened), quitAll(stopped), ...lost.filter(({stage}) => stage === "stopped").map(({key}) => imports.resume(key))]);
+    },
+    dispose() {
+      leaving.abort();leaving = new AbortController();
+      for (const own of owns) {own.stop.abort();if (own.view) claims.leave(own.view.id);}
+      owns = [];opened = null;listed = true;trouble = "";state = EMPTY;
+    },
   };
   return imports;
 }
