@@ -14,7 +14,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -40,8 +40,10 @@ from sqlalchemy import delete, select, update
 
 from .supervision import _stop_attempt_processes, interpreter_flags
 
-# What a process that opens files of others has no use for.
-SECRETS = re.compile(r"TOKEN|SECRET|PASSWORD|KEY|CREDENTIAL|PROXY_", re.I)
+# A process that opens files of others gets no key, no address of a service or a database, and of our own settings only those
+# that the general reader needs.
+SECRETS = re.compile(r"TOKEN|SECRET|PASS|KEY|CREDENTIAL|PROXY|DATABASE|DSN|AUTH|COOKIE|_UR[LI]$|^(?:PG|AWS|GOOGLE|AZURE)", re.I)
+NEEDED = frozenset({"CYTELLECT_ENGINE_ASSETS", "CYTELLECT_FIJI_EXECUTABLE"})
 PROGRESS_SECONDS, FOUND_SECONDS = 0.5, 2.0  # how often the database hears of the progress, and of the longer lists
 START_SECONDS = 300.0  # for the process to load its libraries: on a busy computer that takes longer than any file
 # Reasons that may have gone when an import is started again: the files were added, or the computer has more to give.
@@ -74,12 +76,18 @@ class Limits:
         return cls(memory, int(memory * 0.6), 1200)
 
 
+def given(environment: Mapping[str, str]) -> dict[str, str]:
+    """What the reading process gets of the environment."""
+    return {name: value for name, value in environment.items()
+            if name in NEEDED or not name.upper().startswith("CYTELLECT_") and not SECRETS.search(name)}
+
+
 class Reader:
     """The process that reads one import. It may be started ahead: it loads its libraries and waits."""
     PROGRAM = ("-m", "cytellect_analysis.importing")
 
     def __init__(self, settings):
-        environment = {name: value for name, value in os.environ.items() if not SECRETS.search(name)}
+        environment = given(os.environ)
         if settings.fiji_executable:
             environment["CYTELLECT_FIJI_EXECUTABLE"] = str(settings.fiji_executable)
         self.process = subprocess.Popen(

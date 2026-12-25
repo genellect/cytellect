@@ -328,6 +328,13 @@ def test_a_file_that_ends_or_holds_the_reader_costs_only_itself(bench, monkeypat
     assert set(bench.fields()) == set(names) and ids < {row["id"] for row in bench.fields().values()} and not view["without_picture"]
 
 
+def test_the_process_that_opens_the_files_gets_no_secret():
+    kept = {"PATH": "/bin", "SystemRoot": "C:\\Windows", "LANG": "ja_JP.UTF-8", "CYTELLECT_FIJI_EXECUTABLE": "/fiji", "CYTELLECT_ENGINE_ASSETS": "/engines"}
+    secret = ("CYTELLECT_DATABASE_URL", "CYTELLECT_PROPOSAL_URL", "CYTELLECT_DATA_DIR", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "PGPASSFILE", "AWS_PROFILE",
+              "https_proxy", "SENTRY_DSN", "REDIS_URL", "SUPABASE_DB_PASSWORD")
+    assert worker.given({**kept, **dict.fromkeys(secret, "x")}) == kept
+
+
 def test_the_disk_is_the_only_end_and_what_was_read_stays(bench, monkeypatch):
     view = bench.choose([("a.tif", tiff(16, 16)[0])])
     free = worker.shutil.disk_usage(bench.store.root)
