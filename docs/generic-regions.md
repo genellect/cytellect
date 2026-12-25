@@ -188,6 +188,116 @@ exclusions are separate statistical selection annotations. The shared supervisor
 continues to own cancellation, recovery, lease fencing and final publication.
 API ownership, active-parent CAS, review and retention apply to generic routes.
 
+## Imports
+
+An import takes whatever files a researcher chooses and makes fields of them (owner's decision, 2026-12-25;
+[design](drafts/open-any-image/plan.md)). No file is judged before it is read, no type, colour, side or number has a
+limit here, and nothing is asked. The room on the disk is the only end: 512 MiB stay free. The routes above, one TIFF for
+each colour and one OME-TIFF, stay as they are; the workspace screens still use them until they are changed to imports
+(R4 of the design).
+
+| Call | What it does |
+|---|---|
+| `POST /v1/workspaces/{wid}/imports` | Announces the files: path, size and time of the last change, with an ID from the client and, if there is one, a plan that says which files are one field. Answers 202; the same ID with the same files is the same import |
+| `PUT …/imports/{iid}/files/{number}?offset=` | The bytes of a file, up to 64 MiB in one request. After a break `GET …/imports/{iid}/files` says where to go on |
+| `POST …/imports/{iid}/start` | Reads what has arrived whole. Starting again reads what is new, and keeps what was read |
+| `GET …/imports`, `GET …/imports/{iid}` | The state, the fields so far, what was set aside, and the files that gave no picture, each with the reason and what helps |
+| `POST …/imports/{iid}/files` | Adds files, such as the folder that one of them needs |
+| `PUT …/imports/{iid}/arrangement` | Puts files together or apart, or uses a picture that was set aside |
+| `PUT /v1/workspaces/{wid}/reading` | Reads all fields of one form, or one field, in another way |
+| `DELETE …/imports/{iid}` | Forgets an import that gave no field |
+
+### From files to fields
+
+The files are kept as they were chosen, below the private folder of the workspace. Their names are changed only where they
+could lead out of that folder, or where a system does not take them. Then
+([`importing.py`](../packages/analysis/src/cytellect_analysis/importing.py)):
+
+1. **Files that belong together are read together.** A ZIP is read like a folder. A file that names the others of its set
+   (`.oif`, `.vsi`, `.nd`, `.HTD`, `Index.idx.xml`, `*.companion.ome` and others) is opened first, and what it uses is not
+   opened again. Files that hold one colour, height or time each are joined by the plan, which the browser makes from their
+   names. In a LIF, pictures of one colour each that were taken at the same place are one field.
+2. **Every place that was imaged is one field.** A picture that only shows another one once more is set aside with a line
+   that says so: the tiles of a joined picture, an overlay of single colours, a projection, a snapshot, a reduced copy, a
+   copy with the same bytes. So are the numbers of regions and the label of a slide. The researcher can use it all the same.
+3. **The planes are chosen and the choice is recorded** ([methods](methods.md#planes-of-an-imported-field-field-reading100)):
+
+| In the file | What is used | What can be chosen instead |
+|---|---|---|
+| Several planes along Z | The values are the sum of the planes; outlines are detected on the largest value of each pixel | One plane, or a range |
+| Several times | The first one | Another one |
+| Several colours | All. Light through the sample is marked as such | |
+| Red, green and blue | Three colours. One, where the three are equal or every pixel has the same hue | Three, or their largest value as one |
+| Planes of which the file does not say what they are | Up to four are colours. Of more, the one in the middle, and none are put together | Colours, heights or times |
+| One line, scanned again and again | A picture whose rows are the times | |
+| Planes that are missing or damaged | The others. Those planes are named and never filled in | |
+
+A field is saved as arrays (`channel-<id>.npy`, and `outline-<id>.npy` where outlines come from another plane) and as an
+OME-TIFF of the same values (`ome.tif`), from which an export is replayed. Nothing after the import knows a format.
+
+`image_info.reading` (`field-reading/1.0.0`, [`reading_contracts.py`](../packages/analysis/src/cytellect_analysis/reading_contracts.py))
+records the source files with SHA-256 and size, the reader with its version, the position, the colours, the planes along Z
+and in time, what the file does not say and what could not be read. A field that was registered in another way has no such
+record, and its saved bytes are the same as before. `reading_lines` and `axis_note` of a listed field say the same in words
+for the screen and for the axis of a figure; exports and the Methods say it in English
+([`import_words.py`](../packages/analysis/src/cytellect_analysis/import_words.py)).
+
+### One stain, one channel ID
+
+The same stain gets the same channel ID in every field of a workspace, whatever the order of the colours in its file and
+also when images are added later ([`colour_identity.py`](../packages/analysis/src/cytellect_analysis/colour_identity.py)).
+It is recognised by the name or the dye that the file records, then by the wavelengths; for files of one colour by the word
+in their names. Two stains never share an ID. Where a file says nothing about its colours and holds as many as the fields
+before it, they are matched by their order, and the field says so. A stain is only recorded where a name says one: not
+"Green", and not "CH1".
+
+### Reading in another way
+
+`PUT /v1/workspaces/{wid}/reading` holds for every field of the same form (format, number of colours, Z, time), for those
+that are added later too, or for one field alone. The new fields take the place of the old ones in one step when all are
+read: at the same place in the list, with the condition and sample, an entered pixel size, an exclusion, the roles of the
+colours, links and settings. Outlines and results do not move, because they belong to the pixels they were taken from. The
+old fields are kept (`replaced_fields`), and results that were saved with them still open.
+
+### What a broken file can do
+
+The files are read by a process of its own, one import after the other and beside the analyses
+([`imports.py`](../services/worker/src/cytellect_worker/imports.py)). It gets none of the service's secrets and has a limit
+of memory (4 GiB, or that of the worker when it is lower) and of time without a sign of life (5 minutes). A file that ends
+the process, hangs or needs more is read once more after all others, with most of the memory that the computer has free and
+20 minutes. If that is not enough, the answer names what the computer lacked and never says that the file is broken. A name
+inside a file leads only to files of the same import. Bio-Formats, for the formats that no Python library reads, runs once
+for all files, without network access and with the same rule for names.
+
+A file without a picture is answered with a reason and, where something helps, the next step:
+
+| Reason (`why`) | When |
+|---|---|
+| `companions_missing`, `part_of_another` | The file needs others that were not chosen, or is a part of one |
+| `cut_off`, `empty`, `damaged` | It ends too early, has no content, or no reader takes a plane out of it |
+| `memory`, `time`, `failed`, `disk_full`, `reader_missing` | What the computer or the installation lacked. Starting again tries once more |
+| `format_not_read_yet` | No reader knows it (3DHISTECH `.mrxs`, Zarr, HEIC, films) |
+| `archive`, `password` | A 7z, RAR or tar file, or a ZIP with a password |
+| `not_an_image`, `not_received` | A text or a document; a file that has not arrived whole |
+
+### What was tried, and what is left
+
+On 2026-12-25 all files of two public collections were imported, with the limits of the analysis taken off: 67 sets of the
+microscope makers' own formats (89 files: CZI, LIF, ND2, OIB, OIF, OIR, LSM and two TIFF) and the 87 entries of the
+[varied images](varied-images.md) (126 files). Every entry gave as many fields as places were taken: 133 and 469. Without a
+picture stayed a file of 8 bytes, a map without pixels and a VSI without its folder; with the folder it gave its field. Two
+images that hold the numbers of regions were set aside. The values are those of the reader, which is compared with a second
+one in [`test_open_images.py`](../tests/test_open_images.py).
+
+- The analysis takes four colours, 4,096 pixels a side and 8 or 16 bits until R3 of the design removes these limits. Until
+  then a picture with more colours or pixels is named as `failed`, and one of other numbers is registered but not measured.
+  So is the sum of 16-bit planes, which has 32 bits.
+- Of a film only one time point is measured.
+- Stacks with another number of planes or another step are not pointed out when their sums are compared. The record of each
+  field and the Methods name both.
+- Not tried with real files, because neither collection has one: sets of plate readers (`Index.idx.xml`, `.HTD`, `.xdce`),
+  MetaMorph `.nd`, `*.companion.ome` and the files of Keyence.
+
 ## Descriptive figures and reproducible exports
 
 The first generic statistical adapter supports per-field descriptive output with

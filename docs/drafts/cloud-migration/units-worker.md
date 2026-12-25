@@ -192,7 +192,7 @@ def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] 
 - `pyproject.toml` と `uv.lock`：任意の依存 `cloud`（K2-2）に `boto3` を足す。
 - 新規 `api/cloud/objects.py`、`api/cloud/compression.py`、`api/cloud/files.py`、`api/stored_arrays.py`。
 - 変更 `api/cloud/app.py` の `install`（K7。まだなければ、この 1 行を K7 が足す）と `api/cloud/cli.py`：`connect_files(store, settings)`（`api/cloud/files.py`）を呼び、`store.files` を `CloudFiles` に替える。`cytellect cloud check` に、保管先の確認（`incoming/` に 1 つ書き、読み、消す）を足す。
-- 新規の移行 `0017_field_storage` と `api/db.py`：`fields.storage`、`numerical_tables.storage`、`job_attempts.outputs`、`job_attempts.worker`（どれも JSON、値がなくてもよい）。
+- 新規の移行 `0018_field_storage` と `api/db.py`：`fields.storage`、`numerical_tables.storage`、`job_attempts.outputs`、`job_attempts.worker`（どれも JSON、値がなくてもよい）。
 - 変更 `api/region_enqueue.py:188`、`api/app.py:627`、`api/proposals.py:706`：版の条件と、AI の答えを引く鍵に入れる画像の写しを、`api/db.py` の `field_snapshot(row)`（K2-2）で作る。`api/app.py:1013` の `list_tables` は、いまの 5 つの列（`id`、`workspace_id`、`metadata`、`row_count`、`created`）だけを返す。
 - 新規 `tests/fake_s3.py`、`tests/test_cloud_objects.py`、`tests/test_cloud_files.py`、`tests/test_stored_arrays.py`。
 

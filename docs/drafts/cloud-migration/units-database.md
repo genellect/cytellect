@@ -255,7 +255,7 @@
 
 **変えるもの**
 
-- 新しい `api/cloud/job_queue.py`（DB だけ）と `api/cloud/dispatch.py`（渡す）。渡す票は `api/cloud/tickets.py`（K12-2）の `make` で作る。K12-2 が先に入っていなければ、票の部分だけを先に作る。移行 `0018_job_queue`（[契約 §3.3](contracts.md#33-移行)）。
+- 新しい `api/cloud/job_queue.py`（DB だけ）と `api/cloud/dispatch.py`（渡す）。渡す票は `api/cloud/tickets.py`（K12-2）の `make` で作る。K12-2 が先に入っていなければ、票の部分だけを先に作る。移行 `0019_job_queue`（[契約 §3.3](contracts.md#33-移行)）。
 - `api/db.py`：`jobs` の列、表 `usage_ledger` と `service_flags`、`Store.finish()` の中身を `finish_in(conn, job, …)` に分ける、`direct_jobs_waiting(conn, workspace_id)`。
 - `api/workspace_runs.py`：`advance_workspace_runs(store, settings, workspace_ids=None)` と、上限の関数。
 - `api/config.py`：`dispatch_mode`、`cpu_containers`、`gpu_containers`。`api/cloud/app.py`：202 の後の `dispatch`。
@@ -419,7 +419,7 @@
 
 **いまの動き** `DELETE /v1/workspaces/{wid}`（`app.py:345`）は `deleted` を真にし、作業プロセスの `cleanup` が数秒で消す。「消すまで残す」設定を `localhost` 以外で断る決まり（`config.py:126`）は、クラウドでは K7 が外してある。`touch`（`app.py:196`）は、この設定では何も書かない。
 
-**変えるもの** 移行 `0020_trash`、`api/db.py`、`api/app.py`（`delete_workspace`、`touch`）、新しい `api/cloud/trash.py` と `api/cloud/deletions.py`、`api/cloud/cli.py`。
+**変えるもの** 移行 `0021_trash`、`api/db.py`、`api/app.py`（`delete_workspace`、`touch`）、新しい `api/cloud/trash.py` と `api/cloud/deletions.py`、`api/cloud/cli.py`。
 
 **仕様**
 
@@ -554,7 +554,7 @@
 
 **いまの動き** 上限は 1 つの解析につき 100 枚と 2 GiB（`config.py:101`、`102`）。研究室の合計は、どこにも数えていない。
 
-**変えるもの** 移行 `0022_lab_limits`、`api/cloud/limits.py`（新しい）、`api/cloud/job_queue.py`、`api/workspace_runs.py`、W13 の受付、`api/cloud/cli.py`。
+**変えるもの** 移行 `0023_lab_limits`、`api/cloud/limits.py`（新しい）、`api/cloud/job_queue.py`、`api/workspace_runs.py`、W13 の受付、`api/cloud/cli.py`。
 
 **仕様**
 
@@ -621,7 +621,7 @@
 
 **いまの動き** 研究室の区切りは、窓口が `workspaces.owner` を比べることだけで守っている（`app.py:177`）。番号の列があるのは `workspaces` と `jobs` だけ。
 
-**変えるもの** 移行 `0023_lab_columns`、`api/db.py`、`api/cloud/postgres.py`、W06 の確認の層、`api/cloud/` の中で全部の研究室を扱う所（`dispatch`、定期処理、台の窓口、夜間の処理）。
+**変えるもの** 移行 `0024_lab_columns`、`api/db.py`、`api/cloud/postgres.py`、W06 の確認の層、`api/cloud/` の中で全部の研究室を扱う所（`dispatch`、定期処理、台の窓口、夜間の処理）。
 
 **仕様**
 
@@ -648,11 +648,11 @@
 
 **目的** DB が、行ごとに研究室の番号を確かめ、違う研究室の行を見せず、書かせない。
 
-**変えるもの** 移行 `0024_row_security`、`api/cloud/app.py`（`/v1/ready`）、`api/cloud/cli.py`（`check` に 3 つの確認を足す）、`tests/test_row_security.py`、手順書（役割の作り方と、制限を外す SQL）。
+**変えるもの** 移行 `0025_row_security`、`api/cloud/app.py`（`/v1/ready`）、`api/cloud/cli.py`（`check` に 3 つの確認を足す）、`tests/test_row_security.py`、手順書（役割の作り方と、制限を外す SQL）。
 
 **仕様**
 
-1. 移行 `0024_row_security`（PostgreSQL だけ。SQLite では何もしない）。`workspaces` を含む 14 の表と、`uploads`、`usage_ledger`、`lab_usage`、`lab_limits`、`purges` に行う。
+1. 移行 `0025_row_security`（PostgreSQL だけ。SQLite では何もしない）。`workspaces` を含む 14 の表と、`uploads`、`usage_ledger`、`lab_usage`、`lab_limits`、`purges` に行う。
 
    ```sql
    ALTER TABLE t ALTER COLUMN lab_id SET NOT NULL;      -- usage_ledger と purges を含む
