@@ -62,7 +62,7 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     if(path==="/v1/workspaces")return json([{id:"w",title:"Image records",created:1,expires:9999999999,deleted:false}]);
     if(path==="/v1/workspaces/w")return json({id:"w",title:"Image records",active_revision:"n2"});
     if(path.endsWith("/region-fields"))return json([...fields,...service.fields]);
-    if(path.endsWith("/channel-assignments")){if(method==="PUT")roles={version:roles.version+1,given:req.postDataJSON().field_ids};
+    if(path.endsWith("/channel-assignments")){if(method==="PUT")roles={version:roles.version+1,given:[...new Set([...roles.given,...req.postDataJSON().field_ids])]};
       return json({version:roles.version,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"},{channel_id:"c2",stain:"NPM1",role:"measure"}],global_field_ids:roles.given,groups:[]});}
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
     if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
