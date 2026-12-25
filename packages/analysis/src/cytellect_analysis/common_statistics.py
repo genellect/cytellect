@@ -80,6 +80,10 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
         reviewed, found = _acquisition(sources, snapshot, selected, ledger, review)
         acquisition = merge_acquisition(acquisition, reviewed)
         warnings.extend(code for code in found if code not in warnings)
+    if gate_record is not None and gate_record.get("value_types_differ") and "test_withheld" in (acquisition or {}):
+        # Who was compared at all was decided on two scales.
+        acquisition = merge_acquisition(acquisition, {"settings": None, "test_withheld": ["acquisition_value_types_differ"]})
+        warnings = [*acquisition["test_withheld"], *(code for code in warnings if code not in acquisition["test_withheld"])]
     saturation = ([] if reads_no_stain(request.selection.metric) or per_field
                   else by_condition(selected, report["field_tables"], request.selection.channel_id))
     warnings.extend(warnings_of(saturation))

@@ -21,7 +21,7 @@ from cytellect_analysis.descriptive_contracts import (
     parse_descriptive_request,
 )
 from cytellect_analysis.descriptive_output import render_descriptive_output
-from cytellect_analysis.gfp_selection import same_revision_nuclear_source
+from cytellect_analysis.gfp_selection import recorded_gate_lines, same_revision_nuclear_source
 from cytellect_analysis.region_comparison_contracts import RegionComparisonRequest
 from cytellect_analysis.region_exports import _recompute_statistics
 from cytellect_analysis.regions import (
@@ -168,6 +168,33 @@ def test_controls_and_unselected_nuclei_stay_in_the_ledgers_with_reasons():
     assert record["nuclei"] == {"above_control_threshold": 11, "negative_control": 50,
                                 "too_few_control_nuclei": 1, "within_control_range": 7}
     assert record["observations"] == 69 and record["kept_observations"] == 11
+
+
+@pytest.mark.parametrize("fractions,differ", [((), False), (("c3",), False), (("a1",), True), (("c1", "a1", "a1x", "a2", "b1", "b2"), False)])
+def test_a_threshold_of_other_numbers_is_said_and_not_tested(monkeypatch, fractions, differ):
+    """Controls of 16 bits decide about images of fractions, such as the same ones divided by 1000: whoever is above the threshold
+    on one scale is not on the other. Fields share a threshold within a day: c3 is alone on its day, and a whole day of fractions
+    has controls of its own."""
+    fields = {**CONTROLS, **MEASURED}
+    fields["c3"], fields["a1x"] = (*fields["c3"][:2], "d4", fields["c3"][3]), (*fields["a1x"][:2], "d1", fields["a1x"][3])
+
+    def measured(planes, labels, masks, spec, real=measure_regions):
+        if spec.field_id in fractions:
+            planes = {**planes, "gfp": (planes["gfp"] / 1000).astype(np.float32)}
+        return real(planes, labels, masks, spec)
+
+    monkeypatch.setitem(globals(), "measure_regions", measured)
+    report, config = nuclear_fixture(fields)
+    result = analyze_region_comparison(report, config, request(filter_=gate()))
+    assert ("gfp_gate_value_types_differ" in result["warnings"]) == differ == bool(result["selection"]["gfp_gate"].get("value_types_differ"))
+    assert ("different types of numbers" in " ".join(recorded_gate_lines(result["selection"]))) == differ
+    body = request(filter_=gate()).model_dump(mode="json")
+    # As the workspace asks now: the records of the files say whether a test has a meaning.
+    del body["missingness_confirmed"], body["design"]["confirmed"]
+    body.update(version="2.1.0", acquisition_review={"basis": "file-records"}, design={**body["design"], "runs": "separate"})
+    read = analyze_region_comparison(report, config, RegionComparisonRequestV2.model_validate(body))
+    assert ("acquisition_value_types_differ" in read["acquisition"]["test_withheld"]) == differ == ("acquisition_value_types_differ" in read["warnings"])
+    assert not differ or read["comparisons"] == [] and units(read) == units(result)
 
 
 def test_negative_selection_keeps_only_nuclei_within_the_control_range():

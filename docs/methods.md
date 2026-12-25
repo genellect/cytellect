@@ -97,7 +97,9 @@ saved ones are put back.
 
 **Comparison.** Images of one comparison that hold different types of numbers can lie on different scales (an 8-bit export
 beside 16-bit originals). They are described with their means and runs, and the test is withheld
-(`acquisition_value_types_differ`), as for different exposures.
+(`acquisition_value_types_differ`), as for different exposures. So it is when one threshold decided in images of different
+types which nuclei are positive, as when the control fields hold 16 bits and the others fractions; a description says it
+(`gfp_gate_value_types_differ`, `channel_gate_value_types_differ`).
 
 ### Saturated pixels (saturation/1.0.0)
 

@@ -177,6 +177,16 @@ def _nuclear_rows(nuclear, snapshot, gate, measured_fields, *, channel_id=None,
     return rows, excluded_fields, records
 
 
+def mixed_value_types(nuclear, channel_id, groups):
+    """What a record says when fields that share a threshold hold different types of numbers, such as controls of 16 bits and
+    fractions: their values can lie on different scales, and the threshold then means something else in each of them."""
+    types: dict[str | None, set[str]] = defaultdict(set)
+    for fid, group in groups.items():
+        types[group].update(item["dtype"] for item in nuclear["fields"][fid]["table"]["channel_provenance"]
+                            if item["channel"]["channel_id"] == channel_id)
+    return {"value_types_differ": True} if any(len(found) > 1 for found in types.values()) else {}
+
+
 def apply_gfp_gate(observations, snapshot, gate, nuclear, *, failed_fields=(), field_exclusions=(),
                    exact_nuclear_area=None, smaller_than_nucleus=None):
     """Mark each observation with its gate outcome; return ``(observations, record)``.
@@ -236,8 +246,9 @@ def apply_gfp_gate(observations, snapshot, gate, nuclear, *, failed_fields=(), f
                 else values["gfp_gate_reason"] in ("within_control_range", "at_or_below_exploratory_threshold"))
         marked.append({**item, **values, "gfp_control_field": control,
                        "gate_selected": bool(keep) and not control and row is not None})
-    return marked, _record(gate, thresholds, gate_rows, gated, marked, dates, controls, nuclear["binding"],
-                           source_records, snapshot)
+    manual = exploratory and gate.method == "manual"
+    return marked, {**_record(gate, thresholds, gate_rows, gated, marked, dates, controls, nuclear["binding"], source_records, snapshot),
+                    **mixed_value_types(nuclear, gate.gfp_channel_id, {fid: None if manual else dates[fid] for fid in eligible})}
 
 
 def _record(gate, thresholds, gate_rows, gated, marked, dates, controls, binding, sources, snapshot):
@@ -340,25 +351,28 @@ def gate_warnings(record):
         warnings.append("gfp_exploratory_threshold_without_negative_control")
         if any(item.get("threshold") is None for item in record["dates"].values()):
             warnings.append("gfp_gate_unclassified_nuclei_not_selected")
-        return warnings + _saturation_warnings(record)
+        return warnings + _value_warnings(record)
     compared = {row["acquisition_date"] for row in record["by_field"] if row["role"] == "measured"}
     if any(record["dates"].get(date, {}).get("threshold") is None for date in compared):
         warnings.append("gfp_gate_dates_without_control_threshold_unselected")
-    return warnings + _saturation_warnings(record)
+    return warnings + _value_warnings(record)
 
 
-def _saturation_warnings(record):
+def _value_warnings(record):
     return [*(["gfp_gate_saturated_gfp_nuclei_present"] if record["saturated_gfp_nuclei"] else []),
-            *(["gfp_gate_saturation_unknown"] if record.get("saturation_unknown_nuclei") else [])]
+            *(["gfp_gate_saturation_unknown"] if record.get("saturation_unknown_nuclei") else []),
+            *(["gfp_gate_value_types_differ"] if record.get("value_types_differ") else [])]
 
 
 def recorded_gate_lines(selection):
     """Methods/caption lines for a saved result ``selection``; empty when ungated."""
-    if (selection or {}).get("channel_gate") is not None:
-        from .channel_selection import methods_sentences as channel_methods
-        return channel_methods(selection["channel_gate"])
-    gate = (selection or {}).get("gfp_gate")
-    return [] if gate is None else methods_sentences(gate)
+    from .channel_selection import methods_sentences as channel_methods
+    channel, gfp = (selection or {}).get("channel_gate"), (selection or {}).get("gfp_gate")
+    lines = channel_methods(channel) if channel is not None else [] if gfp is None else methods_sentences(gfp)
+    if (channel or gfp or {}).get("value_types_differ"):
+        lines = [*lines, "Fields that share a threshold hold different types of numbers, whose scales can differ: above and below "
+                 "the threshold can mean something else in each of them."]
+    return lines
 
 
 def methods_sentences(record):
