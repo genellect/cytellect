@@ -4462,8 +4462,8 @@ export interface components {
             observations: number;
             /** Images */
             images: number;
-            /** Tested */
-            tested: boolean;
+            /** Compared */
+            compared: boolean;
         };
         /** MaskEdit */
         MaskEdit: {

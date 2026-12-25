@@ -12417,9 +12417,9 @@
             "type": "integer",
             "title": "Images"
           },
-          "tested": {
+          "compared": {
             "type": "boolean",
-            "title": "Tested"
+            "title": "Compared"
           }
         },
         "additionalProperties": false,
@@ -12431,7 +12431,7 @@
           "value",
           "observations",
           "images",
-          "tested"
+          "compared"
         ],
         "title": "LiveUnit"
       },

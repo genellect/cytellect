@@ -87,8 +87,8 @@ class LiveUnit(RegionModel):
     value: float
     observations: int
     images: int
-    # Whether the test compares this value; without a test all are alike.
-    tested: bool
+    # Whether the mean and the n of its group hold this value. One that has nothing to be compared with is drawn pale.
+    compared: bool
 
 
 class LiveCount(RegionModel):
