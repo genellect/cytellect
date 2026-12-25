@@ -321,7 +321,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 raise HTTPException(404, "import_not_found")
             files = list(record["files"])
             known = {(file["path"], file["bytes"], file["modified"]): number for number, file in enumerate(files) if file["modified"] is not None}
-            asked, new = [], []
+            asked, new = list[int](), list[ImportFile]()
             for file in body.files:
                 number = known.get((file.path, file.bytes, file.modified), len(files) + len(new))
                 if number == len(files) + len(new):
