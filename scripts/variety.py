@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = ROOT / "fixtures/public/variety"
-ANSWERS = {"automatic", "outline", "part", "refuse"}
+ANSWERS = {"automatic", "outline", "part", "aside"}
 LICENCES = {"CC0", "CC BY 3.0", "CC BY 4.0", "CC BY-SA 4.0", "パブリックドメイン"}
 AXES = ("target", "mode", "file", "look")
 SHARE = 5  # Of the list, one source has a fifth at most.
