@@ -108,11 +108,12 @@ def _others(groups: Sequence[str], alike: Callable[[str, str], bool], reference:
 
 
 def differences(taken: Taken, groups: Sequence[str], joined: Collection[str], reference: str | None,
-                refused: Mapping[frozenset[str], str]) -> list[dict[str, Any]]:
+                refused: Collection[tuple[str, str, str]]) -> list[dict[str, Any]]:
     """What the figure says about how its groups were taken, the weightiest first: a ``code``, the groups concerned
     (``conditions``), those they differ from (``others``) and the experiments in which they do (``units``).
 
-    ``joined``: the groups that stand beside each other within experiments. ``refused``: pairs that were not compared."""
+    ``joined``: the groups that stand beside each other within experiments. ``refused``: pairs that were not compared, with
+    the reason."""
     found: list[dict[str, Any]] = []
 
     def alike(code: str, a: str, b: str) -> dict[str, Fraction]:
@@ -127,7 +128,8 @@ def differences(taken: Taken, groups: Sequence[str], joined: Collection[str], re
     for code in (STORAGE, SETTINGS, PIXELS):
         if not (taken.storage if code == STORAGE else taken.ways.get(code)):
             continue
-        odd = _others(groups, lambda a, b: refused.get(frozenset((a, b))) != code and not taken.apart(code, a, b, a in joined and b in joined), reference)
+        never = {frozenset((a, b)) for a, b, why in refused if why == code}
+        odd = _others(groups, lambda a, b: frozenset((a, b)) not in never and not taken.apart(code, a, b, a in joined and b in joined), reference)
         say(code, odd)
         if code != STORAGE:
             partly = _others([group for group in groups if group not in odd], lambda a, b: all(share == 1 for share in alike(code, a, b).values()), reference)

@@ -161,6 +161,15 @@ def test_the_researcher_can_choose_another_kind_of_test(method, shared, test, om
     assert len(found["comparisons"]) == 2 and all(row["p_holm"] >= row["p_value"] for row in found["comparisons"])
 
 
+def test_the_analysis_of_variance_with_a_spread_for_every_group_is_that_of_welch():
+    """The digits of the last place are those of this calculation on every processor; SciPy's change with it."""
+    rows = {"a": [1000.1, 1002.4, 1003.5, 1002.2], "b": [1002.3, 1003.7, 1004.1], "c": [1004.4, 1019.6, 1005.5, 1009.9, 1007.1]}
+    found = compare(rows, method="separate-variance")["omnibus"]
+    expected = stats.f_oneway(*rows.values(), equal_var=False)
+    assert (found["statistic"], found["p_value"]) == (pytest.approx(expected.statistic, rel=1e-9), pytest.approx(expected.pvalue, rel=1e-9))
+    assert found["statistic"].hex() == "0x1.b1b73bf7eaa1fp+1" and compare({**rows, "d": [5, 5, 5]}, method="separate-variance")["omnibus"] is None
+
+
 def test_groups_are_tested_together_and_the_wanted_differences_one_by_one():
     rows = {"a": [1, 2, 3.5], "b": [2, 3.7, 4.1], "c": [4, 6, 5.5]}
     three = compare(rows)

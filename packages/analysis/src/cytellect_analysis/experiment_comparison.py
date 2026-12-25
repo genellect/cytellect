@@ -354,6 +354,25 @@ def _pair(first: Sequence[Unit], second: Sequence[Unit], test: str) -> dict[str,
         return None
 
 
+def _welch_anova(groups: Sequence[Sequence[float]]) -> dict[str, Any] | None:
+    """Welch's analysis of variance (1951): all groups together, each with a spread of its own. None where one has none.
+    Calculated here because the last digits of SciPy's depend on the processor."""
+    centre, count = mean([value for own in groups for value in own]), len(groups)
+    if any(max(own) - min(own) <= ROUNDING * max(map(abs, own)) for own in groups):
+        return None
+    middles = [mean([value - centre for value in own]) for own in groups]
+    weights = [len(own) * (len(own) - 1) / math.fsum((value - centre - middle) ** 2 for value in own) for own, middle in zip(groups, middles, strict=True)]
+    whole = math.fsum(weights)
+    grand = _product(weights, middles) / whole
+    rest = math.fsum((1 - weight / whole) ** 2 / (len(own) - 1) for own, weight in zip(groups, weights, strict=True))
+    statistic = math.fsum(weight * (middle - grand) ** 2 for weight, middle in zip(weights, middles, strict=True)) / (count - 1) / (1 + 2 * (count - 2) / (count ** 2 - 1) * rest)
+    freedom = (count ** 2 - 1) / (3 * rest)
+    return {"method": "Welch ANOVA", "statistic": statistic, "p_value": float(stats.f.sf(statistic, count - 1, freedom)), "group_sizes": [len(own) for own in groups],
+            "correction_family": None, "multiplicity": "one test over all groups; separate from the chosen contrasts",
+            "method_settings": _settings(selection="chosen by the researcher", p_value_method="Welch F approximation", alternative="omnibus", equal_variance=False,
+                                         degrees_of_freedom_numerator=count - 1, degrees_of_freedom_denominator=freedom)}
+
+
 # ---- Where the groups stand in the figure ----
 
 @dataclass
@@ -563,7 +582,7 @@ class _Tests:
             return
         elif size > 1:
             try:
-                found = friedman_common_blocks(numbers) if test == "friedman" else omnibus_common_units(numbers, test)
+                found = _welch_anova(numbers) if test == "welch-anova" else friedman_common_blocks(numbers) if test == "friedman" else omnibus_common_units(numbers, test)
             except ValueError as error:
                 if str(error) not in NO_SPREAD:
                     raise
@@ -588,7 +607,8 @@ def compare_units(units: Sequence[Unit], groups: Sequence[str], *, contrasts: Se
     its groups were mostly taken differently, in ``untested`` when they share too few experiments or their values are all
     the same; ``left_out`` are the groups with too few values. ``shown`` holds every group's mean with the values that it
     and n are made of, ``joined`` the groups that experiments join, ``tested`` the values behind the P values, ``refused``
-    the pairs that were not compared because of how they were taken, ``from_two`` whether two values would give more."""
+    the pairs that were not compared because of how they were taken, ``from_two`` whether two values would give more. All of
+    it is in the order of the groups and the units."""
     groups, wanted = list(groups), [(a, b) for a, b in contrasts]
     keys = Counter((unit.group, unit.block if unit.block is not None else unit.unit) for unit in units)
     if max(keys.values(), default=1) > 1 or any(unit.group not in groups or not math.isfinite(unit.value) for unit in units):
@@ -608,7 +628,8 @@ def compare_units(units: Sequence[Unit], groups: Sequence[str], *, contrasts: Se
     reasons = [*tests.states.values(), *([tests.whole_state] if tests.whole_state is not None else [])]
     reason = None if tests.tested else "one_group" if len(present) < 2 else next(
         (code for code in ("units_needed", *(own for own in reasons if own != "no_variation"), "no_variation") if code in reasons), "none_chosen")
-    used = {unit for own in (tests.tested.values() if tests.tested else [group.units for group in shown.values()]) for unit in own}
+    tested = {group: [unit for unit in units if unit in tests.tested[group]] for group in groups if group in tests.tested}
+    used = {unit for own in (tested.values() if tested else [group.units for group in shown.values()]) for unit in own}
     return {
         "kind": "paired" if joined else "independent", "test": tests.rows[0]["test"] if tests.rows else "none", "omnibus_test": tests.whole_test,
         "comparisons": tests.rows, "omnibus": tests.whole, "omnibus_state": tests.whole_state, "reason": reason, "from_two": tests.from_two,
@@ -616,5 +637,5 @@ def compare_units(units: Sequence[Unit], groups: Sequence[str], *, contrasts: Se
         "untested": [{"group_a": a, "group_b": b, "reason": why, **({"needed": more} if (more := tests.needed.get((a, b))) else {})}
                      for (a, b), why in tests.states.items() if why == "no_variation" or why == "units_needed" and min(counts[a], counts[b]) >= least],
         "left_out": [{"condition": group, "units": counts[group], "needed": least - counts[group]} for group in groups if counts[group] < least],
-        "groups": [group for group in groups if group in tests.tested], "units": [unit for unit in units if unit in used],
-        "shown": shown, "joined": joined, "tested": tests.tested, "refused": choice.refused}
+        "groups": list(tested), "units": [unit for unit in units if unit in used], "shown": shown, "joined": [group for group in groups if group in joined],
+        "tested": tested, "refused": [(a, b, choice.refused[pair]) for a, b in combinations(groups, 2) if (pair := frozenset((a, b))) in choice.refused]}
