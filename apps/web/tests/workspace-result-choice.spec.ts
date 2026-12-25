@@ -1,8 +1,8 @@
 import {expect, test, type Page} from "@playwright/test";
 import {execFileSync} from "node:child_process";
-import {createHash} from "node:crypto";
-import {mkdir, readFile} from "node:fs/promises";
+import {mkdir} from "node:fs/promises";
 import path from "node:path";
+import {a9} from "./composite";
 
 /** genellect/cytellect#257 SR-06: SR-01 to SR-04 in production, on the registered public BBBC007 field a9 (CC0) through
  * the real UI, API, worker and Fiji StarDist, with the flow of owner decision 11 (2026-11-21): 統計 asks for no
@@ -17,10 +17,7 @@ test("#257 SR-06: the chosen condition's own result opens in 統計 and グラ�
   test.skip(!inputs || !output || !python || !data || !api, "Requires explicitly configured isolated Fiji runtime and registered public inputs");
   test.setTimeout(900_000);
   await mkdir(output!, {recursive: true});
-  const manifest = JSON.parse(await readFile(path.join(inputs!, "manifest.json"), "utf8"));
-  const original = ["a9-actin.tif", "a9-dna.tif"];
-  const bytes = await Promise.all(original.map(name => readFile(path.join(inputs!, name))));
-  bytes.forEach((value, index) => expect(createHash("sha256").update(value).digest("hex")).toBe(manifest.files[original[index]]));
+  const {file} = await a9(python!, inputs!);
   // One-use token, captured only in memory.
   const token = execFileSync(python!, ["-B", "-c", "import os;from pathlib import Path;from cytellect_api.db import Store;print(Store(Path(os.environ['CYTELLECT_TEST_DATA_DIR']),workspace_retention_mode=('manual' if (Path(os.environ['CYTELLECT_TEST_DATA_DIR'])/'.manual-workspace-retention').exists() else 'ttl')).invite(3600))"], {encoding: "utf8", env: process.env, stdio: ["ignore", "pipe", "ignore"]}).trim();
   expect((await page.request.post(`${api}/v1/invitations/redeem`, {headers: {Origin: process.env.CYTELLECT_WEB_URL!, "X-Cytellect-Request": "1"}, data: {token}})).ok()).toBeTruthy();
@@ -34,8 +31,7 @@ test("#257 SR-06: the chosen condition's own result opens in 統計 and グラ�
     const selection = (request.postDataJSON() as {selection?: {metric?: string; channel_id?: string | null}}).selection;
     described.push({metric: selection?.metric, channel: selection?.channel_id ?? null});
   });
-  await page.getByTestId("file-input").setInputFiles(bytes.map((buffer, index) => ({name: `a9_c${index + 1}.tif`, mimeType: "image/tiff", buffer})));
-  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+  await page.getByTestId("file-input").setInputFiles(file);
   // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();

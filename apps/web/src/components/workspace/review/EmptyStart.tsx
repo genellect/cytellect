@@ -27,21 +27,21 @@ export function EmptyStart({disabled, onFiles, onFolder, onExperiment, onMeasure
   return <section className={styles.start} aria-labelledby="empty-start-heading">
     <div className={styles.startPanel}>
       <h1 id="empty-start-heading">画像を追加</h1>
-      {/* The footer announces the same line; here it stands where the images are looked for. */}
-      {progress ? <div className={styles.startActions}><p className={styles.progress}>{progress}</p><button type="button" onClick={onStop}>中止</button></div>
+      {progress ? <div className={styles.startActions}><p className={styles.progress} role="status">{progress}</p><button type="button" aria-label="取り込みを中止" onClick={onStop}>中止</button></div>
         : <div className={styles.startActions}>
           <button type="button" className={styles.primary} disabled={disabled} onClick={onFiles}>画像を選択</button>
           <button type="button" disabled={disabled} onClick={onFolder}>フォルダーを選択</button>
         </div>}
-      {report ? <div className={styles.startReport}>{report}</div> : <p className={styles.drop}>顕微鏡のファイルのまま、どの形式でも選べます。ここにドロップしても追加できます。</p>}
-      <ul className={styles.samples} aria-label="選ぶ画像の見本">
-        {SAMPLES.map(sample => <li key={sample.file}>
-          {/* The caption beside each picture says what it is; the picture itself adds no text. */}
-          <img src={`/samples/${sample.file}.webp`} width={264} height={264} alt="" decoding="async"/>
-          <span><strong>{sample.title}</strong>{sample.note}</span>
-        </li>)}
-      </ul>
-      <p className={styles.sampleSource}>見本：BBBC007v1 A9 · CC0 1.0</p>
+      {report ? <div className={styles.startReport}>{report}</div> : <>
+        <p className={styles.drop}><span>顕微鏡のファイルのまま、どの形式でも選べます。</span><span>ここにドロップしても追加できます。</span></p>
+        <ul className={styles.samples} aria-label="選ぶ画像の見本">
+          {SAMPLES.map(sample => <li key={sample.file}>
+            {/* The caption beside each picture says what it is; the picture itself adds no text. */}
+            <img src={`/samples/${sample.file}.webp`} width={264} height={264} alt="" decoding="async"/>
+            <span><strong>{sample.title}</strong>{sample.note}</span>
+          </li>)}
+        </ul>
+        <p className={styles.sampleSource}>見本：BBBC007v1 A9 · CC0 1.0</p></>}
       <p className={styles.alternatives}>
         <button type="button" className={styles.link} onClick={onExperiment}>実験デザインから開始</button>
         <button type="button" className={styles.link} onClick={onMeasured}>測定済みデータを使用</button>

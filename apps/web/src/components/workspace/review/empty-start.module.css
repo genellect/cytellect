@@ -9,7 +9,7 @@
 .start.start .primary{background:#2563eb;border-color:#2563eb;color:#fff}
 .start .primary:hover:not(:disabled){background:#1d55d0}
 /* `.workspace p` sets 14px: these lines have sizes of their own. */
-.start .drop{margin:0;font-size:13px;color:#5c6675}
+.start .drop{margin:0;font-size:13px;color:#5c6675}.drop span{display:inline-block}
 .start .progress{margin:0 8px 0 0;font-size:15px;color:#20252b;font-variant-numeric:tabular-nums}
 .startReport{width:100%}
 /* One field seen two ways: the pictures share a frame, each with its name underneath. */

@@ -2,7 +2,8 @@ import {aiReadFixture} from "./ai-read-fixture";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {mkdir} from "node:fs/promises";
 import {expect, test} from "@playwright/test";
-import type {ChannelAssignments, ImportedField, Recipe, WorkspaceRun, WorkspaceSelection} from "../src/lib/workspace/api-adapter";
+import type {ChannelAssignments, Recipe, WorkspaceRun, WorkspaceSelection} from "../src/lib/workspace/api-adapter";
+import {chosenFile, importService} from "./import-service";
 
 /** Synthetic transport acceptance. This does not validate biological segmentation. */
 for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:1280,height:720},{width:1280,height:554}]) test(`connected workspace imports, maps stains, previews, adopts and opens full-size result modes ${viewport.width}x${viewport.height}`, async ({page, context}) => {
@@ -12,7 +13,8 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   await mkdir(evidence,{recursive:true});
   let created = false;
   let newerWorkspace = false;
-  let fields: ImportedField[] = [];
+  const unnamed = (channel_id: string) => ({channel_id, label: channel_id, stain: null});
+  const service = importService(() => ({channels: [unnamed("c1"), unnamed("c2")], shape: [80, 160]}), () => "synthetic-field");
   let selection: WorkspaceSelection = {version: 0, entries: []};
   let assignments: ChannelAssignments = {version: 0, assignments: [], global_field_ids: [], groups: []};
   let specification: {version: number; spec: Record<string, unknown> | null} = {version: 0, spec: null};
@@ -28,7 +30,8 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   const revision = () => ({id: "synthetic-revision", state: "succeeded", created: 2, config: {recipe, field_ids: ["synthetic-field"], measurement: {version: "1.1.0", mode: "raw_intensity"}, backgrounds: {}, channel_assignments: assignments}});
   await context.route("**/v1/**", async route => {
     if(await aiReadFixture(route))return;
-
+    if(route.request().method()!=="GET"&&/\/imports(\/|$)/.test(new URL(route.request().url()).pathname))writes.push("import");
+    if(await service.answer(route))return;
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const method = request.method();
@@ -43,16 +46,10 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
     if (path.endsWith("/synthetic-workspace")) return json(workspace);
     if (path.endsWith("/selection")) {
       if (method === "POST") {const body = request.postDataJSON(); expect(body.version).toBe(selection.version); selection = {...body, version: selection.version + 1};}
-      return json(selection);
+      // As the API joins them: every image has a row, also one that nothing was selected for.
+      return json({...selection, entries: service.fields.map(({id}) => selection.entries.find(entry => entry.field_id === id) ?? {id, field_id: id, revision_id: null, exclusion_reason: null})});
     }
-    if (path.endsWith("/region-fields")) {
-      if (method === "POST") {
-        expect(request.postDataBuffer()!.toString()).toContain('"identity_source":"filename"');
-        fields = [{id: "synthetic-field", workspace_id: workspace.id, metadata: {display_name: "Synthetic field"}, image_info: {shape: [80, 160], input_mode: "native", channels: [{channel_id: "c1", label: "c1", stain: null}, {channel_id: "c2", label: "c2", stain: null}]}}];
-        return json(fields[0], 201);
-      }
-      return json(fields);
-    }
+    if (path.endsWith("/region-fields") && method === "GET") return json(service.fields);
     if (path.endsWith("/channel-assignments")) {
       if (method === "PUT") {
         const body = request.postDataJSON(); expect(body.field_ids).toEqual(["synthetic-field"]);
@@ -84,7 +81,7 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
     if (path.endsWith("/runs/synthetic-run/accept")) {
       expect(run?.state).toBe("succeeded");
       run = {...run!, state: "adopted"};
-      selection = {version: selection.version + 1, entries: selection.entries.map(entry => ({...entry, revision_id: "synthetic-revision", target_revisions: {nuclei: "synthetic-revision"}}))};
+      selection = {version: selection.version + 1, entries: [{id: "synthetic-field", field_id: "synthetic-field", exclusion_reason: null, revision_id: "synthetic-revision", target_revisions: {nuclei: "synthetic-revision"}}]};
       return json(run);
     }
     // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
@@ -99,7 +96,6 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
     if (path.endsWith("/revisions/synthetic-revision")) return json(revision());
     // A comparison saved without a workspace selection (#284 W1: the n breakdown reads it when present).
     if(path.endsWith("/workspace-selection"))return json({detail:"workspace_selection_not_found"},404);
-    if(path==="/v1/intake/inspect")return json({kind:"native",role:"image",code:null,sha256:"0".repeat(64),bytes:3,shape:[32,32],dtype:"uint16",channel_names:null,thumbnail_png:null});
     // The conversation of the workspace (#284 W2), read when it opens.
     if(path.endsWith("/assistant-messages"))return json({messages:[]});
     unexpected.push(`${method} ${path}`);
@@ -111,16 +107,12 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   // A new workspace opens on adding images (#284 W5, decision 1).
   await expect(page.getByRole("heading", {name: "画像を追加", exact: true, level: 1})).toBeVisible();
   await expect(page.getByRole("button", {name: "画像を選択", exact: true})).toBeEnabled();
-  // What to choose, shown before the picker opens: three pictures of one public field, each named, with their source.
+  // What to choose, shown before the picker opens: two pictures of one public field, each named, with their source.
   const samples = page.getByRole("list", {name: "選ぶ画像の見本"});
-  await expect(samples.getByRole("listitem")).toHaveText(["測る蛍光画像例：a9-C01.tif · DNA", "同じ視野の別の染色例：a9-C02.tif · アクチン", "核のマスクマスクの候補 · 32-bit 整数ラベル"]);
-  await expect.poll(() => samples.locator("img").evaluateAll(images => images.map(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth))).toEqual([264, 264, 264]);
+  await expect(samples.getByRole("listitem")).toHaveText(["測る蛍光画像例：a9-C01.tif · DNA", "同じ視野の別の染色例：a9-C02.tif · アクチン"]);
+  await expect.poll(() => samples.locator("img").evaluateAll(images => images.map(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth))).toEqual([264, 264]);
   await expect(page.getByText("見本：BBBC007v1 A9 · CC0 1.0", {exact: true})).toBeVisible();
-  await page.getByTestId("file-input").setInputFiles([{name: "A01_c1.tif", mimeType: "image/tiff", buffer: Buffer.from([1, 2, 3])}, {name: "A01_c2.tif", mimeType: "image/tiff", buffer: Buffer.from([4, 5, 6])}]);
-  // Chosen files are listed and judged; nothing registers before 追加.
-  await expect(page.getByRole("status").filter({hasText: "受け取り：2 · 画像：2（1 視野）"})).toBeVisible();
-  expect(writes.some(value => /region-fields/.test(value))).toBe(false);
-  await page.getByRole("region", {name: "取り込みの一覧"}).getByRole("button", {name: "追加", exact: true}).click();
+  await page.getByTestId("file-input").setInputFiles([chosenFile("A01.nd2")]);
   // No recorded name says which image shows nuclei: the researcher picks it by looking, or says there is none (#337).
   const picker = page.getByRole("region", {name: "核の画像", exact: true});
   await expect(picker.getByRole("heading", {name: "核が写っている画像を選ぶ"})).toBeVisible();
@@ -150,7 +142,7 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   await page.getByLabel("c2の役割").selectOption("measure");
   await page.getByRole("button", {name: "保存", exact: true}).click();
   await expect(page.getByText("核 · 検出候補", {exact: true})).toBeVisible();
-  expect(selection.entries[0]?.revision_id).toBeNull();
+  expect(selection.entries[0]?.revision_id ?? null).toBeNull();
   expect(runCount).toBe(1);
   await expect(page.getByRole("button", {name: "DAPI · c1", exact: true})).toBeVisible();
   await expect(page.getByRole("button", {name: "GFP · c2", exact: true})).toBeVisible();

@@ -82,7 +82,7 @@ function channelLabel(ch:{id:string;stain:string|null},all:Array<{id:string;stai
   return all.filter(other=>other.stain===ch.stain).length>1?`${ch.stain} · ${ch.id}`:ch.stain;
 }
 type Runtime=ReturnType<typeof useWorkspaceRuntime>;
-const paths={stop:"M6 6h12v12H6z",plus:"M12 4v16M4 12h16",compare:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",pair:"M3 5h8v14H3zM13 5h8v14h-8z",link:"M10 14l4-4M8.5 11.5 6 14a3 3 0 0 0 4 4l2.5-2.5M15.5 12.5 18 10a3 3 0 0 0-4-4l-2.5 2.5",table:"M4 5h16v14H4zM4 10h16M10 10v9",settings:"M4 7h16M4 17h16M8 4v6M16 14v6",close:"m6 6 12 12M6 18 18-12",back:"m10 5-7 7 7 7M3 12h18",ai:"M4 4h16v12H9l-5 4V4M8 8h8M8 12h5",send:"M12 20V4m-7 7 7-7 7 7"};
+const paths={stop:"M6 6h12v12H6z",plus:"M12 4v16M4 12h16",compare:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",pair:"M3 5h8v14H3zM13 5h8v14h-8z",link:"M10 14l4-4M8.5 11.5 6 14a3 3 0 0 0 4 4l2.5-2.5M15.5 12.5 18 10a3 3 0 0 0-4-4l-2.5 2.5",table:"M4 5h16v14H4zM4 10h16M10 10v9",settings:"M4 7h16M4 17h16M8 4v6M16 14v6",close:"m6 6 12 12M6 18 18 6",back:"m10 5-7 7 7 7M3 12h18",ai:"M4 4h16v12H9l-5 4V4M8 8h8M8 12h5",send:"M12 20V4m-7 7 7-7 7 7"};
 function Icon({name}:{name:keyof typeof paths}){return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d={paths[name]}/></svg>;}
 /** `showcase`: the public demo (/demo) — the same workspace on the serverless transport (docs/showcase.md). */
 export default function ConnectedWorkspace({showcase=false}:{showcase?:boolean}={}){
@@ -274,7 +274,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   if(!opened&&(data||r.error))setOpened(true);
   // The 取込 list: files that gave no image, pictures that were set aside, and what an earlier version could not read.
   const intakeCount=demo?0:reported(imports,r.unread);
-  const cameNew=new Set(imports.views.flatMap(view=>view.fields.filter(one=>!one.replaces?.length).map(one=>one.field_id))),came=imports.arrived.filter(id=>cameNew.has(id)).length;
+  // The images that came since the page was opened; one that is read in another way is not counted again.
+  const brought=imports.views.flatMap(view=>view.fields),came=brought.filter(one=>[one.field_id,...one.replaces??[]].every(id=>imports.arrived.includes(id))).length;
   const underWayLine=underWay(imports),intakeLine=underWayLine||(cancelled?"選択：取り消し":came?`画像を ${came} 枚追加`:"");
   // Files that gave no image at all are explained at once, not only counted: in the start's own place, or beside the work.
   const starting=mode==="image"&&!field;
@@ -811,7 +812,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const taken=useRef(new Set<string>()),arrived=imports.arrived.filter(id=>fields.some(value=>value.id===id)).join("\n");
   const takeArrived=useEffectEvent((ids:string[])=>{const fresh=ids.filter(id=>!taken.current.has(id));if(!fresh.length)return;for(const id of fresh)taken.current.add(id);
     // One that was read in another way is where the one before it was, also when the researcher had taken that one out.
-    setAdded(previous=>[...previous,...fresh.filter(id=>cameNew.has(id))]);queueDetection(fresh);
+    setAdded(previous=>[...previous,...fresh.filter(id=>!brought.some(one=>one.field_id===id&&one.replaces?.length))]);queueDetection(fresh);
     // The image on screen stays, and the first one that came is the first one shown.
     const shown=fields.find(value=>!fresh.includes(value.id))?.id??fresh[0];setSelected(previous=>previous||shown);});
   useEffect(()=>{if(arrived)takeArrived(arrived.split("\n"));},[arrived]);
@@ -826,7 +827,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     setSavingStains(true);
     try{await r.saveAssignments(assignments,of);}catch(error){queueDetection(again);throw error;}finally{setSavingStains(false);}
     if(!r.detectsNuclei()){queuePreview("nuclei");return;}
-    queueDetection(again);if(!again.includes(of))queuePreview("nuclei");
+    queueDetection(again);if(!again.includes(of)){queuePreview("nuclei");return;}
+    // A preview that still waits to start would look for the same nuclei once more, after this detection.
+    setPreviewRequest(current=>current?.target==="nuclei"&&again.includes(current.field)?null:current);
   }
   /** A field whose nuclei are detected once the image that shows them is chosen (the list says so instead of 未測定). */
   const waitingDetection=(id:string)=>undecidedIds.includes(id);
@@ -837,9 +840,10 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // still on screen (starting would clear it before it was read).
   const researcherBusy=adding||editing||!!sending||scopePending!==null||retryPending!==null||!!r.error||!!localError;
   const saveSetup=useEffectEvent(()=>{if(!pendingSetup)return;setSetupTried(setupKey);
-    // Nuclei detected before the stain was saved (a workspace of an earlier version) are detected again under it.
-    const again=undetected();
-    void r.applySetup(pendingSetup).then(()=>{if(cells.length)setPlaces(previous=>withPlaced(previous,cells));queueDetection(again);}).catch(error=>{
+    // Candidates are bound to the saved stains: those there are join the images that came, in one run that one action adopts.
+    // They are in the queue before the runtime is free again, or the new images would start alone.
+    queueDetection(undetected());
+    void r.applySetup(pendingSetup).then(()=>{if(cells.length)setPlaces(previous=>withPlaced(previous,cells));}).catch(error=>{
       // Another action took the runtime first: it is saved once the runtime is free. Another failure is the error line's.
       if(error instanceof Error&&error.message==="現在の処理が終わるまでお待ちください。")setSetupTried("");});});
   useEffect(()=>{if(setupWaits&&!r.busy&&!r.loading&&!researcherBusy)saveSetup();},[setupWaits,r.busy,r.loading,researcherBusy]);
@@ -970,7 +974,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
         <section><h3>測定</h3><MetricSelect value={metric} onChange={id=>{setMetric(id);ask(id,target);}} calibrated={calibrated} offered={metricOffered}/><label>背景補正<select value={r.settings.background} disabled={busy} onChange={e=>setSetting("background",e.target.value as RuntimeSettings["background"])}><option value="raw">なし（原値）</option><option value="automatic">自動推定</option><option value="confirmed_roi">背景ROI</option></select></label>{r.settings.background==="confirmed_roi"&&field&&<ConnectedBackground fieldId={field.id} fieldLabel={field.label} channels={field.channels.map(ch=>({...ch,role:ch.role||undefined}))} backgrounds={backgrounds} confirmedChannelIds={storedSpec?.confirmed_channel_ids||[]} disabled={r.busy} drawing={!!backgroundDraw} onDraw={channels=>{setCompare(false);setBackgroundDraw({field:field.id,channels,id:crypto.randomUUID()});}} onRemove={async channels=>{const updated={...backgrounds,[field.id]:{...backgrounds[field.id]}};for(const ch of channels)delete updated[field.id][ch];await r.saveBackgrounds(updated,storedSpec?.confirmed_channel_ids||[]);}}/>}</section>
       </>}
     </div></aside>}
-    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{intakeCount>0&&!starting&&<button type="button" className={styles.importIssues} aria-expanded={filesBeside} onClick={()=>dispatchPanel("toggle-imports")}>取込 {intakeCount}件</button>}{intakeLine&&<p role="status" className={styles.intakeResult}>{intakeLine}</p>}{underWayLine&&!starting&&<button type="button" className={styles.importIssues} aria-label="取り込みを中止" onClick={stopImports}>中止</button>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>{setHeld(null);setInstruction(e.target.value);}} onKeyDown={e=>{if(!sendsText(e))return;e.preventDefault();submit();}} rows={1}/>{held&&<p role="status" className={styles.heldNote}>{held.note}</p>}<button className={styles.send} aria-label="AIへ送信" disabled={!canSend} onClick={submit}><Icon name="send"/></button></footer>
+    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(starting?cancelled&&!underWayLine:intakeCount>0||!!intakeLine)&&<div className={styles.intake} data-under-way={!!underWayLine}>{!starting&&intakeCount>0&&<button type="button" aria-expanded={filesBeside} onClick={()=>dispatchPanel("toggle-imports")}>取込 {intakeCount}件</button>}{intakeLine&&<p role="status">{intakeLine}</p>}{underWayLine&&<button type="button" aria-label="取り込みを中止" onClick={stopImports}>中止</button>}</div>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>{setHeld(null);setInstruction(e.target.value);}} onKeyDown={e=>{if(!sendsText(e))return;e.preventDefault();submit();}} rows={1}/>{held&&<p role="status" className={styles.heldNote}>{held.note}</p>}<button className={styles.send} aria-label="AIへ送信" disabled={!canSend} onClick={submit}><Icon name="send"/></button></footer>
     {demo&&<DemoGuide open={guide} onClose={closeGuide} onStep={guideStep} dataset={showcase.dataset}/>}
     <input hidden type="file" multiple ref={fileInput} data-testid="file-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/><input hidden type="file" multiple ref={folderInput} data-testid="folder-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/>
   </main>;

@@ -1,8 +1,8 @@
 import {expect, test} from "@playwright/test";
 import {execFileSync} from "node:child_process";
-import {createHash} from "node:crypto";
-import {mkdir, readFile, writeFile} from "node:fs/promises";
+import {mkdir, writeFile} from "node:fs/promises";
 import path from "node:path";
+import {a9} from "./composite";
 import {openEmptyWorkspace} from "./workspace-session";
 
 /** Opt-in registered-public-image acceptance; no detection or measurement mocks. */
@@ -17,10 +17,7 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
   }
   test.skip(!inputs || !output || !python || !data || !api, "Requires explicitly configured isolated Fiji runtime and registered public inputs");
   await mkdir(output!, {recursive: true});
-  const manifest = JSON.parse(await readFile(path.join(inputs!, "manifest.json"), "utf8"));
-  const original = ["a9-actin.tif", "a9-dna.tif"];
-  const bytes = await Promise.all(original.map(name => readFile(path.join(inputs!, name))));
-  bytes.forEach((value, index) => expect(createHash("sha256").update(value).digest("hex")).toBe(manifest.files[original[index]]));
+  const chosen = await a9(python!, inputs!);
   const entry = await openEmptyWorkspace(page, "Registered BBBC007");
   const opened = new URL(entry, "http://localhost").searchParams.get("id"), firstRead = opened ? `/v1/workspaces/${opened}` : "/v1/workspaces";
   // Keep the first actual initial workspace read pending, without replacing its
@@ -47,16 +44,17 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
     releaseInitialization();
   }
   await expect(page.getByTestId("file-input")).toBeEnabled();
-  const uploaded = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/region-fields") && response.request().method() === "POST");
-  await page.getByTestId("file-input").setInputFiles(bytes.map((buffer, index) => ({name: `a9_c${index + 1}.tif`, mimeType: "image/tiff", buffer})));
-  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+  await page.getByTestId("file-input").setInputFiles(chosen.file);
+  await expect(page.getByRole("status").filter({hasText: "画像を 1 枚追加"})).toBeVisible({timeout: 120000});
   // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
   // Its only run and group take the images added in this session, without a step of their own (#337).
   await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
-  const upload = await uploaded; expect(upload.status()).toBe(201); const field = await upload.json();
+  const workspace = new URL(page.url()).searchParams.get("id")!;
+  const [field] = await (await page.request.get(`${api}/v1/workspaces/${workspace}/region-fields`)).json();
+  expect(field.image_info.channels.map((value: {channel_id: string}) => value.channel_id)).toEqual(["c1", "c2"]);
   expect(field.image_info.channels.map((value: {stain: string | null}) => value.stain)).toEqual([null, null]);
   await page.getByRole("button", {name: "設定パネル", exact: true}).click();
   const method = page.getByRole("complementary", {name: "画像解析", exact: true});
@@ -133,5 +131,5 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
     await writeFile(path.join(output!, name), body);
   }
   await page.screenshot({path: path.join(output!, "bbbc007-after.png"), fullPage: true});
-  await writeFile(path.join(output!, "receipt.json"), JSON.stringify({dataset: "BBBC007", input_sha256: original.map(name => manifest.files[name]), workspace: field.workspace_id, initial_revision: initial.revision_id, corrected_revision: corrected.revision_id, reference, exported_bytes: sizes, scope: "actual Fiji and same-mask raw arithmetic/export acceptance; not detector accuracy or biological validation"}, null, 2));
+  await writeFile(path.join(output!, "receipt.json"), JSON.stringify({dataset: "BBBC007", input_sha256: chosen.sha256, workspace: field.workspace_id, initial_revision: initial.revision_id, corrected_revision: corrected.revision_id, reference, exported_bytes: sizes, scope: "actual Fiji and same-mask raw arithmetic/export acceptance; not detector accuracy or biological validation"}, null, 2));
 });
