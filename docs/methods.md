@@ -49,6 +49,55 @@ References:
 - [SuperPlots](https://pubmed.ncbi.nlm.nih.gov/32346721/)
 - [CellProfiler examples](https://cellprofiler.org/examples)
 
+## Values of any type, any number of channels, any size (2026-12-25)
+
+Every measurement protocol takes a plane as its file has it: 8 to 64-bit integers with or without a sign, and 16, 32 or
+64-bit floating-point numbers. A field can have any number of channels and any side. What a plane of 8 or 16 bits without
+a sign, up to 4,096 px a side, gives has not changed.
+
+**Measured values.** All arithmetic is in 64-bit floats. Sums of 32 and 64-bit integers are added as integers and rounded
+once, so that no count is lost; negative values stay negative. A pixel that holds no number (NaN, infinite) is left out of
+every value. The region's row and the channel's provenance count such pixels (`missing_pixels`, absent where there are
+none); the area still counts them, and an integral is mean × the pixels with a number. A region without any number has no
+intensity, with the reason `no_pixel_with_a_number`. `storage_maximum` is the largest number of the type, and the
+acquisition limit may be any positive number. The automatic background (protocol 4.0.0) uses the values as they are; its
+floor of one storage unit is, for fractions, one step of the 16-bit copy described next, and is recorded (`value_step`).
+
+**What a detector sees.** StarDist, ImageJ, Cellpose and the nucleolar detectors take 8 or 16 bits. A plane of another type
+is copied for them, once per field and channel, on one straight line (`pixel_values.py`): whole numbers that fit into 16
+bits stay what they are (moved to begin at 0 if some are negative); other values go from 0, or from the smallest one if any
+is negative, to the largest one, in 65,535 steps. Where a few stray values would press everything else into a few steps
+(more than 100 times the range from the 0.01st to the 99.99th percentile), the line ends at those percentiles and values
+beyond it are cut to its ends. A pixel without a number is 0. The line, and how many pixels were cut or had no number, are in
+the provenance of the detection (`copies_seen_by_the_detector`) and in the exported Methods. A manual threshold is given in
+the values of the image and carried onto the line. The hash that binds saved outlines to their image is that of the plane
+itself. The measurement never uses the copy.
+
+**Large fields.** Planes and outlines are read from their files in bands of rows and inside the bounding box of a region, so
+that memory follows the band and the region, not the field; the results are those of the field in one piece. Detection in
+tiles is described [below](#detection-in-tiles-nuclear-detector-protocol-130-2026-12-25). Nucleoli are looked for in parts of a
+field that hold whole nuclei, so that nothing is joined; the detectors that estimate the noise of a field (nucleolar 2.2.0,
+Cellpose 4.2 and 4.3) then estimate it per part, and the record of each part says so. ImageJ's positive regions get one
+threshold for the whole field and are put together where they touch across tiles. Cells (Cellpose) are detected in
+overlapping tiles that all carry the 1st and 99th percentile of the whole field. Label numbers up to 2³² − 1 are kept: where
+a detector stores labels as 32-bit floats, which cannot tell numbers from 2²⁴ on apart, it works on compact numbers and the
+saved ones are put back.
+
+**Comparison.** Images of one comparison that hold different types of numbers can lie on different scales (an 8-bit export
+beside 16-bit originals). They are described with their means and runs, and the test is withheld
+(`acquisition_value_types_differ`), as for different exposures.
+
+**Limits that stay, and what happens at them.**
+
+| Limit | Value | Reason | What happens |
+|---|---|---|---|
+| Pixels of the copy in which nuclei are detected | 4 × 10⁸ | The work grows with it: about 6 processor seconds per 10⁶ pixels | A larger copy is made this large; the record holds both sizes |
+| Enlargement for small nuclei | 3 times | Nine times the work; four times found hardly more | Smaller nuclei are looked at in the copy enlarged three times |
+| Time of a job | 1 hour for up to 5 × 10⁷ pixels of its fields, more in proportion | Ends a job that hangs | `job_time_limit`, as before |
+| Outlines as an ImageJ ROI set | 10⁶ runs of pixels per field | ImageJ keeps every run as an object | A note takes the place of the file; `labels.tif` holds the same regions |
+| Side of a picture on the screen | 4,096 px | What a screen shows at once and every browser draws | A larger plane is shown smaller by a whole number (`pixels_per_picture_pixel`), its outlines with fewer corners |
+| Channels that the assistant is told about | 6 | The deployed service reads no more | Those with a chosen role, then those with a known stain |
+
 ## Automatic workspace: raw measurement protocol 3.0.0
 
 The initial workspace can measure nuclear area and raw channel intensity before a
@@ -59,7 +108,7 @@ bundle `/3`, measurement Methods `1.3.0`. Corrected values are null with
 2 retain their definitions.
 
 For each original-coordinate label and channel, mean and median use all original
-8/16-bit pixels; integrated intensity is their sum. Storage-limit and recorded
+pixels that hold a number; integrated intensity is their sum. Storage-limit and recorded
 acquisition-limit fractions remain distinct. Calibration is never inferred.
 Recipe `region-2d/1.2.0` records whether the nuclear role came from recorded stain
 information or a user's role selection. Filename evidence is not an acquisition
@@ -88,7 +137,8 @@ Per field and channel, on original pixels only:
    recipes also every source nucleus, including excluded nuclei), dilated by a
    Euclidean 8 px perinuclear margin; plus bright pixels strictly above
    `median + 3 × 1.4826 × max(MAD, 1)` of the remaining pixels of that channel.
-   The one-unit MAD floor keeps quantized low-signal backgrounds usable. Otsu is
+   The one-unit MAD floor keeps quantized low-signal backgrounds usable (for
+   fractional values one step of their 16-bit copy). Otsu is
    not used because it also splits unimodal noise.
 2. Tiles: 32 × 32 px from the origin; partial edge tiles are dropped. A tile is
    eligible with ≥ 90 % unexcluded pixels.
@@ -128,7 +178,7 @@ recalculates or alters the measured values.
 
 ## Generic display-RGB input transform 1.0.0
 
-Generic region inputs may explicitly select `input_mode=display-rgb`. Each uint8 RGB/RGBA TIFF becomes one measurement plane by `max(R,G,B)`; alpha is ignored. The original resolution and original files are retained. Unlike the historical NCL compatibility recipe, this input transform does not resize, clip corrected values, or apply a legacy epsilon. This is a display-code measurement, not recovery of acquired raw fluorescence: an acquisition LUT, gamma or clipping cannot be inverted. The input mode is retained in immutable field snapshots and replay, Methods records the transform, and measurement CSV identifies `intensity_source=display_code_max_rgb`. Native remains the default and continues to reject RGB. Generic inputs and measurement contracts accept up to four explicitly mapped planes; no plane or duplicate is silently discarded. The nuclear detector still requires an adopted or confirmed defining role, and does not infer stain identity from RGB colour.
+Generic region inputs may explicitly select `input_mode=display-rgb`. Each uint8 RGB/RGBA TIFF becomes one measurement plane by `max(R,G,B)`; alpha is ignored. The original resolution and original files are retained. Unlike the historical NCL compatibility recipe, this input transform does not resize, clip corrected values, or apply a legacy epsilon. This is a display-code measurement, not recovery of acquired raw fluorescence: an acquisition LUT, gamma or clipping cannot be inverted. The input mode is retained in immutable field snapshots and replay, Methods records the transform, and measurement CSV identifies `intensity_source=display_code_max_rgb`. Native remains the default and continues to reject RGB. Measurement contracts accept any number of explicitly mapped planes, the upload endpoints up to four until the import replaces them; no plane or duplicate is silently discarded. The nuclear detector still requires an adopted or confirmed defining role, and does not infer stain identity from RGB colour.
 
 Display-RGB input transform 1.0.0 and native acquired grayscale intensities are different measurement sources. Generic descriptive/comparison preparation rejects pooling these sources for intensity outcomes, even when channel labels and stains match. Area outcomes may combine them because canonical mask areas retain their pixel/calibration definitions. Statistical Methods explicitly identify display-RGB values as max(R,G,B) display codes; they are not acquired raw fluorescence. This admission guard does not change the underlying measured numbers.
 
@@ -139,7 +189,7 @@ Compartment recipe 1.4.0 pins an immutable successful nuclear revision from the 
 ## Explicit nuclear detection scale
 
 Generic nuclear recipe 1.5.0 records an explicitly selected `detection_max_side_px`
-(integer 64–2048). Only the detector copy is reduced: no upsampling is performed,
+(integer, 64 or more). Only the detector copy is reduced: no upsampling is performed,
 the existing capacity bound still applies, and measurement pixels remain at their
 original resolution. Detector protocol 1.2.0 records requested and actual shapes,
 the pixel-centre transform and canonical restored-label hashes. Labels are restored
@@ -156,7 +206,7 @@ Inspect boundaries on representative fields before applying a scale to a batch.
 
 ## Automatic nuclear detection scale (recipe 1.7.0, nuclear-size/1.0.0, 2026-10-07)
 
-Since 2026-12-25 new runs use [nuclear-size/1.2.0](#nuclei-at-the-size-at-which-they-explain-the-image-recipe-190-nuclear-size120-2026-12-25); saved 1.0.0 records replay as described here.
+Since 2026-12-25 new runs use [nuclear-size/1.2.0](#nuclei-at-the-size-at-which-they-explain-the-image-recipe-190-nuclear-size120-2026-12-25) or [1.3.0](#small-nuclei-and-large-fields-recipe-190-nuclear-size130-2026-12-25); saved 1.0.0 records replay as described here.
 Without an explicit size, the workspace requested nuclear recipe 1.7.0. Per
 field, the typical nucleus diameter is estimated from the defining (nuclear)
 channel's measurement plane:
@@ -255,6 +305,7 @@ a result like any other.
 **Given diameter.** `nucleus_diameter_px` in the recipe (original pixels, 2–4,096) takes the place of the estimate and of
 the check: the copy follows it, a detection with nuclei smaller than 0.6 of it is followed by one on the coarser copy, and
 the detection nearest to the given diameter is kept. The API accepts it for a run; the screen does not offer it.
+Since 1.3.0 there is no upper limit to it.
 
 **Record.** `detection_scale` in the provenance of a field holds both estimates (or that the diameter was given), the
 diameter used, and for every detection its size, the number of nuclei, their typical diameter and the explained share, and
@@ -263,16 +314,64 @@ share is not shown and asks nothing of the researcher.
 
 **Earlier records.** 1.0.0 and 1.1.0 replay unchanged, and running saved nuclei again keeps their protocol and a given
 diameter (API and browser). Masks are reused only under the protocol they were made with. How the size of a detection
-copy was chosen belongs to the field: fields of 1.0.0, 1.1.0 and 1.2.0, with or without a given diameter, can be compared
+copy was chosen belongs to the field: fields of 1.0.0, 1.1.0, 1.2.0 and 1.3.0, with or without a given diameter, can be compared
 with each other when the detector's settings agree, and the Methods text names the protocol of every field.
 `CYTELLECT_NUCLEAR_SCALE=nuclear-size/1.1.0` in the environment of the server takes the earlier protocol back into use for
 new runs.
 
 Limits: where nuclei less than about 8 px wide lie close together, more than half of them can be missed (the copy is never
-enlarged); StarDist normalizes a whole field at once and misses dim nuclei beside bright ones at every size; in super-resolution
+enlarged; 1.3.0 enlarges it); StarDist normalizes a whole field at once and misses dim nuclei beside bright ones at every size; in super-resolution
 images of a single nucleus it finds only parts at every size; and images that are not a nuclear stain (a colour merge, H&E)
 give no meaningful nuclei. The methods that were compared, the images and the results by kind:
 [validation](public-nuclear-size-validation.md).
+
+## Small nuclei and large fields (recipe 1.9.0, nuclear-size/1.3.0, 2026-12-25)
+
+1.3.0 is the default of the API and of the runs that the server plans; a run that the screen builds itself names 1.2.0 until
+the screens for [any image](drafts/open-any-image/plan.md) come. It is 1.2.0 without the bounds that one run of the detector
+had set: the copy was never larger than the image, nor than 2,048 px a side and 2.7 million pixels. Saved 1.2.0 records
+replay as described above.
+
+**Small nuclei.** After the detections that the estimate asks for, 1.3.0 looks at one enlarged copy when the nuclei found are
+narrower than 15 px in the finest copy of one run, or when that detection explains less than half of the image and the
+estimate says that the nuclei are that small. In the enlarged copy they are 20 px wide, the least at which StarDist finds
+nuclei well; it is enlarged three times at most. When the nuclei found are small only because larger ones lie in pieces
+(smaller than 0.6 of the estimate), the coarser copy of 1.2.0 comes first. The detections are then compared by the same rules
+as before, and the enlarged one is kept only if it explains the image better, or as well with nuclei nearer to 40 px. A given
+diameter leads to the enlarged copy directly. For an image whose nuclei are 15 px wide or more in that finest copy, 1.3.0 makes the
+detections of 1.2.0 and gives its result.
+
+**Fields beyond 4,096 px.** The size is looked for once and used for the whole field. Up to three windows of 2,048 px are
+taken where neighbouring pixels differ most (mean standard deviation of blocks of 64 px, cut at its 99th percentile; a window
+with less than half of the first one's contrast is left out). Each is searched like a field of its own. The window whose
+nuclei have the middle size gives the scale, and the whole field is detected once at it. The record holds the windows
+with all their detections. Earlier protocols have no result for such a field: they estimate the size on the whole field and
+detect it in tiles, too.
+
+The three values (15 px, 20 px, three times) were set on development images only: crops of 37 images of S-BSST265 and
+CellBinDB (10x), some binned so that their nuclei are small. How often nuclei are found, and what remains:
+[validation](public-nuclear-size-validation.md#130小さな核と1-回の検出に入らない視野).
+
+## Detection in tiles (nuclear detector protocol 1.3.0, 2026-12-25)
+
+A copy larger than one run holds is detected in tiles (`field_tiles.py`). Copies that fit into one run, and are not enlarged,
+are detected as before and keep their protocol number.
+
+1. The copy is that of protocol 1.2.0 (anti-aliased bilinear resizing, rounded to the type of the source), made where a tile
+   needs it. It is divided into cores of at most 1,152 px that begin at multiples of 64 px; the detector sees each core with
+   128 px of its surroundings. The detector's own division of a large input overlaps by 64 px, and its blocks begin at
+   multiples of 64 px: a nucleus of up to 128 px whose centre lies in the core is seen whole, with at least as much around it.
+2. The brightness is normalized once for the whole copy: the two percentiles of the detector's settings are counted over all
+   its pixels, and every tile uses the same two values. A tile without nuclei stays as dark as it is.
+3. A nucleus belongs to the tile whose core holds its centre. If two tiles saw one nucleus a little differently, so that both
+   or neither claims it, it is kept once: of two that share more than the detector's NMS threshold of the smaller one, the larger
+   stays, and one that no core claimed is taken from the neighbour that saw it. Pieces of an object that two tiles
+   cut are put together. No nucleus is cut in two or counted twice.
+4. Labels return to the original pixels by the nearest pixel centre, as before, numbered 1, 2, 3 … through the field.
+
+The record names the number of tiles, both levels, and how many nuclei two tiles had seen, were taken from a neighbour or
+were put together. Compared with one run on the same copy of ten real planes: [validation](validation.md#detection-in-tiles).
+
 
 ## GFP-positive nuclei from negative controls (gfp-gate/2.0.0, 2026-10-06)
 
