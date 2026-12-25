@@ -28,6 +28,7 @@ VERSION = "2.0.0"
 SEPARATOR = " · "
 UNGROUPED = "All images"  # the name of the one group while neither a group nor a level is known
 Name = Annotated[str, Field(min_length=1, max_length=80)]
+LONGEST_UNIT = 190  # of the 200 characters that `RegionFieldMetadata` holds: a number such as " (12)" may follow
 
 
 def _absent(value) -> bool:
@@ -141,7 +142,8 @@ class ExperimentLayout(RegionModel):
 def _called(design: ExperimentLayout, held: dict[str, set[tuple[str | None, str | None]]]) -> dict[str, str]:
     """The name of every run or animal that holds an image. Animals numbered anew in every group have the same names: the
     groups then tell them apart, the first of them where there are many; where they are numbered anew in every level too, the
-    level as well. What is still alike gets a number. ``held``: where each of them stands, by group and level."""
+    level as well, where the name has room for it. What is still alike gets a number. ``held``: where each of them stands, by
+    group and level."""
     units = [unit for unit in design.units if unit.id in held]
     alike, names = Counter(unit.label for unit in units), {}
     for unit in units:
@@ -151,11 +153,10 @@ def _called(design: ExperimentLayout, held: dict[str, set[tuple[str | None, str 
     used: set[str] = set()
     numbered: Counter[str] = Counter()
     for unit in units:
-        first = names[unit.id]
-        if alike[first] > 1 and len(held[unit.id]) == 1:
-            [(group, level)] = held[unit.id]
-            if group is not None and level is not None:
-                first = SEPARATOR.join((unit.label, design.name_of(ComparedGroup(group_id=group, level_id=level))))
+        first, levels = names[unit.id], {level for _, level in held[unit.id]}
+        if alike[first] > 1 and len(levels) == 1 and None not in levels:
+            longer = SEPARATOR.join((unit.label, design.name_of(ComparedGroup(level_id=levels.pop())))) + first[len(unit.label):]
+            first = longer if len(longer) <= LONGEST_UNIT else first
         name = first
         while name in used:
             numbered[first] += 1

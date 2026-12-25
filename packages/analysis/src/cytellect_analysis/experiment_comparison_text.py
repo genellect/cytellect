@@ -322,7 +322,7 @@ def positive_methods(result: dict[str, Any]) -> list[str]:
 
 def _how_taken(result: dict[str, Any], codes: Iterable[str], *, untested: bool = False) -> list[str]:
     """What the files record about groups that were taken differently, a clause for each fact. It holds for each of its
-    groups against each of the others. ``untested``: also that no P value compares groups that were mostly taken differently."""
+    groups against each of the others. ``untested``: also that no P value compares them, for groups mostly taken differently."""
     clauses, area = [], result["metric"] in PER_IMAGE
     for item in result["acquisition"].get("differences", []):
         code, own, others, units = item["code"], item["conditions"], item["others"], item["units"]
@@ -342,7 +342,7 @@ def _how_taken(result: dict[str, Any], codes: Iterable[str], *, untested: bool =
             "pixel_sizes_differ_in_part": sizes,
             "days_differ": f"{who} {was} imaged on other days than {whom}",
             "not_recorded": f"the image files of {who} record no {settings if item.get('of') == 'settings_differ' else 'pixel size'}, those of {whom} do"}[code]
-        if untested and code in MOSTLY:
+        if untested:
             clause += f"; no P value compares {_listed(own, 'or')} with {_listed(others, 'or') if few else f'{others[0]} or the {len(others) - 1} other groups'}"
         clauses.append(clause)
     return clauses
@@ -472,14 +472,15 @@ def _ways(result: dict[str, Any]) -> dict[str, str]:
 
 
 def _residuals(result: dict[str, Any]) -> list[str]:
-    """Whose spread a common residual holds, where these are not just the groups with a P value."""
-    found: dict[tuple[str, ...], list[str]] = defaultdict(list)
+    """Whose spread a common residual holds, where these are not just the groups with a P value, or where there are several."""
+    found: dict[tuple[bool, tuple[str, ...]], list[str]] = defaultdict(list)
     for name, row in [*((f"{row['group_a']} versus {row['group_b']}", row) for row in result["comparisons"]), *([("all groups together", result["omnibus"])] if result["omnibus"] else [])]:
         if "residual_groups" in row["method_settings"]:
-            found[tuple(row["method_settings"]["residual_groups"])].append(name)
+            found[row["method_settings"]["blocks"] is not None, tuple(row["method_settings"]["residual_groups"])].append(name)
     if len(found) == 1:
-        return [f"The residual is that of {_listed(groups)}" for groups in found if list(groups) != _tested_groups(result)]
-    return [f"The residual of {_listed(names)} is that of {_listed(groups)}" for groups, names in found.items()]
+        return [f"The residual is that of {_listed(groups)}" for _, groups in found if list(groups) != _tested_groups(result)]
+    how = {True: f" within the {words(result)[1]}", False: ", all values as independent"} if len({within for within, _ in found}) > 1 else {}
+    return [f"The residual of {_listed(names)} is that of {_listed(groups)}{how.get(within, '')}" for (within, groups), names in found.items()]
 
 
 def _tests(result: dict[str, Any]) -> str:

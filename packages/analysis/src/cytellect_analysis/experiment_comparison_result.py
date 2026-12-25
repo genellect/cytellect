@@ -105,7 +105,7 @@ def read_source(report, config, request: RegionComparisonRequestV3, observed) ->
         {(fid, row["region_id"]) for fid, table in tables.items() for row in table["rows"] if row.get("touches_border")} if metric in CUT_BY_EDGE else set(),
         None if channel is None or reads_no_stain(metric) else {
             (fid, row["region_id"]) for fid, table in tables.items() for row in table["rows"]
-            if row["channel_id"] == channel and (row["storage_limit_fraction"] > 0 or (row["acquisition_saturation_fraction"] or 0) > 0)},
+            if row["channel_id"] == channel and ((row["storage_limit_fraction"] or 0) > 0 or (row["acquisition_saturation_fraction"] or 0) > 0)},
         brightnesses.measured_pixels(tables, channel) if metric == "integrated" and channel is not None else None)
     if judged is None:
         return source
