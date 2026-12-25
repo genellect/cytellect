@@ -168,7 +168,7 @@ class CloudFiles:
     def _row(self, table: Table, column: Column, item: str, wid: str, *info: Column) -> Row | None:
         with self._store.read() as conn:
             found = conn.execute(select(workspaces.c.lab_id, column, *info).join(workspaces, workspaces.c.id == table.c.workspace_id)
-                                 .where(table.c.id == item, table.c.workspace_id == wid)).first()
+                                 .where(table.c.id == item, table.c.workspace_id == wid)).one_or_none()
         return None if found is None else Row(wid, found[0], found[1] or {}, *found[2:])
 
     def _refuse(self, row: Row) -> None:

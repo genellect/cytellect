@@ -381,7 +381,8 @@ def test_the_pc_and_docker_versions_do_not_install_what_only_the_web_service_use
         lines = subprocess.run(command, cwd=root, capture_output=True, text=True, check=True).stdout.splitlines()
         return {line.split("==")[0] for line in lines if "==" in line}
 
-    assert exported("--extra", "cloud") - exported() == {"psycopg", "psycopg-binary", "boto3", "botocore", "jmespath", "s3transfer"}
+    assert exported("--extra", "cloud") - exported() == {
+        "psycopg", "psycopg-binary", "boto3", "botocore", "jmespath", "s3transfer", "urllib3"}
     stages = {stage.split("\n", 1)[0].split(" AS ")[-1]: stage for stage in
               (root / "infra/Dockerfile.python").read_text(encoding="utf-8").split("\nFROM ")}
     assert "uv sync --frozen --no-dev" in stages["base"]
