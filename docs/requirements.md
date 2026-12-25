@@ -36,7 +36,7 @@ Common metadata application must change only explicitly populated columns. Blank
 | Limit | Value | Reason | What the researcher does |
 |---|---|---|---|
 | Free disk for images | 2 GiB stay free | Two images being received (256 MiB each, and once more as arrays) and the four analyses that run at most at once (256 MiB each for the largest image) must not run out of disk | Frees disk space and adds the rest again. What was registered stays, and the images not added stay in the list of chosen files |
-| Free disk for an analysis, a comparison, a figure or an export | 256 MiB stay free | The database must be able to record what happened | Frees disk space and runs it again. The results saved before stay |
+| Free disk for an analysis, a comparison, a figure or an export | 256 MiB stay free | The database must be able to record what happened | Frees disk space and runs it again. The results saved before stay. Where another program has taken this part too, nothing can be saved until there is room; jobs that wait or were cut off then go on by themselves |
 | Size of one workspace | None. An operator can set one (`CYTELLECT_MAX_UPLOAD_BYTES`) | A shared server's disk is shared; the web edition counts by laboratory (W07-1) | Continues in a new workspace |
 | Channels of a field | 4 | What the screen overlays and the recipes name; to be lifted (F6, item 2) | Chooses the four stains used |
 | Side of an image | 4,096 px | Memory of one image in the detector and on the screen; to be raised (F5) | Saves the part to be analysed |
