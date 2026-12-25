@@ -911,6 +911,7 @@ class _Tiff(ImageFile):
         try:
             self._file = tifffile.TiffFile(self._stream)
             self.cut = self._ends_early()
+            self._leave_out()
             if self.cut and (needed := self._needed()) > self._size:
                 # A stack in one piece has one page for all of its planes, and the library drops it when the file is too short.
                 # So it is told the length that the record speaks of. Which planes are there is seen when they are read.
@@ -940,6 +941,15 @@ class _Tiff(ImageFile):
         self._file.close()
         self._stream.seek(0)
         self._file = tifffile.TiffFile(self._path if self.files else self._stream, **self._told)
+        self._leave_out()
+
+    def _leave_out(self) -> None:
+        """Takes away the page in which the file ends, when the list of its strips stood behind them. It has no pixels, and
+        for the library it does not go together with the others. (It does the same with a page whose tags are lost.)"""
+        pages = self._file.pages
+        if self.cut and len(pages) > 1 and not len(pages[len(pages) - 1].dataoffsets):
+            pages._offsets.pop()
+            pages._loaded.pop(len(pages), None)
 
     def _find_set(self, folder: Path) -> None:
         """Where the other files of its set lie. None is opened before this is known of all of them."""
@@ -1364,7 +1374,7 @@ class _Raster(ImageFile):
 
 
 class ReaderUnavailable(RuntimeError):
-    """The general reader cannot be started here: the product was installed without its Fiji."""
+    """The general reader cannot be started here: the product was installed without its Fiji, or with another one."""
 
 
 @dataclass
@@ -1402,6 +1412,7 @@ class _GeneralReader:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", cwd=self.scratch,
             # Without this Java opens no file with a Japanese name on a Linux that was set to no language, as in a container.
             env={**pinned_java_environment(dict(os.environ)), **({"LC_ALL": "C.UTF-8"} if sys.platform == "linux" else {})})
+        self._started = False
         self.held: list[int] = []  # the files that it has open, by their numbers; the one that was asked for last stands last
         self._answers: queue.Queue[str] = queue.Queue()
         threading.Thread(target=self._listen, daemon=True).start()
@@ -1422,7 +1433,8 @@ class _GeneralReader:
             assert self._process.stdin is not None
             self._process.stdin.write(json.dumps(request) + "\n")
             self._process.stdin.flush()
-            line = self._answers.get(timeout=ROOM.seconds)
+            self._started = self._started or bool(self._answers.get(timeout=ROOM.seconds))
+            line = self._answers.get(timeout=ROOM.seconds) if self._started else ""
         except queue.Empty:
             self.close()
             raise OutOfRoom("time") from None
@@ -1430,6 +1442,8 @@ class _GeneralReader:
             pass
         if not line:
             self.close()
+            if not self._started:  # that is no fault of the file
+                raise ReaderUnavailable("general_reader_does_not_start")
             raise ValueError("general_reader_ended")
         answer = json.loads(line)
         if "error" in answer:
@@ -1479,9 +1493,10 @@ class _General(ImageFile):
         self._path, self._folder, self._number = path, folder or path.parent, next(_NUMBERS)
         nikon, short = _nikon_parts(path), _ends_short(path)
         with path.open("rb") as stream:
-            # Of a file that ends early the reader takes the planes that are left for others than they are. Only in an OIR
-            # file each part says which plane it belongs to.
-            if short and not stream.read(16).startswith(b"OLYMPUSRAWFORMAT"):
+            # Of a file that ends early the reader takes the planes that are left for others than they are, unless each part
+            # says by itself which plane it is of, or the head how many there were to be.
+            head = stream.read(98)
+            if short and not head.startswith((b"OLYMPUSRAWFORMAT", b"ZISRAWFILE", COMPOUND)) and head[96:] not in DELTAVISION:
                 raise CutOff("ends_before_the_place_that_it_names")
         self._looped = not nikon or b"ImageMetadataLV!" in nikon
         with _TURN:
@@ -1582,6 +1597,7 @@ class _General(ImageFile):
 
 
 NIKON, COMPOUND, HDF5 = b"\xda\xce\xbe\x0a", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"\x89HDF\r\n\x1a\n"
+DELTAVISION = (b"\xa0\xc0", b"\xc0\xa0")  # behind the first 96 bytes
 
 
 def _ends_short(path: Path) -> bool:
@@ -1602,7 +1618,7 @@ def _ends_short(path: Path) -> bool:
             return number({0: 24, 1: 28}.get(head[8], 12) + 2 * wide, wide) > size
         if head.startswith(COMPOUND) and head[30] in (9, 12):
             return _last_sector(stream, head) >= size
-        if head[96:98] in (b"\xa0\xc0", b"\xc0\xa0"):  # DeltaVision: its head, the times of all planes, and then the planes
+        if head[96:98] in DELTAVISION:  # its head, what was set for each plane, and then the planes
             order = "<" if head[96] == 0xa0 else ">"
             width, height, planes, kind = np.frombuffer(head, f"{order}i4", 4)
             return 1024 + int(np.frombuffer(head, f"{order}i4", 1, 92)[0]) + math.prod(map(int, (width, height, planes))) * {0: 1, 2: 4, 3: 4, 4: 8}.get(int(kind), 2) > size
@@ -1634,15 +1650,16 @@ def _last_sector(stream: Any, head: bytes) -> int:
     """Where the last sector of an OLE file begins that is in use, by the tables that say what follows each of them."""
     free, sector = 0xFFFFFFFA, 1 << head[30]
     row = lambda number: np.frombuffer(stream.read(sector) if stream.seek((number + 1) * sector) else b"", "<u4")  # noqa: E731
-    tables, following, further = list(np.frombuffer(head, "<u4", 109, 76)), int.from_bytes(head[68:72], "little"), int.from_bytes(head[72:76], "little")
-    for _ in range(min(further, 1 << 16)):  # a long file has more tables than its head can name
-        if following >= free or not len(entries := row(following)):
-            break
-        tables, following = [*tables, *entries[:-1]], int(entries[-1])
-    tables = [int(one) for one in tables if one < free]
-    last = max(tables, default=0)
-    for place, table in reversed(list(enumerate(tables))):
-        if len(used := np.flatnonzero(row(table) != 0xFFFFFFFF)):
+    named, following, seen = [np.frombuffer(head, "<u4", 109, 76)], int.from_bytes(head[68:72], "little"), set[int]()
+    while following < free and following not in seen and len(entries := row(following)):  # a long file has more tables than its head can name
+        seen.add(following)
+        named, following = [*named, entries[:-1]], int(entries[-1])
+    tables = np.concatenate(named)
+    tables = tables[tables < free]
+    last = int(tables.max(initial=0))
+    for place in range(len(tables) - 1, max(-1, len(tables) - 100), -1):
+        entries = row(int(tables[place]))
+        if len(used := np.flatnonzero((entries != 0xFFFFFFFF) & (entries != 0))):  # nothing follows, or nobody has written it
             last = max(last, place * sector // 4 + int(used[-1]))
             break
     return (last + 1) * sector
@@ -1660,10 +1677,12 @@ def _nikon_parts(path: Path) -> dict[bytes, int]:
     with path.open("rb") as stream:
         if stream.read(4) != NIKON:
             return {}
-        stream.seek(max(0, path.stat().st_size - 40))
-        if not (end := stream.read(40)).startswith(b"ND2 CHUNK MAP SIGNATURE"):
+        stream.seek(max(0, path.stat().st_size - (1 << 20)))
+        end = stream.read()
+        end = end[max(0, end.rfind(b"ND2 CHUNK MAP SIGNATURE")):]
+        if not end.startswith(b"ND2 CHUNK MAP SIGNATURE") or end[40:].strip(b"\0"):  # some copies have zeros behind it
             return {}
-        stream.seek(int.from_bytes(end[32:], "little"))
+        stream.seek(int.from_bytes(end[32:40], "little"))
         listed = _nikon_part(stream)
     return {name: int.from_bytes(place, "little") for name, place in re.findall(rb"([^!]{3,60}!)(.{8}).{8}", listed, re.S) if not name.startswith(b"ND2 CHUNK")}
 
@@ -1671,7 +1690,7 @@ def _nikon_parts(path: Path) -> dict[bytes, int]:
 def _nikon_part(stream: Any) -> bytes:
     head = stream.read(16)
     stream.seek(int.from_bytes(head[4:8], "little"), 1)
-    return stream.read(int.from_bytes(head[8:], "little"))
+    return stream.read(min(int.from_bytes(head[8:], "little"), os.fstat(stream.fileno()).st_size))  # a damaged file may name any length
 
 
 def _nikon_settings(path: Path, name: str, part: bytes = b"ImageAttributes") -> list[int]:

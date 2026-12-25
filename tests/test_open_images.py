@@ -609,7 +609,8 @@ def test_a_real_file_that_was_cut_off_has_its_own_planes_or_none(general, tmp_pa
     for share in (.2, .5, .8, .95, .99):
         try:
             with open_images(cut(FORMATS / name, tmp_path / f"cut{Path(name).suffix}", share)) as file:
-                assert file.cut, share
+                # What it does not say it has to have: the last kilobytes of a Nikon file hold its list of contents once more.
+                assert file.cut or [every_plane(file, picture).tobytes() for picture in file.pictures] == [planes.tobytes() for _, planes in known.values()], share
                 for picture in file.pictures:
                     original, planes = known[picture.series, *picture.turn.values()]
                     for c, z, t in np.ndindex(*sizes(picture)[:3]):
@@ -667,11 +668,24 @@ def test_a_deltavision_file_that_was_cut_off(general, tmp_path):
     (tmp_path / "whole.dv").write_bytes(whole)
     with open_images(tmp_path / "whole.dv") as file:
         assert not file.cut and np.array_equal(every_plane(file, file.pictures[0])[:, :, 0], values[..., ::-1, :])
-    # Of the four planes that are left Bio-Formats made two colours at two heights.
+    # As also when a recording was stopped. Of the planes that are left Bio-Formats would make two colours at two heights.
     (tmp_path / "cut.dv").write_bytes(whole[:-2 * 24 * 32 * 2 - 9])
-    with pytest.raises(NoPicture) as said, open_images(tmp_path / "cut.dv"):
-        pass
-    assert said.value.why == "cut_off"
+    with open_images(tmp_path / "cut.dv") as file:
+        assert file.cut and sizes(file.pictures[0])[:3] == (2, 3, 1)
+        for number, (c, z) in enumerate(np.ndindex(2, 3)):
+            if number < 3:
+                assert np.array_equal(file.plane(file.pictures[0], c=c, z=z), values[c, z, ::-1])
+            else:
+                with pytest.raises(MissingPlane):
+                    file.plane(file.pictures[0], c=c, z=z)
+
+
+@needs_fiji
+def test_a_nikon_file_with_zeros_behind_its_end_is_whole(general, tmp_path):
+    """As from a tape, or a copy in blocks."""
+    (tmp_path / "a.nd2").write_bytes((FORMATS / "hippocampus.nd2").read_bytes() + bytes(5000))
+    with open_images(tmp_path / "a.nd2") as file, open_images(FORMATS / "hippocampus.nd2") as other:
+        assert not file.cut and np.array_equal(every_plane(file, file.pictures[0]), every_plane(other, other.pictures[0]))
 
 
 def test_a_tiff_whose_page_stands_before_its_lists(tmp_path):
@@ -695,6 +709,30 @@ def test_a_tiff_whose_page_stands_before_its_lists(tmp_path):
     with pytest.raises(NoPicture) as said, open_images(tmp_path / "lists.tif"):
         pass
     assert said.value.why == "cut_off"
+
+
+def test_a_stack_of_pages_with_their_lists_behind_them(tmp_path):
+    """As Bio-Formats and Fiji write them: the page in which the file ends has lost its strips, and the others are whole."""
+    values = numbers(5, 64, 48, kind=np.uint8, top=256)
+    path = tmp_path / "whole.tif"
+    strips, content, starts = 8, bytearray(b"II*\0" + struct.pack("<I", 8)), []
+    for number, plane in enumerate(values):
+        start = len(content)
+        starts.append(start)
+        first = start + 2 + 10 * 12 + 4
+        lists = first + plane.size
+        tags = [(256, 3, 1, 48), (257, 3, 1, 64), (258, 3, 1, 8), (259, 3, 1, 1), (262, 3, 1, 1), (273, 4, strips, lists), (277, 3, 1, 1), (278, 3, 1, 8),
+                (279, 4, strips, lists + 4 * strips), (296, 3, 1, 1)]
+        content += struct.pack("<H", len(tags)) + b"".join(struct.pack("<HHII", *tag) for tag in tags)
+        content += struct.pack("<I", lists + 8 * strips if number < len(values) - 1 else 0) + plane.tobytes()
+        content += struct.pack("<8I", *(first + 8 * 48 * strip for strip in range(strips))) + struct.pack("<8I", *[8 * 48] * strips)
+    path.write_bytes(content)
+    with open_images(path) as file:
+        assert not file.cut and np.array_equal(every_plane(file, file.pictures[0]).reshape(values.shape), values)
+    (tmp_path / "cut.tif").write_bytes(content[:starts[3] + 1000])
+    with open_images(tmp_path / "cut.tif") as file:
+        picture = file.pictures[0]
+        assert isinstance(file, reading._Tiff) and file.cut and picture.unnamed and np.array_equal(every_plane(file, picture).reshape(3, 64, 48), values[:3])
 
 
 def test_a_part_of_an_olympus_folder_that_is_not_there(tmp_path):
@@ -955,6 +993,25 @@ def test_a_record_in_a_file_of_its_own(general, tmp_path):
     assert said.value.why == "companions_missing" and said.value.absent == ("well0.ome.tiff", "well1.ome.tiff", "well2.ome.tiff")
 
 
+@needs_fiji
+def test_a_record_in_a_file_of_its_own_leads_to_no_other_folder(general, elsewhere):
+    """Neither from the record to the pixels, nor from the pixels to the record."""
+    folder, outside = elsewhere / "mine", elsewhere / "other"
+    space = 'xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06"'
+    text = '<TiffData IFD="0"><UUID FileName="{name}">urn:uuid:00000001-0000-0000-0000-000000000000</UUID></TiffData>'
+    for name in (str(outside / "secret.tif"), f"../{outside.name}/secret.tif"):
+        (folder / "plate.companion.ome").write_text(f'<?xml version="1.0"?><OME {space} UUID="urn:uuid:9">{pixels({}, text.format(name=name))}</OME>')
+        with pytest.raises(NoPicture) as said, open_images(folder / "plate.companion.ome"):
+            pass
+        assert said.value.why == "companions_missing" and said.value.absent == (name,)
+    (folder / "plate.companion.ome").unlink()
+    record = pixels({}, text.format(name="own.ome.tif")).replace("<Image", '<Image Name="elsewhere"', 1)
+    (outside / "plate.companion.ome").write_text(f'<?xml version="1.0"?><OME {space} UUID="urn:uuid:9">{record}</OME>')
+    named = f"../{outside.name}/plate.companion.ome"
+    with open_images(described(folder / "own.ome.tif", f'<BinaryOnly MetadataFile="{named}" UUID="urn:uuid:9"/>', numbers(1, 10, 12))) as file:
+        assert file.absent == (named,) and file.files == () and "elsewhere" not in [picture.name for picture in file.pictures]
+
+
 def test_one_position_of_a_set_keeps_its_names_and_its_size(tmp_path):
     """As from Micro-Manager: each file has the record of all positions, and only one of them was brought."""
     names = ["s_MMStack_Pos0.ome.tif", "s_MMStack_Pos1.ome.tif"]
@@ -1070,6 +1127,17 @@ def test_the_general_reader_follows_no_name_in_hdf5(general, elsewhere):
             pass
     with open_images(elsewhere / "mine/link.xml", elsewhere) as file:
         assert int(file.plane(file.pictures[0])[0, 0]) == 7
+
+
+@needs_fiji
+def test_an_hdf5_file_that_was_cut_off_says_so(general, tmp_path):
+    whole = zlib.decompress(base64.b85decode(HDF5["right"]))
+    (tmp_path / "set.h5").write_bytes(whole)
+    assert not reading._ends_short(tmp_path / "set.h5")
+    (tmp_path / "cut.h5").write_bytes(whole[:-1])
+    with pytest.raises(NoPicture) as said, open_images(tmp_path / "cut.h5"):
+        pass
+    assert said.value.why == "cut_off"
 
 
 @needs_fiji
@@ -1289,6 +1357,24 @@ def test_a_picture_that_no_reader_can_unpack_says_so():
     from liffile import LifFlimImage
     with pytest.raises(MissingPlane):
         reading._Lif._reader(object.__new__(LifFlimImage))({"H": 0})
+
+
+@needs_fiji
+def test_a_general_reader_that_does_not_start_says_nothing_of_the_file(general, tmp_path, monkeypatch):
+    """As with a Fiji that lacks a library, or that brings a Java which the program does not know."""
+    whole = nrrd(tmp_path / "a.nrrd", numbers(2, 20, 40))
+    assets = Path(__file__).parents[1] / "engines/fiji"
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets/images.lock.json").write_text((assets / "images.lock.json").read_text())
+    (tmp_path / "assets/CytellectImages.java").write_text((assets / "CytellectImages.java").read_text().replace("import loci.formats.*;", "import loci.formats.missing.*;"))
+    reading.close_general_reader()
+    with monkeypatch.context() as other:
+        other.setenv("CYTELLECT_ENGINE_ASSETS", str(tmp_path / "assets"))
+        with pytest.raises(NoPicture) as said, open_images(whole):
+            pass
+        assert said.value.why == "reader_missing" and "does_not_start" in said.value.tried["General"]
+    with open_images(whole) as file:
+        assert file.pictures
 
 
 @needs_fiji

@@ -16,7 +16,7 @@ import loci.formats.services.OMEXMLService;
 
 /**
  * Opens files with Bio-Formats and hands out their planes, for the formats that no other reader of the product knows
- * (open_images.py). One request a line on the input, one answer a line on the output, until the input closes.
+ * (open_images.py). After the first line, one request a line on the input, one answer a line on the output, until the input closes.
  * It only reads, and only in the folder that is given with a file (Fence): no script, no macro, no address on a network.
  */
 @SuppressWarnings("removal") // SecurityManager, see Fence
@@ -41,6 +41,7 @@ public class CytellectImages {
         System.setOut(System.err); // what a library prints is no answer
         DebugTools.setRootLevel("OFF");
         System.setSecurityManager(fence = new Fence());
+        answers.println("{}"); // it has started: whatever goes wrong from now on has to do with a file
         LinkedBlockingQueue<String> requests = new LinkedBlockingQueue<>();
         Thread reading = new Thread(() -> {
             while (true) answers.println(answer(requests));
@@ -97,6 +98,8 @@ public class CytellectImages {
                     loci.formats.in.CellH5Reader.class, loci.formats.in.TecanReader.class, loci.formats.in.TissueFAXSReader.class)) known.removeClass(one);
         ImageReader formats = new ImageReader(known);
         if (request.has("looped") && !request.get("looped").getAsBoolean()) withoutLoops(formats);
+        // Of a recording that was stopped early it would share out the planes that are there among fewer heights.
+        ((loci.formats.in.DeltavisionReader)formats.getReader(loci.formats.in.DeltavisionReader.class)).setTruncatedFileFlag(true);
         // A colour table that is only for the display is left alone; one that holds the colours themselves is applied.
         ChannelSeparator reader = new ChannelSeparator(new ChannelFiller(formats));
         Opened opened = new Opened(reader, formats, path, request.get("folder").getAsString());
