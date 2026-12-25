@@ -292,6 +292,7 @@ def advance_workspace_runs(store, settings):
                         step["field_id"],
                         parents,
                         step_assignments(run["assignments_snapshot"], step),
+                        settings.nuclear_scale,
                     )
                     existing = parents.get(step["target"])
                     def reusable_recipe(candidate):

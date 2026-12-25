@@ -140,8 +140,8 @@ const shownPath = (path:string) => path.replace(/^import-[0-9a-f-]+\/(?:image-[0
 const shownIssue = (issue:Grouping["issues"][number]):Grouping["issues"][number] => ({...issue,
   ..."path" in issue?{path:shownPath(issue.path)}:{},..."paths" in issue?{paths:issue.paths.map(shownPath)}:{},..."field" in issue?{field:shownPath(issue.field)}:{}});
 const fingerprint = (value:unknown):string => JSON.stringify(value,(_,item) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))) : item);
-// The API stores an absent nucleolar parent as null (RegionCompartmentRecipe); the client omits it.
-const comparableRecipe = (recipe:Recipe) => {const {nucleolar_revision_id,...rest}=recipe as Recipe&{nucleolar_revision_id?:string|null};return nucleolar_revision_id==null?rest:recipe;};
+// The API stores an absent nucleolar parent and an absent nucleus diameter as null; the client omits them.
+const comparableRecipe = (recipe:Recipe) => Object.fromEntries(Object.entries(recipe).filter(([key,value])=>value!==null||!["nucleolar_revision_id","nucleus_diameter_px"].includes(key)));
 export const sameRuntimeRecipe = (a:Recipe,b:Recipe) => fingerprint(comparableRecipe(a)) === fingerprint(comparableRecipe(b));
 
 /** Legacy marker records store an unused sigma; display the operation actually replayed. */
@@ -170,8 +170,8 @@ export function runtimeRecipe(target:ReviewTarget,channel:ChannelDefinition,sett
     const base=nuclearRecipe(channel,settings.nuclearMaxSide);
     const saved=targets.nuclei?.recipe;
     if(saved?.defining_channel_id===channel.token && saved.nuclear_role_source)base.nuclear_role_source=saved.nuclear_role_source;
-    // Saved automatically scaled nuclei keep their scale protocol (as run_recipes.py).
-    if(saved?.defining_channel_id===channel.token && saved.version==="1.7.0" && saved.detection_scale && base.detection_scale)base.detection_scale=saved.detection_scale;
+    // Saved automatically scaled nuclei keep their scale protocol and a given nucleus diameter (as run_recipes.py).
+    if(saved?.defining_channel_id===channel.token && saved.detection_scale && base.detection_scale)Object.assign(base,{version:saved.version,detection_scale:saved.detection_scale,...(saved.nucleus_diameter_px!=null?{nucleus_diameter_px:saved.nucleus_diameter_px}:{})});
     const recipe=withProcessingSettings(base,processing);
     const detector=recipe.detector?.engine === "fiji-stardist-2d" ? recipe.detector : {engine:"fiji-stardist-2d" as const,model:"Versatile (fluorescent nuclei)" as const,percentile_low:1,percentile_high:99.8};
     return {...recipe,detector:{...detector,probability:settings.nuclearProbability,nms:settings.nuclearNms}};

@@ -146,8 +146,8 @@ the pixel-centre transform and canonical restored-label hashes. Labels are resto
 with nearest-neighbour pixel-centre mapping before original-pixel measurement.
 Changing scale requires a new detector run and invalidates dependent compartments;
 it cannot reuse masks produced with another scale. Omitting scale in a 1.2.0 request retains the
-older capacity-based behavior; the workspace now omits it only through recipe
-1.7.0 below, which sizes the detection copy from the estimated nucleus diameter.
+older capacity-based behavior; without an explicit scale the workspace uses recipe
+1.9.0 below, which sizes the detection copy from the nuclei themselves.
 
 Scale is an experimental setting, not an accuracy guarantee or a universal default.
 The StarDist [FAQ](https://stardist.net/faq/#do-i-need-to-rescale-my-images-how-do-i-know-which-pixel-resolution-is-required)
@@ -156,8 +156,8 @@ Inspect boundaries on representative fields before applying a scale to a batch.
 
 ## Automatic nuclear detection scale (recipe 1.7.0, nuclear-size/1.0.0, 2026-10-07)
 
-Since 2026-11-21 new runs use nuclear-size/1.1.0 ([below](#automatic-nuclear-detection-scale-nuclear-size110-2026-11-21)); saved 1.0.0 records replay as described here.
-Without an explicit size, the workspace now requests nuclear recipe 1.7.0. Per
+Since 2026-12-25 new runs use [nuclear-size/1.2.0](#nuclei-at-the-size-at-which-they-explain-the-image-recipe-190-nuclear-size120-2026-12-25); saved 1.0.0 records replay as described here.
+Without an explicit size, the workspace requested nuclear recipe 1.7.0. Per
 field, the typical nucleus diameter is estimated from the defining (nuclear)
 channel's measurement plane:
 
@@ -190,7 +190,8 @@ capacity-only path does not.
 
 ## Automatic nuclear detection scale (nuclear-size/1.1.0, 2026-11-21)
 
-New workspace runs record `detection_scale: nuclear-size/1.1.0` in recipe 1.7.0. The estimate is that of
+From 2026-11-21 to 2026-12-24 new workspace runs recorded `detection_scale: nuclear-size/1.1.0` in recipe 1.7.0, and
+saved records replay with it. The estimate is that of
 1.0.0 with one added step: after the Gaussian smoothing, the large-scale background of the grid is
 subtracted (grey opening with a square whose side is a quarter of the grid's long side, rounded up to an odd
 number of grid pixels, `nearest` edges) before the Otsu threshold. The opening side is recorded with the
@@ -212,6 +213,66 @@ of one such field (`fixtures/public/nuclear-scale/`) and still requires the BBBC
 recipes replay with the 1.0.0 estimate, and re-running saved automatically scaled nuclei keeps their protocol
 (API and browser); masks are reused only under the same scale protocol. The public demo runtime asks for the
 protocols its recordings were made with until the demo is recorded again.
+
+## Nuclei at the size at which they explain the image (recipe 1.9.0, nuclear-size/1.2.0, 2026-12-25)
+
+1.0.0 and 1.1.0 trusted one estimate. Where nuclei touch (tissue, embryos, confluent cultures) that estimate is the size
+of the clump, and in an empty field that of the noise: a mouse embryo of about 1,700 nuclei, and an empty field, came
+back as one nucleus. New workspace runs use recipe 1.9.0 (`packages/analysis/src/cytellect_analysis/nuclear_detection.py`).
+The detector, its parameters and the restoration of the labels are those of recipe 1.7.0.
+
+**Estimate.** On a grid of at most 1,024 px (means of whole blocks, Gaussian sigma 1 grid px) the foreground is what lies
+above the Otsu threshold after the background subtraction of 1.1.0 and is brighter than the mean of its surroundings
+(a window of a tenth of the long side); holes are filled. A watershed on the smoothed distance map cuts it at its necks.
+The typical diameter is that of the part size that covers half of the foreground (parts of 9 grid px or more). When the
+estimate of 1.1.0 lies within a factor of 1.6 of it, the estimate of 1.1.0 is used, so that a field that 1.1.0 sized well
+gets the same detection copy, and the same nuclei, as before. Between 1.6 and 3 either can be right (nuclei that touch, or
+the texture within a nucleus): the detector looks at both sizes, and the better result goes on. Beyond 3 the estimate of
+1.1.0 is that of a clump or of the field, and is not used. The copy is sized as in 1.0.0: 40 px per nucleus, never
+enlarged.
+
+**Check.** The *explained share* says how much of the image's structure the nuclei found account for. The model of the
+image gives every nucleus its own mean and the rest the mean of its surroundings (Gaussian, sigma twice the typical
+diameter found, at most an eighth of the long side); the share is 1 − (squared differences from the model) ÷ (squared
+differences from the same background without nuclei), on the grid of the estimate. 1 is everything, 0 no more than an
+empty field. A detection is kept when its share is at least 0.5, the typical nucleus is not wider than a quarter of the
+long side, and it is not smaller than 0.6 of the diameter that was looked for.
+
+**Looking again.** Otherwise the detector runs again in the same engine, never more than three times in all:
+
+- too little is explained, or a typical nucleus spans a quarter of the field: on the finest copy and, when the better of
+  the two still explains less than half, on a copy with a third of its side (of the smallest one, when that size was tried
+  already);
+- smaller nuclei than expected: on a copy with a third of the side, where the texture of a nucleus disappears.
+
+Copies within a factor of 1.35 of each other count as the same size. The detection that explains the image best is kept.
+Among those that explain at least 95 % as much as the best one, those with at most 1.5 times the fewest nuclei remain
+(whole nuclei, not their pieces), and of these the copy on which a nucleus is nearest to 40 px. A detection whose typical
+nucleus is wider than a quarter of the field is left out when smaller nuclei explain at least 80 % as much. When no
+detection explains more than 2 %, the one with the fewest nuclei is kept: a field without nuclei has 0 nuclei, which is
+a result like any other.
+
+**Given diameter.** `nucleus_diameter_px` in the recipe (original pixels, 2–4,096) takes the place of the estimate and of
+the check: the copy follows it, a detection with nuclei smaller than 0.6 of it is followed by one on the coarser copy, and
+the detection nearest to the given diameter is kept. The API accepts it for a run; the screen does not offer it.
+
+**Record.** `detection_scale` in the provenance of a field holds both estimates (or that the diameter was given), the
+diameter used, and for every detection its size, the number of nuclei, their typical diameter and the explained share, and
+which one was kept. The exported Methods text states the diameter used and the number of detections for each field. The
+share is not shown and asks nothing of the researcher.
+
+**Earlier records.** 1.0.0 and 1.1.0 replay unchanged, and running saved nuclei again keeps their protocol and a given
+diameter (API and browser). Masks are reused only under the protocol they were made with. How the size of a detection
+copy was chosen belongs to the field: fields of 1.0.0, 1.1.0 and 1.2.0, with or without a given diameter, can be compared
+with each other when the detector's settings agree, and the Methods text names the protocol of every field.
+`CYTELLECT_NUCLEAR_SCALE=nuclear-size/1.1.0` in the environment of the server takes the earlier protocol back into use for
+new runs.
+
+Limits: where nuclei less than about 8 px wide lie close together, more than half of them can be missed (the copy is never
+enlarged); StarDist normalizes a whole field at once and misses dim nuclei beside bright ones at every size; in super-resolution
+images of a single nucleus it finds only parts at every size; and images that are not a nuclear stain (a colour merge, H&E)
+give no meaningful nuclei. The methods that were compared, the images and the results by kind:
+[validation](public-nuclear-size-validation.md).
 
 ## GFP-positive nuclei from negative controls (gfp-gate/2.0.0, 2026-10-06)
 

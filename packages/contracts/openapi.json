@@ -5421,7 +5421,7 @@
           "nuclear_role_source"
         ],
         "title": "AutoScaledNuclearRecipe",
-        "description": "Nuclei with a detection copy sized from the estimated nucleus diameter (nuclear-size/1.1.0; 1.0.0 replays)."
+        "description": "Nuclei with a detection copy sized from one estimate of the nucleus diameter (nuclear-size/1.0.0 and 1.1.0)."
       },
       "AutomaticBackgroundConstants": {
         "properties": {
@@ -14935,6 +14935,9 @@
                 "$ref": "#/components/schemas/AutoScaledNuclearRecipe"
               },
               {
+                "$ref": "#/components/schemas/SizedNuclearRecipe"
+              },
+              {
                 "$ref": "#/components/schemas/RegionSignalRecipe"
               },
               {
@@ -14955,7 +14958,8 @@
                 "1.4.0": "#/components/schemas/RegionCompartmentRecipe",
                 "1.5.0": "#/components/schemas/ScaledNuclearRecipe",
                 "1.7.0": "#/components/schemas/AutoScaledNuclearRecipe",
-                "1.8.0": "#/components/schemas/RegionCellposeRecipe"
+                "1.8.0": "#/components/schemas/RegionCellposeRecipe",
+                "1.9.0": "#/components/schemas/SizedNuclearRecipe"
               }
             }
           },
@@ -18058,6 +18062,9 @@
                 "$ref": "#/components/schemas/AutoScaledNuclearRecipe"
               },
               {
+                "$ref": "#/components/schemas/SizedNuclearRecipe"
+              },
+              {
                 "$ref": "#/components/schemas/RegionSignalRecipe"
               },
               {
@@ -18078,7 +18085,8 @@
                 "1.4.0": "#/components/schemas/RegionCompartmentRecipe",
                 "1.5.0": "#/components/schemas/ScaledNuclearRecipe",
                 "1.7.0": "#/components/schemas/AutoScaledNuclearRecipe",
-                "1.8.0": "#/components/schemas/RegionCellposeRecipe"
+                "1.8.0": "#/components/schemas/RegionCellposeRecipe",
+                "1.9.0": "#/components/schemas/SizedNuclearRecipe"
               }
             }
           },
@@ -18206,6 +18214,9 @@
                 "$ref": "#/components/schemas/AutoScaledNuclearRecipe"
               },
               {
+                "$ref": "#/components/schemas/SizedNuclearRecipe"
+              },
+              {
                 "$ref": "#/components/schemas/RegionSignalRecipe"
               },
               {
@@ -18226,7 +18237,8 @@
                 "1.4.0": "#/components/schemas/RegionCompartmentRecipe",
                 "1.5.0": "#/components/schemas/ScaledNuclearRecipe",
                 "1.7.0": "#/components/schemas/AutoScaledNuclearRecipe",
-                "1.8.0": "#/components/schemas/RegionCellposeRecipe"
+                "1.8.0": "#/components/schemas/RegionCellposeRecipe",
+                "1.9.0": "#/components/schemas/SizedNuclearRecipe"
               }
             }
           },
@@ -18355,6 +18367,9 @@
                 "$ref": "#/components/schemas/AutoScaledNuclearRecipe"
               },
               {
+                "$ref": "#/components/schemas/SizedNuclearRecipe"
+              },
+              {
                 "$ref": "#/components/schemas/RegionSignalRecipe"
               },
               {
@@ -18375,7 +18390,8 @@
                 "1.4.0": "#/components/schemas/RegionCompartmentRecipe",
                 "1.5.0": "#/components/schemas/ScaledNuclearRecipe",
                 "1.7.0": "#/components/schemas/AutoScaledNuclearRecipe",
-                "1.8.0": "#/components/schemas/RegionCellposeRecipe"
+                "1.8.0": "#/components/schemas/RegionCellposeRecipe",
+                "1.9.0": "#/components/schemas/SizedNuclearRecipe"
               }
             }
           },
@@ -18503,6 +18519,9 @@
                 "$ref": "#/components/schemas/AutoScaledNuclearRecipe"
               },
               {
+                "$ref": "#/components/schemas/SizedNuclearRecipe"
+              },
+              {
                 "$ref": "#/components/schemas/RegionSignalRecipe"
               },
               {
@@ -18523,7 +18542,8 @@
                 "1.4.0": "#/components/schemas/RegionCompartmentRecipe",
                 "1.5.0": "#/components/schemas/ScaledNuclearRecipe",
                 "1.7.0": "#/components/schemas/AutoScaledNuclearRecipe",
-                "1.8.0": "#/components/schemas/RegionCellposeRecipe"
+                "1.8.0": "#/components/schemas/RegionCellposeRecipe",
+                "1.9.0": "#/components/schemas/SizedNuclearRecipe"
               }
             }
           },
@@ -19921,6 +19941,88 @@
           "threshold_method"
         ],
         "title": "SignalDetectorSpec"
+      },
+      "SizedNuclearRecipe": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "const": "region-2d",
+            "title": "Id",
+            "default": "region-2d"
+          },
+          "version": {
+            "type": "string",
+            "const": "1.9.0",
+            "title": "Version",
+            "default": "1.9.0"
+          },
+          "region_set_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Region Set Id"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Label"
+          },
+          "source": {
+            "type": "string",
+            "const": "stardist_nuclear",
+            "title": "Source",
+            "default": "stardist_nuclear"
+          },
+          "defining_channel_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Defining Channel Id"
+          },
+          "nuclear_role_source": {
+            "type": "string",
+            "enum": [
+              "recorded_stain",
+              "user_selected_role"
+            ],
+            "title": "Nuclear Role Source"
+          },
+          "detection_scale": {
+            "type": "string",
+            "const": "nuclear-size/1.2.0",
+            "title": "Detection Scale",
+            "default": "nuclear-size/1.2.0"
+          },
+          "nucleus_diameter_px": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 4096.0,
+                "minimum": 2.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nucleus Diameter Px"
+          },
+          "detector": {
+            "$ref": "#/components/schemas/NuclearDetectorSpec"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "region_set_id",
+          "label",
+          "defining_channel_id",
+          "nuclear_role_source"
+        ],
+        "title": "SizedNuclearRecipe",
+        "description": "Nuclei detected at the size at which they explain the image, with up to three detections (nuclear-size/1.2.0).\n\nA given ``nucleus_diameter_px`` (original pixels) takes the place of the estimate from the image."
       },
       "StatisticsDraft": {
         "properties": {
