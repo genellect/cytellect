@@ -10967,6 +10967,14 @@
               }
             ]
           },
+          "nucleus_ledger": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Nucleus Ledger"
+          },
           "changes": {
             "items": {
               "$ref": "#/components/schemas/ComparedChange"
@@ -14395,6 +14403,13 @@
             "type": "string",
             "title": "Unit"
           },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conditions"
+          },
           "nuclei": {
             "type": "integer",
             "title": "Nuclei"
@@ -14438,6 +14453,7 @@
         "type": "object",
         "required": [
           "unit",
+          "conditions",
           "nuclei",
           "positive",
           "limit",
@@ -17885,6 +17901,13 @@
             "type": "string",
             "title": "Unit"
           },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conditions"
+          },
           "nuclei": {
             "type": "integer",
             "title": "Nuclei"
@@ -17936,6 +17959,7 @@
         "type": "object",
         "required": [
           "unit",
+          "conditions",
           "nuclei",
           "positive",
           "limit",

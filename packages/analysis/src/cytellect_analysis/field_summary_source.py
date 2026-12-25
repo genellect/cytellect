@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import math
+from collections import defaultdict
+from typing import Any
 
 from .descriptive import _metadata, prepare_region_observations
 from .descriptive_contracts import RegionSelection
@@ -41,51 +43,44 @@ def exploratory_positivity(selection) -> bool:
     return getattr(judged, "method", "negative_control") != "negative_control"
 
 
-def prepare_field_summary_observations(report, field_snapshot, selection, nuclear=None, *, with_gate_record=False):
-    selection = FieldSummarySelection.model_validate(selection)
-    if (report.get("recipe") or {}).get("source") not in NUCLEAR_SOURCES:
-        raise ValueError("field_summary_nuclear_source_required")
-    regions, fields, _, excluded = prepare_region_observations(report, field_snapshot, RegionSelection(
-        source="region", region_set_id=selection.region_set_id, channel_id=None, metric="area_px"))
-    gate_record = None
-    if selection.positivity is not None:
-        from .channel_gate_contracts import ChannelGateFilter
-        neutral = isinstance(selection.positivity, ChannelGateFilter)
-        selector = RegionSelection(source="region", region_set_id=selection.region_set_id, metric="area_px",
-                                   **{"channel_gate" if neutral else "gfp_gate": selection.positivity})
-        regions, gate_record = gate_source_observations(
-            report, report.get("recipe"), field_snapshot, selector, regions, excluded, nuclear=nuclear)
-        gate_record = {**gate_record, "purpose": "field_positivity"}
-    border = {}
-    for fid, table in report.get("field_tables", {}).items():
-        for row in table["rows"]:
-            border[fid, row["region_id"]] = bool(row.get("touches_border", False))
-    whole_field = {item["field_id"]: item["reason"] for item in report.get("exclusions", []) if item.get("region_id") is None}
-    controls = set() if gate_record is None else set(gate_record["control_field_ids"])
-    def positivity(row):
-        if "channel_positive" in row:
-            return row["channel_positive"]
-        return row.get("gfp_positive") if row.get("gfp_gate_reason") in (
-            "above_control_threshold", "within_control_range", "above_exploratory_threshold",
-            "at_or_below_exploratory_threshold") else None
+def _gated_positive(row) -> bool | None:
+    """What a recorded gate says about a nucleus; None where it could not be judged."""
+    if "channel_positive" in row:
+        return row["channel_positive"]
+    return row.get("gfp_positive") if row.get("gfp_gate_reason") in (
+        "above_control_threshold", "within_control_range", "above_exploratory_threshold",
+        "at_or_below_exploratory_threshold") else None
+
+
+def field_inputs(report, fields, regions, reasons, positive) -> list[FieldInput]:
+    """Every image with its nuclei. ``regions``: the observations of all nuclei. ``reasons``: the images of which nothing is
+    counted. ``positive``: whether an observation is a positive nucleus, or None."""
+    border = {(fid, row["region_id"]): bool(row.get("touches_border", False))
+              for fid, table in report.get("field_tables", {}).items() for row in table["rows"]}
+    held = defaultdict(list)
+    for row in regions:
+        held[row["field_id"]].append(row)
     inputs: list[FieldInput] = []
     for field in fields:
-        fid = field["field_id"]
-        rows = [row for row in regions if row["field_id"] == fid]
-        calibration = field["calibration"]
+        fid, calibration = field["field_id"], field["calibration"]
+        rows, shape = held[fid], tuple(field["image_info"]["shape"])
         size = (math.sqrt(calibration["pixel_size_x_um"] * calibration["pixel_size_y_um"])
                 if calibration is not None else None)
-        shape = tuple(field["image_info"]["shape"])
-        inputs.append({"field_id": fid, "status": "excluded" if fid in whole_field or fid in controls else "measured" if rows else "no_regions",
+        inputs.append({"field_id": fid, "status": "excluded" if fid in reasons else "measured" if rows else "no_regions",
                        "shape": (int(shape[0]), int(shape[1])), "pixel_size_um": size,
                        "regions": [{"region_id": row["region_id"], "touches_border": border[fid, row["region_id"]],
-                                    "positive": positivity(row)} for row in rows if not row["excluded"]],
+                                    "positive": positive(row)} for row in rows if not row["excluded"]],
                        "excluded_region_ids": [row["region_id"] for row in rows if row["excluded"]]})
+    return inputs
+
+
+def field_observations(field_snapshot, fields, inputs, selection, reasons) -> list[dict[str, Any]]:
+    """One observation for each image. What it is made of is also noted in ``fields``, the sources of the images."""
     observations = []
     for field, summary in zip(fields, field_summary_values(inputs, selection), strict=True):
         fid = field["field_id"]
         metadata = _metadata(field_snapshot[fid])
-        reason = whole_field.get(fid) or ("negative_control" if fid in controls else None)
+        reason = reasons.get(fid)
         field["field_summary"] = {"nucleus_count": summary["nucleus_count"], "border_count": summary["border_count"],
                                   "excluded_region_count": summary["excluded_region_count"],
                                   "field_area_mm2": summary["field_area_mm2"]}
@@ -104,6 +99,35 @@ def prepare_field_summary_observations(report, field_snapshot, selection, nuclea
             "value": summary["value"], "excluded": bool(reason), "exclusion_reason": reason,
             "gate_selected": True, "missing_reason": None if summary["value"] is not None or reason else summary["missing_reason"],
             **positive_counts})
+    return observations
+
+
+def nuclear_source(report) -> None:
+    """Refuses regions that are not nuclei."""
+    if (report.get("recipe") or {}).get("source") not in NUCLEAR_SOURCES:
+        raise ValueError("field_summary_nuclear_source_required")
+
+
+def prepare_field_summary_observations(report, field_snapshot, selection, nuclear=None, *, with_gate_record=False):
+    selection = FieldSummarySelection.model_validate(selection)
+    nuclear_source(report)
+    regions, fields, _, excluded = prepare_region_observations(report, field_snapshot, RegionSelection(
+        source="region", region_set_id=selection.region_set_id, channel_id=None, metric="area_px"))
+    gate_record = None
+    if selection.positivity is not None:
+        from .channel_gate_contracts import ChannelGateFilter
+        neutral = isinstance(selection.positivity, ChannelGateFilter)
+        selector = RegionSelection(source="region", region_set_id=selection.region_set_id, metric="area_px",
+                                   **{"channel_gate" if neutral else "gfp_gate": selection.positivity})
+        regions, gate_record = gate_source_observations(
+            report, report.get("recipe"), field_snapshot, selector, regions, excluded, nuclear=nuclear)
+        gate_record = {**gate_record, "purpose": "field_positivity"}
+    controls = [] if gate_record is None else gate_record["control_field_ids"]
+    # Images of which nothing is counted, with the reason.
+    reasons = dict.fromkeys(controls, "negative_control")
+    reasons.update({item["field_id"]: item["reason"] for item in report.get("exclusions", []) if item.get("region_id") is None})
+    inputs = field_inputs(report, fields, regions, reasons, _gated_positive)
+    observations = field_observations(field_snapshot, fields, inputs, selection, reasons)
     result = observations, fields, UNITS[selection.metric], excluded
     return (*result, gate_record) if with_gate_record else result
 

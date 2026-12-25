@@ -207,7 +207,7 @@ def decide_positive(values: Mapping[str, Mapping[str, Sequence[float] | Values]]
     zeros = {unit: min(dark, 0.0) if above_background else dark for unit, dark in darkest.items()}
     limits = {unit: _written(zeros[unit] + (limit - zeros[unit]) * 2 ** shift, zeros[unit]) for unit, (limit, _) in found.items()}
     axis, place = _axis(nuclei, [limit for limit, _ in found.values()])  # it stays where it is while the slider moves
-    units = [PositiveUnit(unit=unit, nuclei=own.size, positive=int((own > limits[unit]).sum()), limit=limits[unit], found=found[unit][0], zero=zeros[unit],
+    units = [PositiveUnit(unit=unit, conditions=list(held[unit]), nuclei=own.size, positive=int((own > limits[unit]).sum()), limit=limits[unit], found=found[unit][0], zero=zeros[unit],
                           found_from=found[unit][1], divided=seen[unit].limit is not None, counts=np.histogram(own, axis.edges)[0].tolist(),
                           limit_at=place(limits[unit])) for unit, own in nuclei.items()]
     return PositiveDecision(shift=shift, one_limit=together, units=units, axis=axis)

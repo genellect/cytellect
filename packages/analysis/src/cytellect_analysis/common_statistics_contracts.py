@@ -201,6 +201,9 @@ class RegionComparisonRequestV3(RegionModel):
             raise ValueError("region_comparison_condition_scope_mismatch")
         if any(not value.strip() or any(ord(char) < 32 for char in value) for value in self.conditions):
             raise ValueError("region_comparison_invalid_text")
+        if self.selection.metric.endswith("_corrected"):
+            # Whether the background is subtracted follows from all compared images (brightness.py), not from the request.
+            raise ValueError("comparison_brightness_named_by_its_measure")
         if self.plot.group_order and (set(self.plot.group_order) != groups or len(self.plot.group_order) != len(groups)):
             raise ValueError("group_order_must_match_groups")
         return self
@@ -262,8 +265,10 @@ class RegionComparisonResultV3(RegionComparisonResultV2):
     # How the brightness was compared; None for a measure that reads no stain. The ledger of the observations keeps the
     # measured value (``measured``) beside the compared one (``value``).
     brightness: BrightnessDecision | None = None
-    # The limits of the positive nuclei, when these follow from the brightness of all nuclei (positive-nuclei/1.0.0).
+    # The limits of the positive nuclei, when these follow from the brightness of all nuclei (positive-nuclei/1.0.0), and every
+    # nucleus with its measured and its compared brightness and on which side of its limit it lies.
     positive: PositiveDecision | None = None
+    nucleus_ledger: list[dict[str, Any]] = Field(default_factory=list)
     changes: list[ComparedChange]
     without_other_settings: WithoutOtherSettings | None = None
     p_value: PValueState

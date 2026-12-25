@@ -5,7 +5,13 @@ screen has it, also before it is saved, reads the saved measurements of the resu
 implementation calculate (region comparison 3.0.0): the values and the tests are the ones a saved comparison has. Nothing
 is stored and nothing is changed; a figure that is kept is made by the statistics job, from an immutable set of results.
 """
+import hashlib
+import json
+import threading
 import time
+from collections import OrderedDict
+from collections.abc import Callable
+from functools import cache
 from typing import Annotated, Any, Literal
 
 from cytellect_analysis.common_statistics_contracts import (
@@ -15,6 +21,7 @@ from cytellect_analysis.common_statistics_contracts import (
     RegionComparisonRequestV3,
     WithoutOtherSettings,
 )
+from cytellect_analysis.descriptive_contracts import positive_nuclei_of
 from cytellect_analysis.experiment_layout import (
     ComparedGroup,
     ExperimentLayout,
@@ -156,8 +163,9 @@ class LiveBrightness(RegionModel):
 
 class LivePositiveUnit(RegionModel):
     """The limit of one experiment (or animal), and the histogram of all its nuclei on the common axis."""
-    # As in ``LiveUnit.unit``.
+    # As in ``LiveUnit.unit``, with the groups that it holds: animals of two groups can have the same number.
     unit: str
+    conditions: list[str]
     nuclei: int
     positive: int
     limit: float
@@ -225,14 +233,22 @@ def _part(model: type[RegionModel], row: dict[str, Any]) -> dict[str, Any]:
     return {name: row.get(name) for name in model.model_fields}
 
 
-def _answer(value: dict[str, Any]) -> LiveComparison:
+def _positive(judged, nuclei, place: dict[str, int]) -> dict[str, Any]:
+    """The limits and their histograms, and every nucleus. ``place``: that of every image in the answer."""
+    images = [place[fid] for fid in nuclei.images]
+    decision = judged.decision.model_dump(mode="json")
+    return {"shift": decision["shift"], "axis": decision["axis"], "units": [_part(LivePositiveUnit, row) for row in decision["units"]],
+            "nuclei": {"image": [images[index] for index in nuclei.image.tolist()], "region": nuclei.region.tolist(), "positive": judged.positive.tolist()}}
+
+
+def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
     images = sorted({row["field_id"] for row in value["plot_data"]})
     place = {fid: index for index, fid in enumerate(images)}
     unit = {(row["condition"], row["experimental_unit"]): index for index, row in enumerate(value["unit_summary"])}
     rows = [row for row in value["plot_data"] if (row["condition"], row["experimental_unit"]) in unit]
     return LiveComparison.model_validate({
         "spec": value["spec"], "measured_in": value["unit"], "images": images,
-        "units": [{**_part(LiveUnit, row), "unit": row["experimental_unit"], "other_settings": row.get("other_settings", False)} for row in value["unit_summary"]],
+        "units": [{**_part(LiveUnit, row), "unit": row["experimental_unit"]} for row in value["unit_summary"]],
         "points": {"unit": [unit[row["condition"], row["experimental_unit"]] for row in rows], "image": [place[row["field_id"]] for row in rows],
                    "region": [row["region_id"] for row in rows], "value": [row["value"] for row in rows]},
         "means": [_part(LiveMean, row) for row in value["means"]], "counts": [_part(LiveCount, row) for row in value["counts"]],
@@ -241,21 +257,48 @@ def _answer(value: dict[str, Any]) -> LiveComparison:
         "omnibus": _part(LiveOmnibus, value["omnibus"]) if value["omnibus"] else None,
         "left_out": [_part(LiveLeftOut, row) for row in value["method_settings"]["left_out"]],
         **{name: value["selection"].get(name, 0) for name in ("saturated_observations", "saturated_fields")},
-        "p_value": value["p_value"], "notes": value["notes"], "brightness": None, "without_other_settings": value["without_other_settings"], "positive": None})
+        "p_value": value["p_value"], "notes": value["notes"], "without_other_settings": value["without_other_settings"],
+        "brightness": _part(LiveBrightness, value["brightness"]) if value["brightness"] else None,
+        "positive": None if judged is None else _positive(judged, nuclei, place)})
 
 
 def supported(selection) -> bool:
-    """The measures that the saved tables hold. The others need the outlines as well and are left to the statistics job."""
+    """The measures that the saved tables hold. The others need the outlines as well and are left to the statistics job.
+    Whether a background is subtracted is not asked for: it follows from the images (brightness.py)."""
     if selection.source == "field-summary":
-        return selection.positivity is None
-    return selection.source == "region" and gate_of(selection) is None and not is_feature(selection.metric)
+        return selection.positivity is None or positive_nuclei_of(selection) is not None
+    return (selection.source == "region" and gate_of(selection) is None and not is_feature(selection.metric)
+            and not selection.metric.endswith("_corrected"))
+
+
+class Kept:
+    """The last sources whose nuclei were judged. While somebody moves the limit between positive and negative nuclei the same
+    tables are asked for again and again, and reading them takes a hundred times as long as judging their nuclei."""
+    MOST = 4
+
+    def __init__(self) -> None:
+        self._sources: OrderedDict[str, Any] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: str, read: Callable[[], Any]) -> Any:
+        with self._lock:
+            if key in self._sources:
+                self._sources.move_to_end(key)
+                return self._sources[key]
+        source = read()
+        with self._lock:
+            self._sources[key] = source
+            while len(self._sources) > self.MOST:
+                self._sources.popitem(last=False)
+        return source
 
 
 def register_live_comparison_routes(api, store, owner, workspace):
     Owner = Annotated[str, Depends(owner)]
+    kept = Kept()
 
-    def joined(wid: str, images: list[LiveImage], places: dict[str, dict]):
-        """The measured tables of the images as one source, with their place in the experiment and their current pixel size."""
+    def saved(wid: str, images: list[LiveImage]) -> tuple[dict[str, dict], dict[str, dict]]:
+        """The results that the images are shown with, and the images as they are registered now."""
         with store.read() as conn:
             wanted = {image.revision_id for image in images}
             results = {row["id"]: dict(row) for row in conn.execute(select(revisions).where(
@@ -264,6 +307,10 @@ def register_live_comparison_routes(api, store, owner, workspace):
                 fields.c.workspace_id == wid, fields.c.id.in_({image.field_id for image in images}))).mappings()}
         if wanted - set(results):
             raise HTTPException(404, "revision_not_found")
+        return results, registered
+
+    def joined(images: list[LiveImage], places: dict[str, dict], results: dict[str, dict], registered: dict[str, dict]):
+        """The measured tables of the images as one source, with their place in the experiment and their current pixel size."""
         reports: dict[str, dict] = {}
         found: dict[str, tuple[LiveImage, dict, dict]] = {}
         missing = []
@@ -283,15 +330,15 @@ def register_live_comparison_routes(api, store, owner, workspace):
                 missing.append(fid)
         if not found:
             raise HTTPException(409, "analysis_not_ready")
-        # Only values that were measured in one way are compared: with the background subtracted, or as they are.
-        ways = {fid: report.get("protocol_version", "1.0.0") for fid, (_, _, report) in found.items()}
-        protocol = max(sorted(set(ways.values())), key=list(ways.values()).count)
-        missing += [fid for fid, way in ways.items() if way != protocol]
-        _, first, report = found[next(fid for fid, way in ways.items() if way == protocol)]
-        recipe, policy = first["config"]["recipe"], report.get("measurement")
+        # Only values that were measured in one way are compared: what is known of the background depends on it.
+        ways = {fid: (report.get("protocol_version", "1.0.0"), (report.get("measurement") or {}).get("version", "")) for fid, (_, _, report) in found.items()}
+        usual = max(sorted(set(ways.values())), key=list(ways.values()).count)
+        missing += [fid for fid, way in ways.items() if way != usual]
+        _, first, report = found[next(fid for fid, way in ways.items() if way == usual)]
+        recipe, protocol, policy = first["config"]["recipe"], usual[0], report.get("measurement")
         tables, snapshot, exclusions = {}, {}, []
         for fid, (image, result, report) in found.items():
-            if ways[fid] != protocol:
+            if ways[fid] != usual:
                 continue
             table, current, original = report["field_tables"][fid], registered[fid]["image_info"], result["config"]["field_snapshot"][fid]
             tables[fid] = {**table, "analysis_revision_id": LIVE, "rows": [{**row, "analysis_revision_id": LIVE} for row in table["rows"]]}
@@ -307,7 +354,8 @@ def register_live_comparison_routes(api, store, owner, workspace):
 
     @api.post("/v1/workspaces/{wid}/live-comparison", response_model=LiveComparisonAnswer)
     def compare(wid: str, body: LiveComparisonRequest, who: Owner):
-        from cytellect_analysis.common_statistics import SAFE_ERROR_CODES, analyze_region_comparison
+        from cytellect_analysis.common_statistics import SAFE_ERROR_CODES, comparison_source
+        from cytellect_analysis.experiment_comparison_result import compare_source, judge_source
 
         workspace(wid, who)
         if not all(supported(measure.selection) for measure in body.measures):
@@ -319,17 +367,30 @@ def register_live_comparison_routes(api, store, owner, workspace):
         if not compared:
             places = {image.field_id: {**places.get(image.field_id, {}), "condition": UNGROUPED} for image in body.images}
             request = {**request, "conditions": [UNGROUPED], "contrasts": None}
-        report, config, missing = joined(wid, body.images, places)
+        results, registered = saved(wid, body.images)
+        tables = cache(lambda: joined(body.images, places, results, registered))
         answers: list[LiveComparison | str] = []
+        missing: list[str] | None = None
         for measure in body.measures:
             comparison = RegionComparisonRequestV3(mode="region-experimental-unit", version="3.0.0", selection=measure.selection,
                                                    method=measure.method, p_from=measure.p_from, **request)
+            def read(comparison=comparison):
+                report, config, missing = tables()
+                return comparison_source(report, config, comparison), missing
             try:
-                answers.append(_answer(analyze_region_comparison(report, config, comparison)))
+                if positive_nuclei_of(measure.selection) is not None:
+                    key = [wid, measure.selection.model_dump(mode="json", exclude={"positivity": {"shift"}}), comparison.conditions, places,
+                           [(image.field_id, image.revision_id, results[image.revision_id]["state"], registered.get(image.field_id, {}).get("image_info"))
+                            for image in body.images]]
+                    source, missing = kept.get(hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest(), read)
+                    judged = judge_source(source, comparison)
+                else:
+                    (source, missing), judged = read(), None
+                answers.append(_answer(compare_source(source, comparison, judged=judged, nuclei=False), judged, source.nuclei))
             except ValueError as error:
                 code = str(error)
                 if code not in SAFE_ERROR_CODES:
                     raise
                 answers.append(code)
         groups = [LiveGroup(**own.model_dump(), condition=body.experiment.name_of(own)) for own in compared]
-        return LiveComparisonAnswer(groups=groups, comparisons=answers, without_result=missing)
+        return LiveComparisonAnswer(groups=groups, comparisons=answers, without_result=tables()[2] if missing is None else missing)

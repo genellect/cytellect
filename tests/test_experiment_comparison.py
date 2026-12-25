@@ -23,12 +23,14 @@ from cytellect_analysis.common_statistics_figures import render_common_statistic
 from cytellect_analysis.common_unit_inference import friedman_common_blocks
 from cytellect_analysis.experiment_comparison import Unit, compare_units, unit_value
 from cytellect_analysis.figure_images import representative_fields
+from cytellect_analysis.unit_inference import holm
 from pydantic import ValidationError
 from scipy import stats
+from statsmodels.stats.multitest import multipletests
 from test_compartment_observations import compartment_fixture
 from test_region_comparison import comparison_fixture, comparison_request
 
-SELECTION = comparison_request().model_dump(mode="json")["selection"]
+SELECTION = comparison_request(metric="mean").model_dump(mode="json")["selection"]
 
 
 def table(rows, shared=False):
@@ -285,7 +287,7 @@ def test_two_experiments_say_what_is_missing_and_answer_when_asked():
     report, config, asked = measured({"DMSO": [1, 2], "drug": [4, 6]}, control="DMSO")
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"] == {"shown": False, "reason": "units_needed", "from_two": True}
-    assert result["notes"][0] == {"code": "units_needed", "conditions": ["DMSO", "drug"], "units": [], "needed": 1, "fields": None}
+    assert result["notes"][0] == {"code": "units_needed", "conditions": ["DMSO", "drug"], "units": [], "needed": 1, "fields": None, "limit_from": None}
     assert len(result["unit_summary"]) == 4 and result["comparisons"] == []
     now = analyze_region_comparison(report, config, {**asked, "p_from": 2})
     assert now["p_value"]["shown"] and now["comparisons"][0]["method"] == "paired t-test"
@@ -345,32 +347,38 @@ def test_an_experiment_without_any_cell_is_named():
     assert [(note["code"], note["units"], note["conditions"]) for note in result["notes"]] == [("units_without_value", ["drug3"], ["drug"])]
 
 
-def exposures(config, by_field):
+def gains(config, by_field):
+    """What the files record: a setting that nothing makes up for. Exposures: test_experiment_comparison_brightness.py."""
     for fid, field in config["field_snapshot"].items():
-        field["image_info"]["acquisition"] = {"version": "acquisition-record/1.0.0", "channels": {"actin": {"exposure_ms": by_field(fid)}}}
+        field["image_info"]["acquisition"] = {"version": "acquisition-record/1.0.0", "channels": {"actin": {"gain": by_field(fid)}}}
 
 
-def test_an_experiment_with_another_exposure_is_compared_within_itself():
+def test_an_experiment_with_other_settings_is_compared_within_itself():
     report, config, asked = measured({"DMSO": [1, 2, 3.5], "drug": [4, 5, 9]}, control="DMSO")
-    exposures(config, lambda fid: 200.0 if fid.endswith("1") else 100.0)
+    gains(config, lambda fid: 200.0 if fid.endswith("1") else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["shown"] and result["notes"] == []
 
 
 def test_groups_taken_differently_are_named_and_not_taken_out():
     report, config, asked = measured({"DMSO": [1, 2, 3.5], "drug": [4, 5, 9]}, control="DMSO")
-    exposures(config, lambda fid: 200.0 if fid == "drug1" else 100.0)
+    gains(config, lambda fid: 200.0 if fid == "drug1" else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["shown"] and [(note["code"], note["units"]) for note in result["notes"]] == [("settings_differ_in_units", ["p1"])]
     assert result["counts"][1]["experimental_units"] == 3
+    # Both values of the experiment are named, and what the change would be without it.
+    assert [row["experimental_unit"] for row in result["unit_summary"] if row["other_settings"]] == ["p1", "p1"]
+    assert result["without_other_settings"]["units"] == ["p1"] and result["changes"][0]["percent_change"] == pytest.approx(200)
+    assert result["without_other_settings"]["changes"][0]["percent_change"] == pytest.approx(100 * (13 / 4 - 1))
     # Without one experiment in which the groups were taken alike, the difference may be that of the settings.
-    exposures(config, lambda fid: 200.0 if fid.startswith("drug") else 100.0)
+    gains(config, lambda fid: 200.0 if fid.startswith("drug") else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["reason"] == "settings_differ" and result["comparisons"] == [] and len(result["unit_summary"]) == 6
+    assert result["without_other_settings"] is None and not any(row["other_settings"] for row in result["unit_summary"])
     assert result["changes"][0]["percent_change"] == pytest.approx(200)
     # What does not depend on brightness is compared all the same.
     size = analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
-    assert size["notes"] == [{"code": "no_variation", "conditions": [], "units": [], "needed": None, "fields": None}]
+    assert size["notes"] == [{"code": "no_variation", "conditions": [], "units": [], "needed": None, "fields": None, "limit_from": None}]
 
 
 def test_settings_are_judged_by_the_images_that_are_compared():
@@ -378,22 +386,26 @@ def test_settings_are_judged_by_the_images_that_are_compared():
     was used counts, not only that it occurs."""
     values = {"DMSO": [1, 2, 3.5, 2], "drug": [4, 5, 9, 7]}
     report, config, asked = measured(values, shared=False, control="DMSO")
-    exposures(config, lambda fid: 100.0 if fid.startswith("DMSO") or fid == "drug0" else 400.0)
+    gains(config, lambda fid: 100.0 if fid.startswith("DMSO") or fid == "drug0" else 400.0)
     assert analyze_region_comparison(report, config, asked)["p_value"]["reason"] == "settings_differ"
     # Half of the images alike: compared, and said.
-    exposures(config, lambda fid: 100.0 if fid.startswith("DMSO") or fid in ("drug0", "drug1") else 400.0)
+    gains(config, lambda fid: 100.0 if fid.startswith("DMSO") or fid in ("drug0", "drug1") else 400.0)
     result = analyze_region_comparison(report, config, asked)
-    assert result["p_value"]["shown"] and [(note["code"], note["conditions"]) for note in result["notes"]] == [("settings_differ_in_part", ["drug"])]
+    assert result["p_value"]["shown"] and [(note["code"], note["conditions"], note["units"]) for note in result["notes"]] == [
+        ("settings_differ_in_part", ["drug"], ["drug2", "drug3"])]
+    # Those that were taken in another way than most can be left out.
+    assert [row["experimental_unit"] for row in result["unit_summary"] if row["other_settings"]] == ["drug2", "drug3"]
+    assert result["without_other_settings"]["changes"][0]["mean_a"] == pytest.approx(4.5) and result["changes"][0]["mean_a"] == pytest.approx(6.25)
     # A group with one experiment, taken differently, says nothing about the others; it is drawn, so it is named.
     report, config, asked = measured({**values, "other": [3]}, shared=False, control="DMSO")
-    exposures(config, lambda fid: 400.0 if fid.startswith("other") else 100.0)
+    gains(config, lambda fid: 400.0 if fid.startswith("other") else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["shown"] and [(note["code"], note["conditions"]) for note in result["notes"]] == [("groups_not_tested", ["other"]), ("settings_differ", ["other"])]
 
 
 def test_only_the_difference_that_was_taken_differently_has_no_p_value():
     report, config, asked = measured({"DMSO": [1, 2, 3.5], "a": [4, 5, 9], "b": [2, 2, 4.5]}, shared=False, control="DMSO")
-    exposures(config, lambda fid: 400.0 if fid.startswith("a") else 100.0)
+    gains(config, lambda fid: 400.0 if fid.startswith("a") else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert result["acquisition"]["test_withheld"] == ["acquisition_settings_differ"]
     assert [(row["group_a"], row["group_b"]) for row in result["comparisons"]] == [("b", "DMSO")] and result["omnibus"] is None
@@ -403,11 +415,11 @@ def test_only_the_difference_that_was_taken_differently_has_no_p_value():
 
 def test_what_was_taken_differently_is_said_for_every_group():
     report, config, asked = measured({"DMSO": [1, 2, 3.5], "a": [4, 5, 9], "b": [2, 2, 4.5]}, control="DMSO")
-    exposures(config, lambda fid: 400.0 if fid.startswith("a") or fid == "b1" else 100.0)
+    gains(config, lambda fid: 400.0 if fid.startswith("a") or fid == "b1" else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert [(note["code"], note["conditions"], note["units"]) for note in result["notes"]] == [
         ("settings_differ", ["a"], []), ("settings_differ_in_units", ["b"], ["p1"])]
-    assert result["acquisition"]["units_with_other_settings"] == ["p0", "p1", "p2"] and [row["group_a"] for row in result["comparisons"]] == ["b"]
+    assert result["acquisition"]["units_with_other_settings"] == ["p1"] and [row["group_a"] for row in result["comparisons"]] == ["b"]
 
 
 def test_the_days_are_said_and_the_p_value_stays():
@@ -594,11 +606,11 @@ def p_values(result):
 
 @pytest.mark.parametrize("shared", [False, True])
 def test_a_group_taken_differently_is_in_no_test_and_changes_none(tmp_path, shared):
-    """Without this a difference in exposure alone gives a P value for all groups together, and its spread is taken for theirs."""
+    """Without this a difference in the settings alone gives a P value for all groups together, and its spread is taken for theirs."""
     values = {"DMSO": [10, 15, 20, 12], "a": [42, 63, 84, 51], "b": [12, 18, 23, 14]}
     for choice in ({"control": "DMSO"}, {"contrasts": [["b", "DMSO"]]}):
         report, config, asked = measured(values, shared=shared, **choice)
-        exposures(config, lambda fid: 400.0 if fid.startswith("a") else 100.0)
+        gains(config, lambda fid: 400.0 if fid.startswith("a") else 100.0)
         result = analyze_region_comparison(report, config, asked)
         alone = analyze_region_comparison(*measured({key: values[key] for key in ("DMSO", "b")}, shared=shared, control="DMSO"))
         assert result["omnibus"] is None and p_values(result) == p_values(alone) and result["spec"]["test"] == ("paired-t" if shared else "welch-t")
@@ -608,11 +620,11 @@ def test_a_group_taken_differently_is_in_no_test_and_changes_none(tmp_path, shar
 
 
 def test_two_sets_of_groups_are_compared_each_within_itself(tmp_path):
-    """Two cell lines taken with different exposures, each with its own control."""
+    """Two cell lines taken with different settings, each with its own control."""
     values = {"line1 control": [10, 15, 20], "line1 drug": [13, 19, 25], "line2 control": [40, 62, 81], "line2 drug": [52, 70, 97]}
     contrasts = [["line1 drug", "line1 control"], ["line2 drug", "line2 control"]]
     report, config, asked = named(values, contrasts=contrasts)
-    exposures(config, lambda fid: 400.0 if fid[:2] in ("g2", "g3") else 100.0)
+    gains(config, lambda fid: 400.0 if fid[:2] in ("g2", "g3") else 100.0)
     result = analyze_region_comparison(report, config, asked)
     for a, b in contrasts:
         alone = analyze_region_comparison(*named({key: values[key] for key in (b, a)}, control=b))
@@ -623,7 +635,7 @@ def test_two_sets_of_groups_are_compared_each_within_itself(tmp_path):
 
 def test_a_group_with_too_few_that_was_taken_differently_is_named(tmp_path):
     report, config, asked = measured({"DMSO": [10, 11, 9.5], "a": [12, 13, 11.5], "c": [40, 44]}, shared=False, control="DMSO")
-    exposures(config, lambda fid: 400.0 if fid.startswith("c") else 100.0)
+    gains(config, lambda fid: 400.0 if fid.startswith("c") else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert [(note["code"], note["conditions"]) for note in result["notes"]] == [("groups_not_tested", ["c"]), ("settings_differ", ["c"])]
     # One more experiment of it would not give a P value, and asking from two gives none.
@@ -645,7 +657,7 @@ def test_what_is_saved_has_the_order_of_the_request():
     """The order of a set of names changes from process to process, and an export compares every byte."""
     names = [f"drug {index}" for index in range(9)]
     report, config, asked = named({"DMSO": [10, 11, 9.5], **{name: [40, 41 + index, 39] for index, name in enumerate(names)}}, shared=False, control="DMSO")
-    exposures(config, lambda fid: 100.0 if fid.startswith("g0") else 400.0)
+    gains(config, lambda fid: 100.0 if fid.startswith("g0") else 400.0)
     result = analyze_region_comparison(report, config, asked)
     assert [row["group_a"] for row in result["method_settings"]["withheld"]] == names == result["notes"][0]["conditions"]
 
@@ -654,7 +666,7 @@ def test_what_is_saved_has_the_order_of_the_request():
 def test_a_difference_without_a_p_value_is_the_one_that_a_test_would_compare(tmp_path, values, exposed):
     """The bright day has no drug: the plain means fall, although the drug is higher on every day that has it."""
     report, config, asked = measured(values, control="DMSO")
-    exposures(config, lambda fid: 400.0 if exposed and fid.startswith("drug") else 100.0)
+    gains(config, lambda fid: 400.0 if exposed and fid.startswith("drug") else 100.0)
     result = analyze_region_comparison(report, config, asked)
     count = len(values["drug"])
     change, expected = result["changes"][0], 100 * (sum(values["drug"]) / sum(values["DMSO"][:count]) - 1)
@@ -684,21 +696,21 @@ def test_experiments_without_a_partner_never_stop_the_calculation(tmp_path, cont
     report, config, asked = measured({"DMSO": [10, 14, 18, 22, 11], "drug": [15, 20, 25, 30, 19]}, contrasts=contrasts)
     for fid in ("DMSO4", "drug4"):
         config["field_snapshot"][fid]["metadata"]["pair"] = None
-    exposures(config, lambda fid: 400.0 if fid.startswith("drug") else 100.0)
+    gains(config, lambda fid: 400.0 if fid.startswith("drug") else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["reason"] == ("settings_differ" if contrasts else "none_chosen") and [run["pair"] for run in result["estimates"]["runs"]] == ["p0", "p1", "p2", "p3"]
     pictured(result, tmp_path)
 
 
 def test_half_alike_is_half_for_every_number_of_images():
-    """Two of four experiments at the other exposure are compared, whether an experiment has one image or seven."""
+    """Two of four experiments with the other setting are compared, whether an experiment has one image or seven."""
     for images in (1, 3, 5, 7):
         report, config, asked = measured({"DMSO": [10 + index // images for index in range(4 * images)], "drug": [15 + 2 * (index // images) for index in range(4 * images)]},
                                          shared=False, control="DMSO")
         for fid, field in config["field_snapshot"].items():
             group = field["metadata"]["condition"]
             field["metadata"]["experimental_unit"] = f"{group} {int(fid.removeprefix(group)) // images}"
-        exposures(config, lambda fid, images=images: 400.0 if fid.startswith("drug") and int(fid.removeprefix("drug")) // images > 1 else 100.0)
+        gains(config, lambda fid, images=images: 400.0 if fid.startswith("drug") and int(fid.removeprefix("drug")) // images > 1 else 100.0)
         result = analyze_region_comparison(report, config, asked)
         assert result["p_value"]["shown"] and [note["code"] for note in result["notes"]] == ["settings_differ_in_part"], images
 
@@ -857,6 +869,14 @@ def test_an_experiment_holds_several_groups_when_any_of_its_images_says_so():
     assert found[0]["spec"]["test"] == found[1]["spec"]["test"] == "paired-t" and p_values(found[0]) == p_values(found[1])
 
 
+def test_the_adjustment_of_holm_is_that_of_statsmodels_to_the_last_bit():
+    rng = np.random.default_rng(1)
+    for count in (1, 2, 3, 7, 40):
+        for values in (rng.random(count) ** 4, np.round(rng.random(count), 1)):  # also equal ones
+            assert holm(values).tolist() == multipletests(values, method="holm")[1].tolist()
+    assert holm([]).tolist() == []
+
+
 def test_equal_changes_written_as_decimals_are_equal():
     for rows in ({"a": [.1, .2, .3], "b": [.2, .3, .4]}, {"a": [1000.1, 1000.2, 1000.3], "b": [1000.2, 1000.3, 1000.4], "c": [1000.7, 1000.8, 1000.9]}):
         found = compare(rows, True, "a")
@@ -866,7 +886,7 @@ def test_equal_changes_written_as_decimals_are_equal():
 
 def test_a_group_whose_files_record_nothing_is_named_beside_others(tmp_path):
     report, config, asked = measured({"DMSO": [10, 11, 9.5], "drug": [14, 15, 13.5]}, shared=False, control="DMSO")
-    exposures(config, lambda fid: 100.0)
+    gains(config, lambda fid: 100.0)
     for fid in ("drug0", "drug1", "drug2"):
         del config["field_snapshot"][fid]["image_info"]["acquisition"]
     result = analyze_region_comparison(report, config, asked)

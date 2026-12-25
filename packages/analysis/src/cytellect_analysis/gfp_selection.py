@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from .acquisition_record import acquisition_dates
-from .descriptive_contracts import GFP_FILTER, ExploratoryGfpGateFilter
+from .descriptive_contracts import GFP_FILTER, ExploratoryGfpGateFilter, positive_nuclei_of
 from .gfp_gate import (
     MINIMUM_CONTROL_NUCLEI,
     PROTOCOL,
@@ -51,7 +51,9 @@ NUCLEAR_SOURCES = ("stardist_nuclear",)
 
 
 def gate_of(selection):
-    return getattr(selection, "gfp_gate", None) or getattr(selection, "channel_gate", None) or getattr(selection, "positivity", None)
+    """The recorded gate that chooses or judges nuclei. Limits that a comparison finds by itself are none (``positive_nuclei_of``)."""
+    gate = getattr(selection, "gfp_gate", None) or getattr(selection, "channel_gate", None) or getattr(selection, "positivity", None)
+    return None if positive_nuclei_of(selection) is not None else gate
 
 
 def gate_record_key(record):

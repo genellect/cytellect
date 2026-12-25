@@ -1,13 +1,18 @@
 """The comparison answered at once: the same numbers as a saved one, with nothing stored and no job."""
 import pytest
+from cytellect_analysis.region_exports import replay_region_bundle
+from cytellect_api import live_comparison
 from cytellect_api.db import fields, jobs, revisions
+from cytellect_api.storage import read_json
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
 from test_region_comparison_api import comparison_request, reviewed_units
 
-SELECTION = comparison_request()["selection"]
+SELECTION = {**comparison_request()["selection"], "metric": "mean"}
+POSITIVE = {"source": "field-summary", "region_set_id": "objects", "metric": "positive_count",
+            "positivity": {"gate_protocol": "positive-nuclei/1.0.0", "channel_id": "marker", "shift": 0}}
 
 
 @pytest.fixture(scope="module")
@@ -91,15 +96,59 @@ def measured_anew(experiment, fids, mode, version):
     return response.json()["revision_id"]
 
 
-def test_values_that_were_measured_as_they_are_or_above_an_automatic_background(experiment):
+def test_the_brightness_is_above_the_background_where_every_image_has_one(experiment):
     fids = experiment[-1]
+    outlined = live(experiment)["comparisons"][0]
+    assert outlined["brightness"] == {"basis": "above_background", "without_background": [], "exposure_ms": None}
+    assert [row["value"] for row in outlined["units"]] == [2, 4, 5, 7] and not any(row["other_settings"] for row in outlined["units"])
     raw = measured_anew(experiment, fids, "raw_intensity", "1.1.0")
-    mean = measure(selection={**SELECTION, "metric": "mean"})
-    answer = live(experiment, mean, results=images(raw, fids))
+    answer = live(experiment, results=images(raw, fids))
     assert [row["value"] for row in answer["comparisons"][0]["units"]] == [12, 14, 15, 17] and answer["without_result"] == []
+    assert answer["comparisons"][0]["brightness"] == {"basis": "as_recorded", "without_background": sorted(fids), "exposure_ms": None}
     # One image measured in another way than the others is named, not mixed with them.
-    mixed = live(experiment, mean, results=[*images(raw, fids)[:3], *images(experiment[4], fids)[3:]])
+    mixed = live(experiment, results=[*images(raw, fids)[:3], *images(experiment[4], fids)[3:]])
     assert mixed["without_result"] == [fids[3]] and len(mixed["comparisons"][0]["units"]) == 3
+    # Whether the background is subtracted is not asked for.
+    assert live(experiment, measure(selection={**SELECTION, "metric": "mean_corrected"}), status=422)["detail"] == "live_comparison_unsupported"
+
+
+def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_again(experiment, monkeypatch, tmp_path):
+    client, app, settings, wid, rid, fids = experiment
+    read = []
+    monkeypatch.setattr(live_comparison, "read_json", lambda path: read.append(path) or read_json(path))
+    positive = measure(selection=POSITIVE)
+    found = live(experiment, positive)["comparisons"][0]
+    decided = found["positive"]
+    assert len(read) == 1 and found["brightness"]["basis"] == "above_background" and decided["shift"] == 0
+    # Four cultures with one nucleus each: none of them divides, and the brightest is no brighter than the limit.
+    assert [(own["unit"], own["conditions"], own["nuclei"], own["divided"], sum(own["counts"])) for own in decided["units"]] == [
+        (f"culture {number}", [group], 1, False, 1) for number, group in zip("1234", "AABB", strict=True)]
+    assert len(decided["axis"]["edges"]) == len(decided["units"][0]["counts"]) + 1 and [note["code"] for note in found["notes"]] == ["no_variation", "one_population"]
+    lower = {**POSITIVE, "positivity": {**POSITIVE["positivity"], "shift": -2}}
+    moved = live(experiment, measure(selection=lower))["comparisons"][0]
+    assert len(read) == 1 and moved["positive"]["axis"] == decided["axis"]
+    assert all(after["limit"] == pytest.approx(before["limit"] / 4) for before, after in zip(decided["units"], moved["positive"]["units"], strict=True))
+    nuclei, limits = moved["positive"]["nuclei"], {own["unit"]: own["limit"] for own in moved["positive"]["units"]}
+    brightness = dict(zip(fids, (2, 4, 5, 7), strict=True))
+    place = {fid: f"culture {number}" for fid, number in zip(fids, "1234", strict=True)}
+    assert nuclei["region"] == [1] * 4 and nuclei["positive"] == [brightness[moved["images"][index]] > limits[place[moved["images"][index]]] for index in nuclei["image"]]
+    assert any(nuclei["positive"]) and [row["value"] for row in moved["units"]] == [
+        sum(positive for index, positive in zip(nuclei["image"], nuclei["positive"], strict=True) if place[moved["images"][index]] == row["unit"]) for row in moved["units"]]
+    # The figure that is kept has the same limits, and lists the nuclei.
+    job = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS, json=moved["spec"]).json()["job_id"]
+    process_one(app.state.store, settings)
+    saved = client.get(f"/v1/jobs/{job}/common-statistics").json()
+    same(moved, saved)
+    assert [own["limit"] for own in saved["positive"]["units"]] == [own["limit"] for own in moved["positive"]["units"]] and len(saved["nucleus_ledger"]) == 4
+    # With the analysis it is written into the ZIP, from which both are calculated again.
+    exported = client.post(f"/v1/revisions/{rid}/export?include_raw=true", headers=HEADERS).json()["job_id"]
+    process_one(app.state.store, settings)
+    bundle = app.state.store.safe_path(app.state.store.one(jobs, id=exported)["result_dir"], "bundle")
+    again = replay_region_bundle(bundle, bundle / "raw", tmp_path / "again")
+    assert again["matched_saved_measurements"] and again["matched_saved_comparisons"] and len(list(bundle.glob("statistics/*/positive-nuclei.csv"))) == 1
+    # Another experiment, or other results, are read; what was read before is not held for ever.
+    live(experiment, positive, design=layout(fids, units="1212"))
+    assert len(read) == 2
 
 
 def test_an_animal_matches_groups_only_when_it_holds_both(experiment):

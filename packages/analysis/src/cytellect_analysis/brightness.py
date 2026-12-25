@@ -19,6 +19,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, FiniteFloat
 
 from .acquisition_record import SETTING_TOLERANCE, _groups, record_of
+from .import_words import for_a_screen
 from .regions import Id, RegionModel
 
 VERSION: Literal["brightness/1.0.0"] = "brightness/1.0.0"
@@ -127,7 +128,8 @@ def settings_of(image_info: Mapping[str, Any], channel_id: str, storage: str | N
     return ImageSettings.model_validate({
         **{name: channel.get(name) for name in ("exposure_ms", "gain", "binning", "detector", "light_power", "pinhole_um", "scanned")},
         **{name: record.get(name) for name in ("objective_na", "objective_magnification")},
-        "storage": storage, "planes": planes, "step_um": heights.get("step_um") if planes > 1 else None, "exported": reading.get("exported") is not None})
+        "storage": storage, "planes": planes, "step_um": heights.get("step_um") if planes > 1 else None,
+        "exported": image_info.get("input_mode") == "display-rgb" or for_a_screen(reading)})
 
 
 def brightness(measured: float, of: ImageBrightness, pixels: float = 1.0) -> float:

@@ -30,6 +30,8 @@ class PositiveNucleiFilter(StrictModel):
 class PositiveUnit(RegionModel):
     """The limit of one experiment or animal, and its histogram on the axis that all of them share."""
     unit: str
+    # The groups whose nuclei it holds. Animals of two groups can have the same number.
+    conditions: list[str]
     nuclei: int
     positive: int
     # A nucleus is positive when it is brighter than ``limit`` = zero + (found - zero) * 2^shift.

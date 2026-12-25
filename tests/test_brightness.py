@@ -135,7 +135,12 @@ def test_settings_come_from_the_saved_record_and_from_how_the_image_was_read():
     assert settings_of(info, "c1", "uint16") == ImageSettings(exposure_ms=5.0, gain=0.0, binning="1x1", detector="ORCA-Fusion", objective_na=1.4,
                                                               objective_magnification=40.0, storage="uint16", planes=15, step_um=.5)
     assert settings_of({}, "c1") == ImageSettings()
-    assert settings_of({"reading": {"exported": "equal", "heights": {"count": 9, "mode": "plane", "first": 4, "last": 4, "step_um": 1.0}}}, "c1") == ImageSettings(exported=True)
+    assert settings_of({"reading": {"format": "CZI", "exported": "three", "heights": {"count": 9, "mode": "plane", "first": 4, "last": 4, "step_um": 1.0}}},
+                       "c1") == ImageSettings()
+    # A picture of red, green and blue that is no file of a microscope, every JPEG, and the pictures of the earlier importer.
+    for info in ({"reading": {"format": "TIFF", "exported": "equal"}}, {"reading": {"format": "JPEG", "exported": None}}, {"input_mode": "display-rgb"}):
+        assert settings_of(info, "c1") == ImageSettings(exported=True)
+    assert not settings_of({"reading": {"format": "TIFF", "exported": None}}, "c1").exported
 
 
 def test_the_answer_can_be_saved_and_read_again_and_invalid_images_are_refused():

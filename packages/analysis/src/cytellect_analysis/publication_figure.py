@@ -17,7 +17,7 @@ from matplotlib.lines import Line2D
 from matplotlib.text import Text
 from matplotlib.ticker import MaxNLocator
 
-from .experiment_comparison_text import over_units, words
+from .experiment_comparison_text import above_background, over_units, words
 from .figure_annotations import Annotations, association_label, comparison_annotations
 from .figure_forms import figure_forms
 from .figure_layout import beeswarm
@@ -85,7 +85,7 @@ def axis_title(source) -> tuple[str, str]:
     stain = stain_name(source)
     region = region_adjective(source)
     unit = source.get("unit") or ""
-    corrected = metric.endswith("_corrected")
+    corrected = metric.endswith("_corrected") or above_background(source)
     base = metric.removesuffix("_corrected")
     if base in INTENSITY:
         words = " ".join(part for part in (region, stain, INTENSITY[base]) if part)
@@ -599,8 +599,10 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
             colour = colours.get(unit["pair"], MUTED) if by_run else colours[group]
             marker = run_marker(index) if by_run else "o"
             pale = {"alpha": .35} if (group, unit["experimental_unit"]) in aside else {}
-            collection = ax.scatter([i + unit_offsets[j]], [unit["value"]], s=run_size, color=colour, marker=marker,
-                                    edgecolor=INK, linewidth=.5, zorder=5, **pale)
+            # Hollow: its images were taken with other settings (3.0.0).
+            face = {"facecolor": "white", "edgecolor": colour, "linewidth": 1.1} if unit.get("other_settings") else {
+                "color": colour, "edgecolor": INK, "linewidth": .5}
+            collection = ax.scatter([i + unit_offsets[j]], [unit["value"]], s=run_size, marker=marker, zorder=5, **face, **pale)
             bind_points(collection, [unit])
             drawn.glyphs.append({**unit, "display_x": float(i + unit_offsets[j]), "display_y": unit["value"]})
         if shown:

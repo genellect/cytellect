@@ -9,10 +9,13 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 
 from .experiment_comparison_text import (
+    above_background,
     acquisition_sentences,
+    brightness_sentences,
     headline,
     numbers,
     over_units,
+    positive_sentences,
     unit_value_words,
     words,
 )
@@ -211,7 +214,7 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     nouns = description.get("observations", "observations")
     paired = description.get("paired")
     unit_word = words(canonical)[1] if pooled else "runs" if paired else "experimental units"
-    lines = [_opening(title, str(canonical.get("metric", "")).endswith("_corrected"))]
+    lines = [_opening(title, str(canonical.get("metric", "")).endswith("_corrected") or above_background(canonical))]
     lines.extend(panels or [])
     # What the figure draws: the observations (unless a summary of dense data leaves them out), each run, and
     # the summary the chosen form adds.
@@ -244,7 +247,7 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     n = _counts(counts, order, nouns, unit_word)
     if n:
         lines.append(n)
-    lines.extend(_selection_sentence(canonical))
+    lines.extend([*_selection_sentence(canonical), *brightness_sentences(canonical, said=above_background(canonical)), *positive_sentences(canonical)])
     groups = drawn.summary
     if groups and any(g.get("ci_low") is not None for g in groups):
         lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}.")

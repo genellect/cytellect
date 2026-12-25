@@ -112,7 +112,7 @@ bundle `/3`, measurement Methods `1.3.0`. Corrected values are null with
 Policy `1.3.0/raw_intensity` (2026-12-25, Methods `1.5.0`) gives the same values and records beside them, for every channel,
 the [level of the background](#background-level-200-2026-12-25) or the reason why there is none. It is subtracted from no
 value of the table: whether a background is subtracted is decided for all images of a figure together
-([how brightness is decided](#how-brightness-is-decided-100-2026-12-25-no-comparison-uses-it-yet)). Every measured region and,
+([how brightness is decided](#how-brightness-is-decided-100-2026-12-25)). Every measured region and,
 for compartments and cells, every nucleus of the source revision is left out of the background. New analyses use 1.3.0. An
 analysis that holds raw values keeps their version for the images that are added to it (`region_enqueue.raw_version_of`), so
 that one figure never mixes them. Tables of 1.1.0 stay as they are and replay to the same bytes.
@@ -248,7 +248,7 @@ that all sums of an experiment have one:
 The sum was chosen because it changes least with how far a stack goes beyond the nucleus. In one public stack of HeLa cells
 with 14 planes, three planes at each end were left out: the mean projection of the same nuclei changed by a factor of 1.54 to
 1.65, the background-corrected sum by 8 to 14 %. Two sums can be compared where both stacks hold the whole nucleus and have
-the same step. S also holds the light from above and below the nucleus: for a ratio of two compartments, or where two stains
+the same step; a [comparison 3.0.0](#how-brightness-is-decided-100-2026-12-25) multiplies them by the step. S also holds the light from above and below the nucleus: for a ratio of two compartments, or where two stains
 overlap, one plane should be chosen. Then that plane is measured, and outlines are detected on it.
 
 **Planes without a record of what they are.** Up to four are taken as colours. Of more, the one in the middle (number n/2,
@@ -847,13 +847,13 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Nucleus table | `nucleus-table/1.1.0` | Read-only `GET /v1/revisions/{rid}/nucleus-table` and its CSV/JSON ZIP, shown beside the nuclei on screen (candidates or adopted) | 1.1.0 also gives the values of nucleoli not adopted yet, named as candidates; the values of adopted nucleoli, saved measurements, masks and results are unchanged |
 | Common-statistics comparison; association | 2.1.0; 1.2.0 | `acquisition_review.basis: "file-records"`, `design.runs`; no confirmations ([Acquisition records](#acquisition-records-100)) | 2.0.0, 1.0.0 and 1.1.0 requests and results unchanged and still accepted |
 | Common-statistics comparison | 3.0.0 | One value for each experiment or animal, the test from their shape ([Group comparison 3.0.0](#group-comparison-300-2026-12-25)); accepted by the endpoint, not yet used by the workspace | 1.0.0 and 2.x requests and results unchanged and still accepted |
-| Live comparison | `POST /v1/workspaces/{wid}/live-comparison` | Comparison 3.0.0 of an [experiment 2.0.0](#experiment-design-200-2026-12-25) as the screen has it, over the results it is given, answered in the same request; the same numbers as a saved comparison, without its ledgers. Nothing is stored. Measures that need the outlines (nuclear shape, nucleoli, nuclei chosen by a stain) are left to the statistics job (`live_comparison_unsupported`) | New route |
+| Live comparison | `POST /v1/workspaces/{wid}/live-comparison` | Comparison 3.0.0 of an [experiment 2.0.0](#experiment-design-200-2026-12-25) as the screen has it, over the results it is given, answered in the same request; the same numbers as a saved comparison, without its ledgers. Nothing is stored. While only the limit between positive and negative nuclei moves, nothing is read again (15,000 nuclei: 0.1 s). Measures that need the outlines (nuclear shape, nucleoli, nuclei chosen by a gate) are left to the statistics job (`live_comparison_unsupported`) | New route |
 | Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots |
 | Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
 | Raw measurement with the [background level](#background-level-200-2026-12-25) | Policy 1.3.0 (`raw_intensity`), protocol 3.0.0; `cytellect-background-level` 2.0.0 | New analyses: the values of policy 1.1.0 with the level of every colour beside them (`background_level.py`) | Policy 1.1.0 unchanged and still accepted; an analysis that began with it keeps it. Measurement protocol 4.0.0 and its background 1.0.0 unchanged |
-| [How brightness is decided](#how-brightness-is-decided-100-2026-12-25-no-comparison-uses-it-yet) | `brightness/1.0.0` | Decided by `brightness.py`; no comparison uses it yet | Comparison 3.0.0 unchanged |
-| [Positive nuclei](#positive-nuclei-100-2026-12-25-no-analysis-uses-it-yet) | `positive-nuclei/1.0.0` | Decided by `positive_nuclei.py`; a comparison 3.0.0 accepts it as a `positivity` (`gate_protocol`, `channel_id`, `shift`) and does not calculate it yet | GFP and channel gates unchanged; other requests refuse it (`positive_nuclei_comparison_3_required`) |
+| [How brightness is decided](#how-brightness-is-decided-100-2026-12-25) | `brightness/1.0.0` | Every brightness of a comparison 3.0.0, and the brightness by which it judges nuclei (`experiment_comparison_brightness.py`) | Comparisons 1.0.0 and 2.x and descriptions show the values that were measured |
+| [Positive nuclei](#positive-nuclei-100-2026-12-25) | `positive-nuclei/1.0.0` | A `positivity` of `positive_fraction` and `positive_count` (`gate_protocol`, `channel_id`, `shift`) in a comparison 3.0.0 and its live answer (`experiment_comparison_positive.py`) | GFP and channel gates unchanged; other requests refuse it (`positive_nuclei_comparison_3_required`) |
 | Region comparison 1.0.0, common statistics 2.0.0, statistics 1.2.3, figure policies | unchanged | Implemented | Replayed with their original definitions |
 
 ### Descriptive observation-source extension
@@ -1360,8 +1360,9 @@ and `estimates-runs.csv`, and stated in its Methods.
 Request and result 3.0.0 of the common-statistics comparison (owner decision 2026-12-25,
 [design](drafts/researcher-flow/plan.md) §4.2). The request says what is compared; nothing is attested and no test is
 chosen. Results of 1.0.0 and 2.x keep their definitions and values. Code: `experiment_comparison.py` (what is compared with
-what, and the arithmetic), `experiment_comparison_images.py` (how the images were taken), `experiment_comparison_result.py`
-(from saved measurements), `experiment_comparison_text.py` (words).
+what, and the arithmetic), `experiment_comparison_images.py` (how the images were taken),
+`experiment_comparison_brightness.py` and `experiment_comparison_positive.py` (the values of a stain),
+`experiment_comparison_result.py` (from saved measurements), `experiment_comparison_text.py` (words).
 
 **The unit** is the independent experiment or the animal of the [experiment](#experiment-design-200-2026-12-25) (`condition`,
 `experimental_unit`; `pair` names an experiment or animal that holds several groups, and all images of one group in it are one unit, also when only some
@@ -1420,7 +1421,7 @@ and the sentences are read from its answer; none of them works out again which v
 - `percent_change` is the difference in percent of `mean_b`, given for amounts when every value compared is above zero and
   `mean_b` is larger than the standard deviation of its group. A proportion changes in percentage points, and a difference of
   logarithms is said as a ratio. A brightness from which no background was subtracted holds the background in both means;
-  Methods say which one was measured. `changes` holds the wanted differences also where nothing is tested.
+  the axis, the legend and Methods say which one it is. `changes` holds the wanted differences also where nothing is tested.
 - A group with too few units is named (`groups_not_tested`, `units_needed`), and a difference without a P value has its reason
   in `method_settings.withheld` (taken differently) or `untested` (too few units hold both, or the values or their changes are
   all the same, also when decimals such as 0.1 are rounded). It never takes the P values of others with it. When nothing can be
@@ -1444,8 +1445,26 @@ difference of 2.5 times the spread within a day; the part of the studies that fi
 | 4 / 4 | 33% | 65% / 90% | 65% / 60% | 65% / 18% |
 | 3 / 4 | 40% | 40% / 81% | 40% / 47% | 40% / 14% |
 
-**How the images were taken.** What the files record is compared for every two groups: the exposure, gain, binning, detector
-and objective for a brightness or a positive nucleus; the size of a pixel for everything counted, measured in pixels or read
+**A brightness** is measured as it is and compared as [the next section](#how-brightness-is-decided-100-2026-12-25) decides for
+all compared images together: above the background of every image, or of none; divided by the exposure where only that differs;
+along Z as light per micrometre. The request names the measure (`mean`, `median`, `integrated`) and never the background
+(`*_corrected` is refused: `comparison_brightness_named_by_its_measure`). The background of an image is what its table
+records: the median of the place that the researcher outlined (protocol 1.0.0), the
+[level](#background-level-200-2026-12-25) (policy 1.3.0) or the automatic candidate (4.0.0). `brightness` of the result holds
+the decision with the background and the factor of every image, and `observation_ledger` the measured value (`measured`) beside
+the compared one (`value`); a value of an image that is not compared has none. The unit is `a.u.`, `a.u. × pixel` for a sum over
+a region, and `× µm` behind it for stacks above their background.
+
+**Positive nuclei** (`positive_fraction`, `positive_count` with `positivity: positive-nuclei/1.0.0`) are judged by the mean
+brightness inside the nucleus, as it is compared, with one limit for all groups of an experiment
+([rule](#positive-nuclei-100-2026-12-25)). `positive` of the result holds the limits, before and after the slider, and the
+histograms, `nucleus_ledger` (`positive-nuclei.csv`) every nucleus with its brightness. Nuclei that are excluded or have no
+value are not judged.
+
+**How the images were taken.** What the files record is compared for every two groups: for a brightness and for nuclei that
+are judged by it, the settings that the decision about the brightness leaves (`settings_left`: an exposure that was made up for
+is none of them); for the gates and the ratio of two compartments every recorded setting; the size of a pixel for everything
+counted, measured in pixels or read
 from the outline of a nucleolus; the area that an image shows for a count per image (within 5%). Within units the images of
 each unit that holds both groups are compared, as independent those of all units. Two groups are alike as far as the shares
 taken in each way overlap; every unit counts the same, and in it every image. The shares are fractions, so half is half for
@@ -1454,9 +1473,9 @@ every number of images.
 | The groups were taken | Result |
 |---|---|
 | alike in every unit, whatever differs from unit to unit | compared |
-| differently in some units (`settings_differ_in_units`, `pixel_sizes_differ_in_part`) or in part (`settings_differ_in_part`, `pixel_sizes_differ_in_part`), at least half alike | compared, and named |
+| differently in some units (`settings_differ_in_units`, `pixel_sizes_differ_in_part`) or in part (`settings_differ_in_part`, `pixel_sizes_differ_in_part`), at least half alike | compared, and named; values taken with other settings can be left out (below) |
 | mostly differently: less than half alike in every unit that holds both, or over all independent units (`settings_differ`, `pixel_sizes_differ`) | not compared: no P value, no part in the spread or the test of the others |
-| in files with different numbers of bits (brightness only, `storage_differs`) | not compared: the numbers of an 8-bit and a 16-bit file mean different things |
+| in files with different numbers of bits (brightness, and the gates; `storage_differs`) | not compared: the numbers of an 8-bit and a 16-bit file mean different things. Of a stack the type of its planes counts. For nuclei that are judged by their brightness it is one of the settings, because every experiment has its own limit |
 | on entirely different days (brightness only, `days_differ`) | compared, and named: the days are often those of different experiments, which the units already are |
 | without any record, beside groups that have one (`not_recorded`) | compared, and named |
 
@@ -1464,7 +1483,17 @@ A note names the groups (`conditions`) that differ from the control, or without 
 alike, and the units in which they do. `acquisition.differences` also has the groups that they differ from; the legend and
 Methods say both.
 
-Correction for background and exposure is not part of this version.
+**Values that were taken with other settings** are marked (`other_settings` in `unit_summary`; drawn hollow) and never left out
+by themselves. In an experiment that holds several groups these are the values of both groups that differ there; among animals
+that hold one group each, those with an image that was taken in another way than most (every animal counts the same).
+`without_other_settings` holds the wanted differences without them, calculated anew. Where two groups were mostly taken
+differently, nothing is marked: they are not compared at all.
+
+**About the images themselves** two lines are added. `exported_pictures` counts pictures that were made for looking at (red,
+green and blue in a format of pictures, any JPEG): their brightness may have been changed when they were written.
+`exposure_differs` names the experiments with another exposure than most; for positive nuclei it is not said, because every
+experiment has its own limit. The order of the lines is n, `one_population`, bits, settings and pixel sizes, exported
+pictures, exposure, days.
 
 **The threshold of a positive nucleus** can be set by the researcher, by the distribution of the images or by a control
 without the primary antibody. Versions 2.x test a positive number or proportion only with the last one. Version 3.0.0 tests
@@ -1493,7 +1522,7 @@ Holm-adjusted P value is below 0.05):
 The common spread has a price: when one group is spread much wider than the others, a difference that is not there is found
 in 6 to 9 of 100 studies instead of 5. `separate-variance` avoids this.
 
-### How brightness is decided 1.0.0 (2026-12-25; no comparison uses it yet)
+### How brightness is decided 1.0.0 (2026-12-25)
 
 `brightness/1.0.0` (`brightness.py`; [design](drafts/researcher-flow/plan.md) §4) decides for one colour, from the background
 found in every compared image and from the settings that the files record, how the measured values become comparable. It
@@ -1523,10 +1552,10 @@ A background taken from the other images of the experiment was tried by leaving 
 within about 4% of the brightest nuclei of their own level in S-BIAD1013 (three colours), S-BIAD1493 and Zenodo 14228726. In
 Zenodo 7950222, whose detector voltage and pinhole differ within the experiments, it is 19% for one colour.
 
-### Positive nuclei 1.0.0 (2026-12-25; no analysis uses it yet)
+### Positive nuclei 1.0.0 (2026-12-25)
 
 `positive-nuclei/1.0.0` (`positive_nuclei.py`; [design](drafts/researcher-flow/plan.md) §4) finds the limit between negative
-and positive nuclei from their brightness ([above](#how-brightness-is-decided-100-2026-12-25-no-comparison-uses-it-yet)), for
+and positive nuclei from their brightness ([above](#how-brightness-is-decided-100-2026-12-25)), for
 every experiment from all of its nuclei, those of all groups together. A nucleus is positive when it is brighter than the
 limit; equality is negative. The gates of earlier versions keep their meaning.
 

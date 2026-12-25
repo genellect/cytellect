@@ -3882,6 +3882,10 @@ export interface components {
             stratum?: components["schemas"]["StratumRecord"] | null;
             brightness?: components["schemas"]["BrightnessDecision"] | null;
             positive?: components["schemas"]["PositiveDecision"] | null;
+            /** Nucleus Ledger */
+            nucleus_ledger?: {
+                [key: string]: unknown;
+            }[];
             /** Changes */
             changes: components["schemas"]["ComparedChange"][];
             without_other_settings?: components["schemas"]["WithoutOtherSettings"] | null;
@@ -5092,6 +5096,8 @@ export interface components {
         LivePositiveUnit: {
             /** Unit */
             unit: string;
+            /** Conditions */
+            conditions: string[];
             /** Nuclei */
             nuclei: number;
             /** Positive */
@@ -6495,6 +6501,8 @@ export interface components {
         PositiveUnit: {
             /** Unit */
             unit: string;
+            /** Conditions */
+            conditions: string[];
             /** Nuclei */
             nuclei: number;
             /** Positive */

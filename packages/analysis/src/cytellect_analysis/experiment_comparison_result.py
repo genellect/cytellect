@@ -4,15 +4,23 @@ The groups and the independent experiments (or animals) are those the saved expe
 (``condition``, ``experimental_unit``; ``pair`` names an experiment or animal that holds several groups). What was done
 with every cell and image stays in the ledgers of the result; nothing is refused for its values, its settings or its
 number of experiments. What is compared with what is decided in experiment_comparison.py, and by how the images were taken
-in experiment_comparison_images.py; n, means, differences and notes are read from there. Definitions: docs/methods.md.
+in experiment_comparison_images.py; n, means, differences and notes are read from there. How a brightness is made comparable
+is in experiment_comparison_brightness.py, which nuclei are positive in experiment_comparison_positive.py. Definitions:
+docs/methods.md.
+
+``read_source`` reads and checks the saved tables, which is most of the work; ``compare_source`` compares what it returns, as
+often as somebody moves a limit or asks for another test.
 """
 from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
+from . import experiment_comparison_brightness as brightnesses
+from . import experiment_comparison_positive as positives
 from .acquisition_record import (
     acquisition_dates,
     compare_settings,
@@ -21,13 +29,19 @@ from .acquisition_record import (
     pixel_sizes,
     records_setting,
 )
+from .brightness import BrightnessDecision
 from .common_statistics_contracts import RegionComparisonRequestV3, RegionComparisonResultV3
 from .comparison_estimates import comparison_estimates
 from .compartment_observations import LOG2
 from .compartment_observations import UNITS as COMPARTMENT_METRICS
 from .compartment_review import compartment_missing_summary
 from .descriptive import _finite
-from .descriptive_contracts import NUCLEAR_SHAPE_METRICS, CompartmentMissingSummary
+from .descriptive_contracts import (
+    NUCLEAR_SHAPE_METRICS,
+    CompartmentMissingSummary,
+    FieldSummarySelection,
+    positive_nuclei_of,
+)
 from .experiment_comparison import AGGREGATION, FAMILY, VERSION, Unit, compare_units, mean, unit_value
 from .experiment_comparison_images import (
     DAYS,
@@ -36,8 +50,10 @@ from .experiment_comparison_images import (
     STORAGE,
     Taken,
     differences,
-    unlike_units,
+    with_other_settings,
 )
+from .field_summary_source import UNITS as FIELD_UNITS
+from .field_summary_source import field_inputs
 from .gfp_selection import gate_record_key, gate_warnings
 from .group_comparison_contracts import metric_scale
 from .nuclear_features import reads_no_stain, samples_space
@@ -45,8 +61,7 @@ from .region_source import source_fingerprint
 
 # A cell cut by the edge of the image is too small: its size, its shape, its total brightness and what is added up in it
 # are wrong. Its mean brightness is not, and it still counts as a cell.
-CUT_BY_EDGE = frozenset({"area_px", "area_um2", "integrated", "integrated_corrected", *NUCLEAR_SHAPE_METRICS, "nucleolar_count",
-                         "nucleolar_area_px", "nucleolar_area_um2"})
+CUT_BY_EDGE = frozenset({"area_px", "area_um2", "integrated", *NUCLEAR_SHAPE_METRICS, "nucleolar_count", "nucleolar_area_px", "nucleolar_area_um2"})
 # Values that depend on the size of a pixel, beside those of ``samples_space``: everything read from the outlines of nucleoli
 # but an area in µm². And counts of a whole image, which depend on how much of the sample the image shows.
 IN_PIXELS = frozenset(COMPARTMENT_METRICS) - {LOG2, "nucleolar_area_um2"}
@@ -56,6 +71,57 @@ UNIT_WORDS = {"run": "independent experiment", "animal": "animal"}
 UNNAMED = "not named"
 # How a difference that was not tested because of how its images were taken stands in the acquisition record.
 WITHHELD = {STORAGE: "acquisition_storage_differs", SETTINGS: "acquisition_settings_differ", PIXELS: "acquisition_pixel_sizes_differ"}
+
+
+@dataclass(frozen=True)
+class Source:
+    """What a comparison takes from a saved analysis for one measure. Nothing in it depends on the test that is wanted, nor on
+    where the limit between positive and negative nuclei stands."""
+    revision_id: str
+    fingerprint: str
+    config: dict[str, Any]
+    snapshot: Mapping[str, Any]
+    observations: list[dict[str, Any]]
+    fields: list[dict[str, Any]]  # the measured images
+    unit: str
+    failed: list[dict[str, Any]]
+    gate: dict[str, Any] | None
+    excluded: Mapping[str, str]  # images that are left out as a whole, with the reason
+    cut: Collection[tuple[str, int]]  # regions at the edge of their image, for a measure that they would make too small
+    saturated: Collection[tuple[str, int]] | None  # regions with pixels that the camera or the file cut off, for a stain that is measured
+    pixels: Mapping[tuple[str, int], int] | None  # of every region, for a sum over them
+    nuclei: positives.Nuclei | None = None  # where the comparison itself says which are positive
+
+
+def read_source(report, config, request: RegionComparisonRequestV3, observed) -> Source:
+    """``observed``: the observations of the selection with their sources (common_statistics.py), before any aggregation. For
+    positive nuclei they are the brightness of every nucleus, and ``request`` gives the groups that are judged together."""
+    snapshot, observations, sources, unit, failed, gate = observed
+    selection, tables, judged = request.selection, report.get("field_tables", {}), positive_nuclei_of(request.selection)
+    metric, channel = selection.metric, getattr(selection, "channel_id", None)
+    excluded = {row["field_id"]: row["reason"] for row in report.get("exclusions", []) if row.get("region_id") is None}
+    failures = {row["field_id"]: row["reason"] for row in report.get("excluded_failed_fields", [])}
+    source = Source(
+        report["revision_id"], source_fingerprint(report, config), config, snapshot, observations, sources, unit, failed, gate, {**excluded, **failures},
+        {(fid, row["region_id"]) for fid, table in tables.items() for row in table["rows"] if row.get("touches_border")} if metric in CUT_BY_EDGE else set(),
+        None if channel is None or reads_no_stain(metric) else {
+            (fid, row["region_id"]) for fid, table in tables.items() for row in table["rows"]
+            if row["channel_id"] == channel and (row["storage_limit_fraction"] > 0 or (row["acquisition_saturation_fraction"] or 0) > 0)},
+        brightnesses.measured_pixels(tables, channel) if metric == "integrated" and channel is not None else None)
+    if judged is None:
+        return source
+    images, _, selected, *_ = _ledgers(source, observations, sources, request, "mean")
+    decision = brightnesses.decide(sources, judged.channel_id, _places(selected))
+    brightnesses.compare_as(decision, selected)
+    fields = field_inputs(report, sources, observations, source.excluded, lambda row: None)
+    return replace(source, observations=[], unit=FIELD_UNITS[metric], nuclei=positives.nuclei_of(decision, selected, request.conditions, fields))
+
+
+def _places(selected: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """The experiment or animal of every compared image, under a name of its own: animals of two groups can have one number."""
+    keys = {row["field_id"]: (row["experimental_unit"], None if row["pair"] else row["condition"]) for row in selected}
+    names = {key: str(index) for index, key in enumerate(dict.fromkeys(keys.values()))}
+    return {fid: names[key] for fid, key in keys.items()}
 
 
 def _parts(row: Mapping[str, Any], metric: str, summary: Mapping[str, Any] | None) -> tuple[float, float]:
@@ -69,18 +135,16 @@ def _parts(row: Mapping[str, Any], metric: str, summary: Mapping[str, Any] | Non
     return float(summary["positive_count"]), 1.0 if metric == "positive_count" else float(summary["evaluable_count"])
 
 
-def _ledgers(snapshot, observations, report, request, sources, control_fields, gate_kind):
+def _ledgers(source: Source, observations, fields, request, metric: str):
     """Every image and every observation with what became of it, and the units they make."""
-    metric = request.selection.metric
-    excluded = {row["field_id"]: row["reason"] for row in report.get("exclusions", []) if row.get("region_id") is None}
-    excluded.update({row["field_id"]: row["reason"] for row in report.get("excluded_failed_fields", [])})
-    cut = {(fid, row["region_id"]) for fid, table in report.get("field_tables", {}).items() for row in table["rows"]
-           if row.get("touches_border")} if metric in CUT_BY_EDGE else set()
-    summaries = {source["field_id"]: source["field_summary"] for source in sources if "field_summary" in source}
+    gate_kind = "channel" if source.gate is not None and gate_record_key(source.gate) == "channel_gate" else "gfp"
+    control_fields = None if source.gate is None else source.gate["control_field_ids"]
+    excluded, cut = source.excluded, source.cut
+    summaries = {field["field_id"]: field["field_summary"] for field in fields if "field_summary" in field}
     controls, images = set(control_fields or ()), {}
-    places = {fid: field.get("metadata") or {} for fid, field in snapshot.items()}
+    places = {fid: field.get("metadata") or {} for fid, field in source.snapshot.items()}
     named = {own.get("condition") for own in places.values() if own.get("pair") or own.get("experimental_unit")}
-    units: dict[tuple[str, str], dict[str, Any]] = {}
+    units: dict[tuple[Any, Any], dict[str, Any]] = {}
     for fid, own in sorted(places.items()):
         group = own.get("condition")
         # Images that share an experiment or an animal are one unit of their group. Images that nothing divides into
@@ -150,8 +214,9 @@ def _ledgers(snapshot, observations, report, request, sources, control_fields, g
     return list(images.values()), list(units.values()), selected, ledger, missing, dict(counts)
 
 
-def _taken(sources, snapshot, selected, request, units):
-    """What the files record about the images shown, and how much of the groups was taken alike."""
+def _taken(sources, snapshot, selected, request, decision: BrightnessDecision | None):
+    """What the files record about the images shown, and the function that says how much of the groups of some values was taken
+    alike. ``decision``: how the brightness was made comparable; the settings that it leaves are those in which images differ."""
     metric, selection = request.selection.metric, request.selection
     positivity = getattr(selection, "positivity", None)
     channel = (getattr(positivity, "channel_id", None) or getattr(positivity, "gfp_channel_id", None) if positivity is not None
@@ -164,15 +229,23 @@ def _taken(sources, snapshot, selected, request, units):
     record: dict[str, Any] = {
         "review": {"basis": "file-records", "version": "acquisition-record/1.0.0"}, "field_batches": dates,
         "machine_verified_acquisition_equivalence": False, "units_with_other_settings": [], "test_withheld": [], "settings": None,
-        "pixel_sizes": pixel_sizes(infos), "differences": [], "note": "Settings read from the image files; no intensity normalization or batch adjustment."}
+        "pixel_sizes": pixel_sizes(infos), "differences": [], "note": "Settings read from the image files; " + (
+            "no intensity normalization or batch adjustment." if decision is None else "no batch adjustment. What was done to the brightness is recorded with it.")}
     ways: dict[str, list[Mapping[str, Any]]] = {}
     recorded: dict[str, set[str]] = {}
-    storage = None
+    storage: dict[str, Any] | None = None
     if channel is not None and (positivity is not None or not reads_no_stain(metric)):
-        storage = {field["field_id"]: next((item["dtype"] for item in field["channel_provenance"] if item["channel"]["channel_id"] == channel), "")
-                   for field in sources if field["field_id"] in infos}
         record["settings"] = compare_settings(infos, [channel])
-        ways[SETTINGS] = [{fid: index for index, value in enumerate(item["values"]) for fid in value["field_ids"]} for item in record["settings"]["differences"]]
+        if decision is None:
+            storage = {field["field_id"]: next((item["dtype"] for item in field["channel_provenance"] if item["channel"]["channel_id"] == channel), "")
+                       for field in sources if field["field_id"] in infos}
+            ways[SETTINGS] = [{fid: index for index, value in enumerate(item["values"]) for fid in value["field_ids"]} for item in record["settings"]["differences"]]
+        else:
+            # The numbers of an 8-bit and a 16-bit file mean different things in every experiment; a limit is found in each.
+            apart = () if positivity is not None else ("storage",)
+            left = {item.item: {fid: index for index, value in enumerate(item.values) for fid in value.field_ids} for item in decision.settings_left}
+            storage = next((way for item, way in left.items() if item in apart), None)
+            ways[SETTINGS] = [way for item, way in left.items() if item not in apart]
         ways[DAYS] = [{fid: date for fid, date in dates.items() if date}]
         recorded[SETTINGS] = {fid for fid, info in infos.items() if records_setting(info, channel)}
     if metric in PER_IMAGE:
@@ -180,17 +253,20 @@ def _taken(sources, snapshot, selected, request, units):
     elif samples_space(metric) or metric in IN_PIXELS:
         ways[PIXELS] = [*pixel_size_ways(infos)]
         recorded[PIXELS] = set(record["pixel_sizes"]["known_field_ids"])
-    values: dict[str, list[tuple[str | None, set[str]]]] = defaultdict(list)
-    for unit in units:
-        values[unit.group].append((unit.block, images[unit.group, unit.unit]))
-    return record, Taken(values, ways, storage, recorded)
+
+    def taken(units: Iterable[Unit]) -> Taken:
+        values: dict[str, list[tuple[str, str | None, set[str]]]] = {group: [] for group in request.conditions}
+        for unit in units:
+            values[unit.group].append((unit.unit, unit.block, images[unit.group, unit.unit]))
+        return Taken(values, ways, storage, recorded)
+    return record, taken
 
 
 def _how_taken(record, taken: Taken, found, reference) -> list[dict[str, Any]]:
     """Completes the record with what was compared and what was not, and returns the lines that this gives."""
     groups = list(found["shown"])
     record["differences"] = differences(taken, groups, found["joined"], reference, found["refused"])
-    record["units_with_other_settings"] = unlike_units(taken, found["joined"])
+    record["units_with_other_settings"] = sorted({name for _, name in with_other_settings(record["differences"])})
     reasons = {row["reason"] for row in found["withheld"]} | ({found["omnibus_state"]} & WITHHELD.keys())
     record["test_withheld"] = [WITHHELD[code] for code in WITHHELD if code in reasons]
     notes: dict[str, dict[str, Any]] = {}
@@ -199,6 +275,23 @@ def _how_taken(record, taken: Taken, found, reference) -> list[dict[str, Any]]:
         note["conditions"] = [group for group in groups if group in note["conditions"] or group in item["conditions"]]
         note["units"] = sorted({*note["units"], *item["units"]})
     return list(notes.values())
+
+
+def _pictures(decision: BrightnessDecision, notes: Sequence[Mapping[str, Any]], units: Sequence[Unit], selected, *, exposure: bool) -> list[dict[str, Any]]:
+    """The lines about the images themselves: pictures that were made for looking at, and another exposure (``exposure``: where
+    it says something about the values; every experiment has a limit of its own between positive and negative nuclei)."""
+    found: list[dict[str, Any]] = [{"code": "exported_pictures", "fields": len(decision.exported)}] if decision.exported else []
+    other = brightnesses.other_exposure(decision) if exposure else set()
+    images = {(row["condition"], row["experimental_unit"]) for row in selected if row["field_id"] in other}
+    if decision.exposure_ms is None:
+        # Not made up for, it is one of the settings: what the lines about these name is not said again.
+        said = [(set(note["conditions"]), set(note["units"])) for note in notes if note["code"].startswith(SETTINGS)]
+        images = {(group, name) for group, name in images if not any((name in names) if names else (group in groups) for groups, names in said)}
+    if images:
+        own = {unit.group for unit in units if (unit.group, unit.unit) in images}
+        found.append({"code": "exposure_differs", "units": sorted({name for _, name in images}),
+                      "conditions": [] if own == {unit.group for unit in units} else sorted(own)})
+    return found
 
 
 def _values(selected):
@@ -233,39 +326,73 @@ def _percent_change(change: float, base: float, first: Iterable[float], second: 
     return 100 * change / base if amount and base > spread and min([*own, *other]) > 0 else None
 
 
-def analyze_experiment_comparison(report, config, request, observed):
-    """``observed``: the observations of the selection with their sources (common_statistics.py), before any aggregation."""
+def judge_source(source: Source, request) -> positives.Judged | None:
+    """Which nuclei are positive, where the comparison itself says it."""
+    judged = positive_nuclei_of(RegionComparisonRequestV3.model_validate(request).selection)
+    return None if judged is None or source.nuclei is None else positives.judge(source.nuclei, judged.shift)
+
+
+def compare_source(source: Source, request, *, judged: positives.Judged | None = None, nuclei: bool = True):
+    """The comparison of what ``read_source`` returned for the same measure and groups. ``judged``: ``judge_source`` of the
+    same request, where it was called before. ``nuclei``: whether the result lists every nucleus that was judged."""
     request = RegionComparisonRequestV3.model_validate(request)
-    snapshot, observations, sources, unit_name, failed, gate = observed
-    kind = "channel" if gate is not None and gate_record_key(gate) == "channel_gate" else "gfp"
-    images, unit_ledger, selected, ledger, missing, selection_counts = _ledgers(
-        snapshot, observations, report, request, sources, None if gate is None else gate["control_field_ids"], kind)
+    metric, selection_asked, gate = request.selection.metric, request.selection, source.gate
+    observations, sources, unit_name, decision = source.observations, source.fields, source.unit, None
+    if source.nuclei is not None:
+        assert isinstance(selection_asked, FieldSummarySelection)
+        judged, decision = judged or judge_source(source, request), source.nuclei.decision
+        assert judged is not None
+        observations, sources = positives.observations(source.nuclei, judged, source.snapshot, source.fields, selection_asked, source.excluded)
+    images, unit_ledger, selected, ledger, missing, selection_counts = _ledgers(source, observations, sources, request, metric)
+    stain = _stain_of(request.selection, gate)
+    if brightnesses.is_brightness(metric) and stain is not None:
+        decision = brightnesses.decide(sources, stain, _places(selected))
+        for rows in (ledger, selected):
+            brightnesses.compare_as(decision, rows, source.pixels)
+        for row in selected:
+            row["part"] = row["value"]
+        unit_name = brightnesses.measured_in(unit_name, decision)
     fields, summary = _values(selected)
     units = [Unit(row["condition"], row["experimental_unit"], row["value"], row["pair"]) for row in summary]
     groups, wanted = request.conditions, _wanted(request)
-    acquisition, taken = _taken(sources, snapshot, selected, request, units)
+    acquisition, taken_of = _taken(sources, source.snapshot, selected, request, decision)
+
+    def compared_units(units: Sequence[Unit]):
+        taken = taken_of(units)
+        return taken, compare_units(units, groups, contrasts=wanted, method=request.method, least=request.p_from, verdict=taken.verdict)
     # What is compared with what is decided here, once; everything below reads it.
-    found = compare_units(units, groups, contrasts=wanted, method=request.method, least=request.p_from, verdict=taken.verdict)
+    taken, found = compared_units(units)
     shown, others = found["shown"], {b for _, b in wanted}
     notes = _how_taken(acquisition, taken, found, next(iter(others)) if len(others) == 1 else None)
+    if decision is not None:
+        ahead = sum(note["code"].startswith((STORAGE, SETTINGS, PIXELS)) for note in notes)
+        notes[ahead:ahead] = _pictures(decision, notes, units, selected, exposure=judged is None)
+    if judged is not None:
+        notes = [*positives.notes(judged.decision), *notes]
     p_value = {"shown": bool(found["groups"]), "reason": found["reason"], "from_two": found["from_two"]}
     compared = {(unit.group, unit.unit) for own in shown.values() for unit in own.units}
     tested = {(unit.group, unit.unit) for own in found["tested"].values() for unit in own}
     lines = _lines(found, p_value, request, units, compared, images, unit_ledger)
     if any(row["reason"] == "calibration_unknown" for row in missing):
         notes.append({"code": "without_pixel_size", "fields": len({row["field_id"] for row in missing if row["reason"] == "calibration_unknown"})})
-    metric, paired, words = request.selection.metric, found["kind"] == "paired", UNIT_WORDS[request.unit]
-    amount = metric_scale(metric) == "ratio" or metric.endswith("_corrected")
+    paired, words = found["kind"] == "paired", UNIT_WORDS[request.unit]
+    amount = metric_scale(metric) == "ratio"
 
-    def change(a: str, b: str, estimate: float | None = None) -> dict[str, Any]:
-        first, second = ([unit.value for unit in shown[group].units] for group in (a, b))
-        apart = shown[a].mean - shown[b].mean if estimate is None else estimate
-        return {"mean_a": shown[a].mean, "mean_b": shown[b].mean, "percent_change": _percent_change(apart, shown[b].mean, first, second, amount)}
+    def change(a: str, b: str, estimate: float | None = None, among=shown) -> dict[str, Any]:
+        first, second = ([unit.value for unit in among[group].units] for group in (a, b))
+        apart = among[a].mean - among[b].mean if estimate is None else estimate
+        return {"mean_a": among[a].mean, "mean_b": among[b].mean, "percent_change": _percent_change(apart, among[b].mean, first, second, amount)}
 
     comparisons = [{**row, **change(row["group_a"], row["group_b"], row["estimate"])} for row in found["comparisons"]]
     changed = {(row["group_a"], row["group_b"]): row for row in comparisons}
     changes = [{"group_a": a, "group_b": b, **({key: changed[a, b][key] for key in ("mean_a", "mean_b", "percent_change")} if (a, b) in changed else change(a, b))}
                for a, b in wanted if a in shown and b in shown]
+    hollow, without = with_other_settings(acquisition["differences"]), None
+    if hollow:
+        kept = [unit for unit in units if (unit.group, unit.unit) not in hollow]
+        rest = compared_units(kept)[1]["shown"] if kept else {}
+        without = {"units": acquisition["units_with_other_settings"],
+                   "changes": [{"group_a": a, "group_b": b, **change(a, b, among=rest)} for a, b in wanted if a in rest and b in rest]}
     estimates = _estimates(found, wanted[0] if wanted else (groups[1], groups[0]), metric) if len(groups) == 2 and len(shown) == 2 else None
     contrasts = [[row["group_a"], row["group_b"]] for row in comparisons]
     spec = RegionComparisonRequestV3.model_validate({
@@ -276,8 +403,8 @@ def analyze_experiment_comparison(report, config, request, observed):
         "test": found["test"], "omnibus": found["omnibus_test"],
         "estimates": "comparison-estimates/1.0.0" if estimates is not None else None})
     channel = next((item["channel"] for item in sources[0]["channel_provenance"]
-                    if item["channel"]["channel_id"] == (getattr(request.selection, "channel_id", None) or (gate or {}).get("channel_id"))), None)
-    selection = {"input_rows": len(observations), **selection_counts, **_saturated(report, request, selected)}
+                    if item["channel"]["channel_id"] == stain), None)
+    selection = {"input_rows": len(observations), **selection_counts, **_saturated(source, selected)}
     if gate is not None:
         selection[gate_record_key(gate)] = gate
     states = {(row["condition"], row["experimental_unit"]): row["status"] for row in unit_ledger}
@@ -286,13 +413,14 @@ def analyze_experiment_comparison(report, config, request, observed):
     for unit in units:
         if unit.block is not None and unit.group in found["joined"]:
             blocks[unit.block][unit.group] = unit.unit
-    unresolved = compartment_missing_summary(config, request.conditions)
+    unresolved = compartment_missing_summary(source.config, request.conditions)
     return RegionComparisonResultV3.model_validate({
-        "inference_version": VERSION, "revision_id": report["revision_id"], "source_fingerprint": source_fingerprint(report, config),
+        "inference_version": VERSION, "revision_id": source.revision_id, "source_fingerprint": source.fingerprint,
         "spec": spec.model_dump(mode="json"), "metric": metric, "unit": unit_name, "region": sources[0]["region_set"], "channel": channel,
         "source_fields": sources, "source_field_ledger": images, "observation_ledger": ledger, "plot_data": selected,
         "field_summary": fields, "sample_summary": [],
-        "unit_summary": [{**row, "tested": key in tested, "compared": key in compared} for row in summary for key in [(row["condition"], row["experimental_unit"])]],
+        "unit_summary": [{**row, "tested": key in tested, "compared": key in compared, "other_settings": key in hollow}
+                         for row in summary for key in [(row["condition"], row["experimental_unit"])]],
         "unit_ledger": unit_ledger,
         "pair_ledger": [{"pair": block, "status": "selected", "units": own} for block, own in sorted(blocks.items()) if len(own) > 1],
         "counts": [{"condition": group, "observations": sum(row["condition"] == group for row in selected),
@@ -304,8 +432,10 @@ def analyze_experiment_comparison(report, config, request, observed):
                     "cut_observations": sum(row["cut_observations"] for row in images if row["condition"] == group),
                     "complete_pairs": sum(set(own).issuperset(found["groups"] or shown) for own in blocks.values()) if paired else None}
                    for group in groups],
-        "selection": selection, "missingness": missing, "excluded_failed_fields": failed, "acquisition": acquisition,
-        "changes": changes, "comparisons": comparisons, "omnibus": found["omnibus"],
+        "selection": selection, "missingness": missing, "excluded_failed_fields": source.failed, "acquisition": acquisition,
+        "brightness": decision, "positive": None if judged is None else judged.decision,
+        "nucleus_ledger": positives.ledger(source.nuclei, judged) if judged is not None and source.nuclei is not None and nuclei else [],
+        "changes": changes, "without_other_settings": without, "comparisons": comparisons, "omnibus": found["omnibus"],
         "means": [{"condition": group, "mean": own.mean, "n": len(own.units), "adjusted": own.adjusted, "ci_low": None, "ci_high": None,
                    "interval": "not requested"} for group, own in shown.items()],
         "method_settings": {"test": found["test"], "omnibus": found["omnibus_test"], "correction": "Holm", "family_id": FAMILY,
@@ -314,7 +444,7 @@ def analyze_experiment_comparison(report, config, request, observed):
                             "omnibus_untested": found["omnibus_state"], "adjusted_means": any(own.adjusted for own in shown.values())},
         "estimates": estimates,
         "compartment_missing": None if unresolved is None else CompartmentMissingSummary.model_validate(unresolved).model_dump(mode="json"),
-        "stratum": config.get("stratum"), "warnings": gate_warnings(gate) if gate is not None else [],
+        "stratum": source.config.get("stratum"), "warnings": gate_warnings(gate) if gate is not None else [],
         "p_value": p_value, "notes": [*lines, *notes]}).model_dump(mode="json")
 
 
@@ -359,13 +489,15 @@ def _estimates(found, wanted, metric) -> dict[str, Any] | None:
                                 design=found["kind"], test=found["test"], metric=metric, pairs=[unit.block for unit in first] if paired else None).model_dump(mode="json")
 
 
-def _saturated(report, request, selected) -> dict[str, int]:
+def _stain_of(selection, gate) -> str | None:
+    """The stain that a comparison is about: the measured one, or the one by which nuclei are positive."""
+    judged = positive_nuclei_of(selection)
+    return getattr(selection, "channel_id", None) or (judged.channel_id if judged is not None else (gate or {}).get("channel_id"))
+
+
+def _saturated(source: Source, selected) -> dict[str, int]:
     """Cells and images whose brightest pixels were cut off by the camera or the file; they stay in the comparison."""
-    channel = getattr(request.selection, "channel_id", None)
-    if channel is None or reads_no_stain(request.selection.metric):
+    if source.saturated is None:
         return {}
-    used = {(row["field_id"], row["region_id"]) for row in selected}
-    hit = {(fid, row["region_id"]) for fid, table in report["field_tables"].items() for row in table["rows"]
-           if row["channel_id"] == channel and (fid, row["region_id"]) in used
-           and (row["storage_limit_fraction"] > 0 or (row["acquisition_saturation_fraction"] or 0) > 0)}
+    hit = {(row["field_id"], row["region_id"]) for row in selected} & set(source.saturated)
     return {"saturated_observations": len(hit), "saturated_fields": len({fid for fid, _ in hit})}
