@@ -2725,6 +2725,10 @@ export interface components {
             name?: string | null;
             /** Dye */
             dye?: string | null;
+            /** Excitation Nm */
+            excitation_nm?: number | null;
+            /** Emission Nm */
+            emission_nm?: number | null;
             /**
              * Transmitted
              * @default false
@@ -3752,6 +3756,11 @@ export interface components {
              * @default false
              */
             lines_over_time: boolean;
+            /**
+             * Cut Off
+             * @default false
+             */
+            cut_off: boolean;
             /** Not Read */
             not_read?: components["schemas"]["PlanesNotRead"][];
             /** Absent */
@@ -8021,7 +8030,7 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "not_an_image" | "format_not_read_yet" | "companions_missing" | "part_of_another" | "empty" | "cut_off" | "damaged" | "memory" | "time" | "password" | "reader_missing" | "not_received" | "disk_full";
+            why: "not_an_image" | "format_not_read_yet" | "companions_missing" | "part_of_another" | "empty" | "cut_off" | "damaged" | "failed" | "memory" | "time" | "password" | "archive" | "reader_missing" | "not_received" | "disk_full";
             /**
              * Reason
              * @description In words, for the screen

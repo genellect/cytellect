@@ -8,6 +8,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+# A picture of red, green and blue in one of these was saved for the eye: its values are those after its contrast was set.
+FOR_A_SCREEN = frozenset({"TIFF", "PNG", "JPEG", "BMP", "GIF", "WEBP"})
+
 
 def _number(value: float) -> str:
     return f"{value:.3g}" if abs(value) < 1000 else f"{value:,.0f}"
@@ -47,7 +50,7 @@ def axis_note(reading: Mapping[str, Any]) -> str | None:
         parts.append(f"{heights['count']} 枚の真ん中の 1 枚")
     if times:
         parts.append(moment(times))
-    if reading.get("exported") in ("three", "largest"):
+    if reading.get("exported") in ("three", "one_hue", "largest") and reading.get("format") in FOR_A_SCREEN:
         parts.append("書き出した画像の値")
     return "、".join(parts) or None
 
@@ -73,19 +76,22 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
     colours = reading.get("colours") or []
     if reading.get("axis") == "not_recorded" and not heights and len(colours) > 1:
         lines.append(f"並びの記録がない {len(colours)} 枚を、{len(colours)} つの色として")
-    exported = {"three": "書き出した画像の赤、緑、青を、3 つの色として", "equal": "赤、緑、青が同じ値の画像：灰色の 1 色として",
-                "one_hue": "1 つの色合いの画像：1 色として", "largest": "書き出した画像の赤、緑、青のうち、いちばん大きい値を 1 色として"}
+    exported = {"three": "色つきの画像の赤、緑、青を、3 つの色として", "equal": "赤、緑、青が同じ値の画像：灰色の 1 色として",
+                "one_hue": "1 つの色合いの画像：1 色として", "largest": "色つきの画像の赤、緑、青のうち、いちばん大きい値を 1 色として"}
     if reading.get("exported"):
         lines.append(exported[reading["exported"]])
     if reading.get("bright_ground"):
-        lines.append("明るい背景の色つきの画像：染まった所ほど値が小さい。数と面積で比べる")
-    behind = [one.get("name") or one.get("dye") or one["channel_id"] for one in colours if one.get("transmitted")]
+        lines.append("明るい背景の色つきの画像：明るさは、染まりの強さを表さない。数と面積で比べる")
+    behind = [one.get("name") for one in colours if one.get("transmitted")]
     if behind:
-        lines.append(f"透過光：{'、'.join(behind)}")
-    if any(one.get("matched") == "position" for one in colours):
+        told = [name for name in behind if name and name.casefold() not in ("gray", "grey", "white")]
+        lines.append(f"透過光：{'、'.join(told)}" if told else "透過光の画像を含む")
+    if len(colours) > 1 and any(one.get("matched") == "position" for one in colours):
         lines.append("色の名前の記録がないため、ほかの画像と、色の並びの順でそろえた")
     elif any(one.get("matched") == "number" for one in colours):
         lines.append("染色の名前の記録がないため、ほかの画像と、色の番号でそろえた")
+    if reading.get("cut_off"):
+        lines.append("途中で切れているファイル：読めた面だけを使った")
     for lost in reading.get("not_read") or []:
         whole = f"{lost['colour']} の Z {_planes(lost['planes'])} 枚目" if heights and heights["count"] > 1 else lost["colour"]
         lines.append(f"ファイルから読めなかった面：{whole}")
@@ -143,13 +149,17 @@ def no_picture_words(why: str, *, names: Sequence[str] = (), needs: Sequence[str
     if why == "cut_off":
         return "途中で切れているファイル" + (f"（{size:,} バイトしかない）" if size is not None and size < 1000 else ""), COPY_AGAIN
     if why == "damaged":
-        return "壊れていて、画像を取り出せないファイル", f"{COPY_AGAIN}同じ時は、{EXPORT}"
+        return "画像を取り出せないファイル（壊れているか、画像が入っていない）", f"{COPY_AGAIN}同じ時は、{EXPORT}"
+    if why == "failed":
+        return "取り込みの途中で止まったファイル", "もう一度読む。"
     if why == "memory":
         return "画像が大きく、このパソコンのメモリーでは開き切れなかったファイル", "ほかのアプリを閉じて、もう一度読む。"
     if why == "time":
         return "時間内に読み終わらなかったファイル", "もう一度読む。"
     if why == "password":
         return "パスワードの付いた ZIP", "パスワードを外して選ぶ。"
+    if why == "archive":
+        return f"まだ開けない圧縮ファイル：{form or '不明'}", "展開して、中のファイルを選ぶ。"
     if why == "reader_missing":
         return "この形式を読む部品（Fiji）が、入っていない", "Fiji の入った Cytellect を入れ直す。"
     if why == "not_received":
