@@ -5,6 +5,7 @@ import json
 import threading
 import time
 import zipfile
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -386,10 +387,9 @@ def test_what_a_library_writes_is_no_word_of_the_reading(bench, monkeypatch):
 
 def test_the_disk_is_the_only_end_and_what_was_read_stays(bench, monkeypatch):
     view = bench.choose([("a.tif", tiff(16, 16)[0])])
-    free = worker.shutil.disk_usage(bench.store.root)
     with monkeypatch.context() as short:
         short.setattr(worker, "RESERVE_BYTES", 5000)
-        short.setattr(worker.shutil, "disk_usage", lambda _path: free._replace(free=1000))
+        short.setattr(worker.shutil, "disk_usage", lambda _path: SimpleNamespace(free=1000))
         view = bench.read(view["id"])
     assert (view["state"], view["problem"]) == ("failed", {
         "code": "disk_full", "reason": "ディスクの空きが足りない", "next": "空きを作って、もう一度読む。読めた画像は、そのまま使える。"})

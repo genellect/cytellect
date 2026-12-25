@@ -3,6 +3,7 @@ import hashlib
 import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import get_args
 
 import pytest
@@ -189,10 +190,9 @@ def test_the_room_is_looked_at_for_every_piece(lab, monkeypatch):
     client, _, wid = lab
     iid = announce(client, wid, [("a.tif", bytes(3000))]).json()["id"]
     assert send(client, wid, iid, 0, bytes(1000)).json()["received"] == 1000
-    free = module.shutil.disk_usage(".")
     with monkeypatch.context() as full:
         full.setattr(module, "RESERVE_BYTES", 5000)
-        full.setattr(module.shutil, "disk_usage", lambda _path: free._replace(free=5100))
+        full.setattr(module.shutil, "disk_usage", lambda _path: SimpleNamespace(free=5100))
         answer = send(client, wid, iid, 0, bytes(2000), offset=1000)
         assert (answer.status_code, answer.json()) == (413, {"detail": "disk_full"})
     assert send(client, wid, iid, 0, bytes(2000), offset=1000).json()["received"] == 3000
@@ -200,9 +200,8 @@ def test_the_room_is_looked_at_for_every_piece(lab, monkeypatch):
 
 def test_the_room_on_the_disk_is_the_only_end(lab, monkeypatch):
     client, _, wid = lab
-    free = module.shutil.disk_usage(".")
     monkeypatch.setattr(module, "RESERVE_BYTES", 5000)
-    monkeypatch.setattr(module.shutil, "disk_usage", lambda _path: free._replace(free=5100))
+    monkeypatch.setattr(module.shutil, "disk_usage", lambda _path: SimpleNamespace(free=5100))
     assert announce(client, wid, [("a.tif", bytes(101))]).json() == {"detail": "disk_full"}
     assert announce(client, wid, [("a.tif", bytes(100))]).status_code == 202
 
