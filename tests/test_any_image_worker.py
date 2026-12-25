@@ -114,10 +114,11 @@ def test_a_threshold_is_given_in_values_of_the_image(tmp_path, monkeypatch):
 def test_a_field_of_many_bands_gives_the_files_of_the_field_in_one_piece(tmp_path, monkeypatch):
     """With small bands every plane of the run lies on disk; what is saved does not change by a byte."""
     saved = []
-    for rid, pixels in (("whole", None), ("bands", 24)):
+    for rid, pixels, rows in (("whole", None, 200_000), ("rows", None, 1), ("bands", 24, 200_000)):
         store, settings, config = nuclear_fields(tmp_path / rid)
         if pixels:
             monkeypatch.setattr(field_bands, "BAND_PIXELS", pixels)
+        monkeypatch.setattr(regions, "ROWS_BESIDE_THE_ENGINE", rows)
 
         def detector(image, parameters, destination, executable, scratch_root=None):
             destination.mkdir(parents=True)
@@ -129,13 +130,14 @@ def test_a_field_of_many_bands_gives_the_files_of_the_field_in_one_piece(tmp_pat
         monkeypatch.setattr(regions, "stop_kept_engine", lambda: ended.append(rid))
         report = execute(store, settings, config)
         assert report["field_failures"] == []
-        assert ended == ([rid] if pixels else [])  # a large field needs the two gigabytes of the engine
+        # A large field, or one with very many regions and colours, needs the two gigabytes of the engine.
+        assert ended == ([] if rid == "whole" else [rid])
         root = store.safe_path("results", "r1")
         saved.append({path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()
                       and path.name not in ("provenance.json", engine.LARGE_LABELS)})
         assert (root / "f1/engine" / engine.LARGE_LABELS).exists() == (pixels is None)
         assert not store.safe_path("results", "scratch", "f1").exists()
-    assert saved[0] == saved[1]
+    assert saved[0] == saved[1] == saved[2]
 
 
 def test_a_detection_that_fails_leaves_no_planes(tmp_path, monkeypatch):
