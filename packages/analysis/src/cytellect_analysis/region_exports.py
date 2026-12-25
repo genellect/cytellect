@@ -193,9 +193,9 @@ def _sized_field(fid, scale):
     if scale.get("diameter_px") is None:
         size = "no nuclei found"
     else:
-        origin = ("given" if scale["diameter_source"] == "given" else "estimated from the image")
-        size = (f"nucleus diameter used {scale['diameter_px']:.1f} px "
-                f"({origin if scale['diameter_px'] == scale['looked_for_diameter_px'] else 'typical size of the nuclei found'})")
+        origin = ("typical size of the nuclei found" if kept["looked_for_diameter_px"] is None
+                  else "given" if scale["diameter_source"] == "given" else "estimated from the image")
+        size = f"nucleus diameter used {scale['diameter_px']:.1f} px ({origin})"
     return (f"Field {fid} detection scale {scale['protocol']}: {size}; long side of the detection copy "
             f"{kept['detection_long_side_px']} px; {len(looks)} detection{'s' if len(looks) > 1 else ''}, "
             f"number {scale['kept'] + 1} kept.")

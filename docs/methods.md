@@ -226,17 +226,19 @@ above the Otsu threshold after the background subtraction of 1.1.0 and is bright
 (a window of a tenth of the long side); holes are filled. A watershed on the smoothed distance map cuts it at its necks.
 The typical diameter is that of the part size that covers half of the foreground (parts of 9 grid px or more). When the
 estimate of 1.1.0 lies within a factor of 1.6 of it, the estimate of 1.1.0 is used, so that a field that 1.1.0 sized well
-gets the same detection copy, and the same nuclei, as before. The copy is sized as in 1.0.0: 40 px per nucleus, never
+gets the same detection copy, and the same nuclei, as before. Between 1.6 and 3 either can be right (nuclei that touch, or
+the texture within a nucleus): the detector looks at both sizes, and the better result goes on. Beyond 3 the estimate of
+1.1.0 is that of a clump or of the field, and is not used. The copy is sized as in 1.0.0: 40 px per nucleus, never
 enlarged.
 
 **Check.** The *explained share* says how much of the image's structure the nuclei found account for. The model of the
 image gives every nucleus its own mean and the rest the mean of its surroundings (Gaussian, sigma twice the typical
 diameter found, at most an eighth of the long side); the share is 1 − (squared differences from the model) ÷ (squared
 differences from the same background without nuclei), on the grid of the estimate. 1 is everything, 0 no more than an
-empty field. The first detection is kept when its share is at least 0.5, the typical nucleus is not wider than a quarter
-of the long side, and it is not smaller than 0.6 of the diameter that was looked for.
+empty field. A detection is kept when its share is at least 0.5, the typical nucleus is not wider than a quarter of the
+long side, and it is not smaller than 0.6 of the diameter that was looked for.
 
-**Looking again.** Otherwise the detector runs once or twice more in the same engine, never more than three times in all:
+**Looking again.** Otherwise the detector runs again in the same engine, never more than three times in all:
 
 - too little is explained, or a typical nucleus spans a quarter of the field: on the finest copy and, when the better of
   the two still explains less than half, on a copy with a third of its side (of the smallest one, when that size was tried

@@ -28,6 +28,7 @@ from cytellect_analysis.region_contracts import NuclearDetectorSpec, RegionAnaly
 from cytellect_analysis.region_exports import region_methods
 from cytellect_api.storage import read_json
 from cytellect_worker import regions
+from skimage.segmentation import expand_labels
 from skimage.transform import resize
 from test_public_bbbc039 import benchmark
 from test_region_cohorts import HEADERS, finish_analysis, setup_cohort
@@ -81,6 +82,12 @@ def without_nuclei(side=256):
     return min(windows, key=lambda window: int(window.max()))
 
 
+def nuclear_side(image, diameter):
+    """The longest side that is asked for; None for the finest copy."""
+    side = round(max(image.shape) * TARGET_DIAMETER_PX / diameter)
+    return side if side < max(nuclear_detection_shape(image.shape)) else None
+
+
 def typical_diameter(labels):
     """The size that covers half of what the nuclei cover, as an equivalent diameter."""
     areas = np.sort(np.bincount(labels.ravel())[1:])
@@ -94,14 +101,13 @@ def test_drawn_nuclei_explain_the_image_and_are_kept_without_a_second_detection(
     labels, engine, record = detect_sized_nuclei(image, detector)
     assert labels is drawn and engine == {"answer": 0} and record["protocol"] == PROTOCOL
     assert record["looks"][0]["explained_share"] >= EXPLAINED_WELL and record["kept"] == 0
-    assert record["diameter_px"] == record["looked_for_diameter_px"] and record["diameter_source"] == "image"
+    assert record["looks"][0]["looked_for_diameter_px"] == record["diameter_px"] and record["diameter_source"] == "image"
     # A field that the estimate of 1.1.0 sized well gets the detection copy it had before.
     before = estimate_nuclear_diameter(image)["diameter_px"]
-    assert record["component_diameter_px"] == before
-    if record["diameter_px"] == before:
-        side = automatic_detection_max_side(image.shape, before)
-        assert nuclear_detection_shape(image.shape, detection_max_side=detector.sides[0]) == \
-            nuclear_detection_shape(image.shape, detection_max_side=side)
+    assert record["component_diameter_px"] == before and record["diameters_px"] == [before]
+    side = automatic_detection_max_side(image.shape, before)
+    assert nuclear_detection_shape(image.shape, detection_max_side=detector.sides[0]) == \
+        nuclear_detection_shape(image.shape, detection_max_side=side)
 
 
 def test_the_share_that_nuclei_explain_falls_when_they_are_missing_merged_or_elsewhere():
@@ -126,6 +132,25 @@ def test_touching_nuclei_found_as_one_are_looked_at_again_on_the_finest_copy():
     assert count(labels) == count(drawn) and record["kept"] == 1 and len(record["looks"]) == 2
     assert detector.sides[0] is not None and detector.sides[1] is None and record["detection_max_side_px"] is None
     assert record["diameter_px"] == pytest.approx(record["looks"][1]["typical_diameter_px"])
+
+
+@pytest.mark.parametrize("right", [0, 1])
+def test_when_the_two_estimates_part_both_sizes_are_looked_at(monkeypatch, right):
+    """Nuclei that touch, or the texture within them: the image decides, after the detection, not the estimate."""
+    image, drawn = (enlarged(array, 3) for array in field())
+    typical = typical_diameter(drawn)
+    sizes = [typical, 2.4 * typical] if right == 0 else [typical / 2.4, typical]
+    monkeypatch.setattr("cytellect_analysis.nuclear_detection._separated_diameter", lambda image: sizes[0])
+    monkeypatch.setattr("cytellect_analysis.nuclear_detection.estimate_nuclear_diameter",
+                        lambda image, protocol: {"diameter_px": sizes[1]})
+    clumps = enlarged(expand_labels((field()[1] > 0).astype(np.uint32), 12), 3)
+    detector = Detector(*((drawn, clumps) if right == 0 else (in_pieces(drawn, 20), drawn)))
+    labels, _, record = detect_sized_nuclei(image, detector)
+    assert labels is drawn and record["kept"] == right and record["diameter_px"] == sizes[right]
+    assert detector.sides == [nuclear_side(image, size) for size in sizes]
+    # Three times apart or more, the larger one is a clump, or the field: it is not looked at.
+    sizes[1] = 3.1 * sizes[0]
+    assert estimate_nuclear_size(image)["diameters_px"] == sizes[:1]
 
 
 def test_nuclei_found_in_pieces_are_looked_at_again_on_a_coarser_copy():
@@ -161,7 +186,7 @@ def test_a_given_diameter_takes_the_place_of_the_estimate():
     detector = Detector(drawn)
     _, _, record = detect_sized_nuclei(image, detector, diameter_px=typical)
     assert detector.sides == [round(max(image.shape) * TARGET_DIAMETER_PX / typical)]
-    assert record["diameter_source"] == "given" and record["diameter_px"] == record["looked_for_diameter_px"] == typical
+    assert record["diameter_source"] == "given" and record["diameter_px"] == typical
     assert "component_diameter_px" not in record  # the image was not asked
     # Nuclei in pieces: once more on a coarser copy, and the detection nearest to the given size is kept.
     labels, _, record = detect_sized_nuclei(image, Detector(in_pieces(drawn, 20), drawn), diameter_px=typical)
@@ -179,7 +204,7 @@ def test_the_estimate_measures_nuclei_that_touch_and_leaves_a_uniform_image_open
     estimate = estimate_nuclear_size(low)
     assert estimate["separated_diameter_px"] == pytest.approx(typical / 2, rel=0.2)
     assert estimate_nuclear_size(np.full((64, 64), 7, np.uint16)) == {
-        "component_diameter_px": None, "separated_diameter_px": None, "diameter_px": None}
+        "component_diameter_px": None, "separated_diameter_px": None, "diameters_px": []}
 
 
 def recipe(**given):
@@ -290,7 +315,7 @@ def test_real_detections_find_the_nuclei_behind_a_wrong_estimate(fiji, monkeypat
     image, drawn = field()
     right, _, _ = fiji(image)
     monkeypatch.setattr("cytellect_analysis.nuclear_detection.estimate_nuclear_size", lambda image: {
-        "component_diameter_px": 600.0, "separated_diameter_px": 600.0, "diameter_px": 600.0})
+        "component_diameter_px": 600.0, "separated_diameter_px": 600.0, "diameters_px": [600.0]})
     found, _, record = fiji(image, "wrong")
     assert record["looks"][0]["nuclei"] < count(drawn) / 4  # what 1.1.0 would have returned
     assert np.array_equal(found, right) and count(found) == pytest.approx(count(drawn), rel=0.15)
