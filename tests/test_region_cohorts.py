@@ -187,12 +187,13 @@ def test_cohort_names_unresolved_nuclear_compartments(tmp_path, monkeypatch):
     assert response.status_code == 409 and response.json()["detail"] == "cohort_compartments_unresolved"
 
 
-def test_cohort_source_change_after_queue_is_visible_failure_and_blocks_review(tmp_path):
+@pytest.mark.parametrize("name", ["measurements.json", "provenance.json"])
+def test_cohort_source_change_after_queue_is_visible_failure_and_blocks_review(tmp_path, name):
     client, app, settings, wid, body, _ = setup_cohort(tmp_path)
     queued = client.post(f"/v1/workspaces/{wid}/region-cohorts", json=body, headers=HEADERS)
     assert queued.status_code == 202, queued.text
     source = app.state.store.one(revisions, id=body["sources"][0]["revision_id"])
-    path = app.state.store.safe_path(source["result_dir"], "measurements.json")
+    path = app.state.store.safe_path(source["result_dir"], name)
     path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     report = finish_analysis(app, settings)
     assert report["field_failures"] == [{"field_id": body["sources"][0]["field_id"], "reason": "cohort_source_changed"}]

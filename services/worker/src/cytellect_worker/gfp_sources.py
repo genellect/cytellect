@@ -16,7 +16,7 @@ from cytellect_api.storage import read_json
 def load_gfp_nuclear_source(store, rev, report, *, error_prefix="gfp_gate"):
     if binding_kind(rev["config"].get("recipe"), error_prefix=error_prefix) == "same_revision":
         return None
-    provenance = read_json(store.safe_path(rev["result_dir"], "provenance.json"))
+    provenance = read_json(store.files.get(rev["result_dir"], "provenance.json"))
     loaded: dict = {}
     fields = {}
     for fid in sorted(report["field_tables"]):
@@ -30,9 +30,9 @@ def load_gfp_nuclear_source(store, rev, report, *, error_prefix="gfp_gate"):
                     or not nuclear["result_dir"] or nuclear["config"].get("analysis_kind") != "region-2d"
                     or nuclear["config"].get("recipe", {}).get("source") != "stardist_nuclear"):
                 raise ValueError(f"{error_prefix}_nuclear_source_unbound")
-            path = store.safe_path(nuclear["result_dir"], "measurements.json")
-            if path.is_symlink() or not path.is_file():
+            if not store.files.has(nuclear["result_dir"], "measurements.json"):
                 raise ValueError(f"{error_prefix}_nuclear_source_unbound")
+            path = store.files.get(nuclear["result_dir"], "measurements.json")
             loaded[rid] = (nuclear, read_json(path), sha256(path))
         nuclear, nuclear_report, digest = loaded[rid]
         mask = nuclear_report.get("field_masks", {}).get(fid)

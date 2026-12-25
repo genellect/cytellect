@@ -20,10 +20,9 @@ def load_compartment_summaries(store, rev, report):
         mask = report.get("field_masks", {}).get(fid)
         if not mask:
             raise ValueError("compartment_summary_unavailable")
-        current_summary = store.safe_path(rev["result_dir"], fid, "compartment-summary.json")
-        origin = rev if current_summary.is_file() else store.one(revisions, id=mask["mask_revision_id"])
-        if (not current_summary.is_file()
-                and (rev["config"].get("measurement") or {}).get("mode") == "automatic_background"):
+        own_summary = store.files.has(rev["result_dir"], fid, "compartment-summary.json")
+        origin = rev if own_summary else store.one(revisions, id=mask["mask_revision_id"])
+        if not own_summary and (rev["config"].get("measurement") or {}).get("mode") == "automatic_background":
             raise ValueError("compartment_summary_unavailable")
         if (origin is None or origin["workspace_id"] != rev["workspace_id"] or origin["state"] != "succeeded"
                 or not origin["result_dir"]):
@@ -31,10 +30,9 @@ def load_compartment_summaries(store, rev, report):
         # The origin must itself derive nucleoplasm from adopted nucleoli; its summary
         # records which nucleolar revision, and the mask hash binds it to this report.
         require_compartment_source(origin["config"].get("recipe"), recipe.get("region_set_id"))
-        folder = store.safe_path(origin["result_dir"], fid)
-        labels_path, summary_path = folder / "labels.npy", folder / "compartment-summary.json"
-        if any(path.is_symlink() or not path.is_file() for path in (labels_path, summary_path)):
+        if not all(store.files.has(origin["result_dir"], fid, name) for name in ("labels.npy", "compartment-summary.json")):
             raise ValueError("compartment_summary_unavailable")
+        labels_path = store.files.get(origin["result_dir"], fid, "labels.npy")
         labels = np.load(labels_path, allow_pickle=False)
         validate_label_array(labels)
         if list(labels.shape) != mask["shape"] or _array_hash(labels, "<u4") != mask["mask_sha256"]:
@@ -45,15 +43,15 @@ def load_compartment_summaries(store, rev, report):
         if (mask_origin is None or mask_origin["workspace_id"] != rev["workspace_id"]
                 or mask_origin["state"] != "succeeded" or not mask_origin["result_dir"]):
             raise ValueError("compartment_summary_unavailable")
-        canonical_path = store.safe_path(mask_origin["result_dir"], fid, "labels.npy")
-        if canonical_path.is_symlink() or not canonical_path.is_file():
+        if not store.files.has(mask_origin["result_dir"], fid, "labels.npy"):
             raise ValueError("compartment_summary_unavailable")
+        canonical_path = store.files.get(mask_origin["result_dir"], fid, "labels.npy")
         if canonical_path != labels_path:
             canonical = np.load(canonical_path, allow_pickle=False)
             validate_label_array(canonical)
             if list(canonical.shape) != mask["shape"] or _array_hash(canonical, "<u4") != mask["mask_sha256"]:
                 raise ValueError("compartment_summary_mask_mismatch")
-        summaries[fid] = read_json(summary_path)
+        summaries[fid] = read_json(store.files.get(origin["result_dir"], fid, "compartment-summary.json"))
     return summaries
 
 
