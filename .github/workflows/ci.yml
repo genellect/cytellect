@@ -950,8 +950,9 @@ jobs:
     if: github.event_name != 'pull_request' && needs.changes.outputs.windows == 'true'
     name: windows-tests (${{ matrix.shard }}/4)
     runs-on: windows-latest
-    # The full suite took 21-34 minutes in one job; each of four shards runs about a quarter of it.
-    timeout-minutes: 25
+    # A shard takes 11-20 minutes and up to 5 more before its first test. With 25 minutes, a slow machine was
+    # stopped two seconds after its last test had passed, and the Windows edition was not released.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
