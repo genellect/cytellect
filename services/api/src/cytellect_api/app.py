@@ -963,7 +963,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     jobs.c.workspace_id == original["workspace_id"], jobs.c.revision_id == original["revision_id"],
                     jobs.c.kind == original["kind"], jobs.c.id != jid, jobs.c.created >= original["created"],
                     jobs.c.state.notin_(("failed", "cancelled"))).order_by(jobs.c.created.desc())).mappings()
-                same = next((job["id"] for job in later if job["payload"] == payload), None)
+                # An export that waits still finds all there is by then.
+                same = next((job["id"] for job in later if job["payload"] == payload or (
+                    original["kind"] == "export" and job["state"] == "queued"
+                    and job["payload"].get("include_raw", False) == payload["include_raw"])), None)
                 if same:
                     return {"job_id": same, "revision_id": original["revision_id"]}
             new_id = queue(conn, original["workspace_id"], original["revision_id"], original["kind"], payload)

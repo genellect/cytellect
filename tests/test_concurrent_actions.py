@@ -336,17 +336,19 @@ def test_an_export_that_would_hold_more_is_made(tmp_path):
     rid = analysis["revision_id"]
     failed = failed_job(store, wid, rid, "export", {"include_raw": False})
 
-    def press():
+    def press(end="succeeded"):
         jid = client.post(f"/v1/jobs/{failed}/retry").json()["job_id"]
         with store.transaction() as conn:
-            conn.execute(update(jobs).where(jobs.c.id == jid).values(state="succeeded"))
+            conn.execute(update(jobs).where(jobs.c.id == jid).values(state=end))
         return jid
 
     alone = press()
     assert press() == alone
     failed_job(store, wid, rid, "statistics", {}, state="succeeded")
-    with_statistics = press()
-    assert with_statistics != alone and press() == with_statistics
+    with_statistics = press(end="queued")
+    assert with_statistics != alone
+    failed_job(store, wid, rid, "statistics", {}, state="succeeded")
+    assert press() == with_statistics  # it had not begun, and finds this one, too
     with store.transaction() as conn:
         conn.execute(update(revisions).where(revisions.c.id == rid).values(review_record={"confirmed_at": 1.0}))
     assert press() not in (alone, with_statistics) and len(store.rows(jobs, kind="export")) == 4
