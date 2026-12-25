@@ -36,6 +36,7 @@ from .gfp_gate import (
 )
 from .region_measurement_v2 import region_table_from_json, require_region_metric
 from .region_metadata import image_content
+from .saturation import saturated, unknown_among
 
 FILTER_VERSION = "1.0.0"
 GATE_KEYS = ("gfp_mean", "gfp_gate_threshold", "gfp_gate_reason", "gfp_positive", "gfp_control_field")
@@ -158,10 +159,9 @@ def _nuclear_rows(nuclear, snapshot, gate, measured_fields, *, channel_id=None,
             if row.region_id in excluded and not include_excluded:
                 continue
             value = row.mean_corrected if getattr(gate, "values", "raw") == "corrected" else row.mean
-            saturated = (row.storage_limit_fraction or 0) > 0 or (row.acquisition_saturation_fraction or 0) > 0
             rows[fid, row.region_id] = {"field_id": fid, "region_id": row.region_id, "area_px": row.area_px,
                                         value_key: None if value is None or not math.isfinite(value) else float(value),
-                                        saturation_key: saturated}
+                                        saturation_key: saturated(row)}
             if include_excluded:
                 reason = next((item["reason"] for item in exclusions if item.get("region_id") is None), None)
                 reason = reason or next((item["reason"] for item in exclusions if item.get("region_id") == row.region_id), None)
@@ -249,7 +249,7 @@ def _record(gate, thresholds, gate_rows, gated, marked, dates, controls, binding
                 "threshold_rule": "nuclear mean strictly greater than recorded threshold; equality is negative",
                 "thresholds": thresholds, "nuclear_binding": binding, "nuclear_sources": sources,
                 "control_field_ids": [], "dates": thresholds["dates"],
-                "saturated_gfp_nuclei": sum(bool(row.get("gfp_saturated")) for row in gate_rows),
+                "saturated_gfp_nuclei": sum(bool(row.get("gfp_saturated")) for row in gate_rows), **unknown_among(gate_rows, "gfp_saturated"),
                 "nuclei": dict(sorted(Counter(row["gfp_gate_reason"] for row in gated.values()).items())),
                 "observations": len(marked), "kept_observations": sum(row["gate_selected"] for row in marked),
                 "by_field": [{"field_id": fid, "acquisition_date": dates[fid], "role": "measured",
@@ -279,7 +279,7 @@ def _record(gate, thresholds, gate_rows, gated, marked, dates, controls, binding
         "dates": {date: {**value, "control_field_ids": control_fields.get(date, [])}
                   for date, value in thresholds["dates"].items()},
         "nuclei": dict(sorted(reasons.items())),
-        "saturated_gfp_nuclei": sum(bool(row.get("gfp_saturated")) for row in gate_rows),
+        "saturated_gfp_nuclei": sum(bool(row.get("gfp_saturated")) for row in gate_rows), **unknown_among(gate_rows, "gfp_saturated"),
         "observations": len(marked), "kept_observations": sum(row["gate_selected"] for row in marked),
         "by_field": by_field,
     }
@@ -340,15 +340,16 @@ def gate_warnings(record):
         warnings.append("gfp_exploratory_threshold_without_negative_control")
         if any(item.get("threshold") is None for item in record["dates"].values()):
             warnings.append("gfp_gate_unclassified_nuclei_not_selected")
-        if record["saturated_gfp_nuclei"]:
-            warnings.append("gfp_gate_saturated_gfp_nuclei_present")
-        return warnings
+        return warnings + _saturation_warnings(record)
     compared = {row["acquisition_date"] for row in record["by_field"] if row["role"] == "measured"}
     if any(record["dates"].get(date, {}).get("threshold") is None for date in compared):
         warnings.append("gfp_gate_dates_without_control_threshold_unselected")
-    if record["saturated_gfp_nuclei"]:
-        warnings.append("gfp_gate_saturated_gfp_nuclei_present")
-    return warnings
+    return warnings + _saturation_warnings(record)
+
+
+def _saturation_warnings(record):
+    return [*(["gfp_gate_saturated_gfp_nuclei_present"] if record["saturated_gfp_nuclei"] else []),
+            *(["gfp_gate_saturation_unknown"] if record.get("saturation_unknown_nuclei") else [])]
 
 
 def recorded_gate_lines(selection):

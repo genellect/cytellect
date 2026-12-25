@@ -23,6 +23,7 @@ from .region_policy import (
 )
 from .region_policy import RegionMeasurementPolicy as RegionMeasurementPolicy
 from .regions import (
+    LIMIT_UNKNOWN,
     NO_NUMBERS,
     Calibration2D,
     ChannelSpecType,
@@ -33,12 +34,14 @@ from .regions import (
     RegionModel,
     RegionRow,
     RegionSetSpec,
+    Saturation,
     _absent,
     _array_hash,
     check_acquisition_limit,
     measure_regions,
     plane_hash,
 )
+from .saturation import Limit, end_of_type
 
 Digest64 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 PositiveInt = Annotated[int, Field(ge=1)]
@@ -81,6 +84,7 @@ class ChannelProvenanceV2(RegionModel):
     dtype: SampleType
     pixel_sha256: Digest64
     storage_maximum: int | FiniteFloat
+    saturation: Saturation = None
     missing_pixels: MissingPixels = None
     background: AreaBackgroundProvenance
 
@@ -199,8 +203,8 @@ class RegionMeasurementRowV3(RegionMeasurementRowV2):
     missing_pixels: MissingPixels = None
     intensity_missing_reason: Literal["no_pixel_with_a_number"] | None = None  # type: ignore[assignment]
     correction_missing_reason: Literal["background_not_established"] = "background_not_established"  # type: ignore[assignment]
-    storage_limit_fraction: Annotated[FiniteFloat, Field(ge=0, le=1)]  # type: ignore[assignment]
-    storage_limit_missing_reason: None = None  # type: ignore[assignment]
+    storage_limit_fraction: Annotated[FiniteFloat, Field(ge=0, le=1)] | None  # type: ignore[assignment]
+    storage_limit_missing_reason: Literal["storage_limit_unknown"] | None = None  # type: ignore[assignment]
     acquisition_saturation_fraction: Annotated[FiniteFloat, Field(ge=0, le=1)] | None  # type: ignore[assignment]
     acquisition_saturation_missing_reason: Literal["acquisition_limit_unknown"] | None  # type: ignore[assignment]
 
@@ -215,7 +219,8 @@ class RegionMeasurementRowV3(RegionMeasurementRowV2):
         if (self.mean is not None and self.integrated is not None
                 and not math.isclose(self.integrated, self.mean * measured, rel_tol=1e-12, abs_tol=1e-9)):
             raise ValueError("region_raw_intensity_inconsistent")
-        if (self.acquisition_saturation_fraction is None) != (self.acquisition_saturation_missing_reason is not None):
+        if ((self.acquisition_saturation_fraction is None) != (self.acquisition_saturation_missing_reason is not None)
+                or (self.storage_limit_fraction is None) != (self.storage_limit_missing_reason is not None)):
             raise ValueError("region_raw_intensity_inconsistent")
         return self
 
@@ -407,13 +412,14 @@ def region_table_from_json(value: str) -> RegionMeasurementTableType:
 def measure_regions_area(channels: dict[str, np.ndarray], labels: np.ndarray,
                          specification: RegionMeasurementSpecV2) -> RegionMeasurementTableV2:
     specification = RegionMeasurementSpecV2.model_validate(specification)
-    head = _head(channels, labels, specification)
+    head = _head(channels, labels, specification, {})
     rows = tuple(_area_rows(labels, specification))
     return RegionMeasurementTableV2(**head, measurement=specification.measurement,
                                     status="measured" if rows else "no_regions", rows=rows)
 
 
-def _head(channels: dict[str, np.ndarray], labels: np.ndarray, specification: RegionMeasurementSpecV2) -> dict[str, Any]:
+def _head(channels: dict[str, np.ndarray], labels: np.ndarray, specification: RegionMeasurementSpecV2,
+          limits: Mapping[str, Limit]) -> dict[str, Any]:
     """What a table says besides its rows, after the checks that all protocols share."""
     validate_label_array(labels)
     if set(channels) != {channel.channel_id for channel in specification.channels}:
@@ -427,6 +433,7 @@ def _head(channels: dict[str, np.ndarray], labels: np.ndarray, specification: Re
         channel=channel, dtype=channels[channel.channel_id].dtype.name,  # type: ignore[arg-type]
         pixel_sha256=plane_hash(channels[channel.channel_id]),
         storage_maximum=largest_value(channels[channel.channel_id].dtype),
+        saturation=limits[channel.channel_id].record if channel.channel_id in limits else None,
         missing_pixels=missing_pixels(channels[channel.channel_id]) or None,
         background=AreaBackgroundProvenance(),
     ) for channel in specification.channels)
@@ -462,42 +469,46 @@ def _area_rows(labels: np.ndarray, specification: RegionMeasurementSpecV2) -> It
 
 
 def _raw_rows(channels: dict[str, np.ndarray], labels: np.ndarray, specification: RegionMeasurementSpecV2,
-              boxes: dict[int, tuple[slice, slice]]) -> Iterator[RegionMeasurementRowV3]:
+              boxes: dict[int, tuple[slice, slice]], limits: Mapping[str, Limit]) -> Iterator[RegionMeasurementRowV3]:
     """Each region is read inside its bounding box: the same pixels in the same order, so the same values."""
-    limits = {channel.channel_id: channel.acquisition_saturation_value for channel in specification.channels}
+    entered = {channel.channel_id: channel.acquisition_saturation_value for channel in specification.channels}
     for number, row in enumerate(_area_rows(labels, specification)):
-        box, plane, limit = boxes[row.region_id], channels[row.channel_id], limits[row.channel_id]
+        box, plane, limit = boxes[row.region_id], channels[row.channel_id], entered[row.channel_id]
         mask = labels[box] == row.region_id
         pixels = np.asarray(plane[box])[mask]
+        saturated = limits[row.channel_id].share(pixels, box, mask)
         missing = row.area_px - len(numbers(pixels))
         values = region_values(plane[box], mask, 0)
         yield RegionMeasurementRowV3(**{**row.model_dump(),
             **{key: values[key] for key in ("mean", "median", "integrated")}, "missing_pixels": missing or None,
             "intensity_missing_reason": NO_NUMBERS if missing == row.area_px else None,
-            "storage_limit_fraction": limit_fraction(pixels, largest_value(plane.dtype)),
-            "storage_limit_missing_reason": None,
+            "storage_limit_fraction": saturated,
+            "storage_limit_missing_reason": LIMIT_UNKNOWN if saturated is None else None,
             "acquisition_saturation_fraction": None if limit is None else limit_fraction(pixels, limit),
             "acquisition_saturation_missing_reason": "acquisition_limit_unknown" if limit is None else None})
         if number % ROWS_AT_ONCE == 0:
-            let_go(labels, *channels.values())
+            let_go(labels, *channels.values(), *(limit.added for limit in limits.values() if limit.added is not None))
 
 
 def measure_regions_versioned(channels: dict[str, np.ndarray], labels: np.ndarray,
                               background_masks: dict[str, np.ndarray],
                               specification: RegionMeasurementSpecType, *,
-                              background_exclusion: np.ndarray | None = None) -> RegionMeasurementTableType:
+                              background_exclusion: np.ndarray | None = None,
+                              limits: Mapping[str, Limit] | None = None) -> RegionMeasurementTableType:
     """``background_exclusion`` adds nonzero pixels (e.g. source nuclei) to the
-    automatic-background exclusion of protocol 4.0.0; other protocols refuse it."""
+    automatic-background exclusion of protocol 4.0.0; other protocols refuse it. ``limits`` tells the saturated pixels
+    (saturation.py); without it they are those at the end of the type."""
     specification = _SPEC.validate_python(specification, strict=True)
+    limits = end_of_type(channels) if limits is None else limits
     if isinstance(specification, RegionMeasurementSpecV4):
         return _measure_automatic_background(channels, labels, background_masks, specification,
-                                             background_exclusion)
+                                             background_exclusion, limits)
     if background_exclusion is not None:
         raise ValueError("region_background_exclusion_invalid")
     if isinstance(specification, RegionMeasurementSpecV3):
         validate_area_backgrounds(specification.measurement, background_masks)
-        head = _head(channels, labels, specification)
-        rows = tuple(_raw_rows(channels, labels, specification, region_boxes(labels)))
+        head = _head(channels, labels, specification, limits)
+        rows = tuple(_raw_rows(channels, labels, specification, region_boxes(labels), limits))
         provenance = tuple(ChannelProvenanceV3(**{**p.model_dump(), "background": RawBackgroundProvenance()})
                            for p in head["channel_provenance"])
         return RegionMeasurementTableV3(**{**head, "channel_provenance": provenance}, measurement=specification.measurement,
@@ -505,12 +516,13 @@ def measure_regions_versioned(channels: dict[str, np.ndarray], labels: np.ndarra
     if isinstance(specification, RegionMeasurementSpecV2):
         validate_area_backgrounds(specification.measurement, background_masks)
         return measure_regions_area(channels, labels, specification)
-    return measure_regions(channels, labels, background_masks, specification)
+    return measure_regions(channels, labels, background_masks, specification, limits)
 
 
 def _measure_automatic_background(channels: dict[str, np.ndarray], labels: np.ndarray,
                                   background_masks: Mapping, specification: RegionMeasurementSpecV4,
-                                  background_exclusion: np.ndarray | None) -> RegionMeasurementTableV4:
+                                  background_exclusion: np.ndarray | None,
+                                  limits: Mapping[str, Limit]) -> RegionMeasurementTableV4:
     """Raw protocol 3.0.0 values plus corrections from an automatic background candidate.
 
     ``b = median(I[B])`` and the corrections use the shared ``region_values`` on
@@ -519,7 +531,7 @@ def _measure_automatic_background(channels: dict[str, np.ndarray], labels: np.nd
     its raw values and leaves every corrected value missing with the reason.
     """
     validate_area_backgrounds(specification.measurement, background_masks)
-    head = _head(channels, labels, specification)
+    head = _head(channels, labels, specification, limits)
     if background_exclusion is not None and (
             not isinstance(background_exclusion, np.ndarray) or background_exclusion.shape != labels.shape):
         raise ValueError("region_background_exclusion_invalid")
@@ -552,7 +564,7 @@ def _measure_automatic_background(channels: dict[str, np.ndarray], labels: np.nd
         )
     rows = []
     boxes = region_boxes(labels)
-    for row in _raw_rows(channels, labels, specification, boxes):
+    for row in _raw_rows(channels, labels, specification, boxes, limits):
         b = medians[row.channel_id]
         if b is None or row.mean is None:
             corrected = {"mean_corrected": None, "median_corrected": None, "integrated_corrected": None,

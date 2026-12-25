@@ -1,0 +1,216 @@
+"""Which pixels of an image are saturated: cut off at the upper end, because the detector or the file could not go higher.
+
+It is decided here, once for every image and colour, and a result that speaks of saturated pixels means this decision. A pixel is
+saturated when it holds the largest value that the image can hold. In this order, that is
+
+1. the end of the detector's numbers, where the file records how many bits it has (12 bits: 4,095), or else the end of the type (255,
+   65,535; whole numbers that fit into 16 bits are taken as such in every type);
+2. a limit that shows in the values (``limit_in``): far more pixels hold the largest of them than the values just below would let
+   expect. That finds 12-bit cameras whose files say nothing, and 16-bit images that were saved as fractions.
+
+Fractions, and numbers beyond 16 bits, were calculated from what the detector gave: scaled, averaged, deconvolved. That can hide its
+limit. Where none shows in such values, it is unknown whether a pixel is saturated, and never 0 %. A sum of planes along Z has no
+limit of its own: a pixel of it is saturated where it is in any of the planes, which their largest values show.
+"""
+from __future__ import annotations
+
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
+from statistics import median
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from .field_bands import band_rows, let_go
+from .import_words import summed
+from .measurement import limit_fraction
+from .pixel_values import extremes, largest_value, numbers, whole
+from .regions import SaturationRecord
+
+if TYPE_CHECKING:
+    from .region_contracts import RegionImageInfo
+
+# A limit in the values: at least LEAST pixels hold the largest one, and TIMES as many as the median of the NEAR values below it.
+# At the end of a detector of 10 to 16 bits FEW are enough: by chance an image ends at exactly 4,095 once in thousands.
+NEAR, LEAST, TIMES, FEW = 8, 10, 3, 2
+ENDS = frozenset(2**bits - 1 for bits in range(10, 17))
+SIXTEEN_BITS = 65535
+
+Number = int | float
+
+
+def _largest(values: np.ndarray) -> dict[Number, int]:
+    """The NEAR + 1 largest numbers among these or a few more, and how many times each occurs."""
+    if values.dtype.kind in "iu" and values.dtype.itemsize <= 2:
+        low = int(np.iinfo(values.dtype).min)
+        counts = np.bincount(values.astype(np.int64) - low if low else values)
+        found = np.flatnonzero(counts)[-NEAR - 1:]
+        return dict(zip((found + low).tolist(), counts[found].tolist(), strict=True))
+    held: dict[Number, int] = {}
+    while values.size and len(held) <= NEAR:
+        some = min(4096, values.size)
+        near = values >= np.partition(values, values.size - some)[values.size - some]
+        held.update(zip(*(part.tolist() for part in np.unique(values[near], return_counts=True)), strict=True))
+        values = values[~near]
+    return held
+
+
+def largest_values(plane: np.ndarray) -> dict[Number, int]:
+    """The NEAR + 1 largest numbers of a plane, the largest first, and how many pixels hold each."""
+    held: dict[Number, int] = {}
+    for rows in band_rows(plane.shape):
+        for value, count in _largest(numbers(np.asarray(plane[rows]).ravel())).items():
+            held[value] = held.get(value, 0) + count
+        let_go(plane)
+    return {value: held[value] for value in sorted(held, reverse=True)[:NEAR + 1]}
+
+
+def limit_in(held: Mapping[Number, int]) -> Number | None:
+    """The limit that shows in the largest values of an image, or None. An image of only a few different values, a dark one or a
+    mask, has too little below its largest one to tell."""
+    if len(held) <= NEAR:
+        return None
+    (top, pixels), *below = held.items()
+    if top in ENDS:
+        return top if pixels >= FEW else None
+    return top if pixels >= LEAST and pixels >= TIMES * median(count for _, count in below[:NEAR]) else None
+
+
+def record_of(plane: np.ndarray, bits: int | None = None, *, of_added_planes: bool = False) -> SaturationRecord:
+    """Where the values of an image end, and how that was found. ``bits``: of the detector, as the file records them."""
+    held, integers = largest_values(plane), plane.dtype.kind in "iu"
+    top = next(iter(held), None)
+    end: Number | None = None
+    if integers and plane.dtype.itemsize <= 2:
+        end = largest_value(plane.dtype)
+    elif top is not None and top <= SIXTEEN_BITS and (ends := extremes(plane)) is not None and ends[0] >= 0 and whole(plane):
+        end = SIXTEEN_BITS
+    found_by = None if end is None else "type"
+    if bits is not None and top is not None and end is not None and top < 2**bits <= end:  # otherwise the record is not of these values
+        end, found_by = 2**bits - 1, "recorded_bits"
+    if top != end and (limit := limit_in(held)) is not None:
+        end, found_by = limit, "values"
+    return SaturationRecord(limit=end, found_by=found_by, of_added_planes=of_added_planes)  # type: ignore[arg-type]
+
+
+@dataclass(frozen=True)
+class Limit:
+    """What tells the saturated pixels of one colour of a field."""
+    record: SaturationRecord | None  # None: the end of the type of 8 or 16 bits, as before 2026-12-25
+    value: Number | None
+    added: np.ndarray | None = None  # of a sum along Z: the plane in which its saturated pixels hold ``value``
+
+    def share(self, pixels: np.ndarray, box: tuple[slice, slice], inside: np.ndarray) -> float | None:
+        """The saturated part of a region: of its pixels, which lie ``inside`` this box. None where nobody can know."""
+        if self.value is None or self.added is None:
+            return None if self.value is None else limit_fraction(pixels, self.value)
+        held = np.isfinite(pixels)
+        return float(np.mean((np.asarray(self.added[box])[inside] >= self.value)[held])) if held.any() else 0.0
+
+
+def end_of_type(channels: Mapping[str, np.ndarray]) -> dict[str, Limit]:
+    """As it was decided before 2026-12-25; results from then are calculated again in this way."""
+    return {cid: Limit(None, largest_value(plane.dtype)) for cid, plane in channels.items()}
+
+
+def limits_of(info: RegionImageInfo, channels: Mapping[str, np.ndarray], outlines: Mapping[str, np.ndarray]) -> dict[str, Limit]:
+    """The limits of the colours of a field. ``outlines``: for a sum along Z, the largest value of its planes at every pixel."""
+    limits = {}
+    added = summed(info.model_dump(include={"reading"}))
+    for channel in info.channels:
+        cid = channel.channel_id
+        plane, bits = channels[cid], info.recorded_bits.get(cid)
+        if added:
+            largest = outlines.get(cid)
+            record = (SaturationRecord(limit=None, found_by=None, of_added_planes=True) if largest is None or largest is plane
+                      else record_of(largest, bits, of_added_planes=True))
+            limits[cid] = Limit(record, record.limit, largest)
+        elif channel.acquisition_saturation_value is not None:  # the researcher has said it: acquisition_saturation_fraction
+            limits[cid] = Limit(None, largest_value(plane.dtype))
+        else:
+            record = record_of(plane, bits)
+            as_ever = record.found_by == "type" and record.limit == largest_value(plane.dtype)
+            limits[cid] = Limit(None if as_ever else record, record.limit)
+    return limits
+
+
+def saved_limits(table: Mapping[str, Any], info: RegionImageInfo, channels: Mapping[str, np.ndarray],
+                 saturated: Mapping[str, np.ndarray]) -> dict[str, Limit]:
+    """The limits for calculating a saved table again. ``saturated``: of sums along Z, whose planes are no longer there, which pixels
+    are saturated; none of a colour that is missing here."""
+    records = {item["channel"]["channel_id"]: item.get("saturation") for item in table["channel_provenance"]}
+    if not any(records.values()):
+        return end_of_type(channels)
+    limits = {} if summed(info.model_dump(include={"reading"})) else limits_of(info, channels, {})
+    for cid, saved in records.items():
+        if saved and saved.get("of_added_planes"):
+            record = SaturationRecord.model_validate(saved)
+            where = saturated.get(cid)
+            limits[cid] = Limit(record, None if record.limit is None else 1, np.zeros(channels[cid].shape, bool) if where is None else where)
+    return limits
+
+
+def saturated_pixels(limit: Limit) -> np.ndarray | None:
+    """Of a sum along Z: which of its pixels are saturated. None when there are none, or when it is unknown."""
+    if limit.added is None or limit.value is None:
+        return None
+    where = np.zeros(limit.added.shape, bool)
+    for rows in band_rows(where.shape):
+        where[rows] = np.asarray(limit.added[rows]) >= limit.value
+        let_go(limit.added)
+    return where if where.any() else None
+
+
+# --- In results -----------------------------------------------------------------------------------------------------------
+
+SATURATED = "selected_regions_have_saturated_pixels"
+UNKNOWN = "saturation_of_selected_regions_unknown"
+
+
+def saturated(row: Any) -> bool | None:
+    """Whether a region has saturated pixels in a colour, from its row in a table. None where nobody can know."""
+    said = [row.get(name) if isinstance(row, Mapping) else getattr(row, name, None)
+            for name in ("storage_limit_fraction", "acquisition_saturation_fraction")]
+    return True if any(said) else None if said == [None, None] else False
+
+
+def unknown_among(rows: Iterable[Mapping[str, Any]], key: str) -> dict[str, int]:
+    """For the record of a gate: of how many nuclei nobody can know it; nothing when there are none."""
+    count = sum(row.get(key) is None for row in rows)
+    return {"saturation_unknown_nuclei": count} if count else {}
+
+
+def by_condition(selected: Iterable[Mapping[str, Any]], tables: Mapping[str, Mapping[str, Any]], channel_id: str) -> list[dict[str, Any]]:
+    """How many of the regions of a result have saturated pixels in this colour, for each condition. Empty when none has. A nucleus
+    without nucleoplasm is in no table and has none."""
+    said = {(fid, row["region_id"]): saturated(row) for fid, table in tables.items() for row in table["rows"] if row["channel_id"] == channel_id}
+    counts: dict[Any, dict[str, Any]] = {}
+    for one in selected:
+        count = counts.setdefault(one.get("condition"), {"condition": one.get("condition"), "regions": 0, "saturated": 0, "unknown": 0})
+        state = said.get((one["field_id"], one["region_id"]), False)
+        count["regions"] += 1
+        count["saturated"] += state is True
+        count["unknown"] += state is None
+    return list(counts.values()) if any(count["saturated"] or count["unknown"] for count in counts.values()) else []
+
+
+def warnings_of(counts: Collection[Mapping[str, Any]]) -> list[str]:
+    return [code for code, key in ((SATURATED, "saturated"), (UNKNOWN, "unknown")) if any(count[key] for count in counts)]
+
+
+def methods_lines(selection: Mapping[str, Any] | None) -> list[str]:
+    """What a figure's Methods and legend say about the saturated regions of a saved result; nothing where it has none."""
+    counts = (selection or {}).get("saturation") or []
+
+    def said(key: str) -> str:
+        return ", ".join(f"{count[key]:,} of {count['regions']:,} regions ({count[key] / count['regions']:.1%})"
+                         + (f" of {count['condition']}" if count["condition"] else "") for count in counts if count["regions"])
+
+    lines = []
+    if any(count["saturated"] for count in counts):
+        lines.append(f"Saturated pixels, which hold the largest value that the detector or the file could give, lie in {said('saturated')}. "
+                     "These regions are included; their intensities are too low by an unknown amount.")
+    if any(count["unknown"] for count in counts):
+        lines.append(f"Whether pixels are saturated is unknown for {said('unknown')}: their values were calculated after the image was "
+                     "taken, which can hide the limit of the detector.")
+    return lines

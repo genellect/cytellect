@@ -7507,6 +7507,16 @@
             ],
             "title": "Storage Maximum"
           },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "missing_pixels": {
             "anyOf": [
               {
@@ -7579,6 +7589,16 @@
               }
             ],
             "title": "Storage Maximum"
+          },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "missing_pixels": {
             "anyOf": [
@@ -7653,6 +7673,16 @@
             ],
             "title": "Storage Maximum"
           },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "missing_pixels": {
             "anyOf": [
               {
@@ -7725,6 +7755,16 @@
               }
             ],
             "title": "Storage Maximum"
+          },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "missing_pixels": {
             "anyOf": [
@@ -13950,6 +13990,19 @@
             ],
             "title": "Storage Limit Fraction"
           },
+          "storage_limit_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "pattern": "^[a-z0-9_]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Limit Missing Reason"
+          },
           "acquisition_saturation_fraction": {
             "anyOf": [
               {
@@ -18304,6 +18357,21 @@
             "type": "object",
             "title": "Outline Arrays"
           },
+          "recorded_bits": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "type": "integer",
+                "maximum": 64.0,
+                "minimum": 1.0
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Recorded Bits"
+          },
           "reading": {
             "anyOf": [
               {
@@ -18579,8 +18647,27 @@
             "title": "Missing Pixels"
           },
           "storage_limit_fraction": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Fraction"
+          },
+          "storage_limit_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "storage_limit_unknown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Limit Missing Reason"
           },
           "acquisition_saturation_fraction": {
             "anyOf": [
@@ -18916,13 +19003,28 @@
             "title": "Intensity Missing Reason"
           },
           "storage_limit_fraction": {
-            "type": "number",
-            "maximum": 1.0,
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Fraction"
           },
           "storage_limit_missing_reason": {
-            "type": "null",
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "storage_limit_unknown"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Missing Reason"
           },
           "acquisition_saturation_fraction": {
@@ -19149,13 +19251,28 @@
             "title": "Intensity Missing Reason"
           },
           "storage_limit_fraction": {
-            "type": "number",
-            "maximum": 1.0,
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Fraction"
           },
           "storage_limit_missing_reason": {
-            "type": "null",
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "storage_limit_unknown"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Missing Reason"
           },
           "acquisition_saturation_fraction": {
@@ -21261,6 +21378,59 @@
         "type": "object",
         "title": "RuntimeSettingsDraft",
         "description": "Names deliberately match the workspace runtime; null keeps versioned detector defaults."
+      },
+      "SaturationRecord": {
+        "properties": {
+          "rule": {
+            "type": "string",
+            "const": "saturation/1.0.0",
+            "title": "Rule",
+            "default": "saturation/1.0.0"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "found_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "type",
+                  "recorded_bits",
+                  "values"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found By"
+          },
+          "of_added_planes": {
+            "type": "boolean",
+            "title": "Of Added Planes",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "limit",
+          "found_by"
+        ],
+        "title": "SaturationRecord",
+        "description": "How it was found which pixels of a channel are saturated: those that ``storage_limit_fraction`` counts (saturation.py).\nA result names it only where they are not simply those at the end of the channel's type of 8 or 16 bits."
       },
       "SavedCellProcessing": {
         "properties": {

@@ -1,6 +1,7 @@
 """The worker on images of any type, number of colours, size and label numbers. Numbers made to check arithmetic."""
 import copy
 import shutil
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -23,6 +24,8 @@ from sqlalchemy import update
 from test_importing import Import
 from test_region_nuclear_worker import detected_labels, nuclear_fields
 from test_region_worker import _record, execute
+
+PUBLIC = Path(__file__).parents[1] / "fixtures/public"
 
 
 def analysed(store, settings, config, rid):
@@ -209,14 +212,11 @@ def test_edits_of_a_large_field_are_written_to_disk(tmp_path, monkeypatch):
         apply_label_edit(nuclei, "split", [1], [[0, 0], [150, 0], [150, 120], [0, 120]])
 
 
-def test_an_imported_image_of_any_type_is_exported_and_replayed(tmp_path, monkeypatch):
-    """Six colours of 32-bit floats, some of them negative and one no number, read from a file by the import."""
+def imported_and_drawn(tmp_path, planes, axes, polygon):
+    """The import of a file with these planes, one region drawn on it, and the export of its measurement with the original."""
     store, settings, config = nuclear_fields(tmp_path)
-    random = np.random.default_rng(4)
-    planes = np.concatenate([random.normal(0, 1, (1, 300, 200)), random.integers(-9, 9, (5, 300, 200))]).astype(np.float32)
-    planes[0, 7, 7] = np.nan
     (tmp_path / "chosen").mkdir()
-    tifffile.imwrite(tmp_path / "chosen/film.tif", planes, imagej=True, metadata={"axes": "CYX"})
+    tifffile.imwrite(tmp_path / "chosen/film.tif", planes, imagej=True, metadata={"axes": axes})
     read = Import(tmp_path / "chosen")
     field, = read.fields.values()
     folder = store.safe_path("workspaces", "w", "fields", "f1")
@@ -229,12 +229,21 @@ def test_an_imported_image_of_any_type_is_exported_and_replayed(tmp_path, monkey
     first = analysed(store, settings, config, "drawn")
     assert first["field_failures"] == []
     config["reuse_revision"] = "drawn"
-    config["region_edit"] = {"field_id": "f1", "region_set_id": "cells", "operation": "add", "ids": [],
-                             "polygon": [[5, 5], [90, 5], [90, 60], [5, 60]]}
+    config["region_edit"] = {"field_id": "f1", "region_set_id": "cells", "operation": "add", "ids": [], "polygon": polygon}
     report = analysed(store, settings, config, "r1")
-    assert report["field_failures"] == [] and len(report["field_tables"]["f1"]["rows"]) == 6
+    assert report["field_failures"] == []
     output = store.safe_path("export-attempt")
     regions.run_region_export(store, {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": True}}, output)
+    return store, report, output
+
+
+def test_an_imported_image_of_any_type_is_exported_and_replayed(tmp_path, monkeypatch):
+    """Six colours of 32-bit floats, some of them negative and one no number, read from a file by the import."""
+    random = np.random.default_rng(4)
+    planes = np.concatenate([random.normal(0, 1, (1, 300, 200)), random.integers(-9, 9, (5, 300, 200))]).astype(np.float32)
+    planes[0, 7, 7] = np.nan
+    store, report, output = imported_and_drawn(tmp_path, planes, "CYX", [[5, 5], [90, 5], [90, 60], [5, 60]])
+    assert len(report["field_tables"]["f1"]["rows"]) == 6
     assert [path.name for path in (output / "bundle/raw/f1").iterdir()] == ["ome.tif"]
     assert {row["missing_pixels"] for row in report["field_tables"]["f1"]["rows"] if "missing_pixels" in row} == {1}
     result = replay_region_bundle(output / "bundle", output / "bundle/raw", tmp_path / "replay")
@@ -249,3 +258,25 @@ def test_an_imported_image_of_any_type_is_exported_and_replayed(tmp_path, monkey
     tifffile.imwrite(changed / "f1/ome.tif", planes + 1)
     with pytest.raises(ValueError, match="region_replay_input_mismatch"):
         replay_region_bundle(output / "bundle", changed, tmp_path / "again")
+
+
+def test_a_stack_says_where_any_of_its_planes_was_saturated(tmp_path):
+    """A public image that is cut at 12 bits, and two darker planes of it. The sum of them has no limit that would show."""
+    plane = np.minimum(tifffile.imread(next((PUBLIC / "bbbc039/image").glob("IXMtest_A12*.tif"))) * 3, 4095).astype(np.uint16)
+    stack = np.stack([plane // 2, plane, plane // 3])
+    stack[0, 100:104, 100:104] = 4095  # and saturated in another plane where the brightest one is not
+    y, x = np.unravel_index(plane.argmax(), plane.shape)
+    left, top = int(min(max(x - 40, 0), 600)), int(min(max(y - 40, 0), 440))
+    polygon = [[left, top], [left + 90, top], [left + 90, top + 70], [left, top + 70]]
+    store, report, output = imported_and_drawn(tmp_path, stack, "ZYX", polygon)
+    row, = report["field_tables"]["f1"]["rows"]
+    labels = np.load(store.safe_path("results", "r1", "f1", "labels.npy"))
+    cut_off = (stack == 4095).any(axis=0)
+    assert 0 < row["storage_limit_fraction"] == cut_off[labels > 0].mean() < 1
+    assert row["mean"] == stack.sum(axis=0)[labels > 0].mean()
+    record = report["field_tables"]["f1"]["channel_provenance"][0]["saturation"]
+    assert record == {"rule": "saturation/1.0.0", "limit": 4095, "found_by": "values", "of_added_planes": True}
+    np.testing.assert_array_equal(np.load(output / "bundle/masks/f1/saturated-c1.npy"), cut_off)
+    assert "channel c1 of 1 field: 4095, a limit that shows in the values" in (output / "methods.md").read_text(encoding="utf-8")
+    result = replay_region_bundle(output / "bundle", output / "bundle/raw", tmp_path / "replay")
+    assert result["matched_saved_measurements"] and result["measured_fields_replayed"] == ["f1"]

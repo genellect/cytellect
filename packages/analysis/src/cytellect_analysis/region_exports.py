@@ -7,6 +7,7 @@ import math
 import re
 import shutil
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -47,8 +48,9 @@ from .region_contracts import (
     validate_region_report_policy,
 )
 from .region_measurement_v2 import measure_regions_versioned
-from .regions import _array_hash
+from .regions import SATURATION_RULE, SaturationRecord, _array_hash
 from .roi import write_rois
+from .saturation import Limit, saturated_pixels, saved_limits
 
 FORMAT = "cytellect-region-reproducibility/1"
 METHODS_VERSION = "1.1.0"
@@ -269,6 +271,21 @@ def _values_line(report):
                "region (missing_pixels)." if missing else ""))
 
 
+def _saturation_lines(report):
+    """Which pixels count as saturated, for the channels where they are not simply those at the end of 8 or 16 bits."""
+    found = Counter((entry["channel"]["channel_id"], record["limit"], record["found_by"], record.get("of_added_planes", False))
+                    for table in report["field_tables"].values() for entry in table["channel_provenance"]
+                    if (record := entry.get("saturation")))
+    words = {"type": "the end of the type of the file", "recorded_bits": "the end of the bits that the file records",
+             "values": "a limit that shows in the values: far more pixels hold it than the values just below it"}
+    said = [f"channel {cid} of {count} field{'' if count == 1 else 's'}: "
+            + ("unknown, because the values were calculated after the image was taken and show no limit" if limit is None else
+               f"{limit:.10g}, {words[found_by]}" + (", in any of the planes that were added along Z" if added else ""))
+            for (cid, limit, found_by, added), count in sorted(found.items(), key=str)]
+    return [f"The storage-limit fraction counts the pixels at the largest value that the image can hold (rule {SATURATION_RULE}). "
+            "Where that is not the end of an 8 or 16-bit file: " + "; ".join(said) + "."] if said else []
+
+
 def region_methods(config, report, provenance):
     request = _request(config)
     validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
@@ -307,7 +324,8 @@ def region_methods(config, report, provenance):
               "Negative corrected intensities remain signed; integrated intensity is not concentration."),
              ("Physical area requires confirmed X and Y pixel sizes; otherwise only pixel area is available." if area_only else
               "Physical area requires confirmed X and Y pixel sizes; otherwise only pixel area is available. "
-              "Storage-limit and confirmed acquisition-saturation fractions are distinct; unknown limits remain missing."), ""]
+              "Storage-limit and confirmed acquisition-saturation fractions are distinct; unknown limits remain missing."),
+             *_saturation_lines(report), ""]
     if raw_only:
         lines[4] = "Methods template 1.3.0; region measurement protocol 3.0.0."
         lines = [line for line in lines if not line.startswith("For each channel, a user-confirmed ROI")]
@@ -582,9 +600,10 @@ def _render_statistics(calculated, folder, *, methods_template=None, saved_figur
 
 def build_region_bundle(destination: Path, *, report, config, provenance, mask_files,
                         raw_files=(), statistics_results=(), statistics_roots=(), include_raw=False,
-                        omitted_statistics=(), dependencies=None, features=None):
+                        omitted_statistics=(), dependencies=None, features=None, outline_files=None):
     """Bundle owned server paths only; public URL/access checks belong to the API. ``features`` carries the
-    nuclear-features/1.0.0 values of nuclear shape or signal results (worker ``load_nuclear_features``)."""
+    nuclear-features/1.0.0 values of nuclear shape or signal results (worker ``load_nuclear_features``). ``outline_files``: field ->
+    channel -> the plane with the largest values along Z, for channels that are sums; it shows their saturated pixels."""
     request = _request(config)
     validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
     if report.get("analysis_kind") != "region-2d" or report.get("recipe") != request.recipe.model_dump(mode="json"):
@@ -647,6 +666,8 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
         shutil.copyfile(source, folder / "labels.npy")
         _write_label_tiff(folder / "labels.tif", labels)
         write_rois(labels, folder / "regions-rois.zip")
+        for cid, where in _saturated_planes(fid, report, config, dependencies, outline_files or {}).items():
+            np.save(_safe_path(folder, f"saturated-{cid}.npy"), where, allow_pickle=False)
         # Failed fields may have invalid background geometry; its original input
         # is retained in config, without falsely exporting a confirmed raster.
         if fid in report["field_tables"] and request.measurement is None:
@@ -717,6 +738,26 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
                     entry, "w", force_zip64=path.stat().st_size > ZIP_WITHOUT_LARGE_FILES) as archive_target:
                 shutil.copyfileobj(source_stream, archive_target, length=1024 * 1024)
     return archive_path
+
+
+def _saturated_planes(fid, report, config, dependencies, outline_files) -> dict[str, np.ndarray]:
+    """Of the channels of a field that are sums along Z: which pixels are saturated. The bundle has the sums, and not the planes."""
+    source = dependencies.get(fid, {}).get("nuclear", {}).get("report", {})
+    entries = [entry for tables in (report["field_tables"], source.get("field_tables", {})) if fid in tables
+               for entry in tables[fid]["channel_provenance"] if (entry.get("saturation") or {}).get("of_added_planes")]
+    planes = {}
+    for entry in entries:
+        record, cid = SaturationRecord.model_validate(entry["saturation"]), entry["channel"]["channel_id"]
+        if record.limit is None:
+            continue
+        file = Path(outline_files[fid][cid])
+        saved = config["field_snapshot"][fid]["image_info"]["outline_arrays"][cid]
+        if file.stat().st_size != saved["bytes"] or sha256(file) != saved["sha256"]:
+            raise ValueError("region_raw_input_mismatch")
+        where = saturated_pixels(Limit(record, record.limit, np.load(file, mmap_mode="r", allow_pickle=False)))
+        if where is not None:
+            planes[cid] = where
+    return planes
 
 
 def _write_label_tiff(path: Path, labels: np.ndarray) -> None:
@@ -809,14 +850,17 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
         backgrounds = ({cid: polygon_mask(labels.shape, background.polygon)
                         for cid, background in request.backgrounds[fid].items()}
                        if request.measurement is None else {})
+        saturated = {cid: np.load(bundle_dir / name, allow_pickle=False) for cid in channels
+                     if (name := f"masks/{fid}/saturated-{cid}.npy") in manifest["files"]}
         table = measure_regions_versioned(channels, labels, backgrounds, scientific_specification(
             field_id=fid, revision_id=report["revision_id"], mask_revision_id=mask_record["mask_revision_id"],
             recipe=request.recipe, image_info=info, measurement=request.measurement,
         ), background_exclusion=background_exclusions.get(fid)
-           if request.measurement is not None and request.measurement.mode == "automatic_background" else None)
+           if request.measurement is not None and request.measurement.mode == "automatic_background" else None,
+           limits=saved_limits(report["field_tables"][fid], info, channels, saturated))
         tables[fid] = table.model_dump(mode="json")
         if fid in dependencies:
-            dependencies[fid] = replay_field(dependencies[fid], fid, channels, labels, table)
+            dependencies[fid] = replay_field(dependencies[fid], fid, channels, labels, table, saturated)
     reproduced = {**report, "field_tables": tables}
     _json(output_dir / "measurements.json", reproduced)
     write_csv(output_dir / "regions.csv", _long_rows(reproduced, config))

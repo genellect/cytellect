@@ -83,7 +83,8 @@ def extremes(plane: np.ndarray) -> tuple[float, float] | None:
     return (min(found), max(found)) if found else None
 
 
-def _whole(plane: np.ndarray) -> bool:
+def whole(plane: np.ndarray) -> bool:
+    """Whether a plane holds only whole numbers."""
     if plane.dtype.kind in "iu":
         return True
     for rows in band_rows(plane.shape):
@@ -107,7 +108,7 @@ def detector_line(plane: np.ndarray) -> dict[str, Any] | None:
     if ends is None:
         return {"rule": "no pixel holds a number", "value_of_step_0": 0.0, "steps_per_unit": 1.0}
     lowest, highest = ends
-    if highest - min(0.0, lowest) <= STEPS and _whole(plane):
+    if highest - min(0.0, lowest) <= STEPS and whole(plane):
         return {"rule": "whole numbers, unchanged" if lowest >= 0 else "whole numbers, moved to begin at 0",
                 "value_of_step_0": min(0.0, lowest), "steps_per_unit": 1.0}
     black, white = min(0.0, lowest), highest

@@ -13,6 +13,7 @@ from .acquisition_record import acquisition_dates
 from .channel_gate_contracts import PROTOCOL, ChannelGateFilter
 from .gfp_gate import MINIMUM_CONTROL_NUCLEI, control_thresholds, exploratory_thresholds
 from .gfp_selection import _channel, _nuclear_rows, binding_kind, same_revision_nuclear_source
+from .saturation import unknown_among
 
 GATE_KEYS = ("channel_mean", "channel_positive", "channel_gate_threshold", "channel_gate_reason",
              "channel_control_field", "channel_gate_status")
@@ -187,6 +188,7 @@ def apply_channel_gate(observations, snapshot, gate, nuclear, *, failed_fields=(
         "nuclear_binding": nuclear["binding"], "nuclear_sources": sources,
         "nuclei": list(classified.values()), "field_counts": field_counts,
         "saturated_nuclei": sum(bool(row["channel_saturated"]) for row in population if not row["channel_excluded"]),
+        **unknown_among([row for row in population if not row["channel_excluded"]], "channel_saturated"),
         "observations": len(marked), "kept_observations": sum(row["gate_selected"] for row in marked),
         "by_field": [{"field_id": fid, "acquisition_date": dates[fid],
                       "role": "negative_control" if fid in controls else "measured", **counts}
@@ -242,6 +244,8 @@ def gate_warnings(record):
         warnings.append("channel_gate_unclassified_nuclei_not_selected")
     if record["saturated_nuclei"]:
         warnings.append("channel_gate_saturated_nuclei_present")
+    if record.get("saturation_unknown_nuclei"):
+        warnings.append("channel_gate_saturation_unknown")
     if record.get("selected_by_measured_channel"):
         warnings.append("channel_gate_selection_and_outcome_share_channel")
     return warnings

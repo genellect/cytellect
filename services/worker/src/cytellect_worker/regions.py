@@ -57,6 +57,7 @@ from cytellect_analysis.region_measurement_v2 import measure_regions_versioned
 from cytellect_analysis.region_metadata import channel_pixel_identity, image_content, validate_region_reuse
 from cytellect_analysis.region_policy import measurement_protocol
 from cytellect_analysis.regions import _array_hash, plane_hash
+from cytellect_analysis.saturation import limits_of
 from cytellect_analysis.saved_files import statistics_files
 from cytellect_analysis.signal_engine import detect_positive_regions
 from cytellect_api.db import jobs, revisions
@@ -627,8 +628,10 @@ def run_region_analysis(store, settings, job, output):
                 measurement=request.measurement,
             )
             automatic = request.measurement is not None and request.measurement.mode == "automatic_background"
+            intensities = request.measurement is None or request.measurement.mode != "area_only"
             table = measure_regions_versioned(channels, labels, background_masks, specification,
-                                              background_exclusion=background_exclusion if automatic else None)
+                                              background_exclusion=background_exclusion if automatic else None,
+                                              limits=limits_of(image_info, channels, outlines) if intensities else None)
             if (summary_inputs is None and isinstance(request.recipe, RegionCompartmentRecipe)
                     and isinstance(source_recipe, RegionCompartmentRecipe)
                     and source_recipe.nucleolar_revision_id is not None):
@@ -727,6 +730,9 @@ def run_region_export(store, job, output):
                     for fid in report["field_masks"]},
         raw_files=raw, statistics_results=statistics, statistics_roots=statistics_roots, include_raw=include_raw,
         dependencies=dependencies,
+        outline_files={fid: {cid: bundle_file(files.field, output, revision["workspace_id"], fid, f"outline-{cid}.npy")
+                             for cid in snapshot["image_info"].get("outline_arrays", {})}
+                       for fid, snapshot in config["field_snapshot"].items()},
         features=load_nuclear_features(store, revision, report, [result.get("spec") for result in statistics]),
     )
     summary = {"files": ["analysis.zip", "methods.md"], "raw_included": include_raw, "revision_id": revision["id"]}

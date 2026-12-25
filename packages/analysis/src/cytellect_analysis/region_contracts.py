@@ -154,6 +154,9 @@ class RegionImageInfo(RegionModel):
     # The plane that outlines are detected on, for the channels where it is another one than the plane that is measured: the
     # largest value of a stack beside its sum (`outline-<channel>.npy`).
     outline_arrays: dict[Id, RegionStoredFile] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The bits of the numbers in the file, for the channels that have fewer than the plane they are stored in: 12 for a 12-bit
+    # detector, 8 for a colour of 8 bits beside one of 16. The largest of them is a saturated pixel (saturation.py).
+    recorded_bits: dict[Id, Annotated[int, Field(ge=1, le=64)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # How an import made this field from the files that were chosen; absent for a field registered in another way.
     reading: FieldReading | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -161,7 +164,7 @@ class RegionImageInfo(RegionModel):
     def stored_channel_mapping(self):
         ids = [channel.channel_id for channel in self.channels]
         if (len(ids) != len({cid.casefold() for cid in ids}) or set(ids) != set(self.channel_arrays)
-                or not set(self.outline_arrays) <= set(ids)):
+                or not set(self.outline_arrays) <= set(ids) or not set(self.recorded_bits) <= set(ids)):
             raise ValueError("region_stored_channel_mapping_invalid")
         slots = {f"ch{index}" for index in range(len(ids))}
         if self.labels_array is not None:

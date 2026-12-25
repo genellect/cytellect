@@ -22,6 +22,7 @@ from .region_measurement_v2 import region_table_from_json, require_region_metric
 from .region_policy import MEASUREMENT_POLICY, measurement_protocol
 from .regions import CHANNEL_SPEC, Calibration2D
 from .review import unresolved_nucleolar_failures
+from .saturation import by_condition, warnings_of
 
 VERSION = "1.0.0"
 METADATA = ("condition", "experimental_unit", "sample", "acquisition_date", "pair")
@@ -398,11 +399,22 @@ def describe_regions(report, field_snapshot, request, nuclear=None, features=Non
     observations, fields, unit, excluded = prepare_region_observations(report, field_snapshot, request.selection,
                                                                        features)
     if gate_of(request.selection) is None:
-        return _finish(observations, fields, request, "region-2d", "regions", unit, excluded)
+        return _with_saturation(_finish(observations, fields, request, "region-2d", "regions", unit, excluded), report)
     observations, record = gate_source_observations(report, report.get("recipe"), field_snapshot, request.selection,
                                                     observations, excluded, nuclear=nuclear)
     result = _finish(observations, fields, request, "region-2d", "regions", unit, excluded, gate_record_keys(record))
-    return finish_gated_description(result, record)
+    return _with_saturation(finish_gated_description(result, record), report)
+
+
+def _with_saturation(result, report):
+    """Say how many of the shown regions have saturated pixels, where any has or nobody can know."""
+    if nuclear_features.reads_no_stain(result["metric"]):
+        return result
+    counts = by_condition(result["plot_data"], report["field_tables"], result["spec"]["selection"]["channel_id"])
+    if counts:
+        result["selection"]["saturation"] = counts
+        result["warnings"].extend(warnings_of(counts))
+    return result
 
 
 def describe_numeric(rows, request):

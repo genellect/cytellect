@@ -31,7 +31,7 @@ from .exports_csv import write_csv_stream
 from .field_bands import label_areas
 from .masks import label_pairs, validate_label_array, validate_labels, without_labels
 from .nucleolar_shape import nucleolar_eccentricity, nucleolar_objects
-from .regions import FIELD_EXCLUSION_REASON_MAX, Calibration2D, Id, Label, RegionModel
+from .regions import FIELD_EXCLUSION_REASON_MAX, LIMIT_UNKNOWN, Calibration2D, Id, Label, RegionModel
 
 PROTOCOL: Final = "nucleus-table/1.1.0"
 Digest64 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -51,6 +51,7 @@ class NucleusChannelValues(RegionModel):
     intensity_missing_reason: Reason | None
     correction_missing_reason: Reason | None
     storage_limit_fraction: Fraction01 | None
+    storage_limit_missing_reason: Reason | None = Field(default=None, exclude_if=lambda value: value is None)
     acquisition_saturation_fraction: Fraction01 | None
     acquisition_saturation_missing_reason: Reason | None
 
@@ -186,6 +187,8 @@ def _channel_values(row, role: Literal["nuclear_stain", "measure"]) -> NucleusCh
         intensity_missing_reason=value("intensity_missing_reason"),
         correction_missing_reason=value("correction_missing_reason"),
         storage_limit_fraction=value("storage_limit_fraction"),
+        # Of areas alone the fraction above says "not measured" by being absent, as it always did.
+        storage_limit_missing_reason=LIMIT_UNKNOWN if value("storage_limit_missing_reason") == LIMIT_UNKNOWN else None,
         acquisition_saturation_fraction=value("acquisition_saturation_fraction"),
         acquisition_saturation_missing_reason=value("acquisition_saturation_missing_reason"))
 
@@ -408,7 +411,8 @@ def _columns(table: NucleusTable) -> list[tuple[str, str, str]]:
             (f"{cid}__integrated_corrected", "intensity × px", "Sum minus area × background"),
             (f"{cid}__intensity_missing_reason", "", "Why raw intensities are absent"),
             (f"{cid}__correction_missing_reason", "", "Why corrected intensities are absent"),
-            (f"{cid}__storage_limit_fraction", "ratio", "Fraction of nucleus pixels at the file's maximum value"),
+            (f"{cid}__storage_limit_fraction", "ratio", "Fraction of nucleus pixels at the largest value that the file or the detector "
+             "can hold (empty: not measured, or unknown because the values were calculated and show no limit)"),
             (f"{cid}__acquisition_saturation_fraction", "ratio", "Fraction of nucleus pixels at or above the detector's saturation value"),
             (f"{cid}__acquisition_saturation_missing_reason", "", "Why the saturation fraction is absent"),
         ]

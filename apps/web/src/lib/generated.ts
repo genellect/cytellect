@@ -2615,6 +2615,7 @@ export interface components {
             background_median: number;
             /** Storage Maximum */
             storage_maximum: number;
+            saturation?: components["schemas"]["SaturationRecord"] | null;
             /** Missing Pixels */
             missing_pixels?: number | null;
         };
@@ -2631,6 +2632,7 @@ export interface components {
             pixel_sha256: string;
             /** Storage Maximum */
             storage_maximum: number;
+            saturation?: components["schemas"]["SaturationRecord"] | null;
             /** Missing Pixels */
             missing_pixels?: number | null;
             background: components["schemas"]["AreaBackgroundProvenance"];
@@ -2648,6 +2650,7 @@ export interface components {
             pixel_sha256: string;
             /** Storage Maximum */
             storage_maximum: number;
+            saturation?: components["schemas"]["SaturationRecord"] | null;
             /** Missing Pixels */
             missing_pixels?: number | null;
             background: components["schemas"]["RawBackgroundProvenance"];
@@ -2665,6 +2668,7 @@ export interface components {
             pixel_sha256: string;
             /** Storage Maximum */
             storage_maximum: number;
+            saturation?: components["schemas"]["SaturationRecord"] | null;
             /** Missing Pixels */
             missing_pixels?: number | null;
             background: components["schemas"]["AutomaticBackgroundProvenance"];
@@ -5166,6 +5170,8 @@ export interface components {
             correction_missing_reason: string | null;
             /** Storage Limit Fraction */
             storage_limit_fraction: number | null;
+            /** Storage Limit Missing Reason */
+            storage_limit_missing_reason?: string | null;
             /** Acquisition Saturation Fraction */
             acquisition_saturation_fraction: number | null;
             /** Acquisition Saturation Missing Reason */
@@ -6593,6 +6599,10 @@ export interface components {
             outline_arrays?: {
                 [key: string]: components["schemas"]["RegionStoredFile"];
             };
+            /** Recorded Bits */
+            recorded_bits?: {
+                [key: string]: number;
+            };
             reading?: components["schemas"]["FieldReading"] | null;
         };
         /** RegionMaskEdit */
@@ -6663,7 +6673,9 @@ export interface components {
             /** Missing Pixels */
             missing_pixels?: number | null;
             /** Storage Limit Fraction */
-            storage_limit_fraction: number;
+            storage_limit_fraction: number | null;
+            /** Storage Limit Missing Reason */
+            storage_limit_missing_reason?: "storage_limit_unknown" | null;
             /** Acquisition Saturation Fraction */
             acquisition_saturation_fraction: number | null;
             /** Acquisition Saturation Missing Reason */
@@ -6760,9 +6772,9 @@ export interface components {
             /** Intensity Missing Reason */
             intensity_missing_reason?: "no_pixel_with_a_number" | null;
             /** Storage Limit Fraction */
-            storage_limit_fraction: number;
+            storage_limit_fraction: number | null;
             /** Storage Limit Missing Reason */
-            storage_limit_missing_reason?: null;
+            storage_limit_missing_reason?: "storage_limit_unknown" | null;
             /** Acquisition Saturation Fraction */
             acquisition_saturation_fraction: number | null;
             /** Acquisition Saturation Missing Reason */
@@ -6813,9 +6825,9 @@ export interface components {
             /** Intensity Missing Reason */
             intensity_missing_reason?: "no_pixel_with_a_number" | null;
             /** Storage Limit Fraction */
-            storage_limit_fraction: number;
+            storage_limit_fraction: number | null;
             /** Storage Limit Missing Reason */
-            storage_limit_missing_reason?: null;
+            storage_limit_missing_reason?: "storage_limit_unknown" | null;
             /** Acquisition Saturation Fraction */
             acquisition_saturation_fraction: number | null;
             /** Acquisition Saturation Missing Reason */
@@ -7492,6 +7504,28 @@ export interface components {
              * @enum {string}
              */
             background: "raw" | "automatic" | "confirmed_roi";
+        };
+        /**
+         * SaturationRecord
+         * @description How it was found which pixels of a channel are saturated: those that ``storage_limit_fraction`` counts (saturation.py).
+         *     A result names it only where they are not simply those at the end of the channel's type of 8 or 16 bits.
+         */
+        SaturationRecord: {
+            /**
+             * Rule
+             * @default saturation/1.0.0
+             * @constant
+             */
+            rule: "saturation/1.0.0";
+            /** Limit */
+            limit: number | null;
+            /** Found By */
+            found_by: ("type" | "recorded_bits" | "values") | null;
+            /**
+             * Of Added Planes
+             * @default false
+             */
+            of_added_planes: boolean;
         };
         /** SavedCellProcessing */
         SavedCellProcessing: {

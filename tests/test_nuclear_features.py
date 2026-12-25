@@ -313,7 +313,7 @@ def test_reasons_never_become_zero():
     sparse = np.where(labels == 2, 4_000_000_000, labels).astype(np.uint32)
     assert nuclear_signal(sparse, image, background=100.0, spread=10.0, minimum_ratio=FLOOR)[4_000_000_000] == rows[2]
     limited = nuclear_signal(labels, np.where(labels == 2, 200, image).astype(np.uint16), background=100.0, spread=10.0,
-                             minimum_ratio=FLOOR, saturation_value=200)
+                             minimum_ratio=FLOOR, saturated={2})
     assert limited[2]["missing_reason"] == "saturated_pixels"
     assert nuclear_signal(labels, image, background=140.0, spread=10.0, minimum_ratio=FLOOR)[1]["missing_reason"] == \
         "nonpositive_mean"
