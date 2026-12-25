@@ -3,13 +3,19 @@ import math
 from pathlib import Path
 
 import numpy as np
+from cytellect_analysis.json_files import write_text_json
 
 
 def clean(value):
+    """The value as JSON takes it: NumPy numbers as numbers, what is not finite as null. What needs no change is returned as
+    it is and not copied: a result can hold a hundred thousand regions."""
     if isinstance(value, dict):
-        return {str(k): clean(v) for k, v in value.items()}
+        changed = {str(k): clean(v) for k, v in value.items()}
+        same = all(type(k) is str and changed[k] is v for k, v in value.items())
+        return value if same else changed
     if isinstance(value, (list, tuple)):
-        return [clean(v) for v in value]
+        items = [clean(v) for v in value]
+        return value if type(value) is list and all(new is old for new, old in zip(items, value)) else items
     if isinstance(value, np.generic):
         return clean(value.item())
     if isinstance(value, float) and not math.isfinite(value):
@@ -19,7 +25,7 @@ def clean(value):
 
 def write_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(clean(value), ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    write_text_json(path, clean(value))
 
 
 def read_json(path: Path):

@@ -8,6 +8,7 @@ import type {ShowcaseDataset} from "@/lib/showcase";
 import {StrataEditor} from "./StrataEditor";
 import {UnassignedFields} from "./UnassignedFields";
 import {mergeSuggestions,suggestAssignments,suggestedGroups,type Suggestion} from "@/lib/workspace/assignment-suggestions";
+import {FieldImage} from "./FieldImage";
 import styles from "./experiment-setup.module.css";
 
 /** `paths`: the file names the field was added with (folder-relative from a folder or a drop), for W6 suggestions. */
@@ -57,9 +58,9 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
   useEffect(()=>{const next=JSON.parse(saved) as ExperimentDesign|null;stored.current=next;setDraft(next);},[saved]);
   // The folder input chooses folders from the moment it is drawn (it is not drawn before a design exists), so the
   // attribute is set where the input is rendered, not once at mount.
-  const fieldLabel=(id:string)=>fields.find(value=>value.id===id)?.label??id;
   // The part of the name that tells the fields apart (#326 U09); the full name stays in the title and the control's name.
-  const shortNames=useMemo(()=>shortFieldNames(fields),[fields]);
+  const shortNames=useMemo(()=>shortFieldNames(fields),[fields]),byId=useMemo(()=>new Map(fields.map(field=>[field.id,field])),[fields]);
+  const fieldLabel=(id:string)=>byId.get(id)?.label??id;
 
   async function save(next:ExperimentDesign){
     setError("");setDraft(next);
@@ -159,7 +160,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
             <p className={styles.count}><span className={styles.cellGroup}>{group.label} · </span>{cell.length?`${cell.length} 視野`:"画像なし"}</p>
             <ul className={styles.fieldList}>{cell.map(([id,value])=><li key={id}>
               <button className={styles.fieldButton} onClick={()=>onOpenField(id)} title={fieldLabel(id)}>
-                {fields.find(item=>item.id===id)?.preview&&<img src={fields.find(item=>item.id===id)!.preview} alt=""/>}
+                {byId.has(id)&&<FieldImage id={id} src={byId.get(id)!.preview}/>}
                 <span>{shortNames.get(id)??fieldLabel(id)}</span>{value.sample&&<small>{value.sample}</small>}
               </button>
               {!readOnly&&<button className={styles.remove} aria-label={`${fieldLabel(id)} の割り当てを外す`} disabled={locked} onClick={()=>void save(unassignField(draft,id))}>×</button>}

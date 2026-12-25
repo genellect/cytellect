@@ -177,9 +177,9 @@ waiting, not detecting. The header counts the finished steps of each stage and n
 runs); a run of one stage is said in words: 「核を検出中 · 3/18 視野 · 5 秒」, 「核を再測定中 · 0/18 視野」. Fields are named
 here, in the list, in the panes and in 実験 by the part of the name that differs between them; the title keeps the whole
 name, as saved results and exports do. Nothing is estimated. While the run goes
-on (read every 0.5 s), the result of each step that finished is read once, the fields on screen first and four at a time,
-and its candidate outlines and values show at once (A2); a field's result is one request (`region-result`, A4), and
-neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
+on (read every 0.5 s, only the steps that changed since the last read), each finished field shows its count, and the
+candidate outlines and values of the fields on screen at once (A2, [what the screen reads](#what-the-screen-reads)); a
+field's result is one request (`region-result`, A4), and neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
 (「接続：確認中」) and never starts the same run again. When one field fails, the same run without it is requested
 again (its finished steps are reused, not recomputed) and the fields that succeeded are adopted; the failed field keeps
 「失敗」, its reason and 「再試行」. A nuclear detection asked for while no chosen field has a nuclear

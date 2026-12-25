@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
+import {useCallback,useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {shortFieldNames} from "@/lib/workspace/field-names";
 import {ApiError,download,errorCodeMessage,errorMessage,fetchBlob,post,request} from "@/lib/api";
 import {formatValue,type Job} from "@/lib/types";
@@ -11,12 +11,13 @@ import {commonWarnings} from "@/lib/common-statistics";
 import {descriptiveWarning} from "@/lib/descriptive-view";
 import {createComparisonAdapter,descriptiveSupported,MISSING_POLICY,type CohortStratum,type CompartmentLedgerEntry,type Metadata,type ComparisonSource,type GfpSelectionChoice} from "@/lib/workspace/comparison-adapter";
 import type {ApiAdapter,SavedResult,WorkspaceSelection} from "@/lib/workspace/api-adapter";
-import {comparisonPollDelay} from "@/lib/workspace/api-adapter";
+import {comparisonPollDelay,readJob,resultPath} from "@/lib/workspace/api-adapter";
+import {measuredChannels} from "@/lib/workspace/result-regions";
 import type {ReviewTarget} from "@/lib/workspace/review-preview";
 import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity,withReading} from "@/lib/workspace/metric-catalog";
 import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
 import {requestedMetric,type RequestedMetric} from "@/lib/workspace/requested-metric";
-import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,regionsAtLimit,atLimitLine,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
+import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,regionsAtLimit,atLimitLine,emptyMetadata,pageSize,restoredMetric,savedResultJobs,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
 import styles from "./connected-results.module.css";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {AutomaticBackground} from "./AutomaticBackground";
@@ -32,6 +33,7 @@ import {fieldsText,resultAcquisition,runDatesText,withheldText,type ResultAcquis
 import {AxisControls,axisPlotOptions,emptyAxis,type AxisState} from "./AxisControls";
 import {ConnectedCsvResults} from "./ConnectedCsvResults";
 import {EditableFigure,type FigurePart,type FigureSource} from "./EditableFigure";
+import {drawMarks} from "./figure-marks";
 import type {components} from "@/lib/generated";
 import {comparisonDefaults,fieldMetadata,isStratified,scopedIdentity,strataOf,stratumRequestFor,unassignedFieldCount,type ExperimentDesign,type RunPreparation} from "@/lib/workspace/experiment-design";
 import {missingImages as countMissingImages,type MissingImages} from "@/lib/workspace/intake-record";
@@ -105,7 +107,7 @@ interface SavedSource {field_id:string;region_set?:{region_set_id:string};metada
 interface SavedChannel {channel_id:string;label?:string;stain?:string|null}
 interface SavedRegion {region_set_id?:string;label?:string}
 interface SavedSelection {metric?:string;channel_id?:string|null;source?:string;region_set_id?:string}
-interface ResultPayload {acquisition?:ResultAcquisition|null;stratum?:{label:string;levels:Array<{factor:string;level:string}>;declared_stratum_count?:number;field_ids:string[];analysed_field_ids:string[];excluded_fields:Array<{field_id:string;reason:string|null}>};selection?:{channel_gate?:{channel?:{channel_id:string;label?:string;stain?:string|null}}};revision_id:string;analysis_kind?:string;source_kind?:string;source_job_id?:string;source_fields?:SavedSource[];x_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null};y_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;plot_data?:Record<string,unknown>[]};figure:{source_files:string[];status?:string;forms?:FigureForm[];presentation?:Presentation;images_missing?:boolean;legend_gaps?:string[];style?:{width_mm?:number};compositions?:Composition[]};metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;spec?:{plot?:Record<string,unknown>;conditions?:string[];test?:string;method?:string;design?:{kind?:string;runs?:string};selection?:{metric:string;channel_id?:string|null;source?:string;region_set_id?:string;positivity?:{channel_id?:string;gfp_channel_id?:string}|null};x_selection?:SavedSelection;y_selection?:SavedSelection};field_summary?:Record<string,unknown>[];comparisons?:Record<string,unknown>[];associations?:Record<string,unknown>[];counts?:unknown;omnibus?:Record<string,unknown>|null;warnings?:string[];plot_data?:Record<string,unknown>[];estimates?:ComparisonEstimates|null;unit?:string;source_field_ledger?:FieldLedgerRow[];compartment_missing?:MissingSummary|null;mask_corrections?:{fields:MaskCorrectionRow[]}|null}
+interface ResultPayload {acquisition?:ResultAcquisition|null;stratum?:{label:string;levels:Array<{factor:string;level:string}>;declared_stratum_count?:number;field_ids:string[];analysed_field_ids:string[];excluded_fields:Array<{field_id:string;reason:string|null}>};selection?:{channel_gate?:{channel?:{channel_id:string;label?:string;stain?:string|null}}};revision_id:string;analysis_kind?:string;source_kind?:string;source_job_id?:string;/** How many rows the figure is drawn from, when they are not in the result (`observations=false`). */observations?:number;source_fields?:SavedSource[];x_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null};y_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;plot_data?:Record<string,unknown>[]};figure:{source_files:string[];status?:string;forms?:FigureForm[];presentation?:Presentation;images_missing?:boolean;legend_gaps?:string[];style?:{width_mm?:number};compositions?:Composition[]};metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;spec?:{plot?:Record<string,unknown>;conditions?:string[];test?:string;method?:string;design?:{kind?:string;runs?:string};selection?:{metric:string;channel_id?:string|null;source?:string;region_set_id?:string;positivity?:{channel_id?:string;gfp_channel_id?:string}|null};x_selection?:SavedSelection;y_selection?:SavedSelection};field_summary?:Record<string,unknown>[];comparisons?:Record<string,unknown>[];associations?:Record<string,unknown>[];counts?:unknown;omnibus?:Record<string,unknown>|null;warnings?:string[];plot_data?:Record<string,unknown>[];estimates?:ComparisonEstimates|null;unit?:string;source_field_ledger?:FieldLedgerRow[];compartment_missing?:MissingSummary|null;mask_corrections?:{fields:MaskCorrectionRow[]}|null}
 type MissingSummary=components["schemas"]["CompartmentMissingSummary"];
 /** A form the saved result supports (common-statistics figure 2.0.0), as the analysis package lists it (FQ-02). */
 interface FigureForm {id:string;kind:RenderPlot["kind"];observations?:Observations}
@@ -241,9 +243,11 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const includeRaw=!!saved&&rawExport?.revision===saved.revision&&rawExport.included;
   const lock=useRef(false),renderCache=useRef(new Map<string,{job:string;figure:ResultPayload["figure"]}>()),renderIds=useRef(new Map<string,string>());
   useEffect(()=>{if(!workspace)return;let live=true;void request<Job[]>(`/v1/workspaces/${workspace}/jobs`).then(async jobs=>{
-    // Newest first, one entry per result: a result redrawn many times does not push the others out.
-    const completed=jobs.filter(job=>job.state==="succeeded"&&(job.kind==="statistics"||job.kind==="figure-render")).sort((a,b)=>b.created-a.created).slice(0,200);
-    const load=async(job:Job):Promise<Saved|null>=>{try{const result=await request<ResultPayload>(`/v1/jobs/${job.id}/result`);if(result.source_kind!=="region-2d"||!result.figure)return null;const entry:Saved={job:result.source_job_id||job.id,revision:result.revision_id,result,identity:"history",requestIdentity:"history",plot:{...checkedPlot(183,100,7,"","","",""),...result.spec?.plot} as RenderPlot,figureJob:job.id,figure:result.figure,operation:result.analysis_kind==="region-comparison"?"comparison":result.analysis_kind==="region-association"?"association":"distribution",sources:resultSources(result).map(field=>({field:field.field_id,label:field.field_id})),historical:true,target:savedRegion(result),created:job.created,calculated:job.calculated_at??null};return entry;}catch{return null;}};
+    // One entry per result: a result redrawn many times does not push the others out, and is read once.
+    const completed=savedResultJobs(jobs).slice(0,200);
+    const read=async(job:Job):Promise<Saved|null>=>{const result=await request<ResultPayload>(resultPath(job.id));if(!result.source_kind||!result.figure)throw new Error("result_unreadable");if(result.source_kind!=="region-2d")return null;const entry:Saved={job:result.source_job_id||job.id,revision:result.revision_id,result,identity:"history",requestIdentity:"history",plot:{...checkedPlot(183,100,7,"","","",""),...result.spec?.plot} as RenderPlot,figureJob:job.id,figure:result.figure,operation:result.analysis_kind==="region-comparison"?"comparison":result.analysis_kind==="region-association"?"association":"distribution",sources:resultSources(result).map(field=>({field:field.field_id,label:field.field_id})),historical:true,target:savedRegion(result),created:job.created,calculated:job.calculated_at??null};return entry;};
+    // A drawing that cannot be read does not hide its result: whether a declaration came first is judged by its time.
+    const load=async(shown:Job[]):Promise<Saved|null>=>{for(const job of shown)try{return await read(job);}catch{/* the drawing before it, or the statistics */}return null;};
     const records:Saved[]=[];
     for(let start=0;start<completed.length&&records.length<40&&live;start+=20){
       for(const entry of await Promise.all(completed.slice(start,start+20).map(load)))if(entry&&records.length<40&&!records.some(value=>value.job===entry.job))records.push(entry);
@@ -288,7 +292,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const declared=experiment?.layout==="pair"&&(!demo||experiment.control_group_id)?comparisonDefaults(experiment):null;
   // The declared pair reads treatment − control; other pairs keep the order the groups appear in.
   const pairs=conditions.flatMap((a,index)=>conditions.slice(index+1).map(b=>declared&&new Set([a,b,declared.control,declared.treatment]).size===2?declared.contrasts[0]:[a,b]));
-  const channels=[...new Set(sources.flatMap(source=>source.result.rows.map(row=>row.channel_id)))];
+  const channels=[...new Set(sources.flatMap(source=>measuredChannels(source.result)))];
   // Only choices the calculation accepts are offered: an association needs two different region measurements.
   // Regions whose brightness was cut off are counted beside the choice (F9). With a GFP filter the analysed nuclei are not known here.
   const limitLine=gfp||channelGate?"":atLimitLine(regionsAtLimit(sources,fields,metric,channel),regionNames[regionSet]??"領域");
@@ -397,7 +401,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   // The run hierarchy is drawn as a publication figure; a run-value form keeps its own drawing.
   const layered=figureKind==="superplot"||figureKind==="unit-mean-bar";
   const canRender=!!saved&&!stale&&!disabled&&!busy;
-  const pointRows=saved&&pointSource?.job===saved.figureJob?(saved.result.plot_data||saved.result.y_source?.plot_data||[]).filter(row=>["condition","sample","experimental_unit"].every(key=>!(key in pointSource.source)||row[key]===pointSource.source[key as keyof FigureSource])):[];
+  const pointRows=saved&&pointSource?.job===saved.figureJob?(saved.result.plot_data||saved.result.y_source?.plot_data||[]).filter(row=>RUN_KEYS.every(key=>!(key in pointSource.source)||row[key]===pointSource.source[key])):[];
   function openPoint(source:FigureSource){if(!saved)return;if(source.field_id){if(!resultSources(saved.result).some(field=>field.field_id===source.field_id))return;onSource(source.field_id,source.region_id??source.nucleus_id,saved.revision,saved.target,savedChannel,savedStructure);}else if(source.experimental_unit){setPointSource({job:saved.figureJob,source});}}
   const series=saved?.historical?(saved.operation==="distribution"?(saved.sources||[]).map(source=>source.field):saved.result.spec?.conditions||[]):resultSeries(operation,sources.map(source=>source.field),conditions,contrasts);
   const plot=():RenderPlot=>({...checkedPlot(width,height,font,xLabel,yLabel,yMin,yMax),...axisPlotOptions(xAxis,{...yAxis,min:yMin,max:yMax,...(layered&&(saved?.historical?saved.operation:operation)==="comparison"?{scale:"linear" as const}:{})},(saved?.historical?saved.operation:operation)==="association"),...(pointSize?{point_size:pointSize}:{}),group_order:seriesOrder(order,series),style:{version:"1.0.0",series_colors:colors,show_legend:legend},
@@ -425,7 +429,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   }
   async function waitJob(id:string) {
     const started=Date.now();
-    for(;;){const jobs=await request<Job[]>(`/v1/workspaces/${workspace}/jobs`);const job=jobs.find(value=>value.id===id);
+    for(;;){const job=await readJob({request},workspace,id);
       if(!job)throw new Error("保存された処理が見つかりません。");if(job.state==="succeeded")return job;
       if(job.state==="failed"||job.state==="cancelled")throw new Error(job.error||"処理が中止されました。");
       await new Promise(resolve=>setTimeout(resolve,comparisonPollDelay(Date.now()-started)));}
@@ -503,7 +507,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       // recorded requests keep their paths.
       const accepted=await post<{job_id:string}>(`/v1/revisions/${revision}/${operation==="distribution"?"descriptive":`common-statistics${demo?"":"?figure=screen"}`}`,spec);
       const calculatedJob=await waitJob(accepted.job_id);
-      const result=await request<ResultPayload>(`/v1/jobs/${accepted.job_id}/${operation==="distribution"?"result":"common-statistics"}`);
+      const result=await request<ResultPayload>(demo&&operation!=="distribution"?`/v1/jobs/${accepted.job_id}/common-statistics`:resultPath(accepted.job_id));
       if(result.revision_id!==revision)throw new Error("結果の解析版が一致しません。");
       const current=choiceNow.current===startedFor;
       if(current){setFigureKind(chosenKind);if(demo){restorePresentation((display as RenderPlot).presentation);}
@@ -521,7 +525,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     if(!source.historical)await persist();else await persistComposition();const display={...plot(),kind:figureKind};const key=JSON.stringify([source.job,display]);let rendered=renderCache.current.get(key);
     if(!rendered){let requestId=renderIds.current.get(key);if(!requestId){requestId=crypto.randomUUID();renderIds.current.set(key,requestId);}
       const accepted=await post<{job_id:string}>(`/v1/jobs/${source.job}/figure-render`,{request_id:requestId,plot:{...display,y_min:display.y_min??null,y_max:display.y_max??null}});await waitJob(accepted.job_id);
-      const output=await request<{source_job_id:string;figure:ResultPayload["figure"]}>(`/v1/jobs/${accepted.job_id}/figure-render`);
+      const output=await request<{source_job_id:string;figure:ResultPayload["figure"]}>(demo?`/v1/jobs/${accepted.job_id}/figure-render`:resultPath(accepted.job_id));
       if(output.source_job_id!==source.job)throw new Error("図の元データが一致しません。");rendered={job:accepted.job_id,figure:output.figure};renderCache.current.set(key,rendered);}
     baseline.current={job:rendered.job,signature:JSON.stringify(display)};failedSignature.current="";
     const updated={...source,plot:display,figureJob:rendered.job,figure:rendered.figure,created:Date.now()/1000};setSaved(updated);setHistory(previous=>[updated,...previous.filter(value=>value.figureJob!==updated.figureJob)]);
@@ -867,14 +871,14 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
             {mode==="statistics"&&saved.result.compartment_missing&&!saved.result.estimates&&!(saved.operation==="distribution"&&experiment)&&<><MissingLead summary={saved.result.compartment_missing}/><MissingNucleoli summary={saved.result.compartment_missing}/></>}
           </div>
           <div>{svgFiles.map(file=><VectorFigure key={`${saved.figureJob}:${file}`} widthMm={saved.figure.style?.width_mm} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`}/>)}
-            {fieldCheck&&<details className={styles.fieldCheck}><summary>視野ごとの分布</summary><VectorFigure key={`${saved.figureJob}:fields`} alt="視野ごとの測定値と中央値" path={`/v1/jobs/${saved.figureJob}/files/fields.svg`}/></details>}</div>
+            {fieldCheck&&<Folded className={styles.fieldCheck} summary="視野ごとの分布">{()=><VectorFigure key={`${saved.figureJob}:fields`} alt="視野ごとの測定値と中央値" path={`/v1/jobs/${saved.figureJob}/files/fields.svg`}/>}</Folded>}</div>
         </div>:svgFiles.map((file,index)=>mode==="figure"?<div key={`${saved.figureJob}:${file}`} className={styles.figureFrame} style={saved.figure.style?.width_mm?{maxWidth:`${Math.round(saved.figure.style.width_mm*8)}px`}:undefined}>
           {/* Several pages are shown one below another, often more than one at a time: each has its own copy button. */}
           {svgFiles.length>1&&<div className={styles.pageHead}><span>{index+1} / {svgFiles.length} ページ</span><button type="button" aria-label={`PNG をコピー：${index+1} ページ`} disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,file))} onClick={()=>void copyPng(file)}>PNG をコピー</button>
             {pageNote?.job===saved.figureJob&&pageNote.page===file&&<span role={pageNote.failed?"alert":"status"}>{pageNote.text}</span>}</div>}
           <EditableFigure path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`} onSelect={setPart} onSource={openPoint}/></div>:<VectorFigure key={`${saved.figureJob}:${file}`} widthMm={saved.figure.style?.width_mm} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`}/>)}
         {mode==="figure"&&saved.figure.source_files.includes("figure-legend.md")&&<FigureLegend key={saved.job} path={`/v1/jobs/${saved.figureJob}/files/figure-legend.md`} gaps={saved.figure.legend_gaps||[]} terms={initialSpec?.figure_presentation?.legend_terms??null}/>}
-        {pointSource?.job===saved.figureJob&&pointRows.length>0&&<section aria-label="選択した点の試料・視野"><strong>この点の元データ</strong><button onClick={()=>setPointSource(null)} aria-label="点の元データを閉じる">×</button><SavedTable rows={pointRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/></section>}
+        {pointSource?.job===saved.figureJob&&(pointRows.length>0||!!saved.result.observations)&&<section aria-label="選択した点の試料・視野"><strong>この点の元データ</strong><button onClick={()=>setPointSource(null)} aria-label="点の元データを閉じる">×</button><Observations job={saved.job} source={pointSource.source} rows={pointRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/></section>}
         {!svgFiles.length&&<p>この設定では図を表示できません。測定表と出力条件を確認してください。</p>}
         {mode==="statistics"&&tableRows&&(saved.result.estimates
           ?<Folded summary="検定の詳細">{()=><SavedTable rows={tableRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>
@@ -886,17 +890,19 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
           ?<Folded summary="数の内訳（観測・視野・実験回）">{()=><SavedTable rows={saved.result.counts as Record<string,unknown>[]} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>
           :<SavedTable rows={saved.result.counts as Record<string,unknown>[]} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>)}
         {!!saved.result.warnings?.length&&<details><summary>解析上の注意</summary><ul>{saved.result.warnings.map(value=><li key={value}>{comparisonWarnings[value]||commonWarnings[value]||descriptiveWarning(value)}</li>)}</ul></details>}
-        {!!saved.result.plot_data?.length&&<Folded summary="図の元データ">{()=><SavedTable rows={saved.result.plot_data!} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>}
+        {(!!saved.result.plot_data?.length||saved.operation!=="association"&&!!saved.result.observations)&&<Folded summary="図の元データ">{()=><Observations job={saved.job} rows={saved.result.plot_data??[]} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>}
         <details><summary>元の視野{saved.historical?"（保存時の解析版）":""}</summary>{(saved.sources||[]).map(source=><button key={source.field} onClick={()=>onSource(source.field,undefined,saved.revision,saved.target,savedChannel,savedStructure)}>{items.find(item=>item.fieldId===source.field)?.label||source.label}</button>)}</details>
       </>:<p className={styles.empty}>計算した結果とグラフをここに表示します。</p>}
     </div>
   </section>;
 }
 
+/** A saved drawing as the screen shows it: with the marks of very many nuclei as one picture. */
+async function forScreen(file:Blob):Promise<Blob>{const drawn=drawMarks(await file.text());return drawn?new Blob([drawn.svg],{type:"image/svg+xml"}):file;}
 /** A figure at the proportions of its printed size: a 50 mm panel is not stretched to a page width (FU-05). */
 /** A size in millimetres as its field shows it, to 0.1 mm (7 in is 177.8, not 177.79999999999998); the size itself is kept. */
 const shownMm=(value:number)=>Math.round(value*10)/10;
-function VectorFigure({path,widthMm,alt="保存された解析結果のグラフ"}:{path:string;widthMm?:number;alt?:string}){const url=usePrivateImage(path);return url?<img className={styles.figure} style={widthMm?{maxWidth:`min(100%,${Math.round(widthMm*6)}px)`}:undefined} src={url} alt={alt}/>:<p role="status">図を読み込み中…</p>;}
+function VectorFigure({path,widthMm,alt="保存された解析結果のグラフ"}:{path:string;widthMm?:number;alt?:string}){const url=usePrivateImage(path,forScreen);return url?<img className={styles.figure} style={widthMm?{maxWidth:`min(100%,${Math.round(widthMm*6)}px)`}:undefined} src={url} alt={alt}/>:<p role="status">図を読み込み中…</p>;}
 /** The paper's figure legend, drafted from the saved result (FL-03). Bracketed gaps are facts the workspace does not
  * record (FL-05); the researcher fills them here before copying. The draft is Markdown (a bold title); the box and
  * the copy hold plain text, as a manuscript takes it. */
@@ -962,6 +968,24 @@ function SavedTable({rows,fieldLabels,onSource,fraction=false}:{rows:Record<stri
   return <><div className={styles.tableScroll} tabIndex={0}><table><thead><tr>{keys.map(head)}</tr></thead>{body(keys)}</table></div>
     {records.length>0&&<Folded summary="記録の詳細" className={styles.recordDetails}>{()=><div className={styles.tableScroll} tabIndex={0}><table><thead><tr>{[...fieldColumn,...records].map(head)}</tr></thead>{body([...fieldColumn,...records])}</table></div>}</Folded>}</>;
 }
+
+/** The rows a figure is drawn from, of the whole result or of one run (`source`). A comparison of many fields holds a
+ * hundred thousand of them: they are read when they are opened, a part at a time. The recorded demo has them (`rows`). */
+function Observations({job,source,rows,...table}:{job:string;source?:FigureSource;rows:Record<string,unknown>[]}&Omit<Parameters<typeof SavedTable>[0],"rows">){
+  const recorded=rows.length>0,query=RUN_KEYS.flatMap(key=>source?.[key]===undefined?[]:[`&${key}=${encodeURIComponent(source[key]!)}`]).join("");
+  const path=recorded?"":`/v1/jobs/${job}/observations?limit=${ROWS_AT_ONCE}${query}`;
+  const [read,setRead]=useState<{path:string;total:number;rows:Record<string,unknown>[];error:string}>({path:"",total:0,rows:[],error:""});
+  const more=useCallback((held:Record<string,unknown>[],live:()=>boolean=()=>true)=>request<{total:number;rows:Record<string,unknown>[]}>(`${path}&offset=${held.length}`)
+    .then(value=>{if(live())setRead({path,total:value.total,rows:[...held,...value.rows],error:""});},cause=>{if(live())setRead({path,total:0,rows:held,error:fail(cause)});}),[path]);
+  useEffect(()=>{if(!path)return;let live=true;void more([],()=>live);return()=>{live=false;};},[path,more]);
+  if(recorded)return <SavedTable rows={rows} {...table}/>;
+  if(read.path!==path)return <p role="status">読み込み中…</p>;
+  if(read.error&&!read.rows.length)return <ErrorText text={read.error}/>;
+  return <><SavedTable rows={read.rows} {...table}/>{read.rows.length<read.total&&<p>{read.total.toLocaleString("ja-JP")} 行のうち {read.rows.length.toLocaleString("ja-JP")} 行 <button type="button" onClick={()=>void more(read.rows)}>続きを表示</button></p>}</>;
+}
+const ROWS_AT_ONCE=1000;
+/** What a run's mark in a figure names of its observations. */
+const RUN_KEYS=["condition","sample","experimental_unit"] as const;
 
 /** A folded section draws its content once opened: a saved table can hold every observation, and thousands of
  * hidden rows would slow the page for everyone who never opens it (N-03). */

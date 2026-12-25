@@ -3,7 +3,9 @@
 import hashlib
 import json
 import time
-from copy import deepcopy
+from collections.abc import Callable, Iterable, Iterator
+from functools import cache
+from itertools import islice
 from typing import Annotated, Any, Literal
 
 from cytellect_analysis.regions import Id, RegionModel
@@ -12,21 +14,24 @@ from pydantic import Field, model_validator
 from sqlalchemy import select, update
 
 from .analysis_spec import analysis_spec_at
-from .channel_assignments import assignments_at, effective_assignments, with_nuclear
+from .channel_assignments import assignments_at, effective_assignments, entries_of, with_nuclear
 from .db import (
     attempts,
     fields,
     jobs,
     revisions,
+    rows_by_id,
     uid,
     workspace_analysis_runs,
     workspace_selections,
     workspaces,
 )
+from .field_results import field_results
 from .mask_dependencies import can_rebind_compartment
 from .outcomes import ensure_outcomes
-from .region_enqueue import enqueue_region
-from .workspace_selection import revision_target, same_selection, selection_at, update_target_adoption
+from .region_enqueue import RunContext, enqueue_region
+from .request_body import Checked
+from .workspace_selection import adopted_revisions, revision_target, selection_at, update_target_adoption
 
 Target = Literal["nuclei", "nucleoli", "nucleoplasm", "cell"]
 DONE = {"succeeded", "reused", "failed", "blocked"}
@@ -36,6 +41,13 @@ DONE = {"succeeded", "reused", "failed", "blocked"}
 # largest number of parallel slots (4), so it does not slow a run.
 RUN_STEPS_PER_WORKSPACE = 8
 RUN_STEPS_IN_ALL = 32
+# The most steps one pass decides, so that a run whose results are all there already does not hold the write lock of the
+# whole service for its thousand fields. The worker makes the next pass at once.
+RUN_STEPS_PER_PASS = 100
+# The finished runs of which the worker keeps what a later one asks (`_earlier_run`): they never change, and a run of a
+# thousand fields looks for earlier results after each of them. A run of a thousand fields takes about 0.6 MB here.
+EARLIER_RUNS_KEPT = 50
+_earlier_runs: dict[str, tuple[dict[str, bytes], dict[tuple[str, str], dict]]] = {}
 
 
 class WorkspaceRunRequest(RegionModel):
@@ -43,10 +55,10 @@ class WorkspaceRunRequest(RegionModel):
     spec_version: int = Field(ge=1)
     target: Target
     purpose: Literal["preview", "measurement"] = "measurement"
-    field_ids: list[Id] = Field(min_length=1, max_length=100)
+    field_ids: list[Id] = Field(min_length=1)
     # The nuclear stain proposed from the recorded stain name for fields whose stain is not confirmed yet (IN-05): a
     # preview detects on it, and its candidates cannot be adopted until the researcher confirms the stain (U02, L02).
-    nuclear_channels: dict[Id, Id] = Field(default_factory=dict, max_length=100)
+    nuclear_channels: dict[Id, Id] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def unique(self):
@@ -58,29 +70,30 @@ class WorkspaceRunRequest(RegionModel):
         return self
 
 
-def run_view(row, conn=None):
+def run_view(row, conn=None, since=None):
     """The run as the API returns it. With a connection, a queued step whose job a worker has claimed reads
     `running`, with the time its attempt started (#317 A3): the stored steps change only when the worker
-    advances the run, which it cannot do while it executes the step."""
+    advances the run, which it cannot do while it executes the step. `since`: only the steps that changed after that
+    `sequence`, and the ones a worker has or is about to have."""
     view = {
         key: row[key]
         for key in ("id", "workspace_id", "spec_version", "target", "state", "steps", "created", "updated")
     }
-    if conn is None:
+    # `change`: the number of the pass that changed the step last. The caller asks by the run's `sequence`.
+    view["sequence"] = max((step.get("change", 0) for step in view["steps"]), default=0)
+    view["steps"] = [{key: value for key, value in step.items() if key != "change"} for step in view["steps"]
+                     if since is None or step.get("change", 0) > since or step["state"] == "queued"]
+    queued = {step["job_id"]: step for step in view["steps"] if step["state"] == "queued" and step.get("job_id")}
+    if conn is None or not queued:
         return view
-    queued = {step["job_id"]: index for index, step in enumerate(view["steps"])
-              if step["state"] == "queued" and step.get("job_id")}
-    if not queued:
-        return view
-    steps = deepcopy(view["steps"])
     claimed = conn.execute(
         select(jobs.c.id, attempts.c.created)
         .join(attempts, attempts.c.id == jobs.c.lease)
         .where(jobs.c.id.in_(list(queued)), jobs.c.state == "running")
     ).all()
     for job_id, started in claimed:
-        steps[queued[job_id]].update(state="running", started=started)
-    return {**view, "steps": steps}
+        queued[job_id].update(state="running", started=started)
+    return view
 
 
 # What is read, not how it is detected or measured: the primary-measure declaration (genellect/cytellect#257 RP-04) and
@@ -107,12 +120,40 @@ def same_detection_spec(current, snapshot):
     """Whether two saved specifications agree in content apart from what is read (READING_ONLY). Declaring or showing
     a measure leaves detection and measurement unchanged, so a run's candidates stay adoptable and reusable after it;
     a difference in any other item refuses them. Content decides, not the version number: a save that changes
-    nothing else keeps them too."""
+    nothing else keeps them too. Neither does the version of the stains: those of a run's own fields are compared
+    themselves (`same_for_fields`)."""
     if not current or not snapshot:
         return False
-    return {k: v for k, v in current.items() if k not in READING_ONLY} == {
-        k: v for k, v in snapshot.items() if k not in READING_ONLY
-    }
+    apart = {*READING_ONLY, "channel_assignment_version"}
+    return {k: v for k, v in current.items() if k not in apart} == {k: v for k, v in snapshot.items() if k not in apart}
+
+
+def rows_by_field(selection) -> dict[str, dict]:
+    """The rows of the selection that have a field."""
+    return {entry["field_id"]: entry for entry in reversed(selection["entries"]) if entry.get("field_id")}
+
+
+def adoption(entry) -> bytes:
+    """What a row of the selection says of its field's results (the adopted ones, and whether the field is excluded), to be
+    compared with another row."""
+    said = [entry.get("revision_id"), entry.get("target_revisions") or {}, entry.get("exclusion_reason")]
+    return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).digest()
+
+
+def same_for_fields(run, selection, assignments, field_ids=None) -> str | None:
+    """None where these fields (all of the run's) are as they were when the run was started, else the code of what changed.
+    Only their own stains and adopted results count, not the versions of the two records: an analysis grows over several days,
+    and what is saved for an image that is added changes nothing for the others. `selection` None: the stains alone."""
+    own = {step["field_id"] for step in run["steps"]} if field_ids is None else field_ids
+    if assignments != run["assignments_snapshot"]:
+        now, before = entries_of(assignments), entries_of(run["assignments_snapshot"])
+        if any(now(fid) != before(fid) for fid in own):
+            return "channel_assignments_changed"
+    if selection is not None and selection != run["selection_snapshot"]:
+        rows, snapshot = rows_by_field(selection), rows_by_field(run["selection_snapshot"])
+        if any(adoption(rows.get(fid, {})) != adoption(snapshot.get(fid, {})) for fid in own):
+            return "workspace_selection_changed"
+    return None
 
 
 def request_fingerprint(body):
@@ -128,24 +169,27 @@ def step_assignments(snapshot, step):
     return with_nuclear(effective_assignments(snapshot, step["field_id"]), step.get("nuclear_channel"))
 
 
+def adopted_rows(conn, entries: Iterable[dict[str, Any]]) -> dict[str, dict]:
+    """The results these rows of the selection name, by id."""
+    return rows_by_id(conn, revisions, [rid for entry in entries
+                                        for rid in (entry.get("revision_id"), *entry.get("target_revisions", {}).values()) if rid])
+
+
 def adopted_for(conn, wid, fid, selection):
     entry: dict[str, Any] = next((value for value in selection["entries"] if value.get("field_id") == fid), {})
+    return adopted_of(adopted_rows(conn, [entry]), wid, fid, entry)
+
+
+def adopted_of(known, wid, fid, entry: dict[str, Any]):
+    """The usable adopted results a field's row of the selection names, by region. `known`: `adopted_rows` of it."""
     targets = dict(entry.get("target_revisions", {}))
-    if entry.get("revision_id"):
-        rev = conn.execute(select(revisions).where(revisions.c.id == entry["revision_id"])).mappings().first()
-        if rev and revision_target(rev):
-            targets.setdefault(revision_target(rev), rev["id"])
-    result = {}
-    for target, rid in targets.items():
-        row = conn.execute(select(revisions).where(revisions.c.id == rid)).mappings().first()
-        if (
-            row
-            and row["workspace_id"] == wid
-            and row["state"] == "succeeded"
-            and row["config"].get("field_ids") == [fid]
-        ):
-            result[target] = dict(row)
-    return result
+    active = entry.get("revision_id")
+    current = known.get(active) if active else None
+    if current and revision_target(current):
+        targets.setdefault(revision_target(current), current["id"])
+    return {target: known[rid] for target, rid in targets.items()
+            if rid in known and known[rid]["workspace_id"] == wid and known[rid]["state"] == "succeeded"
+            and known[rid]["config"].get("field_ids") == [fid]}
 
 
 def same_recipe(a, b):
@@ -172,8 +216,6 @@ def advance_workspace_runs(store, settings):
     the existing worker leases; uncommitted jobs and steps roll back together.
     What finished steps measured is read from their revisions (outcomes.py); the lock is never held while a file is read.
     """
-    from .run_recipes import build_run_request
-
     with store.read() as conn:
         under_way = conn.execute(
             select(workspace_analysis_runs.c.id, workspace_analysis_runs.c.workspace_id, workspace_analysis_runs.c.state)
@@ -198,234 +240,249 @@ def advance_workspace_runs(store, settings):
         )
         queued: dict[str, int] = {}
         for record in active:
-            for value in record["steps"]:
-                if value["state"] == "queued":
-                    queued[record["workspace_id"]] = queued.get(record["workspace_id"], 0) + 1
+            count = sum(1 for value in record["steps"] if value["state"] == "queued")
+            queued[record["workspace_id"]] = queued.get(record["workspace_id"], 0) + count
         for record in active:
-            if record["id"] not in waiting:
-                continue  # Started since: the results it builds on may have no outcome yet. The next pass takes it.
-            run = dict(record)
-            wid = run["workspace_id"]
-            steps = deepcopy(run["steps"])
-            workspace = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().first()
-            if not store.workspace_is_live(workspace):
-                conn.execute(
-                    update(workspace_analysis_runs)
-                    .where(workspace_analysis_runs.c.id == run["id"])
-                    .values(state="cancelled", updated=time.time())
-                )
-                continue
-            changed = False
-            for step in steps:
-                if step["state"] == "queued":
-                    job = conn.execute(select(jobs).where(jobs.c.id == step["job_id"])).mappings().first()
-                    outcome = None
-                    if job and job["state"] == "succeeded":
-                        outcome = conn.execute(
-                            select(revisions.c.outcome).where(revisions.c.id == step["revision_id"])
-                        ).scalar()
-                        if outcome is None:
-                            continue  # Finished since ensure_outcomes looked; the next pass takes it.
-                    if job and job["state"] in ("succeeded", "failed", "cancelled"):
-                        attempt = (
-                            conn.execute(select(attempts.c.created).where(attempts.c.id == job["lease"])).first()
-                            if job.get("lease") else None
-                        )
-                        if attempt:
-                            step["started"] = attempt[0]
-                        step["finished"] = time.time()
-                        queued[wid] = queued.get(wid, 1) - 1
-                        step["state"] = "failed" if job["state"] == "cancelled" else job["state"]
-                        step["error"] = job.get("error") or (
-                            "analysis_run_cancelled" if job["state"] == "cancelled" else None
-                        )
-                        if outcome is not None and step["field_id"] not in outcome["measured"]:
-                            step["state"], step["error"] = (
-                                "failed", outcome["failures"].get(step["field_id"]) or "analysis_run_field_failed"
-                            )
-                        changed = True
-                if step["state"] != "pending":
-                    continue
-                preceding = [
-                    value for value in steps[: steps.index(step)] if value["field_id"] == step["field_id"]
-                ]
-                if any(value["state"] in ("failed", "blocked") for value in preceding):
-                    step.update(state="blocked", error="analysis_run_dependency_failed")
-                    changed = True
-                    continue
-                if any(value["state"] not in ("reused", "succeeded") for value in preceding):
-                    continue
-                if queued.get(wid, 0) >= RUN_STEPS_PER_WORKSPACE or sum(queued.values()) >= RUN_STEPS_IN_ALL:
-                    continue
-                if assignments_at(conn, wid) != run["assignments_snapshot"]:
-                    step.update(state="failed", error="channel_assignments_changed")
-                    changed = True
-                    continue
-                parents = adopted_for(conn, wid, step["field_id"], run["selection_snapshot"])
-                for earlier in preceding:
-                    parents[earlier["target"]] = dict(
-                        conn.execute(select(revisions).where(revisions.c.id == earlier["revision_id"]))
-                        .mappings()
-                        .one()
-                    )
-                try:
-                    specification = run["spec_snapshot"]
-                    source_field = conn.execute(select(fields).where(fields.c.id == step["field_id"])).mappings().first()
-                    if source_field is None:  # taken out by the researcher, or read in another way since (replacement.py)
-                        step.update(state="failed", error="analysis_run_image_gone")
-                        changed = True
-                        continue
-                    channel_ids = {value["channel_id"] for value in source_field["image_info"]["channels"]}
-                    background_ids = set(specification.get("backgrounds", {}).get(step["field_id"], {}))
-                    pending_background = specification["settings"]["background"] == "confirmed_roi" and (
-                        not channel_ids.issubset(background_ids)
-                        or not channel_ids.issubset(set(specification.get("confirmed_channel_ids", [])))
-                    )
-                    if step.get("purpose") == "preview" and pending_background:
-                        specification = deepcopy(specification)
-                        specification["settings"]["background"] = "raw"
-                        specification["measurement"] = {"version": "1.1.0", "mode": "raw_intensity"}
-                        specification["backgrounds"] = {}
-                        specification["confirmed_channel_ids"] = []
-                        step["background_pending"] = True
-                    request = build_run_request(
-                        specification,
-                        step["target"],
-                        step["field_id"],
-                        parents,
-                        step_assignments(run["assignments_snapshot"], step),
-                    )
-                    existing = parents.get(step["target"])
-                    def reusable_recipe(candidate):
-                        return same_recipe(candidate["config"]["recipe"], request.recipe) or can_rebind_compartment(
-                            store, candidate["config"]["recipe"], request.recipe.model_dump(mode="json"),
-                            wid, [step["field_id"]],
-                        )
-                    # A selected-field preview can supply the same candidate to a later
-                    # batch. An unchanged adopted mask (including corrections) wins.
-                    if not existing or not reusable_recipe(existing):
-                        previous_runs = (
-                            conn.execute(
-                                select(workspace_analysis_runs)
-                                .where(
-                                    workspace_analysis_runs.c.workspace_id == wid,
-                                    workspace_analysis_runs.c.state.in_(["succeeded", "failed", "cancelled"]),
-                                    workspace_analysis_runs.c.id != run["id"],
-                                )
-                                .order_by(workspace_analysis_runs.c.created.desc())
-                            )
-                            .mappings()
-                            .all()
-                        )
-                        # A step of an earlier run is reused when its own request is the same: the recipe (with its
-                        # parent revisions), the measurement policy, the backgrounds and the channel assignments are
-                        # compared below, and the selection the runs were made from must agree. When only the channel
-                        # assignments changed since (IN-05), the outlines are the same: the step then keeps the mask and
-                        # measures it again under the saved ones. A changed pixel size measures nothing again: the areas in
-                        # µm² are read with the field's current size (genellect/cytellect#337). A step that finished
-                        # in a run that later failed or was cancelled is a finished result too. Other
-                        # items of the specification (for example the nucleolar settings an AI answer changed) do not
-                        # enter this step's request, so its result would be the same (#326, plan §13.14). Adopting a
-                        # run still requires the whole specification to agree (accept_run, analysis_spec_changed).
-                        for previous in previous_runs:
-                            if previous["selection_snapshot"] != run["selection_snapshot"]:
-                                continue
-                            pin = next(
-                                (
-                                    value
-                                    for value in previous["steps"]
-                                    if value["field_id"] == step["field_id"]
-                                    and value["target"] == step["target"]
-                                    and value["state"] in ("succeeded", "reused")
-                                    and (
-                                        not value.get("background_pending") or step.get("background_pending")
-                                    )
-                                ),
-                                None,
-                            )
-                            candidate = (
-                                conn.execute(select(revisions).where(revisions.c.id == pin["revision_id"]))
-                                .mappings()
-                                .first()
-                                if pin
-                                else None
-                            )
-                            if (
-                                candidate
-                                and candidate["state"] == "succeeded"
-                                and same_recipe(candidate["config"]["recipe"], request.recipe)
-                            ):
-                                existing = dict(candidate)
-                                break
-                    if (
-                        existing
-                        and reusable_recipe(existing)
-                    ):
-                        old_policy = existing["config"].get("measurement")
-                        requested_policy = (
-                            request.measurement.model_dump(mode="json") if request.measurement else None
-                        )
-                        if (
-                            same_recipe(existing["config"]["recipe"], request.recipe)
-                            and old_policy == requested_policy
-                            and existing["config"].get("backgrounds", {})
-                            == request.model_dump(mode="json")["backgrounds"]
-                            and effective_assignments(
-                                existing["config"].get("channel_assignments", {"version": 0, "assignments": []}),
-                                step["field_id"],
-                            )["assignments"]
-                            == effective_assignments(run["assignments_snapshot"], step["field_id"])["assignments"]
-                        ):
-                            step.update(
-                                state="reused",
-                                revision_id=existing["id"],
-                                recipe=existing["config"]["recipe"],
-                                error=None,
-                            )
-                            changed = True
-                            continue
-                        request = type(request).model_validate(
-                            {
-                                **request.model_dump(mode="json"),
-                                "reuse_revision": existing["id"],
-                                "exclusions": existing["config"].get("exclusions", []),
-                            }
-                        )
-                    fields_in_order = list(dict.fromkeys(value["field_id"] for value in steps))
-                    position = {"run": run["id"], "created": run["created"],
-                                "field": fields_in_order.index(step["field_id"]), "step": len(preceding)}
-                    submitted = enqueue_region(store, settings, wid, request, conn=conn, activate=False,
-                                               run_step=position, proposed_nuclear=step.get("nuclear_channel"))
-                    step.update(
-                        state="queued", **submitted, recipe=request.recipe.model_dump(mode="json"), error=None
-                    )
-                    queued[wid] = queued.get(wid, 0) + 1
-                    changed = True
-                except HTTPException as error:
-                    step.update(state="failed", error=str(error.detail))
-                    changed = True
-                except ValueError as error:
-                    allowed = {"analysis_run_nuclear_parent_required", "analysis_run_nucleolar_marker_required",
-                               "analysis_run_nucleolar_marker_unknown", "analysis_run_nucleolar_parent_required",
-                               "analysis_run_background_confirmation_required"}
-                    allowed.update({"analysis_run_cell_channel_required", "analysis_run_cell_channel_unknown"})
-                    code = str(error)
-                    step.update(state="failed", error=code if code in allowed else "analysis_run_settings_invalid")
-                    changed = True
-            terminal = all(step["state"] in DONE for step in steps)
-            state = (
-                ("failed" if any(step["state"] in ("failed", "blocked") for step in steps) else "succeeded")
-                if terminal
-                else "running"
-            )
-            if changed or state != run["state"]:
-                conn.execute(
-                    update(workspace_analysis_runs)
-                    .where(workspace_analysis_runs.c.id == run["id"])
-                    .values(steps=steps, state=state, updated=time.time())
-                )
-                progressed = True
+            # One started since `under_way` was read: the results it builds on may have no outcome yet. The next pass
+            # takes it.
+            if record["id"] in waiting:
+                progressed = _advance_run(store, settings, conn, dict(record), queued) or progressed
     return progressed
+
+
+def _advance_run(store, settings, conn, run, queued) -> bool:
+    """Takes what the run's jobs finished, then queues the next steps within the bounds. `queued`: the queued steps of all
+    active runs by workspace, kept up to date here."""
+    wid = run["workspace_id"]
+    workspace = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().first()
+    if not store.workspace_is_live(workspace):
+        conn.execute(
+            update(workspace_analysis_runs)
+            .where(workspace_analysis_runs.c.id == run["id"])
+            .values(state="cancelled", updated=time.time())
+        )
+        return False
+    steps = [dict(step) for step in run["steps"]]
+    of_field: dict[str, list[dict]] = {}
+    for step in steps:
+        of_field.setdefault(step["field_id"], []).append(step)
+    change, changed = 1 + max((step.get("change", 0) for step in steps), default=0), False
+
+    def record(step, **values):
+        nonlocal changed
+        step.update(values, change=change)
+        changed = True
+
+    _take_finished(conn, [step for step in steps if step["state"] == "queued"], record,
+                   lambda: queued.update({wid: queued[wid] - 1}))
+    pending = [step for step in steps if step["state"] == "pending"]
+    if pending:
+        position = {fid: index for index, fid in enumerate(of_field)}
+        adopted = rows_by_field(run["selection_snapshot"])
+        earlier = cache(lambda: _earlier_steps(conn, run))
+        # Settings a step's request does not read are left out: the design and the statistics name every field.
+        settings_read = {key: value for key, value in run["spec_snapshot"].items() if key not in READING_ONLY}
+        backgrounds = settings_read.pop("backgrounds", None) or {}
+        context = RunContext(workspace=dict(workspace), assignments=assignments_at(conn, wid), fields={})
+        decided = 0
+        for at, step in enumerate(pending):
+            fid, own = step["field_id"], of_field[step["field_id"]]
+            preceding = own[: next(index for index, value in enumerate(own) if value is step)]
+            if any(value["state"] in ("failed", "blocked") for value in preceding):
+                record(step, state="blocked", error="analysis_run_dependency_failed")
+                continue
+            if any(value["state"] not in ("reused", "succeeded") for value in preceding):
+                continue
+            if (queued.get(wid, 0) >= RUN_STEPS_PER_WORKSPACE or sum(queued.values()) >= RUN_STEPS_IN_ALL
+                    or decided >= RUN_STEPS_PER_PASS):
+                continue
+            decided += 1
+            if stains := same_for_fields(run, None, context.assignments, [fid]):
+                record(step, state="failed", error=stains)
+                continue
+            if fid not in context.fields:
+                # With the images of the steps after it: as many as can still be queued.
+                following = dict.fromkeys(value["field_id"] for value in pending[at:])
+                context.fields.update(rows_by_id(conn, fields, islice(following, RUN_STEPS_PER_WORKSPACE)))
+            if fid not in context.fields:  # taken out by the researcher, or read in another way since (replacement.py)
+                record(step, state="failed", error="analysis_run_image_gone")
+                continue
+            specification = {**settings_read, "backgrounds": {fid: backgrounds[fid]} if fid in backgrounds else {}}
+            _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, specification, context,
+                        position[fid], record, lambda: queued.update({wid: queued.get(wid, 0) + 1}))
+    terminal = all(step["state"] in DONE for step in steps)
+    state = (
+        ("failed" if any(step["state"] in ("failed", "blocked") for step in steps) else "succeeded")
+        if terminal
+        else "running"
+    )
+    if not changed and state == run["state"]:
+        return False
+    conn.execute(
+        update(workspace_analysis_runs)
+        .where(workspace_analysis_runs.c.id == run["id"])
+        .values(steps=steps, state=state, updated=time.time())
+    )
+    return True
+
+
+def _take_finished(conn, waiting, record, left_queue) -> None:
+    """Publishes the end of the queued steps whose jobs ended."""
+    if not waiting:
+        return
+    found = rows_by_id(conn, jobs, [step["job_id"] for step in waiting], jobs.c.state, jobs.c.lease, jobs.c.error)
+    ended = [(step, found[step["job_id"]]) for step in waiting
+             if step["job_id"] in found and found[step["job_id"]]["state"] in ("succeeded", "failed", "cancelled")]
+    outcomes = rows_by_id(conn, revisions, [step["revision_id"] for step, job in ended if job["state"] == "succeeded"],
+                          revisions.c.outcome)
+    started = rows_by_id(conn, attempts, [job["lease"] for _, job in ended if job["lease"]], attempts.c.created)
+    for step, job in ended:
+        outcome = outcomes[step["revision_id"]]["outcome"] if job["state"] == "succeeded" else None
+        if job["state"] == "succeeded" and outcome is None:
+            continue  # Finished since ensure_outcomes looked; the next pass takes it.
+        left_queue()
+        state = "failed" if job["state"] == "cancelled" else job["state"]
+        error = job["error"] or ("analysis_run_cancelled" if job["state"] == "cancelled" else None)
+        if outcome is not None and step["field_id"] not in outcome["measured"]:
+            state, error = "failed", outcome["failures"].get(step["field_id"]) or "analysis_run_field_failed"
+        attempt = started.get(job["lease"])
+        record(step, state=state, error=error, finished=time.time(), **({"started": attempt["created"]} if attempt else {}))
+
+
+def _earlier_run(conn, rid) -> tuple[dict[str, bytes], dict[tuple[str, str], dict]]:
+    """What a later run asks of a finished one: what it found adopted of each field (`adoption`, as a hash), and its finished
+    steps by field and region."""
+    kept = _earlier_runs.get(rid)
+    if kept is None:
+        runs = workspace_analysis_runs.c
+        recipes: dict[str, dict] = {}  # The fields of a run mostly share one.
+        snapshot, steps = conn.execute(select(runs.selection_snapshot, runs.steps).where(runs.id == rid)).one()
+        kept = ({fid: adoption(row) for fid, row in rows_by_field(snapshot).items()},
+                {(step["field_id"], step["target"]): {
+                    "revision_id": step["revision_id"], "background_pending": bool(step.get("background_pending")),
+                    "recipe": recipes.setdefault(json.dumps(step.get("recipe"), sort_keys=True), step.get("recipe"))}
+                 for step in steps if step["state"] in ("succeeded", "reused")})
+        while len(_earlier_runs) >= EARLIER_RUNS_KEPT:
+            _earlier_runs.pop(next(iter(_earlier_runs)), None)
+        _earlier_runs[rid] = kept
+    return kept
+
+
+def _earlier_steps(conn, run) -> Callable[[str, str], Iterator[dict]]:
+    """The finished steps of earlier runs, asked for by field and region, newest first: a preview of some fields can supply
+    the same candidates to a later batch. A run counts for a field whose adopted results and exclusion it found as this one
+    does. Whether a step fits is decided by the caller (`_start_step`), which asks for the next one only where it does not.
+    The runs are read as far back as is asked, one at a time: each holds the whole selection."""
+    runs, own = workspace_analysis_runs.c, rows_by_field(run["selection_snapshot"])
+    earlier = conn.execute(select(runs.id).where(
+        runs.workspace_id == run["workspace_id"], runs.state.in_(["succeeded", "failed", "cancelled"]), runs.id != run["id"],
+    ).order_by(runs.created.desc(), runs.id)).scalars().all()
+
+    def finished(fid, target):
+        for rid in earlier:
+            found, steps = _earlier_run(conn, rid)
+            if fid not in found:
+                return  # A run names every field there is: this one was made before the field was added, as those before it.
+            if (fid, target) in steps and found[fid] == adoption(own.get(fid, {})):
+                yield steps[fid, target]
+    return finished
+
+
+def _start_step(store, settings, conn, run, step, preceding, entry, earlier, specification, context, position, record,
+                entered_queue) -> None:
+    """Takes over a result that answers the step's request, or queues its analysis."""
+    from .run_recipes import build_run_request
+
+    wid, fid = run["workspace_id"], step["field_id"]
+    parents = adopted_of(adopted_rows(conn, [entry]), wid, fid, entry)
+    made = rows_by_id(conn, revisions, [value["revision_id"] for value in preceding])
+    for value in preceding:
+        parents[value["target"]] = made[value["revision_id"]]
+    try:
+        channel_ids = {value["channel_id"] for value in context.fields[fid]["image_info"]["channels"]}
+        background_ids = set(specification["backgrounds"].get(fid, {}))
+        pending_background = specification["settings"]["background"] == "confirmed_roi" and (
+            not channel_ids.issubset(background_ids)
+            or not channel_ids.issubset(set(specification.get("confirmed_channel_ids", [])))
+        )
+        if step.get("purpose") == "preview" and pending_background:
+            specification = {**specification, "settings": {**specification["settings"], "background": "raw"},
+                             "measurement": {"version": "1.1.0", "mode": "raw_intensity"}, "backgrounds": {},
+                             "confirmed_channel_ids": []}
+            step["background_pending"] = True
+        request = build_run_request(
+            specification,
+            step["target"],
+            fid,
+            parents,
+            step_assignments(run["assignments_snapshot"], step),
+        )
+        existing = parents.get(step["target"])
+
+        def reusable_recipe(candidate):
+            return same_recipe(candidate["config"]["recipe"], request.recipe) or can_rebind_compartment(
+                store, candidate["config"]["recipe"], request.recipe.model_dump(mode="json"), wid, [fid],
+            )
+        # A selected-field preview can supply the same candidate to a later
+        # batch. An unchanged adopted mask (including corrections) wins.
+        if not existing or not reusable_recipe(existing):
+            # A step of an earlier run is reused when its own request is the same: the recipe (with its
+            # parent revisions), the measurement policy, the backgrounds and the channel assignments are
+            # compared below, and the field's row of the selection both were made from must agree. When only the channel
+            # assignments changed since (IN-05), the outlines are the same: the step then keeps the mask and
+            # measures it again under the saved ones. A changed pixel size measures nothing again: the areas in
+            # µm² are read with the field's current size (genellect/cytellect#337). A step that finished
+            # in a run that later failed or was cancelled is a finished result too. Other
+            # items of the specification (for example the nucleolar settings an AI answer changed) do not
+            # enter this step's request, so its result would be the same (#326, plan §13.14). Adopting a
+            # run still requires the whole specification to agree (accept_run, analysis_spec_changed).
+            for value in earlier()(fid, step["target"]):
+                if (value["background_pending"] and not step.get("background_pending")
+                        or not same_recipe(value["recipe"], request.recipe)):
+                    continue
+                candidate = rows_by_id(conn, revisions, [value["revision_id"]]).get(value["revision_id"])
+                if (
+                    candidate
+                    and candidate["state"] == "succeeded"
+                    and same_recipe(candidate["config"]["recipe"], request.recipe)
+                ):
+                    existing = candidate
+                    break
+        if existing and reusable_recipe(existing):
+            old_policy = existing["config"].get("measurement")
+            requested_policy = request.measurement.model_dump(mode="json") if request.measurement else None
+            if (
+                same_recipe(existing["config"]["recipe"], request.recipe)
+                and old_policy == requested_policy
+                and existing["config"].get("backgrounds", {}) == request.model_dump(mode="json")["backgrounds"]
+                and effective_assignments(
+                    existing["config"].get("channel_assignments", {"version": 0, "assignments": []}), fid,
+                )["assignments"]
+                == effective_assignments(run["assignments_snapshot"], fid)["assignments"]
+            ):
+                record(step, state="reused", revision_id=existing["id"], recipe=existing["config"]["recipe"], error=None)
+                return
+            request = type(request).model_validate(
+                {
+                    **request.model_dump(mode="json"),
+                    "reuse_revision": existing["id"],
+                    "exclusions": existing["config"].get("exclusions", []),
+                }
+            )
+        place = {"run": run["id"], "created": run["created"], "field": position, "step": len(preceding)}
+        submitted = enqueue_region(store, settings, wid, request, conn=conn, activate=False, run_step=place,
+                                   proposed_nuclear=step.get("nuclear_channel"), context=context)
+        record(step, state="queued", **submitted, recipe=request.recipe.model_dump(mode="json"), error=None)
+        entered_queue()
+    except HTTPException as error:
+        record(step, state="failed", error=str(error.detail))
+    except ValueError as error:
+        allowed = {"analysis_run_nuclear_parent_required", "analysis_run_nucleolar_marker_required",
+                   "analysis_run_nucleolar_marker_unknown", "analysis_run_nucleolar_parent_required",
+                   "analysis_run_background_confirmation_required"}
+        allowed.update({"analysis_run_cell_channel_required", "analysis_run_cell_channel_unknown"})
+        code = str(error)
+        record(step, state="failed", error=code if code in allowed else "analysis_run_settings_invalid")
 
 
 def register_workspace_run_routes(api, store, owner, workspace, touch):
@@ -438,6 +495,34 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             raise HTTPException(404, "analysis_run_not_found")
         return row
 
+    def with_results(view, conn):
+        """The run with the result of each finished step, without its regions (field_results.py)."""
+        finished = [(step["revision_id"], step["field_id"]) for step in view["steps"] if step["state"] in ("succeeded", "reused")]
+        results = {(value.revision_id, value.field_id): value.model_dump(mode="json")
+                   for value in field_results(store, conn, view["workspace_id"], finished)}
+        for step in view["steps"]:
+            step["result"] = results.get((step["revision_id"], step["field_id"]))
+        return view
+
+    @api.get("/v1/workspaces/{wid}/runs/current")
+    def current_run(wid: str, who: Owner):
+        """The newest run that answers the saved specification and the stains of its fields as they are now (`spec_current` of
+        the list), with the results of its finished steps; null when there is none."""
+        workspace(wid, who)
+        with store.read() as conn:
+            current, assignments = analysis_spec_at(conn, wid), assignments_at(conn, wid)
+            runs = workspace_analysis_runs.c
+            for row in conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot)
+                                    .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)):
+                if row.spec_version != current["version"] and not same_detection_spec(current["spec"], row.spec_snapshot):
+                    continue
+                found = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()
+                if same_for_fields(found, None, assignments) is None:
+                    view = run_view(found, conn)
+                    # An adopted run's results are the fields' own (`adopted-results`).
+                    return view if view["state"] == "adopted" else with_results(view, conn)
+        return None
+
     @api.get("/v1/workspaces/{wid}/runs")
     def list_runs(wid: str, who: Owner):
         workspace(wid, who)
@@ -445,22 +530,25 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             current = analysis_spec_at(conn, wid)
             assignments = assignments_at(conn, wid)
             # `spec_current`: the run answers the saved specification (same version, or same content apart from
-            # the declaration) and the stains as they are now, so its candidates can be recovered and adopted after
-            # a reload; accept_run refuses the others.
+            # the declaration) and the stains of its fields as they are now, so its candidates can be recovered and
+            # adopted after a reload; accept_run refuses the others.
             return [
-                {**run_view(row, conn), "spec_current": assignments == row["assignments_snapshot"]
+                {**run_view(row, conn), "spec_current": same_for_fields(row, None, assignments) is None
                  and (row["spec_version"] == current["version"] or same_detection_spec(current["spec"], row["spec_snapshot"]))}
                 for row in store.rows(workspace_analysis_runs, workspace_id=wid)
             ]
 
     @api.get("/v1/workspaces/{wid}/runs/{run_id}")
-    def get_run(wid: str, run_id: str, who: Owner):
+    def get_run(wid: str, run_id: str, who: Owner, since: int | None = None, results: bool = False):
+        """`since`: the `sequence` the caller has read the run to; only the steps that changed after it are returned.
+        `results`: with what each finished step measured, without its regions."""
         row = owned_run(wid, run_id, who)
         with store.read() as conn:
-            return run_view(row, conn)
+            view = run_view(row, conn, since)
+            return with_results(view, conn) if results else view
 
     @api.post("/v1/workspaces/{wid}/runs", status_code=202)
-    def start_run(wid: str, body: WorkspaceRunRequest, who: Owner):
+    def start_run(wid: str, body: Checked[WorkspaceRunRequest], who: Owner):
         workspace(wid, who)
         with store.transaction() as conn:
             previous = (
@@ -494,8 +582,9 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             registered = set(conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid)).scalars())
             if set(body.field_ids) - registered:
                 raise HTTPException(422, "analysis_run_unknown_field")
+            named = rows_by_id(conn, fields, body.nuclear_channels, fields.c.image_info)
             for fid, channel in body.nuclear_channels.items():
-                info = conn.execute(select(fields.c.image_info).where(fields.c.id == fid)).scalar_one()
+                info = named[fid]["image_info"]
                 assigned = {entry["channel_id"]: entry["role"] for entry in effective_assignments(assignments, fid)["assignments"]}
                 if channel not in {value["channel_id"] for value in info["channels"]} or assigned.get(channel) == "unused":
                     raise HTTPException(422, "analysis_run_nuclear_proposal_invalid")
@@ -515,6 +604,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                 definition = spec["spec"]["settings"]["nucleolarDefinition"]
                 if definition["source"] != "dapi_poor" and not definition["marker"]:
                     raise HTTPException(422, "analysis_run_nucleolar_marker_required")
+                known = adopted_rows(conn, [entries[fid] for fid in body.field_ids])
                 for fid in body.field_ids:
                     mapped = effective_assignments(assignments, fid)["assignments"]
                     nuclear = [a["channel_id"] for a in mapped if a["role"] == "nuclear"]
@@ -524,7 +614,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                         raise HTTPException(422, "analysis_run_nucleolar_marker_unknown")
                     if definition["source"] == "ncl" and ((spec["spec"].get("processing") or {}).get("nucleoli") or {}).get("detector", {}).get("engine") != "fiji-nucleolar-compartments":
                         from .run_recipes import build_run_request
-                        parents = adopted_for(conn, wid, fid, selection)
+                        parents = adopted_of(known, wid, fid, entries[fid])
                         parent = parents.get("nuclei")
                         if not parent:
                             raise HTTPException(422, "analysis_run_nuclear_parent_required")
@@ -596,19 +686,19 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                 current_spec["spec"], run["spec_snapshot"]
             ):
                 raise HTTPException(409, "analysis_spec_changed")
-            if assignments_at(conn, wid) != run["assignments_snapshot"]:
-                raise HTTPException(409, "channel_assignments_changed")
             current = selection_at(conn, wid)
-            if not same_selection(current, run["selection_snapshot"]):
+            if changed := same_for_fields(run, current, assignments_at(conn, wid)):
+                raise HTTPException(409, changed)
+            entries = [dict(entry) for entry in current["entries"]]
+            of_field = {entry["field_id"]: entry for entry in reversed(entries) if entry.get("field_id")}
+            if any(step["field_id"] not in of_field for step in run["steps"]):  # its image was read in another way since: the outlines belong to the old one
                 raise HTTPException(409, "workspace_selection_changed")
-            entries = deepcopy(current["entries"])
+            known = adopted_revisions(conn, [*(of_field[step["field_id"]] for step in run["steps"]), *run["steps"]])
             for step in run["steps"]:
-                entry = next((value for value in entries if value.get("field_id") == step["field_id"]), None)
-                if entry is None:  # its image was read in another way since: the outlines belong to the old one
-                    raise HTTPException(409, "workspace_selection_changed")
-                before = deepcopy(entry)
+                entry = of_field[step["field_id"]]
+                before = dict(entry)
                 entry["revision_id"] = step["revision_id"]
-                update_target_adoption(conn, wid, entry, before)
+                update_target_adoption(known, wid, entry, before)
             values = {"version": current["version"] + 1, "entries": entries}
             conn.execute(
                 update(workspace_selections)
@@ -634,7 +724,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             )
             if run["state"] in ("queued", "running"):
                 for step in run["steps"]:
-                    if step.get("job_id"):
+                    if step["state"] == "queued":
                         cancelled = conn.execute(
                             update(jobs)
                             .where(jobs.c.id == step["job_id"], jobs.c.state.in_(["queued", "running"]))

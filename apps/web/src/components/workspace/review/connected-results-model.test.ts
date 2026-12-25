@@ -1,6 +1,6 @@
 import {descriptiveSupported} from "../../../lib/workspace/comparison-adapter";
 import {describe,it,expect} from "vitest";
-import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,regionsAtLimit,atLimitLine,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign,defaultPlot,draftComposition,figurePages,pagePng} from "./connected-results-model";
+import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,regionsAtLimit,atLimitLine,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,savedResultJobs,seriesOrder,withMaskCorrections,type ResultDesign,defaultPlot,draftComposition,figurePages,pagePng} from "./connected-results-model";
 
 const design:ResultDesign={operation:"comparison",metric:"mean",channel:"gfp",regionSet:"nuclei",paired:false,rank:false,unit:"independent cultures",pairing:"",independence:true,acquisition:true,sampling:true,missingness:true,contrasts:[["A","B"]],xMetric:"area_px",xChannel:null};
 const fields={f1:{...emptyMetadata,condition:"A",sample:"s1",experimental_unit:"u1",acquisition_date:"day1"},f2:{...emptyMetadata,condition:"B",sample:"s2",experimental_unit:"u2",acquisition_date:"day1"}};
@@ -16,6 +16,14 @@ describe("connected result contracts",()=>{
   it("uses only declared numeric formats for the original renderer manifest",()=>{
     expect(numericFigureFiles({source_files:["data.csv","figure.svg"],formats:["svg","pdf","png","html"]})).toEqual(["data.csv","figure.svg","figure.pdf","figure.png"]);
     expect(numericFigureFiles({source_files:["data.csv"]})).toEqual(["data.csv"]);
+  });
+  it("reads a result by its newest drawing, and keeps the ones before it for when that one cannot be read",()=>{
+    const job=(id:string,created:number,rest:object={})=>({id,created,kind:"figure-render",state:"succeeded",source_job_id:null as string|null,...rest});
+    const jobs=[job("s1",1,{kind:"statistics"}),job("d1",2,{source_job_id:"s1"}),job("s2",3,{kind:"statistics"}),job("d2",4,{source_job_id:"s1"}),
+      job("failed",5,{source_job_id:"s2",state:"failed"}),job("running",6,{kind:"statistics",state:"running"}),job("outlines",7,{kind:"analysis"})];
+    expect(savedResultJobs(jobs).map(shown=>shown.map(value=>value.id))).toEqual([["d2","d1","s1"],["s2"]]);
+    // The recorded demo's jobs do not name what they draw: each is read by itself.
+    expect(savedResultJobs([job("s1",1,{kind:"statistics"}),{...job("d1",2),source_job_id:undefined}]).map(shown=>shown.map(value=>value.id))).toEqual([["d1"],["s1"]]);
   });
   it("takes the PNG of the page on screen from the saved list, and never another page's",()=>{
     const paged=["plot-data.csv","figure-001.svg","figure-001.pdf","figure-001.png","figure-002.svg","figure-002.pdf","figure-002.png"];

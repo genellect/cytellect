@@ -1,6 +1,7 @@
 import {expect,test,type Page} from "@playwright/test";
 import {appAlerts} from "./app-alerts";
 import {chosenFile,importWorkspace,type Found} from "./import-service";
+import {lightReads} from "./light-reads";
 
 /** Transport and screen only: what a researcher meets when files are added. The bytes are texts, and what the service finds in
  * them is what each test says; that real files are read is tested in tests/test_import_worker.py and workspace-intake-real. */
@@ -114,7 +115,7 @@ test("another window shows what is being sent, offers nothing that would end it,
   state.service.instead=async(route,method,path)=>{if(method==="PUT"&&path.endsWith("/files/1"))while(hold)await new Promise(done=>setTimeout(done,50));return false;};
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.tif","b.tif"].map(name=>chosenFile(name)));
   await expect.poll(()=>state.service.sent()).toEqual(["a.tif"]);
-  const other=await context.newPage();await open(other,"/workspace?id=w");
+  const other=await context.newPage();await lightReads(other);await open(other,"/workspace?id=w");
   await expect(other.getByText("ほかの画面で取り込み中：1 / 2",{exact:true})).toBeVisible();
   for(const name of ["やめる","続ける","取り込みを中止"])await expect(other.getByRole("button",{name,exact:true})).toHaveCount(0);
   hold=false;await expect(cards(page)).toHaveCount(2);await expect(cards(other)).toHaveCount(2);

@@ -19,6 +19,7 @@ from cytellect_analysis.numerical_csv import analyze_numeric
 from cytellect_analysis.plan_adoption import validate_revision_plan
 from cytellect_analysis.saved_files import statistics_files
 from cytellect_analysis.statistics import analyze_sensitivity
+from cytellect_api.capacity import ended_by_full_disk
 from cytellect_api.config import Settings
 from cytellect_api.db import (
     Store,
@@ -736,6 +737,17 @@ def slot_step(store, settings, session, slots, stopped=None):
     return warm_ahead(store, settings, session, slots, stopped) or refresh_idle(session, slots)
 
 
+def unless_disk_full(store, step, *given):
+    """`step`, or False when the database could not write because the disk is full. The worker does not end then: it goes on
+    asking, and takes up the jobs when there is room again."""
+    try:
+        return step(*given)
+    except Exception as error:
+        if not ended_by_full_disk(store, error):
+            raise
+        return False
+
+
 def start_slots(store, settings, stopped, poll_seconds=0.25):
     """Run `settings.worker_concurrency` slots, each with its own analysis session (#317 A1, requirement SP-05).
 
@@ -766,7 +778,7 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
             except OSError:
                 session.stop()
             while not stopped.is_set():
-                if not slot_step(store, settings, session, slots, stopped):
+                if not unless_disk_full(store, slot_step, store, settings, session, slots, stopped):
                     stopped.wait(poll_seconds)
         except BaseException as error:
             failures.append(error)
@@ -924,7 +936,7 @@ def main():
     threads, failures = start_slots(store, settings, stopped, max(args.poll_seconds, 0.05))
     try:
         while not stopped.is_set():
-            cleanup(store)
+            unless_disk_full(store, cleanup, store)
             stopped.wait(2)
     finally:
         stopped.set()

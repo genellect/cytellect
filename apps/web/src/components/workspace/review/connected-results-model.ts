@@ -1,8 +1,8 @@
+import type {MeasurementRow} from "../../../lib/workspace/api-adapter";
 import {comparisonRequest, comparisonSelection, FIELD_SUMMARY_METRICS, type ComparisonChoices, type ComparisonMetric, type Metadata, type GfpSelectionChoice} from "../../../lib/workspace/comparison-adapter";
 import {metricUsesChannel} from "../../../lib/workspace/metric-catalog";
 import {defaultFigureEdits} from "../../../lib/figure-controls";
 import type {AssociationRequest} from "../../../lib/common-statistics";
-import type {MeasurementRow} from "../../../lib/workspace/api-adapter";
 import type {ChannelGateFilter} from "../../../lib/workspace/channel-gate";
 
 export type ResultOperation = "distribution" | "comparison" | "association";
@@ -15,6 +15,15 @@ export function restoredMetric(statistics:{metric?:string|null}):string|null{
 /** The numeric renderer names its explicitly declared formats figure.<format>. */
 export function numericFigureFiles(figure:{source_files?:string[];formats?:string[]}):string[]{
   return [...new Set([...(figure.source_files||[]),...(figure.formats||[]).filter(format=>["svg","pdf","png"].includes(format)).map(format=>`figure.${format}`)])];
+}
+/** The finished jobs that show each saved result: its figures drawn again and its own statistics job, newest first, and
+ * the results by their newest. A result redrawn many times is one of them, and its newest job that can be read shows it. */
+export function savedResultJobs<T extends {id:string;kind:string;state:string;created:number;source_job_id?:string|null}>(jobs:T[]):T[][]{
+  const results=new Map<string,T[]>();
+  for(const job of jobs.filter(value=>value.state==="succeeded"&&(value.kind==="statistics"||value.kind==="figure-render")).sort((a,b)=>b.created-a.created)){
+    const result=job.source_job_id??job.id;results.set(result,[...results.get(result)??[],job]);
+  }
+  return [...results.values()];
 }
 /** The figure's drawings on screen, one per page. The fields behind a comparison (fields.svg) are a check inside the
  * result, not a page (owner decisions 15, 19). */

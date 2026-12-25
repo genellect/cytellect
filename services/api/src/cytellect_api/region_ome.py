@@ -12,11 +12,13 @@ from cytellect_analysis.region_contracts import DISPLAY_NAME, RegionFieldInput, 
 from defusedxml import ElementTree
 from fastapi import Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from .acquisition import file_calibration, ome_record, register_acquisition_routes
-from .db import CommitUnanswered, fields, next_position, uid, workspaces
+from .capacity import check_room, ended_by_full_disk, require_disk
+from .db import CommitUnanswered, fields, next_position, rows_by_id, uid, workspaces
 from .region_inputs import GENERIC_OME_CODE, RegionReadError, refusal
+from .request_body import Checked
 
 
 def read_region_ome(path):
@@ -43,7 +45,7 @@ class CalibrationEntry(BaseModel):
 
 
 class WorkspaceCalibration(CalibrationEntry):
-    field_ids: Annotated[list[Annotated[str, Field(min_length=1, max_length=100)]], Field(min_length=1, max_length=100)]
+    field_ids: Annotated[list[Annotated[str, Field(min_length=1, max_length=100)]], Field(min_length=1)]
 
 
 def ome_channels(names):
@@ -65,7 +67,7 @@ def read_region_ome_channels(path):
     return stack, names
 
 
-def register_region_ome_routes(api, store, settings, owner, workspace, touch, view_model, is_region):
+def register_region_ome_routes(api, store, settings, owner, workspace, touch, view_model, is_region, holds_other_workflow):
     Owner = Annotated[str, Depends(owner)]
 
     register_acquisition_routes(api, store, owner, workspace, is_region)
@@ -75,8 +77,8 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
         µm² are read from them with the new size; a saved result keeps the size it was calculated with."""
         entered = {"pixel_size_x_um": body.pixel_size_x_um, "pixel_size_y_um": body.pixel_size_y_um, "source": "entered"}
         with store.transaction() as conn:
-            rows = {row["id"]: row for row in conn.execute(select(fields).where(
-                fields.c.workspace_id == wid, fields.c.id.in_(field_ids))).mappings() if is_region(row)}
+            rows = {fid: row for fid, row in rows_by_id(conn, fields, field_ids).items()
+                    if row["workspace_id"] == wid and is_region(row)}
             if set(rows) != set(field_ids):
                 raise HTTPException(404, "field_not_found")
             for fid, row in rows.items():
@@ -88,17 +90,17 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 updated = RegionImageInfo.model_validate({**info, "calibration": entered, "calibration_history": history})
                 conn.execute(update(fields).where(fields.c.id == fid).values(image_info=updated.model_dump(mode="json")))
             touch(conn, wid)
-            saved = {row["id"]: dict(row) for row in conn.execute(select(fields).where(fields.c.id.in_(field_ids))).mappings()}
+            saved = rows_by_id(conn, fields, field_ids)
         return [saved[fid] for fid in field_ids]
 
     @api.put("/v1/workspaces/{wid}/region-fields/{fid}/calibration", response_model=view_model)
-    def field_calibration(wid: str, fid: str, body: CalibrationEntry, who: Owner):
+    def field_calibration(wid: str, fid: str, body: Checked[CalibrationEntry], who: Owner):
         """The researcher corrects one field's pixel size, before or after it is measured (requirement M-02)."""
         workspace(wid, who)
         return enter_calibration(wid, [fid], body)[0]
 
     @api.put("/v1/workspaces/{wid}/calibration", response_model=list[view_model])  # type: ignore[valid-type]
-    def workspace_calibration(wid: str, body: WorkspaceCalibration, who: Owner):
+    def workspace_calibration(wid: str, body: Checked[WorkspaceCalibration], who: Owner):
         """The same correction for several fields at once: all of them change, or none."""
         workspace(wid, who)
         return enter_calibration(wid, list(dict.fromkeys(body.field_ids)), body)
@@ -148,6 +150,7 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 prior = existing(conn)
                 if prior is not None:
                     return prior
+            require_disk(store)
             stack, names = read_region_ome_channels(path)
             spec = RegionFieldInput.model_validate({"version": "1.1.0", "client_upload_id": client_upload_id,
                 "display_name": display_name, "channels": ome_channels(names)})
@@ -161,16 +164,15 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 "inputs": inputs, "channel_arrays": arrays, "labels_array": None,
                 "calibration": file_calibration(pixel_size), "calibration_proposal": pixel_size, "input_mode": "native",
                 "acquisition": ome_record(path, [channel.channel_id for channel in spec.channels])})
+            require_disk(store)
             with store.transaction() as conn:
                 touch(conn, wid)
                 prior = existing(conn)
                 if prior is not None:
                     return prior
                 record = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
-                count = conn.execute(select(func.count()).select_from(fields).where(fields.c.workspace_id == wid)).scalar_one()
-                if count >= settings.max_fields or record["bytes"] + total > settings.max_upload_bytes:
-                    raise HTTPException(413, "workspace_limit")
-                if any(not is_region(row) for row in conn.execute(select(fields).where(fields.c.workspace_id == wid)).mappings()):
+                check_room(settings, record, total)
+                if holds_other_workflow(conn, wid, region=True):
                     raise HTTPException(409, "workflow_kind_mismatch")
                 conn.execute(fields.insert().values(id=fid, workspace_id=wid, metadata=spec.metadata.model_dump(mode="json"),
                     image_info=info.model_dump(mode="json"), synthetic=False, client_upload_id=client_upload_id,
@@ -186,7 +188,9 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
             raise
         except RegionReadError as exc:
             raise HTTPException(422, exc.code) from None
-        except Exception:
+        except Exception as exc:
+            if ended_by_full_disk(store, exc):
+                raise HTTPException(413, "disk_full") from None
             raise HTTPException(422, GENERIC_OME_CODE) from None
         finally:
             if not keep:

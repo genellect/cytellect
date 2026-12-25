@@ -5,7 +5,7 @@ import {defaultFigureEdits} from "../figure-controls";
 import {comparisonMethod, type CommonComparisonRequest, type CommonPlotKind} from "../common-statistics";
 import type {components} from "../generated";
 import type {Job} from "../types";
-import {assertWorkspaceConnection, comparisonPollDelay, refusedWrite, type SavedResult, type Transport, type WorkspaceSelection} from "./api-adapter";
+import {assertWorkspaceConnection, comparisonPollDelay, readJob, refusedWrite, type SavedResult, type Transport, type WorkspaceSelection} from "./api-adapter";
 import type {ChannelGateFilter} from "./channel-gate";
 
 /** The stratum a cohort holds, bound to the saved design by its hash (experiment design 1.1.0). */
@@ -134,8 +134,7 @@ export function createComparisonAdapter(overrides: Partial<Transport> = {}) {
       pending.set(key, record);
     }
     for (const started = Date.now();;) {
-      const jobs = await client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`);
-      const job = jobs.find(value => value.id === record.job_id);
+      const job = await readJob(client, workspace, record.job_id);
       if (!job) throw new Error("保存された処理が見つかりません。");
       if (job.state === "succeeded") return record;
       if (job.state === "failed" || job.state === "cancelled") {pending.delete(key); throw new Error(job.error ? errorCodeMessage(job.error) : "処理を中止しました。");}

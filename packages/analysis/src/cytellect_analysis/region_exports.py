@@ -7,6 +7,7 @@ import math
 import re
 import shutil
 import zipfile
+from contextlib import suppress
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +17,7 @@ from .exports import environment
 from .exports_csv import write_csv
 from .images import read_tiff, sha256
 from .import_words import FOR_A_SCREEN, methods_sentence, summed
+from .json_files import write_text_json
 from .masks import polygon_mask, validate_label_array
 from .nuclear_features import compute_features, selections_of
 from .nuclear_scale import TARGET_DIAMETER_PX
@@ -54,8 +56,7 @@ def bundle_format(policy):
 
 def _json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8")
+    write_text_json(path, value, sort_keys=True, end="\n")
 
 
 def _safe_path(root: Path, relative: str) -> Path:
@@ -475,7 +476,10 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
                         raw_files=(), statistics_results=(), statistics_roots=(), include_raw=False,
                         omitted_statistics=(), dependencies=None, features=None):
     """Bundle owned server paths only; public URL/access checks belong to the API. ``features`` carries the
-    nuclear-features/1.0.0 values of nuclear shape or signal results (worker ``load_nuclear_features``)."""
+    nuclear-features/1.0.0 values of nuclear shape or signal results (worker ``load_nuclear_features``).
+
+    ``statistics_results`` are taken one at a time, and may be read as they are asked for: each names every region of the
+    experiment, and the memory of a job has no room for those of several measures of a thousand images together."""
     request = _request(config)
     validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
     if report.get("analysis_kind") != "region-2d" or report.get("recipe") != request.recipe.model_dump(mode="json"):
@@ -483,7 +487,6 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
     mask_files = dict(mask_files)
     if set(mask_files) != set(report["field_masks"]):
         raise ValueError("region_bundle_masks_incomplete")
-    statistics_results = list(statistics_results)
     statistics_roots = dict(statistics_roots)
     dependencies = dependencies or {}
     for fid, entry in dependencies.items():
@@ -500,15 +503,100 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
                 bg = channel["background"]
                 if bg["additional_exclusion"] != (extra is not None) or bg["exclusion_mask_sha256"] != _array_hash(exclusion, "|u1"):
                     raise ValueError("region_bundle_background_exclusion_mismatch")
-    descriptions = []
-    for result in statistics_results:
+    created = not destination.exists()
+    destination.mkdir(parents=True, exist_ok=True)
+    archive_path = destination / "analysis.zip"
+    try:
+        with _Bundle(archive_path, destination / "bundle") as bundle:
+            _fill_bundle(bundle, destination, report=report, config=config, provenance=provenance, request=request,
+                         mask_files=mask_files, raw_files=raw_files, statistics_results=statistics_results,
+                         statistics_roots=statistics_roots, include_raw=include_raw, omitted_statistics=omitted_statistics,
+                         dependencies=dependencies, features=features)
+    except BaseException:
+        # A refused export leaves nothing that could be taken for one, unless another program holds it.
+        for path in (archive_path, destination / "methods.md"):
+            with suppress(OSError):
+                path.unlink()
+        if created:
+            with suppress(OSError):
+                destination.rmdir()
+        raise
+    return archive_path
+
+
+class _Bundle:
+    """The ZIP of an export, written while its files are made. They are made below `content` and leave it with `pack`, so
+    that the outlines of a thousand fields are never on the disk a second time beside the archive."""
+
+    def __init__(self, archive_path: Path, content: Path):
+        self.archive_path, self.content = archive_path, content
+        self.hashes: dict[str, str] = {}
+
+    def __enter__(self):
+        self.content.mkdir(exist_ok=False)
+        self.archive = zipfile.ZipFile(self.archive_path, "w", compression=zipfile.ZIP_DEFLATED)
+        return self
+
+    def __exit__(self, *failure):
+        try:
+            # Listed by name, whatever order they were made in.
+            self.archive.infolist().sort(key=lambda entry: entry.filename.split("/"))
+            self.archive.close()
+        finally:
+            shutil.rmtree(self.content, ignore_errors=True)
+
+    def add(self, name: str, source: Path, digest: str | None = None) -> None:
+        """A file that stays where it is. `digest`: its SHA-256, when the caller has just checked it."""
+        entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        entry.compress_type = zipfile.ZIP_DEFLATED
+        entry.external_attr = 0o600 << 16
+        self.hashes[name] = digest or sha256(source)
+        with source.open("rb") as stream, self.archive.open(entry, "w", force_zip64=source.stat().st_size > 2**31) as target:
+            shutil.copyfileobj(stream, target, length=1024 * 1024)
+
+    def pack(self) -> None:
+        """Moves the files made so far into the archive. One that another program holds (Windows; `held_files`) is in it all
+        the same, and is deleted by a later call or at the end."""
+        for path in sorted(path for path in self.content.rglob("*") if path.is_file()):
+            name = path.relative_to(self.content).as_posix()
+            if name not in self.hashes:
+                self.add(name, path)
+            with suppress(PermissionError):
+                path.unlink()
+        for folder in self.content.iterdir():
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _add_statistics(bundle: _Bundle, *, report, config, provenance, statistics_results, statistics_roots, dependencies, features):
+    """Each saved result, calculated again from the measurements and drawn; one that differs refuses the export."""
+    content = bundle.content
+    results, index = iter(statistics_results), 0
+    while (result := next(results, None)) is not None:
         calculated = _recompute_statistics(report, config, result, dependencies, provenance, features)
         if any(result.get(key) != value for key, value in calculated.items()):
             raise ValueError("region_export_statistics_source_mismatch")
-        descriptions.append(calculated)
-    destination.mkdir(parents=True, exist_ok=True)
-    content = destination / "bundle"
-    content.mkdir(exist_ok=False)
+        folder = content / "statistics" / str(index)
+        if calculated["analysis_kind"] == "descriptive" and "figure_policy" in calculated["spec"]:
+            from .descriptive_output import copy_descriptive_output
+
+            if index not in statistics_roots:
+                raise ValueError("descriptive_output_source_required")
+            figure = copy_descriptive_output(result, Path(statistics_roots[index]), folder)
+        else:
+            template, saved_figure = _statistics_methods_template(result), result.get("figure")
+            del result  # Its regions are the calculated ones, which are drawn next.
+            figure = _render_statistics(calculated, folder, methods_template=template, saved_figure=saved_figure)
+        _json(folder / "result.json", {**calculated, "figure": figure})
+        bundle.pack()
+        index += 1
+
+
+def _fill_bundle(bundle: _Bundle, destination: Path, *, report, config, provenance, request, mask_files, raw_files,
+                 statistics_results, statistics_roots, include_raw, omitted_statistics, dependencies, features):
+    content = bundle.content
+    # First: what refuses the export is found before anything else is made.
+    _add_statistics(bundle, report=report, config=config, provenance=provenance, statistics_results=statistics_results,
+                    statistics_roots=statistics_roots, dependencies=dependencies, features=features)
     _json(content / "measurements.json", report)
     _json(content / "revision.json", {"id": report["revision_id"], "config": config})
     _json(content / "provenance.json", provenance)
@@ -521,6 +609,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
             for kind in ("nuclear", "nucleolar"):
                 if kind in entry:
                     np.save(folder / f"{kind}.npy", entry[kind + "_labels"], allow_pickle=False)
+            bundle.pack()
     write_csv(content / "regions.csv", _long_rows(report, config))
     write_csv(content / "field-outcomes.csv", [{"field_id": fid, "outcome": status}
                                                 for fid, status in report["field_outcomes"].items()])
@@ -535,7 +624,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
             raise ValueError("region_bundle_mask_pixels_mismatch")
         folder = _safe_path(content, f"masks/{fid}")
         folder.mkdir(parents=True)
-        shutil.copyfile(source, folder / "labels.npy")
+        bundle.add(f"masks/{fid}/labels.npy", source, record["file"]["sha256"])
         tifffile.imwrite(folder / "labels.tif", np.asarray(labels, dtype=np.uint32), metadata={"axes": "YX"})
         export_roi_zip(labels, folder / "regions-rois.zip")
         # Failed fields may have invalid background geometry; its original input
@@ -544,6 +633,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
             for cid, background in request.backgrounds[fid].items():
                 mask = polygon_mask(labels.shape, background.polygon)
                 np.save(_safe_path(folder, f"background-{cid}.npy"), mask, allow_pickle=False)
+        bundle.pack()
     raw_manifest = []
     if include_raw:
         raw_files = list(raw_files)
@@ -552,25 +642,12 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
         if len(raw_files) != len(expected) or {name for name, _ in raw_files} != set(expected):
             raise ValueError("region_raw_inputs_incomplete")
         for name, source in raw_files:
-            target = _safe_path(content, f"raw/{name}")
+            _safe_path(content, f"raw/{name}")
             source = Path(source)
             if source.stat().st_size != expected[name]["bytes"] or sha256(source) != expected[name]["sha256"]:
                 raise ValueError("region_raw_input_mismatch")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+            bundle.add(f"raw/{name}", source, expected[name]["sha256"])
             raw_manifest.append({"path": f"raw/{name}", "sha256": expected[name]["sha256"]})
-    for index, calculated in enumerate(descriptions):
-        folder = content / "statistics" / str(index)
-        if calculated["analysis_kind"] == "descriptive" and "figure_policy" in calculated["spec"]:
-            from .descriptive_output import copy_descriptive_output
-
-            if index not in statistics_roots:
-                raise ValueError("descriptive_output_source_required")
-            figure = copy_descriptive_output(statistics_results[index], Path(statistics_roots[index]), folder)
-        else:
-            figure = _render_statistics(calculated, folder, methods_template=_statistics_methods_template(statistics_results[index]),
-                                        saved_figure=statistics_results[index].get("figure"))
-        _json(folder / "result.json", {**calculated, "figure": figure})
     if omitted_statistics:
         # Recorded, not silently dropped: these saved results cannot be replayed from this bundle.
         _json(content / "statistics-omitted.json", list(omitted_statistics))
@@ -591,22 +668,14 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
         "from the recorded selector, design and source metadata. A zero exit status confirms regenerated "
         "measurements and statistical values equal the saved values. "
         "It does not confirm biological annotation correctness. Keep input and output directories private.\n", encoding="utf-8")
-    members = sorted(path for path in content.rglob("*") if path.is_file())
+    bundle.pack()
     _json(content / "manifest.json", {
         "format": DEPENDENT_FORMAT if dependencies else bundle_format(request.measurement),
         "revision_id": report["revision_id"], "raw_included": include_raw, "raw_files": raw_manifest,
         "replay_scope": "saved masks of measured fields -> measurements -> recorded statistics and figures; failures preserved",
-        "files": {path.relative_to(content).as_posix(): sha256(path) for path in members},
+        "files": dict(bundle.hashes),
     })
-    archive_path = destination / "analysis.zip"
-    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(path for path in content.rglob("*") if path.is_file()):
-            entry = zipfile.ZipInfo(path.relative_to(content).as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
-            entry.compress_type = zipfile.ZIP_DEFLATED
-            entry.external_attr = 0o600 << 16
-            with path.open("rb") as source_stream, archive.open(entry, "w") as archive_target:
-                shutil.copyfileobj(source_stream, archive_target, length=1024 * 1024)
-    return archive_path
+    bundle.pack()
 
 
 def _original_planes(raw_dir: Path, fid: str, info: RegionImageInfo) -> dict[str, np.ndarray]:

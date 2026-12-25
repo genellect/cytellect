@@ -31,6 +31,27 @@ I12: An image with the same bytes as another image of the same addition, or as a
 I11: Batch registration on the pages under `/legacy` requires a reviewed field/channel file mapping and explicit metadata application; the workspace asks for no review before images are added (2026-12-25 owner decision, U01). Do not infer independent units, stain identity or groups from filenames. (2026-12-22 owner decision, [genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337)) In the workspace the runs and groups of the folder names are saved to arrange and describe the images, named as coming from the folders and changed in 実験; they never say how the runs were prepared (E-05). Scope retry IDs to a workspace and compare accepted file hashes/specification; recover an identical retry without duplicate fields or bytes and reject changed content under the same ID.
 Common metadata application must change only explicitly populated columns. Blank common inputs preserve row-specific values. Preview replacement of populated values, allow cancellation and undo of the latest application, and preserve later manual changes, added fields, image mapping and calibration.
 
+### Limits that stay (I07)
+
+| Limit | Value | Reason | What the researcher does |
+|---|---|---|---|
+| Free disk for images | 2 GiB stay free | Two images being received (256 MiB each, and once more as arrays) and the four analyses that run at most at once (256 MiB each for the largest image) must not run out of disk | Frees disk space and adds the rest again. What was registered stays, and the images not added stay in the list of chosen files |
+| Free disk for an analysis, a comparison, a figure or an export | 256 MiB stay free | The database must be able to record what happened | Frees disk space and runs it again. The results saved before stay. Where another program has taken this part too, nothing can be saved until there is room; jobs that wait or were cut off then go on by themselves |
+| Size of one workspace | None. An operator can set one (`CYTELLECT_MAX_UPLOAD_BYTES`) | A shared server's disk is shared; the web edition counts by laboratory (W07-1) | Continues in a new workspace |
+| Channels of a field | 4 | What the screen overlays and the recipes name; to be lifted (F6, item 2) | Chooses the four stains used |
+| Side of an image | 4,096 px | Memory of one image in the detector and on the screen; to be raised (F5) | Saves the part to be analysed |
+| Files of one field | 256 MiB together | One image is held in memory while it is read | Saves the part to be analysed, or only the channels used |
+| Detection of nuclei (StarDist) | Both sides ≤ 2,048 px and ≤ 2,700,000 pixels | Memory of the bundled model (provisional, standard-2g) | Looks at the outlines: a larger image is detected on a reduced copy, which the record names and which can miss small nuclei. Its original pixels are measured |
+| A numerical table | 8 MiB, 100,000 rows | Read whole into memory | Splits the table |
+| A request without files | 64 MiB | It is held in memory whole. The largest names every image of an experiment, about 1.3 KB for each: room for some 50,000 images | Works on part of the images at a time |
+| Fields an AI request names | The first 200 | Size and cost of one request | Nothing: the runs and groups of the others come from the folders, or are entered in 実験 |
+| Groups of an experiment | 2 | The saved design compares a treatment with a control; to be lifted (unit J3a) | Assigns the images of two groups at a time |
+| Groups and compared pairs of one comparison | 30 and 100 | One figure and one family of tests that can be read | Compares fewer groups at a time |
+| Strata of an experiment | 24, from up to 3 factors of 12 levels | One table of estimates that can be read | Compares fewer strata at a time |
+| Pages of a figure by field | 999 (4 to 8 fields each) | The page number in the file names has three digits | Compares by group, or takes part of the fields |
+| One correction of outlines | 1,000 regions, an outline of 10,000 points | One request is read and applied whole | Corrects in parts |
+| One analysis, comparison, figure or export | 1 hour and 4 GiB of memory | A job that hangs or grows must not hold the PC | Takes part of the fields. Each field is analysed by a job of its own; a comparison took 1.8 GB and an export 2.1 GB for 110,000 nuclei (968 fields, 2026-12-25), so about 200,000 nuclei in one comparison reach it |
+
 ## Segmentation, editing and metrics
 
 A01: Real Fiji StarDist2D Versatile fluorescent nuclei. Initial percentiles 1–99.8, probability .5, NMS .3 are starting values requiring validation.

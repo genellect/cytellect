@@ -37,7 +37,7 @@ describe("real workspace transport boundaries", () => {
   it("retains confirmed ROI policy and coordinates when excluding a measured region",async()=>{
     const backgrounds={f1:{channel2:{polygon:[[0,0],[2,0],[2,2]] as Array<[number,number]>,confirmed:true as const}}};
     const provenance=[{channel:{channel_id:"channel2"},background_mask_sha256:"a".repeat(64),background_pixel_count:3,background_median:7}];
-    const {adapter,post}=fake(async path=>path.endsWith("/jobs")?[{id:"j1",state:"succeeded"}]:path.includes("region-masks")?result.masks:path==="/v1/revisions/r1"?{config:{backgrounds,confirmed_channel_ids:["channel2"]}}:{revision_id:"r1",protocol_version:"1.0.0",field_tables:{f1:{rows:[],channel_provenance:provenance}},field_failures:[],exclusions:[]});
+    const {adapter,post}=fake(async path=>path==="/v1/jobs/j1"?{id:"j1",state:"succeeded"}:path.includes("region-masks")?result.masks:path==="/v1/revisions/r1"?{config:{backgrounds,confirmed_channel_ids:["channel2"]}}:{revision_id:"r1",protocol_version:"1.0.0",field_tables:{f1:{rows:[],channel_provenance:provenance}},field_failures:[],exclusions:[]});
     const saved=await adapter.readResult("r1","f1",nuclearRecipe(channel));
     expect(saved.measurement).toBeNull();expect(saved.backgrounds).toEqual(backgrounds);
     // The background the values were corrected by, for the statistics to tell a redrawn ROI apart (#257 NS-04).
@@ -66,7 +66,7 @@ describe("real workspace transport boundaries", () => {
     expect(waits).toEqual([500, undefined, 500]);
   });
   it("reads a preview candidate without changing the adoption ledger", async () => {
-    const {adapter,post}=fake(async path=>path.endsWith("/jobs")?[{id:"j1",state:"succeeded"}]:path.includes("region-masks")?result.masks:{revision_id:"r1",field_tables:{f1:{rows:[]}},field_failures:[],exclusions:[]});
+    const {adapter,post}=fake(async path=>path==="/v1/jobs/j1"?{id:"j1",state:"succeeded"}:path.includes("region-masks")?result.masks:{revision_id:"r1",field_tables:{f1:{rows:[]}},field_failures:[],exclusions:[]});
     const candidate=await adapter.run("w1","f1",nuclearRecipe(channel),undefined,undefined,{adopt:false});
     expect(candidate.revision).toBe("r1");expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith("/v1/workspaces/w1/region-analyses",expect.anything());
@@ -114,13 +114,13 @@ describe("real workspace transport boundaries", () => {
     expect(() => nuclearRecipe({...channel, role: null})).toThrow();
   });
   it("does not substitute another revision's measurements or retry a failed run silently", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : {revision_id: "other", field_failures: [], field_tables: {f1: {rows: []}}, exclusions: []});
+    const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : {revision_id: "other", field_failures: [], field_tables: {f1: {rows: []}}, exclusions: []});
     await expect(adapter.run("w1", "f1", nuclearRecipe(channel))).rejects.toThrow("解析版");
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith("/v1/workspaces/w1/region-analyses", expect.objectContaining({measurement: {version: "1.1.0", mode: "raw_intensity"}, backgrounds: {}}));
   });
   it("sends the automatic background policy only when asked and keeps it as a separate run", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : {revision_id: "other", field_failures: [], field_tables: {f1: {rows: []}}, exclusions: []});
+    const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : {revision_id: "other", field_failures: [], field_tables: {f1: {rows: []}}, exclusions: []});
     await expect(adapter.run("w1", "f1", nuclearRecipe(channel), undefined, automaticBackground)).rejects.toThrow("解析版");
     expect(post).toHaveBeenCalledWith("/v1/workspaces/w1/region-analyses", expect.objectContaining({measurement: {version: "1.2.0", mode: "automatic_background"}, backgrounds: {}}));
   });
@@ -128,7 +128,7 @@ describe("real workspace transport boundaries", () => {
     const square: Array<[number, number]> = [[0, 0], [2, 0], [2, 2]];
     const recipe = nuclearRecipe(channel);
     for (const [operation, region, merged] of [["split", 4, []], ["merge", undefined, [3, 5]]] as const) {
-      const {adapter, post} = fake(async () => ({revision_id: "other", field_failures: [], field_tables: {}, exclusions: []}));
+      const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : {revision_id: "other", field_failures: [], field_tables: {}, exclusions: []});
       await expect(adapter.editMask("w1", result, recipe, operation, [...square], region, [...merged])).rejects.toThrow();
       expect(post).toHaveBeenCalledWith("/v1/revisions/r1/region-edits", expect.objectContaining(operation === "split" ? {operation, ids: [4], polygon: square} : {operation, ids: [3, 5], polygon: []}));
     }
@@ -147,19 +147,19 @@ describe("real workspace transport boundaries", () => {
     expect(polling.post).toHaveBeenCalledTimes(1);
   });
   it("creates a new job when the defining channel changes", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : {revision_id: "different", field_failures: [], field_tables: {}});
+    const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : {revision_id: "different", field_failures: [], field_tables: {}});
     await expect(adapter.run("w1", "f1", nuclearRecipe(channel))).rejects.toThrow("解析版");
     await expect(adapter.run("w1", "f1", {...nuclearRecipe(channel), defining_channel_id: "channel3"})).rejects.toThrow("解析版");
     expect(post).toHaveBeenCalledTimes(2);
   });
   it("retains the exact mask version and parent for a delete", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : path.includes("region-masks") ? result.masks : {revision_id: "r1", field_tables: {f1: {rows: []}}, field_failures: [], exclusions: []});
+    const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : path.includes("region-masks") ? result.masks : {revision_id: "r1", field_tables: {f1: {rows: []}}, field_failures: [], exclusions: []});
     await adapter.correct("w1", result, "delete", 7, nuclearRecipe(channel));
     expect(post).toHaveBeenNthCalledWith(1, "/v1/workspaces/w1/current", {revision_id: "r1"});
     expect(post).toHaveBeenNthCalledWith(2, "/v1/revisions/r1/region-edits", expect.objectContaining({ids: [7], expected_mask_revision_id: "m1"}));
   });
   it("styles only the saved measurement revision and never marks it reviewed", async () => {
-    const {adapter, post, request} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : {revision_id: "r1"});
+    const {adapter, post, request} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : {revision_id: "r1"});
     const choice = {channel: "channel2", metric: "mean", width: 178, height: 76, label: "Raw intensity"};
     await adapter.figure("w1", result, choice);
     expect(post).toHaveBeenCalledTimes(1);
@@ -172,7 +172,7 @@ describe("real workspace transport boundaries", () => {
     expect(figureIdentity("r1", choice)).not.toBe(figureIdentity("r1", {...choice, channel: "channel1"}));
   });
   it("keeps positive-region identity in graph and delete requests", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : path.includes("region-masks") ? result.masks : {revision_id: "r1", field_tables: {f1: {rows: []}}, field_failures: [], exclusions: []});
+    const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : path.includes("region-masks") ? result.masks : {revision_id: "r1", field_tables: {f1: {rows: []}}, field_failures: [], exclusions: []});
     const recipe = {...nuclearRecipe(channel), version: "1.3.0" as const, source: "fiji_positive_regions" as const, region_set_id: "gfp_positive", label: "GFP陽性領域"};
     await adapter.correct("w1", {...result, regionSet: "gfp_positive"}, "delete", 7, recipe);
     expect(post).toHaveBeenCalledWith("/v1/revisions/r1/region-edits", expect.objectContaining({region_set_id: "gfp_positive"}));

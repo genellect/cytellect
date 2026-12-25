@@ -980,9 +980,14 @@ also one calculated again after the declaration. Nothing is marked without a dec
 It also changes no detection or measurement: a workspace run's candidates are adopted and recovered after a reload
 (`spec_current` in the run list) when the saved spec agrees with the run's snapshot in content apart from
 `primary_outcome`. A difference in any other item of the spec refuses them (`analysis_spec_changed`), as before; content
-decides, not the spec version. (2026-12-21, plan §13.14 of fast and intuitive analysis) A later run reuses one step of an
+decides, not the spec version. (2026-12-25) Of the stains and of what is adopted or excluded, only the run's own fields
+count (`same_for_fields`): an analysis grows over several days, and saving the stains of a new image neither closes the
+candidates of the others nor stops a run that is under way. A change in one of the run's fields refuses the run
+(`channel_assignments_changed`, `workspace_selection_changed`); a step still waiting fails for that field alone.
+(2026-12-21, plan §13.14 of fast and intuitive analysis) A later run reuses one step of an
 earlier run when that step finished and its own request is the same: the recipe with its parent revisions, the measurement
-policy, the backgrounds and the field's channel assignments, under the same selection snapshot. A step
+policy, the backgrounds and the field's channel assignments, and both runs found the field with the same adopted results
+and exclusion (until 2026-12-25: the whole selection). A step
 finished in a run that later failed or was cancelled counts. When only the channel assignments changed since, the step
 keeps the mask and measures it again; the new revision records what changed (`channel_annotation_edit`, and
 `calibration_edit` when the field's pixel size had changed too, with the operations `channel_annotation` and

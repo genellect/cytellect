@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
@@ -9,7 +10,7 @@ import {expect,test,type BrowserContext,type Page} from "@playwright/test";
  * and a saved figure is judged by the time of the statistics it re-draws (calculated_at), never by the re-render's own
  * creation: 解析 -> 宣言 -> 図の描き直し -> 開き直す shows the result as exploratory.
  */
-async function workspace(context:BrowserContext,page:Page,{declaredAt,calculatedAt}:{declaredAt:number|null;calculatedAt:number}){
+async function workspace(context:BrowserContext,page:Page,{declaredAt,calculatedAt,unreadable}:{declaredAt:number|null;calculatedAt:number;unreadable?:string}){
   const unexpected:string[]=[];
   const channels=[{channel_id:"c1",label:"Hoechst",stain:"Hoechst"},{channel_id:"c2",label:"NPM1",stain:"NPM1"}];
   const fields=[{id:"f1",workspace_id:"w",metadata:{display_name:"視野 1"},image_info:{shape:[32,32],channels}}];
@@ -24,10 +25,11 @@ async function workspace(context:BrowserContext,page:Page,{declaredAt,calculated
   const revision={id:"r1",state:"succeeded",created:1,config:{recipe,field_ids:["f1"],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}};
   // A statistics job calculated at `calculatedAt`, re-drawn (a figure-render job) at 3000, after any declaration.
   const jobs=[{id:"stats-1",kind:"statistics",state:"succeeded",created:calculatedAt,calculated_at:calculatedAt,revision_id:"r1",error:null,attempts:1},
-    {id:"figure-1",kind:"figure-render",state:"succeeded",created:3000,calculated_at:calculatedAt,revision_id:"r1",error:null,attempts:1}];
+    {id:"figure-1",kind:"figure-render",state:"succeeded",created:3000,calculated_at:calculatedAt,source_job_id:"stats-1",revision_id:"r1",error:null,attempts:1}];
   const result=(job:string)=>({source_kind:"region-2d",analysis_kind:"descriptive",revision_id:"r1",metric:"area_px",unit:"pixel²",
     ...(job==="figure-1"?{source_job_id:"stats-1"}:{}),spec:{mode:"descriptive",selection:{source:"region",region_set_id:"nuclei",channel_id:null,metric:"area_px"},plot:{}},
     source_fields:[{field_id:"f1",region_set:{region_set_id:"nuclei"}}],warnings:[],plot_data:[],field_summary:[],figure:{source_files:["figure.svg"]}});
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route)||await noImports(route))return;
     const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();
@@ -57,7 +59,7 @@ async function workspace(context:BrowserContext,page:Page,{declaredAt,calculated
     if(path.endsWith("/runs"))return json([]);
     if(path.endsWith("/workspaces/w/jobs"))return json(jobs);
     for(const job of jobs){
-      if(path===`/v1/jobs/${job.id}/result`)return json(result(job.id));
+      if(path===`/v1/jobs/${job.id}/result`)return job.id===unreadable?json({detail:"internal_error"},500):json(result(job.id));
       if(path===`/v1/jobs/${job.id}/files/figure.svg`)return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="500" height="300"><rect width="500" height="300" fill="white"/><text x="40" y="60">Saved figure</text></svg>'});
     }
     if(path.endsWith("/current"))return json({});
@@ -85,6 +87,17 @@ const heading=(page:Page)=>page.getByRole("region",{name:"図の作成・保存"
 for(const [name,calculatedAt,role] of [["before",1000,"探索"],["after",2500,"主要"]] as const)
   test(`a re-drawn figure is judged by its statistics' time (${name} the declaration)`,async({page,context})=>{
     const fixture=await workspace(context,page,{declaredAt:2000,calculatedAt});
+    await page.goto("/workspace?id=w");
+    await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"グラフ",exact:true}).click();
+    await expect(page.getByRole("combobox",{name:"保存した図"})).toHaveValue("stats-1");
+    await expect(heading(page).locator("[data-outcome-role]")).toHaveText(role);
+    expect(fixture.unexpected).toEqual([]);
+  });
+
+for(const [name,calculatedAt,role] of [["before",1000,"探索"],["after",2500,"主要"]] as const)
+  test(`a drawing that cannot be read does not hide its result, calculated ${name} the declaration`,async({page,context})=>{
+    // Without it, a declaration made after the result would look like a prior one.
+    const fixture=await workspace(context,page,{declaredAt:2000,calculatedAt,unreadable:"figure-1"});
     await page.goto("/workspace?id=w");
     await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"グラフ",exact:true}).click();
     await expect(page.getByRole("combobox",{name:"保存した図"})).toHaveValue("stats-1");

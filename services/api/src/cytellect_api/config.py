@@ -96,8 +96,8 @@ class Settings:
     fiji_executable: str = ""
     retention_seconds: int = 86400
     job_timeout_seconds: int = 3600
-    max_upload_bytes: int = 2 * 1024**3
-    max_fields: int = 100
+    # The most one workspace takes, in bytes of uploaded files. None: as much as the disk holds (capacity.py).
+    max_upload_bytes: int | None = None
     worker_memory_mb: int = 4096
     # Jobs the worker runs at once (#317 A1, requirement T05 as revised 2026-12-18). A hosted server keeps 1 until its
     # own acceptance; a researcher's own installation sets "auto" (automatic_worker_concurrency).
@@ -152,8 +152,7 @@ class Settings:
             retention_seconds=int(os.environ.get("CYTELLECT_RETENTION_SECONDS", "86400")),
             workspace_retention_mode=os.environ.get("CYTELLECT_WORKSPACE_RETENTION_MODE", "ttl"),
             job_timeout_seconds=int(os.environ.get("CYTELLECT_JOB_TIMEOUT_SECONDS", "3600")),
-            max_upload_bytes=int(os.environ.get("CYTELLECT_MAX_UPLOAD_BYTES", str(2 * 1024**3))),
-            max_fields=int(os.environ.get("CYTELLECT_MAX_FIELDS", "100")),
+            max_upload_bytes=int(limit) if (limit := os.environ.get("CYTELLECT_MAX_UPLOAD_BYTES")) else None,
             worker_memory_mb=int(os.environ.get("CYTELLECT_WORKER_MEMORY_MB", "4096")),
             worker_concurrency=worker_concurrency(os.environ.get("CYTELLECT_WORKER_CONCURRENCY", "1"),
                                                   int(os.environ.get("CYTELLECT_WORKER_MEMORY_MB", "4096"))),

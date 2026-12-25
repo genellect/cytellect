@@ -28,6 +28,7 @@ from sqlalchemy import select
 
 from .channel_assignments import assignments_at
 from .db import fields, workspace_analysis_specs
+from .request_body import Checked
 
 
 class NucleolarDefinitionDraft(RegionModel):
@@ -68,7 +69,7 @@ class RuntimeSettingsDraft(RegionModel):
 
 
 class AnalysisSelectionDraft(RegionModel):
-    field_ids: list[Id] = Field(default_factory=list, max_length=100)
+    field_ids: list[Id] = Field(default_factory=list)
     gfp: GfpFilter | None = None
     channel_gate: ChannelGateFilter | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -113,7 +114,7 @@ class StatisticsDraft(RegionModel):
     conditions: list[Label] = Field(default_factory=list, max_length=30)
     comparisons: list[Annotated[list[Label], Field(min_length=2, max_length=2)]] = Field(
         default_factory=list, max_length=100)
-    field_metadata: dict[Id, RegionFieldMetadata] = Field(default_factory=dict, max_length=100)
+    field_metadata: dict[Id, RegionFieldMetadata] = Field(default_factory=dict)
     # Drafts may be incomplete. Scientific confirmations remain in the execution contracts.
 
 
@@ -209,7 +210,7 @@ class AnalysisSpec(RegionModel):
     settings: RuntimeSettingsDraft = Field(default_factory=RuntimeSettingsDraft)
     processing: SavedProcessing | None = None
     measurement: RawIntensityPolicy | AutomaticBackgroundPolicy | None = None
-    backgrounds: dict[Id, dict[Id, RegionBackground]] = Field(default_factory=dict, max_length=100)
+    backgrounds: dict[Id, dict[Id, RegionBackground]] = Field(default_factory=dict)
     confirmed_channel_ids: list[Id] = Field(default_factory=list, max_length=6)
     metrics: list[SavedDraftMetric] = Field(default_factory=list, max_length=8)
     selection: AnalysisSelectionDraft = Field(default_factory=AnalysisSelectionDraft)
@@ -318,7 +319,7 @@ def register_analysis_spec_routes(api, store, owner, workspace, touch):
             return analysis_spec_at(conn, wid)
 
     @api.put("/v1/workspaces/{wid}/analysis-spec", response_model=AnalysisSpecView)
-    def save_spec(wid: str, body: AnalysisSpecWrite, who: Owner):
+    def save_spec(wid: str, body: Checked[AnalysisSpecWrite], who: Owner):
         workspace(wid, who)
         with store.transaction() as conn:
             touch(conn, wid)

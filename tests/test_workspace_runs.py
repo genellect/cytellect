@@ -1,15 +1,21 @@
 """Durable job orchestration, private ownership and explicit adoption only."""
+import io
 
+import numpy as np
 import pytest
+import tifffile
 from cytellect_api.analysis_spec import RequestedMetric
 from cytellect_api.app import create_app
+from cytellect_api.channel_assignments import effective_assignments, entries_of
 from cytellect_api.db import Store, jobs, revisions, workspace_analysis_runs
-from cytellect_api.workspace_runs import advance_workspace_runs
+from cytellect_api.workspace_runs import _earlier_steps, advance_workspace_runs
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy import event
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field
 from test_region_cohorts import finish_analysis
+from test_region_ome import upload
 
 
 def setup(tmp_path):
@@ -188,6 +194,7 @@ def test_a_run_made_under_other_stains_is_not_current(tmp_path):
     run = client.post(path, headers=HEADERS, json=body).json()
     complete(app, settings)
     assert [value["spec_current"] for value in client.get(path).json()] == [True]
+    assert client.get(f"{path}/current").json()["id"] == run["id"]
     url = f"/v1/workspaces/{wid}/channel-assignments"
     stored = client.get(url).json()
     channels = client.get(f"/v1/workspaces/{wid}/region-fields").json()[0]["image_info"]["channels"]
@@ -196,6 +203,7 @@ def test_a_run_made_under_other_stains_is_not_current(tmp_path):
     saved = client.put(url, headers=HEADERS, json={"version": stored["version"], "assignments": renamed, "field_ids": [fid]})
     assert saved.status_code == 200, saved.text
     assert [value["spec_current"] for value in client.get(path).json()] == [False]
+    assert client.get(f"{path}/current").json() is None
     assert client.post(f"{path}/{run['id']}/accept", headers=HEADERS).json()["detail"] == "channel_assignments_changed"
 
 
@@ -746,3 +754,254 @@ def test_a_changed_pixel_size_neither_detects_again_nor_closes_the_adoption(tmp_
         assert value["state"] == "succeeded", value
     assert len(detected) == 1
     assert client.post(f"/v1/workspaces/{wid}/runs/{value['id']}/accept", headers=HEADERS).status_code == 200
+
+
+def test_earlier_runs_are_read_as_far_back_as_a_step_asks_and_as_its_field_goes(tmp_path, monkeypatch):
+    """Newest first, and each once. A run that found the field otherwise adopted or excluded is passed over; one made before
+    the field was added ends the search."""
+    store, read = Store(tmp_path), []
+    monkeypatch.setattr("cytellect_api.workspace_runs._earlier_runs", {})
+    monkeypatch.setattr("cytellect_api.workspace_runs.EARLIER_RUNS_KEPT", 5)
+
+    def add(name, rows, state="succeeded"):
+        entries = [{"id": fid, "field_id": fid, "revision_id": rid, "exclusion_reason": None} for fid, rid in rows.items()]
+        with store.transaction() as conn:
+            conn.execute(workspace_analysis_runs.insert().values(
+                id=name, workspace_id="w", request_id=name, request_fingerprint="f", spec_version=1, spec_snapshot={},
+                selection_snapshot={"version": len(store.rows(workspace_analysis_runs)), "entries": entries}, assignments_snapshot={},
+                target="nuclei", state=state, created=float(len(store.rows(workspace_analysis_runs))), updated=0.0,
+                steps=[{"field_id": fid, "target": "nuclei", "state": "succeeded", "revision_id": f"{name}-{fid}"} for fid in rows]))
+
+    for name, rows in (("oldest", {"a": None}), ("first", {"a": None, "b": None}), ("adopted", {"a": "x", "b": None}),
+                       ("cancelled", {"a": None, "b": None}), ("newest", {"a": None, "b": "y"})):
+        add(name, rows, state="cancelled" if name == "cancelled" else "succeeded")
+    add("own", {"a": None, "b": None, "c": None}, state="running")
+    event.listen(store.engine, "before_cursor_execute", lambda _c, _cursor, statement, parameters, *_: read.append(parameters) if "steps" in statement else None)
+
+    def asked():
+        names = [value for parameters in read for value in (parameters.values() if isinstance(parameters, dict) else parameters)]
+        read.clear()
+        return names
+
+    with store.read() as conn:
+        run = store.one(workspace_analysis_runs, id="own")
+        assert asked() == ["own"]
+        finished = _earlier_steps(conn, run)
+        assert next(finished("a", "nuclei"))["revision_id"] == "newest-a" and asked() == ["newest"]
+        # Added after all of them, and a region none of them has.
+        assert not list(finished("c", "nuclei")) and asked() == []
+        assert [step["revision_id"] for step in finished("b", "nuclei")] == ["cancelled-b", "adopted-b", "first-b"]
+        assert asked() == ["cancelled", "adopted", "first", "oldest"]
+        assert [step["revision_id"] for step in finished("a", "nuclei")] == ["newest-a", "cancelled-a", "first-a", "oldest-a"]
+        assert not list(finished("a", "nucleoli")) and asked() == []
+    # The next pass reads none of them again. Only so many are kept.
+    with store.read() as conn:
+        assert len(list(_earlier_steps(conn, run)("a", "nuclei"))) == 4 and asked() == []
+        kept = {}
+        monkeypatch.setattr("cytellect_api.workspace_runs._earlier_runs", kept)
+        monkeypatch.setattr("cytellect_api.workspace_runs.EARLIER_RUNS_KEPT", 2)
+        assert len(list(_earlier_steps(conn, run)("a", "nuclei"))) == 4 and list(kept) == ["first", "oldest"]
+
+
+def test_the_entries_of_many_fields_are_those_of_each():
+    entries, others = [[{"channel_id": name, "stain": name, "role": "measure"}] for name in ("dapi", "npm1")]
+    groups = [{"id": "1", "field_ids": ["a", "b"], "assignments": others}, {"id": "2", "field_ids": ["b", "c"], "assignments": entries}]
+    for snapshot in ({"version": 3, "assignments": entries, "global_field_ids": ["d"], "groups": groups}, {"version": 1, "assignments": entries},
+                     {"version": 0, "assignments": [], "global_field_ids": [], "groups": []}):
+        assert [entries_of(snapshot)(fid) for fid in "abcde"] == [effective_assignments(snapshot, fid)["assignments"] for fid in "abcde"]
+
+
+class Growing:
+    """An analysis to which images are added as the screen adds them: the image, its row, its stains, each saved by itself. A
+    fake detector finds one nucleus as wide as the image is bright, and notes which images it was given."""
+
+    def __init__(self, folder, monkeypatch):
+        self.client, self.app, self.settings = authenticated(folder)
+        self.wid = self.client.post("/v1/workspaces", headers=HEADERS, json={"title": "growing"}).json()["id"]
+        self.detected, self.fields = [], {}
+
+        def detect(image, *args, **kwargs):
+            labels, width = np.zeros(image.shape, np.uint32), int(image[0, 0])
+            labels[2:6, 2:2 + width] = 1
+            self.detected.append(width)
+            return labels, {"engine": "synthetic-test"}
+
+        monkeypatch.setattr("cytellect_worker.regions.detect_nuclei", detect)
+
+    def ask(self, method, path, body=None, status=200):
+        response = self.client.request(method, f"/v1/workspaces/{self.wid}/{path}", headers=HEADERS, json=body)
+        assert response.status_code == status, response.text
+        return response.json()
+
+    def add(self, *widths):
+        """Images named by the width of their nucleus."""
+        for width in widths:
+            stream = io.BytesIO()
+            tifffile.imwrite(stream, np.full((2, 12, 16), width, np.uint16), ome=True, photometric="minisblack",
+                             metadata={"axes": "CYX", "Channel": {"Name": ["DAPI", "NPM1"]}})
+            added = upload(self.client, self.wid, stream.getvalue(), key=f"10000000-0000-0000-0000-{width:012d}")
+            assert added.status_code == 201, added.text
+            self.fields[width] = added.json()["id"]
+            self.ask("POST", "selection", self.ask("GET", "selection"))
+            self.name(width)
+
+    def name(self, width, dapi="DAPI"):
+        """Saves the stains of one image."""
+        channels = {row["id"]: row for row in self.ask("GET", "region-fields")}[self.fields[width]]["image_info"]["channels"]
+        entries = [{"channel_id": channel["channel_id"], "stain": stain, "role": role}
+                   for channel, stain, role in zip(channels, (dapi, "NPM1"), ("nuclear", "measure"), strict=True)]
+        self.ask("PUT", "channel-assignments", {"version": self.ask("GET", "channel-assignments")["version"],
+                                                "field_ids": [self.fields[width]], "assignments": entries})
+
+    def exclude(self, width, reason="out of focus"):
+        selection = self.ask("GET", "selection")
+        for entry in selection["entries"]:
+            if entry["field_id"] == self.fields[width]:
+                entry["exclusion_reason"] = reason
+        self.ask("POST", "selection", selection)
+
+    def save_conditions(self, probability=.5):
+        spec = {"channel_assignment_version": self.ask("GET", "channel-assignments")["version"], "target": "nuclei",
+                "settings": {"nuclearMaxSide": 128, "nuclearProbability": probability}}
+        return self.ask("PUT", "analysis-spec", {"version": self.ask("GET", "analysis-spec")["version"], "spec": spec})["version"]
+
+    def start(self, *widths, **conditions):
+        version = self.save_conditions(**conditions)
+        return self.ask("POST", "runs", {"request_id": f"run-{version}", "spec_version": version, "target": "nuclei",
+                                         "field_ids": [self.fields[width] for width in widths]}, status=202)["id"]
+
+    def finish(self):
+        store, moved = self.app.state.store, True
+        while moved:
+            while store.rows(jobs, workspace_id=self.wid, state="queued"):
+                finish_analysis(self.app, self.settings)
+            moved = advance_workspace_runs(store, self.settings)
+
+    def steps(self, run):
+        """The state of each image's step, and the reason of one that failed."""
+        names = {fid: width for width, fid in self.fields.items()}
+        return {names[step["field_id"]]: step["error"] or step["state"] for step in self.ask("GET", f"runs/{run}")["steps"]}
+
+    def current(self):
+        """The runs that the list calls current, and the one the screen reads after it is opened."""
+        found = self.ask("GET", "runs/current")
+        return {run["id"] for run in self.ask("GET", "runs") if run["spec_current"]}, found and found["id"]
+
+    def adopted(self):
+        names = {fid: width for width, fid in self.fields.items()}
+        return {names[entry["field_id"]] for entry in self.ask("GET", "selection")["entries"] if entry["revision_id"]}
+
+    def values(self):
+        """What is measured of each image under its adopted result."""
+        reads = {entry["field_id"]: entry["revision_id"] for entry in self.ask("GET", "selection")["entries"]}
+        found = {}
+        for width, fid in self.fields.items():
+            answer = self.client.get(f"/v1/revisions/{reads[fid]}/region-result", params={"field_id": fid}).json()
+            rows = answer["report"]["field_tables"][fid]["rows"]
+            found[width] = [{key: row[key] for key in ("region_id", "area_px", "mean", "median", "integrated")} for row in rows], answer["masks"]["regions"]
+        return found
+
+
+@pytest.fixture
+def growing(tmp_path, monkeypatch):
+    return Growing(tmp_path, monkeypatch)
+
+
+def test_an_image_that_arrives_leaves_the_candidates_of_the_others_adoptable(growing):
+    """Its row and its stains are saved while they wait, and the conditions once more for a run of its own."""
+    growing.add(2, 3)
+    first = growing.start(2, 3)
+    growing.finish()
+    growing.add(4)
+    assert growing.current() == ({first}, first)
+    second = growing.start(4)
+    growing.finish()
+    assert growing.current() == ({first, second}, second)
+    growing.ask("POST", f"runs/{first}/accept")
+    assert growing.adopted() == {2, 3}
+    # The adoption of the others changes nothing for the new image either.
+    growing.ask("POST", f"runs/{second}/accept")
+    assert growing.adopted() == {2, 3, 4} and growing.detected == [2, 3, 4]
+
+
+def test_a_run_goes_on_while_an_image_arrives(growing, monkeypatch):
+    monkeypatch.setattr("cytellect_api.workspace_runs.RUN_STEPS_PER_WORKSPACE", 1)
+    growing.add(2, 3)
+    run = growing.start(2, 3)
+    assert advance_workspace_runs(growing.app.state.store, growing.settings)
+    assert growing.steps(run) == {2: "queued", 3: "pending"}
+    growing.add(4)
+    growing.finish()
+    assert growing.steps(run) == {2: "succeeded", 3: "succeeded"}
+    growing.ask("POST", f"runs/{run}/accept")
+    assert growing.adopted() == {2, 3}
+
+
+def test_an_analysis_that_grows_detects_each_image_once(growing, tmp_path, monkeypatch):
+    """Each run asks for all images there are; the finished ones are taken over, adopted or not. The values are those of one
+    run of all images."""
+    growing.add(2, 3)
+    growing.start(2, 3)
+    growing.finish()
+    growing.add(4)
+    all_there = growing.start(2, 3, 4)
+    growing.finish()
+    assert growing.steps(all_there) == {2: "reused", 3: "reused", 4: "succeeded"}
+    growing.ask("POST", f"runs/{all_there}/accept")
+    growing.add(5, 6)
+    last = growing.start(2, 3, 4, 5, 6)
+    growing.finish()
+    assert growing.steps(last) == {2: "reused", 3: "reused", 4: "reused", 5: "succeeded", 6: "succeeded"}
+    growing.ask("POST", f"runs/{last}/accept")
+    assert growing.detected == [2, 3, 4, 5, 6]
+    at_once = Growing(tmp_path / "at once", monkeypatch)
+    at_once.add(2, 3, 4, 5, 6)
+    run = at_once.start(2, 3, 4, 5, 6)
+    at_once.finish()
+    at_once.ask("POST", f"runs/{run}/accept")
+    assert growing.values() == at_once.values()
+    assert [rows[0]["area_px"] for rows, _ in growing.values().values()] == [8, 12, 16, 20, 24]
+
+
+def test_changed_stains_of_an_image_of_the_run_refuse_its_candidates(growing, monkeypatch):
+    growing.add(2, 3)
+    run = growing.start(2, 3)
+    growing.finish()
+    growing.name(3, dapi="Hoechst")
+    assert growing.current() == (set(), None)
+    assert growing.ask("POST", f"runs/{run}/accept", status=409) == {"detail": "channel_assignments_changed"}
+    assert growing.adopted() == set()
+    # A run of both takes over the image that is as it was, and measures the other one's outlines again under its new name.
+    again = growing.start(2, 3)
+    growing.finish()
+    assert growing.steps(again) == {2: "reused", 3: "succeeded"} and growing.detected == [2, 3]
+    growing.ask("POST", f"runs/{again}/accept")
+    # Changed while it waits its turn: this image alone is not analysed, and the run cannot be adopted.
+    monkeypatch.setattr("cytellect_api.workspace_runs.RUN_STEPS_PER_WORKSPACE", 1)
+    growing.add(4, 5)
+    waiting = growing.start(4, 5)
+    assert advance_workspace_runs(growing.app.state.store, growing.settings)
+    growing.name(5, dapi="Hoechst")
+    growing.finish()
+    assert growing.steps(waiting) == {4: "succeeded", 5: "channel_assignments_changed"}
+    assert growing.ask("POST", f"runs/{waiting}/accept", status=409) == {"detail": "analysis_run_not_complete"}
+
+
+def test_a_change_of_what_is_adopted_or_excluded_counts_for_its_own_image_only(growing):
+    growing.add(2, 3, 4)
+    run = growing.start(2, 3)
+    growing.finish()
+    growing.exclude(4)
+    growing.exclude(3)
+    assert growing.ask("POST", f"runs/{run}/accept", status=409) == {"detail": "workspace_selection_changed"}
+    # As it was again: the run found it so.
+    growing.exclude(3, reason=None)
+    growing.ask("POST", f"runs/{run}/accept")
+    assert growing.adopted() == {2, 3}
+    # Conditions that changed since still refuse the candidates of every image.
+    growing.add(5)
+    other = growing.start(5)
+    growing.finish()
+    growing.save_conditions(probability=.7)
+    assert growing.ask("POST", f"runs/{other}/accept", status=409) == {"detail": "analysis_spec_changed"}
+    assert growing.current() == (set(), None)

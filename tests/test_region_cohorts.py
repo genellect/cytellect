@@ -9,6 +9,7 @@ from cytellect_api.region_cohorts import channel_meanings, image_identity
 from cytellect_api.storage import read_json
 from cytellect_worker.regions import run_region_analysis
 from fastapi.testclient import TestClient
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field, region_request, tiff_bytes
@@ -221,7 +222,7 @@ def test_cohort_bundle_replays_pinned_masks_and_preserves_sources_without_redete
     def forbid_detection(*args, **kwargs):
         raise AssertionError("cohort replay must use canonical masks")
     monkeypatch.setattr("cytellect_worker.regions.detect_nuclei", forbid_detection)
-    bundle = output / "bundle"
+    bundle = unpacked(output)
     result = replay_region_bundle(bundle, bundle / "raw", tmp_path / "replay")
     assert result["matched_saved_measurements"]
     assert read_json(tmp_path / "replay" / "measurements.json")["field_tables"] == report["field_tables"]

@@ -309,7 +309,7 @@ export const messages:Record<string,string> = {
  region_parent_fields_must_be_retained:"修正済みの全視野を対象に含めてください。",
  workflow_kind_mismatch:"この作業とは異なる解析形式です。新しい作業へ登録してください。",
  // What stops the sending of files; why a file gave no image comes from the service, in words (import_words.py).
- disk_full:"保存する場所の空きが足りません。空きを作ると、続けられます。",
+ disk_full:"ディスクの空きが足りません。空きを作ると、続けられます。",
  import_failed:"ファイルの取り込みが途中で止まりました。",
  internal_error:"サービスの中でエラーが起きました。もう一度お試しください。",
  // Another tab changed what this one still shows.
@@ -439,8 +439,9 @@ export const messages:Record<string,string> = {
  confirm_background_for_every_field:"すべての視野で背景ROIを描いて確認してください。",
  demo_accepts_synthetic_only:"この環境では実画像の解析を実行できません。",
  unsupported_or_invalid_image:"画像の軸・bit深度・サイズ・チャンネルの対応を確認してください。",
- // Also of tables and analyses; the reasons of images (intake-reasons.ts) have texts of their own for these two.
- workspace_limit:"作業の容量または視野数の上限を超えています。",
+ // Also of tables and analyses; the reasons of images (intake-reasons.ts) have texts of their own for this one.
+ workspace_limit:"作業の容量の上限を超えています。",
+ request_body_limit:"一度に扱える画像の数を超えています。画像を分けて、もう一度実行してください。",
  invalid_region_field_specification:"チャンネルの対応、標識名、画素サイズの入力を確認してください。",
  workspace_selection_changed:"別のタブで採用状態が更新されました。再読み込みして比較対象を確認してください。",
  workspace_selection_incomplete:"比較には、各視野の測定結果の採用、または理由を付けた対象外の指定が必要です。",

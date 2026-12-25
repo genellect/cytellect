@@ -10,6 +10,7 @@ from cytellect_analysis.common_statistics_contracts import (
 )
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_api.db import revisions
+from cytellect_api.observations import write_result
 from cytellect_api.storage import read_json, write_json
 from cytellect_api.workspace_selection import same_selection, selection_at
 from pydantic import TypeAdapter
@@ -84,15 +85,18 @@ def run_common_statistics(store, job, output):
     else:
         calculate = analyze_region_association if request.mode == "region-association" else analyze_region_comparison
         value = calculate(report, config, request, **_features(store, rev, report, request))
+    # The measured tables are read out: the figure of a comparison of a thousand images needs their memory.
+    del report, config
     result: dict[str, Any] = TypeAdapter(CommonStatisticsResult).validate_python(value).model_dump(mode="json")
+    del value
     # The representative images are drawn here too, not only when the figure is drawn again (#347). A comparison never
     # fails because a stored image cannot be read: the figure is drawn without the images and says so.
     try:
         images = figure_images(store, job, result)
     except (EOFError, OSError, ValueError):
         images = {}
-    result["figure"] = render_common_statistics(result, output, images=images,
+    result["figure"] = render_common_statistics(result, output, images=images, validated=True,
                                                 **({"formats": tuple(formats)} if formats else {}))
     write_json(output / "source-review.json", accepted)
-    write_json(output / "result.json", result)
+    write_result(output, result)
     return output

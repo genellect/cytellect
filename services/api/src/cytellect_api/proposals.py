@@ -66,6 +66,7 @@ from .db import (
     workspaces,
 )
 from .regions import is_region
+from .request_body import Checked
 
 MAX_RESPONSE_BYTES = 64 * 1024
 PROVIDER_ERROR_CODES = frozenset({
@@ -872,7 +873,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
         return AssistantMessages(messages=[message_view(row) for row in rows])
 
     @api.patch("/v1/workspaces/{wid}/assistant-messages/{mid}", response_model=AssistantMessage)
-    def record_effect(wid: str, mid: str, body: AssistantEffect, who: Owner):
+    def record_effect(wid: str, mid: str, body: Checked[AssistantEffect], who: Owner):
         """What the researcher did with an answer (applied its settings, ran it). The answer never does it."""
         workspace(wid, who)
         with store.transaction() as conn:
@@ -886,7 +887,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
             return message_view(conn.execute(MESSAGE_ROWS.where(assistant_messages.c.id == mid)).mappings().one())
 
     @api.post("/v1/workspaces/{wid}/proposal-drafts", response_model=ProposalDraftResponse)
-    def draft_proposal(wid: str, body: ProposalDraftRequest, who: Owner):
+    def draft_proposal(wid: str, body: Checked[ProposalDraftRequest], who: Owner):
         workspace(wid, who)
         if body.transmission_confirmed is not True:
             raise HTTPException(428, "proposal_transmission_not_confirmed")

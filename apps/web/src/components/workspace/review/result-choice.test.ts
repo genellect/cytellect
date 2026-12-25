@@ -165,6 +165,15 @@ describe("a saved result answers only the exclusions, assignment and pairs now c
     expect(savedFor([entry(association,"association")],axes,now()).current).toBeDefined();
     expect(savedFor([entry(association,"association")],axes,now({f1:[],f2:[]})).current).toBeUndefined();
   });
+  it("reads the exclusions of a result whose records are not read with it from what stands in their place",()=>{
+    const read={...comparison(),observation_ledger:undefined,excluded_regions:{f1:[2],f2:[]}};
+    expect(savedFor([entry(read)],choice({}),now(),pairs).current).toBeDefined();
+    expect(savedFor([entry(read)],choice({}),now({f1:[],f2:[]}),pairs).current).toBeUndefined();
+    expect(savedFor([entry(read)],choice({}),now({f1:[2],f2:[1]}),pairs).current).toBeUndefined();
+    const association:SavedResultLike={y_source:{source_fields:recordedFields(),excluded_regions:{f1:[2],f2:[]}}};
+    expect(changedInputs("association",association,now(),pairs)).toBe(false);
+    expect(changedInputs("association",association,now({f1:[2,3],f2:[]}),pairs)).toBe(true);
+  });
   it("compares a per-field summary by the number of excluded nuclei it recorded",()=>{
     const perField:SavedResultLike={...meanNucleoli,source_fields:recordedFields().map((field,index)=>({...field,field_summary:{excluded_region_count:index===0?1:0}})),
       observation_ledger:["f1","f2"].map(field=>({observation_id:JSON.stringify([field,"nuclei","field"]),field_id:field,region_id:null,excluded:false}))};

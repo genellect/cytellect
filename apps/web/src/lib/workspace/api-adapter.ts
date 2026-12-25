@@ -12,6 +12,7 @@ import type {NclObjectProcessingDetector} from "./nucleolar-definition";
 import type {AnyCellposeProcessingDetector} from "./cellpose-settings";
 import type { ProposalProcessing, NuclearProcessingDetector, SignalProcessingDetector } from "./proposal-processing";
 import {localProposal, type ProposalChannelLink} from "./proposal-mapping";
+import type {FieldResult, ResultSummary} from "./result-regions";
 
 /** A run and a group of the experiment design, and the sample. */
 export interface IntakeTarget {run_id: string; group_id: string; sample: string | null}
@@ -62,6 +63,8 @@ export interface SavedResult {
   confirmedChannelIds?:string[];
   /** Each measured channel's provenance as the table recorded it, with the background its values were corrected by. */
   channelProvenance?: MeasuredChannelProvenance[];
+  /** Set while the regions are not read: `rows` and `masks.regions` are empty then (result-regions.ts). */
+  summary?: ResultSummary;
 }
 /** A measured channel's provenance in a region table (and in a result's source fields): protocol 1.0.0 names the
  * confirmed background ROI by its mask, pixel count and median; later protocols keep a `background` record. */
@@ -136,7 +139,7 @@ export interface CompartmentSummaryFile {
   corrected_channels?: Record<string, {protocol: string; rows: CompartmentSummaryRow[]; missing_reason?: string | null}>;
 }
 export type RunTarget = "nuclei" | "nucleoli" | "nucleoplasm" | "cell";
-export interface WorkspaceRun {id:string; workspace_id:string;spec_version:number;/** From the run list: the run answers the saved specification (same version, or same content apart from the primary-measure declaration). */spec_current?:boolean;target:RunTarget;state:"queued"|"running"|"succeeded"|"failed"|"cancelled"|"adopted";created:number;updated:number;steps:Array<{field_id:string;target:RunTarget;/** `running`: a worker is executing the step's job (#317 A3). */state:"pending"|"queued"|"running"|"succeeded"|"reused"|"failed"|"blocked";revision_id:string|null;job_id:string|null;recipe:Recipe|null;error:string|null;background_pending?:boolean;/** When the step's job started and when the run recorded its end (epoch seconds). */started?:number;finished?:number}>}
+export interface WorkspaceRun {id:string; workspace_id:string;spec_version:number;/** From the run list: the run answers the saved specification (same version, or same content apart from the primary-measure declaration). */spec_current?:boolean;target:RunTarget;state:"queued"|"running"|"succeeded"|"failed"|"cancelled"|"adopted";created:number;updated:number;/** Which changes of the steps this reading holds; asked with, the API answers with the later ones. */sequence?:number;steps:Array<{field_id:string;target:RunTarget;/** What a finished step measured, without its regions. */result?:FieldResult|null;/** `running`: a worker is executing the step's job (#317 A3). */state:"pending"|"queued"|"running"|"succeeded"|"reused"|"failed"|"blocked";revision_id:string|null;job_id:string|null;recipe:Recipe|null;error:string|null;background_pending?:boolean;/** When the step's job started and when the run recorded its end (epoch seconds). */started?:number;finished?:number}>}
 export interface RevisionRecord {id: string; state: string; created: number; config: {recipe: Recipe; field_ids: string[]; exclusions?: SavedResult["exclusions"];measurement?:SavedResult["measurement"];backgrounds?:SavedResult["backgrounds"];confirmed_channel_ids?:string[]}}
 export interface Transport {
   /** Waits before the next poll: `ms` when given (a followed run), otherwise the usual 1.2 s. */
@@ -153,6 +156,22 @@ export const comparisonPollDelay = (elapsed: number) => elapsed < 6000 ? 150 : 5
  * field's contours as `region-masks` returns them (null for a failed field) and the measurement settings recorded. */
 interface RegionResult {report: Report; masks: SavedResult["masks"] | null;
   config: {recipe: Recipe | null; measurement?: SavedResult["measurement"]; backgrounds?: SavedResult["backgrounds"]; confirmed_channel_ids?: string[]}}
+export interface SavedWorkspace {record: Workspace; fields: ImportedField[]; revisions: RevisionRecord[]; results?: FieldResult[]; selection: WorkspaceSelection}
+/** A run as it was read last, with the steps that changed since. */
+function withChanges(run: WorkspaceRun | undefined, read: WorkspaceRun): WorkspaceRun {
+  if (!run || read.sequence === undefined) return read;
+  const key = (step: WorkspaceRun["steps"][number]) => `${step.field_id}\u0000${step.target}`, changed = new Map(read.steps.map(step => [key(step), step]));
+  return {...read, steps: run.steps.map(step => changed.get(key(step)) ?? step)};
+}
+/** The public demo answers a request by its path, as it was recorded: it keeps the reads of its recording. */
+export const recorded = () => !API_CONFIGURED && showcaseActive();
+/** Where a statistics result is read. Its observations, one row for every nucleus, are read when they are opened. */
+export const resultPath = (job: string) => `/v1/jobs/${job}/result${recorded() ? "" : "?observations=false"}`;
+/** A job by its ID, undefined when there is none: the list of a workspace holds a job for every field. */
+export async function readJob(client: Pick<Transport, "request">, workspace: string, id: string): Promise<Job | undefined> {
+  if (recorded()) return (await client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`)).find(job => job.id === id);
+  return client.request<Job>(`/v1/jobs/${id}`).catch(error => {if (error instanceof ApiError && error.status === 404) return undefined; throw error;});
+}
 class TerminalJobError extends Error {}
 /** The server answered and refused the write (4xx), so nothing was accepted and it may be sent again. */
 export const refusedWrite = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
@@ -205,10 +224,12 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     blob: (path, signal) => {check(); return transport.blob(path, signal);},
   };
   let selection: WorkspaceSelection | null = null;
-  async function loadSelection(workspace: string) {selection = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`); return selection;}
+  /** `settleImport` changed the rows held here, and they are not saved yet. */
+  let unsaved = false;
+  async function loadSelection(workspace: string) {selection = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`); unsaved = false; return selection;}
   async function saveSelection(workspace: string, entries: SelectionEntry[]) {
     if (!selection) throw new Error("保存状態を再読み込みしてください。");
-    selection = await client.post<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`, {version: selection.version, entries});
+    selection = await client.post<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`, {version: selection.version, entries}); unsaved = false;
     return selection;
   }
   /** Whether the saved selection is the one that this page has. The images that came or went meanwhile are taken over, so
@@ -233,8 +254,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   async function waitJob(workspace: string, id: string, onState?: (state: string) => void): Promise<Job> {
     // Polling reads do not extend retention. A lost connection never resubmits a job.
     for (;;) {
-      const jobs = await client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`);
-      const job = jobs.find(item => item.id === id);
+      const job = await readJob(client, workspace, id);
       if (job) onState?.(job.state);
       if (!job) throw new Error("処理が見つかりません。作業の保存期限を確認してください。");
       if (job.state === "succeeded") return job;
@@ -304,14 +324,19 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       catch (error) {if (error instanceof TerminalJobError) runs.delete(key); throw error;}
     },
     startWorkspaceRun(workspace:string,body:{request_id:string;spec_version:number;target:RunTarget;field_ids:string[];purpose?:"preview"|"measurement";nuclear_channels?:Record<string,string>}){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs`,body);},
-    listWorkspaceRuns(workspace:string){return client.request<WorkspaceRun[]>(`/v1/workspaces/${workspace}/runs`);},
+    /** The newest run of the saved conditions (`version`: theirs): its candidates can be recovered, unless it was adopted. */
+    async currentRun(workspace:string,version:number):Promise<WorkspaceRun|undefined>{
+      if(!recorded())return await client.request<WorkspaceRun|null>(`/v1/workspaces/${workspace}/runs/current`)??undefined;
+      return (await client.request<WorkspaceRun[]>(`/v1/workspaces/${workspace}/runs`)).filter(run=>run.spec_current??run.spec_version===version).sort((a,b)=>b.created-a.created)[0];
+    },
     /** Follows a run. The run continues in the API, so a lost connection while reading it is retried with a growing
      * wait (up to about two minutes) before it is reported; the same run is never started again (#284 W8). */
     async waitWorkspaceRun(workspace:string,id:string,onState?:(run:WorkspaceRun)=>void,onRetry?:(attempt:number)=>void){
-      let failures=0;
+      let failures=0,run:WorkspaceRun|undefined;
       for(;;){
-        let run:WorkspaceRun;
-        try{run=await client.request<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}`);failures=0;}
+        // After the first reading, only the steps that changed since are asked for, each finished one with its summary.
+        const query=recorded()?"":`?results=true${run?.sequence===undefined?"":`&since=${run.sequence}`}`;
+        try{run=withChanges(run,await client.request<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}${query}`));failures=0;}
         catch(error){if(!connectionLost(error)||++failures>8)throw error;onRetry?.(failures);for(let wait=0;wait<Math.min(failures,4);wait++)await client.wait();continue;}
         onState?.(run);if(run.state!=="queued"&&run.state!=="running")return run;await client.wait(RUN_POLL_MS);
       }
@@ -319,16 +344,19 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     async acceptWorkspaceRun(workspace:string,id:string){const run=await client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}/accept`,{});await loadSelection(workspace);return run;},
     cancelWorkspaceRun(workspace:string,id:string){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}/cancel`,{});},
     readResult,
-    async restore(workspace: string) {
-      const [record, fields, revisions, jobs] = await Promise.all([
+    /** What is saved of a workspace. `results`: the summary of every result its fields use; the recorded demo has the
+     * `revisions` instead, whose results are read one by one. */
+    async restore(workspace: string): Promise<SavedWorkspace> {
+      const [record, fields, revisions, results] = await Promise.all([
         client.request<Workspace>(`/v1/workspaces/${workspace}`),
         client.request<ImportedField[]>(`/v1/workspaces/${workspace}/region-fields`),
-        client.request<RevisionRecord[]>(`/v1/workspaces/${workspace}/revisions`),
-        client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`),
+        recorded() ? client.request<RevisionRecord[]>(`/v1/workspaces/${workspace}/revisions`) : [],
+        recorded() ? undefined : client.request<FieldResult[]>(`/v1/workspaces/${workspace}/adopted-results`),
       ]);
       for (const revision of revisions) revisionRecipes.set(revision.id, revision.config.recipe);
+      for (const result of results ?? []) revisionRecipes.set(result.revision_id, result.recipe);
       const adopted = await loadSelection(workspace);
-      return {record, fields, revisions, jobs, selection: adopted};
+      return {record, fields, revisions, results, selection: adopted};
     },
     async resume(workspace: string, job: Job, field: string) {await waitJob(workspace, job.id); return adopt(workspace, await readResult(job.revision_id, field));},
     async correct(workspace: string, result: SavedResult, kind: "exclude" | "delete", region: number, recipe: Recipe) {

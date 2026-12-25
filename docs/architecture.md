@@ -37,6 +37,7 @@ The API and the worker read saved files through `store.files` ([`files.py`](../s
 | `field()`, `field_has()`, `table()` | A file of a registered field or of an imported table. |
 | `folder()` | A result folder, for the analysis functions that take one, with the names of the files they read there. `statistics_files()` ([`saved_files.py`](../packages/analysis/src/cytellect_analysis/saved_files.py)) names those an export copies. |
 | `work()` | A place for files that are not a result, such as attempts, scratch, the engine cache and the saved previews. |
+| `free()` | How many bytes the place still takes; nothing for one without an end of its own. [`capacity.py`](../services/api/src/cytellect_api/capacity.py) refuses images and stops a job before the disk is full ([I07](requirements.md#limits-that-stay-i07)). |
 
 A saved file is only read; a change is a new result elsewhere. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`). Registration (imports among it, whose chosen files lie in `workspaces/<id>/imports/<first 8 of the import's ID>/files/`), the place recorded for a finished result and deletion still use `store.safe_path()` and `store.relative_path()` until K4-3 of the [cloud migration plan](drafts/cloud-migration/plan.md) moves them.
 

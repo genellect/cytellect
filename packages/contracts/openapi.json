@@ -1452,6 +1452,7 @@
     "/v1/jobs/{jid}/result": {
       "get": {
         "summary": "Job Result",
+        "description": "The saved result. `observations=false`: without the rows of single regions (`observations` of the answer says\nhow many there are; `/observations` returns them).",
         "operationId": "job_result_v1_jobs__jid__result_get",
         "parameters": [
           {
@@ -1462,6 +1463,16 @@
               "type": "string",
               "title": "Jid"
             }
+          },
+          {
+            "name": "observations",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Observations"
+            }
           }
         ],
         "responses": {
@@ -1470,6 +1481,117 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs/{jid}/observations": {
+      "get": {
+        "summary": "Job Observations",
+        "description": "The rows a saved figure is drawn from, all or those of one run (`RUN_KEYS`).",
+        "operationId": "job_observations_v1_jobs__jid__observations_get",
+        "parameters": [
+          {
+            "name": "jid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Jid"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 1000,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "condition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Condition"
+            }
+          },
+          {
+            "name": "sample",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sample"
+            }
+          },
+          {
+            "name": "experimental_unit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Experimental Unit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationRows"
+                }
               }
             }
           },
@@ -3701,6 +3823,44 @@
         }
       }
     },
+    "/v1/workspaces/{wid}/runs/current": {
+      "get": {
+        "summary": "Current Run",
+        "description": "The newest run that answers the saved specification and the stains of its fields as they are now (`spec_current` of\nthe list), with the results of its finished steps; null when there is none.",
+        "operationId": "current_run_v1_workspaces__wid__runs_current_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{wid}/runs": {
       "get": {
         "summary": "List Runs",
@@ -3786,6 +3946,7 @@
     "/v1/workspaces/{wid}/runs/{run_id}": {
       "get": {
         "summary": "Get Run",
+        "description": "`since`: the `sequence` the caller has read the run to; only the steps that changed after it are returned.\n`results`: with what each finished step measured, without its regions.",
         "operationId": "get_run_v1_workspaces__wid__runs__run_id__get",
         "parameters": [
           {
@@ -3804,6 +3965,32 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "name": "results",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Results"
             }
           }
         ],
@@ -3998,6 +4185,50 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/adopted-results": {
+      "get": {
+        "summary": "Adopted Results",
+        "description": "The results the workspace's fields use (every region of every field), without their regions.",
+        "operationId": "adopted_results_v1_workspaces__wid__adopted_results_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FieldResult"
+                  },
+                  "title": "Response Adopted Results V1 Workspaces  Wid  Adopted Results Get"
+                }
               }
             }
           },
@@ -5128,7 +5359,6 @@
                   "type": "string"
                 },
                 "type": "array",
-                "maxItems": 100,
                 "minItems": 1
               },
               {
@@ -5164,7 +5394,6 @@
               "$ref": "#/components/schemas/Exclusion"
             },
             "type": "array",
-            "maxItems": 10000,
             "title": "Exclusions"
           },
           "plan_resolution": {
@@ -5192,7 +5421,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Field Ids"
           },
           "gfp": {
@@ -5295,7 +5523,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Backgrounds"
           },
           "confirmed_channel_ids": {
@@ -5733,7 +5960,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -6914,7 +7140,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Field Ids"
           },
           "channel_ids": {
@@ -6970,7 +7195,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Global Field Ids"
           },
           "groups": {
@@ -6978,7 +7202,6 @@
               "$ref": "#/components/schemas/ChannelAssignmentGroup"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Groups"
           }
         },
@@ -7014,8 +7237,7 @@
                   "minLength": 1,
                   "pattern": "^[A-Za-z0-9_-]+$"
                 },
-                "type": "array",
-                "maxItems": 100
+                "type": "array"
               },
               {
                 "type": "null"
@@ -7236,7 +7458,6 @@
               "pattern": "^[A-Za-z0-9_-]+$",
               "type": "string"
             },
-            "maxItems": 100,
             "title": "Control Field Ids",
             "type": "array"
           },
@@ -7374,7 +7595,6 @@
               "$ref": "#/components/schemas/ChannelGateField"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Fields"
           }
@@ -7949,7 +8169,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -8535,7 +8754,6 @@
               "type": "object"
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Confirmed"
           }
         },
@@ -9014,7 +9232,6 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 30,
             "title": "Group Order",
             "type": "array"
           },
@@ -10081,7 +10298,6 @@
               "$ref": "#/components/schemas/ExperimentRun"
             },
             "type": "array",
-            "maxItems": 50,
             "title": "Runs"
           },
           "independence_confirmed": {
@@ -10121,7 +10337,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Fields"
           }
         },
@@ -10712,6 +10927,146 @@
         ],
         "title": "FieldReading"
       },
+      "FieldResult": {
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "title": "Field Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          },
+          "recipe": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Recipe"
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measurement"
+          },
+          "protocol_version": {
+            "type": "string",
+            "title": "Protocol Version"
+          },
+          "exclusions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Exclusions"
+          },
+          "backgrounds": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Backgrounds"
+          },
+          "confirmed_channel_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Confirmed Channel Ids"
+          },
+          "mask_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask Revision Id"
+          },
+          "regions": {
+            "type": "integer",
+            "title": "Regions",
+            "description": "The outlined regions, excluded ones included"
+          },
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Channels",
+            "description": "The channels measured"
+          },
+          "saturated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Saturated",
+            "description": "The channels with a saturated pixel in a region that is not excluded"
+          },
+          "channel_provenance": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Channel Provenance",
+            "description": "What each channel, named by its ID, was measured from"
+          },
+          "stains": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Stains",
+            "description": "Each channel's stain as the analysis recorded it"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field_id",
+          "revision_id",
+          "recipe",
+          "measurement",
+          "protocol_version",
+          "exclusions",
+          "backgrounds",
+          "confirmed_channel_ids",
+          "mask_revision_id",
+          "regions",
+          "channels",
+          "saturated",
+          "channel_provenance",
+          "stains",
+          "failure"
+        ],
+        "title": "FieldResult",
+        "description": "The result a finished analysis holds for one field. `failure`: why it has none; its counts are then 0."
+      },
       "FieldSummarySelection": {
         "additionalProperties": false,
         "description": "One observation per field: nucleus counts and positivity among adopted nuclei.\n\nPositivity reuses the recorded nucleus gates (negative-control gfp-gate/2.0.0\nor exploratory gfp-gate/3.0.0) with keep=\"positive\"; the gate channel is the\nchannel that is judged, whatever its stain.",
@@ -11144,7 +11499,6 @@
               "pattern": "^#[0-9a-fA-F]{6}$",
               "type": "string"
             },
-            "maxProperties": 100,
             "propertyNames": {
               "maxLength": 80,
               "minLength": 1
@@ -11226,7 +11580,6 @@
               "pattern": "^[A-Za-z0-9_-]+$",
               "type": "string"
             },
-            "maxItems": 100,
             "minItems": 1,
             "title": "Control Field Ids",
             "type": "array"
@@ -11270,7 +11623,6 @@
               "$ref": "#/components/schemas/GfpGateField"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Fields"
           },
@@ -12222,6 +12574,17 @@
               }
             ],
             "title": "Calculated At"
+          },
+          "source_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Job Id"
           }
         },
         "type": "object",
@@ -14149,6 +14512,30 @@
         "title": "NumericalSelection",
         "type": "object"
       },
+      "ObservationRows": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "The rows that match, of which `rows` are a part"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "rows"
+        ],
+        "title": "ObservationRows",
+        "description": "Observations of a saved result, in its order."
+      },
       "ObservedChannelSpec": {
         "properties": {
           "channel_id": {
@@ -15538,7 +15925,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -16423,7 +16809,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Gfp Negative Control Fields"
           },
           "gfp_negative_control_confirmed": {
@@ -16548,7 +16933,6 @@
                   "pattern": "^[A-Za-z0-9_-]+$"
                 },
                 "type": "array",
-                "maxItems": 100,
                 "minItems": 1
               },
               {
@@ -16678,7 +17062,6 @@
               "$ref": "#/components/schemas/RegionExclusion"
             },
             "type": "array",
-            "maxItems": 10000,
             "title": "Exclusions"
           }
         },
@@ -16925,7 +17308,6 @@
               "$ref": "#/components/schemas/CohortSource"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Sources"
           },
@@ -16940,7 +17322,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "minProperties": 1,
             "title": "Metadata"
           },
@@ -17088,7 +17469,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -19413,7 +19793,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "minProperties": 1,
             "title": "Fields"
           }
@@ -20693,7 +21072,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Field Ids"
           },
@@ -20717,8 +21095,7 @@
                 "items": {
                   "$ref": "#/components/schemas/Exclusion"
                 },
-                "type": "array",
-                "maxItems": 10000
+                "type": "array"
               },
               {
                 "type": "null"
@@ -20751,7 +21128,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Accept Invalidated Fields"
           },
           "compartment_missing": {
@@ -21941,7 +22317,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Field Metadata"
           }
         },
@@ -22164,7 +22539,6 @@
               "$ref": "#/components/schemas/ExperimentRun"
             },
             "type": "array",
-            "maxItems": 50,
             "title": "Runs"
           },
           "independence_confirmed": {
@@ -22221,7 +22595,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Fields"
           }
         },
@@ -22856,7 +23229,6 @@
               "minLength": 1
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Field Ids"
           }
@@ -23037,7 +23409,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Field Ids"
           },
@@ -23055,7 +23426,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Nuclear Channels"
           }
         },
@@ -23081,7 +23451,6 @@
               "$ref": "#/components/schemas/WorkspaceSelectionEntry"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Entries"
           }
         },

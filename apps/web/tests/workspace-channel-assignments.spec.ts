@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
@@ -48,6 +49,7 @@ test("stain assignments persist, name thumbnails and determine the actual nuclea
     unexpected.push(`${method} ${path}`);
     return json({detail:"unused_fixture_route"},404);
   });
+  await lightReads(page);
   await page.goto("/workspace?id=assignments");
   await expect(page.getByRole("toolbar",{name:"画像の表示"}).getByRole("combobox",{name:"領域",exact:true})).toBeEnabled();
   // The field menu closes with Escape instead of staying over the image and table.
