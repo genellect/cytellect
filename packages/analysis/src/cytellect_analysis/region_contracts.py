@@ -269,7 +269,7 @@ class SizedNuclearRecipe(RegionModel):
     source: Literal["stardist_nuclear"] = "stardist_nuclear"
     defining_channel_id: Id
     nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
-    detection_scale: Literal["nuclear-size/1.2.0"] = "nuclear-size/1.2.0"
+    detection_scale: Literal["nuclear-size/1.2.0", "nuclear-size/1.3.0"] = "nuclear-size/1.3.0"
     nucleus_diameter_px: Annotated[FiniteFloat, Field(ge=2)] | None = None
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
 

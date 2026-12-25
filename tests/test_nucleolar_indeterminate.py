@@ -139,7 +139,7 @@ def test_new_marker_definitions_stay_2_1_0_because_2_2_0_failed_its_acceptance_c
     """2026-11-21: 2.2.0 failed the pre-registered public validation; new marker definitions keep 2.1.0."""
     from cytellect_api import run_recipes
 
-    assert run_recipes.MARKER_PROTOCOL == "2.1.0" and run_recipes.NUCLEAR_SCALE_PROTOCOL == "nuclear-size/1.2.0"
+    assert run_recipes.MARKER_PROTOCOL == "2.1.0" and run_recipes.NUCLEAR_SCALE_PROTOCOL == "nuclear-size/1.3.0"
     detector = run_recipes._nucleolar_defaults({"source": "marker", "pixelUm": None, "relative": 0.7})
     assert NucleolarDetectorV21.model_validate(detector) == NucleolarDetectorV21()
     assert "minimum_contrast_snr" not in detector and "minimum_area_um2" not in detector
@@ -193,7 +193,7 @@ def test_demo_runtime_keeps_the_protocols_its_recordings_were_made_with():
     finally:
         for undo in reversed(restore):
             undo()
-    assert run_recipes.NUCLEAR_SCALE_PROTOCOL == "nuclear-size/1.2.0" and run_recipes.MARKER_PROTOCOL == "2.1.0"
+    assert run_recipes.NUCLEAR_SCALE_PROTOCOL == "nuclear-size/1.3.0" and run_recipes.MARKER_PROTOCOL == "2.1.0"
     restore = []
     _pin_protocols(restore, Store([]))  # a seed without detections keeps the current protocols
     assert not restore

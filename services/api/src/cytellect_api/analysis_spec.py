@@ -44,7 +44,7 @@ class CellDefinitionDraft(RegionModel):
 
 class RuntimeSettingsDraft(RegionModel):
     """Names deliberately match the workspace runtime; null keeps versioned detector defaults."""
-    nuclearMaxSide: Annotated[int, Field(ge=64, le=2048)] | None = None
+    nuclearMaxSide: Annotated[int, Field(ge=64)] | None = None
     nuclearProbability: Annotated[FiniteFloat, Field(ge=0, le=1)] = 0.5
     nuclearNms: Annotated[FiniteFloat, Field(ge=0, le=1)] = 0.3
     nucleolarDefinition: NucleolarDefinitionDraft = Field(default_factory=NucleolarDefinitionDraft)

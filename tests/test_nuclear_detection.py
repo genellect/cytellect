@@ -1,4 +1,4 @@
-"""Nuclei at the size at which they explain the image (nuclear-size/1.2.0): the search, the recipe, the worker, Fiji.
+"""Nuclei at the size at which they explain the image (nuclear-size/1.2.0, 1.3.0): the search, the recipe, the worker, Fiji.
 
 The search is tested on registered public images with the outlines drawn for them (BBBC039) in place of the detector: what
 a wrong detection copy gives (a clump, pieces, nothing) is made from those outlines. Real detections need Fiji."""
@@ -10,14 +10,21 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
-from cytellect_analysis.engine import nuclear_detection_shape
+from cytellect_analysis.engine import needs_tiles, nuclear_detection_shape
 from cytellect_analysis.nuclear_detection import (
+    ENLARGED_DIAMETER_PX,
     EXPLAINED_WELL,
+    LARGEST_ENLARGEMENT,
     MAXIMUM_LOOKS,
     PROTOCOL,
+    PROTOCOL_1_2,
+    SMALL_DIAMETER_PX,
+    WINDOW_PX,
+    detect_sized_field,
     detect_sized_nuclei,
     estimate_nuclear_size,
     explained_share,
+    windows_with_structure,
 )
 from cytellect_analysis.nuclear_scale import (
     TARGET_DIAMETER_PX,
@@ -196,6 +203,95 @@ def test_a_given_diameter_takes_the_place_of_the_estimate():
             detect_sized_nuclei(image, Detector(drawn), diameter_px=invalid)
 
 
+def small_field(factor=4):
+    """The public field as a low magnification shows it: its pixels averaged in blocks, its nuclei 8 px wide."""
+    image, drawn = field()
+    height, width = (length // factor * factor for length in image.shape)
+    blocks = image[:height, :width].reshape(height // factor, factor, width // factor, factor)
+    return np.rint(blocks.mean(axis=(1, 3))).astype(image.dtype), drawn[factor // 2:height:factor, factor // 2:width:factor]
+
+
+def test_small_nuclei_are_looked_at_in_an_enlarged_copy_too():
+    image, drawn = small_field()
+    typical, length = typical_diameter(drawn), max(image.shape)
+    assert 6 < typical < SMALL_DIAMETER_PX
+    missed = np.where(drawn % 3 == 0, drawn, 0)  # what the detector finds of nuclei as small as these
+    detector = Detector(missed, drawn)
+    labels, _, record = detect_sized_nuclei(image, detector)
+    found = record["looks"][0]["typical_diameter_px"]
+    assert labels is drawn and record["kept"] == 1 and detector.sides[0] is None
+    assert detector.sides[1] == round(length * min(LARGEST_ENLARGEMENT, ENLARGED_DIAMETER_PX / found)) > length
+    assert record["looks"][1]["detection_long_side_px"] == record["detection_max_side_px"] == detector.sides[1]
+    assert needs_tiles(image.shape, detector.sides[1]) and not needs_tiles(image.shape, detector.sides[0])
+    # 1.2.0 has no copy larger than the image, and a detection that explains the image is not repeated for its small nuclei
+    # when these are 15 px wide or more.
+    detector = Detector(missed, missed, missed)
+    record = detect_sized_nuclei(image, detector, protocol=PROTOCOL_1_2)[2]
+    assert all(side is None or side <= length for side in detector.sides) and record["protocol"] == PROTOCOL_1_2
+    image, drawn = small_field(2)
+    assert len(detect_sized_nuclei(image, Detector(drawn))[2]["looks"]) == 1
+
+
+def test_a_field_with_small_nuclei_that_the_detector_misses_is_enlarged_by_the_estimate():
+    image, drawn = small_field()
+    nothing = np.zeros_like(drawn)
+    labels, _, record = detect_sized_nuclei(image, Detector(nothing, drawn, nothing, nothing))
+    assert labels is drawn and record["looks"][record["kept"]]["detection_long_side_px"] > max(image.shape)
+    given = Detector(drawn)
+    detect_sized_nuclei(image, given, diameter_px=8.0)
+    assert given.sides == [round(max(image.shape) * 2.5)]
+    detect_sized_nuclei(image, given := Detector(drawn), diameter_px=8.0, protocol=PROTOCOL_1_2)
+    assert given.sides == [None]
+    with pytest.raises(ValueError, match="nuclear_scale_protocol_invalid"):
+        detect_sized_nuclei(image, given, protocol="nuclear-size/1.1.0")
+
+
+def large_field():
+    """Two public fields, one of them twice, in a dark plane beyond the side that is looked at as a whole."""
+    plane, outlines = np.full((2304, 5120), 200, np.uint16), np.zeros((2304, 5120), np.uint32)
+    for number, (y, x) in ((0, (0, 0)), (0, (900, 4300)), (1, (1500, 2100))):
+        image, drawn = field(number)
+        window = slice(y, y + image.shape[0]), slice(x, x + image.shape[1])
+        plane[window], outlines[window] = image, np.where(drawn, drawn + outlines.max(), 0)
+    return plane, outlines
+
+
+def test_the_size_in_a_large_field_is_looked_for_in_windows_and_used_for_the_whole():
+    plane, outlines = large_field()
+    windows = windows_with_structure(plane)
+    assert len(windows) == 2 and all(side.stop - side.start == WINDOW_PX for window in windows for side in window)
+    assert len({np.unique(outlines[window]).size > 1 for window in windows}) == 1  # each of them holds nuclei
+    calls = []
+
+    def detect(part, side, number):
+        assert number == len(calls)
+        calls.append((part.shape, side))
+        if part.shape == plane.shape:
+            return outlines, {"whole": True}
+        window = next(window for window in windows if np.array_equal(part, plane[window]))
+        return outlines[window], {"whole": False}
+
+    labels, engine_info, record = detect_sized_field(plane, detect)
+    assert labels is outlines and engine_info == {"whole": True}
+    looks = sum(len(window["looks"]) for window in record["windows"])
+    assert [shape for shape, _ in calls] == [(WINDOW_PX, WINDOW_PX)] * looks + [plane.shape]
+    middle = min(record["windows"], key=lambda window: window["diameter_px"])
+    assert record["diameter_px"] == middle["diameter_px"] and record["detection_max_side_px"] == calls[-1][1]
+    assert calls[-1][1] == round(max(plane.shape) * middle["scale"]) and record["kept"] == 0
+    assert record["looks"][0]["nuclei"] == count(outlines)
+    # A given size needs no window.
+    calls.clear()
+    record = detect_sized_field(plane, detect, diameter_px=80.0)[2]
+    assert calls == [(plane.shape, plane.shape[1] // 2)] and record["diameter_source"] == "given" and "windows" not in record
+    calls.clear()
+    detect_sized_field(plane, detect, diameter_px=8.0)
+    assert calls == [(plane.shape, round(plane.shape[1] * 2.5))]
+    # Without nuclei the field is detected all the same.
+    empty = np.zeros_like(outlines)
+    record = detect_sized_field(plane, lambda part, side, number: (empty[:part.shape[0], :part.shape[1]], {}))[2]
+    assert record["diameter_px"] is None and record["looks"][0]["nuclei"] == 0
+
+
 def test_the_estimate_measures_nuclei_that_touch_and_leaves_a_uniform_image_open():
     image, drawn = field()
     typical = typical_diameter(drawn)
@@ -217,7 +313,7 @@ def test_recipe_is_a_version_of_its_own_with_an_optional_diameter():
     assert (data["version"], data["detection_scale"], data["nucleus_diameter_px"]) == ("1.9.0", PROTOCOL, None)
     assert RegionAnalysisRequest.model_validate({"field_ids": ["f1"], "recipe": data}).recipe == recipe()
     assert recipe(nucleus_diameter_px=85.5).nucleus_diameter_px == 85.5
-    for invalid in (0, -1, 5000, "85", math.nan):
+    for invalid in (0, -1, "85", math.nan):
         with pytest.raises(ValueError):
             recipe(nucleus_diameter_px=invalid)
 
@@ -228,7 +324,7 @@ def test_worker_records_how_the_size_was_found_and_reuses_the_nuclei(tmp_path, m
     config["recipe"] = recipe(nucleus_diameter_px=diameter).model_dump(mode="json")
     folders = []
 
-    def detector(image, parameters, destination, executable, scratch_root=None, *, detection_max_side=None):
+    def detector(image, parameters, destination, executable, scratch_root=None, *, detection_max_side=None, in_tiles=False):
         folders.append(destination)
         destination.mkdir(parents=True)
         return detected_labels(), {}
@@ -262,7 +358,7 @@ def test_a_field_without_nuclei_is_measured_as_none(tmp_path, monkeypatch):
     report = execute(store, settings, config)
     assert report["field_failures"] == [] and report["field_tables"]["f1"]["rows"] == []
     provenance = read_json(store.safe_path("results", "r1", "provenance.json"))
-    assert "Field f1 detection scale nuclear-size/1.2.0: no nuclei found" in region_methods(config, report, provenance)
+    assert f"Field f1 detection scale {PROTOCOL}: no nuclei found" in region_methods(config, report, provenance)
 
 
 def test_fields_sized_in_different_ways_are_compared_together(tmp_path, monkeypatch):
@@ -292,7 +388,8 @@ def fiji(tmp_path):
 
     def find(image, name="field", **given):
         return detect_sized_nuclei(image, lambda side, number: detect_nuclei(
-            image, NuclearDetectorSpec(), tmp_path / f"{name}-{number}", executable, detection_max_side=side), **given)
+            image, NuclearDetectorSpec(), tmp_path / f"{name}-{number}", executable, detection_max_side=side,
+            in_tiles=needs_tiles(image.shape, side)), **given)
     return find
 
 

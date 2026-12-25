@@ -85,12 +85,12 @@ def test_background_confirmation_is_scoped_to_each_field_images():
     assert request.measurement is None
 
 
-def test_new_runs_use_nuclear_scale_1_2_0_and_marker_2_1_0_saved_scales_are_kept():
-    """2026-12-25: nuclear-size/1.2.0 is the default and saved 1.0.0 and 1.1.0 nuclei keep theirs; marker 2.2.0 failed
+def test_new_runs_use_nuclear_scale_1_3_0_and_marker_2_1_0_saved_scales_are_kept():
+    """2026-12-25: nuclear-size/1.3.0 is the default and saved nuclei keep the protocol they have; marker 2.2.0 failed
     its pre-registered acceptance criteria and is not the default (explicit 2.2.0 recipes still validate)."""
     draft = spec(nucleolarDefinition={"source": "marker", "marker": "marker", "pixelUm": None, "relative": 0.7})
     fresh = nucleus(draft)
-    assert fresh["config"]["recipe"]["detection_scale"] == "nuclear-size/1.2.0"
+    assert fresh["config"]["recipe"]["detection_scale"] == "nuclear-size/1.3.0"
     assert fresh["config"]["recipe"]["nucleus_diameter_px"] is None
     for earlier in ("nuclear-size/1.0.0", "nuclear-size/1.1.0"):
         saved = {key: value for key, value in fresh["config"]["recipe"].items() if key != "nucleus_diameter_px"}

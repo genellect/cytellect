@@ -41,7 +41,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "fixtures/public/nuclear-size/manifest.json"
 SEED = 20261225
 WINDOW = 2048  # side of the window taken from a scan of a whole section
-PROTOCOLS = ("nuclear-size/1.1.0", "nuclear-size/1.2.0")
+PROTOCOLS = ("nuclear-size/1.1.0", "nuclear-size/1.2.0", "nuclear-size/1.3.0")
 
 
 def names(archive: Path, pattern: str) -> list[str]:
@@ -325,17 +325,17 @@ def build(data: Path, name: str) -> None:
 
 def find(image: np.ndarray, protocol: str, work: Path, executable: str) -> tuple[np.ndarray, dict]:
     """The nuclei as the worker finds them (services/worker/src/cytellect_worker/regions.py)."""
-    from cytellect_analysis.engine import detect_nuclei
-    from cytellect_analysis.nuclear_detection import PROTOCOL, detect_sized_nuclei
+    from cytellect_analysis.engine import detect_nuclei, needs_tiles
+    from cytellect_analysis.nuclear_detection import PROTOCOL, PROTOCOL_1_2, detect_sized_nuclei
     from cytellect_analysis.nuclear_scale import automatic_detection_max_side, estimate_nuclear_diameter
     from cytellect_analysis.region_contracts import NuclearDetectorSpec
 
     def detect(side: int | None, number: int) -> tuple[np.ndarray, dict]:
         return detect_nuclei(image, NuclearDetectorSpec(), work / f"engine-{number}", executable, scratch_root=work.parent,
-                             detection_max_side=side)
+                             detection_max_side=side, in_tiles=needs_tiles(image.shape, side))
 
-    if protocol == PROTOCOL:
-        labels, _, scale = detect_sized_nuclei(image, detect)
+    if protocol in (PROTOCOL_1_2, PROTOCOL):
+        labels, _, scale = detect_sized_nuclei(image, detect, protocol=protocol)
     else:
         scale = estimate_nuclear_diameter(image, protocol)
         scale["detection_max_side_px"] = automatic_detection_max_side(image.shape, scale["diameter_px"])

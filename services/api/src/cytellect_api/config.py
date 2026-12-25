@@ -124,7 +124,7 @@ class Settings:
         if (self.workspace_retention_mode == "manual"
                 and urlsplit(self.app_origin).hostname not in {"127.0.0.1", "localhost", "::1"}):
             raise ValueError("workspace_retention_manual_requires_loopback")
-        if self.nuclear_scale not in {None, "nuclear-size/1.1.0", "nuclear-size/1.2.0"}:
+        if self.nuclear_scale not in {None, "nuclear-size/1.1.0", "nuclear-size/1.2.0", "nuclear-size/1.3.0"}:
             raise ValueError("nuclear_scale_protocol_invalid")
 
     @property

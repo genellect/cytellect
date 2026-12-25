@@ -16,6 +16,15 @@ from .exports import environment
 from .exports_csv import write_csv
 from .images import read_tiff, sha256
 from .masks import polygon_mask, validate_label_array
+from .nuclear_detection import (
+    ENLARGED_DIAMETER_PX,
+    LARGEST_ENLARGEMENT,
+    PROTOCOL_1_2,
+    SMALL_DIAMETER_PX,
+    WINDOW_PX,
+    WINDOWS,
+)
+from .nuclear_detection import PROTOCOL as SIZED_PROTOCOL
 from .nuclear_features import compute_features, selections_of
 from .nuclear_scale import TARGET_DIAMETER_PX
 from .plan_adoption import planning_methods, validate_revision_plan
@@ -176,14 +185,22 @@ def _cellpose_initial(detector, *, nucleolar=False) -> str:
 
 
 def _sized_methods(protocol):
+    smaller = "small images are not enlarged" if protocol == PROTOCOL_1_2 else (
+        f"nuclei narrower than {SMALL_DIAMETER_PX} px in the finest copy that one run of the detector takes were also looked "
+        f"for in a copy in which they are about {ENLARGED_DIAMETER_PX} px wide, enlarged {LARGEST_ENLARGEMENT} times at most")
+    windows = "" if protocol == PROTOCOL_1_2 else (
+        f" A field with a side of more than 4096 px was searched in this way in up to {WINDOWS} windows of {WINDOW_PX} px, "
+        "those with the strongest contrast between neighbouring pixels; the whole field was then detected once, at the "
+        "scale of the window whose nuclei had the middle size.")
     return (f"Detection scale: {protocol}. Per field, the typical nucleus diameter was estimated from the nuclear channel "
             "(block mean to a <=1024 px grid; foreground above the Otsu threshold after subtraction of a grey opening and "
             "brighter than its surroundings; touching nuclei separated by a watershed on the distance map; area-weighted "
             "median size) or given, and the detection copy was reduced so that this diameter is about "
-            f"{TARGET_DIAMETER_PX} px; small images are not enlarged. The nuclei found were checked by the share of the "
+            f"{TARGET_DIAMETER_PX} px; {smaller}. The nuclei found were checked by the share of the "
             "image's structure that they explain, by their size and by their width relative to the field. Where they did "
             "not pass, detection was repeated on the finest copy and on a three times coarser one (three detections at "
-            "most), and the detection that explained the image best was kept. StarDist segments nuclei of the size range "
+            f"most{'' if protocol == PROTOCOL_1_2 else ', besides that of an enlarged copy'}), and the detection that "
+            f"explained the image best was kept.{windows} StarDist segments nuclei of the size range "
             "of its training data (Schmidt et al. 2018). Label edges are coarser by the reduction factor and can be "
             "corrected; measurements retain original pixels.")
 
@@ -196,9 +213,54 @@ def _sized_field(fid, scale):
         origin = ("typical size of the nuclei found" if kept["looked_for_diameter_px"] is None
                   else "given" if scale["diameter_source"] == "given" else "estimated from the image")
         size = f"nucleus diameter used {scale['diameter_px']:.1f} px ({origin})"
+    if "windows" in scale:
+        return (f"Field {fid} detection scale {scale['protocol']}: {size}, looked for in {len(scale['windows'])} windows "
+                f"({sum(len(window['looks']) for window in scale['windows'])} detections); long side of the detection copy "
+                f"of the whole field {kept['detection_long_side_px']} px.")
     return (f"Field {fid} detection scale {scale['protocol']}: {size}; long side of the detection copy "
             f"{kept['detection_long_side_px']} px; {len(looks)} detection{'s' if len(looks) > 1 else ''}, "
             f"number {scale['kept'] + 1} kept.")
+
+
+def _tiles_field(fid, engine):
+    """What is particular to a detection in tiles, or on an enlarged copy (nuclear detector protocol 1.3.0)."""
+    transform, tiles = engine["coordinate_transform"], engine.get("detection_tiles")
+    line = (f"Field {fid} detection protocol 1.3.0: original image {transform['original_shape_yx']} YX; "
+            f"detection image {transform['detection_shape_yx']} YX; scale X={transform['scale_x']}, Y={transform['scale_y']}. ")
+    if engine.get("detection_resize_applied"):
+        line += ("Detection-only resizing uses anti-aliased bilinear interpolation and numpy-rint to source dtype. Labels are "
+                 "restored by nearest-neighbour pixel-centre mapping to original coordinates. ")
+    if tiles and tiles["count"] > 1:
+        line += (f"The copy was detected in {tiles['count']} overlapping tiles (up to {tiles['core_px']} px and a margin of "
+                 f"{tiles['margin_px']} px), all normalized with the percentiles of the whole copy. A nucleus belongs to the "
+                 "tile that holds its centre; of two that two tiles saw in one place, by the NMS threshold, the larger was "
+                 f"kept ({tiles['seen_by_two_tiles_kept_once']}), and the pieces of objects wider than the margin were put "
+                 f"together ({tiles['pieces_put_together']}). ")
+    return line + "Measurement uses the original-resolution measurement planes."
+
+
+def _copies_field(fid, copies):
+    """How the detector saw planes that are not of 8 or 16 bits."""
+    return " ".join(
+        f"Field {fid}: the detector saw channel {cid} ({record['source_dtype']}) as a 16-bit copy, step = (value - "
+        f"{record['value_of_step_0']:g}) x {record['steps_per_unit']:g}, rounded ({record['rule']}"
+        + (f"; {record['pixels_without_a_number']} pixels without a number as step 0" if record["pixels_without_a_number"] else "")
+        + (f"; {record['values_below_the_line'] + record['values_above_the_line']} values beyond the ends cut to them"
+           if record["values_below_the_line"] + record["values_above_the_line"] else "")
+        + "). The measurement used the original values." for cid, record in sorted(copies.items()))
+
+
+def _values_line(report):
+    """What the measured values are; only for the 8 and 16 bits without a sign that were always taken as before."""
+    records = [entry for table in report["field_tables"].values() for entry in table["channel_provenance"]]
+    types = sorted({entry["dtype"] for entry in records} - {"uint8", "uint16"})
+    missing = sum(entry.get("missing_pixels", 0) for entry in records)
+    if not types:
+        return "Measurement uses unchanged native 8/16-bit grayscale values. Display LUTs are not measurements."
+    return ("Measurement uses the unchanged native values of every channel (8/16-bit integers and " + ", ".join(types)
+            + "), summed in 64-bit floats. Display LUTs are not measurements."
+            + (f" {missing} pixels that hold no number (NaN or infinite) were left out of every value and are counted per "
+               "region (missing_pixels)." if missing else ""))
 
 
 def region_methods(config, report, provenance):
@@ -231,7 +293,7 @@ def region_methods(config, report, provenance):
              initial,
              "Saved integer labels in original image coordinates define measured pixel unions. "
              "A region ID does not by itself establish a whole biological cell.",
-             "Measurement uses unchanged native 8/16-bit grayscale values. Display LUTs are not measurements.",
+             _values_line(report),
              ("Area-only measurement was requested. No fluorescence summary, signal-saturation fraction or "
               "background correction was calculated; unavailable values are null with explicit not-requested reasons." if area_only else
               "For each channel, a user-confirmed ROI outside all measured regions supplies the background median. "
@@ -283,7 +345,7 @@ def region_methods(config, report, provenance):
     if not protocols and isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
         protocols = {request.recipe.detection_scale}
     for protocol in sorted(protocols):
-        if protocol == "nuclear-size/1.2.0":
+        if protocol in (PROTOCOL_1_2, SIZED_PROTOCOL):
             lines.append(_sized_methods(protocol))
             continue
         flattened = protocol != "nuclear-size/1.0.0"
@@ -307,6 +369,8 @@ def region_methods(config, report, provenance):
                            for channel in info.channels)
         lines.append(f"Field {fid}: {labels}.")
         event = provenance.get("fields", {}).get(fid, {}).get("detector")
+        if event and event.get("copies_seen_by_the_detector"):
+            lines.append(_copies_field(fid, event["copies_seen_by_the_detector"]))
         if (nuclear or signal or compartment) and event:
             engine = event.get("engine", {})
             if compartment:
@@ -325,6 +389,8 @@ def region_methods(config, report, provenance):
                     "Labels are restored by nearest-neighbour pixel-centre mapping to original coordinates. "
                     "Measurement uses the original-resolution measurement planes. "
                     "Reduced detection resolution may change segmentation and requires inspection.")
+            if engine.get("nuclear_detector_protocol_version") == "1.3.0":
+                lines.append(_tiles_field(fid, engine))
             if scales[fid].get("looks"):
                 lines.append(_sized_field(fid, scales[fid]))
             lines.append(f"Field {fid} detector origin: revision {event.get('origin_revision_id')}; "

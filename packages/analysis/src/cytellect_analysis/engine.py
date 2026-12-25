@@ -89,6 +89,11 @@ def nuclear_detection_shape(shape: tuple[int, int], *, detection_max_side: int |
     return max(1, math.floor(shape[0] * factor)), max(1, math.floor(shape[1] * factor))
 
 
+def needs_tiles(shape: tuple[int, int], side: int | None) -> bool:
+    """Whether a copy with this long side is larger than the finest one that a single run takes."""
+    return side is not None and side > max(nuclear_detection_shape(shape))
+
+
 def _fits_one_run(shape: tuple[int, int]) -> bool:
     return max(shape) <= MAX_AUTOMATIC_DETECTION_SIDE and shape[0] * shape[1] <= MAX_AUTOMATIC_DETECTION_PIXELS
 
