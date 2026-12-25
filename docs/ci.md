@@ -115,6 +115,8 @@ Windows 版は、配布する `main` のコミットで次の 9 つのジョブ�
 
 workflow が使うアクションは、すべてコミットの SHA で固定する（`uses: actions/checkout@<40 桁の SHA> # v5.1.0`）。タグは付け替えられるため、タグの指定では、シークレットと書き込み権限のあるジョブで動くコードが、リポジトリの変更なしに変わりうる。タグ指定のアクションを足すと `tests/test_cellpose_modal.py` の試験が失敗する。更新するときは、新しい版のタグが指すコミットを確かめて、SHA とコメントの版を一緒に書き換える。
 
+GitHub から 3 分のあいだ何も届かない取り出しは、git が打ち切り、`actions/checkout` がやり直す（`ci.yml` の `GIT_HTTP_LOW_SPEED_*`）。2026-12-25 に 2 回、取り出しが止まったままジョブの上限の 20 分が過ぎ、CI の全体が失敗した（実行 51843800663 と 51849318299）。
+
 チェックアウトは、すべて `persist-credentials: false` にする。後の工程で動く依存パッケージやスクリプトが、`.git` に残ったリポジトリのトークンを読めないようにするため。例外は、Web サイトの配布の記録を push する `local-release.yml` の 1 か所だけで、そこで残すのは、このリポジトリの内容の書き込みに限った GitHub App のトークン。設定のないチェックアウトを足すと、同じ `tests/test_cellpose_modal.py` の試験が失敗する。
 
 依存パッケージの 3 日の待機期間は、pnpm と uv が自分で守る。`pnpm install --frozen-lockfile` と `uv sync --locked` は、ロックファイルの版が待機期間と例外の設定を満たさないと失敗する。`python-checks` ジョブは、変更の種類によらず `scripts/check_dependency_cooldown.py` を実行し、設定の例外と台帳（`scripts/dependency-cooldown-exceptions.json`）が一致し、どの例外にも勧告の ID があり、待機期間が変わっていないことを確かめる。時間の経過では PR を失敗させず、外す日を過ぎた例外は注意として表示する。週次の `Dependency scan` は、外す日を過ぎた例外があると失敗する（[手順](../CONTRIBUTING.md#依存パッケージの追加と更新)）。

@@ -6,6 +6,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# When nothing arrives from GitHub for three minutes, git gives the fetch up and actions/checkout tries again. Twice on
+# 2026-12-25 one stood still until the job's own limit of 20 minutes, and the whole run failed (docs/ci.md).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 100
+  GIT_HTTP_LOW_SPEED_TIME: 180
 # A release requires every check on the exact main commit it ships (local-release.yml), so a run
 # on main is never cancelled or replaced: each one gets its own group (a later merge would
 # otherwise cancel it, or replace it while it waits). Pull requests and manual runs on other
