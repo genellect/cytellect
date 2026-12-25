@@ -501,14 +501,19 @@ SCHEMA = "http://www.openmicroscopy.org/Schemas/OME/2016-06"
 
 
 def described(count, *, records="<TiffData/>", names=(), head=DECLARATION, schema=SCHEMA, root="", before="", inside="",
-              after="", samples=1, **changes):
-    """An OME description of `count` planes."""
+              after="", samples=1, channels=None, **changes):
+    """An OME description of `count` planes, with other `channels` in the place of its own."""
     pixel = {"DimensionOrder": "XYCZT", "Type": "uint16", "SizeX": 70, "SizeY": 90, "SizeC": count, "SizeZ": 1, "SizeT": 1}
     sizes = " ".join(f'{key}="{value}"' for key, value in {**pixel, **changes}.items() if value is not None)
-    channels = "".join(f'<Channel ID="Channel:0:{index}" SamplesPerPixel="{samples}"'
+    channels = channels if channels is not None else "".join(f'<Channel ID="Channel:0:{index}" SamplesPerPixel="{samples}"'
                        + (f' Name="{names[index]}"' if index < len(names) else "") + "/>" for index in range(count))
     return (f'{head}<OME xmlns="{schema}"{root}>{before}<Image ID="Image:0">{inside}'
             f'<Pixels ID="Pixels:0" {sizes}>{channels}{records}</Pixels></Image>{after}</OME>').encode()
+
+
+def beside(count):
+    """The channels as they were described until 2009, beside the pixels."""
+    return "".join(f'<LogicalChannel ID="LogicalChannel:{index}" Name="Dye {index}" SamplesPerPixel="1"/>' for index in range(count))
 
 
 def each(count, inside):
@@ -543,7 +548,16 @@ def descriptions(count):
         "an empty name": described(count, records=each(count, "<UUID/>"), root=' UUID=""'),
         "a part of another file": described(count, before='<BinaryOnly MetadataFile="a.companion.ome"/>'),
         "described in another file": f'{DECLARATION}<OME xmlns="{SCHEMA}"><BinaryOnly MetadataFile="a.companion.ome"/></OME>'.encode(),
-        "the schema of 2008": described(count, Type=None, PixelType="uint16"),
+        # Until 2009: another name of the type, and the channels beside the pixels. They may also go undescribed.
+        "no channels": described(count, channels=""), "the type of 2008": described(count, Type=None, PixelType="Uint16"),
+        "no type": described(count, Type=None), "an empty type": described(count, Type="", PixelType="uint16"),
+        "signed in 2008": described(count, Type=None, PixelType="int16"), "both types": described(count, PixelType="float"),
+        "the schema of 2008": described(count, Type=None, PixelType="uint16", channels="", inside=beside(count)),
+        "one channel beside less": described(count, channels="", inside=beside(count - 1)),
+        "one channel beside more": described(count, channels="", inside=beside(count + 1)),
+        "channels beside and inside": described(count, names=["DAPI"], inside=beside(count)),
+        "one channel of two": described(count, channels='<Channel ID="Channel:0:0"/>'),
+        "colours of 2008": described(count, Type=None, PixelType="uint8", channels="", inside='<LogicalChannel ID="L:0" SamplesPerPixel="3"/>'),
         # What only the library reads.
         "times": described(count, records="<TiffData/>" + delay.format(0)),
         "an odd time": described(count, records="<TiffData/>" + delay.format("x")),
@@ -604,7 +618,15 @@ def test_ome_descriptions(judge):
     # An OME file of other numbers is an image that is missing, never a mask, whichever way it is sent.
     assert {(answers[f"1 {name} as {kind}"][0]["role"], answers[f"1 {name} as {kind}"][0]["code"])
             for name in ("fractions", "whole 32 bits", "16 signed bits") for kind in KINDS} == {("unreadable", SAMPLE_TYPE)}
-    assert roles(answers)["2 described in another file as ome"] == roles(answers)["2 the schema of 2008 as ome"] == "unreadable"
+    assert roles(answers)["2 described in another file as ome"] == "unreadable"
+    # Files of 2008 are read with the names that stand beside the pixels; without any, the channels have none.
+    # Descriptions that are not one for each channel name none.
+    names = {name: answers[f"2 {name} as ome"][0]["channel_names"] for name in (
+        "the schema of 2008", "no channels", "one channel beside less", "one channel beside more", "one channel of two", "channels beside and inside")}
+    none = [None, None]
+    assert names == {"the schema of 2008": ["Dye 0", "Dye 1"], "no channels": none, "one channel beside less": none, "one channel beside more": none,
+                     "one channel of two": none, "channels beside and inside": ["DAPI", None]}
+    assert answers["2 colours of 2008 as ome"][0]["code"] == COLOUR
     assert answers["2 two images as ome"][0]["found"] == {"images": 2}
     assert answers["5 plain as ome"][0]["found"] == {"channels": 5}
     readable = {name for name in descriptions(2) if roles(answers)[f"2 {name} as ome"] == "image"}

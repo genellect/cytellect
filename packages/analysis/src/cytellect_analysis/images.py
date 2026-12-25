@@ -127,6 +127,14 @@ def read_pixels(series: tifffile.TiffPageSeries) -> np.ndarray:
     return series.asarray(out=None if whole else np.zeros(series.shape, series.dtype))
 
 
+def described_channels(image, pixel) -> list[dict]:
+    """The channels an OME file describes: in Pixels, or beside it as LogicalChannel, as was done until 2009. They need
+    not be as many as SizeC, which alone says how many there are: OME lets channels go undescribed."""
+    def attributes(parent, name):
+        return [node.attrib for node in parent if node.tag.rsplit("}", 1)[-1] == name]
+    return attributes(pixel, "Channel") or attributes(image, "LogicalChannel")
+
+
 def _validate_ome_planes(tif, root, *, max_channels=3):
     """Reject incomplete acquisitions before tifffile can synthesize zero planes.
 
@@ -154,21 +162,19 @@ def _validate_ome_planes(tif, root, *, max_channels=3):
         raise ImageRefused("channel_limit", channels=dims["C"])
     if max(dims["X"], dims["Y"]) > MAX_SIDE:
         raise ImageRefused("side_limit", width=dims["X"], height=dims["Y"])
-    if "Type" not in pixel.attrib:
+    kind = pixel.attrib.get("Type") or pixel.attrib.get("PixelType", "").lower()  # PixelType: until 2009.
+    if not kind:
         raise ValueError("invalid_ome_metadata")
-    if pixel.attrib["Type"] not in ("uint8", "uint16"):
+    if kind not in ("uint8", "uint16"):
         raise ValueError("uint8_or_uint16_required")
     order = pixel.attrib.get("DimensionOrder", "")
     if not order.startswith("XY") or set(order) != set("XYZTC") or len(order) != 5:
         raise ValueError("invalid_ome_metadata")
-    children = list(pixel)
-    channels = [node for node in children if node.tag.rsplit("}", 1)[-1] == "Channel"]
-    records = [node for node in children if node.tag.rsplit("}", 1)[-1] == "TiffData"]
+    channels = described_channels(images[0], pixel)
+    records = [node for node in pixel if node.tag.rsplit("}", 1)[-1] == "TiffData"]
     try:
-        if any(int(c.attrib.get("SamplesPerPixel", "1")) != 1 for c in channels):
+        if any(int(channel.get("SamplesPerPixel", "1")) != 1 for channel in channels):
             raise ValueError("grayscale_axes_required")
-        if len(channels) != dims["C"]:
-            raise ValueError("ome_channel_count_mismatch")
         if not records or len(tif.pages) != dims["C"]:
             raise ValueError("ome_plane_coverage_invalid")
         mapping: dict[int, int] = {}
@@ -191,7 +197,7 @@ def _validate_ome_planes(tif, root, *, max_channels=3):
         raise ValueError("invalid_ome_metadata") from exc
     for index in mapping.values():
         page = tif.pages[index]
-        if (page.shape != (dims["Y"], dims["X"]) or page.dtype != np.dtype(pixel.attrib["Type"])
+        if (page.shape != (dims["Y"], dims["X"]) or page.dtype != np.dtype(kind)
                 or page.samplesperpixel != 1):
             raise ValueError("ome_plane_metadata_mismatch")
         # Empty or out-of-file strips may otherwise decode as missing pixels.
@@ -210,7 +216,8 @@ def sha256(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3) -> np.ndarray:
+def read_tiff(path: Path, *, legacy=False, channel_indices=None, every_channel=False, max_channels=3) -> np.ndarray:
+    """One plane, or with `channel_indices` (or `every_channel`, as the file orders them) a stack of planes."""
     with open_tiff(path) as tif:
         if tif.is_ome:
             xml = tif.ome_metadata
@@ -261,6 +268,8 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
             raise ValueError("grayscale_axes_required")
         if any(axis not in "TCZYX" for axis in axes):
             raise ValueError("invalid_dimensions")
+        if every_channel and tif.is_ome and dims.get("C", 1) > 1:
+            channel_indices = list(range(dims["C"]))
         if channel_indices is None and dims.get("C", 1) > 1:
             raise ImageRefused("explicit_channels_required", channels=dims["C"])
         if channel_indices is not None:

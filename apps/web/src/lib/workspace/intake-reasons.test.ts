@@ -64,7 +64,7 @@ describe("why an image cannot be used, and what to do next", () => {
     const files = ["実験/a.ND2", "b.czi", "section.svs", "c.jpeg", "読み方.txt", "名前だけ"].map(name => ({id: name, name}));
     expect(refusedGroups(files).map(group => [group.reason, group.files.map(({file}) => file.name), group.save])).toEqual([
       ["顕微鏡の会社の形式", ["実験/a.ND2", "b.czi", "section.svs"], true], ["PNG・JPEG などの画像", ["c.jpeg"], true], ["画像ではないファイル", ["読み方.txt", "名前だけ"], false]]);
-    expect(refusedGroups([{id: "a", name: "a.mrxs"}])[0]).toMatchObject({reason: "撮影したソフトだけが開ける形式", next: "そのソフトで TIFF に保存してください。", save: true});
+    expect(refusedGroups([{id: "a", name: "a.mrxs"}])[0]).toMatchObject({reason: "Fiji で開けない形式", next: "撮影したソフトで TIFF に保存してください。", save: true});
     // The picker shows them too: a file that cannot be chosen is not explained.
     expect(SELECTABLE.split(",")).toEqual(expect.arrayContaining([".tif", ".tiff", ".nd2", ".czi", ".lif", ".oir", ".png"]));
   });
