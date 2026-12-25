@@ -15,7 +15,7 @@ import tifffile
 from .background_candidate import Occupied, occupied_sha256
 from .exports import environment
 from .exports_csv import write_csv
-from .field_bands import save_plane
+from .field_bands import band_rows, in_bands, let_go, save_plane
 from .images import MAX_SIDE, read_tiff, sha256
 from .masks import polygon_mask, validate_label_array
 from .nuclear_detection import (
@@ -628,7 +628,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
         folder = _safe_path(content, f"masks/{fid}")
         folder.mkdir(parents=True)
         shutil.copyfile(source, folder / "labels.npy")
-        tifffile.imwrite(folder / "labels.tif", np.asarray(labels, dtype=np.uint32), metadata={"axes": "YX"})
+        _write_label_tiff(folder / "labels.tif", labels)
         write_rois(labels, folder / "regions-rois.zip")
         # Failed fields may have invalid background geometry; its original input
         # is retained in config, without falsely exporting a confirmed raster.
@@ -708,6 +708,16 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
                     entry, "w", force_zip64=path.stat().st_size > ZIP_WITHOUT_LARGE_FILES) as archive_target:
                 shutil.copyfileobj(source_stream, archive_target, length=1024 * 1024)
     return archive_path
+
+
+def _write_label_tiff(path: Path, labels: np.ndarray) -> None:
+    if not in_bands(labels.shape):
+        tifffile.imwrite(path, np.asarray(labels, dtype=np.uint32), metadata={"axes": "YX"})
+        return
+    target = tifffile.memmap(path, shape=labels.shape, dtype=np.uint32, metadata={"axes": "YX"})
+    for rows in band_rows(labels.shape):
+        target[rows] = labels[rows]
+        let_go(labels, target)
 
 
 def needs_planes(info: RegionImageInfo, planes: list[np.ndarray]) -> bool:

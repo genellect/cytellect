@@ -3,9 +3,11 @@
 Real Fiji is not needed here: components above a level stand in for the detector, because what is found in a tile then does
 not depend on the tile. How the real detector compares is in docs/validation.md.
 """
+import ctypes
 import json
 from math import ceil as math_ceil
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -217,3 +219,15 @@ def test_bands_cover_a_plane_and_let_go_keeps_its_values(tmp_path, monkeypatch):
     np.testing.assert_array_equal(saved, values)
     ids, counts = np.unique(values, return_counts=True)
     assert field_bands.label_areas(saved) == {int(number): int(count) for number, count in zip(ids, counts, strict=True) if number}
+
+
+def test_windows_takes_the_pages_of_a_file_out_by_unlocking_all_of_them(tmp_path, monkeypatch):
+    np.save(tmp_path / "plane.npy", np.arange(12_000).reshape(100, 120))
+    plane, calls = np.load(tmp_path / "plane.npy", mmap_mode="r"), []
+    kernel = SimpleNamespace(VirtualUnlock=lambda address, size: calls.append((address.value, size.value)))
+    monkeypatch.setattr(field_bands, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(field_bands, "ctypes", SimpleNamespace(windll=SimpleNamespace(kernel32=kernel), c_void_p=ctypes.c_void_p,
+                                                               c_size_t=ctypes.c_size_t))
+    field_bands.let_go(plane[10:20, 5:])
+    (start, size), = calls
+    assert start <= plane.ctypes.data and plane.ctypes.data + plane.nbytes <= start + size

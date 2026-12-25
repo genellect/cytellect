@@ -4,8 +4,10 @@ Up to 4,096 x 4,096 pixels, the largest field that was accepted before, a field 
 """
 from __future__ import annotations
 
+import ctypes
 import math
 import mmap
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -31,17 +33,24 @@ def in_bands(shape: tuple[int, ...]) -> bool:
 def let_go(*arrays: np.ndarray) -> None:
     """Take what was read or written of arrays that lie on disk out of this process. It stays in their files.
 
-    A worker is stopped at a limit of its memory, and the pages of a file that it has looked at count, too. Windows has no
-    such call: there they count until the array is closed.
+    A worker is stopped at a limit of its memory, and the pages of a file that it has looked at count, too.
     """
     for array in arrays:
         view: Any = array
         while view is not None:  # a view of the array has the file through its base
-            memory, advice = getattr(view, "_mmap", None), getattr(mmap, "MADV_DONTNEED", None)
-            if memory is not None and advice is not None and hasattr(memory, "madvise"):
-                memory.madvise(advice)
+            if (memory := getattr(view, "_mmap", None)) is not None:
+                _unload(memory)
                 break
             view = getattr(view, "base", None)
+
+
+def _unload(memory: mmap.mmap) -> None:
+    if sys.platform == "win32":
+        # Of pages that are not locked the call says so, and takes them out of the working set.
+        pages = np.frombuffer(memory, np.uint8)
+        ctypes.windll.kernel32.VirtualUnlock(ctypes.c_void_p(pages.ctypes.data), ctypes.c_size_t(pages.nbytes))
+    else:
+        memory.madvise(mmap.MADV_DONTNEED)
 
 
 def label_areas(labels: np.ndarray) -> dict[int, int]:

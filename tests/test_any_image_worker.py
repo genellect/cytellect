@@ -4,6 +4,7 @@ import shutil
 
 import numpy as np
 import pytest
+import tifffile
 from cytellect_analysis import engine, field_bands, nuclear_parts
 from cytellect_analysis.compartment_engine import detect_compartments
 from cytellect_analysis.masks import apply_compartment_edit, apply_label_edit
@@ -207,7 +208,7 @@ def test_edits_of_a_large_field_are_written_to_disk(tmp_path, monkeypatch):
         apply_label_edit(nuclei, "split", [1], [[0, 0], [150, 0], [150, 120], [0, 120]])
 
 
-def test_the_export_of_an_image_of_any_type_replays_from_the_measured_planes(tmp_path):
+def test_the_export_of_an_image_of_any_type_replays_from_the_measured_planes(tmp_path, monkeypatch):
     store, settings, config = nuclear_fields(tmp_path)
     random = np.random.default_rng(4)
     planes = {"dna": random.normal(0, 1, (300, 200)).astype(np.float32), **{f"c{n}": random.integers(-9, 9, (300, 200), np.int32) for n in range(5)}}
@@ -232,6 +233,12 @@ def test_the_export_of_an_image_of_any_type_replays_from_the_measured_planes(tmp
     assert "channel-<id>.npy" in (output / "bundle/REPLAY.md").read_text()
     result = replay_region_bundle(output / "bundle", output / "bundle/raw", tmp_path / "replay")
     assert result["matched_saved_measurements"] and result["measured_fields_replayed"] == ["f1"]
+    monkeypatch.setattr(field_bands, "BAND_PIXELS", 200 * 41)  # as a large field is written: band by band
+    in_bands = store.safe_path("export-in-bands")
+    regions.run_region_export(store, {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": True}}, in_bands)
+    np.testing.assert_array_equal(tifffile.imread(in_bands / "bundle/masks/f1/labels.tif"),
+                                  tifffile.imread(output / "bundle/masks/f1/labels.tif"))
+    assert (in_bands / "bundle/regions.csv").read_bytes() == (output / "bundle/regions.csv").read_bytes()
     changed = shutil.copytree(output / "bundle/raw", tmp_path / "originals")
     (changed / "f1/channel-c0.npy").write_bytes(b"other")
     with pytest.raises(ValueError, match="region_replay_input_mismatch"):
