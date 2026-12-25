@@ -480,7 +480,7 @@ def test_public_inputs_offers_only_registered_datasets(monkeypatch, tmp_path, ca
     assert str(dev.ROOT / "fixtures/public/bbbc013") in capsys.readouterr().out
     dev.public_inputs(argparse.Namespace(datasets=[], out=tmp_path))
     assert [argv[3] for argv in calls] == ["scripts/public_bbbc007.py", "scripts/prepare_workspace_bbbc007.py",
-                                           "scripts/check_public_uploads.py"]
+                                           "scripts/check_workspace_inputs.py"]
     calls.clear()
     dev.public_inputs(argparse.Namespace(datasets=["jump-plk1", "nucleolar"], out=tmp_path))
     assert [argv[3] for argv in calls] == ["scripts/public_jump_plk1.py", "scripts/public_nucleolar.py"]

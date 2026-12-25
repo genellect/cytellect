@@ -425,7 +425,7 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 
 **目的** 検証環境で動いた版を、本番に置く（手順 2-5）。
 
-**担当** エージェントかオーナー。合流の許可は、本番への反映の許可を兼ねる。切り戻しと、合流していない版の公開は、別の指示が要る。
+**担当** エージェントかオーナー。マージの許可は、本番への反映の許可を兼ねる。切り戻しと、マージしていない版の公開は、別の指示が要る。
 
 **始める前に**
 - 検証環境の `cloud-staging.yml` が、そのコミットで最後まで成功している。
@@ -599,7 +599,7 @@ CO-05（段階 2。止まらない解析）
 5. 値を戻し、`cloud flag accept_analysis true --reason=cost`、残った解析を消す。
 
 CO-06（段階 1。48 時間、誰も使わない）
-1. 解析が 0 件なのを確かめ、`gh variable delete CLOUD_SYNTHETIC_ENABLED` で自動の利用を止め（終わったら `gh variable set CLOUD_SYNTHETIC_ENABLED --body true` で戻す）、`main` への合流がない 48 時間を選ぶ。
+1. 解析が 0 件なのを確かめ、`gh variable delete CLOUD_SYNTHETIC_ENABLED` で自動の利用を止め（終わったら `gh variable set CLOUD_SYNTHETIC_ENABLED --body true` で戻す）、`main` へのマージがない 48 時間を選ぶ。
 2. 48 時間の後、`modal container list --env staging` が空か、`modal environment billing report staging --for yesterday` の額、Google Cloud の請求の画面、R2 の画面を書く。
 3. 0 でない所があれば、何が動かしたかを記録から調べる。
 
@@ -771,9 +771,9 @@ E. データを、バックアップからも消すように求められた
 
 **戻し方** 判定の後に誤りが見つかったら、記録を消さずに、日付と訂正を足す。
 
-## 13. 合流の前に Fiji と Windows の試験を動かす
+## 13. マージの前に Fiji と Windows の試験を動かす
 
-**目的** `main` に合流した変更は、CI に成功すると、Windows 版（EXE と Microsoft Store）へ自動で配布される。配布は取り消せないので、PR の CI が動かさない Fiji と Windows の試験を、合流の前にブランチで動かす。対象は、PC 版でも動く作業（K2-1、K2-2、K4、K6-1、K15、K16-1、W06-1、W13-1、W14-2、K13-3）、P1-1、`packages/analysis`・`services`・`engines` を大きく変える PR。
+**目的** `main` にマージした変更は、CI に成功すると、Windows 版（EXE と Microsoft Store）へ自動で配布される。配布は取り消せないので、PR の CI が動かさない Fiji と Windows の試験を、マージの前にブランチで動かす。対象は、PC 版でも動く作業（K2-1、K2-2、K4、K6-1、K15、K16-1、W06-1、W13-1、W14-2、K13-3）、P1-1、`packages/analysis`・`services`・`engines` を大きく変える PR。
 
 **担当** エージェントかオーナー。費用は出ない（公開リポジトリの標準の実行環境）。
 
@@ -807,12 +807,12 @@ E. データを、バックアップからも消すように求められた
 
 **確かめ方** `head_sha` が、いまのブランチの先頭と同じ。次の 9 つがすべて `success`：`python`、`web`、`fiji-browser`、`browser-e2e`、`cellpose-gpu-image`、`local-windows`、`windows-installed`、`windows-installer`、`python-windows-314`（[配布の条件](../../ci.md#配布の条件)と同じ）。実行の番号と結果を PR の「検証」に書く。`skipped` は成功ではない。
 
-**戻し方** なし。合流の後に誤りが見つかったら、オーナーが変数 `WINDOWS_EXE_AUTO_RELEASE` と `STORE_SUBMISSIONS_ENABLED` を止め、直した新しい版を出す（RB-1）。
+**戻し方** なし。マージの後に誤りが見つかったら、オーナーが変数 `WINDOWS_EXE_AUTO_RELEASE` と `STORE_SUBMISSIONS_ENABLED` を止め、直した新しい版を出す（RB-1）。
 
 **注意**
 - 同じブランチで 2 回目の手動の実行を始めると、1 回目は取り消される。PR の CI とは、互いに取り消さない。
 - 実行の後にコミットを足したら、結果は古い。足した変更が文書だけの場合を除いて、もう一度動かす。
-- 新しい計算の道すじ（K8、K10、K13）は、`CYTELLECT_FAST_PATHS` を空のまま合流する。その場合も、いまの道すじが変わっていないことを、この手順で確かめる。
+- 新しい計算の道すじ（K8、K10、K13）は、`CYTELLECT_FAST_PATHS` を空のままマージする。その場合も、いまの道すじが変わっていないことを、この手順で確かめる。
 
 ## 14. 本物の DB で、同時の試験を動かす
 
@@ -994,10 +994,11 @@ E. データを、バックアップからも消すように求められた
    }
    storage r2 pc 0; storage tigris pc 0                                                                       # オーナーの許可が要る
    storage r2 container <秒数>; storage tigris container <秒数>                                                # オーナーの許可が要る
-   job cytellect-api storage --provider r2; job cytellect-measure storage --provider tigris                   # オーナーの許可が要る
+   beside=$(jq -r .version "$RESULTS/all/storage.jsonl" | sort -u); echo "$beside"                              # 上の 4 回のコミット。1 つだけ出る
+   job cytellect-api storage --provider r2 --beside "$beside"; job cytellect-measure storage --provider tigris --beside "$beside"   # オーナーの許可が要る
    ```
 
-   1 行目で `tigris lacks …` と出たら、R2 に決まる。残りの 2 行は動かさない。
+   1 行目で `tigris lacks …` と出たら、R2 に決まる。残りの 3 行（台からの `storage` と、2 つの `job`）は動かさない。
 
 6. 決める。通信はしない。GPU の単価は、台 1 つ（GPU 1 つ、2 コア、8 GiB）の 1 秒の合計。測った日の公式の価格表で計算して渡す（値は別紙。表には出ない）。表を PR に書き、決まった値を、検証環境の変数（`CPU_CONTAINERS`、`GPU_CONTAINERS`、`DISPATCH_MODE`）と、表が名前を挙げた所に入れる。
 
@@ -1021,6 +1022,7 @@ E. データを、バックアップからも消すように求められた
 
 **注意**
 - 失敗した回も、結果として数える。その回だけをやり直さない。道具か設定の誤りで失敗した時は、直してから、新しいフォルダーで、その命令の全部の回をやり直す。コミットが変わった時は、同じ設定を決める命令を、組でやり直す：`start` と `cpu`、`dispatch` と `network --from container`、`gpu` の 3 つの種類、`storage` の 2 社の全部。`decide` はフォルダーごとに動かし、そろっている組の答えを使う。
-- `gpu` の 3 つの種類は、同じ PC と同じ Fiji で動かす。4DN の画像の核が 1 画素でも違うと、種類どうしを比べられない。違う時と、フォルダーに別のコミットの `gpu` の記録がある時は、台を始める前に止まる。
+- `gpu` の 3 つの種類は、同じ PC と同じ Fiji で動かす。4DN の画像の核が 1 画素でも違うと、種類どうしを比べられない。違う時は、台を始める前に止まる。
+- `gpu` と `storage` は、フォルダーに、別のコミットで測った同じ種類の記録がある時も、始める前に止まる。Cloud Run の中からはそのフォルダーが見えないので、`--beside` で渡したコミットと比べる。
 - `gpu` は、1 回でも失敗した種類を、使わない種類とする。空きがなかったような、会社の側の一時的な失敗でやり直す時も、許可を得て、新しいフォルダーで 3 つの種類の全部をやり直す。
 - `storage` は、会社と場所の組み合わせごとに 3.5 GB を送り、終わりに消す。Cloud Run からは、外へ送る量にも料金がかかる。Tigris では、消した分の 14 日の保存料もかかる。額を示す時に、これらも入れる。

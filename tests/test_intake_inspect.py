@@ -19,7 +19,6 @@ from cytellect_api import intake
 from cytellect_api.app import create_app
 from cytellect_api.config import Settings
 from cytellect_api.db import fields, workspaces
-from cytellect_api.public_uploads import load_allowlist
 from fastapi.testclient import TestClient
 from PIL import Image
 from test_api_worker import HEADERS, authenticated
@@ -198,19 +197,6 @@ def test_inspection_stores_nothing_and_removes_its_temporary_files(tmp_path, mon
     refused = inspect(client, DAPI)
     assert refused.status_code == 413 and refused.json()["detail"] == "field_upload_limit"
     assert stored(app, tmp_path) == before
-    assert not list((tmp_path / "tmp").glob("intake-*"))
-
-
-def test_shared_environment_inspects_only_registered_public_files(tmp_path, bbbc039):
-    app = create_app(Settings(tmp_path, app_origin="http://test", secure_cookies=False,
-                              upload_allowlist=load_allowlist(ROOT / "fixtures/public/uploads.json")))
-    client = TestClient(app)
-    assert client.post("/v1/invitations/redeem", json={"token": app.state.store.invite()}, headers=HEADERS).status_code == 200
-    assert judged(inspect(client, DAPI))["role"] == "image"
-    image, _ = bbbc039
-    for content in (image, TRUNCATED):
-        refused = inspect(client, content)
-        assert refused.status_code == 403 and refused.json()["detail"] == "unregistered_upload"
     assert not list((tmp_path / "tmp").glob("intake-*"))
 
 
