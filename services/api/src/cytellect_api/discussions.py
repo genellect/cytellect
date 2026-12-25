@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from sqlalchemy import select, update
 
 from .db import jobs, result_discussions, workspaces
-from .proposals import ProposalServiceError, effective_settings, post_to_service, service_url
+from .proposals import ProposalServiceError, effective_settings, post_to_service, service_url, while_busy
 
 
 class ShownSummary(BaseModel):
@@ -161,6 +161,7 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
         with store.transaction() as conn:
             asked = store.now(conn)
             lease = asked + settings.proposal_timeout_seconds + 30
+            held = time.monotonic() + settings.proposal_timeout_seconds + 30
             live = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().first()
             if not store.workspace_is_live(live, now) or live["owner"] != who:
                 raise HTTPException(404, "workspace_not_found")
@@ -204,12 +205,16 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
                         result_discussions.c.workspace_id == wid, result_discussions.c.cache_key == key,
                         result_discussions.c.request_id == request_id, result_discussions.c.state == "pending"
                     ).values(state="unbilled" if unbilled else "failed"))
-        job_record(jid, who)  # Revocation or expiry during the external call blocks publication.
-        with store.transaction() as conn:
-            stored = conn.execute(update(result_discussions).where(
-                result_discussions.c.workspace_id == wid, result_discussions.c.cache_key == key,
-                result_discussions.c.request_id == request_id).values(
-                    state="complete", discussion=discussion.model_dump(mode="json")))
-            if stored.rowcount != 1:
-                raise HTTPException(409, "proposal_request_superseded")
-        return DiscussionView(job_id=jid, created=now, discussion=discussion)
+
+        def publish() -> DiscussionView:
+            job_record(jid, who)  # Revocation or expiry during the external call blocks publication.
+            with store.transaction() as conn:
+                stored = conn.execute(update(result_discussions).where(
+                    result_discussions.c.workspace_id == wid, result_discussions.c.cache_key == key,
+                    result_discussions.c.request_id == request_id).values(
+                        state="complete", discussion=discussion.model_dump(mode="json")))
+                if stored.rowcount != 1:
+                    raise HTTPException(409, "proposal_request_superseded")
+            return DiscussionView(job_id=jid, created=now, discussion=discussion)
+
+        return while_busy(publish, held)

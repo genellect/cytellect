@@ -18,8 +18,9 @@ import unicodedata
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeVar
 
 import numpy as np
 from cytellect_analysis.acquisition_record import acquisition_dates
@@ -54,7 +55,15 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import and_, select, update
 
 from .channel_assignments import apply_channel_assignments
-from .db import assistant_messages, field_snapshot, fields, proposal_drafts, revisions, workspaces
+from .db import (
+    CommitUnanswered,
+    assistant_messages,
+    field_snapshot,
+    fields,
+    proposal_drafts,
+    revisions,
+    workspaces,
+)
 from .regions import is_region
 
 MAX_RESPONSE_BYTES = 64 * 1024
@@ -173,6 +182,35 @@ def request_draft(settings, context: ProposalContext, request_id: str | None = N
     return post_to_service(settings, "/v1/proposals", content, request_id)
 
 
+T = TypeVar("T")
+
+
+def while_busy(step: Callable[[], T], until: float) -> T:
+    """The model has answered and is paid for: a step that saves the answer is tried again while the database is busy, until
+    another request may take this one's place (`time.monotonic()`). Such a step sets the same values each time."""
+    while True:
+        try:
+            return step()
+        except (HTTPException, CommitUnanswered) as error:
+            if not is_busy(error) or time.monotonic() >= until:
+                raise
+        time.sleep(1)
+
+
+def is_busy(error: Exception) -> bool:
+    """Whether the database, not the request, is the reason (cloud/postgres.py)."""
+    return isinstance(error, CommitUnanswered) or getattr(error, "detail", None) == "busy_try_again"
+
+
+def without_nul(value):
+    """The database of the Web service holds no text with a NUL character."""
+    if isinstance(value, str):
+        return value.replace("\0", "")
+    if isinstance(value, dict):
+        return {without_nul(key): without_nul(item) for key, item in value.items()}
+    return [without_nul(item) for item in value] if isinstance(value, list) else value
+
+
 def post_to_service(settings, path: str, content: dict, request_id: str | None = None) -> dict:
     """One POST to the proposal service; the same credential, limits and failure codes for every route."""
     try:
@@ -254,7 +292,7 @@ def post_to_service(settings, path: str, content: dict, request_id: str | None =
     if len(data) > MAX_RESPONSE_BYTES:
         raise ProposalServiceError(502, "proposal_response_invalid")
     try:
-        payload = json.loads(data)
+        payload = without_nul(json.loads(data))
     except ValueError:
         raise ProposalServiceError(502, "proposal_response_invalid") from None
     if (not isinstance(payload, dict) or not isinstance(payload.get("model"), str) or not re.fullmatch(MODEL_NAME, payload["model"])
@@ -871,6 +909,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
         with store.transaction() as conn:
             asked = store.now(conn)
             lease = asked + settings.proposal_timeout_seconds + 30
+            held = time.monotonic() + settings.proposal_timeout_seconds + 30
             live = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().first()
             if not store.workspace_is_live(live, now) or live["owner"] != who:
                 raise HTTPException(404, "workspace_not_found")
@@ -900,6 +939,14 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
                     request_id=request_id, state="pending", created=now, lease_until=lease))
             mid = open_message(conn, wid, body, now)
             conn.execute(update(assistant_messages).where(assistant_messages.c.id == mid).values(request_id=request_id))
+
+        def release(state: str) -> None:
+            """End the request without an answer to keep, unless a later one took its place."""
+            with store.transaction() as conn:
+                conn.execute(update(proposal_drafts).where(proposal_drafts.c.workspace_id == wid,
+                    proposal_drafts.c.cache_key == key, proposal_drafts.c.request_id == request_id,
+                    proposal_drafts.c.state == "pending").values(state=state))
+
         proposal = None
         unbilled = False
         refused: ProposalRejected | None = None
@@ -933,51 +980,51 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
             close_message(mid, state="failed", reasons=["proposal_internal_error"], stage="service")
             raise
         finally:
-            if proposal is None:
-                with store.transaction() as conn:
-                    conn.execute(update(proposal_drafts).where(proposal_drafts.c.workspace_id == wid,
-                        proposal_drafts.c.cache_key == key, proposal_drafts.c.request_id == request_id,
-                        proposal_drafts.c.state == "pending").values(state="unbilled" if unbilled else "failed"))
-        if refused is not None:
-            # The answer is shown; its settings are not applicable. The cached request stays failed, so the same
-            # question needs an explicit resend as before (the answer is already in the message).
-            message = close_message(mid, state="answered", applicable=False, reasons=refused.codes, stage="validation",
-                                    reply=answer_text(refused.rationale or "", refused.missing_information, refused.answer))
-            return ProposalDraftResponse(proposal=None, channels=links, message=message, fields=field_links)
-        assert proposal is not None  # Every other path above returned or raised.
-        try:
-            workspace(wid, who)  # Revocation/expiry during the external call blocks publication.
-        except HTTPException as error:
-            # The message says why it has no answer instead of staying pending; the request is released as failed.
+            if proposal is None and refused is None:
+                release("unbilled" if unbilled else "failed")
+
+        def publish() -> ProposalDraftResponse:
+            if refused is not None:
+                # The answer is shown; its settings are not applicable. The cached request is failed, so the same
+                # question needs an explicit resend as before (the answer is already in the message).
+                release("failed")
+                message = close_message(mid, state="answered", applicable=False, reasons=refused.codes, stage="validation",
+                                        reply=answer_text(refused.rationale or "", refused.missing_information, refused.answer))
+                return ProposalDraftResponse(proposal=None, channels=links, message=message, fields=field_links)
+            assert proposal is not None  # Every other path above returned or raised.
+            try:
+                workspace(wid, who)  # Revocation/expiry during the external call blocks publication.
+            except HTTPException as error:
+                if is_busy(error):
+                    raise
+                # The message says why it has no answer instead of staying pending; the request is released as failed.
+                release("failed")
+                close_message(mid, state="failed", stage="context",
+                              reasons=[error.detail if isinstance(error.detail, str) else "proposal_context_changed"])
+                raise
+            try:
+                refreshed, refreshed_links = build_context(store, wid, body.goal, body.field_id, protocol=protocol)
+                refreshed = _continuation_context(refreshed, refreshed_links, body)
+                changed = (context_sha256(refreshed) != context_sha256(context) or refreshed_links != links
+                           or _source_stamp(store, wid) != source_stamp)
+            except (ValueError, HTTPException) as error:
+                if is_busy(error):
+                    raise
+                changed = True
+            if changed:
+                # Release the request instead of leaving it pending until the lease ends.
+                release("failed")
+                close_message(mid, state="failed", reasons=["proposal_context_changed"], stage="context")
+                raise HTTPException(409, "proposal_context_changed")
             with store.transaction() as conn:
-                conn.execute(update(proposal_drafts).where(proposal_drafts.c.workspace_id == wid,
-                    proposal_drafts.c.cache_key == key, proposal_drafts.c.request_id == request_id,
-                    proposal_drafts.c.state == "pending").values(state="failed"))
-            close_message(mid, state="failed", stage="context",
-                          reasons=[error.detail if isinstance(error.detail, str) else "proposal_context_changed"])
-            raise
-        try:
-            refreshed, refreshed_links = build_context(store, wid, body.goal, body.field_id, protocol=protocol)
-            refreshed = _continuation_context(refreshed, refreshed_links, body)
-            changed = (context_sha256(refreshed) != context_sha256(context) or refreshed_links != links
-                       or _source_stamp(store, wid) != source_stamp)
-        except (ValueError, HTTPException):
-            changed = True
-        if changed:
-            # Release the request instead of leaving it pending until the lease ends.
-            with store.transaction() as conn:
-                conn.execute(update(proposal_drafts).where(proposal_drafts.c.workspace_id == wid,
-                    proposal_drafts.c.cache_key == key, proposal_drafts.c.request_id == request_id,
-                    proposal_drafts.c.state == "pending").values(state="failed"))
-            close_message(mid, state="failed", reasons=["proposal_context_changed"], stage="context")
-            raise HTTPException(409, "proposal_context_changed")
-        with store.transaction() as conn:
-            result = conn.execute(update(proposal_drafts).where(proposal_drafts.c.workspace_id == wid,
-                proposal_drafts.c.cache_key == key, proposal_drafts.c.request_id == request_id).values(
-                    state="complete", proposal=proposal.model_dump(mode="json")))
-            superseded = result.rowcount != 1
-        if superseded:
-            close_message(mid, state="failed", reasons=["proposal_request_superseded"], stage="service")
-            raise HTTPException(409, "proposal_request_superseded")
-        message = close_message(mid, state="answered", applicable=_applicable(proposal.draft), draft_id=draft_id, reply=reply_text(proposal.draft))
-        return ProposalDraftResponse(proposal=proposal, channels=links, message=message, fields=field_links)
+                result = conn.execute(update(proposal_drafts).where(proposal_drafts.c.workspace_id == wid,
+                    proposal_drafts.c.cache_key == key, proposal_drafts.c.request_id == request_id).values(
+                        state="complete", proposal=proposal.model_dump(mode="json")))
+                superseded = result.rowcount != 1
+            if superseded:
+                close_message(mid, state="failed", reasons=["proposal_request_superseded"], stage="service")
+                raise HTTPException(409, "proposal_request_superseded")
+            message = close_message(mid, state="answered", applicable=_applicable(proposal.draft), draft_id=draft_id, reply=reply_text(proposal.draft))
+            return ProposalDraftResponse(proposal=proposal, channels=links, message=message, fields=field_links)
+
+        return while_busy(publish, held)

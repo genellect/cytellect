@@ -51,6 +51,7 @@ from .common_statistics import register_common_statistics_routes
 from .config import Settings, configure_private_tmp
 from .db import (
     DIRECT_JOBS_WAITING,
+    CommitUnanswered,
     Store,
     digest,
     direct_jobs_waiting,
@@ -154,6 +155,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             response = JSONResponse({"detail": error.detail}, status_code=error.status_code)
         except DataError:
             response = JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
+        except CommitUnanswered:
+            response = JSONResponse({"detail": "busy_try_again"}, status_code=503)
         except Exception:
             # Never send exception details or request payloads to public logs.
             response = JSONResponse({"detail": "internal_error"}, status_code=500)
@@ -174,6 +177,11 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     async def unusable_text(_request, _error):
         """A text that the database cannot hold, such as one with a NUL character (PostgreSQL)."""
         return JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
+
+    @api.exception_handler(CommitUnanswered)
+    async def unanswered(_request, _error):
+        """Sent again, a request with a key of its own finds what the first one saved."""
+        return JSONResponse({"detail": "busy_try_again"}, status_code=503)
 
     @api.exception_handler(ValueError)
     async def invalid_input(_request, _error):
@@ -478,7 +486,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 )
                 c.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
                 touch(c, wid)
-            return dict(store.one(fields, id=fid))
+                saved = dict(c.execute(select(fields).where(fields.c.id == fid)).mappings().one())
+            return saved
+        except CommitUnanswered:
+            raise
         except HTTPException:
             shutil.rmtree(folder)
             raise
@@ -554,6 +565,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     .where(workspaces.c.id == wid)
                     .values(bytes=current["bytes"] + generated_bytes)
                 )
+        except CommitUnanswered:
+            raise
         except Exception:
             for folder in created_folders:
                 if folder.exists():
@@ -1023,6 +1036,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     .where(workspaces.c.id == wid)
                     .values(bytes=current["bytes"] + len(content))
                 )
+        except CommitUnanswered:
+            raise
         except Exception:
             if folder.exists():
                 shutil.rmtree(folder)

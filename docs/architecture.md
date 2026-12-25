@@ -46,7 +46,8 @@ The tables, the migrations and the code above are the same for both. The PC and 
 | | SQLite | PostgreSQL |
 |---|---|---|
 | One writer at a time | `BEGIN IMMEDIATE`, which waits up to 30 seconds | One advisory lock for the whole service, which waits up to 10 seconds |
-| No connection or no lock in time | 500 `internal_error` | 503 `busy_try_again` |
+| No connection or no lock in time | 500 `internal_error` | 503 `busy_try_again`. An answer of the AI that has arrived is saved again until its lease ends |
+| The connection ends before COMMIT is answered | Does not happen | `CommitUnanswered`, also 503. The rows may be saved, so the files written for them stay |
 | `store.read()` | A transaction | A read-only transaction at REPEATABLE READ |
 | Time of leases | This computer's | The database's, since several machines share it |
 | Migrations | When a `Store` opens | `cytellect cloud migrate`, once per release. A `Store` asks the database nothing when it opens, so the API starts while the database is stopped |

@@ -8,30 +8,37 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 
 import numpy as np
 import postgres_store
 import pytest
 from alembic import command
-from cytellect_api import cli, db
+from cytellect_analysis.discussion_contracts import DISCUSSION_PROMPT_VERSION
+from cytellect_analysis.proposal_contracts import PROPOSAL_PROMPT_VERSION
+from cytellect_api import cli, db, discussions, proposals
 from cytellect_api.app import create_app
 from cytellect_api.cloud import postgres
 from cytellect_api.config import Settings
 from cytellect_api.db import (
+    CommitUnanswered,
     Store,
+    assistant_messages,
     events,
     fields,
     jobs,
+    proposal_drafts,
+    result_discussions,
     retention_policy,
     schema_head,
+    tables,
     uid,
     workspaces,
 )
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import (
     DBAPIError,
     IntegrityError,
@@ -40,7 +47,14 @@ from sqlalchemy.exc import (
     TimeoutError,
 )
 from test_api_worker import HEADERS, authenticated
-from test_region_api import make_field
+from test_numeric_export import content
+from test_proposal_intent import answer
+from test_proposals import ACTIN_DRAFT, FakeResponse, configured
+from test_region_api import make_field, tiff_bytes
+from test_region_ome import ome_bytes
+from test_region_ome import upload as upload_ome
+from test_result_discussion_api import DRAFT, MODEL, client_for, saved_job
+from test_result_discussion_api import post as ask_for_a_discussion
 
 pytestmark = postgres_store.on_postgres
 
@@ -162,6 +176,138 @@ def test_only_a_wait_that_ended_without_the_database_is_busy(error, busy):
         raise error
     if busy:
         assert (raised.value.status_code, raised.value.detail) == (503, "busy_try_again")
+    if isinstance(error, OperationalError):
+        with pytest.raises(CommitUnanswered if busy else OperationalError), postgres.commit():
+            raise error
+
+
+@contextmanager
+def losing_the_answer_to_commit(store, table):
+    """Each COMMIT that saves a new row of `table` is carried out, and its answer is lost."""
+    answered, before = store._commit, len(store.rows(table))
+
+    @contextmanager
+    def commit():
+        with postgres.commit():
+            saves = store.open_connection().execute(select(func.count()).select_from(table)).scalar_one() > before
+            yield
+            if saves:
+                raise OperationalError("", None, None)
+
+    store._commit = commit
+    try:
+        yield
+    finally:
+        store._commit = answered
+
+
+def older_image(client, wid):
+    return client.post(f"/v1/workspaces/{wid}/fields", headers=HEADERS, files={
+        role: (f"{role}.tif", tiff_bytes(np.full((16, 16), value, np.uint16)), "image/tiff") for role, value in (("dapi", 10), ("gfp", 20))},
+        data={"metadata": json.dumps({"condition": "A", "experimental_unit": "u", "sample": "s", "acquisition_date": "2026-01-01"})})
+
+
+def numbers(client, wid):
+    return client.post(f"/v1/workspaces/{wid}/tables", headers=HEADERS, files={"file": ("table.csv", content(), "text/csv")})
+
+
+OME = ome_bytes()
+SAVED_WITH_FILES = {
+    "stains": (lambda client, wid: make_field(client, wid, client_upload_id="10000000-0000-4000-8000-000000000001"), fields, "fields"),
+    "ome": (lambda client, wid: upload_ome(client, wid, OME), fields, "fields"),
+    "older": (older_image, fields, "fields"),
+    "sample": (lambda client, wid: client.post(f"/v1/workspaces/{wid}/synthetic", headers=HEADERS), fields, "fields"),
+    "table": (numbers, tables, "tables"),
+}
+
+
+@pytest.mark.parametrize("kind", SAVED_WITH_FILES)
+def test_files_stay_where_nobody_knows_whether_their_row_was_saved(tmp_path, kind):
+    send, table, place = SAVED_WITH_FILES[kind]
+    client, app, _ = authenticated(tmp_path)
+    store, wid = app.state.store, workspace(client).json()["id"]
+    with losing_the_answer_to_commit(store, table):
+        assert answers(send(client, wid)) == (503, "busy_try_again")
+    saved = [row["id"] for row in store.rows(table, workspace_id=wid)]
+    folders = store.safe_path("workspaces", wid, place)
+    assert saved and all(any((folders / name).iterdir()) for name in saved)
+    if kind in ("stains", "ome"):  # Sent again with its key, it is the image that the first one saved.
+        again = send(client, wid)
+        assert again.status_code == 201 and [again.json()["id"]] == saved == [row["id"] for row in store.rows(table, workspace_id=wid)]
+        channel = again.json()["image_info"]["channels"][0]["channel_id"]
+        assert client.get(f"/v1/region-fields/{saved[0]}/preview", params={"channel_id": channel}).status_code == 200
+
+
+def test_a_connection_that_ends_at_commit_is_answered_503(tmp_path):
+    client, app, _ = authenticated(tmp_path)
+    store = app.state.store
+
+    @contextmanager
+    def ended():
+        own = store.open_connection().exec_driver_sql("SELECT pg_backend_pid()").scalar_one()
+        with postgres_store.owner().begin() as other:
+            other.exec_driver_sql(f"SELECT pg_terminate_backend({own})")
+        with postgres.commit():
+            yield
+
+    store._commit = ended
+    assert answers(workspace(client)) == (503, "busy_try_again")
+    store._commit = postgres.commit
+    assert store.rows(workspaces) == [] and workspace(client).status_code == 201
+
+
+def losing_connections(store, monkeypatch):
+    """The next `left` connections cannot be had."""
+    real, state = store.engine.connect, {"left": 0, "skip": 0}
+
+    def connect():
+        if state["skip"]:
+            state["skip"] -= 1
+        elif state["left"]:
+            state["left"] -= 1
+            raise TimeoutError("no connection in 10 s")
+        return real()
+
+    monkeypatch.setattr(store.engine, "connect", connect)
+    monkeypatch.setattr(proposals.time, "sleep", lambda seconds: None)
+    return state
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["usable", "text-only"])
+@pytest.mark.parametrize("skip", range(6))
+def test_a_paid_answer_is_saved_once_the_database_is_free_again(tmp_path, monkeypatch, skip, kept):
+    """Whichever step after the answer finds the database busy: the model is asked once, and the answer is shown."""
+    draft = answer(channels=[]) if kept else {**ACTIN_DRAFT, "rationale": "アクチンを測ります。"}  # It has no such image.
+    body = json.dumps({"draft": draft, "model": "m", "prompt_version": PROPOSAL_PROMPT_VERSION}).encode()
+    state = {}
+    client, wid, calls = configured(tmp_path, monkeypatch, lambda request: (state.update(left=2, skip=skip), FakeResponse(body))[1], upload=False)
+    store = client.app.state.store
+    state = losing_connections(store, monkeypatch)
+    question = {"goal": "核染色はどれですか。", "transmission_confirmed": True}
+    shown = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json=question, headers=HEADERS)
+    assert shown.status_code == 200 and len(calls) == 1
+    assert (shown.json()["proposal"] is not None) == kept and shown.json()["message"]["state"] == "answered" and shown.json()["message"]["reply"]
+    state.update(left=0)
+    assert [row["state"] for row in store.rows(proposal_drafts, workspace_id=wid)] == ["complete" if kept else "failed"]
+    assert [row["state"] for row in store.rows(assistant_messages, workspace_id=wid)] == ["answered"]
+
+
+@pytest.mark.parametrize("skip", range(3))
+def test_a_paid_discussion_is_saved_once_the_database_is_free_again(tmp_path, monkeypatch, skip):
+    client, app = client_for(tmp_path)
+    (job, store), calls = saved_job(client, app), []
+    state = losing_connections(store, monkeypatch)
+
+    def service(settings, path, content, request_id=None):
+        calls.append(path)
+        state.update(left=2, skip=skip)
+        return {"model": MODEL, "prompt_version": DISCUSSION_PROMPT_VERSION, "draft": DRAFT}
+
+    monkeypatch.setattr(discussions, "post_to_service", service)
+    assert ask_for_a_discussion(client, job).status_code == 200
+    state.update(left=0)
+    assert ask_for_a_discussion(client, job).status_code == 200 and len(calls) == 1
+    assert [row["state"] for row in store.rows(result_discussions)] == ["complete"]
 
 
 def test_a_failure_inside_a_transaction_stays_what_it_is(tmp_path):

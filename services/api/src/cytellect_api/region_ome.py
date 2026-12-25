@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select, update
 
 from .acquisition import file_calibration, ome_record, register_acquisition_routes
-from .db import fields, next_position, uid, workspaces
+from .db import CommitUnanswered, fields, next_position, uid, workspaces
 from .region_inputs import GENERIC_OME_CODE, RegionReadError
 
 
@@ -217,6 +217,9 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             keep = True
             return result
+        except CommitUnanswered:
+            keep = True
+            raise
         except HTTPException:
             raise
         except RegionReadError as exc:

@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.exc import OperationalError, TimeoutError
 
+from ..db import CommitUnanswered
 from ..storage import clean
 
 # Every writer of the service takes the one lock 'CYT1', as SQLite's writers take the file's. It ends with the transaction, so
@@ -31,6 +32,23 @@ def connect(url: str) -> Engine:
     )
 
 
+def _unavailable(error: OperationalError) -> bool:
+    """Without a state, no server answered. Class 08: the connection broke."""
+    state = getattr(error.orig, "sqlstate", None)
+    return state is None or state in BUSY or state.startswith("08")
+
+
+@contextlib.contextmanager
+def commit() -> Iterator[None]:
+    """Around COMMIT: where the connection ends before its answer, the rows may be saved."""
+    try:
+        yield
+    except OperationalError as error:
+        if not _unavailable(error):
+            raise
+        raise CommitUnanswered from None
+
+
 @contextlib.contextmanager
 def busy() -> Iterator[None]:
     """Around the wait for a connection and for the lock: where it ends without them, the answer to the request is 503."""
@@ -40,9 +58,7 @@ def busy() -> Iterator[None]:
     except TimeoutError:
         pass
     except OperationalError as error:
-        state = getattr(error.orig, "sqlstate", None)
-        # Without a state, no server answered. Class 08: the connection broke.
-        if state is not None and state not in BUSY and not state.startswith("08"):
+        if not _unavailable(error):
             raise
     from fastapi import HTTPException
 

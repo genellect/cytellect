@@ -125,6 +125,8 @@
 
    `read()` を REPEATABLE READ にするのは、K2-1 で書き込みの取引から移した 8 か所が、続けて読む行を同じ時点で見るため。読むだけなので、やり直しの失敗は起きない。
 4. 混み合い。接続を借りる時と `BEGIN_WRITE` の時だけ、次を `HTTPException(503, "busy_try_again")` に変える：プールの待ち切れ（`sqlalchemy.exc.TimeoutError`）、`sqlstate` が `55P03`、`53300`、`57P01`、`57P02`、`57P03`、`08` で始まるもの、つながらない時の `OperationalError`。`fastapi` は、その時に読み込む。`HTTPException` なので、画像の登録の `except Exception`（422 に変える）を通り抜ける。取引の途中の失敗は変えない。
+   - `COMMIT` を送った後に接続が切れると、行が残ったかどうかは分からない。同じ失敗を `CommitUnanswered` に変え（`postgres.commit()`）、答えは 503 `busy_try_again` にする。画像か表を先に保存する 5 つの所（`regions.py`、`region_ome.py`、`app.py` の 3 か所）は、この時だけ、書いたファイルを消さない。もう一度送ると、登録の番号で、残っている行が見つかる。
+   - AI の答えは、届いた時には支払いが済んでいる。その後の読み取りと保存（`proposals.py`、`discussions.py`）は、混み合う間、貸し出しの期限までやり直す（`while_busy`）。答えの中の NUL は、受け取る所（`post_to_service`）で除く。
 5. `sqlalchemy.exc.DataError`（文字列の列に NUL を入れた時など）は、`create_app` で 422 `invalid_request_parameters` にする。4 と 5 は、画像を受け取る前の確認（`upload_guard.py`）でも起きる。窓口より外側の層なので、いちばん外側の `security` が、同じ答えに変える。
 6. 並び順。`FIELD_ORDER = (position NULLS LAST, id)`、`row_order(table)` は、`fields` なら `FIELD_ORDER`、`created` があれば `(created, id)`、ほかは主キー。`rows()` と上の 6 か所に付ける。`next_position(conn, wid)` は `max(行の数, 最大の position + 1)`。登録の取引の中で呼ぶ。同じ PR で `field_snapshot(row)` を作り、`region_enqueue.py:188`、`app.py:627`、`proposals.py:706`（`_source_stamp`）で使う。いまの 8 つの列（`id`、`workspace_id`、`metadata`、`image_info`、`synthetic`、`client_upload_id`、`upload_fingerprint`、`display_name`）だけを返し、`fields` に足した列が、版の `config.field_snapshot`、書き出し、ハッシュ値に入らないようにする。`_source_stamp` は、保存した AI の答えを引く鍵に入るので、列が増えると前の答えが見つからず、同じ質問にもう一度費用がかかる。
 7. `Store.now(conn)`。`claim`、`heartbeat`、`finish`、やり直し（`app.py:948`）、`purge_workspace`、AI の 2 か所は、取引の中でこれを読み、`lease_until` の計算と比較に使う。`created` は `time.time()` のまま。解析の子プロセスの見張り（`worker/child.py` の `lease_is_live`）は、作業プロセスと同じ計算機の SQLite を使うので、`time.time()` のまま。作業プロセスは、`database_url` があると起動しない（Web サービスでは、仕事を 1 件ずつ台に渡す。台の DB は手元の SQLite）。
@@ -157,7 +159,7 @@
   - DB-06：5 枚を登録し、1 枚目と 3 枚目の画素の大きさを直しても、`region-fields` と `selection` の順が変わらない。
   - 複数の行を返す読み取りに並び順があることを、構文木で確かめる。並び順が要らない所は、一覧 `ANY_ORDER` に理由を書く。1 行だけを取る読み取り（`first()`、`Store.one()`）は、主キーか一意の列で絞っていることを確かめる。
   - `0015` の DB から上げる：公開デモの DB（前の版が、登録済みの公開画像の解析を保存したもの）を `0015` にしてから開くと、すべての表の、前からある列が 1 バイトも変わらず、画像の番号が登録した順になる。版の条件に入っている画像の写し 360 個と、AI の答えを引く鍵の材料が、上げた後のコードが作る値と 1 バイトも違わない。上げる前に尋ねた質問は、もう一度送られない。
-- `tests/test_postgres.py`（PostgreSQL だけ）：契約 §3.1 の値、ロックと接続の待ちが 503 になる、`read()` では書けない、2 GiB を超える `bytes`、NaN は null、NUL は 422、DB の時刻、DB が止まっていても API が起動する、`migrate` を 2 回、同時に 2 つ、途中の失敗。
+- `tests/test_postgres.py`（PostgreSQL だけ）：契約 §3.1 の値、ロックと接続の待ちが 503 になる、`read()` では書けない、2 GiB を超える `bytes`、NaN は null、NUL は 422、DB の時刻、DB が止まっていても API が起動する、`migrate` を 2 回、同時に 2 つ、途中の失敗、`COMMIT` の答えが届かない時にファイルが残る（5 つの所）、答えが届いた後のどの段階で DB が混み合っても、モデルの呼び出しは 1 回で答えが残る。
 - `tests/test_local_bundle.py`：`uv export --locked --no-dev --no-emit-project --no-header` に `psycopg` がない。Docker 版の段は、任意の依存を入れない。
 - `tests/test_cloud_boundary.py`：SQLite の `create_app` と作業プロセスを読み込んでも、`cytellect_api.cloud` と `psycopg` が `sys.modules` にない。
 

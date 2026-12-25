@@ -113,6 +113,7 @@
 - 取引か `read()` の中で `one()`・`rows()`・`read()` を呼んだときは、2 本目の接続を開かず、開いている接続を使う（`contextvars.ContextVar` で渡す）。取引の入れ子は例外にする。2 本目を開くと、接続の数に達したときに、ロックを持つ側と待つ側が互いに待つ。
 - 時刻は `Store.now(conn)` で読む。PostgreSQL は `extract(epoch from clock_timestamp())`、SQLite は `time.time()`。貸し出しの期限の計算と比較は、すべてこの時刻で行う（手元の SQLite だけを使う作業プロセスの子の見張りは、同じ計算機の `time.time()`）。
 - ロックの待ちが 10 秒を超えたら、HTTP 503 と `busy_try_again` を返す。
+- `COMMIT` の答えが届かなければ、保存できたかどうかは分からない。同じ 503 を返し、その行のために書いたファイルは消さない。
 
 ### 3.2 取引の規則
 

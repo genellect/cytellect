@@ -398,6 +398,11 @@ def schema_head() -> str:
     return head
 
 
+class CommitUnanswered(RuntimeError):
+    """The database ended the connection before it answered COMMIT (PostgreSQL). The rows may be saved, so the files that were
+    written for them stay: files without a row take space, a row without its files is a lost image."""
+
+
 class Store:
     def __init__(self, root: Path, *, workspace_retention_mode: str = "ttl", database_url: str = ""):
         if workspace_retention_mode not in {"ttl", "manual"}:
@@ -417,10 +422,11 @@ class Store:
             self.engine = postgres.connect(database_url)
             self._begin_write, self._begin_read, self._now = postgres.BEGIN_WRITE, postgres.BEGIN_READ, postgres.NOW
             self._busy: Callable[[], contextlib.AbstractContextManager[None]] = postgres.busy
+            self._commit: Callable[[], contextlib.AbstractContextManager[None]] = postgres.commit
             self._policy_recorded = True
             return
         self._begin_write, self._begin_read, self._now = "BEGIN IMMEDIATE", "BEGIN", ""
-        self._busy = contextlib.nullcontext
+        self._busy = self._commit = contextlib.nullcontext
         # A permanent, empty marker prevents a later TTL launch from deleting
         # workspaces with dormant historical deadlines. Never auto-remove it.
         marker = self.root / ".manual-workspace-retention"
@@ -541,7 +547,8 @@ class Store:
                     raise ValueError("workspace_retention_manual_to_ttl_forbidden")
                 try:
                     yield conn
-                    conn.commit()
+                    with self._commit():
+                        conn.commit()
                 except BaseException:
                     conn.rollback()
                     raise
