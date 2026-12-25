@@ -138,19 +138,39 @@ def test_the_judge_is_asked_for_the_experiments_that_have_a_record(monkeypatch):
         yard.judged(experiments, {})
 
 
-# What stands in for the researcher: it writes what it has seen, and then ends, or does not.
-RESEARCHER = """
-import json, sys, time
-task = json.load(open(sys.argv[1], encoding="utf-8"))
-json.dump({"id": task["experiment"]["id"], "events": [{"op": "choose", "what": task["view"]}], "seconds": 1, "task": task}, open(sys.argv[2], "w", encoding="utf-8"))
-time.sleep(float(task["origin"].split("/")[-1]))
-"""
+class Researcher:
+    """What stands in for the researcher's program: it writes what it has seen. `needs`: how often it has to be told before it
+    ends; 0 when it ends by itself."""
+    needs, writes, told = 0, True, []
+
+    def __init__(self, command):
+        type(self).told = []
+        task = json.loads(Path(command[-2]).read_text(encoding="utf-8"))
+        if self.writes:
+            record = {"id": task["experiment"]["id"], "events": [{"op": "choose", "what": task["view"]}], "seconds": 1, "task": task}
+            Path(command[-1]).write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        pass
+
+    def wait(self, timeout):
+        if len(self.told) < self.needs:
+            raise subprocess.TimeoutExpired("node", timeout)
+
+    def terminate(self):
+        self.told.append("terminate")
+
+    def kill(self):
+        self.told.append("kill")
 
 
 @pytest.fixture
 def played(tmp_path, monkeypatch):
-    """Plays F09 with files of a few bytes. `wait`: how long the researcher needs to end."""
-    def play(wait=0, content=lambda index: bytes([index]), **more):
+    """Plays F09 with files of a few bytes."""
+    def play(content=lambda index: bytes([index]), **researcher):
         def build(listed, experiment, root, cache):
             made = []
             for index, file in enumerate(experiment["files"]):
@@ -161,9 +181,9 @@ def played(tmp_path, monkeypatch):
             return made
 
         monkeypatch.setattr(files, "build", build)
-        monkeypatch.setattr(yard, "node", lambda program, *arguments: [sys.executable, "-c", more.get("researcher", RESEARCHER), *arguments])
-        monkeypatch.setattr(yard, "GRACE", 1.5)
-        args = SimpleNamespace(origin=f"http://localhost/{wait}", invitation="開けて", keep=False, minutes=0, view="workspace", version="abc")
+        monkeypatch.setattr(yard.shutil, "which", lambda name: name)
+        monkeypatch.setattr(yard.subprocess, "Popen", type("Own", (Researcher,), researcher))
+        args = SimpleNamespace(origin="http://localhost/", invitation="開けて", keep=False, minutes=15, view="workspace", version="abc")
         return yard.play(LISTED, by_id(LISTED, "F09"), args, tmp_path)
     return play
 
@@ -183,8 +203,10 @@ def test_the_researcher_is_told_the_truth_and_the_files_and_nothing_stays(played
 
 
 def test_what_was_seen_before_the_time_was_over_is_kept(played):
-    assert [event["op"] for event in played(wait=60)["events"]] == ["choose"]
-    empty = played(researcher="raise SystemExit(1)")
+    for needs, ended in ((1, ["terminate"]), (2, ["terminate", "kill"])):
+        assert [event["op"] for event in played(needs=needs)["events"]] == ["choose"]
+        assert yard.subprocess.Popen.told == ended
+    empty = played(writes=False)
     assert (empty["events"], empty["broken"]) == ([], "記録がない")
 
 
