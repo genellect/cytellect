@@ -185,7 +185,8 @@ def test_legacy_actual_stardist_restores_original_coordinates(tmp_path, fiji):
 
 @pytest.mark.fiji
 def test_a_prepared_engine_gives_the_same_labels_and_records(tmp_path, fiji, monkeypatch):
-    """Nuclei, positive regions, nucleoli defined by NCL and the legacy procedure, one JVM for each way to start it."""
+    """Nuclei, positive regions, the former NCL procedure and the legacy one, on public images, one JVM for each way to start
+    it. Only whether the numbers are the same counts: the last two are given the GFP stain as mere pixels of a second channel."""
     from pathlib import Path
 
     import tifffile
@@ -196,15 +197,15 @@ def test_a_prepared_engine_gives_the_same_labels_and_records(tmp_path, fiji, mon
     public = Path(__file__).resolve().parents[1] / "fixtures/public"
     dense, gfp = (tifffile.imread(public / f"bbbc013/{name}.tif") for name in ("A12-dapi", "A01-gfp"))
     fine = tifffile.imread(public / "nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif")
-    channels, nuclei, _ = synthetic_field()
-    double = {name: np.kron(plane, np.ones((2, 2), plane.dtype)) for name, plane in channels.items()}
+    pixels = {"dapi": tifffile.imread(public / "bbbc013/A01-dapi.tif"), "ncl": gfp}
+    nuclei = np.load(public / "baseline/outlines.npz")["bbbc013/A01/nuclei"]
     signal = SignalDetectorSpec(threshold_method="otsu", smoothing_sigma_px=1, split_touching=True, minimum_area_px=5)
     kinds = {
         "nuclei": lambda output: engine.detect_nuclei(dense, NuclearDetectorSpec(), output, fiji),
         "scaled": lambda output: engine.detect_nuclei(fine, NuclearDetectorSpec(), output, fiji, detection_max_side=256),
         "signal": lambda output: detect_positive_regions(gfp, signal, output, fiji),
-        "ncl": lambda output: detect(channels, Recipe(smoothing_sigma_px=1, split_touching=True), output, fiji, nuclei=nuclei),
-        "legacy": lambda output: detect(double, Recipe(id="ncl-legacy-rgb"), output, fiji),
+        "ncl": lambda output: detect(pixels, Recipe(smoothing_sigma_px=1, split_touching=True), output, fiji, nuclei=nuclei),
+        "legacy": lambda output: detect(pixels, Recipe(id="ncl-legacy-rgb"), output, fiji),
     }
     runs, found = tmp_path / "runs", {}
     engine.configure_bridge_cache(tmp_path / "cache")
