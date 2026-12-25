@@ -2130,7 +2130,7 @@ export interface components {
         };
         /**
          * CalibrationProposal
-         * @description The pixel size the file records (OME PhysicalSizeX/Y). It is the field's Calibration2D (source ``file``) unless
+         * @description The pixel size the file records (pixel_size.py). It is the field's Calibration2D (source ``file``) unless
          *     the researcher enters another; it is kept so that the file's own value stays known.
          */
         CalibrationProposal: {
@@ -2141,9 +2141,9 @@ export interface components {
             /**
              * Source
              * @default ome_metadata
-             * @constant
+             * @enum {string}
              */
-            source: "ome_metadata";
+            source: "ome_metadata" | "imagej_metadata" | "metamorph_metadata";
         };
         /** CellDefinitionDraft */
         CellDefinitionDraft: {
