@@ -170,6 +170,8 @@ ANY_ORDER = {
     "imports.py add_import": ["whether one is not a region image"],
     "imports.py ask_for_reading": ["whether there is one"],
     "imports.py delete_import": ["whether there is one", "whether there is one"],
+    "imports.py finish": ["a set"],
+    "imports.py forget_attempts": ["folders, each deleted by itself"],
     "outcomes.py _missing": ["each is written by itself"],
     "region_cohorts.py assemble": ["a set"],
     "region_ome.py enter_calibration": ["a dictionary", "a dictionary"],

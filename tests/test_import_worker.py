@@ -15,6 +15,7 @@ from cytellect_api.db import (
     imports,
     jobs,
     replaced_fields,
+    revisions,
     workspace_analysis_specs,
     workspace_channel_assignments,
     workspace_field_links,
@@ -24,7 +25,7 @@ from cytellect_worker import imports as worker
 from cytellect_worker.main import process_one
 from sqlalchemy import select, update
 from test_api_worker import HEADERS
-from test_importing import ome_set
+from test_importing import NAMELESS, ome_set
 from test_imports import CLIENT_ID, FORMATS, announce, lab, send  # noqa: F401 (lab is a fixture)
 
 RNG = np.random.default_rng(20261225)
@@ -106,7 +107,7 @@ def test_whatever_is_chosen_becomes_fields_and_the_rest_says_why(bench):
         ("companions_missing", ["Image1.oif"], ["Image1.oif.files"]), ("empty", ["empty.nd2"], []), ("not_an_image", ["notes.txt"], [])]
     assert view["without_picture"][0]["next"] == "「Image1.oif.files」を選んで足す。"
     rows = bench.fields()
-    assert set(rows) == {"spleen", "stack", "b"} and rows["stack"]["reading_lines"] == ["Z 4 枚（間隔 0.5 µm）：明るさは合計、輪郭は最大値"]
+    assert set(rows) == {"spleen", "stack", "b"} and rows["stack"]["reading_lines"] == ["Z 4 枚（間隔 0.5 µm）：明るさは合計、輪郭は最大値"] and rows["b"]["reading_lines"] == [NAMELESS]
     assert rows["stack"]["axis_note"] == "Z 4 枚の合計" and rows["spleen"]["axis_note"] is None
     assert np.array_equal(bench.array(rows["stack"], "channel-c2.npy"), planes[:, 1].sum(axis=0))
     # Both planes can be looked at, and the files are kept as they were chosen.
@@ -181,13 +182,14 @@ def test_another_way_to_read_takes_the_place_of_the_fields_and_keeps_what_was_sa
         conn.execute(workspace_analysis_specs.insert().values(workspace_id=bench.wid, version=7, spec={
             "channel_assignment_version": 2, "selection": {"field_ids": [old["one"]["id"], old["flat"]["id"]]}, "backgrounds": {old["one"]["id"]: {"c1": "area"}},
             "statistics": {"field_metadata": {old["one"]["id"]: {"condition": "DMSO"}}}}))
+        conn.execute(revisions.insert().values(id="r", workspace_id=bench.wid, config={"field_ids": [old["one"]["id"]]}, state="succeeded", created=1.0))
     changed = bench.change({"field_id": old["one"]["id"], "reading": {"heights": {"mode": "plane", "first": 2}}})
     assert changed.status_code == 202 and [one["state"] for one in changed.json()] == ["queued"] and bench.fields().keys() == old.keys()
     view = bench.read(view["id"])
     new = bench.fields()
     # Both stacks, for they are of one form; the flat image has no heights and stays as it is.
     assert new["flat"]["id"] == old["flat"]["id"] and {name for name in new if new[name]["id"] != old[name]["id"]} == {"one", "two"}
-    assert np.array_equal(bench.array(new["one"], "channel-c1.npy"), contents[0][1][2]) and new["one"]["reading_lines"] == ["Z 4 枚（間隔 0.5 µm）のうち、3 枚目"]
+    assert np.array_equal(bench.array(new["one"], "channel-c1.npy"), contents[0][1][2]) and new["one"]["reading_lines"] == ["Z 4 枚（間隔 0.5 µm）のうち、3 枚目", NAMELESS]
     assert {one["name"]: one["replaces"] for one in view["fields"]} == {"flat": [], "one": [old["one"]["id"]], "two": [old["two"]["id"]]}
     assert new["one"]["metadata"]["condition"] == "DMSO"
     with bench.store.read() as conn:
@@ -206,8 +208,9 @@ def test_another_way_to_read_takes_the_place_of_the_fields_and_keeps_what_was_sa
             "channel_assignment_version": 3, "selection": {"field_ids": [new["one"]["id"], old["flat"]["id"]]}, "backgrounds": {},
             "statistics": {"field_metadata": {new["one"]["id"]: {"condition": "DMSO"}}}}
         assert {row.replaced_by for row in conn.execute(select(replaced_fields))} == {new["one"]["id"], new["two"]["id"]}
-    # A result that was saved with an old field still shows its image.
-    assert bench.client.get(f"/v1/region-fields/{old['one']['id']}/preview?channel_id=c1").status_code == 200
+    # A result that was saved with an old image still shows it. Of one that nothing was measured on, no copy is kept.
+    assert [bench.client.get(f"/v1/region-fields/{old[name]['id']}/preview?channel_id=c1").status_code for name in ("one", "two")] == [200, 404]
+    assert {path.name for path in (bench.store.root / "workspaces" / bench.wid / "fields").iterdir()} == {row["id"] for row in (*new.values(), old["one"])}
     # Files of that form that are added later are read in the same way, so that one comparison never mixes two readings.
     late = bench.read(bench.choose([("late.tif", stack()[0])])["id"])
     assert late["fields"][0]["form"] == view["fields"][1]["form"] and bench.fields()["late"]["image_info"]["reading"]["heights"]["mode"] == "plane"
@@ -242,17 +245,39 @@ def test_files_that_are_put_together_later_leave_one_field(bench):
     assert list(bench.fields()) == ["a_1", "a_2", "b"] and view["progress"]["fields"] == 3
 
 
-def test_new_fields_stand_where_those_stood_that_were_made_of_the_same_files():
-    def row(name, key, *files):
-        return {"id": name, "import_key": f"usual:{key}", "image_info": {"reading": {"sources": [{"path": path} for path in files]}}}
+def row(name, *parts, key=None):
+    """An image of an import: made of these files, each with the number of its picture there."""
+    return {"id": name, "import_id": "i", "import_key": f"usual:{key or f'{parts[0][0]}-{parts[0][1]}'}", "made_of": {"by": parts[0][0], "words": "", "parts": [*parts], "content": []}}
 
-    before = [row("1", "a-0", "a"), row("2", "b-0", "b1", "b2"), row("3", "c-0", "c"), row("4", "c-1", "c")]
-    gone = {name: old for old in before if (name := old["id"]) in "234"}
+
+def change(there, came, aside=(), failed=()):
+    """What a reading makes of these images, when it made those of ``came`` anew. Every other one is as it was, was set aside, or failed."""
+    put = {name: instead for name, instead in aside}
+    stays = [one for one in there if one["id"] not in put and one["id"] not in failed and not any(worker.parts_of(one) & worker.parts_of(new) for new in came)]
+    fields_ = [{"key": worker.picture_key(one), "parts": one["made_of"]["parts"], "row": one["id"] if one in stays else None, "name": one["id"], "facts": {}} for one in (*stays, *came)]
+    told = {"s": {"record": {}, "fields": fields_, "without": [], "aside": [{"parts": next(one for one in there if one["id"] == name)["made_of"]["parts"], "instead": instead}
+                                                                            for name, instead in put.items()]}}
+    return worker.Change.of({one["id"]: one for one in there}, {worker.picture_key(one): one for one in came}, told, {worker.picture_key(one): one["id"] for one in came})
+
+
+def test_what_becomes_of_the_images_is_decided_by_their_pictures():
+    """Rules 1 and 3: a picture is its files and its number there. New ones stand where those stood whose place they take."""
+    there = [row("1", ("a", 0)), row("2", ("b1", 0), ("b2", 0)), row("3", ("c", 0)), row("4", ("c", 1))]
     # The second is taken apart, the two pictures of a file are read in another way, and one is new. They came in this order.
-    came = [row("9", "x-0", "b2"), row("8", "y-0", "b1"), row("7", "c-1", "c"), row("6", "c-0", "c"), row("5", "d-0", "d")]
-    assert worker.in_place(before, gone, came) == ["1", "9", "8", "6", "7", "5"]
-    joined, other = row("8", "z-0", "b1", "b2", "a"), row("7", "c-1", "c")
-    assert worker.successors(gone, [joined, other]) == {"2": "8", "3": "7", "4": "7"} and worker.successors(gone, [joined]) == {"2": "8", "3": None, "4": None}
+    came = [row("9", ("b2", 0)), row("8", ("b1", 0)), row("7", ("c", 1)), row("6", ("c", 0)), row("5", ("d", 0))]
+    found = change(there, came)
+    assert found.moves.heirs == {"2": ["9", "8"], "3": ["6"], "4": ["7"]} and found.order("1234") == ["1", "9", "8", "6", "7", "5"]
+    assert found.choices({"b1-0": "one way", "c-1": "another"}) == {"b2-0": "one way", "b1-0": "one way", "c-1": "another"}
+    # Two become one: it gets what was decided for both of them, and nothing of what was decided for one.
+    joined = change(there, [row("8", ("a", 0), ("c", 0))])
+    assert joined.moves.heirs == {"1": ["8"], "3": ["8"]} and joined.moves.decided({"1": "x", "3": "x"}) == {"8": "x"}
+    assert not joined.moves.decided({"1": "x"}) and not joined.moves.decided({"1": "x", "3": "y"}) and joined.choices({"a-0": "x"}) == {}
+    # A picture that is set aside for one that is there leaves nothing to another one of its file.
+    aside = change(there, [], aside=[("4", ["a-0"])])
+    assert aside.gone.keys() == {"4"} and aside.moves.heirs == {"4": []} and aside.instead == {"4": "1"}
+    # A part that could not be read again: the image stays, and the new one that would show the other part once more does not come.
+    stuck = change(there, [row("8", ("b1", 0)), row("7", ("c", 0))], failed=["2"])
+    assert [one["id"] for one in stuck.came] == ["7"] and stuck.gone.keys() == {"3"}
 
 
 def test_what_was_set_aside_can_be_used_and_taken_back(bench):
@@ -333,8 +358,30 @@ def test_a_file_that_ends_or_holds_the_reader_costs_only_itself(bench, monkeypat
 def test_the_process_that_opens_the_files_gets_no_secret():
     kept = {"PATH": "/bin", "SystemRoot": "C:\\Windows", "LANG": "ja_JP.UTF-8", "CYTELLECT_FIJI_EXECUTABLE": "/fiji", "CYTELLECT_ENGINE_ASSETS": "/engines"}
     secret = ("CYTELLECT_DATABASE_URL", "CYTELLECT_PROPOSAL_URL", "CYTELLECT_DATA_DIR", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "PGPASSFILE", "AWS_PROFILE",
-              "https_proxy", "SENTRY_DSN", "REDIS_URL", "SUPABASE_DB_PASSWORD")
+              "https_proxy", "SENTRY_DSN", "REDIS_URL", "SUPABASE_DB_PASSWORD", "GH_PAT", "MY_JWT", "CONNECTION_STRING", "SOMETHING_THAT_NOBODY_KNOWS")
     assert worker.given({**kept, **dict.fromkeys(secret, "x")}) == kept
+
+
+# A library that writes into the output, before and while files are read; also what would be a word of ours.
+TALKING = """
+import os
+print("hello")
+print(3, flush=True)
+from cytellect_analysis import importing
+whole = importing.Reading._look
+def look(self, *more):
+    print("a tag that nobody knows", flush=True)
+    os.write(1, b'{"end": true}\\n{"stopped": "memory"}\\n')
+    return whole(self, *more)
+importing.Reading._look = look
+importing.main()
+"""
+
+
+def test_what_a_library_writes_is_no_word_of_the_reading(bench, monkeypatch):
+    monkeypatch.setattr(worker.Reader, "PROGRAM", ("-c", TALKING))
+    view = bench.read(bench.choose([(f"{name}.tif", tiff(16, 16)[0]) for name in "ab"])["id"])
+    assert view["state"] == "done" and [one["name"] for one in view["fields"]] == ["a", "b"] and not view["without_picture"]
 
 
 def test_the_disk_is_the_only_end_and_what_was_read_stays(bench, monkeypatch):
