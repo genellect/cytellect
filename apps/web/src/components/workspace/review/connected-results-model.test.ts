@@ -1,6 +1,6 @@
 import {descriptiveSupported} from "../../../lib/workspace/comparison-adapter";
 import {describe,it,expect} from "vitest";
-import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,saturatedGroups,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign,defaultPlot,draftComposition} from "./connected-results-model";
+import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,saturatedGroups,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign,defaultPlot,draftComposition,figurePages,pagePng} from "./connected-results-model";
 
 const design:ResultDesign={operation:"comparison",metric:"mean",channel:"gfp",regionSet:"nuclei",paired:false,rank:false,unit:"independent cultures",pairing:"",independence:true,acquisition:true,sampling:true,missingness:true,contrasts:[["A","B"]],xMetric:"area_px",xChannel:null};
 const fields={f1:{...emptyMetadata,condition:"A",sample:"s1",experimental_unit:"u1",acquisition_date:"day1"},f2:{...emptyMetadata,condition:"B",sample:"s2",experimental_unit:"u2",acquisition_date:"day1"}};
@@ -16,6 +16,16 @@ describe("connected result contracts",()=>{
   it("uses only declared numeric formats for the original renderer manifest",()=>{
     expect(numericFigureFiles({source_files:["data.csv","figure.svg"],formats:["svg","pdf","png","html"]})).toEqual(["data.csv","figure.svg","figure.pdf","figure.png"]);
     expect(numericFigureFiles({source_files:["data.csv"]})).toEqual(["data.csv"]);
+  });
+  it("takes the PNG of the page on screen from the saved list, and never another page's",()=>{
+    const paged=["plot-data.csv","figure-001.svg","figure-001.pdf","figure-001.png","figure-002.svg","figure-002.pdf","figure-002.png"];
+    expect(figurePages(paged)).toEqual(["figure-001.svg","figure-002.svg"]);
+    expect(figurePages(paged).map(page=>pagePng(paged,page))).toEqual(["figure-001.png","figure-002.png"]);
+    const comparison=["figure.svg","figure.pdf","figure.png","fields.svg","fields.png"];
+    expect(figurePages(comparison)).toEqual(["figure.svg"]);expect(pagePng(comparison,"figure.svg")).toBe("figure.png");
+    // Drawn for the screen: the SVG alone. The check of the fields is not the figure's PNG.
+    expect(pagePng(["figure.svg","fields.svg","fields.png"],"figure.svg")).toBeUndefined();
+    expect(pagePng(paged.filter(name=>name!=="figure-002.png"),"figure-002.svg")).toBeUndefined();
   });
   it("uses selected raw metric and declared contrasts without changing observation units",()=>{
     const result=resultRequest(design,fields,plot);

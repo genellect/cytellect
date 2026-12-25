@@ -16,6 +16,17 @@ export function restoredMetric(statistics:{metric?:string|null}):string|null{
 export function numericFigureFiles(figure:{source_files?:string[];formats?:string[]}):string[]{
   return [...new Set([...(figure.source_files||[]),...(figure.formats||[]).filter(format=>["svg","pdf","png"].includes(format)).map(format=>`figure.${format}`)])];
 }
+/** The figure's drawings on screen, one per page. The fields behind a comparison (fields.svg) are a check inside the
+ * result, not a page (owner decisions 15, 19). */
+export function figurePages(sourceFiles:string[]):string[]{
+  return sourceFiles.filter(name=>name.endsWith(".svg")&&name!=="fields.svg");
+}
+/** The saved PNG of the page shown as `svg`, by the saved list (figure.png, or figure-002.png for a page of
+ * distributions). Undefined while that page has no PNG yet: another page's is never taken for it. */
+export function pagePng(sourceFiles:string[],svg?:string):string|undefined{
+  const name=svg?svg.replace(/\.svg$/,".png"):"figure.png";
+  return sourceFiles.includes(name)?name:undefined;
+}
 /** One field of the saved mask-correction ledger (server-computed from the recorded edits). */
 export interface MaskCorrectionRow {field_id:string;status:"recorded"|"not_recorded";initial_regions:number|null;deleted_regions:number;added_regions:number;redrawn_regions:number;split_regions:number;merged_regions:number}
 const corrections=[["deleted_regions","削除"],["added_regions","追加"],["redrawn_regions","描き直し"],["split_regions","分割"],["merged_regions","結合"]] as const;
