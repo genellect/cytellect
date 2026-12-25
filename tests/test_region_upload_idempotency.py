@@ -6,21 +6,19 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
 import numpy as np
 import pytest
-from alembic import command
-from alembic.config import Config
 from cytellect_analysis.region_contracts import RegionFieldInput
 from cytellect_api import regions as region_api
 from cytellect_api.app import create_app
 from cytellect_api.config import Settings
-from cytellect_api.db import Store, digest, fields, sessions, workspaces
+from cytellect_api.db import Store, digest, fields, schema_head, sessions, workspaces
 from cytellect_api.upload_guard import UploadGuardMiddleware
 from fastapi.testclient import TestClient
+from older_database import older_database
 from pydantic import ValidationError
 from sqlalchemy import create_engine, inspect, select, update
 from sqlalchemy.exc import IntegrityError
@@ -294,12 +292,8 @@ def test_migration_preserves_rows_and_adds_scoped_unique_identity(tmp_path, lega
     original_workspaces = []
     original_fields = []
     if legacy:
-        engine = create_engine("sqlite:///" + (tmp_path / "cytellect.sqlite").as_posix())
-        migration = Config()
-        migration.set_main_option("script_location", str(Path(region_api.__file__).parent / "migrations"))
+        engine = create_engine("sqlite:///" + older_database(tmp_path, "0001").as_posix())
         with engine.begin() as conn:
-            migration.attributes["connection"] = conn
-            command.upgrade(migration, "0001")
             conn.exec_driver_sql("INSERT INTO workspaces VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                                  ("existing", "owner", "Original", 1.0, 100.0, 0, "revision", 2048))
             for fid in ("old-a", "old-b"):
@@ -312,7 +306,7 @@ def test_migration_preserves_rows_and_adds_scoped_unique_identity(tmp_path, lega
     # Reopening performs no destructive rewrite or double migration.
     reopened = Store(tmp_path)
     with reopened.engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == schema_head()
         schema = inspect(conn)
         columns = {column["name"]: column for column in schema.get_columns("fields")}
         assert columns["client_upload_id"]["nullable"] and columns["upload_fingerprint"]["nullable"]

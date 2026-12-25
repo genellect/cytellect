@@ -840,7 +840,7 @@ def register_app_update_routes(api, settings, owner) -> None:
 
     def busy() -> bool:
         """Queued or running analyses of any workspace on this PC."""
-        with api.state.store.engine.connect() as conn:
+        with api.state.store.read() as conn:
             count = conn.execute(select(func.count()).select_from(jobs)
                                  .where(jobs.c.state.in_(["queued", "running"]))).scalar_one()
         return bool(count)

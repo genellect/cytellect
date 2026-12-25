@@ -252,7 +252,7 @@ def build_partition_table(store, nuclear, target, reference, field_record, fid, 
     """All records are owner-checked before this source-integrity boundary is entered."""
     sources = [_load_source(store, rev, fid) for rev in (nuclear, target, reference)]
     n, t, r = sources
-    with store.transaction() as conn:
+    with store.read() as conn:
         adopted = adopted_for(conn, nuclear["workspace_id"], fid, selection_at(conn, nuclear["workspace_id"]))
     adopted_ids = {value["id"] for value in adopted.values()}
     for source in sources:

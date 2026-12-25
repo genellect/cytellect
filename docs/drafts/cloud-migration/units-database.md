@@ -28,7 +28,7 @@
 
 - `api/db.py`：接続の使い回し、`Store.read()`、列 `revisions.outcome`、`Store.finish(…, outcome=None)`、`migrations()`（いま `__init__` にある設定の組み立て）、`schema_head()`（最新の版の番号）。
 - 新しい `api/outcomes.py` と、列を足すだけの移行 `0015_revision_outcome.py`。
-- `api/workspace_runs.py`、`api/region_enqueue.py`、`api/mask_dependencies.py`、`api/app.py`、`api/local.py`、`worker/main.py`、`worker/supervision.py`、`services/showcase/src/cytellect_showcase/_executor.py`、`tests/conftest.py`。
+- `api/workspace_runs.py`、`api/region_enqueue.py`、`api/mask_dependencies.py`、`api/app.py`、`api/local.py`、`worker/main.py`、`worker/supervision.py`、`services/showcase/src/cytellect_showcase/_executor.py`、`tests/conftest.py`、`docs/architecture.md`（DB の使い方の規則）。
 - `store.engine.connect()` の 14 か所を `store.read()` に替える：`channel_assignments.py:78`、`118`、`field_links.py:43`、`workspace_runs.py:427`、`442`、`analysis_spec.py:316`、`discussions.py:101`、`121`、`proposals.py:416`、`529`、`824`、`region_cohorts.py:95`、`region_enqueue.py:115`、`app_update.py:843`。以後、`engine.connect()` を呼ぶのは `api/db.py` だけにする。
 - 読むだけなのに書き込みの取引を使う 8 か所も替える：`workspace_selection.py:186`、`nucleus_tables.py:62`、`region_partitions.py:255`、`worker/common_statistics.py:39`、`46`、`worker/descriptive.py:92`、`99`、`worker/region_comparisons.py:25`。
 
@@ -55,14 +55,16 @@
    ```
 
    - `measured` は `field_tables` のキー、`masks` は `field_masks` の中身そのまま、`failures` は `field_failures` の画像ごとの最初の理由。除外は入れない（報告書の除外は版の `config["exclusions"]` と同じなので、そちらを読む）。
-   - 作る時：`execute()` と `_executor.run_job()` が、`finish()` の前に `attempt_outcome(job, output)` で作って渡す。解析以外と、`measurements.json` がない時は `None`。`finish()` は、解析が成功した時だけ `revisions` に書く。
-   - 古い結果（空）：`outcome_of(store, row)` は、書き込みの取引の外なら、ファイルから作って返す。取引の中では、列の値だけを返す。読めないファイルは、空の値に `"unreadable": true` を付けて扱う。
-3. `advance_workspace_runs` の順。(1) `read()` で、動いている実行のある解析の番号を読む。なければ、取引を開かずに `False` を返す。(2) `ensure_outcomes(store, 番号)` が、その解析の、成功していて `outcome` が空の版を探し、取引の外でファイルを読み、短い取引でまとめて書く。(3) いまの取引を開く。終わった仕事の `outcome` が空なら、その工程には触らず、次の回に任せる。`field_id` が `measured` になければ、`failures` の理由か `analysis_run_field_failed` で失敗にする。(4) `validate_region_request`、`enqueue_region`、`same_mask_dependency` は `outcome_of()` を使い、空なら、いまの「使えない元」と同じ答えにする：`validate_region_request` は 422 `compartment_nuclear_source_invalid`、`enqueue_region` の `reuse_revision` は 409 `parent_revision_unavailable`、`same_mask_dependency` は `False`。
+   - 作る時：`execute()` と `_executor.run_job()` が、`finish()` の前に `attempt_outcome(job, output)` で作って渡す。解析以外と、`measurements.json` がないか読めない時は `None`。結果はそのまま公開し、`outcome` は次に要る時に読み直して埋める。`finish()` は、解析が成功した時だけ `revisions` に書く。
+   - 古い結果（空）：`outcome_of(store, row)` は、書き込みの取引の外なら、ファイルから作って返す。取引の中では、列の値だけを返す。読めないファイルは、空の値に `"unreadable": true` を付けて扱う。ほかのプログラムが少しの間だけ開いていることがあるので（Windows のウイルス対策など）、ファイルがない時と壊れている時のほかは、0.2 秒後と 0.8 秒後に読み直してから決める。`unreadable` と記録した後も、取引の外では毎回読み直す。実行は、始まる時に 1 回だけ、待たずに読み直し、読めれば値を入れ替える（少しの間だけ読めなかった結果を、ずっと使えないままにしないため）。
+3. `advance_workspace_runs` の順。(1) `read()` で、動いている実行と、その解析の番号を読む。なければ、取引を開かずに `False` を返す。(2) `ensure_outcomes(store, 番号)` が、その解析の、成功していて `outcome` が空の版を探し、取引の外でファイルを読み、短い取引でまとめて書く。作業プロセスの中で同時に読むのは 1 つのスレッドだけにする（ほかの台が同じファイルを読まない）。(3) いまの取引を開き、(1) で読んだ実行だけを進める。その後に始まった実行は、元にする結果の `outcome` をまだ埋めていないので、次の回に任せる（待っている工程の数には入れる）。終わった仕事の `outcome` が空なら、その工程には触らず、次の回に任せる。`field_id` が `measured` になければ、`failures` の理由か `analysis_run_field_failed` で失敗にする。(4) `validate_region_request`、`enqueue_region`、`same_mask_dependency` は `outcome_of()` を使い、空か `unreadable` なら、いまの「使えない元」と同じ答えにする：`validate_region_request` は 422 `compartment_nuclear_source_invalid`、`enqueue_region` の `reuse_revision` は 409 `parent_revision_unavailable`、`same_mask_dependency` は `False`。
 4. `cleanup` は、1 つの解析を `purge_workspace(store, wid) -> bool` に分ける。取引 1 で、消したか期限切れであることと、`lease_until` が残る仕事がないことを確かめ、`deleted=True` にし、`result_dir` と `job_attempts` の番号を読む。取引の外でフォルダーを消す（ないものは飛ばす）。取引 2 で、いまと同じ 13 の表の行を消し、`title=""`、`bytes=0`、`active_revision=None` にする。
    - 対象は `title != ""` の行だけにする。途中で止まると `title` が残り、次の回が最初からやり直す。片付いた解析を 2 秒ごとに見直すことも、なくなる。
-   - 消した直後に終わった登録が、空のフォルダーを作り直すことがある。1 分ごとの片付け（`_scratch_recovery_after`）で、`title` が空の解析のフォルダーを消す。
+   - 取引 1 の後に `job_attempts` が増えていたら、取引 2 では何も消さず、次の回に任せる。行を消すと、その試行のフォルダーを探せなくなるため。
+   - 1 つの解析のファイルが使用中で消せない時も、ほかの解析と、終わったログインの片付けは続け、最後に例外を上げる。
+   - 消した直後に終わった登録が、フォルダーや行を残すことがある。1 分ごとの片付け（`_scratch_recovery_after`）で、`title` が空の解析に、フォルダーか 13 の表の行があれば、もう一度 `purge_workspace` に渡す。生きている解析は、`purge_workspace` が消さない。
    - 期限の切れたログインは、ある時だけ、最後の短い取引で消す。
-5. 見張り（`tests/conftest.py` の、全試験にかかる `autouse` の fixture）。次を一覧にためて、試験の終わりに、場所とともに失敗させる。その場で例外にすると、窓口の `except Exception` に隠れるため。
+5. 見張り（`tests/conftest.py`）。`pytest_configure` で 1 回だけ取り付け（`sys.addaudithook` は外せない）、全試験にかかる `autouse` の fixture が報告する。次を一覧にためて、試験の終わりに、場所とともに失敗させる。その場で例外にすると、窓口の `except Exception` に隠れるため。
    - 書き込みの取引の間（`_WRITING`）に、保存先の下のファイルを開く、作る、消す（`sys.addaudithook` の `open`、`os.mkdir`、`os.remove`、`os.rename`、`os.rmdir`、`os.scandir`、`os.listdir`、`shutil.rmtree`、`shutil.copyfile`。`cytellect.sqlite` は除く）。`Store.safe_path()` を呼ぶ。
    - 接続が開いている間（`_OPEN`）に、同じプールからもう 1 本借りる（SQLAlchemy の `Pool` の `checkout`）。
 
@@ -70,17 +72,17 @@
 
 **試験**
 
-- `tests/test_store_connections.py`：取引の中の `one()`、`rows()`、`read()` が借りる接続は 1 本で、自分の書き込みが見える。入れ子の取引は断る。`read()` の 2 回の読み取りの間に別の接続が書いても、同じ状態が見える。
-- `tests/test_outcomes.py`：報告書から作る値。`outcome` を空にした DB で実行を続けると、ファイルを 1 回だけ読む。読めない時は工程が失敗になり、作業プロセスは止まらない。
-- `tests/test_lifecycle.py`：フォルダーを消す途中で例外を起こし、次の `cleanup` で最後まで消える。
-- 版の番号 `"0014"` を直接書いた 4 つ（`test_analysis_spec.py:162`、`test_channel_assignments.py:105`、`test_lifecycle.py:248`、`test_region_upload_idempotency.py:315`）は `schema_head()` と比べる。列を消して古い DB を作る 2 つ（`test_analysis_spec.py:145`、`test_channel_assignments.py:89`）は、`command.upgrade(migrations(), "0005")` と `"0004"` で作る形に替える。
+- `tests/test_store_connections.py`：取引の中の `one()`、`rows()`、`read()` が借りる接続は 1 本で、自分の書き込みが見える。入れ子の取引は断る。`read()` の 2 回の読み取りの間に別の接続が書いても、同じ状態が見える。見張りの試験：わざと違反する試験を別の pytest で動かし、窓口が例外を隠しても、違反が 1 つずつ場所とともに挙がる。
+- `tests/test_outcomes.py`：報告書から作る値。`outcome` を空にした DB で実行を続けると、ファイルを 1 回だけ読む。読めない時は工程が失敗になり、作業プロセスは止まらない。`0001` から `0014` までのどの DB も、行を残したまま上がる。`0014` で途中だった実行が、更新の後に続く。公開デモの結果（前の版が保存したもの）から、報告書と同じ値を作る。
+- `tests/test_lifecycle.py`：フォルダーを消す途中で例外を起こし、次の `cleanup` で最後まで消える。同時の 2 つの `cleanup`、動いている仕事、消した後に終わる登録でも、残るものも、消しすぎるものもない。
+- 版の番号 `"0014"` を直接書いた 4 つ（`test_analysis_spec.py:162`、`test_channel_assignments.py:105`、`test_lifecycle.py:248`、`test_region_upload_idempotency.py:315`）は `schema_head()` と比べる。列を消して古い DB を作る 2 つ（`test_analysis_spec.py:145`、`test_channel_assignments.py:89`）は、`command.upgrade(migrations(), "0005")` と `"0004"` で作る形（`tests/older_database.py`）に替える。古い DB から上げる試験は、この 4 つと、`tests/test_outcomes.py` の 3 つ（`test_every_earlier_database_…`、`test_a_run_under_way_…`、`test_results_of_an_earlier_release_…`）。
 - 命令：`uv run pytest tests/test_store_connections.py tests/test_outcomes.py tests/test_lifecycle.py tests/test_workspace_runs.py`、続けて `python3 scripts/dev.py check`。
 
 **完了の条件** 見張りを付けた全試験で、挙がるものがない。合流前の確認を済ませた。
 
 **戻し方** RB-1。直した新しい版を出す（PC 版は前の版に戻せない）。
 
-**注意** 更新の後の最初の実行だけ、その解析の古い結果を 1 回ずつ読む。
+**注意** 更新の後の最初の実行だけ、その解析の古い結果を 1 回ずつ読む（公開デモの 190 件、28 MB で 0.3 秒）。
 
 ### K2-2 PostgreSQL を SQLite と並べて使う
 
@@ -128,7 +130,7 @@
 8. 移行 `0016_cloud_base`：PostgreSQL だけ `bytes` を `BigInteger` にする。SQLite だけ、既存の `fields.position` を `rowid` の順で 0 から埋める。`db.py` の定義は `BigInteger().with_variant(Integer, "sqlite")`。
 9. `cytellect cloud migrate`：`CYTELLECT_DATABASE_DIRECT_URL` でつなぎ、ロックを取った 1 つの取引で最新まで上げる（この取引だけ `statement_timeout` を 15 分にする）。続けて `retention_policy` に `manual` を書き、前と後の版を 1 行の JSON で出す。失敗したら終了コード 1。2 つ同時に動いても、後のほうは何もしない。段階 1 の Supabase は直接の接続が IPv6 だけなので、同じ中継のセッションの方式（ポート 5432）の住所を入れる。
 10. 試験を PostgreSQL で動かすしくみ（`tests/postgres_store.py`）。`CYTELLECT_TEST_DATABASE_URL` がある時、`Store(root)` と `Settings(root)` に、保存先ごとに別のスキーマを使う `database_url` を入れる。スキーマは最初に 1 回だけ作って移行し、試験の終わりに消す。スキーマの選び方は `CYTELLECT_TEST_DATABASE_SCHEMA` で決める。`connection`（既定）は住所の `options=-csearch_path=…` で、子プロセスにも効く。`transaction` は SQLAlchemy の `begin` で `SET LOCAL search_path` を送り、取引ごとの中継を通す時に使う。
-11. 印 `sqlite_only`（`pyproject.toml` の `markers`）を付けた試験は、PostgreSQL では飛ばす。条件（`-m`）で外さずに飛ばすのは、SQLite の時と同じ命令、同じ分割で動かすため。付けるもの：`test_showcase_*.py`、`test_channel_gate_api.py` の公開デモの元データを使う 3 つ、`test_local.py`、`test_app_update.py`、`test_workspace_retention.py::test_recorded_manual_policy_survives_a_lost_marker` と `::test_windows_launcher_reads_setup_choice_and_never_reverts`、`test_proposals_persistence.py::test_an_older_app_does_not_open_a_database_of_a_newer_schema`、古い DB から上げる 4 つ（K2-1 の「試験」）。最初の CI でほかにも挙がったら、SQLite のファイルそのものを試す試験、PC 版だけの試験、公開デモの試験の時だけ、印を付ける。それ以外の失敗は直す。
+11. 印 `sqlite_only`（`pyproject.toml` の `markers`）を付けた試験は、PostgreSQL では飛ばす。条件（`-m`）で外さずに飛ばすのは、SQLite の時と同じ命令、同じ分割で動かすため。付けるもの：`test_showcase_*.py`、`test_channel_gate_api.py` の公開デモの元データを使う 3 つ、`test_local.py`、`test_app_update.py`、`test_workspace_retention.py::test_recorded_manual_policy_survives_a_lost_marker` と `::test_windows_launcher_reads_setup_choice_and_never_reverts`、`test_proposals_persistence.py::test_an_older_app_does_not_open_a_database_of_a_newer_schema`、古い DB から上げる 7 つ（K2-1 の「試験」）、`tests/test_store_connections.py` の、接続の数の上限（15 本）と `PRAGMA` を使う 2 つ。最初の CI でほかにも挙がったら、SQLite のファイルそのものを試す試験、PC 版だけの試験、公開デモの試験の時だけ、印を付ける。それ以外の失敗は直す。
 12. CI のジョブ `postgres-tests`。`python-tests` と同じ 2 分割、同じ条件、同じ命令で、次だけが違う。成果物は上げない（`python-tests-*` の名前で集めるまとめに混ぜないため）。
 
     ```yaml

@@ -1,9 +1,11 @@
-"""Optional full-suite collection receipt; no diagnostics or parameter values."""
+"""Optional full-suite collection receipt; no diagnostics or parameter values. Watches every test's transactions."""
 
+import functools
 import hashlib
 import json
 import os
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -19,6 +21,87 @@ DEVELOPER_SERVICES = re.compile(
 def _without_developer_services(monkeypatch):
     for name in [name for name in os.environ if DEVELOPER_SERVICES.fullmatch(name)]:
         monkeypatch.delenv(name)
+
+
+# Every other writer waits for an open write transaction, so it touches the database only (docs/architecture.md, Database
+# access). A test fails when the code it runs opens, makes, moves or deletes a stored file meanwhile, or borrows a second
+# connection while one is open. Finds are kept and reported after the test: raised on the spot, they would be lost in an
+# endpoint's `except Exception`. Python's audit events of files, and how many of their arguments are paths:
+FILE_EVENTS = {"open": 1, "os.mkdir": 1, "os.remove": 1, "os.rename": 2, "os.rmdir": 1, "os.scandir": 1,
+               "os.listdir": 1, "shutil.rmtree": 1, "shutil.copyfile": 2}
+_finds: list[str] = []
+
+
+def _watch_transactions():
+    """Installed once per pytest process; an audit hook cannot be taken back."""
+    from cytellect_api import db
+    from sqlalchemy import event
+    from sqlalchemy.pool import Pool
+
+    folders: dict[int, set[str]] = {}
+
+    def found(what):
+        frame, lines = sys._getframe(2), []
+        while frame is not None:
+            path = frame.f_code.co_filename
+            if "cytellect_" in path or os.path.basename(path).startswith("test_"):
+                lines.append(f"{os.path.basename(path)}:{frame.f_lineno}")
+            frame = frame.f_back
+        _finds.append(f"{what} at {' < '.join(lines[:6]) or 'an unknown place'}")
+
+    def spelled(path):
+        # One form for the several ways to write a path on Windows.
+        return os.path.normcase(os.path.abspath(os.fsdecode(path))).removeprefix("\\\\?\\")
+
+    def files(event_name, args, events=FILE_EVENTS, writing=db._WRITING):
+        if event_name not in events or not writing.get():
+            return
+        roots = tuple(root for store in writing.get() for root in folders.get(store, ()))
+        for path in args[:events[event_name]]:
+            if isinstance(path, (str, bytes, os.PathLike)):
+                name = spelled(path)
+                if os.path.join(name, "").startswith(roots) and not os.path.basename(name).startswith("cytellect.sqlite"):
+                    found(event_name)
+
+    def connections(_connection, _record, borrowed):
+        if any(not open_.closed and open_.engine.pool is borrowed._pool for open_ in db._OPEN.get().values()):
+            found("a second connection")
+
+    opened, safe_path = db.Store.__init__, db.Store.safe_path
+
+    @functools.wraps(opened)
+    def init(self, root, *args, **kwargs):
+        folders[id(self)] = {os.path.join(spelled(value), "") for value in (root, os.path.realpath(root))}
+        opened(self, root, *args, **kwargs)
+
+    @functools.wraps(safe_path)
+    def stored(self, *parts):
+        if self.writing():
+            found("Store.safe_path")
+        return safe_path(self, *parts)
+
+    db.Store.__init__, db.Store.safe_path = init, stored
+    event.listen(Pool, "checkout", connections)
+    sys.addaudithook(files)
+
+
+def _report_finds():
+    finds = sorted(set(_finds))
+    _finds.clear()
+    if finds:
+        pytest.fail("In an open transaction (docs/architecture.md, Database access): " + "; ".join(finds), pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _transactions_stay_short():
+    yield
+    _report_finds()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _transactions_of_the_last_module_stay_short():
+    yield
+    _report_finds()
 
 
 def pytest_addoption(parser):
@@ -65,6 +148,7 @@ def assign_modules(weights, shards):
 
 
 def pytest_configure(config):
+    _watch_transactions()
     if config.getoption("shard"):
         _shard(config.getoption("shard"))
     if config.getoption("scientific_collection"):

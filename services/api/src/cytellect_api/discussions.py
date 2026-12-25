@@ -98,7 +98,7 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
         """The latest stored discussion of this result, or null: a recalculated result has its own job and none
         yet. "None yet" is an answer, not an error, so the page reads it without a failed request."""
         jid, job = result_job(jid, who)
-        with store.engine.connect() as conn:
+        with store.read() as conn:
             row = conn.execute(select(result_discussions).where(
                 result_discussions.c.workspace_id == job["workspace_id"], result_discussions.c.job_id == jid,
                 result_discussions.c.state == "complete").order_by(result_discussions.c.created.desc())).mappings().first()
@@ -118,7 +118,7 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
             raise
         except (FileNotFoundError, ValueError):
             return DiscussionHistory(current=current)
-        with store.engine.connect() as conn:
+        with store.read() as conn:
             previous = conn.execute(select(result_discussions, jobs.c.result_dir.label("source_dir"),
                                            jobs.c.payload.label("source_payload"), jobs.c.kind.label("source_kind"),
                                            jobs.c.state.label("source_state")).join(

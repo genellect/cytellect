@@ -22,7 +22,7 @@ def run_region_comparison(store, job, output):
     from cytellect_api.analysis_spec import saved_experiment
 
     # The saved design may have become stratified after the request was queued (no old-version bypass).
-    with store.transaction() as conn:
+    with store.read() as conn:
         design = saved_experiment(conn, rev["workspace_id"])
     refuse_legacy_comparison(design)
     check_source_strata(design, rev["config"])

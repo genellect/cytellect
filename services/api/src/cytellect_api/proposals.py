@@ -413,7 +413,7 @@ def _complete(rows, key):
 def _adopted_selection(store, wid: str) -> tuple[dict, set[str]]:
     """The adopted selection and the fields the researcher excluded in it; neither proposals nor previews use those."""
     from .workspace_selection import selection_at
-    with store.engine.connect() as conn:
+    with store.read() as conn:
         selection = selection_at(conn, wid)
     return selection, {entry["field_id"] for entry in selection["entries"] if entry.get("exclusion_reason")}
 
@@ -526,7 +526,7 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
                    for condition in sorted(conditions)]
     # Persisted configuration is authoritative; only opaque channels/settings leave the PC.
     from .analysis_spec import analysis_spec_at
-    with store.engine.connect() as conn:
+    with store.read() as conn:
         specification = analysis_spec_at(conn, wid).get("spec") or {}
     channel_tokens = {link.channel_id: link.token for link in links}
     background_mode = specification.get("settings", {}).get("background")
@@ -821,7 +821,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
     @api.get("/v1/workspaces/{wid}/assistant-messages", response_model=AssistantMessages)
     def list_messages(wid: str, who: Owner):
         workspace(wid, who)
-        with store.engine.connect() as conn:
+        with store.read() as conn:
             rows = conn.execute(MESSAGE_ROWS.where(assistant_messages.c.workspace_id == wid)
                                 .order_by(assistant_messages.c.created, assistant_messages.c.id)).mappings().all()
         return AssistantMessages(messages=[message_view(row) for row in rows])

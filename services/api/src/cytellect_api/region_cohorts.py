@@ -92,7 +92,7 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, result
         excluded_ids = {entry["field_id"] for entry in adoption["entries"] if entry["exclusion_reason"] and entry["field_id"]} if adoption else set()
         # An image that never became a field (rejected or interrupted upload) is technical missing data: the saved
         # selection keeps its row and the n breakdown counts it, and it never blocks a comparison (#284 decision 2).
-        with store.engine.connect() as conn:
+        with store.read() as conn:
             design = saved_experiment(conn, wid)
         try:
             reasons = {entry["field_id"]: entry["exclusion_reason"] for entry in (adoption or {}).get("entries", [])
