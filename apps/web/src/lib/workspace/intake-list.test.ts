@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
 import {intakePath} from "./dropped-files";
-import {additions, breakdown, createIntakeList, listedFields, matchingFields, type Inspection} from "./intake-list";
+import {additions, breakdown, createIntakeList, joinable, listedFields, matchingFields, type Inspection} from "./intake-list";
 
 /** Synthetic bytes: the names decide the grouping and the mocked judgement decides the role (W4 is tested on its own). */
 /** The same name and byte stand for the same file: the same content, size and last-modified time. */
@@ -48,16 +48,16 @@ describe("intake list before adding (#284 W5)", () => {
     // Two condition folders hold the same file names; the researcher chooses the files of one folder, then the other's.
     const list = createIntakeList({inspect: async value => judge(value), known: () => new Map(), storage: null});
     list.add([file("field01-C01.tif", 1), file("field01-C02.tif", 3)]);
-    list.add([file("field01-C01.tif", 5), file("field01-C02.tif", 7), file("field02-C01.tif", 9)]);
+    list.add([file("field01-C01.tif", 5), file("field01-C02.tif", 7), file("field02-C01.tif", 9), file("field02-C02.tif", 11)]);
     await settled(list);
     const items = list.getSnapshot().items, fields = listedFields(items);
     // What the list counts is what registration makes: three fields, each with its own pair.
-    expect(breakdown(items)).toBe("受け取り：5 · 画像：5（3 視野）");
+    expect(breakdown(items)).toBe("受け取り：6 · 画像：6（3 視野）");
     expect(fields.map(field => [field.name, field.channels, field.repeated, field.items.map(item => item.selection)])).toEqual([
-      ["field01", ["c01", "c02"], false, [1, 1]], ["field02", ["c01"], false, [2]], ["field01", ["c01", "c02"], true, [2, 2]]]);
+      ["field01", ["c01", "c02"], false, [1, 1]], ["field02", ["c01", "c02"], false, [2, 2]], ["field01", ["c01", "c02"], true, [2, 2]]]);
     expect(new Set(fields.map(field => field.key)).size).toBe(3);
     expect(additions(items).map(value => [value.repeated, value.items.map(item => `${item.selection}:${item.name}`)])).toEqual([
-      [false, ["1:field01-C01.tif", "1:field01-C02.tif", "2:field02-C01.tif"]], [true, ["2:field01-C01.tif", "2:field01-C02.tif"]]]);
+      [false, ["1:field01-C01.tif", "1:field01-C02.tif", "2:field02-C01.tif", "2:field02-C02.tif"]], [true, ["2:field01-C01.tif", "2:field01-C02.tif"]]]);
   });
   it("a field goes to one run and group: a stain chosen without a cell joins its field's cell, and two cells make two fields", async () => {
     const control = {run_id: "r1", group_id: "c", sample: null}, treated = {run_id: "r1", group_id: "t", sample: null};
@@ -99,7 +99,7 @@ describe("intake list before adding (#284 W5)", () => {
   });
   it("shows two files of different content for one channel of a field as a conflict of that field only", async () => {
     const list = createIntakeList({inspect: async value => judge(value), known: () => new Map(), storage: null});
-    list.add([file("BBBC007-a9-C01.tif", 1), file("BBBC007-a9-C02.tif", 3), file("BBBC007-a9_c01.tif", 5), file("BBBC007-f9620-C01.tif", 7)]);
+    list.add([file("BBBC007-a9-C01.tif", 1), file("BBBC007-a9-C02.tif", 3), file("BBBC007-a9_c01.tif", 5), file("BBBC007-f9620-C01.tif", 7), file("BBBC007-f9620-C02.tif", 9)]);
     await settled(list);
     const fields = listedFields(list.getSnapshot().items), a9 = fields.find(field => field.name === "BBBC007-a9")!;
     expect(a9.conflicts.map(value => [value.channel, value.items.map(item => item.name)])).toEqual([["c01", ["BBBC007-a9-C01.tif", "BBBC007-a9_c01.tif"]]]);
@@ -342,5 +342,157 @@ describe("intake list before adding (#284 W5)", () => {
     expect(reopened.getSnapshot().items.map(item => item.state)).toEqual(["再選択", "追加待ち"]);
     reopened.clear();
     expect(storage.values.size).toBe(0);
+  });
+});
+
+describe("the fields the researcher shows in the list (cloud unit F8)", () => {
+  const create = (storage: ReturnType<typeof memoryStorage> | null = null) => createIntakeList({inspect: async value => judge(value), known: () => new Map(), storage});
+  const listed = (list: ReturnType<typeof create>) => listedFields(list.getSnapshot().items).map(field => [field.name, field.colours.join(" · ")]);
+  /** The files of a row, as the row's mark and 「分ける」 name them. */
+  const ids = (list: ReturnType<typeof create>, ...names: string[]) => list.getSnapshot().items.filter(item => names.includes(item.name)).map(item => item.id);
+  const unknown = ["A01_KRAS.tif", "A01_LC3.tif", "A02_KRAS.tif", "A02_LC3.tif"];
+
+  it("rows joined once join all files named alike, also those chosen later, and 「元に戻す」 takes it back", async () => {
+    const list = create();
+    list.add(unknown.map((name, index) => file(name, index * 2 + 1)));
+    await settled(list);
+    expect(breakdown(list.getSnapshot().items)).toBe("受け取り：4 · 画像：4（4 視野）");
+    list.getSnapshot().items.shown!.join(ids(list, "A01_KRAS.tif", "A01_LC3.tif"));
+    expect(breakdown(list.getSnapshot().items)).toBe("受け取り：4 · 画像：4（2 視野）");
+    expect(listed(list)).toEqual([["A01", "KRAS · LC3"], ["A02", "KRAS · LC3"]]);
+    list.add([file("A03_KRAS.tif", 21), file("A03_LC3.tif", 23)]);
+    await settled(list);
+    expect(listed(list)).toHaveLength(3);
+    // Registration receives the fields and channels that the list shows.
+    const [addition] = additions(list.getSnapshot().items);
+    expect(addition.items.map(item => {const place = addition.places.get(item.id)!;return `${place.key}: ${place.token}`;})).toEqual(["A01: kras", "A01: lc3", "A02: kras", "A02: lc3", "A03: kras", "A03: lc3"]);
+    list.getSnapshot().items.shown!.undo();
+    expect(listed(list)).toHaveLength(6);
+    expect(list.getSnapshot().items.shown!.decisions).toEqual([]);
+  });
+  it("a row taken apart takes the rows made in the same way with it", async () => {
+    const list = create();
+    list.add(["B1_C1.tif", "B1_C2.tif", "B4_C1.tif", "B4_C2.tif"].map((name, index) => file(name, index * 2 + 1)));
+    await settled(list);
+    expect(listed(list)).toEqual([["B1", "c1 · c2"], ["B4", "c1 · c2"]]);
+    list.getSnapshot().items.shown!.split(ids(list, "B1_C1.tif", "B1_C2.tif"));
+    expect(listed(list).map(([name]) => name)).toEqual(["B1_C1", "B1_C2", "B4_C1", "B4_C2"]);
+    list.getSnapshot().items.shown!.undo();
+    expect(listed(list)).toHaveLength(2);
+  });
+  it("stains chosen one folder at a time under the same names become one field when they are joined", async () => {
+    const list = create();
+    list.add([file("img1.tif", 1), file("img2.tif", 3)]);
+    list.add([file("img1.tif", 5), file("img2.tif", 7)]);
+    await settled(list);
+    expect(listedFields(list.getSnapshot().items).map(field => [field.name, field.repeated])).toEqual([["img1", false], ["img2", false], ["img1", true], ["img2", true]]);
+    list.getSnapshot().items.shown!.join(ids(list, "img1.tif"));
+    expect(listedFields(list.getSnapshot().items).map(field => [field.name, field.colours, field.repeated, field.items.map(item => item.selection)])).toEqual([["img1", ["c1", "c2"], false, [1, 2]], ["img2", ["c1", "c2"], false, [1, 2]]]);
+    expect(additions(list.getSnapshot().items)).toHaveLength(1);
+  });
+  it("joins nothing across the cells of the experiment", async () => {
+    const control = {run_id: "r1", group_id: "c", sample: null}, treated = {run_id: "r1", group_id: "t", sample: null}, list = create();
+    list.add([file("A01_KRAS.tif", 1), file("A01_LC3.tif", 3), file("A02_KRAS.tif", 5)], control);
+    list.add([file("A02_LC3.tif", 7)], treated);
+    await settled(list);
+    list.getSnapshot().items.shown!.join(ids(list, "A01_KRAS.tif", "A01_LC3.tif"));
+    expect(listedFields(list.getSnapshot().items).map(field => [field.name, field.colours.join(), field.target?.group_id])).toEqual([["A01", "KRAS,LC3", "c"], ["A02", "KRAS", "c"], ["A02", "LC3", "t"]]);
+  });
+  it("keeps what was shown over a reload with the names, and forgets it with the last file", async () => {
+    const storage = memoryStorage(), before = create(storage);
+    before.open("w");
+    before.add(unknown.map((name, index) => file(name, index * 2 + 1)));
+    await settled(before);
+    before.getSnapshot().items.shown!.join(ids(before, "A01_KRAS.tif", "A01_LC3.tif"));
+    const list = create(storage);
+    list.open("w");
+    expect(list.getSnapshot().items.map(item => item.state)).toEqual(Array(4).fill("再選択"));
+    list.add(unknown.map((name, index) => file(name, index * 2 + 1)));
+    await settled(list);
+    expect(listed(list)).toEqual([["A01", "KRAS · LC3"], ["A02", "KRAS · LC3"]]);
+    // Added files leave the list; the rule goes on for the others.
+    list.clear(ids(list, "A01_KRAS.tif", "A01_LC3.tif"));
+    expect(listed(list)).toEqual([["A02", "KRAS · LC3"]]);
+    list.clear();
+    expect(storage.values.size).toBe(0);
+    list.add([file("A05_KRAS.tif", 31), file("A05_LC3.tif", 33)]);
+    await settled(list);
+    expect(listed(list)).toHaveLength(2);
+    // Another workspace, or a kept value that is no decision, starts from the names alone.
+    storage.setItem("cytellect.intake.fields.v1.other", JSON.stringify([{kind: "join"}, 3, {kind: "x", names: ["a"]}]));
+    list.open("other");
+    expect(list.getSnapshot().items.shown!.decisions).toEqual([]);
+  });
+  it("tells rows of the same file name apart by their folders", async () => {
+    const list = create(), chosen = (path: string, byte: number) => Object.defineProperty(file(path.split("/").at(-1)!, byte), "webkitRelativePath", {value: path});
+    list.add([chosen("day1/WT/01.tif", 1), chosen("day1/KO/01.tif", 3), chosen("day2/KO/01.tif", 5), chosen("day2/KO/02.tif", 7)]);
+    await settled(list);
+    expect(listedFields(list.getSnapshot().items).map(field => field.name).sort()).toEqual(["02", "WT/01", "day1/KO/01", "day2/KO/01"]);
+  });
+  it("puts only files together that hold one colour each: an RGB image with several is a field of its own", async () => {
+    // A small RGB header (photometric 2); what its pixels show is told by the test.
+    const rgb = (name: string, byte: number) => new File([Uint8Array.of(0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0, 6, 1, 3, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, byte)], name);
+    const list = createIntakeList({inspect: async value => judge(value), colours: async value => value.name.includes("GFP") ? 3 : value.name.includes("Cy5") ? Promise.reject(new Error("unreadable")) : 1, known: () => new Map(), storage: null});
+    list.add([rgb("A01_DAPI.tif", 1), rgb("A01_GFP.tif", 2), rgb("A01_Cy5.tif", 3), rgb("B1_c1.tif", 4), rgb("B1_c2.tif", 5)]);
+    await settled(list);
+    expect(list.getSnapshot().items.map(item => item.colours)).toEqual([1, 3, null, 1, 1]);
+    expect(listed(list)).toEqual([["A01", "DAPI · Cy5"], ["A01_GFP", "c1"], ["B1", "c1 · c2"]]);
+  });
+  it("by a letter and a number files are joined only when the whole set makes it plain, and a file that cannot be read changes nothing", async () => {
+    const list = createIntakeList({inspect: async value => value.name.startsWith("m2") ? {role: "image", shape: [value.name.includes("c1") ? 400 : 200, 400]} : judge(value), known: () => new Map(), storage: null});
+    list.add(["day1_c1.tif", "day1_c2.tif", "day2_c1.tif"].map((name, index) => file(name, index * 2 + 1)));
+    list.add([file("day2_c2-truncated.tif", 11)]);
+    await settled(list);
+    // One image of day2 is missing: c1 and c2 may as well be cages.
+    expect(listed(list).map(([name]) => name)).toEqual(["day1_c1", "day1_c2", "day2_c1"]);
+    const whole = create();
+    whole.add([file("day1_c1.tif", 1), file("day1_c2.tif", 3), file("day2_c1.tif", 5), file("day2_c2.tif", 7)]);
+    await settled(whole);
+    expect(listed(whole).map(([name]) => name)).toEqual(["day1", "day2"]);
+    // The same with an image that cannot be read, and once its row was taken out.
+    const broken = createIntakeList({inspect: async value => value.name === "day2_c2.tif" ? {role: "unreadable", code: "unsupported_or_invalid_region_image"} : judge(value), known: () => new Map(), storage: null});
+    broken.add(["day1_c1.tif", "day1_c2.tif", "day2_c1.tif", "day2_c2.tif"].map((name, index) => file(name, index * 2 + 1)));
+    await settled(broken);
+    expect(listed(broken)).toEqual([["day1", "c1 · c2"], ["day2", "c1"]]);
+    broken.clear(ids(broken, "day2_c2.tif"));
+    expect(listed(broken)).toEqual([["day1", "c1 · c2"], ["day2", "c1"]]);
+    // Taking a surplus image out of the list brings the others together; taking a good one out leaves them together.
+    const surplus = create();
+    surplus.add([...["day1_c1.tif", "day1_c2.tif", "day1_c3.tif", "day2_c1.tif", "day2_c2.tif"].map((name, index) => file(name, index * 2 + 1))]);
+    await settled(surplus);
+    expect(listed(surplus)).toHaveLength(5);
+    surplus.remove(ids(surplus, "day1_c3.tif")[0]);
+    expect(listed(surplus)).toEqual([["day1", "c1 · c2"], ["day2", "c1 · c2"]]);
+    surplus.remove(ids(surplus, "day2_c2.tif")[0]);
+    expect(listed(surplus)).toEqual([["day1", "c1 · c2"], ["day2", "c1"]]);
+    // Images of another size are not two colours of one field.
+    list.clear();
+    list.add([file("m1_c1.tif", 21), file("m1_c2.tif", 23), file("m2_c1.tif", 25), file("m2_c2.tif", 27)]);
+    await settled(list);
+    expect(listed(list)).toHaveLength(4);
+  });
+  it("offers rows to be joined only where there is something to join", async () => {
+    const offered = async (...names: string[]) => {
+      const list = create();
+      list.add(names.map((name, index) => file(name, index * 2 + 1)));
+      await settled(list);
+      const fields = listedFields(list.getSnapshot().items), open = joinable(fields);
+      return fields.filter(field => open.has(field.key)).map(field => field.name);
+    };
+    // Complete fields, also where one of them lacks a colour, and one file.
+    expect(await offered("A01_DAPI.tif", "A01_GFP.tif", "A02_DAPI.tif", "A02_GFP.tif", "A03_DAPI.tif", "A03_GFP.tif", "A04_DAPI.tif")).toEqual([]);
+    expect(await offered("A01_DAPI.tif")).toEqual([]);
+    // Images of one colour each, whatever their names say, and a file beside the field it may belong to.
+    expect(await offered("a.tif", "b.tif")).toEqual(["a", "b"]);
+    expect(await offered("r01c01f01p01rc1-ch1sk1.tif", "r01c01f01p01rc2-ch1sk1.tif")).toHaveLength(2);
+    expect(await offered("A01_DAPI.tif", "A01_GFP.tif", "x.tif")).toEqual(["A01", "x"]);
+  });
+  it("shows a merged picture in the row of its field, not as a channel", async () => {
+    const list = create();
+    list.add(["A01_DAPI.tif", "A01_GFP.tif", "A01_merge.tif"].map((name, index) => file(name, index * 2 + 1)));
+    await settled(list);
+    const [field, ...others] = listedFields(list.getSnapshot().items);
+    expect(others).toEqual([]);
+    expect([field.colours, field.composites.map(item => item.name), field.items.length]).toEqual([["DAPI", "GFP"], ["A01_merge.tif"], 3]);
   });
 });

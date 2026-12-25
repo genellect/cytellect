@@ -117,9 +117,10 @@ this change and remain excluded from application routes.
 
 **Import and grouping.** Read header, axes, dtype and dimensions; extract OME
 channel names, filenames and folder structure; build field candidates by
-removing a delimited channel token from the filename; detect duplicates
-(content hash), missing channels and contradictions. Explicit user corrections
-win and are recorded with the original evidence. Two candidates for the same
+comparing the names chosen together and taking out the part that says the
+colour ([how](web.md#research-workflow)); detect duplicates (content hash),
+missing channels and contradictions. Explicit user corrections win; a corrected
+stain is recorded with the original evidence. Two candidates for the same
 field/channel remain unresolved; file order never decides. `c1`/`c2` alone never
 establishes DAPI/GFP/NCL; colour or morphology never establishes a stain. Stain
 name and the role "nuclear detection" are stored separately. Date, group and

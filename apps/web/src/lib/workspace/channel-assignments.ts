@@ -34,6 +34,12 @@ export function channelCaption(token: string, channels: ChannelDefinition[]) {
   return stain && stain !== token ? `${token} · ${stain}` : token;
 }
 
+/** What a channel is called on the screen: its stain, or else the text of its file name (`label`). */
+export function stainName(channels: ReadonlyArray<{id: string; label?: string; stain?: string | null}>, id: string): string {
+  const channel = channels.find(value => value.id === id);
+  return channel?.stain || channel?.label || id;
+}
+
 /** A new field never inherits a different acquisition configuration's mapping. */
 export function effectiveChannelAssignments(saved:ChannelAssignments,fieldId:string):ChannelAssignment[]{
   const group=saved.groups?.find(value=>value.field_ids.includes(fieldId));

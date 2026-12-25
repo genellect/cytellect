@@ -170,7 +170,7 @@ export function assertWorkspaceConnection(host: string, origin: string) {
 }
 
 export function channelSpecification(channel: ChannelDefinition) {
-  return {channel_id: channel.token, label: channel.stain || channel.token, stain: channel.stain,
+  return {channel_id: channel.token, label: channel.stain || channel.label || channel.token, stain: channel.stain,
     identity_source: channel.evidence === "ome" ? "ome_metadata" : channel.evidence === "user" ? "user_entered" : channel.evidence === "filename" || channel.evidence === "folder" ? "filename" : "unresolved",
     acquisition_saturation_value: null, acquisition_saturation_confirmed: false};
 }
@@ -352,7 +352,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       presentChannels.forEach((channel, index) => {
         const added = field.files[channel.token];
         const file = added && files.get(added.path);
-        if (!file) throw new Error(`チャンネル ${channel.stain || channel.token} の画像がありません。`);
+        if (!file) throw new Error(`チャンネル ${channel.stain || channel.label || channel.token} の画像がありません。`);
         data.set(`ch${index}`, file);
       });
       const key = `${workspace}:${field.key}`;

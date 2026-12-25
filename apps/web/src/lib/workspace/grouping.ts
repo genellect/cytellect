@@ -1,16 +1,20 @@
 /**
  * Field/channel grouping for added files (workspace redesign U02).
  *
- * An unknown stain is not a problem to resolve: the channel keeps its token as
- * its name. The only decision a run can need is which channel detects nuclei.
+ * An unknown stain is not a problem to resolve: the channel keeps the text of its name. The only decision a run can
+ * need is which channel detects nuclei.
  *
- * Evidence comes only from OME channel names, file names and folder names.
- * File order never pairs files, `c1`/`c2`-style tokens never establish a stain,
- * and folders never become independent experimental units. Ambiguity is
- * reported as an issue instead of being resolved silently.
+ * Evidence comes only from OME channel names, file names and folder names. The names chosen together are compared with
+ * each other (name-reading.ts): the part that changes while the rest stays the same is the colour when it looks like
+ * one. File order never pairs files, `c1`/`c2`-style tokens never establish a stain, and folders never become
+ * independent experimental units. Where the names do not decide it every file is a field of its own.
  */
+import {stainOf, type ChannelRole} from "./channel-words";
+import {channelOf, readNames, splitPath, type Placement} from "./name-reading";
 
-export type ChannelRole = "nuclear" | "measure";
+export {stainOf, type ChannelRole} from "./channel-words";
+export type {Placement} from "./name-reading";
+
 export type Evidence = "ome" | "filename" | "folder" | "user" | "registered_source";
 
 export interface AddedFile {
@@ -24,10 +28,14 @@ export interface AddedFile {
   omeChannel?: string;
   /** Channel names of a multi-channel OME-TIFF, read by the import API. */
   omeChannels?: string[];
+  /** The field and the colour that the names chosen together gave this file. Without it the names are read here. */
+  place?: Placement;
 }
 
 export interface ChannelDefinition {
   token: string;
+  /** The channel's name as the file name writes it, when the token differs from it (`Cy3`, `アクチン`). */
+  label?: string;
   /** Actual stain name; null when the evidence does not establish it. */
   stain: string | null;
   role: ChannelRole | null;
@@ -55,53 +63,12 @@ export interface Grouping {
   issues: GroupingIssue[];
 }
 
-interface KnownStain { stain: string; role: ChannelRole }
-
-const STAINS: Record<string, KnownStain> = {
-  dapi: { stain: "DAPI", role: "nuclear" },
-  hoechst: { stain: "Hoechst", role: "nuclear" },
-  draq: { stain: "DRAQ", role: "nuclear" },
-  draq5: { stain: "DRAQ5", role: "nuclear" },
-  draq7: { stain: "DRAQ7", role: "nuclear" },
-  gfp: { stain: "GFP", role: "measure" },
-  egfp: { stain: "EGFP", role: "measure" },
-  ncl: { stain: "NCL", role: "measure" },
-  nucleolin: { stain: "NCL", role: "measure" },
-  fibrillarin: { stain: "Fibrillarin", role: "measure" },
-  ubf: { stain: "UBF", role: "measure" },
-  rfp: { stain: "RFP", role: "measure" },
-  mcherry: { stain: "mCherry", role: "measure" },
-};
-/** Index-only channel tokens: they identify a channel, never a stain. */
-const INDEX_TOKEN = /^(?:c|ch|channel|w)\d{1,2}$/i;
-/** An index glued to the end of a name, e.g. xy01c1 → xy01 + c1. */
-const GLUED_INDEX = /^(.*\d)(c|ch|w)(\d{1,2})$/i;
-/** Yokogawa CellVoyager names end in T(time)F(field)L(timeline)A(action)Z(plane)C(channel). The
- * action number differs between the channels of one field, so the field key keeps T, F, L and Z
- * and the channel number alone names the channel (it never establishes a stain). */
-const CELLVOYAGER = /^(T\d+F\d+L\d+)A\d+(Z\d+)(C\d+)$/i;
-/** A known stain, optionally followed by a dye or wavelength number (Hoechst33342, DAPI405). */
-const STAIN_TOKEN = new RegExp(`^(${Object.keys(STAINS).sort((a, b) => b.length - a.length).join("|")})(\\d{0,5})$`, "i");
 const WELL_TOKEN = /^[A-P]\d{1,2}$/;
 const DATE_TOKEN = /^(20\d{2})-?(\d{2})-?(\d{2})$/;
 const IMAGE_EXTENSION = /\.(?:ome\.tiff?|tiff?)$/i;
 
 export function isSupportedImage(path: string): boolean {
   return IMAGE_EXTENSION.test(path);
-}
-
-function splitPath(path: string): { folders: string[]; stem: string } {
-  const parts = path.replaceAll("\\", "/").split("/").filter(Boolean);
-  const name = parts.pop() ?? "";
-  return { folders: parts, stem: name.replace(/\.(?:ome\.tiff?|tiff?|bmp|png)$/i, "") };
-}
-
-/** Known stain for a token, keeping a dye/wavelength number in the name. */
-export function stainOf(token: string): KnownStain | null {
-  const match = STAIN_TOKEN.exec(token.trim());
-  if (!match) return null;
-  const known = STAINS[match[1].toLowerCase()];
-  return { stain: `${known.stain}${match[2]}`, role: known.role };
 }
 
 function describe(token: string, evidence: Evidence, name?: string): ChannelDefinition {
@@ -111,99 +78,57 @@ function describe(token: string, evidence: Evidence, name?: string): ChannelDefi
     : { token, stain: null, role: null, evidence };
 }
 
-interface ChannelMatch { token: string; keyTokens: string[]; evidence: Evidence; folderUsed: boolean }
-
-/**
- * One channel per file. A named stain wins over an index token; index tokens
- * are channel numbers and are removed from the field key. Several stains, or
- * several indices without a stain, are ambiguous and never guessed.
- */
-function matchChannel(tokens: string[], folders: string[]): ChannelMatch | null {
-  const stains = tokens.filter((token) => stainOf(token));
-  const indices = tokens.filter((token) => INDEX_TOKEN.test(token));
-  const rest = tokens.filter((token) => !stainOf(token) && !INDEX_TOKEN.test(token));
-  if (stains.length === 1) return { token: stains[0].toLowerCase(), keyTokens: rest, evidence: "filename", folderUsed: false };
-  if (stains.length > 1) return null;
-  if (indices.length === 1) return { token: indices[0].toLowerCase(), keyTokens: rest, evidence: "filename", folderUsed: false };
-  if (indices.length > 1) return null;
-  const last = tokens.at(-1);
-  const voyager = last ? CELLVOYAGER.exec(last) : null;
-  if (voyager) return { token: voyager[3].toLowerCase(), keyTokens: [...tokens.slice(0, -1), `${voyager[1]}${voyager[2]}`], evidence: "filename", folderUsed: false };
-  const glued = last ? GLUED_INDEX.exec(last) : null;
-  if (glued) {
-    return { token: `${glued[2]}${glued[3]}`.toLowerCase(), keyTokens: [...tokens.slice(0, -1), glued[1]], evidence: "filename", folderUsed: false };
-  }
-  const folder = folders.at(-1);
-  if (folder && (stainOf(folder) || INDEX_TOKEN.test(folder))) {
-    return { token: folder.toLowerCase(), keyTokens: tokens, evidence: "folder", folderUsed: true };
-  }
-  return null;
-}
-
 /** Group added files into fields and channels without inferring stains from indices. */
 export function groupFiles(files: AddedFile[], mode: "automatic" | "single" = "automatic"): Grouping {
   const issues: GroupingIssue[] = [];
   const fields = new Map<string, GroupedField>();
   const channels = new Map<string, ChannelDefinition>();
   const occupied = new Map<string, string[]>();
-  const place = (file: AddedFile, folders: string[], keyTokens: string[], token: string, definition: ChannelDefinition) => {
+  const place = (file: AddedFile, key: string, folder: string, keyTokens: string[], definition: ChannelDefinition) => {
+    const { token } = definition;
     if (!channels.has(token)) channels.set(token, definition);
-    const folder = folders.join("/");
-    const key = [folder, keyTokens.join("-")].filter(Boolean).join("/");
     const field = fields.get(key) ?? { key, files: {}, candidates: candidates(keyTokens, folder) };
     const slot = `${key}\u0000${token}`;
     occupied.set(slot, [...(occupied.get(slot) ?? []), file.path]);
     field.files[token] ??= file;
     fields.set(key, field);
   };
+  const unread = files.filter((file) => !file.place && !file.omeChannel && !file.omeChannels?.length);
+  const read = mode === "automatic" ? readNames(unread.map((file) => file.path)) : new Map<string, Placement>();
+  const pictures: Array<{ file: AddedFile; key: string }> = [];
   for (const file of files) {
     const { folders, stem } = splitPath(file.path);
-    const tokens = stem.split(/[-_ .]+/).filter(Boolean);
-    if (file.omeChannels?.length) {
+    if (file.omeChannels?.length || file.omeChannel) {
+      const tokens = stem.split(/[-_ .]+/).filter(Boolean), folder = folders.join("/"), key = [folder, tokens.join("-")].filter(Boolean).join("/");
       // A multi-channel container is one field; its channels come from the OME header.
-      file.omeChannels.forEach((name, index) => {
+      (file.omeChannels?.length ? file.omeChannels : [file.omeChannel!]).forEach((name, index) => {
         const token = name.trim() ? name.trim().toLowerCase() : `c${index + 1}`;
-        place(file, folders, tokens, token, describe(token, "ome", name));
+        place(file, key, folder, tokens, describe(token, "ome", name));
       });
       continue;
     }
-    if (file.omeChannel) {
-      const token = file.omeChannel.trim().toLowerCase();
-      place(file, folders, tokens, token, describe(token, "ome", file.omeChannel));
+    const own = file.place ?? read.get(file.path);
+    if (!own) {
+      place(file, [...folders, stem].join("/"), folders.join("/"), [stem], { token: "c1", stain: null, role: null, evidence: "user" });
       continue;
     }
-    // A range suffix is not a single channel. With all matching component
-    // files present, use those planes and report the range image separately.
-    // This never identifies a biological stain or decomposes RGB intensities.
-    const range = mode === "automatic" ? /^(.*?)[_ .-](c|ch|channel)(\d+)-(?:c|ch|channel)?(\d+)$/i.exec(stem) : null;
-    if (range && Number(range[4]) > Number(range[3]) && Number(range[4]) - Number(range[3]) < 16) {
-      const channelIds = Array.from({length:Number(range[4]) - Number(range[3]) + 1}, (_, index) => `${range[2].toLowerCase()}${Number(range[3]) + index}`);
-      const companions = files.filter(candidate => {
-        const part = splitPath(candidate.path);
-        return part.folders.join("/") === folders.join("/") && channelIds.some(id => part.stem.toLowerCase() === `${range[1]}_${id}`.toLowerCase() || part.stem.toLowerCase() === `${range[1]}-${id}`.toLowerCase());
-      });
-      if (channelIds.every(id => companions.some(candidate => splitPath(candidate.path).stem.toLowerCase().endsWith(`_${id}`) || splitPath(candidate.path).stem.toLowerCase().endsWith(`-${id}`)))) {
-        issues.push({kind:"channel_range_reference", path:file.path, channels:channelIds});
-        continue;
-      }
-      // Without individual planes, retain the image independently instead of
-      // turning c1-4 into a misleading c1 channel of another field.
-      place(file, folders, [stem], "image", {token:"image",stain:null,role:null,evidence:"user"});
-      continue;
-    }
-    const match = mode === "single" ? null : matchChannel(tokens, folders);
-    if (!match) {
-      // Preserve unnamed planes independently, without guessing biological pairing.
-      place(file, folders, [stem], "c1", {token: "c1", stain: null, role: null, evidence: "user"});
-      continue;
-    }
-    const keyFolders = match.folderUsed ? folders.slice(0, -1) : folders;
-    place(file, keyFolders, match.keyTokens, match.token, describe(match.token, match.evidence));
+    // A picture of several colours together is not a colour of its field: the separate pictures are used, and it is
+    // reported beside them. This never identifies a biological stain or decomposes RGB intensities.
+    if (own.composite) { pictures.push({ file, key: own.key }); continue; }
+    const { key, token, label, stain, role, evidence } = own, at = key.lastIndexOf("/"), name = key.slice(at + 1);
+    place(file, key, at < 0 ? "" : key.slice(0, at), evidence === "user" ? [name] : name.split("-"), { token, ...(label ? { label } : {}), stain, role, evidence });
   }
+  for (const { file, key } of pictures) {
+    const field = fields.get(key);
+    if (field) issues.push({ kind: "channel_range_reference", path: file.path, channels: Object.keys(field.files).sort() });
+    else place(file, key, "", [key], channelOf("image", "user"));
+  }
+  const doubled = new Set<string>();
   for (const [slot, paths] of occupied) {
     if (paths.length > 1) {
       const [field, token] = slot.split("\u0000");
       issues.push({ kind: "duplicate_channel", field, token, paths });
+      doubled.add(slot);
       // Two candidates for one slot stay unresolved; neither is used.
       delete fields.get(field)!.files[token];
     }
@@ -216,9 +141,7 @@ export function groupFiles(files: AddedFile[], mode: "automatic" | "single" = "a
   const tokens = [...channels.keys()].sort();
   for (const field of fields.values()) {
     for (const token of tokens) {
-      if (!field.files[token] && !issues.some((issue) => issue.kind === "duplicate_channel" && issue.field === field.key && issue.token === token)) {
-        issues.push({ kind: "missing_channel", field: field.key, token });
-      }
+      if (!field.files[token] && !doubled.has(`${field.key}\u0000${token}`)) issues.push({ kind: "missing_channel", field: field.key, token });
     }
   }
   return {
@@ -266,7 +189,7 @@ export function nameChannel(grouping: Grouping, token: string, stain: string): G
 }
 
 export function channelName(channel: ChannelDefinition): string {
-  return channel.stain ?? channel.token;
+  return channel.stain ?? channel.label ?? channel.token;
 }
 
 /** Restore the union: incomplete fields need not contain every channel. */

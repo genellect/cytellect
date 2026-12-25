@@ -679,56 +679,86 @@ async function labelThumbnail(tiff: Tiff, page: Page): Promise<string | null> {
   return thumbnail(tiff, {page, layout: page, rgb: false}, true);
 }
 
-/** Every n-th pixel, minimum to maximum, as registration's preview shows it. Display only: null when the pixels are in a form
- * this reader does not open (tiles, other compressions, packed bits) or are broken; the judgement stays. */
-async function thumbnail(tiff: Tiff, {page, layout, rgb}: Plane, label: boolean): Promise<string | null> {
+/** Calls `show` with the samples of every n-th pixel, at most 256 a side: its place, its colour (0 to 2 with `rgb`, else 0)
+ * and its value. Null when the pixels are in a form this reader does not open (tiles, other compressions, packed bits). */
+async function everyNth(tiff: Tiff, {page, layout, rgb}: Plane, show: (at: number, color: number, value: number) => void): Promise<{across: number; down: number} | null> {
   const {width, height, samples, compression, predictor, bits} = layout;
   if (![1, 5, ...DEFLATE].includes(compression) || ![1, 2].includes(predictor) || ![8, 16, 32].includes(bits)) return null;
   if (layout.tile[1] > 0 || layout.fillOrder !== 1 || layout.tags.has(42113)) return null; // The last names a value for missing strips.
-  try {
-    const {offsets, counts} = await tiff.pieces(page), contiguous = await tiff.inOnePiece(layout), {little} = tiff;
-    // A strip with an address but no bytes: what stands behind it is read in another way than here.
-    if (!contiguous && offsets.some((offset, index) => offset > 0 && counts[index] <= 0)) return null;
-    const step = Math.max(1, Math.ceil(Math.max(width, height) / THUMBNAIL_SIDE)), across = Math.ceil(width / step), down = Math.ceil(height / step);
-    const values = new Float64Array(across * down), mask = bits === 32 ? 0xffffffff : 2 ** bits - 1, bytes = bits / 8;
-    const together = layout.planar === 1 ? Math.max(samples, 1) : 1, line = width * together * bytes;
-    const rows = layout.rows, strips = Math.ceil(height / rows);
-    let open = new Uint8Array(0), opened = -1;
-    /** One row of a plane of samples; null when it is not in the file (the library fills it with zeros). */
-    const row = async (y: number, plane: number): Promise<DataView | null> => {
-      if (contiguous) return tiff.read(offsets[0] + (plane * height + y) * line, line, 1 << 20);
-      const index = plane * strips + Math.floor(y / rows), inside = y % rows * line;
-      if (!(offsets[index] > 0 && counts[index] > 0)) return null;
-      if (compression === 1) return tiff.read(offsets[index] + inside, line, 1 << 20);
-      if (opened !== index) {
-        const size = Math.min(rows, height - Math.floor(y / rows) * rows) * line;
-        open = await unpack(tiff, offsets[index], Math.min(counts[index], tiff.file.size - offsets[index]), compression, size);
-        if (open.length < size) refuse();
-        opened = index;
-      }
-      return new DataView(open.buffer, open.byteOffset + inside, line);
-    };
-    for (const plane of rgb && layout.planar !== 1 ? [0, 1, 2] : [0]) {
-      for (let y = 0; y < down; y++) {
-        const view = await row(y * step, plane);
-        if (!view) continue;
-        if (view.byteLength < line) return null;
-        const value = (at: number) => bits === 8 ? view.getUint8(at) : bits === 16 ? view.getUint16(at * 2, little) : view.getUint32(at * 4, little);
-        for (const color of rgb && layout.planar === 1 ? [0, 1, 2] : [0]) {
-          const show = (x: number, shown: number) => {const at = y * across + x;if (shown > values[at]) values[at] = shown;};
-          if (predictor === 1) for (let x = 0; x < across; x++) show(x, value(x * step * together + color));
-          else for (let x = 0, sum = 0; x < width; x++) {
-            sum = (sum + value(x * together + color) & mask) >>> 0;
-            if (x % step === 0) show(x / step, sum);
-          }
-        }
-        await pause();
-      }
+  const {offsets, counts} = await tiff.pieces(page), contiguous = await tiff.inOnePiece(layout), {little} = tiff;
+  // A strip with an address but no bytes: what stands behind it is read in another way than here.
+  if (!contiguous && offsets.some((offset, index) => offset > 0 && counts[index] <= 0)) return null;
+  const step = Math.max(1, Math.ceil(Math.max(width, height) / THUMBNAIL_SIDE)), across = Math.ceil(width / step), down = Math.ceil(height / step);
+  const mask = bits === 32 ? 0xffffffff : 2 ** bits - 1, bytes = bits / 8;
+  const together = layout.planar === 1 ? Math.max(samples, 1) : 1, line = width * together * bytes;
+  const rows = layout.rows, strips = Math.ceil(height / rows);
+  let open = new Uint8Array(0), opened = -1;
+  /** One row of a plane of samples; null when it is not in the file (the library fills it with zeros). */
+  const row = async (y: number, plane: number): Promise<DataView | null> => {
+    if (contiguous) return tiff.read(offsets[0] + (plane * height + y) * line, line, 1 << 20);
+    const index = plane * strips + Math.floor(y / rows), inside = y % rows * line;
+    if (!(offsets[index] > 0 && counts[index] > 0)) return null;
+    if (compression === 1) return tiff.read(offsets[index] + inside, line, 1 << 20);
+    if (opened !== index) {
+      const size = Math.min(rows, height - Math.floor(y / rows) * rows) * line;
+      open = await unpack(tiff, offsets[index], Math.min(counts[index], tiff.file.size - offsets[index]), compression, size);
+      if (open.length < size) refuse();
+      opened = index;
     }
+    return new DataView(open.buffer, open.byteOffset + inside, line);
+  };
+  for (const plane of rgb && layout.planar !== 1 ? [0, 1, 2] : [0]) {
+    for (let y = 0; y < down; y++) {
+      const view = await row(y * step, plane);
+      if (!view) continue;
+      if (view.byteLength < line) return null;
+      const value = (at: number) => bits === 8 ? view.getUint8(at) : bits === 16 ? view.getUint16(at * 2, little) : view.getUint32(at * 4, little);
+      for (const color of rgb && layout.planar === 1 ? [0, 1, 2] : [0]) {
+        if (predictor === 1) for (let x = 0; x < across; x++) show(y * across + x, plane + color, value(x * step * together + color));
+        else for (let x = 0, sum = 0; x < width; x++) {
+          sum = (sum + value(x * together + color) & mask) >>> 0;
+          if (x % step === 0) show(y * across + x / step, plane + color, sum);
+        }
+      }
+      await pause();
+    }
+  }
+  return {across, down};
+}
+
+/** Every n-th pixel, minimum to maximum, as registration's preview shows it. Display only: null when the pixels are not
+ * opened here or are broken; the judgement stays. */
+async function thumbnail(tiff: Tiff, plane: Plane, label: boolean): Promise<string | null> {
+  try {
+    const values = new Float64Array(THUMBNAIL_SIDE * THUMBNAIL_SIDE);
+    const drawn = await everyNth(tiff, plane, (at, _, value) => {if (value > values[at]) values[at] = value;});
+    if (!drawn) return null;
+    const {across, down} = drawn, shown = values.subarray(0, across * down);
     let low = Infinity, high = -Infinity;
-    for (const value of values) {if (value < low) low = value;if (value > high) high = value;}
+    for (const value of shown) {if (value < low) low = value;if (value > high) high = value;}
     const shade = (value: number) => label ? value > 0 ? 255 : 0 : Math.trunc((value - low) / Math.max(high - low, 1) * 255);
-    return await png(across, down, Uint8Array.from(values, shade));
+    return await png(across, down, Uint8Array.from(shown, shade));
+  } catch {return null;}
+}
+
+/** How many colours an RGB image shows. 1: all of its colour has one hue, as when a channel is saved in its display colour,
+ * whatever is grey or white in it (a scale bar); else 3. Null when its pixels are not opened here. */
+export async function rgbColours(file: Blob): Promise<number | null> {
+  try {
+    const tiff = await Tiff.open(file), page = await tiff.page(0);
+    if (!page || page.type !== "uint8" || page.samples < 3) return null;
+    const pixels = new Uint8Array(THUMBNAIL_SIDE * THUMBNAIL_SIDE * 3);
+    const drawn = await everyNth(tiff, {page, layout: page, rgb: true}, (at, color, value) => {pixels[at * 3 + color] = value;});
+    if (!drawn) return null;
+    // Without its grey part each pixel points into the direction of its hue. Drawn marks take a few percent at most.
+    const hues: number[][] = [], sum = [0, 0, 0], length = (hue: readonly number[]) => Math.hypot(...hue);
+    for (let at = 0; at < drawn.across * drawn.down * 3; at += 3) {
+      const pixel = [...pixels.subarray(at, at + 3)], grey = Math.min(...pixel), hue = pixel.map(value => value - grey);
+      if (Math.max(...hue) > 12) {hues.push(hue);hue.forEach((value, color) => {sum[color] += value;});}
+    }
+    let all = 0, near = 0;
+    for (const hue of hues) {const own = length(hue);all += own;if (hue.reduce((dot, value, color) => dot + value * sum[color], 0) > 0.9 * own * length(sum)) near += own;}
+    return near < 0.97 * all ? 3 : 1;
   } catch {return null;}
 }
 

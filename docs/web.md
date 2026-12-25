@@ -167,6 +167,35 @@ that run and group, also in 実験. Notes on registered fields (a stain one fiel
 apart (チャンネルの構成の違い) and not counted. Choosing and judging go on while images register or an analysis runs;
 追加 waits for them. Development builds log the counts a choice delivered (no names or paths).
 
+Which of the chosen files are the colours of one field is read from their names together (`name-reading.ts`, requirement
+U02). Names written alike are laid over each other, and the part that changes while the rest stays the same is the
+colour when it reads as one: a dye, a filter, a fluorescent protein or a kind of light, a number after a channel's marker
+(`ch01`, `c1`, `w2`), or a word that stands in a dye's place (`A01_DAPI`, `A01_EdU`). Parts that change together count as
+one (`w1` and its GUID, a folder of each stain and its number). Conditions, wells, positions, planes and times never join
+files, nor does a number alone (`WT_1`, `WT_2`): where the names do not decide it, each file is a field of its own.
+
+Two conditions come from the files themselves. Only files that hold one colour each are put together. An OME-TIFF is a
+field of its own, and so is an RGB image whose pixels show several colours; one that shows a single hue is a channel
+saved in its display colour, as many microscopes export it (`rgbColours`, read in the browser; the header of an RGB file
+does not tell). And `C1` or `w1` may be a control or a well as well as a channel: by a letter and a number files are
+joined only when the others of the set make it plain, with the same rest of the name, the same partners in every field,
+one colour in each file and one width and height in each field. The name of a file that cannot be read, of a copy or of a
+file taken out of the list still completes its field here, so one broken file does not take the others apart; a colour
+that only such a file had asks nothing of the others, so a set is whole again once a surplus file is taken out. A count
+that its own name makes plain (`ch1`, `z1c1`, `A01_s1_w1`) needs none of this.
+
+A picture of several colours together (`merge`, `c1-2`) stands in the row of its field (「合成画像 · 対象外：…」) and is not
+registered. A channel without a known stain is called by the text of its file name (Cy3, EdU); a filter's name says
+nothing about what was stained. A folder that says the colour is not suggested as a run or a group.
+
+What the names leave open the researcher shows once, in the list. They mark the rows that are the colours of one field
+and press 「1 つの視野にまとめる」, which stands in the row marked last. The part in which these names differ is then the
+colour for every file of the list whose name is written alike, also for files chosen later; where the names give no such
+part, only the marked files are joined. 「分ける」 in the row of a field takes it apart, with the fields made in the same
+way, and 「元に戻す」 beside the count takes back the last of these. Only a row that another one can go with has a mark, and
+files of two cells are never joined. What was shown is kept for this tab beside the names and goes with the last file of
+the list. Registration receives the fields and channels as the list shows them; files added later never change them.
+
 The field list is ordered by group (the control first), run and name, comparing the numbers in names as numbers;
 fields without a run and group follow by name ([#317](https://github.com/genellect/cytellect/issues/317) B10). The order
 in which files were chosen or registered does not decide it.

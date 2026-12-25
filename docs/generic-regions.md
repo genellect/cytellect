@@ -248,6 +248,12 @@ snapshots as a label only: it is part of the retry identity, but never a path,
 field identity or experimental metadata, and nothing is inferred from it. Uploads
 without a name keep their historical fingerprint, and older fields have none.
 
+The workspace sends each channel's `label`: its stain when the file name gives a
+known one, else the text of the name that says the channel (`Cy3`), whose
+`channel_id` is that text in the characters an ID may have. One channel keeps the
+label it was first registered under in the workspace, however later files write
+it: the statistics require one label for a channel of all fields.
+
 The generic upload route retains authentication, ownership, expiry, Origin/CSRF,
 body/time and concurrency limits before parsing. Its workspace count/byte quota
 check occurs in the registration transaction, after the retry lookup. This lets a

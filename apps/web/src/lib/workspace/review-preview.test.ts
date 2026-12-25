@@ -3,6 +3,7 @@ const calls = vi.hoisted(() => ({request: vi.fn(), post: vi.fn(), preview: vi.fn
 vi.mock("../api", () => ({API: "http://localhost:8000", CLOUD_MODE: false, request: calls.request, post: calls.post,
   fetchBlob: vi.fn(), fetchPrivateResponse: calls.preview, errorCodeMessage: (value: string) => value,
   ApiError: class extends Error {constructor(public code: string, public status: number) {super(code);}}}));
+import {stainName} from "./channel-assignments";
 import {loadReviewPreview, releaseReviewPreview} from "./review-preview";
 
 const nuclear = {id: "region-2d", version: "1.7.0", source: "stardist_nuclear", defining_channel_id: "c4", region_set_id: "nuclei", label: "Nuclei"};
@@ -70,6 +71,13 @@ describe("stage-one read-only review loader", () => {
       channels: [{channel_id: "dapi", label: "dapi", stain: "DAPI", identity_source: "filename"}]}}];
     const data = await loadReviewPreview("latest");
     expect(data.fields[0].channels[0]).toMatchObject({id: "dapi", stain: "DAPI", stainSource: "filename"});
+  });
+  it("a channel without a stain keeps the text of its file name once its role is saved, and a stain taken away is not shown again", async () => {
+    fixtures["/v1/workspaces/latest/region-fields"] = [{...registered, image_info: {...registered.image_info,
+      channels: [{channel_id: "h2ax-1x2y3z", label: "\u03b3H2AX", stain: null, identity_source: "filename"}, {channel_id: "dapi", label: "DAPI", stain: "DAPI", identity_source: "filename"}]}}];
+    fixtures["/v1/workspaces/latest/channel-assignments"] = {version: 2, assignments: [{channel_id: "h2ax-1x2y3z", stain: null, role: "measure"}, {channel_id: "dapi", stain: null, role: "measure"}]};
+    const {channels} = (await loadReviewPreview("latest")).fields[0];
+    expect(channels.map(channel => stainName(channels, channel.id))).toEqual(["\u03b3H2AX", "dapi"]);
   });
   it("retains the field with explicit failures and applies only persisted channel assignments", async () => {
     fixtures["/v1/workspaces/latest/channel-assignments"] = {version: 2, assignments: [{channel_id: "c4", stain: "GFP", role: "measure"}]};

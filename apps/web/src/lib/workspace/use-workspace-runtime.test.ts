@@ -4,6 +4,8 @@ import {createWorkspaceRuntime, defaultRuntimeSettings, IntakeInterrupted, runti
 import type {AssistantMessage, createApiAdapter, ImportedField, IntakeRecord, Recipe, SavedResult, SelectionEntry, ValidatedProposal} from "./api-adapter";
 import type {ReviewData, ReviewTarget} from "./review-preview";
 import type {ChannelDefinition} from "./grouping";
+import {channelSpecification} from "./api-adapter";
+import {joinDecision,readNames} from "./name-reading";
 const nuclear:ChannelDefinition={token:"c4",stain:"DAPI",role:"nuclear",evidence:"user"};
 function result(id:string,field="f1"):SavedResult{return {revision:id,field,rows:[],masks:{regions:[{id:17,points:[[1,1],[3,1],[3,3]]}],metadata:{mask_revision_id:id}},exclusions:[]};}
 function fixture(withResult=true,initialSpecification:import("./use-workspace-runtime").RuntimeSpecification={version:0,spec:null}){
@@ -449,7 +451,7 @@ describe("functional workspace runtime",()=>{
   it("names a rejected file, keeps its row with the reason, never resends it and never asks for an exclusion",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");const ledger=withLedger(adapter);
     adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{if(field.key.endsWith("-labels"))throw new ApiError("region_image_bit_depth_unsupported",422);return ledger.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
-    const files=["a_c1.tif","a_c4.tif","b_c4.tif","a-labels.tif","b-labels.tif"].map((name,index)=>new File([new Uint8Array([index])],name));
+    const files=["a_ch1.tif","a_ch4.tif","b_ch4.tif","a-labels.tif","b-labels.tif"].map((name,index)=>new File([new Uint8Array([index])],name));
     const outcome=await runtime.importFiles(files);
     expect(outcome.registered.map(item=>item.fieldId).sort()).toEqual(["f-a","f-b"]);
     expect(outcome.rejected.map(item=>[item.names,item.code]).sort()).toEqual([[["a-labels.tif"],"region_image_bit_depth_unsupported"],[["b-labels.tif"],"region_image_bit_depth_unsupported"]]);
@@ -457,7 +459,7 @@ describe("functional workspace runtime",()=>{
     const keys=()=>adapter.upload.mock.calls.map(call=>call[1].key.split("/").at(-1));
     expect(keys().sort()).toEqual(["a","a-labels","b","b-labels"]);
     // Issues name the researcher's own files, not the private batch folder.
-    expect(runtime.getSnapshot().importIssues).toContainEqual({kind:"missing_channel",field:"b",token:"c1"});
+    expect(runtime.getSnapshot().importIssues).toContainEqual({kind:"missing_channel",field:"b",token:"ch1"});
     expect(JSON.stringify(runtime.getSnapshot().importIssues)).not.toContain("import-");
     const rows=runtime.getSnapshot().intakeRows;
     expect(rows.map(row=>row.names[0]).sort()).toEqual(["a-labels.tif","b-labels.tif"]);
@@ -656,6 +658,36 @@ describe("functional workspace runtime",()=>{
     expect((await runtime.importFiles([])).empty).toBe("nothing");
     const text=await runtime.importFiles([new File(["notes"],"readme.txt")]);
     expect(text).toMatchObject({empty:"no_images",skipped:[{name:"readme.txt"}]});
+  });
+  it("registers the fields and channels the list shows, and a later addition leaves them as they are (cloud unit F8)",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");const ledger=withLedger(adapter);
+    /** Accepts an upload as the API does: the field has the channels that were sent. */
+    adapter.upload.mockImplementation(async(_workspace,field,channels,_files,entry)=>{const saved=ledger.accept(entry!,`f-${field.key.split("/").at(-1)}`);
+      saved.image_info.channels=(channels as ChannelDefinition[]).map(channel=>{const {channel_id,label,stain}=channelSpecification(channel);return {channel_id,label,stain};});return saved;});
+    const image=(name:string,byte:number)=>new File([new Uint8Array([byte])],name),names=["A01_KRAS.tif","A01_LC3.tif","A02_KRAS.tif","A02_LC3.tif"],files=names.map((name,index)=>image(name,60+index));
+    // The researcher joined A01's two rows: the names alone would have made four fields.
+    const places=readNames(names,[joinDecision(names,names.slice(0,2))]);
+    const outcome=await runtime.importFiles(files,"automatic",null,new Map(files.map(file=>[file,places.get(file.name)!])));
+    expect(outcome.registered.map(item=>item.names)).toEqual([["A01_KRAS.tif","A01_LC3.tif"],["A02_KRAS.tif","A02_LC3.tif"]]);
+    const sent=()=>adapter.upload.mock.calls.map(call=>[call[1].key.split("/").at(-1),...(call[2] as ChannelDefinition[]).map(channel=>{const spec=channelSpecification(channel);return `${spec.channel_id}: ${spec.label}`;})]);
+    expect(sent()).toEqual([["A01","kras: KRAS","lc3: LC3"],["A02","kras: KRAS","lc3: LC3"]]);
+    // Read together with A03's names the earlier ones could be read in another way: only A03 is sent, and its channel is
+    // called as in the fields registered before, however its file writes it.
+    await runtime.importFiles([image("A03_DAPI.tif",70),image("A03_Kras.tif",71)]);
+    expect(sent().slice(2)).toEqual([["A03","dapi: DAPI","kras: KRAS"]]);
+    // Notes on what a field lacks use the names of the files.
+    expect(runtime.getSnapshot().importIssues).toContainEqual({kind:"missing_channel",field:"A03",token:"LC3"});
+  });
+  it("the files of a saved row stay one field when they are sent again, also when only the researcher knew it",async()=>{
+    const {runtime,adapter}=fixture();await runtime.load("w");const ledger=withLedger(adapter);
+    let broken=true;adapter.upload.mockImplementation(async(_workspace,field,_channels,_files,entry)=>{if(broken)throw new ApiError("unsupported_or_invalid_region_image",422);return ledger.accept(entry!,`f-${field.key.split("/").at(-1)}`);});
+    const files=(byte:number)=>["A01_KRAS.tif","A01_LC3.tif"].map((name,index)=>new File([new Uint8Array([byte+index])],name)),first=files(80),places=readNames(first.map(file=>file.name),[joinDecision(first.map(file=>file.name),first.map(file=>file.name))]);
+    const refused=await runtime.importFiles(first,"automatic",null,new Map(first.map(file=>[file,places.get(file.name)!])));
+    broken=false;const replaced=await runtime.replaceImport(refused.rejected[0].entry!,files(90));
+    expect(replaced.registered.map(item=>item.names)).toEqual([["A01_KRAS.tif","A01_LC3.tif"]]);
+    // Other files that make two fields are still refused for one row.
+    broken=true;const again=await runtime.importFiles([new File([new Uint8Array([95])],"B01_x.tif")]);broken=false;
+    await expect(runtime.replaceImport(again.rejected[0].entry!,[new File([new Uint8Array([96])],"left.tif"),new File([new Uint8Array([97])],"right.tif")])).rejects.toThrow("1 視野");
   });
   it("refuses a field above the size limit without sending it, and sends the other fields",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");const ledger=withLedger(adapter);

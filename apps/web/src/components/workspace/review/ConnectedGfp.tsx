@@ -15,7 +15,7 @@ export type WorkspaceGfpFilter = {
 export interface ConnectedGfpProps {
   adapter:ApiAdapter;workspace:string;
   fields:Array<{fieldId:string;label:string;revisionId:string}>;
-  channels:Array<{id:string;stain:string|null}>;disabled?:boolean;
+  channels:Array<{id:string;label?:string;stain:string|null}>;disabled?:boolean;
   unit?:"nucleus"|"cell_roi";
   onClassified:(result:GfpGateResult, filter:WorkspaceGfpFilter)=>void;
 }
@@ -59,7 +59,7 @@ export function ConnectedGfp({adapter,workspace,fields,channels,disabled=false,o
   return <section aria-label={unit==="cell_roi"?"細胞ROI内GFPによる分類":"核内GFPによる分類"} style={{display:"grid",gap:12}}>
     <strong>{unit==="cell_roi"?"細胞ROI内GFP":"核内GFP"}</strong>
     <label>チャンネル<select aria-label="GFPチャンネル" value={channel} onChange={event=>setChannel(event.target.value)} disabled={disabled||busy}>
-      <option value="">選択</option>{channels.map(item=><option key={item.id} value={item.id}>{item.id}{item.stain?` · ${item.stain}`:""}</option>)}</select></label>
+      <option value="">選択</option>{channels.map(item=><option key={item.id} value={item.id}>{item.stain?`${item.id} · ${item.stain}`:item.label||item.id}</option>)}</select></label>
     <label>判定方法<select value={method} onChange={event=>setMethod(event.target.value as typeof method)} disabled={disabled||busy}>
       <option value="manual">しきい値を指定</option>{unit==="nucleus"&&<option value="negative_control">陰性対照の99パーセンタイル</option>}<option value="batch_otsu">撮影日ごとのOtsu（探索的）</option></select></label>
     {method==="manual"&&<label>平均輝度のしきい値<input type="number" step="any" value={threshold} onChange={event=>setThreshold(event.target.value)} disabled={disabled||busy}/></label>}

@@ -13,7 +13,7 @@ import {GATE_STATUS_LABELS,GATE_STATUS_ORDER,gateExploratory,gateHistogram,gateM
  * `decision`: the decision the image is coloured by; its values and thresholds are shown for judging the threshold,
  * with the selected nucleus's own value (MV-04). Production offers the negative control first (M22). */
 export function ConnectedChannelGate({adapter,workspace,fields,channels,disabled=false,recorded=false,initialChannel="",decision,selected,onClassified}:{
-  adapter:ApiAdapter;workspace:string;fields:GateField[];channels:Array<{id:string;stain:string|null}>;disabled?:boolean;recorded?:boolean;
+  adapter:ApiAdapter;workspace:string;fields:GateField[];channels:Array<{id:string;label?:string;stain:string|null}>;disabled?:boolean;recorded?:boolean;
   initialChannel?:string;decision?:{result:ChannelGateResult;filter:ChannelGateFilter}|null;selected?:{fieldId:string;regionId:number}|null;
   onClassified:(result:ChannelGateResult,filter:ChannelGateFilter)=>void|Promise<void>;
 }){
@@ -48,7 +48,7 @@ export function ConnectedChannelGate({adapter,workspace,fields,channels,disabled
   }
   return <section aria-label="チャンネルによる核の分類" style={{display:"grid",gap:12}}>
     <label>判定するチャンネル<select value={channel} onChange={event=>setChannel(event.target.value)} disabled={disabled||busy}>
-      <option value="">選択</option>{channels.map(item=><option key={item.id} value={item.id}>{item.stain||item.id} · {item.id}</option>)}</select></label>
+      <option value="">選択</option>{channels.map(item=><option key={item.id} value={item.id}>{item.stain?`${item.stain} · ${item.id}`:item.label||item.id}</option>)}</select></label>
     <label>判定方法<select value={method} onChange={event=>setMethod(event.target.value as typeof method)} disabled={disabled||busy}>
       <option value="negative_control">撮影日ごとの陰性対照</option><option value="batch_otsu">撮影日ごとのOtsu（探索的）</option><option value="manual">しきい値を指定（探索的）</option></select></label>
     {gateExploratory(method)&&<small>陰性対照によらないしきい値での分類は探索的です。陽性率の比較は記述統計のみで、検定はしません。</small>}

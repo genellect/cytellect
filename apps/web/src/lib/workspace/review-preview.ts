@@ -110,7 +110,8 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
       const link=links.entries.find(value=>value.field_id===input.id);
       const channels = input.image_info.channels.map(channel => {
         const assignment = assigned.get(channel.channel_id);
-        return {id: channel.channel_id, label: assignment ? assignment.stain || channel.channel_id : channel.label,
+        // Without a stain a channel is called by the text of its file name; a stain that was taken away is not named again.
+        return {id: channel.channel_id, label: assignment ? assignment.stain || (channel.stain ? channel.channel_id : channel.label) : channel.label,
           stain: assignment ? assignment.stain : channel.stain, role: assignment?.role ?? null,
           stainSource: assignment ? "assignment" as const : channel.identity_source};
       });

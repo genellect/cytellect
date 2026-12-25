@@ -37,6 +37,14 @@ describe("run and group suggestions for unassigned fields (#284 W6)", () => {
     // A folder name the design cannot hold as a label is not shortened into a suggestion.
     expect(suggestAssignments(null, [{id: "y", label: "y", paths: ["Rep1/" + "長".repeat(30) + "/y.tif"]}])).toEqual([]);
   });
+  it("a folder that says the colour is neither a run nor a group", () => {
+    const suggest = (...paths: string[]) => suggestAssignments(null, [{id: "f", label: "f", paths}]).map(({runLabel, groupLabel}) => [runLabel, groupLabel]);
+    expect(suggest("Rep1/対照/DAPI/01.tif", "Rep1/対照/GFP/01.tif")).toEqual([["Rep1", "対照"]]);
+    expect(suggest("DAPI/Rep1/対照/01.tif", "GFP/Rep1/対照/01.tif")).toEqual([["Rep1", "対照"]]);
+    // Only the plate is left: without a design there is no run for it.
+    expect(suggest("plate/20585-Hoechst/A01_w1.tif", "plate/20585-ERSyto/A01_w2.tif")).toEqual([]);
+    expect(suggest("Rep1/対照/01.tif", "Rep1/対照/GFP/01.tif")).toEqual([["Rep1", "対照"]]);
+  });
   it("names the design's only, still empty run after the folders instead of adding another", () => {
     const {design} = applySuggestions(addRun(emptyDesign("pair"), {label: "2026-11-26"}), suggestAssignments(null, ds6a), "未処理");
     expect(design.runs?.map(run => run.label)).toEqual(["Rep1"]);

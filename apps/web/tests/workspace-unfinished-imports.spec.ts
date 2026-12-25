@@ -1,4 +1,6 @@
 import {aiReadFixture} from "./ai-read-fixture";
+import {mkdir,writeFile} from "node:fs/promises";
+import path from "node:path";
 import {expect,test,type BrowserContext,type Page,type Request} from "@playwright/test";
 import type {ImportedField,WorkspaceSelection} from "../src/lib/workspace/api-adapter";
 import type {ExperimentDesign} from "../src/lib/workspace/experiment-design";
@@ -173,6 +175,72 @@ test("files chosen and not yet added are named again after a reload as 「再選
   await row.getByRole("button",{name:"選択",exact:true}).click();
   await page.getByTestId("intake-replace-input").setInputFiles(tiff("A01_c1.tif","ok-1"));
   await expect(list.getByRole("status").first()).toHaveText("受け取り：1 · 画像：1（1 視野） · 再選択：1");
+  expect(state.unexpected).toEqual([]);
+  expect(state.pageErrors).toEqual([]);
+});
+
+for(const width of [1440,390])test(`the researcher shows one field's files once: all others follow, also after a reload and on registration (cloud unit F8, ${width})`,async({page,context})=>{
+  await page.setViewportSize({width,height:width<600?844:1000});
+  const state=await serve(page,context,{existing:true});
+  const loaded=()=>page.waitForResponse(response=>new URL(response.url()).pathname.endsWith("/analysis-spec"));
+  /** Each field that registration sends: its name and its channels. */
+  const sent:string[]=[];
+  page.on("request",request=>{if(request.method()!=="POST"||!request.url().endsWith("/region-fields"))return;const body=request.postDataBuffer()!.toString();
+    sent.push(`${/"display_name":"([^"]*)"/.exec(body)?.[1]}: ${[...body.matchAll(/"channel_id":"([^"]*)"/g)].map(match=>match[1]).join(" ")}`);});
+  let ready=loaded();
+  await page.goto("/workspace?id=w");
+  await ready;
+  await page.waitForLoadState("networkidle");
+  // Names of a public screen (idr0069): rc1 to rc3 are the colours, which nothing in the names says. Real files, whose
+  // time stays the same: by it a file chosen again after a reload is recognised.
+  const folder=test.info().outputPath("images");
+  await mkdir(folder,{recursive:true});
+  const images=(...fields:number[])=>fields.flatMap(field=>[1,2,3].map(colour=>path.join(folder,`r01c01f0${field}p01rc${colour}-ch1sk1fk1fl1.tiff`)));
+  for(const [index,file] of images(1,2,3).entries())await writeFile(file,`image-${index}`);
+  await page.getByTestId("file-input").setInputFiles(images(1,2));
+  const list=page.getByRole("region",{name:"取り込みの一覧"}),line=list.getByRole("status").first(),join=list.getByRole("button",{name:"1 つの視野にまとめる",exact:true}),undo=list.getByRole("button",{name:"元に戻す",exact:true});
+  await expect(line).toHaveText("受け取り：6 · 画像：6（6 視野）");
+  await expect(undo).toHaveCount(0);
+  const mark=(colour:number)=>list.getByRole("checkbox",{name:`r01c01f01p01rc${colour}-sk1fk1fl1`});
+  // With the keyboard: the action stands behind the row marked last, and the focus goes on in the field that was made.
+  await mark(1).focus();await page.keyboard.press("Space");
+  await expect(join).toHaveCount(0);
+  await mark(2).focus();await page.keyboard.press("Space");
+  await mark(3).focus();await page.keyboard.press("Space");
+  await page.keyboard.press("Tab");
+  await expect(join).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(line).toHaveText("受け取り：6 · 画像：6（2 視野）");
+  const row=(field:number)=>list.getByRole("row").filter({hasText:`r01c01f0${field}p01-ch1sk1fk1fl1`});
+  await expect(row(1)).toContainText("rc1 · rc2 · rc3");
+  await expect(row(1).getByText("r01c01f01p01-ch1sk1fk1fl1",{exact:true})).toBeFocused();
+  // Complete fields have nothing to join.
+  await expect(list.getByRole("checkbox")).toHaveCount(0);
+  // Chosen again after a reload, with one more field: what was shown still holds.
+  ready=loaded();
+  await page.reload();
+  await ready;
+  await page.waitForLoadState("networkidle");
+  await expect(line).toHaveText("受け取り：0 · 画像：0（0 視野） · 再選択：6");
+  await page.getByTestId("file-input").setInputFiles(images(1,2,3));
+  await expect(line).toHaveText("受け取り：9 · 画像：9（3 視野）");
+  // The other direction, with the mouse, and back.
+  await list.getByRole("button",{name:"r01c01f02p01-ch1sk1fk1fl1 を分ける",exact:true}).click();
+  await expect(line).toHaveText("受け取り：9 · 画像：9（9 視野）");
+  await undo.click();
+  await expect(line).toHaveText("受け取り：9 · 画像：9（3 視野）");
+  await undo.click();
+  await expect(line).toHaveText("受け取り：9 · 画像：9（9 視野）");
+  await expect(undo).toHaveCount(0);
+  for(const colour of [1,2,3])await mark(colour).check();
+  await join.click();
+  await expect(line).toHaveText("受け取り：9 · 画像：9（3 視野）");
+  expect(await list.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(0);
+  await list.getByRole("button",{name:"追加",exact:true}).click();
+  await expect(page.getByRole("status").filter({hasText:"登録：3 視野"})).toBeVisible();
+  expect(sent.sort()).toEqual([1,2,3].map(field=>`r01c01f0${field}p01-ch1sk1fk1fl1: rc1 rc2 rc3`));
+  // Nothing of it is kept once the files were added.
+  expect(await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith("cytellect.intake.")))).toEqual([]);
   expect(state.unexpected).toEqual([]);
   expect(state.pageErrors).toEqual([]);
 });
