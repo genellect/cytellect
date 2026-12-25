@@ -2,7 +2,6 @@
 import hashlib
 import json
 import threading
-import time
 from pathlib import Path
 from typing import get_args
 
@@ -148,27 +147,36 @@ def test_an_import_without_fields_can_be_forgotten(lab):
     assert client.get("/v1/workspaces").json()[0]["bytes"] == 0
 
 
-def test_an_import_can_be_forgotten_while_another_window_still_sends_it(lab, monkeypatch):
+@pytest.mark.parametrize("place", ["before its next byte", "before it takes its place", "while it takes its place"])
+def test_an_import_can_be_forgotten_while_another_window_still_sends_it(lab, monkeypatch, place):
+    """The other window is held at a place of its request until the import is gone."""
     client, store, wid = lab
-    monkeypatch.setattr(module, "WRITTEN_AT_ONCE", 1000)
-    for turn in range(8):
-        iid = announce(client, wid, [(f"day/{number}.tif", bytes(20_000)) for number in range(4)], f"{CLIENT_ID[:-2]}{turn:02}").json()["id"]
-        answers, begun = list[int](), threading.Event()
+    iid = announce(client, wid, [("day/1.tif", bytes(3000)), ("day/2.tif", bytes(3000))]).json()["id"]
+    assert [send(client, wid, iid, number, bytes(1000 + 2000 * (number == 0))).status_code for number in (0, 1)] == [200, 200]
+    held, gone, answers = threading.Event(), threading.Event(), []
 
-        def sends(iid=iid, answers=answers, begun=begun):
-            for number in range(4):
-                begun.set()
-                answers.append(send(client, wid, iid, number, (bytes(1000) for _ in range(20))).status_code)
+    def hold():
+        held.set()
+        assert gone.wait(60)
 
-        window = threading.Thread(target=sends)
-        window.start()
-        begun.wait(20)
-        time.sleep(turn * 0.004)
+    def rest():
+        if place == "before its next byte":
+            hold()
+        yield bytes(2000)
+
+    for name, where in (("arrived", "before it takes its place"), ("moved", "while it takes its place")):
+        if place == where:
+            monkeypatch.setattr(module, name, lambda *more, whole=getattr(module, name): (hold(), whole(*more))[1])
+    window = threading.Thread(target=lambda: answers.append(send(client, wid, iid, 1, rest(), offset=1000)))
+    window.start()
+    try:
+        assert held.wait(60)
         assert client.delete(f"/v1/workspaces/{wid}/imports/{iid}", headers=HEADERS).json() == {"deleted": True}
+    finally:
+        gone.set()
         window.join(60)
-        assert len(answers) == 4 and {*answers} <= {200, 404} and 404 in answers
-        assert not list((store.root / "workspaces" / wid / "imports").iterdir())
-    assert client.get("/v1/workspaces").json()[0]["bytes"] == 0
+    assert [(answer.status_code, answer.json()) for answer in answers] == [(404, {"detail": "import_not_found"})]
+    assert not list((store.root / "workspaces" / wid / "imports").iterdir()) and client.get("/v1/workspaces").json()[0]["bytes"] == 0
 
 
 def test_only_a_number_that_was_announced_is_a_file(lab):
