@@ -10640,6 +10640,21 @@
             "title": "Code",
             "description": "Registration's reason code for a label or unreadable file; null for an image"
           },
+          "found": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found",
+            "description": "The file's own numbers a refusal is about: width and height, z and t, channels, pages or images"
+          },
           "sha256": {
             "type": "string",
             "title": "Sha256"
@@ -10714,6 +10729,7 @@
           "kind",
           "role",
           "code",
+          "found",
           "sha256",
           "bytes",
           "shape",

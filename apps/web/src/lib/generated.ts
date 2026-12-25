@@ -3826,6 +3826,13 @@ export interface components {
              * @description Registration's reason code for a label or unreadable file; null for an image
              */
             code: string | null;
+            /**
+             * Found
+             * @description The file's own numbers a refusal is about: width and height, z and t, channels, pages or images
+             */
+            found: {
+                [key: string]: number;
+            } | null;
             /** Sha256 */
             sha256: string;
             /** Bytes */

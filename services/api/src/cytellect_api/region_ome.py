@@ -15,7 +15,7 @@ from sqlalchemy import func, select, update
 
 from .acquisition import file_calibration, ome_record, register_acquisition_routes
 from .db import fields, uid, workspaces
-from .region_inputs import GENERIC_OME_CODE, RegionReadError
+from .region_inputs import GENERIC_OME_CODE, RegionReadError, refusal
 
 
 def read_region_ome(path):
@@ -26,18 +26,12 @@ def read_region_ome(path):
         root = ElementTree.fromstring(xml)
         images = [node for node in root if node.tag.rsplit("}", 1)[-1] == "Image"]
         pixels = [node for image in images for node in image if node.tag.rsplit("}", 1)[-1] == "Pixels"]
-        if len(images) != 1 or len(pixels) != 1:
-            raise ValueError("single_series_required")
-        count = int(pixels[0].attrib["SizeC"])
-        if not 1 <= count <= 4:
-            raise ValueError("one_to_four_channels_required")
-        channels = [node for node in pixels[0] if node.tag.rsplit("}", 1)[-1] == "Channel"]
-        if len(channels) != count:
-            raise ValueError("ome_channel_count_mismatch")
+        channels = [node for node in (pixels[0] if pixels else ()) if node.tag.rsplit("}", 1)[-1] == "Channel"]
         names = [node.attrib.get("Name", "").strip() or None for node in channels]
-    # The existing decoder verifies Z/T, dimensions, datatype, external UUIDs,
-    # IFD coverage and byte ranges before allocating/decoding image planes.
-    stack = read_tiff(path, channel_indices=list(range(count)) if count > 1 else None, max_channels=4)
+        count = len(channels)
+    # The existing decoder verifies the one image, Z/T, dimensions, datatype, external UUIDs, that every channel is
+    # described, IFD coverage and byte ranges before allocating/decoding image planes.
+    stack = read_tiff(path, channel_indices=list(range(count)) if 1 < count <= 4 else None, max_channels=4)
     if count == 1:
         stack = stack[None, ...]
     return stack, names
@@ -98,8 +92,8 @@ def read_region_ome_channels(path):
     try:
         stack, names = read_region_ome(path)
         RegionFieldInput.model_validate({"version": "1.1.0", "channels": ome_channels(names)})
-    except Exception:
-        raise RegionReadError(GENERIC_OME_CODE) from None
+    except Exception as exc:
+        raise refusal(exc, GENERIC_OME_CODE) from None
     return stack, names
 
 
