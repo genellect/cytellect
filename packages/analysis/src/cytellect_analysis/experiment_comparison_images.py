@@ -1,5 +1,5 @@
-"""How the images of a comparison 3.0.0 were taken: which groups can be compared by what the files record, and what the
-figure says about the others. Definitions: docs/methods.md, "Group comparison 3.0.0".
+"""How the images of a comparison 3.0.0 were taken: whether values can be compared by what the files record, and what the
+figure says about it. Definitions: docs/methods.md, "Group comparison 3.0.0".
 
 Nothing is normalised or left out here: brightness.py says which settings are left after a brightness was made comparable, and
 only these arrive here. What no file records is not known, and is said where only some groups have a record.
@@ -10,26 +10,29 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from fractions import Fraction
 from itertools import combinations
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .experiment_comparison import Compared, Unit
 
 # A way in which images can differ: the value that each image has there. An image without a record is absent.
 Way = Mapping[str, Any]
-# Two groups can be compared when at least half of their images were taken alike.
+# What is said of two groups in a respect: a code, and the experiments in which it holds.
+Said = tuple[str, tuple[str, ...]]
+# Two groups that were not taken alike can still be compared when at least half of their images were.
 ALIKE = Fraction(1, 2)
-# The respects in which groups can be mostly different and then have no P value, in the order in which one is named.
+# The respects that matter, in the order in which one is named: groups that differ mostly in one of them are not compared.
 STORAGE, SETTINGS, PIXELS = "storage_differs", "settings_differ", "pixel_sizes_differ"
+MATTERS = (STORAGE, SETTINGS, PIXELS)
+# These are only said. Other days are often those of other experiments, which the values already are.
 DAYS, UNKNOWN = "days_differ", "not_recorded"
 
 
-def shares(way: Way, experiments: Iterable[Collection[str]]) -> dict[Any, Fraction]:
-    """What part of a group was taken in each way. Every experiment counts alike, whatever its number of images; the
-    fractions are exact, so half is half for any number of images in any order."""
-    known = [own for images in experiments if (own := [way[fid] for fid in images if fid in way])]
-    found: dict[Any, Fraction] = defaultdict(Fraction)
-    for own in known:
-        for value, count in Counter(own).items():
-            found[value] += Fraction(count, len(own) * len(known))
-    return found
+def shares(images: Iterable[str], way: Way) -> dict[Any, Fraction]:
+    """What part of some images was taken in each way; empty where nothing is recorded. The fractions are exact, so half is
+    half for any number of images in any order."""
+    known = Counter(way[fid] for fid in images if fid in way)
+    return {value: Fraction(count, known.total()) for value, count in known.items()}
 
 
 def common(first: Mapping[Any, Fraction], second: Mapping[Any, Fraction]) -> Fraction:
@@ -38,130 +41,145 @@ def common(first: Mapping[Any, Fraction], second: Mapping[Any, Fraction]) -> Fra
 
 
 class Taken:
-    """How much of any two groups was taken alike: in each experiment that holds both, or over all their experiments."""
+    """What the files record about the images behind the values."""
 
-    def __init__(self, values: Mapping[str, Sequence[tuple[str, str | None, Collection[str]]]], ways: Mapping[str, Sequence[Way]], storage: Way | None = None,
+    def __init__(self, images: Mapping[tuple[str, str], Collection[str]] | None = None, ways: Mapping[str, Sequence[Way]] | None = None,
                  recorded: Mapping[str, Collection[str]] | None = None):
-        """``values``: for every value of a group its name, its experiment, where this can hold other groups, and its images.
-        ``ways``: what differs between images, by the respect. ``storage``: the kind of number in which an image is stored.
-        ``recorded``: the images whose file records anything in a respect."""
-        self.recorded = recorded or {}
-        self.values, self.storage = values, storage if storage is not None and len(set(storage.values())) > 1 else {}
-        self.ways = {code: [way for way in own if len(set(way.values())) > 1] for code, own in ways.items()}
-        self.experiments = {group: {block: images for _, block, images in own if block is not None} for group, own in values.items()}
-        self._shares: dict[tuple[str, int, str, str | None], dict[Any, Fraction]] = {}
-        self._alike: dict[tuple[str, frozenset[str], bool], dict[str, Fraction]] = {}
+        """``images``: those of every value, by its group and its name. ``ways``: for every respect the ways in which images can
+        differ. ``recorded``: the images whose file records anything in a respect."""
+        self.images, self.recorded = images or {}, recorded or {}
+        # A way in which no two images differ says nothing.
+        self.ways = {code: [way for way in own if len(set(way.values())) > 1] for code, own in (ways or {}).items()}
+        self._shares: dict[tuple[str, str, str], list[dict[Any, Fraction]]] = {}
+        self._mixtures: dict[tuple[str, str], tuple[int, ...]] = {}
+        self._numbers: dict[frozenset[Any], int] = {frozenset(): 0}
 
-    def _share(self, code: str, index: int, group: str, block: str | None) -> dict[Any, Fraction]:
-        key = code, index, group, block
+    def _of(self, code: str, unit: Unit) -> list[dict[Any, Fraction]]:
+        """What part of the images of a value was taken in each way, for all ways of a respect."""
+        key = code, unit.group, unit.unit
         if key not in self._shares:
-            self._shares[key] = shares(self.ways[code][index], [images for *_, images in self.values[group]] if block is None else [self.experiments[group][block]])
+            self._shares[key] = [shares(self.images[unit.group, unit.unit], way) for way in self.ways.get(code, ())]
         return self._shares[key]
 
-    def alike(self, code: str, a: str, b: str, within: bool) -> dict[str, Fraction]:
-        """The part taken alike, in the respect in which it is smallest: by experiment, or under the name "" for all of them.
-        Groups that no experiment holds together are not compared directly within experiments: nothing is said of them."""
-        key = code, frozenset((a, b)), within
-        if key not in self._alike:
-            shared = sorted(self.experiments[a].keys() & self.experiments[b].keys()) if within else []
-            if not (self.storage if code == STORAGE else self.ways.get(code)):
-                self._alike[key] = {}
-            elif code == STORAGE:
-                # The numbers of an 8-bit and a 16-bit file mean different things: one mean cannot hold both.
-                images = ([own[block] for own in (self.experiments[a], self.experiments[b]) for block in shared] if within
-                          else [own for group in (a, b) for *_, own in self.values[group]])
-                kinds = {self.storage[fid] for own in images for fid in own if fid in self.storage}
-                self._alike[key] = {"": Fraction(len(kinds) < 2)}
-            else:
-                self._alike[key] = {
-                    block or "": min(common(self._share(code, index, a, block), self._share(code, index, b, block)) for index in range(len(self.ways[code])))
-                    for block in (shared if within else [None])}
-        return self._alike[key]
+    def _over(self, code: str, units: Iterable[Unit]) -> list[dict[Any, Fraction]]:
+        """The same for several values. Every one counts alike, whatever its number of images."""
+        found = []
+        for own in zip(*(self._of(code, unit) for unit in units), strict=True):
+            known, whole = [part for part in own if part], defaultdict[Any, Fraction](Fraction)
+            for part in known:
+                for value, share in part.items():
+                    whole[value] += share / len(known)
+            found.append(dict(whole))
+        return found
 
-    def apart(self, code: str, a: str, b: str, within: bool) -> bool:
-        """Whether two groups were mostly taken differently: less than half alike in every experiment that holds both, or
-        over all their experiments."""
-        found = self.alike(code, a, b, within)
-        return bool(found) and max(found.values()) < ALIKE
+    def kinds(self, units: Collection[Unit], respects: Iterable[str] = MATTERS) -> list[set[Any]]:
+        """In each way in which images can differ, what occurs among the images of these values. Nothing that matters differs
+        where none of these sets has two members."""
+        return [{value for part in own for value in part} for code in respects if self.ways.get(code)
+                for own in zip(*(self._of(code, unit) for unit in units), strict=True)]
 
-    def unlike_most(self, code: str, groups: Iterable[str]) -> list[tuple[str, str]]:
-        """The values of these groups, by group and name, that hold an image taken in another way than most. Every value counts
-        alike; of two ways that are as usual as each other the first one stands for most."""
-        own = [(group, name, images) for group in groups for name, _, images in self.values[group]]
-        odd = set()
-        for way in self.ways.get(code, []):
-            usual = shares(way, [images for *_, images in own])
-            most = max(sorted(usual, key=repr), key=usual.__getitem__, default=None)
-            odd |= {(group, name) for group, name, images in own if any(way.get(fid, most) != most for fid in images)}
-        return sorted(odd)
+    def same(self, units: Collection[Unit], respects: Iterable[str] = MATTERS) -> bool:
+        return all(len(own) < 2 for own in self.kinds(units, respects))
 
-    def verdict(self, a: str, b: str, within: bool) -> str | None:
-        """Why two groups cannot be compared, or None."""
-        return next((code for code in (STORAGE, SETTINGS, PIXELS) if self.apart(code, a, b, within)), None)
+    def mixture(self, unit: Unit) -> tuple[int, ...]:
+        """How the images of one value were taken, as a number for every way that matters: the same number for values that were
+        taken exactly alike, also with the same mixture, and 0 where nothing is recorded, which agrees with all."""
+        key = unit.group, unit.unit
+        if key not in self._mixtures:
+            self._mixtures[key] = tuple(self._numbers.setdefault(frozenset(part.items()), len(self._numbers)) for code in MATTERS for part in self._of(code, unit))
+        return self._mixtures[key]
+
+    def alike(self, code: str, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> dict[str, Fraction]:
+        """The part of two groups that was taken alike, in the way in which it is smallest: for each experiment (``within``:
+        every one holds both groups), or under the name "" for all their values. Empty where no two images differ."""
+        if not self.ways.get(code) or not first or not second:
+            return {}
+        partner = {unit.block: unit for unit in second}
+        sides = {str(unit.block): (self._of(code, unit), self._of(code, partner[unit.block])) for unit in first} if within else {
+            "": (self._over(code, first), self._over(code, second))}
+        return {name: min(map(common, *side)) for name, side in sides.items()}
+
+    def why_not(self, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> str | None:
+        """The respect in which two groups were mostly taken differently: less than half alike in every experiment that is
+        compared, or over all their values. None where there is none."""
+        found = ((code, self.alike(code, first, second, within)) for code in (SETTINGS, PIXELS))
+        return next((code for code, parts in found if parts and max(parts.values()) < ALIKE), None)
+
+    def unlike_most(self, code: str, units: Collection[Unit]) -> list[Unit]:
+        """Those of these values that hold an image taken in another way than most. Every value counts alike; of two ways that
+        are as usual as each other the first one stands for most."""
+        usual = [max(sorted(whole, key=repr), key=whole.__getitem__, default=None) for whole in self._over(code, units)]
+        return [unit for unit in units if any(part.keys() - {most} for part, most in zip(self._of(code, unit), usual, strict=True))]
 
 
-def _others(groups: Sequence[str], alike: Callable[[str, str], bool], reference: str | None) -> dict[str, list[str]]:
-    """The groups beside the largest set in which every two are alike (the set with the ``reference``, where there is one),
-    each with those of that set that it differs from, the reference first."""
-    near: dict[str, set[str]] = {group: {group} for group in groups}
-    for a, b in combinations(groups, 2):
-        if alike(a, b):
-            near[a].add(b)
-            near[b].add(a)
+def _largest(near: Mapping[str, set[str]], reference: str | None) -> set[str]:
+    """The largest set of groups in which every two are near each other; that of the reference, where there is one."""
     best: set[str] = set()
-    for start in [reference] if reference is not None and reference in near else groups:
+    for start in [reference] if reference is not None and reference in near else near:
         own = {start}
-        for group in groups:
+        for group in near:
             if own <= near[group]:
                 own.add(group)
         best = max(best, own, key=len)
-    return {group: sorted((other for other in groups if other in best and other not in near[group]), key=lambda other: other != reference)
-            for group in groups if group not in best}
+    return best
 
 
-def differences(taken: Taken, groups: Sequence[str], joined: Collection[str], reference: str | None,
-                refused: Collection[tuple[str, str, str]]) -> list[dict[str, Any]]:
+def differences(taken: Taken, of: Mapping[str, Sequence[Unit]], compared: Callable[[str, str], Compared], wanted: Sequence[tuple[str, str]],
+                reference: str | None) -> list[dict[str, Any]]:
     """What the figure says about how its groups were taken, the weightiest first: a ``code``, the groups concerned
-    (``conditions``), those they differ from (``others``) and the experiments or animals in which they do (``units``).
-    ``values``: where a part of the settings differs, the values that it concerns, by group and name. In an experiment these are
-    those of both groups; of animals that hold one group each, those that were taken in another way than most. They are drawn
-    hollow and can be left out.
+    (``conditions``), those they differ from (``others``) and the experiments in which they do (``units``). It holds for each
+    of these groups against each of the others, over the values that the two are compared on (``compared``). ``values``: where
+    a part of the settings differs, the values that it concerns, by group and name: in an experiment those of both groups; of
+    independent ones those that were taken in another way than most. They are drawn hollow and can be left out.
 
-    ``joined``: the groups that stand beside each other within experiments. ``refused``: pairs that were not compared, with
-    the reason."""
-    found: list[dict[str, Any]] = []
+    ``of``: the values of every group in the figure. Said is how the groups differ from the largest set in which every two were
+    taken alike (that of the ``reference``, where there is one); every ``wanted`` difference; and two further groups that were
+    mostly taken differently, unless one of them is said to be already."""
+    groups, found = list(of), list[dict[str, Any]]()
 
-    def alike(code: str, a: str, b: str) -> dict[str, Fraction]:
-        return taken.alike(code, a, b, a in joined and b in joined)
+    def relation(code: str, a: str, b: str) -> Said | None:
+        """None where the two were taken alike, over the values that they are compared on."""
+        own = compared(a, b)
+        first, second = own.both(a, b)
+        parts = taken.alike(code, first, second, own.within)
+        most = max(parts.values(), default=1)
+        if {STORAGE: own.why == STORAGE, DAYS: most == 0}.get(code, most < ALIKE):
+            return code, ()
+        if code in (STORAGE, DAYS):
+            return None
+        if not own.within:
+            return None if taken.same([*first, *second], [code]) else (code + "_in_part", ())
+        apart = tuple(sorted(name for name, part in parts.items() if part < 1))
+        return (code + ("_in_units" if code == SETTINGS else "_in_part"), apart) if apart else None
 
-    def say(code: str, odd: Mapping[str, list[str]], blocks: Callable[[str, str], Iterable[str]] = lambda group, other: ()) -> None:
-        for others in dict.fromkeys(tuple(own) for own in odd.values()):
-            own = [group for group, differs in odd.items() if tuple(differs) == others]
-            units = sorted({block for group in own for other in others for block in blocks(group, other)})
-            item: dict[str, Any] = {"code": code, "conditions": own, "others": list(others), "units": units}
-            if code == SETTINGS + "_in_units":
-                item["values"] = sorted([group, name] for group in (*own, *others) for name, block, _ in taken.values[group] if block in units)
-            elif code == SETTINGS + "_in_part":
-                item["values"] = [list(value) for value in taken.unlike_most(SETTINGS, (*own, *others))]
+    for code in (*MATTERS, DAYS):
+        if not taken.ways.get(code):
+            continue
+        told = {frozenset(pair): said for pair in combinations(groups, 2) if (said := relation(code, *pair)) is not None}
+        usual = _largest({group: {other for other in groups if frozenset((group, other)) not in told} for group in groups}, reference)
+        pairs = [*((group, other) for group in groups if group not in usual for other in groups if other in usual), *wanted]
+        named = {group for pair in pairs if told.get(frozenset(pair)) == (code, ()) for group in pair}
+        pairs += [(b, a) for a, b in combinations(groups, 2) if told.get(frozenset((a, b))) == (code, ()) and not named & {a, b}]
+        against: dict[tuple[Said, str], list[str]] = defaultdict(list)
+        for a, b in pairs:
+            if (said := told.pop(frozenset((a, b)), None)) is not None:
+                against[said, a].append(b)
+        # Groups that differ in the same way from the same others share a sentence.
+        items: dict[tuple[Said, tuple[str, ...]], list[str]] = defaultdict(list)
+        for (said, group), others in against.items():
+            items[said, tuple(sorted(others, key=lambda other: (other != reference, groups.index(other))))].append(group)
+        for ((name, units), whom), own in sorted(items.items(), key=lambda item: item[0][0][0] != code):
+            item: dict[str, Any] = {"code": name, "conditions": sorted(own, key=groups.index), "others": list(whom), "units": list(units)}
+            concerned = [unit for group in (*own, *whom) for unit in of[group]]
+            if name == SETTINGS + "_in_units":
+                item["values"] = sorted([unit.group, unit.unit] for unit in concerned if unit.block in units)
+            elif name == SETTINGS + "_in_part":
+                item["values"] = sorted([unit.group, unit.unit] for unit in taken.unlike_most(SETTINGS, concerned))
                 item["units"] = sorted({name for _, name in item["values"]})
             found.append(item)
-
-    for code in (STORAGE, SETTINGS, PIXELS):
-        if not (taken.storage if code == STORAGE else taken.ways.get(code)):
-            continue
-        never = {frozenset((a, b)) for a, b, why in refused if why == code}
-        odd = _others(groups, lambda a, b: frozenset((a, b)) not in never and not taken.apart(code, a, b, a in joined and b in joined), reference)
-        say(code, odd)
-        if code != STORAGE:
-            partly = _others([group for group in groups if group not in odd], lambda a, b: all(share == 1 for share in alike(code, a, b).values()), reference)
-            say(code + ("_in_units" if code == SETTINGS else "_in_part"), {group: others for group, others in partly.items() if group in joined},
-                lambda group, other: (block for block, share in alike(code, group, other).items() if block and share < 1))
-            say(code + "_in_part", {group: others for group, others in partly.items() if group not in joined})
-    if taken.ways.get(DAYS):
-        say(DAYS, _others(groups, lambda a, b: not alike(DAYS, a, b) or max(alike(DAYS, a, b).values()) > 0, reference))
     for code, images in taken.recorded.items():
         # Groups without any record beside groups that have one: whether they were taken alike cannot be read.
-        known = [group for group in groups if any(fid in images for *_, own in taken.values[group] for fid in own)]
+        known = [group for group in groups if any(fid in images for unit in of[group] for fid in taken.images[group, unit.unit])]
         if known and (unknown := [group for group in groups if group not in known]):
             found.append({"code": UNKNOWN, "conditions": unknown, "others": known, "units": [], "of": code})
     return found

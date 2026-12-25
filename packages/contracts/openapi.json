@@ -8847,7 +8847,7 @@
           "percent_change"
         ],
         "title": "ComparedChange",
-        "description": "What changes from group b to group a, whether or not it is tested: the means that the figure shows."
+        "description": "What changes from group b to group a, whether or not it is tested: the means of both over the values that are compared.\nThe figure can show others: a group can have further experiments, which another difference compares or none."
       },
       "ComparedDesign": {
         "properties": {
@@ -9242,7 +9242,7 @@
           "code"
         ],
         "title": "ComparisonNote",
-        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than\nthe control, or than most other groups, and no p value compares them with these. ``settings_differ_in_units`` (within the\n``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a part differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false).\n``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and\nnegative ones, and ``limit_from`` says where their limit is from. ``exported_pictures``: so many ``fields`` are pictures\nmade for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another\nexposure than the others; what the brightness does about it is in ``BrightnessDecision``."
+        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false).\n``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and\nnegative ones, and ``limit_from`` says where their limit is from. ``exported_pictures``: so many ``fields`` are pictures\nmade for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another\nexposure than the others; what the brightness does about it is in ``BrightnessDecision``."
       },
       "CompartmentMissingConfirmation": {
         "properties": {
@@ -12289,7 +12289,7 @@
               "minLength": 1
             },
             "propertyNames": {
-              "maxLength": 80,
+              "maxLength": 200,
               "minLength": 1
             },
             "type": "object",
@@ -12348,7 +12348,7 @@
             },
             "maxProperties": 100,
             "propertyNames": {
-              "maxLength": 80,
+              "maxLength": 200,
               "minLength": 1
             },
             "title": "Series Colors",
@@ -13789,7 +13789,7 @@
           "percent_change"
         ],
         "title": "LiveChange",
-        "description": "What changes from b to a, whether or not it is tested."
+        "description": "What changes from b to a, whether or not it is tested, with the means of both over the values that this difference\ncompares. The lines of the figure (``means``) can be others: a group can have further units, which another difference\ncompares or none, so a line can even stand below another one of which its group is higher in every experiment."
       },
       "LiveComparison": {
         "properties": {
@@ -14286,7 +14286,7 @@
           "mean"
         ],
         "title": "LiveMean",
-        "description": "The mean over the units of a group."
+        "description": "The line of a group: the mean over the units that are ``compared``."
       },
       "LiveMeasure": {
         "properties": {

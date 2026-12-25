@@ -3,6 +3,7 @@ import pytest
 from cytellect_analysis.experiment_design import field_metadata, parse_design
 from cytellect_analysis.experiment_layout import ComparedGroup, ExperimentLayout, comparison_of
 from cytellect_analysis.experiment_layout import field_metadata as metadata_of
+from cytellect_api import region_cohorts
 from cytellect_api.db import revisions
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
@@ -63,6 +64,12 @@ def test_names_that_look_alike_are_one_name():
     assert design([(0, 0)], groups=(unicodedata.normalize("NFD", apart), "Drug")).groups[0].label == apart
     with pytest.raises(ValidationError):
         design([(0, 0)], groups=(unicodedata.normalize("NFD", apart), apart))
+    # Its length is that of the form which is kept, so what is answered can be saved: this letter becomes two.
+    longest = "\u0958" * 40
+    kept = design([(0, 0)], groups=(longest, "Drug"))
+    assert len(kept.groups[0].label) == 80 and parse_design(kept.model_dump(mode="json")) == kept
+    with pytest.raises(ValidationError):
+        design([(0, 0)], groups=("\u0958" * 41, "Drug"))
 
 
 def test_animals_of_one_number_have_names_that_can_be_read():
@@ -73,6 +80,18 @@ def test_animals_of_one_number_have_names_that_can_be_read():
     # Two of one group, and one that holds several groups.
     several = design([(0, 0), (0, 1), (0, 2), (1, 2)], groups=("WT", "KO"), units=("1", "1", "1"), unit="animal")
     assert [own for _, own, _ in read(several)] == ["1 · WT", "1 · WT (2)", "1 · WT +1", "1 · WT +1"]
+    # Numbered anew in every group of every cell line: the level says which one it is.
+    second = {"label": "Cells", "levels": named("HeLa", "A549")}
+    anew = design([(0, 0, 0), (1, 1, 0), (0, 2, 1), (1, 3, 1), (1, 4, 1)], units=("1",) * 5, unit="animal", second=second)
+    assert [own for _, own, _ in read(anew)] == ["1 · HeLa · DMSO", "1 · HeLa · Drug", "1 · A549 · DMSO", "1 · A549 · Drug", "1 · A549 · Drug (2)"]
+
+
+def test_as_many_runs_of_one_name_as_a_design_holds():
+    # The time grows with their number, not with its power: this took minutes.
+    many = design([(0, index) for index in range(5000)], units=("1",) * 5000)
+    assert len({own for _, own, _ in read(many)}) == 5000
+    from cytellect_api.proposals import _labels
+    assert len(set(_labels([{"id": index, "label": "an animal with a very long name"} for index in range(5000)]).values())) == 5000
 
 
 def test_an_animal_matches_groups_only_when_it_holds_several():
@@ -81,6 +100,10 @@ def test_an_animal_matches_groups_only_when_it_holds_several():
     # Mice are numbered anew in every group: mouse 1 of the knockout is not mouse 1 of the wild type.
     alike = design([(0, 0), (0, 1), (1, 2), (1, 3)], groups=("WT", "KO"), units=("1", "2", "1", "3"), unit="animal")
     assert read(alike) == [("WT", "1 · WT", None), ("WT", "2", None), ("KO", "1 · KO", None), ("KO", "3", None)]
+    # One mouse of one group, followed over three days: its days are matched.
+    second = {"label": "Day", "levels": named("day 0", "day 1", "day 2")}
+    followed = design([(0, 0, day) for day in range(3)], units=("mouse 1",), unit="animal", second=second)
+    assert [pair for *_, pair in read(followed)] == ["mouse 1"] * 3
     # Two mice of one name in one group are still two mice.
     twice = design([(0, 0), (0, 1)], units=("1", "1"), unit="animal")
     assert len({unit for _, unit, _ in read(twice)}) == 2
@@ -135,7 +158,7 @@ def test_earlier_designs_keep_their_model():
     assert earlier.version == "1.0.0" and field_metadata(earlier)["f"].experimental_unit == "R1 · WT"
 
 
-def test_a_saved_figure_has_the_numbers_of_the_screen(tmp_path):
+def test_a_saved_figure_has_the_numbers_of_the_screen(tmp_path, monkeypatch):
     """The saved experiment alone says which image belongs where: for the screen, for the cohort and for the saved result."""
     client, app, settings = authenticated(tmp_path)
     wid, rid, fids = reviewed_units(client, app, settings)
@@ -161,6 +184,17 @@ def test_a_saved_figure_has_the_numbers_of_the_screen(tmp_path):
     save(1, layout(fids, "ABBB", "1212"))
     assert client.post(path, headers=HEADERS, json=body).json()["detail"] == "cohort_experiment_changed"
     save(2, saved)
+    # The same while the results are being read for it.
+    read_result, waiting = region_cohorts.read_json, [layout(fids, "ABBB", "1212")]
+
+    def meanwhile(file):
+        if waiting:
+            save(3, waiting.pop())
+        return read_result(file)
+
+    monkeypatch.setattr(region_cohorts, "read_json", meanwhile)
+    assert client.post(path, headers=HEADERS, json=body).json()["detail"] == "cohort_experiment_changed" and not waiting
+    save(4, saved)
     queued = client.post(path, headers=HEADERS, json=body)
     assert queued.status_code == 202, queued.text
     cohort = queued.json()["revision_id"]
@@ -174,6 +208,14 @@ def test_a_saved_figure_has_the_numbers_of_the_screen(tmp_path):
     result = client.get(f"/v1/jobs/{job}/common-statistics").json()
     assert result["spec"] == screen["spec"] and result["spec"]["design"]["kind"] == "paired"
     same(screen, result)
+    # While no group is known, all images are one group, also those that the experiment does not name yet.
+    unknown = {"version": "2.0.0", "groups": []}
+    alone = client.post(f"/v1/workspaces/{wid}/live-comparison", headers=HEADERS, json={
+        "experiment": unknown, "images": images(rid, fids), "measures": [measure()]}).json()
+    assert parse_design(save(5, unknown)["spec"]["experiment"]) == parse_design(unknown)
+    whole = client.post(path, headers=HEADERS, json={**body, "expected_active_revision_id": cohort, "experiment_sha256": alone["experiment_sha256"]})
+    assert whole.status_code == 202, whole.text
+    assert {field["metadata"]["condition"] for field in app.state.store.one(revisions, id=whole.json()["revision_id"])["config"]["field_snapshot"].values()} == {"All images"}
     # Nobody else can read the experiment or make a cohort from it.
     foreign = TestClient(app)
     foreign.post("/v1/invitations/redeem", headers=HEADERS, json={"token": app.state.store.invite()})

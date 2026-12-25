@@ -80,6 +80,7 @@ def test_moving_an_image_changes_the_figure_at_once(experiment):
     moved = live(experiment, design=layout(fids, "ABBB"))["comparisons"][0]
     assert [(row["condition"], row["experimental_units"]) for row in moved["counts"]] == [("A", 1), ("B", 3)]
     assert moved["p_value"]["shown"] is False and moved["left_out"] == [{"condition": "A", "units": 1, "needed": 1}]
+    assert [(note["code"], note["conditions"]) for note in moved["notes"]] == [("units_needed", ["A"])]
     # The same culture in both groups makes pairs, and an image without a group is not shown.
     assert live(experiment, design=layout(fids, units="1212"))["comparisons"][0]["spec"]["design"]["kind"] == "paired"
     alone = live(experiment, design=layout(fids, "AAB "))["comparisons"][0]
@@ -172,6 +173,21 @@ def test_images_that_were_detected_with_other_settings_are_named_and_not_compare
     # Who said which colour shows the nuclei is no setting of the detection.
     said = [copied(experiment, f"said-{source}", recipe={**recipe, "nuclear_role_source": source}) for source in ("recorded_stain", "user_selected_role")]
     assert live(experiment, results=[*images(said[0], fids)[:3], *images(said[1], fids)[3:]])["measured_otherwise"] == []
+    # Cells that were found together with the nuclei name the nuclei of their own image: they were all found in one way.
+    cells = [copied(experiment, f"cells-{index}", recipe={**recipe, "source": "cellpose_cell", "nuclear_revision_id": f"nuclei-{index}"}) for index in range(4)]
+    together = live(experiment, results=[images(cell, fids)[index] for index, cell in enumerate(cells)])
+    assert together["measured_otherwise"] == [] and len(together["comparisons"][0]["units"]) == 4
+
+
+def test_an_image_whose_colours_were_named_since_is_named_and_not_compared(experiment):
+    """A saved set of results refuses colours of two meanings: what is shown could not be kept."""
+    _, app, _, _, rid, fids = experiment
+    own = app.state.store.one(revisions, id=rid)["config"]
+    channel = own["field_snapshot"][fids[0]]["image_info"]["channels"][0]["channel_id"]
+    later = copied(experiment, "named-since", channel_assignments={"version": 1, "assignments": [{"channel_id": channel, "role": "nuclei"}]})
+    answer = live(experiment, results=[*images(rid, fids)[:3], *images(later, fids)[3:]])
+    assert answer["measured_otherwise"] == [fids[3]] and len(answer["comparisons"][0]["units"]) == 3
+    assert live(experiment, results=images(later, fids))["measured_otherwise"] == []
 
 
 def test_the_slider_names_the_images_that_are_not_in_the_figure_each_time(experiment, monkeypatch):
@@ -214,6 +230,15 @@ def test_an_experiment_without_the_other_group_is_drawn_pale(experiment):
     assert [(row["condition"], row["unit"], row["compared"]) for row in answer["units"]] == [
         ("A", "culture 1", True), ("A", "culture 2", False), ("A", "culture 3", False), ("B", "culture 1", True)]
     assert next(note["units"] for note in answer["notes"] if note["code"] == "units_not_compared") == ["culture 2", "culture 3"]
+
+
+@pytest.mark.parametrize("groups,units", [("ABAA", "1123"), ("ABAB", "1123"), ("AABB", "1234")])
+def test_a_line_is_the_mean_of_the_points_that_are_drawn_full(experiment, groups, units):
+    """The screen draws ``means`` through the points that are ``compared``; a percentage is of the means in its own row."""
+    answer = live(experiment, design=layout(experiment[-1], groups, units))["comparisons"][0]
+    full = {group: [row["value"] for row in answer["units"] if row["condition"] == group and row["compared"]] for group in "AB"}
+    assert {row["condition"]: row["mean"] for row in answer["means"]} == {group: pytest.approx(sum(own) / len(own)) for group, own in full.items()}
+    assert all(row["percent_change"] == pytest.approx(100 * (row["mean_a"] - row["mean_b"]) / row["mean_b"]) for row in answer["changes"])
 
 
 def test_values_that_were_cut_off_are_counted(experiment, monkeypatch):

@@ -372,14 +372,11 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
     means = {row["condition"]: row for row in canonical["means"]} if pooled else {}
     # The experiments that no mean and no test holds are drawn pale.
     aside = {(u["condition"], u["experimental_unit"]) for u in units if pooled and not u["compared"]}
-    # An interval of the values does not belong to a mean that stands as if every experiment held every group: where a
-    # tested group has such a mean, no group has an interval.
-    tested = {u["condition"] for u in units if pooled and u["tested"]}
-    spread = bool(tested) and not any(means[group]["adjusted"] for group in tested)
+    spread = any(u["tested"] for u in units) if pooled else False
     for group in order:
         values = np.array([u["value"] for u in units if u["condition"] == group and (group, u["experimental_unit"]) not in aside], dtype=float)
         if pooled:
-            summaries[group] = _pooled_summary(means.get(group), values, spread and not means.get(group, {}).get("adjusted"))
+            summaries[group] = _pooled_summary(means.get(group), values, spread)
             continue
         saved = saved_groups.get(group)
         centre = float(saved["mean"]) if saved and saved.get("mean") is not None else float(values.mean())
@@ -559,8 +556,9 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
         values = np.array([r["value"] for r in group_rows], dtype=float)
         group_units = [u for u in units if u["condition"] == group]
         unit_values = np.array([u["value"] for u in group_units], dtype=float)
-        # A summary of the runs is one of those that are compared: the others are drawn beside it.
-        summarised = np.array([u["value"] for u in group_units if (group, u["experimental_unit"]) not in aside], dtype=float) if run_level else values
+        # A summary holds the runs that are compared, and their observations: the others are drawn beside it.
+        behind = values[[(group, r.get("experimental_unit")) not in aside for r in group_rows]] if aside else values
+        summarised = np.array([u["value"] for u in group_units if (group, u["experimental_unit"]) not in aside], dtype=float) if run_level else behind
         of = "run values" if run_level else "observations"
         shown: dict[str, Any] = {}
         if bars and mean is not None:
@@ -627,7 +625,7 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
         if shown:
             shapes_drawn.add(shown["shape"])
         drawn.summary.append({"condition": group, "mean": mean, "ci_low": low, "ci_high": high,
-                              "n_units": n_units, "observations": int(len(values)), "interval": interval, **shown})
+                              "n_units": n_units, "observations": int(len(behind)), "interval": interval, **shown})
     drawn.summary.extend(bin_rows)
     if paired:
         positions = {(g["condition"], g["experimental_unit"]): g["display_x"] for g in drawn.glyphs}

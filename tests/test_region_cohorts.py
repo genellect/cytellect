@@ -148,6 +148,19 @@ def test_cohort_cannot_omit_fields_or_use_stale_metadata_or_cross_ownership(tmp_
     assert len(app.state.store.rows(jobs, workspace_id=wid)) == 2
 
 
+@pytest.mark.parametrize("own_word", [0, -1])
+def test_the_researchers_word_for_one_image_is_not_said_to_stand_in_all_files(tmp_path, monkeypatch, own_word):
+    client, app, _, wid, body, _ = setup_cohort(tmp_path, nuclear=True, monkeypatch=monkeypatch)
+    with app.state.store.transaction() as conn:
+        for index, source in enumerate(body["sources"]):
+            config = copy.deepcopy(conn.execute(revisions.select().where(revisions.c.id == source["revision_id"])).mappings().one()["config"])
+            config["recipe"]["nuclear_role_source"] = "user_selected_role" if index == own_word % len(body["sources"]) else "recorded_stain"
+            conn.execute(update(revisions).where(revisions.c.id == source["revision_id"]).values(config=config))
+    made = client.post(f"/v1/workspaces/{wid}/region-cohorts", json=body, headers=HEADERS)
+    assert made.status_code == 202, made.text
+    assert app.state.store.one(revisions, id=made.json()["revision_id"])["config"]["recipe"]["nuclear_role_source"] == "user_selected_role"
+
+
 def test_cohort_refuses_mismatched_source_recipes(tmp_path):
     client, app, _, wid, body, _ = setup_cohort(tmp_path)
     source = app.state.store.one(revisions, id=body["sources"][0]["revision_id"])

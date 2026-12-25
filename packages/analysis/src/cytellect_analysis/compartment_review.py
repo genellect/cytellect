@@ -25,7 +25,7 @@ def comparable_region_recipe(recipe: dict) -> dict:
     if value.get("detection_scale") is not None:
         for key in ("version", "detection_scale", "nucleus_diameter_px"):
             value.pop(key, None)
-    if value.get("source") == "fiji_nuclear_compartment":
+    if value.get("source") in ("fiji_nuclear_compartment", "cellpose_cell"):
         value.pop("nuclear_revision_id", None)
         value.pop("nucleolar_revision_id", None)
     return value
