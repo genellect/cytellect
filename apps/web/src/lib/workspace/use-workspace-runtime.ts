@@ -456,6 +456,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const OTHER_REGIONS=["nucleoli","nucleoplasm","cell"] as const;
   const nucleiOnly=()=>{const saved=specification.spec?.target;
     return (!saved||saved==="nuclei")&&!(state.data?.fields??[]).some(field=>OTHER_REGIONS.some(target=>candidate(field.id,target)));};
+  /** Runs that lost an image: it was read in another way since, or taken out. What they found of the others is shown, but the service
+   * adopts a run whole. */
+  const brokenRuns=()=>new Set([...candidateStore].flatMap(([id,values])=>registered.has(id)?[]:Object.values(values).flatMap(value=>value?.runId??[])));
   /** What the record of adoption says of a field: the results that are used, and whether it is excluded. The service adopts a run while this
    * is as it was for the run's own fields (workspace_runs.same_for_fields); what is adopted of another field, or an image that is added,
    * changes nothing for them. */
@@ -481,7 +484,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(waiting.length)return {fields:ids,state:"background",blocking:waiting};
     // An exclusion or another adoption since the run changed the selection it was made from: the server refuses it.
     const excluded=[...candidateStore].filter(([id,value])=>Object.values(value).some(item=>item?.runId===runId)&&!!fields.find(field=>field.id===id)?.exclusionReason).map(([id])=>id);
-    if(excluded.length||values.some((value,index)=>value.record!==undefined&&value.record!==adoptionRecord(ids[index])))return {fields:ids,state:"changed",blocking:excluded};
+    if(excluded.length||brokenRuns().has(runId)||values.some((value,index)=>value.record!==undefined&&value.record!==adoptionRecord(ids[index])))return {fields:ids,state:"changed",blocking:excluded};
     return {fields:ids,state:"ready",blocking:[]};
   }
   async function acceptPrepared(field:string,target:ReviewTarget){
@@ -972,8 +975,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(!nucleiOnly())return Promise.resolve([] as string[]);
       const ready=ids.filter(id=>{const field=state.data?.fields.find(value=>value.id===id);return !!field&&!field.exclusionReason&&field.kind!=="reference"&&!currentTargets.get(id)?.nuclei&&!candidate(id,"nuclei")&&!!confirmedNuclear(id);});
       if(!ready.length)return Promise.resolve([] as string[]);
+      // Images whose run lost another one go with them: the service uses again what it found, and one step adopts all.
+      const broken=brokenRuns(),left=(state.data?.fields??[]).flatMap(({id})=>{const value=candidate(id,"nuclei");return value?.runId&&broken.has(value.runId)&&!currentTargets.get(id)?.nuclei?[id]:[];});
       const run=exclusive(BACKGROUND_DETECTION,async()=>{interrupted=false;
-        try{await runInternal("nuclei",ready,true);}catch(error){if(!interrupted)throw error;}}).then(()=>ready);
+        try{await runInternal("nuclei",[...ready,...left],true);}catch(error){if(!interrupted)throw error;}}).then(()=>ready);
       background=run;void run.catch(()=>undefined).finally(()=>{if(background===run)background=null;});
       return run;
     },

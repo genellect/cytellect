@@ -32,6 +32,9 @@ const MOST = 6;
 const names = (files: readonly string[]) => files.length > MOST ? `${files.slice(0, MOST).join("、")} ほか ${files.length - MOST} 個` : files.join("、");
 const wordsOf = (code: string) => {const words = errorCodeMessage(code);return words === code ? errorCodeMessage("import_failed") : words;};
 
+/** What a press does with pictures that lie aside. `instead`: they take the place of others, which come back when they are taken away again. */
+const label = (instead: boolean, used: boolean, count: number) => instead ? used ? "前の画像に戻す" : "こちらを使う" : used ? "使わない" : count > 1 ? `この ${count} 枚も使う` : "この画像も使う";
+
 /** Buttons that ask for files and for a folder. */
 function Choose({onChoose}: {onChoose: (files: FileList) => void}) {
   return <>{[true, false].map(folder => <ChooseOne key={String(folder)} folder={folder} onChoose={onChoose}>{folder ? "フォルダーを選ぶ" : "ファイルを選ぶ"}</ChooseOne>)}</>;
@@ -63,7 +66,7 @@ export function ImportReport({state, told = {}, stains, onComplete, onResume, on
     {error && !items.some(item => item.error) && <p role="alert">{wordsOf(error)}</p>}
     {halted.map(({item, says}) => <div key={item.key} role="status" className={styles.stopped}><p>{says}</p>{item.missing.length > 0 && <small>届いていないファイル：{names(item.missing)}</small>}{goOn(item)}</div>)}
     {broken.map(({key, view}) => <div key={key} role="alert" className={styles.stopped}><p>{view!.problem!.reason}。{view!.problem!.next}</p><span><button type="button" onClick={() => onResume(key)}>もう一度読む</button></span></div>)}
-    {count > 0 && <details open={open}><summary>画像が出なかったファイル {count} 個</summary><ul>
+    {count > 0 && <details open={open}><summary>読めなかったファイル {count} 個</summary><ul>
       {lines.map(({key, reason, next, files, help}, index) => <li key={`${key} ${index}`}><p>{reason}</p>{next && <p>{next}</p>}
         <small>{names(files)}</small>
         {help && <span>{help === "choose" ? <Choose onChoose={chosen => onComplete(key, chosen)}/> : <button type="button" onClick={() => onResume(key)}>{help === "send" ? "もう一度送る" : "もう一度読む"}</button>}</span>}</li>)}</ul></details>}
@@ -71,7 +74,7 @@ export function ImportReport({state, told = {}, stains, onComplete, onResume, on
       {aside.map(({key, reason, pictures}) => {
         const own = new Set(pictures.map(({id}) => id)), used = pictures.every(picture => picture.used), rest = viewOf(key).aside.filter(picture => picture.used && !own.has(picture.id)).map(({id}) => id);
         return <li key={`${key} ${reason}`}><p>{reason}</p><small>{names(pictures.map(({path, picture}) => picture ? `${path}（${picture}）` : path))}</small>
-          <span><button type="button" onClick={() => onUse(key, used ? rest : [...rest, ...own])}>{used ? "使わない" : pictures.length > 1 ? `この ${pictures.length} 枚も使う` : "この画像も使う"}</button></span></li>;})}</ul></details>}
+          <span><button type="button" onClick={() => onUse(key, used ? rest : [...rest, ...own])}>{label(pictures[0].why === "instead", used, pictures.length)}</button></span></li>;})}</ul></details>}
     {lacking > 0 && <details open={open}><summary>ほかの画像にある染色がない画像 {lacking} 枚</summary><ul>
       {lacks.map(({key, stains: missing, images}) => <li key={`${key} ${missing.join()}`}><p>{missing.join("、")} がない</p><small>{names(images)}</small><span><Choose onChoose={chosen => onComplete(key, chosen)}/></span></li>)}</ul></details>}
     {others > 0 && <details open={open && !count && !set}><summary>画像ではないファイル {others} 個</summary><ul>

@@ -51,13 +51,14 @@ function linesOf({key, view, failed}: ImportItem): ReportLine[] {
     return left.length ? [{key, why, reason, next, files: left, help: CHOOSE.has(why) ? "choose" as const : READ.has(why) ? "read" as const : null}] : [];
   })];
 }
-/** Pictures that lie aside for one reason. Many of one kind are one line, though each names another picture that is used instead. */
+/** Pictures that lie aside for one reason. Many of one kind are one line, though each names another picture that is used instead, or
+ * others that leave when it is used. */
 function asideOf({key, view}: ImportItem): AsideLine[] {
   return together(view?.aside ?? [], ({why}) => why).flatMap(([, pictures]) => {
     const groups = together(pictures, ({reason}) => reason);
     if (groups.length <= TOGETHER) return groups.map(([reason, own]) => ({key, reason, pictures: own}));
-    const {reason, of} = pictures[0];
-    return [{key, reason: of ? reason.replace(`「${of}」`, "ほかの画像") : reason, pictures}];
+    const {why, reason, of} = pictures[0];
+    return [{key, reason: why === "instead" ? "先に入れた画像と同じところの画像。こちらを使うと、先の画像は外れる" : of ? reason.replace(`「${of}」`, "ほかの画像") : reason, pictures}];
   });
 }
 /** Images with the same stains are one kind; one that has all of them and more, and at least as many images, says what is missing. */

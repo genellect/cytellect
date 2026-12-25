@@ -389,6 +389,7 @@ export const messages:Record<string,string> = {
  analysis_run_nucleolar_parent_required:"採用した核小体マスクを確認してください。",
  analysis_run_nuclear_stain_unconfirmed:"核染色を決める前の検出結果のため、この輪郭は使えません。「染色対応」で核染色を選ぶと、検出し直します。",
  analysis_run_nuclear_proposal_invalid:"核染色が決まっていません。「染色対応」で核染色を選んでください。",
+ analysis_run_image_gone:"この画像は、解析の途中で外れました。ほかの画像は、もう一度検出すると続けられます。",
  analysis_run_settings_invalid:"検出条件の値と範囲を確認してください。",
  analysis_run_cell_channel_required:"細胞を検出する画像を選択してください。",
  analysis_run_cell_channel_unknown:"細胞検出に選択した画像と染色対応を確認してください。",

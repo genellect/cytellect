@@ -4,7 +4,7 @@ import {importsReport, putAway, savedTold, saveTold} from "./import-report";
 import type {ImportItem, ImportView} from "./imports";
 
 type Row = ImportView["without_picture"][number];
-const row = (why: Row["why"], ...files: string[]): Row => ({why, reason: `理由 ${why}`, next: "次", files, needs: []}), NOT_RECEIVED = "not_received" as const;
+const row = (why: Row["why"], ...files: string[]): Row => ({why, reason: `理由 ${why}`, next: "次", files, needs: [], kept: false}), NOT_RECEIVED = "not_received" as const;
 const copy = (path: string, of: string, used = false): ImportView["aside"][number] => ({id: `a:${path}`, path, picture: null, why: "copy", reason: `「${of}」と同じ中身`, count: 1, of, used});
 function item(key: string, {fields = [], without = [], aside = [], state = "done", ...more}: Partial<Omit<ImportItem, "view">> & {fields?: string[]; without?: Row[]; aside?: ImportView["aside"]; state?: ImportView["state"]} = {}): ImportItem {
   const view: ImportView = {id: `i-${key}`, client_import_id: key, created: 1, state, job_id: null, piece_bytes: 1, progress: {files: 12, bytes: 1, read: 5, fields: fields.length, now: null},
@@ -39,6 +39,9 @@ describe("the list of what gave no image", () => {
     const many = Array.from({length: 96}, (_, at) => copy(`${at}.tif`, `${at}`));
     const [line, ...more] = importsReport([item("again", {aside: many})]).aside;
     expect(more).toEqual([]);expect(line.pictures).toHaveLength(96);expect(line.reason).toBe("ほかの画像と同じ中身");
+    // So are pictures that would take the place of others.
+    const stacks = Array.from({length: 7}, (_, at) => ({...copy(`${at}.tif`, `sum ${at}`), why: "instead" as const, reason: `先に入れた「sum ${at}」と同じところの画像。こちらを使うと、「sum ${at}」は外れる`}));
+    expect(importsReport([item("later", {aside: stacks})]).aside.map(({reason, pictures}) => [reason, pictures.length])).toEqual([["先に入れた画像と同じところの画像。こちらを使うと、先の画像は外れる", 7]]);
     // A few are named with the picture that each of them repeats.
     expect(importsReport([item("few", {aside: many.slice(0, 2)})]).aside.map(({reason}) => reason)).toEqual(["「0」と同じ中身", "「1」と同じ中身"]);
   });

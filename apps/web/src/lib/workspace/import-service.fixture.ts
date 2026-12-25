@@ -9,7 +9,7 @@ import type {ImportPlan, ImportView} from "./imports";
 type Why = ImportView["without_picture"][number]["why"];
 type Aside = Omit<ImportView["aside"][number], "id" | "path" | "used">;
 /** What a file, or the files that the plan calls one image, holds: an image, which may be set aside (`aside`), or nothing (`without`). */
-export interface Found<T> {image?: T; form?: string; name?: string; without?: Omit<ImportView["without_picture"][number], "files">; aside?: Aside}
+export interface Found<T> {image?: T; form?: string; name?: string; without?: Omit<ImportView["without_picture"][number], "files" | "kept">; aside?: Aside}
 export interface StoredFile {path: string; bytes: number; modified: number | null; content: Uint8Array}
 export interface StoredField<T> {id: string; import: string; key: string; way: string; files: number[]; form: string; name: string; image?: T}
 interface Row {set: string; why: Why; path: string; row: Omit<ImportView["without_picture"][number], "files">}
@@ -19,15 +19,15 @@ interface Stored {
   id: string; client: string; asked: string; created: number; files: StoredFile[]; plan: ImportPlan; receiving: boolean; revised: number; use: string[];
   progress: {files: number; bytes: number; read: number; now: string | null}; found: {sets: Map<string, string>; aside: Picture[]; without: Row[]};
 }
-/** One picture that may come of an import: the files that the plan puts together, or one file. */
-interface Unit {key: string; files: number[]; name?: string | null}
+/** One picture that may come of an import: the files that the plan puts together, or one file. `of`: how many, with those that have not arrived. */
+interface Unit {key: string; files: number[]; of: number; name?: string | null}
 interface Pass<T> {job: Job; import: string; revised: number; before: Stored["found"]; units: Unit[]; sets: Map<string, string>; aside: Picture[]; without: Row[]; held: StoredField<T>[]; there: Set<string>}
 
 /** What the researcher can do something about comes first. */
 const ORDER: readonly Why[] = ["companions_missing", "part_of_another", "not_received", "cut_off", "empty", "damaged", "failed", "memory", "time", "disk_full", "password", "archive", "reader_missing", "format_not_read_yet", "not_an_image"];
 /** Reasons that may have gone when an import is started again. */
 const MAY_CHANGE: readonly Why[] = ["companions_missing", "part_of_another", "failed", "memory", "time", "disk_full", "reader_missing"];
-export const NOT_RECEIVED = {why: "not_received" as const, reason: "送り終わっていないファイル", next: "同じファイルを選ぶと、続きから送る。", needs: []};
+export const NOT_RECEIVED = {why: "not_received" as const, reason: "送り終わっていないファイル", next: "同じファイルを選ぶと、続きから送る。", needs: [], kept: false};
 const PROBLEMS: Record<string, [string, string]> = {disk_full: ["ディスクの空きが足りない", "空きを作って、もう一度読む。読めた画像は、そのまま使える。"], import_failed: ["読み取りが途中で止まった", "もう一度読む。読めた画像は、そのまま使える。"]};
 const STATES = {queued: "queued", running: "reading", succeeded: "done", failed: "failed", cancelled: "cancelled"} as const;
 /** What the service refuses, as it says it. */
@@ -49,6 +49,8 @@ export function createImportService<T>({find, named = count => `field-${count}`,
   const stored = (id: string) => {const own = imports.find(one => one.id === id);if (!own) throw new Refused("import_not_found", 404);return own;};
   const whole = (file: StoredFile) => file.content.length === file.bytes;
 
+  /** The contract takes nothing that it does not know. */
+  function fits(plan?: ImportPlan | null) {if (plan?.fields?.some(field => Object.keys(field).some(key => !["name", "files", "overlays"].includes(key)))) throw new Refused("invalid_request", 422);}
   function askForReading(own: Stored) {
     own.revised++;
     if (!jobs.some(job => job.import === own.id && (job.state === "queued" || job.state === "running"))) jobs.push({id: `job-${++jobCount}`, import: own.id, state: "queued", error: "", lease: false});
@@ -62,7 +64,7 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     }
     const rows = new Map<string, ImportView["without_picture"][number]>();
     for (const {why, path, row} of own.found.without) {
-      const key = JSON.stringify([why, row.reason, row.needs ?? []]), same = rows.get(key);
+      const key = JSON.stringify([why, row.reason, row.needs ?? [], row.kept]), same = rows.get(key);
       if (same) same.files.push(path);else rows.set(key, {...row, why, needs: row.needs ?? [], files: [path]});
     }
     return {
@@ -99,7 +101,8 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     const [, id, rest = "", query = ""] = /\/imports(?:\/([^/?]+))?([^?]*)(?:\?(.*))?$/.exec(path) ?? [];
     if (!id) {
       if (method === "GET") return imports.map(own => view(own));
-      const {client_import_id: client, files, plan} = body as {client_import_id: string; files: Announced[]; plan: ImportPlan | null}, asked = JSON.stringify([files, plan]), known = imports.find(own => own.client === client);
+      const {client_import_id: client, files, plan} = body as {client_import_id: string; files: Announced[]; plan: ImportPlan | null};fits(plan);
+      const asked = JSON.stringify([files, plan]), known = imports.find(own => own.client === client);
       if (known) {if (known.asked !== asked) throw new Refused("import_id_conflict", 409);return view(known);}
       const bytes = files.reduce((sum, file) => sum + file.bytes, 0);
       const own: Stored = {id: `i${++serial}`, client, asked, created: serial, files: files.map(file => ({...file, modified: file.modified ?? null, content: new Uint8Array()})), plan: plan ?? {fields: []}, receiving: true, revised: 0,
@@ -127,7 +130,7 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     }
     if (rest === "/start") {own.receiving = false;askForReading(own);return view(own);}
     if (rest === "/arrangement") {
-      const {plan, use} = body as {plan?: ImportPlan | null; use?: string[] | null};
+      const {plan, use} = body as {plan?: ImportPlan | null; use?: string[] | null};fits(plan);
       if (use?.some(name => !own.found.aside.some(picture => picture.id === name))) throw new Refused("import_aside_not_found", 404);
       if (plan) own.plan = plan;
       if (use) own.use = [...new Set(use)].sort();
@@ -149,9 +152,9 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     const taken = new Set<number>(), units: Unit[] = [], numberOf = (path: string) => own.files.findIndex((file, number) => file.path === path && !taken.has(number));
     for (const planned of own.plan.fields ?? []) {
       const numbers = planned.files.flatMap(({path}) => {const number = numberOf(path);if (number < 0) return [];taken.add(number);return [number];}), arrived = numbers.filter(number => whole(own.files[number]));
-      if (arrived.length) units.push({key: own.files[arrived[0]].path, files: arrived, name: planned.name});
+      if (arrived.length) units.push({key: own.files[arrived[0]].path, files: arrived, of: numbers.length, name: planned.name});
     }
-    own.files.forEach((file, number) => {if (!taken.has(number) && whole(file)) units.push({key: `${file.path}#${number}`, files: [number]});});
+    own.files.forEach((file, number) => {if (!taken.has(number) && whole(file)) units.push({key: `${file.path}#${number}`, files: [number], of: 1});});
     const without = own.files.filter(file => !whole(file)).map((file): Row => ({set: "", why: "not_received", path: file.path, row: NOT_RECEIVED}));
     own.progress = {...own.progress, read: 0, now: null};
     pass = {job, import: own.id, revised: own.revised, before: own.found, units, sets: new Map(), aside: [], without, held: [], there: new Set()};
@@ -173,9 +176,12 @@ export function createImportService<T>({find, named = count => `field-${count}`,
       const found = find(files), same = !found.without && !found.aside && copies ? fields.find(field => (field.import !== own.id || field.key !== unit.key) && sources(field).join("\n") === files.map(text).join("\n")) : undefined;
       const why: Aside | undefined = same ? {picture: null, why: "copy", reason: `「${same.name}」と同じ中身`, count: 1, of: same.name} : found.aside, aside = why && {...why, set: unit.key, id: `${own.id}:${unit.key}`, path};
       if (aside) now.aside.push(aside);
-      if (found.without) for (const file of files) now.without.push({set: unit.key, why: found.without.why, path: file.path, row: found.without});
+      // An image that is there stays when its files cannot be read this time.
+      const kept = !!found.without && fields.some(one => one.import === own.id && one.key === unit.key);
+      if (kept) now.there.add(unit.key);
+      if (found.without) for (const file of files) now.without.push({set: unit.key, why: found.without.why, path: file.path, row: {...found.without, kept}});
       if (!found.without && (!aside || own.use.includes(aside.id))) {
-        const form = `${found.form ?? "form"}${files.length > 1 ? ` of ${files.length} files` : ""}`;
+        const form = `${found.form ?? "form"}${unit.of > 1 ? ` of ${unit.of} colours` : ""}`;
         const field: StoredField<T> = {id: named(++count), import: own.id, key: unit.key, way: wayOf(own, unit, form), files: unit.files, form, name: found.name || unit.name || baseName(path), image: found.image};
         now.there.add(unit.key);
         // One that takes the place of another waits until all of them are read.
@@ -191,7 +197,9 @@ export function createImportService<T>({find, named = count => `field-${count}`,
   function finish(own: Stored) {
     const now = pass!, mine = fields.filter(field => field.import === own.id), held = (key: string) => now.held.find(field => field.key === key);
     const kept = mine.filter(field => now.there.has(field.key) && !held(field.key)), gone = mine.filter(field => !kept.includes(field)), next = [...kept, ...now.held];
-    const after = (field: StoredField<T>) => held(field.key) ?? next.find(one => one.files.some(number => field.files.includes(number)));
+    // The place of an image goes to the one that is made of its files, or shows the same.
+    const same = (one: StoredField<T>, other: StoredField<T>) => sources(one).join("\n") === sources(other).join("\n");
+    const after = (field: StoredField<T>) => held(field.key) ?? next.find(one => one.files.some(number => field.files.includes(number))) ?? next.find(one => copies && same(one, field));
     for (const field of gone) successor.set(field.id, {by: after(field)?.id ?? null, import: own.id});
     const placed = new Set<string>();
     // Each stands where the one before it stood.

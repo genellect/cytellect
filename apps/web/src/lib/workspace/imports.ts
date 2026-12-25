@@ -113,6 +113,8 @@ export const folderOf = (paths: readonly string[]): string | undefined => {
 
 /** What images are usually called. It only foretells what is still to come: no file is judged by it. */
 const IMAGE = /\.(?:tiff?|czi|nd2|lif|lsm|oib|oif|oir|vsi|stk|ims|zvi|dv|mrxs|ndpi|svs|qptiff|scn|png|jpe?g|bmp|gif)$/i;
+/** A plan as the service takes it. (Which fields may be samples as well as colours, `sure`, is not in its contract yet.) */
+const contracted = ({fields = []}: ImportPlan): ImportPlan => ({fields: fields.map(({name, files, overlays}) => ({name, files, ...(overlays ? {overlays} : {})}))});
 /** The images that the names promise: those of the plan, and every other file that is called like one. */
 function imagesOf(paths: readonly string[], {fields = []}: ImportPlan): string[][] {
   const named = new Set(fields.flatMap(({files, overlays}) => [...files.map(({path}) => path), ...overlays ?? []]));
@@ -349,7 +351,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     }
     const arrangement = plan(paths);
     own.asked = true;own.images = imagesOf(paths, arrangement);
-    own.view = await ask<ImportView>(base(own.workspace), signal, json({client_import_id: own.key, files: files.map(asked), plan: arrangement}));
+    own.view = await ask<ImportView>(base(own.workspace), signal, json({client_import_id: own.key, files: files.map(asked), plan: contracted(arrangement)}));
     files.forEach((file, number) => own.known.set(number, {path: paths[number], bytes: file.size}));inOrder();
     own.todo = new Set(own.files.keys());own.read = true;
     return true;
@@ -388,7 +390,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     try {
       if (own.replan) {
         const paths = (await filesOf(own, signal)).map(({path}) => path), arrangement = plan(paths);
-        await ask(`${place(own)}/arrangement`, signal, json({plan: arrangement}, "PUT"));
+        await ask(`${place(own)}/arrangement`, signal, json({plan: contracted(arrangement)}, "PUT"));
         own.replan = false;own.images = imagesOf(paths, arrangement);
       }
       keep(own, await ask<ImportView>(`${place(own)}/start`, signal, {method: "POST"}));

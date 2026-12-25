@@ -199,7 +199,8 @@
         "files": [
          "empty.czi"
         ],
-        "needs": []
+        "needs": [],
+        "kept": false
        },
        {
         "why": "not_an_image",
@@ -208,7 +209,8 @@
         "files": [
          "notes.txt"
         ],
-        "needs": []
+        "needs": [],
+        "kept": false
        }
       ],
       "problem": null
@@ -275,7 +277,8 @@
          "files": [
           "empty.czi"
          ],
-         "needs": []
+         "needs": [],
+         "kept": false
         },
         {
          "why": "not_an_image",
@@ -284,7 +287,8 @@
          "files": [
           "notes.txt"
          ],
-         "needs": []
+         "needs": [],
+         "kept": false
         }
        ],
        "problem": null
@@ -632,7 +636,8 @@
         "files": [
          "b.tif"
         ],
-        "needs": []
+        "needs": [],
+        "kept": false
        }
       ],
       "problem": null
@@ -705,7 +710,8 @@
         "files": [
          "b.tif"
         ],
-        "needs": []
+        "needs": [],
+        "kept": false
        }
       ],
       "problem": null
@@ -744,7 +750,8 @@
         "files": [
          "b.tif"
         ],
-        "needs": []
+        "needs": [],
+        "kept": false
        }
       ],
       "problem": null
@@ -1019,7 +1026,8 @@
         "files": [
          "a.tif"
         ],
-        "needs": []
+        "needs": [],
+        "kept": false
        }
       ],
       "problem": null
@@ -1276,7 +1284,8 @@
         "files": [
          "b.tif"
         ],
-        "needs": []
+        "needs": [],
+        "kept": false
        }
       ],
       "problem": null
@@ -1333,7 +1342,8 @@
         "files": [
          "b.tif"
         ],
-        "needs": []
+        "needs": [],
+        "kept": false
        }
       ],
       "problem": null
@@ -1391,7 +1401,8 @@
         "files": [
          "b.tif"
         ],
-        "needs": []
+        "needs": [],
+        "kept": false
        }
       ],
       "problem": null
@@ -1694,7 +1705,9 @@
         "name": "a",
         "path": "a.tif",
         "form": "{form 1}",
-        "replaces": []
+        "replaces": [
+         "{field 2}"
+        ]
        }
       ],
       "aside": [
@@ -2745,7 +2758,8 @@
         "files": [
          "A01_c2.tif"
         ],
-        "needs": []
+        "needs": [],
+        "kept": false
        }
       ],
       "problem": null
@@ -2798,7 +2812,8 @@
         "files": [
          "A01_c2.tif"
         ],
-        "needs": []
+        "needs": [],
+        "kept": false
        }
       ],
       "problem": null
@@ -2825,7 +2840,7 @@
         "field_id": "{field 2}",
         "name": "A01",
         "path": "A01_c1.tif",
-        "form": "{form 2}",
+        "form": "{form 1}",
         "replaces": [
          "{field 1}"
         ]
