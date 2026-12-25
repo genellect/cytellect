@@ -1286,8 +1286,8 @@ export interface paths {
         };
         /**
          * Current Run
-         * @description The newest run that answers the saved specification and stains as they are now (`spec_current` of the list),
-         *     with the results of its finished steps; null when there is none.
+         * @description The newest run that answers the saved specification and the stains of its fields as they are now (`spec_current` of
+         *     the list), with the results of its finished steps; null when there is none.
          */
         get: operations["current_run_v1_workspaces__wid__runs_current_get"];
         put?: never;

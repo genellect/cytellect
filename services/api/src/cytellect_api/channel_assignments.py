@@ -1,4 +1,5 @@
 """Explicit current channel identities, separate from immutable upload/revision records."""
+from collections.abc import Callable
 from copy import deepcopy
 from typing import Annotated, Literal
 
@@ -81,6 +82,15 @@ def effective_assignments(snapshot, field_id):
     # Pre-migration saved revision snapshots retain their historical meanings.
     entries = snapshot["assignments"] if "global_field_ids" not in snapshot or field_id in snapshot["global_field_ids"] else []
     return {"version": snapshot["version"], "assignments": entries}
+
+
+def entries_of(snapshot) -> Callable[[str], list]:
+    """The entries that `effective_assignments` gives for a field, for asking about many: one group can name a thousand."""
+    own: dict[str, list] = dict.fromkeys(snapshot.get("global_field_ids", ()), snapshot["assignments"])
+    for group in reversed(snapshot.get("groups", [])):
+        own.update(dict.fromkeys(group["field_ids"], group["assignments"]))
+    others = [] if "global_field_ids" in snapshot else snapshot["assignments"]
+    return lambda field_id: own.get(field_id, others)
 
 
 def apply_channel_assignments(store, wid, rows, *, include_roles=False, assignment_snapshot=None):

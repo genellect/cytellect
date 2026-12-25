@@ -650,7 +650,7 @@
 
 **いまの動き** `advance_workspace_runs`（`api/workspace_runs.py:168`）は、工程を待ち行列に入れる前に、採用中の版と、前の実行の同じ工程を見る（281-375 行）。
 - 採用中の版の検出の条件が同じなら、背景が違っても、その版から測り直す。前に同じ背景で測った版があっても、探さない。
-- 前の実行は、採用の記録の全部が同じ時だけ使う（314 行）。1 度でも採用すると、それより前の実行は使われなくなり、検出からやり直す。
+- 前の実行は、その画像の採用と除外の記録が同じ時だけ使う（`_earlier_steps`。2026-12-25 までは、採用の記録の全部）。その画像を 1 度でも採用すると、それより前の実行は使われなくなり、検出からやり直す。
 
 公開画像 2 視野で、核、核小体、核質（6 工程）を動かして数えた（K2-1 の試作の上で。757d2f60 の `workspace_runs.py` は、b513c349 と同じ）。
 
@@ -705,6 +705,8 @@
    | `accept_run` | 採用の記録と染色の全部が同じ | 実行に入っている画像の分が同じ。違えば、いまと同じ 409 `workspace_selection_changed` か `channel_assignments_changed` |
    | `GET …/runs` の `spec_current` | 染色の設定の全部が同じ | 実行に入っている画像の分が同じ |
    | `same_detection_spec` | `channel_assignment_version` も比べる | 比べない（染色は画像ごとに比べるため） |
+
+   **済んだ**（2026-12-25、#422。数日にわたって画像を足す PC 版の解析でも、同じことが起きるため、先に入れた）。`GET …/runs/current` と、前の実行の工程を使い回す時も、画像ごとに比べる。画面の側（`candidateSignature` と `adoptionOf`）は、W15-2 に残る。
 
 3. 台を起こす。クラウドの `POST …/engine/warm` は、新しい `dispatch.keep_warm(store, spawner)` を呼ぶ。
    - `Spawner` に `keep(pool, count)` を足す。`keep("cpu", 1)` は、Modal の `Cpu` の `run.autoscaler.update(min_containers=1)`。すでに起こしてあれば、期限だけを延ばす。
