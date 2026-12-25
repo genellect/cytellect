@@ -380,11 +380,12 @@ def test_an_empty_database_is_prepared_for_an_environment(tmp_path, environment,
     ("staging", ADDRESS + "?sslmode=require", "ttl", "cloud_migrate_failed: ConnectionError"),
     ("production", VERIFIED, "manual", "cloud_migrate_failed: ConnectionError"),
 ])
-def test_a_migration_asks_the_database_only_with_the_right_settings(monkeypatch, capsys, environment, address, mode, reason):
+def test_a_migration_asks_the_database_only_with_the_right_settings(
+        tmp_path, monkeypatch, capsys, environment, address, mode, reason):
     def refuse(url):
         raise ConnectionError(url)
 
-    for name, value in {"CYTELLECT_RUNTIME": environment and "cloud", "CYTELLECT_ENVIRONMENT": environment,
+    for name, value in {**(configured(environment, tmp_path) if environment else {}),
                         "CYTELLECT_DATABASE_DIRECT_URL": address, "CYTELLECT_WORKSPACE_RETENTION_MODE": mode}.items():
         if value:
             monkeypatch.setenv(name, value)
