@@ -244,8 +244,8 @@ def test_a_process_that_could_not_say_why_it_ended_ended_by_the_full_disk(tmp_pa
     assert store.one(jobs, id=job["id"])["error"] == "disk_full"
 
 
-def test_the_worker_does_not_end_on_a_full_disk(tmp_path, monkeypatch):
-    """Neither a slot nor the clean-up. The PC edition closes when its worker has ended for the third time."""
+def test_a_slot_of_the_worker_does_not_end_on_a_full_disk(tmp_path, monkeypatch):
+    """The PC edition closes when its worker has ended for the third time."""
     settings = Settings(data_dir=tmp_path, worker_concurrency=1)
     monkeypatch.setattr(AnalysisSession, "start", lambda self: None)
     stopped, steps = threading.Event(), []
@@ -261,8 +261,14 @@ def test_the_worker_does_not_end_on_a_full_disk(tmp_path, monkeypatch):
     threads, failures = main.start_slots(Store(tmp_path), settings, stopped, 0.01)
     threads[0].join(timeout=30)
     assert steps == [0, 1, 2] and not failures
+    # Any other error still ends it.
+    with pytest.raises(OperationalError):
+        main.unless_disk_full(Store(tmp_path), lambda: (_ for _ in ()).throw(database_error(sqlite3.SQLITE_CORRUPT)))
 
-    shared, cleanups = [], []
+
+@pytest.mark.sqlite_only  # The loop of the worker process refuses another database.
+def test_the_clean_up_of_the_worker_does_not_end_it_on_a_full_disk(tmp_path, monkeypatch):
+    settings, shared, cleanups = Settings(data_dir=tmp_path), [], []
 
     def cleanup(_store):
         cleanups.append(len(cleanups))
@@ -276,9 +282,6 @@ def test_the_worker_does_not_end_on_a_full_disk(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["cytellect-worker"])
     main.main()
     assert cleanups == [0, 1]
-    # Any other error still ends it.
-    with pytest.raises(OperationalError):
-        main.unless_disk_full(Store(tmp_path), lambda: (_ for _ in ()).throw(database_error(sqlite3.SQLITE_CORRUPT)))
 
 
 def test_the_api_says_that_the_disk_is_full(tmp_path, monkeypatch):
