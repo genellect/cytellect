@@ -26,7 +26,7 @@ Inside a transaction or a `read()`, every read of the same `Store` uses the conn
 
 `tests/conftest.py` watches every test. When the code it runs opens, creates, moves or deletes a stored file inside a write transaction, or borrows a second connection while one is open, the test fails and names the place.
 
-### SQLite and PostgreSQL
+## SQLite and PostgreSQL
 
 The tables, the migrations and the code above are the same for both. The PC and Docker versions and the public demo use SQLite. The Web service sets `CYTELLECT_DATABASE_URL`; only then is [`cloud/postgres.py`](../services/api/src/cytellect_api/cloud/postgres.py) imported, and only the extra `cloud` (`uv sync --extra cloud`) installs the driver, psycopg.
 
