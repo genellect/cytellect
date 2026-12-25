@@ -27,7 +27,6 @@ const REASONS:Record<string,string> = {
   ledger_full: "取り込みの記録が上限 100 件",
   file_unreadable: "ファイルの読み取り不可 · 選択後の移動または削除",
   region_upload_id_conflict: "登録済みの内容と不一致",
-  unregistered_upload: "未登録の画像 · この環境は登録済みの公開画像のみ",
 };
 /** `mask: false` names an image the judgement before adding found unreadable for its sample type (32-bit float,
  * signed 16-bit): registration answers the mask candidate's code for it, but it is an image, not a label. */

@@ -347,7 +347,7 @@ def public_inputs(args: argparse.Namespace) -> None:
             run(("uv", "run", "python", "scripts/public_bbbc007.py", "--data-dir", str(out / "bbbc007"), "--download"))
             run(("uv", "run", "python", "scripts/prepare_workspace_bbbc007.py", "--data-dir", str(out / "bbbc007"),
                  "--output", str(target)))
-            run(("uv", "run", "python", "scripts/check_public_uploads.py", str(target)))
+            run(("uv", "run", "python", "scripts/check_workspace_inputs.py", str(target)))
         elif dataset == "bbbc013":
             target = ROOT / "fixtures/public/bbbc013"
         elif dataset == "jump-plk1":
