@@ -56,22 +56,21 @@ def loaded_jars(log: Path, runtime: Path) -> set[str]:
 
 
 def detect_each_kind(fiji: str, work: Path) -> None:
-    """Nuclei, positive regions, nucleoli defined by NCL, and the legacy procedure. Only the classes they load count,
-    not what they find, so the last two take the generated arrays of the tests."""
+    """Nuclei, positive regions, the former NCL procedure, and the legacy one. Only the classes they load count, not what
+    they find, so the last two take the GFP stain of a public image as mere pixels of a second channel."""
     import numpy as np
     import tifffile
     from cytellect_analysis.contracts import Recipe
     from cytellect_analysis.region_contracts import NuclearDetectorSpec
     from cytellect_analysis.signal_engine import SignalDetectorSpec, detect_positive_regions
-    from cytellect_analysis.synthetic import synthetic_field
 
-    channels, nuclei, _ = synthetic_field()
-    double = {name: np.kron(plane, np.ones((2, 2), plane.dtype)) for name, plane in channels.items()}
-    engine.detect_nuclei(tifffile.imread(FIXTURES / "A01-dapi.tif"), NuclearDetectorSpec(), work / "nuclei", fiji)
-    detect_positive_regions(tifffile.imread(FIXTURES / "A01-gfp.tif"), SignalDetectorSpec(
+    pixels = {"dapi": tifffile.imread(FIXTURES / "A01-dapi.tif"), "ncl": tifffile.imread(FIXTURES / "A01-gfp.tif")}
+    nuclei = np.load(FIXTURES.parent / "baseline/outlines.npz")["bbbc013/A01/nuclei"]
+    engine.detect_nuclei(pixels["dapi"], NuclearDetectorSpec(), work / "nuclei", fiji)
+    detect_positive_regions(pixels["ncl"], SignalDetectorSpec(
         threshold_method="otsu", smoothing_sigma_px=1, split_touching=True), work / "signal", fiji)
-    engine.detect(channels, Recipe(smoothing_sigma_px=1, split_touching=True), work / "ncl", fiji, nuclei=nuclei)
-    engine.detect(double, Recipe(id="ncl-legacy-rgb"), work / "legacy", fiji)
+    engine.detect(pixels, Recipe(smoothing_sigma_px=1, split_touching=True), work / "ncl", fiji, nuclei=nuclei)
+    engine.detect(pixels, Recipe(id="ncl-legacy-rgb"), work / "legacy", fiji)
 
 
 def list_jars(fiji: str) -> dict:
