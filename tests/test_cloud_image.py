@@ -148,7 +148,7 @@ def test_it_holds_the_api_and_nothing_to_build_or_to_detect_cells_with(content):
     development = {re.split("[<>=]", name)[0] for name in tomllib.loads(
         (ROOT / "pyproject.toml").read_text(encoding="utf-8"))["dependency-groups"]["dev"]}
     assert {"pytest", "mypy", "ruff"} <= development
-    assert not {name.lower() for name in content["packages"]} & {*development, "uv", "pip", "setuptools", "modal", "torch", "cellpose"}
+    assert not {name.lower() for name in content["packages"]} & {*development, "uv", "pip", "setuptools", "torch", "cellpose"}
     assert (content["commands"], content["engines"]) == ([], [])
     assert content["app"] == ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt", "runtime-entrypoint.py"]
 

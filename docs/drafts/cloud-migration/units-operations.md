@@ -172,7 +172,7 @@
 | `cloud-api` | `/opt/venv` と、`/app` に `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.txt`、`runtime-entrypoint.py`。利用者 10001。設定は `CYTELLECT_RUNTIME=cloud`、`CYTELLECT_DATA_DIR=/tmp/cytellect`（`TMPDIR` と `MPLCONFIGDIR` もその中）、`CYTELLECT_CODE_REVISION`。版は `--build-arg CYTELLECT_CODE_REVISION=<40 桁>` で渡し、なければ組み立てが止まる。`cytellect serve --host 0.0.0.0 --port 8080` で動く |
 | `cloud-check` | `cloud-api` に、試験が読み込む pytest と httpx（版は `uv.lock`）、`tests/`、`fixtures/public/`、`scripts/cloud_measure.py` |
 
-- 大きさは、中身が約 0.8 GB、送る時に 248 MB（`cloud-check` は 256 MB）。CPU 1、1 GiB で、起動に使う計算は約 2.2 秒、メモリーは約 0.2 GB、停止は 1 秒以内（2026-12-25、開発の計算機。Cloud Run では測っていない）。`base` から始めると、`uv` のキャッシュまで残って約 1.4 GB、コンパイルしないと約 6.5 秒になる。
+- 大きさは、中身が約 0.8 GB、送る時に 248 MB（`cloud-check` は 256 MB）。CPU 1、1 GiB で、起動に使う計算は約 2.3 秒、メモリーは約 0.2 GB、停止は 1 秒以内（2026-12-25、開発の計算機。Cloud Run では測っていない）。`base` から始めると、`uv` のキャッシュまで残って約 1.4 GB、コンパイルしないと約 6.5 秒になる。
 - 同じコミットからは、いつ組み立てても同じファイルになる。ファイルの時刻もそろえると、digest まで同じになる（組み立て方は [W20-2](#w20-2-検証環境への自動の反映)）。時刻を書き残す所（`uv` の導入の記録、コンパイルしたファイル、利用者の行）は、書かないか、時刻によらない形にしてある。
 - 動かすファイルは、どれも利用者 10001 には書き換えられない。書くのは `/tmp` だけ。
 - 本番の DB の住所は、イメージの `/etc/ssl/certs/ca-certificates.crt` を指す（K7）。土台のイメージに入っている。
