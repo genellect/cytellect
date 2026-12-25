@@ -37,12 +37,13 @@ def forget_stopped_runs(store) -> None:
     with store.read() as conn:
         now = store.now(conn)
         ended = conn.execute(select(attempts.c.id).join(jobs, jobs.c.id == attempts.c.job_id).where(
-            jobs.c.kind == "analysis", (jobs.c.lease != attempts.c.id) | (jobs.c.lease_until <= now))).scalars().all()
+            attempts.c.id.in_(left), jobs.c.kind == "analysis",
+            (jobs.c.lease != attempts.c.id) | (jobs.c.lease_until <= now))).scalars().all()
+        outputs = {store.relative_path(store.safe_path("runs", name, "output")): store.safe_path("runs", name) for name in ended}
         saved = {value for table in (jobs, revisions) for value in conn.execute(
-            select(table.c.result_dir).where(table.c.result_dir.is_not(None))).scalars()}
-    for name in left.intersection(ended):
-        attempt = store.safe_path("runs", name)
-        if store.relative_path(attempt / "output") in saved:
+            select(table.c.result_dir).where(table.c.result_dir.in_(outputs))).scalars()}
+    for output, attempt in outputs.items():
+        if output in saved:
             shutil.rmtree(attempt / "scratch", ignore_errors=True)
         else:
             forget_run(attempt)

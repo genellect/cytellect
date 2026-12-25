@@ -95,7 +95,7 @@ class Settings:
     demo: bool = False
     fiji_executable: str = ""
     retention_seconds: int = 86400
-    job_timeout_seconds: int = 3600
+    job_timeout_seconds: int = 3600  # in which no step of a job was finished: how long it takes in all is not limited
     max_upload_bytes: int = 2 * 1024**3
     max_fields: int = 100
     worker_memory_mb: int = 4096
