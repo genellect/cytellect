@@ -206,6 +206,10 @@ cut from.
 - **Background.** It is 0 to 4 in the EdU images of this study, so it changes nothing here. In 18 images of Zenodo 6643470 (5-EU
   with and without actinomycin D, three experiments, 159 nuclei) it is 715 to 1,327, about 40% of what is measured in a nucleus:
   the change is -5.7% as recorded and -10.2% above the background. Neither is a difference (P = 0.61 and 0.50).
+- **Settings.** 27 ND2 files of Zenodo 7950222 (Nikon A1, three groups, three experiments; only their records were read): in two
+  of the three experiments the groups were taken with other detector voltages (40 to 58), laser powers (2 or 3%) and pinholes (20
+  to 59 µm). The decision about the brightness lists all three as settings that differ, and divides by no exposure. As the general
+  reader gives them, these files all have a gain of 0 and an exposure of 1 to 3 s.
 - **Time.** While only the limit moves, an answer took 0.15 to 0.2 s, once 0.32 s; the first one, with 60 results to read, 2.9 to
   4.4 s, about 1 s of it on the processor. The computer was busy with other work.
 
