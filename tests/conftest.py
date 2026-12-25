@@ -85,6 +85,27 @@ def _watch_transactions():
     sys.addaudithook(files)
 
 
+# Where CYTELLECT_TEST_DATABASE_URL is set, the tests run on PostgreSQL (postgres_store.py), without those marked `sqlite_only`
+# and these modules, which are of the PC version or the public demo as a whole. They are skipped and not deselected: the same
+# command then splits the suite into the same shards.
+SQLITE_ONLY = re.compile(r"tests/test_(app_update|local|showcase_\w+)\.py")
+if os.environ.get("CYTELLECT_TEST_DATABASE_URL"):
+    import postgres_store
+
+    @pytest.fixture(autouse=True)
+    def _schemas_of_the_test_are_dropped(request):
+        yield
+        if folder := request.node.funcargs.get("tmp_path"):
+            postgres_store.drop(folder.resolve())
+
+    @pytest.fixture(autouse=True, scope="session")
+    def _every_schema_is_dropped():
+        yield
+        postgres_store.remove_all()
+else:
+    postgres_store = None
+
+
 def _report_finds():
     finds = sorted(set(_finds))
     _finds.clear()
@@ -148,6 +169,8 @@ def assign_modules(weights, shards):
 
 
 def pytest_configure(config):
+    if postgres_store:
+        postgres_store.install()
     _watch_transactions()
     if config.getoption("shard"):
         _shard(config.getoption("shard"))
@@ -161,6 +184,10 @@ def pytest_collection_modifyitems(config, items):
     state = getattr(config, "_cytellect_collection", None)
     if state is not None:
         state["collected"] = list(items)
+    if postgres_store:
+        for item in items:
+            if item.get_closest_marker("sqlite_only") or SQLITE_ONLY.fullmatch(_module(item)):
+                item.add_marker(pytest.mark.skip(reason="sqlite_only"))
     yield
     # After marker deselection, keep this shard's modules. Items of other shards are not
     # "deselected": the receipt records them separately so one shard never reads as a full run.

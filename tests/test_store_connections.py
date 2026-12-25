@@ -87,6 +87,7 @@ def test_a_transaction_does_not_open_inside_another_block(tmp_path, outer):
     assert len(store.rows(workspaces)) == 1
 
 
+@pytest.mark.sqlite_only
 def test_a_transaction_reads_on_while_every_other_connection_waits_for_its_lock(tmp_path):
     """A second connection would wait for the pool, whose connections all wait for this transaction (30 seconds)."""
     store = Store(tmp_path)
@@ -111,7 +112,7 @@ def test_a_transaction_reads_on_while_every_other_connection_waits_for_its_lock(
     assert len(store.rows(workspaces)) == 15 and idle(store)
 
 
-@pytest.mark.parametrize("failure", ["begin", "retention", "block", "commit"])
+@pytest.mark.parametrize("failure", [pytest.param("begin", marks=pytest.mark.sqlite_only), "retention", "block", "commit"])
 def test_nothing_stays_registered_or_borrowed_after_a_failure(tmp_path, monkeypatch, failure):
     store, other = Store(tmp_path), Store(tmp_path)
     if failure == "begin":
@@ -222,13 +223,15 @@ def test_a_response_streamed_from_a_read_ends_its_connection(tmp_path):
 
 
 def test_only_the_store_opens_connections():
-    """Every other module asks the Store, so that a read inside a transaction never opens a second connection."""
+    """Every other module asks the Store, so that a read inside a transaction never opens a second connection. The command
+    that prepares the Web service's database (`cytellect cloud migrate`) runs by itself, before a Store opens it."""
+    allowed = {"services/api/src/cytellect_api/db.py", "services/api/src/cytellect_api/cloud/cli.py"}
     found = []
     for path in sorted((ROOT / "services").rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr in ("connect", "begin", "raw_connection")
-                    and "engine" in ast.unparse(node.func.value) and path.name != "db.py"):
+                    and "engine" in ast.unparse(node.func.value) and path.relative_to(ROOT).as_posix() not in allowed):
                 found.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
     assert found == []
 

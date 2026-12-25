@@ -6,11 +6,17 @@ the order in SQLite as well. The images are registered public ones (BBBC013, and
 import ast
 import contextlib
 import hashlib
+import io
 import json
 import sqlite3
 import zipfile
 from pathlib import Path
 
+import numpy as np
+import pytest
+import tifffile
+from alembic.autogenerate import compare_metadata
+from alembic.runtime.migration import MigrationContext
 from cytellect_analysis.proposal_contracts import PROPOSAL_PROMPT_VERSION
 from cytellect_analysis.region_contracts import RegionAnalysisRequest
 from cytellect_api.app import create_app
@@ -23,6 +29,7 @@ from cytellect_api.db import (
     jobs,
     meta,
     next_position,
+    revisions,
     schema_head,
     uid,
 )
@@ -31,6 +38,7 @@ from cytellect_api.region_enqueue import enqueue_region
 from fastapi.testclient import TestClient
 from older_database import older_database
 from sqlalchemy import update
+from test_api_optional_channels import metadata, tif_bytes
 from test_api_worker import HEADERS, authenticated
 from test_concurrent_actions import IMAGES, upload
 from test_proposal_intent import answer
@@ -69,14 +77,36 @@ def test_images_stay_in_the_order_they_were_registered(tmp_path):
     assert orders() == [images] * 3
 
 
-def test_the_sample_images_are_numbered_after_what_is_there(tmp_path):
-    """The product's own sample images (合成), which only this route registers six at a time."""
+def test_every_way_to_register_images_numbers_them_and_an_analysis_keeps_the_same_columns(tmp_path):
+    """The product's own sample images (`synthetic`, 合成) are the only ones that one request registers six at a time."""
     client, app, _ = authenticated(tmp_path)
-    wid = workspace(client)
-    made = [fid for _ in range(2) for fid in client.post(f"/v1/workspaces/{wid}/synthetic", headers=HEADERS).json()["field_ids"]]
-    assert [(row["id"], row["position"]) for row in app.state.store.rows(fields, workspace_id=wid)] == [
-        (fid, position) for position, fid in enumerate(made)]
-    assert [row["id"] for row in client.get(f"/v1/workspaces/{wid}/fields").json()] == made
+    client.headers.update(HEADERS)
+    store = app.state.store
+
+    def send(wid, route, **request):
+        response = client.post(f"/v1/workspaces/{wid}/{route}", **request)
+        assert response.is_success, response.text
+        return response.json()
+
+    def numbered(wid, made):
+        return [(row["id"], row["position"]) for row in store.rows(fields, workspace_id=wid)] == [
+            (fid, position) for position, fid in enumerate(made)]
+
+    regions, planes = workspace(client), np.stack([tifffile.imread(io.BytesIO(image)) for image in IMAGES[:2]])
+    made = [upload(client, regions, IMAGES[0]).json()["id"]]
+    made.append(send(regions, "region-fields/ome", files={"ome": ("image.ome.tif", tif_bytes(planes, ome=True), "image/tiff")})["id"])
+    made.append(upload(client, regions, IMAGES[1]).json()["id"])
+    assert numbered(regions, made)
+
+    nuclei, files = workspace(client), {role: (f"{role}.tif", image, "image/tiff") for role, image in zip(("dapi", "gfp"), IMAGES)}
+    made = send(nuclei, "synthetic")["field_ids"]
+    made.append(send(nuclei, "fields", data={"metadata": json.dumps(metadata())}, files=files)["id"])
+    made += send(nuclei, "synthetic")["field_ids"]
+    assert numbered(nuclei, made)
+    square = {"polygon": [[0, 0], [15, 0], [15, 15], [0, 15]], "confirmed": True}
+    analysis = send(nuclei, "analyses", json={"field_ids": made[:2], "backgrounds": {fid: square for fid in made[:2]}})
+    kept = store.one(revisions, id=analysis["revision_id"])["config"]["field_snapshot"]
+    assert list(kept) == made[:2] and all(set(copy) == FIELD_SNAPSHOT for copy in kept.values())
 
 
 def test_other_rows_stay_in_the_order_they_were_made(tmp_path):
@@ -94,6 +124,12 @@ def test_other_rows_stay_in_the_order_they_were_made(tmp_path):
         with store.transaction() as conn:
             conn.execute(update(jobs).where(jobs.c.id == name).values(state="cancelled"))
         assert listed() == names
+
+
+def test_the_migrations_make_the_tables_that_the_code_defines(tmp_path):
+    """The tables, their columns with types, and the indexes."""
+    with Store(tmp_path).read() as conn:
+        assert compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), meta) == []
 
 
 def test_images_that_an_older_version_registered_come_last(tmp_path):
@@ -247,6 +283,7 @@ def as_read(row):
             "synthetic": bool(row["synthetic"])}
 
 
+@pytest.mark.sqlite_only
 def test_an_update_numbers_the_images_and_changes_nothing_that_was_saved(tmp_path):
     """The public demo's workspaces, saved by an earlier release from registered public images, as version 0015 left them."""
     with zipfile.ZipFile(SEED) as seed:
@@ -280,6 +317,7 @@ def test_an_update_numbers_the_images_and_changes_nothing_that_was_saved(tmp_pat
             assert [row["id"] for row in store.rows(table)] == [row["id"] for row in before[table.name]]
 
 
+@pytest.mark.sqlite_only
 def test_an_analysis_and_a_question_repeated_after_the_update_are_the_same(tmp_path, monkeypatch):
     """The images were registered, analysed and asked about before the update from version 0015."""
     reply = json.dumps({"draft": answer(channels=[]), "model": "gpt-6.1-sol", "prompt_version": PROPOSAL_PROMPT_VERSION}).encode()

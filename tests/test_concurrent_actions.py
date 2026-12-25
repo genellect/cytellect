@@ -4,13 +4,15 @@ The scenes have the numbers of docs/drafts/cloud-migration/units-database.md, K2
 They hold because one write transaction runs at a time (db.py) and reads inside it what it depends on (app.py, regions.py,
 analysis_spec.py, workspace_selection.py, workspace_runs.py, proposals.py; `dev.py check --related` runs this file when one
 of these changes). Every read is followed by a pause, as if the database were on another machine: without it, writers that
-nothing keeps apart would not meet every time. Only the API and the Store are used, no statement of one database. The
-images are registered public ones (BBBC013), but for the 25 MB one of DB-03: 合成, numbers in a row that show no cells.
+nothing keeps apart would not meet every time. Only the API and the Store are used, no statement of one database: the same
+tests run on PostgreSQL (postgres_store.py). The images are registered public ones (BBBC013), but for the 25 MB one of
+DB-03: 合成, numbers in a row that show no cells.
 """
 
 import json
 import os
 import shutil
+import statistics
 import threading
 import time
 from collections import Counter
@@ -19,6 +21,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
+import postgres_store
 import pytest
 from cytellect_api import app as app_module
 from cytellect_api.config import Settings
@@ -60,7 +63,7 @@ def _eighteen_uploads_at_once(monkeypatch):
     monkeypatch.setattr(app_module, "UploadGuardMiddleware", partial(UploadGuardMiddleware, concurrency=18))
 
 
-def together(store, *actions):
+def together(store, *actions, round_trip=ROUND_TRIP):
     """What each action returns when all start at the same moment, each in its own thread, and every read takes a while."""
     start, results = threading.Barrier(len(actions), timeout=STUCK), [None] * len(actions)
 
@@ -73,7 +76,7 @@ def together(store, *actions):
 
     def pause(_connection, _cursor, statement, *_):
         if statement.startswith("SELECT"):
-            time.sleep(ROUND_TRIP)
+            time.sleep(round_trip)
 
     # Daemons: one that hangs fails this test, and keeps neither the other tests nor the end of the run waiting.
     threads = [threading.Thread(target=run, args=entry, daemon=True) for entry in enumerate(actions)]
@@ -200,6 +203,17 @@ def test_one_worker_takes_a_job(tmp_path, waiting, workers, capacity):
     taken = together(store, *[partial(store.claim, capacity=capacity)] * workers)
     assert Counter(job is not None for job in taken) == {True: 1, False: workers - 1}
     assert Counter(job["state"] for job in store.rows(jobs)) == Counter(running=1, queued=waiting - 1)
+
+
+@postgres_store.on_postgres
+def test_without_the_lock_a_job_is_taken_more_than_once(tmp_path):
+    """That these tests notice a lock that does nothing: scene 2, on PostgreSQL, where the lock is one statement."""
+    store = Store(tmp_path, workspace_retention_mode="manual")
+    waiting_jobs(store, 1)
+    store._begin_write, _, lock = store._begin_write.rpartition("; ")
+    assert lock.startswith("SELECT pg_advisory_xact_lock(")
+    taken = together(store, *[partial(store.claim, capacity=100)] * 6)
+    assert sum(job is not None for job in taken) >= 2
 
 
 @both_retentions
@@ -369,11 +383,15 @@ def test_a_question_asked_twice_calls_the_service_once(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("workers", [8, 24])
-def test_54_jobs_run_54_times(tmp_path, workers):
-    """DB-02."""
-    for turn in range(ROUNDS):
+def test_54_jobs_run_54_times(tmp_path, capsys, workers):
+    """DB-02. The time that is shown is the one to compare with 0.5 s (runbooks.md §14): how long the writers waited for the
+    lock in the rounds without a pause after each read. A database on another machine takes its own time to answer."""
+    waits = []
+    for turn, round_trip in enumerate([ROUND_TRIP] * ROUNDS + [0] * ROUNDS):
         store = Store(tmp_path / str(turn), workspace_retention_mode="manual")
         waiting_jobs(store, 54)
+        if not round_trip:
+            store.on_lock_wait = waits.append
 
         def work():
             taken = []
@@ -383,10 +401,14 @@ def test_54_jobs_run_54_times(tmp_path, workers):
                 end_lease(store, job)
             return taken
 
-        taken = [entry for part in together(store, *[work] * workers) for entry in part]
+        taken = [entry for part in together(store, *[work] * workers, round_trip=round_trip) for entry in part]
         assert (len(taken), len({job for job, _ in taken})) == (54, 54)
         assert all(finished for _, finished in taken)
         assert {(job["state"], job["attempts"]) for job in store.rows(jobs)} == {("succeeded", 1)}
+    assert len(waits) >= 3 * 54 * ROUNDS
+    with capsys.disabled():
+        print(f"\n{workers} workers on {store.engine.dialect.name}: {statistics.median(waits):.3f} s for the lock (median), "
+              f"{statistics.quantiles(waits, n=20)[-1]:.3f} s (95%)")
 
 
 def test_eighteen_large_images_are_all_counted(tmp_path):

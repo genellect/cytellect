@@ -57,7 +57,8 @@ exclude = ["services/showcase/src/cytellect_showcase/*.mjs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["fiji: requires the locked Fiji runtime"]
+markers = ["fiji: requires the locked Fiji runtime",
+           "sqlite_only: of the SQLite file, the PC version or the public demo; skipped where the tests run on PostgreSQL"]
 
 [tool.ruff]
 line-length = 110

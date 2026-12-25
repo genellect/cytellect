@@ -287,6 +287,7 @@ def test_generic_retry_guard_keeps_stream_cap_and_closes_spools_even_at_quota(mo
     assert guard.active == 0
 
 
+@pytest.mark.sqlite_only
 @pytest.mark.parametrize("legacy", [False, True])
 def test_migration_preserves_rows_and_adds_scoped_unique_identity(tmp_path, legacy):
     original_workspaces = []
