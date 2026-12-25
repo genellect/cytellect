@@ -425,7 +425,7 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 
 **目的** 検証環境で動いた版を、本番に置く（手順 2-5）。
 
-**担当** エージェントかオーナー。合流の許可は、本番への反映の許可を兼ねる。切り戻しと、合流していない版の公開は、別の指示が要る。
+**担当** エージェントかオーナー。マージの許可は、本番への反映の許可を兼ねる。切り戻しと、マージしていない版の公開は、別の指示が要る。
 
 **始める前に**
 - 検証環境の `cloud-staging.yml` が、そのコミットで最後まで成功している。
@@ -599,7 +599,7 @@ CO-05（段階 2。止まらない解析）
 5. 値を戻し、`cloud flag accept_analysis true --reason=cost`、残った解析を消す。
 
 CO-06（段階 1。48 時間、誰も使わない）
-1. 解析が 0 件なのを確かめ、`gh variable delete CLOUD_SYNTHETIC_ENABLED` で自動の利用を止め（終わったら `gh variable set CLOUD_SYNTHETIC_ENABLED --body true` で戻す）、`main` への合流がない 48 時間を選ぶ。
+1. 解析が 0 件なのを確かめ、`gh variable delete CLOUD_SYNTHETIC_ENABLED` で自動の利用を止め（終わったら `gh variable set CLOUD_SYNTHETIC_ENABLED --body true` で戻す）、`main` へのマージがない 48 時間を選ぶ。
 2. 48 時間の後、`modal container list --env staging` が空か、`modal environment billing report staging --for yesterday` の額、Google Cloud の請求の画面、R2 の画面を書く。
 3. 0 でない所があれば、何が動かしたかを記録から調べる。
 
@@ -771,9 +771,9 @@ E. データを、バックアップからも消すように求められた
 
 **戻し方** 判定の後に誤りが見つかったら、記録を消さずに、日付と訂正を足す。
 
-## 13. 合流の前に Fiji と Windows の試験を動かす
+## 13. マージの前に Fiji と Windows の試験を動かす
 
-**目的** `main` に合流した変更は、CI に成功すると、Windows 版（EXE と Microsoft Store）へ自動で配布される。配布は取り消せないので、PR の CI が動かさない Fiji と Windows の試験を、合流の前にブランチで動かす。対象は、PC 版でも動く作業（K2-1、K2-2、K4、K6-1、K15、K16-1、W06-1、W13-1、W14-2、K13-3）、P1-1、`packages/analysis`・`services`・`engines` を大きく変える PR。
+**目的** `main` にマージした変更は、CI に成功すると、Windows 版（EXE と Microsoft Store）へ自動で配布される。配布は取り消せないので、PR の CI が動かさない Fiji と Windows の試験を、マージの前にブランチで動かす。対象は、PC 版でも動く作業（K2-1、K2-2、K4、K6-1、K15、K16-1、W06-1、W13-1、W14-2、K13-3）、P1-1、`packages/analysis`・`services`・`engines` を大きく変える PR。
 
 **担当** エージェントかオーナー。費用は出ない（公開リポジトリの標準の実行環境）。
 
@@ -807,12 +807,12 @@ E. データを、バックアップからも消すように求められた
 
 **確かめ方** `head_sha` が、いまのブランチの先頭と同じ。次の 9 つがすべて `success`：`python`、`web`、`fiji-browser`、`browser-e2e`、`cellpose-gpu-image`、`local-windows`、`windows-installed`、`windows-installer`、`python-windows-314`（[配布の条件](../../ci.md#配布の条件)と同じ）。実行の番号と結果を PR の「検証」に書く。`skipped` は成功ではない。
 
-**戻し方** なし。合流の後に誤りが見つかったら、オーナーが変数 `WINDOWS_EXE_AUTO_RELEASE` と `STORE_SUBMISSIONS_ENABLED` を止め、直した新しい版を出す（RB-1）。
+**戻し方** なし。マージの後に誤りが見つかったら、オーナーが変数 `WINDOWS_EXE_AUTO_RELEASE` と `STORE_SUBMISSIONS_ENABLED` を止め、直した新しい版を出す（RB-1）。
 
 **注意**
 - 同じブランチで 2 回目の手動の実行を始めると、1 回目は取り消される。PR の CI とは、互いに取り消さない。
 - 実行の後にコミットを足したら、結果は古い。足した変更が文書だけの場合を除いて、もう一度動かす。
-- 新しい計算の道すじ（K8、K10、K13）は、`CYTELLECT_FAST_PATHS` を空のまま合流する。その場合も、いまの道すじが変わっていないことを、この手順で確かめる。
+- 新しい計算の道すじ（K8、K10、K13）は、`CYTELLECT_FAST_PATHS` を空のままマージする。その場合も、いまの道すじが変わっていないことを、この手順で確かめる。
 
 ## 14. 本物の DB で、同時の試験を動かす
 
