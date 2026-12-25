@@ -53,6 +53,7 @@ from fastapi import Depends, HTTPException
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import and_, select, update
+from sqlalchemy.exc import DBAPIError
 
 from .channel_assignments import apply_channel_assignments
 from .db import (
@@ -191,15 +192,16 @@ def while_busy(step: Callable[[], T], until: float) -> T:
     while True:
         try:
             return step()
-        except (HTTPException, CommitUnanswered) as error:
+        except (HTTPException, CommitUnanswered, DBAPIError) as error:
             if not is_busy(error) or time.monotonic() >= until:
                 raise
         time.sleep(1)
 
 
 def is_busy(error: Exception) -> bool:
-    """Whether the database, not the request, is the reason (cloud/postgres.py)."""
-    return isinstance(error, CommitUnanswered) or getattr(error, "detail", None) == "busy_try_again"
+    """Whether the database, not the request, is the reason (cloud/postgres.py), or the connection ended in a statement."""
+    return (isinstance(error, CommitUnanswered) or getattr(error, "detail", None) == "busy_try_again"
+            or getattr(error, "connection_invalidated", False))
 
 
 def without_nul(value):
@@ -852,9 +854,11 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
             text=body.goal, effect="none", **values))
         return mid
 
-    def close_message(mid: str, **values):
+    def close_message(mid: str, request_id: str | None, **values):
+        """What became of the message, unless a later request has taken it up."""
         with store.transaction() as conn:
-            conn.execute(update(assistant_messages).where(assistant_messages.c.id == mid).values(**values))
+            conn.execute(update(assistant_messages).where(
+                assistant_messages.c.id == mid, assistant_messages.c.request_id == request_id).values(**values))
             return message_view(conn.execute(MESSAGE_ROWS.where(assistant_messages.c.id == mid)).mappings().one())
 
     @api.get("/v1/workspaces/{wid}/assistant-messages", response_model=AssistantMessages)
@@ -895,7 +899,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
             status = error.status_code if isinstance(error, HTTPException) else 409
             with store.transaction() as conn:
                 mid = open_message(conn, wid, body, time.time())
-            close_message(mid, state="failed", reasons=[code], stage="context")
+            close_message(mid, None, state="failed", reasons=[code], stage="context")
             raise HTTPException(status, code) from None
         source_stamp = _source_stamp(store, wid)
         service = effective_settings(settings, credentials)
@@ -963,21 +967,21 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
                                       prompt_version=payload["prompt_version"])
         except ProposalServiceError as error:
             unbilled = not error.may_have_charged
-            close_message(mid, state="failed", reasons=[error.code], stage="service")
+            close_message(mid, request_id, state="failed", reasons=[error.code], stage="service")
             raise HTTPException(error.status, error.detail) from None
         except ProposalRejected as error:
             # Codes only: the draft text itself is never echoed into logs.
             if error.rationale is None:
-                close_message(mid, state="failed", reasons=error.codes, stage="validation")
+                close_message(mid, request_id, state="failed", reasons=error.codes, stage="validation")
                 if "proposal_association_same_region_required" in error.codes:
                     raise HTTPException(502, "proposal_association_same_region_required") from None
                 raise HTTPException(502, {"code": "proposal_rejected", "reasons": error.codes}) from None
             refused = error
         except ValueError:
-            close_message(mid, state="failed", reasons=["proposal_service_misconfigured"], stage="service")
+            close_message(mid, request_id, state="failed", reasons=["proposal_service_misconfigured"], stage="service")
             raise HTTPException(503, "proposal_service_misconfigured") from None
         except Exception:
-            close_message(mid, state="failed", reasons=["proposal_internal_error"], stage="service")
+            close_message(mid, request_id, state="failed", reasons=["proposal_internal_error"], stage="service")
             raise
         finally:
             if proposal is None and refused is None:
@@ -987,9 +991,10 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
             if refused is not None:
                 # The answer is shown; its settings are not applicable. The cached request is failed, so the same
                 # question needs an explicit resend as before (the answer is already in the message).
-                release("failed")
-                message = close_message(mid, state="answered", applicable=False, reasons=refused.codes, stage="validation",
+                # The request is held until the answer is saved: sent again before that, it would be paid for twice.
+                message = close_message(mid, request_id, state="answered", applicable=False, reasons=refused.codes, stage="validation",
                                         reply=answer_text(refused.rationale or "", refused.missing_information, refused.answer))
+                release("failed")
                 return ProposalDraftResponse(proposal=None, channels=links, message=message, fields=field_links)
             assert proposal is not None  # Every other path above returned or raised.
             try:
@@ -999,7 +1004,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
                     raise
                 # The message says why it has no answer instead of staying pending; the request is released as failed.
                 release("failed")
-                close_message(mid, state="failed", stage="context",
+                close_message(mid, request_id, state="failed", stage="context",
                               reasons=[error.detail if isinstance(error.detail, str) else "proposal_context_changed"])
                 raise
             try:
@@ -1014,7 +1019,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
             if changed:
                 # Release the request instead of leaving it pending until the lease ends.
                 release("failed")
-                close_message(mid, state="failed", reasons=["proposal_context_changed"], stage="context")
+                close_message(mid, request_id, state="failed", reasons=["proposal_context_changed"], stage="context")
                 raise HTTPException(409, "proposal_context_changed")
             with store.transaction() as conn:
                 result = conn.execute(update(proposal_drafts).where(proposal_drafts.c.workspace_id == wid,
@@ -1022,9 +1027,9 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
                         state="complete", proposal=proposal.model_dump(mode="json")))
                 superseded = result.rowcount != 1
             if superseded:
-                close_message(mid, state="failed", reasons=["proposal_request_superseded"], stage="service")
+                close_message(mid, request_id, state="failed", reasons=["proposal_request_superseded"], stage="service")
                 raise HTTPException(409, "proposal_request_superseded")
-            message = close_message(mid, state="answered", applicable=_applicable(proposal.draft), draft_id=draft_id, reply=reply_text(proposal.draft))
+            message = close_message(mid, request_id, state="answered", applicable=_applicable(proposal.draft), draft_id=draft_id, reply=reply_text(proposal.draft))
             return ProposalDraftResponse(proposal=proposal, channels=links, message=message, fields=field_links)
 
         return while_busy(publish, held)

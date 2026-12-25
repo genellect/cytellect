@@ -38,7 +38,7 @@ from cytellect_api.db import (
 )
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
 from sqlalchemy.exc import (
     DBAPIError,
     IntegrityError,
@@ -289,9 +289,31 @@ def test_a_paid_answer_is_saved_once_the_database_is_free_again(tmp_path, monkey
     assert (shown.json()["proposal"] is not None) == kept and shown.json()["message"]["state"] == "answered" and shown.json()["message"]["reply"]
     state.update(left=0)
     # The request is held meanwhile: a second one would be paid for again.
-    assert set(waiting) <= ({"pending", "complete"} if kept else {"pending", "failed"}) and (waiting or skip > 1)
+    assert set(waiting) <= ({"pending", "complete"} if kept else {"pending"}) and (waiting or skip > 1)
     assert [row["state"] for row in store.rows(proposal_drafts, workspace_id=wid)] == ["complete" if kept else "failed"]
     assert [row["state"] for row in store.rows(assistant_messages, workspace_id=wid)] == ["answered"]
+
+
+@pytest.mark.parametrize("statement", ["SELECT", "UPDATE proposal_drafts", "UPDATE assistant_messages"])
+def test_a_paid_answer_outlives_a_connection_that_ends(tmp_path, monkeypatch, statement):
+    """In the middle of a transaction or of a read, and not only while one is waited for."""
+    body = json.dumps({"draft": answer(channels=[]), "model": "m", "prompt_version": PROPOSAL_PROMPT_VERSION}).encode()
+    ready = []
+    client, wid, calls = configured(tmp_path, monkeypatch, lambda request: (ready.append(1), FakeResponse(body))[1], upload=False)
+    store = client.app.state.store
+    monkeypatch.setattr(proposals.time, "sleep", lambda seconds: None)
+
+    @event.listens_for(store.engine, "before_cursor_execute")
+    def end(conn, cursor, text, *_):
+        if ready and text.startswith(statement):
+            ready.clear()
+            with postgres_store.owner().begin() as other:
+                other.exec_driver_sql(f"SELECT pg_terminate_backend({cursor.connection.info.backend_pid})")
+
+    question = {"goal": "核染色はどれですか。", "transmission_confirmed": True}
+    shown = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json=question, headers=HEADERS)
+    assert shown.status_code == 200 and shown.json()["message"]["state"] == "answered" and len(calls) == 1 and not ready
+    assert [row["state"] for row in store.rows(proposal_drafts, workspace_id=wid)] == ["complete"]
 
 
 @pytest.mark.parametrize("skip", range(3))
