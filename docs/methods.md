@@ -268,7 +268,8 @@ with each other when the detector's settings agree, and the Methods text names t
 `CYTELLECT_NUCLEAR_SCALE=nuclear-size/1.1.0` in the environment of the server takes the earlier protocol back into use for
 new runs.
 
-Limits: StarDist normalizes a whole field at once and misses dim nuclei beside bright ones at every size; in super-resolution
+Limits: where nuclei less than about 8 px wide lie close together, more than half of them can be missed (the copy is never
+enlarged); StarDist normalizes a whole field at once and misses dim nuclei beside bright ones at every size; in super-resolution
 images of a single nucleus it finds only parts at every size; and images that are not a nuclear stain (a colour merge, H&E)
 give no meaningful nuclei. The methods that were compared, the images and the results by kind:
 [validation](public-nuclear-size-validation.md).

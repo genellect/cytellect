@@ -1,21 +1,22 @@
 """Choice of the nuclear detection scale on public images it was not developed on (docs/public-nuclear-size-validation.md).
 
 ``fixtures/public/nuclear-size/manifest.json`` names every source with its licence, address, size and SHA-256, and says
-which images were used for development and which only for the evaluation. No source serves both. The evaluation images
-below were drawn by ``SEED`` from lists of names, before any of them was opened or any method had been chosen; images
-and results stay outside the checkout.
+which images were used for development and which only for an evaluation. The evaluation images below were drawn by
+``SEED`` from lists of names, before any of them was opened; images and results stay outside the checkout.
 
-    uv run python scripts/validate_nuclear_size_public.py draw --data DIR     # the images, by name
-    uv run python scripts/validate_nuclear_size_public.py build --data DIR    # their pixels and outlines, to DIR/SET
-    uv run python scripts/validate_nuclear_size_public.py run --data DIR      # both protocols, with Fiji (CYTELLECT_FIJI_EXECUTABLE)
-    uv run python scripts/validate_nuclear_size_public.py score --data DIR    # results by kind of image
+    uv run python scripts/validate_nuclear_size_public.py draw --set SET --data DIR    # the images, by name
+    uv run python scripts/validate_nuclear_size_public.py build --set SET --data DIR   # their pixels and outlines, to DIR/SET
+    uv run python scripts/validate_nuclear_size_public.py run --set SET --data DIR     # both protocols, with Fiji
+    uv run python scripts/validate_nuclear_size_public.py score --set SET --data DIR   # results by kind of image
 
-SET (``--set``) is ``evaluation``, or ``evaluation-2`` for the one that followed a change of the method. The archives that
-the manifest names lie in DIR/SOURCE; of large files on a server only the plane and the window that are used are read.
-``run`` and ``score`` read any folder DIR/SET: ID.npz with ``image`` and, if drawn,
-``truth``, and list.json with the kind of every ID. An annotated image is scored against its drawn outlines: objects matched at IoU above 0.5 and 0.7, the count, the area of
-matched objects, the largest object's share of the field, and a gross failure when the count is off by more than a factor
-of two or nuclei are found where none is drawn. Images without outlines are judged by eye, blind to the method.
+SET is ``evaluation``, or ``evaluation-2`` for the one that followed a change of the method. The archives that the
+manifest names lie in DIR/SOURCE; of large files on a server only the plane and the window that are used are read.
+``run`` needs CYTELLECT_FIJI_EXECUTABLE. ``run`` and ``score`` read any folder DIR/SET: ID.npz with ``image`` and, if
+drawn, ``truth``, and list.json with the kind of every ID.
+
+An annotated image is scored against its drawn outlines: objects matched at IoU above 0.5 and 0.7, the count, the area
+of matched objects, the largest object's share of the field, and a gross failure when the count is off by more than a
+factor of two or nuclei are found where none is drawn. Images without outlines are judged by eye, blind to the method.
 """
 from __future__ import annotations
 
@@ -275,7 +276,7 @@ def windows(images: list[dict], load, seed: str) -> list[dict]:
                 break
             image, truth = load(item)
             areas = np.bincount(truth.ravel())[1:]
-            if truth is None or not (areas > 0).any() or min(image.shape) < 256:
+            if not (areas > 0).any() or min(image.shape) < 256:
                 continue
             diameter = 2 * np.sqrt(np.median(areas[areas > 0]) / np.pi)
             side = 256 if kind == "no nuclei" else int(np.clip(3 * diameter, 192, min(image.shape)))
