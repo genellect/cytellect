@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_api.cloud import compression
-from cytellect_api.cloud.compression import BLOCK, StoredFileDamaged, pack, restore
+from cytellect_api.cloud.compression import BLOCK, pack, restore
+from cytellect_api.files import StoredFileDamaged
 
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
 EIGHT = PUBLIC / "bbbc013/A01-gfp.tif"

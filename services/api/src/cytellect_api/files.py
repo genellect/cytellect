@@ -25,6 +25,13 @@ class StoredLinkError(FileNotFoundError):
     """A link, or a junction on Windows, on the way to a saved file. The product makes none, so none is followed."""
 
 
+class StoredFileDamaged(ValueError):
+    """What is kept is not the file that was recorded. Only the Web service, which fetches its files, compares them each time."""
+
+    def __init__(self, reason: str = "stored_file_damaged"):
+        super().__init__(reason)
+
+
 class Draft:
     """The folder of an image or a table that is being registered. Its files are written there and checked; then come
     publish(), the transaction that adds the row, and keep()."""

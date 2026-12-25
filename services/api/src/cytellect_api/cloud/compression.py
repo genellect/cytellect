@@ -23,19 +23,14 @@ from pathlib import Path
 import imagecodecs
 import numpy as np
 
+from ..files import StoredFileDamaged
+
 MAGIC, LEVEL = b"CYZ1", 3
 BLOCK = 4 * 1024**2
 WIDTHS = (1, 2, 4, 8)
 SAMPLE = 64 * 1024
 HEAD, PART = struct.Struct("<4sQ"), struct.Struct("<BI")
 LARGEST_PART = BLOCK + BLOCK // 128  # zstd adds less than this to what it cannot make smaller.
-
-
-class StoredFileDamaged(ValueError):
-    """What is kept is not the file that was recorded."""
-
-    def __init__(self) -> None:
-        super().__init__("stored_file_damaged")
 
 
 def _together(block: bytes, width: int) -> bytes:
