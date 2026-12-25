@@ -483,6 +483,12 @@ def begin(args, kind: str, runs: Sequence[str] = (), place: str = "container") -
     return limits, work, Log(kind, folder, runs or RUNS[kind], version or "changed")
 
 
+def one_commit(log: Log) -> None:
+    """For the kinds whose commands are compared with each other: `decide` refuses two commits, after both were paid for."""
+    if any(line.get("version") != log.version for line in log.before):
+        raise SystemExit(f"{log.path.name} in the output folder has runs of another commit: give another folder")
+
+
 @contextlib.contextmanager
 def one_way_out() -> Iterator[None]:
     """A program that ends this one and a terminal that closes take the same way out as Ctrl+C. So does Ctrl+C itself where
@@ -707,9 +713,7 @@ def gpu_command(args) -> int:
     runs = [run for run in RUNS["gpu"] if run.startswith(f"{args.gpu}/")]
     rows = [runs[:1]] if args.once else [runs[:1], runs[1:2], runs[2:]]
     limits, work, log = begin(args, "gpu", [run for row in rows for run in row], args.gpu)
-    if any(line.get("version") != log.version for line in log.before):
-        # The types are compared with each other, and `decide` refuses two commits: after both were paid for.
-        raise SystemExit("gpu.jsonl in the output folder has runs of another commit: give another folder")
+    one_commit(log)
     cache = outside(args.cache, "--cache")
     import baseline
     import numpy as np
@@ -1054,6 +1058,7 @@ def storage_command(args) -> int:
     speeds = [run for run in RUNS["storage"] if run.startswith(f"{args.provider}/{args.place}/")]
     checks = [f"{args.provider}/features/{name}" for name in FEATURES] if args.place == "pc" else []
     limits, work, log = begin(args, "storage", [*checks, *speeds], args.place)
+    one_commit(log)
     provider = Provider() if args.place == "container" else None
     if checks:
         lacking = []

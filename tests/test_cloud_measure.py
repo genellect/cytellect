@@ -1061,8 +1061,8 @@ def test_the_types_of_gpu_in_one_folder_look_in_the_same_nuclei(fake, settings, 
 
 
 def test_the_types_of_gpu_in_one_folder_are_of_one_commit(fake, settings, tmp_path):
-    """`decide` refuses two together, after both were paid for. Other commands do not ask: what a container and what Cloud Run
-    measure of the network is in one file and decided apart (test_one_rule_never_compares_two_commits)."""
+    """`decide` refuses two together, after both were paid for. `network` does not ask: what a container and what Cloud Run
+    measure is in one file and decided apart (test_one_rule_never_compares_two_commits)."""
     provider = fake()
     assert tool.main(command("gpu", tmp_path, 4_290)) == 0
     settings.setattr(tool, "commit", lambda: "f" * 40)
@@ -1404,6 +1404,18 @@ def test_storage_is_measured_from_here_and_cleaned_up(bucket, settings, tmp_path
                                                    if run.startswith(("tigris/features/", "tigris/pc/"))]
     assert all(record["ok"] for record in found) and found[-1]["parts"].keys() == {"first_byte", "all"}
     assert [key.split("/")[0] for key in held] == ["labs"]
+
+
+def test_the_storages_in_one_folder_are_measured_at_one_commit(bucket, settings, tmp_path):
+    """`decide` compares them and refuses two commits, after the transfers were paid for."""
+    held, address = bucket()
+    settings.setattr(tool, "signer", lambda: address)
+    settings.setenv("CYTELLECT_APP_ORIGIN", "https://app.example.com/")
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out/storage.jsonl").write_text(json.dumps({"run": "r2/pc/put-25mb/1", "version": "b" * 40}) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="storage.jsonl .* another commit: give another folder"):
+        tool.main(storage("pc", tmp_path))
+    assert not held
 
 
 def moved(address):
