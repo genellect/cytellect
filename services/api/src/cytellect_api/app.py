@@ -36,12 +36,14 @@ from cytellect_analysis.planning import CandidateId, PlanInput
 from cytellect_analysis.review import unresolved_nucleolar_failures
 from cytellect_analysis.synthetic import synthetic_field
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import DataError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .analysis_spec import register_analysis_spec_routes
 from .app_update import register_app_update_routes
@@ -161,9 +163,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             response = JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
         except CommitUnanswered:
             response = JSONResponse({"detail": "busy_try_again"}, status_code=503)
-        except Exception:
+        except Exception as error:
             # Never send exception details or request payloads to public logs.
-            response = JSONResponse({"detail": "internal_error"}, status_code=500)
+            full = ended_by_full_disk(store, error)
+            response = JSONResponse({"detail": "disk_full" if full else "internal_error"}, status_code=413 if full else 500)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -172,6 +175,14 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         # directly as a document cannot run script or load anything from elsewhere.
         response.headers["Content-Security-Policy"] = API_CONTENT_SECURITY_POLICY
         return response
+
+    @api.exception_handler(StarletteHTTPException)
+    async def refused(request, error):
+        """As FastAPI answers, but an upload that the full disk did not take while it was received is not a body it cannot
+        read."""
+        if error.__cause__ is not None and ended_by_full_disk(store, error.__cause__):
+            error = HTTPException(413, "disk_full")
+        return await http_exception_handler(request, error)
 
     @api.exception_handler(RequestValidationError)
     async def invalid_request(_request, _error):

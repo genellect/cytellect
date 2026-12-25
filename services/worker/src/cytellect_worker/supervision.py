@@ -286,6 +286,10 @@ class _DiskFull(Exception):
     """The disk has only the database's part left (`capacity.DATABASE_BYTES`): the job ends as `disk_full`."""
 
 
+# How a job ends that could not say why. On a full disk that is why: its status file cannot be written then either.
+UNEXPLAINED = {"worker_process_start_failed", "worker_supervision_failed", "worker_process_failed"}
+
+
 def execute(store, settings, job, session=None):
     # Every attempt owns a distinct directory; a stale attempt cannot delete a successor.
     attempt = store.files.work("runs", job["lease"])
@@ -336,11 +340,12 @@ def execute(store, settings, job, session=None):
         while running():
             now = time.monotonic()
             if now - heartbeat >= 1:
-                if not store.heartbeat(job):
-                    error = "job_cancelled_or_lease_lost"
-                    break
+                # First: the heartbeat is a write, which a full disk refuses.
                 if disk_is_full(store, DATABASE_BYTES):
                     error = "disk_full"
+                    break
+                if not store.heartbeat(job):
+                    error = "job_cancelled_or_lease_lost"
                     break
                 heartbeat = now
             if now - started > settings.job_timeout_seconds:
@@ -397,6 +402,11 @@ def execute(store, settings, job, session=None):
         except Exception:
             stopped = False
             error = "worker_process_stop_failed"
+        if error in UNEXPLAINED and disk_is_full(store, DATABASE_BYTES):
+            error = "disk_full"
+        if stopped and error == "disk_full":
+            # What the job had written is what the disk lacks now, also for the record of its end. Nothing refers to it.
+            shutil.rmtree(attempt / "output", ignore_errors=True)
         try:
             if stopped:
                 committed = store.finish(job, relative if error is None else None,
@@ -410,9 +420,6 @@ def execute(store, settings, job, session=None):
                 descriptor.unlink(missing_ok=True)
             except OSError:
                 pass  # Still private; workspace expiry cleanup removes the attempt.
-            if stopped and error == "disk_full":
-                # What the job had written is what the disk lacks now; nothing refers to it.
-                shutil.rmtree(attempt / "output", ignore_errors=True)
             if stopped:
                 try:
                     with store.transaction() as conn:

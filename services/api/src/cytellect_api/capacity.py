@@ -4,6 +4,9 @@ The number of fields has no limit. What ends an addition is the disk the images 
 one, the size of one workspace (CYTELLECT_MAX_UPLOAD_BYTES).
 """
 import errno
+import sqlite3
+
+from sqlalchemy.exc import OperationalError
 
 # Images leave this much of the disk free. Half is for two uploads being received (each at most 256 MiB, and once more as
 # the arrays read from it), half for the four analyses that run at most at once (each up to 256 MiB for an image of
@@ -20,7 +23,13 @@ def disk_is_full(store, reserve: int = RESERVE_BYTES) -> bool:
 
 
 def ended_by_full_disk(store, error: BaseException) -> bool:
-    """Whether a write failed because the disk is full. NumPy reports a short write without the system's number."""
+    """Whether a write failed because the disk is full: one of a file, or one of the database in the data folder. NumPy reports
+    a short write without the system's number, and SQLite one of its own files as an error of reading or writing (or that it
+    cannot be made): then the disk is asked."""
+    if isinstance(error, OperationalError):
+        code = getattr(error.orig, "sqlite_errorcode", 0) & 0xFF
+        return code == sqlite3.SQLITE_FULL or (
+            code in (sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN) and disk_is_full(store, DATABASE_BYTES))
     return isinstance(error, OSError) and (
         error.errno in (errno.ENOSPC, errno.EDQUOT) or (error.errno is None and disk_is_full(store, DATABASE_BYTES)))
 
