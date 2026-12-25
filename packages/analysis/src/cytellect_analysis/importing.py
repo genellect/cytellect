@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
 from bisect import insort
 from collections import Counter
@@ -1194,6 +1195,8 @@ def main(source: TextIO | None = None, target: TextIO | None = None) -> None:
     line = requests.readline()
     if not line.strip():
         return
+    if source is None:
+        threading.Thread(target=_end_with, args=(requests,), daemon=True).start()
 
     def say(event: dict[str, Any]) -> None:
         answers.write(json.dumps(event) + "\n")
@@ -1215,6 +1218,12 @@ def main(source: TextIO | None = None, target: TextIO | None = None) -> None:
         say({"disk_full": True})
     finally:
         readers.close_general_reader()
+
+
+def _end_with(requests: TextIO) -> None:
+    """End with the worker, whose end closes the input, also when a library computes for ever."""
+    requests.read()
+    os._exit(1)
 
 
 def _own_way() -> TextIO:

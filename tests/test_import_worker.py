@@ -355,6 +355,27 @@ def test_a_file_that_ends_or_holds_the_reader_costs_only_itself(bench, monkeypat
     assert set(bench.fields()) == set(names) and ids < {row["id"] for row in bench.fields().values()} and not view["without_picture"]
 
 
+def test_the_process_that_reads_ends_with_the_worker(bench, monkeypatch, tmp_path):
+    """Also while a library holds it: nobody would stop it any more."""
+    monkeypatch.setattr(worker.Reader, "PROGRAM", ("-c", READER))
+    bench.choose([("hang.tif", tiff(16, 16)[0])])
+    settings = bench.client.app.state.settings
+    reading = worker.Pass(bench.store, settings, bench.store.claim_import(), tmp_path / "attempt", lambda: False)
+    for name in ("output", "scratch"):
+        (tmp_path / "attempt" / name).mkdir(parents=True)
+    reader = worker.Reader(settings)
+    try:
+        reader.ask(reading.request(worker.Limits.usual(settings), (), {}, True))
+        while "hang.tif" not in str(json.loads(reader.said.get(timeout=60)).get("now")):
+            pass
+        time.sleep(0.5)
+        assert reader.process.poll() is None
+        reader.process.stdin.close()  # as when the worker is gone
+        assert reader.process.wait(20) == 1
+    finally:
+        reader.stop()
+
+
 def test_the_process_that_opens_the_files_gets_no_secret():
     kept = {"PATH": "/bin", "SystemRoot": "C:\\Windows", "LANG": "ja_JP.UTF-8", "CYTELLECT_FIJI_EXECUTABLE": "/fiji", "CYTELLECT_ENGINE_ASSETS": "/engines"}
     secret = ("CYTELLECT_DATABASE_URL", "CYTELLECT_PROPOSAL_URL", "CYTELLECT_DATA_DIR", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "PGPASSFILE", "AWS_PROFILE",
