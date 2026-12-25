@@ -27,6 +27,7 @@ STEPS = 65535  # of a 16-bit copy
 CENTRAL = (0.01, 99.99)
 STRAY = 100
 FAR = 1000  # times a brightness that is compared with: what is brighter needs no steps of its own
+PIECE = 2 ** 24  # pixels whose sum is made at once: always as many, so that the last digit of a sum does not depend on the field
 SAMPLE = 2048  # at most so many rows and columns are looked at for these percentiles
 
 
@@ -64,9 +65,9 @@ def numbers(pixels: np.ndarray) -> np.ndarray:
 
 
 def total(pixels: np.ndarray) -> float:
-    """The sum. Whole numbers are added as such, however large they are, and rounded once, at the end. Of more pixels than a
-    band has, no copy in 64 bits is made at once."""
-    pieces = (pixels[piece] for piece in band_rows(pixels.shape))
+    """The sum. Whole numbers are added as such, however large they are, and rounded once, at the end. Of very many pixels no
+    copy in 64 bits is made at once."""
+    pieces = (pixels[at:at + PIECE] for at in range(0, len(pixels), PIECE))
     if pixels.dtype.kind == "f":
         return math.fsum(float(piece.astype(np.float64).sum()) for piece in pieces)
     if pixels.dtype.itemsize <= 4:

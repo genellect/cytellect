@@ -119,6 +119,8 @@ def test_a_region_larger_than_a_band_has_the_values_of_one_that_is_not(dtype, mo
             monkeypatch.undo()
             one = region_values(plane, np.ones((1, size), bool), background)
             monkeypatch.setattr(field_bands, "BAND_PIXELS", 7)
+            assert region_values(plane, np.ones((1, size), bool), background) == one  # the size of a band changes no digit
+            monkeypatch.setattr(pixel_values, "PIECE", 7)
             pieces = region_values(plane, np.ones((1, size), bool), background)
             assert pieces["median"] == one["median"] == np.median(plane.astype(np.float64)) and pieces["median_corrected"] == one["median_corrected"]
             assert pieces == (one if dtype[0] != "f" else pytest.approx(one, rel=1e-14))
