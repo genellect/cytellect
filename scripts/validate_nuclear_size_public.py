@@ -9,18 +9,23 @@ which images were used for development and which only for an evaluation. The eva
     uv run python scripts/validate_nuclear_size_public.py run --set SET --data DIR     # both protocols, with Fiji
     uv run python scripts/validate_nuclear_size_public.py score --set SET --data DIR   # results by kind of image
 
-SET is ``evaluation``, or ``evaluation-2`` for the one that followed a change of the method. The archives that the
-manifest names lie in DIR/SOURCE; of large files on a server only the plane and the window that are used are read.
+SET is ``evaluation``, ``evaluation-2`` for the one that followed a change of the method, or ``evaluation-3`` for the one
+that followed the repair after the independent review: whole images at 10 to 100 times, and windows of them in which a
+nucleus is a tenth to two thirds as wide as the window. The archives that the manifest names lie in DIR/SOURCE; of large
+files on a server only the plane and the window that are used are read.
 ``run`` needs CYTELLECT_FIJI_EXECUTABLE. ``run`` and ``score`` read any folder DIR/SET: ID.npz with ``image`` and, if
 drawn, ``truth``, and list.json with the kind of every ID.
 
 An annotated image is scored against its drawn outlines: objects matched at IoU above 0.5 and 0.7, the count, the area
 of matched objects, the largest object's share of the field, and a gross failure when the count is off by more than a
-factor of two or nuclei are found where none is drawn. Images without outlines are judged by eye, blind to the method.
+factor of two or nuclei are found where none is drawn. Images without outlines are judged by eye, blind to the method;
+those of ``evaluation-3`` are scored against the detection on one copy, whose size was chosen by eye and written into the
+manifest before any method was run (``build`` then needs CYTELLECT_FIJI_EXECUTABLE, too).
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import http.client
 import io
@@ -32,6 +37,7 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +48,7 @@ MANIFEST = ROOT / "fixtures/public/nuclear-size/manifest.json"
 SEED = 20261225
 WINDOW = 2048  # side of the window taken from a scan of a whole section
 PROTOCOLS = ("nuclear-size/1.1.0", "nuclear-size/1.2.0")
+WIDTHS = (0.1, 0.25, 0.4, 0.65)  # of the typical nucleus, as part of the side of a window (evaluation-3)
 
 
 def names(archive: Path, pattern: str) -> list[str]:
@@ -97,6 +104,13 @@ def draw_again(data: Path) -> list[dict]:
                      for number in range(len(source["files"]))]
 
 
+def draw_third() -> list[dict]:
+    """The third evaluation, after the repair: the files that the manifest lists for it, of sources used for nothing else."""
+    sources = json.loads(MANIFEST.read_text(encoding="utf-8"))["sources"]
+    return [{"id": f"{name}-{number}", "source": name, "kind": entry.get("kind", source["kind"]), "listed": number}
+            for name, source in sources.items() if source.get("round") == 3 for number, entry in enumerate(source["files"])]
+
+
 def mosaics(data: Path, wanted, generator, opened=frozenset()) -> list[tuple[str, dict]]:
     """Tissue sections: neighbouring 256 px crops of one slide are put back together, one field per slide."""
     tiles: dict[tuple[str, str], dict[tuple[int, int], str]] = {}
@@ -142,6 +156,8 @@ def read(data: Path, item: dict) -> tuple[np.ndarray, np.ndarray | None]:
     folder = data / item["source"]
     if "listed" in item:
         entry = json.loads(MANIFEST.read_text(encoding="utf-8"))["sources"][item["source"]]["files"][item["listed"]]
+        if entry.get("read") == "whole":
+            return whole(entry, item["id"])
         image = plane(entry["url"], entry.get("page", 0), entry.get("window"))
         if "channel" in entry:  # a colour picture
             image = image[..., entry["channel"]]
@@ -266,6 +282,99 @@ def plane(url: str, page_number: int, window: list[int] | None) -> np.ndarray:
         return found[..., 0] if colours == 1 else found
 
 
+def picture(url: str, name: str, member: str | None) -> np.ndarray:
+    """A picture on a server, by itself or in an archive there. TIFF, PNG or WebP."""
+    remote = Remote(url)
+    if member is None:
+        data = remote.ask(0, remote.size)[0]
+    else:
+        with zipfile.ZipFile(io.BufferedReader(remote, 1 << 20)) as z:
+            data = z.read(member)
+    if (member or name).lower().endswith((".tif", ".tiff")):
+        return np.asarray(tifffile.imread(io.BytesIO(data)))
+    from PIL import Image
+
+    return np.asarray(Image.open(io.BytesIO(data)))
+
+
+def whole(entry: dict, image_id: str) -> tuple[np.ndarray, np.ndarray | None]:
+    """The plane of a picture that the manifest names (``index``: its place on the leading axes), and its outlines."""
+    def part(array: np.ndarray, **chosen) -> np.ndarray:
+        for index in chosen.get("index", []):
+            array = array[index]
+        if "channel" in chosen:
+            array = array[..., chosen["channel"]]
+        y, x, side = entry.get("window", (0, 0, max(array.shape)))
+        return np.ascontiguousarray(array[y:y + side, x:x + side])
+
+    image = part(picture(entry["url"], entry["name"], entry.get("member")), **entry)
+    image = image.astype(image.dtype.newbyteorder("="))
+    if hashlib.sha256(image.tobytes()).hexdigest() != entry["pixels_sha256"]:
+        raise ValueError(f"{image_id}: another image than the one evaluated")
+    return image, part(picture(entry["url"], entry["name"], entry["outlines"])).astype(np.int64) if "outlines" in entry else None
+
+
+@contextlib.contextmanager
+def running_engine(folder: Path) -> Iterator[Path]:
+    """One engine for all detections, as the worker keeps it, and the folder for its files."""
+    from cytellect_analysis import engine
+
+    engine.configure_bridge_cache(folder / "bridge")
+    scratch = folder / "scratch"
+    scratch.mkdir(exist_ok=True)
+    engine.enable_bridge_session(scratch, idle_seconds=3600, max_requests=400)
+    try:
+        yield scratch
+    finally:
+        engine.close_bridge_session()
+
+
+def reference(image: np.ndarray, side: int, work: Path) -> np.ndarray:
+    """The nuclei on the copy that was chosen by eye."""
+    from cytellect_analysis.engine import detect_nuclei
+    from cytellect_analysis.region_contracts import NuclearDetectorSpec
+
+    with tempfile.TemporaryDirectory(dir=work, prefix="reference-") as folder:
+        labels, _ = detect_nuclei(image, NuclearDetectorSpec(), Path(folder) / "engine", os.environ["CYTELLECT_FIJI_EXECUTABLE"],
+                                  scratch_root=Path(folder), detection_max_side=side)
+    return labels.astype(np.int64)
+
+
+def typical(areas: np.ndarray) -> float:
+    """The area of the nucleus that covers half of what the nuclei cover."""
+    areas = np.sort(areas[areas > 0])
+    return float(areas[np.searchsorted(np.cumsum(areas), areas.sum() / 2)])
+
+
+def windows_by_width(images: list[dict], load, seed: str) -> list[dict]:
+    """Two windows of every image and width: a nucleus drawn by chance, whole, somewhere in a window of the size in which
+    the typical nucleus of the image has that part of the side."""
+    choose, out = random.Random(seed), []
+    for item in images:
+        image, truth = load(item)
+        areas = np.bincount(truth.ravel())[1:]
+        if not (areas > 0).any():
+            continue
+        diameter = 2 * np.sqrt(typical(areas) / np.pi)
+        for width in WIDTHS:
+            side, found = round(diameter / width), 0
+            if not 64 <= side <= min(image.shape):
+                continue
+            for number in choose.sample([int(n) for n in np.flatnonzero(areas) + 1], min(40, int((areas > 0).sum()))):
+                rows, columns = np.nonzero(truth == number)
+                low = [max(0, int(place.max()) + 1 - side) for place in (rows, columns)]
+                high = [min(length - side, int(place.min())) for place, length in zip((rows, columns), image.shape, strict=True)]
+                if areas[number - 1] < 0.5 * typical(areas) or low[0] > high[0] or low[1] > high[1]:
+                    continue
+                y, x = (choose.randint(a, b) for a, b in zip(low, high, strict=True))
+                out.append({"id": f"w{round(100 * width)}-{found}-{item['id']}", "source": item["source"],
+                            "kind": f"window, nucleus {round(100 * width)} % of its side", "of": item["id"], "window": [y, x, side]})
+                found += 1
+                if found == 2:
+                    break
+    return out
+
+
 def windows(images: list[dict], load, seed: str) -> list[dict]:
     """Square windows of annotated evaluation images: ten with one to three whole nuclei, ten without any."""
     choose, out = random.Random(seed), []
@@ -296,8 +405,7 @@ def build(data: Path, name: str) -> None:
     """Every image as DIR/NAME/ID.npz (image, and truth if drawn), then the windows. Goes on where it stopped."""
     folder = data / name
     folder.mkdir(exist_ok=True)
-    again = name == "evaluation-2"
-    items = draw_again(data) if again else draw(data)
+    items = {"evaluation-2": lambda: draw_again(data), "evaluation-3": draw_third}.get(name, lambda: draw(data))()
 
     def save(image_id: str, image: np.ndarray, truth: np.ndarray | None) -> None:
         if image.ndim != 2 or image.dtype not in (np.uint8, np.uint16) or truth is not None and truth.shape != image.shape:
@@ -310,15 +418,30 @@ def build(data: Path, name: str) -> None:
         print(image_id, image.shape, image.dtype, hashlib.sha256(np.ascontiguousarray(image).tobytes()).hexdigest(),
               flush=True)
 
-    for item in items:
-        if not (folder / f"{item['id']}.npz").exists():
-            save(item["id"], *read(data, item))
+    sources = json.loads(MANIFEST.read_text(encoding="utf-8"))["sources"]
+    results = data / f"{name}-results"
+    results.mkdir(exist_ok=True)
+    with running_engine(results) as scratch:
+        for item in items:
+            if not (folder / f"{item['id']}.npz").exists():
+                image, truth = read(data, item)
+                if "listed" in item and (side := sources[item["source"]]["files"][item["listed"]].get("reference_side_px")):
+                    truth = reference(image, side, scratch)
+                save(item["id"], image, truth)
+
+    def load(item: dict) -> tuple[np.ndarray, ...]:
+        with np.load(folder / f"{item['id']}.npz") as saved:
+            return tuple(saved[key] for key in ("image", "truth"))
     annotated = [item for item in items if "truth" in np.load(folder / f"{item['id']}.npz").files]
-    part = windows(annotated, lambda item: tuple(np.load(folder / f"{item['id']}.npz")[k] for k in ("image", "truth")),
-                   f"{SEED}:2:windows" if again else f"{SEED}:windows")
+    third = name == "evaluation-3"
+    part = (windows_by_width(annotated, load, f"{SEED}:3:windows") if third else
+            windows(annotated, load, f"{SEED}:2:windows" if name == "evaluation-2" else f"{SEED}:windows"))
     for item in part:
-        whole, (y, x, side) = np.load(folder / f"{item['of']}.npz"), item["window"]
-        save(item["id"], *(whole[k][y:y + side, x:x + side] for k in ("image", "truth")))
+        (image, truth), (y, x, side) = load({"id": item["of"]}), item["window"]
+        cut = truth[y:y + side, x:x + side].copy()
+        if third:  # slivers at the edge are no nuclei that one could find
+            cut[np.bincount(cut.ravel())[cut] < 0.1 * typical(np.bincount(truth.ravel())[1:])] = 0
+        save(item["id"], image[y:y + side, x:x + side], cut)
     (folder / "list.json").write_text(json.dumps(items + part, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"{len(items)} images, {len(annotated)} of them with outlines, and {len(part)} windows")
 
@@ -345,14 +468,8 @@ def find(image: np.ndarray, protocol: str, work: Path, executable: str) -> tuple
 
 def run(folder: Path, results: Path) -> None:
     """Every image with every protocol, in one running engine. Starts where an earlier run stopped."""
-    from cytellect_analysis import engine
-
     results.mkdir(parents=True, exist_ok=True)
-    engine.configure_bridge_cache(results / "bridge")
-    scratch = results / "scratch"
-    scratch.mkdir(exist_ok=True)
-    engine.enable_bridge_session(scratch, idle_seconds=3600, max_requests=400)
-    with (results / "runs.jsonl").open("a", encoding="utf-8") as log:
+    with running_engine(results) as scratch, (results / "runs.jsonl").open("a", encoding="utf-8") as log:
         for path in sorted(folder.glob("*.npz")):
             image = np.load(path)["image"]
             for protocol in PROTOCOLS:
@@ -368,7 +485,6 @@ def run(folder: Path, results: Path) -> None:
                 log.flush()
                 np.savez_compressed(target, labels=labels.astype(np.uint16 if labels.max() < 65536 else np.uint32))
             print(path.stem, image.shape, flush=True)
-    engine.close_bridge_session()
 
 
 def compare(truth: np.ndarray, found: np.ndarray) -> dict:
@@ -429,7 +545,8 @@ def main() -> int:
     arguments = parser.parse_args()
     folder, results = arguments.data / arguments.set, arguments.data / f"{arguments.set}-results"
     if arguments.command == "draw":
-        for item in (draw_again if arguments.set == "evaluation-2" else draw)(arguments.data):
+        third = arguments.set == "evaluation-3"
+        for item in draw_third() if third else (draw_again if arguments.set == "evaluation-2" else draw)(arguments.data):
             print(json.dumps(item, ensure_ascii=False))
     elif arguments.command == "build":
         build(arguments.data, arguments.set)

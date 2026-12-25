@@ -4,7 +4,7 @@
  "script": "scripts/validate_nuclear_size_public.py",
  "seed": 20261225,
  "originals": "Downloaded outside the checkout; never committed.",
- "hashes": "sha256 is that of a whole file; pixels_sha256 that of the pixels read of a file on a server: the planes, members or window named with it, one after another.",
+ "hashes": "sha256 is that of a whole file; pixels_sha256 that of the pixels read of a file on a server: the planes, members or window named with it, one after another. bytes_read and sha256_read are those of the file, or of the member of the archive, that was read.",
  "split_rule": "By source: laboratory, instrument and specimen. No source serves both roles.",
  "model_overlap": "StarDist's Versatile (fluorescent nuclei) model was trained on images of the 2018 Data Science Bowl, which overlap BBBC039. No independent performance is claimed on BBBC039 and BBBC006.",
  "sources": {
@@ -1713,9 +1713,579 @@
      "pixels_sha256": "69722c9228d709f13256eb578a4c57aeffe8245f514421ff09fe0291a44b04c0"
     }
    ]
+  },
+  "u2os-10x-60x": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "culture",
+   "title": "ReScale4DL - U2OS cell nuclei segmentation data - colocalised at 10x, 20x, 40x, 60x",
+   "page": "https://zenodo.org/records/20041089",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Widefield, Nikon Ti2, 10x to 60x",
+   "what": "U2OS, Hoechst, the same cells at four magnifications; drawn outlines",
+   "images": "Two of the eight test fields of every magnification; of the fields beyond 4,096 px the middle",
+   "files": [
+    {
+     "name": "10x_test.zip",
+     "url": "https://zenodo.org/api/records/20041089/files/10x_test.zip/content",
+     "magnification": "10x",
+     "kind": "culture",
+     "read": "whole",
+     "member": "10x/images/10x_dapi100ms_tritc50ms_1-4mmFOV_004_2.tif",
+     "outlines": "10x/labels/10x_dapi100ms_tritc50ms_1-4mmFOV_004_2.tif",
+     "bytes_read": 2099172,
+     "sha256_read": "df6b0d086d2ba619956a534e3f03ca63d26a051fa7761ce9de9791fb5e15be85",
+     "pixels_sha256": "33c2a7c4e7ea0ce4b8b7c81ae8454796ccab32232d4608293290593c5c369773"
+    },
+    {
+     "name": "10x_test.zip",
+     "url": "https://zenodo.org/api/records/20041089/files/10x_test.zip/content",
+     "magnification": "10x",
+     "kind": "culture",
+     "read": "whole",
+     "member": "10x/images/10x_dapi100ms_tritc50ms_1-4mmFOV_007_2.tif",
+     "outlines": "10x/labels/10x_dapi100ms_tritc50ms_1-4mmFOV_007_2.tif",
+     "bytes_read": 2099172,
+     "sha256_read": "764703c35da18e46736a54b914f52619c55daf9654e825780e00ee1bd024be6c",
+     "pixels_sha256": "01cd0ce04ca33325437dc4e092a12b4049726d2a52cbb0485286523ef8b3f199"
+    },
+    {
+     "name": "20x_test.zip",
+     "url": "https://zenodo.org/api/records/20041089/files/20x_test.zip/content",
+     "magnification": "20x",
+     "kind": "culture",
+     "read": "whole",
+     "member": "20x/images/20x_dapi60ms_tritc50ms_1-4mmFOV_004_2.tif",
+     "outlines": "20x/labels/20x_dapi60ms_tritc50ms_1-4mmFOV_004_2.tif",
+     "bytes_read": 9281451,
+     "sha256_read": "05fdc75d505ae493bcdc589b29eeacae97d26cd0956e99bf9175139d6ea59648",
+     "pixels_sha256": "4f31a006ae528fdd52073dec57fe5cf5d82bfa361bc478b24fddfd70b79cf662"
+    },
+    {
+     "name": "20x_test.zip",
+     "url": "https://zenodo.org/api/records/20041089/files/20x_test.zip/content",
+     "magnification": "20x",
+     "kind": "culture",
+     "read": "whole",
+     "member": "20x/images/20x_dapi60ms_tritc50ms_1-4mmFOV_004_4.tif",
+     "outlines": "20x/labels/20x_dapi60ms_tritc50ms_1-4mmFOV_004_4.tif",
+     "bytes_read": 9281451,
+     "sha256_read": "3fd57405f664feb39b3244fdecfd8b50a01eb033cfe5fd50055462efc15326d5",
+     "pixels_sha256": "47423c6024b720ddf74d58815934ea78e1c54ed3d32b3277f2e21ae0ffba6b5b"
+    },
+    {
+     "name": "40x_test.zip",
+     "url": "https://zenodo.org/api/records/20041089/files/40x_test.zip/content",
+     "magnification": "40x",
+     "kind": "high magnification",
+     "read": "whole",
+     "member": "40x/images/40x_dapi20ms__tritc15ms_1-4mmFOV_004_1.tif",
+     "outlines": "40x/labels/40x_dapi20ms__tritc15ms_1-4mmFOV_004_1.tif",
+     "bytes_read": 37707948,
+     "sha256_read": "c0bf6058d52087a6c5ed2b5dba4566df00f679b747dcb15b05f145ebeb6ec960",
+     "window": [
+      123,
+      123,
+      4096
+     ],
+     "pixels_sha256": "3c41ec798321b34d193da9077b5892111ffa9f01aedd52dcbec1e5884383dc33"
+    },
+    {
+     "name": "40x_test.zip",
+     "url": "https://zenodo.org/api/records/20041089/files/40x_test.zip/content",
+     "magnification": "40x",
+     "kind": "high magnification",
+     "read": "whole",
+     "member": "40x/images/40x_dapi20ms__tritc15ms_1-4mmFOV_007_3.tif",
+     "outlines": "40x/labels/40x_dapi20ms__tritc15ms_1-4mmFOV_007_3.tif",
+     "bytes_read": 37707948,
+     "sha256_read": "8d959c9c0f98277885308eb2b3406e787e72c6b0b4b099eb8c970656ded75953",
+     "window": [
+      123,
+      123,
+      4096
+     ],
+     "pixels_sha256": "0038c0908d9dc3efd5379f80603baedb382c9ae90608cd0aae0540c8530f5019"
+    },
+    {
+     "name": "60x_test.zip",
+     "url": "https://zenodo.org/api/records/20041089/files/60x_test.zip/content",
+     "magnification": "60x",
+     "kind": "high magnification",
+     "read": "whole",
+     "member": "60x/images/60x_dapi20ms_tritc15ms_1-4mmFOV_004_1.tif",
+     "outlines": "60x/labels/60x_dapi20ms_tritc15ms_1-4mmFOV_004_1.tif",
+     "bytes_read": 83749698,
+     "sha256_read": "8fe6063feed0639e97d084feec0b5270df6895eff626e97342af2ca942846af6",
+     "window": [
+      1187,
+      1187,
+      4096
+     ],
+     "pixels_sha256": "f2b6db87b56da5f834dd4d1ca8bc051fd77eb4123b94c41aa97378e075333886"
+    },
+    {
+     "name": "60x_test.zip",
+     "url": "https://zenodo.org/api/records/20041089/files/60x_test.zip/content",
+     "magnification": "60x",
+     "kind": "high magnification",
+     "read": "whole",
+     "member": "60x/images/60x_dapi20ms_tritc15ms_1-4mmFOV_007_3.tif",
+     "outlines": "60x/labels/60x_dapi20ms_tritc15ms_1-4mmFOV_007_3.tif",
+     "bytes_read": 83749698,
+     "sha256_read": "263510eb7f05a958b7981e31a47dd74bfe7abba507b7b666102550d1bffabc83",
+     "window": [
+      1187,
+      1187,
+      4096
+     ],
+     "pixels_sha256": "6611cb75666ab74e7efc205d3b6133850edab25eeb0bde7bfc733185d2ea5ca1"
+    }
+   ]
+  },
+  "fly-cells": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "culture",
+   "title": "Western Blots and Immunofluoresence images for Jayakrishnan 2024",
+   "page": "https://zenodo.org/records/10514405",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Jayakrishnan 2024; confocal",
+   "what": "Cells of the fruit fly, the first channel of maximum projections; no outlines",
+   "images": "Four of the files of that channel",
+   "files": [
+    {
+     "name": "C1-MAX_KD29RNAi_16-3-23.lif - Ash1_K36me3_msSet2_1.tif",
+     "url": "https://zenodo.org/api/records/10514405/files/C1-MAX_KD29RNAi_16-3-23.lif%20-%20Ash1_K36me3_msSet2_1.tif/content",
+     "read": "whole",
+     "bytes_read": 263904,
+     "sha256_read": "5098a549b457554d4a4ee2b972603943cc02c23390fbc346b68eb8710d2ec98b",
+     "pixels_sha256": "d68f849c63e6eb57e502bf864f896e250628d9a2f7d3ac26f7659bd5ba47e79b",
+     "reference_side_px": 330
+    },
+    {
+     "name": "C1-MAX_KD30RNAi_23-8-23.lif - GST_K36me3.tif",
+     "url": "https://zenodo.org/api/records/10514405/files/C1-MAX_KD30RNAi_23-8-23.lif%20-%20GST_K36me3.tif/content",
+     "read": "whole",
+     "bytes_read": 263904,
+     "sha256_read": "4aafa384629c971b9f1c2961239eef90d5416ac338892b36f336f845d81e94fe",
+     "pixels_sha256": "8aeee43a88bfef748800360925db5892aeee4048a4374718df37a69f838d6a9a",
+     "reference_side_px": 330
+    },
+    {
+     "name": "C1-MAX_KD30RNAi_23-8-23.lif - NSD_K36me3.tif",
+     "url": "https://zenodo.org/api/records/10514405/files/C1-MAX_KD30RNAi_23-8-23.lif%20-%20NSD_K36me3.tif/content",
+     "read": "whole",
+     "bytes_read": 263904,
+     "sha256_read": "f61249d3c7ebe802ae4a75cc3caf961a398920d791f490b0b5ba8f89bd0bdf40",
+     "pixels_sha256": "f04f11eb04585fe61c7fb196ed3d40bf46ff26124059df7ba2ec8cc06f1d439b",
+     "reference_side_px": 330
+    },
+    {
+     "name": "C1-MAX_KD30RNAi_23-8-23.lif - Set2_K36me2.tif",
+     "url": "https://zenodo.org/api/records/10514405/files/C1-MAX_KD30RNAi_23-8-23.lif%20-%20Set2_K36me2.tif/content",
+     "read": "whole",
+     "bytes_read": 263904,
+     "sha256_read": "4067455116d59878819c12ce6d9accf5815ce4e6c3078de16785cb5d368bb7e1",
+     "pixels_sha256": "947e29c8df584413ae79382dfa8e6cfb01b7bb03bdfcd5d0de2664330ae60373",
+     "reference_side_px": 330
+    }
+   ]
+  },
+  "mcf7-a549": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "culture",
+   "title": "Galaxy Training Data for \"Overview of the Galaxy OMERO-suite\"",
+   "page": "https://zenodo.org/records/14205500",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Fields of BBBC014 (Broad Institute)",
+   "what": "MCF7 and A549 cells, DAPI; no outlines",
+   "images": "Three of the files",
+   "files": [
+    {
+     "name": "image85-H-01-00.tif",
+     "url": "https://zenodo.org/api/records/14205500/files/image85-H-01-00.tif/content",
+     "read": "whole",
+     "bytes_read": 1392800,
+     "sha256_read": "0b058594d57bd78fb3ced640ade18fb219a103600bbde1fb5b1dfebd601c7eb3",
+     "pixels_sha256": "ea4199d05f5bec2d3a4127bbf9d1806672586fd2430a0ef6f288f15efdb42fcc",
+     "reference_side_px": 877
+    },
+    {
+     "name": "image92-H-08-00.tif",
+     "url": "https://zenodo.org/api/records/14205500/files/image92-H-08-00.tif/content",
+     "read": "whole",
+     "bytes_read": 1392800,
+     "sha256_read": "36db88dcf1e3f12120cfccdce9082a94e9be51c2fddbcaf11e18bc06b2622081",
+     "pixels_sha256": "d62affdb56174cac20b16fd0315f417531a797b4e000c2076f9b911a2520c53e",
+     "reference_side_px": 877
+    },
+    {
+     "name": "image94-H-10-00.tif",
+     "url": "https://zenodo.org/api/records/14205500/files/image94-H-10-00.tif/content",
+     "read": "whole",
+     "bytes_read": 1392800,
+     "sha256_read": "e9012fba3443cb009f34917ab75618a6f3877c678cf08e950f6989564c51a0a8",
+     "pixels_sha256": "c4c76dd8d18a5738dc3052c0a3a36c0395516d4f116985d8bfcd5d2d5492934e",
+     "reference_side_px": 877
+    }
+   ]
+  },
+  "hep-2": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "culture",
+   "title": "The human epithelial cell cycle dataset for deep learning and biomedical research (HEp-2 dataset)",
+   "page": "https://zenodo.org/records/21978355",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Brandenburg University of Technology",
+   "what": "HEp-2 cells, DAPI; no complete outlines",
+   "images": "Three of 1,000 fields",
+   "files": [
+    {
+     "name": "DAPI_Full_FOV.zip",
+     "url": "https://zenodo.org/api/records/21978355/files/DAPI_Full_FOV.zip/content",
+     "read": "whole",
+     "member": "DAPI_0270.webp",
+     "channel": 2,
+     "bytes_read": 740624,
+     "sha256_read": "dad464db676de7263d5da6ec27876a980dcba8d49dcd06b080bc1048ef176cae",
+     "pixels_sha256": "85eaa9515c655ab72084813360808f29e053c262bff87463d8b898e051683853",
+     "reference_side_px": 1249
+    },
+    {
+     "name": "DAPI_Full_FOV.zip",
+     "url": "https://zenodo.org/api/records/21978355/files/DAPI_Full_FOV.zip/content",
+     "read": "whole",
+     "member": "DAPI_0341.webp",
+     "channel": 2,
+     "bytes_read": 827272,
+     "sha256_read": "40d0f10e15e4814df9ba9cf089162201593450db0bccc88fd4869c717abc8f87",
+     "pixels_sha256": "aef8102f3117d212ed3a3ad94328610085e8173e3971964e4579e74f7accc382",
+     "reference_side_px": 1249
+    },
+    {
+     "name": "DAPI_Full_FOV.zip",
+     "url": "https://zenodo.org/api/records/21978355/files/DAPI_Full_FOV.zip/content",
+     "read": "whole",
+     "member": "DAPI_0645.webp",
+     "channel": 2,
+     "bytes_read": 942748,
+     "sha256_read": "99f5b0e3d519637b4170b8ee60f43d3471620fb0e38e2c123d6072282fe42b2d",
+     "pixels_sha256": "d55ca4bc945c6920c637d5b10546ac0ce3ef931464458d94889d3a1155549a30",
+     "reference_side_px": 1249
+    }
+   ]
+  },
+  "hela-confocal": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "culture",
+   "title": "HeLa-DAPI-EdU488-mCherryH2B",
+   "page": "https://zenodo.org/records/4248921",
+   "licence": "CC-BY-4.0",
+   "laboratory": "EPFL; confocal, Zeiss LSM 710, 40x/1.3",
+   "what": "HeLa cells, DAPI; no outlines",
+   "images": "Three of 18",
+   "files": [
+    {
+     "name": "images.zip",
+     "url": "https://zenodo.org/api/records/4248921/files/images.zip/content",
+     "read": "whole",
+     "member": "Edu+_RFP+_(4).tif",
+     "index": [
+      0
+     ],
+     "bytes_read": 1102808,
+     "sha256_read": "67bccef81e92fa53defc762d787cc95e7b1d8445b089ac484ca4cc2259728620",
+     "pixels_sha256": "8d1d90c3c486044b68e4d92f6ba063a47e46cd77bd4983f3a6bd9af84a07dbdb",
+     "reference_side_px": 330
+    },
+    {
+     "name": "images.zip",
+     "url": "https://zenodo.org/api/records/4248921/files/images.zip/content",
+     "read": "whole",
+     "member": "Edu-_RFP-_(6).tif",
+     "index": [
+      0
+     ],
+     "bytes_read": 789490,
+     "sha256_read": "59fc890f49076b71d308bc01ab14d7cfb5a84872c10c18caca8f8d3813307ef4",
+     "pixels_sha256": "017dc7b83897376f8488cc098f1970407a4f074a604757c53a1f06170b2a2e6d",
+     "reference_side_px": 330
+    },
+    {
+     "name": "images.zip",
+     "url": "https://zenodo.org/api/records/4248921/files/images.zip/content",
+     "read": "whole",
+     "member": "Edu-_RFP-_(8).tif",
+     "index": [
+      0
+     ],
+     "bytes_read": 789490,
+     "sha256_read": "f260bfd505fbebce3a1fce1a7b34986c028a56a9ae94821fa49b6fb9146031f6",
+     "pixels_sha256": "a78a3f1a43251d1c20ed4de7f4a1cabec7979fab1dd6458615ea3465d1f35f6b",
+     "reference_side_px": 330
+    }
+   ]
+  },
+  "cardiomyocytes": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "dense culture",
+   "title": "hiPSC 3D immunofluorescence images, tiny test set",
+   "page": "https://zenodo.org/records/8287221",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Friedrich Miescher Institute; Yokogawa CV7000, 40x",
+   "what": "Human stem cells becoming heart muscle, DAPI; no outlines",
+   "images": "The first plane of both fields",
+   "files": [
+    {
+     "name": "20200812-CardiomyocyteDifferentiation14-Cycle1_B03_T0001F001L01A01Z01C01.png",
+     "url": "https://zenodo.org/api/records/8287221/files/20200812-CardiomyocyteDifferentiation14-Cycle1_B03_T0001F001L01A01Z01C01.png/content",
+     "read": "whole",
+     "bytes_read": 6751304,
+     "sha256_read": "5aa63dfd240a385024bc97196fac412afafb6679fe3dcd56ef40d4561275c6e5",
+     "pixels_sha256": "aaa47ebc113271f4a3efc98ada9d551ed4a6ddff7286dda4e41d04d536f78547",
+     "reference_side_px": 745
+    },
+    {
+     "name": "20200812-CardiomyocyteDifferentiation14-Cycle1_B03_T0001F002L01A01Z01C01.png",
+     "url": "https://zenodo.org/api/records/8287221/files/20200812-CardiomyocyteDifferentiation14-Cycle1_B03_T0001F002L01A01Z01C01.png/content",
+     "read": "whole",
+     "bytes_read": 6695455,
+     "sha256_read": "cb56f973f17bc67a0f35cb660bd03f19d1c733ef77836d5c5f5647b0b2d97e3e",
+     "pixels_sha256": "b0c60e2fc0398cea414c105098fbbf204f5ade6ba909ba70d9a1636be05145e5",
+     "reference_side_px": 745
+    }
+   ]
+  },
+  "cerebellum-nuclei": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "tissue",
+   "title": "Raw Data for the Protocol: Antibody-Assisted Selective Isolation of Purkinje Cell Nuclei",
+   "page": "https://zenodo.org/records/11549380",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Switonski 2024",
+   "what": "Cryosections of the mouse cerebellum, Hoechst; no outlines",
+   "images": "Both Hoechst images",
+   "files": [
+    {
+     "name": "Image_3036.tif",
+     "url": "https://zenodo.org/api/records/11549380/files/Image_3036.tif/content",
+     "read": "whole",
+     "channel": 2,
+     "bytes_read": 3605896,
+     "sha256_read": "8c51e757ee6ea031a804101d5d40b224c4f75deef2a7b57d3e2d18a52dec922f",
+     "pixels_sha256": "f12205448757d38a6d9a2ba8eb0c25118da4bea63d53d242a6b880531d17a427",
+     "reference_side_px": 1897
+    },
+    {
+     "name": "Image_3045.tif",
+     "url": "https://zenodo.org/api/records/11549380/files/Image_3045.tif/content",
+     "read": "whole",
+     "channel": 2,
+     "bytes_read": 3453528,
+     "sha256_read": "165e9007cb851543a68f67a26734d025b02a69d6e7868f19b5a2becc00b70994",
+     "pixels_sha256": "f7ef18faa48a324a61a45cc4e20030f0046365208ddc300ab09ce387ca2fedbf",
+     "reference_side_px": 1897
+    }
+   ]
+  },
+  "lung-cores": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "tissue",
+   "title": "Lung Cancer multiplex (5-markers) tissue image data",
+   "page": "https://zenodo.org/records/4965746",
+   "licence": "CC-BY-4.0",
+   "laboratory": "University of Navarra; multispectral scanner",
+   "what": "Cores of human lung cancer, DAPI; no outlines",
+   "images": "Two of 16",
+   "files": [
+    {
+     "name": "Multispectral_17.TIFF",
+     "url": "https://zenodo.org/api/records/4965746/files/Multispectral_17.TIFF/content",
+     "read": "whole",
+     "index": [
+      0
+     ],
+     "bytes_read": 36306992,
+     "sha256_read": "f19a4843c8b41629ee816b1bd759892dfa4674535ab608c9f4e1686c2348cfcb",
+     "pixels_sha256": "4c56d34014c490275bba98f543d48b3693b2b95e793c3fa39782fa49a308cf75",
+     "reference_side_px": 1060
+    },
+    {
+     "name": "Multispectral_3.TIFF",
+     "url": "https://zenodo.org/api/records/4965746/files/Multispectral_3.TIFF/content",
+     "read": "whole",
+     "index": [
+      0
+     ],
+     "bytes_read": 36566782,
+     "sha256_read": "d7ef2c5f9c89bc295c3d6e33d05cfb9f81211bdefa36fe34854cbb5f59a2c900",
+     "pixels_sha256": "c802595ddccd0913d45413d4f5ac0232a2d5293ead23470a817079c1a2453f62",
+     "reference_side_px": 1060
+    }
+   ]
+  },
+  "nucleisky": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "high magnification",
+   "title": "Data associated with NucleiSky enables cross-scale multimodal registration of microscopy data using nuclei constellations",
+   "page": "https://zenodo.org/records/20721416",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Several; Airyscan, 63x",
+   "what": "Cultured cells, nuclear stain; no outlines",
+   "images": "One field of each of the data sets 5 and 6",
+   "files": [
+    {
+     "name": "Dataset 5.zip",
+     "url": "https://zenodo.org/api/records/20721416/files/Dataset%205.zip/content",
+     "read": "whole",
+     "member": "Dataset 5/MAX_2024-03-20_Box3_63x-Airyscan Processing-03-1-1.tif",
+     "bytes_read": 11254558,
+     "sha256_read": "3bd5b10cbc06fa7e070c6be956960016ae4fd57c837bd1f1d93644d2abf3f7df",
+     "pixels_sha256": "cc4aacea8af6ef64f625175e4d7f2ba56ab0d9ec0d5d95ee6c081c2ff24ab6e8",
+     "reference_side_px": 285
+    },
+    {
+     "name": "Dataset 6.zip",
+     "url": "https://zenodo.org/api/records/20721416/files/Dataset%206.zip/content",
+     "read": "whole",
+     "member": "Dataset 6/2024-03-19_Box1_63x-Airyscan Processing-04-1.tif",
+     "bytes_read": 11354308,
+     "sha256_read": "97b0b7abe897a8346116abf13d7b2f9a62fc78174495b458f5aee19accaf6d56",
+     "pixels_sha256": "7e9a77079966f85cb034adfdfeeb33df09e8ae3a99486eb556f21d0ea80d448d",
+     "reference_side_px": 184
+    }
+   ]
+  },
+  "isim": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "high magnification",
+   "title": "Sample images in .nd format - FIJI vs bfmatlab metadata",
+   "page": "https://zenodo.org/records/7963332",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Instant SIM (VisiTech VT-iSIM)",
+   "what": "Cultured cells, DAPI, stacks; no outlines",
+   "images": "The middle plane of both",
+   "files": [
+    {
+     "name": "KO_2789_001_w1iSIM1-DAPI.TIF",
+     "url": "https://zenodo.org/api/records/7963332/files/KO_2789_001_w1iSIM1-DAPI.TIF/content",
+     "page": 16,
+     "pixels_sha256": "0d4737858248ea5b509cd7137920d3465202a1b39a691852f5b21b2564ec5b1d",
+     "reference_side_px": 157
+    },
+    {
+     "name": "KO_2789_002_w1iSIM1-DAPI.TIF",
+     "url": "https://zenodo.org/api/records/7963332/files/KO_2789_002_w1iSIM1-DAPI.TIF/content",
+     "page": 14,
+     "pixels_sha256": "fc0808ec7142176f1026eb6932ece392206464340e1fe12ab909df2c49b6b586",
+     "reference_side_px": 157
+    }
+   ]
+  },
+  "huvec-nanopyx": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "high magnification",
+   "title": "NanoPyx - Figures' Data",
+   "page": "https://zenodo.org/records/8318395",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Instituto Gulbenkian de Ciencia",
+   "what": "HUVEC, DAPI; no outlines",
+   "images": "The middle plane",
+   "files": [
+    {
+     "name": "huvec_nuclei.tif",
+     "url": "https://zenodo.org/api/records/8318395/files/huvec_nuclei.tif/content",
+     "page": 50,
+     "pixels_sha256": "e378d3e257076656a5b7d68e6061fb341006505d349ace802e5aa3c4bed7cddb",
+     "reference_side_px": 213
+    }
+   ]
+  },
+  "skin-sted": {
+   "role": "evaluation",
+   "round": 3,
+   "kind": "one nucleus in super-resolution",
+   "title": "Deconvolved STED nanoscopy  images of the nuclear phosphatidylinositol 4,5-bisphosphate and nuclear speckle marker SON together with deconvolved confocal images of DAPI stained nuclei in human formalin-fixed paraffin-embedded skin sections",
+   "page": "https://zenodo.org/records/8060840",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Czech Academy of Sciences; STED, deconvolved",
+   "what": "Skin sections (FFPE), Hoechst, stacks of one nucleus each; no outlines",
+   "images": "The middle plane of five of the files. No copy shows the nucleus as one, so there is no reference: the count is looked at",
+   "files": [
+    {
+     "name": "230110_FFPE3_230110_FFPE3_skin_1_Hoe-510_SON-580_PI45P2-635P_26Z_STED_1b_6_cmle.tif",
+     "url": "https://zenodo.org/api/records/8060840/files/230110_FFPE3_230110_FFPE3_skin_1_Hoe-510_SON-580_PI45P2-635P_26Z_STED_1b_6_cmle.tif/content",
+     "read": "whole",
+     "index": [
+      13,
+      0
+     ],
+     "bytes_read": 28096157,
+     "sha256_read": "37509f8aab7c666fe696e69eeaa013d21e4389d6e46e211d53e6481f82faea8b",
+     "pixels_sha256": "51c23bc32ee85774193fa21a79c0fcfb2b91bcd72476716eae2acf7ff3975402"
+    },
+    {
+     "name": "230110_FFPE3_230110_FFPE3_skin_1_Hoe-510_SON-580_PI45P2-635P_STED_16Z_2c_16_cmle.tif",
+     "url": "https://zenodo.org/api/records/8060840/files/230110_FFPE3_230110_FFPE3_skin_1_Hoe-510_SON-580_PI45P2-635P_STED_16Z_2c_16_cmle.tif/content",
+     "read": "whole",
+     "index": [
+      8,
+      0
+     ],
+     "bytes_read": 13801145,
+     "sha256_read": "c1f107d1039fd1581b2e297933358da554017b551bbfae759d7b10254a2062aa",
+     "pixels_sha256": "169dd02793fa75ca6c0b7435a3756cdc3392abc293fb73fd62404e3c0236c076"
+    },
+    {
+     "name": "230110_FFPE3_230110_FFPE3_skin_1_Hoe-510_SON-580_PI45P2-635P_STED_18Z_2a_14_cmle.tif",
+     "url": "https://zenodo.org/api/records/8060840/files/230110_FFPE3_230110_FFPE3_skin_1_Hoe-510_SON-580_PI45P2-635P_STED_18Z_2a_14_cmle.tif/content",
+     "read": "whole",
+     "index": [
+      9,
+      0
+     ],
+     "bytes_read": 19451981,
+     "sha256_read": "e81a0910bc01556d38c7bf2d38b5c020384028b2e2c5e34700fc533159625c4d",
+     "pixels_sha256": "0155d285f353ca98cb343b2f7982a9209f3732dba7ae29737c31b928790313f1"
+    },
+    {
+     "name": "230110_FFPE3_230110_FFPE3_skin_1_Hoe-510_SON-580_PI45P2-635P_STED_24Z_2d_17_cmle.tif",
+     "url": "https://zenodo.org/api/records/8060840/files/230110_FFPE3_230110_FFPE3_skin_1_Hoe-510_SON-580_PI45P2-635P_STED_24Z_2d_17_cmle.tif/content",
+     "read": "whole",
+     "index": [
+      12,
+      0
+     ],
+     "bytes_read": 20700425,
+     "sha256_read": "46a9b37c30a26d694fbd329ee85e82a576e03f3977216540fabd806f504ecfb4",
+     "pixels_sha256": "16c8297d3a8b86b6e12712a2f50a26ff197d4e1acab15073a5f659d71b904bbf"
+    },
+    {
+     "name": "230116_FFPE4_230116_FFPE4_skin_1_Hoe-510_SON-580_PI45P2-635P_18Z_STED_1d_25_cmle.tif",
+     "url": "https://zenodo.org/api/records/8060840/files/230116_FFPE4_230116_FFPE4_skin_1_Hoe-510_SON-580_PI45P2-635P_18Z_STED_1d_25_cmle.tif/content",
+     "read": "whole",
+     "index": [
+      17,
+      0
+     ],
+     "bytes_read": 26759022,
+     "sha256_read": "7e318c32760656abb5ffe6cc22bc4e7ea6ade53d80bea752b882b8356f958fa6",
+     "pixels_sha256": "437822e76046f3a42ce501f5523fcf40d8d4abd1a5f9e21f543d42eeb36e6dac"
+    }
+   ]
   }
  },
- "rounds": "Round 1 was run once, with the method of commit 66298efa2, and led to a change of the method. Round 2 holds images that no version had been run on, listed before it was run: two new sources, the sources without outlines of the first drawing, and the slides of the mouse tissues (cellbindb) that round 1 had left out. An independent review (2026-12-25) then found that wide nuclei were cut into pieces, and the method was repaired on the development images of round 3.",
+ "rounds": "Round 1 was run once, with the method of commit 66298efa2, and led to a change of the method. Round 2 holds images that no version had been run on, listed before it was run: two new sources, the sources without outlines of the first drawing, and the slides of the mouse tissues (cellbindb) that round 1 had left out. An independent review (2026-12-25) then found that wide nuclei were cut into pieces, and the method was repaired on the development images of round 3. Round 3 holds images of sources that no version had been run on. Sources and images were drawn by name; the copy whose detection serves as the reference was chosen by eye; all of it was written here before any method was run (method: commit d41f7f469). Of the sources drawn for it, four were left out before that: two of laboratories that had served the development (10617532, 17586449), one whose outlines do not divide nuclei that touch (13306714), and of 20721416 the phase-contrast image.",
  "test_crops": {
   "what": "Small crops for the tests (tests/test_nuclear_detection.py), pixel values unchanged. detections.npz: what Fiji/StarDist found in each on the copies that the search asks for (key: crop/long side of the copy), and the published outlines (crop/drawn).",
   "detections_sha256": "6b85a98829e9fb759df555401f03946327bec6d7ad8629645b0050bd9de96cf4",
