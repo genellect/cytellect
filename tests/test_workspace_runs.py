@@ -3,7 +3,7 @@
 import pytest
 from cytellect_api.analysis_spec import RequestedMetric
 from cytellect_api.app import create_app
-from cytellect_api.db import Store, jobs, workspace_analysis_runs
+from cytellect_api.db import Store, jobs, revisions, workspace_analysis_runs
 from cytellect_api.workspace_runs import advance_workspace_runs
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -529,6 +529,11 @@ def test_region_result_is_the_report_masks_and_settings_in_one_request(tmp_path)
                                "backgrounds": config.get("backgrounds", {}),
                                "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}
     assert client.get(f"/v1/revisions/{rid}/region-result", params={"field_id": "other"}).status_code == 404
+    # A field without outlines, as one that failed, has its report and no contours.
+    result = app.state.store.one(revisions, id=rid)["result_dir"]
+    app.state.store.safe_path(result, fid, "labels.npy").unlink()
+    without = client.get(f"/v1/revisions/{rid}/region-result", params={"field_id": fid})
+    assert without.json() == {**value, "masks": None}
 
 
 def test_queued_run_steps_are_bounded_and_the_rest_wait_in_field_order(tmp_path, monkeypatch):

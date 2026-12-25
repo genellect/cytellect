@@ -12,30 +12,30 @@
 
 **目的** 保存したファイルの読み書きを `store.files` の 1 か所にまとめ、K5 で保管先を差し替えられるようにする。K4-1 は窓口を作り、API の読み取りを移す。置き場所、名前、中身は変えない。
 
-**いまの動き**
-- API と作業プロセスは、`Store.safe_path()`（`api/db.py:615`）で手元のパスを作り、直接読み書きする。構文木で数えると、31 のファイルに 394 か所ある（パスを作る 130、読む 146、メモリーに割り当てて読む 5、有無や大きさを確かめる 71、書く 27、消す 15）。
-- K2-1 が入ると、`region_enqueue.py`、`mask_dependencies.py`、`workspace_runs.py` の 8 か所が、`api/outcomes.py` の 2 か所にまとまる。ほかの数は変わらない（K2-1 の試作に当てて数えた）。
-- 版の結果は、`result_root(rev)`（`api/app.py:234`）がフォルダーを返し、呼ぶ側がファイル名を足す。8 つの登録関数に引数で渡している。
+**いまの動き**（変える前の `8f4999a6`）
+- API と作業プロセスは、`Store.safe_path()`（`api/db.py`）で手元のパスを作り、直接読み書きする。構文木で数えると、API は 17 のモジュールに 219 か所ある（パスを作る 59、読む 81、メモリーに割り当てて読む 4、有無や大きさを確かめる 44、書く 22、消す 9）。作業プロセスの分は K4-2。
+- 版の結果は、`result_root(rev)`（`api/app.py`）がフォルダーを返し、呼ぶ側がファイル名を足す。8 つの登録関数に引数で渡している。
 - PC 版だけのモジュール（`local*.py`、`app_update.py`、`packaged.py`、`desktop.py`、`process_owner.py`、`cloud_account.py` など）は `safe_path` を使わない。この作業の対象にしない。
 
 **変えるもの**
 - 新規 `api/files.py`：`Files`、`LocalFiles`、`StoredLinkError`。`fastapi` は、応答を作る関数の中で読み込む（子プロセスの起動を遅くしない）。
-- 新規 `api/results.py`：`require_result(rev)`（いまと同じ条件で 409 `analysis_not_ready`）と `result_file(store, rev, *names)`。`result_root` を消し、8 つの登録関数の引数から外す。
+- 新規 `api/results.py`：`require_result(store, rev)`（`result_root` と同じ検査。結果がなければ 409 `analysis_not_ready`、記録した場所がデータの置き場所の外なら `ValueError`）と `result_file(store, rev, *names)`。`result_root` を消し、8 つの登録関数の引数から外す。
 - 変更 `api/db.py`：`Store.__init__` で `self.files = LocalFiles(self)` を持つ。
-- 変更：次の API のモジュール（`api/` を省く。か所は `b513c349` の数で、合計 228）。
+- 変更 `tests/conftest.py`：見張りが、書き込みの取引の中の `store.files` の呼び出しを、`safe_path` と同じく挙げる。
+- 変更：次の API のモジュール（`api/` を省く。か所は `8f4999a6` の数）。この後に `safe_path` が残るのは、書く所と消す所の 7 か所（`app.py` 3、`intake.py` 2、`regions.py` 1、`region_ome.py` 1）だけ。`channel_gates.py` が呼ぶ `load_gate_nuclear_source` は、作業プロセスの関数（`gfp_sources.py`）なので、K4-2 で移す。
 
 | ファイル | か所 | 変え方 |
 |---|---|---|
-| `app.py` | 69 | 読み取りは `result_file`。結果を使わず確かめるだけの 5 か所（`start_analysis`、`edit`、`export`、`reconfigure`、`resegment`）は `require_result`。`preview` は `files.field`、`table_statistics` は `files.table`、`job_result` と `job_file` は `files.has`、`get`、`record`、`send`。書く所と消す所は K4-3 |
-| `regions.py` | 55 | 読み取りの窓口は `result_file`。`edit` の `labels.npy` の有無は `files.has`。`preview` は `files.field`、縮小画像の控えは `files.work`。登録は K4-3 |
-| `region_partitions.py` | 18 | `_plain_file` を消し、`files.get` と `files.field` の例外を、いまのコードに読み替える |
-| `region_ome.py`、`intake.py` | 15、12 | K4-3 |
+| `app.py` | 65 | 読み取りは `result_file`。結果を使わず確かめるだけの 5 か所（`start_analysis`、`edit`、`export`、`reconfigure`、`resegment`）は `require_result`。`preview` は `files.field`、`table_statistics` は `files.table`、`job_result` と `job_file` は `files.has`、`get`、`record`、`send`。書く所と消す所は K4-3 |
+| `regions.py` | 55 | 読み取りの窓口は `result_file`。`labels.npy` と `compartment-summary.json` の有無は `files.has`、確かめるだけの `metadata` は `require_result`。`preview` は `files.field`、縮小画像の控えは `files.work`。登録は K4-3 |
+| `region_partitions.py` | 15 | `_plain_file` を消し、`files.get` と `files.field` の例外を、いまのコードに読み替える |
+| `region_ome.py`、`intake.py` | 15、16 | K4-3 |
 | `figure_render.py` | 8 | `result.json` は `files.get`、`analysis.zip` の有無は `files.has` |
 | `common_statistics.py`、`descriptive.py`、`region_comparisons.py` | 6、6、4 | 版の結果は `result_file`、仕事の `result.json` は `files.get` |
 | `nucleus_tables.py` | 6 | `_saved_field` の引数 `root` をやめ、`rev` から `result_file` で読む |
 | `region_cohorts.py`、`channel_gates.py` | 5、3 | `result_file` を 1 ファイルに 1 回だけ呼び、中身とハッシュ値の両方に同じパスを使う |
-| `proposals.py`、`region_sensitivity.py` | 4、4 | `files.field_has` と `files.field`、`files.folder` |
-| `outcomes.py`（K2-1 の前は `region_enqueue.py` 4、`mask_dependencies.py` 2、`workspace_runs.py` 2）、`acquisition.py`、`discussions.py` | 2、3、2 | 名前を替えるだけ |
+| `proposals.py`、`region_sensitivity.py` | 3、4 | `files.field_has` と `files.field`、`files.get` と `files.folder` |
+| `outcomes.py`、`acquisition.py`、`discussions.py` | 3、3、2 | 名前を替えるだけ |
 
 **仕様**
 
@@ -53,22 +53,23 @@ class Files(Protocol):
     # draft、publish_run、delete_workspace は K4-3
 ```
 
-- `LocalFiles.get`：データの置き場所に名前をつなぐ。`..`、絶対パス、空の名前は `ValueError("invalid_storage_path")`。途中のどこかがリンクか Windows のジャンクションなら `StoredLinkError`（`FileNotFoundError` の子）、ファイルでなければ `FileNotFoundError`。返すのは、いまの `safe_path` と同じパス。製品のコードはデータの置き場所にリンクを作らないので、保存済みのデータでは動きが変わらない。
+- `LocalFiles.get`：データの置き場所に名前をつなぐ。`..`、絶対パス、空の名前は `ValueError("invalid_storage_path")`。途中のどこかがリンクか Windows のジャンクションなら `StoredLinkError`（`FileNotFoundError` の子）、ファイルでなければ `FileNotFoundError`。返すのは、いまの `safe_path` と同じパス。ファイルの代わりに、データの置き場所の中にリンクかフォルダーがある時だけは、答えのコードが変わる（今までは、リンクの先を読んでいた）。製品のコードはどちらも作らず、`result_dir` には、最初の版から `..` のない相対の場所だけを記録しているので、保存済みのデータでは動きが変わらない。データの置き場所そのものがリンクでもよい（`Store.root` は、たどった先のパス）。
 - `has` は、`get` が返せる時だけ真。ファイルの有無で決まったコードを返している所（`get_masks` の `field_failed`、`preview` の `region_original_image_mismatch` など）は、先に `has` で確かめ、いまと同じコードを返す。`field` は `workspaces/<解析>/fields/<画像>/<名前>`、`table` は `workspaces/<解析>/tables/<表>/<名前>`。`send` は `FileResponse`。
-- `folder` は、フォルダーを受け取る `analysis/` の関数（`validate_region_masks`、`build_export_bundle` と `build_region_bundle` の `statistics_roots`）にだけ使う。`names` は、その関数が読むファイル。`local` は確かめずにフォルダーを返す。足りない時は、いまと同じく受け取った関数が失敗を出す。
+- `folder` は、フォルダーを受け取る `analysis/` の関数（`validate_region_masks`、`build_export_bundle` と `build_region_bundle` の `statistics_roots`）に使う。`names` は、その関数が読むファイル。`local` は、足りないファイルを確かめずにフォルダーを返す。足りない時は、いまと同じく受け取った関数が失敗を出す。ほかに `require_result` が、記録した場所を確かめるために、`names` を空にして呼ぶ。
 - `work` は、`runs`、`engine-cache`、`tmp`、縮小画像の控え（`workspaces/<解析>/fields/<画像>/previews`）に使う。あるかどうかは確かめない。
-- `region_partitions.py` の読み替え：`StoredLinkError` は `partition_source_link_forbidden`、ほかの `FileNotFoundError` は `partition_source_file_missing`、`ValueError` は `partition_source_path_invalid`。大きさの上限とハッシュ値の検査は残す。
+- `region_partitions.py` の読み替え：`StoredLinkError` は `partition_source_link_forbidden`、ほかの `FileNotFoundError` は `partition_source_file_missing`、`ValueError` は `partition_source_path_invalid`。大きさの上限とハッシュ値の検査は残す。ファイルを読む前に、3 つの版を `require_result` で確かめるのも、いまと同じ（データの置き場所の外を指す版は `partition_source_invalid`）。
 - `job_file`：`figure.zip` と `publication.zip` は、`files.record()` と記録（`figure-archive.json`、`publication-archive.json`）を比べてから `files.send()` で返す。ほかの名前の検査と順番は変えない。
 
 **手順**
 1. `tests/test_local_layout.py` を足し、変更前のコードで期待値を記録する。
 2. `api/files.py`、`api/results.py`、`Store.files`、`tests/test_files.py` を足す。
 3. 表の下から上へ、1 ファイルずつ移す。そのたびに、そのファイルの試験を動かす。
-4. `result_root` と `_plain_file` を消す。試験の代役 3 つ（`tests/test_gfp_gated_statistics_api.py`、`tests/test_nucleolar_indeterminate.py`、`tests/test_showcase_figure_text.py`）に `files` を持たせる。
+4. `result_root` と `_plain_file` を消す。代役の `Store` を使う試験 3 つ（`tests/test_gfp_gated_statistics_api.py`、`tests/test_nucleolar_indeterminate.py`、`tests/test_showcase_figure_text.py`）は、ここで変えるコードを通らないので直さない。
 
 **試験**
-- `tests/test_files.py`（新規）：`test_get_returns_the_recorded_file`、`test_a_link_or_a_missing_file_is_not_found`、`test_a_path_outside_the_data_folder_is_refused`、`test_has_is_false_for_a_link_and_a_folder`、`test_record_is_the_size_and_hash`。
-- `tests/test_local_layout.py::test_saved_files_keep_their_names_and_bytes`（新規）：最小の数値配列（合成と明記）で、チャンネル別と OME の登録、輪郭の取り込み、解析、編集、複数の画像のまとめ、比較の統計、図、書き出し、論文用のまとめ、数値の表、旧形式の登録と解析を 1 回ずつ動かす。相対の名前の一覧（番号は、現れた順の記号に替える）と、元画像、`channel-<id>.npy`、`labels.npy`、`input.csv` の SHA-256 が、手順 1 の記録と同じ。
+- `tests/test_files.py`（新規）：窓口そのもの（`test_get_returns_the_recorded_file`、`test_a_link_or_a_missing_file_is_not_found`、`test_a_junction_is_a_link`、`test_a_path_outside_the_data_folder_is_refused`、`test_has_is_false_for_a_link_and_a_folder`、`test_record_is_the_size_and_hash` など）と、移した窓口の答え（`test_a_revision_without_a_result_to_read_is_refused_everywhere_with_one_code`、`test_a_missing_file_keeps_the_code_the_screen_explains`）。答えの試験は、変える前のコードでも合格する。
+- `tests/test_region_partitions_api.py`、`tests/test_nucleus_table.py`、`tests/test_workspace_runs.py`、`tests/test_proposals.py`：ファイルがない時の答えを足す。`tests/test_store_connections.py`：取引の中の `store.files` を、わざと呼ぶ試験を足す。
+- `tests/test_local_layout.py::test_saved_files_keep_their_names_and_bytes`（新規）：最小の数値配列（合成と明記）で、チャンネル別と OME の登録、輪郭の取り込み、解析、編集、複数の画像のまとめ、比較の統計、図、書き出し、論文用のまとめ、数値の表、旧形式の登録と解析を 1 回ずつ動かす。相対の名前の一覧（番号は、現れた順の記号に替える）と、保存した配列（`.npy`）の SHA-256 が、手順 1 の記録と同じ。元画像と `input.csv` は、送ったバイトと同じ（TIFF を作る道具の版に左右されないように、記録ではなく、送ったものと比べる）。DB に記録する結果の場所も確かめる。
 - `uv run pytest tests/test_files.py tests/test_local_layout.py tests/test_region_partitions_api.py tests/test_region_api.py` と `python3 scripts/dev.py check --related`。
 
 **完了の条件**
@@ -100,7 +101,7 @@ class Files(Protocol):
 | `compartment_sources.py`、`region_export_sources.py` | 12、9 | フォルダーを作るのをやめ、`result_dir` と名前から 1 つずつ引く |
 | `supervision.py`、`child.py` | 9、6 | `runs` と `engine-cache` を `files.work` に。結果の場所を記録する 1 か所は K4-3 |
 | `descriptive.py`、`common_statistics.py`、`region_comparisons.py` | 8、4、2 | 名前を替えるだけ |
-| `gfp_sources.py`、`feature_sources.py` | 7、6 | 有無は `files.has`、読むのは `files.get` と `files.field` |
+| `gfp_sources.py`、`feature_sources.py` | 7、6 | 有無は `files.has`、読むのは `files.get` と `files.field`。`tests/test_gfp_gated_statistics_api.py` の代役の `Store` に `files` を持たせる |
 
 - 新規 `analysis/saved_files.py`：`statistics_files(result: dict, field_ids: list[str]) -> list[str]`。保存した統計の結果のうち、書き出しが写すファイルの名前を返す。`spec` に `figure_policy` がある結果は `descriptive-output.json` と `figure.files` の全部、`region_sensitivity_sources` がある結果は `alternatives/<番号>/` の `revision.json`、`measurements.json`、`provenance.json`、`masks/<画像>/labels.npz`。どちらでもなければ空。K12-1 の束も、この関数を使う。
 

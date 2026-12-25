@@ -16,29 +16,29 @@ from fastapi import Depends, HTTPException, Query, Response
 
 from .acquisition import current_report
 from .regions import is_region
+from .results import result_file
 from .storage import read_json
 from .workspace_runs import adopted_for
 from .workspace_selection import selection_at
 
 
-def _saved_field(store, root, rev, field_id):
+def _saved_field(store, rev, field_id):
     """The strictly parsed saved table (areas in µm² for the field's current pixel size), mask record and hash-checked
     labels of one field."""
     report = region_report_from_json(json.dumps(
-        current_report(store, rev, read_json(root / "measurements.json"), field_id)))
+        current_report(store, rev, read_json(result_file(store, rev, "measurements.json")), field_id)))
     validate_region_report_policy(report, rev["config"])
     table, mask = report.field_tables.get(field_id), report.field_masks.get(field_id)
-    path = root / field_id / "labels.npy"
-    if table is None or mask is None or not path.is_file():
+    if table is None or mask is None or not store.files.has(rev["result_dir"], field_id, "labels.npy"):
         raise HTTPException(409, "field_not_measured")
-    labels = np.load(path, allow_pickle=False)
+    labels = np.load(store.files.get(rev["result_dir"], field_id, "labels.npy"), allow_pickle=False)
     if not isinstance(labels, np.ndarray) or labels.ndim != 2 or _array_hash(labels, "<u4") != mask.mask_sha256:
         raise HTTPException(409, "nucleus_table_mask_mismatch")
     exclusions = [item.model_dump(mode="json") for item in report.exclusions if item.field_id == field_id]
     return table, mask, labels, exclusions
 
 
-def register_nucleus_table_routes(api, store, owner, revision, result_root):
+def register_nucleus_table_routes(api, store, owner, revision):
     Owner = Annotated[str, Depends(owner)]
 
     def measured(rid, who):
@@ -58,7 +58,7 @@ def register_nucleus_table_routes(api, store, owner, revision, result_root):
             raise HTTPException(422, "nucleus_table_nuclear_source_required")
         if field_id not in rev["config"].get("field_ids", []):
             raise HTTPException(404, "field_not_found")
-        table, mask, labels, exclusions = _saved_field(store, result_root(rev), rev, field_id)
+        table, mask, labels, exclusions = _saved_field(store, rev, field_id)
         with store.read() as conn:
             selection = selection_at(conn, rev["workspace_id"])
             adopted = adopted_for(conn, rev["workspace_id"], field_id, selection)
@@ -78,9 +78,8 @@ def register_nucleus_table_routes(api, store, owner, revision, result_root):
                     or child_recipe.get("compartment") != "nucleoli" or child_recipe.get("nuclear_revision_id") != rid
                     or field_id not in child["config"].get("field_ids", [])):
                 raise HTTPException(422, "nucleus_table_nucleolar_source_invalid")
-            root = result_root(child)
             try:
-                child_table, child_mask, nucleoli, child_exclusions = _saved_field(store, root, child, field_id)
+                child_table, child_mask, nucleoli, child_exclusions = _saved_field(store, child, field_id)
             except HTTPException as exc:
                 # This field's nucleoli could not be read (not measured or a damaged mask): the nuclei
                 # are still shown, with the nucleolar values marked unavailable, never zero.
@@ -88,7 +87,7 @@ def register_nucleus_table_routes(api, store, owner, revision, result_root):
                     raise
                 nucleolar_revision_id, missing_reason = None, "nucleolar_revision_unavailable"
         if nucleolar_revision_id is not None:
-            record = read_json(root / "provenance.json").get("fields", {}).get(field_id, {})
+            record = read_json(result_file(store, child, "provenance.json")).get("fields", {}).get(field_id, {})
             pinned = record.get("nuclear_source") or {}
             # The nucleoli must have been derived from exactly these saved nuclei.
             if pinned.get("revision_id") != rid or pinned.get("mask_sha256") != mask.mask_sha256:

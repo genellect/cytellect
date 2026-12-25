@@ -1,0 +1,283 @@
+"""The window to a Store's saved files (cytellect_api/files.py, results.py). The files hold synthetic (合成) bytes."""
+
+import errno
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from cytellect_analysis.images import sha256
+from cytellect_api.db import Store, fields, jobs, revisions
+from cytellect_api.files import StoredLinkError
+from cytellect_api.results import require_result, result_file
+from cytellect_api.storage import write_json
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy import update
+from test_api_worker import HEADERS, authenticated
+from test_region_api import region_request
+
+SAVED = ("runs/a/output/result.json", "runs/a/output/f/labels.npy", "workspaces/w/fields/f/ch0.tif",
+         "workspaces/w/tables/t/table.json")
+
+
+def with_files(root):
+    store = Store(root)
+    for place in SAVED:
+        path = store.root / place
+        path.parent.mkdir(parents=True)
+        path.write_text(place, encoding="utf-8")
+    return store
+
+
+@pytest.fixture
+def store(tmp_path):
+    return with_files(tmp_path / "data")
+
+
+def test_get_returns_the_recorded_file(store):
+    files = store.files
+    assert files.get("runs/a/output", "result.json") == store.safe_path("runs/a/output", "result.json")
+    assert files.get("runs/a/output", "f", "labels.npy") == files.get("runs/a/output", "f/labels.npy")
+    assert files.field("w", "f", "ch0.tif").read_text(encoding="utf-8") == "workspaces/w/fields/f/ch0.tif"
+    assert files.table("w", "t", "table.json").read_text(encoding="utf-8") == "workspaces/w/tables/t/table.json"
+    assert files.field_has("w", "f", "ch0.tif") and not files.field_has("w", "f", "ch1.tif")
+
+
+def test_a_data_folder_that_is_itself_behind_a_link_is_used(tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "data").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    store = with_files(tmp_path / "data")
+    assert store.files.get("runs/a/output", "result.json") == (tmp_path / "elsewhere/runs/a/output/result.json").resolve()
+
+
+@pytest.mark.parametrize("target", ["inside", "outside"])
+@pytest.mark.parametrize("linked", ["file", "folder"])
+def test_a_link_or_a_missing_file_is_not_found(store, tmp_path, linked, target):
+    with pytest.raises(FileNotFoundError) as missing:
+        store.files.get("runs/a/output", "absent.json")
+    assert not isinstance(missing.value, StoredLinkError)
+    with pytest.raises(FileNotFoundError) as folder:
+        store.files.get("runs/a/output", "f")
+    assert not isinstance(folder.value, StoredLinkError)
+    place = store.root / ("runs/a/output/result.json" if linked == "file" else "runs/a")
+    moved = (store.root if target == "inside" else tmp_path) / "moved"
+    place.rename(moved)
+    place.symlink_to(moved, target_is_directory=linked == "folder")
+    with pytest.raises(StoredLinkError):
+        store.files.get("runs/a/output", "result.json")
+    # A link is refused before anything is asked about its target.
+    moved.unlink() if linked == "file" else moved.rename(tmp_path / "gone")
+    with pytest.raises(StoredLinkError):
+        store.files.get("runs/a/output", "result.json")
+
+
+def test_a_junction_is_a_link(store, monkeypatch):
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(store.root / "runs"), str(store.root / "junction"))
+    else:  # Only Windows has them: any folder of that name stands in for one.
+        (store.root / "runs").rename(store.root / "junction")
+        monkeypatch.setattr(Path, "is_junction", lambda path: path.name == "junction")
+    try:
+        with pytest.raises(StoredLinkError):
+            store.files.get("junction/a/output", "result.json")
+        assert not store.files.has("junction/a/output", "result.json")
+    finally:
+        if os.name == "nt":
+            (store.root / "junction").rmdir()
+
+
+@pytest.mark.parametrize("parts", [
+    ("..", "outside.json"), ("runs/a/output", "../../../../outside.json"), ("runs/a/output/f/..", "result.json"),
+    ("runs/a/output", ""), ("", "runs/a/output/result.json"), (), ("{absolute}",), ("runs/a/output", "{absolute}"),
+    *([("runs/a/output", r"\outside.json"), ("runs/a/output", "C:outside.json")] if os.name == "nt" else [])])
+def test_a_path_outside_the_data_folder_is_refused(store, parts):
+    (store.root.parent / "outside.json").write_text("outside", encoding="utf-8")
+    parts = [part.format(absolute=store.root / "runs/a/output/result.json") for part in parts]
+    for ask in (store.files.get, store.files.has, store.files.record):
+        with pytest.raises(ValueError, match="^invalid_storage_path$"):
+            ask(*parts)
+
+
+def test_has_is_false_for_a_link_and_a_folder(store):
+    output = store.root / "runs/a/output"
+    (output / "link.json").symlink_to(output / "result.json")
+    (output / "dangling.json").symlink_to(output / "absent.json")
+    assert store.files.has("runs/a/output", "result.json")
+    for name in ("link.json", "dangling.json", "f", "absent.json", "absent/result.json", "result.json/result.json"):
+        assert not store.files.has("runs/a/output", name)
+
+
+@pytest.mark.parametrize("error", [errno.EACCES, errno.EBADF], ids=errno.errorcode.get)
+def test_a_file_on_a_drive_that_does_not_answer_is_not_called_missing(store, monkeypatch, error):
+    """The reader of a report waits and asks again, but not for one that is missing (outcomes.py). Path.is_file calls it
+    missing for the second error, and since Python 3.14 for any."""
+    ask = Path.stat
+
+    def stat(path, *, follow_symlinks=True):
+        if path.name == "result.json" and follow_symlinks:
+            raise OSError(error, "not now")
+        return ask(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    with pytest.raises(OSError, match="not now") as failed:
+        store.files.get("runs/a/output", "result.json")
+    assert failed.value.errno == error
+
+
+def test_has_answers_as_path_is_file_does(store, monkeypatch):
+    """Endpoints that only ask keep their answers, those for a drive that does not answer included."""
+    monkeypatch.setattr(Path, "is_file", lambda path: False)
+    assert not store.files.has("runs/a/output", "result.json")
+
+    def not_now(path):
+        raise PermissionError("not now")
+
+    monkeypatch.setattr(Path, "is_file", not_now)
+    with pytest.raises(PermissionError, match="not now"):
+        store.files.has("runs/a/output", "result.json")
+
+
+def test_record_is_the_size_and_hash(store):
+    path = store.root / "runs/a/output/result.json"
+    assert store.files.record("runs/a/output", "result.json") == {"bytes": path.stat().st_size, "sha256": sha256(path)}
+    with pytest.raises(FileNotFoundError):
+        store.files.record("runs/a/output", "absent.json")
+
+
+def test_a_folder_and_a_work_place_need_not_exist(store):
+    assert store.files.folder("runs/a/output", ("result.json", "absent.json")) == store.safe_path("runs/a/output")
+    assert store.files.folder("runs/b/output", ()) == store.safe_path("runs/b/output")
+    assert store.files.work("engine-cache", "x") == store.safe_path("engine-cache", "x")
+    for ask in (lambda: store.files.folder("../outside", ()), lambda: store.files.work("..", "outside")):
+        with pytest.raises(ValueError, match="^invalid_storage_path$"):
+            ask()
+
+
+def test_send_answers_with_the_file_and_its_name(store):
+    api = FastAPI()
+    api.get("/file")(lambda: store.files.send("runs/a/output", "result.json", media_type="application/json",
+                                              filename="figure 1.json"))
+    response = TestClient(api).get("/file")
+    path = store.root / "runs/a/output/result.json"
+    assert response.status_code == 200 and response.content == path.read_bytes()
+    assert response.headers["content-type"] == "application/json"
+    assert response.headers["content-length"] == str(path.stat().st_size)
+    assert response.headers["content-disposition"] == "attachment; filename*=utf-8''figure%201.json"
+    with pytest.raises(FileNotFoundError):
+        store.files.send("runs/a/output", "absent.json", media_type="application/json", filename="absent.json")
+
+
+def test_a_result_is_read_once_its_analysis_has_succeeded(store):
+    succeeded = {"state": "succeeded", "result_dir": "runs/a/output"}
+    assert result_file(store, succeeded, "f", "labels.npy") == store.files.get("runs/a/output", "f", "labels.npy")
+    for rev in ({**succeeded, "state": "queued"}, {**succeeded, "state": "failed"}, {**succeeded, "result_dir": None}):
+        for ask in (require_result, lambda *args: result_file(*args, "result.json")):
+            with pytest.raises(HTTPException) as refused:
+                ask(store, rev)
+            assert (refused.value.status_code, refused.value.detail) == (409, "analysis_not_ready")
+    with pytest.raises(ValueError, match="^invalid_storage_path$"):
+        require_result(store, {**succeeded, "result_dir": "../outside"})
+
+
+def test_the_database_module_starts_without_the_web_and_image_code():
+    """Every process loads it, the analysis child for each job too: what the window needs is loaded when it is needed."""
+    loaded = subprocess.run([sys.executable, "-c", "import sys, cytellect_api.db\n"
+                             "print([name for name in ('fastapi', 'starlette', 'cytellect_analysis') if name in sys.modules])"],
+                            capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+    assert loaded == "[]"
+
+
+POLYGON = [[0, 0], [2, 0], [2, 2], [0, 2]]
+CHANNEL = {"channel_id": "c1", "label": "c1", "stain": "DAPI", "identity_source": "user_entered"}
+REGION = {"id": "region", "analysis_kind": "region-2d", "field_ids": ["f"],
+          "recipe": {"source": "stardist_nuclear", "region_set_id": "nuclei", "defining_channel_id": "c1"}}
+LEGACY = {"id": "legacy", "field_ids": ["g"], "recipe": {}}
+
+
+@pytest.fixture
+def api(tmp_path):
+    """The application with one result of each workflow in its database, and no file of either."""
+    client, app, _ = authenticated(tmp_path)
+    store, wids = app.state.store, {}
+    for config, info in ((REGION, {"kind": "region-2d", "channels": [CHANNEL]}), (LEGACY, {"legacy": False})):
+        rid, (fid,) = config["id"], config["field_ids"]
+        wid = wids[rid] = client.post("/v1/workspaces", headers=HEADERS, json={"title": rid}).json()["id"]
+        field = {"id": fid, "workspace_id": wid, "metadata": {}, "image_info": info, "synthetic": True}
+        with store.transaction() as conn:
+            conn.execute(fields.insert().values(**field))
+            conn.execute(revisions.insert().values(id=rid, workspace_id=wid, state="succeeded", reviewed=True, created=1.0,
+                                                   config={**config, "field_snapshot": {fid: field}}, result_dir=f"runs/{rid}/output"))
+            conn.execute(jobs.insert().values(id=f"{rid}-job", workspace_id=wid, revision_id=rid, kind="statistics", created=1.0,
+                                              state="succeeded", payload={}, result_dir=f"runs/{rid}/output"))
+    yield client, store, wids
+    client.close()
+
+
+def answers(client, wids, cases):
+    """Each case's status and, for a refusal, its code."""
+    found = {}
+    for (method, url), body in cases.items():
+        response = client.request(method, f"/v1/{url}".format(**wids), headers=HEADERS, **({} if body is None else {"json": body}))
+        found[method, url] = (response.status_code, response.json().get("detail") if response.status_code >= 400 else response.json())
+    return found
+
+
+@pytest.mark.parametrize("record,answer", [
+    ({"state": "running", "result_dir": None}, (409, "analysis_not_ready")),
+    ({"result_dir": "../outside"}, (422, "invalid_analysis_input"))])
+def test_a_revision_without_a_result_to_read_is_refused_everywhere_with_one_code(api, record, answer):
+    client, store, wids = api
+    with store.transaction() as conn:
+        conn.execute(update(revisions).values(**record))
+    source = {"field_id": "f", "revision_id": "region"}
+    cases = {
+        **{("GET", f"revisions/region/{name}"): None for name in (
+            "measurements", "region-measurements", "region-compartment-status", "region-masks?field_id=f",
+            "region-result?field_id=f", "compartment-summary?field_id=f")},
+        ("POST", "revisions/region/review"): {},
+        ("POST", "revisions/region/export"): None,
+        ("POST", "revisions/region/region-edits"): {"field_id": "f", "region_set_id": "nuclei", "operation": "add", "polygon": POLYGON},
+        ("POST", "revisions/region/region-reconfigure"): region_request("f"),
+        ("POST", "revisions/region/region-metadata"): {"fields": {"f": {"condition": "A"}}},
+        ("POST", "workspaces/{region}/gfp-gate"): {"gfp_channel_id": "c1", "method": "batch_otsu", "fields": [source]},
+        ("POST", "workspaces/{region}/channel-gate"): {"fields": [source], "filter": {
+            "version": "1.0.0", "gate_protocol": "channel-gate/1.0.0", "channel_id": "c1", "method": "manual", "threshold": 1.0,
+            "keep": "positive"}},
+        ("POST", "workspaces/{region}/region-cohorts"): {"sources": [source], "metadata": {"f": {"condition": "A"}},
+                                                         "expected_active_revision_id": "region"},
+        ("GET", "revisions/legacy/fields/g/masks"): None,
+        ("POST", "revisions/legacy/edits"): {"field_id": "g", "layer": "nuclei", "operation": "delete", "ids": [1]},
+        ("POST", "revisions/legacy/resegment"): {"field_ids": ["g"]},
+        ("POST", "revisions/legacy/reconfigure"): {},
+        ("POST", "workspaces/{legacy}/analyses"): {"reuse_revision": "legacy"},
+    }
+    assert answers(client, wids, cases) == dict.fromkeys(cases, answer)
+
+
+def test_a_missing_file_keeps_the_code_the_screen_explains(api):
+    client, store, wids = api
+    # The first job has a drawn figure in its result; neither has the export a publication package needs.
+    write_json(store.root / "runs/region/output/result.json", {"figure": {"formats": ["svg"]}})
+    write_json(store.root / "runs/region/output/figure-archive.json", {"bytes": 0, "sha256": ""})
+    edit = {"field_id": "f", "region_set_id": "nuclei", "operation": "add", "polygon": POLYGON}
+    cases = {
+        ("GET", "revisions/region/region-masks?field_id=f"): (None, 409, "field_failed"),
+        ("POST", "revisions/region/region-edits"): (edit, 409, "field_failed"),
+        ("GET", "revisions/region/compartment-summary?field_id=f"): (None, 409, "compartment_summary_unavailable"),
+        ("POST", "workspaces/{region}/region-cohorts"): ({
+            "sources": [{"field_id": "f", "revision_id": "region"}], "metadata": {"f": {"condition": "A"}},
+            "expected_active_revision_id": "region"}, 409, "cohort_source_invalid"),
+        ("GET", "revisions/legacy/fields/g/masks"): (None, 409, "field_failed"),
+        ("GET", "jobs/legacy-job/result"): (None, 200, {"files": ["analysis.zip"]}),
+        ("GET", "jobs/region-job/files/figure.svg"): (None, 404, "artifact_not_found"),
+        ("GET", "jobs/region-job/files/figure.zip"): (None, 404, "artifact_not_found"),
+        ("GET", "jobs/region-job/files/publication.zip"): (None, 404, "artifact_not_found"),
+        ("POST", "jobs/region-job/publication-package"): ({"analysis_job_id": "region-job", "request_id": "1"},
+                                                          409, "publication_source_unavailable"),
+    }
+    assert answers(client, wids, {case: body for case, (body, *_) in cases.items()}) == {
+        case: (status, answer) for case, (_, status, answer) in cases.items()}

@@ -64,8 +64,8 @@ def register_figure_render_routes(api, store, owner, job_record, queue):
             raise HTTPException(409, "job_not_ready")
         if figure["workspace_id"] != analysis["workspace_id"] or figure["revision_id"] != analysis["revision_id"]:
             raise HTTPException(409, "figure_source_mismatch")
-        result = read_json(store.safe_path(figure["result_dir"], "result.json"))
-        if not result.get("figure") or not store.safe_path(analysis["result_dir"], "analysis.zip").is_file():
+        result = read_json(store.files.get(figure["result_dir"], "result.json"))
+        if not result.get("figure") or not store.files.has(analysis["result_dir"], "analysis.zip"):
             raise HTTPException(409, "publication_source_unavailable")
         payload = {"figure_job_id": jid, "analysis_job_id": body.analysis_job_id, "request_id": body.request_id}
         with store.transaction() as conn:
@@ -85,7 +85,7 @@ def register_figure_render_routes(api, store, owner, job_record, queue):
         source = job_record(jid, who)
         if source["state"] != "succeeded" or not source["result_dir"]:
             raise HTTPException(409, "job_not_ready")
-        result = read_json(store.safe_path(source["result_dir"], "result.json"))
+        result = read_json(store.files.get(source["result_dir"], "result.json"))
         source_id = result.get("table_id") if result.get("source_kind") == "measured-numerical-assay" else result.get("revision_id")
         if source_id != source["revision_id"]:
             raise HTTPException(409, "figure_source_mismatch")
@@ -115,4 +115,4 @@ def register_figure_render_routes(api, store, owner, job_record, queue):
         job = job_record(jid, who)
         if job["kind"] != "figure-render" or job["state"] != "succeeded" or not job["result_dir"]:
             raise HTTPException(409, "job_not_ready")
-        return read_json(store.safe_path(job["result_dir"], "result.json"))
+        return read_json(store.files.get(job["result_dir"], "result.json"))

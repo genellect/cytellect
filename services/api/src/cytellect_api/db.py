@@ -30,6 +30,8 @@ from sqlalchemy import (
     update,
 )
 
+from .files import Files, LocalFiles
+
 meta = MetaData()
 workspaces = Table(
     "workspaces",
@@ -364,6 +366,7 @@ class Store:
         self.workspace_retention_mode = workspace_retention_mode
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+        self.files: Files = LocalFiles(self)
         # A permanent, empty marker prevents a later TTL launch from deleting
         # workspaces with dormant historical deadlines. Never auto-remove it.
         marker = self.root / ".manual-workspace-retention"

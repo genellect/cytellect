@@ -21,6 +21,8 @@ from cytellect_analysis.region_partition_table import RegionPartitionTable, part
 from cytellect_analysis.regions import _array_hash
 from fastapi import Depends, HTTPException, Query, Response
 
+from .files import StoredLinkError
+from .results import require_result
 from .workspace_runs import adopted_for
 from .workspace_selection import selection_at
 
@@ -30,24 +32,19 @@ MAX_ORIGINAL = 2 * 1024 ** 3
 IdQuery = Annotated[str, Query(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")]
 
 
-def _plain_file(store, *parts: str) -> Path:
-    """Reject links before resolution, including links to files still inside storage."""
-    base = store.root
-    path = base.joinpath(*parts)
-    if not path.is_relative_to(base) or any(part in ("..", ".") for part in path.relative_to(base).parts):
-        raise ValueError("partition_source_path_invalid")
-    cursor = path
-    while cursor != base:
-        if cursor.is_symlink() or (hasattr(cursor, "is_junction") and cursor.is_junction()):
-            raise ValueError("partition_source_link_forbidden")
-        cursor = cursor.parent
-    if not path.resolve().is_relative_to(base.resolve()) or not path.is_file():
-        raise ValueError("partition_source_file_missing")
-    return path
+def _source_file(find, *parts: str) -> Path:
+    """A saved file from `store.files.get` or `store.files.field`, or the reason why the source is refused."""
+    try:
+        return find(*parts)
+    except StoredLinkError:
+        raise ValueError("partition_source_link_forbidden") from None
+    except FileNotFoundError:
+        raise ValueError("partition_source_file_missing") from None
+    except ValueError:
+        raise ValueError("partition_source_path_invalid") from None
 
 
-def _verified_file(store, parts, record: RegionStoredFile, maximum: int) -> Path:
-    path = _plain_file(store, *parts)
+def _verified_file(path: Path, record: RegionStoredFile, maximum: int) -> Path:
     if record.bytes > maximum or path.stat().st_size != record.bytes:
         raise ValueError("partition_source_file_size_mismatch")
     if sha256(path) != record.sha256:
@@ -55,8 +52,7 @@ def _verified_file(store, parts, record: RegionStoredFile, maximum: int) -> Path
     return path
 
 
-def _json_file(store, *parts):
-    path = _plain_file(store, *parts)
+def _json_file(path: Path):
     if path.stat().st_size > MAX_JSON:
         raise ValueError("partition_source_json_too_large")
     with path.open("rb") as stream:
@@ -74,7 +70,7 @@ def _load_source(store, rev, fid):
     info = RegionImageInfo.model_validate(snapshot["image_info"])
     if snapshot.get("id") != fid or snapshot.get("workspace_id") != rev["workspace_id"]:
         raise ValueError("partition_source_field_mismatch")
-    report_data, report_hash = _json_file(store, rev["result_dir"], "measurements.json")
+    report_data, report_hash = _json_file(_source_file(store.files.get, rev["result_dir"], "measurements.json"))
     report = region_report_from_json(json.dumps(report_data))
     validate_region_report_policy(report, config)
     if (report.revision_id != rev["id"] or report.recipe.model_dump(mode="json") != config.get("recipe")
@@ -83,12 +79,12 @@ def _load_source(store, rev, fid):
     table, mask = report.field_tables.get(fid), report.field_masks.get(fid)
     if table is None or mask is None:
         raise ValueError("partition_source_field_not_measured")
-    path = _verified_file(store, (rev["result_dir"], fid, "labels.npy"), mask.file, MAX_ARRAY)
+    path = _verified_file(_source_file(store.files.get, rev["result_dir"], fid, "labels.npy"), mask.file, MAX_ARRAY)
     labels = np.load(path, allow_pickle=False, mmap_mode="r")
     if (not isinstance(labels, np.ndarray) or labels.dtype != np.uint32 or list(labels.shape) != info.shape
             or _array_hash(labels, "<u4") != mask.mask_sha256 or table.calibration != info.calibration):
         raise ValueError("partition_source_mask_mismatch")
-    provenance, provenance_hash = _json_file(store, rev["result_dir"], "provenance.json")
+    provenance, provenance_hash = _json_file(_source_file(store.files.get, rev["result_dir"], "provenance.json"))
     field_provenance = provenance.get("fields", {}).get(fid)
     if (provenance.get("analysis_kind") != "region-2d" or provenance.get("revision_id") != rev["id"]
             or provenance.get("recipe") != config["recipe"] or not isinstance(field_provenance, dict)
@@ -198,9 +194,9 @@ def _pixels_and_background(store, nuclear, fid, cid):
     entry = next((item for item in table.channel_provenance if item.channel.channel_id == cid), None)
     if entry is None:
         raise ValueError("partition_channel_unknown")
-    folder = ("workspaces", nuclear["rev"]["workspace_id"], "fields", fid)
+    wid = nuclear["rev"]["workspace_id"]
     record = info.channel_arrays[cid]
-    path = _verified_file(store, (*folder, f"channel-{cid}.npy"), record, MAX_ARRAY)
+    path = _verified_file(_source_file(store.files.field, wid, fid, f"channel-{cid}.npy"), record, MAX_ARRAY)
     pixels = np.load(path, allow_pickle=False, mmap_mode="r")
     if (not isinstance(pixels, np.ndarray) or list(pixels.shape) != info.shape
             or pixels.dtype not in (np.uint8, np.uint16) or str(pixels.dtype) != entry.dtype):
@@ -210,7 +206,7 @@ def _pixels_and_background(store, nuclear, fid, cid):
         raise ValueError("partition_pixel_source_mismatch")
     original_files = {key: value for key, value in info.inputs.items() if key != "labels"}
     for slot, original in original_files.items():
-        _verified_file(store, (*folder, f"{slot}.tif"), original, MAX_ORIGINAL)
+        _verified_file(_source_file(store.files.field, wid, fid, f"{slot}.tif"), original, MAX_ORIGINAL)
     pixel_source = {"channel": entry.channel, "dtype": entry.dtype, "pixel_sha256": pixel_hash,
                     "array_file": record, "original_files": original_files}
     rid = nuclear["rev"]["id"]
@@ -223,7 +219,7 @@ def _pixels_and_background(store, nuclear, fid, cid):
     if not isinstance(roi, dict) or roi.get("confirmed") is not True:
         raise ValueError("partition_background_provenance_mismatch")
     mask = polygon_mask(pixels.shape, roi["polygon"])
-    stored = _plain_file(store, nuclear["rev"]["result_dir"], fid, f"background-{cid}.npy")
+    stored = _source_file(store.files.get, nuclear["rev"]["result_dir"], fid, f"background-{cid}.npy")
     if stored.stat().st_size > MAX_ARRAY:
         raise ValueError("partition_background_provenance_mismatch")
     saved = np.load(stored, allow_pickle=False, mmap_mode="r")
@@ -360,7 +356,7 @@ def build_partition_table(store, nuclear, target, reference, field_record, fid, 
     }, default=lambda value: value.model_dump(mode="json")))
 
 
-def register_region_partition_routes(api, store, owner, revision, result_root, field_record):
+def register_region_partition_routes(api, store, owner, revision, field_record):
     Owner = Annotated[str, Depends(owner)]
 
     def report(rid, field_id, target_revision_id, reference_revision_id, channel_id, who):
@@ -376,7 +372,7 @@ def register_region_partition_routes(api, store, owner, revision, result_root, f
                 raise HTTPException(409, "partition_source_not_succeeded")
         try:
             for rev in revisions:
-                result_root(rev)
+                require_result(store, rev)
             return build_partition_table(store, nuclear, target, reference, record, field_id, channel_id)
         except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
             detail = str(exc) if str(exc).startswith("partition_") else "partition_source_invalid"

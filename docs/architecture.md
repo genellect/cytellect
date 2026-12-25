@@ -21,7 +21,20 @@ Inside a transaction or a `read()`, every read of the same `Store` uses the conn
 - **Results.** A run's next step asks which fields an analysis measured, which outlines they have and why a field failed. These facts are copied from the report, `measurements.json`, to `revisions.outcome`, once and together with the success of the analysis ([`outcomes.py`](../services/api/src/cytellect_api/outcomes.py)). Results saved before migration 0015 get theirs before the first run after the update: their reports are read once. A report that could not be read then is looked at again whenever a run starts.
 - **Deletion.** The worker removes a deleted or expired workspace in three parts (`purge_workspace`): a transaction that closes it and reads which folders belong to it, the deletion of these folders, and a transaction that removes its rows and empties its title. A purge that stops in between keeps the title, and the next cleanup starts it again. A request that was already under way can leave a folder or a row after the purge; about once a minute, cleanup looks for these and purges the workspace again.
 
-`tests/conftest.py` watches every test. When the code it runs opens, creates, moves or deletes a stored file inside a write transaction, or borrows a second connection while one is open, the test fails and names the place.
+`tests/conftest.py` watches every test. When the code it runs asks for a stored file (`store.files`, `store.safe_path()`) or opens, creates, moves or deletes one inside a write transaction, or borrows a second connection while one is open, the test fails and names the place.
+
+## Stored files
+
+The API reads saved files through `store.files` ([`files.py`](../services/api/src/cytellect_api/files.py)), by the place the database recorded and the file's name, so that the Web service can keep them in object storage.
+
+| Call | Use |
+|---|---|
+| `get()`, `has()`, `record()`, `send()` | A file of a saved result: its path to read, whether it is there, its size and SHA-256, or an answer that sends it. For a revision, `result_file()` ([`results.py`](../services/api/src/cytellect_api/results.py)) refuses an analysis that has not succeeded first. |
+| `field()`, `field_has()`, `table()` | A file of a registered field or of an imported table. |
+| `folder()` | A result folder, for the analysis functions that take one. |
+| `work()` | A place for files that are not a result, such as attempts, scratch, the engine cache and the saved previews. |
+
+A saved file is only read; a change is a new result elsewhere. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`). Registration and deletion in the API, and the worker, still build paths with `store.safe_path()` until K4-2 and K4-3 of the [cloud migration plan](drafts/cloud-migration/plan.md) move them.
 
 ## Replacement boundaries
 
@@ -29,7 +42,7 @@ Inside a transaction or a `read()`, every read of the same `Store` uses the conn
 |---|---|---|
 | Identity | Invite exchange and hashed sessions; owner ID | Web service: laboratory accounts through the relay service (W05, W06) |
 | Database | SQLAlchemy Store and Alembic schema, local SQLite WAL | Web service: the same tables on PostgreSQL (K2) |
-| Artifacts | storage helpers and contained private filesystem | Web service: private object storage behind one file interface (K4, K5) |
+| Artifacts | `store.files` over the private data folder ([stored files](#stored-files)) | Web service: private object storage behind the same calls (K4, K5) |
 | Jobs | Store leases + supervised worker | Web service: the same leases, taken by containers that start on demand (K6, K12) |
 | Image engine | `engine.detect` and fixed recipe contracts | Separately validated detector recipe |
 | Method proposal | No runtime dependency; validated Recipe is the accepted execution contract | Structured proposals requiring explicit adoption |

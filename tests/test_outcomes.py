@@ -3,6 +3,7 @@ the same as its report, and filled in for results of earlier versions. Images ar
 result of an earlier release is read."""
 
 import contextlib
+import errno
 import json
 import shutil
 import sqlite3
@@ -20,6 +21,7 @@ from cytellect_analysis.region_contracts import RegionAnalysisRequest, RegionCom
 from cytellect_api import outcomes, workspace_runs
 from cytellect_api.app import create_app
 from cytellect_api.db import Store, jobs, migrations, revisions, schema_head, uid, workspaces
+from cytellect_api.files import LocalFiles
 from cytellect_api.mask_dependencies import can_rebind_compartment
 from cytellect_api.outcomes import analysis_outcome, ensure_outcomes, outcome_of
 from cytellect_api.region_enqueue import enqueue_region
@@ -51,8 +53,8 @@ def forget(store):
 
 
 def count_reads(monkeypatch, *failures):
-    """The reports the outcomes are read from; the first reads raise the given errors."""
-    reads, errors = [], list(failures)
+    """The reports the outcomes are read from, or asked for and not there; the first reads raise the given errors."""
+    reads, errors, get = [], list(failures), LocalFiles.get
 
     def read(path):
         reads.append(path)
@@ -60,7 +62,15 @@ def count_reads(monkeypatch, *failures):
             raise errors.pop(0)
         return read_json(path)
 
+    def ask(files, *parts):
+        try:
+            return get(files, *parts)
+        except FileNotFoundError:
+            reads.append(parts)
+            raise
+
     monkeypatch.setattr(outcomes, "read_json", read)
+    monkeypatch.setattr(LocalFiles, "get", ask)
     return reads
 
 
@@ -239,6 +249,22 @@ def test_a_report_in_use_for_a_moment_is_read_again(tmp_path, monkeypatch):
     reads = count_reads(monkeypatch, PermissionError("in use"), PermissionError("in use"))
     assert advance_workspace_runs(store, settings)
     assert view()["state"] == "succeeded" and len(reads) == 3 and len(waits) == 2
+    assert store.one(revisions, id=revision["id"])["outcome"] == analysis_outcome(report_of(store, revision))
+
+
+def test_a_report_on_a_drive_that_does_not_answer_for_a_moment_is_read_again(tmp_path, monkeypatch):
+    store, settings, view, revision = run_step_finished(tmp_path)
+    waits, ask = [], Path.stat
+
+    def stat(path, *, follow_symlinks=True):
+        if path.name == "measurements.json" and follow_symlinks and len(waits) < 2:
+            raise OSError(errno.EBADF, "not now")
+        return ask(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(outcomes.time, "sleep", waits.append)
+    monkeypatch.setattr(Path, "stat", stat)
+    assert advance_workspace_runs(store, settings)
+    assert view()["state"] == "succeeded" and len(waits) == 2
     assert store.one(revisions, id=revision["id"])["outcome"] == analysis_outcome(report_of(store, revision))
 
 
