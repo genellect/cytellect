@@ -15,7 +15,7 @@ from cytellect_api.storage import read_json, write_json
 
 from .errors import SAFE_ERRORS
 from .main import run_analysis, run_export, run_statistics, run_table_statistics
-from .supervision import terminate_tree
+from .supervision import SIGN, terminate_tree
 
 # Unknown exception messages may contain filenames/conditions: never persist them.
 ERROR_CODES = {
@@ -79,8 +79,9 @@ def _run_job(store, settings, job, descriptor):
         }
         if job["kind"] not in handlers:
             raise ValueError("job_kind_not_allowlisted")
+        from cytellect_analysis.steps import signs_go_to
         from cytellect_analysis.temporary_storage import scratch_ownership_scope
-        with scratch_ownership_scope(store.files.work("runs")):
+        with scratch_ownership_scope(store.files.work("runs")), signs_go_to(descriptor.parent / SIGN):
             handlers[job["kind"]]()
         write_json(descriptor.parent / "status.json", {"error": None})
     except Exception as exc:

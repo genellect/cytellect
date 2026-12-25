@@ -65,6 +65,7 @@ from cytellect_api.db import jobs, revisions
 from cytellect_api.mask_dependencies import can_rebind_compartment
 from cytellect_api.storage import read_json, write_json
 
+from .leftovers import drop_planes
 from .provenance import software_identity
 from .report_files import checked_outlines, write_report, write_table
 
@@ -138,15 +139,6 @@ def _load_array(path: Path, record: RegionStoredFile) -> np.ndarray:
 
 def _file_record(path: Path) -> dict:
     return {"sha256": sha256(path), "bytes": path.stat().st_size}
-
-
-def _drop_planes(folder: Path) -> None:
-    """Remove the planes that a detector worked on for a large field: each is as large as the image. What it says about the
-    outlines stays, and so do the labels that a model itself gave."""
-    for path in folder.rglob("*"):
-        if path.suffix in (".npy", ".tif") and not path.name.startswith("cellpose-") and path.is_file():
-            with suppress(OSError):  # Windows keeps a file that is still open
-                path.unlink()
 
 
 def _has_large_field(config: dict) -> bool:
@@ -338,6 +330,8 @@ def run_region_analysis(store, settings, job, output):
         field_exclusion = next((item.reason for item in request.exclusions
                                 if item.field_id == fid and item.region_id is None), None)
         detection_started = False
+        image: np.ndarray | None = None  # the plane that the detector sees
+        labels: np.ndarray | None = None
         scratch = output.parent / "scratch" / fid  # planes that only this run needs: those of a large field lie on disk
         scratch.mkdir(parents=True, exist_ok=True)
         try:
@@ -496,7 +490,7 @@ def run_region_analysis(store, settings, job, output):
                         looked_at = set()
                     for cid in sorted(looked_at):
                         seen[cid] = detector_copy(outlines[cid], scratch / f"seen-{cid}.npy", levels(given) if cid == channel.channel_id else ())
-                    image, line = seen.get(channel.channel_id, (outlines[channel.channel_id], None))
+                    image, line = seen.setdefault(channel.channel_id, (outlines[channel.channel_id], None))
                     if (isinstance(request.recipe, RegionCompartmentRecipe)
                             and request.recipe.nucleolar_revision_id is not None):
                         assert source_nuclei is not None
@@ -600,9 +594,9 @@ def run_region_analysis(store, settings, job, output):
             label_path = destination / "labels.npy"
             save_plane(label_path, labels, np.uint32)
             seen.clear()
-            if in_bands(labels.shape):
+            if in_bands(labels.shape) or max(labels.shape) > ONE_RUN_FIELD_SIDE:
                 labels = np.load(label_path, mmap_mode="r", allow_pickle=False)  # the detector's own files go
-                _drop_planes(destination / "engine")
+                drop_planes(destination / "engine")
                 let_go(labels, *channels.values(), *outlines.values())
             # Geometry survives background/measurement errors for recovery and review.
             field_masks[fid] = {
@@ -666,11 +660,14 @@ def run_region_analysis(store, settings, job, output):
                 failures.append({"field_id": fid, "reason": error})
                 outcomes[fid] = "failed"
         finally:
+            # Every name that a plane of this run may have: Windows deletes no file that is open.
             seen = {}
-            source_nuclei = background_exclusion = summary_inputs = None  # closes the files that are to go
+            source_nuclei = background_exclusion = summary_inputs = image = adopted = labels = None
             shutil.rmtree(scratch, ignore_errors=True)
             with suppress(OSError):
                 scratch.parent.rmdir()  # empty again, unless a file of it is still open
+            if fid not in field_masks:
+                drop_planes(output / fid / "engine")  # of a detection that failed on its way
     protocol = measurement_protocol(request.measurement)
     policy = {"measurement": request.measurement.model_dump(mode="json")} if request.measurement is not None else {}
     report = {

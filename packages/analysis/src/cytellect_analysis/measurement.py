@@ -9,6 +9,7 @@ from .contracts import Recipe, required_channel_roles
 from .masks import region_boxes, validate_label_array, validate_labels
 from .pixel_values import is_plane, largest_value, mean, numbers, total
 from .signal_qc import native_signal_quality
+from .steps import step_done
 
 
 def robust_sigma(values):
@@ -16,6 +17,7 @@ def robust_sigma(values):
 
 def region_values(raw, mask, background, legacy=False):
     """The values of the pixels that hold a number; None where there is none."""
+    step_done()
     pixels = numbers(raw[mask]) if raw is not None else np.array([], dtype=float)
     if not len(pixels):
         return {k: None for k in ("mean", "median", "integrated", "mean_corrected", "median_corrected", "integrated_corrected")}

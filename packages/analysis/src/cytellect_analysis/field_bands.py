@@ -14,6 +14,8 @@ from typing import Any
 
 import numpy as np
 
+from .steps import step_done
+
 BAND_PIXELS = 2 ** 24
 
 
@@ -23,6 +25,7 @@ def band_rows(shape: tuple[int, ...], pixels: int | None = None, multiple: int =
     height = max(1, (pixels or BAND_PIXELS) // max(1, math.prod(shape[1:])) // multiple) * multiple
     for start in range(0, shape[0], height):
         yield slice(start, min(shape[0], start + height))
+        step_done()
 
 
 def in_bands(shape: tuple[int, ...]) -> bool:

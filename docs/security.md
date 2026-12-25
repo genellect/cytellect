@@ -120,7 +120,10 @@ A process-launch failure records only a fixed error code and releases the lease.
 If the database remains unavailable, finite lease recovery handles the orphaned
 job after its child has stopped. Linux attempts have dedicated process groups so
 Fiji descendants are terminated even if the direct Python child exits first.
-No raw subprocess output is retained. Uncommitted attempt artifacts stay on the
+No raw subprocess output is retained. An analysis that ends without a result (failed,
+cancelled, over its limit) leaves only small records of the detector: the planes that it
+worked on, outlines included, are deleted when its processes have stopped, or by the
+worker's next cleanup when the worker itself was stopped. The records stay on the
 private volume and are removed by workspace-retention cleanup.
 
 Container CI checks the real worker image as UID10001, root-filesystem read-only,

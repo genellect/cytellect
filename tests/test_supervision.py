@@ -2,14 +2,17 @@
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import psutil
 import pytest
 from cytellect_api.config import Settings
-from cytellect_api.db import Store, jobs, revisions, uid, workspaces
+from cytellect_api.db import Store, attempts, jobs, revisions, uid, workspaces
 from cytellect_worker.child import lease_is_live
-from cytellect_worker.supervision import execute, time_limit
+from cytellect_worker.leftovers import forget_stopped_runs
+from cytellect_worker.main import cleanup
+from cytellect_worker.supervision import SIGN, execute
 from sqlalchemy import update
 
 
@@ -216,12 +219,65 @@ def test_generic_child_failure_is_reported_as_analysis_failed_not_supervision_fa
     assert store.one(jobs, id=job["id"])["error"] == "analysis_failed"
 
 
-def test_a_job_with_more_pixels_has_more_time(tmp_path):
+@pytest.mark.parametrize("steps,error", [(12, "analysis_failed"), (2, "job_time_limit")])
+def test_a_job_may_take_long_and_is_ended_when_no_step_of_it_is_done(tmp_path, monkeypatch, steps, error):
     store, settings, job = queued(tmp_path)
-    assert time_limit(store, settings, job) == settings.job_timeout_seconds == 3600
-    for fields, shape, times in ((11, [2048, 2048], 1), (24, [2048, 2048], 2.0133), (1, [10_000, 10_000], 2), (3, None, 1)):
-        info = {} if shape is None else {"shape": shape}
-        config = {"field_snapshot": {f"f{number}": {"image_info": info} for number in range(fields)}}
-        with store.transaction() as conn:
-            conn.execute(update(revisions).where(revisions.c.id == job["revision_id"]).values(config=config))
-        assert time_limit(store, settings, job) == pytest.approx(3600 * times, rel=1e-3)
+    original = subprocess.Popen
+    code = ("import json,pathlib,sys,time; folder=pathlib.Path(sys.argv[1]).parent; steps=int(sys.argv[2])\n"
+            f"for _ in range(steps): (folder/'{SIGN}').touch(); time.sleep(0.5)\n"
+            "if steps < 10: time.sleep(60)\n"
+            "(folder/'status.json').write_text(json.dumps({'error':'analysis_failed'}))")
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kwargs: original([sys.executable, "-c", code, args[-2], str(steps)], **kwargs))
+    started = time.monotonic()
+    assert execute(store, replace(settings, job_timeout_seconds=4), job)
+    assert store.one(jobs, id=job["id"])["error"] == error
+    assert (time.monotonic() - started > 6) == (steps == 12) or error == "job_time_limit"
+
+
+def written(folder, *names):
+    for name in names:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(b"0" * 100)
+
+
+def remaining(folder):
+    return {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
+
+
+RUN = ("output/f1/engine/nuclei-copy.npy", "output/f1/engine/1/nuclear.tif", "output/f1/engine/1/engine-result.json",
+       "output/f2/labels.npy", "output/f2/engine/cellpose-raw-labels.npy", "scratch/f1/seen-dna.npy", "scratch/f2.table.json")
+
+
+def test_a_job_that_is_stopped_leaves_no_planes(tmp_path, monkeypatch):
+    store, settings, job = queued(tmp_path)
+    sleeping_process(monkeypatch)
+    attempt = store.safe_path("runs", job["lease"])
+
+    def heartbeat(_):
+        written(attempt, *RUN)
+        return False
+
+    monkeypatch.setattr(store, "heartbeat", heartbeat)
+    assert execute(store, settings, job)
+    assert store.one(jobs, id=job["id"])["error"] == "job_cancelled_or_lease_lost"
+    assert remaining(attempt) == {"output/f1/engine/1/engine-result.json"} and not (attempt / "scratch").exists()
+
+
+@pytest.mark.parametrize("state", ["ended", "running", "saved", "unknown", "import"])
+def test_what_a_killed_worker_left_is_removed_when_nothing_needs_it(tmp_path, state):
+    """The computer was switched off in the middle of an analysis: nobody was there to clean up."""
+    store, _, job = queued(tmp_path)
+    attempt, output = store.safe_path("runs", job["lease"]), f"runs/{job['lease']}/output"
+    written(attempt, *RUN)
+    with store.transaction() as conn:
+        if state != "unknown":
+            conn.execute(attempts.insert().values(id=job["lease"], workspace_id=job["workspace_id"], job_id=job["id"], created=time.time()))
+        conn.execute(update(jobs).values(lease_until=time.time() + (60 if state == "running" else -1),
+                                         kind="import" if state == "import" else "analysis"))
+        if state == "saved":  # a file of the scratch folder was still open when the analysis succeeded
+            conn.execute(update(revisions).values(result_dir=output, state="succeeded"))
+    (cleanup if state == "ended" else forget_stopped_runs)(store)  # the worker does it every minute
+    left = {"ended": {"output/f1/engine/1/engine-result.json"}, "saved": {name for name in RUN if name.startswith("output")}}
+    assert remaining(attempt) == left.get(state, set(RUN))
+    forget_stopped_runs(store)
+    assert remaining(attempt) == left.get(state, set(RUN))

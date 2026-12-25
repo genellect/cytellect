@@ -150,7 +150,9 @@ blending) shows no limit any more, and says 0 %.
 |---|---|---|---|
 | Pixels of the copy in which nuclei are detected | 4 × 10⁸ | The work grows with it: 5 to 10 processor seconds per 10⁶ pixels | A larger copy is made this large; the record holds both sizes |
 | Enlargement for small nuclei | 3 times | Nine times the work; four times found hardly more | Smaller nuclei are looked at in the copy enlarged three times |
-| Time of a job | 1 hour for up to 5 × 10⁷ pixels of its fields, more in proportion | Ends a job that hangs | `job_time_limit`, as before |
+| Time without progress | 1 hour in which no step of a job is finished: a run of a model, a band of rows, the values of a region | Ends a job that hangs. How long a job takes in all is not limited: it follows the fields, their pixels, nuclei and colours | `job_time_limit`. One run of a model may take 30 minutes; a run that hangs costs only its field |
+| Memory of a job | 4 GB for the worker and its engine (`CYTELLECT_WORKER_MEMORY_MB`) | A computer that runs out of memory loses more than one job | `job_memory_limit`; the outlines are lost. What needs more: more than about 1.7 million rows (regions × colours) in one field, at 2 kB for each row; one region over a whole field from about 11,000 × 11,000 px on, at 26 to 38 bytes for each pixel |
+| Positive regions of a large field, when touching ones are separated | 3,072 px | Wider than a tile: no tile sees such a region whole | A wider one stays cut along the borders of the tiles |
 | Outlines as an ImageJ ROI set | 10⁶ runs of pixels per field | ImageJ keeps every run as an object | A note takes the place of the file; `labels.tif` holds the same regions |
 | Side of a picture on the screen | 4,096 px | What a screen shows at once and every browser draws | A larger plane is shown smaller by a whole number (`pixels_per_picture_pixel`), its outlines with fewer corners |
 | Channels that the assistant is told about | 6 | The deployed service reads no more | Those with a chosen role, then those with a known stain |

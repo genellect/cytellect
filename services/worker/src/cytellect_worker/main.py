@@ -875,10 +875,12 @@ def cleanup(store):
         except (OSError, ValueError):
             pass
         from .imports import forget_attempts
-        try:
-            forget_attempts(store)
-        except (OSError, ValueError):
-            pass
+        from .leftovers import forget_stopped_runs
+        for forget in (forget_attempts, forget_stopped_runs):
+            try:
+                forget(store)
+            except (OSError, ValueError):
+                pass
         # Inspection copies of a process that stopped mid-inspection belong to no workspace (#284 W4).
         from cytellect_api.intake import remove_stale_intake
         remove_stale_intake(store, now)

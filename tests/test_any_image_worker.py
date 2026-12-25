@@ -23,6 +23,7 @@ from cytellect_api.storage import read_json
 from cytellect_worker import regions
 from sqlalchemy import update
 from test_importing import Import
+from test_region_compartment_worker import compartment_config
 from test_region_nuclear_worker import detected_labels, nuclear_fields
 from test_region_worker import _record, execute
 
@@ -124,14 +125,78 @@ def test_a_field_of_many_bands_gives_the_files_of_the_field_in_one_piece(tmp_pat
             return np.load(destination / engine.LARGE_LABELS, mmap_mode="r"), {}
 
         monkeypatch.setattr(regions, "detect_nuclei", detector)
+        ended = []
+        monkeypatch.setattr(regions, "stop_kept_engine", lambda: ended.append(rid))
         report = execute(store, settings, config)
         assert report["field_failures"] == []
+        assert ended == ([rid] if pixels else [])  # a large field needs the two gigabytes of the engine
         root = store.safe_path("results", "r1")
         saved.append({path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()
                       and path.name not in ("provenance.json", engine.LARGE_LABELS)})
         assert (root / "f1/engine" / engine.LARGE_LABELS).exists() == (pixels is None)
         assert not store.safe_path("results", "scratch", "f1").exists()
     assert saved[0] == saved[1]
+
+
+def test_a_detection_that_fails_leaves_no_planes(tmp_path, monkeypatch):
+    """The copies that it worked on are larger than the image. What the engine said about itself stays."""
+    store, settings, config = nuclear_fields(tmp_path)
+
+    def detector(image, parameters, destination, executable, scratch_root=None):
+        destination.mkdir(parents=True)
+        (destination / "engine-result.json").write_text("{}")
+        tifffile.imwrite(destination / "nuclear.tif", image)
+        copied = np.lib.format.open_memmap(destination / "nuclei-copy.npy", mode="w+", dtype=np.uint32, shape=image.shape)
+        copied[0] = 1
+        raise engine.EngineUnavailable("fiji_timeout")
+
+    monkeypatch.setattr(regions, "detect_nuclei", detector)
+    report = execute(store, settings, config)
+    assert report["field_failures"] == [{"field_id": "f1", "reason": "fiji_timeout"}]
+    root = store.safe_path("results", "r1")
+    assert {path.name for path in root.rglob("*") if path.is_file()} == {"engine-result.json", "measurements.json", "provenance.json"}
+
+
+@pytest.mark.skipif(not Path("/proc/self/maps").exists(), reason="only Linux says which files a process has open")
+def test_every_plane_of_a_run_is_closed_before_it_is_deleted(tmp_path, monkeypatch):
+    """Windows deletes no file that is open, and says nothing: the plane of a large field would stay."""
+    store, settings, config = nuclear_fields(tmp_path)
+    monkeypatch.setattr(field_bands, "BAND_PIXELS", 24)
+    plane = np.linspace(0, 1, 64, dtype=np.float32).reshape(8, 8)
+    with_planes(store, config, {"dna": plane, "actin": plane[::-1].copy()})
+    config["exclusions"] = [{"field_id": "f1", "region_id": 19, "reason": "out of focus"}]
+    deleted, remove = {}, shutil.rmtree
+
+    def rmtree(path, **kwargs):
+        files = [str(file) for file in Path(path).rglob("*.npy")]
+        deleted[current] = sorted(Path(file).name for file in files)
+        with open("/proc/self/maps", encoding="utf-8") as opened:
+            assert not [line for line in opened if line.rstrip().endswith(tuple(files) or ("no file",))]
+        remove(path, **kwargs)
+
+    def nuclei(image, parameters, destination, executable, scratch_root=None):
+        if current == "failed":
+            raise engine.EngineUnavailable("fiji_timeout")
+        return detected_labels(), {}
+
+    def nucleoli(*, nuclei, **_):
+        children = np.zeros_like(nuclei)
+        children[2, 2] = 1
+        return {"nucleoli": children, "nucleoplasm": np.where(children, 0, nuclei)}, {"nucleolar_states": {"7": "candidate"}}
+
+    monkeypatch.setattr(regions, "detect_nuclei", nuclei)
+    monkeypatch.setattr(regions, "detect_compartments", nucleoli)
+    monkeypatch.setattr(shutil, "rmtree", rmtree)
+    child = compartment_config(config, "nuclear")
+    plasm = {**config, "recipe": {**child["recipe"], "region_set_id": "nucleoplasm", "compartment": "nucleoplasm", "nucleolar_revision_id": "nucleoli"}}
+    child["exclusions"] = [{"field_id": "f1", "region_id": 1, "reason": "debris"}]
+    edit = {"field_id": "f1", "region_set_id": "nuclei", "operation": "delete", "ids": [7], "polygon": []}
+    for current, given in (("failed", config), ("nuclear", config), ("nucleoli", child), ("plasm", {**plasm, "exclusions": []}),
+                           ("edited", {**config, "exclusions": [], "reuse_revision": "nuclear", "region_edit": edit})):
+        report = execute(store, settings, given, current)
+        assert bool(report["field_failures"]) == (current == "failed"), (current, report["field_failures"])
+    assert deleted == {"failed": ["seen-dna.npy"], "nuclear": ["seen-dna.npy"], "nucleoli": ["nuclei-used.npy", "seen-actin.npy", "seen-dna.npy"],
+                       "plasm": ["nuclei-used.npy", "nucleoli-used.npy", "nucleoli.npy", "nucleoplasm.npy"], "edited": ["edited.npy"]}
 
 
 def nucleus_grid(shape, first=1, step=1):

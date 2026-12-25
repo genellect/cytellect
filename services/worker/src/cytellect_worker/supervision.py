@@ -1,7 +1,6 @@
 """Bounded child execution with durable lease fencing and sanitized diagnostics."""
 
 import json
-import math
 import os
 import queue
 import signal
@@ -14,10 +13,12 @@ from dataclasses import asdict
 from pathlib import Path
 
 import psutil
-from cytellect_api.db import attempts, jobs, revisions
+from cytellect_api.db import attempts, jobs
 from cytellect_api.outcomes import attempt_outcome
 from cytellect_api.storage import read_json, write_json
 from sqlalchemy import update
+
+from .leftovers import forget_run
 
 
 def interpreter_flags() -> list[str]:
@@ -281,18 +282,15 @@ class AnalysisSession:
         return _stop_attempt_processes(process, self.observed)
 
 
-# The pixels that ``job_timeout_seconds`` is meant for: twelve fields of 2,048 x 2,048 px, or half of one of 10,000 x 10,000.
-# Dense small nuclei in an enlarged copy take most of it on a small computer.
-PIXELS_IN_TIME_LIMIT = 50_000_000
+# In the folder of an attempt: the file that the child touches whenever a step of the job is done (cytellect_analysis.steps).
+SIGN = "step-done"
 
 
-def time_limit(store, settings, job) -> float:
-    """After how many seconds a job is taken to hang and is ended. One with more pixels has more time, in proportion."""
-    revision = store.one(revisions, id=job["revision_id"]) if job.get("revision_id") else None
-    snapshots = ((revision or {}).get("config") or {}).get("field_snapshot") or {}
-    shapes = [snapshot.get("image_info", {}).get("shape") for snapshot in snapshots.values()]
-    pixels = sum(math.prod(shape) for shape in shapes if shape)
-    return settings.job_timeout_seconds * max(1.0, pixels / PIXELS_IN_TIME_LIMIT)
+def _last_step(attempt):
+    try:
+        return (attempt / SIGN).stat().st_mtime_ns
+    except OSError:
+        return None  # none yet, or the job is at its end
 
 
 def execute(store, settings, job, session=None):
@@ -338,7 +336,8 @@ def execute(store, settings, job, session=None):
                     answered = answer
             return process.poll() is None and (session is None or answered is None)
 
-        started, limit = time.monotonic(), time_limit(store, settings, job)
+        # A job may take as long as its images need: it is taken to hang when no step of it was done for so long.
+        moved, last_step = time.monotonic(), None
         heartbeat = 0.0
         while running():
             now = time.monotonic()
@@ -347,7 +346,9 @@ def execute(store, settings, job, session=None):
                     error = "job_cancelled_or_lease_lost"
                     break
                 heartbeat = now
-            if now - started > limit:
+            if (step := _last_step(attempt)) != last_step:
+                moved, last_step = now, step
+            if now - moved > settings.job_timeout_seconds:
                 error = "job_time_limit"
                 break
             try:
@@ -412,6 +413,8 @@ def execute(store, settings, job, session=None):
                 descriptor.unlink(missing_ok=True)
             except OSError:
                 pass  # Still private; workspace expiry cleanup removes the attempt.
+            if stopped and error is not None:
+                forget_run(attempt)
             if stopped:
                 try:
                     with store.transaction() as conn:
