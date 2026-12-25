@@ -2,6 +2,7 @@
 import pytest
 from cytellect_analysis.experiment_design import field_metadata, parse_design
 from cytellect_analysis.experiment_layout import ComparedGroup, ExperimentLayout, comparison_of
+from cytellect_analysis.experiment_layout import field_metadata as metadata_of
 from cytellect_api.db import revisions
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
@@ -31,6 +32,47 @@ def test_a_run_matches_its_groups_and_what_is_not_known_stays_open():
     assert isinstance(value, ExperimentLayout)
     assert read(value) == [("DMSO", "Rep1", "Rep1"), ("Drug", "Rep1", "Rep1"), ("DMSO", "Rep2", "Rep2"), ("Drug", None, None),
                            (None, None, None), (None, None, None)]
+
+
+def test_what_no_image_has_yet_does_not_count():
+    lines = {"second": {"label": "Cells", "levels": [{"id": "i0", "label": "HeLa"}, {"id": "i1", "label": "A549"}]}}
+
+    def shown(fields, **more):
+        value = design(fields, **more)
+        return comparison_of(value)["conditions"], read(value)
+
+    # Only the experiments are known: one group, and n counts them.
+    assert shown([(None, 0), (None, 1), (None, None)]) == (["All images"], [("All images", "Rep1", "Rep1"), ("All images", "Rep2", "Rep2"), ("All images", None, None)])
+    assert metadata_of(design([]), ["new"])["new"].condition == "All images" and comparison_of(design([]))["conditions"] == ["All images"]
+    # A further difference was added, and no image has a level yet.
+    assert shown([(0, 0), (1, 0)], **lines) == shown([(0, 0), (1, 0)])
+    # Only the cell lines are known: they are the groups, never one mean over both.
+    assert shown([(None, 0, 0), (None, 0, 1)], **lines) == (["HeLa", "A549"], [("HeLa", "Rep1", "Rep1"), ("A549", "Rep1", "Rep1")])
+    # No image has both: the groups stand, and the image without one waits for it.
+    assert shown([(0, 0), (1, 0), (None, 0, 1)], **lines) == (["DMSO", "Drug"], [("DMSO", "Rep1", "Rep1"), ("Drug", "Rep1", "Rep1"), (None, None, None)])
+    # The first image has both: now the others wait for their level.
+    assert shown([(0, 0, 0), (1, 0)], **lines) == (["HeLa · DMSO"], [("HeLa · DMSO", "Rep1", "Rep1"), (None, None, None)])
+    # An image that the design does not name has no group while others have one.
+    assert metadata_of(design([(0, 0)]), ["new"])["new"].condition is None
+
+
+def test_names_that_look_alike_are_one_name():
+    # A folder of a Mac holds "ド" as two characters, one of Windows as one.
+    apart = "コンドロイチン"
+    import unicodedata
+    assert design([(0, 0)], groups=(unicodedata.normalize("NFD", apart), "Drug")).groups[0].label == apart
+    with pytest.raises(ValidationError):
+        design([(0, 0)], groups=(unicodedata.normalize("NFD", apart), apart))
+
+
+def test_animals_of_one_number_have_names_that_can_be_read():
+    genotypes, days = ("W" * 80, "K" * 80), {"second": {"label": "Day", "levels": [{"id": f"i{day}", "label": f"day {day}"} for day in range(9)]}}
+    fields = [(genotype, genotype, day) for genotype in (0, 1) for day in range(9)]
+    names = {own for _, own, _ in read(design(fields, groups=genotypes, units=("mouse 1", "mouse 1"), unit="animal", **days))}
+    assert names == {f"mouse 1 · {'W' * 80}", f"mouse 1 · {'K' * 80}"}
+    # Two of one group, and one that holds several groups.
+    several = design([(0, 0), (0, 1), (0, 2), (1, 2)], groups=("WT", "KO"), units=("1", "1", "1"), unit="animal")
+    assert [own for _, own, _ in read(several)] == ["1 · WT", "1 · WT (2)", "1 · WT +1", "1 · WT +1"]
 
 
 def test_an_animal_matches_groups_only_when_it_holds_several():
@@ -63,6 +105,8 @@ def test_the_figure_holds_the_groups_that_have_images_in_the_order_of_the_design
     assert comparison_of(design([(1, 0), (2, 0)], groups=("DMSO", "low", "high"), control_group_id="i0"))["control"] is None
     chosen = [[ComparedGroup(group_id="i2"), ComparedGroup(group_id="i0")], [ComparedGroup(group_id="i1"), ComparedGroup(group_id="i0")]]
     assert comparison_of(value, chosen)["contrasts"] == [["high", "DMSO"]]
+    # The same difference the other way round is not a second one.
+    assert comparison_of(value, [chosen[0], chosen[0][::-1]])["contrasts"] == [["high", "DMSO"]]
 
 
 @pytest.mark.parametrize("change, code", [
@@ -98,14 +142,25 @@ def test_a_saved_figure_has_the_numbers_of_the_screen(tmp_path):
     saved = layout(fids, units="1212")
     body = {"sources": [{"field_id": fid, "revision_id": rid} for fid in fids], "expected_active_revision_id": rid}
     path = f"/v1/workspaces/{wid}/region-cohorts"
-    assert client.post(path, headers=HEADERS, json=body).json()["detail"] == "cohort_field_metadata_mismatch"
-    spec = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={
-        "version": 0, "spec": {"channel_assignment_version": 0, "experiment": saved}})
-    assert spec.status_code == 200, spec.text
-    assert parse_design(spec.json()["spec"]["experiment"]) == parse_design(saved)
 
-    screen = client.post(f"/v1/workspaces/{wid}/live-comparison", headers=HEADERS, json={
-        "experiment": saved, "images": images(rid, fids), "measures": [measure()]}).json()["comparisons"][0]
+    def save(version, experiment):
+        answer = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={
+            "version": version, "spec": {"channel_assignment_version": 0, "experiment": experiment}})
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    shown = client.post(f"/v1/workspaces/{wid}/live-comparison", headers=HEADERS, json={
+        "experiment": saved, "images": images(rid, fids), "measures": [measure()]}).json()
+    screen = shown["comparisons"][0]
+    # A set of results says of which experiment it is made: the one that the figure was shown with.
+    assert client.post(path, headers=HEADERS, json=body).status_code == 422
+    body["experiment_sha256"] = shown["experiment_sha256"]
+    assert client.post(path, headers=HEADERS, json=body).json()["detail"] == "cohort_field_metadata_mismatch"
+    assert parse_design(save(0, saved)["spec"]["experiment"]) == parse_design(saved)
+    # Another window moved an image and saved before this one keeps its figure.
+    save(1, layout(fids, "ABBB", "1212"))
+    assert client.post(path, headers=HEADERS, json=body).json()["detail"] == "cohort_experiment_changed"
+    save(2, saved)
     queued = client.post(path, headers=HEADERS, json=body)
     assert queued.status_code == 202, queued.text
     cohort = queued.json()["revision_id"]

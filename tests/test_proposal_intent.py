@@ -313,6 +313,15 @@ def test_the_context_has_the_groups_and_experiments_of_a_design_of_any_shape(tmp
         ("A549 · Drug + rescue", "mouse 1", "mouse 1", "Drug + rescue"), (None, None, None, None)]
 
 
+def test_a_long_name_of_a_group_is_shortened_and_not_left_out():
+    from cytellect_api.proposals import _labels
+
+    names = ["DMSO", "20240816_HeLa_siRNA_control_rep", "20240816_HeLa_siRNA_lamin_A_rep", "20240816_HeLa_siRNA_lamin_B_rep", "20240816_HeLa_day1_siRNA_lamin_B_rep", "", None]
+    short = _labels([{"id": index, "label": name} for index, name in enumerate(names)])
+    assert short == {0: "DMSO", 1: "20240816_He…_control_rep", 2: "20240816_He…_lamin_A_rep", 3: "20240816_He…_lamin_B_rep", 4: "20240816_H…min_B_rep 2", 5: None, 6: None}
+    assert all(name is None or len(name) <= 24 for name in short.values())
+
+
 def test_an_installed_clients_prompt_keeps_context_1_2_0(tmp_path, monkeypatch):
     client, wid, calls, _ = designed_workspace(tmp_path, monkeypatch, [ACTIN_DRAFT], prompt=FIGURE_PROMPT_VERSION)
     assert send(client, wid, "細胞ごとのアクチン輝度").status_code == 200

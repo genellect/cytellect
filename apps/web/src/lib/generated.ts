@@ -2803,11 +2803,12 @@ export interface components {
         };
         /**
          * ComparedGroup
-         * @description One group of the figure: a group, in one level when there is a further difference.
+         * @description One group of the figure: a group, in one level when there is a further difference. A level alone while no image has a
+         *     group, and all images while no image has either.
          */
         ComparedGroup: {
             /** Group Id */
-            group_id: string;
+            group_id?: string | null;
             /** Level Id */
             level_id?: string | null;
         };
@@ -4300,12 +4301,16 @@ export interface components {
         };
         /** LiveComparisonAnswer */
         LiveComparisonAnswer: {
+            /** Experiment Sha256 */
+            experiment_sha256: string;
             /** Groups */
             groups: components["schemas"]["LiveGroup"][];
             /** Comparisons */
             comparisons: (components["schemas"]["LiveComparison"] | string)[];
             /** Without Result */
             without_result: string[];
+            /** Measured Otherwise */
+            measured_otherwise: string[];
         };
         /** LiveComparisonRequest */
         LiveComparisonRequest: {
@@ -4369,7 +4374,7 @@ export interface components {
          */
         LiveGroup: {
             /** Group Id */
-            group_id: string;
+            group_id?: string | null;
             /** Level Id */
             level_id?: string | null;
             /** Condition */
@@ -6148,6 +6153,8 @@ export interface components {
             metadata?: {
                 [key: string]: components["schemas"]["RegionFieldMetadata"];
             } | null;
+            /** Experiment Sha256 */
+            experiment_sha256?: string | null;
             /** Expected Active Revision Id */
             expected_active_revision_id: string | null;
             workspace_selection?: components["schemas"]["WorkspaceSelection"] | null;

@@ -81,11 +81,11 @@ def test_moving_an_image_changes_the_figure_at_once(experiment):
     assert fids[3] not in alone["images"] and len(alone["units"]) == 3
 
 
-def measured_anew(experiment, fids, mode, version):
+def measured_anew(experiment, fids, mode, version, **more):
     """The same outlines measured in another way, as the workspace does after a detection."""
     client, app, settings, wid, rid, _ = experiment
     response = client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json={
-        "field_ids": list(fids), "recipe": app.state.store.one(revisions, id=rid)["config"]["recipe"], "backgrounds": {}, "measurement": {"version": version, "mode": mode}})
+        "field_ids": list(fids), "recipe": app.state.store.one(revisions, id=rid)["config"]["recipe"], "backgrounds": {}, "measurement": {"version": version, "mode": mode}, **more})
     assert response.status_code == 202, response.text
     process_one(app.state.store, settings)
     return response.json()["revision_id"]
@@ -99,7 +99,69 @@ def test_values_that_were_measured_as_they_are_or_above_an_automatic_background(
     assert [row["value"] for row in answer["comparisons"][0]["units"]] == [12, 14, 15, 17] and answer["without_result"] == []
     # One image measured in another way than the others is named, not mixed with them.
     mixed = live(experiment, mean, results=[*images(raw, fids)[:3], *images(experiment[4], fids)[3:]])
-    assert mixed["without_result"] == [fids[3]] and len(mixed["comparisons"][0]["units"]) == 3
+    assert mixed["measured_otherwise"] == [fids[3]] and mixed["without_result"] == [] and len(mixed["comparisons"][0]["units"]) == 3
+
+
+def copied(experiment, name, **config):
+    """The same result under another name, as if it had been made with another configuration."""
+    _, app, _, _, rid, _ = experiment
+    store = app.state.store
+    own = store.one(revisions, id=rid)
+    with store.transaction() as conn:
+        conn.execute(revisions.insert().values(**{**own, "id": name, "config": {**own["config"], **config}}))
+    return name
+
+
+def test_images_that_were_detected_with_other_settings_are_named_and_not_compared(experiment):
+    _, app, _, _, rid, fids = experiment
+    recipe = app.state.store.one(revisions, id=rid)["config"]["recipe"]
+    other = copied(experiment, "other-settings", recipe={**recipe, "label": "Found with another threshold"})
+    answer = live(experiment, results=[*images(rid, fids)[:3], *images(other, fids)[3:]])
+    assert answer["measured_otherwise"] == [fids[3]] and answer["without_result"] == [] and len(answer["comparisons"][0]["units"]) == 3
+    # Who said which colour shows the nuclei is no setting of the detection.
+    said = [copied(experiment, f"said-{source}", recipe={**recipe, "nuclear_role_source": source}) for source in ("recorded_stain", "user_selected_role")]
+    assert live(experiment, results=[*images(said[0], fids)[:3], *images(said[1], fids)[3:]])["measured_otherwise"] == []
+
+
+def test_nucleoli_are_left_to_the_statistics_job(experiment):
+    _, app, _, _, rid, fids = experiment
+    recipe = app.state.store.one(revisions, id=rid)["config"]["recipe"]
+    inside = copied(experiment, "nucleoli", recipe={**recipe, "source": "fiji_nuclear_compartment"})
+    assert live(experiment, results=images(inside, fids))["comparisons"] == ["live_comparison_unsupported"]
+
+
+def test_what_the_researcher_took_out_is_not_in_the_figure(experiment):
+    fids, mean = experiment[-1], measure(selection={**SELECTION, "metric": "mean"})
+    without_cell = measured_anew(experiment, fids, "raw_intensity", "1.1.0", exclusions=[{"field_id": fids[0], "region_id": 1, "reason": "Debris"}])
+    answer = live(experiment, mean, results=images(without_cell, fids))["comparisons"][0]
+    assert [row["value"] for row in answer["units"]] == [14, 15, 17] and [row["observations"] for row in answer["counts"]] == [1, 2]
+    without_image = measured_anew(experiment, fids, "raw_intensity", "1.1.0", exclusions=[{"field_id": fids[3], "region_id": None, "reason": "Out of focus"}])
+    assert [row["value"] for row in live(experiment, mean, results=images(without_image, fids))["comparisons"][0]["units"]] == [12, 14, 15]
+
+
+def test_an_experiment_without_the_other_group_is_drawn_pale(experiment):
+    # Only culture 1 holds both groups: what 2 and 3 hold cannot be compared with anything of theirs.
+    *_, fids = experiment
+    answer = live(experiment, design=layout(fids, "ABAA", "1123"))["comparisons"][0]
+    assert [(row["condition"], row["unit"], row["compared"]) for row in answer["units"]] == [
+        ("A", "culture 1", True), ("A", "culture 2", False), ("A", "culture 3", False), ("B", "culture 1", True)]
+    assert next(note["units"] for note in answer["notes"] if note["code"] == "units_not_compared") == ["culture 2", "culture 3"]
+
+
+def test_values_that_were_cut_off_are_counted(experiment, monkeypatch):
+    from cytellect_api import live_comparison
+
+    read = live_comparison.read_json
+
+    def cut(path):
+        report = read(path)
+        for row in report["field_tables"][experiment[-1][1]]["rows"]:
+            row["storage_limit_fraction"] = .5
+        return report
+
+    monkeypatch.setattr(live_comparison, "read_json", cut)
+    answer = live(experiment)["comparisons"][0]
+    assert (answer["saturated_observations"], answer["saturated_fields"]) == (1, 1) and len(answer["units"]) == 4
 
 
 def test_an_animal_matches_groups_only_when_it_holds_both(experiment):
@@ -131,8 +193,39 @@ def test_images_without_any_group_are_shown_and_not_compared(experiment):
     *_, fids = experiment
     answer = live(experiment, design=layout(fids, "    "))
     shown = answer["comparisons"][0]
-    assert answer["groups"] == [] and sorted(shown["images"]) == sorted(fids) and shown["comparisons"] == []
+    assert answer["groups"] == [{"condition": "All images", "group_id": None, "level_id": None}]
+    assert sorted(shown["images"]) == sorted(fids) and shown["comparisons"] == []
     assert shown["p_value"] == {"shown": False, "reason": "one_group", "from_two": False}
+    # The cultures that are known count all the same, also of images that the experiment does not name.
+    assert [(row["experimental_units"], row["selected_fields"]) for row in shown["counts"]] == [(4, 4)]
+    nothing = live(experiment, design={**layout(fids, "    "), "fields": {}})["comparisons"][0]
+    assert [(row["experimental_units"], row["selected_fields"]) for row in nothing["counts"]] == [(1, 4)]
+
+
+def test_what_is_known_of_no_image_yet_does_not_take_the_figure_away(experiment):
+    *_, fids = experiment
+    second = {"label": "Cells", "levels": [{"id": "hela", "label": "HeLa"}, {"id": "a549", "label": "A549"}]}
+    whole, added = live(experiment), live(experiment, design=layout(fids, second=second))
+    assert added["groups"] == whole["groups"] and added["comparisons"] == whole["comparisons"]
+    # Only the cell lines are known: they are the groups, and no mean is taken over both.
+    lines = layout(fids, "    ", second=second)
+    for index, place in enumerate(lines["fields"].values()):
+        place["level_id"] = "hela" if index < 2 else "a549"
+    answer = live(experiment, design=lines)
+    assert [group["condition"] for group in answer["groups"]] == ["HeLa", "A549"]
+    assert [round(row["mean"], 6) for row in answer["comparisons"][0]["means"]] == [round(row["mean"], 6) for row in whole["comparisons"][0]["means"]]
+
+
+def test_names_as_long_as_a_design_allows(experiment):
+    *_, fids = experiment
+    long = {"label": None, "levels": [{"id": "day", "label": "Day " + "3" * 76}]}
+    design = layout(fids, second=long)
+    design["groups"] = [{"id": name, "label": name * 80} for name in "AB"]
+    for place in design["fields"].values():
+        place["level_id"] = "day"
+    answer = live(experiment, design=design)
+    assert [len(group["condition"]) for group in answer["groups"]] == [163, 163]
+    assert answer["comparisons"][0]["comparisons"][0]["p_value"] == live(experiment)["comparisons"][0]["comparisons"][0]["p_value"]
 
 
 def test_several_measures_in_one_answer(experiment):
@@ -184,6 +277,8 @@ def test_an_image_whose_detection_failed_is_named(experiment):
     unfinished = {**store.one(revisions, id=rid), "id": "unfinished", "state": "failed", "result_dir": None}
     with store.transaction() as conn:
         conn.execute(revisions.insert().values(**unfinished))
+        conn.execute(revisions.insert().values(**{**store.one(revisions, id=rid), "id": "gone", "result_dir": "results/gone"}))
     results = images(rid, fids)
-    answer = live(experiment, results=[*results[:3], {**results[3], "revision_id": "unfinished"}])
-    assert answer["without_result"] == [fids[3]] and len(answer["comparisons"][0]["units"]) == 3
+    for name in ("unfinished", "gone"):  # the detection failed, or its files are not there any more
+        answer = live(experiment, results=[*results[:3], {**results[3], "revision_id": name}])
+        assert answer["without_result"] == [fids[3]] and answer["measured_otherwise"] == [] and len(answer["comparisons"][0]["units"]) == 3

@@ -6,14 +6,17 @@ the comparison is decided here and in experiment_comparison_result.py, once for 
 
 - An image is compared when its group is known, and its level where the images have a further difference (a cell line, a
   time). A further difference is never averaged over: each of its levels has its own groups in the figure.
+- What no image has yet does not count: a further difference without any level is not in the figure, levels alone are its
+  groups, and while neither is known all images are one group. Runs and animals are counted all the same.
 - A run holds what was done together, so its groups are matched. An animal matches groups only when it holds several.
 
 See docs/methods.md, "Experiment design 2.0.0". Versions 1.0.0 and 1.1.0 are in experiment_design.py.
 """
 from __future__ import annotations
 
+import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator, model_validator
@@ -23,6 +26,7 @@ from .regions import Id, RegionModel
 
 VERSION = "2.0.0"
 SEPARATOR = " · "
+UNGROUPED = "All images"  # the name of the one group while neither a group nor a level is known
 Name = Annotated[str, Field(min_length=1, max_length=80)]
 
 
@@ -47,7 +51,7 @@ class ExperimentLabel(RegionModel):
     def clean_label(cls, value):
         if value != value.strip() or any(ord(char) < 32 for char in value):
             raise ValueError("experiment_design_invalid_label")
-        return value
+        return unicodedata.normalize("NFC", value)  # a folder of a Mac and one of Windows look alike and differ in their bytes
 
 
 class FurtherDifference(RegionModel):
@@ -64,8 +68,9 @@ class ImagePlace(RegionModel):
 
 
 class ComparedGroup(RegionModel):
-    """One group of the figure: a group, in one level when there is a further difference."""
-    group_id: Id
+    """One group of the figure: a group, in one level when there is a further difference. A level alone while no image has a
+    group, and all images while no image has either."""
+    group_id: Id | None = None
     level_id: Id | None = None
 
 
@@ -99,63 +104,88 @@ class ExperimentLayout(RegionModel):
                 raise ValueError("experiment_design_unknown_level")
             if place.unit_id is not None and place.unit_id not in units:
                 raise ValueError("experiment_design_unknown_run")
-        names = [self.name_of(one) for one in self.compared(every=True)]
+        names = [level + SEPARATOR + group for level in (one.label for one in levels) for group in (one.label for one in self.groups)]
         if len(set(names)) != len(names):
             raise ValueError("experiment_design_duplicate")
         return self
 
-    def compared(self, *, every: bool = False) -> list[ComparedGroup]:
-        """The groups of the figure in their order, level by level: those that hold an image, or with ``every`` all."""
-        held = {(place.group_id, place.level_id if self.second is not None else None) for place in self.fields.values()}
-        return [ComparedGroup(group_id=group.id, level_id=level)
-                for level in ([own.id for own in self.second.levels] if self.second is not None else [None])
-                for group in self.groups if every or (group.id, level) in held]
+    def standing(self, images: Iterable[str] = ()) -> dict[str, ComparedGroup]:
+        """The group of the figure in which every image stands, of those that are placed or in ``images``. What no image has
+        yet, a group or a level, does not count; an image without what others have stands in none."""
+        places = {fid: self.fields.get(fid, ImagePlace()) for fid in sorted({*self.fields, *images})}
+        grouped = any(place.group_id is not None for place in places.values())
+        leveled = any(place.level_id is not None and (place.group_id is not None or not grouped) for place in places.values())
+        return {fid: ComparedGroup(group_id=place.group_id if grouped else None, level_id=place.level_id if leveled else None)
+                for fid, place in places.items() if not (grouped and place.group_id is None or leveled and place.level_id is None)}
+
+    def compared(self) -> list[ComparedGroup]:
+        """The groups of the figure in their order, level by level: those that hold an image."""
+        held = {(own.group_id, own.level_id) for own in self.standing().values()}
+        levels = [None, *(one.id for one in self.second.levels)] if self.second is not None else [None]
+        return [ComparedGroup(group_id=group, level_id=level) for level in levels for group in [None, *(one.id for one in self.groups)]
+                if (group, level) in held] or [ComparedGroup()]
 
     def name_of(self, compared: ComparedGroup) -> str:
         """The name of a group in the figure: the level first when there is a further difference (HeLa · Drug)."""
-        group = next(one.label for one in self.groups if one.id == compared.group_id)
-        if self.second is None or compared.level_id is None:
-            return group
-        return next(one.label for one in self.second.levels if one.id == compared.level_id) + SEPARATOR + group
+        levels = self.second.levels if self.second is not None else []
+        names = [one.label for one in levels if one.id == compared.level_id] + [one.label for one in self.groups if one.id == compared.group_id]
+        return SEPARATOR.join(names) or UNGROUPED
 
 
-def field_metadata(design: ExperimentLayout) -> dict[str, RegionFieldMetadata]:
-    """What the comparison reads of every image: its group (``condition``), its experiment or animal
-    (``experimental_unit``), and what matches it with other groups (``pair``). Without a group nothing is set."""
-    names = {(one.group_id, one.level_id): design.name_of(one) for one in design.compared()}
-    placed = {fid: name for fid, place in design.fields.items()
-              if (name := names.get((place.group_id or "", place.level_id if design.second is not None else None))) is not None}
-    held: dict[str, set[str]] = defaultdict(set)
-    for fid, name in placed.items():
-        if (unit := design.fields[fid].unit_id) is not None:
-            held[unit].add(name)
-    # Animals numbered anew in every group have the same names; the group then tells them apart.
-    labels = {unit.id: unit.label for unit in design.units}
-    alike = Counter(labels[unit] for unit in held)
+def _called(design: ExperimentLayout, held: dict[str, set[str]]) -> dict[str, str]:
+    """The name of every run or animal that holds an image. Animals numbered anew in every group have the same names: the
+    groups then tell them apart, the first of them where there are many. ``held``: their groups, without the levels."""
+    alike = Counter(unit.label for unit in design.units if unit.id in held)
     called: dict[str, str] = {}
-    for unit in (one.id for one in design.units if one.id in held):
-        name = labels[unit] if alike[labels[unit]] == 1 else SEPARATOR.join((labels[unit], *sorted(held[unit])))
-        called[unit] = name if name not in called.values() else f"{name} ({unit})"
-    metadata = {}
-    for fid, place in sorted(design.fields.items()):
-        name, unit_id = placed.get(fid), place.unit_id
-        own = called[unit_id] if name is not None and unit_id is not None else None
-        matched = unit_id is not None and (design.unit == "run" or len(held[unit_id]) > 1)
-        metadata[fid] = RegionFieldMetadata(condition=name, experimental_unit=own, pair=own if matched else None)
+    for unit in design.units:
+        if unit.id not in held:
+            continue
+        own = [group.label for group in design.groups if group.id in held[unit.id]]
+        name = unit.label
+        if alike[unit.label] > 1 and own:
+            name = SEPARATOR.join((unit.label, own[0])) + (f" +{len(own) - 1}" if len(own) > 1 else "")
+        number, first = 1, name
+        while name in called.values():
+            number += 1
+            name = f"{first} ({number})"
+        called[unit.id] = name
+    return called
+
+
+def field_metadata(design: ExperimentLayout, images: Iterable[str] = ()) -> dict[str, RegionFieldMetadata]:
+    """What the comparison reads of every image: its group (``condition``), its experiment or animal
+    (``experimental_unit``), and what matches it with other groups (``pair``). Nothing is set for an image whose group is not
+    known while others have one. ``images``: those of the analysis, also what the design does not name."""
+    standing = design.standing(images)
+    units = {fid: place.unit_id for fid, place in design.fields.items() if place.unit_id is not None and fid in standing}
+    held: dict[str, set[tuple[str | None, str | None]]] = defaultdict(set)
+    for fid, unit in units.items():
+        held[unit].add((standing[fid].group_id, standing[fid].level_id))
+    called = _called(design, {unit: {group for group, _ in own if group is not None} for unit, own in held.items()})
+    names = {(one.group_id, one.level_id): design.name_of(one) for one in design.compared()}
+    metadata = {fid: RegionFieldMetadata() for fid in sorted({*design.fields, *images})}
+    for fid, group in standing.items():
+        condition, unit_id = names[group.group_id, group.level_id], units.get(fid)
+        if unit_id is None:
+            metadata[fid] = RegionFieldMetadata(condition=condition)
+            continue
+        matched = design.unit == "run" or len(held[unit_id]) > 1
+        metadata[fid] = RegionFieldMetadata(condition=condition, experimental_unit=called[unit_id], pair=called[unit_id] if matched else None)
     return metadata
 
 
 def comparison_of(design: ExperimentLayout, contrasts: Sequence[Sequence[ComparedGroup]] | None = None) -> dict[str, Any]:
     """The groups, the control and the differences of a comparison request 3.0.0. ``contrasts``: the pairs [a, b] that the
-    researcher chose. Without them every group is compared with the control, within each level of a further difference."""
+    researcher chose, each once. Without them every group is compared with the control, within each level of a further
+    difference."""
     compared = design.compared()
     names = {(one.group_id, one.level_id): design.name_of(one) for one in compared}
     request: dict[str, Any] = {"conditions": list(names.values()), "control": None, "contrasts": None, "unit": design.unit}
     if contrasts is not None:
-        pairs = [[(one.group_id, one.level_id) for one in pair] for pair in contrasts]
-        return {**request, "contrasts": [[names[a], names[b]] for a, b in pairs if a in names and b in names and a != b]}
-    if design.second is None:
-        return {**request, "control": names.get((design.control_group_id or "", None))}
+        pairs = {frozenset(pair): pair for pair in reversed([[(one.group_id, one.level_id) for one in pair] for pair in contrasts])}
+        return {**request, "contrasts": [[names[a], names[b]] for a, b in reversed(pairs.values()) if a in names and b in names and a != b]}
+    if design.second is None or compared[0].level_id is None or compared[0].group_id is None:
+        return {**request, "control": names.get((design.control_group_id, None)) if design.control_group_id is not None else None}
     chosen = []
     for level in design.second.levels:
         own = [one.group_id for one in compared if one.level_id == level.id]

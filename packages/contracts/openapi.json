@@ -4401,7 +4401,7 @@
             "patternProperties": {
               "^[A-Za-z0-9_-]+$": {
                 "type": "string",
-                "maxLength": 80,
+                "maxLength": 200,
                 "minLength": 1
               }
             },
@@ -7786,10 +7786,17 @@
       "ComparedGroup": {
         "properties": {
           "group_id": {
-            "type": "string",
-            "maxLength": 80,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9_-]+$",
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Group Id"
           },
           "level_id": {
@@ -7809,11 +7816,8 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "group_id"
-        ],
         "title": "ComparedGroup",
-        "description": "One group of the figure: a group, in one level when there is a further difference."
+        "description": "One group of the figure: a group, in one level when there is a further difference. A level alone while no image has a\ngroup, and all images while no image has either."
       },
       "ComparisonDesign": {
         "properties": {
@@ -7997,7 +8001,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 80,
+                "maxLength": 200,
                 "minLength": 1
               },
               {
@@ -8010,7 +8014,7 @@
             "items": {
               "items": {
                 "type": "string",
-                "maxLength": 80,
+                "maxLength": 200,
                 "minLength": 1
               },
               "type": "array",
@@ -11937,6 +11941,10 @@
       },
       "LiveComparisonAnswer": {
         "properties": {
+          "experiment_sha256": {
+            "type": "string",
+            "title": "Experiment Sha256"
+          },
           "groups": {
             "items": {
               "$ref": "#/components/schemas/LiveGroup"
@@ -11964,14 +11972,23 @@
             },
             "type": "array",
             "title": "Without Result"
+          },
+          "measured_otherwise": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Measured Otherwise"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "experiment_sha256",
           "groups",
           "comparisons",
-          "without_result"
+          "without_result",
+          "measured_otherwise"
         ],
         "title": "LiveComparisonAnswer"
       },
@@ -12164,10 +12181,17 @@
       "LiveGroup": {
         "properties": {
           "group_id": {
-            "type": "string",
-            "maxLength": 80,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9_-]+$",
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Group Id"
           },
           "level_id": {
@@ -12192,7 +12216,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "group_id",
           "condition"
         ],
         "title": "LiveGroup",
@@ -16522,7 +16545,7 @@
           "conditions": {
             "items": {
               "type": "string",
-              "maxLength": 80,
+              "maxLength": 200,
               "minLength": 1
             },
             "type": "array",
@@ -16756,6 +16779,18 @@
             ],
             "title": "Metadata"
           },
+          "experiment_sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Sha256"
+          },
           "expected_active_revision_id": {
             "anyOf": [
               {
@@ -16981,7 +17016,7 @@
           "conditions": {
             "items": {
               "type": "string",
-              "maxLength": 80,
+              "maxLength": 200,
               "minLength": 1
             },
             "type": "array",
@@ -17067,7 +17102,7 @@
           "conditions": {
             "items": {
               "type": "string",
-              "maxLength": 80,
+              "maxLength": 200,
               "minLength": 1
             },
             "type": "array",
@@ -17209,7 +17244,7 @@
           "conditions": {
             "items": {
               "type": "string",
-              "maxLength": 80,
+              "maxLength": 200,
               "minLength": 1
             },
             "type": "array",
@@ -17221,7 +17256,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 80,
+                "maxLength": 200,
                 "minLength": 1
               },
               {
@@ -17236,7 +17271,7 @@
                 "items": {
                   "items": {
                     "type": "string",
-                    "maxLength": 80,
+                    "maxLength": 200,
                     "minLength": 1
                   },
                   "type": "array",
