@@ -9,15 +9,20 @@ import os
 import re
 import shutil
 import struct
+import subprocess
+import sys
 import threading
+import time
 import tracemalloc
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
+import psutil
 import pytest
 import tifffile
 from cytellect_analysis import open_images as reading
@@ -58,23 +63,23 @@ def every_plane(file, picture):
     return np.stack([file.plane(picture, c=i, z=j, t=k) for i in range(c) for j in range(z) for k in range(t)]).reshape(c, z, t, y, x)
 
 
-# The real files: sizes, the colours as the file names them, the pixel size, and the first 16 digits of the hash of the first
-# plane, which the reader used here and Bio-Formats agree on.
+# The real files: sizes, the colours as the file names them, the pixel size, and the lens.
 REAL = {
-    "chchd10.czi": ((2, 1, 1, 512, 512), ["Alexa Fluor 555", "DAPI"], 0.131788),
-    "retina.lif": ((1, 1, 1, 512, 512), ["Green"], 1.51663),
-    "spleen.oib": ((2, 1, 1, 640, 640), ["DAPI", "Alexa Fluor 594"], 0.994),
-    "septin.lsm": ((3, 1, 1, 512, 512), ["DAPI", "Alexa Fluor 488", "Alexa Fluor 546"], 0.195684),
+    "chchd10.czi": ((2, 1, 1, 512, 512), ["Alexa Fluor 555", "DAPI"], 0.131788, (63, 1.4)),
+    "line-scan.czi": ((1, 1, 150, 1, 512), ["Ch1"], 0.207161, (20, .8)),
+    "retina.lif": ((1, 1, 1, 512, 512), ["Green"], 1.51663, (20, .7)),
+    "spleen.oib": ((2, 1, 1, 640, 640), ["DAPI", "Alexa Fluor 594"], 0.994, (20, .75)),
+    "septin.lsm": ((3, 1, 1, 512, 512), ["DAPI", "Alexa Fluor 488", "Alexa Fluor 546"], 0.195684, (63, 1.4)),
 }
 
 
 @pytest.mark.parametrize("name", REAL)
 def test_a_file_of_a_microscope_maker(name):
-    shape, colours, size = REAL[name]
+    shape, colours, size, lens = REAL[name]
     with open_images(FORMATS / name) as file:
         first = file.pictures[0]
         assert sizes(first) == shape and [channel.dye or channel.name for channel in first.channels] == colours
-        assert first.pixel_size_um == pytest.approx((size, size), rel=1e-5)
+        assert first.pixel_size_um == pytest.approx((size, size), rel=1e-5) and (first.magnification, first.numerical_aperture) == pytest.approx(lens)
         assert file.plane(first).max() > 0
 
 
@@ -111,7 +116,7 @@ def test_the_colours_of_a_czi_are_told_apart_by_their_place(tmp_path):
 
 
 @needs_fiji
-@pytest.mark.parametrize(("name", "shape"), [("hippocampus.nd2", (2, 1, 1, 194, 194)), ("line-scan.czi", (1, 1, 150, 1, 512))])
+@pytest.mark.parametrize(("name", "shape"), [("hippocampus.nd2", (2, 1, 1, 194, 194))])
 def test_a_file_that_only_the_general_reader_knows(general, name, shape):
     with open_images(FORMATS / name) as file:
         first = file.pictures[0]
@@ -171,6 +176,20 @@ def test_two_readers_see_the_same_values(general, name):
         assert not isinstance(file, reading._General)
         for mine, theirs in zip([one for one in file.pictures if not one.beside], other.pictures, strict=True):
             assert np.array_equal(every_plane(file, mine), every_plane(other, theirs))
+            for fact in ("pixel_size_um", "z_step_um", "time_step_s", "magnification", "numerical_aperture"):
+                assert getattr(mine, fact) == (pytest.approx(getattr(theirs, fact), rel=1e-3) if getattr(theirs, fact) else None), fact
+
+
+@pytest.mark.parametrize(("name", "lens"), [("Plan-Apochromat 63x/1.40 Oil DIC M27", (63, 1.4)), ("HCX PL APO CS  20.0x0.70 DRY  UV", (20, .7)), ("C-Apochromat 40x/1,2 W corr", (40, 1.2)),
+                                            ("UPLSAPO  60X O NA:1.35", (None, None)), ("Dummy3", (None, None)), (None, (None, None))])
+def test_the_lens_by_its_name(name, lens):
+    assert reading._lens(name) == lens
+
+
+def test_the_lens_of_an_olympus_file():
+    lens = '<commonimage:objectiveLens id="x"><opticalelement:naValue>1.3</opticalelement:naValue><opticalelement:magnification>40.0</opticalelement:magnification></commonimage:objectiveLens>'
+    texts = reading._Oir._texts({"a": ["<none/>", {"b": f"<image><other:magnification>7</other:magnification>{lens}</image>".encode()}]})
+    assert reading._Oir._optics(texts) == (40, 1.3) and reading._Oir._optics(["<none/>"]) == (None, None)
 
 
 @pytest.mark.parametrize(("name", "library"), [("chchd10.czi", "czifile"), ("retina.lif", "liffile"), ("spleen.oib", "oiffile"), ("septin.lsm", "tifffile")])
@@ -246,6 +265,22 @@ def test_the_time_between_images_is_the_one_that_passed(tmp_path):
     assert told([0, 1, 2], planned) == (10, ())  # of some images only
 
 
+def test_a_pixel_of_a_metre_is_no_size(tmp_path):
+    """As some Leica files have it that were computed from others. The size of the other pictures stays."""
+    content = (FORMATS / "retina.lif").read_bytes()
+    (tmp_path / "a.lif").write_bytes(content.replace('Length="7.750000e-004"'.encode("utf-16-le"), 'Length="7.750000e+002"'.encode("utf-16-le")))
+    with open_images(FORMATS / "retina.lif") as whole, open_images(tmp_path / "a.lif") as file:
+        assert [round(picture.pixel_size_um[0], 5) for picture in whole.pictures] == [1.51663, .48147, .48147, 1.51663]
+        assert [picture.pixel_size_um for picture in file.pictures] == [one.pixel_size_um if one.pixel_size_um[0] < 1 else None for one in whole.pictures]
+
+
+@pytest.mark.parametrize(("written", "dye"), [("Alexa Fluor 488", "Alexa Fluor 488"), ("Dye2", None), ("Dye 5", None), ("None", None), ("DyLight 405", "DyLight 405")])
+def test_a_placeholder_is_no_stain(tmp_path, written, dye):
+    channel = f'<Channel ID="Channel:0:0" SamplesPerPixel="1" Name="Ch1" Fluor="{written}"/>'
+    with open_images(described(tmp_path / "a.ome.tif", pixels({}).replace('<Channel ID="Channel:0:0" SamplesPerPixel="1"/>', channel), numbers(1, 10, 12))) as file:
+        assert (file.pictures[0].channels[0].name, file.pictures[0].channels[0].dye) == ("Ch1", dye)
+
+
 @pytest.mark.parametrize(("unit", "number"), [("nm", 488), ("µm", .488), ("Å", 4880), ("pm", 488000), ("m", 4.88e-7)])
 def test_wavelengths_are_nanometres_whatever_the_file_counts_in(tmp_path, unit, number):
     channel = f'<Channel ID="Channel:0:0" SamplesPerPixel="1" ExcitationWavelength="{number}" ExcitationWavelengthUnit="{unit}" EmissionWavelength="1"/>'
@@ -255,12 +290,9 @@ def test_wavelengths_are_nanometres_whatever_the_file_counts_in(tmp_path, unit, 
 
 def test_a_czi_knows_when_its_images_were_taken():
     """150 lines, 0.1 s apart: by the time beside each of them, not by the step that was planned."""
-    file = reading._Czi(FORMATS / "line-scan.czi")
-    try:
+    with open_images(FORMATS / "line-scan.czi") as file:
         picture = file.pictures[0]
         assert picture.time_step_s == pytest.approx(.1, rel=1e-3) and len(picture.moments_s) == 150 and picture.moments_s[:2] == (0, pytest.approx(.1, abs=.01))
-    finally:
-        file.close()
 
 
 def test_where_the_focus_stood_for_a_file_of_one_plane(tmp_path):
@@ -278,6 +310,12 @@ def test_where_the_focus_stood_for_a_file_of_one_plane(tmp_path):
 def test_values_outside_of_32_bits_go_into_a_fraction():
     assert storable(np.array([[1, 2 ** 40]])).dtype == np.float64 and storable(np.array([[1, 70000]])).dtype == np.uint32
     assert storable(np.array([[-1, 70000]])).dtype == np.int32
+
+
+def test_a_place_of_the_stage_below_zero():
+    """The older files of MetaMorph keep it as a fraction, and tifffile reads its upper part without a sign."""
+    for upper, lower in ((-1681059, 100), (-1126, 1), (-5, 10), (174826680, 1000), (0, 1)):
+        assert reading._below_zero((upper % 2 ** 32) / lower) == pytest.approx(upper / lower)
 
 
 def test_a_value_is_never_written_as_another_one(tmp_path):
@@ -575,8 +613,162 @@ def test_a_file_that_was_cut_off_never_gives_planes_of_zeros(general, tmp_path):
         assert not file.cut
     with open_images(FORMATS / "retina.lif") as whole, open_images(cut(FORMATS / "retina.lif", tmp_path / "cut.lif")) as part:
         assert part.cut and not whole.cut and np.array_equal(part.plane(part.pictures[0]), whole.plane(whole.pictures[0]))
-        with pytest.raises(Exception):  # noqa: B017
+        with pytest.raises(MissingPlane):
             part.plane(part.pictures[-1])
+
+
+@needs_fiji
+@pytest.mark.parametrize("name", [*REAL, "hippocampus.nd2"])
+def test_a_real_file_that_was_cut_off_has_its_own_planes_or_none(general, tmp_path, name):
+    """At any length. What Bio-Formats made of the Nikon file was another picture, and it said nothing."""
+    with open_images(FORMATS / name) as whole:
+        assert not whole.cut
+        known = {(picture.series, *picture.turn.values()): (picture, every_plane(whole, picture)) for picture in whole.pictures}
+    for share in (.2, .5, .8, .95, .99):
+        try:
+            with open_images(cut(FORMATS / name, tmp_path / f"cut{Path(name).suffix}", share)) as file:
+                # What it does not say it has to have: the last kilobytes of a Nikon file hold its list of contents once more.
+                assert file.cut or [every_plane(file, picture).tobytes() for picture in file.pictures] == [planes.tobytes() for _, planes in known.values()], share
+                for picture in file.pictures:
+                    original, planes = known[picture.series, *picture.turn.values()]
+                    for c, z, t in np.ndindex(*sizes(picture)[:3]):
+                        with suppress(MissingPlane):
+                            plane = file.plane(picture, c=c, z=z, t=t)
+                            # Of the colours that are left each has its own name, when the record is left, too.
+                            own = [index for index, channel in enumerate(original.channels) if channel == picture.channels[c]] or range(len(planes))
+                            assert any(np.array_equal(plane, planes[index, z, t]) for index in own), (share, c, z, t)
+        except NoPicture as said:
+            assert said.why == "cut_off", (share, said.tried)
+
+
+@needs_fiji
+def test_what_the_general_reader_fills_in_is_no_plane(general, tmp_path):
+    """A file without a list of its contents: Bio-Formats gives as many planes as its head speaks of, and zeros for the rest."""
+    values, colours = numbers(5, 30, 40, top=60000), numbers(4, 30, 40, 3, kind=np.uint8, top=256)
+    whole = nrrd(tmp_path / "whole.nrrd", values)
+    end = len(whole.read_bytes()) - 2 * 30 * 40 * 2 - 7
+    (tmp_path / "cut.nrrd").write_bytes(whole.read_bytes()[:end])
+    with open_images(whole) as file:
+        assert not file.cut and np.array_equal(every_plane(file, file.pictures[0]).reshape(values.shape), values)
+    with open_images(tmp_path / "cut.nrrd") as file:
+        assert file.cut
+        for index in range(5):
+            place = dict(zip("czt", np.unravel_index(index, sizes(file.pictures[0])[:3]), strict=True))
+            if index < 2:
+                assert np.array_equal(file.plane(file.pictures[0], **place), values[index])
+            else:
+                with pytest.raises(MissingPlane):
+                    file.plane(file.pictures[0], **place)
+    # Red, green and blue in one pixel, which the library takes apart. Black rows at the end of a whole picture are values.
+    colours[1, 20:] = 0
+    head = "NRRD0004\ntype: uint8\ndimension: 4\nsizes: 3 40 30 4\nkinds: RGB-color domain domain domain\nencoding: raw\nendian: little\n\n"
+    (tmp_path / "colours.nrrd").write_bytes(head.encode() + colours.tobytes()[:-30 * 40 * 3 - 5])
+    with open_images(tmp_path / "colours.nrrd") as file:
+        picture = file.pictures[0]
+        assert file.cut and picture.samples == 3 and picture.planes == 12
+        for index in range(4):
+            place = {"z" if picture.sizes["Z"] == 4 else "t": index}
+            for c in range(3):
+                if index < 2:
+                    assert np.array_equal(file.plane(picture, c=c, **place), colours[index, ..., c]), (index, c)
+                else:
+                    with pytest.raises(MissingPlane):
+                        file.plane(picture, c=c, **place)
+
+
+@needs_fiji
+def test_a_deltavision_file_that_was_cut_off(general, tmp_path):
+    values = numbers(2, 3, 24, 32)  # C, Z; and the last row comes first
+    head = np.zeros(512, "<i2")
+    head[:8].view("<i4")[:] = 32, 24, 6, 6  # the last one: 16 bits without a sign
+    head[[48, 90, 91, 98]] = -16224, 1, 0, 2  # the mark of the format, one time, the heights in the fastest turn, two colours
+    whole = head.tobytes() + values.tobytes()
+    (tmp_path / "whole.dv").write_bytes(whole)
+    with open_images(tmp_path / "whole.dv") as file:
+        assert not file.cut and np.array_equal(every_plane(file, file.pictures[0])[:, :, 0], values[..., ::-1, :])
+    # As also when a recording was stopped. Of the planes that are left Bio-Formats would make two colours at two heights.
+    (tmp_path / "cut.dv").write_bytes(whole[:-2 * 24 * 32 * 2 - 9])
+    with open_images(tmp_path / "cut.dv") as file:
+        assert file.cut and sizes(file.pictures[0])[:3] == (2, 3, 1)
+        for number, (c, z) in enumerate(np.ndindex(2, 3)):
+            if number < 3:
+                assert np.array_equal(file.plane(file.pictures[0], c=c, z=z), values[c, z, ::-1])
+            else:
+                with pytest.raises(MissingPlane):
+                    file.plane(file.pictures[0], c=c, z=z)
+
+
+@needs_fiji
+def test_a_nikon_file_with_zeros_behind_its_end_is_whole(general, tmp_path):
+    """As from a tape, or a copy in blocks."""
+    (tmp_path / "a.nd2").write_bytes((FORMATS / "hippocampus.nd2").read_bytes() + bytes(5000))
+    with open_images(tmp_path / "a.nd2") as file, open_images(FORMATS / "hippocampus.nd2") as other:
+        assert not file.cut and np.array_equal(every_plane(file, file.pictures[0]), every_plane(other, other.pictures[0]))
+
+
+def test_a_tiff_whose_page_stands_before_its_lists(tmp_path):
+    """The list of its strips and its description stand behind the pixels, as in many files of the Cell Image Library."""
+    values = numbers(64, 48, kind=np.uint8, top=256)
+    lists = struct.pack("<8I", *range(0, 8 * 8 * 48, 8 * 48)) + struct.pack("<8I", *[8 * 48] * 8) + b"numbers\0"
+    pages = [[(256, 3, 1, 48), (257, 3, 1, 64), (258, 3, 1, 8), (259, 3, 1, 1), (262, 3, 1, 1), (270, 2, 8, 64 * 48 + 64), (273, 4, 8, 64 * 48),
+              (277, 3, 1, 1), (278, 3, 1, 8), (279, 4, 8, 64 * 48 + 32)]]
+    whole = bytearray(tiff(pages, [None], values.tobytes() + lists))
+    start = len(whole) - len(lists) - values.size
+    whole[start + values.size:start + values.size + 32] = struct.pack("<8I", *range(start, start + 8 * 8 * 48, 8 * 48))
+    at = whole.index(struct.pack("<HHI", 279, 4, 8)) + 8
+    whole[at:at + 4] = struct.pack("<I", start + values.size + 32)  # only some of its values are counted from the last page
+    (tmp_path / "whole.tif").write_bytes(whole)
+    with open_images(tmp_path / "whole.tif") as file:
+        assert not file.cut and np.array_equal(file.plane(file.pictures[0]), values)
+    (tmp_path / "words.tif").write_bytes(whole[:-5])  # only its description is lost
+    with open_images(tmp_path / "words.tif") as file:
+        assert file.cut and np.array_equal(file.plane(file.pictures[0]), values)
+    (tmp_path / "lists.tif").write_bytes(whole[:-len(lists)])
+    with pytest.raises(NoPicture) as said, open_images(tmp_path / "lists.tif"):
+        pass
+    assert said.value.why == "cut_off"
+
+
+def test_a_stack_of_pages_with_their_lists_behind_them(tmp_path):
+    """As Bio-Formats and Fiji write them: the page in which the file ends has lost its strips, and the others are whole."""
+    values = numbers(5, 64, 48, kind=np.uint8, top=256)
+    path = tmp_path / "whole.tif"
+    strips, content, starts = 8, bytearray(b"II*\0" + struct.pack("<I", 8)), []
+    for number, plane in enumerate(values):
+        start = len(content)
+        starts.append(start)
+        first = start + 2 + 10 * 12 + 4
+        lists = first + plane.size
+        tags = [(256, 3, 1, 48), (257, 3, 1, 64), (258, 3, 1, 8), (259, 3, 1, 1), (262, 3, 1, 1), (273, 4, strips, lists), (277, 3, 1, 1), (278, 3, 1, 8),
+                (279, 4, strips, lists + 4 * strips), (296, 3, 1, 1)]
+        content += struct.pack("<H", len(tags)) + b"".join(struct.pack("<HHII", *tag) for tag in tags)
+        content += struct.pack("<I", lists + 8 * strips if number < len(values) - 1 else 0) + plane.tobytes()
+        content += struct.pack("<8I", *(first + 8 * 48 * strip for strip in range(strips))) + struct.pack("<8I", *[8 * 48] * strips)
+    path.write_bytes(content)
+    with open_images(path) as file:
+        assert not file.cut and np.array_equal(every_plane(file, file.pictures[0]).reshape(values.shape), values)
+    (tmp_path / "cut.tif").write_bytes(content[:starts[3] + 1000])
+    with open_images(tmp_path / "cut.tif") as file:
+        picture = file.pictures[0]
+        assert isinstance(file, reading._Tiff) and file.cut and picture.unnamed and np.array_equal(every_plane(file, picture).reshape(3, 64, 48), values[:3])
+
+
+def test_a_part_of_an_olympus_folder_that_is_not_there(tmp_path):
+    planes = {f"s_C00{c + 1}Z00{z + 1}.tif": numbers(24, 30) for c in range(2) for z in range(3)}
+    path = fluoview(tmp_path / "stack.oif", "XYZC", planes)
+    parts = path.with_name("stack.oif.files")
+    (parts / "s_C002Z002.tif").unlink()
+    whole = (parts / "s_C001Z003.tif").read_bytes()
+    (parts / "s_C001Z003.tif").write_bytes(whole[:-100])
+    with open_images(path) as file:
+        picture = file.pictures[0]
+        assert sizes(picture) == (2, 3, 1, 24, 30)
+        for c, z in np.ndindex(2, 3):
+            if (c, z) in ((1, 1), (0, 2)):
+                with pytest.raises(MissingPlane):
+                    file.plane(picture, c=c, z=z)
+            else:
+                assert np.array_equal(file.plane(picture, c=c, z=z), planes[f"s_C00{c + 1}Z00{z + 1}.tif"])
 
 
 @pytest.mark.parametrize("form", ["pages behind the pixels", "one page"])
@@ -786,6 +978,58 @@ def test_a_set_with_a_file_for_each_colour(tmp_path, called):
         assert file.absent == (called.format(names[0]), called.format(names[2])) and not file.files
 
 
+@needs_fiji
+def test_a_record_in_a_file_of_its_own(general, tmp_path):
+    """A plate: the record of all wells in one text, and each file with pixels only names it. Bio-Formats reads the same."""
+    values, folder = numbers(3, 2, 20, 30), tmp_path / "plate"
+    folder.mkdir()
+    images = "".join(
+        f'<Image ID="Image:{well}" Name="well {well}"><Pixels ID="Pixels:{well}" DimensionOrder="XYCZT" Type="uint16" SizeX="30" SizeY="20" SizeC="2" SizeZ="1" SizeT="1" '
+        f'PhysicalSizeX="0.5" PhysicalSizeY="0.5"><Channel ID="Channel:{well}:0" SamplesPerPixel="1" Name="DAPI"/><Channel ID="Channel:{well}:1" SamplesPerPixel="1" Name="Cy5"/>'
+        + "".join(f'<TiffData IFD="{index}" FirstC="{index}" FirstZ="0" FirstT="0" PlaneCount="1"><UUID FileName="well{well}.ome.tiff">urn:uuid:0000000{well}-0000-0000-0000-000000000000</UUID></TiffData>' for index in range(2))
+        + "</Pixels></Image>" for well in range(3))
+    space = 'xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06"'
+    index = "urn:uuid:00000009-0000-0000-0000-000000000000"
+    (folder / "plate.companion.ome").write_text(f'<?xml version="1.0" encoding="UTF-8"?><OME {space} UUID="{index}">{images}</OME>')
+    for well, planes in enumerate(values):
+        described(folder / f"well{well}.ome.tiff", f'<BinaryOnly MetadataFile="plate.companion.ome" UUID="{index}"/>', planes)
+    for name in ("plate.companion.ome", "well1.ome.tiff"):
+        with open_images(folder / name) as file:
+            assert isinstance(file, reading._Tiff) and [picture.name for picture in file.pictures] == ["well 0", "well 1", "well 2"]
+            assert {name, *(Path(one).name for one in file.files)} == {one.name for one in folder.iterdir()} and not file.absent
+            other = reading._General(folder / name)
+            for picture, theirs, planes in zip(file.pictures, other.pictures, values, strict=True):
+                assert np.array_equal(every_plane(file, picture)[:, 0, 0], planes) and np.array_equal(every_plane(other, theirs)[:, 0, 0], planes)
+                assert [channel.name for channel in picture.channels] == ["DAPI", "Cy5"] and picture.pixel_size_um == (.5, .5) and len(picture.files) == 1
+    (folder / "well1.ome.tiff").unlink()
+    with open_images(folder / "plate.companion.ome") as file:
+        assert [picture.name for picture in file.pictures] == ["well 0", "well 2"] and file.absent == ("well1.ome.tiff",)
+    for well in (0, 2):
+        (folder / f"well{well}.ome.tiff").unlink()
+    with pytest.raises(NoPicture) as said, open_images(folder / "plate.companion.ome"):
+        pass
+    assert said.value.why == "companions_missing" and said.value.absent == ("well0.ome.tiff", "well1.ome.tiff", "well2.ome.tiff")
+
+
+@needs_fiji
+def test_a_record_in_a_file_of_its_own_leads_to_no_other_folder(general, elsewhere):
+    """Neither from the record to the pixels, nor from the pixels to the record."""
+    folder, outside = elsewhere / "mine", elsewhere / "other"
+    space = 'xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06"'
+    text = '<TiffData IFD="0"><UUID FileName="{name}">urn:uuid:00000001-0000-0000-0000-000000000000</UUID></TiffData>'
+    for name in (str(outside / "secret.tif"), f"../{outside.name}/secret.tif"):
+        (folder / "plate.companion.ome").write_text(f'<?xml version="1.0"?><OME {space} UUID="urn:uuid:9">{pixels({}, text.format(name=name))}</OME>')
+        with pytest.raises(NoPicture) as said, open_images(folder / "plate.companion.ome"):
+            pass
+        assert said.value.why == "companions_missing" and said.value.absent == (name,)
+    (folder / "plate.companion.ome").unlink()
+    record = pixels({}, text.format(name="own.ome.tif")).replace("<Image", '<Image Name="elsewhere"', 1)
+    (outside / "plate.companion.ome").write_text(f'<?xml version="1.0"?><OME {space} UUID="urn:uuid:9">{record}</OME>')
+    named = f"../{outside.name}/plate.companion.ome"
+    with open_images(described(folder / "own.ome.tif", f'<BinaryOnly MetadataFile="{named}" UUID="urn:uuid:9"/>', numbers(1, 10, 12))) as file:
+        assert file.absent == (named,) and file.files == () and "elsewhere" not in [picture.name for picture in file.pictures]
+
+
 def test_one_position_of_a_set_keeps_its_names_and_its_size(tmp_path):
     """As from Micro-Manager: each file has the record of all positions, and only one of them was brought."""
     names = ["s_MMStack_Pos0.ome.tif", "s_MMStack_Pos1.ome.tif"]
@@ -901,6 +1145,17 @@ def test_the_general_reader_follows_no_name_in_hdf5(general, elsewhere):
             pass
     with open_images(elsewhere / "mine/link.xml", elsewhere) as file:
         assert int(file.plane(file.pictures[0])[0, 0]) == 7
+
+
+@needs_fiji
+def test_an_hdf5_file_that_was_cut_off_says_so(general, tmp_path):
+    whole = zlib.decompress(base64.b85decode(HDF5["right"]))
+    (tmp_path / "set.h5").write_bytes(whole)
+    assert not reading._ends_short(tmp_path / "set.h5")
+    (tmp_path / "cut.h5").write_bytes(whole[:-1])
+    with pytest.raises(NoPicture) as said, open_images(tmp_path / "cut.h5"):
+        pass
+    assert said.value.why == "cut_off"
 
 
 @needs_fiji
@@ -1032,12 +1287,112 @@ def test_a_folder_of_olympus_follows_no_link(elsewhere):
 
 
 @needs_fiji
+def test_a_file_with_a_japanese_name(general, tmp_path, monkeypatch):
+    """Also on a computer that was set to no language, as a container is."""
+    reading.close_general_reader()
+    monkeypatch.setenv("LC_ALL", "C")
+    values = numbers(3, 10, 40)
+    with open_images(nrrd(tmp_path / "核小体 ①.nrrd", values)) as file:
+        assert np.array_equal(every_plane(file, file.pictures[0]).reshape(3, 10, 40), values)
+    reading.close_general_reader()
+
+
+@needs_fiji
+def test_the_general_reader_ends_with_the_process_that_asked(general, tmp_path):
+    """Also when that one was stopped in the middle of a question, as at a time limit: then nobody else would end it."""
+    nikon(tmp_path / "long.nd2", numbers(1500, 2000, 6, kind=np.uint8, top=256))
+    code = ("import sys; from pathlib import Path; from cytellect_analysis import open_images as reading; reader = reading.general_reader();"
+            "print(reader._process.pid, reader.scratch, flush=True); path = Path(sys.argv[1]);"
+            "reader.ask(file=1, open=str(path), folder=str(path.parent), looped=True)")
+    asking = subprocess.Popen([sys.executable, "-c", code, str(tmp_path / "long.nd2")], stdout=subprocess.PIPE, text=True)
+    pid, scratch = asking.stdout.readline().split()
+    java = psutil.Process(int(pid))
+    time.sleep(5)
+    assert java.is_running() and asking.poll() is None
+    asking.kill()
+    asking.wait()
+    java.wait(30)
+    assert not Path(scratch).exists()
+
+
+@needs_fiji
+@pytest.mark.skipif(sys.platform != "linux", reason="asks the system which files a process has open")
+def test_a_file_is_let_go_when_it_is_closed(general, tmp_path):
+    """On Windows nobody could rename or replace it otherwise."""
+    java = psutil.Process(reading.general_reader()._process.pid)
+
+    def held():
+        return [one.path for one in java.open_files() if one.path.startswith(str(tmp_path))]
+    with open_images(nrrd(tmp_path / "a.nrrd", numbers(2, 20, 40))) as file, open_images(nrrd(tmp_path / "b.nrrd", numbers(2, 20, 40))) as other:
+        file.plane(file.pictures[0]), other.plane(other.pictures[0])
+        assert held()
+    assert not held() and not reading.general_reader().held
+    (tmp_path / "broken.nd2").write_bytes((FORMATS / "hippocampus.nd2").read_bytes()[:9000])
+    with pytest.raises(NoPicture), open_images(tmp_path / "broken.nd2"):
+        pass
+    assert not held()
+
+
+@needs_fiji
+def test_the_general_reader_only_begins_a_large_plane_when_it_opens_a_file(general, tmp_path, monkeypatch):
+    whole = nrrd(tmp_path / "large.nrrd", np.zeros((1, 2, 40), np.uint8))
+    size = 9000
+    head = whole.read_bytes()[:-80].replace(b"sizes: 40 2 1", f"sizes: {size} {size} 1".encode())
+    with whole.open("wb") as out:
+        out.write(head)
+        out.truncate(len(head) + size * size)  # nothing on the disk but its length
+    asked, ask = [], reading._GeneralReader.ask
+    monkeypatch.setattr(reading._GeneralReader, "ask", lambda reader, **request: asked.append(request) or ask(reader, **request))
+    with open_images(whole) as file:
+        assert sizes(file.pictures[0]) == (1, 1, 1, size, size) and any("series" in one for one in asked) and not any("plane" in one for one in asked)
+        assert not file.plane(file.pictures[0]).any() and asked[-1]["plane"]
+
+
+@needs_fiji
 def test_the_end_of_the_memory_is_not_said_of_the_file(general, monkeypatch):
     reading.close_general_reader()
     monkeypatch.setattr(reading, "ROOM", reading.Room(heap_mb=2048, seconds=0.001))
     with pytest.raises(reading.OutOfRoom) as said, open_images(FORMATS / "hippocampus.nd2"):
         pass
     assert said.value.why == "time"
+
+
+@needs_fiji
+def test_a_file_that_is_open_is_not_lost_for_want_of_a_better_name(general, tmp_path, monkeypatch):
+    """The general reader is only asked what the planes are called. The planes themselves are there."""
+    values = numbers(6, 10, 12)
+    with tifffile.TiffWriter(tmp_path / "a.tif") as out:
+        for plane in values:
+            out.write(plane, contiguous=False, metadata=None)
+    reading.close_general_reader()
+    monkeypatch.setattr(reading, "ROOM", reading.Room(seconds=0.001))
+    with open_images(tmp_path / "a.tif") as file:
+        assert file.pictures[0].unnamed == "Z" and np.array_equal(every_plane(file, file.pictures[0])[0, :, 0], values)
+
+
+def test_a_picture_that_no_reader_can_unpack_says_so():
+    """The photons of a lifetime image, which Leica packs in a way of its own. The picture made from them can be read."""
+    from liffile import LifFlimImage
+    with pytest.raises(MissingPlane):
+        reading._Lif._reader(object.__new__(LifFlimImage))({"H": 0})
+
+
+@needs_fiji
+def test_a_general_reader_that_does_not_start_says_nothing_of_the_file(general, tmp_path, monkeypatch):
+    """As with a Fiji that lacks a library, or that brings a Java which the program does not know."""
+    whole = nrrd(tmp_path / "a.nrrd", numbers(2, 20, 40))
+    assets = Path(__file__).parents[1] / "engines/fiji"
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets/images.lock.json").write_text((assets / "images.lock.json").read_text())
+    (tmp_path / "assets/CytellectImages.java").write_text((assets / "CytellectImages.java").read_text().replace("import loci.formats.*;", "import loci.formats.missing.*;"))
+    reading.close_general_reader()
+    with monkeypatch.context() as other:
+        other.setenv("CYTELLECT_ENGINE_ASSETS", str(tmp_path / "assets"))
+        with pytest.raises(NoPicture) as said, open_images(whole):
+            pass
+        assert said.value.why == "reader_missing" and "does_not_start" in said.value.tried["General"]
+    with open_images(whole) as file:
+        assert file.pictures
 
 
 @needs_fiji

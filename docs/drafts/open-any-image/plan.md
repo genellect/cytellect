@@ -65,16 +65,26 @@
 
 ### 2.2 読む部品
 
-名前ではなく、中身の始まりで選ぶ。
+名前ではなく、中身の始まりで選ぶ。作りは [`open_images.py`](../../../packages/analysis/src/cytellect_analysis/open_images.py) の 1 つにまとめる。
 
 | 中身 | 始めに試す部品 | 読めない時 |
 |---|---|---|
-| TIFF の仲間（OME、ImageJ、MetaMorph、LSM、スライドのスキャナーなど） | `tifffile` | Bio-Formats |
-| PNG、JPEG、BMP、GIF、WebP など | `Pillow` | Bio-Formats |
-| CZI、LIF、OIB、OIR | それぞれの部品（`czifile`、`liffile`、`oiffile`、`oirfile`。どれも BSD） | Bio-Formats |
-| ほかの全部（ND2、IMS、VSI、OIF、DV、ICS など） | Bio-Formats | まだ読めない形式 |
+| TIFF の仲間（OME、ImageJ、MetaMorph、Micro-Manager、LSM、スライドのスキャナーなど）と、OME の目次だけのファイル（`plate.companion.ome`） | `tifffile` | Bio-Formats |
+| PNG、JPEG、BMP、GIF、WebP、PGM など | `Pillow` | Bio-Formats |
+| CZI、LIF、OIB と OIF、OIR | それぞれの部品（`czifile`、`liffile`、`oiffile`、`oirfile`。どれも BSD） | Bio-Formats |
+| ほかの全部（ND2、IMS、VSI、DV、ICS など） | Bio-Formats | まだ読めない形式 |
 
-Bio-Formats は、検出とは別の軽い起動にする。必要な部品だけなら、起動から 5 つの形式の 10 ファイルを開くまで 3.8 秒だった（混んだ計算機で測った）。
+どの部品で読んでも、次を守る。
+
+- **読む範囲は、選んだフォルダーの中。** 一緒に要るファイルは、その中にある時だけ開く。ない時は、そのファイル自身が持つ面を返し、足りないものの名前を示す。
+- **ない面を作らない。** 途中で切れたファイルは、切れていると言い、残っている面だけを返す。0 で埋めた面や、別の面を、その面として返さない。Bio-Formats は、切れた ND2 の面を取り違える。そこで、面ごとに名札がある形式（OIR など）と、撮る枚数が始めに書いてある形式（DeltaVision など）のほかは、読まずに「途中で切れている」と言う。
+- **測った値を変えない。** 値を色で見せるだけの表（熱の色、虹の色など）が付いていても、値を返す。写真のように、表が絵そのものを持つ時だけ、表の色を返す。1 つの画素に入った色は全部返し、透け具合の値だけを除く。印刷用の色（CMYK）は、赤、緑、青に直す。
+- **色の名前は、その色のものだけ。** 記録と色の数が合わず、どの色のものか決まらない時は、名前を付けない。
+- **時間の間隔は、撮った時刻から出す。** 予定の間隔や再生の速さは使わない。途中で止めて間隔がそろわない時は、間隔を言わず、時刻だけを返す。
+- **いくつ開いても、それぞれの面を返す。** Bio-Formats は、1 つのプロセスに 1 つだけ動かす。一度に持つのは 4 ファイルまでで、前のファイルの面を求められたら開き直す。
+- **大きい面は、開く時に始めの一部だけを読む。** 64 MB を超える面が対象で、スライドを一覧に出すだけでは、画素の全部をメモリーに置かない。
+
+Bio-Formats は、検出とは別の軽い起動にする。必要な部品だけなら、起動から 5 つの形式の 10 ファイルを開くまで 3.8 秒だった（混んだ計算機で測った）。使う部品は [`images.lock.json`](../../../engines/fiji/images.lock.json) に並べる。どれも Fiji に入っているものである。Microsoft Store 版では、自分の部品をパッケージの外に取り出してから動かす 5 つの読み方（NDPI、BigDataViewer、CellH5、Tecan、TissueFAXS）を外す。検出に使う Fiji で、NDPI を外しているのと同じ理由である。
 
 ### 2.3 使う面の決め方
 
