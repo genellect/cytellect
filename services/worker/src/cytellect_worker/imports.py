@@ -43,6 +43,7 @@ from .supervision import _stop_attempt_processes, interpreter_flags
 # What a process that opens files of others has no use for.
 SECRETS = re.compile(r"TOKEN|SECRET|PASSWORD|KEY|CREDENTIAL|PROXY_", re.I)
 PROGRESS_SECONDS, FOUND_SECONDS = 0.5, 2.0  # how often the database hears of the progress, and of the longer lists
+START_SECONDS = 300.0  # for the process to load its libraries: on a busy computer that takes longer than any file
 # Reasons that may have gone when an import is started again: the files were added, or the computer has more to give.
 MAY_CHANGE = frozenset({"companions_missing", "part_of_another", "failed", "memory", "time", "disk_full", "reader_missing"})
 
@@ -208,7 +209,7 @@ class Pass:
     def _read(self, reader: Reader, limits: Limits, skip: set[str]) -> tuple[str, str, str] | None:
         """Read what is not there. None at the end; else the set at which the process had to be stopped, its file, and why."""
         self.progress["read"] = 0
-        now, path, heard, beat, looked = "", "", time.monotonic(), 0.0, 0.0
+        now, path, begun, heard, beat, looked = "", "", False, time.monotonic(), 0.0, 0.0
         try:
             reader.ask(self.request(limits, skip))
             while True:
@@ -223,10 +224,10 @@ class Pass:
                 try:
                     line = reader.said.get(timeout=0.25)
                 except queue.Empty:
-                    if time.monotonic() - heard > limits.silence_s:
+                    if time.monotonic() - heard > (limits.silence_s if begun else START_SECONDS):
                         return now, path, "time"
                     continue
-                heard = time.monotonic()
+                heard, begun = time.monotonic(), True
                 if line is None:
                     return now, path, "failed"
                 event = json.loads(line)
@@ -351,7 +352,8 @@ class Pass:
                 conn.execute(delete(fields).where(fields.c.id.in_(list(after))))
                 carry_over(conn, self.record["workspace_id"], after, {row["id"]: row for row in gone})
             if self.held:
-                for position, fid in enumerate(in_place(before, {row["id"]: row for row in gone}, [row for row in kept if row["id"] in new])):
+                came = [next(row for row in kept if row["id"] == found["id"]) for found in self.held.values()]  # in the order of their files
+                for position, fid in enumerate(in_place(before, {row["id"]: row for row in gone}, came)):
                     conn.execute(update(fields).where(fields.c.id == fid, fields.c.position.is_distinct_from(position)).values(position=position))
             self.progress.pop("now", None)
             conn.execute(update(imports).where(imports.c.id == iid).values(found=self._found(), progress=self.progress))

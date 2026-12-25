@@ -1,6 +1,7 @@
 """Whatever files are chosen, each place that was imaged becomes one field with the values of the file, and what was read and how
 is said. The planes made here hold numbers drawn at random: they check the arithmetic and the arrangement, not a biological
 image. The files of the makers are real ones (fixtures/public/formats)."""
+import hashlib
 import io
 import json
 import shutil
@@ -306,6 +307,19 @@ def test_a_zip_is_read_like_a_folder(root):
     broken = (root / "images.zip").read_bytes()
     (root / "images.zip").write_bytes(broken[:len(broken) // 2])
     assert Import(root).without["images.zip"] == "cut_off"
+
+
+def test_long_work_on_a_file_shows_that_it_goes_on(root, monkeypatch):
+    """Else a ZIP that takes minutes to unpack would be stopped like a file that hangs."""
+    content = bytes(20 * 1024**2)
+    with zipfile.ZipFile(root / "a.zip", "w") as out:
+        out.writestr("a.bin", content)
+    said = []
+    look([File("a.zip", root / "a.zip", len(content))], root, lambda _bytes: True, lambda: said.append("unpacked"))
+    assert len(said) == 2 + 3  # each file, and the three pieces of the one inside
+    reading = Reading("i", [], root, root, lambda _event: None)
+    monkeypatch.setattr(reading, "_alive", lambda: said.append("hashed"))
+    assert reading._hash(File("a.zip", root / "a.zip", 1)) == hashlib.sha256((root / "a.zip").read_bytes()).hexdigest() and said.count("hashed") == 3
 
 
 def test_names_in_a_zip_of_windows_in_japan(root):
