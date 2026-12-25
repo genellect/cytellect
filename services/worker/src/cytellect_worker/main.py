@@ -100,6 +100,11 @@ def _initial_masks(field, files, channels, recipe, settings, destination, nuclei
     raise ValueError("fiji_not_configured")
 
 
+def failed_fields(report):
+    """The fields that a first-release result has no outlines of. Of any other field a missing file is a lost one."""
+    return {row["field_id"] for name in ("field_failures", "excluded_failed_fields") for row in report.get(name) or []}
+
+
 def run_analysis(store, settings, job, output):
     revision = store.one(revisions, id=job["revision_id"])
     if revision is None:
@@ -127,6 +132,7 @@ def run_analysis(store, settings, job, output):
             raise ValueError("parent_revision_unavailable")
         previous_report = read_json(store.files.get(parent["result_dir"], "measurements.json"))
         previous_provenance = read_json(store.files.get(parent["result_dir"], "provenance.json"))
+    reused = set(parent["config"]["field_ids"]) - failed_fields(previous_report) if parent else set()
     invalidated = set(previous_report.get("invalidated_nucleoli", []))
     accepted = (
         set((parent["review_record"] or {}).get("accepted_invalidated_fields", [])) if parent else set()
@@ -153,7 +159,7 @@ def run_analysis(store, settings, job, output):
             destination = output / field_id
             destination.mkdir()
             nucleolar_states = {}
-            if parent is not None and store.files.has(parent["result_dir"], field_id, "masks.npz"):
+            if field_id in reused:
                 with np.load(store.files.get(parent["result_dir"], field_id, "masks.npz"), allow_pickle=False) as old:
                     nuclei, nucleoli, manual = old["nuclei"], old["nucleoli"], old["manual"]
                 engine_provenance[field_id] = {
@@ -362,14 +368,12 @@ def run_export(store, job, output):
     from .region_export_sources import bundle_file
 
     files, field_ids = store.files, revision["config"]["field_ids"]
+    report = read_json(files.get(revision["result_dir"], "measurements.json"))
+
     def masks():
         # Decode only one field while the bundle writer consumes it.
-        for fid in sorted(field_ids):
-            try:
-                file = files.get(revision["result_dir"], fid, "masks.npz")
-            except FileNotFoundError:
-                continue  # A field that failed has none. One on a drive that does not answer is not left out.
-            with np.load(file, allow_pickle=False) as data:
+        for fid in sorted(set(field_ids) - failed_fields(report)):
+            with np.load(files.get(revision["result_dir"], fid, "masks.npz"), allow_pickle=False) as data:
                 yield fid, {k: data[k] for k in ("nuclei", "nucleoli", "manual")}
     raw = []
     if job["payload"].get("include_raw", False):
@@ -385,7 +389,7 @@ def run_export(store, job, output):
         statistics_results.append(result)
     build_export_bundle(
         output,
-        report=read_json(files.get(revision["result_dir"], "measurements.json")),
+        report=report,
         config={**revision["config"], "review_record": revision["review_record"] or {}},
         provenance=read_json(files.get(revision["result_dir"], "provenance.json")),
         field_masks=masks(),

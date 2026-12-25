@@ -74,21 +74,25 @@ def public_regions(folder):
     return space, measured["revision_id"], repeat
 
 
-def first_fields(folder, conditions):
-    """Fields of the first releases, one nucleus and its nucleolus in each, and the settings of their analysis."""
-    space, ids = Workspace(folder), []
+def first_field(space, index, condition):
+    """A field of the first releases with one nucleus and its nucleolus: its number, and the background of its analysis."""
     nuclei, nucleoli = np.zeros((2, 16, 16), np.uint32)
     nuclei[5:11, 5:11] = nucleoli[7:9, 7:9] = 1
-    for index, condition in enumerate(conditions):
-        planes = {"dapi": np.where(nuclei, 40, 4), "ncl": 10 + 20 * nuclei + (30 + 5 * index) * nucleoli, "gfp": np.where(nuclei, 8, 2)}
-        ids.append(space.post(f"workspaces/{space.id}/fields", 201, data={"metadata": json.dumps({
-            "condition": condition, "experimental_unit": f"culture-{index}", "sample": f"sample-{index}",
-            "acquisition_date": "batch-1"})}, files={
-            role: (f"{role}.tif", tiff_bytes(plane.astype(np.uint16)), "image/tiff") for role, plane in planes.items()})["id"])
-        np.savez(space.store.root / "workspaces" / space.id / "fields" / ids[-1] / "synthetic-truth.npz", nuclei=nuclei, nucleoli=nucleoli)
+    planes = {"dapi": np.where(nuclei, 40, 4), "ncl": 10 + 20 * nuclei + (30 + 5 * index) * nucleoli, "gfp": np.where(nuclei, 8, 2)}
+    fid = space.post(f"workspaces/{space.id}/fields", 201, data={"metadata": json.dumps({
+        "condition": condition, "experimental_unit": f"culture-{index}", "sample": f"sample-{index}", "acquisition_date": "batch-1"})}, files={
+        role: (f"{role}.tif", tiff_bytes(plane.astype(np.uint16)), "image/tiff") for role, plane in planes.items()})["id"]
+    np.savez(space.store.root / "workspaces" / space.id / "fields" / fid / "synthetic-truth.npz", nuclei=nuclei, nucleoli=nucleoli)
     with space.store.transaction() as conn:
-        conn.execute(update(fields).values(synthetic=True))
-    return space, ids, {"backgrounds": {fid: {"confirmed": True, "polygon": [[0, 0], [3, 0], [3, 3], [0, 3]]} for fid in ids}}
+        conn.execute(update(fields).where(fields.c.id == fid).values(synthetic=True))
+    return fid, {"confirmed": True, "polygon": [[0, 0], [3, 0], [3, 3], [0, 3]]}
+
+
+def first_fields(folder, conditions):
+    """Such fields in a new workspace, and the settings of their analysis."""
+    space = Workspace(folder)
+    backgrounds = dict(first_field(space, index, condition) for index, condition in enumerate(conditions))
+    return space, list(backgrounds), {"backgrounds": backgrounds}
 
 
 def first_release(folder):
@@ -137,17 +141,44 @@ def test_every_file_an_export_copies_is_named(tmp_path, saved):
 
 def test_a_field_of_the_first_releases_without_a_file_is_recorded_as_failed_and_exported_without_outlines(tmp_path):
     space, (whole, lost), settings = first_fields(tmp_path / "data", "AB")
+    array = space.store.files.field(space.id, lost, "ncl.npy")
+    kept = array.read_bytes()
+    array.unlink()
     first, job = space.run(f"workspaces/{space.id}/analyses", json=settings)
-    space.store.files.field(space.id, lost, "ncl.npy").unlink()
-    space.store.files.get(job["result_dir"], whole, "masks.npz").unlink()
-    _, job = space.run(f"workspaces/{space.id}/analyses", json={**settings, "reuse_revision": first["revision_id"]})
     report = read_json(space.store.files.get(job["result_dir"], "measurements.json"))
     assert report["field_failures"] == [{"field_id": lost, "reason": "field_analysis_failed", "category": "FileNotFoundError"}]
-    # Outlines that are gone are looked for again, as in a field that never had any.
-    assert report["engine_provenance"] == {whole: {"engine": "synthetic-truth", "nucleolar_states": {"1": "candidate"}}}
-    _, export = space.run(f"revisions/{job['revision_id']}/export")
+    _, export = space.run(f"revisions/{first['revision_id']}/export")
     masks = space.store.root / export["result_dir"] / "bundle" / "masks"
     assert [folder.name for folder in masks.iterdir()] == [whole]
+    # Measured again from that result: the field that had failed, and one that is new, are looked at for the first time.
+    array.write_bytes(kept)
+    new, background = first_field(space, 2, "A")
+    settings["backgrounds"][new] = background
+    _, job = space.run(f"workspaces/{space.id}/analyses", json={**settings, "reuse_revision": first["revision_id"]})
+    report = read_json(space.store.files.get(job["result_dir"], "measurements.json"))
+    assert not report["field_failures"]
+    assert {fid: record["engine"] for fid, record in report["engine_provenance"].items()} == {
+        whole: "reused-reviewed-labels", lost: "synthetic-truth", new: "synthetic-truth"}
+
+
+@pytest.mark.parametrize(("lost", "category"), [("gone", "FileNotFoundError"), ("a folder", "FileNotFoundError"), ("a link", "StoredLinkError")])
+def test_lost_outlines_are_neither_left_out_nor_drawn_again(tmp_path, lost, category):
+    """The report names the fields that failed. A measured field whose outlines are gone would else lose, without a word, its
+    outlines in an export and its corrections in a new measurement."""
+    space, (whole, broken), settings = first_fields(tmp_path / "data", "AB")
+    first, job = space.run(f"workspaces/{space.id}/analyses", json=settings)
+    outlines = space.store.files.get(job["result_dir"], broken, "masks.npz")
+    kept = outlines.rename(tmp_path / "masks.npz")
+    if lost == "a folder":
+        outlines.mkdir()
+    elif lost == "a link":
+        outlines.symlink_to(kept)
+    with pytest.raises(FileNotFoundError):
+        run_export(space.store, {"revision_id": first["revision_id"], "payload": {}}, tmp_path / "export")
+    _, job = space.run(f"workspaces/{space.id}/analyses", json={**settings, "reuse_revision": first["revision_id"]})
+    report = read_json(space.store.files.get(job["result_dir"], "measurements.json"))
+    assert report["field_failures"] == [{"field_id": broken, "reason": "field_analysis_failed", "category": category}]
+    assert list(report["engine_provenance"]) == [whole]
 
 
 def test_outlines_on_a_drive_that_does_not_answer_are_not_left_out_of_an_export(tmp_path, monkeypatch):
