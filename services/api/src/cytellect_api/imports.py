@@ -7,8 +7,10 @@ number of files have no limit; the room on the disk is the only end.
 import errno
 import hashlib
 import json
+import os
 import shutil
 import time
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from cytellect_analysis.import_files import places
@@ -83,7 +85,7 @@ class ReadingChange(BaseModel):
 
 
 ImportState = Literal["receiving", "queued", "reading", "done", "failed", "cancelled"]
-Aside = Literal["regions", "overview", "reduced", "tiles", "overlay", "snapshot", "projection", "computed", "repeats", "reference", "copy"]
+Aside = Literal["regions", "overview", "reduced", "tiles", "overlay", "snapshot", "projection", "computed", "repeats", "reference", "copy", "instead"]
 Nothing = Literal["not_an_image", "format_not_read_yet", "companions_missing", "part_of_another", "empty", "cut_off", "damaged", "failed", "memory",
                   "time", "password", "archive", "reader_missing", "not_received", "disk_full"]
 
@@ -105,13 +107,14 @@ class ImportedField(BaseModel):
 
 
 class SetAside(BaseModel):
-    """A picture that was found and is not a field, because another one shows the same, or because it is none to measure."""
+    """A picture that was found and is not a field, because another one shows the same, or because it is none to measure. `instead`: it
+    was added later and shows what others show that were there before; they leave when it is used."""
     id: str
     path: str
     picture: str | None = Field(description="Its name in a file that holds several")
     why: Aside
     reason: str = Field(description="In words, for the screen")
-    count: int = 1
+    count: int = Field(default=1, description="Pictures of the file that are set aside for this reason; for `instead`, how many would leave")
     of: str | None = Field(default=None, description="The picture that is used instead, or that it belongs to")
     used: bool = Field(default=False, description="The researcher uses it all the same")
 
@@ -123,6 +126,8 @@ class WithoutPicture(BaseModel):
     next: str | None = Field(description="What helps, in words; null where nothing is to be done")
     files: list[str]
     needs: list[str] = Field(default_factory=list, description="Names of the files or folders that belong to them and were not chosen")
+    kept: bool = Field(default=False, description="An image of them is there all the same: from an earlier reading, or read in another way "
+                                                  "than the one that was chosen")
 
 
 class ImportProblem(BaseModel):
@@ -151,15 +156,58 @@ def import_folder(store, wid: str, iid: str, *more: str):
     return store.safe_path("workspaces", wid, "imports", iid[:8], *more)
 
 
-def import_file(store, record, number: int):
+def import_file(store, record, number: int) -> Path:
+    """The place of a file that has arrived whole. Until then it lies where no reader looks (arriving_file)."""
     return import_folder(store, record["workspace_id"], record["id"], "files", *record["files"][number]["place"].split("/"))
 
 
+def arriving_file(store, record, number: int) -> Path:
+    return import_folder(store, record["workspace_id"], record["id"], "arriving", str(number))
+
+
 def received(store, record, number: int) -> int:
+    for path in (import_file(store, record, number), arriving_file(store, record, number)):
+        try:
+            return path.stat().st_size
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return 0
+
+
+def moved(source: Path, target: Path) -> None:
+    """Move a file or a folder. On Windows somebody may look into it at that moment, such as a virus scanner: then once more."""
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, None):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
+def arrived(store, record, number: int) -> None:
+    """A file is there whole and takes its place among the others."""
+    target, below = import_file(store, record, number), import_folder(store, record["workspace_id"], record["id"], "files")
+    for folder in reversed([folder for folder in target.parents if folder.is_relative_to(below) and folder != below]):
+        folder.mkdir(exist_ok=True)  # one by one: an import that was deleted meanwhile does not come back
     try:
-        return import_file(store, record, number).stat().st_size
+        moved(arriving_file(store, record, number), target)
     except FileNotFoundError:
-        return 0
+        if not target.is_file():  # else the same piece was sent twice, and the other one was first
+            raise
+
+
+def forgotten(folder: Path) -> None:
+    """Delete the files of an import. Another window may still be sending one of them: it finds no folder then."""
+    gone = folder.with_name(f"~{uid()[:8]}")
+    try:
+        folder.rename(gone)
+    except FileNotFoundError:
+        return
+    except OSError:  # Windows, while a file in it is open
+        gone = folder
+    shutil.rmtree(gone, ignore_errors=True)
 
 
 # What the researcher can do something about comes first.
@@ -172,10 +220,12 @@ def without_picture(found) -> list[dict[str, Any]]:
     groups: dict[tuple, dict[str, Any]] = {}
     for one in found.get("without", []):
         size = one.get("bytes") if (one.get("bytes") or 1000) < 1000 else None
-        entry = groups.setdefault((one["why"], one.get("form"), tuple(one.get("needs", ())), size), {"why": one["why"], "files": [], "needs": one.get("needs", [])})
+        kept, chosen = bool(one.get("kept")), bool(one.get("chosen"))
+        entry = groups.setdefault((one["why"], one.get("form"), tuple(one.get("needs", ())), size, kept, chosen),
+                                  {"why": one["why"], "files": [], "needs": one.get("needs", []), "kept": kept})
         entry["files"].append(one["path"])
-    for (why, form, needs, size), entry in groups.items():
-        entry["reason"], entry["next"] = no_picture_words(why, names=entry["files"], needs=needs, form=form, size=size)
+    for (why, form, needs, size, kept, chosen), entry in groups.items():
+        entry["reason"], entry["next"] = no_picture_words(why, names=entry["files"], needs=needs, form=form, size=size, kept=kept, chosen=chosen)
     return sorted(groups.values(), key=lambda entry: REASONS.index(entry["why"]))
 
 
@@ -221,8 +271,8 @@ def import_view(conn, record, fields_from: int = 0) -> dict[str, Any]:
     }
 
 
-# Everything but the list of files and the plan, which can be long.
-LIGHT = [column for column in imports.c if column.name not in ("files", "plan")]
+# Everything but what can be long: the list of files, the plan, and what was seen in the files.
+LIGHT = [column for column in imports.c if column.name not in ("files", "plan", "seen")]
 
 
 def register_import_routes(api, store, settings, owner, workspace, touch):
@@ -245,9 +295,10 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             raise HTTPException(404, "import_not_found")
         return {"id": iid, "workspace_id": wid, "files": record["files"]}
 
-    def announced(files, taken=()):
-        found = places([file.path for file in files], taken)
-        return [{**file.model_dump(), "place": place} for file, place in zip(files, found, strict=True)]
+    def announced(files, before=(), round_=0):
+        """``round_``: how many readings there were before these files came. What was there before keeps its place (rule 2)."""
+        found = places([file.path for file in files], [(file["path"], file["place"]) for file in before])
+        return [{**file.model_dump(), "place": place, "round": round_} for file, place in zip(files, found, strict=True)]
 
     def file_view(store, record, number):
         file = record["files"][number]
@@ -283,7 +334,8 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             iid = uid()
         folder = import_folder(store, wid, iid)
         files = announced(body.files)
-        folder.mkdir(parents=True)
+        for part in ("files", "arriving"):
+            (folder / part).mkdir(parents=True)
         keep = False
         try:
             with store.transaction() as conn:
@@ -295,7 +347,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                     raise HTTPException(409, "workflow_kind_mismatch")
                 conn.execute(imports.insert().values(
                     id=iid, workspace_id=wid, client_import_id=body.client_import_id, fingerprint=fingerprint, created=time.time(),
-                    files=files, plan=asked["plan"], choices={}, receiving=True, revised=0, progress={"files": len(files), "bytes": total}, found={}))
+                    files=files, plan=asked["plan"], choices={}, receiving=True, revised=0, progress={"files": len(files), "bytes": total}, found={}, seen={}))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes + total))
                 result = import_view(conn, light(conn, wid, iid))
             keep = True
@@ -305,7 +357,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             raise
         finally:
             if not keep:
-                shutil.rmtree(folder)
+                shutil.rmtree(folder, ignore_errors=True)
 
     @api.get("/v1/workspaces/{wid}/imports", response_model=list[ImportView])
     def list_imports(wid: str, who: Owner):
@@ -349,7 +401,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                     if file.modified is not None:
                         known[file.path, file.bytes, file.modified] = number
                 asked.append(number)
-            files += announced(new, [file["place"] for file in files])
+            files += announced(new, files, record["found"].get("round", -1) + 1)
             if new:
                 more = sum(file.bytes for file in new)
                 progress = {**record["progress"], "files": len(files), "bytes": record["progress"]["bytes"] + more}
@@ -366,25 +418,37 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
 
         def place():
             workspace(wid, who)
-            if number >= len(lists.get((wid, iid), ())):
+            files = lists.get((wid, iid), [])
+            if not 0 <= number < len(files):
                 if len(lists) > 15:
                     lists.clear()
-                lists[wid, iid] = listed(wid, iid)["files"]
-            files = lists[wid, iid]
+                files = lists[wid, iid] = listed(wid, iid)["files"]
             if not 0 <= number < len(files):
                 raise HTTPException(404, "import_file_not_found")
             record = {"id": iid, "workspace_id": wid, "files": files}
-            return import_file(store, record, number), files[number]["bytes"], received(store, record, number)
+            return record, files[number]["bytes"], received(store, record, number)
 
-        path, size, here = await run_in_threadpool(place)
+        record, size, here = await run_in_threadpool(place)
         if offset > here:
             raise HTTPException(409, "import_piece_missing")
 
         def write(content: bytearray, at: int) -> None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("r+b" if path.is_file() else "wb") as stream:
-                stream.seek(at)
-                stream.write(content)
+            """Two windows may send the same file: they write the same bytes, and the one that is first at the end is done with it."""
+            if not content and size or import_file(store, record, number).is_file():
+                return
+            require_room(len(content))
+            path = arriving_file(store, record, number)
+            try:
+                with open(path, "r+b", opener=lambda name, flags: os.open(name, flags | (0 if at else os.O_CREAT), 0o644)) as stream:
+                    stream.seek(at)
+                    stream.write(content)
+                if at + len(content) == size:
+                    arrived(store, record, number)
+            except FileNotFoundError:
+                if import_file(store, record, number).is_file():
+                    return
+                there = path.parent.is_dir()  # else the import was deleted meanwhile
+                raise HTTPException(409 if there else 404, "import_piece_missing" if there else "import_not_found") from None
 
         kept, at = bytearray(), offset
         try:
@@ -482,9 +546,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             conn.execute(delete(imports).where(imports.c.id == iid))
             conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes - record["progress"]["bytes"]))
         lists.pop((wid, iid), None)
-        folder = import_folder(store, wid, iid)
-        if folder.exists():
-            shutil.rmtree(folder)
+        forgotten(import_folder(store, wid, iid))
         return {"deleted": True}
 
 

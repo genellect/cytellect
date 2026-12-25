@@ -21596,7 +21596,8 @@
               "computed",
               "repeats",
               "reference",
-              "copy"
+              "copy",
+              "instead"
             ],
             "title": "Why"
           },
@@ -21608,6 +21609,7 @@
           "count": {
             "type": "integer",
             "title": "Count",
+            "description": "Pictures of the file that are set aside for this reason; for `instead`, how many would leave",
             "default": 1
           },
           "of": {
@@ -21638,7 +21640,7 @@
           "reason"
         ],
         "title": "SetAside",
-        "description": "A picture that was found and is not a field, because another one shows the same, or because it is none to measure."
+        "description": "A picture that was found and is not a field, because another one shows the same, or because it is none to measure. `instead`: it\nwas added later and shows what others show that were there before; they leave when it is used."
       },
       "ShownSummary": {
         "properties": {
@@ -22815,6 +22817,12 @@
             "type": "array",
             "title": "Needs",
             "description": "Names of the files or folders that belong to them and were not chosen"
+          },
+          "kept": {
+            "type": "boolean",
+            "title": "Kept",
+            "description": "An image of them is there all the same: from an earlier reading, or read in another way than the one that was chosen",
+            "default": false
           }
         },
         "type": "object",

@@ -1,4 +1,5 @@
 """Persistent editable analysis intent; saving a draft never executes or adopts results."""
+import json
 import time
 from typing import Annotated, Literal, get_args
 
@@ -335,7 +336,9 @@ def register_analysis_spec_routes(api, store, owner, workspace, touch):
                 referenced.update(body.spec.statistics.field_metadata)
             if body.spec.experiment is not None:
                 referenced.update(body.spec.experiment.fields)
-            if referenced - set(registered):
+            unknown = referenced - set(registered)
+            saved = json.dumps(previous["spec"]) if unknown else ""
+            if any(f'"{name}"' not in saved for name in unknown):  # saved settings may name an image that is gone (replacement.py)
                 raise HTTPException(422, "analysis_spec_unknown_field")
             spec = body.spec.model_dump(mode="json")
             spec_primary = spec.get("primary_outcome")
