@@ -156,7 +156,8 @@ class Pass:
             "single": choices.get("fields", {}), "known": list({json.dumps(one): one for row in self.rows if (one := brief(row["image_info"]))}.values()),
             "done": {key: {"way": row["import_key"].partition(":")[0], "form": row["image_info"]["reading"]["form"], "name": row["display_name"],
                            "image_info": {**row["image_info"], "reading": {**row["image_info"]["reading"], "sources": []}}} for key, row in self.own.items()},
-            "settled": {key: count for key, count in found.get("sets", {}).items() if key not in again}, "asides": asides, "skip": sorted(skip), "copies": copies, "within": str(folder), "out": str(self.attempt / "output"),
+            "settled": {key: count for key, count in found.get("sets", {}).items() if key not in again}, "asides": asides,
+            "absent": found.get("absent", {}), "skip": sorted(skip), "copies": copies, "within": str(folder), "out": str(self.attempt / "output"),
             "scratch": str(self.attempt / "scratch"), "keep_free": RESERVE_BYTES, "room": {"heap_mb": limits.heap_mb, "seconds": limits.silence_s}}
 
     # --- the reading ---
@@ -241,16 +242,18 @@ class Pass:
         elif event.get("part"):
             self.sets.pop(key, None)
         else:
-            self.sets[key] = {name: event[name] for name in ("fields", "aside", "without")}
+            self.sets[key] = {name: event.get(name, []) for name in ("fields", "aside", "without", "absent")}
 
     def _before(self, key: str) -> dict[str, Any]:
         """What an earlier reading said of a set that needs no other."""
         found = self.record["found"]
         return {"fields": [name for name in self.own if name.rpartition("-")[0] == key],
-                **{kind: [one for one in found.get(kind, []) if one.get("set") == key] for kind in ("aside", "without")}}
+                **{kind: [one for one in found.get(kind, []) if one.get("set") == key] for kind in ("aside", "without")},
+                "absent": found.get("absent", {}).get(key, [])}
 
     def _found(self) -> dict[str, Any]:
         return {"sets": {key: len(one["fields"]) for key, one in self.sets.items()},
+                "absent": {key: one["absent"] for key, one in self.sets.items() if one["absent"]},
                 "aside": [{**item, "set": key} for key, one in self.sets.items() for item in one["aside"]],
                 "without": [*({**item, "set": key} for key, one in self.sets.items() for item in one["without"]),
                             *({**one, "set": key} for key, one in self.given_up.items()), *self.outside]}

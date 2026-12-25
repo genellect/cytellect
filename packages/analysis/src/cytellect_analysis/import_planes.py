@@ -17,7 +17,7 @@ import numpy as np
 
 from .colour_identity import Colour, KnownColours, stain_of
 from .import_sets import STITCHED
-from .open_images import RED_GREEN_BLUE, Channel, ImageFile, Picture, storable
+from .open_images import RED_GREEN_BLUE, Channel, Picture, storable
 from .reading_contracts import HeightsChoice, ReadingChoice
 
 # Light through the sample, as microscopes and researchers name it. A stain in the same name counts more: "TD" is the detector
@@ -128,11 +128,8 @@ class View:
     lines: bool = False  # its rows are moments
 
 
-def viewed(file: ImageFile, picture: Picture, choice: ReadingChoice) -> View:
+def viewed(plane: Callable[[int, int, int], np.ndarray], picture: Picture, choice: ReadingChoice) -> View:
     """A picture as it is read: what its planes are when the file does not say it, and the scan of a line as rows."""
-    def plane(c: int, z: int, t: int) -> np.ndarray:
-        return file.plane(picture, c=c, z=z, t=t)
-
     given = picture.unnamed
     view = View(dict(picture.sizes), picture.channels, plane, picture.samples, "not_recorded" if given else "recorded", given == "Z")
     wanted = {"colours": "C", "heights": "Z", "times": "T"}.get(choice.axis or "")

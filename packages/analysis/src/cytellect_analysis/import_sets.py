@@ -13,7 +13,7 @@ import shutil
 import zipfile
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Any
 
 from .import_files import places
@@ -149,7 +149,16 @@ def look(chosen: Iterable[File], scratch: Path, room: Callable[[int], bool]) -> 
                 looked.none(file.path, "not_an_image")
             else:
                 looked.files.append(replace(file, index=kind == "index"))
+    # The settings that a microscope writes into the folder of an image are a part of it, and nothing to tell.
+    homes = tuple(f"{folder.as_posix()}/" for file in looked.files if (folder := folder_of(PurePosixPath(file.path))))
+    looked.without = [one for one in looked.without if one["why"] != "not_an_image" or not one["path"].startswith(homes)]
     return looked
+
+
+def folder_of[Place: PurePath](path: Place) -> Place | None:
+    """The folder whose files belong to this one, whether it names them or not."""
+    pattern = FOLDERS.get(path.suffix.lower())
+    return path.parent / pattern.format(name=path.name, stem=path.stem) if pattern else None
 
 
 def _unpacked(archive: File, scratch: Path, room: Callable[[int], bool], looked: Looked) -> list[File]:
@@ -234,8 +243,7 @@ def arranged(files: Sequence[File], plan: ImportPlan | None = None) -> list[Toge
     for number, file in enumerate(files):
         if not file.index:
             continue
-        pattern = FOLDERS.get(file.place.suffix.lower())
-        inside = f"{(file.place.parent / pattern.format(name=file.place.name, stem=file.place.stem)).as_posix()}/".casefold() if pattern else None
+        inside = f"{folder.as_posix()}/".casefold() if (folder := folder_of(file.place)) else None
         beside = [other for other, path in enumerate(lower) if inside and path.startswith(inside)]
         taken |= {number, *beside}
         sets.append((-1, Together([file, *(files[other] for other in beside)], index=True)))

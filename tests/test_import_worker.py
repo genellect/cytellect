@@ -25,9 +25,15 @@ from cytellect_worker import imports as worker
 from cytellect_worker.main import process_one
 from sqlalchemy import select, update
 from test_api_worker import HEADERS
+from test_importing import ome_set
 from test_imports import CLIENT_ID, FORMATS, announce, lab, send  # noqa: F401 (lab is a fixture)
 
 RNG = np.random.default_rng(20261225)
+
+
+@pytest.fixture(autouse=True)
+def without_the_general_reader(monkeypatch):
+    monkeypatch.delenv("CYTELLECT_FIJI_EXECUTABLE", raising=False)
 
 
 def tiff(*shape, **more):
@@ -127,6 +133,34 @@ def test_a_folder_that_belongs_to_a_file_is_added_and_the_rest_is_not_read_again
     view = bench.read(view["id"])
     # The folder is there now. What it holds is no recording of the microscope; the general reader, which would say so, is not here.
     assert [one["why"] for one in view["without_picture"]] == ["reader_missing"] and bench.fields()["a"]["id"] == before and "late" in bench.fields()
+
+
+def test_the_other_places_of_a_set_can_follow(bench, tmp_path):
+    """Each file of the set names all of them. The first was chosen alone; the second is added to the same import."""
+    planes = ome_set(tmp_path, {"s_p0.ome.tif": (0, 0), "s_p1.ome.tif": (1, 0)}, 2, ["DAPI"])
+    contents = [(tmp_path / f"s_p{number}.ome.tif").read_bytes() for number in range(2)]
+    view = bench.read(bench.choose([("s_p0.ome.tif", contents[0])])["id"])
+    first, = bench.fields().values()
+    assert not first["reading_lines"] and not view["without_picture"]
+    answer = bench.client.post(f"/v1/workspaces/{bench.wid}/imports/{view['id']}/files", headers=HEADERS, json={
+        "files": [{"path": "s_p1.ome.tif", "bytes": len(contents[1])}]}).json()
+    send(bench.client, bench.wid, view["id"], answer[0]["number"], contents[1])
+    bench.start(view["id"])
+    assert bench.read(view["id"])["progress"]["read"] == 2
+    rows = list(bench.fields().values())
+    assert [row["id"] for row in rows][0] == first["id"] and len(rows) == 2
+    assert np.array_equal(bench.array(rows[1], "channel-dapi.npy"), planes[1, 0])
+
+
+def test_the_files_of_a_set_in_a_zip_find_each_other(bench, tmp_path):
+    ome_set(tmp_path, {"f_C0.ome.tif": (0, 0), "f_C1.ome.tif": (0, 1)}, 1, ["DAPI", "GFP"])
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as out:
+        for name in ("f_C0.ome.tif", "f_C1.ome.tif"):
+            out.write(tmp_path / name, f"day 1/{name}")
+    view = bench.read(bench.choose([("images.zip", packed.getvalue())])["id"])
+    field, = bench.fields().values()
+    assert [channel["channel_id"] for channel in field["image_info"]["channels"]] == ["dapi", "gfp"] and not view["without_picture"]
 
 
 def test_another_way_to_read_takes_the_place_of_the_fields_and_keeps_what_was_said_about_them(bench):

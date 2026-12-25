@@ -29,12 +29,11 @@ def _planes(numbers: Sequence[int]) -> str:
 
 def moment(times: Mapping[str, Any]) -> str:
     """The time point as a figure names it."""
-    step, used = times.get("step_s"), times["used"]
+    used, seconds = times["used"], times.get("used_s")
     if used == 0:
         return "0 分"
-    if step is None:
+    if seconds is None:
         return f"{used + 1} 番目の時刻"
-    seconds = used * step
     return (f"{_number(seconds)} 秒" if seconds < 60 else f"{_number(seconds / 60)} 分" if seconds < 7200 else f"{_number(seconds / 3600)} 時間")
 
 
@@ -69,7 +68,7 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
             used = f"Z {count} 枚{step}" if (first, last) == (0, count - 1) else f"Z {count} 枚{step}のうち、{first + 1}〜{last + 1} 枚目"
             lines.append(f"{used}：明るさは合計、輪郭は最大値")
     if times:
-        lines.append(f"時刻 {times['count']} のうち、{times['used'] + 1} 番目（{moment(times)}）" if times.get("step_s") or times["used"] == 0
+        lines.append(f"時刻 {times['count']} のうち、{times['used'] + 1} 番目（{moment(times)}）" if times.get("used_s") is not None or times["used"] == 0
                      else f"時刻 {times['count']} のうち、{times['used'] + 1} 番目")
     if reading.get("lines_over_time"):
         lines.append("1 本の線を繰り返し走査した記録：縦が時刻")
@@ -80,6 +79,8 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
                 "one_hue": "1 つの色合いの画像：1 色として", "largest": "色つきの画像の赤、緑、青のうち、いちばん大きい値を 1 色として"}
     if reading.get("exported"):
         lines.append(exported[reading["exported"]])
+    if reading.get("inverted"):
+        lines.append("大きい値を暗く表示する設定のファイル：ここでは明るく表示する。値は同じ")
     if reading.get("bright_ground"):
         lines.append("明るい背景の色つきの画像：明るさは、染まりの強さを表さない。数と面積で比べる")
     behind = [one.get("name") for one in colours if one.get("transmitted")]
@@ -119,7 +120,7 @@ def methods_sentence(reading: Mapping[str, Any]) -> str:
         else:
             said.append(f"the file does not record what its {count} planes are, so plane {first}, the middle one, was used and none were combined")
     if times:
-        when = f" ({_number(times['used'] * times['step_s'])} s)" if times.get("step_s") else ""
+        when = f" ({_number(times['used_s'])} s)" if times.get("used_s") is not None else ""
         said.append(f"time point {times['used'] + 1} of {times['count']}{when} was used")
     exported = {"three": "red, green and blue of a colour picture are three channels", "equal": "red, green and blue were equal, and one was used",
                 "one_hue": "a colour picture of one hue gives one channel, that with its largest values",
