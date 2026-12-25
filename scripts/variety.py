@@ -62,7 +62,8 @@ def problems(catalog: dict) -> list[str]:
         # A drawn image is listed with its answer before the product sees it: `seen` is false until then.
         if not isinstance(image["seen"], bool) or not re.fullmatch(r"\d{4}-\d\d-\d\d", image["decided"]):
             found.append(f"{name}: when its answer was decided")
-        if "draw" in image and not (isinstance(image["draw"].get("seed"), int) and re.fullmatch(r"\d{4}-\d\d-\d\d", str(image["draw"].get("drawn")))):
+        lot = image.get("draw", {"seed": 0, "drawn": image["decided"]})
+        if not (isinstance(lot, dict) and isinstance(lot.get("seed"), int) and re.fullmatch(r"\d{4}-\d\d-\d\d", str(lot.get("drawn")))):
             found.append(f"{name}: the draw it comes from")
         for file in image["files"]:
             if not (re.fullmatch(r"[0-9a-f]{64}", file["sha256"]) and file["bytes"] > 0 and file["url"].startswith("https://")

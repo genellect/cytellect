@@ -34,6 +34,7 @@ def test_the_list_is_complete_and_varied():
     (lambda images: images[0].update(id=".."), "..: not the name of a folder"),
     (lambda images: images[0].update(seen=None), "when its answer was decided"),
     (lambda images: images[0].update(draw={"seed": "7", "drawn": "2026-12-25"}), "the draw it comes from"),
+    (lambda images: images[0].update(draw=None), "the draw it comes from"),
     (lambda images: images[0]["kinds"].update(target="ほかの何か"), "unknown kind ほかの何か"),
     (lambda images: [images.remove(image) for image in list(images) if "ピンぼけ" in image["kinds"]["look"]], "ピンぼけ has no image and no reason"),
     (lambda images: [images.remove(image) for image in list(images) if image["source"] not in ("IDR", "Zenodo")], "IDR: "),
