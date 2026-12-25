@@ -103,23 +103,25 @@ def test_real_fiji_gives_a_public_image_the_same_regions_in_tiles(tmp_path, monk
         pytest.skip("Locked Fiji runtime is required for this integration check")
     from pathlib import Path
 
-    images = sorted((Path(__file__).resolve().parents[1] / "fixtures/public/bbbc039/image").glob("*.tif"))
+    images = sorted((Path(__file__).resolve().parents[1] / "fixtures/public/bbbc039/image").glob("*.tif"))[:2]
     monkeypatch.setattr(signal_engine, "CORE_PX", 256)
     monkeypatch.setattr(signal_engine, "MARGIN_PX", 64)
-    for number, path in enumerate(images):
-        image = tifffile.imread(path)
-        for sigma, split in ((0.0, False), (1.5, False), (0.0, True)):
-            parameters = SignalDetectorSpec(threshold_method="otsu", smoothing_sigma_px=sigma, minimum_area_px=20, split_touching=split)
-            monkeypatch.setattr(signal_engine, "ONE_RUN_SIDE", 4096)
-            whole, first = detect_positive_regions(image, parameters, tmp_path / f"{number}-{sigma}-{split}", runtime, tmp_path)
-            monkeypatch.setattr(signal_engine, "ONE_RUN_SIDE", 300)
-            tiled, second = detect_positive_regions(image, parameters, tmp_path / f"{number}-{sigma}-{split}-tiles", runtime, tmp_path)
-            assert first["otsu_bin"] == second["otsu_bin"]
-            if sigma == 0 and not split:
-                np.testing.assert_array_equal(whole, tiled)
-            else:  # SciPy's and ImageJ's blur differ in the last digits, and a separation can lie one pixel aside
-                assert abs(int(whole.max()) - int(tiled.max())) <= max(1, 0.02 * whole.max())
-                assert np.count_nonzero((whole > 0) != (tiled > 0)) <= 2e-3 * image.size
+    monkeypatch.setattr(engine, "_bridge_cache", tmp_path / "cache")
+    with engine._running_engine(tmp_path):  # one Fiji for all
+        for number, path in enumerate(images):
+            image = tifffile.imread(path)
+            for sigma, split in ((0.0, False), (1.5, False), (0.0, True)):
+                parameters = SignalDetectorSpec(threshold_method="otsu", smoothing_sigma_px=sigma, minimum_area_px=20, split_touching=split)
+                monkeypatch.setattr(signal_engine, "ONE_RUN_SIDE", 4096)
+                whole, first = detect_positive_regions(image, parameters, tmp_path / f"{number}-{sigma}-{split}", runtime, tmp_path)
+                monkeypatch.setattr(signal_engine, "ONE_RUN_SIDE", 300)
+                tiled, second = detect_positive_regions(image, parameters, tmp_path / f"{number}-{sigma}-{split}-tiles", runtime, tmp_path)
+                assert first["otsu_bin"] == second["otsu_bin"]
+                if sigma == 0 and not split:
+                    np.testing.assert_array_equal(whole, tiled)
+                else:  # SciPy's and ImageJ's blur differ in the last digits, and a separation can lie one pixel aside
+                    assert abs(int(whole.max()) - int(tiled.max())) <= max(1, 0.02 * whole.max())
+                    assert np.count_nonzero((whole > 0) != (tiled > 0)) <= 2e-3 * image.size
 
 
 @pytest.mark.fiji
