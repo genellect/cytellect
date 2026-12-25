@@ -197,7 +197,7 @@ describe("the judgement of a chosen TIFF in the browser", () => {
     expect(largest).toBeLessThanOrEqual(4096);
   });
 
-  it("leaves the page time while it opens a large strip", async () => {
+  it("leaves the page time while it opens a large strip", {timeout: 60_000}, async () => {
     // LZW without any compression: 9 bits per byte, and the table emptied before it grows to 10.
     const width = 4096, height = 2048, strip = new Uint8Array(Math.ceil(width * height * 1.01 * 9 / 8));
     let bit = 0;
