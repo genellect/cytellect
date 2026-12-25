@@ -32,6 +32,8 @@ from sqlalchemy import (
     update,
 )
 
+from .files import Files, LocalFiles
+
 meta = MetaData()
 workspaces = Table(
     "workspaces",
@@ -403,6 +405,7 @@ class Store:
         self.workspace_retention_mode = workspace_retention_mode
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+        self.files: Files = LocalFiles(self)
         # How long each write transaction waited for the lock, in seconds, whether it got it or not.
         self.on_lock_wait: Callable[[float], None] = lambda seconds: None
         self._postgres = bool(database_url)

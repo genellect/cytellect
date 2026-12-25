@@ -131,7 +131,7 @@ def partition_api(tmp_path):
         owned_workspace(value["workspace_id"], who)
         return value
 
-    register_region_partition_routes(api, store, owner, revision, lambda rev: store.safe_path(rev["result_dir"]), field_record)
+    register_region_partition_routes(api, store, owner, revision, field_record)
     return TestClient(api, headers={"x-test-owner": "owner"}), store, labels
 
 
@@ -313,6 +313,21 @@ def test_synthetic_source_symlink_is_rejected_even_inside_storage(partition_api)
     original.rename(moved)
     original.symlink_to(moved)
     assert client.get(JSON_ROUTE, params=PARAMS).json()["detail"] == "partition_source_link_forbidden"
+
+
+def test_synthetic_missing_source_file_and_indirect_source_place_have_their_own_reasons(partition_api):
+    client, store, _ = partition_api
+    with store.transaction() as conn:
+        conn.execute(update(revisions).where(revisions.c.id == "target").values(result_dir="results/../results/target"))
+    for route in (JSON_ROUTE, CSV_ROUTE):
+        response = client.get(route, params=PARAMS)
+        assert response.status_code == 409 and response.json()["detail"] == "partition_source_path_invalid"
+    with store.transaction() as conn:
+        conn.execute(update(revisions).where(revisions.c.id == "target").values(result_dir="results/target"))
+    store.safe_path("results", "target", "f", "labels.npy").unlink()
+    for route in (JSON_ROUTE, CSV_ROUTE):
+        response = client.get(route, params=PARAMS)
+        assert response.status_code == 409 and response.json()["detail"] == "partition_source_file_missing"
 
 
 def test_synthetic_exclusions_preserve_parent_and_object_reasons(partition_api):

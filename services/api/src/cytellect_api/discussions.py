@@ -69,7 +69,7 @@ def _saved_result(store, job) -> dict:
     if (job["kind"] != "statistics" or payload.get("mode") != "region-experimental-unit"
             or payload.get("version") not in ("2.0.0", "2.1.0") or job["state"] != "succeeded" or not job["result_dir"]):
         raise HTTPException(404, "artifact_not_found")
-    return json.loads(store.safe_path(job["result_dir"], "result.json").read_text(encoding="utf-8"))
+    return json.loads(store.files.get(job["result_dir"], "result.json").read_text(encoding="utf-8"))
 
 
 def _context(store, job, experiment: ExperimentNote, summary: ShownSummary | None = None, prompt_version: str | None = None):

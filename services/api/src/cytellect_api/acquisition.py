@@ -58,7 +58,7 @@ def read_missing_records(store, wid) -> None:
     for row in pending:
         channels = [channel["channel_id"] for channel in row["image_info"]["channels"]]
         try:
-            read[row["id"]] = ome_record(store.safe_path("workspaces", wid, "fields", row["id"], "ome.tif"), channels)
+            read[row["id"]] = ome_record(store.files.field(wid, row["id"], "ome.tif"), channels)
         except OSError:
             continue  # Read again the next time the workspace is used.
     with store.transaction() as conn:

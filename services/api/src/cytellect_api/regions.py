@@ -55,6 +55,7 @@ from .region_inputs import (
     read_region_channel,
 )
 from .region_ome import register_region_ome_routes
+from .results import require_result, result_file
 from .storage import read_json
 
 
@@ -143,7 +144,7 @@ PREVIEW_RENDERER = "grayscale-png/2"
 
 
 def register_region_routes(api, store, settings, owner, workspace, revision,
-                           field_record, result_root, queue, touch, child_revision):
+                           field_record, queue, touch, child_revision):
     Owner = Annotated[str, Depends(owner)]
     register_contract_schemas(api, RegionPreviewDisplayMetadata)
     register_region_ome_routes(api, store, settings, owner, workspace, touch, RegionFieldView, is_region)
@@ -321,10 +322,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             raise HTTPException(422, "invalid_display_settings")
         if info.input_mode == "display-rgb":
             slot = next(i for i, channel in enumerate(info.channels) if channel.channel_id == channel_id)
-            original = store.safe_path("workspaces", f["workspace_id"], "fields", fid, f"ch{slot}.tif")
             recorded = info.inputs[f"ch{slot}"]
-            if (not original.is_file() or original.stat().st_size != recorded.bytes
-                    or sha256(original) != recorded.sha256):
+            if not store.files.field_has(f["workspace_id"], fid, f"ch{slot}.tif"):
+                raise HTTPException(409, "region_original_image_mismatch")
+            original = store.files.field(f["workspace_id"], fid, f"ch{slot}.tif")
+            if original.stat().st_size != recorded.bytes or sha256(original) != recorded.sha256:
                 raise HTTPException(409, "region_original_image_mismatch")
             with open_tiff(original) as tif:
                 series = tif.series[0]
@@ -353,13 +355,13 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                     return Response(output.getvalue(), media_type="image/png", headers={
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
-        path = store.safe_path("workspaces", f["workspace_id"], "fields", fid, f"channel-{channel_id}.npy")
+        path = store.files.field(f["workspace_id"], fid, f"channel-{channel_id}.npy")
         # Rendered previews are kept next to the field's own planes (#317 A7): reopening a workspace with large
         # images rendered each plane again. The key holds the plane's identity, the display settings and the
         # renderer's version; the folder goes with the field when the workspace is deleted.
         key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, channel_id, low, high, gain, path.stat().st_size,
                                          path.stat().st_mtime_ns]).encode("ascii")).hexdigest()[:32]
-        cache = store.safe_path("workspaces", f["workspace_id"], "fields", fid, "previews")
+        cache = store.files.work("workspaces", f["workspace_id"], "fields", fid, "previews")
         png_path, display_path = cache / f"{key}.png", cache / f"{key}.json"
         if png_path.is_file() and display_path.is_file():
             png, header = png_path.read_bytes(), display_path.read_text(encoding="ascii")
@@ -389,10 +391,10 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
     @api.get("/v1/revisions/{rid}/region-compartment-status")
     def compartment_status(rid: str, who: Owner):
         rev = region_revision(rid, who)
-        root = result_root(rev)
+        require_result(store, rev)
         if rev["config"].get("recipe", {}).get("source") != "fiji_nuclear_compartment":
             raise HTTPException(409, "compartment_revision_required")
-        provenance = read_json(root / "provenance.json")
+        provenance = read_json(result_file(store, rev, "provenance.json"))
         return {"revision_id": rid, "fields": {
             fid: {"nuclear_source": value.get("nuclear_source"),
                   **{key: value.get("detector", {}).get("engine", {}).get(key) for key in (
@@ -411,7 +413,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             expected_source = (recipe.get("source") in ("manual", "cellpose_cell") and recipe.get("region_set_id") == "cell") if body.unit == "cell_roi" else recipe.get("source") == "stardist_nuclear"
             if rev["workspace_id"] != wid or not expected_source or item.field_id not in rev["config"]["field_ids"]:
                 raise HTTPException(409, "gfp_gate_requires_nuclear_revision")
-            report = read_json(result_root(rev) / "measurements.json")
+            report = read_json(result_file(store, rev, "measurements.json"))
             table = report.get("field_tables", {}).get(item.field_id)
             if table is None:
                 raise HTTPException(409, "field_failed")
@@ -450,15 +452,15 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         rev = region_revision(rid, who)
         if field_id not in rev["config"]["field_ids"]:
             raise HTTPException(404, "field_not_found")
-        path = result_root(rev) / field_id / "compartment-summary.json"
-        if not path.is_file():
+        require_result(store, rev)
+        if not store.files.has(rev["result_dir"], field_id, "compartment-summary.json"):
             raise HTTPException(409, "compartment_summary_unavailable")
-        return read_json(path)
+        return read_json(result_file(store, rev, field_id, "compartment-summary.json"))
 
     @api.get("/v1/revisions/{rid}/region-measurements", response_model=RegionReportType)
     def measurements(rid: str, who: Owner):
         rev = region_revision(rid, who)
-        report = read_json(result_root(rev) / "measurements.json")
+        report = read_json(result_file(store, rev, "measurements.json"))
         for fid in list(report.get("field_tables", {})):
             report = current_report(store, rev, report, fid)
         typed = region_report_from_json(json.dumps(report))
@@ -470,12 +472,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         rev = region_revision(rid, who)
         if field_id not in rev["config"]["field_ids"]:
             raise HTTPException(404, "field_not_found")
-        root = result_root(rev)
-        path = root / field_id / "labels.npy"
-        if not path.is_file():
+        require_result(store, rev)
+        if not store.files.has(rev["result_dir"], field_id, "labels.npy"):
             raise HTTPException(409, "field_failed")
-        report = read_json(root / "measurements.json")
-        return {"regions": contours(np.load(path, allow_pickle=False)),
+        report = read_json(result_file(store, rev, "measurements.json"))
+        return {"regions": contours(np.load(result_file(store, rev, field_id, "labels.npy"), allow_pickle=False)),
                 "metadata": report.get("field_masks", {}).get(field_id)}
 
     @api.get("/v1/revisions/{rid}/region-result")
@@ -486,13 +487,13 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         rev = region_revision(rid, who)
         if field_id not in rev["config"]["field_ids"]:
             raise HTTPException(404, "field_not_found")
-        root = result_root(rev)
-        report = current_report(store, rev, read_json(root / "measurements.json"), field_id)
+        report = current_report(store, rev, read_json(result_file(store, rev, "measurements.json")), field_id)
         typed = region_report_from_json(json.dumps(report))
         validate_region_report_policy(typed, rev["config"])
-        path = root / field_id / "labels.npy"
-        masks = ({"regions": contours(np.load(path, allow_pickle=False)),
-                  "metadata": report.get("field_masks", {}).get(field_id)} if path.is_file() else None)
+        masks = None
+        if store.files.has(rev["result_dir"], field_id, "labels.npy"):
+            masks = {"regions": contours(np.load(result_file(store, rev, field_id, "labels.npy"), allow_pickle=False)),
+                     "metadata": report.get("field_masks", {}).get(field_id)}
         config = rev["config"]
         return {"report": json.loads(typed.model_dump_json()), "masks": masks,
                 "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
@@ -502,15 +503,15 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
     def edit(rid: str, body: RegionMaskEdit, who: Owner):
         parent = region_revision(rid, who)
-        root = result_root(parent)
+        require_result(store, parent)
         if body.field_id not in parent["config"]["field_ids"]:
             raise HTTPException(404, "field_not_found")
         if body.region_set_id != parent["config"]["recipe"]["region_set_id"]:
             raise HTTPException(422, "region_set_mismatch")
-        if not (root / body.field_id / "labels.npy").is_file():
+        if not store.files.has(parent["result_dir"], body.field_id, "labels.npy"):
             raise HTTPException(409, "field_failed")
         if body.expected_mask_revision_id is not None:
-            metadata = read_json(root / "measurements.json").get("field_masks", {}).get(body.field_id, {})
+            metadata = read_json(result_file(store, parent, "measurements.json")).get("field_masks", {}).get(body.field_id, {})
             if metadata.get("mask_revision_id") != body.expected_mask_revision_id:
                 raise HTTPException(409, "stale_region_mask")
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
@@ -520,13 +521,13 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
     @api.post("/v1/revisions/{rid}/region-reconfigure", status_code=202)
     def reconfigure(rid: str, body: RegionAnalysisRequest, who: Owner):
         parent = region_revision(rid, who)
-        root = result_root(parent)
+        require_result(store, parent)
         if body.recipe.model_dump(mode="json") != parent["config"]["recipe"]:
             raise HTTPException(409, "region_definition_requires_new_analysis")
         if body.field_ids is not None and set(body.field_ids) != set(parent["config"]["field_ids"]):
             raise HTTPException(409, "field_selection_requires_new_analysis")
         selected = list(parent["config"]["field_snapshot"].values())
-        validate_request(body, selected, read_json(root / "measurements.json").get("field_masks", {}))
+        validate_request(body, selected, read_json(result_file(store, parent, "measurements.json")).get("field_masks", {}))
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
         # Returning to v1 removes the v2 policy instead of retaining it through
         # an update of the old revision dictionary. Other v1 defaults stay exact.
@@ -543,7 +544,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
     @api.post("/v1/revisions/{rid}/region-metadata", status_code=202)
     def metadata(rid: str, body: RegionMetadataEdit, who: Owner):
         parent = region_revision(rid, who)
-        result_root(parent)
+        require_result(store, parent)
         try:
             config = region_metadata_child_config(parent, body)
         except ValueError:
