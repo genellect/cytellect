@@ -1,6 +1,7 @@
 """Planes that a run no longer needs. Each of them can be as large as the image, or larger, and nobody sees them."""
 from __future__ import annotations
 
+import os
 import shutil
 from contextlib import suppress
 from pathlib import Path
@@ -8,24 +9,24 @@ from pathlib import Path
 from cytellect_api.db import attempts, jobs, revisions
 from sqlalchemy import select
 
-PLANES = (".npy", ".tif")
+
+def _remove(folder: Path, kept: str | None = None) -> None:
+    for parent, _, names in os.walk(folder):  # a folder that is not there, or cannot be read, holds none
+        for name in names:
+            if name.endswith((".npy", ".tif")) and not (kept and name.startswith(kept)):
+                with suppress(OSError):  # Windows keeps a file that is still open
+                    Path(parent, name).unlink()
 
 
 def drop_planes(folder: Path) -> None:
     """Remove the planes that a detector worked on. What it says about the outlines stays, and so do the labels that a model
     itself gave."""
-    for path in folder.rglob("*"):
-        if path.suffix in PLANES and not path.name.startswith("cellpose-") and path.is_file():
-            with suppress(OSError):  # Windows keeps a file that is still open
-                path.unlink()
+    _remove(folder, kept="cellpose-")
 
 
 def forget_run(attempt: Path) -> None:
     """Of a run that ended without a result only the small records stay."""
-    for path in (attempt / "output").rglob("*"):
-        if path.suffix in PLANES and path.is_file():
-            with suppress(OSError):
-                path.unlink()
+    _remove(attempt / "output")
     shutil.rmtree(attempt / "scratch", ignore_errors=True)  # last: by this folder an unfinished run is found
 
 
