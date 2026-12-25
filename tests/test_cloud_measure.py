@@ -1046,6 +1046,30 @@ def test_a_type_of_gpu_runs_on_three_cold_containers_and_then_three_times_in_a_r
     assert "Recorded 6 of 6 runs, 0 failed" in capsys.readouterr().err
 
 
+def test_the_types_of_gpu_in_one_folder_look_in_the_same_nuclei(fake, settings, tmp_path):
+    """Else `decide` could not compare them, after all three were paid for. Another machine may find other nuclei."""
+    provider, others = fake(), small_fields()
+    assert tool.main(command("gpu", tmp_path, 4_290)) == 0
+    next(field for field in others if field["nuclei"] is not None)["nuclei"][0, 0] = 2  # one pixel
+    settings.setattr(baseline, "gpu_fields", lambda cache: others)
+    again = [option if option != "A10" else "L4" for option in command("gpu", tmp_path, 4_290)]
+    with pytest.raises(SystemExit, match="in other nuclei.*Nothing was started"):
+        tool.main(again)
+    assert len(provider.handed) == 3 and len(records(tmp_path, "gpu")) == 6
+    settings.setattr(baseline, "gpu_fields", lambda cache: small_fields())
+    assert tool.main(again) == 0 and len(provider.handed) == 6 and len(records(tmp_path, "gpu")) == 12
+
+
+def test_a_folder_holds_the_runs_of_one_commit(fake, settings, tmp_path):
+    """`decide` refuses two together, after both were paid for."""
+    provider = fake()
+    assert tool.main(command("gpu", tmp_path, 4_290)) == 0
+    settings.setattr(tool, "commit", lambda: "f" * 40)
+    with pytest.raises(SystemExit, match="another commit: give another folder"):
+        tool.main([option if option != "A10" else "L4" for option in command("gpu", tmp_path, 4_290)])
+    assert len(provider.handed) == 3
+
+
 def test_the_first_try_of_a_gpu_is_one_run(fake, tmp_path):
     provider = fake()
     assert tool.main(command("gpu", tmp_path, 2_630, "--once")) == 0

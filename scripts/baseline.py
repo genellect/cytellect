@@ -846,6 +846,14 @@ def nuclei_of(image, fiji: str):
         return detect_nuclei(image, NuclearDetectorSpec(), Path(work) / "engine", fiji, detection_max_side=side)[0]
 
 
+def nuclei_given(fields: list[dict]) -> dict[str, str]:
+    """The nuclei of ``gpu_fields`` as ``Record.masks`` of what a GPU made of them names them."""
+    from cytellect_analysis.regions import _array_hash
+
+    return {f"cellpose/{given['id']}/nuclei": _array_hash(given["nuclei"], "<u4") for given in fields
+            if given["nuclei"] is not None}
+
+
 def gpu_record(fields: list[dict], found: list[tuple]) -> Record:
     """What a GPU made of ``gpu_fields``: for each its raw labels and what the server says of the run."""
     import numpy as np

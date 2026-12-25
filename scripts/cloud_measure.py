@@ -265,13 +265,17 @@ class Log:
         self.kind, self.version, self.path = kind, version, folder / f"{kind}.jsonl"
         self.lock, self.failed, self.count, self.closed = threading.Lock(), 0, 0, False
         self.expected = len(runs)
-        known = self.path.read_text(encoding="utf-8").splitlines() if self.path.is_file() else []
+        lines = self.path.read_text(encoding="utf-8").splitlines() if self.path.is_file() else []
+        self.before: list[dict] = []  # what other commands have recorded there
         try:
-            again = {json.loads(line)["run"] for line in known} & set(runs)
+            self.before = [json.loads(line) for line in lines]
+            again, versions = {line["run"] for line in self.before} & set(runs), {line["version"] for line in self.before}
         except (ValueError, KeyError, TypeError):
-            again = {"a line of something else"}
+            again, versions = {"a line of something else"}, set()
         if again:
             raise SystemExit(f"{self.path.name} in the output folder already has these runs: give another folder")
+        if versions - {version}:  # `decide` refuses the two together, after both were paid for
+            raise SystemExit(f"{self.path.name} in the output folder has runs of another commit: give another folder")
         folder.mkdir(parents=True, exist_ok=True)
 
     def add(self, run: str, parts: dict[str, float], code: str | None = None, cpu: str = "", at: str | None = None,
@@ -714,6 +718,11 @@ def gpu_command(args) -> int:
     # The server loads its model for the first request. One pixel without signal lets it do that and nothing else.
     empty = {"image": np.zeros((1, 1), np.uint8), "nuclei": None, "detector": fields[0]["detector"]}
     images = [("model", through_the_client(empty)), *((field["id"], through_the_client(field)) for field in fields)]
+    nuclei = baseline.nuclei_given(fields)
+    if any((line.get("outlines") or {}).get(name, value) != value for line in log.before for name, value in nuclei.items()):
+        # What was detected in other nuclei cannot be compared, and `decide` would say so after all was paid for.
+        raise SystemExit("the runs in the output folder looked for nucleoli in other nuclei: run every type of GPU from one "
+                         "machine with one Fiji, or all of them again in another folder. Nothing was started")
 
     def detected(found: dict) -> tuple[Any, str, str | None]:
         """What one run detected, on which GPU, and why it does not count: a code of ours or of the product's client."""
