@@ -835,7 +835,7 @@ describe("functional workspace runtime",()=>{
     expect(adapter.editMask).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
     expect(runtime.specification().spec?.requested_metric).toEqual(mean);
   });
-  it("goes on without a save of the measure that gets no answer, and still takes the answer when it comes",async()=>{
+  it("goes on without a save of the measure that gets no answer, and repeats it afterwards",async()=>{
     const {runtime,adapter,writeSpecification}=fixture();await runtime.load("w");
     const area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null},write=writeSpecification.getMockImplementation()!;
     let release:()=>void=()=>undefined;
@@ -848,8 +848,10 @@ describe("functional workspace runtime",()=>{
       await vi.advanceTimersByTimeAsync(1000);expect(adapter.editMask).not.toHaveBeenCalled();expect(runtime.getSnapshot()).toMatchObject({busy:false,operation:"表示する指標を保存中"});
       await vi.advanceTimersByTimeAsync(10_000);await edited;expect(adapter.editMask).toHaveBeenCalledTimes(1);
     }finally{vi.useRealTimers();}
-    release();await vi.waitFor(()=>expect(runtime.specification()).toMatchObject({version:1,spec:{requested_metric:area}}));
-    expect(runtime.getSnapshot()).toMatchObject({busy:false,operation:"",error:""});
+    await vi.waitFor(()=>expect(runtime.specification()).toMatchObject({version:1,spec:{requested_metric:area}}));expect(writeSpecification).toHaveBeenCalledTimes(2);
+    // An answer that comes after all changes nothing any more (more in measure-saving.test.ts).
+    release();await new Promise(resolve=>setTimeout(resolve,5));
+    expect(runtime.specification().version).toBe(1);expect(runtime.getSnapshot()).toMatchObject({busy:false,operation:"",error:""});
   });
   it("saves the measure after the next action when its own save failed",async()=>{
     const {runtime,writeSpecification}=fixture();await runtime.load("w");
