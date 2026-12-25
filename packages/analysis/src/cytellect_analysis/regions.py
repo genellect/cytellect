@@ -13,8 +13,10 @@ from typing import Annotated, Final, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter, field_validator, model_validator
 
+from .field_bands import band_rows, let_go
 from .masks import region_boxes, validate_label_array
-from .measurement import region_values
+from .measurement import limit_fraction, region_values
+from .pixel_values import SampleType, extremes, is_plane, largest_value, missing_pixels, numbers, sample_code
 
 Id = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")]
 Label = Annotated[str, Field(min_length=1, max_length=120)]
@@ -22,6 +24,8 @@ Label = Annotated[str, Field(min_length=1, max_length=120)]
 # Every table that repeats that reason accepts the same length.
 FIELD_EXCLUSION_REASON_MAX: Final = 300
 Positive = Annotated[FiniteFloat, Field(gt=0)]
+# The value at which the detector is full: that of a 12-bit camera in a 16-bit file, or of a sum of frames in 32 bits.
+SaturationValue = Annotated[int | FiniteFloat, Field(gt=0)]
 PROTOCOL_VERSION: Literal["1.0.0"] = "1.0.0"
 
 
@@ -40,7 +44,7 @@ class ChannelDefinition(RegionModel):
     channel_id: Id
     label: Label
     stain: Label | None = None
-    acquisition_saturation_value: Annotated[int, Field(ge=1, le=65535)] | None = None
+    acquisition_saturation_value: SaturationValue | None = None
     acquisition_saturation_confirmed: bool = False
 
     @field_validator("label", "stain")
@@ -62,7 +66,7 @@ class ChannelSpec(RegionModel):
     label: Label
     stain: Label | None = None
     identity_confirmed: Literal[True]
-    acquisition_saturation_value: Annotated[int, Field(ge=1, le=65535)] | None = None
+    acquisition_saturation_value: SaturationValue | None = None
     acquisition_saturation_confirmed: bool = False
 
     @field_validator("label", "stain")
@@ -104,6 +108,16 @@ class CalibrationProposal(RegionModel):
 
 def _absent(value) -> bool:
     return value is None
+
+
+def _none(value) -> bool:
+    return value == 0
+
+
+# Pixels that hold no number in a channel (NaN, infinite). They are left out of its values; the record names them only
+# where there are any.
+MissingPixels = Annotated[int, Field(ge=0, exclude_if=_none)]
+NO_NUMBERS: Final = "no_pixel_with_a_number"
 
 
 class Calibration2D(RegionModel):
@@ -164,8 +178,8 @@ class RegionMeasurementSpec(RegionModel):
     field_id: Id
     analysis_revision_id: Id
     region_set: RegionSetSpec
-    channels: Annotated[tuple[ChannelSpec, ...], Field(min_length=1, max_length=4)]
-    backgrounds: Annotated[tuple[BackgroundSpec, ...], Field(min_length=1, max_length=4)]
+    channels: Annotated[tuple[ChannelSpec, ...], Field(min_length=1)]
+    backgrounds: Annotated[tuple[BackgroundSpec, ...], Field(min_length=1)]
     calibration: Calibration2D | None = None
 
     @model_validator(mode="after")
@@ -184,13 +198,14 @@ class RegionMeasurementSpec(RegionModel):
 
 class ChannelProvenance(RegionModel):
     channel: ChannelSpec
-    dtype: Literal["uint8", "uint16"]
+    dtype: SampleType
     pixel_sha256: str
     background_mask_sha256: str
     background_revision_id: Id
     background_pixel_count: int
     background_median: float
-    storage_maximum: int
+    storage_maximum: int | float
+    missing_pixels: MissingPixels = 0
 
 
 class RegionMeasurementRow(RegionModel):
@@ -203,12 +218,14 @@ class RegionMeasurementRow(RegionModel):
     area_px: int
     area_um2: float | None
     area_missing_reason: Literal["calibration_unknown"] | None
-    mean: float
-    median: float
-    integrated: float
-    mean_corrected: float
-    median_corrected: float
-    integrated_corrected: float
+    mean: float | None
+    median: float | None
+    integrated: float | None
+    mean_corrected: float | None
+    median_corrected: float | None
+    integrated_corrected: float | None
+    intensity_missing_reason: Literal["no_pixel_with_a_number"] | None = Field(default=None, exclude_if=_absent)
+    missing_pixels: MissingPixels = 0
     storage_limit_fraction: float
     acquisition_saturation_fraction: float | None
     acquisition_saturation_missing_reason: Literal["acquisition_limit_unknown"] | None
@@ -229,12 +246,32 @@ class RegionMeasurementTable(RegionModel):
     rows: tuple[RegionMeasurementRow, ...]
 
 
+def _array_digest(shape: tuple[int, ...], dtype: str) -> hashlib._Hash:
+    """The hash of an array of this shape, before its samples: they follow in row order, little-endian."""
+    return hashlib.sha256(f"cytellect-array-v1|{dtype}|{shape[0]},{shape[1]}|".encode("ascii"))
+
+
 def _array_hash(array: np.ndarray, dtype: str) -> str:
     """Hash explicit original shape plus canonical little-endian samples."""
-    digest = hashlib.sha256()
-    digest.update(f"cytellect-array-v1|{dtype}|{array.shape[0]},{array.shape[1]}|".encode("ascii"))
-    digest.update(np.ascontiguousarray(array, dtype=np.dtype(dtype)).tobytes(order="C"))
+    digest = _array_digest(array.shape, dtype)
+    for rows in band_rows(array.shape):
+        digest.update(np.ascontiguousarray(array[rows], dtype=np.dtype(dtype)))
+        let_go(array)
     return digest.hexdigest()
+
+
+def plane_hash(plane: np.ndarray) -> str:
+    """The hash of an image plane in its own type."""
+    return _array_hash(plane, sample_code(plane.dtype))
+
+
+def check_acquisition_limit(plane: np.ndarray, limit: int | float | None) -> None:
+    """A detector that is full at ``limit`` cannot have recorded more, nor can the type have held it."""
+    if limit is None:
+        return
+    ends = extremes(plane)
+    if limit > largest_value(plane.dtype) or ends is not None and ends[1] > limit:
+        raise ValueError("acquisition_limit_inconsistent_with_source")
 
 
 def measure_regions(
@@ -249,36 +286,33 @@ def measure_regions(
     """
     specification = RegionMeasurementSpec.model_validate(specification)
     validate_label_array(labels)
-    if max(labels.shape) > 4096:
-        raise ValueError("region_plane_limit_exceeded")
     ids = {channel.channel_id for channel in specification.channels}
     if set(channels) != ids or set(background_masks) != ids:
         raise ValueError("region_channel_or_background_mapping_mismatch")
     for channel in specification.channels:
         image, background = channels[channel.channel_id], background_masks[channel.channel_id]
-        if (not isinstance(image, np.ndarray) or image.ndim != 2 or image.shape != labels.shape
-                or image.dtype not in (np.dtype("uint8"), np.dtype("uint16"))):
+        if not is_plane(image) or image.shape != labels.shape:
             raise ValueError("region_source_shape_or_dtype_invalid")
         if (not isinstance(background, np.ndarray) or background.dtype != np.bool_
                 or background.shape != labels.shape or not background.any()):
             raise ValueError("region_background_nonempty_boolean_shape_required")
         if np.any(background & (labels > 0)):
             raise ValueError("region_background_overlaps_measured_regions")
-        acquisition_limit = channel.acquisition_saturation_value
-        if acquisition_limit is not None and (
-                acquisition_limit > np.iinfo(image.dtype).max or int(image.max()) > acquisition_limit):
-            raise ValueError("acquisition_limit_inconsistent_with_source")
+        if not len(numbers(image[background])):
+            raise ValueError("region_background_nonempty_boolean_shape_required")
+        check_acquisition_limit(image, channel.acquisition_saturation_value)
 
     backgrounds = {entry.channel_id: entry for entry in specification.backgrounds}
     provenance = tuple(ChannelProvenance(
         channel=channel,
-        dtype="uint8" if channels[channel.channel_id].dtype.itemsize == 1 else "uint16",
-        pixel_sha256=_array_hash(channels[channel.channel_id], "|u1" if channels[channel.channel_id].dtype.itemsize == 1 else "<u2"),
+        dtype=channels[channel.channel_id].dtype.name,  # type: ignore[arg-type]
+        pixel_sha256=plane_hash(channels[channel.channel_id]),
         background_mask_sha256=_array_hash(background_masks[channel.channel_id], "|u1"),
         background_revision_id=backgrounds[channel.channel_id].roi_revision_id,
         background_pixel_count=int(background_masks[channel.channel_id].sum()),
-        background_median=float(np.median(channels[channel.channel_id][background_masks[channel.channel_id]])),
-        storage_maximum=int(np.iinfo(channels[channel.channel_id].dtype).max),
+        background_median=float(np.median(numbers(channels[channel.channel_id][background_masks[channel.channel_id]]))),
+        storage_maximum=largest_value(channels[channel.channel_id].dtype),
+        missing_pixels=missing_pixels(channels[channel.channel_id]),
     ) for channel in specification.channels)
     by_channel = {record.channel.channel_id: record for record in provenance}
     rows = []
@@ -294,9 +328,10 @@ def measure_regions(
             raise ValueError("calibrated_region_area_unrepresentable")
         border = box[0].start == 0 or box[1].start == 0 or box[0].stop == height or box[1].stop == width
         for channel in specification.channels:
-            image = channels[channel.channel_id][box]
+            pixels = channels[channel.channel_id][box][mask]
             origin = by_channel[channel.channel_id]
             saturation = channel.acquisition_saturation_value
+            missing = area_px - len(numbers(pixels))
             rows.append(RegionMeasurementRow(
                 field_id=specification.field_id, analysis_revision_id=specification.analysis_revision_id,
                 region_set_id=specification.region_set.region_set_id,
@@ -304,9 +339,10 @@ def measure_regions(
                 region_id=int(object_id), channel_id=channel.channel_id,
                 area_px=area_px, area_um2=area_um2,
                 area_missing_reason="calibration_unknown" if calibration is None else None,
-                **region_values(image, mask, origin.background_median),
-                storage_limit_fraction=float(np.mean(image[mask] == origin.storage_maximum)),
-                acquisition_saturation_fraction=float(np.mean(image[mask] == saturation)) if saturation is not None else None,
+                **region_values(channels[channel.channel_id][box], mask, origin.background_median),
+                intensity_missing_reason=NO_NUMBERS if missing == area_px else None, missing_pixels=missing,
+                storage_limit_fraction=limit_fraction(pixels, origin.storage_maximum),
+                acquisition_saturation_fraction=limit_fraction(pixels, saturation) if saturation is not None else None,
                 acquisition_saturation_missing_reason="acquisition_limit_unknown" if saturation is None else None,
                 touches_border=border,
             ))

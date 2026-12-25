@@ -6,7 +6,8 @@ import pandas as pd
 from skimage.filters import threshold_otsu
 
 from .contracts import Recipe, required_channel_roles
-from .masks import validate_label_array, validate_labels
+from .masks import region_boxes, validate_label_array, validate_labels
+from .pixel_values import is_plane, largest_value, mean, numbers, total
 from .signal_qc import native_signal_quality
 
 
@@ -14,17 +15,26 @@ def robust_sigma(values):
     return float(1.4826 * np.median(np.abs(values - np.median(values))))
 
 def region_values(raw, mask, background, legacy=False):
-    values = raw[mask].astype(np.float64) if raw is not None else np.array([], dtype=float)
-    if not len(values):
+    """The values of the pixels that hold a number; None where there is none."""
+    pixels = numbers(raw[mask]) if raw is not None else np.array([], dtype=float)
+    if not len(pixels):
         return {k: None for k in ("mean", "median", "integrated", "mean_corrected", "median_corrected", "integrated_corrected")}
+    values = pixels.astype(np.float64)
     corrected = values - background
     if legacy:
         corrected = np.maximum(corrected, 0)
     return {
-        "mean": float(values.mean()), "median": float(np.median(values)), "integrated": float(values.sum()),
+        "mean": mean(pixels), "median": float(np.median(values)), "integrated": total(pixels),
         "mean_corrected": float(corrected.mean()), "median_corrected": float(np.median(corrected)),
         "integrated_corrected": float(corrected.sum())
     }
+
+
+def limit_fraction(pixels: np.ndarray, limit: int | float) -> float:
+    """The part of the pixels with a number that reach the limit of the type or of the detector."""
+    pixels = numbers(pixels)
+    return float(np.mean(pixels >= limit)) if len(pixels) else 0.0
+
 
 NUCLEOLAR_STATES = frozenset({"candidate", "no_candidate", "indeterminate", "unclassified",
                              "review_required", "processing_failed", "not_measured_recipe", "legacy_candidate", "none_after_edit"})
@@ -49,7 +59,7 @@ def measure(channels, nuclei, nucleoli, background_mask, recipe: Recipe, metadat
     if not required_channel_roles(recipe).issubset(channels) or not set(channels).issubset({"dapi", "ncl", "gfp"}):
         raise ValueError("recipe_required_channels_missing")
     for image in channels.values():
-        if image.shape != nuclei.shape or image.dtype not in (np.dtype("uint8"), np.dtype("uint16")):
+        if not is_plane(image) or image.shape != nuclei.shape:
             raise ValueError("measurement_source_shape_or_dtype_invalid")
     if manual is not None:
         validate_label_array(manual)
@@ -72,22 +82,25 @@ def measure(channels, nuclei, nucleoli, background_mask, recipe: Recipe, metadat
     if not background_mask.any() or (background_mask & (nuclei > 0)).any():
         raise ValueError("background_must_be_nonempty_and_outside_nuclei")
     legacy = recipe.id == "ncl-legacy-rgb"
-    background = {c: float(np.median(a[background_mask])) for c, a in channels.items()}
-    sigma = {c: robust_sigma(a[background_mask].astype(float)) for c, a in channels.items()}
+    outside = {c: numbers(a[background_mask]).astype(float) for c, a in channels.items()}
+    if any(not len(values) for values in outside.values()):
+        raise ValueError("background_must_be_nonempty_and_outside_nuclei")
+    background = {c: float(np.median(values)) for c, values in outside.items()}
+    sigma = {c: robust_sigma(values) for c, values in outside.items()}
     epsilon = max(sigma.get("ncl", 0), 1.0)
     cells, objects = [], []
-    for nucleus in np.unique(nuclei):
-        if nucleus == 0:
-            continue
-        whole = nuclei == nucleus
-        enriched = whole & (nucleoli > 0)
+    # Every nucleus is read inside its bounding box: the same pixels in the same order, so the same values.
+    for nucleus, box in region_boxes(nuclei).items():
+        whole, children = nuclei[box] == nucleus, nucleoli[box]
+        planes = {c: a[box] for c, a in channels.items()}
+        enriched = whole & (children > 0)
         plasma = whole & ~enriched
         row = {**metadata, "field_id": field_id, "nucleus_id": int(nucleus),
                "recipe_id": recipe.id, "recipe_version": recipe.version, "measurement_protocol_version": "1.1.1",
                "channel_availability": {role: role in channels for role in ("dapi", "ncl", "gfp")},
                "nucleus_area_px": int(whole.sum()), "nucleolar_area_px": int(enriched.sum()),
                "nucleoplasm_area_px": int(plasma.sum()),
-               "nucleolar_count": int(len(np.unique(nucleoli[enriched]))),
+               "nucleolar_count": int(len(np.unique(children[enriched]))),
                "nucleolar_area_fraction": float(enriched.sum() / whole.sum()),
                "nucleolar_status": states.get(int(nucleus), "candidate" if enriched.any() else "unclassified"),
                "excluded": False, "exclusion_reason": "", "gfp_positive": True}
@@ -96,13 +109,16 @@ def measure(channels, nuclei, nucleoli, background_mask, recipe: Recipe, metadat
         row["nucleolar_area_um2"] = float(enriched.sum() * pixel_size**2) if pixel_size else None
         row["nucleoplasm_area_um2"] = float(plasma.sum() * pixel_size**2) if pixel_size else None
         for compartment, mask in [("nucleus", whole), ("nucleoli", enriched), ("nucleoplasm", plasma)]:
-            row.update({f"ncl_{compartment}_{k}": v for k, v in region_values(channels.get("ncl") if recipe.id != "gfp-nuclear-2d" else None, mask, background.get("ncl", 0), legacy).items()})
-        row.update({f"gfp_{k}": v for k, v in region_values(channels.get("gfp"), whole, background.get("gfp", 0), legacy).items()})
+            row.update({f"ncl_{compartment}_{k}": v for k, v in region_values(planes.get("ncl") if recipe.id != "gfp-nuclear-2d" else None, mask, background.get("ncl", 0), legacy).items()})
+        row.update({f"gfp_{k}": v for k, v in region_values(planes.get("gfp"), whole, background.get("gfp", 0), legacy).items()})
         for c in channels:
             row[f"{c}_background"] = background[c]
             row[f"{c}_background_sigma"] = sigma[c]
-            row[f"{c}_saturation_fraction"] = float(np.mean(channels[c][whole] == np.iinfo(channels[c].dtype).max))
-        row["touches_border"] = bool(whole[0].any() or whole[-1].any() or whole[:,0].any() or whole[:,-1].any())
+            row[f"{c}_saturation_fraction"] = limit_fraction(planes[c][whole], largest_value(channels[c].dtype))
+            if missing := int(whole.sum()) - len(numbers(planes[c][whole])):
+                row[f"{c}_missing_pixels"] = missing
+        row["touches_border"] = (box[0].start == 0 or box[1].start == 0
+                                 or box[0].stop == nuclei.shape[0] or box[1].stop == nuclei.shape[1])
         p, n = row["ncl_nucleoplasm_mean_corrected"], row["ncl_nucleoli_mean_corrected"]
         valid = p is not None and n is not None and p > 0 and n > 0
         row["ncl_nucleoplasm_over_nucleoli"] = p / n if valid else None
@@ -131,18 +147,17 @@ def measure(channels, nuclei, nucleoli, background_mask, recipe: Recipe, metadat
             row["ratio_missing_reason"] = "nucleolar_processing_failed"
         row.update(native_signal_quality(row, recipe.native_signal_qc_minimum_ratio))
         cells.append(row)
-        for label in np.unique(nucleoli[enriched]):
-            mask = nucleoli == label
+        for label in np.unique(children[enriched]):
+            mask = children == label
             objects.append({"field_id": field_id, "nucleus_id": int(nucleus), "nucleolus_id": int(label),
-                            "area_px": int(mask.sum()), **region_values(channels.get("ncl") if recipe.id != "gfp-nuclear-2d" else None, mask, background.get("ncl", 0), legacy)})
+                            "area_px": int(mask.sum()), **region_values(planes.get("ncl") if recipe.id != "gfp-nuclear-2d" else None, mask, background.get("ncl", 0), legacy)})
     manual_rows = []
     if manual is not None:
-        for label in np.unique(manual):
-            if not label:
-                continue
-            row = {"field_id": field_id, "roi_id": int(label), "area_px": int((manual == label).sum())}
+        for label, box in region_boxes(manual).items():
+            mask = manual[box] == label
+            row = {"field_id": field_id, "roi_id": int(label), "area_px": int(mask.sum())}
             for c, a in channels.items():
-                row.update({f"{c}_{k}": v for k, v in region_values(a if recipe.id != "gfp-nuclear-2d" or c != "ncl" else None, manual == label, background[c], legacy).items()})
+                row.update({f"{c}_{k}": v for k, v in region_values(a[box] if recipe.id != "gfp-nuclear-2d" or c != "ncl" else None, mask, background[c], legacy).items()})
             manual_rows.append(row)
     return cells, objects, manual_rows
 

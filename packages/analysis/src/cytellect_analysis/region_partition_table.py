@@ -8,8 +8,9 @@ from typing import Annotated, Literal
 from pydantic import Field, FiniteFloat, model_validator
 
 from .exports_csv import _write_rows
+from .pixel_values import SampleType
 from .region_contracts import RegionStoredFile
-from .regions import Calibration2D, ChannelSpecType, Id, Label, RegionModel
+from .regions import Calibration2D, ChannelSpecType, Id, Label, MissingPixels, RegionModel
 
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 RegionId = Annotated[int, Field(ge=1, le=4294967295)]
@@ -34,7 +35,7 @@ class PartitionSource(RegionModel):
 class PartitionPixelSource(RegionModel):
     channel: ChannelSpecType
     input_mode: Literal["native"] = "native"
-    dtype: Literal["uint8", "uint16"]
+    dtype: SampleType
     pixel_sha256: Digest
     array_file: RegionStoredFile
     original_files: dict[Id, RegionStoredFile]
@@ -67,6 +68,7 @@ class PartitionRegionMeasurement(RegionModel):
     corrected_integrated: FiniteFloat | None
     raw_missing_reason: Reason | None
     corrected_missing_reason: Reason | None
+    missing_pixels: MissingPixels = 0
 
 
 class PartitionRatioMeasurement(RegionModel):
@@ -143,7 +145,8 @@ def partition_table_csv(table: RegionPartitionTable) -> bytes:
     columns = ["record_type", *common, "nucleus_id", "nucleus_area_px", "nucleus_area_um2", "excluded",
                "exclusions_json", "target_state", "reference_state"]
     for side in ("target", "reference"):
-        columns.extend(f"{side}_{name}" for name in PartitionRegionMeasurement.model_fields)
+        columns.extend(f"{side}_{name}" for name in PartitionRegionMeasurement.model_fields
+                       if name != "missing_pixels" or any(name in item[side] for item in data["rows"]))
     for basis in ("raw", "corrected"):
         columns.extend(f"{basis}_{name}" for name in ("k", "log2_k", "missing_reasons"))
     rows = []
