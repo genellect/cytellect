@@ -156,8 +156,8 @@ cells are two fields. An OME-TIFF with its own metadata is a field of its own, a
 separate acquisition stay one field. A 32-bit float or signed 16-bit
 image is 読み取れない (「8/16-bit 以外の画像」), not a mask candidate, and counts as a missing image. 追加 registers
 the fields (W1) and records the unreadable files as rows with stage `inspect` (at the record's limit of 100 rows the
-rest gets no row and is listed with that reason, 「取り込みの記録の上限を超える画像」, as an image is; without a row that can be
-removed, the reason is that the workspace is full); with a field registered the image
+rest gets no row, and is listed with its own reason; an image that could be read is then listed as beyond the record's limit or,
+without a row that can be removed, as beyond the workspace's); with a field registered the image
 shows next and what was not added waits behind 取込 n件 (the chosen files and the saved rows), so nothing that was
 read stands behind a clean-up. The line beside 取込 counts the whole 追加 (「登録：3 視野 · 読み取れない：2 件」),
 however many fields and cells it covered. The fields just registered then have their nuclei detected as candidates (requirement U03, 2026-12-21): right away on their nuclear stain, which a stain name the file records settles; without one, once the researcher picks the image that shows nuclei. The image shows their outlines and the per-nucleus table as each field finishes, and adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines are measured again. No table takes the image's place while a field has no result. 閉じる hides the list and keeps the chosen files. 追加して AI に質問 then opens the AI

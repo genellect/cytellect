@@ -471,7 +471,7 @@ def test_dimensions_named_in_the_description(judge):
     for text, fits in {
             '{"shape": [90, 70]}': (1,), '{"shape": [90, 70], "axes": "ZY"}': (1,), "shape=(90, 70)": (1,), "shape=(1, 90, 70)": (1,),
             '{"shape": [3, 90, 70], "truncated": true}': (), '{"shape": [90, 71]}': (), '{"shape": [45, 140]}': (),
-            '{"shape": [2, 90, 70]}': (), '{"shape": [0, 70]}': (), '{"shape": [2.5, 90, 70]}': (), '{"shape": [2.0, 90, 70]}': (),
+            '{"shape": [2, 90, 70]}': (), '{"shape": [0, 70]}': (), '{"shape": [2.5, 90, 70]}': (), '{"shape": [2.0, 90, 70]}': (), '{"shape": [1e30, 90, 70]}': (),
             '{"shape": [3, 1, 90, 70], "axes": "ZZYX"}': (3,), '{"shape": [3, 1, 90, 70], "axes": "ZCYX"}': (3,), '{"shape": [90, 70': (), '{"a": {"shape": [1]}}': (),
             "ImageJ=1.53t\nunit=um\nmin=0.0": every, "ImageJ=1\nimages=3\nslices=3": (3, 9),
             "ImageJ=1\nimages=2\nframes=2\norder=zct": (3, 9), "ImageJ=1\nimages=2\nchannels=2": (3, 9),

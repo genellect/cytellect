@@ -802,8 +802,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
       if(!total.stopped){
         const saved=await r.recordRefused(refused.map(item=>({names:[item.name],code:item.code??"unsupported_or_invalid_region_image",target:item.target})));
         done.push(...refused.map(item=>item.id));
-        // At the record's limit the rest has no row: it is listed with that reason, never counted as recorded.
-        total.rejected.push(...refused.map((item,index)=>index<saved?{entry:"recorded",names:[item.name],code:item.code??"unsupported_or_invalid_region_image",stage:"inspect" as const}:{entry:null,names:[item.name],code:"ledger_full",stage:"inspect" as const}));
+        // At the record's limit the rest has no row: it is listed with its own reason, never counted as recorded.
+        total.rejected.push(...refused.map((item,index)=>({entry:index<saved?"recorded":null,names:[item.name],code:item.code??"unsupported_or_invalid_region_image",stage:"inspect" as const})));
         // Copies of registered images are in the workspace already: nothing is missing.
         addedAll.current=!total.rejected.length&&!total.held.length;
       }

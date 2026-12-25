@@ -896,8 +896,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
             &&[...value.intake.names].sort().join("\u0000")===wanted&&place(value.intake.target)===place(target));
           if(earlier)uploadKeys.set(key,earlier.id);
           else{if(ledgerSize()>=LEDGER_LIMIT){
-            // Only rows without a field can be removed from the record: without any, the workspace itself is full.
-            const removable=adapter.selection()!.entries.some(value=>!value.field_id),row={entry:null,names:shown};
+            // Only the rows shown as not registered can be removed from the record: without any, the workspace itself is full.
+            const removable=adapter.selection()!.entries.some(value=>!value.field_id&&!value.exclusion_reason),row={entry:null,names:shown};
             outcome.rejected.push(removable?{...row,code:"ledger_full"}:{...row,code:"workspace_limit"});dropImport(key,paths);return;}uploadKeys.set(key,crypto.randomUUID());}
         }
         const entry=uploadKeys.get(key)!;

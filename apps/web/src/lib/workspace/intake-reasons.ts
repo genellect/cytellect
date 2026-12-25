@@ -64,16 +64,19 @@ export const EARLIER_CODES = ["region_image_not_grayscale", "region_image_pixel_
 
 /** The formats of the makers of microscopes and slide scanners, by the ending of the file's name. */
 const MAKERS = ["czi", "lsm", "nd2", "lif", "oib", "oif", "oir", "vsi", "ets", "ims", "stk", "dv", "zvi", "xlif", "mvd2",
-  "svs", "ndpi", "scn", "qptiff", "mrxs", "bif"];
+  "flex", "dm3", "dm4", "sldy", "svs", "ndpi", "scn", "qptiff", "bif"];
+/** Fiji does not open these. */
+const OWN_PROGRAM = ["mrxs"];
 const PICTURES = ["png", "jpg", "jpeg", "bmp", "gif", "webp", "heic", "heif", "jp2"];
 /** What the file picker offers: also the files that are answered with how to save them, not only those that are read. */
-export const SELECTABLE = [".tif", ".tiff", ...[...MAKERS, ...PICTURES].map(ending => `.${ending}`)].join(",");
+export const SELECTABLE = [".tif", ".tiff", ...[...MAKERS, ...OWN_PROGRAM, ...PICTURES].map(ending => `.${ending}`)].join(",");
 const endingOf = (name: string) => /\.([^./\\]+)$/.exec(name)?.[1].toLowerCase() ?? "";
 
 /** A file that is not a TIFF, by its name alone. */
 function otherFile(name: string): Refusal {
   const ending = endingOf(name);
   if (MAKERS.includes(ending)) return {reason: "顕微鏡の会社の形式", next: "Fiji で OME-TIFF に保存してください。", save: true};
+  if (OWN_PROGRAM.includes(ending)) return {reason: "撮影したソフトだけが開ける形式", next: "そのソフトで TIFF に保存してください。", save: true};
   if (PICTURES.includes(ending)) return {reason: "PNG・JPEG などの画像", next: "撮影した時のファイルから保存してください。", save: true};
   return {reason: "画像ではないファイル", next: "解析には使いません。"};
 }
