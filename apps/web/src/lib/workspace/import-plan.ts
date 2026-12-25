@@ -20,7 +20,7 @@ const PICTURE = /\.(?:tiff?|btf|tf[28]|bmp|dib|png|jpe?g|jp2|gif|webp|stk|c01)$/
 const NONE = /(?:^|[/\\])\._|thumb(?:nail)?s?(?![\p{Ll}])/iu;
 
 /** One file as its name reads. */
-interface Read {path: string; key: string; name: string; colour: string | null; token: string; stain: string | null; sure: boolean; z: number | null; t: number | null; overlay?: true; merged?: boolean}
+interface Read {path: string; key: string; name: string; rest?: readonly string[]; colour: string | null; token: string; stain: string | null; sure: boolean; z: number | null; t: number | null; overlay?: true; merged?: boolean}
 
 /** Names in which a program writes every count in a place of its own, where no letter or no known one says what it is. */
 const WRITTEN: readonly RegExp[] = [
@@ -39,7 +39,7 @@ function written(path: string): Read | null {
     const own = form.exec(stem)?.groups;
     if (!own) continue;
     const name = [own.name, own.field].filter(Boolean).join("_");
-    return {path, key: [index, ...folders, name].join("\u0000").toLowerCase(), name: name || (folders.at(-1) ?? ""), ...colourOf(own.colour), z: Number(own.z), t: Number(own.t)};
+    return {path, key: [index, ...folders, name].join("\u0000").toLowerCase(), name: name || (folders.at(-1) ?? ""), rest: [...folders, name].filter(Boolean), ...colourOf(own.colour), z: Number(own.z), t: Number(own.t)};
   }
   return null;
 }
@@ -53,12 +53,10 @@ function read(paths: readonly string[]): Read[] {
   return paths.map(path => found.get(path)!);
 }
 
-/** The fields of some files that lie in several of them. `paths`: the chosen files, each with the folders above it. */
-export function planOf(paths: readonly string[]): ImportPlan {
-  const at = new Map<string, number[]>();
-  paths.forEach((path, index) => {const own = at.get(path);if (own) own.push(index);else at.set(path, [index]);});
-  // Read in one order, so that the same files always make the same fields; the plan lists them as they were chosen.
-  const asChosen = (a: string, b: string) => at.get(a)![0] - at.get(b)![0], pictures = [...at.keys()].filter(path => PICTURE.test(path) && !NONE.test(path)).sort();
+/** The pictures among some files, as their names read. */
+function readings(paths: Iterable<string>): Read[][] {
+  // Read in one order, so that the same files always make the same fields.
+  const pictures = [...paths].filter(path => PICTURE.test(path) && !NONE.test(path)).sort();
   // Pictures that were saved in two formats (A01_DAPI.tif, A01_DAPI.jpg) are read format by format.
   const formats = new Map<string, string[]>(), stems = new Set<string>();let twice = false;
   for (const path of pictures) {
@@ -66,10 +64,22 @@ export function planOf(paths: readonly string[]): ImportPlan {
     twice ||= stems.has(whole);stems.add(whole);
     if (own) own.push(path);else formats.set(ending.toLowerCase(), [path]);
   }
-  const fields: NonNullable<ImportPlan["fields"]> = [];
-  for (const own of twice ? formats.values() : [pictures]) {
+  return (twice ? [...formats.values()] : [pictures]).map(read);
+}
+/** What the plan leaves of the folders and the name of every picture, without its colour, its height and its time, which are neither
+ * groups nor runs (experiment-reading.ts), and what these are. */
+export interface Rest {names: readonly string[]; taken: string}
+export const restOf = (paths: Iterable<string>) => new Map(readings(paths).flat().flatMap(({path, rest, colour, z, t}): Array<[string, Rest]> => rest ? [[path, {names: rest, taken: [colour, z === null ? null : `z${z}`, t === null ? null : `t${t}`].filter(Boolean).join(" ")}]] : []));
+
+/** The fields of some files that lie in several of them. `paths`: the chosen files, each with the folders above it. */
+export function planOf(paths: readonly string[]): ImportPlan {
+  const at = new Map<string, number[]>();
+  paths.forEach((path, index) => {const own = at.get(path);if (own) own.push(index);else at.set(path, [index]);});
+  // The plan lists the files as they were chosen.
+  const asChosen = (a: string, b: string) => at.get(a)![0] - at.get(b)![0], fields: NonNullable<ImportPlan["fields"]> = [];
+  for (const own of readings(at.keys())) {
     const groups = new Map<string, Read[]>();
-    for (const file of read(own)) {const group = groups.get(file.key);if (group) group.push(file);else groups.set(file.key, [file]);}
+    for (const file of own) {const group = groups.get(file.key);if (group) group.push(file);else groups.set(file.key, [file]);}
     for (const all of groups.values()) for (const group of alike(all)) {
       // Two files that say the same colour, height and time are not of one field, and which one is stays open.
       const files = group.filter(({overlay}) => !overlay), twins = new Set(files.map(({token, z, t}) => [token, z, t].join("\u0000"))).size < files.length, times = files.length < 2 || twins ? 0 : rounds(group.map(({path}) => at.get(path)!));

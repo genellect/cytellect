@@ -12,6 +12,7 @@ import {listed, paths, type ExpectedField, type Names} from "./name-patterns.fix
  */
 type Row = [source: string, names: Names, colours?: string];
 const STUDIES: Row[] = [
+  ["S-BIAD1169, five channels as ZEN exports them", ["S6_DMSO/Snap-180-Bild-Export-02_<c1|c2|c3|c4|c5|+c1-5>.tif", "S6_V1/Snap-186-Bild-Export-08_<c1|c2|c3|c4|c5|+c1-5>.tif"], "c1 · c2 · c3 · c4 · c5"],
   ["idr0002, scanR", "A1--W00001--P00001--Z~00000~--T^00000|00001^--<Cy3|eGFP>.tif", "Cy3 · eGFP"],
   ["idr0003, scanR", "A1--W00001--P0000{1|2}--Z~00000~--T^00000^--<Cherry|GFP|Transmitted>.tif", "Cherry · GFP · Transmitted"],
   ["idr0009, scanR", "--W0000{1|2}--P00001--Z~00000~--T^00000^--<dapi|pm-647|vsvg-cfp>.tif", "dapi · pm-647 · vsvg-cfp"],
@@ -399,7 +400,11 @@ const SAMPLES: Row[] = [
   ["chambers of a slide", "slide1_c{1|2|3|4|5|6|7|8}.tif"],
   ["a row of wells on two plates", "plate{1|2}_C{01|02|03|04|05|06|07|08|09|10|11|12}.tif"],
   ["clones with two digits", "{WT|KO}_c{01|02|03}.tif"],
-  ["wells of two slides", "s{1|2}_C{01|02}.tif"],
+  ["wells of a row that goes on", "plate_C{01|02|03|04|05|06}.tif"],
+  ["wells of a row that begins later", "plate_C{03|04}.tif"],
+  ["wells beside those of another row, written in another way", ["plate_C{01|02}.tif", "B{01|02}_x_{1|2}.tif"]],
+  ["wells that other names call so", ["x_C{01|02}.tif", "C{01|02}_f{1|2}_DAPI.tif"]],
+  ["rows and columns", "plate_r02-C{01|02|03}.tif"],
   ["experiments, each with a colour", ["Ex1_GFP_{1|2}.tif", "Ex2_RFP_{1|2}.tif"]],
   ["experiments as folders", ["Ex1/GFP_{1|2}.tif", "Ex2/RFP_{1|2}.tif"]],
   ["embryos", ["Em1_DAPI_{1|2}.tif", "Em2_GFP_{1|2}.tif"]],
@@ -451,7 +456,7 @@ describe("what a plan says", () => {
     expect(names("{-1|1}_A01_<DAPI|GFP>.tif")).toEqual(["-1_A01", "1_A01"]);
     expect(names("TimePoint_^1|2^/ZStep_~1|2~/A01_s1_w<1|2>.TIF")).toEqual(["A01_s1"]);
     // Signs belong to the word they stand at.
-    expect(names("{Dox-|-Dox|-_-_1|+_-_1}_<DAPI|GFP>.tif")).toEqual(["Dox-", "-Dox", "-_-_1", "+_-_1"]);
+    expect(names("{Dox-|-Dox|-_-_1|--_1|+_-_1}_<DAPI|GFP>.tif")).toEqual(["Dox-", "-Dox", "-_-_1", "--_1", "+_-_1"]);
     expect(names("WT - <DAPI|GFP>.tif")).toEqual(["WT"]);
     expect(names("--W00001--P00001--<dapi|pm-647>.tif")).toEqual(["W00001--P00001"]);
     // Nothing in common but the colours.
@@ -499,8 +504,8 @@ describe("what a plan says", () => {
   });
   it("says where the files of a field may be samples as well as colours", () => {
     const sure = (pattern: Names) => (plan(...paths(pattern)) as Array<{files: unknown[]; sure?: boolean}>).filter(({files}) => files.length > 1).map(field => field.sure ?? true);
-    // Coverslips, clones or controls; two lines; a word that nobody knows.
-    for (const open of ["{WT|KO}_<c1|c2|c3>.tif", "{day1|day2}_<C1|C2>.tif", "{A01|A02}_<w1|w2>.tif", "<C1|C2>-exp.tif", "<GFP|RFP>_{1|2}.tif", "<tdTomato|GFP>/section{1|2}.tif", "<nuclei|actin>_{1|2}.tif", "<DAPI|KRAS>_{1|2}.tif",
+    // Channels or wells (#284); coverslips, clones or controls; two lines; a word that nobody knows.
+    for (const open of ["BBBC007-a9-<C01|C02>.tif", "s{1|2}_<C01|C02>.tif", "{WT|KO}_{1|2}_<C01|C02|C03|C04|C05>.tif", "{WT|KO}_<c1|c2|c3>.tif", "{day1|day2}_<C1|C2>.tif", "{A01|A02}_<w1|w2>.tif", "<C1|C2>-exp.tif", "<GFP|RFP>_{1|2}.tif", "<tdTomato|GFP>/section{1|2}.tif", "<nuclei|actin>_{1|2}.tif", "<DAPI|KRAS>_{1|2}.tif",
       // Chambers of a slide, slides, and images of a database.
       "<Channel 1|Channel 2>/{1|2}.tif", "<ch1|ch2>_{1|2}.tif", "<1_DAPI|2_GFP>_{a|b|c}.tif", ["cell_5af20a10-82ae-48fa-ac50-7ae8ac3aa544_GFP.tif", "cell_eaeea614-51ed-43b3-a4ff-088730911e4c_DAPI.tif"]]) expect(new Set(sure(open)), String(open)).toEqual(new Set([false]));
     for (const plain of ["{1|2}_<DAPI|GFP>.tif", "{1|2}_<BF|GFP>.tif", "{WT|KO}_<ch00|ch01>.tif", "{A01|A02}_s1_<w1|w2>.tif", "exp{1|2}_<z1c1|z1c2>.tif", "exp{1|2}_T0001_Z0001_<C01|C02>.tif", "r01c0{1|2}f01p01-<ch1|ch2>sk1fk1fl1.tiff", "exp{1|2}_<w1DAPI|w2GFP>.tif", "<DAPI|GFP>/{1|2}.tif",

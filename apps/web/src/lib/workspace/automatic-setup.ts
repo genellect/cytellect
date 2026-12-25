@@ -10,6 +10,7 @@
  *    called the control and the groups are shown in their order. */
 import {applySuggestions, planSuggestions, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
 import type {ChannelAssignment} from "./api-adapter";
+import {CONTROL_WORDS} from "./channel-words";
 import {emptyDesign, type ExperimentDesign} from "./experiment-design";
 import {stainOf} from "./grouping";
 
@@ -108,11 +109,8 @@ export function groupingItem(design: ExperimentDesign | null, fields: readonly S
   return {suggestions, groups: suggestedGroups(suggestions), runs: new Set(suggestions.map(value => value.runLabel)).size, fields: suggestions.length, controlChoice: choice};
 }
 
-/** (`\u578b` is written as an escape: the bundled font covers the words of the screen, and this one is only compared.)
- * Names that mean a control group, as a whole label or as one word of it. `NT` and `NC` count only alone: they are
- * also initials of other things. */
-const CONTROL_WORDS = new Set(["untreated", "dmso", "vehicle", "control", "ctrl", "ctl", "cont", "wt", "wildtype", "mock", "sicontrol", "sictrl", "sinc",
-  "shcontrol", "shctrl", "scramble", "scrambled", "solvent", "対照", "対照群", "未処理", "無処理", "溶媒", "野生\u578b", "コントロール"]);
+/** Labels that mean a control group as a whole: `NT` and `NC` count only alone, as they are also initials of other things. A
+ * word of CONTROL_WORDS counts as one word of the label as well. */
 const CONTROL_LABELS = new Set(["nt", "nc", "wild type", "wild-type", "non treated", "non-treated", "not treated", "no treatment", "negative control"]);
 
 /** The one group whose name means a control, or null when none or several do: then nothing is guessed. */

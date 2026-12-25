@@ -17,8 +17,9 @@ export interface Cut {level: number; range: Range | null}
 export interface Token {kind: "word" | "number" | "known" | "between" | "id"; text: string; start: number; end: number; says: WordKind | null}
 
 const GUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?<![\p{L}\d])[0-9a-f]{32}(?![\p{L}\d])/giu;
-/** Japanese words end where Latin letters begin (対照DAPI). Digits are those of every script, also circled ones. */
-const JAPANESE = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\u30fc", RUN = new RegExp(`[${JAPANESE}]+|(?:(?![${JAPANESE}])[\\p{L}\\p{M}])+|[\\p{Nd}\\p{No}]+|[^\\p{L}\\p{M}\\p{Nd}\\p{No}]+`, "gu");
+/** Japanese words end where Latin letters begin (対照DAPI), not at a mark that is stored apart from its kana (macOS, half width).
+ * Digits are those of every script, also circled ones. */
+const JAPANESE = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\u30fc\u3099\u309a", RUN = new RegExp(`[${JAPANESE}]+|(?:(?![${JAPANESE}])[\\p{L}\\p{M}])+|[\\p{Nd}\\p{No}]+|[^\\p{L}\\p{M}\\p{Nd}\\p{No}]+`, "gu");
 /** The same for the letters of English, which is much quicker. */
 const PLAIN = /^[ -~]*$/, PLAIN_RUN = /[A-Za-z]+|\d+|[^A-Za-z\d]+/g;
 /** The counts that NIS-Elements writes on to a title: nucleiz001c1, WTxy02c1. A `t` may be the end of the title (Set1c1). */
@@ -38,8 +39,8 @@ export function signed(text: string): string {
     const minus = () => run.replace(HYPHENS, "\u2212");
     // Two in front of a name are what a separator leaves (--W00001).
     if (count === run.length) return right && (left || count > 1) ? run : minus();
-    // Two signs with something between them are those of a genotype; a dash of two hyphens (WT -- DAPI) is none.
-    if (count + (run.match(/\+/g)?.length ?? 0) > 1) return run.includes("+") || !/[-\uff0d]{2}/.test(run) || left && /^[-\uff0d]/.test(run) !== (right && /[-\uff0d]$/.test(run)) ? minus() : run;
+    // Two signs with something between them are those of a genotype, as two at the start are (--_1); a dash of two hyphens (WT -- DAPI) is none.
+    if (count + (run.match(/\+/g)?.length ?? 0) > 1) return run.includes("+") || !/[-\uff0d]{2}/.test(run) || (left || /^[-\uff0d]/.test(run)) && /^[-\uff0d]/.test(run) !== (right && /[-\uff0d]$/.test(run)) ? minus() : run;
     const at = run.search(HYPHENS), before = run[at - 1], after = run[at + 1];
     const behind = !at && (!after || SPACE.test(after) || after === ")"), front = at === run.length - 1 && (!before || SPACE.test(before) || before === "(");
     return behind || front || before === "(" && after === ")" ? minus() : run;
