@@ -729,6 +729,21 @@ def test_a_tiff_whose_page_stands_before_its_lists(tmp_path):
     assert said.value.why == "cut_off"
 
 
+def test_a_page_of_a_damaged_size_takes_no_memory(tmp_path):
+    """Four rows are there, in one strip, and by the damaged number there are 16 million."""
+    tifffile.imwrite(tmp_path / "a.tif", numbers(4, 50), metadata=None, compression="zlib")
+    whole, rows = (tmp_path / "a.tif").read_bytes(), struct.pack("<HHII", 257, 4, 1, 4)
+    assert rows in whole
+    (tmp_path / "a.tif").write_bytes(whole.replace(rows, struct.pack("<HHII", 257, 4, 1, 1 << 24)))
+    tracemalloc.start()
+    try:
+        with pytest.raises(NoPicture), open_images(tmp_path / "a.tif"):
+            pass
+        assert tracemalloc.get_traced_memory()[1] < 20e6
+    finally:
+        tracemalloc.stop()
+
+
 def test_a_stack_of_pages_with_their_lists_behind_them(tmp_path):
     """As Bio-Formats and Fiji write them: the page in which the file ends has lost its strips, and the others are whole."""
     values = numbers(5, 64, 48, kind=np.uint8, top=256)
@@ -872,6 +887,23 @@ def test_a_file_without_a_picture_says_why(tmp_path, content, why):
     with pytest.raises(NoPicture) as said, open_images(tmp_path / "x.tif"):
         pass
     assert said.value.why == why, said.value.tried
+
+
+@pytest.mark.parametrize("begins", [reading.NIKON, reading.COMPOUND, reading.HDF5, b"ZISRAWFILE", b"OLYMPUSRAWFORMAT", b"p\0\0\0", *reading.TIFFS, bytes(96) + b"\xa0\xc0", bytes(96) + b"\xc0\xa0",
+                                    b"\x89PNG\r\n\x1a\n", b"GIF89a", b"\xff\xd8\xff", b"RIFF\0\0\0\0WEBP", b"P5 ", b"<OME"], ids=lambda begins: repr(begins[-8:]))
+def test_a_file_that_holds_nonsense_is_no_accident(tmp_path, begins):
+    """Whatever stands behind the first bytes, and however little of it: numbers as large as they can be, or places behind the end."""
+    path = tmp_path / "x"
+    for filled in (b"\xff", b"\0", b"\x09", b"\x80\x01\0\0"):
+        for length in (0, 1, 7, 21, 60, 99, 499, 512, 1021, 5000):
+            path.write_bytes(begins + (filled * length)[:length] + (b"ND2 CHUNK MAP SIGNATURE 0000001!" + b"\xff" * 8 if begins == reading.NIKON else b""))
+            with suppress(NoPicture, MemoryError), open_images(path):
+                pass
+    if begins in (b"II+\0", b"MM\0+"):  # a page that is there, with more tags than any file could hold
+        order = "<" if begins[:1] == b"I" else ">"
+        path.write_bytes(begins + struct.pack(f"{order}HHQQ", 8, 0, 16, 2 ** 63) + bytes(400))
+        with pytest.raises(NoPicture), open_images(path):
+            pass
 
 
 @needs_fiji

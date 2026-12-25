@@ -864,12 +864,12 @@ def _pages_end(path: Path) -> bool:
                     length = 8 if number(tags[at + 2:at + 4]) in (16, 18) else 4
                     whole = number(tags[at + 4:at + 4 + value]) * length
                     if whole > value:
-                        stream.seek(number(tags[at + 4 + value:at + tag]))
+                        stream.seek(min(number(tags[at + 4 + value:at + tag]), size))
                         inner = stream.read(min(whole, size))
                         nested += [number(inner[start:start + length]) for start in range(0, len(inner) - length + 1, length)]
                         if len(set(nested)) < len(nested):
                             raise Endless("pages_lead_back")
-            stream.seek(page + counted + count * tag)
+            stream.seek(min(page + counted + count * tag, size))
             following = number(stream.read(link))
         return not page or following != page
 
@@ -1271,8 +1271,11 @@ def _signed(read: Read, at: dict[str, int]) -> np.ndarray:
 
 def _is_whole(page: Any, size: int) -> bool:
     """Whether a TIFF of this size holds all pixels of a page. A tile of zeros may have been left out of it: then it has no place
-    and no size. When no tile has a place, the list of them was cut off."""
-    return len(page.dataoffsets) > 0 and all(offset + count <= size for offset, count in zip(page.dataoffsets, page.databytecounts, strict=False))
+    and no size. When no tile has a place, the list of them was cut off; and a page that would need many thousands more than it
+    names has a damaged size. The library would count them all, whatever memory that takes."""
+    named = len(page.dataoffsets)
+    return 0 < named > math.prod(page.keyframe.chunked) - 10_000 and all(
+        offset + count <= size for offset, count in zip(page.dataoffsets, page.databytecounts, strict=False))
 
 
 def _page(series: Any, index: int) -> Any:
@@ -1635,9 +1638,9 @@ DELTAVISION = (b"\xa0\xc0", b"\xc0\xa0")  # behind the first 96 bytes
 
 def _ends_short(path: Path) -> bool:
     """Whether a file ends before the place where it says that it does, as after a copy that stopped. Each of these formats
-    has the list of its contents there, or says how long it is."""
+    has the list of its contents there, or says how long it is. One that says nothing sensible is left to its reader."""
     size = path.stat().st_size
-    with path.open("rb") as stream:
+    with _tolerant(), path.open("rb") as stream:
         head = stream.read(512)
         number = lambda at, length=8: int.from_bytes(head[at:at + length], "little")  # noqa: E731
         if head.startswith(NIKON):
@@ -1656,7 +1659,7 @@ def _ends_short(path: Path) -> bool:
             width, height, planes, kind = np.frombuffer(head, f"{order}i4", 4)
             return 1024 + int(np.frombuffer(head, f"{order}i4", 1, 92)[0]) + math.prod(map(int, (width, height, planes))) * {0: 1, 2: 4, 3: 4, 4: 8}.get(int(kind), 2) > size
         if head[:4] in TIFFS:  # what its first page says stands behind the pixels in many files, sometimes without its last zero
-            return _named_end(stream, head) > size + 1
+            return _named_end(stream, head, size) > size + 1
     return False
 
 
@@ -1664,13 +1667,13 @@ def _ends_short(path: Path) -> bool:
 VALUES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4, 16: 8, 17: 8, 18: 8}
 
 
-def _named_end(stream: Any, head: bytes) -> int:
+def _named_end(stream: Any, head: bytes, size: int) -> int:
     """Where the last of the values ends that the first page of a TIFF names."""
     order: Any = "little" if head[:1] == b"I" else "big"
     number = lambda content: int.from_bytes(content, order)  # noqa: E731
     big = head[2:4] in (b"+\x00", b"\x00+")
     counted, tag, value = (8, 20, 8) if big else (2, 12, 4)
-    stream.seek(number(head[8:16] if big else head[4:8]))
+    stream.seek(min(number(head[8:16] if big else head[4:8]), size))
     entries = stream.read(min(number(stream.read(counted)), 4096) * tag)
     ends = [0]
     for at in range(0, len(entries) - tag + 1, tag):
@@ -1682,7 +1685,7 @@ def _named_end(stream: Any, head: bytes) -> int:
 def _last_sector(stream: Any, head: bytes) -> int:
     """Where the last sector of an OLE file begins that is in use, by the tables that say what follows each of them."""
     free, sector = 0xFFFFFFFA, 1 << head[30]
-    row = lambda number: np.frombuffer(stream.read(sector) if stream.seek((number + 1) * sector) else b"", "<u4")  # noqa: E731
+    row = lambda number: np.frombuffer((part := stream.read(sector) if stream.seek((number + 1) * sector) else b"")[:len(part) // 4 * 4], "<u4")  # noqa: E731
     named, following, seen = [np.frombuffer(head, "<u4", 109, 76)], int.from_bytes(head[68:72], "little"), set[int]()
     while following < free and following not in seen and len(entries := row(following)):  # a long file has more tables than its head can name
         seen.add(following)
@@ -1715,7 +1718,7 @@ def _nikon_parts(path: Path) -> dict[bytes, int]:
         end = end[max(0, end.rfind(b"ND2 CHUNK MAP SIGNATURE")):]
         if not end.startswith(b"ND2 CHUNK MAP SIGNATURE") or end[40:].strip(b"\0"):  # some copies have zeros behind it
             return {}
-        stream.seek(int.from_bytes(end[32:40], "little"))
+        stream.seek(min(int.from_bytes(end[32:40], "little"), path.stat().st_size))
         listed = _nikon_part(stream)
     return {name: int.from_bytes(place, "little") for name, place in re.findall(rb"([^!]{3,60}!)(.{8}).{8}", listed, re.S) if not name.startswith(b"ND2 CHUNK")}
 
