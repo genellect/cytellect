@@ -93,7 +93,7 @@ Verify browser Origin/cookie behavior, cross-session read denial for every artif
 
 ## Retention and recovery
 
-Workspaces expire24hours after explicit actions. Automatic polling/preview reads do not extend retention. Expiry and DELETE block reads immediately. Active work is protected from physical deletion until its process tree stops; cleanup then removes inputs, arrays, masks, figures, exports and attempt directories. A deletion that is interrupted (a file in use, the PC switched off) starts again at the next cleanup. What a request that was already under way writes after the deletion is removed within about two minutes. Files are not included in ordinary PoC backups.
+Workspaces of the PC edition and of a laboratory's own server expire 24 hours after explicit actions, unless [manual retention](#explicit-manual-workspace-retention) is chosen; that section also covers the web service. Automatic polling/preview reads do not extend retention. Expiry and DELETE block reads immediately. Active work is protected from physical deletion until its process tree stops; cleanup then removes inputs, arrays, masks, figures, exports and attempt directories. A deletion that is interrupted (a file in use, the PC switched off) starts again at the next cleanup. What a request that was already under way writes after the deletion is removed within about two minutes. Files are not included in ordinary PoC backups.
 
 Workspace expiry also invalidates the parent's heartbeat, the independent child
 watchdog and final result publication. An active task cannot extend its lifetime
@@ -161,7 +161,9 @@ A researcher's own installation may select manual retention for all API/worker
 processes: Docker Desktop through `CYTELLECT_WORKSPACE_RETENTION_MODE=manual`, the
 Windows launcher through the setup choice saved as `settings/retention.json`.
 Settings refuse manual mode unless the application origin is loopback, so a
-hosted service keeps continuous TTL deletion. This is an explicit exception to the default workspace
+laboratory's own server keeps continuous TTL deletion. In the web service, which is in preparation,
+the environment decides: production keeps workspaces until someone deletes them, staging until 30 days
+after their last use ([architecture](architecture.md#the-api-of-the-web-service)). Manual mode is an explicit exception to the default workspace
 24-hour expiry above, not to session/invitation expiry, ownership, lease fencing,
 cancellation or deletion. Manual mode ignores workspace age for reads, queued
 work, heartbeat/watchdog and final publication. Explicit DELETE still revokes

@@ -249,6 +249,7 @@ G. 最初の 1 回だけ、手で置く。
 
 **注意**
 - 無料で動かせる定期処理は、請求先ごとに 3 件まで。本番と合わせると 4 件になる。検証環境を使わない間は消す（`gcloud scheduler jobs delete`。止めただけの処理も、数に入る）。
+- 移行が `cloud_migrate_failed: the database records the retention mode …` で止まったら、つなぐ先（`CYTELLECT_DATABASE_DIRECT_URL`）か、環境の設定が、別の環境のもの。値を直してから、もう一度動かす。DB の記録は書き換えない（本番の解析が、30 日で消えるようになる）。
 - 段階 2 からは、検証用の DB を消したら、変数 `CLOUD_STAGING_ENABLED` も消す。次に使う時は、DB を作り、`cytellect-api` と `cytellect-jobs` の値を新しい版で置き、変数を戻してから、`cloud-staging.yml` を手動で動かす。
 
 ## 2. 本番環境を用意する

@@ -12,9 +12,11 @@ from pathlib import Path
 import pytest
 
 # A development environment's own cloud services (CONTRIBUTING.md, 外部サービス) stay out of the tests:
-# CI has none, so a configured environment runs the same tests as CI. Tests that need one set it.
+# CI has none, so a configured environment runs the same tests as CI. Tests that need one set it. The runtime stays out as
+# well: the image of the Web service names its own.
 DEVELOPER_SERVICES = re.compile(
-    r"CYTELLECT_(CELLPOSE_REMOTE_\w+|MODAL_PROXY_\w+|PROPOSAL_URL|PROPOSAL_TOKEN|CLOUD_ACCOUNT_FILE|DATABASE_(DIRECT_)?URL)")
+    r"CYTELLECT_(CELLPOSE_REMOTE_\w+|MODAL_PROXY_\w+|PROPOSAL_URL|PROPOSAL_TOKEN|CLOUD_ACCOUNT_FILE|DATABASE_(DIRECT_)?URL"
+    r"|RUNTIME|ENVIRONMENT)")
 
 
 @pytest.fixture(autouse=True)

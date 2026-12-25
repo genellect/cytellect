@@ -56,7 +56,7 @@
 
 | 場所 | 中身 | 直す作業 |
 |---|---|---|
-| `docs/requirements.md:141-142`、`docs/security.md:94`、`:153`、`:161-164`、`docs/web.md:205` | loopback でない住所では、消すまで残す設定を断る（`api/config.py:126-128`） | `config.py` を変える作業（K7 か K16） |
+| `docs/requirements.md:141-142`、`docs/security.md:94`、`:153`、`:161-164`、`docs/web.md:205` | loopback でない住所では、消すまで残す設定を断る（`api/config.py:126-128`） | `config.py` を変える作業（K7） |
 | `docs/security.md:13`、`docs/web.md:199-204` | 画像はブラウザーから API へ直接送る | W13、W14 |
 | `docs/security.md:43` | 推論サーバーの作り | K12（Web アプリの台の節を足す） |
 | `docs/proposal-service.md:3`、`docs/ci.md:25-40`、`docs/security.md:72`、`SECURITY.md:157` と `SECURITY.en.md:157` | 中継サービスは CI から反映しない。Cloudflare の鍵は管理者の環境だけに置く | W20-2 |
@@ -174,12 +174,12 @@ USER 10001
 CMD ["cytellect", "serve", "--host", "0.0.0.0", "--port", "8080"]
 ```
 
-コマンド。`cloud` の時は、どのコマンドも最初に `prepare()` を通る。順番は、記録の設定（W22 の後）、秘密の値の読み込み、K7 の必須の値の確認。
+コマンド。`cloud` の時は、どのコマンドも最初に `prepare()` を通る。順番は、記録の設定（W22 の後）、秘密の値の読み込み、K7 の必須の値の確認（`config.check_cloud_settings()`）。`cli.py` の `main()` の中で呼ぶ。`main()` は、足りない設定の名前だけを 1 行で出し、終了コード 2 で終わる（K7）。
 
 | コマンド | 作る作業 | すること |
 |---|---|---|
 | `cytellect serve --host 0.0.0.0 --port 8080` | いまのコマンド、K7 | API を動かす。`cloud` の時だけ、`log_config=None`、`server_header=False`、`timeout_graceful_shutdown=8`（Cloud Run は停止の合図から 10 秒で切る）を足す |
-| `cytellect cloud migrate` | K2-2 | 移行を 1 回当てる。最新なら何もしない |
+| `cytellect cloud migrate` | K2-2、K7 | 移行を 1 回当て、保存の決まりを記録する。最新なら何もしない |
 | `cytellect cloud check` | この作業 | 新しいイメージが、その環境の設定で動くかを確かめる。順番は、必須の値、DB の版と書き込み（取引の中で 1 行足して取り消す）、保管先（`incoming/` に 1 つ書き、読み、消す）、解析の台の関数があるか。解析は動かさない。落ちた所の名前を出し、終了コード 1 で終わる。保管先は K5-1、台は K12-3 が、1 つずつ足す。`--skip-workers` は、台の確認だけを飛ばす（台は API より後に置くので、初めて置く時と、関数を足す版では、まだないため） |
 | `nightly`、`flag`、`ledger`、`limits`、`replay-deletions`、`restore-…`、`verify` | K16-2、K20-1、K6-2、W07-1、K16-1、K19-2 | [手順書](runbooks.md#0-読み方)の表 |
 
@@ -199,6 +199,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | 秘密 | `cytellect-api` | `cytellect-api` と `cytellect-jobs` | 同左 |
 
 - 起動の確認に `/v1/ready` を使わない。DB が一時的に止まった時に、台が起動できなくなるため。
+- `cytellect-migrate` と `cytellect-nightly` にも、API と同じ必須の値（`CLOUD_REQUIRED` と、検証環境の `CYTELLECT_RETENTION_SECONDS`）を渡す。`cytellect cloud migrate` は `CYTELLECT_WORKSPACE_RETENTION_MODE` を DB に記録し、API と違う値なら、その API は DB に書けない（K7）。環境で違う値（保存の決まり、日数）は、`render` が環境の名前から入れる。
 - 秘密は `latest` の版を指す。前の版の API へ戻した時も、いまの鍵で動く。
 - `traffic` は `render` が書く。すでに動いている版があれば、すべての通信をその版に残す。最初の 1 回だけ、新しい版に向ける。
 - 統計と図を東京へ移す時（K22）に、メモリ 2 GiB、同時の数 10、`/work` の一時ディスク、`cytellect-tick` の時間切れ 600 秒に替える。
