@@ -912,13 +912,14 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
 
 ## 18. クラウドの速さを測る
 
-**目的** 公開画像で、台の起動、解析、往復、保管先の速さを測り、台の数、仕事の渡し方、保管先、台を起こす時を、先に決めた規則で決める（手順 1-3。PF-07）。道具と規則は [M1-1](units-analysis.md#m1-1-最初の測定の道具cpu-の台往復保管先)。
+**目的** 公開画像で、台の起動、解析、GPU の検出、往復、保管先の速さを測り、台の数、GPU の種類、仕事の渡し方、保管先、台を起こす時を、先に決めた規則で決める（手順 1-3。PF-07、EQ-04）。道具と規則は [M1-1](units-analysis.md#m1-1-最初の測定の道具cpu-の台往復保管先) と [M1-2](units-analysis.md#m1-2-最初の測定の道具gpu)。
 
 **担当** 許可と、鍵を使う操作はオーナー。準備と、結果のまとめはエージェント。
 
 **始める前に**
-- オーナーの許可がある（手順 0-2）。命令ごとに、下の 1 で出る秒数と、その日の公式の価格表で計算した額を示して、許可を得る。
-- `start`、`cpu`、`dispatch` は「検証環境を用意する」の D まで、`network` と `storage` は G まで済んでいる。
+- オーナーの許可がある（手順 0-2）。命令ごとに、下の 1 で出る秒数と、その日の公式の価格表で計算した額を示して、許可を得る。`gpu` は、1 秒の料金が種類ごとに違うので、種類ごとに示す。
+- `start`、`cpu`、`dispatch`、`gpu` は「検証環境を用意する」の D まで、`network` と `storage` は G まで済んでいる。
+- `gpu` を動かす PC に Fiji があり、`CYTELLECT_FIJI_EXECUTABLE` がその場所を指す（4DN の画像の核を見つけるため。入れ方は [CONTRIBUTING](../../../CONTRIBUTING.md#ローカル開発)）。
 - 測るコミットを取り出したフォルダーで動かす。変更が残っていると、`--once` のほかは始まらない。
 - この PC の時計が、自動で合っている。大きくずれていると、どの回も `call_expired` で失敗する。
 
@@ -932,11 +933,12 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
    RESULTS=$HOME/cytellect-measurement; mkdir -p "$RESULTS/all"
    ```
 
-2. 1 台で 1 回だけ動かし、道具を確かめる。どちらも終了コードが 0 で、`cpu` の終わりに出る `compare` の命令が合格してから、次へ進む。
+2. 1 台で 1 回だけ動かし、道具を確かめる。どれも終了コードが 0 で、`cpu` の終わりに出る `compare` の命令が合格してから、次へ進む。
 
    ```sh
    $M start --once --limit-container-seconds <秒数> --output "$RESULTS/once"                                  # オーナーの許可が要る
    $M cpu --once --limit-container-seconds <秒数> --output "$RESULTS/once" --cache "$RESULTS/images"          # オーナーの許可が要る
+   $M gpu --gpu L4 --once --limit-container-seconds <秒数> --output "$RESULTS/once" --cache "$RESULTS/images"  # オーナーの許可が要る
    ```
 
 3. 全部の回を動かす。上限は命令ごとに数えるので、同時に動かさない。
@@ -945,6 +947,8 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
    $M start --limit-container-seconds <秒数> --output "$RESULTS/all"                                          # オーナーの許可が要る
    $M cpu --limit-container-seconds <秒数> --output "$RESULTS/all" --cache "$RESULTS/images"                  # オーナーの許可が要る
    $M dispatch --limit-container-seconds <秒数> --output "$RESULTS/all"                                       # オーナーの許可が要る
+   gpu() { $M gpu --gpu "$1" --limit-container-seconds "$2" --output "$RESULTS/all" --cache "$RESULTS/images"; }   # gpu <種類> <秒数>
+   gpu L4 <秒数>; gpu A10 <秒数>; gpu L40S <秒数>                                                               # オーナーの許可が要る
    CYTELLECT_APP_ORIGIN="$APP_ORIGIN" $M network --from container --limit-container-seconds <秒数> --output "$RESULTS/all"     # オーナーの許可が要る
    ```
 
@@ -989,20 +993,28 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
 
    1 行目で `tigris lacks …` と出たら、R2 に決まる。残りの 2 行は動かさない。
 
-6. 決める。通信はしない。表を PR に書き、決まった値を、検証環境の変数（`CPU_CONTAINERS`、`DISPATCH_MODE`）と、表が名前を挙げた所に入れる。
+6. 決める。通信はしない。GPU の単価は、台 1 つ（GPU 1 つ、2 コア、8 GiB）の 1 秒の合計。測った日の公式の価格表で計算して渡す（値は別紙。表には出ない）。表を PR に書き、決まった値を、検証環境の変数（`CPU_CONTAINERS`、`GPU_CONTAINERS`、`DISPATCH_MODE`）と、表が名前を挙げた所に入れる。
 
    ```sh
-   python3 scripts/cloud_measure.py decide "$RESULTS/all"
+   uv run python scripts/cloud_measure.py decide "$RESULTS/all" --price L4=<値> --price A10=<値> --price L40S=<値>
+   ```
+
+7. L4 が検出した輪郭を、比べる基準に足す（[M1-2](units-analysis.md#m1-2-最初の測定の道具gpu) の 6）。変わるのは `fixtures/public/` の中だけなので、表と同じ PR に入れる。
+
+   ```sh
+   uv run python scripts/baseline.py pack "$RESULTS/all/L4-cold-1" && uv run pytest tests/test_baseline.py -k manifest
    ```
 
 **確かめ方**
 - どの命令も、終わりの行（`Recorded … of … runs, … failed`）の、記録した回数と全部の回数が同じ。失敗があると終了コードは 1 になるが、記録はそのまま使う。使った秒数（`at most … container seconds used`）が、許可の範囲に収まる。
 - `cpu` が出した 6 つの `compare` が、すべて合格（EQ-02、EQ-03）。
-- `decide` の表に「決めない」がなく、終了コードが 0。K8 と K10 が入る前の測定では、台の数（検証と本番）、「全部」の秒数、台を起こす時の 4 行だけが「決めない」になり、終了コードは 1。
+- `decide` の表に「決めない」がなく、終了コードが 0。K8 と K10 が入る前の測定では、台の数（検証と本番）、「全部」の秒数、台を起こす時の 4 行だけが「決めない」になり、終了コードは 1。まだ動かしていない命令があれば、その設定も「決めない」になる。
 - `uv run --with-requirements infra/modal-requirements.txt modal app list --env "$ENVIRONMENT"` に、動いている `cytellect-measure` がない。
 
-**戻し方** 動いている命令は、Ctrl+C で止める。アプリが残った時は、画面に出た `modal app stop …` の命令で止める。終わったら `gcloud run jobs delete cytellect-measure --region="$REGION"` と `gcloud secrets delete cytellect-measure`、選ばなかった保管先の鍵を消す。14 日の削除の防止を確かめた時の 1 つ（`labs/` の下、0.1 MB）が、両方の保管先に残る。Tigris では、測るために書いた分（3 つの場所で 10.5 GB）も、前の版として 14 日残る。15 日目に、選んだほうでは残ったものを、選ばなかったほうでは保管先ごと消す。Tigris の前の版は、画面では消せないので、[説明](https://www.tigrisdata.com/docs/buckets/object-lock/)のとおり、版を指定して消す。
+**戻し方** 動いている命令は、Ctrl+C で止める。アプリが残った時は、画面に出た `modal app stop …` の命令で止める（GPU の台も、これで止まる）。基準に足した輪郭は、その PR を取り消すと消える。終わったら `gcloud run jobs delete cytellect-measure --region="$REGION"` と `gcloud secrets delete cytellect-measure`、選ばなかった保管先の鍵を消す。14 日の削除の防止を確かめた時の 1 つ（`labs/` の下、0.1 MB）が、両方の保管先に残る。Tigris では、測るために書いた分（3 つの場所で 10.5 GB）も、前の版として 14 日残る。15 日目に、選んだほうでは残ったものを、選ばなかったほうでは保管先ごと消す。Tigris の前の版は、画面では消せないので、[説明](https://www.tigrisdata.com/docs/buckets/object-lock/)のとおり、版を指定して消す。
 
 **注意**
-- 失敗した回も、結果として数える。その回だけをやり直さない。道具か設定の誤りで失敗した時は、直してから、新しいフォルダーで、その命令の全部の回をやり直す。コミットが変わった時は、同じ設定を決める命令を、組でやり直す：`start` と `cpu`、`dispatch` と `network --from container`、`storage` の 2 社の全部。`decide` はフォルダーごとに動かし、そろっている組の答えを使う。
+- 失敗した回も、結果として数える。その回だけをやり直さない。道具か設定の誤りで失敗した時は、直してから、新しいフォルダーで、その命令の全部の回をやり直す。コミットが変わった時は、同じ設定を決める命令を、組でやり直す：`start` と `cpu`、`dispatch` と `network --from container`、`gpu` の 3 つの種類、`storage` の 2 社の全部。`decide` はフォルダーごとに動かし、そろっている組の答えを使う。
+- `gpu` の 3 つの種類は、同じ PC と同じ Fiji で動かす。4DN の画像の核が 1 画素でも違うと、種類どうしを比べられない。違う時と、フォルダーに別のコミットの `gpu` の記録がある時は、台を始める前に止まる。
+- `gpu` は、1 回でも失敗した種類を、使わない種類とする。空きがなかったような、会社の側の一時的な失敗でやり直す時も、許可を得て、新しいフォルダーで 3 つの種類の全部をやり直す。
 - `storage` は、会社と場所の組み合わせごとに 3.5 GB を送り、終わりに消す。Cloud Run からは、外へ送る量にも料金がかかる。Tigris では、消した分の 14 日の保存料もかかる。額を示す時に、これらも入れる。

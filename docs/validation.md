@@ -33,6 +33,7 @@ input image and file. Images, pixels, paths and generated identifiers are not ke
 | `plk1` | 18, 1280 × 1080, 1 stain | nuclei; raw and automatic background; the planned comparison | yes |
 | `large` | 6, 1536 × 1536, 2 stains | nuclei, nucleoli defined by NPM1 and by the dark places of the nuclear stain (`-dark`), nucleoplasm; raw values | no |
 | `bbbc013`, `bbbc039`, `nuclear-scale` | 3, 5 and 1 | nuclei; raw values | yes |
+| `cellpose` (not recorded yet) | 6 | the raw labels of Cellpose on a GPU, before the analysis binds and measures them: cells in the nuclear stain of `bbbc013`, nucleoli in the [NCL image](public-nucleolar-validation.md) and in the first and fourth field of `large` | no |
 
 ### Levels
 
@@ -41,7 +42,7 @@ input image and file. Images, pixels, paths and generated identifiers are not ke
 | A | input images, outlines, region numbers, `area_px`, `touches_border`, reasons for missing values, exclusions, groups | identical |
 | B | measured values and statistics | measured values 10⁻¹², statistics 10⁻⁹, relative to the larger of the two values. A `_corrected` value is judged against the value before subtraction when that is larger, a `log2_` value against 1: both can be close to 0, where a ratio says nothing |
 | C | nuclei detected again on a CPU | per field the same number and a total area within 0.02 %; 99 % of all nuclei overlap their partner by 0.99 or more |
-| D | nucleoli or cells detected again on a GPU | changes of the number per field add up to at most 1 %; over all fields the shared pixels are 0.99 or more of the joined ones |
+| D | nucleoli or cells detected again on a GPU, each kind by itself | changes of the number per field add up to at most 1 %; over all fields the shared pixels are 0.99 or more of the joined ones |
 | E | the conclusion of a comparison of two groups | the difference moves by at most a tenth of the baseline's spread between runs; the direction in every run and, with a test, the side of 0.05 and whether the 95 % interval holds 0 stay the same |
 
 Only A and B decide by default. The others are reported until the owner has approved their limits. A limit is not
@@ -89,8 +90,12 @@ pull request gives the reason and the output of `compare`. It is not recorded ag
    ```sh
    $B record --api http://127.0.0.1:8001 --origin http://127.0.0.1:3087 --invite <invitation> --output <first> --cache <folder>
    $B compare <first> <second> --outlines exact
-   $B pack <first>        # copies it to fixtures/public/baseline and registers outlines.npz; it needs every set
+   $B pack <first>        # puts it into fixtures/public/baseline and registers outlines.npz; it needs every set but cellpose
    ```
+
+`cellpose` is a part of its own, with its own release, machine and date in the manifest: `scripts/cloud_measure.py gpu`
+records it (paid; [runbook](drafts/cloud-migration/runbooks.md#18-クラウドの速さを測る)), and `pack` adds it to the other
+sets or replaces it. Neither part changes when the other is recorded again.
 
 An installed Windows edition is recorded with `--api http://127.0.0.1:<port> --local`.
 The images of `large` are downloaded from Zenodo once; the others are in the repository.
@@ -103,7 +108,7 @@ The images of `large` are downloaded from Zenodo once; the others are in the rep
 | Two recordings | 2026-12-24, the same machine, new containers for each. 87 fields, 219 outlines, 181,393 values and 9 comparisons: no value differed |
 | Nuclei detected again | The source of the same day, run outside a container on the same machine: the same 6,239 nuclei, no value differed |
 | Measured again from the saved nuclei | The five CI sets: no value differed. With NumPy's newer processor instructions turned off, 15 of 114,564 values change, by at most 2.5 × 10⁻¹⁵, and no outline |
-| Not recorded | An installed Windows edition; GPU detection |
+| Not recorded | An installed Windows edition; GPU detection (`cellpose`) |
 
 ## Recorded external and independent checks
 

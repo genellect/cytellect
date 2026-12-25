@@ -11,7 +11,8 @@
 
 Levels: A identical, B rounding error, C nuclei detected again, D nucleoli or cells detected again, E the conclusion
 of a comparison. Limits and use: docs/validation.md. ``csv`` is for private data: it prints counts and relative
-differences, never a value, a group or a file or folder name.
+differences, never a value, a group or a file or folder name. The set `cellpose` needs a GPU: scripts/cloud_measure.py
+records it, and ``pack`` adds it to the others.
 """
 from __future__ import annotations
 
@@ -42,6 +43,7 @@ BASELINE = PUBLIC / "baseline"
 DATASETS = ROOT / "services/showcase/datasets"
 SCHEMA = "cytellect-baseline/1"
 FILES = ("outlines.npz", "values.json.gz", "results.json.gz")
+ORIGIN = ("release", "software", "engine", "machine", "recorded")  # of a recording, in manifest.json
 MAXIMUM_BYTES = 3_000_000
 SHOWN = 60
 MEASURED, COMPUTED = 1e-12, 1e-9  # level B: measured values, statistics
@@ -76,7 +78,14 @@ SETS: dict[str, dict] = {
     "nuclear-scale": {"list": "nuclear-scale", "backgrounds": ("raw",), "ci": True, "stains": {"dna": "Hoechst"},
                       "pixel_um": 0.325, "files": {"ds6b-30min-cis100-294-nuclear-640": {
                           "dna": "ds6b-30min-cis100-294-nuclear-640.tif"}}},
+    # The raw labels of Cellpose, before the analysis binds them to a nucleus or measures them: the cells in the nuclear
+    # stain of bbbc013, and the nucleoli within the nuclei of the NCL image (fixtures/public/nucleolar) and of the first
+    # field of `large`, untreated, and the fourth, ActD.
+    "cellpose": {"gpu": True, "regions": {
+        "A01": "cell", "A06": "cell", "A12": "cell", "4DNFI7FAWT6C": "nucleoli",
+        "40x_1.4_Rep1_Untreated_20211201_01_05": "nucleoli", "40x_1.4_Rep1_ActD1_20211201_01_51": "nucleoli"}},
 }
+RECORDED = [name for name, entry in SETS.items() if not entry.get("gpu")]  # by ``record``, all in one recording
 
 
 @dataclass
@@ -94,6 +103,15 @@ class Record:
     def add(self, other: Record) -> None:
         for name in ("fields", "outlines", "values", "results", "recipes", "origin"):
             getattr(self, name).update(getattr(other, name))
+
+    def masks(self) -> dict[str, str]:
+        """The SHA-256 of each outline, the same under every background."""
+        return {key.rsplit("/", 1)[0]: value["mask_sha256"] for key, value in self.values.items()}
+
+    def only(self, sets) -> Record:
+        """What belongs to these sets."""
+        return Record(*({key: part[key] for key in part if key.split("/")[0] in sets}
+                        for part in (self.fields, self.outlines, self.values, self.results, self.recipes)))
 
 
 def digest(data: bytes) -> str:
@@ -225,7 +243,7 @@ def detected_nuclei(fields: dict[str, dict], report: Report) -> dict:
     return {"fields": len(fields), "nuclei": total, "overlapping by 0.99 or more": close}
 
 
-def detected_objects(fields: dict[str, dict], report: Report) -> dict:
+def detected_objects(fields: dict[str, dict], report: Report, kind: str) -> dict:
     """Level D: the changes of the number per field add up to at most 1 % of the baseline's number, and the shared
     pixels of the pairs are 0.99 or more of the joined pixels plus those without a partner, over all fields."""
     total = sum(item["old_count"] for item in fields.values())
@@ -233,9 +251,9 @@ def detected_objects(fields: dict[str, dict], report: Report) -> dict:
     common = sum(pair[0] for item in fields.values() for pair in item["pairs"])
     covered = sum(item["alone"] + sum(pair[1] for pair in item["pairs"]) for item in fields.values())
     if 100 * changed > total:
-        report.differs("D", "all fields", "changes of the number per field", f"{total} regions", changed)
+        report.differs("D", f"all {kind}", "changes of the number per field", f"{total} regions", changed)
     if 100 * common < 99 * covered:
-        report.differs("D", "all fields", "overlap agreement", ">= 0.99", round(common / covered, 6))
+        report.differs("D", f"all {kind}", "overlap agreement", ">= 0.99", round(common / covered, 6))
     return {"fields": len(fields), "regions": total, "changes of the number per field": changed,
             "overlap agreement": common / covered if covered else 1.0}
 
@@ -283,9 +301,12 @@ def compare_outlines(base: Record, new: Record, outlines: str, report: Report) -
     levels: dict[str, dict] = {"A": {"same outlines": f"{sum(same.values())} of {len(same)}"}}
     if skipped:
         levels["A"]["outlines made from another outline, not compared"] = skipped
-    for level, judge in (("C", detected_nuclei), ("D", detected_objects)):
-        if again[level]:
-            levels[level] = judge(again[level], report)
+    if again["C"]:
+        levels["C"] = detected_nuclei(again["C"], report)
+    # Each kind by itself: cells cover so many more pixels that they would hide what changed in the nucleoli.
+    for kind in dict.fromkeys(region_kind(name) for name in again["D"]):
+        levels.setdefault("D", {})[kind] = detected_objects(
+            {name: item for name, item in again["D"].items() if region_kind(name) == kind}, report, kind)
     return same, levels, comparable
 
 
@@ -597,8 +618,17 @@ def csv_command(args) -> int:
 def listed(name: str) -> list[str]:
     """The fields of a set, as its list names them."""
     entry = SETS[name]
-    return (list(entry["files"]) if "files" in entry
-            else [item["id"] for item in read_json(DATASETS / entry["list"])["fields"]])
+    own = entry.get("files") or entry.get("regions")
+    return list(own) if own else [item["id"] for item in read_json(DATASETS / entry["list"])["fields"]]
+
+
+def published(name: str) -> list[dict]:
+    """The datasets a set is made from, with their source and license."""
+    entry = SETS[name]
+    if entry.get("gpu"):
+        return [*published("bbbc013"), read_json(PUBLIC / "nucleolar/manifest.json"), *published("large")]
+    return [read_json(PUBLIC / entry["list"] / "manifest.json") if "files" in entry
+            else read_json(DATASETS / entry["list"])["dataset"]]
 
 
 def images(name: str, cache: Path) -> tuple[dict, list[dict]]:
@@ -768,6 +798,80 @@ def comparisons(space, plan: dict, names: dict[str, str]) -> dict[str, dict]:
     return found
 
 
+def gpu_fields(cache: Path) -> list[dict]:
+    """The fields of `cellpose` with what their detector is given: one plane as it is, the nuclei to look for nucleoli in,
+    and the product's own settings. The NCL image may not be kept in the repository: it comes from its publisher, checked
+    against its SHA-256, and Fiji finds its nuclei here unless the baseline has them. The other nuclei are the baseline's."""
+    import tifffile
+    from cytellect_analysis.cellpose_engine import CellposeDetectorSpec, NclParentCellposeDetectorSpec
+    from cytellect_showcase import build
+
+    saved, found = load(BASELINE), []
+    ncl = read_json(PUBLIC / "nucleolar/manifest.json")
+    place, fiji = f"cellpose/{ncl['accession']}/nuclei", os.environ.get("CYTELLECT_FIJI_EXECUTABLE", "")
+    if place not in saved.outlines and not fiji:
+        raise SystemExit("set CYTELLECT_FIJI_EXECUTABLE (python3 scripts/dev.py doctor): the nuclei of the NCL image need it")
+
+    for name, files in SETS["bbbc013"]["files"].items():
+        path = PUBLIC / SETS["bbbc013"]["list"] / files["dapi"]
+        found.append({"id": name, "image": tifffile.imread(path), "nuclei": None,
+                      "inputs": {"dapi": {"sha256": digest(path.read_bytes())}}})
+    source = {"url": ncl["download_url"], **{key: ncl[key] for key in ("bytes", "md5", "sha256")}}
+    array, axes = build.read_source(build.download(source, cache), source)
+    planes = {stain: build.select_plane(array, axes, {"C": index})
+              for stain, index in ncl["schema"]["channel_map"].items()}
+    found.append({"id": ncl["accession"], "image": planes["ncl"], "inputs": {stain: {"sha256": ncl["sha256"]} for stain in planes},
+                  "nuclei": saved.outlines[place] if place in saved.outlines else nuclei_of(planes["dapi"], fiji)})
+    dataset = read_json(DATASETS / SETS["large"]["list"])
+    dataset["fields"] = [item for item in dataset["fields"] if item["id"] in SETS["cellpose"]["regions"]]
+    with tempfile.TemporaryDirectory(prefix="cytellect-baseline-") as work:
+        for item in build.prepare(dataset, cache, Path(work)):
+            inputs = {stain: {"sha256": digest(path.read_bytes())} for stain, path in item["files"].items()}
+            if inputs != saved.fields[f"large/{item['id']}"]:
+                raise SystemExit(f"{item['id']}: the baseline's nuclei were found in another image")
+            found.append({"id": item["id"], "image": tifffile.imread(item["files"]["npm1"]), "inputs": inputs,
+                          "nuclei": saved.outlines[f"large/{item['id']}/nuclei"]})
+    detectors = {"cell": CellposeDetectorSpec(), "nucleoli": NclParentCellposeDetectorSpec()}
+    return [{**given, "detector": detectors[SETS["cellpose"]["regions"][given["id"]]]} for given in found]
+
+
+def nuclei_of(image, fiji: str):
+    """The nuclei StarDist finds, at the size the product chooses by itself."""
+    from cytellect_analysis.engine import detect_nuclei
+    from cytellect_analysis.nuclear_scale import automatic_detection_max_side, estimate_nuclear_diameter
+    from cytellect_analysis.region_contracts import NuclearDetectorSpec
+
+    side = automatic_detection_max_side(image.shape, estimate_nuclear_diameter(image)["diameter_px"])
+    with tempfile.TemporaryDirectory(prefix="cytellect-baseline-", ignore_cleanup_errors=True) as work:
+        return detect_nuclei(image, NuclearDetectorSpec(), Path(work) / "engine", fiji, detection_max_side=side)[0]
+
+
+def nuclei_given(fields: list[dict]) -> dict[str, str]:
+    """The nuclei of ``gpu_fields`` as ``Record.masks`` of what a GPU made of them names them."""
+    from cytellect_analysis.regions import _array_hash
+
+    return {f"cellpose/{given['id']}/nuclei": _array_hash(given["nuclei"], "<u4") for given in fields
+            if given["nuclei"] is not None}
+
+
+def gpu_record(fields: list[dict], found: list[tuple]) -> Record:
+    """What a GPU made of ``gpu_fields``: for each its raw labels and what the server says of the run."""
+    import numpy as np
+    from cytellect_analysis.regions import _array_hash
+
+    record = Record()
+    for given, (labels, run) in zip(fields, found, strict=True):
+        place, region = f"cellpose/{given['id']}", SETS["cellpose"]["regions"][given["id"]]
+        record.fields[place] = given["inputs"]
+        record.recipes.setdefault("cellpose", {})[region] = given["detector"].model_dump(mode="json")
+        for name, outline in ((region, labels), ("nuclei", given["nuclei"])):
+            if outline is not None:
+                record.outlines[f"{place}/{name}"] = outline.astype(np.uint32)
+                record.values[f"{place}/{name}/raw"] = {"mask_sha256": _array_hash(outline, "<u4"), "rows": []}
+        record.origin["engine"] = {**run["service"], "precision": run["precision"], "packages": run["runtime_packages"]}
+    return record
+
+
 def git(*arguments: str) -> str:
     return subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True, text=True).stdout.strip()
 
@@ -871,9 +975,9 @@ def record_command(args) -> int:
     from cytellect_showcase import build
 
     output, cache = build.outside_checkout(args.output), build.outside_checkout(args.cache)
-    names = args.sets.split(",") if args.sets else list(SETS)
-    if set(names) - set(SETS):
-        raise SystemExit(f"--sets takes {', '.join(SETS)}")
+    names = args.sets.split(",") if args.sets else RECORDED
+    if set(names) - set(RECORDED):
+        raise SystemExit(f"--sets takes {', '.join(RECORDED)}")
     if not args.here and not args.local and not args.invite:
         raise SystemExit("--api needs --invite, or --local for an installed Windows edition")
     record = Record()
@@ -901,26 +1005,41 @@ def record_command(args) -> int:
 
 
 def pack_command(args) -> int:
-    """Put a recording into the repository and register its outlines as a public file (scripts/check_public_tree.py)."""
-    record = load(args.folder)
-    missing = [place for name in SETS for key in listed(name) if (place := f"{name}/{key}") not in record.fields]
+    """Put a recording into the repository and register its outlines as a public file (scripts/check_public_tree.py).
+
+    The baseline has two parts, each from one recording: the sets of ``record``, and `cellpose` from a GPU. A recording
+    replaces its own part, whole; the other stays as it is.
+    """
+    record, manifest = load(args.folder), read_json(args.folder / "manifest.json")
+    gpu = all(place.startswith("cellpose/") for place in record.fields)
+    part = {"cellpose"} if gpu else set(RECORDED)
+    missing = [place for name in SETS if name in part for key in listed(name)
+               if (place := f"{name}/{key}") not in record.fields]
     if missing:
         raise SystemExit(f"the recording lacks {len(missing)} fields, the first of them {missing[0]}; "
                          "the baseline holds every field of every set")
-    size = sum((args.folder / name).stat().st_size for name in (*FILES, "manifest.json"))
-    if size > MAXIMUM_BYTES:
-        raise SystemExit(f"the recording has {size:,} bytes, more than {MAXIMUM_BYTES:,}")
-    known = []
-    for name in dict.fromkeys(place.split("/")[0] for place in record.fields):
-        entry = SETS[name]
-        known.append(read_json(PUBLIC / entry["list"] / "manifest.json") if "files" in entry
-                     else read_json(DATASETS / entry["list"])["dataset"])
-    BASELINE.mkdir(parents=True, exist_ok=True)
-    for name in (*FILES, "manifest.json"):
-        shutil.copyfile(args.folder / name, BASELINE / name)
-    registry = PUBLIC / "allowlist.json"
+    record, origin = record.only(part), {key: manifest[key] for key in ORIGIN if key in manifest}
+    if (BASELINE / "manifest.json").is_file():
+        kept, before = load(BASELINE).only(set(SETS) - part), read_json(BASELINE / "manifest.json")
+        if gpu:
+            origin = {**{key: before[key] for key in ORIGIN if key in before}, "cellpose": origin}
+        elif "cellpose" in before:
+            origin["cellpose"] = before["cellpose"]
+        first, second = (kept, record) if gpu else (record, kept)
+        first.add(second)
+        record = first
+    with tempfile.TemporaryDirectory(prefix="cytellect-baseline-") as work:
+        write(record, Path(work), origin)
+        size = sum((Path(work) / name).stat().st_size for name in (*FILES, "manifest.json"))
+        if size > MAXIMUM_BYTES:
+            raise SystemExit(f"the baseline would have {size:,} bytes, more than {MAXIMUM_BYTES:,}")
+        BASELINE.mkdir(parents=True, exist_ok=True)
+        for name in (*FILES, "manifest.json"):
+            shutil.copyfile(Path(work) / name, BASELINE / name)
+    known = [item for name in dict.fromkeys(place.split("/")[0] for place in record.fields) for item in published(name)]
+    registry = BASELINE.parent / "allowlist.json"
     allowed = read_json(registry)
-    allowed[(BASELINE / FILES[0]).relative_to(ROOT).as_posix()] = {
+    allowed[f"fixtures/public/baseline/{FILES[0]}"] = {
         "sha256": digest((BASELINE / FILES[0]).read_bytes()),
         "source": " ; ".join(sorted({item["source"] for item in known})),
         "license": " ; ".join(sorted({item["license"] for item in known})),
@@ -943,7 +1062,7 @@ def main(argv: list[str] | None = None) -> int:
     record.add_argument("--local", action="store_true", help="enter as the owner of an installed Windows edition")
     record.add_argument("--output", type=Path, required=True, help="outside the checkout")
     record.add_argument("--cache", type=Path, required=True, help="where public images are kept, outside the checkout")
-    record.add_argument("--sets", help=f"comma-separated: {','.join(SETS)} (default: all)")
+    record.add_argument("--sets", help=f"comma-separated: {','.join(RECORDED)} (default: all)")
     record.set_defaults(run=record_command)
     pack = commands.add_parser("pack", help="put a recording into fixtures/public/baseline")
     pack.add_argument("folder", type=Path)
