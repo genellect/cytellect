@@ -210,6 +210,37 @@ def test_results_of_an_earlier_version_are_read_once_and_the_run_goes_on(tmp_pat
     assert client.get(f"{path}/{third['id']}").json()["state"] == "succeeded" and len(reads) == 1
 
 
+@pytest.mark.parametrize("saved", ["without counts", "without an outcome"])
+def test_the_counts_the_screen_asks_for_are_read_once_from_a_result_of_an_earlier_version(tmp_path, monkeypatch, saved):
+    """It asks after each change. What is read is not saved, and one that cannot be read is asked for again."""
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    store = app.state.store
+    run = client.post(path, headers=HEADERS, json=body).json()
+    complete(app, settings)
+    client.post(f"{path}/{run['id']}/accept", headers=HEADERS).raise_for_status()
+
+    def listed():
+        return client.get(f"/v1/workspaces/{wid}/adopted-results").json()
+
+    expected = listed()
+    assert [(value["field_id"], value["failure"]) for value in expected] == [(fid, None)]
+    outcome = store.one(revisions, workspace_id=wid)["outcome"]
+    earlier = None if saved == "without an outcome" else {**{key: outcome[key] for key in outcome if key != "fields"}, "version": 1}
+    with store.transaction() as conn:
+        conn.execute(update(revisions).values(outcome=earlier))
+    monkeypatch.setattr(outcomes, "_counted", {})
+    monkeypatch.setattr(outcomes.time, "sleep", lambda seconds: None)
+    reads = count_reads(monkeypatch, *[OSError("held by another program")] * 3)
+    assert listed()[0]["failure"] == "region_field_analysis_failed" and len(reads) == 3
+    assert listed() == expected and len(reads) == 4
+    assert listed() == expected and len(reads) == 4
+    assert store.one(revisions, workspace_id=wid)["outcome"] == earlier
+    monkeypatch.setattr(outcomes, "COUNTED_KEPT", 1)
+    outcomes._counted.clear()
+    outcomes._counted["another"] = {}
+    assert listed() == expected and list(outcomes._counted) == [expected[0]["revision_id"]]
+
+
 def run_step_finished(tmp_path):
     """A run whose only step an earlier version's worker has just finished: no outcome, and not yet taken by the run."""
     client, app, settings, wid, _, path, body = setup(tmp_path)

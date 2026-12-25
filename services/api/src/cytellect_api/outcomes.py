@@ -21,6 +21,9 @@ VERSION = 2  # 2: with `fields`.
 READ_AGAIN_SECONDS = (0.2, 0.8)
 _UNREADABLE = revisions.c.outcome["unreadable"].as_boolean()
 _filling = threading.Lock()
+# The outcomes `outcome_with_fields` has read from reports, by revision: those of a thousand fields with three regions each.
+COUNTED_KEPT = 3000
+_counted: dict[str, dict] = {}
 
 
 def analysis_outcome(report) -> dict:
@@ -71,10 +74,20 @@ def outcome_of(store, revision) -> dict | None:
 
 
 def outcome_with_fields(store, revision) -> dict:
-    """The outcome with the counts of its fields (`_field_summaries`). One of an earlier version has none: the report is
-    read. Not called inside a write transaction."""
-    outcome = outcome_of(store, revision)
-    return outcome if outcome is not None and "fields" in outcome else _read(store, revision["result_dir"])
+    """The outcome with the counts of its fields (`_field_summaries`). One of an earlier version has none: its report is read,
+    once as long as the API runs, since the screen asks after each change. Saved it is not: opening an analysis writes nothing
+    for it, as a full disk would refuse that. Not called inside a write transaction."""
+    saved = revision["outcome"]
+    if saved is not None and "fields" in saved and not saved.get("unreadable"):
+        return saved
+    counted = _counted.get(revision["id"])
+    if counted is None:
+        counted = _read(store, revision["result_dir"])
+        if not counted.get("unreadable"):
+            while len(_counted) >= COUNTED_KEPT:
+                _counted.pop(next(iter(_counted)), None)
+            _counted[revision["id"]] = counted
+    return counted
 
 
 def ensure_outcomes(store, workspace_ids, starting=()) -> None:
