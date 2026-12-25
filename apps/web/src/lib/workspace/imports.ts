@@ -128,9 +128,10 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       view = next;keep(view);
     }
   }
-  /** One import from its files to its images. Whatever ends it leaves what arrived, and it goes on from there. */
-  async function run(own: string, view: ImportView, files: ReadonlyArray<{at: FileView; file: File}>) {
-    const {signal} = stop, {id} = view;
+  /** One import from its files to its images, whose ids it gives. Whatever ends it leaves what arrived, and it goes on
+   * from there. */
+  async function run(own: string, view: ImportView, files: ReadonlyArray<{at: FileView; file: File}>): Promise<string[]> {
+    const {signal} = stop, {id} = view, before = new Set(view.fields.map(({field_id}) => field_id));
     keep(view);
     try {
       if (files.length) await sendAll(own, view, files, signal);
@@ -138,6 +139,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     } catch (error) {
       if (!signal.aborted) publish({error: error instanceof ApiError ? error.code : "import_failed"});
     } finally {step(id, null);}
+    return (state.views.find(one => one.id === id)?.fields ?? []).map(({field_id}) => field_id).filter(one => !before.has(one));
   }
   const announce = (files: readonly File[]) => files.map((file): Announced => ({path: intakePath(file), bytes: file.size, modified: file.lastModified}));
 
@@ -160,13 +162,14 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       publish({views});
       await Promise.all(views.filter(view => view.state === "queued" || view.state === "reading").map(view => follow(id, view, signal).catch(() => {}).finally(() => step(view.id, null))));
     },
-    /** Sends the files and has their pictures taken out. Files that an import still waits for go on where they stopped. */
-    async add(list: ArrayLike<File>) {
+    /** Sends the files and has their pictures taken out; gives the ids of the images when all are there. Files that an
+     * import still waits for go on where they stopped. */
+    async add(list: ArrayLike<File>): Promise<string[]> {
       const files = Array.from(list);
-      if (!files.length) return;
+      if (!files.length) return [];
       publish({error: "", unreadable: []});
       let own: string;
-      try {own = await workspace();} catch (error) {publish({error: error instanceof ApiError ? error.code : "import_failed"});return;}
+      try {own = await workspace();} catch (error) {publish({error: error instanceof ApiError ? error.code : "import_failed"});return [];}
       opened ??= own;
       const {signal} = stop, asked = announce(files);
       try {
@@ -174,14 +177,14 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
         const kept = waiting ? await send<FileView[]>(`${base(own, waiting.id)}/files`, {signal}) : [];
         if (waiting && kept.some(one => one.received < one.bytes && asked.some(file => same(one, file)))) {
           const at = await send<FileView[]>(`${base(own, waiting.id)}/files`, {...json({files: asked}), signal});
-          await run(own, waiting, at.map((one, index) => ({at: one, file: files[index]})));
-          return;
+          return await run(own, waiting, at.map((one, index) => ({at: one, file: files[index]})));
         }
         const view = await surely(() => send<ImportView>(base(own), {...json({client_import_id: crypto.randomUUID(), files: asked, plan: plan(asked.map(({path}) => path))}), signal}), signal);
         chosen.set(view.id, files);
-        await run(own, view, files.map((file, index) => ({at: {number: index, received: 0, ...asked[index]} as FileView, file})));
+        return await run(own, view, files.map((file, index) => ({at: {number: index, received: 0, ...asked[index]} as FileView, file})));
       } catch (error) {
         if (!signal.aborted) publish({error: error instanceof ApiError ? error.code : "import_failed"});
+        return [];
       }
     },
     /** Files that one import lacks, such as the folder that belongs to one of its files. */

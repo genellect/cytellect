@@ -23,13 +23,18 @@ function Choose({folder = false, onChoose, children}: {folder?: boolean; onChoos
     <input ref={own => {input.current = own;if (folder) own?.setAttribute("webkitdirectory", "");}} type="file" multiple hidden onChange={event => {if (event.target.files?.length) onChoose(event.target.files);event.target.value = "";}}/></>;
 }
 
+/** The rows about files that gave no image. Files that are none, such as notes in the folder, are named only when nothing
+ * else came of the choice. */
+const toldOf = (views: ImportsState["views"]) => views.flatMap(view => view.without_picture.filter(row => row.why !== "not_an_image" || (!view.fields.length && view.state === "done")).map(row => ({view, row})));
+/** How many files and pictures the report is about; 0 when there is nothing to say. */
+export const reported = ({views, unreadable, error, under}: ImportsState) => toldOf(views).reduce((sum, {row}) => sum + row.files.length, 0) + unreadable.length
+  + views.reduce((sum, {aside}) => sum + aside.length, 0) + views.filter(({problem}) => problem).length + (under ? 0 : unfinished(views).length || (error ? 1 : 0));
+
 /** What did not become an image and why, beside the images that did: it holds nothing up (docs/drafts/open-any-image/plan.md). */
 export function ImportReport({state, onComplete, onResume, onUse}: Props) {
   const {views, unreadable, error, under} = state;
   const waiting = under ? [] : unfinished(views), stopped = views.filter(({problem}) => problem);
-  // Files that are none, such as notes in the folder, are named only when nothing else came of the choice.
-  const without = views.flatMap(view => view.without_picture.map(row => ({view, row}))), told = without.filter(({view, row}) => row.why !== "not_an_image" || (!view.fields.length && view.state === "done"));
-  const count = told.reduce((sum, {row}) => sum + row.files.length, 0) + unreadable.length, aside = views.flatMap(view => groupsOf(view).map(group => ({view, ...group}))), set = aside.reduce((sum, {pictures}) => sum + pictures.length, 0);
+  const told = toldOf(views), count = told.reduce((sum, {row}) => sum + row.files.length, 0) + unreadable.length, aside = views.flatMap(view => groupsOf(view).map(group => ({view, ...group}))), set = aside.reduce((sum, {pictures}) => sum + pictures.length, 0);
   if (!error && !waiting.length && !stopped.length && !count && !set) return null;
   return <section className={styles.report} aria-label="画像の読み取り">
     {error && !waiting.length && <p role="alert">{errorCodeMessage(error)}</p>}

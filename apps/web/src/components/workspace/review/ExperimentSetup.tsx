@@ -184,7 +184,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
       {error&&<li role="alert">{error}</li>}
       {issues.map((issue,index)=><li key={index}>{issueText(draft,issue,fieldLabel)}</li>)}
     </ul>}
-    <input ref={fileInput} hidden type="file" multiple accept=".tif,.tiff,image/tiff" onChange={event=>{void received(event.target.files);event.target.value="";}}/>
+    <input ref={fileInput} hidden type="file" multiple onChange={event=>{void received(event.target.files);event.target.value="";}}/>
     <input ref={node=>{folderInput.current=node;node?.setAttribute("webkitdirectory","");}} hidden type="file" multiple onChange={event=>{void received(event.target.files);event.target.value="";}}/>
   </section>;
 }
