@@ -349,7 +349,7 @@
 
 **いまの動き** 作業プロセスが 0.25 秒ごとに `process_one`、2 秒ごとに `cleanup` を動かす（`worker/main.py:853` から `857`）。クラウドには、動き続けるプロセスがない。
 
-**変えるもの** 新しい `api/cloud/maintenance.py`。`api/cloud/app.py` で登録する。消す期限を過ぎたものの削除は、夜間の処理（K16-2）で行う。
+**変えるもの** 新しい `api/cloud/maintenance.py`。`api/cloud/app.py` で登録する。消す期限を過ぎたものの削除は、夜間の処理（K16-2）で行う。検証環境の 30 日の期限（[契約 §1.1](contracts.md#11-検証環境と本番の違い)）だけは、ここで行う。
 
 **仕様**
 
@@ -358,11 +358,11 @@
    - `X-Serverless-Authorization` があればそれだけを、なければ `Authorization` を読む。Cloud Run は、両方あると前者だけを確かめ、署名を外して渡すため。入口が渡す依頼には、必ず入口のアカウントの前者が付くので、定期処理のアカウントとして通ることはない。
    - `Bearer ` の後の 3 つの部分のうち 2 つ目を base64url で戻し、`email_verified` が真の時だけ `email` を返す。署名は Cloud Run が確かめ済みなので、確かめない。
    - `email` が `CYTELLECT_MAINTENANCE_CALLERS` になければ、403 `caller_not_allowed`。
-3. すること。順に、(1) 取引 1 つで `job_queue.expire`、(2) `dispatch(store, settings, spawner, None, probe=True)`、(3) `read()` で数を読む。応答は `{"returned": 戻した数, "handed": 渡した数, "running": …, "waiting": …}`。同じ値を `event = "tick"` で記録する。W13 は期限切れの受付（`uploads.state`）の処理を、K5-3 は (1) の取引に `enqueue_originals(conn, now)` と、応答の `"originals"`（作った数）を足す。
+3. すること。順に、(1) 取引 1 つで `job_queue.expire`、(2) `dispatch(store, settings, spawner, None, probe=True)`、(3) `ttl` の時だけ、`expires` を過ぎた解析を、画面からの削除と同じ関数で 5 件まで消す、(4) `read()` で数を読む。応答は `{"returned": 戻した数, "handed": 渡した数, "expired": 消した解析の数, "running": …, "waiting": …}`。同じ値を `event = "tick"` で記録する。W13 は期限切れの受付（`uploads.state`）の処理を、K5-3 は (1) の取引に `enqueue_originals(conn, now)` と、応答の `"originals"`（作った数）を足す。
 4. 失敗したら 500 を返し、Cloud Scheduler の失敗として残す。Cloud Scheduler の設定（[手順書 §1](runbooks.md#1-検証環境を用意する)）：`*/10 * * * *`、時間切れ 120 秒、やり直し 1 回、ID トークンの宛先は Cloud Run の住所。
 5. 同時に 2 つ来ても、書き込みの取引が順番になるので、同じ仕事を 2 回渡さない。
 
-**試験** `tests/test_cloud_maintenance.py`：ヘッダーの 4 通り（前者だけ、後者だけ、両方で前者が違うアカウント、どちらもない）、知らないアカウント、壊れた値。JB-08 を時刻を進めて行う：18 件を渡して始め、台を消し、241 秒より後の最初の `tick` で、全部が `queued` に戻って渡し直される。`tick` を 2 つ同時に呼んでも、渡すのは 1 回ずつ。命令は `uv run pytest tests/test_cloud_maintenance.py`。
+**試験** `tests/test_cloud_maintenance.py`：ヘッダーの 4 通り（前者だけ、後者だけ、両方で前者が違うアカウント、どちらもない）、知らないアカウント、壊れた値。JB-08 を時刻を進めて行う：18 件を渡して始め、台を消し、241 秒より後の最初の `tick` で、全部が `queued` に戻って渡し直される。`tick` を 2 つ同時に呼んでも、渡すのは 1 回ずつ。`ttl` で 30 日を過ぎた解析は、行とファイルが消える。29 日のもの、使うたびに延びたもの、`manual` のものは消えない。命令は `uv run pytest tests/test_cloud_maintenance.py`。
 
 **完了の条件** 台をすべて止めても、15 分以内に解析が戻る（検証環境でも 1 回確かめる）。
 
@@ -387,9 +387,9 @@
 1. `Settings` に `runtime`（`local` / `cloud`）、`environment`、`code_revision` を足す。`code_revision` は、いまもある `CYTELLECT_CODE_REVISION`（40 桁の Git のコミット。`compose.yaml`、`worker/provenance.py:29`）を読む。コンテナを作る時に入れる。
 2. `cloud` の必須。足りなければ `ValueError("cloud_setting_missing: <変数の名前>")`、形が違えば `cloud_setting_invalid: <変数の名前>`。値と元の例外は出さない（`raise … from None`）。`cytellect serve` はこれを 1 行で出し、終了コード 2 で終わる。
    - 名前は `config.py` の `CLOUD_REQUIRED` に並べ、設定を足す作業が、そこに 1 行ずつ足す。この作業では `CYTELLECT_ENVIRONMENT`、`CYTELLECT_APP_ORIGIN`（`https://` で始まる）、`CYTELLECT_DATABASE_URL`、`CYTELLECT_DATA_DIR`、`CYTELLECT_WORKSPACE_RETENTION_MODE`、`CYTELLECT_CODE_REVISION`。
-   - `CYTELLECT_UPLOAD_ALLOWLIST` も必須。一覧を使わない時は `none` と書く。`none` は `production` だけで使え、入れるのは、研究データを置いてよいと決まった後（手順 3-4）にする。書き忘れと、外す判断を区別するため。
+   - 受け付ける画像を環境で変える設定は作らない（[契約 §1.1](contracts.md#11-検証環境と本番の違い)）。`CYTELLECT_ENVIRONMENT` を読む場所の一覧を試験で固定する。
    - `CYTELLECT_DATABASE_URL` は `sslmode` を含むこと。`production` は `sslmode=verify-full` と `sslrootcert=/etc/ssl/certs/ca-certificates.crt`。
-   - `CYTELLECT_DEMO` と `CYTELLECT_DESKTOP_OWNER` が真なら断る。`CYTELLECT_WORKSPACE_RETENTION_MODE` は `manual` だけ（`config.py:126` の「自分の PC だけ」の確認は `local` に残す）。
+   - `CYTELLECT_DEMO` と `CYTELLECT_DESKTOP_OWNER` が真なら断る。`CYTELLECT_WORKSPACE_RETENTION_MODE` は、`production` では `manual`、`staging` では `ttl` だけ（`config.py:126` の「自分の PC だけ」の確認は `local` に残す）。`staging` の `CYTELLECT_RETENTION_SECONDS` は `2592000`（30 日）でなければ断る。
 3. 起動の時に移行はしない（K2-2 の `Store.open`）。DB が止まっていても、API は起動する。`create_app` の最後で、`settings.runtime == "cloud"` の時だけ `from .cloud.app import install` を呼ぶ。`install(api, settings, store)` がすること。
    - 使わない窓口を外す：`POST /v1/invitations/redeem`、`DELETE /v1/session`、`POST /v1/workspaces/{wid}/synthetic`、`POST /v1/workspaces/{wid}/fields`。`api.router.routes` から `(method, path)` の一覧で除く。`/v1/app/update` と `/v1/desktop/session` は、いまの条件でもう登録されない。画像を本文で送る 3 つ（`/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome` の POST）は、W13 が入った時に一覧へ足す。
    - `GET /v1/ready` を足す（ログインなし、`include_in_schema=False`）。

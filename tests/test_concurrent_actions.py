@@ -306,6 +306,69 @@ def test_a_failed_analysis_is_retried_once(tmp_path):
     assert {row["id"] for row in store.rows(jobs, workspace_id=wid)} == {failed["job_id"], accepted(responses)["job_id"]}
 
 
+def failed_job(store, wid, rid, kind, payload, state="failed"):
+    jid = uid()
+    with store.transaction() as conn:
+        conn.execute(jobs.insert().values(id=jid, workspace_id=wid, revision_id=rid, kind=kind, state=state, payload=payload,
+                                          created=time.time(), attempts=2))
+    return jid
+
+
+@pytest.mark.parametrize("kind, payload", [("statistics", {"metric": "area_px"}), ("export", {"include_raw": True})])
+def test_other_failed_work_is_done_again_once(tmp_path, kind, payload):
+    """Not one of the 21 scenes: they found that every press made one more job of the same work."""
+    client, store, wid = started(tmp_path)
+    _, analysis = analysed(client, store, wid)
+    rid = analysis["revision_id"]
+    failed = failed_job(store, wid, rid, kind, payload)
+
+    def press(times, jid=failed):
+        responses = together(store, *(partial(tab(client).post, f"/v1/jobs/{jid}/retry") for _ in range(times)))
+        assert told(responses) == {(202, None): times}
+        return {response.json()["job_id"] for response in responses}
+
+    def end(jid, state):
+        with store.transaction() as conn:
+            conn.execute(update(jobs).where(jobs.c.id == jid).values(state=state))
+
+    first, = press(4)
+    assert first != failed and press(1) == {first} and len(store.rows(jobs, kind=kind)) == 2
+    end(first, "failed")
+    second, = press(2)  # what failed again is done again
+    assert second not in (first, failed)
+    for state in ("running", "succeeded"):
+        end(second, state)
+        assert press(2) == {second}
+    assert len(store.rows(jobs, kind=kind)) == 3
+    other, = press(1, failed_job(store, wid, rid, kind, {**payload, "include_raw": False}))  # other settings, other work
+    assert other not in (first, second)
+
+
+def test_an_export_that_would_hold_more_is_made(tmp_path):
+    """It gathers the statistics and the review there are when it runs: with one more, the package that is there is not it."""
+    client, store, wid = started(tmp_path)
+    _, analysis = analysed(client, store, wid)
+    rid = analysis["revision_id"]
+    failed = failed_job(store, wid, rid, "export", {"include_raw": False})
+
+    def press(end="succeeded"):
+        jid = client.post(f"/v1/jobs/{failed}/retry").json()["job_id"]
+        with store.transaction() as conn:
+            conn.execute(update(jobs).where(jobs.c.id == jid).values(state=end))
+        return jid
+
+    alone = press()
+    assert press() == alone
+    failed_job(store, wid, rid, "statistics", {}, state="succeeded")
+    with_statistics = press(end="queued")
+    assert with_statistics != alone
+    failed_job(store, wid, rid, "statistics", {}, state="succeeded")
+    assert press() == with_statistics  # it had not begun, and finds this one, too
+    with store.transaction() as conn:
+        conn.execute(update(revisions).where(revisions.c.id == rid).values(review_record={"confirmed_at": 1.0}))
+    assert press() not in (alone, with_statistics) and len(store.rows(jobs, kind="export")) == 4
+
+
 def test_a_run_requested_again_is_the_same_run(tmp_path):
     """Scene 17."""
     client, store, wid = started(tmp_path)

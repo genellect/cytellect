@@ -112,7 +112,7 @@ const RESULT_CACHE_LIMIT=1200;
 const emptyOutcome=():IntakeOutcome=>({registered:[],rejected:[],held:[],duplicates:[],skipped:[]});
 const hex=(digest:ArrayBuffer)=>Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
 /** A refusal of this item only: the next field can still be sent. Anything else stops the addition. */
-const itemRefusal=(error:unknown):error is ApiError=>error instanceof ApiError&&(error.status===422||error.status===413||error.code==="region_upload_id_conflict"||error.code==="unregistered_upload");
+const itemRefusal=(error:unknown):error is ApiError=>error instanceof ApiError&&(error.status===422||error.status===413||error.code==="region_upload_id_conflict");
 type Adapter = ReturnType<typeof createApiAdapter>;
 /** `selection`: the version of the workspace selection the run started from; a later change (an exclusion, another
  * adoption) makes the server refuse to adopt the run. Unknown for a run read back after a reload. */

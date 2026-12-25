@@ -19,6 +19,21 @@
 - 計算の道すじを変える変更（K8-1、K8-2、K8-3、K10、K13）は、`CYTELLECT_FAST_PATHS` で切り替える。値は `measurement`、`engine-start`、`corrections` のカンマ区切りで、読むのは `analysis/options.py` の `fast(name)` だけ。既定は空（いまの道すじ）で、クラウドの API と台は 3 つとも有効にする。`main` に合流した変更は PC 版へ自動で配布されるため、PC 版で有効にするのは、検証環境で基準と一致した後（P1-1）にする。前の道は、その次の公開で消す（P1-2）。
 - クラウドだけのコードは `api/cloud/` と `worker/cloud/` に置く。`local` の経路は、この 2 つを読み込まない（読み込みの試験で守る。PC 版の起動を遅くしない）。
 
+### 1.1 検証環境と本番の違い
+
+違うのは、次の表のものだけにする（2026-12-25、オーナーの判断。[計画 §4](plan.md#4-進め方の決まり)の 6）。受け付ける画像、画面、計算、枚数と大きさの上限、断り方、文は同じ。検証環境で通った動きが、そのまま本番の動きになる。
+
+| 違うもの | 検証環境 | 本番 | 理由 |
+|---|---|---|---|
+| 住所、鍵、置き場所 | 専用のもの | 専用のもの | 片方の誤りを、もう片方に及ぼさない |
+| 使う人 | オーナーの研究室、確認用の研究室 | 招いた研究室、確認用の研究室 | 新しい版を先に試す場所のため |
+| DB の会社 | 段階 1 は Supabase。段階 2 からは本番と同じ | PlanetScale | 段階 1 の費用。段階 2 で同じにして試し直す |
+| 解析、GPU、AI の月の枠 | 小さい（値は別紙） | 値は別紙 | 費用。枠に届いた時の動きは同じ |
+| 解析を残す期間 | 最後に使ってから 30 日。バックアップは取らない | 消すまで。毎晩バックアップを取る | 研究画像の写しを増やさない |
+| 新しい版を置く時 | 合流のたびに自動 | 検証環境を通った版だけ | 公開の手順（W20-2、W21） |
+
+`CYTELLECT_ENVIRONMENT` を読んでよいのは、必須の設定の確認、オブジェクトと票と身元の書類の宛先、管理の命令（`--yes-production`）、画面の「検証環境」の表示だけ。`tests/test_cloud_app.py` が、ほかの場所で読んでいないことを確かめる（K7）。
+
 ## 2. 設定（環境変数）
 
 `cloud` のときに必須の値がなければ、起動を失敗させる（コード `cloud_setting_missing` と変数の名前だけを出し、値は出さない）。値のうち、金額、住所、アカウント、プロジェクトの名前は公開しない（[計画 §3](plan.md#3-公開しない値)）。
@@ -44,9 +59,9 @@
 | `CYTELLECT_DISPATCH_MODE` | API | `push` | `push`（1 件ずつ渡す）、`pull`（台が取りに来る）、`off` |
 | `CYTELLECT_CPU_CONTAINERS` / `CYTELLECT_GPU_CONTAINERS` | API、台を置く時 | `9` / `4` | 同時に動かす台の上限。GPU が `0` なら、GPU を使う検出を受け付けない |
 | `CYTELLECT_BUDGET_USD` | API | — | 用途ごとの月の枠（JSON：`{"production": …}`）。値は別紙 |
-| `CYTELLECT_UPLOAD_ALLOWLIST` | API | — | 既存。受け付ける公開画像の一覧。どの環境でも必須。`none`（一覧を使わない）は `production` だけで使え、入れるのは、研究データを置いてよいと決まった後にする |
 | `CYTELLECT_LAB_LIMITS` | API | — | 段階 4 から。研究室ごとの枠の既定の値（JSON：`images_per_month`、`storage_bytes`、`concurrent_jobs`）。値は別紙 |
-| `CYTELLECT_WORKSPACE_RETENTION_MODE` | API | `ttl` | 既存。`cloud` では `manual`（消すまで残す）だけを受け付ける |
+| `CYTELLECT_WORKSPACE_RETENTION_MODE` | API | `ttl` | 既存。`production` では `manual`（消すまで残す）だけを受け付ける。`staging` では `ttl` だけ（§1.1） |
+| `CYTELLECT_RETENTION_SECONDS` | API | `86400` | 既存。`ttl` の時に、最後に使ってから消すまでの秒数。`staging` では `2592000`（30 日） |
 | `CYTELLECT_TRASH_DAYS` | API、夜間 | `14` | 消した解析を戻せる日数。14 より小さい値は断る |
 | `CYTELLECT_BACKUP_BUCKET` | 夜間 | — | バックアップの置き場所。API と台には渡さない |
 | `CYTELLECT_BACKUP_SKIP_LABS` | 夜間 | 空 | バックアップから外す研究室の番号（カンマ区切り）。確認用の研究室だけに使う |
@@ -317,7 +332,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 ### 7.3 身元の書類
 
 - ヘッダー `X-Cytellect-Identity`。JWS の短い形（`EdDSA`、Ed25519）。
-- 中身：`iss` = `cytellect-relay`、`aud` = `cytellect-api:<環境>`、`sub` = 利用者の番号、`lab` = 研究室の番号、`role` = `owner` / `admin` / `member`、`iat`、`exp`（`iat` + 300 秒）。利用を終えた研究室だけは、`access` = `read` を足す（W07-3）。段階 4 から、規約への同意 `terms`（真偽）を足す（W25-2）。どちらも、項目がなければ制限しない。名前とメールアドレスは入れない。
+- 中身：`iss` = `cytellect-relay`、`aud` = `cytellect-api:<環境>`、`sub` = 利用者の番号、`lab` = 研究室の番号、`role` = `owner` / `admin` / `member`、`iat`、`exp`（`iat` + 300 秒）。利用を終えた研究室だけは、`access` = `read` を足す（W07-3）。項目がなければ制限しない。名前とメールアドレスは入れない。
 - API（`api/cloud/identity.py`）は、`alg` が `EdDSA` であること、`kid` が `CYTELLECT_IDENTITY_KEYS` にあること、署名、`iss`、`aud`、期限（ずれは 30 秒まで）を確かめる。1 つでも違えば 401 `session_required`。署名は既存の依存 `cryptography` で確かめる。
 - 鍵の交換：新しい公開鍵を `CYTELLECT_IDENTITY_KEYS` に足す → 中継サービスの署名を新しい鍵に替える → 10 分後に古い公開鍵を消す。
 
@@ -405,7 +420,6 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `lab_limit_reached` | 429 | 今月の枠を使い切りました。再開日：{日付}（日付は `GET /v1/usage` の `resets`） |
 | `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |
 | `lab_closing` | 403 | この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。（W07-3） |
-| `terms_required` | 403 | 利用規約への同意が必要です。（段階 4 から。W25-2） |
 
 ログインの失敗（`account_*`）と、メンバー、招待、Google のログインの失敗は、W09-1、W11、W29 に書いた。
 
