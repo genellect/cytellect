@@ -166,9 +166,10 @@ def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] 
 
 - `local` の `draft`：`workspaces/<解析>/<kind>/<番号>` を作り、最初からそこに書く。`keep()` を呼ばずに抜けたら、フォルダーごと消す。別の場所に書いてから名前を替える方法は使わない（Windows では、開いているファイルがあると失敗する）。
   - `CommitUnanswered` で抜けた時だけは、`keep()` を呼ばなくても残す（[契約 §3.1](contracts.md#31-つなぎ方)）。登録する側は、この例外をほかの失敗に替えずに通すだけでよい。
-  - 消すフォルダーがもうない時（送っている間に、解析が消された時）は、失敗にしない。登録の答えは、そのまま 404 `workspace_not_found` になる。
+    依頼が打ち切られるなど、後の失敗がこの例外に代わった時も残す（`__context__` をたどる）。
+  - 抜ける時にフォルダーがもうなければ（送っている間に、解析が消された時）、何が失敗していても、答えは 404 `workspace_not_found`。
 - 登録の順番は、(1) `draft` に書く、(2) 中身を確かめる、(3) `publish()`、(4) 取引で行を足す、(5) `keep()`。同じ画像の送り直しで既存の行を返す時は、`publish()` も `keep()` も呼ばない。取引の中の 2 回目の確認で見つかった時だけは、`publish()` の後なので、`keep()` を呼ばずに抜ける。行に入れる `storage` は、`publish()` の返した値（`local` では空）。列は K5-1 が足すので、それまでは使わない。
-- 1 つの取引で 2 つ以上の行を足す時は、`contextlib.ExitStack` で `draft` を並べて開く（作り物の画像の 6 枚）。取引が後になる時は、`pop_all()` で開いたまま持っておける。
+- 1 つの取引で 2 つ以上の行を足す時は、`contextlib.ExitStack` で `draft` を並べて開く（作り物の画像の 6 枚）。取引が後になる時は、`pop_all()` で開いたまま持っておける。その時は、`with held:` の中で取引を行う。`held.close()` では、取引の失敗が `draft` に伝わらず、`CommitUnanswered` でも消えてしまう。
 - `publish_run` は、`local` では `store.relative_path(output)` を返すだけ。
 - `delete_workspace` は、`workspaces/<解析>`、`runs/<試行>`、旧形式の場所（`artifacts` か `results` の下にある `result_dir` だけ）を消し、消したフォルダーの数を返す。ないものは飛ばす。`purge_workspace` は、1 つ目の取引で読んだ番号を渡し、2 つの取引の間でこれを呼ぶ。`cloud` の側は K5-2、呼ぶ所は K16-1。
   - 番号が、空か、1 つのフォルダーの名前でない時は `ValueError("invalid_storage_path")`（`draft` も同じ）。空の番号で、全部の解析を消さないため。
