@@ -48,7 +48,7 @@ class Import:
         self.events, self.count = [], len(files)
         self.known = more.pop("known", None) or KnownColours()
         Reading("import-1", files, self.folder / "out", self.folder / "scratch", lambda event: self.events.append(json.loads(json.dumps(event))),
-                ImportPlan.model_validate(plan or {}), known=self.known, within=root, strict=True, **more).run()
+                ImportPlan.model_validate(plan or {}), known=self.known, within=root, **{"strict": True, **more}).run()
         self.fields = {event["field"]["name"]: event["field"] for event in self.events if "field" in event}
         self.aside = [one for event in self.events for one in event.get("aside", ())]
         self.without = {one["path"]: one["why"] for event in self.events for one in event.get("without", ())}
@@ -313,6 +313,21 @@ def test_a_zip_is_read_like_a_folder(root):
     broken = (root / "images.zip").read_bytes()
     (root / "images.zip").write_bytes(broken[:len(broken) // 2])
     assert Import(root).without["images.zip"] == "cut_off"
+
+
+def test_a_picture_that_became_no_field_leaves_nothing_behind(root, monkeypatch):
+    """Neither the names of its colours, nor itself as that of which another file would be a copy."""
+    content = io.BytesIO()
+    tifffile.imwrite(content, numbers(2, 12, 12), imagej=True, metadata={"axes": "CYX", "Labels": ["DAPI", "GFP"]})
+    for name in ("a.tif", "b.tif"):
+        (root / name).write_bytes(content.getvalue())
+    write_colours(root, ["c.tif"])
+    whole = Reading._image_info
+    monkeypatch.setattr(Reading, "_image_info", lambda self, draft, *more: whole(self, draft, *more) if draft.name == "c" else 1 / 0)
+    read = Import(root, strict=False)
+    assert read.without == {"a.tif": "failed", "b.tif": "failed"} and not read.aside
+    assert [channel.channel_id for channel in read.info("c").channels] == ["c1"] and [path.name for path in (read.folder / "out").iterdir()] == [
+        read.fields["c"]["folder"]]
 
 
 def test_long_work_on_a_file_shows_that_it_goes_on(root, monkeypatch):

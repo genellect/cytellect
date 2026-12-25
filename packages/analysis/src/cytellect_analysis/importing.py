@@ -362,12 +362,19 @@ class Reading:
         if not self.room(12 * pixels):  # twice the values, at four bytes or more, and the outlines
             raise OSError(errno.ENOSPC, "no_room")
         folder.mkdir(parents=True)
-        written = self._colours(draft, taken, folder, mode == "projection")
-        if not written.colours:
-            shutil.rmtree(folder)
+        info, before = None, self.known.copy()
+        try:
+            written = self._colours(draft, taken, folder, mode == "projection")
+            if written.colours:
+                info = self._image_info(draft, written, folder, view, moment, mode, heights, exported, bright)
+        finally:
+            if info is None:  # what is no field names no colours, and nothing is a copy of it
+                self.known.said, self.known.orders = before.said, before.orders
+                self.copies = {mark: field_ for mark, field_ in self.copies.items() if field_[0] != draft.key}
+                shutil.rmtree(folder)
+        if info is None:
             report["without"].append({"why": "cut_off" if draft.opened.cut else "damaged", "path": f"{first.path} / {place}" if place else first.path})
             return
-        info = self._image_info(draft, written, folder, view, moment, mode, heights, exported, bright)
         self._made(one, Made(draft.name, {stem(file.name) for file in one.files}, tuple(info["shape"]), picture.pixel_size_um,
                              view.sizes["C"], view.sizes["Z"], bool(STITCHED.search(name_of(one)))))
         report["fields"].append(draft.key)
