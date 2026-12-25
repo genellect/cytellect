@@ -43,6 +43,7 @@ ADDRESS = "postgresql+psycopg://service:a-password@db.invalid/cytellect"
 VERIFIED = ADDRESS + "?sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt"
 RETENTION = {"staging": "ttl", "production": "manual"}
 NUMBER = "10000000-0000-4000-8000-000000000001"
+TICKETS = "A" * 43  # The base64url of 32 bytes.
 
 
 def configured(environment, folder):
@@ -53,7 +54,8 @@ def configured(environment, folder):
             "CYTELLECT_DATA_DIR": str(folder / "data"), "CYTELLECT_WORKSPACE_RETENTION_MODE": RETENTION[environment],
             "CYTELLECT_OBJECT_ENDPOINT": "https://storage.example", "CYTELLECT_OBJECT_BUCKET": "bucket-1",
             "CYTELLECT_OBJECT_ACCESS_KEY_ID": "an-id", "CYTELLECT_OBJECT_SECRET_ACCESS_KEY": "a-password",
-            "CYTELLECT_CODE_REVISION": COMMIT, **({"CYTELLECT_RETENTION_SECONDS": "2592000"} if environment == "staging" else {})}
+            "CYTELLECT_CODE_REVISION": COMMIT, "CYTELLECT_TICKET_KEY": TICKETS,
+            **({"CYTELLECT_RETENTION_SECONDS": "2592000"} if environment == "staging" else {})}
 
 
 def without_ours():
@@ -145,7 +147,13 @@ def test_the_service_starts_with_all_its_settings(run, tmp_path, monkeypatch, en
     monkeypatch.setenv("CYTELLECT_OBJECT_REGION", "apac")
     monkeypatch.setenv("CYTELLECT_FILE_CACHE_BYTES", "1000")
     assert (Settings.from_env().object_region, Settings.from_env().file_cache_bytes) == ("apac", 1000)
-    assert not {"an-id", "a-password"} & set(re.findall(r"[a-z-]+", repr(settings)))
+    assert (settings.dispatch_mode, settings.cpu_containers, settings.gpu_containers, settings.ticket_key) == ("push", 9, 4, TICKETS)
+    for mode, cpu, gpu in (("pull", "27", "0"), ("off", "1", "12"), ("push", "999", "")):
+        for name, value in (("DISPATCH_MODE", mode), ("CPU_CONTAINERS", cpu), ("GPU_CONTAINERS", gpu)):
+            monkeypatch.setenv(f"CYTELLECT_{name}", value)
+        chosen = Settings.from_env()
+        assert (chosen.dispatch_mode, chosen.cpu_containers, chosen.gpu_containers) == (mode, int(cpu), int(gpu or 4))
+    assert not {"an-id", "a-password"} & set(re.findall(r"[a-z-]+", repr(settings))) and TICKETS not in repr(settings)
     assert settings.retention_policy == {"staging": {"retention_mode": "ttl", "retention_hours": 720},
                                          "production": {"retention_mode": "manual", "retention_hours": None}}[environment]
 
@@ -190,6 +198,10 @@ def test_a_missing_setting_stops_the_start_and_only_its_name_is_shown(run, tmp_p
     ("staging", "CYTELLECT_WORKSPACE_RETENTION_MODE", "manual"),
     ("staging", "CYTELLECT_RETENTION_SECONDS", "86400"),
     *(("production", "CYTELLECT_CODE_REVISION", value) for value in ("main", COMMIT[:-1], COMMIT + "0", COMMIT.upper())),
+    *(("production", "CYTELLECT_TICKET_KEY", value) for value in ("a-secret", TICKETS[:-1], TICKETS + "A", TICKETS[:-1] + "+")),
+    *(("staging", "CYTELLECT_DISPATCH_MODE", value) for value in ("on", "Push", "push ")),
+    *(("staging", "CYTELLECT_CPU_CONTAINERS", value) for value in ("0", "-1", "9.5", "09", "nine", "1000")),
+    *(("staging", "CYTELLECT_GPU_CONTAINERS", value) for value in ("-1", "4 ", "many")),
     *(("production", name, value) for name in ("CYTELLECT_DEMO", "CYTELLECT_DESKTOP_OWNER") for value in ("true", "True")),
 ])
 def test_a_setting_of_another_form_stops_the_start_and_its_value_is_not_shown(
