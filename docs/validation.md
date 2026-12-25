@@ -152,9 +152,15 @@ automatic background. 2026-12-25.
   5,761 nuclei. The whole field was not timed again.
 
 **Images of 8 and 16 bits are measured and exported as before.** For nine registered fields (three of 8 bits, six of 16) the worker
-made 117 analyses from the saved nuclei, with the code before this change and with that of e75088ad8: the four measurement
+made 117 analyses from the saved nuclei, with the code before this change and with that of f3f88fa90: the four measurement
 protocols, an edit, four nucleolar detectors and the nucleoplasm of each, and the export and replay of all. All 2,205 files were
 the same byte for byte, previews and outlines included (of the ROI archives, which hold the time of writing, every entry).
+
+Nuclei were also detected again with Fiji in 45 fields of the [baseline](#baseline-of-a-release) (`bbbc013`, `bbbc039`,
+`nuclear-scale`, `actd`, `plk1`) under nuclear-size/1.3.0. Against a recording of 1.2.0 of the same day and machine, all 81 outline
+images and every measured value were the same, but for the areas of `bbbc039` in µm², which that recording does not have (their
+pixel size is read from the files since). Against the published baseline (1.1.0), 79 of 81 were; the other two are the fields
+that 1.2.0 had changed. Not recorded: `cisplatin`, `oxaliplatin`, `large`.
 
 Small nuclei in enlarged copies: [size of the nuclei to detect](public-nuclear-size-validation.md#130小さな核と1-回の検出に入らない視野)
 (Japanese). Not checked with the model itself: Cellpose in tiles. The runner's own normalization was checked to use the levels
