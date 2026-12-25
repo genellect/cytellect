@@ -38,7 +38,7 @@ def _source_file(find, *parts: str) -> Path:
         return find(*parts)
     except StoredLinkError:
         raise ValueError("partition_source_link_forbidden") from None
-    except OSError:
+    except FileNotFoundError:
         raise ValueError("partition_source_file_missing") from None
     except ValueError:
         raise ValueError("partition_source_path_invalid") from None

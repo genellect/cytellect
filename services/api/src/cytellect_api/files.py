@@ -42,10 +42,9 @@ class LocalFiles:
     def __init__(self, store: Store):
         self._store = store
 
-    def get(self, *parts: str) -> Path:
-        """The saved file: the place the database recorded and the names below it. FileNotFoundError when there is no file
-        (StoredLinkError for a link), ValueError for a name that could leave the data folder. Any other OSError says
-        nothing about the file: the drive cannot be asked now."""
+    def _path(self, *parts: str) -> Path:
+        """Where the file would be. StoredLinkError for a link on the way, ValueError for a name that could leave the data
+        folder."""
         names = [Path(part) for part in parts]
         if not parts or not all(parts) or any(name.anchor or ".." in name.parts for name in names):
             raise ValueError("invalid_storage_path")
@@ -54,7 +53,13 @@ class LocalFiles:
             if place.is_symlink() or place.is_junction():
                 raise StoredLinkError("stored_link")
             place = place.parent
-        path = self._store.safe_path(*parts)
+        return self._store.safe_path(*parts)
+
+    def get(self, *parts: str) -> Path:
+        """The saved file: the place the database recorded and the names below it. FileNotFoundError when there is no file
+        (StoredLinkError for a link), ValueError for a name that could leave the data folder. Any other OSError says
+        nothing about the file: the drive cannot be asked now."""
+        path = self._path(*parts)
         try:
             # Not Path.is_file: since Python 3.14 it is False for a drive that does not answer, too.
             regular = S_ISREG(path.stat().st_mode)
@@ -65,12 +70,12 @@ class LocalFiles:
         return path
 
     def has(self, *parts: str) -> bool:
-        """Whether get() returns a file now: not for a link, a folder or a drive that does not answer."""
+        """Whether the file is there: not for a link or a folder. A drive that does not answer gives what Path.is_file
+        gives, an error, or no since Python 3.14."""
         try:
-            self.get(*parts)
-        except OSError:
+            return self._path(*parts).is_file()
+        except StoredLinkError:
             return False
-        return True
 
     def record(self, *parts: str) -> dict[str, int | str]:
         """The size and hash of a saved file, as records of files hold them."""

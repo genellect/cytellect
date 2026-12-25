@@ -126,7 +126,19 @@ def test_a_file_on_a_drive_that_does_not_answer_is_not_called_missing(store, mon
     with pytest.raises(OSError, match="not now") as failed:
         store.files.get("runs/a/output", "result.json")
     assert failed.value.errno == error
+
+
+def test_has_answers_as_path_is_file_does(store, monkeypatch):
+    """Endpoints that only ask keep their answers, those for a drive that does not answer included."""
+    monkeypatch.setattr(Path, "is_file", lambda path: False)
     assert not store.files.has("runs/a/output", "result.json")
+
+    def not_now(path):
+        raise PermissionError("not now")
+
+    monkeypatch.setattr(Path, "is_file", not_now)
+    with pytest.raises(PermissionError, match="not now"):
+        store.files.has("runs/a/output", "result.json")
 
 
 def test_record_is_the_size_and_hash(store):
