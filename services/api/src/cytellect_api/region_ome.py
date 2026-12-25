@@ -15,7 +15,6 @@ from sqlalchemy import func, select, update
 
 from .acquisition import file_calibration, ome_record, register_acquisition_routes
 from .db import fields, uid, workspaces
-from .public_uploads import require_registered
 from .region_inputs import GENERIC_OME_CODE, RegionReadError
 
 
@@ -166,7 +165,6 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                         raise HTTPException(413, "field_upload_limit")
                     stream.write(chunk)
             digest = sha256(path)
-            require_registered(settings.upload_allowlist, digest)
             inputs = {"ome": {"sha256": digest, "bytes": total}}
             # A name is part of the accepted upload; unnamed uploads keep their historical fingerprint.
             identity = inputs if display_name is None else {"display_name": display_name, "inputs": inputs}

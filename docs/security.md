@@ -69,7 +69,7 @@ Use `uv run cytellect invite --hours 24` (or `docker compose exec api cytellect 
 
 ## Shared development environments
 
-A development environment that other people can reach sets `CYTELLECT_UPLOAD_ALLOWLIST=fixtures/public/uploads.json`. The API then hashes every uploaded or inspected image or table after streaming it to the private volume and, unless its SHA-256 is in that list of registered public files, deletes it and answers `403 unregistered_upload`. This makes "registered public images only" a technical boundary rather than a convention. An empty or malformed list is a startup error, never "allow all". Installations leave the variable unset. The CI `browser-e2e` job checks that the prepared public inputs are still byte-identical to the list (`scripts/check_public_uploads.py`).
+No setting limits uploads to a list of files (owner's decision, 2026-12-25). An environment that others can reach accepts every image that the product supports, as every installation does, and is protected by sign-in, short-lived invitations and the separation of owners. What must not enter development is a rule for people and tools, not a refusal in the product: private research data stays out of the repository, CI, logs and development AI ([Team development, section 6](team-development.md#6-research-data)).
 
 ## Windows local mode
 
