@@ -13,7 +13,7 @@ import {createComparisonAdapter,descriptiveSupported,MISSING_POLICY,type CohortS
 import type {ApiAdapter,SavedResult,WorkspaceSelection} from "@/lib/workspace/api-adapter";
 import {comparisonPollDelay} from "@/lib/workspace/api-adapter";
 import type {ReviewTarget} from "@/lib/workspace/review-preview";
-import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity} from "@/lib/workspace/metric-catalog";
+import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity,withReading} from "@/lib/workspace/metric-catalog";
 import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
 import {requestedMetric,type RequestedMetric} from "@/lib/workspace/requested-metric";
 import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,saturatedGroups,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
@@ -90,6 +90,9 @@ export interface ConnectedResultsProps {
   onStatistics?:()=>void;
   /** The recorded stain name of a channel (「5-EU」), for the name of a measure. */
   stainName?:(channelId:string)=>string;
+  /** What of the reading of images changes their brightness (「Z 14 枚の合計」), for the name of a measure of it: of these
+   * images, or of all that are analysed. Null also for images that are not there any more. */
+  reading?:(fieldIds?:readonly string[])=>string|null;
   /** What the nucleoli of the next measurement are detected from (「Hoechst の暗い部分」), said before they are measured. */
   nucleolarBasis?:string;
   /** In the demo, the statistics its tour recorded for the scene; null elsewhere (every choice can be calculated). */
@@ -167,7 +170,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
+function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -649,7 +652,10 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const answers=(entry:Saved)=>entry.historical?sameMethod(entry.operation,entry.result.spec,chosenMethod,testWithheld(entry.result)):(entry.identity===identity&&entry.requestIdentity===requestIdentity&&!(design.inference===false&&tested(entry))&&!described(entry));
   const available=savedFor(history.filter(answers),condition,currentInputs,contrasts);
   const stainOf=(id:string|null)=>id?stainName(id):null;
-  const choiceLabel=measureLabel(metric,regionSet,stainOf(condition.channel));
+  /** The name of a measure; one of brightness also says how the images were read. */
+  const named=(name:string,id:string,fieldIds?:readonly string[])=>metricUsesChannel(id)?withReading(name,reading?.(fieldIds)):name;
+  const choiceLabel=named(measureLabel(metric,regionSet,stainOf(condition.channel)),metric);
+  const savedLabel=(result:ResultPayload,id:string,name=resultMetricLabel(result,id,stainName))=>named(name,id,resultSources(result).map(source=>source.field_id));
   // In the demo, only what the tour recorded can be shown; elsewhere anything can be calculated.
   // The saved figures グラフ offers are the ones the side panel can show (SR-04): a design of two or more groups has no
   // distribution (decision 15), and a figure of another nucleus filter is chosen with that filter.
@@ -754,7 +760,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
           :"計算には層の選択が必要です。選んだ層の 2 群を比較し、層の統合・層間の比較はしません。"}{strata.length>1?` 宣言した層：${strata.length}。層ごとに検定し、層の数に対する多重性の補正はしません。`:""}</p>
         {!!unstratified&&<p role="alert">層が決まっていない視野：{unstratified} 件。計算には、「実験」での層の割り当てか、理由を付けた除外が必要です。</p>}
       </div>}
-      <p className={styles.current}>{mode==="figure"&&saved?(saved.historical?resultMetricLabel(saved.result,shownMetric,stainName):measureLabel(shownMetric,shownTarget,stainOf(shownChannel))):choiceLabel}{roleMark(shownRole)}</p>
+      <p className={styles.current}>{mode==="figure"&&saved?savedLabel(saved.result,shownMetric,saved.historical?undefined:measureLabel(shownMetric,shownTarget,stainOf(shownChannel))):choiceLabel}{roleMark(shownRole)}</p>
       {positivityMissing&&<p role="status">陽性核数・陽性率には核の分類が必要です。「画像」で色分けを「陽性・陰性」にし、染色を選んで分類してください。</p>}
       {channelGate&&<div><p>{currentGate?`${channelGateName(currentGate.result)}の分類記録：確認済み。` :"集計対象・実験情報の変更後は、分類記録の確認が必要です。"}</p>
         <button type="button" disabled={disabled||!!busy||!sources.length||!!missing||!ledgerReady} onClick={()=>void classifyForResults()}>現在の実験情報で再分類</button>
@@ -847,7 +853,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {mode==="statistics"?<div className={styles.resultGrid} data-figure-first={!demo||undefined} data-wide={saved.plot.width_inches>2*saved.plot.height_inches||undefined} data-columns={(!!saved.result.estimates||saved.operation==="distribution"&&!!experiment)&&svgFiles.length>0?2:1}>
           <div>
             {recorded.length>1&&savedChips}
-            {mode==="statistics"&&saved.result.estimates&&<ResultSummaryCard estimates={saved.result.estimates} comparison={(saved.result.comparisons?.[0]??{}) as SavedComparison} metricLabel={resultMetricLabel(saved.result,saved.result.estimates.metric,stainName)} unit={unitLabel(saved.result.unit)} warnings={saved.result.warnings||[]} onEditExperiment={onEditExperiment} untested={untestedReason(saved)} acquisition={acquisitionText(saved)}
+            {mode==="statistics"&&saved.result.estimates&&<ResultSummaryCard estimates={saved.result.estimates} comparison={(saved.result.comparisons?.[0]??{}) as SavedComparison} metricLabel={savedLabel(saved.result,saved.result.estimates.metric)} unit={unitLabel(saved.result.unit)} warnings={saved.result.warnings||[]} onEditExperiment={onEditExperiment} untested={untestedReason(saved)} acquisition={acquisitionText(saved)}
           reported={showcaseDataset?.reported??null} missingImages={shownMissingImages}
           counts={breakdown(Array.isArray(saved.result.counts)?saved.result.counts as CountRow[]:[],saved.result.source_field_ledger??[],saved.result.spec?.selection?.source==="field-summary"?null:saved.target==="nuclei"||saved.target==="nucleoplasm"?"核":saved.target==="nucleoli"?"核小体":"領域",
             saved.result.compartment_missing?{rows:saved.result.compartment_missing.rows,perNucleus:saved.result.spec?.selection?.source==="compartment-summary"}:null)}
@@ -855,8 +861,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
             {saved.result.estimates&&backgroundNote}
             {/* The discussion is a separate, AI-made (or demo example) frame under the computed result (AC-01). */}
             {/* The discussion belongs to the shown result, also a saved one (AC-06, AC-08). */}{mode==="statistics"&&saved.result.estimates&&<DiscussionPanel key={saved.job} adapter={adapter} job={saved.job} demo={demo} workspace={workspace} goal={goal}
-              summary={shownSummary(saved.result.estimates,(saved.result.comparisons?.[0]??{}) as SavedComparison,resultMetricLabel(saved.result,saved.result.estimates.metric,stainName),unitLabel(saved.result.unit),saved.result.warnings||[],saved.result.compartment_missing??null,untestedReason(saved))}/>}
-            {mode==="statistics"&&saved.operation==="distribution"&&experiment&&<RunMedians onEditExperiment={demo?onEditExperiment:undefined} asked={demo} design={experiment} fraction={savedFraction} summary={saved.result.field_summary??[]} metricLabel={resultMetricLabel(saved.result,saved.result.metric||"",stainName)} unit={unitLabel(saved.result.unit)} reported={showcaseDataset?.reported??null} missing={saved.result.compartment_missing??null}/>}
+              summary={shownSummary(saved.result.estimates,(saved.result.comparisons?.[0]??{}) as SavedComparison,savedLabel(saved.result,saved.result.estimates.metric),unitLabel(saved.result.unit),saved.result.warnings||[],saved.result.compartment_missing??null,untestedReason(saved))}/>}
+            {mode==="statistics"&&saved.operation==="distribution"&&experiment&&<RunMedians onEditExperiment={demo?onEditExperiment:undefined} asked={demo} design={experiment} fraction={savedFraction} summary={saved.result.field_summary??[]} metricLabel={savedLabel(saved.result,saved.result.metric||"")} unit={unitLabel(saved.result.unit)} reported={showcaseDataset?.reported??null} missing={saved.result.compartment_missing??null}/>}
             {!saved.result.estimates&&<AcquisitionFacts value={acquisitionText(saved)}/>}
             {!saved.result.estimates&&backgroundNote}
             {/* Without a summary card the denominators still stand beside the result (Q-05). */}

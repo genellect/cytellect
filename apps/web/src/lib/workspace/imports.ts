@@ -26,6 +26,8 @@ export interface ImportsState {
   views: readonly ImportView[];
   /** The images that came since the workspace was opened. */
   arrived: readonly string[];
+  /** The files of the images that are still to come, as far as their names tell: one list for each. */
+  promised: ReadonlyArray<readonly string[]>;
   /** Files that the browser could not read from the disk: moved, renamed, or kept in the cloud only. */
   unreadable: readonly string[];
   /** The code of what stopped the sending: ``api_unreachable``, ``disk_full``… */
@@ -33,7 +35,7 @@ export interface ImportsState {
 }
 export interface ImportsOptions {
   /** The workspace of the images, made when there is none yet. */
-  workspace: () => Promise<string>;
+  workspace: (title?: string) => Promise<string>;
   /** The images of the workspace are others now: new ones came, or took the place of the ones before. */
   onFields: () => void;
   /** Which files are one field, read from their names. */
@@ -43,11 +45,22 @@ export interface ImportsOptions {
 }
 export type Imports = ReturnType<typeof createImports>;
 
-/** Imports whose files did not all arrive: the page was closed, or the connection ended. */
-export const unfinished = (views: readonly ImportView[]) => views.filter(({state}) => state === "receiving");
 /** What is under way, in one line; empty when nothing is. */
 export const underWay = ({under}: Pick<ImportsState, "under">) => !under ? "" : `${under.phase === "sending" ? "ファイルを取り込み中" : "画像を読み取り中"}：${under.done} / ${under.of}`;
 
+/** The folder that was chosen: a new analysis is called like it. */
+export const folderOf = (paths: readonly string[]): string | undefined => {
+  const first = new Set(paths.map(path => path.includes("/") ? path.split("/")[0].trim().slice(0, 100) : ""));
+  return first.size === 1 ? [...first][0] || undefined : undefined;
+};
+
+/** What images are usually called. It only foretells what is still to come: no file is judged by it. */
+const IMAGE = /\.(?:tiff?|czi|nd2|lif|lsm|oib|oif|oir|vsi|stk|ims|zvi|dv|mrxs|ndpi|svs|qptiff|scn|png|jpe?g|bmp|gif)$/i;
+/** The images that the names promise: those of the plan, and every other file that is called like one. */
+function imagesOf(paths: readonly string[], {fields = []}: ImportPlan): string[][] {
+  const named = new Set(fields.flatMap(({files, overlays}) => [...files.map(({path}) => path), ...overlays ?? []]));
+  return [...fields.map(({files}) => files.map(({path}) => path)), ...paths.filter(path => !named.has(path) && IMAGE.test(path)).map(path => [path])];
+}
 const AT_ONCE = 4, TRIES = 5;
 const ended = (view: ImportView) => view.state === "done" || view.state === "failed" || view.state === "cancelled";
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -55,7 +68,9 @@ const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 const same = (a: Announced | FileView, b: Announced) => a.path === b.path && a.bytes === b.bytes && a.modified === b.modified;
 
 export function createImports({workspace, onFields, plan = () => ({fields: []}), send = request, wait = pause}: ImportsOptions) {
-  let state: ImportsState = {under: null, views: [], arrived: [], unreadable: [], error: ""}, opened: string | null = null, stop = new AbortController();
+  let state: ImportsState = {under: null, views: [], arrived: [], promised: [], unreadable: [], error: ""}, opened: string | null = null, stop = new AbortController();
+  /** The images that the names of the chosen files promise, by import. */
+  const expected = new Map<string, readonly string[][]>();
   /** The imports that send or are read now, with how far they are. */
   const running = new Map<string, UnderWay>(), listeners = new Set<() => void>(), chosen = new Map<string, File[]>();
   const publish = (next: Partial<ImportsState>) => {state = {...state, ...next};for (const listener of listeners) listener();};
@@ -63,7 +78,12 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     const all = [...running.values()], sending = all.filter(({phase}) => phase === "sending"), own = sending.length ? sending : all;
     return own.length ? {phase: own[0].phase, done: own.reduce((sum, {done}) => sum + done, 0), of: own.reduce((sum, {of}) => sum + of, 0), now: own.find(({now}) => now)?.now ?? null} : null;
   };
-  const step = (id: string, next: UnderWay | null) => {if (next) running.set(id, next);else running.delete(id);publish({under: under()});};
+  const promised = () => [...expected].flatMap(([id, images]) => {
+    if (!running.has(id)) return [];
+    const there = new Set(state.views.find(view => view.id === id)?.fields.map(({path}) => path));
+    return images.filter(paths => !paths.some(path => there.has(path)));
+  });
+  const step = (id: string, next: UnderWay | null) => {if (next) running.set(id, next);else running.delete(id);publish({under: under(), promised: promised()});};
   /** An import as the service has it now; the screen is told when its images are others than before. */
   const keep = (view: ImportView) => {
     const before = state.views.find(({id}) => id === view.id)?.fields ?? [], had = new Set(before.map(({field_id}) => field_id)), has = new Set(view.fields.map(({field_id}) => field_id));
@@ -128,10 +148,9 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       view = next;keep(view);
     }
   }
-  /** One import from its files to its images, whose ids it gives. Whatever ends it leaves what arrived, and it goes on
-   * from there. */
-  async function run(own: string, view: ImportView, files: ReadonlyArray<{at: FileView; file: File}>): Promise<string[]> {
-    const {signal} = stop, {id} = view, before = new Set(view.fields.map(({field_id}) => field_id));
+  /** One import from its files to its images. Whatever ends it leaves what arrived, and it goes on from there. */
+  async function run(own: string, view: ImportView, files: ReadonlyArray<{at: FileView; file: File}>) {
+    const {signal} = stop, {id} = view;
     keep(view);
     try {
       if (files.length) await sendAll(own, view, files, signal);
@@ -139,7 +158,6 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     } catch (error) {
       if (!signal.aborted) publish({error: error instanceof ApiError ? error.code : "import_failed"});
     } finally {step(id, null);}
-    return (state.views.find(one => one.id === id)?.fields ?? []).map(({field_id}) => field_id).filter(one => !before.has(one));
   }
   const announce = (files: readonly File[]) => files.map((file): Announced => ({path: intakePath(file), bytes: file.size, modified: file.lastModified}));
 
@@ -154,7 +172,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       stop.abort();stop = new AbortController();
       const {signal} = stop;
       opened = id;running.clear();chosen.clear();
-      publish({under: null, views: [], arrived: [], unreadable: [], error: ""});
+      publish({under: null, views: [], arrived: [], promised: [], unreadable: [], error: ""});
       if (!id) return;
       let views: ImportView[];
       try {views = await send<ImportView[]>(base(id), {signal});} catch {return;}
@@ -162,14 +180,14 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       publish({views});
       await Promise.all(views.filter(view => view.state === "queued" || view.state === "reading").map(view => follow(id, view, signal).catch(() => {}).finally(() => step(view.id, null))));
     },
-    /** Sends the files and has their pictures taken out; gives the ids of the images when all are there. Files that an
-     * import still waits for go on where they stopped. */
-    async add(list: ArrayLike<File>): Promise<string[]> {
+    /** Sends the files and has their pictures taken out. Files that an import still waits for go on where they stopped.
+     * ``named``: told the import that they are in, before the first image comes. */
+    async add(list: ArrayLike<File>, named?: (id: string) => void) {
       const files = Array.from(list);
-      if (!files.length) return [];
+      if (!files.length) return;
       publish({error: "", unreadable: []});
       let own: string;
-      try {own = await workspace();} catch (error) {publish({error: error instanceof ApiError ? error.code : "import_failed"});return [];}
+      try {own = await workspace(folderOf(files.map(file => intakePath(file))));} catch (error) {publish({error: error instanceof ApiError ? error.code : "import_failed"});return;}
       opened ??= own;
       const {signal} = stop, asked = announce(files);
       try {
@@ -177,14 +195,16 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
         const kept = waiting ? await send<FileView[]>(`${base(own, waiting.id)}/files`, {signal}) : [];
         if (waiting && kept.some(one => one.received < one.bytes && asked.some(file => same(one, file)))) {
           const at = await send<FileView[]>(`${base(own, waiting.id)}/files`, {...json({files: asked}), signal});
-          return await run(own, waiting, at.map((one, index) => ({at: one, file: files[index]})));
+          named?.(waiting.id);
+          await run(own, waiting, at.map((one, index) => ({at: one, file: files[index]})));
+          return;
         }
-        const view = await surely(() => send<ImportView>(base(own), {...json({client_import_id: crypto.randomUUID(), files: asked, plan: plan(asked.map(({path}) => path))}), signal}), signal);
-        chosen.set(view.id, files);
-        return await run(own, view, files.map((file, index) => ({at: {number: index, received: 0, ...asked[index]} as FileView, file})));
+        const paths = asked.map(({path}) => path), arrangement = plan(paths), id = crypto.randomUUID();
+        const view = await surely(() => send<ImportView>(base(own), {...json({client_import_id: id, files: asked, plan: arrangement}), signal}), signal);
+        chosen.set(view.id, files);expected.set(view.id, imagesOf(paths, arrangement));named?.(view.id);
+        await run(own, view, files.map((file, index) => ({at: {number: index, received: 0, ...asked[index]} as FileView, file})));
       } catch (error) {
         if (!signal.aborted) publish({error: error instanceof ApiError ? error.code : "import_failed"});
-        return [];
       }
     },
     /** Files that one import lacks, such as the folder that belongs to one of its files. */
@@ -233,6 +253,12 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
         if (now && !now.fields.length && await send(base(own, id), {method: "DELETE"}).then(() => true, () => false)) publish({views: state.views.filter(one => one.id !== id)});
         else if (now) keep(now);
       }
+    },
+    /** Gives up an import whose files did not all arrive. */
+    async forget(id: string) {
+      if (!opened) return;
+      await send(base(opened, id), {method: "DELETE", signal: stop.signal});
+      publish({views: state.views.filter(one => one.id !== id)});
     },
     dispose() {stop.abort();stop = new AbortController();opened = null;running.clear();state = {...state, under: null};},
   };

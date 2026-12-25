@@ -60,10 +60,16 @@ export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
     byConfiguration.set(key, [...byConfiguration.get(key) ?? [], field]);
   }
   return [...byConfiguration.values()].flatMap(members => {
-    const first = members[0];
     // Roles already saved are the researcher's, also when none of them is the nuclear stain (「核の画像はない」, 染色対応).
-    if (first.channels.some(channel => channel.role) || members.some(field => field.nuclearChannelId)) return [];
+    const settled = members.find(field => field.channels.some(channel => channel.role) || field.nuclearChannelId);
+    const open = settled ? members.filter(field => !field.channels.some(channel => channel.role) && !field.nuclearChannelId) : members, first = open[0];
+    if (!first) return [];
     const channels = first.channels.map(channel => ({id: channel.id, label: channelLabel(channel)}));
+    if (settled) {
+      // Images that came later are read like those with the same channels that were there before them.
+      const before = settled.nuclearChannelId ?? settled.channels.find(channel => channel.role === "nuclear")?.id;
+      return before ? [{fieldId: first.id, fields: open.length, channels, proposed: before, basis: "前の画像"}] : [];
+    }
     const known = first.channels.filter(nuclearStain);
     const proposed = known.length === 1 ? known[0] : undefined;
     return [{fieldId: first.id, fields: members.length, channels, proposed: proposed?.id ?? "",

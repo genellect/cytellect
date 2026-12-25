@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
 import {ApiError, UNREACHABLE_CODE} from "../api";
-import {createImports, type ImportView} from "./imports";
+import {createImports, folderOf, type ImportView} from "./imports";
 
 interface Stored {path: string; bytes: number; modified?: number | null; got: number[]}
 /** The service as the screens meet it: it keeps the bytes, and one image comes of every file that is asked about. */
@@ -66,6 +66,11 @@ describe("images on their way", () => {
     expect(own.imports && own.asked.filter(line => line.startsWith("PUT")).sort()).toEqual(["PUT /imports/i1/files/0?offset=0", "PUT /imports/i1/files/0?offset=4", "PUT /imports/i1/files/1?offset=0", "PUT /imports/i1/files/1?offset=4", "PUT /imports/i1/files/1?offset=8", "PUT /imports/i1/files/2?offset=0"]);
     expect(own.plans).toEqual([{fields: [{name: "a", files: [{path: "a.tif"}, {path: "b.czi"}, {path: "notes.txt"}]}]}]);
   });
+  it("calls a new analysis like the folder that was chosen", () => {
+    expect(folderOf(["2026-11-02 Ki67/DMSO/1.czi", "2026-11-02 Ki67/notes.txt"])).toBe("2026-11-02 Ki67");
+    expect(folderOf(["1.czi", "2.czi"])).toBeUndefined();
+    expect(folderOf(["a/1.czi", "b/2.czi"])).toBeUndefined();
+  });
   it("says how far it is", async () => {
     const own = set(), seen: string[] = [];
     own.imports.subscribe(() => {const {under} = own.state();const text = under ? `${under.phase} ${under.done}/${under.of}` : "-";if (seen.at(-1) !== text) seen.push(text);});
@@ -103,6 +108,15 @@ describe("images on their way", () => {
     // Another day's file of the same name and size is another file, and another import.
     await later.add([file("a.tif", "12345", 9)]);
     expect(own.imports.size).toBe(2);
+  });
+  it("gives up the import of an earlier visit, and names every other before its first image", async () => {
+    const own = set();own.lose(9);
+    await own.imports.add([file("a.tif")]);await own.imports.open(null);await own.imports.open("w");
+    expect(own.state().views).toMatchObject([{id: "i1", state: "receiving"}]);
+    await own.imports.forget("i1");expect(own.state().views).toEqual([]);expect(own.asked.at(-1)).toBe("DELETE /imports/i1");
+    own.lose(0);const named: Array<[string, number]> = [];
+    await own.imports.add([file("b.tif")], id => named.push([id, own.state().arrived.length]));
+    expect(named).toEqual([["i1", 0]]);expect(own.state().arrived).toEqual(["i1:b.tif"]);
   });
   it("follows a reading that runs when the workspace is opened", async () => {
     const own = service(), options = {workspace: async () => "w", send: own.send, wait: async () => {}};

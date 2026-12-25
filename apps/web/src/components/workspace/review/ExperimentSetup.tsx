@@ -21,7 +21,7 @@ interface Props {
   busy:boolean;
   readOnly:boolean;
   onSave:(design:ExperimentDesign)=>Promise<void>;
-  onAdd:(target:AddTarget,files:FileList,design:ExperimentDesign)=>Promise<unknown>;
+  onAdd:(target:AddTarget,files:File[],design:ExperimentDesign)=>Promise<unknown>;
   onOpenField:(fieldId:string)=>void;
   onCsv?:()=>void;
   /** The one next step: the statistics view. */
@@ -52,7 +52,9 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
   const target=useRef<AddTarget|null>(null);
   // The last plan the API stored: a refused save returns the editor to it instead of keeping the refused edit.
   const stored=useRef<ExperimentDesign|null>(design);
-  useEffect(()=>{stored.current=design;setDraft(design);},[design]);
+  // By its content: an image that comes meanwhile does not take back a change that is being saved.
+  const saved=JSON.stringify(design);
+  useEffect(()=>{const next=JSON.parse(saved) as ExperimentDesign|null;stored.current=next;setDraft(next);},[saved]);
   // The folder input chooses folders from the moment it is drawn (it is not drawn before a design exists), so the
   // attribute is set where the input is rendered, not once at mount.
   const fieldLabel=(id:string)=>fields.find(value=>value.id===id)?.label??id;
@@ -70,9 +72,11 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
   }
   function pick(add:AddTarget,folder:boolean){target.current=add;(folder?folderInput:fileInput).current?.click();}
   async function received(list:FileList|null){
-    if(!list?.length||!target.current||!draft)return;
+    // Taken at once: the input is cleared right after, and its list with it.
+    const files=Array.from(list??[]);
+    if(!files.length||!target.current||!draft)return;
     const chosen=target.current;target.current=null;setError("");
-    try{await onAdd(chosen,list,draft);}catch(cause){setError(cause instanceof Error?cause.message:"画像を登録できませんでした。");}
+    try{await onAdd(chosen,files,draft);}catch(cause){setError(cause instanceof Error?cause.message:"画像を登録できませんでした。");}
   }
 
   if(!draft)return <section className={styles.choice} aria-label="実験デザイン">

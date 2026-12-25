@@ -36,6 +36,15 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     expect(nuclearItems(fields().map(field => ({...field, excluded: true})))).toEqual([]);
     expect(nuclearItems(fields().map(field => ({...field, reference: true})))).toEqual([]);
   });
+  it("gives images that came later the stain of those before them, also one that no name settles", () => {
+    const unnamed = (own: SetupField[]) => own.map(field => ({...field, channels: field.channels.map(channel => ({...channel, stain: null, stainSource: "unresolved"}))}));
+    const [one, two, ...later] = unnamed(fields()), chosen = [one, two].map(field => ({...field, channels: field.channels.map(channel => ({...channel, role: channel.id === "c3" ? "nuclear" as const : "measure" as const}))}));
+    expect(nuclearItems([...chosen, ...later])).toMatchObject([{fieldId: later[0].id, fields: 4, proposed: "c3", basis: "前の画像"}]);
+    expect(undecidedNuclei([...chosen, ...later])).toEqual([]);
+    // Without a nuclear stain (「核の画像はない」) the later ones ask nothing either; other channels are another matter.
+    expect(nuclearItems([...chosen.map(field => ({...field, channels: field.channels.map(channel => ({...channel, role: "measure" as const}))})), ...later])).toEqual([]);
+    expect(nuclearItems([...chosen, {...later[0], channels: later[0].channels.slice(0, 2)}])).toMatchObject([{fields: 1, proposed: ""}]);
+  });
 });
 
 const controlOf = (design: ExperimentDesign | null) => design?.groups.find(group => group.id === design.control_group_id)?.label ?? null;

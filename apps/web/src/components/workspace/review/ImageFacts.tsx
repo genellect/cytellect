@@ -2,6 +2,8 @@
 import {useEffect,useRef,useState} from "react";
 import {fieldsText,pixelSizeText,settingsLine,type AcquisitionOverview} from "@/lib/workspace/acquisition";
 import type {ReviewField} from "@/lib/workspace/review-preview";
+import type {ReadingChoice} from "@/lib/flow/image-reading";
+import {ImageReading} from "./ImageReading";
 import styles from "./connected-workspace.module.css";
 
 type Size={x:number;y:number};
@@ -17,19 +19,21 @@ export function pixelSizeSummary(fields:readonly ReviewField[]):{text:string;kno
   return {text:`${pixelSizeText(first)}（${sized.every(field=>field.pixelSizeSource==="file")?"ファイルの記録":"入力"}）`,known:first};
 }
 
-/** What the images' files say, below the images (genellect/cytellect#337): the pixel size the areas are read with, which
- * can be changed at any time, and whether the acquisition settings are the same in the records. Nothing is confirmed. */
-export function ImageFacts({fields,selected,overview,groupOf,disabled,onPixelSize,onPlaced}:{fields:readonly ReviewField[];selected?:string;overview:AcquisitionOverview|null;groupOf:(fieldId:string)=>string|null|undefined;disabled:boolean;onPixelSize:(fieldIds:string[],x:number,y:number)=>Promise<unknown>;
+/** What the images' files say, below the images (genellect/cytellect#337): how the selected one was read, the pixel size the
+ * areas are read with, which can be changed at any time, and whether the acquisition settings are the same in the records.
+ * Nothing is confirmed. */
+export function ImageFacts({fields,selected,overview,groupOf,disabled,onPixelSize,onRead,onPlaced}:{fields:readonly ReviewField[];selected?:string;overview:AcquisitionOverview|null;groupOf:(fieldId:string)=>string|null|undefined;disabled:boolean;onPixelSize:(fieldIds:string[],x:number,y:number)=>Promise<unknown>;onRead:(fieldId:string,choice:ReadingChoice)=>void;
   /** Opens 実験, where the runs and groups the folders named are changed; absent once they are the researcher's own. */onPlaced?:()=>void}){
   const {text,known}=pixelSizeSummary(fields);
   const [open,setOpen]=useState(false),[value,setValue]=useState(""),[valueY,setValueY]=useState<string|null>(null),[scope,setScope]=useState<"all"|"selected">("all");
-  const input=useRef<HTMLInputElement>(null),opener=useRef<HTMLButtonElement>(null);
+  const input=useRef<HTMLInputElement>(null),opener=useRef<HTMLButtonElement>(null),own=fields.find(field=>field.id===selected);
   useEffect(()=>{if(open)input.current?.select();},[open]);
   // Pixels that are not square keep two sizes; the others need one.
   const size=Number(value),sizeY=valueY===null?size:Number(valueY),usable=(text:string)=>!!text.trim()&&Number(text)>0&&Number(text)<1e6,valid=usable(value)&&(valueY===null||usable(valueY));
   function close(){setOpen(false);opener.current?.focus();}
   function change(){if(!valid)return;const ids=scope==="selected"&&selected?[selected]:fields.filter(field=>field.kind!=="reference").map(field=>field.id);setOpen(false);void onPixelSize(ids,size,sizeY);}
   return <div className={styles.imageFacts}>
+    {own?.read&&<ImageReading key={own.id} read={own.read} disabled={disabled} onRead={choice=>onRead(own.id,choice)}/>}
     <span>画素：{text} <button ref={opener} type="button" disabled={disabled} aria-expanded={open} onClick={()=>{setValue(known?String(Number(known.x.toPrecision(4))):"");setValueY(known&&known.x!==known.y?String(Number(known.y.toPrecision(4))):null);setScope("all");setOpen(!open);}}>{text==="記録なし"?"入力":"変える"}</button></span>
     {overview&&<span>{settingsLine(overview.settings,ids=>fieldsText(ids,groupOf))}</span>}
     {onPlaced&&<span>群と実験回：フォルダー名 <button type="button" disabled={disabled} aria-label="群と実験回を変える" onClick={onPlaced}>変える</button></span>}

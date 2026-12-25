@@ -1,4 +1,4 @@
-import type {Outline} from "./model";
+import type {Outline} from "./image-viewport";
 
 type Contour = {outline: Outline; state: "included" | "excluded" | "deleted"};
 

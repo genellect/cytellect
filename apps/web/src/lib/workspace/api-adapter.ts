@@ -7,22 +7,17 @@ import type { components } from "../generated";
 import type { Job, Point, Workspace } from "../types";
 import {editOutcome, FieldFailure, sendEdit} from "./region-edit-refusal";
 import { includePreviews } from "./ai-settings";
-import type { ChannelDefinition, GroupedField, Grouping } from "./grouping";
+import type { ChannelDefinition } from "./grouping";
 import type {NclObjectProcessingDetector} from "./nucleolar-definition";
 import type {AnyCellposeProcessingDetector} from "./cellpose-settings";
 import type { ProposalProcessing, NuclearProcessingDetector, SignalProcessingDetector } from "./proposal-processing";
 import {localProposal, type ProposalChannelLink} from "./proposal-mapping";
 
-/** Where the researcher asked an image to go (a run and group of the experiment design). */
+/** A run and a group of the experiment design, and the sample. */
 export interface IntakeTarget {run_id: string; group_id: string; sample: string | null}
-/** What the app recorded about one attempted field (#284): its files, how far it got and why it stopped. Values
- * that do not apply are omitted, as the API stores them. File names are research data and stay on this PC. */
+/** What an earlier version recorded about the files of a row (#284), before every file was imported as it is. The names of
+ * files are research data and stay on this PC. */
 export interface IntakeRecord {names: string[]; state: "pending" | "rejected" | "registered"; stage?: "inspect" | "register"; code?: string; target?: IntakeTarget; separate?: true}
-/** What registration would make of one selected file (#284 W4): image, 32-bit integer label image or unreadable, with
- * registration's reason code, the shape, type, OME channel names, SHA-256 and a small display PNG. The API stores nothing. */
-export type IntakeInspection = components["schemas"]["IntakeInspection"];
-/** The registration route a file would take: grayscale, RGB display image or OME (`tiffInputMode`, `tiffHasOmeMetadata`). */
-export type IntakeKind = IntakeInspection["kind"];
 export interface SelectionEntry {id: string; field_id: string | null; revision_id: string | null; exclusion_reason: string | null; target_revisions?: Partial<Record<"nuclei" | "gfp" | "ncl" | "nucleoli" | "nucleoplasm" | "cell", string>>; intake?: IntakeRecord}
 export interface WorkspaceSelection {version: number; entries: SelectionEntry[]}
 export interface ChannelAssignment {channel_id: string; stain: string | null; role: "nuclear" | "measure" | "unused"}
@@ -81,13 +76,6 @@ export type MaskOperation = "add" | "replace" | "split" | "merge";
 export type MeasurementPolicy = {version: "1.1.0"; mode: "raw_intensity"} | {version: "1.2.0"; mode: "automatic_background"};
 export const rawMeasurement: MeasurementPolicy = {version: "1.1.0", mode: "raw_intensity"};
 export const automaticBackground: MeasurementPolicy = {version: "1.2.0", mode: "automatic_background"};
-/** The name the workspace list shows for a registered field: the last segment of its grouping key or file name.
- * It is saved only as a label (1–120 characters, no control characters); nothing is inferred from it. */
-export function displayNameOf(key: string): {display_name?: string} {
-  const name = (key.split("/").at(-1) ?? "").trim();
-  const control = [...name].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
-  return name && name.length <= 120 && !control ? {display_name: name} : {};
-}
 const measurementOf = (result: SavedResult) => result.measurement !== undefined ? result.measurement : result.protocol === "1.0.0" ? null : result.protocol === "2.0.0" ? {version:"1.0.0",mode:"area_only"} : result.protocol === "4.0.0" ? automaticBackground : rawMeasurement;
 interface Report {
   revision_id: string; protocol_version?: string; field_tables: Record<string, {rows: MeasurementRow[]; channel_provenance?: MeasuredChannelProvenance[]}>;
@@ -173,12 +161,6 @@ export function assertWorkspaceConnection(host: string, origin: string) {
   if (origin && loopback(new URL(origin, `https://${host}`).hostname) && !loopback(host)) throw new Error("公開サイトからはローカルの解析サーバーに接続できません。デスクトップの「Cytellect」から開いてください。");
 }
 
-export function channelSpecification(channel: ChannelDefinition) {
-  return {channel_id: channel.token, label: channel.stain || channel.token, stain: channel.stain,
-    identity_source: channel.evidence === "ome" ? "ome_metadata" : channel.evidence === "user" ? "user_entered" : channel.evidence === "filename" || channel.evidence === "folder" ? "filename" : "unresolved",
-    acquisition_saturation_value: null, acquisition_saturation_confirmed: false};
-}
-
 export function nuclearRecipe(channel: ChannelDefinition, detectionMaxSide?: number | null): Recipe {
   if (channel.role !== "nuclear") throw new Error("核検出に使うチャンネルを選択してください。");
   if (detectionMaxSide != null && (!Number.isInteger(detectionMaxSide) || detectionMaxSide < 64 || detectionMaxSide > 2048)) throw new Error("検出用画像の長辺は64〜2048pxで指定してください。");
@@ -208,6 +190,12 @@ export function savedDistribution(figure: SavedFigure): {points: DistributionPoi
 /** No answer reached the browser (the service stopped or the network failed), as opposed to a refusal. */
 export const connectionLost = (error: unknown) => error instanceof TypeError || (error instanceof ApiError && (error.status === 0 || error.code === "network_unavailable"));
 
+/** Whether a row says more than that its image is there. An image without one is an image whose outlines are not found yet,
+ * so images that an import adds meanwhile change nothing that was selected (says_something in workspace_selection.py). */
+const saysSomething = (entry: SelectionEntry) => !entry.field_id || !!entry.revision_id || !!entry.exclusion_reason || Object.keys(entry.target_revisions ?? {}).length > 0 || !!entry.intake;
+const sameSelection = (one: WorkspaceSelection | null, other: WorkspaceSelection) => one?.version === other.version
+  && JSON.stringify(one.entries.filter(saysSomething)) === JSON.stringify(other.entries.filter(saysSomething));
+
 export function createApiAdapter(overrides: Partial<Transport> = {}) {
   const transport = {...defaults, ...overrides};
   const check = () => {if (typeof window !== "undefined") assertWorkspaceConnection(window.location.hostname, API);};
@@ -216,38 +204,23 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     post: (path, body) => {check(); return transport.post(path, body);},
     blob: (path, signal) => {check(); return transport.blob(path, signal);},
   };
-  const uploadKeys = new Map<string, string>();
   let selection: WorkspaceSelection | null = null;
-  // An image that an import registered has no entry until something is adopted for it or it is left out.
-  let registered: readonly string[] = [];
-  function withEveryField(saved: WorkspaceSelection): WorkspaceSelection {
-    const held = new Set(saved.entries.map(entry => entry.field_id)), others = registered.filter(id => !held.has(id));
-    return others.length ? {...saved, entries: [...saved.entries, ...others.map(id => ({id, field_id: id, revision_id: null, exclusion_reason: null}))]} : saved;
-  }
-  async function loadSelection(workspace: string) {selection = withEveryField(await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`)); return selection;}
+  async function loadSelection(workspace: string) {selection = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`); return selection;}
   async function saveSelection(workspace: string, entries: SelectionEntry[]) {
     if (!selection) throw new Error("保存状態を再読み込みしてください。");
-    selection = withEveryField(await client.post<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`, {version: selection.version, entries}));
+    selection = await client.post<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`, {version: selection.version, entries});
     return selection;
   }
-  /** Joins an accepted upload to its row. A resend of an already registered field keeps that field's row only. */
-  async function settleImport(workspace: string, entryId: string, field: string) {
-    if (!selection) await loadSelection(workspace);
-    const existing = selection!.entries.find(entry => entry.field_id === field && entry.id !== entryId);
-    if (existing) {if (selection!.entries.some(entry => entry.id === entryId)) await saveSelection(workspace, selection!.entries.filter(entry => entry.id !== entryId)); return;}
-    const row = selection!.entries.find(entry => entry.id === entryId);
-    if (row?.field_id === field && (!row.intake || row.intake.state === "registered")) return;
-    await saveSelection(workspace, selection!.entries.map(entry => {
-      if (entry.id !== entryId) return entry;
-      if (!entry.intake) return {...entry, field_id: field};
-      const intake: IntakeRecord = {...entry.intake, state: "registered"};delete intake.stage;delete intake.code;
-      return {...entry, field_id: field, intake};
-    }));
+  /** Whether the saved selection is the one that this page has. The images that came or went meanwhile are taken over, so
+   * that what is saved next names those that are there. */
+  async function upToDate(workspace: string) {
+    const current = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`);
+    if (!sameSelection(selection, current)) return false;
+    selection = current;return true;
   }
   async function assertSelection(workspace: string) {
     if (!selection) await loadSelection(workspace);
-    const current = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`);
-    if (JSON.stringify(current) !== JSON.stringify(selection)) throw new Error("別のタブで採用状態が更新されました。再読み込みしてください。");
+    if (!await upToDate(workspace)) throw new Error("別のタブで採用状態が更新されました。再読み込みしてください。");
   }
   async function adopt(workspace: string, result: SavedResult) {
     // Re-adopting the already adopted revision is not a change and writes nothing.
@@ -285,7 +258,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       measurement: config.measurement ?? null, backgrounds: config.backgrounds ?? {}, confirmedChannelIds: config.confirmed_channel_ids ?? []};
   }
   return {
-    async create() {const record = await client.post<Workspace>("/v1/workspaces", {title: "画像解析"}); await loadSelection(record.id); return record;},
+    async create(title?: string) {const record = await client.post<Workspace>("/v1/workspaces", {title: title || "画像解析"}); await loadSelection(record.id); return record;},
     selection: () => selection,
     /** The selection saved with a comparison (null for a comparison made without one). */
     async comparisonSelection(revision: string) {
@@ -304,89 +277,16 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     saveChannelAssignments(workspace: string, assignments: {version:number;assignments:ChannelAssignment[];field_ids?:string[]}) {
       return client.request<ChannelAssignments>(`/v1/workspaces/${workspace}/channel-assignments`, {method: "PUT", body: JSON.stringify(assignments)});
     },
-    async isSelectionCurrent(workspace: string) {
-      const expected = JSON.stringify(selection);
-      const current = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`);
-      return JSON.stringify(current) === expected;
-    },
-    /** Writes the row of an attempted field before its images are sent, so an interruption keeps its names. */
-    async registerImport(workspace: string, id: string, intake?: IntakeRecord) {
+    isSelectionCurrent: upToDate,
+    /** Forgets the rows of images that never became one; the row of an image stays. */
+    async removeImports(workspace: string, ids: readonly string[]) {
       if (!selection) await loadSelection(workspace);
-      const existing = selection!.entries.find(entry => entry.id === id);
-      if (!existing) await saveSelection(workspace, [...selection!.entries, {id, field_id: null, revision_id: null, exclusion_reason: null, ...(intake ? {intake} : {})}]);
-      else if (intake && !existing.field_id && JSON.stringify(existing.intake) !== JSON.stringify(intake)) await saveSelection(workspace, selection!.entries.map(entry => entry.id === id ? {...entry, intake} : entry));
-    },
-    /** Records why an attempted field was not registered; the row keeps its names and target. */
-    async recordImport(workspace: string, id: string, change: Pick<IntakeRecord, "state"> & Partial<IntakeRecord>) {
-      if (!selection) await loadSelection(workspace);
-      const existing = selection!.entries.find(entry => entry.id === id);
-      // A registered row only forgets its target once the field is placed; its state never goes back.
-      if (!existing?.intake || (existing.field_id ? change.state !== "registered" : change.state === "registered")) return;
-      const intake: IntakeRecord = {...existing.intake, ...change};
-      for (const key of ["stage", "code", "target"] as const) if (intake[key] === undefined) delete intake[key];
-      await saveSelection(workspace, selection!.entries.map(entry => entry.id === id ? {...entry, intake} : entry));
-    },
-    /** Forgets the run and group of rows whose fields are placed, in one save. */
-    async clearTargets(workspace: string, ids: string[]) {
-      if (!selection) await loadSelection(workspace);
-      const chosen = new Set(ids);
-      if (!selection!.entries.some(entry => chosen.has(entry.id) && entry.intake?.target)) return;
-      await saveSelection(workspace, selection!.entries.map(entry => {
-        if (!chosen.has(entry.id) || !entry.intake?.target) return entry;
-        const intake: IntakeRecord = {...entry.intake};delete intake.target;return {...entry, intake};
-      }));
-    },
-    /** Removes the row of an image that never became a field ("記録から削除"); a field's row is never removed. */
-    async removeImport(workspace: string, id: string) {
-      if (!selection) await loadSelection(workspace);
-      if (!selection!.entries.some(entry => entry.id === id && !entry.field_id)) return;
-      await saveSelection(workspace, selection!.entries.filter(entry => entry.id !== id));
+      const left = selection!.entries.filter(entry => entry.field_id || !ids.includes(entry.id));
+      if (left.length < selection!.entries.length) await saveSelection(workspace, left);
     },
     async excludeField(workspace: string, id: string, reason: string | null) {
       return saveSelection(workspace, selection!.entries.map(entry => entry.id === id ? {...entry, exclusion_reason: reason} : entry));
     },
-    async recoverField(workspace: string, field: string) {
-      await assertSelection(workspace);
-      const existing = selection!.entries.find(entry => entry.field_id === field);
-      if (existing) return existing;
-      const entry: SelectionEntry = {id: crypto.randomUUID(), field_id: field, revision_id: null, exclusion_reason: null};
-      await saveSelection(workspace, [...selection!.entries, entry]);
-      return entry;
-    },
-    async upload(workspace: string, field: GroupedField, channels: Grouping["channels"], files: Map<string, File>, entryId?: string) {
-      if (channels.length > 4) throw new Error("1視野のチャンネルは4つまでです。");
-      const data = new FormData();
-      const presentChannels = channels.filter(channel => field.files[channel.token]);
-      const modes = new Set(presentChannels.map(channel => field.files[channel.token].inputMode || "native"));
-      if (modes.size > 1) throw new Error("同じ視野にグレースケール画像とRGB表示画像が混在しています。画像ごとに取り込むか、同じ形式で書き出してください。");
-      presentChannels.forEach((channel, index) => {
-        const added = field.files[channel.token];
-        const file = added && files.get(added.path);
-        if (!file) throw new Error(`チャンネル ${channel.stain || channel.token} の画像がありません。`);
-        data.set(`ch${index}`, file);
-      });
-      const key = `${workspace}:${field.key}`;
-      if (!uploadKeys.has(key)) uploadKeys.set(key, crypto.randomUUID());
-      data.set("specification", JSON.stringify({version: "1.1.0", client_upload_id: entryId || uploadKeys.get(key),
-        channels: presentChannels.map(channelSpecification), input_mode: modes.has("display-rgb") ? "display-rgb" : "native", metadata: {}, calibration: null,
-        ...displayNameOf(field.key)}));
-      const uploaded = await client.request<ImportedField>(`/v1/workspaces/${workspace}/region-fields`, {method: "POST", body: data});
-      if (entryId) await settleImport(workspace, entryId, uploaded.id);
-      return uploaded;
-    },
-    async uploadOme(workspace:string,file:File,entryId:string){
-      const data=new FormData();data.set("ome",file);data.set("client_upload_id",entryId);
-      const name=displayNameOf(file.name).display_name;if(name)data.set("display_name",name);
-      const uploaded=await client.request<ImportedField>(`/v1/workspaces/${workspace}/region-fields/ome`,{method:"POST",body:data});
-      await settleImport(workspace,entryId,uploaded.id);
-      return uploaded;
-    },
-    /** Judges one file before registration with registration's own readers; nothing is saved and no workspace is needed. */
-    async inspect(file: File, kind: IntakeKind, signal?: AbortSignal) {
-      const data = new FormData(); data.set("kind", kind); data.set("file", file);
-      return client.request<IntakeInspection>("/v1/intake/inspect", {method: "POST", body: data, signal});
-    },
-    async preview(field: string, channel: string) { return client.blob(`/v1/region-fields/${field}/preview?channel_id=${encodeURIComponent(channel)}&gain=1`); },
     async run(workspace: string, field: string, recipe: Recipe, onState?: (state: string) => void, measurement: MeasurementPolicy = rawMeasurement, options: {adopt?: boolean} = {}) {
       await assertSelection(workspace);
       const key = `${workspace}:${field}:${JSON.stringify(recipe)}:${measurement.mode}:${options.adopt !== false}`;
@@ -427,7 +327,6 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`),
       ]);
       for (const revision of revisions) revisionRecipes.set(revision.id, revision.config.recipe);
-      registered = fields.map(field => field.id);
       const adopted = await loadSelection(workspace);
       return {record, fields, revisions, jobs, selection: adopted};
     },

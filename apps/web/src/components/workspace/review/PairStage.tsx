@@ -201,7 +201,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
         {tablesShown&&field&&(!!value||!!nuclear)&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>
           {/* Each table names what it lists; the next step sits once, beside the last group's table (MV-06, MV-09). */}
           {/* The next step sits once, beside the last group's table: on its summary line when the nucleus table is shown. */}
-          <TableHeading heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows)} short={lowTable} next={index===panes.length-1&&(lowTable||!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity")))?next:null}>
+          <TableHeading heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows,field.id)} short={lowTable} next={index===panes.length-1&&(lowTable||!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity")))?next:null}>
             {colorBy==="outline"&&nuclear&&<div className={styles.tableViews} role="group" aria-label={`${pane.group.label} の表の切り替え`}><button aria-pressed={!nucleusView} onClick={()=>setNucleusView(false)}>このチャンネル</button><button aria-pressed={nucleusView} onClick={()=>setNucleusView(true)}>核ごとの表</button></div>}
           </TableHeading>
           {colorBy==="compartments"?partition?.(field)

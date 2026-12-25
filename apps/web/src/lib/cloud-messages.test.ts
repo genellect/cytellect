@@ -44,7 +44,7 @@ const DETAILS = [{}, {resets_at: "2027-01-01T00:00:00.000Z"}, {resets_at: "not a
 /** Whatever an edition's screens make of a code. */
 function texts({api, edits, reasons, intake}: Edition, code: string) {
   return [api.errorCodeMessage(code), ...DETAILS.flatMap(details => [api.errorMessage(new api.ApiError(code, 400, [], details)), api.aiLimitMessage(code, details) ?? ""]),
-    new edits.FieldFailure(code).message, edits.editRefusal(code), reasons.reasonView(code).text, intake.intakeReason(code), intake.intakeReason(code, false)];
+    new edits.FieldFailure(code).message, edits.editRefusal(code), reasons.reasonView(code).text, intake.intakeReason(code)];
 }
 
 describe("the Web service's texts for a failure", () => {

@@ -20,6 +20,15 @@ describe("AI and analysis panel navigation", () => {
     const ai = panelReducer({view: "closed", returnView: "closed"}, "open-ai");
     expect(panelReducer(panelReducer(ai, "open-ai"), "close").view).toBe("closed");
   });
+  it("shows what came of the chosen files in the same place, and gives back what was there", () => {
+    const settings = {view: "settings", returnView: "settings"} as const, files = panelReducer(settings, "toggle-imports");
+    expect(files).toEqual({view: "imports", returnView: "settings"});
+    expect(panelReducer(files, "open-imports")).toEqual(files);
+    for (const action of ["toggle-imports", "close", "work"] as const) expect(panelReducer(files, action)).toEqual(settings);
+    // From there the AI opens, and closing it shows the settings, not the files again.
+    expect(panelReducer(panelReducer(files, "open-ai"), "close")).toEqual(settings);
+    expect(panelReducer(files, "settings")).toEqual(settings);
+  });
 });
 
 describe("experiment form placement", () => {
