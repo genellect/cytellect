@@ -80,7 +80,7 @@ def _run_job(store, settings, job, descriptor):
         if job["kind"] not in handlers:
             raise ValueError("job_kind_not_allowlisted")
         from cytellect_analysis.temporary_storage import scratch_ownership_scope
-        with scratch_ownership_scope(store.safe_path("runs")):
+        with scratch_ownership_scope(store.files.work("runs")):
             handlers[job["kind"]]()
         write_json(descriptor.parent / "status.json", {"error": None})
     except Exception as exc:
@@ -102,9 +102,9 @@ def main():
     descriptor = Path(sys.argv[1])
     data = read_json(descriptor)
     settings = _settings(data)
-    store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
+    store = Store.open(settings)
     from cytellect_analysis.engine import configure_bridge_cache
-    configure_bridge_cache(store.safe_path("engine-cache"))
+    configure_bridge_cache(store.files.work("engine-cache"))
     job = data["job"]
     parent = psutil.Process(int(sys.argv[2]))
     parent_started = parent.create_time()
@@ -197,9 +197,9 @@ def session(parent_pid):
                 answers.flush()
             if store is None:
                 settings = _settings(data)
-                store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
-                engine.configure_bridge_cache(store.safe_path("engine-cache"))
-                bridge = engine.enable_bridge_session(store.safe_path("runs"), short=data.get("short_engine") is True)
+                store = Store.open(settings)
+                engine.configure_bridge_cache(store.files.work("engine-cache"))
+                bridge = engine.enable_bridge_session(store.files.work("runs"), short=data.get("short_engine") is True)
                 current["store"] = store
             if warm:
                 # Start the engine ahead of a run (#317, SP-10): no job, no image of the workspace, nothing saved. A
@@ -209,8 +209,8 @@ def session(parent_pid):
                 started = False
                 try:
                     from cytellect_analysis.temporary_storage import scratch_ownership_scope
-                    with scratch_ownership_scope(store.safe_path("runs")):
-                        started = engine.warm_up(settings.fiji_executable, store.safe_path("runs")) is True
+                    with scratch_ownership_scope(store.files.work("runs")):
+                        started = engine.warm_up(settings.fiji_executable, store.files.work("runs")) is True
                 except Exception:
                     started = False
                 answers.write("done\n" if started else "cold\n")

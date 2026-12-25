@@ -8,6 +8,7 @@ import type {ShowcaseDataset} from "@/lib/showcase";
 import {StrataEditor} from "./StrataEditor";
 import {UnassignedFields} from "./UnassignedFields";
 import {mergeSuggestions,suggestAssignments,suggestedGroups,type Suggestion} from "@/lib/workspace/assignment-suggestions";
+import {SELECTABLE} from "@/lib/workspace/intake-reasons";
 import styles from "./experiment-setup.module.css";
 
 /** `paths`: the file names the field was added with (folder-relative from a folder or a drop), for W6 suggestions. */
@@ -184,7 +185,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
       {error&&<li role="alert">{error}</li>}
       {issues.map((issue,index)=><li key={index}>{issueText(draft,issue,fieldLabel)}</li>)}
     </ul>}
-    <input ref={fileInput} hidden type="file" multiple accept=".tif,.tiff,image/tiff" onChange={event=>{void received(event.target.files);event.target.value="";}}/>
+    <input ref={fileInput} hidden type="file" multiple accept={SELECTABLE} onChange={event=>{void received(event.target.files);event.target.value="";}}/>
     <input ref={node=>{folderInput.current=node;node?.setAttribute("webkitdirectory","");}} hidden type="file" multiple onChange={event=>{void received(event.target.files);event.target.value="";}}/>
   </section>;
 }

@@ -23,6 +23,7 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setenv("CYTELLECT_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("CYTELLECT_APP_ORIGIN", "http://test")
     monkeypatch.setenv("CYTELLECT_SECURE_COOKIES", "false")
+    monkeypatch.setattr(module, "RESERVE_BYTES", 0)  # how full the disk of the tests is does not matter
     app = create_app(Settings.from_env())
     client = TestClient(app)
     assert client.post("/v1/invitations/redeem", json={"token": app.state.store.invite()}, headers=HEADERS).status_code == 200
@@ -148,7 +149,8 @@ def test_an_import_without_fields_can_be_forgotten(lab):
 def test_the_room_on_the_disk_is_the_only_end(lab, monkeypatch):
     client, _, wid = lab
     free = module.shutil.disk_usage(".")
-    monkeypatch.setattr(module.shutil, "disk_usage", lambda _path: free._replace(free=module.RESERVE_BYTES + 100))
+    monkeypatch.setattr(module, "RESERVE_BYTES", 5000)
+    monkeypatch.setattr(module.shutil, "disk_usage", lambda _path: free._replace(free=5100))
     assert announce(client, wid, [("a.tif", bytes(101))]).json() == {"detail": "disk_full"}
     assert announce(client, wid, [("a.tif", bytes(100))]).status_code == 202
 

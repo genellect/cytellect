@@ -25,7 +25,7 @@ Bio-Formats は CZI の読み取りを提供するが、圧縮方式・マルチ
 1. Git 管理外の非公開フォルダーに原 CZI を置き、別の空の出力フォルダーを用意する。必要なら原 CZI の SHA-256 を記録する（例：PowerShell の `Get-FileHash -LiteralPath 'D:\PrivateStudy\input.czi' -Algorithm SHA256`）。表示内容は公開ログへ転記しない。
 2. Fiji の `Plugins → Bio-Formats → Bio-Formats Importer` から原 CZI を開く。直前の設定を再利用する Windowless Importer は使わず、今回の選択肢を確認する。`Group files with similar names` は無効にし、近くの別視野を自動結合させない。
 3. `Display metadata` と `Display OME-XML metadata` を表示し、シリーズ数、各シリーズの X/Y/C/Z/T、bit 深度、チャンネル名・取得情報、PhysicalSizeX/Y と単位を確認する。必要な 1 シリーズだけを選び、全シリーズの連結、サムネイル、低解像度ピラミッドは選ばない。取得装置の原記録と対応させ、シリーズ番号・名称を記録する。
-4. **選んだ取得シリーズ自体が Z=1、T=1、uint8 または uint16 のグレースケールであることを確認する。** Z/T が複数、RGB 表示画像、浮動小数、モザイクの不明な空白領域、軸や系列が不明の場合はここで停止する。最初の平面だけを黙って選んだり、最大値投影して対応形式と見なしたりしない。3D・時系列・投影などの前処理は、別の解析仕様と検証が必要。
+4. **選んだ取得シリーズ自体が Z=1、T=1、uint8 または uint16 のグレースケールであることを確認する。** Z/T が複数の場合は、使う 1 枚を `Image → Duplicate…` で取り出し、Z と時刻の番号を記録する。RGB 表示画像、浮動小数、モザイクの不明な空白領域、軸や系列が不明の場合は、取得時のファイルから選び直す。投影した画像は、元と値が違う別の画像として扱う。
 
 チャンネルの役割は、染色・装置設定と画像を照合して確定する。ファイル名の `c1` だけから NCL などを決めない。通常の NCL 解析は DAPI + NCL（必要なら GFP を追加）、GFP 核解析は核染色 + GFP を使う。別の核染色は実際の名称を記録する。ImageJ 画面のチャンネル位置は通常 1 始まりだが、Cytellect の OME マッピングは **0 始まり**（[Bio-Formats の位置表示](https://bio-formats.readthedocs.io/en/v8.5.0/users/imagej/options.html)）。
 

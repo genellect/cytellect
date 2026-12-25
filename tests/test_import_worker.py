@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis.region_contracts import RegionImageInfo
-from cytellect_api import imports as routes
 from cytellect_api.db import (
     fields,
     imports,
@@ -87,7 +86,7 @@ class Lab:
 
 @pytest.fixture
 def bench(lab, monkeypatch):  # noqa: F811
-    monkeypatch.delenv("CYTELLECT_FIJI_EXECUTABLE", raising=False)
+    monkeypatch.setattr(worker, "RESERVE_BYTES", 0)
     return Lab(*lab)
 
 
@@ -216,6 +215,7 @@ def test_another_way_to_read_takes_the_place_of_the_fields_and_keeps_what_was_sa
     assert bench.change({"field_id": new["one"]["id"], "scope": "field", "reading": {"heights": {"first": 0, "last": 1}}}).status_code == 202
     bench.read(view["id"])
     now = bench.fields()
+    assert list(now) == ["one", "two", "flat", "late"]  # each stands where the one stood that it took the place of
     assert {name: now[name]["axis_note"] for name in now} == {"one": "Z 2 枚の合計", "two": "Z の 3 枚目", "flat": None, "late": "Z の 3 枚目"}
     assert len(bench.change({"field_id": now["two"]["id"], "reading": None}).json()) == 2
     bench.read(view["id"])
@@ -226,20 +226,20 @@ def test_another_way_to_read_takes_the_place_of_the_fields_and_keeps_what_was_sa
 
 def test_files_that_are_put_together_later_leave_one_field(bench):
     one, two = tiff(20, 20), tiff(20, 20)
-    view = bench.read(bench.choose([("a_1.tif", one[0]), ("a_2.tif", two[0])])["id"])
+    view = bench.read(bench.choose([("a_1.tif", one[0]), ("a_2.tif", two[0]), ("b.tif", tiff(20, 20)[0])])["id"])
     before = bench.fields()
-    assert set(before) == {"a_1", "a_2"}
+    assert list(before) == ["a_1", "a_2", "b"]
     path = f"/v1/workspaces/{bench.wid}/imports/{view['id']}/arrangement"
     plan = {"fields": [{"name": "a", "files": [{"path": "a_1.tif", "colour": "DAPI", "stain": "DAPI"}, {"path": "a_2.tif", "colour": "GFP"}]}]}
     assert bench.client.put(path, headers=HEADERS, json={"plan": plan}).json()["state"] == "queued"
     view = bench.read(view["id"])
     after = bench.fields()
-    assert list(after) == ["a"] and [channel["label"] for channel in after["a"]["image_info"]["channels"]] == ["DAPI", "GFP"]
-    assert set(view["fields"][0]["replaces"]) == {row["id"] for row in before.values()}
+    assert list(after) == ["a", "b"] and [channel["label"] for channel in after["a"]["image_info"]["channels"]] == ["DAPI", "GFP"]
+    assert set(view["fields"][0]["replaces"]) == {before[name]["id"] for name in ("a_1", "a_2")}
     # And apart again.
     bench.client.put(path, headers=HEADERS, json={"plan": {"fields": []}})
     view = bench.read(view["id"])
-    assert set(bench.fields()) == {"a_1", "a_2"} and view["progress"]["fields"] == 2
+    assert list(bench.fields()) == ["a_1", "a_2", "b"] and view["progress"]["fields"] == 3
 
 
 def test_what_was_set_aside_can_be_used_and_taken_back(bench):
@@ -321,6 +321,7 @@ def test_the_disk_is_the_only_end_and_what_was_read_stays(bench, monkeypatch):
     view = bench.choose([("a.tif", tiff(16, 16)[0])])
     free = worker.shutil.disk_usage(bench.store.root)
     with monkeypatch.context() as short:
+        short.setattr(worker, "RESERVE_BYTES", 5000)
         short.setattr(worker.shutil, "disk_usage", lambda _path: free._replace(free=1000))
         view = bench.read(view["id"])
     assert (view["state"], view["problem"]) == ("failed", {
@@ -436,4 +437,3 @@ def test_a_workspace_that_is_deleted_ends_its_import(bench):
 
     cleanup(bench.store)
     assert not bench.store.rows(imports) and not bench.store.rows(jobs) and not (bench.store.root / "workspaces" / bench.wid).exists() and view
-    assert routes.RESERVE_BYTES

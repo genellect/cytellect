@@ -9,6 +9,7 @@ import {afterEach, beforeAll, describe, expect, it, vi} from "vitest";
 import type {AccountState} from "./cloud-account";
 import type {components} from "./generated";
 import type {WorkspaceRun} from "./workspace/api-adapter";
+import {REFUSALS} from "./workspace/intake-reasons";
 
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,7 +39,7 @@ const contract = (() => {
   });
 })();
 /** Every code there is: each edition's table, the Web service's own, the contract, and codes no table holds. */
-const everyCode = () => [...new Set([local, web, cloud].flatMap(edition => Object.keys(edition.api.messages)).concat(Object.keys(cloud.own.CLOUD_MESSAGES), contract.map(([code]) => code),
+const everyCode = () => [...new Set([local, web, cloud].flatMap(edition => Object.keys(edition.api.messages)).concat(Object.keys(cloud.own.CLOUD_MESSAGES), Object.keys(REFUSALS), contract.map(([code]) => code),
   [400, 401, 404, 429, 500, 503].map(status => `proposal_provider_http_${status}`), "proposal_provider_a_new_one", "proposal_rate_limited", "request_failed", "a_code_without_a_text"))];
 const DETAILS = [{}, {resets_at: "2027-01-01T00:00:00.000Z"}, {resets_at: "not a date"}, {retry_after_seconds: 1260}];
 /** Whatever an edition's screens make of a code. */
