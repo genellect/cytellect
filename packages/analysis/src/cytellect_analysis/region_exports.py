@@ -15,6 +15,7 @@ import tifffile
 from .exports import environment
 from .exports_csv import write_csv
 from .images import read_tiff, sha256
+from .import_words import methods_sentence
 from .masks import polygon_mask, validate_label_array
 from .nuclear_features import compute_features, selections_of
 from .nuclear_scale import TARGET_DIAMETER_PX
@@ -270,6 +271,8 @@ def region_methods(config, report, provenance):
         labels = "; ".join(f"{channel.channel_id}: {channel.label} (stain: {channel.stain or 'not recorded'})"
                            for channel in info.channels)
         lines.append(f"Field {fid}: {labels}.")
+        if info.reading is not None:
+            lines.append(f"Field {fid}: {methods_sentence(info.reading.model_dump())}")
         event = provenance.get("fields", {}).get(fid, {}).get("detector")
         if (nuclear or signal or compartment) and event:
             engine = event.get("engine", {})

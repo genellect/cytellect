@@ -489,6 +489,14 @@ def test_the_files_of_the_makers(root):
     assert not read.aside and not read.without
 
 
+def test_the_methods_say_how_a_field_was_read(root):
+    from cytellect_analysis.import_words import methods_sentence
+    tifffile.imwrite(root / "a.tif", numbers(3, 5, 20, 20), imagej=True, metadata={"axes": "TZYX", "spacing": 0.5, "unit": "um", "finterval": 30.0})
+    sentence = methods_sentence(Import(root, forms={"TIFF C1 Z T": {"heights": {"first": 1, "last": 3}, "time": 2}}).info().reading.model_dump())
+    assert sentence == (f"read with tifffile {tifffile.__version__} (TIFF); the values are the sum of Z planes 2-4 of 5, 0.5 um apart, pixel by pixel and "
+                        "without scaling, and outlines were detected on the largest value of the same planes; time point 3 of 3 (60 s) was used.")
+
+
 # --- names, and the process ---
 
 def test_names():
