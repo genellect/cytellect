@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 import pytest
+from conftest import DEVELOPER_SERVICES
 from cytellect_api import cli
 from cytellect_api.config import Settings
 from cytellect_api.db import Store
@@ -41,6 +42,12 @@ def test_the_address_of_the_database_is_read_from_the_environment_and_not_shown(
     assert "a-password" not in repr(settings) and "database_url" not in repr(settings)
     monkeypatch.delenv("CYTELLECT_DATABASE_URL")
     assert Settings.from_env().database_url != ADDRESS
+
+
+def test_the_database_of_a_developer_does_not_reach_the_tests():
+    """A worker that a test starts reads the environment, and cleans up in the database that it names."""
+    assert all(DEVELOPER_SERVICES.fullmatch(name) for name in ("CYTELLECT_DATABASE_URL", "CYTELLECT_DATABASE_DIRECT_URL"))
+    assert not DEVELOPER_SERVICES.fullmatch("CYTELLECT_TEST_DATABASE_URL")
 
 
 def test_the_migration_of_the_pc_version_does_not_pass_over_the_web_services_database(tmp_path, monkeypatch, capsys):
