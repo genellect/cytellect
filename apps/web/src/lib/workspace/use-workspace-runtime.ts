@@ -424,15 +424,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   function saveMeasure():Promise<void>{
     const id=state.data?.workspaceId,here=()=>!!id&&state.data?.workspaceId===id;
-    return savingMeasure??=(async()=>{
-      try{
-        // Another measure chosen while this one is written is written after it.
-        while(here()&&requestedChoice!==undefined&&!sameRequest(requestedChoice,specification.spec?.requested_metric)){
-          await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);
-        }
-      }catch(error){if(here())publish({error:message(error)});}
-      finally{savingMeasure=null;}
-    })();
+    const unsaved=()=>here()&&requestedChoice!==undefined&&!sameRequest(requestedChoice,specification.spec?.requested_metric);
+    if(savingMeasure||!unsaved())return savingMeasure??Promise.resolve();
+    const save=async()=>{
+      // Another measure chosen while this one is written is written after it.
+      try{while(unsaved()){await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);}}
+      catch(error){if(here())publish({error:message(error)});}
+    };
+    // The screen reads the saved settings when it is drawn: without this it would go on with those before.
+    return savingMeasure=save().finally(()=>{savingMeasure=null;publish({});});
   }
   async function checkCurrent(){const id=workspace();if(!await adapter.isSelectionCurrent(id))throw new Error("別の画面で採用状態が変わりました。再読み込みしてください。");if((await adapter.getChannelAssignments(id)).version!==state.assignments.version)throw new Error("染色設定が変更されています。再読み込みしてください。");}
   function currentSpecification(target:ReviewTarget){

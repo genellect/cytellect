@@ -840,6 +840,13 @@ describe("functional workspace runtime",()=>{
     const opening=runtime.load("w");await runtime.requestMetric(area);expect(writeSpecification).not.toHaveBeenCalled();
     await opening;await vi.waitFor(()=>expect(runtime.specification().spec?.requested_metric).toEqual(area));
   });
+  it("goes on when the measure chosen while the workspace was opening is the saved one",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture(),area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null};
+    await runtime.load("w");await runtime.requestMetric(area);const writes=writeSpecification.mock.calls.length;
+    runtime.newWorkspace();const opening=runtime.load("w");await runtime.requestMetric(area);await opening;
+    await runtime.editMask("f1","nuclei","corrected","add",[[1,1],[4,1],[4,4]]);
+    expect(adapter.editMask).toHaveBeenCalledTimes(1);expect(writeSpecification).toHaveBeenCalledTimes(writes);
+  });
   it("a new workspace opened while the measure is saved keeps nothing of the one before",async()=>{
     const {runtime,writeSpecification}=fixture();await runtime.load("w");
     let release:()=>void=()=>undefined;const write=writeSpecification.getMockImplementation()!;
