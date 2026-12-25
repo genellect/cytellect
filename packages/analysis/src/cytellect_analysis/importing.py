@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
+from functools import cache
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -60,13 +61,13 @@ from .open_images import (
     Picture,
     open_images,
     plausible_size,
-    write_ome_tiff,
 )
 from .reading_contracts import FieldReading, ImportPlan, PlannedFile, ReadingChoice
 
 NUCLEAR = {"dapi": "DAPI", "hoechst": "Hoechst", "draq5": "DRAQ5", "draq7": "DRAQ7"}
 PACKAGES = {"_Czi": "czifile", "_Lif": "liffile", "_Oib": "oiffile", "_Oir": "oirfile", "_Tiff": "tifffile", "_Raster": "Pillow"}
 OPEN_AT_ONCE = 16  # files of one planned field
+PACKED_ABOVE = 32 * 1024**2  # bytes of pixels
 
 
 @dataclass
@@ -441,7 +442,6 @@ class Reading:
 
     def _image_info(self, draft: Draft, written: Written, folder: Path, view: View, moment: int, mode: str, heights: Sequence[int],
                     exported: str | None, bright: bool) -> dict[str, Any]:
-        import tifffile
         from defusedxml import ElementTree
 
         from .acquisition_record import record_from_ome
@@ -450,7 +450,7 @@ class Reading:
         opened, picture = draft.opened, draft.position.pictures[0]
         size = None if view.lines or not picture.pixel_size_um else plausible_size(*picture.pixel_size_um)
         ids, path = list(written.arrays), folder / "ome.tif"
-        write_ome_tiff(path, (np.load(folder / f"channel-{name}.npy", mmap_mode="r") for name in ids), replace(
+        document = write_copy(path, [folder / f"channel-{name}.npy" for name in ids], replace(
             picture, name=draft.name, sizes={"C": len(ids), "Z": 1, "T": 1, "Y": written.shape[0], "X": written.shape[1]}, dtype=written.kind,
             bits=None if mode == "projection" and len(heights) > 1 else picture.bits, pixel_size_um=size, channels=tuple(written.said)), written.kind)
         count, times, first = view.sizes["Z"], view.sizes["T"], draft.sources[0]
@@ -470,7 +470,7 @@ class Reading:
             "shape": list(written.shape), "channels": written.channels, "inputs": {"ome": recorded(path)}, "channel_arrays": written.arrays,
             "outline_arrays": written.outlines, "labels_array": None, "calibration": pixel and {**pixel, "source": "file"},
             "calibration_proposal": pixel and {**pixel, "source": "ome_metadata"},
-            "acquisition": record_from_ome(ElementTree.fromstring(tifffile.tiffcomment(path)), ids).model_dump(), "reading": FieldReading.model_validate(reading).model_dump(),
+            "acquisition": record_from_ome(ElementTree.fromstring(document), ids).model_dump(), "reading": FieldReading.model_validate(reading).model_dump(),
         }).model_dump(mode="json")
 
 
@@ -625,6 +625,20 @@ def none_of(one: Together, problem: NoPicture) -> dict[str, Any]:
     return entry
 
 
+def write_copy(path: Path, planes: Sequence[Path], picture: Picture, kind: np.dtype) -> bytes:
+    """The colours of a field as our own OME-TIFF, and its record. A small one is not packed: that would take longer than all else
+    that is done with it."""
+    import tifffile
+    sizes = {**picture.sizes, "Z": 1, "T": 1}
+    size = math.prod(sizes[axis] for axis in "CYX") * kind.itemsize
+    packed = size > PACKED_ABOVE
+    document = readers._document(picture, sizes, kind)
+    tifffile.imwrite(path, (np.load(plane, mmap_mode="r") for plane in planes), shape=(sizes["C"], sizes["Y"], sizes["X"]), dtype=kind,
+                     photometric="minisblack", description=document, metadata=None, software="Cytellect", bigtiff=size > 2 ** 31,
+                     compression="zlib" if packed else None, compressionargs={"level": 1} if packed else None, predictor=packed and kind.kind != "f")
+    return document
+
+
 def recorded(path: Path) -> dict[str, Any]:
     with path.open("rb") as stream:
         return {"sha256": hashlib.file_digest(stream, "sha256").hexdigest(), "bytes": path.stat().st_size}
@@ -637,17 +651,27 @@ def saved(path: Path, plane: np.ndarray) -> dict[str, Any]:
 
 def version_of(opened: ImageFile) -> str | None:
     """The version of the library that read the file."""
+    package = PACKAGES.get(type(opened).__name__)
+    return _installed(package) if package else getattr(opened, "version", None)
+
+
+@cache
+def _installed(package: str) -> str | None:
     from importlib.metadata import PackageNotFoundError, version
     try:
-        return version(PACKAGES[type(opened).__name__])
-    except (KeyError, PackageNotFoundError):
-        return getattr(opened, "version", None)
+        return version(package)
+    except PackageNotFoundError:
+        return None
 
 
 # --- the process ----------------------------------------------------------------------------------------------------------
 
 def main(source: TextIO | None = None, target: TextIO | None = None) -> None:
     """Read one import, which a line on the input describes. A process may wait for it with everything loaded."""
+    import tifffile  # noqa: F401 (what the first file would wait for)
+    from defusedxml import ElementTree  # noqa: F401
+
+    from . import region_contracts  # noqa: F401
     requests, answers = source or sys.stdin, target or sys.stdout
     line = requests.readline()
     if not line.strip():

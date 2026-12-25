@@ -395,7 +395,7 @@ def run_import(store, settings, job, ends: Callable[[], bool] = lambda: False, r
         conn.execute(update(jobs).where(*mine).values(lease_until=0))
 
 
-def import_loop(store, settings, stopped, poll_seconds=0.25) -> None:
+def import_loop(store, settings, stopped, poll_seconds=0.1) -> None:
     """Read the imports one after the other, beside the analyses, until the worker ends."""
     reader = None
     try:

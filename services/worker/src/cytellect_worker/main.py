@@ -774,7 +774,7 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
         from .imports import import_loop
 
         try:
-            import_loop(store, settings, stopped, poll_seconds)
+            import_loop(store, settings, stopped)
         except BaseException as error:
             failures.append(error)
             stopped.set()

@@ -631,6 +631,10 @@ class Store:
         """Lease the next import: its files are read beside the analyses, so that neither waits for the other. In one
         workspace one at a time, because the colours of a new field are named by those of the fields before it."""
         now = time.time()
+        waiting = jobs.c.state.in_(["queued", "running"]) & ((jobs.c.state == "queued") | (jobs.c.lease_until < now))
+        with self._statement() as c:
+            if c.execute(select(jobs.c.id).where(jobs.c.kind == "import", waiting).limit(1)).first() is None:
+                return None  # asked often, so that a researcher does not wait: the database is locked for no reason
         with self.transaction() as c:
             self._recover_leases(c, now)
             busy = select(jobs.c.workspace_id).where(jobs.c.kind == "import", jobs.c.lease_until > now)
