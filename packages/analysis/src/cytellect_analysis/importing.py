@@ -455,6 +455,9 @@ class Reading:
             if planes.values is None:
                 continue
             channel = specification(name, said, source)
+            alike = sum(one["name"] == said.name and one["dye"] == said.dye for one in written.colours)
+            if alike and channel["label"] != name:  # a file may call two colours the same, as by the filter that both passed
+                channel["label"] = f"{channel['label'][:112]} ({alike + 1})"
             written.shape = planes.values.shape
             written.kinds[name] = planes.values.dtype
             written.arrays[name] = saved(folder / f"channel-{name}.npy", planes.values)

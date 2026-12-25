@@ -330,6 +330,14 @@ def test_a_picture_that_became_no_field_leaves_nothing_behind(root, monkeypatch)
         read.fields["c"]["folder"]]
 
 
+def test_colours_that_the_file_calls_the_same_can_be_told_apart(root):
+    for name in ("a.tif", "b.tif"):
+        tifffile.imwrite(root / name, numbers(2, 12, 12), ome=True, photometric="minisblack", metadata={"axes": "CYX", "Channel": {"Name": ["488/640 1x", "488/640 1x"]}})
+    read = Import(root)
+    channels = [[(channel.channel_id, channel.label) for channel in read.info(name).channels] for name in ("a", "b")]
+    assert channels[0] == channels[1] and [label for _, label in channels[0]] == ["488/640 1x", "488/640 1x (2)"] and channels[0][0][0] != channels[0][1][0]
+
+
 def test_long_work_on_a_file_shows_that_it_goes_on(root, monkeypatch):
     """Else a ZIP that takes minutes to unpack would be stopped like a file that hangs."""
     content = bytes(20 * 1024**2)
