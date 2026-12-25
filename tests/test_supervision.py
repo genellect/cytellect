@@ -12,6 +12,14 @@ from cytellect_worker.child import lease_is_live
 from cytellect_worker.supervision import execute
 
 
+def ended(pid):
+    """Whether a process no longer runs. It may disappear between two questions about it, so this is only one."""
+    try:
+        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+
+
 def queued(tmp_path):
     settings = Settings(tmp_path)
     store = Store(tmp_path)
@@ -168,7 +176,7 @@ def test_cancel_stops_observed_descendant_process(tmp_path, monkeypatch):
     assert execute(store, settings, job)
     assert launched[0].poll() is not None and marker.exists()
     pid = int(marker.read_text())
-    assert not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    assert ended(pid)
     assert store.one(jobs, id=job["id"])["error"] == "job_cancelled_or_lease_lost"
 
 
@@ -186,9 +194,9 @@ def test_posix_reaps_descendant_when_direct_child_exits_first(tmp_path, monkeypa
     assert execute(store, settings, job)
     pid = int(marker.read_text())
     deadline = time.monotonic() + 3
-    while psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE and time.monotonic() < deadline:
+    while not ended(pid) and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    assert ended(pid)
     assert store.one(jobs, id=job["id"])["error"] == "worker_process_failed"
 
 

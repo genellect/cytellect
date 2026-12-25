@@ -15,6 +15,7 @@ from cytellect_worker.main import process_one
 from cytellect_worker.supervision import AnalysisSession
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field
+from test_supervision import ended
 
 
 def manual_run(client, wid, field_ids, request_id="session-run"):
@@ -108,7 +109,7 @@ def test_a_job_of_another_workspace_starts_a_new_session(tmp_path):
             drain(store, settings, session)
             pids.append(session.process.pid)
         assert pids[0] != pids[1]
-        assert not psutil.pid_exists(pids[0]) or psutil.Process(pids[0]).status() == psutil.STATUS_ZOMBIE
+        assert ended(pids[0])
     finally:
         session.stop()
 
@@ -148,7 +149,7 @@ def test_a_cancelled_job_stops_the_session_and_its_descendants(tmp_path, monkeyp
     assert process_one(store, settings, session, 1)
     grandchild = int(marker.read_text())
     deadline = time.monotonic() + 10
-    while psutil.pid_exists(grandchild) and psutil.Process(grandchild).status() != psutil.STATUS_ZOMBIE:
+    while not ended(grandchild):
         assert time.monotonic() < deadline, "the session's descendant survived the cancellation"
         time.sleep(0.1)
     assert session.process is None

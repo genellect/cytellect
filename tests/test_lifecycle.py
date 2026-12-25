@@ -7,12 +7,12 @@ import time
 import zipfile
 from dataclasses import replace
 
-import psutil
 from cytellect_api.db import Store, jobs, revisions, workspaces
 from cytellect_worker.main import cleanup, process_one
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
+from test_supervision import ended
 
 
 def demo(client, app, settings):
@@ -218,7 +218,7 @@ def test_workspace_expiry_stops_active_tree_fences_result_and_then_cleans(tmp_pa
         # inside the injected expiry boundary to have actually completed.
         assert expiry_checks == [True]
         descendant = int(marker.read_text())
-        assert not psutil.pid_exists(descendant) or psutil.Process(descendant).status() == psutil.STATUS_ZOMBIE
+        assert ended(descendant)
         saved = store.one(jobs, id=queued["job_id"])
         assert saved["lease_until"] == 0 and saved["result_dir"] is None
         assert not (attempts_seen[0] / "request.json").exists()
