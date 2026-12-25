@@ -110,6 +110,21 @@ test.describe("real files against the real API", () => {
     expect(values.sort((one, other) => one.c01 - other.c01)).toEqual([{c01:100, c03:101, c04:102, c05:103}, {c01:200, c03:201, c04:202, c05:203}]);
   });
 
+  test("where the names can be read in two ways, the pixels say whether it is one place, and how the image was read says so when one looks", async ({page}) => {
+    const input = await files(), panel = page.getByRole("dialog", {name:"画像の読み方"}), open = page.getByRole("button", {name:/^読み方を/});
+    await signIn(page);
+    // DNA and actin of a9: two stains of one place.
+    await page.getByTestId("file-input").setInputFiles([tiff("WT_c1.tif", input.colours[0].buffer), tiff("WT_c2.tif", input.colours[1].buffer)]);
+    await expect(line(page)).toHaveText("画像を 1 枚追加", {timeout:120000});await expect(cards(page)).toHaveCount(1);
+    await expect(page.getByText("画素を比べて")).toHaveCount(0);await open.click();
+    await expect(panel).toContainText("同じ場所の別の色と判断した");await panel.getByRole("button", {name:"閉じる", exact:true}).click();
+    // Two corners of f9620: two places, whatever the names could mean.
+    const corner = (name:string, part:string) => tiff(name, written(["f9620-dna.tif"], `tifffile.imwrite(out,images[0][${part}].copy())`));
+    await page.getByTestId("file-input").setInputFiles([corner("GFP_1.tif", ":200,:200"), corner("RFP_1.tif", "200:,200:")]);
+    await expect(cards(page)).toHaveCount(3, {timeout:120000});await cards(page).filter({hasText:"RFP_1"}).click();
+    await expect(open).toBeVisible({timeout:60000});await open.click();await expect(panel).toContainText("別の場所の画像と判断した");
+  });
+
   test("images added in a group's cell stay in that group with a broken file beside them, also after the page is read again", async ({page}) => {
     const input = await files();await signIn(page);
     await page.getByRole("navigation", {name:"作業の切替"}).getByRole("button", {name:"実験", exact:true}).click();

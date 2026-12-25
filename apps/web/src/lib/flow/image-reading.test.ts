@@ -1,5 +1,7 @@
+import {readFileSync} from "node:fs";
+import path from "node:path";
 import {describe, expect, it} from "vitest";
-import {axisNote, choiceOf, planeChoice, readingOptions, timeChoice, type HowRead} from "./image-reading";
+import {axisNote, BY_THE_PIXELS, choiceOf, planeChoice, readingBelow, readingOptions, timeChoice, type HowRead} from "./image-reading";
 
 const how = (more: Partial<HowRead>) => ({version: "field-reading/1.0.0", import_id: "i", sources: [{path: "a.czi", sha256: "0".repeat(64), bytes: 1}], format: "CZI", reader: "czifile", number: 0, of: 1, form: "f",
   colours: [{channel_id: "c1", number: 0, matched: "new", transmitted: false}], axis: "recorded", ...more}) as HowRead;
@@ -12,6 +14,15 @@ describe("the reading of an image", () => {
     expect(axisNote([{}, field(null)])).toBeNull();
     expect(axisNote([field("Z 14 枚の合計", {heights: stack()}), field("Z 12 枚の合計", {heights: stack(0, 11)})])).toBe("Z 12〜14 枚の合計");
     expect(axisNote([field("Z 14 枚の合計", {heights: stack()}), field(null)])).toBe("画像によって、読み方が違う");
+  });
+  it("says below the image what was done with it, and leaves what the pixels decided to the list that opens", () => {
+    const planes = "Z 5 枚：明るさは合計、輪郭は最大値", decided = `名前だけでは決まらないため、${BY_THE_PIXELS}、同じ場所の別の色と判断した`;
+    expect(readingBelow({lines: [planes, decided], how: {how: "one_place"}})).toEqual({first: planes, more: 1});
+    expect(readingBelow({lines: [decided], how: {how: "one_place"}})).toEqual({first: "", more: 0});
+    expect(readingBelow({lines: [planes, "透過光の画像を含む"], how: {}})).toEqual({first: planes, more: 1});
+    expect(readingBelow({lines: [], how: {}})).toEqual({first: "", more: 0});
+    // The service words it.
+    expect(readFileSync(path.resolve(__dirname, "../../../../../packages/analysis/src/cytellect_analysis/import_words.py"), "utf8")).toContain(BY_THE_PIXELS);
   });
   it("changes one thing and keeps the others", () => {
     const reading = how({heights: stack(4, 4, "plane"), times: {count: 20, used: 3}});

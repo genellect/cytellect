@@ -4,6 +4,10 @@
   "empty": 0,
   "image 1": 720,
   "image 2": 720,
+  "place 1 1": 8400,
+  "place 1 2": 8400,
+  "place 2 1": 8400,
+  "place 3 1": 8400,
   "stack 1": 2882,
   "stack 2": 2882,
   "text": 17
@@ -3198,6 +3202,327 @@
         "path": "a.tif",
         "form": "{form 1}",
         "replaces": []
+       }
+      ],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "files whose names can be read in two ways are one image or several, as their pixels say, until a plan is sure",
+   "steps": [
+    {
+     "ask": "POST /imports",
+     "json": {
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "files": [
+       {
+        "path": "WT_c1.tif",
+        "content": "place 1 1",
+        "modified": 1
+       },
+       {
+        "path": "WT_c2.tif",
+        "content": "place 1 2",
+        "modified": 1
+       },
+       {
+        "path": "KO_a.tif",
+        "content": "place 2 1",
+        "modified": 1
+       },
+       {
+        "path": "KO_b.tif",
+        "content": "place 3 1",
+        "modified": 1
+       }
+      ],
+      "plan": {
+       "fields": [
+        {
+         "name": "WT",
+         "files": [
+          {
+           "path": "WT_c1.tif",
+           "colour": "c1"
+          },
+          {
+           "path": "WT_c2.tif",
+           "colour": "c2"
+          }
+         ],
+         "sure": false
+        },
+        {
+         "name": "KO",
+         "files": [
+          {
+           "path": "KO_a.tif",
+           "colour": "a"
+          },
+          {
+           "path": "KO_b.tif",
+           "colour": "b"
+          }
+         ],
+         "sure": false
+        }
+       ]
+      }
+     },
+     "status": 202,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "receiving",
+      "job_id": null,
+      "progress": {
+       "files": 4,
+       "bytes": 33600,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 1}/files/0?offset=0",
+     "piece": [
+      "place 1 1",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 0,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 1}/files/1?offset=0",
+     "piece": [
+      "place 1 2",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 1,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 1}/files/2?offset=0",
+     "piece": [
+      "place 2 1",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 2,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 1}/files/3?offset=0",
+     "piece": [
+      "place 3 1",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 3,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "POST /imports/{import 1}/start",
+     "status": 202,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "queued",
+      "job_id": "{job 1}",
+      "progress": {
+       "files": 4,
+       "bytes": 33600,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    "read",
+    {
+     "ask": "GET /imports/{import 1}",
+     "status": 200,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "done",
+      "job_id": "{job 1}",
+      "progress": {
+       "files": 4,
+       "bytes": 33600,
+       "read": 4,
+       "fields": 3,
+       "now": null
+      },
+      "fields": [
+       {
+        "field_id": "{field 1}",
+        "name": "WT",
+        "path": "WT_c1.tif",
+        "form": "{form 1}",
+        "replaces": []
+       },
+       {
+        "field_id": "{field 2}",
+        "name": "KO_a",
+        "path": "KO_a.tif",
+        "form": "{form 2}",
+        "replaces": []
+       },
+       {
+        "field_id": "{field 3}",
+        "name": "KO_b",
+        "path": "KO_b.tif",
+        "form": "{form 2}",
+        "replaces": []
+       }
+      ],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 1}/arrangement",
+     "json": {
+      "plan": {
+       "fields": [
+        {
+         "name": "WT",
+         "files": [
+          {
+           "path": "WT_c1.tif",
+           "colour": "c1"
+          },
+          {
+           "path": "WT_c2.tif",
+           "colour": "c2"
+          }
+         ],
+         "sure": false
+        },
+        {
+         "name": "KO",
+         "files": [
+          {
+           "path": "KO_a.tif",
+           "colour": "a"
+          },
+          {
+           "path": "KO_b.tif",
+           "colour": "b"
+          }
+         ],
+         "sure": true
+        }
+       ]
+      }
+     },
+     "status": 202,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "queued",
+      "job_id": "{job 2}",
+      "progress": {
+       "files": 4,
+       "bytes": 33600,
+       "read": 4,
+       "fields": 3,
+       "now": null
+      },
+      "fields": [
+       {
+        "field_id": "{field 1}",
+        "name": "WT",
+        "path": "WT_c1.tif",
+        "form": "{form 1}",
+        "replaces": []
+       },
+       {
+        "field_id": "{field 2}",
+        "name": "KO_a",
+        "path": "KO_a.tif",
+        "form": "{form 2}",
+        "replaces": []
+       },
+       {
+        "field_id": "{field 3}",
+        "name": "KO_b",
+        "path": "KO_b.tif",
+        "form": "{form 2}",
+        "replaces": []
+       }
+      ],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    "read",
+    {
+     "ask": "GET /imports/{import 1}",
+     "status": 200,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "done",
+      "job_id": "{job 2}",
+      "progress": {
+       "files": 4,
+       "bytes": 33600,
+       "read": 4,
+       "fields": 2,
+       "now": null
+      },
+      "fields": [
+       {
+        "field_id": "{field 1}",
+        "name": "WT",
+        "path": "WT_c1.tif",
+        "form": "{form 1}",
+        "replaces": []
+       },
+       {
+        "field_id": "{field 4}",
+        "name": "KO",
+        "path": "KO_a.tif",
+        "form": "{form 1}",
+        "replaces": [
+         "{field 2}",
+         "{field 3}"
+        ]
        }
       ],
       "aside": [],

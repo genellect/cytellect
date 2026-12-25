@@ -35,14 +35,13 @@ describe("images on their way", () => {
     // In pieces, each file from its beginning, and nothing twice.
     expect(asked("PUT").sort()).toEqual(["PUT /imports/i1/files/0?offset=0", "PUT /imports/i1/files/0?offset=4", "PUT /imports/i1/files/1?offset=0", "PUT /imports/i1/files/1?offset=4", "PUT /imports/i1/files/2?offset=0"]);
   });
-  it("go with a plan that says no more than the service knows", async () => {
-    const world = createWorld(), window = world.window(), sent: string[] = [];
-    // Names that may be samples as well as colours are marked by the plan (import-plan.ts); the service has no word for it yet.
-    const imports = createImports({workspace: async () => "w", onFields: () => {}, plan: () => ({fields: [{name: "WT", files: [{path: "WT_c1.tif", colour: "c1"}, {path: "WT_c2.tif", colour: "c2"}], sure: false} as never]}),
+  it("go with what their names say, and with what the names leave open", async () => {
+    const world = createWorld(), window = world.window(), sent: string[] = [], plan = {fields: [{name: "WT", files: [{path: "WT_c1.tif", colour: "c1"}, {path: "WT_c2.tif", colour: "c2"}], sure: false}]};
+    const imports = createImports({workspace: async () => "w", onFields: () => {}, plan: () => plan,
       send: async <T,>(path: string, options: RequestInit = {}) => {if (options.method === "POST" && path.endsWith("/imports")) sent.push(String(options.body));return world.service.answer(options.method ?? "GET", path.replace("/v1/workspaces/w", ""), typeof options.body === "string" ? JSON.parse(options.body) : options.body) as T;},
       wait: async () => {world.service.work();}, claims: {take: async () => true, leave: () => {}, others: async () => new Set()}});
     void imports.open("w");await imports.add(["WT_c1.tif", "WT_c2.tif"].map(name => new File([`image ${name}`], name)));
-    expect(JSON.parse(sent[0]).plan).toEqual({fields: [{name: "WT", files: [{path: "WT_c1.tif", colour: "c1"}, {path: "WT_c2.tif", colour: "c2"}]}]});
+    expect(JSON.parse(sent[0]).plan).toEqual(plan);
     expect(imports.getSnapshot().items).toMatchObject([{stage: "done", view: {fields: [{name: "WT"}]}}]);window.imports.dispose();
   });
   it("are named when there is nothing to send at all", async () => {
