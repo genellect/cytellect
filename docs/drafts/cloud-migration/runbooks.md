@@ -992,7 +992,7 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
    job cytellect-api storage --provider r2 --beside "$beside"; job cytellect-measure storage --provider tigris --beside "$beside"   # オーナーの許可が要る
    ```
 
-   1 行目で `tigris lacks …` と出たら、R2 に決まる。残りの 2 行は動かさない。
+   1 行目で `tigris lacks …` と出たら、R2 に決まる。残りの 3 行（台からの `storage` と、2 つの `job`）は動かさない。
 
 6. 決める。通信はしない。GPU の単価は、台 1 つ（GPU 1 つ、2 コア、8 GiB）の 1 秒の合計。測った日の公式の価格表で計算して渡す（値は別紙。表には出ない）。表を PR に書き、決まった値を、検証環境の変数（`CPU_CONTAINERS`、`GPU_CONTAINERS`、`DISPATCH_MODE`）と、表が名前を挙げた所に入れる。
 
