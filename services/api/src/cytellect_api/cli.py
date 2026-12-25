@@ -12,9 +12,14 @@ def main():
         from .local import main as local_main
 
         return local_main(sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] == "cloud":
+        from .cloud.cli import main as cloud_main
+
+        return cloud_main(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="cytellect")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("local", help="Start the private loopback UI and supervised worker")
+    sub.add_parser("cloud", help="Commands of the Web service")
     invite = sub.add_parser("invite")
     invite.add_argument("--hours", type=int, default=24)
     sub.add_parser("cleanup")
@@ -58,4 +63,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

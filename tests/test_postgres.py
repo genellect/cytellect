@@ -5,15 +5,28 @@ import json
 import math
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import numpy as np
 import postgres_store
 import pytest
+from alembic import command
+from cytellect_api import cli
 from cytellect_api.app import create_app
 from cytellect_api.cloud import postgres
+from cytellect_api.cloud.cli import migrate
 from cytellect_api.config import Settings
-from cytellect_api.db import Store, events, fields, jobs, uid, workspaces
+from cytellect_api.db import (
+    Store,
+    events,
+    fields,
+    jobs,
+    retention_policy,
+    schema_head,
+    uid,
+    workspaces,
+)
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
@@ -226,6 +239,73 @@ def test_an_open_read_does_not_hold_a_writer_up(tmp_path):
         assert done.wait(10)
         assert conn.execute(select(events.c.id)).all() == []
     assert len(store.rows(events)) == 1
+
+
+@pytest.fixture
+def empty_schema(tmp_path):
+    """The address of a schema with nothing in it."""
+    schema, url = postgres_store.schema_of(tmp_path), postgres_store.address(tmp_path)
+    with postgres_store.owner().begin() as conn:
+        conn.exec_driver_sql(f"DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}")
+    yield url
+    with postgres_store.owner().begin() as conn:
+        conn.exec_driver_sql(f"DROP SCHEMA {schema} CASCADE")
+
+
+def run_migrate(monkeypatch, capsys, url):
+    monkeypatch.setenv("CYTELLECT_DATABASE_DIRECT_URL", url)
+    monkeypatch.setattr("sys.argv", ["cytellect", "cloud", "migrate"])
+    code = cli.main()
+    return code, *capsys.readouterr()
+
+
+def test_migrate_prepares_a_database_once(empty_schema, monkeypatch, capsys):
+    limits = []
+
+    def upgrade(migration, target, original=command.upgrade):
+        limits.append(migration.attributes["connection"].exec_driver_sql("SHOW statement_timeout").scalar_one())
+        original(migration, target)
+
+    monkeypatch.setattr(command, "upgrade", upgrade)
+    done = json.dumps({"before": None, "after": schema_head()}) + "\n"
+    assert run_migrate(monkeypatch, capsys, empty_schema) == (0, done, "") and limits == ["15min"]
+    engine = postgres.connect(empty_schema)
+    with engine.connect() as conn:
+        first = conn.execute(select(retention_policy)).mappings().all()
+        assert [(row["id"], row["mode"]) for row in first] == [(1, "manual")]
+    again = json.dumps({"before": schema_head(), "after": schema_head()}) + "\n"
+    assert run_migrate(monkeypatch, capsys, empty_schema) == (0, again, "")
+    with engine.connect() as conn:
+        assert conn.execute(select(retention_policy)).mappings().all() == first
+    engine.dispose()
+
+
+def test_two_migrations_at_once_do_the_work_once(empty_schema):
+    with ThreadPoolExecutor(2) as pool:
+        done = list(pool.map(migrate, [empty_schema] * 2))
+    assert sorted(done, key=lambda found: found["before"] or "") == [
+        {"before": None, "after": schema_head()}, {"before": schema_head(), "after": schema_head()}]
+
+
+def test_a_migration_that_fails_changes_nothing_and_shows_no_address(empty_schema, monkeypatch, capsys):
+    def refuse(*_arguments, **_options):
+        raise RuntimeError(empty_schema)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("alembic.op.create_index", refuse)
+        assert run_migrate(monkeypatch, capsys, empty_schema) == (1, "", "cloud_migrate_failed: RuntimeError\n")
+    engine = postgres.connect(empty_schema)
+    with engine.begin() as conn:
+        assert conn.exec_driver_sql("SELECT count(*) FROM pg_tables WHERE schemaname = current_schema()").scalar_one() == 0
+        conn.exec_driver_sql("CREATE TABLE alembic_version (version_num varchar(32)); INSERT INTO alembic_version VALUES ('9999')")
+    engine.dispose()
+    # A database of a later version, no database, one that refuses, and no address.
+    assert run_migrate(monkeypatch, capsys, empty_schema) == (1, "", "cloud_migrate_failed: CommandError\n")
+    for url in ("postgresql+psycopg://cytellect:a-password@127.0.0.1:9/none", "no address"):
+        code, shown, reason = run_migrate(monkeypatch, capsys, url)
+        assert (code, shown) == (1, "") and reason.startswith("cloud_migrate_failed: ") and url not in reason
+        assert "a-password" not in reason and "127.0.0.1" not in reason
+    assert run_migrate(monkeypatch, capsys, "") == (1, "", "cloud_setting_missing: CYTELLECT_DATABASE_DIRECT_URL\n")
 
 
 def test_an_error_of_the_driver_is_never_an_answer(tmp_path):
