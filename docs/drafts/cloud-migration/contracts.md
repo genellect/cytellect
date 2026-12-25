@@ -335,7 +335,8 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 - ヘッダー `X-Cytellect-Identity`。JWS の短い形（`EdDSA`、Ed25519）。
 - 中身：`iss` = `cytellect-relay`、`aud` = `cytellect-api:<環境>`、`sub` = 利用者の番号、`lab` = 研究室の番号、`role` = `owner` / `admin` / `member`、`iat`、`exp`（`iat` + 300 秒）。利用を終えた研究室だけは、`access` = `read` を足す（W07-3）。項目がなければ制限しない。名前とメールアドレスは入れない。
-- API（`api/cloud/identity.py`）は、`alg` が `EdDSA` であること、`kid` が `CYTELLECT_IDENTITY_KEYS` にあること、署名、`iss`、`aud`、期限（ずれは 30 秒まで）を確かめる。1 つでも違えば 401 `session_required`。署名は既存の依存 `cryptography` で確かめる。
+- API（`api/cloud/identity.py`）は、`alg` が `EdDSA` であること、`kid` が `CYTELLECT_IDENTITY_KEYS` にあること、署名、`iss`、`aud`、期限（ずれは 30 秒まで）を確かめる。1 つでも違えば 401 `session_required`。どれが違ったかは示さず、Cookie も見ない。署名は既存の依存 `cryptography` で確かめる。
+- 中継サービスが書いた書類の見本が `fixtures/identity-statement.json` にあり、中継サービス、入口、API の試験が同じものを使う。形を変える時は、新しい形も読める API を先に公開し、その後で中継サービスを替える。
 - 鍵の交換：新しい公開鍵を `CYTELLECT_IDENTITY_KEYS` に足す → 中継サービスの署名を新しい鍵に替える → 10 分後に古い公開鍵を消す。
 
 ### 7.4 API の中の持ち主
