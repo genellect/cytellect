@@ -30,7 +30,8 @@ updates are remeasured on current masks. Old statistics remain visibly labelled 
 Every chosen file is sent as it is ([plan](drafts/open-any-image/plan.md)): the browser judges, groups and refuses nothing, and
 its file picker hides no file. The files of one choice are one import (`lib/workspace/imports.ts`). They go in pieces, four files
 at once, and after a lost connection from where each stopped. Files of one colour, height or time each go with a plan that says
-which of them are [one image](#which-files-are-one-field). The service finds the images inside
+which of them are [one image](#which-files-are-one-field); it covers the files of one choice, so colours that are chosen one
+after the other stay images of their own. The service finds the images inside
 ([imports](generic-regions.md#imports)), and each is shown as soon as it is read. The image on screen stays, a detection goes on
 beside it, and any other operation under way ends first. The line beside the input counts the files that are sent, then those that
 are read (「画像を読み取り中：12 / 40」), with 「中止」: images that came stay, and an import that gave none is forgotten. Files
