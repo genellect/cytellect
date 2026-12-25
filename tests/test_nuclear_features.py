@@ -204,6 +204,7 @@ def test_worker_binds_the_saved_nuclear_labels(tmp_path, monkeypatch):
     from cytellect_api.db import revisions
     from cytellect_worker.feature_sources import load_nuclear_features
     from test_region_nuclear_worker import execute, install_detector, nuclear_fields
+    from test_region_worker import lose
 
     store, settings, config = nuclear_fields(tmp_path)
     install_detector(monkeypatch)
@@ -218,6 +219,12 @@ def test_worker_binds_the_saved_nuclear_labels(tmp_path, monkeypatch):
     tampered = {**report, "field_masks": {"f1": {**report["field_masks"]["f1"], "mask_sha256": "0" * 64}}}
     with pytest.raises(ValueError, match="nuclear_features_mismatch"):
         load_nuclear_features(store, rev, tampered, [spec])
+    lose(store.files.field("w", "f1", "channel-dna.npy"))
+    with pytest.raises(ValueError, match="region_input_file_missing"):
+        load_nuclear_features(store, rev, report, [{"selection": {**spec["selection"], "metric": "cv_corrected", "channel_id": "dna"}}])
+    lose(store.files.get(rev["result_dir"], "f1", "labels.npy"))
+    with pytest.raises(ValueError, match="nuclear_features_unavailable"):
+        load_nuclear_features(store, rev, report, [spec])
 
 
 def test_public_comparison_keeps_runs_and_sampling(tmp_path):

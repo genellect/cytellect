@@ -426,8 +426,9 @@ END;
 - `reserveForLab(id, month, amount, budget, now, lab, limit)` は、全体の予算と研究室の上限の両方に入る時だけ、1 つの文で `reservations` に書く。上限は `labs.proposal_usd_month`、なければ `LAB_PROPOSAL_USD_MONTH`。入らなければ、研究室の上限なら 429 `quota_exceeded` と `resets_at`、全体の予算なら、いまの利用者の時と同じ答え。
 - `reservations` と `settlements` には `lab_id` だけを書き、`user_email` と端末の列は空にする。中継サービスは、どの利用者の依頼かを知らない。
 - API は、403 `lab_unknown` を `proposal_service_unauthorized` として扱い、`X-Cytellect-Lab` の値を記録に残さない。
+- 支払った答えを失わない決まり（提案と考察の両方。K2-2 で入れた）を保つ：答えが届いた後の読み取りと保存は、DB が混み合う間、貸し出しの期限までやり直す（`while_busy`）。混み合いを、文脈の変更（409 `proposal_context_changed`）と読まない。答えの文の NUL は、受け取る所で除く。
 
-**試験** `relay/lab-requests.test.ts`（モデルは代わりのもの）：研究室と全体の両方で数え、利用者と端末には数えない。上限に達したら 429 と再開日。端末のトークンが研究室を名乗っても、何も変わらない。鍵を 2 つ書いた時は両方が通る。`tests/test_proposals.py`：研究室の持ち主の時だけ、ヘッダーを付ける。コマンド：`pnpm --filter @cytellect/proposal-worker test`、`uv run pytest tests/test_proposals.py tests/test_ai_status.py tests/test_result_discussion_api.py`。
+**試験** `relay/lab-requests.test.ts`（モデルは代わりのもの）：研究室と全体の両方で数え、利用者と端末には数えない。上限に達したら 429 と再開日。端末のトークンが研究室を名乗っても、何も変わらない。鍵を 2 つ書いた時は両方が通る。`tests/test_proposals.py`：研究室の持ち主の時だけ、ヘッダーを付ける。PostgreSQL で、答えの直後に DB が 2 秒使えなくても、NUL を含む答えでも、答えが保存され、モデルの呼び出しは 1 回。コマンド：`pnpm --filter @cytellect/proposal-worker test`、`uv run pytest tests/test_proposals.py tests/test_ai_status.py tests/test_result_discussion_api.py`。
 
 **完了の条件** 同じ依頼を 2 回送っても、支払いは 1 回。PC 版の依頼の答えと数え方が変わらない。
 
@@ -678,6 +679,8 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - `workspaces.bytes` は `bytes = bytes + <合計>` と SQL の中で足す。先に読んだ値に足すと、同時の登録で消える（DB-03）。
 - `channels` では、中身と名前が同じで `identity_source` だけが違う画像も、いまと同じく、既存の画像を返す。
 - 答えの 2 つ目は、新しく作ったかどうか。
+- 確定の答えが届かず、成否がわからない時（`CommitUnanswered`。K2-2）は、ファイルを消さない。行のないファイルは、夜間の掃除（K16-2）が消す。
+- 受け取る前の確認（`upload_guard.py`、CSV の取り込みを含む）と受け取りの DB の読み書きは、スレッドで行う。いまはイベントループの中で待つので、ロックが空くまで、ほかの依頼も止まる。
 - `draft.publish()` の戻り値が `None` でなければ、`fields.storage` に入れる（列は K5-1）。
 - `keep_arrays=False` の時は、`channel-<番号>.npy` と `labels.npy` を書かず、書いた時と同じハッシュ値だけを計算する。値は同じになる（試作で、`image_info` が一致した）。Web サービスでは、配列は、要る時に元画像から作り直す（K5-1）。
 

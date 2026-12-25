@@ -42,7 +42,7 @@ export async function tiffHasOmeMetadata(file: Blob): Promise<boolean> {
   for(let index=0;index+stride<=entries.byteLength;index+=stride){
     if(entries.getUint16(index,little)!==270||entries.getUint16(index+2,little)!==2)continue;
     const length=big?Number(entries.getBigUint64(index+4,little)):entries.getUint32(index+4,little);
-    if(!Number.isSafeInteger(length)||length<5||length>2*1024*1024)return false;
+    if(!Number.isSafeInteger(length)||length<5||length>4*1024*1024)return false; // registration's own limit
     const start=length<=(big?8:4)?offset+countBytes+index+(big?12:8):big?Number(entries.getBigUint64(index+12,little)):entries.getUint32(index+8,little);
     if(!Number.isSafeInteger(start)||start<0||start+length>file.size)return false;
     const text=new TextDecoder().decode(await file.slice(start,start+length).arrayBuffer());

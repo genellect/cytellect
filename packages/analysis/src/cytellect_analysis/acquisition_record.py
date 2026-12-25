@@ -97,7 +97,9 @@ def record_from_ome(root, channel_ids: list[str]) -> AcquisitionRecord:
             pixels = node
     channels: dict[str, dict[str, Any]] = {cid: {} for cid in channel_ids}
     if pixels is not None:
-        for cid, node in zip(channel_ids, (n for n in pixels if _name(n) == "Channel"), strict=False):
+        described = [n for n in pixels if _name(n) == "Channel"]
+        # Settings that are not described for each channel could be another channel's.
+        for cid, node in zip(channel_ids, described, strict=True) if len(described) == len(channel_ids) else ():
             for setting in (n for n in node if _name(n) in ("DetectorSettings", "DetectorRef")):
                 channels[cid].update(gain=_number(setting.get("Gain")), binning=_text(setting.get("Binning")),
                                      detector=detectors.get(setting.get("ID") or ""))

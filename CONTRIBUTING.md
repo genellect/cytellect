@@ -269,4 +269,20 @@ uv run pytest tests/test_concurrent_actions.py   # 約 35 秒
 
 - 読んで確かめてから書く処理を足したら、同じ操作を 4 つのタブから同時に行う場面を足す。通るのが 1 つだけで、残りが理由とともに断られることと、DB に残ったものを確かめる。
 - 処理のあるファイルの名前を、試験の先頭の説明に書く。`check --related` が、そのファイルの変更でこの試験を選ぶ。
-- 足した場面が効いていることを確かめる。checkout の外の写しで、[db.py](services/api/src/cytellect_api/db.py) の `BEGIN IMMEDIATE` の行を消し、その場面が落ちることを見る。
+- 足した場面が効いていることを確かめる。checkout の外の写しで、[db.py](services/api/src/cytellect_api/db.py) の `"BEGIN IMMEDIATE"` を `"SELECT 1"` に替え、その場面が落ちることを見る。
+
+### PostgreSQL で試験する
+
+Web サービスの DB は PostgreSQL 17 で、PC 版の SQLite と同じコードを使う（[違い](docs/architecture.md#sqlite-and-postgresql)）。PR の CI は、同じ試験一式を両方で動かす（`python-tests` と `postgres-tests`）。手元では、試験だけに使う DB を用意し、その住所を渡す。
+
+```bash
+docker run --rm -d --name cytellect-postgres -p 127.0.0.1:5433:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER=cytellect -e POSTGRES_DB=cytellect_test postgres:17-bookworm
+export CYTELLECT_TEST_DATABASE_URL=postgresql+psycopg://cytellect@127.0.0.1:5433/cytellect_test
+uv run --extra cloud pytest tests/test_concurrent_actions.py   # ほかの試験も同じ
+unset CYTELLECT_TEST_DATABASE_URL; docker stop cytellect-postgres
+```
+
+- 試験の保存先ごとに、別のスキーマを作り、試験の終わりに消す（[tests/postgres_store.py](tests/postgres_store.py)）。ほかの用途の DB の住所を渡さない。
+- SQLite のファイルそのもの、PC 版だけの動き、公開デモを確かめる試験には、印 `sqlite_only` を付ける。PostgreSQL では飛ばす。ほかの理由では付けず、両方で合格するように直す。
+- 複数の行を読む時は、並び順を書く（[決まり](docs/architecture.md#database-access)）。書き忘れは、`tests/test_row_order.py` が見つける。
+- 任意の依存 `cloud` の部品（`psycopg` など）が要る試験は、試験か fixture の中で `pytest.importorskip` を呼ぶ。`python-tests` と Windows の試験は、これらを入れずに、全部の試験を集めるため。ファイルの先頭で呼んで、ファイルごと飛ばさない。分けて動かしたすべての回の記録に同じ行が出て、1 回の実行にまとめる照合が失敗する。

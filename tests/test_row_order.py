@@ -1,0 +1,351 @@
+"""The order of rows is written in every read (DB-06), and an update of the database changes nothing that was saved.
+
+A database returns rows without an order as it finds them: PostgreSQL moves a row that is written, and a new index can change
+the order in SQLite as well. The images are registered public ones (BBBC013, and those of the public demo)."""
+
+import ast
+import contextlib
+import hashlib
+import io
+import json
+import sqlite3
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+import tifffile
+from alembic.autogenerate import compare_metadata
+from alembic.runtime.migration import MigrationContext
+from cytellect_analysis.proposal_contracts import PROPOSAL_PROMPT_VERSION
+from cytellect_analysis.region_contracts import RegionAnalysisRequest
+from cytellect_api.app import create_app
+from cytellect_api.config import Settings
+from cytellect_api.db import (
+    FIELD_SNAPSHOT,
+    Store,
+    field_snapshot,
+    fields,
+    jobs,
+    meta,
+    next_position,
+    revisions,
+    schema_head,
+    uid,
+    workspace_analysis_runs,
+)
+from cytellect_api.proposals import _source_stamp
+from cytellect_api.region_enqueue import enqueue_region
+from fastapi.testclient import TestClient
+from older_database import older_database
+from sqlalchemy import update
+from test_api_optional_channels import metadata, tif_bytes
+from test_api_worker import HEADERS, authenticated
+from test_concurrent_actions import IMAGES, upload
+from test_proposal_intent import answer
+from test_proposals import FakeResponse, configured
+
+ROOT = Path(__file__).resolve().parents[1]
+SEED = ROOT / "apps/web/public/showcase/seed.zip"
+
+
+def workspace(client):
+    return client.post("/v1/workspaces", json={"title": "order"}, headers=HEADERS).json()["id"]
+
+
+def test_images_stay_in_the_order_they_were_registered(tmp_path):
+    """DB-06: the pixel size of the first and the third image is changed."""
+    client, app, _ = authenticated(tmp_path)
+    client.headers.update(HEADERS)
+    store, wid = app.state.store, workspace(client)
+    images = [upload(client, wid, image).json()["id"] for image in IMAGES[:5]]
+    listed = f"/v1/workspaces/{wid}/region-fields"
+    selection = f"/v1/workspaces/{wid}/selection"
+
+    def orders():
+        return [[row["id"] for row in client.get(listed).json()],
+                [entry["field_id"] for entry in client.get(selection).json()["entries"]],
+                [row["id"] for row in store.rows(fields, workspace_id=wid)]]
+
+    assert orders() == [images] * 3
+    for changed in (images[0], images[2]):
+        client.put(f"{listed}/{changed}/calibration", json={"pixel_size_x_um": 0.5, "pixel_size_y_um": 0.5}).raise_for_status()
+        assert orders() == [images] * 3
+    # A saved selection gets the images that were added since: at its end, in the same order.
+    client.post(selection, json=client.get(selection).json()).raise_for_status()
+    images += [upload(client, wid, image).json()["id"] for image in (IMAGES[5], IMAGES[0])]
+    client.put(f"{listed}/{images[5]}/calibration", json={"pixel_size_x_um": 0.5, "pixel_size_y_um": 0.5}).raise_for_status()
+    assert orders() == [images] * 3
+
+
+def test_every_way_to_register_images_numbers_them_and_an_analysis_keeps_the_same_columns(tmp_path):
+    """The product's own sample images (`synthetic`, 合成) are the only ones that one request registers six at a time."""
+    client, app, _ = authenticated(tmp_path)
+    client.headers.update(HEADERS)
+    store = app.state.store
+
+    def send(wid, route, **request):
+        response = client.post(f"/v1/workspaces/{wid}/{route}", **request)
+        assert response.is_success, response.text
+        return response.json()
+
+    def numbered(wid, made):
+        return [(row["id"], row["position"]) for row in store.rows(fields, workspace_id=wid)] == [
+            (fid, position) for position, fid in enumerate(made)]
+
+    regions, planes = workspace(client), np.stack([tifffile.imread(io.BytesIO(image)) for image in IMAGES[:2]])
+    made = [upload(client, regions, IMAGES[0]).json()["id"]]
+    made.append(send(regions, "region-fields/ome", files={"ome": ("image.ome.tif", tif_bytes(planes, ome=True), "image/tiff")})["id"])
+    made.append(upload(client, regions, IMAGES[1]).json()["id"])
+    assert numbered(regions, made)
+
+    nuclei, files = workspace(client), {role: (f"{role}.tif", image, "image/tiff") for role, image in zip(("dapi", "gfp"), IMAGES)}
+    made = send(nuclei, "synthetic")["field_ids"]
+    made.append(send(nuclei, "fields", data={"metadata": json.dumps(metadata())}, files=files)["id"])
+    made += send(nuclei, "synthetic")["field_ids"]
+    assert numbered(nuclei, made)
+    square = {"polygon": [[0, 0], [15, 0], [15, 15], [0, 15]], "confirmed": True}
+    analysis = send(nuclei, "analyses", json={"field_ids": made[:2], "backgrounds": {fid: square for fid in made[:2]}})
+    kept = store.one(revisions, id=analysis["revision_id"])["config"]["field_snapshot"]
+    assert list(kept) == made[:2] and all(set(copy) == FIELD_SNAPSHOT for copy in kept.values())
+
+
+def test_other_rows_stay_in_the_order_they_were_made(tmp_path):
+    """Jobs whose state changes, and runs: without an order, SQLite lists these by their request_id, the index it uses."""
+    store = Store(tmp_path)
+    names = [uid() for _ in range(4)]
+
+    def listed():
+        return [[row["id"] for row in store.rows(jobs, revision_id="r", kind="analysis")],
+                [row["id"] for row in store.rows(workspace_analysis_runs, workspace_id="w")]]
+
+    with store.transaction() as conn:
+        for index, name in enumerate(names):
+            conn.execute(jobs.insert().values(id=name, workspace_id="w", revision_id="r", kind="analysis", state="failed",
+                                              payload={}, created=float(index), attempts=1))
+            conn.execute(workspace_analysis_runs.insert().values(
+                id=name, workspace_id="w", request_id=str(9 - index), request_fingerprint="f", spec_version=1, spec_snapshot={}, selection_snapshot=[],
+                assignments_snapshot={}, target="nuclei", state="queued", steps=[], created=float(index), updated=0.0))
+    for name in names[:3]:
+        with store.transaction() as conn:
+            conn.execute(update(jobs).where(jobs.c.id == name).values(state="cancelled"))
+            conn.execute(update(workspace_analysis_runs).where(workspace_analysis_runs.c.id == name).values(state="cancelled"))
+        assert listed() == [names, names]
+
+
+def test_the_migrations_make_the_tables_that_the_code_defines(tmp_path):
+    """The tables, their columns with types, and the indexes."""
+    with Store(tmp_path).read() as conn:
+        assert compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), meta) == []
+
+
+def test_images_that_an_older_version_registered_come_last(tmp_path):
+    """After a return to the version before, the Web service's database gets rows without a position."""
+    store = Store(tmp_path)
+
+    def add(name, position=None):
+        with store.transaction() as conn:
+            assert next_position(conn, "other") == 0
+            following = next_position(conn, "w")
+            conn.execute(fields.insert().values(id=name, workspace_id="w", metadata={}, image_info={}, position=position))
+        return following
+
+    assert [add("c", 0), add("a"), add("b"), add("d", 3), add("e", 7), add("f")] == [0, 1, 2, 3, 4, 8]
+    assert [row["id"] for row in store.rows(fields, workspace_id="w")] == ["c", "d", "e", "a", "b", "f"]
+
+
+# Reads of several rows whose order changes nothing. The function, and for each such read of it, in the order of the source,
+# what becomes of the rows.
+ANY_ORDER = {
+    "analysis_spec.py save_spec": ["a set"],
+    "app.py synthetic": ["whether one is a region image"],
+    "app.py upload_field": ["whether one is a region image"],
+    "channel_assignments.py save_assignments": ["sets"],
+    "db.py claim": ["each is written by itself", "their number"],
+    "db.py direct_jobs_waiting": ["their number"],
+    "field_links.py save_link": ["a set"],
+    "0008_channel_groups.py upgrade": ["each is written by itself", "asked only whether an image is among them"],
+    "outcomes.py _missing": ["each is written by itself"],
+    "region_cohorts.py assemble": ["a set"],
+    "region_ome.py enter_calibration": ["a dictionary", "a dictionary"],
+    "region_ome.py upload_ome": ["whether one is not a region image"],
+    "regions.py upload_region_field": ["whether one is not a region image"],
+    "workspace_runs.py run_view": ["each belongs to its own step"],
+    "workspace_runs.py advance_workspace_runs": ["sets"],
+    "workspace_runs.py start_run": ["a set"],
+    "workspace_selection.py save_selection": ["a set"],
+    "build.py example_discussion": ["whether it is the one that is stored"],
+    "main.py purge_workspace": ["whether there is one", "folders, each deleted by itself", "a set", "a set"],
+    "main.py _returned_after_purge": ["a set", "a set"],
+    "main.py cleanup": ["each is purged by itself", "whether there is one"],
+}
+
+
+def chain(node):
+    """A chain of method calls: what it starts with, and the calls in the order they are made."""
+    calls = []
+    while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        calls.append(node)
+        node = node.func.value
+    return node, calls[::-1]
+
+
+def key_of(table):
+    """The sets of columns that name one row of a table."""
+    return [{column.name for column in table.primary_key}, *({column.name for column in index.columns} for index in table.indexes
+                                                              if index.unique)]
+
+
+def names_one_row(calls):
+    """Whether `where` compares every column of a key of one table."""
+    compared: dict[str, set[str]] = {}
+    for call in calls:
+        for test in call.args if call.func.attr == "where" else ():
+            if (isinstance(test, ast.Compare) and isinstance(test.ops[0], ast.Eq) and isinstance(test.left, ast.Attribute)
+                    and ast.unparse(test.left).count(".c.") == 1):
+                table, column = ast.unparse(test.left).split(".c.")
+                compared.setdefault(table, set()).add(column)
+    from cytellect_api import db
+
+    return any(key <= columns for name, columns in compared.items() if hasattr(db, name) for key in key_of(getattr(db, name)))
+
+
+def reads_without_an_order(path):
+    """The functions of a file that read more than one row, or one of several, without `order_by`."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    found = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "execute" and node.args):
+            continue
+        start, calls = chain(node.args[0])
+        names = [call.func.attr for call in calls]
+        writes = names[:1] in (["insert"], ["update"], ["delete"]) or (
+            isinstance(start, ast.Call) and isinstance(start.func, ast.Name) and start.func.id in ("update", "delete"))
+        if writes or isinstance(start, (ast.Constant, ast.JoinedStr, ast.BinOp)) or "order_by" in names:
+            continue  # SQL as text is for one database file: a setting, or a tool of the demo.
+        last, function = node, node
+        while isinstance(parents[last], ast.Attribute) and isinstance(parents[parents[last]], ast.Call):
+            last = parents[parents[last]]
+        taken = last.func.attr if isinstance(last.func, ast.Attribute) else ""
+        if taken in ("one", "scalar_one", "scalar_one_or_none") or (taken in ("first", "scalar") and names_one_row(calls)):
+            continue
+        while not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = parents[function]
+        found.append((node.lineno, node.col_offset, f"{path.name} {function.name}"))
+    return [name for *_, name in sorted(found)]
+
+
+def test_every_read_of_several_rows_has_an_order():
+    found: dict[str, int] = {}
+    for path in sorted((ROOT / "services").rglob("*.py")):
+        for name in reads_without_an_order(path):
+            found[name] = found.get(name, 0) + 1
+    # Store.one() takes the first row of what its callers name; the next test looks at them.
+    assert found.pop("db.py one") == 1
+    assert found == {name: len(reasons) for name, reasons in ANY_ORDER.items()}, (
+        "give the read an order (db.row_order), or write in ANY_ORDER why it needs none")
+
+
+def test_store_one_is_asked_by_a_key():
+    from cytellect_api import db
+
+    asked = 0
+    for path in sorted((ROOT / "services").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "one" and node.args):
+                table, names = ast.unparse(node.args[0]).split(".")[-1], {keyword.arg for keyword in node.keywords}
+                assert any(key <= names for key in key_of(getattr(db, table))), f"{path.name}:{node.lineno}"
+                asked += 1
+    assert asked > 50
+
+
+def test_the_check_finds_a_read_without_an_order(tmp_path):
+    source = '''
+def several(conn, wid):
+    conn.execute(select(fields).where(fields.c.workspace_id == wid)).mappings().all()
+    conn.execute(select(jobs).where(jobs.c.revision_id == wid)).mappings().first()
+    conn.execute(statement).scalars()
+def one(conn, wid):
+    conn.execute(select(jobs).where(jobs.c.id == wid, jobs.c.kind == "analysis")).mappings().first()
+    conn.execute(select(proposal_drafts).where(proposal_drafts.c.workspace_id == wid, proposal_drafts.c.cache_key == "k")).first()
+    conn.execute(select(fields).order_by(fields.c.id)).all()
+    conn.execute(update(jobs).values(state="queued"))
+'''
+    (tmp_path / "example.py").write_text(source, encoding="utf-8")
+    assert reads_without_an_order(tmp_path / "example.py") == ["example.py several"] * 3
+
+
+def saved_rows(path):
+    """Every table as it is in the file, in the order the version before returned it."""
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        names = [name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
+        return {name: [dict(row) for row in conn.execute(f'SELECT * FROM "{name}" ORDER BY rowid')] for name in names}
+
+
+def as_read(row):
+    """A row of `fields` as the version before read it: it kept `dict(row)` in revisions, exports and the key of an answer."""
+    return {**row, "metadata": json.loads(row["metadata"]), "image_info": json.loads(row["image_info"]),
+            "synthetic": bool(row["synthetic"])}
+
+
+@pytest.mark.sqlite_only
+def test_an_update_numbers_the_images_and_changes_nothing_that_was_saved(tmp_path):
+    """The public demo's workspaces, saved by an earlier release from registered public images, as version 0015 left them."""
+    with zipfile.ZipFile(SEED) as seed:
+        seed.extract("cytellect.sqlite", tmp_path)
+    before = saved_rows(older_database(tmp_path, "0015"))
+    assert set(before["fields"][0]) == FIELD_SNAPSHOT and len(before["fields"]) > 50
+    store = Store(tmp_path)
+    after = saved_rows(tmp_path / "cytellect.sqlite")
+    assert before.pop("alembic_version") != after.pop("alembic_version") == [{"version_num": schema_head()}]
+    # To the byte, with JSON as it is written in the file.
+    assert {name: [{column: row[column] for column in old} for old, row in zip(before[name], rows, strict=True)]
+            for name, rows in after.items()} == before
+    for row in before["workspaces"]:
+        registered = [as_read(field) for field in before["fields"] if field["workspace_id"] == row["id"]]
+        now = store.rows(fields, workspace_id=row["id"])
+        assert [(field["id"], field["position"]) for field in now] == [(field["id"], n) for n, field in enumerate(registered)]
+        assert json.dumps([field_snapshot(field) for field in now]) == json.dumps(registered)
+        # The key of the answer to a question that was asked before the update.
+        active = next((json.loads(rev["config"]) for rev in before["revisions"] if rev["id"] == row["active_revision"]), {})
+        guard = {"fields": sorted(registered, key=lambda field: field["id"]), "recipe": active.get("recipe"),
+                 "measurement": active.get("measurement"), "backgrounds": active.get("backgrounds"),
+                 "snapshot": active.get("field_snapshot")}
+        assert _source_stamp(store, row["id"]) == hashlib.sha256(json.dumps(guard, sort_keys=True).encode()).hexdigest()
+    # What the earlier release wrote into its revisions is what is written today.
+    images = {field["id"]: field for field in store.rows(fields)}
+    copies = [(fid, copy) for rev in before["revisions"] for fid, copy in json.loads(rev["config"])["field_snapshot"].items()]
+    assert len(copies) > 300 and all(json.dumps(field_snapshot(images[fid])) == json.dumps(copy) for fid, copy in copies)
+    # The rows that are listed come in the same order.
+    for table in meta.tables.values():
+        if "created" in table.c and table.name in before:
+            assert [row["id"] for row in store.rows(table)] == [row["id"] for row in before[table.name]]
+
+
+@pytest.mark.sqlite_only
+def test_an_analysis_and_a_question_repeated_after_the_update_are_the_same(tmp_path, monkeypatch):
+    """The images were registered, analysed and asked about before the update from version 0015."""
+    reply = json.dumps({"draft": answer(channels=[]), "model": "gpt-6.1-sol", "prompt_version": PROPOSAL_PROMPT_VERSION}).encode()
+    client, wid, calls = configured(tmp_path / "before", monkeypatch, lambda request: FakeResponse(reply), upload=False)
+    client.headers.update(HEADERS)
+    images = [upload(client, wid, image).json()["id"] for image in IMAGES[:3]]
+    request = {"field_ids": images, "recipe": {"region_set_id": "cell", "label": "Cells", "source": "manual"},
+               "measurement": {"version": "1.1.0", "mode": "raw_intensity"}}
+    first = client.post(f"/v1/workspaces/{wid}/region-analyses", json=request).json()["revision_id"]
+    question = {"goal": "核染色はどれですか。", "transmission_confirmed": True}
+    asked = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json=question)
+    assert asked.status_code == 200 and len(calls) == 1, asked.text
+
+    settings = client.app.state.settings
+    path = older_database(tmp_path / "after", "0015", rows_of=tmp_path / "before")
+    registered = {row["id"]: as_read(row) for row in saved_rows(path)["fields"]}
+    updated = create_app(Settings(**{**vars(settings), "data_dir": tmp_path / "after"}))
+    browser = TestClient(updated, headers=HEADERS, cookies=client.cookies)
+    again = browser.post(f"/v1/workspaces/{wid}/proposal-drafts", json=question)
+    assert again.status_code == 200 and len(calls) == 1, again.text
+    second = enqueue_region(updated.state.store, settings, wid, RegionAnalysisRequest.model_validate(request))["revision_id"]
+    configs = {row["id"]: row["config"] for row in saved_rows(path)["revisions"]}
+    assert configs[second] == configs[first]
+    assert json.dumps(json.loads(configs[second])["field_snapshot"]) == json.dumps({fid: registered[fid] for fid in images})

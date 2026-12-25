@@ -109,6 +109,7 @@ The images of `large` are downloaded from Zenodo once; the others are in the rep
 | Release | `v0.1.0-local.65`, Docker edition, built from the tag without its Cellpose layer, which no set uses |
 | Two recordings | 2026-12-24, the same machine, new containers for each. 87 fields, 219 outlines, 181,393 values and 9 comparisons: no value differed |
 | Nuclei detected again | The source of the same day, run outside a container on the same machine: the same 6,239 nuclei, no value differed |
+| Changed since | 2026-12-25: `area_um2` of the 429 nuclei of `bbbc039`, from the pixel size that its files record (0.645 µm) and that the release did not read. Every other value is the release's. `changed` in the manifest lists it |
 | Measured again from the saved nuclei | The five CI sets: no value differed. With NumPy's newer processor instructions turned off, 15 of 114,564 values change, by at most 2.5 × 10⁻¹⁵, and no outline |
 | Not recorded | An installed Windows edition; GPU detection (`cellpose`) |
 

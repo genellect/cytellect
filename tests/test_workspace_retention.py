@@ -79,6 +79,7 @@ def test_manual_policy_survives_restart_and_rejects_ttl(tmp_path):
         manual.one(workspaces, id=current))
 
 
+@pytest.mark.sqlite_only
 def test_recorded_manual_policy_survives_a_lost_marker(tmp_path):
     stale = Store(tmp_path)
     manual = Store(tmp_path, workspace_retention_mode="manual")
@@ -101,6 +102,7 @@ def test_manual_retention_is_refused_for_a_hosted_origin(tmp_path):
     assert Settings(tmp_path, app_origin="https://cytellect.example").workspace_retention_mode == "ttl"
 
 
+@pytest.mark.sqlite_only
 def test_windows_launcher_reads_setup_choice_and_never_reverts(tmp_path):
     data = tmp_path / "data"
     data.mkdir()

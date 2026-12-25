@@ -83,8 +83,17 @@ test("a refused image never stops the others, keeps its name and reason after a 
   const list=page.getByRole("region",{name:"取り込みの一覧"});
   await expect(list.getByRole("status")).toHaveText("受け取り：4 · 画像：1（1 視野） · マスクの候補：1 · 読み取れない：1 · 対象外：1");
   await expect(list.getByRole("row").filter({hasText:"A01-labels.tif"})).toContainText("寸法の一致：A01");
-  await expect(list.getByRole("row").filter({hasText:"broken_c1.tif"})).toContainText("不正または未対応の TIFF");
-  await expect(list.getByRole("row").filter({hasText:"読み方.txt"})).toContainText("TIFF 以外");
+  // Each file that cannot be used stands under its reason, with what to do next.
+  const refused=page.getByRole("region",{name:"このままでは使えないファイル：2 件"});
+  await expect(refused.getByRole("listitem").filter({hasText:"broken_c1.tif"}).first()).toContainText("読めない TIFF：1 件Fiji で開けるか確かめ、保存し直してください。");
+  await expect(refused.getByRole("listitem").filter({hasText:"読み方.txt"}).first()).toContainText("画像ではないファイル：1 件解析には使いません。");
+  // How to save it stands in a window of the page, so that the chosen files stay; closing it returns to the button.
+  const how=refused.getByRole("button",{name:"画像の保存のしかた"});
+  await how.click();
+  await expect(page.getByRole("dialog",{name:"画像の保存のしかた"})).toContainText("Bio-Formats Exporter");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog",{name:"画像の保存のしかた"})).toHaveCount(0);
+  await expect(how).toBeFocused();
   expect(state.selection.entries).toEqual([]);
   await list.getByRole("button",{name:"追加",exact:true}).click();
   // The line counts the whole 追加, once the unreadable file has its row.
@@ -106,11 +115,11 @@ test("a refused image never stops the others, keeps its name and reason after a 
   await reloaded;
   await page.getByRole("button",{name:"取込 1件",exact:true}).click();
   await expect(page.getByText("名称不明",{exact:true})).toHaveCount(0);
-  const broken=page.locator("li").filter({hasText:"broken_c1.tif"});
-  await expect(broken).toContainText("不正または未対応の TIFF");
+  const broken=page.getByRole("region",{name:"登録していない画像：1 件"}).getByRole("listitem").filter({hasText:"broken_c1.tif"}).first();
+  await expect(broken).toContainText("読めない TIFF：1 件Fiji で開けるか確かめ、保存し直してください。");
   // Replace: the same row is resolved; no new row.
   const entry=rows()[0].id;
-  await broken.getByRole("button",{name:"差し替え",exact:true}).click();
+  await broken.getByRole("button",{name:"broken_c1.tif を差し替え",exact:true}).click();
   await page.getByTestId("replace-input").setInputFiles([tiff("broken_c1.tif","ok-2")]);
   await expect(page.locator("li").filter({hasText:"broken_c1.tif"})).toHaveCount(0);
   expect(state.selection.entries.filter(value=>value.id===entry)).toEqual([expect.objectContaining({field_id:"field-2",intake:{names:["broken_c1.tif"],state:"registered"}})]);
@@ -136,6 +145,15 @@ test("images added in a group's cell go to that group, though another image of t
   // The cell's run and group go with the files into the same list; 追加 registers them there.
   const list=page.getByRole("region",{name:"取り込みの一覧"});
   await expect(list.getByRole("row").filter({hasText:"BBBC007-a9"}).first()).toContainText(`追加先：${control.label}`);
+  // An image that cannot be used shows its cell too, and keeps it when a maker's file is chosen in its place: saved in another
+  // way that image still goes there.
+  const refused=(name:string)=>list.getByRole("listitem").filter({hasText:name}).last();
+  await expect(refused("test-truncated-DRAQ.tif")).toContainText(`追加先：${control.label}`);
+  for(const [name,file] of [["test-truncated-DRAQ.tif",tiff("DRAQ.nd2","nd2")],["DRAQ.nd2",tiff("test-truncated-DRAQ.tif","BAD")]] as const){
+    await refused(name).getByRole("button",{name:`${name} を差し替え`,exact:true}).click();
+    await list.getByTestId("intake-replace-input").setInputFiles(file);
+    await expect(refused(file.name)).toContainText(`追加先：${control.label}`);
+  }
   await list.getByRole("button",{name:"追加",exact:true}).click();
   await expect(page.getByRole("status").filter({hasText:"登録：2 視野 · 読み取れない：1 件"})).toBeVisible();
   await expect.poll(()=>Object.keys(design().fields??{}).sort()).toEqual(["field-1","field-2"]);
