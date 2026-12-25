@@ -199,7 +199,7 @@
 | 本物の DB | 試す DB と同じ環境のプロジェクトの Cloud Run のジョブ `cytellect-check`（東京、イメージの段 `cloud-check`）。その環境の DB の中に作った、試験だけの DB `cytellect_test` へ、中継を通してつなぐ。本番で動かすのは、研究データを置く前（手順 2-7）だけ。`CYTELLECT_TEST_DATABASE_SCHEMA=transaction` にする |
 
 - 本物の DB の試験を GitHub の計算機から動かさない。東京までの往復が長く、ロックを持つ時間が延びて、待ち切れ（10 秒）になる。
-- 段 `cloud-check` は、`cloud-api` に、開発用の依存と `tests/` を足したもの。本番の API のイメージには入れない。
+- 段 `cloud-check` は、`cloud-api` に、開発用の依存、`tests/`、測定の道具（M1-1）を足したもの。本番の API のイメージには入れない。
 - 記録するもの：合否、かかった秒数、ロックを待った時間の中央値と 95%。95% が 0.5 秒を超えたら、解析ごとのロックに分ける作業を起こす。
 
 **試験** 上の表がそのまま DB-02、DB-03、DB-04。命令は `uv run pytest tests/test_concurrent_actions.py`（SQLite で約 1 分）。
