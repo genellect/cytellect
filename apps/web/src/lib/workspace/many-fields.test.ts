@@ -169,23 +169,27 @@ describe("a workspace of 300 fields (I07)", () => {
     expect(runtime.currentResult("f000", "nuclei")).toBeUndefined();expect(runtime.currentResult("f200", "nuclei")).toBeUndefined();
     expect(runtime.getSnapshot().data!.fields[200].error).toContain("染色設定が保存結果から変更されています");
   });
-  for (const [when, late] of [["before", false], ["while", true]] as const)
-    it(`shows the areas of the new pixel size where they were read ${when} it was changed`, async () => {
-      server();const answer = api.request.getMockImplementation()!;let size = 1, held = late, go = () => {};const gate = new Promise<void>(resolve => {go = resolve;});
+  // `during`: how often the size is changed while the values are being read.
+  for (const during of [0, 1, 2])
+    it(`shows the areas of the last pixel size, which was changed ${during} times while they were read`, async () => {
+      server();const answer = api.request.getMockImplementation()!;let size = 1;const held: Array<() => void> = [];
       let saved: unknown = {version: 1, spec: null};
       api.request.mockImplementation(async (path: string, options?: RequestInit) => {
         if (path.endsWith("/analysis-spec")) {if (options?.method === "PUT") saved = {version: 2, spec: (JSON.parse(String(options.body)) as {spec: unknown}).spec};return structuredClone(saved);}
         if (path.endsWith("/calibration")) {size = (JSON.parse(String(options!.body)) as {pixel_size_x_um: number}).pixel_size_x_um;return [];}
         const value = await answer(path, options) as {report?: {field_tables: Record<string, {rows: Array<{area_um2: number | null}>}>}};
-        if (path.includes("/region-result?field_id=f010")) {value.report!.field_tables.f010.rows[0].area_um2 = 3 * size * size;if (held) {held = false;await gate;}}
+        if (path.includes("/region-result?field_id=f010")) {value.report!.field_tables.f010.rows[0].area_um2 = 3 * size * size;if (held.length < during) await new Promise<void>(resolve => held.push(resolve));}
         return value;
       });
       const runtime = await open(), area = () => runtime.candidateResult("f010", "nuclei")!.rows[0]?.area_um2;
       await runtime.detectNuclei(ids);await settled();runtime.showFields(["f010"]);
-      if (!late) {await settled();expect(area()).toBe(3);}
-      await vi.waitFor(() => expect(asked("field_id=f010")).toHaveLength(1));
-      await runtime.setPixelSize(["f010"], 2, 2);go();await settled();
-      expect(area()).toBe(12);
+      if (!during) {await settled();expect(area()).toBe(3);await runtime.setPixelSize(["f010"], 2, 2);}
+      for (let reading = 0; reading < during; reading++) {
+        await vi.waitFor(() => expect(held).toHaveLength(reading + 1));
+        await runtime.setPixelSize(["f010"], reading + 2, reading + 2);held[reading]();
+      }
+      await settled();
+      expect(area()).toBe(3 * size * size);expect(size).toBe(Math.max(during, 1) + 1);
     });
   it("gives back the images and regions of the fields seen longest ago", async () => {
     server({adopted: true});const runtime = await open();

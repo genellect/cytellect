@@ -606,7 +606,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const results=new Map<string,SavedResult>(),size=sizes;let failed=false;
     const [complete]=await Promise.all([readPreviews(images),...revisions.map(async value=>{try{results.set(value.result.revision,await resultOf(value.result.revision,id,value.recipe));}catch{failed=true;}})]);
     reading.delete(key);if(!complete||failed)unread.add(key);
-    if(size!==sizes)results.clear();  // They are read once more (`readShown`).
+    if(size!==sizes)results.clear();  // They are read again (`readWhole`).
     const now=fieldOf(id);
     if(closed||!now){for(const url of Object.values(images.previews))if(!kept.has(url))URL.revokeObjectURL(url);return;}
     const full=(result:SavedResult)=>isPartial(result)?results.get(result.revision)??result:result;changeResults(id,full);
@@ -617,8 +617,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     changeFields(new Set([id]),value=>({...value,previews,previewDisplay,results:Object.fromEntries(Object.entries(value.results).map(([target,result])=>[target,result&&full(result)])),
       error:withReason(revisions.length&&!lost.has(id)?withReason(value.error,RESULTS_FAILED,failed):value.error,PREVIEW_FAILED,!complete)}));
   }
+  /** Reads a field on screen: again as often as its pixel size changed meanwhile, and once more for results that came meanwhile. */
+  async function readWhole(id:string){
+    for(let more=true;displayed.has(id);){
+      const size=sizes;await readField(id);
+      if(size===sizes){if(!more||!partialOf(id).length)return;more=false;}
+    }
+  }
   /** Reads what the fields on screen lack. */
-  function readShown(){for(const id of displayed)void readField(id).then(()=>{if(displayed.has(id)&&partialOf(id).length)void readField(id);});}
+  function readShown(){for(const id of displayed)void readWhole(id);}
   let cardsRead=0;
   /** Reads the small image of a card. */
   async function readCard(id:string,channel:string){

@@ -3,8 +3,8 @@ import inspect
 from typing import Annotated, Literal
 
 import pytest
-from cytellect_api.app import create_app
 from cytellect_api.config import Settings
+from cytellect_api.local import create_local_app
 from cytellect_api.request_body import Checked, _FirstError
 from fastapi import params
 from fastapi.exceptions import RequestValidationError
@@ -18,13 +18,18 @@ SPEC = {"channel_assignment_version": 0, "target": "nuclei"}
 
 
 def test_every_endpoint_checks_its_body_up_to_the_first_error(tmp_path):
-    app = create_app(Settings(data_dir=tmp_path, secure_cookies=False))
+    settings = Settings(data_dir=tmp_path / "data", app_origin="http://127.0.0.1:8765", secure_cookies=False)
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web/index.html").write_text("<h1>web</h1>", encoding="utf-8")
+    # The PC edition has every endpoint of the API, and its own.
+    app = create_local_app(settings, tmp_path / "web", 8765)
     bodies = [(route, field) for route in app.routes if isinstance(route, APIRoute)
               for field in route.dependant.body_params if type(field.field_info) is params.Body]
-    assert len(bodies) > 30
+    paths = {route.path for route, _ in bodies}
+    assert len(paths) > 30 and {"/v1/account/code", "/v1/account/verify", "/v1/workspaces/{wid}/selection"} <= paths
     unmarked = [f"{sorted(route.methods)} {route.path}" for route, field in bodies
                 if not any(isinstance(mark, _FirstError) for mark in getattr(
-                    inspect.signature(route.endpoint).parameters[field.name].annotation, "__metadata__", ()))]
+                    inspect.signature(route.endpoint, eval_str=True).parameters[field.name].annotation, "__metadata__", ()))]
     assert not unmarked, "write the body as Checked[...] (request_body.py)"
 
 
