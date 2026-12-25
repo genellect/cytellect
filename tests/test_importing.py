@@ -1,6 +1,6 @@
 """Whatever files are chosen, each place that was imaged becomes one field with the values of the file, and what was read and how
-is said. The planes made here hold numbers drawn at random: they check the arithmetic and the arrangement, not a biological
-image. The files of the makers are real ones (fixtures/public/formats)."""
+is said. The planes made here are synthetic (合成), numbers drawn at random: they check the arithmetic and the arrangement, not a
+biological image. The files of the makers are real ones (fixtures/public/formats)."""
 import hashlib
 import io
 import json
@@ -48,7 +48,7 @@ class Import:
         self.events, self.count = [], len(files)
         self.known = more.pop("known", None) or KnownColours()
         Reading("import-1", files, self.folder / "out", self.folder / "scratch", lambda event: self.events.append(json.loads(json.dumps(event))),
-                ImportPlan.model_validate(plan or {}), known=self.known, within=root, strict=True, **more).run()
+                ImportPlan.model_validate(plan or {}), known=self.known, within=root, **{"strict": True, **more}).run()
         self.fields = {event["field"]["name"]: event["field"] for event in self.events if "field" in event}
         self.aside = [one for event in self.events for one in event.get("aside", ())]
         self.without = {one["path"]: one["why"] for event in self.events for one in event.get("without", ())}
@@ -315,6 +315,29 @@ def test_a_zip_is_read_like_a_folder(root):
     assert Import(root).without["images.zip"] == "cut_off"
 
 
+def test_a_picture_that_became_no_field_leaves_nothing_behind(root, monkeypatch):
+    """Neither the names of its colours, nor itself as that of which another file would be a copy."""
+    content = io.BytesIO()
+    tifffile.imwrite(content, numbers(2, 12, 12), imagej=True, metadata={"axes": "CYX", "Labels": ["DAPI", "GFP"]})
+    for name in ("a.tif", "b.tif"):
+        (root / name).write_bytes(content.getvalue())
+    write_colours(root, ["c.tif"])
+    whole = Reading._image_info
+    monkeypatch.setattr(Reading, "_image_info", lambda self, draft, *more: whole(self, draft, *more) if draft.name == "c" else 1 / 0)
+    read = Import(root, strict=False)
+    assert read.without == {"a.tif": "failed", "b.tif": "failed"} and not read.aside
+    assert [channel.channel_id for channel in read.info("c").channels] == ["c1"] and [path.name for path in (read.folder / "out").iterdir()] == [
+        read.fields["c"]["folder"]]
+
+
+def test_colours_that_the_file_calls_the_same_can_be_told_apart(root):
+    for name in ("a.tif", "b.tif"):
+        tifffile.imwrite(root / name, numbers(2, 12, 12), ome=True, photometric="minisblack", metadata={"axes": "CYX", "Channel": {"Name": ["488/640 1x", "488/640 1x"]}})
+    read = Import(root)
+    channels = [[(channel.channel_id, channel.label) for channel in read.info(name).channels] for name in ("a", "b")]
+    assert channels[0] == channels[1] and [label for _, label in channels[0]] == ["488/640 1x", "488/640 1x (2)"] and channels[0][0][0] != channels[0][1][0]
+
+
 def test_long_work_on_a_file_shows_that_it_goes_on(root, monkeypatch):
     """Else a ZIP that takes minutes to unpack would be stopped like a file that hangs."""
     content = bytes(20 * 1024**2)
@@ -513,6 +536,15 @@ def test_one_position_of_a_set_lacks_nothing_and_the_others_can_follow(root):
     again = Import(root, **first.done)
     assert np.array_equal(again.array("dapi"), planes[1, 0]) and len(again.fields) == 1
     assert [len(event["fields"]) for event in again.events if "fields" in event] == [2]
+
+
+def test_a_file_whose_record_lies_in_another_one_says_so(root):
+    """As from a plate: the TIFF holds the planes, and the names and the size are in a file that was not chosen."""
+    record = ('<?xml version="1.0"?><OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06" UUID="urn:uuid:1">'
+              '<BinaryOnly MetadataFile="plate.companion.ome" UUID="urn:uuid:2"/></OME>')
+    tifffile.imwrite(root / "A01.ome.tif", numbers(12, 12), description=record, metadata=None)
+    read = Import(root)
+    assert reading_lines(read.info().reading.model_dump()) == ["一緒に選ばれていないファイル：「plate.companion.ome」"]
 
 
 def test_a_colour_whose_file_is_missing_is_named_and_can_follow(root):

@@ -702,7 +702,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 
 **いまの動き** 画像は API を通る（`api/regions.py:167`、`api/region_ome.py:146`）。入口と Cloud Run を通せる本文は 32 MiB までなので、クラウドでは使えない。
 
-**変えるもの** `api/cloud/uploads.py`（新規）、`api/cloud/app.py`（K7 の `install` で登録）、`api/cloud/maintenance.py`（K23 の `tick`）、`api/app.py`（型の登録）、`api/migrations/versions/0019_uploads.py`（新規。列は[契約 §3.3](contracts.md#33-移行)）、`tests/test_cloud_uploads.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（W09-2。`upload_completed`「この画像は登録済みです。」と、`upload_expired`、`lab_storage_full`）。
+**変えるもの** `api/cloud/uploads.py`（新規）、`api/cloud/app.py`（K7 の `install` で登録）、`api/cloud/maintenance.py`（K23 の `tick`）、`api/app.py`（型の登録）、`api/migrations/versions/0020_uploads.py`（新規。列は[契約 §3.3](contracts.md#33-移行)）、`tests/test_cloud_uploads.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（W09-2。`upload_completed`「この画像は登録済みです。」と、`upload_expired`、`lab_storage_full`）。
 
 **仕様**
 
@@ -732,7 +732,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - 上限の確認は、関数 `check_room(conn, workspace, files, bytes)` の 1 か所に置く。研究室の容量（413 `lab_storage_full`）は、W07-1 がここに足す。その時も、期限内の受け付けの分を足して比べる。
 - 依頼と答えの型（`UploadRequest`、`UploadView`、`UploadList`）を `register_contract_schemas` に入れ、`local` で作る OpenAPI にも型だけを出す。
 
-**手順** 1. 移行 `0019_uploads`。2. 受け付けと上限。3. 続きの確認、取り消し、`tick`。4. 型を作り直し（`python3 scripts/dev.py contracts`）、分離の表に 3 行足す。
+**手順** 1. 移行 `0020_uploads`。2. 受け付けと上限。3. 続きの確認、取り消し、`tick`。4. 型を作り直し（`python3 scripts/dev.py contracts`）、分離の表に 3 行足す。
 
 **試験** `tests/test_cloud_uploads.py`（保管先は K5-1 の `tests/fake_s3.py`）
 - 同じ依頼を 2 回送ると、同じ番号が返る。中身が違えば 409。登録した後に送ると、その画像が返る。

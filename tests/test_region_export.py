@@ -67,7 +67,7 @@ def test_raw_opt_in_replays_same_measurements_from_tiffs(tmp_path):
 
 
 def test_an_imported_field_is_replayed_and_the_methods_say_how_it_was_read(tmp_path, monkeypatch):
-    """Two colours of the second of three times, taken from one file. The planes hold numbers drawn at random."""
+    """Two colours of the second of three times, taken from one file. The planes are synthetic (合成), numbers drawn at random."""
     store, settings, config = nuclear_fields(tmp_path)
     install_detector(monkeypatch)
     (tmp_path / "chosen").mkdir()
