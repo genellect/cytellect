@@ -184,9 +184,15 @@ def test_the_methods_say_how_imported_images_were_read():
     for number, field in enumerate(config["field_snapshot"].values()):
         field["image_info"]["reading"] = FieldReading.model_validate({
             "import_id": "i", "sources": [{"path": f"{number}.czi", "sha256": "0" * 64, "bytes": 1}], "format": "CZI", "reader": "czifile", "reader_version": "2026.11.8",
-            "form": "CZI C2 Z", "colours": [{"channel_id": "actin", "number": 0}],
+            "form": "CZI C2 Z", "colours": [{"channel_id": "actin", "number": 0, "name": "AF488"}],
             "heights": {"count": 10 + number, "mode": "projection", "first": 0, "last": 9 + number, "step_um": 0.5}}).model_dump(mode="json")
     methods = common_statistics_methods(analyze_region_comparison(report, config, request_v2()))
     said = ("Outcome, 6 of 6 images: read with czifile 2026.11.8 (CZI); the values are the sum of all Z planes (10 to 15), 0.5 um apart, pixel by pixel and "
             "without scaling, and outlines were detected on the largest value of the same planes.")
     assert said in methods and "images: read with" not in plain
+    # Of one colour that no file names, it is an assumption that it is the same in all images.
+    for field in config["field_snapshot"].values():
+        del field["image_info"]["reading"]["colours"][0]["name"]
+    methods = common_statistics_methods(analyze_region_comparison(report, config, request_v2()))
+    assert said not in methods and (
+        said.removesuffix(".") + "; the file does not name its one channel, which is taken as the same in all images of one channel without a name.") in methods
