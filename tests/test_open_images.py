@@ -124,9 +124,9 @@ def test_a_file_that_only_the_general_reader_knows(general, name, shape):
         assert first.pixel_size_um and first.channels[0].name
 
 
-def nikon(path, frame):
+def nikon(path, frame, *others, packed=False):
     """The real Nikon file with other pixels: rows, columns, and for each of its two colours blue, green and red, as a colour
-    camera writes them. It is a single image without the list of loops that belongs to an experiment."""
+    camera writes them. There is no list of the loops that belong to an experiment. ``others``: further frames."""
     content = (FORMATS / "hippocampus.nd2").read_bytes()
 
     def part(place):
@@ -140,14 +140,17 @@ def nikon(path, frame):
     listed = part(struct.unpack("<Q", content[-8:])[0])
     parts = {name: part(struct.unpack("<Q", place)[0]) for name, place in re.findall(rb"([^!]{3,60}!)(.{8}).{8}", listed, re.S) if not name.startswith((b"ND2", b"ImageMetadataLV"))}
     height, width, values = frame.shape
-    for name, value in (("uiWidth", width), ("uiTileWidth", width), ("uiWidthBytes", width * values), ("uiHeight", height), ("uiTileHeight", height), ("uiComp", values),
-                        ("uiBpcInMemory", 8), ("uiBpcSignificant", 8)):
+    for name, value in (("uiWidth", width), ("uiTileWidth", width), ("uiWidthBytes", width * values * frame.itemsize), ("uiHeight", height), ("uiTileHeight", height),
+                        ("uiComp", values), ("uiBpcInMemory", 8 * frame.itemsize), ("uiBpcSignificant", 8 * frame.itemsize), ("uiSequenceCount", 1 + len(others)),
+                        ("eCompression", 0 if packed else 2)):
         parts[b"ImageAttributesLV!"] = setting(parts[b"ImageAttributesLV!"], name, value)
-    parts[b"ImageMetadataSeqLV|0!"] = setting(parts[b"ImageMetadataSeqLV|0!"], "uiCompCount", values, 3, 3)
-    parts[b"ImageDataSeq|0!"] = bytes(8) + frame.tobytes()
+    said = setting(parts[b"ImageMetadataSeqLV|0!"], "uiCompCount", values, *([3, 3] if values > 2 else [1, 1]))
+    frames = {b"ImageMetadataSeqLV|%d!" % index: said for index in range(1 + len(others))} | {
+        b"ImageDataSeq|%d!" % index: bytes(8) + (zlib.compress(one.tobytes()) if packed else one.tobytes()) for index, one in enumerate((frame, *others))}
+    parts |= frames
     chunk = lambda name, data: b"\xda\xce\xbe\x0a" + struct.pack("<IQ", len(name), len(data)) + name + data  # noqa: E731
     out, places = bytearray(content[:112]), {}
-    for name in (b"ImageAttributesLV!", b"ImageMetadataSeqLV|0!", b"ImageDataSeq|0!", *(name for name in parts if not name.startswith(b"Image")), b"ImageTextInfoLV!", b"ImageCalibrationLV|0!"):
+    for name in (b"ImageAttributesLV!", *frames, *(name for name in parts if not name.startswith(b"Image")), b"ImageTextInfoLV!", b"ImageCalibrationLV|0!"):
         places[name] = len(out)
         out += chunk(name, parts[name])
     index = b"".join(name + struct.pack("<QQ", place, len(parts[name])) for name, place in places.items())
@@ -166,6 +169,22 @@ def test_a_single_image_of_a_nikon_camera_for_colours(general, tmp_path, monkeyp
         assert sizes(picture) == (6, 1, 1, 1500, 2000) and picture.samples == 3 and not picture.colours
         assert [channel.name for channel in picture.channels] == [f"SD {name} {colour}" for name in ("GFP", "DAPI") for colour in ("Red", "Green", "Blue")]
         assert all(np.array_equal(file.plane(picture, c=c), frame[..., place]) for c, place in enumerate((2, 1, 0, 5, 4, 3)))
+
+
+@needs_fiji
+@pytest.mark.parametrize(("kind", "packed"), [(np.uint8, False), (np.uint16, False), (np.uint16, True)])
+@pytest.mark.parametrize("values", [6, 2], ids=["a camera for colours", "a camera for grey"])
+@pytest.mark.parametrize("count", [1, 3])
+def test_frames_of_a_nikon_camera_that_nothing_names(general, tmp_path, kind, packed, values, count):
+    """The general reader makes heights and colours of them that the file does not have. They come as the file counts them."""
+    frames = numbers(count, 60, 50, values, kind=kind, top=np.iinfo(kind).max)
+    nikon(tmp_path / "a.nd2", *frames, packed=packed)
+    with open_images(tmp_path / "a.nd2") as file:
+        picture = file.pictures[0]
+        assert len(file.pictures) == 1 and picture.planes == values * count and picture.unnamed == ("Z" if count > 1 else "") and picture.dtype == kind
+        assert picture.samples == (3 if values > 2 else 1) and picture.sizes["C"] == values
+        for index, (c, place) in itertools.product(range(count), enumerate((2, 1, 0, 5, 4, 3) if values > 2 else (0, 1))):
+            assert np.array_equal(file.plane(picture, c=c, z=index), frames[index, ..., place]), (index, c)
 
 
 @needs_fiji

@@ -2575,22 +2575,32 @@ class _General(ImageFile):
             sizes[parent] //= axis["length"]
             sizes[name], folded[parent] = axis["length"], (name, axis["length"])
         order = list(range(int(one["samples"])))  # in which the values of a pixel stand in the file
-        if len(order) == 1 and nikon and _nikon_settings(self._path, "uiCompCount", b"ImageMetadataSeqLV|0")[1:] == [3] * (sizes["C"] // 3 or 1):
+        behind = _nikon_settings(self._path, "uiCompCount", b"ImageMetadataSeqLV|0")[1:] if nikon else []  # how many values each colour has
+        if len(order) == 1 and behind and behind == [3] * (sizes["C"] // 3 or 1):
             order = [2, 1, 0]  # a colour camera, which writes blue first
         sizes["C"], sizes["S"] = sizes["C"] // len(order), len(order)
         channels = known.channels[:sizes["C"]] if len(order) == 1 or sizes["C"] > 1 else ()
-        read = self._reader(series, (sizes["Y"], sizes["X"]), kind, order, folded)
-        if nikon and (components := _nikon_settings(self._path, "uiComp")) not in ([], [sizes["C"] * len(order)]):
-            # Behind four filters it has twelve values for a pixel, and the general reader takes them for four: stripes.
-            if components != [3 * sizes["C"]]:
-                raise ValueError("colours_do_not_fit_the_file")
-            sizes["S"], read = 3, _nikon_frames(self._path, partial(self._frame, series))
+        read, unnamed = self._reader(series, (sizes["Y"], sizes["X"]), kind, order, folded), ""
+        components = _nikon_settings(self._path, "uiComp") if nikon else []  # how many values a pixel has
+        frames = _nikon_places(self._path) if components else []
+        nameless = len(frames) > 1 and not self._how["looped"]  # no part of the file says what they are, and the general reader guesses
+        if components and (nameless or components != [sizes["C"] * len(order)]):
+            # Behind four filters a colour camera gives twelve values for a pixel, and the general reader takes them for four: stripes.
+            place: Callable[[Mapping[str, int]], int] = partial(self._frame, series)
+            sizes["S"] = 3 if set(behind) == {3} and not components[0] % 3 else 1
+            if nameless or components != [sizes["S"] * sizes["C"]]:  # then all frames come as the file counts them
+                if series:
+                    return []
+                sizes = {"C": components[0] // sizes["S"], "Z": len(frames), "T": 1, "Y": sizes["Y"], "X": sizes["X"], "S": sizes["S"]}
+                place, unnamed = partial(_nikon_place, frames), "Z" if len(frames) > 1 else ""
+                channels = known.channels if len(known.channels) == sizes["C"] > 1 else ()
+            read = _nikon_frames(self._path, kind, sizes["S"], place)
         # An Olympus file holds the picture on which a line was drawn beside the scan of that line.
         beside = "thumbnail" if one["thumbnail"] and series else "reference" if series and self.format == "Olympus FV1000" else None
         if beside is None and len(self._said["pictures"]) > 1:
             beside = next((what for what in ("label", "macro", "overview") if re.search(rf"\b{what}\b", known.name, re.I)), None)
         picture = replace(
-            known, dtype=kind.newbyteorder("="), channels=channels, bits=one["bits"], series=series, beside="macro" if beside == "overview" else beside,
+            known, dtype=kind.newbyteorder("="), channels=channels, bits=one["bits"], series=series, beside="macro" if beside == "overview" else beside, unnamed=unnamed,
             files=tuple(self._said["files"][index] for index in one.get("files", ())))
         if self.format == "Tagged Image File Format" and sizes["T"] > 1 == sizes["C"] * sizes["Z"] and b"\nframes=" not in _record_in(self._path):
             # It calls the pages of any TIFF times, when nothing in the file says what they are.
@@ -2779,21 +2789,41 @@ def _nikon_settings(path: Path, name: str, part: bytes = b"ImageAttributes") -> 
     return [int.from_bytes(one, "little") for one in found]
 
 
-def _nikon_frames(path: Path, place: Callable[[Mapping[str, int]], int]) -> Read:
-    """The planes of a colour camera behind several filters: blue, green and red of each colour lie together. ``place``: tells
-    where a frame begins."""
+def _nikon_places(path: Path) -> list[int]:
+    """Where the pixels of each frame begin, behind its moment, in the order in which the file counts them."""
+    parts = {int(found[1]): place for name, place in _nikon_parts(path).items() if (found := re.fullmatch(rb"ImageDataSeq\|(\d+)!", name))}
+    with path.open("rb") as stream:
+        for number, place in parts.items():
+            stream.seek(place)
+            parts[number] = place + 16 + int.from_bytes(stream.read(8)[4:], "little") + 8
+    return [parts[number] for number in sorted(parts)]
+
+
+def _nikon_place(frames: Sequence[int], at: Mapping[str, int]) -> int:
+    return frames[at.get("Z", 0)]
+
+
+def _nikon_frames(path: Path, kind: np.dtype, together: int, place: Callable[[Mapping[str, int]], int]) -> Read:
+    """The planes of frames in which all colours of a pixel lie together: behind each filter one value, or blue, green and red of
+    a colour camera (``together`` 3). ``place``: tells where a frame begins."""
     width, height, row, values = (next(iter(_nikon_settings(path, name)), 0) for name in ("uiWidth", "uiHeight", "uiWidthBytes", "uiComp"))
-    if [_nikon_settings(path, name) for name in ("eCompression", "uiBpcInMemory")] != [[2], [8]]:
+    packed = _nikon_settings(path, "eCompression")  # 0: by zlib, 1: in a way that changes the values, 2: not at all
+    if packed not in ([0], [2]) or _nikon_settings(path, "uiBpcInMemory") != [8 * kind.itemsize] or not 0 < width * values * kind.itemsize <= row:
         raise ValueError("colours_do_not_fit_the_file")
 
     def read(at: dict[str, int]) -> np.ndarray:
         with path.open("rb") as stream:
-            stream.seek(place(at))
-            pixels = stream.read(height * row)
-        if len(pixels) < height * row:
-            raise CutOff("ends_before_this_plane")
-        first = 3 * at["C"]
-        return np.frombuffer(pixels, np.uint8).reshape(height, row)[:, :width * values].reshape(height, width, values)[..., first:first + 3][..., ::-1]
+            if packed == [0]:
+                stream.seek(place(at))
+                content = zlib.decompressobj().decompress(stream.read(height * row + (1 << 16)), height * row)
+                if len(content) < height * row:
+                    raise CutOff("ends_before_this_plane")
+                pixels = np.frombuffer(content, np.uint8).reshape(height, row)
+            else:
+                pixels = _values(stream, place(at), np.dtype(np.uint8), (height, row))
+        pixels, first = pixels[:, :width * values * kind.itemsize], together * at.get("C", 0)
+        colours = np.ascontiguousarray(pixels).view(kind).reshape(height, width, values)[..., first:first + together]
+        return colours[..., ::-1] if together > 1 else colours[..., 0]
     return read
 
 
