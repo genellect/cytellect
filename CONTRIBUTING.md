@@ -258,3 +258,15 @@ python3 scripts/dev.py audit             # 依存パッケージを変えたと�
 | `nucleolar` | DAPI と NCL の原画像 | 核小体（[公開画像での検証](docs/public-nucleolar-validation.md)） |
 
 Claude Code 向けの手順は [.claude/skills](.claude/skills) にあり、使い分けは [CLAUDE.md](CLAUDE.md#目的別のスキル)にある。
+
+### 書き込みの処理を変えたとき
+
+同時に届いた書き込みは、`Store.transaction()` が 1 つずつ通す。読んで確かめてから書く処理は、読むことと書くことを同じ取引の中で行う（[決まり](docs/architecture.md#database-access)）。[tests/test_concurrent_actions.py](tests/test_concurrent_actions.py) は、いくつものタブや計算ワーカーが同時に動く 21 の場面、54 件の仕事の受け取り、25 MB の画像 18 枚の登録で、これを確かめる。PR の CI が毎回動かす。
+
+```bash
+uv run pytest tests/test_concurrent_actions.py   # 約 35 秒
+```
+
+- 読んで確かめてから書く処理を足したら、同じ操作を 4 つのタブから同時に行う場面を足す。通るのが 1 つだけで、残りが理由とともに断られることと、DB に残ったものを確かめる。
+- 処理のあるファイルの名前を、試験の先頭の説明に書く。`check --related` が、そのファイルの変更でこの試験を選ぶ。
+- 足した場面が効いていることを確かめる。checkout の外の写しで、[db.py](services/api/src/cytellect_api/db.py) の `BEGIN IMMEDIATE` の行を消し、その場面が落ちることを見る。

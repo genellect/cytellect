@@ -105,7 +105,7 @@
 - `api/db.py`、`api/config.py`、上の 8 か所、画像を登録する 4 か所（`app.py:466`、`537`、`regions.py:291`、`region_ome.py:216`）、並び順を使う 3 か所（`workspace_selection.py:144`、`163`、`region_cohorts.py:188`）、AI の貸し出しの時刻の 2 か所（`proposals.py`、`discussions.py`）。
 - 移行 `0016_cloud_base.py`。中身は[契約 §3.3](contracts.md#33-移行) の `0016_cloud_base`。
 - `pyproject.toml` と `uv.lock`：`[project.optional-dependencies] cloud = ["psycopg[binary]>=3.2,<4"]`。
-- `tests/postgres_store.py`、`tests/conftest.py`、`.github/workflows/ci.yml`、`CONTRIBUTING.md`、`docs/ci.md`、`docs/architecture.md`。
+- `tests/postgres_store.py`、`tests/conftest.py`、`tests/test_concurrent_actions.py`（K2-3 の「K2-2 で足すもの」）、`.github/workflows/ci.yml`、`CONTRIBUTING.md`（「PostgreSQL で試験する」）、`docs/ci.md`、`docs/architecture.md`。
 
 **仕様**
 
@@ -162,51 +162,71 @@
 |---|---|---|---|---|
 | 1、2 | 1-8、2-7 | 中（約 420 行、試験と文書だけ） | K2-1 | なし |
 
-**目的** ロックが効いていることを、毎回の試験で確かめる。いまの試験は、ロックがなくてもほとんど合格する。DB を替える前に足し、SQLite で合格させておく。
+**目的** ロックが効いていることを、毎回の試験で確かめる。前からの試験は、ロックがなくてもほとんど合格する。DB を替える前に足し、SQLite で合格させておく。
 
-**いまの動き** 同時に依頼を送る試験は 4 つだけで（`test_proposals_persistence.py`、`test_region_comparison_api.py`、`test_region_upload_idempotency.py`、`test_workspace_workflow_kind.py`）、4 つともロックがなくても合格する。
+**いまの動き** 同時に依頼を送る試験は 4 つだけだった（`test_proposals_persistence.py`、`test_region_comparison_api.py`、`test_region_upload_idempotency.py`、`test_workspace_workflow_kind.py`）。SQLite のロック（`BEGIN IMMEDIATE`）を外しても 3 つは合格し、残る 1 つ（`test_workspace_workflow_kind.py`）も、6 回のうち 2 回は合格した。ロックそのものは `tests/test_store_connections.py` の 2 つが見るが、SQLite でしか動かない。
 
-**変えるもの** 新しい `tests/test_concurrent_actions.py`、`CONTRIBUTING.md`（「PostgreSQL で試験する」）。試験用のイメージの段 `cloud-check` は W20-1 が作る。
+**変えるもの** 新しい `tests/test_concurrent_actions.py`、`tests/shard_weights.json`、`CONTRIBUTING.md`（「書き込みの処理を変えたとき」）、[手順書 §14](runbooks.md#14-本物の-db-で同時の試験を動かす) の動かし方。`CONTRIBUTING.md` の「PostgreSQL で試験する」は、切り替えを作る K2-2 が足す。試験用のイメージの段 `cloud-check` は W20-1 が作る。
 
-**仕様** 本物の窓口と `Store` の関数を、スレッドから同時に呼ぶ。`threading.Barrier` で始まりをそろえ、すべての `SELECT` の後に 15 ミリ秒待つ（別の計算機の DB との往復の代わり）。同じ人の別のタブは、`base_url` と Cookie を写した別の `TestClient` にする。期限は 24 時間（`ttl`）と、消すまで残す（`manual`）の 2 つ。
+**仕様** 本物の窓口と `Store` の関数を、スレッドから同時に呼ぶ（`together`）。
 
-| 番号 | 用意 | 同時にすること | 合格 | ロックがない時 |
-|---|---|---|---|---|
-| 1 | 招待コード 1 つ | 6 人が使う | 200 が 1、401 が 5 | 6 人とも入れた |
-| 2 | 待つ仕事 1 件 | 6 個の作業が `claim(capacity=100)` | 受け取るのは 1 つ | 6 つ |
-| 3 | 待つ仕事 5 件 | 5 個の作業が `claim(capacity=1)` | 受け取るのは 1 つ | 5 つ |
-| 4、5 | 空の解析。`ttl`、`manual` | 4 つのタブが、版 0 の選択を保存 | 200 が 1、409 が 3 | `manual` で 3 つ保存 |
-| 6、7 | 解析の条件の版 1。`ttl`、`manual` | 4 つのタブが、違う値で版 1 を保存 | 200 が 1、409 が 3 | `manual` で 4 つ保存 |
-| 8、9 | 成功した版 1 つ。`ttl`、`manual` | 4 つのタブが、条件の名前を直す（`region-metadata`） | 202 が 1、409 が 3。版は 2 つ | 4 つとも受け付けた |
-| 10、11 | 上限 3 枚。`ttl`、`manual` | 2 枚ずつ 3 回送る | 3 枚。201 が 3、413 が 3（K2-2 から、`position` は 0、1、2） | `manual` で 4 枚 |
-| 12、13 | 10、11 と同じ | 同じ | `workspaces.bytes` が、登録した画像の合計 | `manual` で足りない |
-| 14、15 | 空の解析。`ttl`、`manual` | 同じ `client_upload_id` の同じ画像を 2 回 | 201 が 2、同じ番号。画像は 1 枚 | `manual` で片方が失敗 |
-| 16 | 失敗した解析の仕事 1 件 | 4 つのタブが、やり直す | 202 が 1、409 が 3。仕事は 2 件 | 4 件増えた |
-| 17 | 保存した条件 | 同じ `request_id` の実行を 4 回送る | 202 が 4、番号は 1 つ | 1 つだけ答えた |
-| 18 | 実行 1 つ | 4 個の作業が `advance_workspace_runs` | 仕事は 1 件 | 4 件 |
-| 19 | 実行 1 つ | 取り消しと `advance_workspace_runs`（6 回くり返す） | 実行は `cancelled`。動く仕事は 0 | 6 回とも残った |
-| 20 | 終わった実行 1 つ | 採用と、その画像の除外（4 回くり返す） | 200 が 1、409 が 1 | 両方通る |
-| 21 | 解析支援の試験用の応答 | 同じ質問を 2 回 | 呼び出しは 1 回。200 が 1、409 が 1 | 片方が 500 |
+- `threading.Barrier` で始まりをそろえ、すべての `SELECT` の後に 15 ミリ秒待つ（別の計算機の DB との往復の代わり）。同じ人の別のタブは、`base_url`、Cookie、ヘッダーを写した別の `TestClient` にする。
+- 場面 19 と 20 は、片方を、回ごとに 1 往復ずつ遅らせる。どちらが先になる順番も試すため。
+- 合否を、時間の長さで決めない。待ちの上限の 300 秒は、戻らないスレッドを見つけて試験を終わらせるためだけに使う。
+- 期限は、24 時間（`ttl`）と、消すまで残す（`manual`）の 2 つ。表に書いていない場面は、クラウドが使う `manual`。
+- 画像は、登録済みの公開画像 6 枚（BBBC013）。
+- 場面 21 だけは、`test_proposals.py` の用意をそのまま使う（期限は `ttl`、画像は 12 × 12 の数値の配列）。
+- ある DB だけの文を使わない。同じ試験を、PostgreSQL でもそのまま動かすため。
 
-- DB-02：`statistics` の仕事 54 件を、8 個と 24 個の作業が、`claim`、0.05 秒の作業、`finish`、`lease_until=0` の順にくり返す。受け取った回数の合計がちょうど 54 で、54 件が 1 回ずつ。`finish` はすべて成功する。段階の判定では、0.5 秒の作業で 5 回ずつ動かす。
-- DB-03：1 チャネル、3536 × 3536 画素、16 ビット（25.0 MB。細胞を写さない数値の配列）の 18 枚を同時に送り、`workspaces.bytes` が 18 枚の合計と一致する。`UploadGuardMiddleware` は同時に 2 つまでしか通さないので、試験の中だけ 18 にする。W13 が入ったら、同じ試験を `complete` の窓口にも足す。
-- ロックの試し（K2-2 で足す。PostgreSQL だけ）：`BEGIN_WRITE` からロックの文だけを除くと、場面 2 で、2 つ以上の作業が同じ仕事を受け取ることを確かめる。試験が効いていることの証拠になる。試作では、ロックを除くと、`ttl` の 5 通りを残して 16 通りが失敗し、54 件が 140 回と 158 回動いた。
+| 番号 | 用意 | 同時にすること | 合格 | ロックがない時 | 試験 |
+|---|---|---|---|---|---|
+| 1 | 招待コード 1 つ | 6 人が使う | 200 が 1、401 が 5 | 6 人とも入れた | `test_an_invitation_admits_one_person` |
+| 2 | 待つ仕事 1 件 | 6 個の作業が `claim(capacity=100)` | 受け取るのは 1 つ | 6 つ | `test_one_worker_takes_a_job[one-job]` |
+| 3 | 待つ仕事 5 件 | 5 個の作業が `claim(capacity=1)` | 受け取るのは 1 つ | 5 つ | `test_one_worker_takes_a_job[one-slot]` |
+| 4、5 | 空の解析。`ttl`、`manual` | 4 つのタブが、版 0 の選択を保存 | 200 が 1、409 が 3 | `manual` で 200 が 1、500 が 3 | `test_one_tab_saves_the_selection` |
+| 6、7 | 解析の条件の版 1。`ttl`、`manual` | 4 つのタブが、違う値で版 1 を保存 | 200 が 1、409 が 3 | `manual` で 4 つとも保存 | `test_one_tab_saves_the_settings` |
+| 8、9 | 成功した版 1 つ。`ttl`、`manual` | 4 つのタブが、条件の名前を直す（`region-metadata`） | 202 が 1、409 が 3。版は 2 つ | 4 つとも受け付けた | `test_one_tab_renames_the_condition` |
+| 10、11 | 上限 3 枚。`ttl`、`manual` | 2 枚ずつ 3 回送る | 3 枚。201 が 3、413 が 3（K2-2 から、`position` は 0、1、2） | `manual` で 4 枚 | `test_uploads_stop_at_the_limit` |
+| 12、13 | 10、11 と同じ | 同じ | `workspaces.bytes` が、登録した画像の合計 | `manual` で、4 枚のうち 2 枚分 | `test_the_bytes_in_use_are_those_of_the_registered_images` |
+| 14、15 | 空の解析。`ttl`、`manual` | 同じ `client_upload_id` の同じ画像を 2 回 | 201 が 2、同じ番号。画像は 1 枚 | `manual` で片方が 422 | `test_an_image_sent_twice_is_registered_once` |
+| 16 | 失敗した解析の仕事 1 件 | 4 つのタブが、やり直す | 202 が 1、409 が 3。仕事は 2 件 | 4 件増えた | `test_a_failed_analysis_is_retried_once` |
+| 17 | 保存した条件 | 同じ `request_id` の実行を 4 回送る | 202 が 4、番号は 1 つ | 1 つだけ答え、3 つが 500 | `test_a_run_requested_again_is_the_same_run` |
+| 18 | 実行 1 つ | 4 個の作業が `advance_workspace_runs` | 仕事は 1 件 | 4 件 | `test_a_step_of_a_run_is_queued_once` |
+| 19 | 実行 1 つ | 取り消しと `advance_workspace_runs`（6 回） | 実行は `cancelled`。動く仕事は 0 | 2 回か 3 回、実行と仕事が残った | `test_a_cancelled_run_starts_nothing` |
+| 20 | 終わった実行 1 つ | 採用と、その画像の除外（4 回） | 200 が 1、409 が 1 | 4 回とも両方通る | `test_an_image_is_either_adopted_or_excluded` |
+| 21 | 解析支援の試験用の応答 | 同じ質問を 2 回 | 呼び出しは 1 回。200 が 1、409 が 1 | 片方が 500 | `test_a_question_asked_twice_calls_the_service_once` |
+
+- DB-02（`test_54_jobs_run_54_times`）：`statistics` の仕事 54 件を、8 個と 24 個の作業が、`claim`、0.05 秒の作業、`finish`、`lease_until=0` の順にくり返す。受け取った回数の合計がちょうど 54 で、54 件が 1 回ずつ。`finish` はすべて成功する。段階の判定では、`CYTELLECT_TEST_STAGE=1` を付けて、0.5 秒の作業で 5 回ずつ動かす。
+- DB-03（`test_eighteen_large_images_are_all_counted`）：1 チャネル、3536 × 3536 画素、16 ビット（25.0 MB。細胞を写さない数値の配列）の 18 枚を同時に送り、`workspaces.bytes` が 18 枚の合計と一致する。メモリーは 1.6 GB まで。ほかにファイルを 1.1 GB まで書き、終わりに消す（Cloud Run ではファイルもメモリーに載るが、合わせて 2.7 GB までで、ジョブの 4 GiB に収まる）。W13 が入ったら、同じ試験を `complete` の窓口にも足す。
+- `UploadGuardMiddleware` は同時に 2 つまでしか通さないので、この試験の中だけ 18 にする。
+
+**ロックを外した時** worktree の外の写しで `BEGIN IMMEDIATE` を外すと、21 の場面のうち 16 と、DB-02 の 2 通り、DB-03 が落ちる。計算機が混んだ時の 5 回を含む 10 回で、落ちる試験は毎回同じだった。54 件は、8 個の作業で 122〜182 回、24 個で 240〜270 回動き、18 枚の画像は 1〜3 枚分しか数えられなかった。手元の PostgreSQL 16 に仮につなぎ（写しの `Store` に、[契約 §3.1](contracts.md#31-つなぎ方) のつなぎ方を当てた）、`pg_advisory_xact_lock` を外しても、落ちる試験は同じ。ロックがあれば、どちらの DB でも全部が合格する。
+
+残る 5 つ（`ttl` の 4、6、10、12、14）は、場面の作り方では落とせない。`ttl` の保存と登録は、期限を延ばす書き込みから始まり、それ自体が順番待ちになるため。この 5 つは、別の誤りを見つける：ロックを残したまま、確かめる所と書く所を 2 つの取引に分けた写しでは、21 の場面のすべてが落ちる。
+
+**K2-2 で足すもの** この試験のファイルには、次の 3 つを足す。
+
+- 場面 10、11 の `position` の確認。
+- ロックの試し（PostgreSQL だけ）：`BEGIN_WRITE` からロックの文だけを除くと、場面 2 で、2 つ以上の作業が同じ仕事を受け取ることを確かめる。試験が効いていることの証拠になる。
+- ロックを待った時間の中央値と 95% を、`Store.on_lock_wait` から出す。
 
 動かす場所は 3 つ。
 
 | 場所 | 動かし方 |
 |---|---|
-| CI | K2-2 の後は、`python-tests`（SQLite）と `postgres-tests`（PostgreSQL 17）の両方に入る |
-| 手元 | `docker run --rm -d -p 127.0.0.1:5433:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER=cytellect -e POSTGRES_DB=cytellect_test postgres:17-bookworm`、`export CYTELLECT_TEST_DATABASE_URL=postgresql+psycopg://cytellect@127.0.0.1:5433/cytellect_test`、`uv run --extra cloud pytest tests/test_concurrent_actions.py` |
-| 本物の DB | 試す DB と同じ環境のプロジェクトの Cloud Run のジョブ `cytellect-check`（東京、イメージの段 `cloud-check`）。その環境の DB の中に作った、試験だけの DB `cytellect_test` へ、中継を通してつなぐ。本番で動かすのは、研究データを置く前（手順 2-7）だけ。`CYTELLECT_TEST_DATABASE_SCHEMA=transaction` にする |
+| CI | Python の試験一式の中で、PR と `main` の両方で毎回。K2-2 の後は、`python-tests`（SQLite）と `postgres-tests`（PostgreSQL 17）の両方に入る |
+| 手元 | SQLite は `uv run pytest tests/test_concurrent_actions.py`。PostgreSQL は、K2-2 の後に、`docker run --rm -d -p 127.0.0.1:5433:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER=cytellect -e POSTGRES_DB=cytellect_test postgres:17-bookworm`、`export CYTELLECT_TEST_DATABASE_URL=postgresql+psycopg://cytellect@127.0.0.1:5433/cytellect_test`、`uv run --extra cloud pytest tests/test_concurrent_actions.py` |
+| 本物の DB | 試す DB と同じ環境のプロジェクトの Cloud Run のジョブ `cytellect-check`（東京、イメージの段 `cloud-check`）。その環境の DB の中に作った、試験だけの DB `cytellect_test` へ、中継を通してつなぐ。本番で動かすのは、研究データを置く前（手順 2-7）だけ。`CYTELLECT_TEST_DATABASE_SCHEMA=transaction` と `CYTELLECT_TEST_STAGE=1` にする |
 
 - 本物の DB の試験を GitHub の計算機から動かさない。東京までの往復が長く、ロックを持つ時間が延びて、待ち切れ（10 秒）になる。
 - 段 `cloud-check` は、`cloud-api` に、開発用の依存、`tests/`、測定の道具（M1-1）を足したもの。本番の API のイメージには入れない。
-- 記録するもの：合否、かかった秒数、ロックを待った時間の中央値と 95%。95% が 0.5 秒を超えたら、解析ごとのロックに分ける作業を起こす。
+- 記録するもの：合否、かかった秒数、ロックを待った時間の中央値と 95%（K2-2 の後）。95% が 0.5 秒を超えたら、解析ごとのロックに分ける作業を起こす。
+- 0.5 秒と比べる値は、K2-2 で記録をつなぐ時に決める。この試験の待ちには、読み取りごとの 15 ミリ秒が入るため。手元の PostgreSQL 16 では、24 個の作業で中央値 0.21 秒、95% が 0.47 秒で、15 ミリ秒を外すと 0.03 秒と 0.08 秒だった。本物の DB では、往復の時間が加わる。
+- SQLite の順番待ちは、来た順ではない（100 ミリ秒ごとに空きを見に行く）。24 個の作業では、1 つの作業が 5 秒ほど待たされることがある。待ちの上限は 30 秒で、1 つの CPU をほかの 10 個の処理と分け合っても、いちばん長い待ちは 8 秒だった。
 
-**試験** 上の表がそのまま DB-02、DB-03、DB-04。命令は `uv run pytest tests/test_concurrent_actions.py`（SQLite で約 1 分）。
+**試験** 上の表がそのまま DB-02、DB-03、DB-04。命令は `uv run pytest tests/test_concurrent_actions.py`（24 件。SQLite で約 35 秒）。
 
-**完了の条件** 21 通りと 54 件が、SQLite と PostgreSQL の両方で、CI で毎回合格する。段階 2 では、本番の DB でも合格する（手順 2-7）。
+**完了の条件** 21 通り、54 件、25 MB の 18 枚が、SQLite で、CI で毎回合格する。PostgreSQL での合格は K2-2 の、本番の DB での合格は手順 2-7 の完了の条件にする。
 
 **戻し方** 試験だけなので、外す。
 

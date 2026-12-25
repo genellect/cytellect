@@ -35,6 +35,7 @@
  "tests/test_compartment_review.py": 0.0,
  "tests/test_compartment_selection_v11.py": 1.2,
  "tests/test_compartment_summary.py": 0.0,
+ "tests/test_concurrent_actions.py": 33.0,
  "tests/test_contract_generation.py": 1.4,
  "tests/test_corresponding_source.py": 0.2,
  "tests/test_csv.py": 0.4,
