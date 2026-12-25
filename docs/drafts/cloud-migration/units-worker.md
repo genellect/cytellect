@@ -176,7 +176,7 @@ def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] 
   - 置き場所が答えない時は、「ない」と数えずに、その失敗を出す。行だけを消すと、ファイルを探せなくなるため（Python 3.14 の `Path.exists` は、この時も偽を返すので使わない）。
 - `tests/test_file_access.py`：`api/` と `worker/` のすべてのファイルの構文木から、`safe_path` と `relative_path` と、データの置き場所そのもの（`store.root` と `settings.data_dir`）を使う所を探す。名前をつなぐ式だけを探すと、変数に入れてからつなぐ書き方を見落とすので、使う所を全部挙げる。
   - `safe_path` と `relative_path` を使ってよいのは `api/files.py` と `api/db.py` だけ。置き場所そのものを使ってよいのは、この 2 つと `api/config.py`、K4-1 に挙げた PC 版だけのモジュールのうち、いま使っている 5 つ（`local.py`、`local_storage.py`、`app_update.py`、`desktop.py`、`cloud_account.py`）。使わなくなったら、一覧から外す。
-  - 子プロセスに設定を渡す文（`configuration["data_dir"] = str(settings.data_dir)`）だけは、どこにあってもよい。
+  - 子プロセスに設定を渡す文（`configuration["data_dir"] = str(settings.data_dir)`）と、子プロセスがそれを受け取る文だけは、どこにあってもよい。設定の辞書からほかの所で `data_dir` を取り出すと、挙げる。
   - ほかで見つけたら、ファイルと行を示して失敗する。`cloud` の窓口（`api/cloud/files.py`、K5-1）は、作る時に一覧へ足す。
 
 **手順** `api/files.py` に 3 つの関数を足す。表、チャンネル別、OME、旧形式、合成の登録の順に移す。`publish_run`、`purge_workspace` を移す。最後に `tests/test_file_access.py` を足す。
