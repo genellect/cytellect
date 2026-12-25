@@ -204,7 +204,8 @@ def test_each_level_fails_just_over_its_limit(limit):
 
 
 def test_each_kind_of_region_is_judged_by_itself():
-    """Cells that stayed the same say nothing about the nucleoli: with 1,000 of them, 2 lost nucleoli of 100 would be 0.2 %."""
+    """Synthetic label arrays. Cells that stayed the same say nothing about the nucleoli: with 1,000 of them, 2 lost nucleoli
+    of 100 would be 0.2 %."""
     def both(nucleoli):
         record = recorded(np.kron(np.arange(1, 1001, dtype=np.uint32).reshape(20, 50), np.ones((2, 2), np.uint32)), **CELL)
         record.add(recorded(nucleoli, **NUCLEOLI))
@@ -372,7 +373,7 @@ def test_a_recording_that_lacks_a_field_does_not_replace_the_baseline(tmp_path, 
 
 
 def detected_on_a_gpu(folder, number=1):
-    """A recording of `cellpose` as scripts/cloud_measure.py keeps it, of the outlines ``recorded`` makes."""
+    """A recording of `cellpose` as scripts/cloud_measure.py keeps it, of synthetic label arrays."""
     record = baseline.Record()
     for key, region in baseline.SETS["cellpose"]["regions"].items():
         place = f"cellpose/{key}"
@@ -442,7 +443,8 @@ def test_a_set_that_needs_a_gpu_is_not_recorded_here(tmp_path):
 
 @pytest.fixture
 def small_sources(tmp_path, monkeypatch):
-    """In the place of the published images: a corner of registered ones, served by this machine under its own digests."""
+    """In the place of the published images: a corner of registered ones, served by this machine under its own digests. The
+    nuclei are synthetic: one number in every pixel."""
     def corner(name, at):
         return tifffile.imread(ROOT / f"fixtures/public/bbbc013/{name}.tif")[at:at + 16, at:at + 16]
 

@@ -1677,7 +1677,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("plan", help="the calls, containers and most container seconds of every command")
-    plan.add_argument("--once", action="store_true", help="the first try of start and cpu")
+    plan.add_argument("--once", action="store_true", help="the first try of start, cpu and gpu")
     plan.set_defaults(run=plan_command)
 
     def measuring(name: str, run: Callable, about: str) -> argparse.ArgumentParser:

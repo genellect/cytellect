@@ -290,7 +290,8 @@ def lost(count, labels=SQUARES):
 
 
 def recorded(folder, run, cells=SQUARES, nucleoli=SQUARES, nuclei=SQUARES > 0, image="1" * 64):
-    """The outlines of one run as `gpu` keeps them; returns what its line of the record says of them."""
+    """Synthetic label arrays, kept as `gpu` keeps the outlines of one run; returns what its line of the record says of
+    them."""
     given = {"inputs": {"ncl": {"sha256": image}}, "detector": types.SimpleNamespace(model_dump=lambda mode: {})}
     run_of_the_server = {"service": {}, "precision": "float32", "runtime_packages": {}}
     record = baseline.gpu_record(
@@ -313,7 +314,8 @@ def detecting(folder, others, first=None):
     ({"cells": lost(1)}, {"cells": lost(2)}),
 ])
 def test_a_type_that_detects_something_else_is_not_used(inside, outside, tmp_path, capsys):
-    """Rule 1: level D of E1-1, 1 % of the regions and an overlap of 0.99, for every run and for each kind of region."""
+    """Rule 1, on synthetic label arrays: level D of E1-1, 1 % of the regions and an overlap of 0.99, for every run and for
+    each kind of region."""
     assert decided(detecting(tmp_path / "inside", {"A10/awake/3": inside, "L40S/cold/2": inside}))[DETECTION] == "L4、A10、L40S"
     folder = detecting(tmp_path / "outside", {"A10/awake/3": outside, "L40S/cold/2": inside})
     assert decided(folder)[DETECTION] == "L4、L40S"
@@ -323,7 +325,7 @@ def test_a_type_that_detects_something_else_is_not_used(inside, outside, tmp_pat
 
 
 def test_cells_do_not_hide_what_changed_in_the_nucleoli(tmp_path):
-    """Two of 100 nucleoli are 0.2 % of all regions when 1,000 cells are counted with them."""
+    """Synthetic label arrays: two of 100 nucleoli are 0.2 % of all regions when 1,000 cells are counted with them."""
     cells = np.repeat(np.arange(1, 1001, dtype=np.uint32).reshape(10, 100), 2, axis=0)
     folder = detecting(tmp_path, {"A10/cold/1": {"cells": cells, "nucleoli": lost(2)}}, {"cells": cells})
     assert decided(folder)[DETECTION] == "L4、L40S"
