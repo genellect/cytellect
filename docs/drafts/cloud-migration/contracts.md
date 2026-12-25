@@ -424,7 +424,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `job_started`、`job_finished`、`job_failed` | K12 | — |
 | `tick` | K23 | 停止（30 分出ない時） |
 | `queue_wait` | K20-2 | 待ち |
-| `db_lock_wait`（100 ミリ秒以上待った時。`ms`） | K2-2 | 待ち（5 秒以上の時だけ） |
+| `db_lock_wait`（100 ミリ秒以上待った時。`ms`） | K2-2（`Store.on_lock_wait`）が渡し、W22 が記録する | 待ち（5 秒以上の時だけ） |
 | `cross_lab_refused` | W06-1 が呼び、W22 が記録する | 研究室 |
 | `lab_mismatch` | K5、K12 | 研究室 |
 | `cost_over_plan` | K20-2 | 費用 |
