@@ -182,7 +182,8 @@ a plan, as the screen sends it.
 
 **An experiment from its files to the figure.** 60 CZI files were chosen, sent and read by the import, all nuclei were detected
 with real Fiji (nuclear recipe 1.9.0), measured with raw intensity 1.3.0 and compared by 3.0.0, by the route of the screen and by
-the statistics job; both gave the same numbers. 2026-12-25. The files hold pieces of 512 × 512 px of S-BIAD1013 (MCF7 cells, EdU
+the statistics job; both gave the same numbers. The exported ZIP, calculated again from its images, gave the same measurements and
+the same results, with every nucleus judged anew. 2026-12-25. The files hold pieces of 512 × 512 px of S-BIAD1013 (MCF7 cells, EdU
 and Hoechst): three plates stand for three experiments, and four of its treatments for four groups. In the second experiment the
 EdU values were doubled and cut at 65,535, and the file says twice the exposure. 9,017 nuclei.
 
