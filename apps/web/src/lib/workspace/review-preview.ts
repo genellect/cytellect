@@ -6,7 +6,7 @@ import {PREVIEW_DISPLAY_HEADER, readPreviewDisplay, type DisplayReceipt} from ".
 import type {Workspace} from "../types";
 import {createApiAdapter, recorded, type ChannelAssignments, type FieldLinks, type ImportedField, type Recipe, type SavedResult, type SavedWorkspace, type StainSource} from "./api-adapter";
 import {orderedFields, type ExperimentDesign} from "./experiment-design";
-import {summarised} from "./result-regions";
+import {isPartial, summarised} from "./result-regions";
 
 export type ReviewTarget = "nuclei" | "nucleoli" | "nucleoplasm" | "cell";
 export interface ReviewChannel {
@@ -121,7 +121,17 @@ export async function readPreviews(field: Pick<ReviewField, "id" | "channels" | 
   return read.every(Boolean);
 }
 export const hasPreview = (field: Pick<ReviewField, "previews" | "previewDisplay">, channel: string) => !!field.previews[channel] && field.previewDisplay?.[channel] !== undefined;
-export const PREVIEW_FAILED = "画像プレビューを読み込めません。";
+export const PREVIEW_FAILED = "画像プレビューを読み込めません。", RESULTS_FAILED = "採用した領域または測定値を読み込めません。";
+/** What a field says is wrong, with `reason` while it holds and without it once it does not. */
+export function withReason(error: string | undefined, reason: string, holds: boolean): string | undefined {
+  if (!!error?.includes(reason) === holds) return error;
+  if (holds) return [reason, error].filter(Boolean).join("\n");
+  // Several reasons may share a line; each step of a run that failed has a line of its own.
+  return error!.split("\n").map(line => line.split(reason).map(part => part.trim()).filter(Boolean).join(" ")).filter(Boolean).join("\n") || undefined;
+}
+/** What stands in place of the rows of a field's result that is not read whole; nothing for one that is. */
+export const unreadRows = (result: SavedResult | undefined, error: string | undefined) =>
+  !isPartial(result) ? undefined : error?.includes(RESULTS_FAILED) ? "測定値を読み込めません。" : "読み込み中…";
 /** A field's image in a list: its small one, else the one it is open with. */
 export const listImage = (field: Pick<ReviewField, "previews" | "listImages">, channel: string | undefined) =>
   channel === undefined ? undefined : field.listImages?.[channel] ?? field.previews[channel];
@@ -184,7 +194,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
           if (summary?.failure) throw new Error(summary.failure);
           field.results[target] = summary && !onScreen(field.id) ? summarised(summary) : await read(id, field.id, recipe);
           recipes[target] = recipe;
-        } catch {errors.push("採用した領域または測定値を読み込めません。");}
+        } catch {errors.push(RESULTS_FAILED);}
       });
       // The images already shown are kept, whichever field they are of.
       for (const {id} of previous ? field.channels : []) if (hasPreview(previous!, id)) {field.previews[id] = previous!.previews[id]; field.previewDisplay![id] = previous!.previewDisplay![id];}

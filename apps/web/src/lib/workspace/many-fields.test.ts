@@ -7,7 +7,7 @@ import {createApiAdapter, type SelectionEntry, type WorkspaceRun} from "./api-ad
 import {applySuggestions, suggestAssignments} from "./assignment-suggestions";
 import {emptyDesign} from "./experiment-design";
 import {shortFieldNames} from "./field-names";
-import {PREVIEW_FAILED, listImage} from "./review-preview";
+import {PREVIEW_FAILED, RESULTS_FAILED, listImage, unreadRows} from "./review-preview";
 import {createWorkspaceRuntime, defaultRuntimeSettings, runtimeRecipe} from "./use-workspace-runtime";
 
 const FIELDS = 300, ids = Array.from({length: FIELDS}, (_, index) => `f${String(index).padStart(3, "0")}`);
@@ -16,9 +16,12 @@ const channel = {channel_id: "c1", label: "DAPI", stain: "DAPI"};
 const summaryOf = (field: string, revision: string) => ({field_id: field, revision_id: revision, recipe, measurement: {version: "1.1.0", mode: "raw_intensity"}, protocol_version: "3.0.0", exclusions: [], backgrounds: {}, confirmed_channel_ids: [],
   mask_revision_id: revision, regions: ids.indexOf(field) + 1, channels: ["c1"], saturated: [], channel_provenance: [], stains: {c1: "DAPI"}, failure: null});
 type Step = WorkspaceRun["steps"][number];
-/** The API of one workspace. `adopted`: its fields have results; `run`: the steps a run finishes at each reading. */
-function server({adopted = false, perReading = 90} = {}) {
-  const selection = {version: 1, entries: ids.map((id): SelectionEntry => ({id, field_id: id, revision_id: adopted ? `r-${id}` : null, exclusion_reason: null, ...(adopted ? {target_revisions: {nuclei: `r-${id}`}} : {})}))};
+/** The API of one workspace. `adopted`: its fields have results; `perReading`: the steps a run finishes at each reading;
+ * `stain`: the stain as it is named now; `lost`: a field with a report that cannot be read, of its cells where its nuclei
+ * are adopted, else of the nuclei a run detects. */
+function server({adopted = false, perReading = 90, stain = "DAPI", lost = ""} = {}) {
+  const unavailable = {regions: 0, channels: [], failure: "revision_report_unavailable"};
+  const selection = {version: 1, entries: ids.map((id): SelectionEntry => ({id, field_id: id, revision_id: adopted ? `r-${id}` : null, exclusion_reason: null, ...(adopted ? {target_revisions: {nuclei: `r-${id}`, ...(id === lost ? {cell: `x-${id}`} : {})}} : {})}))};
   let run: (WorkspaceRun & {sequence: number}) | null = null, changed = new Map<string, number>(), reading = 0;
   const answers = (path: string): unknown => {
     const {pathname, searchParams} = new URL(path, "http://api");
@@ -26,19 +29,20 @@ function server({adopted = false, perReading = 90} = {}) {
     if (pathname === "/v1/workspaces/w") return {id: "w", title: "many"};
     if (pathname === "/v1/workspaces/w/region-fields") return ids.map(id => ({id, workspace_id: "w", display_name: `${id}.tif`, metadata: {}, image_info: {shape: [10, 10], channels: [channel], inputs: {}}}));
     if (pathname === "/v1/workspaces/w/selection") return selection;
-    if (pathname === "/v1/workspaces/w/adopted-results") return adopted ? ids.map(id => summaryOf(id, `r-${id}`)) : [];
-    if (pathname === "/v1/workspaces/w/channel-assignments") return {version: 1, assignments: [{channel_id: "c1", stain: "DAPI", role: "nuclear"}]};
+    if (pathname === "/v1/workspaces/w/adopted-results") return adopted ? [...ids.map(id => summaryOf(id, `r-${id}`)), ...(lost ? [{...summaryOf(lost, `x-${lost}`), recipe: {...recipe, source: "manual", region_set_id: "cell"}, ...unavailable}] : [])] : [];
+    if (pathname === "/v1/workspaces/w/channel-assignments") return {version: 1, assignments: [{channel_id: "c1", stain, role: "nuclear"}]};
     if (pathname === "/v1/workspaces/w/field-links") return {version: 0, entries: []};
     if (pathname === "/v1/workspaces/w/analysis-spec") return {version: 1, spec: null};
     if (pathname === "/v1/workspaces/w/messages") return [];
     if (pathname === "/v1/workspaces/w/runs/current") return null;
     if (pathname === "/v1/workspaces/w/runs/run") {
       const since = searchParams.get("since"), next = run!.steps.filter(step => step.state === "pending").slice(0, perReading);reading++;
-      for (const step of next) {Object.assign(step, {state: "succeeded", revision_id: `c-${step.field_id}`, recipe, result: summaryOf(step.field_id, `c-${step.field_id}`)});changed.set(step.field_id, reading);}
+      for (const step of next) {Object.assign(step, {state: "succeeded", revision_id: `c-${step.field_id}`, recipe, result: {...summaryOf(step.field_id, `c-${step.field_id}`), ...(step.field_id === lost ? unavailable : {})}});changed.set(step.field_id, reading);}
       run!.sequence = reading;run!.state = run!.steps.some(step => step.state === "pending") ? "running" : "succeeded";
       return {...run, steps: run!.steps.filter(step => since === null || (changed.get(step.field_id) ?? 0) > Number(since))};
     }
     const result = /^\/v1\/revisions\/([^/]+)\/region-result$/.exec(pathname);
+    if (result && result[1] === `c-${lost}`) throw new Error("revision_report_unavailable");
     if (result) {const field = searchParams.get("field_id")!;return {report: {revision_id: result[1], protocol_version: "3.0.0", field_tables: {[field]: {rows: [{region_id: 1, channel_id: "c1", area_px: 3, area_um2: null, mean: 1, median: 1, integrated: 3}]}}, field_failures: [], exclusions: []},
       masks: {regions: [{id: 1, points: [[1, 1], [3, 1], [3, 3]]}], metadata: {mask_revision_id: result[1]}}, config: {recipe, measurement: {version: "1.1.0", mode: "raw_intensity"}, backgrounds: {}, confirmed_channel_ids: []}};}
     throw new Error(`not in this API: ${path}`);
@@ -119,8 +123,70 @@ describe("a workspace of 300 fields (I07)", () => {
     const field = () => runtime.getSnapshot().data!.fields.find(value => value.id === "f010")!;
     expect(field()).toMatchObject({error: PREVIEW_FAILED, previews: {}});
     runtime.showCards([]);runtime.showCards(["f010"]);await settled();
-    expect(listImage(field(), "c1")).toMatch(/^blob:/);
+    expect(listImage(field(), "c1")).toMatch(/^blob:/);expect(field().error).toBeUndefined();
   });
+  it("says what of a field on the screen could not be read, until it is read", async () => {
+    server({adopted: true});const runtime = await open();await settled();
+    const field = () => runtime.getSnapshot().data!.fields.find(value => value.id === "f020")!, inPlaceOfRows = () => unreadRows(runtime.currentResult("f020", "nuclei"), field().error);
+    const answer = api.request.getMockImplementation()!;let refused = true;
+    api.request.mockImplementation(async (path: string, options?: RequestInit) => {if (refused && path.includes("field_id=f020")) throw new Error("private details");return answer(path, options);});
+    api.preview.mockRejectedValueOnce(new Error("private details"));
+    runtime.showFields(["f020"]);expect(inPlaceOfRows()).toBe("読み込み中…");await settled();
+    expect(field().error?.split("\n").sort()).toEqual([RESULTS_FAILED, PREVIEW_FAILED].sort());expect(inPlaceOfRows()).toBe("測定値を読み込めません。");
+    // The small image of its card is not the image that is missing.
+    runtime.showCards(["f020"]);await settled();
+    expect(listImage(field(), "c1")).toMatch(/^blob:/);expect(field().error).toContain(PREVIEW_FAILED);
+    refused = false;runtime.showFields(["f000"]);runtime.showFields(["f020"]);await settled();
+    expect(field().previews.c1).toMatch(/^blob:/);expect(field().error).toBeUndefined();expect(inPlaceOfRows()).toBeUndefined();
+  });
+  it("goes on saying that a saved result is lost once the rest of its field is read", async () => {
+    server({adopted: true, lost: "f020"});const runtime = await open();await settled();
+    const field = () => runtime.getSnapshot().data!.fields.find(value => value.id === "f020")!;
+    api.preview.mockRejectedValueOnce(new Error("private details"));runtime.showFields(["f020"]);await settled();
+    expect(field().error).toContain(PREVIEW_FAILED);
+    runtime.showFields(["f000"]);runtime.showFields(["f020"]);await settled();
+    expect(runtime.currentResult("f020", "nuclei")!.rows).toHaveLength(1);expect(runtime.currentResult("f020", "cell")).toBeUndefined();
+    expect(field().error).toBe(RESULTS_FAILED);
+  });
+  it("keeps the images of what is on the screen, however much was seen", async () => {
+    server({adopted: true});const runtime = await open();runtime.showFields(["f000"]);await settled();
+    const shown = ids.slice(100, 230);runtime.showCards(shown);await settled();
+    const fields = new Map(runtime.getSnapshot().data!.fields.map(field => [field.id, field]));
+    expect(shown.filter(id => !listImage(fields.get(id)!, "c1"))).toEqual([]);expect(fields.get("f000")!.previews.c1).toMatch(/^blob:/);
+    expect(runtime.currentResult("f000", "nuclei")!.masks.regions).toHaveLength(1);expect(revoked).not.toHaveBeenCalled();
+  });
+  it("shows a field that was opened while the workspace was read again", async () => {
+    server({adopted: true});const runtime = await open();await settled();
+    const answer = api.request.getMockImplementation()!;let go = () => {};const gate = new Promise<void>(resolve => {go = resolve;});
+    api.request.mockImplementation(async (path: string, options?: RequestInit) => {if (path.endsWith("/adopted-results")) await gate;return answer(path, options);});
+    const again = runtime.reload();runtime.showFields(["f200"]);await settled();go();await again;await settled();
+    const field = runtime.getSnapshot().data!.fields.find(value => value.id === "f200")!;
+    expect(field.previews.c1).toMatch(/^blob:/);expect(revoked).not.toHaveBeenCalledWith(field.previews.c1);
+    expect(runtime.currentResult("f200", "nuclei")!.masks.regions).toHaveLength(1);
+  });
+  it("does not show a result that was measured under another name of its stain", async () => {
+    server({adopted: true, stain: "Hoechst"});const runtime = await open();await settled();
+    expect(runtime.currentResult("f000", "nuclei")).toBeUndefined();expect(runtime.currentResult("f200", "nuclei")).toBeUndefined();
+    expect(runtime.getSnapshot().data!.fields[200].error).toContain("染色設定が保存結果から変更されています");
+  });
+  for (const [when, late] of [["before", false], ["while", true]] as const)
+    it(`shows the areas of the new pixel size where they were read ${when} it was changed`, async () => {
+      server();const answer = api.request.getMockImplementation()!;let size = 1, held = late, go = () => {};const gate = new Promise<void>(resolve => {go = resolve;});
+      let saved: unknown = {version: 1, spec: null};
+      api.request.mockImplementation(async (path: string, options?: RequestInit) => {
+        if (path.endsWith("/analysis-spec")) {if (options?.method === "PUT") saved = {version: 2, spec: (JSON.parse(String(options.body)) as {spec: unknown}).spec};return structuredClone(saved);}
+        if (path.endsWith("/calibration")) {size = (JSON.parse(String(options!.body)) as {pixel_size_x_um: number}).pixel_size_x_um;return [];}
+        const value = await answer(path, options) as {report?: {field_tables: Record<string, {rows: Array<{area_um2: number | null}>}>}};
+        if (path.includes("/region-result?field_id=f010")) {value.report!.field_tables.f010.rows[0].area_um2 = 3 * size * size;if (held) {held = false;await gate;}}
+        return value;
+      });
+      const runtime = await open(), area = () => runtime.candidateResult("f010", "nuclei")!.rows[0]?.area_um2;
+      await runtime.detectNuclei(ids);await settled();runtime.showFields(["f010"]);
+      if (!late) {await settled();expect(area()).toBe(3);}
+      await vi.waitFor(() => expect(asked("field_id=f010")).toHaveLength(1));
+      await runtime.setPixelSize(["f010"], 2, 2);go();await settled();
+      expect(area()).toBe(12);
+    });
   it("gives back the images and regions of the fields seen longest ago", async () => {
     server({adopted: true});const runtime = await open();
     for (const id of ids.slice(0, 200)) {runtime.showFields([id]);await settled();}
@@ -141,6 +207,11 @@ describe("a workspace of 300 fields (I07)", () => {
     // One that comes on the screen later is read then.
     runtime.showFields(["f299"]);await settled();
     expect(runtime.candidateResult("f299", "nuclei")!.masks.regions).toHaveLength(1);
+  });
+  it("shows no result of a step whose report cannot be read", async () => {
+    server({lost: "f120"});const runtime = await open();await settled();
+    await runtime.detectNuclei(ids).catch(() => undefined);await settled();
+    expect(runtime.candidateResult("f120", "nuclei")).toBeUndefined();expect(runtime.candidateResult("f121", "nuclei")).toMatchObject({summary: {regions: 122}});
   });
 });
 

@@ -13,7 +13,7 @@ import {groupFiles, isSupportedImage, type AddedFile, type ChannelDefinition, ty
 import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type NucleolarDefinition} from "./nucleolar-definition";
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
-import {PREVIEW_FAILED, hasPreview, heldImages, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, reviewField, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
+import {PREVIEW_FAILED, RESULTS_FAILED, hasPreview, heldImages, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, reviewField, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
 import {isPartial, regionCount, summarised, withoutRegions} from "./result-regions";
 import {validTargetResults, type TargetResult} from "./target-results";
 import {tiffInputMode,tiffHasOmeMetadata} from "./tiff-intake";
@@ -406,7 +406,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       publish({assignments,settings,processing,activeTarget:recordedSpecification.spec?.target??state.activeTarget,intakeRows:intakeRows(saved.selection?.entries??[])});replaceData(next);
     }catch(error){releasePreview(next,state.data);throw error;}
     // What came on the screen while this was read, or was read beside it, is not in it.
-    unread.clear();readShown();readCards();
+    unread.clear();lost=new Set(next.fields.filter(field=>field.error?.includes(RESULTS_FAILED)).map(field=>field.id));readShown();readCards();
   }
   // The nuclear detection after registration runs in the background of the researcher's work (#333 review): an action the
   // researcher starts meanwhile (an AI request, adopting, applying) waits for it to end instead of being refused.
@@ -587,6 +587,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   let displayed:ReadonlySet<string>=new Set(),cards:ReadonlySet<string>=new Set(),seen:string[]=[];
   // What is being read, and what could not be: asked for again after the next refresh or when the field comes back.
   const reading=new Set<string>(),unread=new Set<string>();
+  // The fields with a result that the workspace could not read: it is not among those a field on screen reads.
+  let lost:ReadonlySet<string>=new Set();
+  // How often the pixel size was changed: what was asked for before holds areas of the earlier size.
+  let sizes=0;
   /** The image a card shows: the nuclear stain, else the first channel. */
   const cardChannel=(field:ReviewField)=>field.nuclearChannelId||field.channels[0]?.id;
   /** The results a field holds without their regions, adopted and candidates. */
@@ -608,16 +612,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     changeFields(left,field=>({...field,previews:{},previewDisplay:{},listImages:undefined,results:Object.fromEntries(Object.entries(field.results).map(([target,result])=>[target,result&&withoutRegions(result)]))}));
     for(const url of urls)URL.revokeObjectURL(url);
   }
-  /** What could not be read of a field, added to what it says already. */
-  const withError=(field:ReviewField,error:string)=>error&&!field.error?.includes(error)?{error:[field.error,error].filter(Boolean).join(" ")}:{};
   /** Reads the images of a field on screen and the regions of its results. */
   async function readField(id:string){
     const field=fieldOf(id),key=`${id}\u0000screen`,revisions=partialOf(id);
     if(!field||reading.has(key)||unread.has(key)||!revisions.length&&field.channels.every(channel=>hasPreview(field,channel.id)))return;
     reading.add(key);const images={id,channels:field.channels,previews:{...field.previews},previewDisplay:{...field.previewDisplay}},kept=new Set(Object.values(field.previews));
-    const results=new Map<string,SavedResult>();let error="";
-    const [complete]=await Promise.all([readPreviews(images),...revisions.map(async value=>{try{results.set(value.result.revision,await resultOf(value.result.revision,id,value.recipe));}catch{error="採用した領域または測定値を読み込めません。";}})]);
-    reading.delete(key);if(!complete)error=PREVIEW_FAILED;if(error)unread.add(key);
+    const results=new Map<string,SavedResult>(),size=sizes;let failed=false;
+    const [complete]=await Promise.all([readPreviews(images),...revisions.map(async value=>{try{results.set(value.result.revision,await resultOf(value.result.revision,id,value.recipe));}catch{failed=true;}})]);
+    reading.delete(key);if(!complete||failed)unread.add(key);
+    if(size!==sizes)results.clear();  // They are read once more (`readShown`).
     const now=fieldOf(id);
     if(closed||!now){for(const url of Object.values(images.previews))if(!kept.has(url))URL.revokeObjectURL(url);return;}
     const full=(result:SavedResult)=>isPartial(result)?results.get(result.revision)??result:result;changeResults(id,full);
@@ -625,7 +628,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const previews={...images.previews},previewDisplay={...images.previewDisplay};
     for(const channel of Object.keys(previews))if(hasPreview(now,channel)&&now.previews[channel]!==previews[channel]){if(!kept.has(previews[channel]))URL.revokeObjectURL(previews[channel]);previews[channel]=now.previews[channel];previewDisplay[channel]=now.previewDisplay![channel];}
       else if(!hasPreview(now,channel)&&kept.has(previews[channel])){delete previews[channel];delete previewDisplay[channel];}
-    changeFields(new Set([id]),value=>({...value,previews,previewDisplay,results:Object.fromEntries(Object.entries(value.results).map(([target,result])=>[target,result&&full(result)])),...withError(value,error)}));
+    changeFields(new Set([id]),value=>({...value,previews,previewDisplay,results:Object.fromEntries(Object.entries(value.results).map(([target,result])=>[target,result&&full(result)])),
+      error:withReason(revisions.length&&!lost.has(id)?withReason(value.error,RESULTS_FAILED,failed):value.error,PREVIEW_FAILED,!complete)}));
   }
   /** Reads what the fields on screen lack. */
   function readShown(){for(const id of displayed)void readField(id).then(()=>{if(displayed.has(id)&&partialOf(id).length)void readField(id);});}
@@ -636,7 +640,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     try{url=await readListImage(id,channel);}catch{unread.add(key);}
     reading.delete(key);const now=fieldOf(id);
     if(url&&(closed||!now||now.listImages?.[channel])){URL.revokeObjectURL(url);return;}
-    if(!closed&&now)changeFields(new Set([id]),value=>url?{...value,listImages:{...value.listImages,[channel]:url}}:{...value,...withError(value,PREVIEW_FAILED)});
+    if(!closed&&now)changeFields(new Set([id]),value=>({...value,...(url?{listImages:{...value.listImages,[channel]:url}}:{}),
+      error:withReason(value.error,PREVIEW_FAILED,!url||unread.has(`${id}\u0000screen`)&&!value.channels.every(item=>hasPreview(value,item.id)))}));
   }
   /** Reads the images of the cards in view, a few at a time; a card that left the view before its turn is passed over. */
   function readCards(){
@@ -1371,7 +1376,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
      * intensities stay; the areas in µm² are read again from the API, candidates included. */
     setPixelSize(ids:readonly string[],x:number,y:number){return exclusive("画素の大きさを保存中",async()=>{
       await checkCurrent();await adapter.setPixelSize(workspace(),ids,x,y);
-      const changed=new Set(ids);for(const key of [...resultCache.keys()])if(changed.has(key.split("\u0000")[1]))resultCache.delete(key);
+      sizes++;const changed=new Set(ids);for(const key of [...resultCache.keys()])if(changed.has(key.split("\u0000")[1]))resultCache.delete(key);
       // The areas a candidate holds are of the earlier size: read again for the fields on screen, given back for the others.
       for(const id of ids)changeResults(id,withoutRegions);
       await refresh(workspace());

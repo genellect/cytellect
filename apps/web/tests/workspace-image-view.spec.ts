@@ -188,6 +188,26 @@ test("the table beside one image names what it lists, its stain and the field of
   expect(fixture.unexpected).toEqual([]);
 });
 
+test("the table of a field whose values are being read, or could not be, does not say that there are none",async({page,context})=>{
+  const fixture=await imageWorkspace(context,page);
+  await page.goto("/workspace?id=w");
+  const side=page.locator("[class*=sideMeasurements]"),open=(name:string)=>page.getByRole("complementary",{name:"視野一覧",exact:true}).getByRole("button",{name}).click();
+  await side.getByRole("button",{name:"このチャンネル",exact:true}).click();
+  await expect(side.locator("tbody tr").first()).toContainText("111");
+  let fail:()=>void=()=>undefined,lost=true;const held=new Promise<void>(resolve=>{fail=resolve;});
+  await page.route("**/v1/revisions/r2/region-result?*",async route=>{if(!lost)return route.fallback();await held;return route.abort();});
+  await open("視野 2");
+  await expect(side.getByText("読み込み中…",{exact:true})).toBeVisible();
+  fail();
+  await expect(side.getByText("測定値を読み込めません。",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"この視野を除外",exact:true})).toBeVisible();
+  // The field is read again when it is opened again, and nothing is left of the failure.
+  lost=false;await open("視野 1");await open("視野 2");
+  await expect(side.locator("tbody tr").first()).toContainText("211");
+  await expect(page.getByRole("button",{name:"この視野を除外",exact:true})).toHaveCount(0);
+  expect(fixture.unexpected).toEqual([]);
+});
+
 test("several stains open as a colour merge in their stain colours, and choosing one stain shows it alone",async({page,context})=>{
   const fixture=await imageWorkspace(context,page);
   await page.goto("/workspace?id=w");
