@@ -43,7 +43,11 @@ export interface ImportedField {
     /** What the file records about its acquisition (acquisition-record/1.0.0). */
     acquisition?: {acquired_on?: string | null} | null;
     /** The pixel size an OME file records, kept also after another one is entered. */
-    calibration_proposal?: {pixel_size_x_um: number; pixel_size_y_um: number; source: "ome_metadata" | "imagej_metadata" | "metamorph_metadata"} | null};
+    calibration_proposal?: {pixel_size_x_um: number; pixel_size_y_um: number; source: "ome_metadata" | "imagej_metadata" | "metamorph_metadata"} | null;
+    /** How an import read it from the chosen files. */
+    reading?: components["schemas"]["FieldReading"] | null};
+  /** The same in words, and what of it changes the values (「Z 14 枚の合計」). */
+  reading_lines?: string[]; axis_note?: string | null;
 }
 export interface MeasurementRow {
   region_id: number; channel_id: string; area_px: number; area_um2: number | null;
@@ -214,10 +218,16 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   };
   const uploadKeys = new Map<string, string>();
   let selection: WorkspaceSelection | null = null;
-  async function loadSelection(workspace: string) {selection = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`); return selection;}
+  // An image that an import registered has no entry until something is adopted for it or it is left out.
+  let registered: readonly string[] = [];
+  function withEveryField(saved: WorkspaceSelection): WorkspaceSelection {
+    const held = new Set(saved.entries.map(entry => entry.field_id)), others = registered.filter(id => !held.has(id));
+    return others.length ? {...saved, entries: [...saved.entries, ...others.map(id => ({id, field_id: id, revision_id: null, exclusion_reason: null}))]} : saved;
+  }
+  async function loadSelection(workspace: string) {selection = withEveryField(await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`)); return selection;}
   async function saveSelection(workspace: string, entries: SelectionEntry[]) {
     if (!selection) throw new Error("保存状態を再読み込みしてください。");
-    selection = await client.post<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`, {version: selection.version, entries});
+    selection = withEveryField(await client.post<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`, {version: selection.version, entries}));
     return selection;
   }
   /** Joins an accepted upload to its row. A resend of an already registered field keeps that field's row only. */
@@ -417,6 +427,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`),
       ]);
       for (const revision of revisions) revisionRecipes.set(revision.id, revision.config.recipe);
+      registered = fields.map(field => field.id);
       const adopted = await loadSelection(workspace);
       return {record, fields, revisions, jobs, selection: adopted};
     },

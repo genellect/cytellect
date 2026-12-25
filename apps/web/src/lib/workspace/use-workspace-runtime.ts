@@ -249,6 +249,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // The measure the researcher asked for (#317 B6) while it is not saved yet (undefined: the saved one stands). It is
   // saved with the next write of the analysis settings, and survives a reload of the saved state until then.
   let requestedChoice:RequestedMetric|null|undefined;
+  let fieldsWanted=false,taking:Promise<void>|null=null;
+  const soon=()=>new Promise<void>(resolve=>setTimeout(resolve,60));
   let closed=false,epoch=0,stopped=false,activeRunId:string|null=null,opened:string|undefined;
   const runRequests=new Map<string,string>();
   let currentTargets=new Map<string,RuntimeTargets>(),registered=new Map<string,ImportedField>();
@@ -328,7 +330,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   function bound(field:string,target:ReviewTarget,revision?:string){const result=currentTargets.get(field)?.[target];if(!result || (revision && result.result.revision!==revision))throw new Error("操作対象の解析版が変更されています。再読み込みしてください。");return result;}
   /** Lets the browser draw what was just published before more loading occupies it. */
   const painted=()=>new Promise<void>(resolve=>typeof requestAnimationFrame==="function"?requestAnimationFrame(()=>setTimeout(resolve,0)):resolve());
-  async function refresh(id?:string,restoreSettings=false,limit?:number,fieldIds?:readonly string[]){
+  /** How many of these run: only the last one is shown, so another one is never started beside it for new images alone. */
+  let refreshing=0;
+  async function refresh(...options:Parameters<typeof reread>){refreshing++;try{await reread(...options);}finally{refreshing--;}}
+  async function reread(id?:string,restoreSettings=false,limit?:number,fieldIds?:readonly string[]){
     const ticket=++epoch;let next:ReviewData;
     // Previews already shown are kept: a field's image does not change, only its results do.
     try{next=await loadPreview(id || state.data?.workspaceId || undefined,fieldIds,{...(limit===undefined?{}:{limit}),reuse:state.data,read:resultOf});}catch(error){if(error instanceof Error && error.message==="no_saved_workspace"){replaceData(emptyData());return;}throw error;}
@@ -1044,6 +1049,22 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     saveSettings(target:ReviewTarget=specification.spec?.target || "nuclei"){return exclusive("解析条件を保存中",async()=>{await checkCurrent();await persistSpecification(target);});},
     specification:()=>specification,
+    /** The workspace that images are added to, made when there is none yet. It waits for what is under way and refuses nothing. */
+    async workspaceForImages(){
+      while(state.loading||(state.busy&&!state.data?.workspaceId))await soon();
+      return state.data?.workspaceId||runtime.ensureWorkspace();
+    },
+    /** Shows the images that an import has registered, beside a detection that runs. While another operation is under way it
+     * waits: that one must not lose its place. */
+    takeFields(){
+      fieldsWanted=true;
+      return taking??=(async()=>{
+        while(fieldsWanted&&!closed&&state.data?.workspaceId){
+          if(refreshing||state.loading||(state.busy&&!runtime.detecting)){await soon();continue;}
+          fieldsWanted=false;await refresh(workspace());proposeDefinition();
+        }
+      })().finally(()=>{taking=null;});
+    },
     ensureWorkspace(){return exclusive("ワークスペースを準備中",async()=>{if(state.data?.workspaceId)return state.data.workspaceId;const created=await adapter.create();replaceData({...emptyData(),workspaceId:created.id,title:created.title});return created.id;});},
     saveResultDraft(draft:{statistics?:unknown;figure?:unknown;additional_analyses?:unknown[];figure_proposals?:unknown[]}){return exclusive("統計・図の条件を保存中",async()=>{await checkCurrent();const spec={...currentSpecification(specification.spec?.target??state.activeTarget),...draft};specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;publish({});});},
     saveBackgrounds(backgrounds:Record<string,Record<string,{polygon:Point[];confirmed:true}>>,confirmed_channel_ids:string[]){return exclusive("背景領域を保存中",async()=>{await checkCurrent();publish({settings:{...state.settings,background:"confirmed_roi"}});specificationDirty=true;specification={...specification,spec:{...(specification.spec??{channel_assignment_version:state.assignments.version,target:state.activeTarget,settings:state.settings,processing:state.processing,measurement:null}),backgrounds,confirmed_channel_ids}};await persistSpecification(state.activeTarget);publish({});});},
