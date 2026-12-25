@@ -276,7 +276,7 @@ class Gpu(Supervised):
     def run(self, expires: float, images: list[tuple[str, bytes]], count: int) -> dict:
         """Every image through the server, so many times in a row. After a failure the row is over: what is left failed,
         too."""
-        until = time.monotonic() + CPU["timeout"] - 30
+        until = time.monotonic() + {**CPU, **GPU}["timeout"] - 30
         self.calls += 1
         if time.time() > expires:
             return {"code": "call_expired"}
@@ -304,9 +304,9 @@ class Gpu(Supervised):
 
 
 def gpu(kind: str):
-    """`Gpu` with one GPU of this type. Its size is given again: what the provider makes of an option that is left out is
-    not documented."""
-    return Gpu.with_options(gpu=kind, cpu=GPU["cpu"], memory=GPU["memory"])()
+    """`Gpu` with one GPU of this type. Its size is given again: a GPU alone would go out as a container of no cores and no
+    memory, and what the provider makes of that is not documented."""
+    return Gpu.with_options(gpu=kind, **GPU)()
 
 
 @app.function(image=IMAGE, **{**CPU, "timeout": PAUSE_TIMEOUT})

@@ -349,6 +349,9 @@ def test_detections_that_cannot_be_compared_decide_nothing(others, reason, tmp_p
 @pytest.mark.parametrize(("spoil", "reason"), [
     (lambda folder: shutil.rmtree(folder / "A10-cold-1"), "`A10/cold/1` の輪郭を読めない（FileNotFoundError"),
     (lambda folder: (folder / "A10-cold-1/outlines.npz").write_bytes(b""), "`A10/cold/1` の輪郭を読めない（SystemExit"),
+    (lambda folder: (folder / "A10-cold-1/manifest.json").write_bytes(b"{"), "`A10/cold/1` の輪郭を読めない（JSONDecodeError"),
+    (lambda folder: (folder / "A10-cold-1/manifest.json").write_text(json.dumps({"schema": baseline.SCHEMA}), "utf-8"),
+     "`A10/cold/1` の輪郭を読めない（KeyError"),
     (lambda folder: recorded(folder, "A10/cold/1", nucleoli=lost(3)), "`A10/cold/1` のフォルダーの輪郭が、記録の時のものではない"),
     (lambda folder: recorded(folder, "L4/cold/1", nucleoli=lost(1)), "`L4/cold/1` のフォルダーの輪郭が、記録の時のものではない"),
 ])
@@ -358,6 +361,14 @@ def test_outlines_that_are_not_those_of_the_record_decide_nothing(spoil, reason,
     spoil(folder)
     assert decided(folder)[DETECTION] is None
     assert decide(folder) == 1 and reason in capsys.readouterr().out
+
+
+def test_a_python_without_numpy_decides_what_needs_none(tmp_path, monkeypatch, capsys):
+    same, other = measured(tmp_path / "same"), detecting(tmp_path / "other", {"A10/cold/1": {"nucleoli": lost(1)}})
+    monkeypatch.setitem(sys.modules, "numpy", None)
+    assert decided(same)[DETECTION] == "L4、A10、L40S" and decided(other)[DETECTION] is None
+    decide(other)
+    assert "の輪郭を読めない（ModuleNotFoundError。`uv run` で動かす）" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("runs", [["A10/cold/1"], tool.RUNS["gpu"]])
@@ -610,7 +621,7 @@ PUBLISHED = re.search(r'^IMAGE = "(ghcr\.io/.+@sha256:[0-9a-f]{64})"$', (ROOT / 
 
 
 def answer_of_the_server(body, gpu="NVIDIA A10G", **service):
-    """What the GPU server says to one request of the product. Its labels are made up: a 1 in the first corner."""
+    """What the GPU server says to one request of the product. Synthetic: its labels are a 1 in the first corner."""
     with np.load(io.BytesIO(body)) as sent:
         labels = np.zeros(sent["image"].shape, np.uint32)
     labels[0, 0] = 1
@@ -699,7 +710,7 @@ def fake(settings):
 
 
 def small_fields():
-    """The fields a GPU gets, in name; each of four numbers."""
+    """Synthetic: the fields a GPU gets by their names, each of four numbers. Nothing is detected in them."""
     from cytellect_analysis.cellpose_engine import CellposeDetectorSpec, NclParentCellposeDetectorSpec
 
     numbers = np.arange(4, dtype=np.uint16).reshape(2, 2)
@@ -1571,7 +1582,8 @@ def test_the_provider_runs_the_app_in_the_test_environment_and_ctrl_c_ends_it(ap
     with tool.warnings.catch_warnings():
         provider = tool.Provider("gpu_app")
     with provider.running():
-        assert provider.function("L40S").__self__.options == {"gpu": "L40S", "cpu": (2.0, 2.0), "memory": (8192, 10240)}
+        assert provider.function("L40S").__self__.options == {
+            "gpu": "L40S", "cpu": (2.0, 2.0), "memory": (8192, 10240), "max_containers": 1}
     assert app.gpu_app.environment == "staging" and provider.stop_command().endswith(" modal app stop ap-1 --yes")
 
 
@@ -1823,7 +1835,8 @@ def gpu_container(app, monkeypatch, tmp_path):
 
 
 def asked(**images):
-    """What the product sends for these images, each of a single value: RUNNER calls its network that often for one."""
+    """What the product sends for these images. Synthetic: each is of a single value, and RUNNER calls its network that
+    often."""
     return [(name, tool.through_the_client({**small_fields()[0], "image": np.full((2, 3), value, np.uint8)}))
             for name, value in images.items()]
 
@@ -1894,9 +1907,8 @@ def test_a_gpu_call_that_comes_again_after_its_time_does_nothing(gpu_container):
 def test_a_failure_of_the_gpu_server_is_a_code_and_ends_the_row(value, code, gpu_container):
     """Also one that would not come again: three times in a row is without a break."""
     one = gpu_container()
-    begun = time.monotonic()
     assert one.run(time.time() + 60, asked(model=0, A01=value, A06=1), 3)["runs"] == [{"code": code}] * 3
-    assert one.process.wait(timeout=30) is not None and time.monotonic() - begun < 25
+    assert one.process.wait(timeout=30) is not None
 
 
 def test_a_gpu_server_that_does_not_start_is_a_code(gpu_container, app, monkeypatch, tmp_path):

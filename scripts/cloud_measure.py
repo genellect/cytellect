@@ -1515,7 +1515,7 @@ def compared(records: Records, run: str) -> tuple[bool, str]:
         for record in (first, other):
             try:
                 side = baseline.load(records.folder / record["run"].replace("/", "-"))
-            except (OSError, ImportError, SystemExit) as error:
+            except (Exception, SystemExit) as error:  # a damaged folder, or a Python without numpy
                 raise Undecided(f"`{record['run']}` の輪郭を読めない（{type(error).__name__}。`uv run` で動かす）") from None
             if side.masks() != record["outlines"]:
                 raise Undecided(f"`{record['run']}` のフォルダーの輪郭が、記録の時のものではない")
