@@ -176,7 +176,7 @@ W3（画面の案を実装の前に示す手順）は行っていない。実装
 
 | 単位 | 担当 | 内容 | 主なファイル |
 |---|---|---|---|
-| 考察の画面の残り | Claude A | AC-02（有効かどうかを押す前に示す 1 行）、AC-03（設定画面での開示）、AC-06（「前の結果の考察」の表示と再生成）、試験 C-11・C-14・C-15 | `apps/web/src/components/workspace/review/DiscussionPanel.tsx`、`ProposalPanels.tsx`、`api-adapter.ts`、`services/api/src/cytellect_api/discussions.py`・`db.py` と試験 |
+| 考察の画面の残り | Claude A | AC-02（有効かどうかを押す前に示す 1 行）、AC-03（設定画面での開示）、AC-06（「前の結果の考察」の表示と再生成）、試験 C-11・C-14・C-15 | `apps/web/src/components/workspace/review/DiscussionPanel.tsx`、`api-adapter.ts`、`services/api/src/cytellect_api/discussions.py`・`db.py` と試験 |
 | 公開サイズの自動検査 | Claude A（genellect/cytellect#202、`main` から並行で作成済み） | DM-10：公開デモが上限（当時 700 MiB。2026-11-24 に 1,300 MiB へ改めた）を超えたら CI で止める（2 進で読む。2026-11-13、オーナーの判断） | `scripts/check_public_tree.py` と試験 |
 | 文書の移し替え | Claude B | 要件定義書 §9 の移し替え（S-01・S-05・X-01・X-02・D-10 を群間比較の要件へ）、場面の順序の記述をそろえる、この節を完了の状態に更新する | `docs/drafts/group-comparison/requirements.md`、`docs/drafts/results-and-demo-story/requirements.md`、`docs/showcase.md`、この文書 |
 
