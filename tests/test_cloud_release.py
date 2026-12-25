@@ -22,11 +22,14 @@ RELAY = ROOT / "services/proposal-worker/wrangler.staging.json"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 GIVEN = {"CLOUD_APP_ORIGIN": "https://app.example", "CLOUD_IMAGE": "registry.example/api@sha256:" + "0" * 64, "CLOUD_COMMIT": COMMIT,
          "CLOUD_API_ACCOUNT": "api@accounts.example", "CLOUD_JOBS_ACCOUNT": "jobs@accounts.example", "CLOUD_SERVING": "none"}
+# The public key is the example of RFC 8037.
+IDENTITY_KEYS = '{"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "example", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}]}'
 ADDRESS = "postgresql+psycopg://service:a-password@db.invalid/cytellect"
 SAFE = {"staging": "?sslmode=require", "production": "?sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt"}
 # What the service needs in one environment alone, or runs without.
 STAGING_ALONE = {"CYTELLECT_RETENTION_SECONDS"}
-NOT_REQUIRED = {"CYTELLECT_RUNTIME": "says that this is the service", "CYTELLECT_FAST_PATHS": "the new ways to calculate, contracts.md §1"}
+NOT_REQUIRED = {"CYTELLECT_RUNTIME": "says that this is the service", "CYTELLECT_FAST_PATHS": "the new ways to calculate, contracts.md §1",
+                "CYTELLECT_IDENTITY_KEYS": "who asks: required from W06-1 of the plan"}
 
 
 def rendered(name, environment="staging", **values):
@@ -37,6 +40,17 @@ def task(document):
     """What the containers of a service or a job are made of."""
     spec = document["spec"]["template"]["spec"]
     return spec if "containers" in spec else spec["template"]["spec"]
+
+
+def settings_of(document, address):
+    """The environment variables of its container, where the database is at `address`: what the file says, and the keys as one
+    text for each store."""
+    stores = {"cytellect-api": {"CYTELLECT_DATABASE_URL": address, "CYTELLECT_IDENTITY_KEYS": IDENTITY_KEYS},
+              "cytellect-jobs": {"CYTELLECT_DATABASE_DIRECT_URL": address}}
+    assert {store: set(kept) for store, kept in stores.items()} == {store: set(names) for store, names in cloud_release.SECRETS.items()}
+    [container] = task(document)["containers"]
+    return {entry["name"]: entry["value"] if "value" in entry else json.dumps(stores[entry["valueFrom"]["secretKeyRef"]["name"]])
+            for entry in container["env"]}
 
 
 def image_settings():
@@ -71,20 +85,15 @@ def test_every_setting_that_the_code_needs_comes_from_one_place_and_no_other_is_
     ("staging", {"retention_mode": "ttl", "retention_hours": 720}), ("production", {"retention_mode": "manual", "retention_hours": None})])
 @pytest.mark.parametrize("name", FILES)
 def test_the_service_starts_with_what_the_files_give(name, environment, policy):
-    """As in a container: the image's own settings, those of the file, and the keys as one text for each store."""
-    [container] = task(rendered(name, environment))["containers"]
+    """As in a container, which has the image's own settings as well."""
     address = ADDRESS + SAFE[environment]
-    stored = {"cytellect-api": {"CYTELLECT_DATABASE_URL": address}, "cytellect-jobs": {"CYTELLECT_DATABASE_DIRECT_URL": address}}
-    assert {store: set(values) for store, values in stored.items()} == {
-        store: set(names) for store, names in cloud_release.SECRETS.items()}
-    given = {**image_settings(), "CYTELLECT_CODE_REVISION": COMMIT} | {
-        entry["name"]: entry["value"] if "value" in entry else json.dumps(stored[entry["valueFrom"]["secretKeyRef"]["name"]])
-        for entry in container["env"]}
+    given = {**image_settings(), "CYTELLECT_CODE_REVISION": COMMIT, **settings_of(rendered(name, environment), address)}
     others = {key: value for key, value in os.environ.items() if not key.startswith("CYTELLECT_")}
     with mock.patch.dict(os.environ, {**others, **given}, clear=True):
         start.prepare()
         settings = config.Settings.from_env()
         assert os.environ.get("CYTELLECT_DATABASE_DIRECT_URL") == (None if name == "api" else address)
+        assert os.environ["CYTELLECT_IDENTITY_KEYS"] == IDENTITY_KEYS
     assert (settings.runtime, settings.environment, settings.app_origin) == ("cloud", environment, "https://app.example")
     assert settings.database_url == address and settings.retention_policy == policy
 

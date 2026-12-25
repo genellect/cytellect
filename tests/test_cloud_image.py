@@ -14,14 +14,14 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import cloud_release  # noqa: E402
 import scan_secrets  # noqa: E402
+from test_cloud_release import rendered, settings_of  # noqa: E402
 
 IMAGE = os.environ.get("CYTELLECT_TEST_CLOUD_IMAGE", "")
 CHECK_IMAGE = os.environ.get("CYTELLECT_TEST_CLOUD_CHECK_IMAGE", "")
 pytestmark = pytest.mark.skipif(not IMAGE, reason="CYTELLECT_TEST_CLOUD_IMAGE is not set")
 # Port 9 of the container answers nobody.
-SECRETS = {"cytellect-api": {"CYTELLECT_DATABASE_URL": "postgresql+psycopg://service:a-password@127.0.0.1:9/none?sslmode=require"}}
+ADDRESS = "postgresql+psycopg://service:a-password@127.0.0.1:9/none?sslmode=require"
 # As small as Cloud Run makes it (infra/cloud/run/api.json), without a network, and with a root that cannot be written to: a file
 # that the service puts elsewhere than in /tmp is found here.
 CONTAINER = ["--network", "none", "--read-only", "--tmpfs", "/tmp:size=512m", "--cap-drop", "ALL",
@@ -62,12 +62,7 @@ print(json.dumps([answer.status, dict(answer.headers), json.load(answer)]))
 
 def test_it_answers_and_stops_as_cloud_run_wants(commit):
     """With the settings of staging and a database that does not answer."""
-    given = {"CLOUD_ENVIRONMENT": "staging", "CLOUD_APP_ORIGIN": "https://app.example", "CLOUD_IMAGE": IMAGE, "CLOUD_COMMIT": commit,
-             "CLOUD_API_ACCOUNT": "api@accounts.example", "CLOUD_SERVING": "none"}
-    service = cloud_release.render(json.loads((ROOT / "infra/cloud/run/api.json").read_text(encoding="utf-8")), given)
-    [container] = service["spec"]["template"]["spec"]["containers"]
-    settings = {entry["name"]: entry["value"] if "value" in entry else json.dumps(SECRETS[entry["valueFrom"]["secretKeyRef"]["name"]])
-                for entry in container["env"]}
+    settings = settings_of(rendered("api"), ADDRESS)
     names = [part for name in settings for part in ("-e", name)]
     started = docker("run", "-d", *CONTAINER, *names, IMAGE, env={**os.environ, **settings}).strip()
 
