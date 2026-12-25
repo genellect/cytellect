@@ -74,7 +74,7 @@ from .intake import register_intake_routes
 from .nucleus_tables import register_nucleus_table_routes
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution, register_planning_routes
-from .principal import make_principal
+from .principal import Principal, make_principal
 from .proposals import register_proposal_routes
 from .region_cohorts import register_region_cohort_routes
 from .region_comparisons import register_region_comparison_routes
@@ -135,7 +135,11 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         expose_headers=[PREVIEW_DISPLAY_HEADER],
     )
     principal = make_principal(store, settings)
-    api.add_middleware(UploadGuardMiddleware, store=store, settings=settings, principal=principal)
+    # Called with a workspace that someone asks for who is not its owner; the answer is as if there were none. The Web service will
+    # log it (W22 of the cloud migration plan).
+    api.state.refused = lambda wid: None
+    api.add_middleware(UploadGuardMiddleware, store=store, settings=settings, principal=principal,
+                       refused=lambda wid: api.state.refused(wid))
     attempts: dict[str, list[float]] = {}
 
     @api.middleware("http")
@@ -200,6 +204,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     def workspace(wid, who):
         value = store.one(workspaces, id=wid)
         if not store.workspace_is_live(value) or value["owner"] != who:
+            if value and value["owner"] != who:
+                api.state.refused(wid)
             raise HTTPException(404, "workspace_not_found")
         return value
 
@@ -333,7 +339,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         ]
 
     @api.post("/v1/workspaces", status_code=201, response_model=WorkspaceView)
-    def new_workspace(body: WorkspaceInput, who: Owner):
+    def new_workspace(body: WorkspaceInput, who: Annotated[Principal, Depends(principal)]):
         wid = uid()
         selected_plan = None
         if body.plan is not None and body.plan_candidate_id is not None:
@@ -345,7 +351,9 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             c.execute(
                 workspaces.insert().values(
                     id=wid,
-                    owner=who,
+                    owner=who.owner,
+                    lab_id=who.lab,
+                    created_by=who.user,
                     title=body.title,
                     created=time.time(),
                     expires=time.time() + settings.retention_seconds,

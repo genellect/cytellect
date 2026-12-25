@@ -26,13 +26,15 @@ class UploadGuardMiddleware:
     outer guard therefore authenticates and checks ownership before even the
     first receive(). Starlette closes open spools on the raised multipart error.
     """
-    def __init__(self, app, store, settings, *, principal=None, concurrency=2,
+    def __init__(self, app, store, settings, *, principal=None, refused=lambda wid: None, concurrency=2,
                  field_body_limit=257 * 1024**2, table_body_limit=8 * 1024**2 + 65536,
                  idle_timeout_seconds=30):
         self.app = app
         self.store = store
         self.settings = settings
+        # The function of create_app that says who asks, and what it calls when the workspace has another owner.
         self.principal = principal or make_principal(store, settings)
+        self.refused = refused
         self.concurrency = concurrency
         self.field_limit = field_body_limit
         self.table_limit = table_body_limit
@@ -68,6 +70,8 @@ class UploadGuardMiddleware:
             wid, kind = route.groups()
             workspace = self.store.one(workspaces, id=wid)
             if not self.store.workspace_is_live(workspace) or workspace["owner"] != who.owner:
+                if workspace and workspace["owner"] != who.owner:
+                    self.refused(wid)
                 await reject(404, "workspace_not_found")
                 return
             if self.settings.demo:
