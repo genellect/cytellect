@@ -265,6 +265,10 @@ FORBIDDEN = {
     "shutil.rmtree": lambda root, store: shutil.rmtree(root / "kept"),
     "shutil.copyfile": lambda root, store: shutil.copyfile(root.parent / "outside", root / "copy"),
     "Store.safe_path": lambda root, store: store.safe_path("kept"),
+    "Store.files.get": lambda root, store: store.files.get("kept", "file"),
+    "Store.files.has": lambda root, store: store.files.has("missing"),
+    "Store.files.field_has": lambda root, store: store.files.field_has("w", "f", "missing"),
+    "Store.files.work": lambda root, store: store.files.work("runs"),
     "a second connection": lambda root, store: store.engine.connect().close(),
 }
 
@@ -296,6 +300,7 @@ def test_a_second_connection_during_a_read(store):
 def test_allowed(store, tmp_path):
     with store.read():
         store.safe_path("kept", "file").read_text()
+        store.files.get("kept", "file").read_text()
         store.one(workspaces, id="w")
     with store.transaction() as conn:
         conn.execute(workspaces.select())

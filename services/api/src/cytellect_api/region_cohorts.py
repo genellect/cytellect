@@ -26,6 +26,7 @@ from .analysis_spec import saved_experiment
 from .channel_assignments import apply_channel_assignments, effective_assignments
 from .db import fields, jobs, revisions, uid, workspace_selections, workspaces
 from .regions import is_region
+from .results import require_result, result_file
 from .storage import read_json
 from .workspace_selection import WorkspaceSelection, assert_selection
 
@@ -71,7 +72,7 @@ def channel_meanings(config, fid):
     return {"input_mode": info.get("input_mode", "native"), "channels": channels}
 
 
-def register_region_cohort_routes(api, store, owner, workspace, revision, result_root, queue):
+def register_region_cohort_routes(api, store, owner, workspace, revision, queue):
     Owner = Annotated[str, Depends(owner)]
 
     @api.get("/v1/revisions/{rid}/workspace-selection", response_model=WorkspaceSelection)
@@ -119,7 +120,7 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, result
             saved = revision(source.revision_id, who)
             if saved["workspace_id"] != wid or not is_region(saved):
                 raise HTTPException(404, "revision_not_found")
-            root = result_root(saved)
+            require_result(store, saved)
             config = saved["config"]
             fid = source.field_id
             if fid not in config.get("field_snapshot", {}):
@@ -132,9 +133,12 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, result
                 raise HTTPException(409, "cohort_channel_identity_mismatch")
             meanings = current_meanings
             try:
-                report = read_json(root / "measurements.json")
+                report_file = result_file(store, saved, "measurements.json")
+                report = read_json(report_file)
                 validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
-                provenance = read_json(root / "provenance.json") if config["recipe"].get("source") == "fiji_nuclear_compartment" else None
+                provenance_file = (result_file(store, saved, "provenance.json")
+                                   if config["recipe"].get("source") == "fiji_nuclear_compartment" else None)
+                provenance = read_json(provenance_file) if provenance_file is not None else None
             except (ValueError, OSError):
                 raise HTTPException(409, "cohort_source_invalid") from None
             if provenance is not None:
@@ -154,8 +158,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, result
                 raise HTTPException(409, "cohort_source_image_changed")
             mask = report["field_masks"][fid]
             pins[fid] = {"revision_id": saved["id"], "mask_revision_id": mask["mask_revision_id"],
-                         "mask_sha256": mask["mask_sha256"], "report_sha256": sha256(root / "measurements.json"),
-                         "provenance_sha256": sha256(root / "provenance.json")}
+                         "mask_sha256": mask["mask_sha256"], "report_sha256": sha256(report_file),
+                         "provenance_sha256": sha256(provenance_file or result_file(store, saved, "provenance.json"))}
             source_records[saved["id"]] = saved
             # The statistics use the field's current pixel size and acquisition record (genellect/cytellect#337).
             snapshot[fid] = {**deepcopy(original), "image_info": current_annotations(original["image_info"], registered[fid]["image_info"]),

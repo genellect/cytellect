@@ -22,13 +22,14 @@ def validate_region_revision(store, primary, alternative, *, check_masks=False):
     validate_region_configs(primary["config"], alternative["config"])
     reports = []
     for revision in (primary, alternative):
-        report = read_json(store.safe_path(revision["result_dir"], "measurements.json"))
+        report = read_json(store.files.get(revision["result_dir"], "measurements.json"))
         validate_region_reports({**revision["config"], "review_record": revision["review_record"] or {}}, report)
         reports.append(report)
     versions = [{row.get("measurement_protocol_version") for row in report["cells"]} for report in reports]
     if versions[0] != versions[1]:
         raise ValueError("region_sensitivity_measurement_protocol_differs")
     if check_masks:
-        validate_region_masks(store.safe_path(primary["result_dir"]), store.safe_path(alternative["result_dir"]),
-                              primary["config"]["field_ids"])
+        masks = [f"{fid}/masks.npz" for fid in primary["config"]["field_ids"]]
+        validate_region_masks(store.files.folder(primary["result_dir"], masks),
+                              store.files.folder(alternative["result_dir"], masks), primary["config"]["field_ids"])
     return reports[1]

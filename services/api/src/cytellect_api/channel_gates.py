@@ -10,6 +10,7 @@ from cytellect_analysis.images import sha256
 from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
 from fastapi import Depends, HTTPException
 
+from .results import result_file
 from .storage import read_json
 
 
@@ -39,7 +40,7 @@ def require_gate_source(rev, selection):
         raise HTTPException(422, "channel_gate_channel_unknown")
 
 
-def register_channel_gate_routes(api, store, owner, workspace, revision, result_root):
+def register_channel_gate_routes(api, store, owner, workspace, revision):
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/workspaces/{wid}/channel-gate", response_model=ChannelGateResult)
@@ -57,7 +58,7 @@ def register_channel_gate_routes(api, store, owner, workspace, revision, result_
                     or item.field_id not in config.get("field_ids", [])):
                 raise HTTPException(409, "channel_gate_requires_nuclear_revision")
             if rev["id"] not in loaded:
-                path = result_root(rev) / "measurements.json"
+                path = result_file(store, rev, "measurements.json")
                 report = region_report_from_json(json.dumps(read_json(path)))
                 validate_region_report_policy(report, config)
                 from cytellect_worker.gfp_sources import load_gate_nuclear_source

@@ -528,7 +528,9 @@ def test_previews_skip_fields_the_researcher_excluded(tmp_path, monkeypatch):
     store = client.app.state.store
     [field] = store.rows(proposals.fields, workspace_id=wid)
     links = [proposals.ProposalChannelLink(token="ch1", channel_id=field["image_info"]["channels"][0]["channel_id"], stain=None)]
-    assert proposals.representative_previews(store, wid, links)
+    absent = proposals.ProposalChannelLink(token="ch2", channel_id="absent", stain=None)
+    # A channel whose array is not there is left out; the others are sent.
+    assert [preview["channel"] for preview in proposals.representative_previews(store, wid, [absent, *links])] == ["ch1"]
     monkeypatch.setattr("cytellect_api.workspace_selection.selection_at",
                         lambda conn, workspace: {"entries": [{"field_id": field["id"], "exclusion_reason": "out_of_focus"}]})
     assert proposals.representative_previews(store, wid, links) == []
