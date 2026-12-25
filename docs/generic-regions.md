@@ -284,7 +284,7 @@ A file without a picture is answered with a reason and, where something helps, t
 
 On 2026-12-25 all files of two public collections were imported, with the limits of the analysis taken off: 67 sets of the
 microscope makers' own formats (89 files: CZI, LIF, ND2, OIB, OIF, OIR, LSM and two TIFF) and the 87 entries of the
-[varied images](varied-images.md) (126 files). Every entry gave as many fields as places were taken: 132 and 469. Without a
+[varied images](varied-images.md) (122 files). Every entry gave as many fields as places were taken: 132 and 469. Without a
 picture stayed a file of 8 bytes, an ND2 that is cut off in its archive, a map without pixels, and a VSI without its folder;
 with the folder it gave its field. Two images that hold the numbers of regions were set aside. The values are those of the reader, which is compared with a second
 one in [`test_open_images.py`](../tests/test_open_images.py).
