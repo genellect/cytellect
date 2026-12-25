@@ -54,7 +54,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import and_, select, update
 
 from .channel_assignments import apply_channel_assignments
-from .db import assistant_messages, fields, proposal_drafts, revisions, workspaces
+from .db import assistant_messages, field_snapshot, fields, proposal_drafts, revisions, workspaces
 from .regions import is_region
 
 MAX_RESPONSE_BYTES = 64 * 1024
@@ -704,7 +704,7 @@ def _source_stamp(store, wid: str) -> str:
         raise HTTPException(404, "workspace_not_found")
     active = store.one(revisions, id=record["active_revision"], workspace_id=wid) if record["active_revision"] else None
     config = active["config"] if active else {}
-    payload = {"fields": sorted([dict(row) for row in store.rows(fields, workspace_id=wid)], key=lambda row: row["id"]),
+    payload = {"fields": sorted([field_snapshot(row) for row in store.rows(fields, workspace_id=wid)], key=lambda row: row["id"]),
                "recipe": config.get("recipe"), "measurement": config.get("measurement"),
                "backgrounds": config.get("backgrounds"), "snapshot": config.get("field_snapshot")}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()

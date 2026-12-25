@@ -23,7 +23,16 @@ from .channel_assignments import (
     validate_assigned_roles,
     with_nuclear,
 )
-from .db import DIRECT_JOBS_WAITING, direct_jobs_waiting, fields, jobs, revisions, uid, workspaces
+from .db import (
+    DIRECT_JOBS_WAITING,
+    direct_jobs_waiting,
+    field_snapshot,
+    fields,
+    jobs,
+    revisions,
+    uid,
+    workspaces,
+)
 from .mask_dependencies import can_rebind_compartment
 from .outcomes import outcome_of
 from .planning import bind_revision_plan, inherit_plan_resolution
@@ -107,7 +116,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     workspace_record = store.one(workspaces, id=wid)
     if not store.workspace_is_live(workspace_record):
         raise HTTPException(404, "workspace_not_found")
-    selected = [dict(f) for f in store.rows(fields, workspace_id=wid) if f["image_info"].get("kind") == "region-2d"]
+    selected = [field_snapshot(f) for f in store.rows(fields, workspace_id=wid) if f["image_info"].get("kind") == "region-2d"]
     if body.field_ids is not None:
         if set(body.field_ids) - {f["id"] for f in selected}:
             raise HTTPException(422, "unknown_region_field")

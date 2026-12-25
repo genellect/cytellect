@@ -662,7 +662,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Preview */
+        /**
+         * Preview
+         * @description A colour of a field. `plane=outline` shows the plane that outlines are detected on (the largest value of a stack);
+         *     it is the measured one where there is no other.
+         */
         get: operations["preview_v1_region_fields__fid__preview_get"];
         put?: never;
         post?: never;
@@ -1436,6 +1440,157 @@ export interface paths {
         put?: never;
         /** Inspect Intake */
         post: operations["inspect_intake_v1_intake_inspect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Imports */
+        get: operations["list_imports_v1_workspaces__wid__imports_get"];
+        put?: never;
+        /**
+         * Add Import
+         * @description Announce the files that were chosen. The same `client_import_id` with the same files gives the same import.
+         */
+        post: operations["add_import_v1_workspaces__wid__imports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/imports/{iid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Import */
+        get: operations["get_import_v1_workspaces__wid__imports__iid__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Import
+         * @description Forget an import that gave no field, with its files: chosen by mistake, or stopped.
+         */
+        delete: operations["delete_import_v1_workspaces__wid__imports__iid__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/imports/{iid}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Import Files
+         * @description How much of each file has arrived, to go on after a break.
+         */
+        get: operations["list_import_files_v1_workspaces__wid__imports__iid__files_get"];
+        put?: never;
+        /**
+         * Add Import Files
+         * @description Add files to an import, such as a folder that one of them needs. A file that is there already keeps its number.
+         *     Answers the asked files in their order; start the reading again when they have been sent.
+         */
+        post: operations["add_import_files_v1_workspaces__wid__imports__iid__files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/imports/{iid}/files/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Receive File
+         * @description The bytes of a file from `offset` on, at most `piece_bytes` in one request. The answer says how much has arrived;
+         *     a piece that is sent twice changes nothing.
+         */
+        put: operations["receive_file_v1_workspaces__wid__imports__iid__files__number__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/imports/{iid}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Import
+         * @description Read what has arrived. A file that has not arrived whole is listed as such, and read after the next start. Starting
+         *     again reads what is new and keeps what was read.
+         */
+        post: operations["start_import_v1_workspaces__wid__imports__iid__start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/imports/{iid}/arrangement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change Arrangement
+         * @description Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when
+         *     the new ones are there; results that were saved with them stay.
+         */
+        put: operations["change_arrangement_v1_workspaces__wid__imports__iid__arrangement_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/reading": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change Reading
+         * @description Read fields in another way. New fields take the place of the old ones when all of them are read; until then, and in
+         *     the results that were saved with them, the old ones stay. Answers the imports that are read again.
+         */
+        put: operations["change_reading_v1_workspaces__wid__reading_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2556,6 +2711,31 @@ export interface components {
             /** Stratum Id */
             stratum_id: string;
         };
+        /**
+         * ColourRead
+         * @description A colour of the field, as its file names it.
+         */
+        ColourRead: {
+            /** Channel Id */
+            channel_id: string;
+            /** Number */
+            number: number;
+            /** Name */
+            name?: string | null;
+            /** Dye */
+            dye?: string | null;
+            /**
+             * Transmitted
+             * @default false
+             */
+            transmitted: boolean;
+            /**
+             * Matched
+             * @default new
+             * @enum {string}
+             */
+            matched: "new" | "name" | "wavelength" | "number" | "position";
+        };
         /** CommonComparisonPlot */
         CommonComparisonPlot: {
             style?: components["schemas"]["FigureStyle"] | null;
@@ -3515,6 +3695,71 @@ export interface components {
             /** Pixel Size Um */
             pixel_size_um?: number | null;
         };
+        /** FieldReading */
+        FieldReading: {
+            /**
+             * Version
+             * @default field-reading/1.0.0
+             * @constant
+             */
+            version: "field-reading/1.0.0";
+            /** Import Id */
+            import_id: string;
+            /** Sources */
+            sources: components["schemas"]["ReadingSource"][];
+            /** Format */
+            format: string;
+            /** Reader */
+            reader: string;
+            /** Reader Version */
+            reader_version?: string | null;
+            /** Position */
+            position?: string | null;
+            /**
+             * Number
+             * @default 0
+             */
+            number: number;
+            /**
+             * Of
+             * @default 1
+             */
+            of: number;
+            /** Place Um */
+            place_um?: number[] | null;
+            /** Form */
+            form: string;
+            /** Colours */
+            colours: components["schemas"]["ColourRead"][];
+            heights?: components["schemas"]["HeightsRead"] | null;
+            times?: components["schemas"]["TimesRead"] | null;
+            /**
+             * Axis
+             * @default recorded
+             * @enum {string}
+             */
+            axis: "recorded" | "not_recorded" | "chosen";
+            /** Exported */
+            exported?: ("three" | "equal" | "one_hue" | "largest") | null;
+            /**
+             * Bright Ground
+             * @default false
+             */
+            bright_ground: boolean;
+            /**
+             * Lines Over Time
+             * @default false
+             */
+            lines_over_time: boolean;
+            /** Not Read */
+            not_read?: components["schemas"]["PlanesNotRead"][];
+            /** Absent */
+            absent?: string[];
+            /** Same Place */
+            same_place?: string[];
+            /** Other Size */
+            other_size?: string[];
+        };
         /**
          * FieldSummarySelection
          * @description One observation per field: nucleus counts and positivity among adopted nuclei.
@@ -3781,6 +4026,44 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * HeightsChoice
+         * @description ``projection`` puts planes together: all of them, or from ``first`` to ``last``. ``plane`` uses the one of ``first``. A
+         *     file with fewer planes gives its nearest ones.
+         */
+        HeightsChoice: {
+            /**
+             * Mode
+             * @default projection
+             * @enum {string}
+             */
+            mode: "projection" | "plane";
+            /** First */
+            first?: number | null;
+            /** Last */
+            last?: number | null;
+        };
+        /**
+         * HeightsRead
+         * @description The planes along Z. In a projection the values are the sum of the planes used and the outlines come from their
+         *     largest value; of one plane both are the same. ``middle``: the file does not say what its planes are, so the one in the
+         *     middle is used and nothing is put together.
+         */
+        HeightsRead: {
+            /** Count */
+            count: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "projection" | "plane" | "middle";
+            /** First */
+            first: number;
+            /** Last */
+            last: number;
+            /** Step Um */
+            step_um?: number | null;
+        };
         /** ImageInfo */
         ImageInfo: {
             /** Shape */
@@ -3805,6 +4088,152 @@ export interface components {
             channel_dtypes?: {
                 [key: string]: string;
             };
+        };
+        /**
+         * ImportArrangement
+         * @description Which files are one field, and what is used of the pictures that were set aside. What is not given stays.
+         */
+        ImportArrangement: {
+            /** @description Instead of the plan that was sent */
+            plan?: components["schemas"]["ImportPlan"] | null;
+            /**
+             * Use
+             * @description The ids of all pictures that are used although they were set aside
+             */
+            use?: string[] | null;
+        };
+        /** ImportFile */
+        ImportFile: {
+            /**
+             * Path
+             * @description The name with the folders above it, as it was chosen (webkitRelativePath)
+             */
+            path: string;
+            /** Bytes */
+            bytes: number;
+        };
+        /** ImportFileView */
+        ImportFileView: {
+            /** Number */
+            number: number;
+            /** Path */
+            path: string;
+            /** Bytes */
+            bytes: number;
+            /**
+             * Received
+             * @description Bytes that have arrived: the next piece begins there
+             */
+            received: number;
+        };
+        /**
+         * ImportPlan
+         * @description Which files are one field, read from their names. A file that is not named here, or that a file of the microscope
+         *     names as its own, needs no plan. Where several files have one path, the first mention means the first of them.
+         */
+        ImportPlan: {
+            /** Fields */
+            fields?: components["schemas"]["PlannedField"][];
+        };
+        /**
+         * ImportProblem
+         * @description What stopped the whole reading. What was read before stays, and starting again goes on from there.
+         */
+        ImportProblem: {
+            /** Code */
+            code: string;
+            /** Reason */
+            reason: string;
+            /** Next */
+            next: string;
+        };
+        /** ImportProgress */
+        ImportProgress: {
+            /** Files */
+            files: number;
+            /** Bytes */
+            bytes: number;
+            /**
+             * Read
+             * @description Files that the reading is done with, whether they gave a picture or not
+             */
+            read: number;
+            /**
+             * Fields
+             * @description Fields so far. Each is registered, and listed with the others of the workspace, as soon as it is read
+             */
+            fields: number;
+            /**
+             * Now
+             * @description The file that is being read
+             */
+            now?: string | null;
+        };
+        /**
+         * ImportRequest
+         * @description What was chosen. The files themselves follow, each by its place in this list, counted from 0.
+         */
+        ImportRequest: {
+            /** Client Import Id */
+            client_import_id: string;
+            /** Files */
+            files: components["schemas"]["ImportFile"][];
+            plan?: components["schemas"]["ImportPlan"] | null;
+        };
+        /** ImportView */
+        ImportView: {
+            /** Id */
+            id: string;
+            /** Client Import Id */
+            client_import_id: string;
+            /** Created */
+            created: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "receiving" | "queued" | "reading" | "done" | "failed" | "cancelled";
+            /**
+             * Job Id
+             * @description The job that reads it, for cancelling
+             */
+            job_id: string | null;
+            /**
+             * Piece Bytes
+             * @description The most that one request carries of a file
+             * @default 67108864
+             */
+            piece_bytes: number;
+            progress: components["schemas"]["ImportProgress"];
+            /** Fields */
+            fields: components["schemas"]["ImportedField"][];
+            /** Aside */
+            aside: components["schemas"]["SetAside"][];
+            /** Without Picture */
+            without_picture: components["schemas"]["WithoutPicture"][];
+            problem?: components["schemas"]["ImportProblem"] | null;
+        };
+        /** ImportedField */
+        ImportedField: {
+            /** Field Id */
+            field_id: string;
+            /** Name */
+            name: string | null;
+            /**
+             * Path
+             * @description The first file that it was read from
+             */
+            path: string;
+            /**
+             * Form
+             * @description Fields of one form are read in one way; see the scope of a change
+             */
+            form: string;
+            /**
+             * Replaces
+             * @description Fields that this one took the place of when the reading was changed
+             */
+            replaces?: string[];
         };
         /**
          * IntakeInspection
@@ -3875,7 +4304,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "analysis" | "statistics" | "table-statistics" | "export" | "figure-render" | "publication-package";
+            kind: "analysis" | "statistics" | "table-statistics" | "export" | "figure-render" | "publication-package" | "import";
             /**
              * State
              * @enum {string}
@@ -3984,6 +4413,14 @@ export interface components {
             nucleoli: components["schemas"]["ContourView"][];
             /** Manual */
             manual: components["schemas"]["ContourView"][];
+        };
+        /**
+         * MoreFiles
+         * @description Files that are added to an import, such as the folder that belongs to one of its files.
+         */
+        MoreFiles: {
+            /** Files */
+            files: components["schemas"]["ImportFile"][];
         };
         /** NclCellposeDetectorSpec */
         NclCellposeDetectorSpec: {
@@ -5156,6 +5593,43 @@ export interface components {
             /** Sha256 */
             sha256: string;
         };
+        /**
+         * PlanesNotRead
+         * @description Planes that the file names and does not hold, or that are damaged. They are left out, never filled in.
+         */
+        PlanesNotRead: {
+            /** Colour */
+            colour: string;
+            /** Channel Id */
+            channel_id?: string | null;
+            /** Planes */
+            planes: number[];
+        };
+        /** PlannedField */
+        PlannedField: {
+            /** Name */
+            name?: string | null;
+            /** Files */
+            files: components["schemas"]["PlannedFile"][];
+            /** Overlays */
+            overlays?: string[];
+        };
+        /**
+         * PlannedFile
+         * @description One file of a field whose colours, heights or times lie in files of their own.
+         */
+        PlannedFile: {
+            /** Path */
+            path: string;
+            /** Colour */
+            colour?: string | null;
+            /** Stain */
+            stain?: string | null;
+            /** Z */
+            z?: number | null;
+            /** T */
+            t?: number | null;
+        };
         /** PlotSpec */
         PlotSpec: {
             style?: components["schemas"]["FigureStyle"] | null;
@@ -5384,6 +5858,54 @@ export interface components {
              * @constant
              */
             mode: "raw_intensity";
+        };
+        /** ReadingChange */
+        ReadingChange: {
+            /**
+             * Field Id
+             * @description The field that is looked at
+             */
+            field_id: string;
+            /**
+             * Scope
+             * @description Every field of its form in this workspace, those that are added later too, or this one alone
+             * @default form
+             * @enum {string}
+             */
+            scope: "form" | "field";
+            /** @description Null: back to the usual way (for one field: to that of its form) */
+            reading: components["schemas"]["ReadingChoice"] | null;
+        };
+        /**
+         * ReadingChoice
+         * @description Another way to read than the usual one. What is None stays as usual, and so does what a file does not have.
+         */
+        ReadingChoice: {
+            heights?: components["schemas"]["HeightsChoice"] | null;
+            /** Time */
+            time?: number | null;
+            /** Axis */
+            axis?: ("colours" | "heights" | "times") | null;
+            /** Exported */
+            exported?: ("three" | "largest") | null;
+        };
+        /** ReadingSource */
+        ReadingSource: {
+            /** Path */
+            path: string;
+            /** Sha256 */
+            sha256: string;
+            /** Bytes */
+            bytes: number;
+        };
+        /** ReceivedView */
+        ReceivedView: {
+            /** Number */
+            number: number;
+            /** Received */
+            received: number;
+            /** Bytes */
+            bytes: number;
         };
         /** Recipe */
         Recipe: {
@@ -5986,6 +6508,16 @@ export interface components {
             synthetic: boolean;
             /** Display Name */
             display_name?: string | null;
+            /**
+             * Reading Lines
+             * @description How an import read it, in words: one line for each thing that can be seen or changed
+             */
+            readonly reading_lines: string[];
+            /**
+             * Axis Note
+             * @description What of the reading changes the values, for the axis of a figure of this field
+             */
+            readonly axis_note: string | null;
         };
         /** RegionImageInfo */
         RegionImageInfo: {
@@ -6025,6 +6557,11 @@ export interface components {
             /** Calibration History */
             calibration_history?: (components["schemas"]["Calibration2D"] | null)[];
             acquisition?: components["schemas"]["AcquisitionRecord"] | null;
+            /** Outline Arrays */
+            outline_arrays?: {
+                [key: string]: components["schemas"]["RegionStoredFile"];
+            };
+            reading?: components["schemas"]["FieldReading"] | null;
         };
         /** RegionMaskEdit */
         RegionMaskEdit: {
@@ -7057,6 +7594,47 @@ export interface components {
             mode?: "local" | null;
         };
         /**
+         * SetAside
+         * @description A picture that was found and is not a field, because another one shows the same, or because it is none to measure.
+         */
+        SetAside: {
+            /** Id */
+            id: string;
+            /** Path */
+            path: string;
+            /**
+             * Picture
+             * @description Its name in a file that holds several
+             */
+            picture: string | null;
+            /**
+             * Why
+             * @enum {string}
+             */
+            why: "regions" | "overview" | "reduced" | "tiles" | "overlay" | "snapshot" | "projection" | "computed" | "repeats" | "reference" | "copy";
+            /**
+             * Reason
+             * @description In words, for the screen
+             */
+            reason: string;
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
+            /**
+             * Of
+             * @description The picture that is used instead, or that it belongs to
+             */
+            of?: string | null;
+            /**
+             * Used
+             * @description The researcher uses it all the same
+             * @default false
+             */
+            used: boolean;
+        };
+        /**
          * ShownSummary
          * @description The summary the workspace shows above this result (its heading and points, RS-02, RS-03).
          */
@@ -7349,6 +7927,15 @@ export interface components {
              */
             role: "nuclear_stain" | "measure";
         };
+        /** TimesRead */
+        TimesRead: {
+            /** Count */
+            count: number;
+            /** Used */
+            used: number;
+            /** Step S */
+            step_s?: number | null;
+        };
         /** ValidatedDiscussion */
         ValidatedDiscussion: {
             /**
@@ -7416,6 +8003,34 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * WithoutPicture
+         * @description Files that gave no picture, for one reason.
+         */
+        WithoutPicture: {
+            /**
+             * Why
+             * @enum {string}
+             */
+            why: "not_an_image" | "format_not_read_yet" | "companions_missing" | "part_of_another" | "empty" | "cut_off" | "damaged" | "memory" | "time" | "password" | "reader_missing" | "not_received" | "disk_full";
+            /**
+             * Reason
+             * @description In words, for the screen
+             */
+            reason: string;
+            /**
+             * Next
+             * @description What helps, in words; null where nothing is to be done
+             */
+            next: string | null;
+            /** Files */
+            files: string[];
+            /**
+             * Needs
+             * @description Names of the files or folders that belong to them and were not chosen
+             */
+            needs?: string[];
         };
         /** WorkspaceCalibration */
         WorkspaceCalibration: {
@@ -9294,6 +9909,7 @@ export interface operations {
                 low?: number;
                 high?: number;
                 gain?: number;
+                plane?: "measured" | "outline";
             };
             header?: never;
             path: {
@@ -10926,6 +11542,349 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IntakeInspection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_imports_v1_workspaces__wid__imports_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_import_v1_workspaces__wid__imports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_import_v1_workspaces__wid__imports__iid__get: {
+        parameters: {
+            query?: {
+                /** @description Leaves out the first fields, which the screen has: `progress.fields` counts all */
+                fields_from?: number;
+            };
+            header?: never;
+            path: {
+                wid: string;
+                iid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_import_v1_workspaces__wid__imports__iid__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+                iid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_import_files_v1_workspaces__wid__imports__iid__files_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+                iid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportFileView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_import_files_v1_workspaces__wid__imports__iid__files_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+                iid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoreFiles"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportFileView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_file_v1_workspaces__wid__imports__iid__files__number__put: {
+        parameters: {
+            query?: {
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                wid: string;
+                iid: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceivedView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_import_v1_workspaces__wid__imports__iid__start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+                iid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_arrangement_v1_workspaces__wid__imports__iid__arrangement_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+                iid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportArrangement"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_reading_v1_workspaces__wid__reading_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadingChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportView"][];
                 };
             };
             /** @description Validation Error */

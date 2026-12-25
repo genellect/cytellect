@@ -21,6 +21,7 @@ from cytellect_analysis.gfp_gate import (
     exploratory_thresholds,
 )
 from cytellect_analysis.images import open_tiff, read_pixels, render_preview_with_display, sha256
+from cytellect_analysis.import_words import axis_note, reading_lines
 from cytellect_analysis.masks import contours
 from cytellect_analysis.pixel_size import field_pixel_size
 from cytellect_analysis.region_contracts import (
@@ -38,7 +39,7 @@ from cytellect_analysis.region_contracts import (
 from cytellect_analysis.region_metadata import region_metadata_child_config
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from PIL import Image
-from pydantic import BaseModel, Field, FiniteFloat, ValidationError, model_validator
+from pydantic import BaseModel, Field, FiniteFloat, ValidationError, computed_field, model_validator
 from sqlalchemy import func, select, update
 
 from .acquisition import current_report, file_calibration, read_missing_records
@@ -66,6 +67,16 @@ class RegionFieldView(BaseModel):
     image_info: RegionImageInfo
     synthetic: bool
     display_name: str | None = None
+
+    @computed_field(description="How an import read it, in words: one line for each thing that can be seen or changed")  # type: ignore[prop-decorator]
+    @property
+    def reading_lines(self) -> list[str]:
+        return [] if self.image_info.reading is None else reading_lines(self.image_info.reading.model_dump())
+
+    @computed_field(description="What of the reading changes the values, for the axis of a figure of this field")  # type: ignore[prop-decorator]
+    @property
+    def axis_note(self) -> str | None:
+        return None if self.image_info.reading is None else axis_note(self.image_info.reading.model_dump())
 
 
 def is_region(value):
@@ -319,7 +330,10 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 await file.close()
 
     @api.get("/v1/region-fields/{fid}/preview", response_class=Response, responses=REGION_PREVIEW_PNG_RESPONSE)
-    def preview(fid: str, channel_id: str, who: Owner, low: float = 0, high: float = 100, gain: float = 1):
+    def preview(fid: str, channel_id: str, who: Owner, low: float = 0, high: float = 100, gain: float = 1,
+                plane: Literal["measured", "outline"] = "measured"):
+        """A colour of a field. `plane=outline` shows the plane that outlines are detected on (the largest value of a stack);
+        it is the measured one where there is no other."""
         f = field_record(fid, who)
         if not is_region(f):
             raise HTTPException(404, "field_not_found")
@@ -361,11 +375,12 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                     return Response(output.getvalue(), media_type="image/png", headers={
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
-        path = store.files.field(f["workspace_id"], fid, f"channel-{channel_id}.npy")
+        shown = "outline" if plane == "outline" and channel_id in info.outline_arrays else "channel"
+        path = store.files.field(f["workspace_id"], fid, f"{shown}-{channel_id}.npy")
         # Rendered previews are kept next to the field's own planes (#317 A7): reopening a workspace with large
         # images rendered each plane again. The key holds the plane's identity, the display settings and the
         # renderer's version; the folder goes with the field when the workspace is deleted.
-        key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, channel_id, low, high, gain, path.stat().st_size,
+        key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, *(["outline"] if shown == "outline" else []), channel_id, low, high, gain, path.stat().st_size,
                                          path.stat().st_mtime_ns]).encode("ascii")).hexdigest()[:32]
         cache = store.files.work("workspaces", f["workspace_id"], "fields", fid, "previews")
         png_path, display_path = cache / f"{key}.png", cache / f"{key}.json"

@@ -48,7 +48,7 @@ from cytellect_analysis.region_policy import measurement_protocol
 from cytellect_analysis.region_windows import region_windows
 from cytellect_analysis.regions import _array_hash
 from cytellect_analysis.signal_engine import detect_positive_regions
-from cytellect_api.db import fields, jobs, revisions
+from cytellect_api.db import jobs, revisions
 from cytellect_api.mask_dependencies import can_rebind_compartment
 from cytellect_api.storage import read_json, write_json
 
@@ -309,7 +309,7 @@ def run_region_analysis(store, settings, job, output):
                 source_exclusions = [item for item in parent["config"].get("exclusions", []) if item["field_id"] == fid]
                 if source_exclusions != [item for item in config.get("exclusions", []) if item["field_id"] == fid]:
                     raise ValueError("cohort_source_changed")
-            field = store.one(fields, id=fid)
+            field = store.field(fid)
             snapshot = config["field_snapshot"][fid]
             if field is None or field["workspace_id"] != revision["workspace_id"]:
                 raise ValueError("region_source_snapshot_missing")
