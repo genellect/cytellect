@@ -46,6 +46,11 @@ def sample_code(dtype: np.dtype) -> str:
     return np.dtype(dtype).newbyteorder("<").str
 
 
+def median(pixels: np.ndarray) -> float:
+    """The median in 64-bit floats, whatever the type: 32 bits would round the middle between two values."""
+    return float(np.median(pixels.astype(np.float64) if pixels.dtype.kind == "f" else pixels))
+
+
 def largest_value(dtype: np.dtype) -> int | float:
     """The largest number that the type holds: a pixel there can be cut off."""
     return int(np.iinfo(dtype).max) if np.dtype(dtype).kind in "iu" else float(np.finfo(dtype).max)

@@ -45,7 +45,7 @@ from scipy import ndimage
 
 from .field_bands import band_rows, let_go
 from .options import fast
-from .pixel_values import detector_line, is_plane
+from .pixel_values import detector_line, is_plane, median
 from .regions import _array_digest
 
 ALGORITHM = "cytellect-automatic-background"
@@ -199,7 +199,7 @@ def pixel_median(pixels: np.ndarray) -> float:
     """The median of pixels."""
     if pixels.dtype in (np.uint8, np.uint16) and fast("measurement"):
         return _twice_median(np.bincount(pixels)) / 2
-    return float(np.median(pixels))
+    return median(pixels)
 
 
 def bands_of(shape: tuple[int, ...]) -> list[slice]:

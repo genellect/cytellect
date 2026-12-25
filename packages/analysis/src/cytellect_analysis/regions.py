@@ -17,7 +17,16 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter, fie
 from .field_bands import band_rows, let_go
 from .masks import region_boxes, validate_label_array
 from .measurement import limit_fraction, region_values
-from .pixel_values import SampleType, extremes, is_plane, largest_value, missing_pixels, numbers, sample_code
+from .pixel_values import (
+    SampleType,
+    extremes,
+    is_plane,
+    largest_value,
+    median,
+    missing_pixels,
+    numbers,
+    sample_code,
+)
 
 if TYPE_CHECKING:
     from .saturation import Limit
@@ -348,7 +357,7 @@ def measure_regions(
         background_mask_sha256=_array_hash(background_masks[channel.channel_id], "|u1"),
         background_revision_id=backgrounds[channel.channel_id].roi_revision_id,
         background_pixel_count=int(background_masks[channel.channel_id].sum()),
-        background_median=float(np.median(numbers(channels[channel.channel_id][background_masks[channel.channel_id]]))),
+        background_median=median(numbers(channels[channel.channel_id][background_masks[channel.channel_id]])),
         storage_maximum=largest_value(channels[channel.channel_id].dtype),
         saturation=None if limits is None else limits[channel.channel_id].record,
         missing_pixels=missing_pixels(channels[channel.channel_id]) or None,

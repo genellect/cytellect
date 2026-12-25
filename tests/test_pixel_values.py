@@ -7,8 +7,8 @@ import math
 
 import numpy as np
 import pytest
-from cytellect_analysis import field_bands, pixel_values
-from cytellect_analysis.masks import region_boxes
+from cytellect_analysis import background_candidate, field_bands, pixel_values
+from cytellect_analysis.masks import label_pairs, region_boxes
 from cytellect_analysis.pixel_values import (
     detector_copy,
     detector_line,
@@ -94,6 +94,18 @@ def test_sums_do_not_lose_whole_numbers():
     assert total(counts) == 4_294_967_295 * 100_000 and mean(counts) == 4_294_967_295
 
 
+def test_the_background_is_the_median_in_64_bits():
+    """The middle between two values of 32 bits has no number of 32 bits here. In bands it was taken in 64 already."""
+    plane = np.full((8, 8), 16_777_216, np.float32)
+    plane[:, 4:] = 16_777_218
+    assert pixel_values.median(plane) == background_candidate.pixel_median(plane) == 16_777_217
+    assert pixel_values.median(np.array([3, 4], np.uint8)) == 3.5
+    labels = np.zeros((8, 8), np.uint32)
+    labels[0, 0] = 1
+    table = measured("1.0.0", {"a": plane}, labels)
+    assert table.channel_provenance[0].background_median == 16_777_217
+
+
 def test_large_values_of_both_signs_have_consistent_values():
     """Their mean is close to 0: the table checks the corrected mean against mean - background."""
     random = np.random.default_rng(8)
@@ -151,10 +163,12 @@ def test_a_field_read_in_bands_gives_the_record_of_the_field_in_one_piece(protoc
     for name, array in {"a": plane, "b": plane[::-1], "labels": labels, "extra": extra}.items():
         np.save(tmp_path / f"{name}.npy", array)
     saved = {name: np.load(tmp_path / f"{name}.npy", mmap_mode="r") for name in ("a", "b", "labels", "extra")}
-    monkeypatch.setattr(field_bands, "BAND_PIXELS", 260 * 50)
+    pairs = label_pairs(labels, extra + labels // 9_000_000)
+    monkeypatch.setattr(field_bands, "BAND_PIXELS", 260 * 7)  # every region, 20 rows high, lies in three bands or four
     more = {"background_exclusion": saved["extra"]} if more else {}
     banded = measured(protocol, {name: saved[name] for name in "ab"}, saved["labels"], **more)
     assert banded.model_dump_json() == whole.model_dump_json() and region_boxes(saved["labels"]) == boxes
+    assert label_pairs(saved["labels"], extra + labels // 9_000_000) == pairs and {sum(under.values()) for under in pairs.values()} == {400}
     if protocol == "4.0.0":
         assert isinstance(whole, RegionMeasurementTableV4)
         assert {item.background.status for item in whole.channel_provenance} == {"established"}
