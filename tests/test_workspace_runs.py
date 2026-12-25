@@ -4,9 +4,10 @@ import pytest
 from cytellect_api.analysis_spec import RequestedMetric
 from cytellect_api.app import create_app
 from cytellect_api.db import Store, jobs, revisions, workspace_analysis_runs
-from cytellect_api.workspace_runs import advance_workspace_runs
+from cytellect_api.workspace_runs import _earlier_results, advance_workspace_runs
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy import event
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field
 from test_region_cohorts import finish_analysis
@@ -746,3 +747,27 @@ def test_a_changed_pixel_size_neither_detects_again_nor_closes_the_adoption(tmp_
         assert value["state"] == "succeeded", value
     assert len(detected) == 1
     assert client.post(f"/v1/workspaces/{wid}/runs/{value['id']}/accept", headers=HEADERS).status_code == 200
+
+
+def test_the_results_of_earlier_runs_are_looked_for_as_far_back_as_the_selection_goes(tmp_path):
+    """A run of a later selection may have ended first: it is passed over. The runs of an earlier one are not read."""
+    store, read = Store(tmp_path), []
+
+    def add(name, version, state="succeeded", entries=()):
+        with store.transaction() as conn:
+            conn.execute(workspace_analysis_runs.insert().values(
+                id=name, workspace_id="w", request_id=name, request_fingerprint="f", spec_version=1, spec_snapshot={},
+                selection_snapshot={"version": version, "entries": list(entries)}, assignments_snapshot={}, target="nuclei", state=state,
+                steps=[{"field_id": fid, "target": "nuclei", "state": "succeeded", "revision_id": f"{name}-{fid}"} for fid in "ab"],
+                created=float(len(store.rows(workspace_analysis_runs))), updated=0.0))
+
+    for name, version in (("oldest", 0), ("old", 1), ("first", 2), ("second", 2), ("later", 3)):
+        add(name, version)
+    add("other images", 2, entries=[{"id": "c"}])
+    add("own", 2, state="running")
+    event.listen(store.engine, "before_cursor_execute", lambda _c, _cursor, statement, parameters, *_: read.append(parameters) if "steps" in statement else None)
+    with store.read() as conn:
+        found = _earlier_results(conn, store.one(workspace_analysis_runs, id="own"), {"a"})
+    assert {key: [step["revision_id"] for step in steps] for key, steps in found.items()} == {("a", "nuclei"): ["second-a", "first-a"]}
+    names = [value for parameters in read for value in (parameters.values() if isinstance(parameters, dict) else parameters)]
+    assert names == ["own", "other images", "later", "second", "first", "old"]

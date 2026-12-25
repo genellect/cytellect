@@ -320,17 +320,15 @@ def _earlier_results(conn, run, field_ids) -> dict[tuple[str, str], list[dict]]:
     (`_start_step`)."""
     found: dict[tuple[str, str], list[dict]] = {}
     runs, selection = workspace_analysis_runs.c, run["selection_snapshot"]
-    for snapshot, steps in conn.execute(
-        select(runs.selection_snapshot, runs.steps)
-        .where(
-            runs.workspace_id == run["workspace_id"],
-            runs.state.in_(["succeeded", "failed", "cancelled"]),
-            runs.id != run["id"],
-            # Asked first of the database: a selection that differs mostly has another version.
-            runs.selection_snapshot["version"].as_integer() == selection["version"],
-        )
-        .order_by(runs.created.desc())
-    ):
+    earlier = conn.execute(select(runs.id).where(
+        runs.workspace_id == run["workspace_id"], runs.state.in_(["succeeded", "failed", "cancelled"]), runs.id != run["id"],
+    ).order_by(runs.created.desc(), runs.id)).scalars().all()
+    for rid in earlier:
+        # One at a time: each holds the whole selection. Its version only grows, so no run before one with a smaller version
+        # was made from this selection.
+        snapshot, steps = conn.execute(select(runs.selection_snapshot, runs.steps).where(runs.id == rid)).one()
+        if snapshot["version"] < selection["version"]:
+            break
         if snapshot == selection:
             for step in steps:
                 if step["state"] in ("succeeded", "reused") and step["field_id"] in field_ids:
@@ -463,7 +461,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             current, assignments = analysis_spec_at(conn, wid), assignments_at(conn, wid)
             runs = workspace_analysis_runs.c
             for row in conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot, runs.assignments_snapshot)
-                                    .where(runs.workspace_id == wid).order_by(runs.created.desc())):
+                                    .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)):
                 if row.assignments_snapshot == assignments and (
                         row.spec_version == current["version"] or same_detection_spec(current["spec"], row.spec_snapshot)):
                     found = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()

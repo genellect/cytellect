@@ -75,7 +75,7 @@ class Files(Protocol):
 **完了の条件**
 - 既存の試験がすべて合格し、`result_root` が残っていない。
 - 保存した輪郭から測り直した値が、E1 の基準と一致する（EQ-02）。
-- 合流の前に、ブランチで `gh workflow run ci.yml --ref <ブランチ>` と `gh workflow run windows-msix.yml --ref <ブランチ>` を動かし、Fiji と Windows のジョブが成功する。合流すると、Windows 版へ自動で配布されるため。
+- マージの前に、ブランチで `gh workflow run ci.yml --ref <ブランチ>` と `gh workflow run windows-msix.yml --ref <ブランチ>` を動かし、Fiji と Windows のジョブが成功する。マージすると、Windows 版へ自動で配布されるため。
 
 **戻し方** RB-1。直した新しい版を出す。DB と保存の形は変えないので、前のコードに戻しても、保存済みのデータはそのまま読める。
 
@@ -89,35 +89,43 @@ class Files(Protocol):
 
 **目的** 作業プロセスの読み書きを `store.files` に移す。K12-1 が、同じ処理を、渡されたファイルだけで動かせるようになる。
 
-**いまの動き** `worker/` の 12 のファイルに 166 か所ある。結果と画像を `store.safe_path()` で読み、作業場所（`runs/<試行>`、`engine-cache`）も同じ関数で作る。2 か所（`worker/regions.py:625`、`worker/region_export_sources.py:36`）は、記録した相対の場所ではなく、絶対パスを `safe_path` に渡している。
+**いまの動き**（変える前の `c526215b`）
+- 作業プロセスは、`Store.safe_path()` で手元のパスを作り、結果と画像を直接読む。構文木で数えると、`worker/` の 12 のファイルに 162 か所ある（パスを作る 63、読む 65、有無や大きさを確かめる 27、書く 2、消す 4、場所を記録する 1）。仕事が渡された自分の出力先に書く分と、親子のプロセスが受け渡すファイルは数えない。
+- 作業場所（`runs/<試行>`、`engine-cache`）も同じ関数で作る。
+- 2 か所（`worker/regions.py` の `run_region_export` と `worker/region_export_sources.py` の `labels.npy`）は、記録した相対の場所ではなく、絶対パスを `safe_path` に渡している。
 
 **変えるもの**（`worker/` を省く）
 
 | ファイル | か所 | 変え方 |
 |---|---|---|
-| `main.py` | 44 | 旧形式の解析、統計、書き出しは `files.get` と `files.field`。数値の表は `files.table`。`purge_workspace` は K4-3 |
-| `regions.py` | 39 | `files.get` と `files.field`。`_verify_file` の失敗のコードを保つ（下） |
-| `figure_render.py` | 20 | 図のファイルを 1 つずつ `files.has` と `files.get` で扱う |
+| `main.py` | 43 | 旧形式の解析、統計、書き出しは `files.get`、`files.has`、`files.field`。数値の表は `files.table`。消す所（`purge_workspace`、`cleanup` と、その中で呼ぶ `_returned_after_purge`）は K4-3 |
+| `regions.py` | 38 | `files.get` と `files.field`。足りないファイルの失敗のコードを保つ（下の `_stored`） |
+| `figure_render.py` | 22 | 図のファイルを 1 つずつ `files.has` と `files.get` で扱う |
 | `compartment_sources.py`、`region_export_sources.py` | 12、9 | フォルダーを作るのをやめ、`result_dir` と名前から 1 つずつ引く |
-| `supervision.py`、`child.py` | 9、6 | `runs` と `engine-cache` を `files.work` に。結果の場所を記録する 1 か所は K4-3 |
+| `child.py`、`supervision.py` | 6、5 | `runs` と `engine-cache` を `files.work` に。結果の場所を記録する 1 か所（`relative_path`）は K4-3 |
 | `descriptive.py`、`common_statistics.py`、`region_comparisons.py` | 8、4、2 | 名前を替えるだけ |
 | `gfp_sources.py`、`feature_sources.py` | 7、6 | 有無は `files.has`、読むのは `files.get` と `files.field`。`tests/test_gfp_gated_statistics_api.py` の代役の `Store` に `files` を持たせる |
 
 - 新規 `analysis/saved_files.py`：`statistics_files(result: dict, field_ids: list[str]) -> list[str]`。保存した統計の結果のうち、書き出しが写すファイルの名前を返す。`spec` に `figure_policy` がある結果は `descriptive-output.json` と `figure.files` の全部、`region_sensitivity_sources` がある結果は `alternatives/<番号>/` の `revision.json`、`measurements.json`、`provenance.json`、`masks/<画像>/labels.npz`。どちらでもなければ空。K12-1 の束も、この関数を使う。
 
 **仕様**
-- `_verify_file(path, record)` と `_load_array(path, record)` は、パスを受け取るまま残す。呼ぶ側で、`files.field(...)` と `files.get(...)` を新しい `_stored(find, *parts)` に通す。`_stored` は、`FileNotFoundError` を `ValueError("region_input_file_missing")` に替えるだけの関数にする。これで、画面に出る失敗のコードは変わらない。
-- 旧形式の書き出し（`run_export`）は、`root.glob("*/masks.npz")` をやめ、`sorted(config["field_ids"])` のうち `files.has(result_dir, fid, "masks.npz")` が真のものを、その順に読む。いまの並び（フォルダー名の順）と同じになる。
+- いま `is_file()` で尋ねている所は `files.has`、開いて読んでいる所は `files.get` と `files.field` にする。置き場所が答えない時の失敗のコードを、Python 3.12（Docker 版）と 3.14（Windows 版）のどちらでも変えないため（3.14 の `Path.is_file` は、どの失敗にも「ない」と答える）。
+- `_verify_file(path, record)` と `_load_array(path, record)` は、パスを受け取るまま残す。呼ぶ側で、`_stored(has, find, *parts)` に通す（`files.field_has` と `files.field`、または `files.has` と `files.get`）。`_stored` は、`has` が偽なら `ValueError("region_input_file_missing")` を出し、真なら `find` が返すパスを返すだけの関数。`_verify_file` の先頭にあった有無の確認は、ここに移す。これで、画面に出る失敗のコードは変わらない。
+- 書き出しに渡す輪郭と元画像のパスは、`worker/region_export_sources.py` の `bundle_file(find, output, *parts)` で引く。読めないファイルは、いまと同じく、書き出しを作る `analysis/` の関数が、自分の確かめる順番の中で報告する（読めない時は、仕事の出力先の、ファイルのない場所を渡す）。先に `files.get` で失敗させると、統計の食い違いなど、ほかの失敗と重なった時に、記録するコードが変わる。
+- 旧形式の書き出し（`run_export`）は、`root.glob("*/masks.npz")` をやめ、`sorted(config["field_ids"])` の順に `files.get(result_dir, fid, "masks.npz")` で引き、`FileNotFoundError` の画像（失敗した画像には輪郭がない）だけを飛ばす。いまの並び（フォルダー名の順）と同じになる。`files.has` では尋ねない。置き場所が答えない時に、輪郭のない書き出しが成功してしまうため。
 - `statistics_roots` には、`files.folder(record["result_dir"], statistics_files(result, field_ids))` を渡す。
 - `mmap_mode="r"` で読む所は、返ったパスのまま使う。
+- リンクと Windows のジャンクションは、K4-1 と同じくたどらない。作業プロセスでも「ない」ファイルとして扱う。
 
 **手順** 出どころを読む小さいファイル、`figure_render.py`、`regions.py`、`main.py`、`child.py` と `supervision.py` の順に移す。
 
 **試験**
-- `tests/test_saved_files.py::test_every_file_an_export_copies_is_named`（新規）：ページに分けた図を持つ統計と、旧形式の領域の比較を持つ統計で、返した名前のファイルだけを別のフォルダーに写し、そこから書き出しを作って `replay` が成功する。
-- `uv run pytest tests/test_region_worker.py tests/test_region_compartment_worker.py tests/test_region_nuclear_worker.py tests/test_descriptive_pages_api.py tests/test_region_sensitivity.py tests/test_figure_render.py`。
+- `tests/test_saved_files.py`（新規）：`test_every_file_an_export_copies_is_named` は、名前を渡したファイルだけを別のフォルダーに写して渡す窓口に替え、そこから作った書き出しの再計算（`replay_region_bundle`、`replay`）が成功することを確かめる。ページに分けた図を持つ統計（登録済みの公開画像 BBBC039 と、その公開の輪郭）と、旧形式の領域の比較を持つ統計（最小の配列。合成と明記）で行う。旧形式の解析と書き出しで、ファイルがない時と、置き場所が答えない時の記録も確かめる。
+- `tests/test_region_worker.py`、`tests/test_region_compartment_worker.py`、`tests/test_region_cohorts.py`、`tests/test_region_export.py`、`tests/test_region_dependent_exports.py`、`tests/test_compartment_observations.py`、`tests/test_nuclear_features.py`、`tests/test_gfp_gated_statistics_api.py`、`tests/test_common_statistics_api.py`：ファイルがない時、中身が変わった時、リンクに替わっている時、置き場所が答えない時の失敗のコードと、2 つの失敗が重なった時に記録するコードを足す。
+- 足した試験は、リンクの場合と、名前を渡したファイルだけを写す試験を除いて、変える前のコードでも合格する。
+- `uv run pytest tests/test_saved_files.py tests/test_region_worker.py tests/test_region_compartment_worker.py tests/test_region_nuclear_worker.py tests/test_descriptive_pages_api.py tests/test_region_sensitivity.py tests/test_figure_render.py tests/test_local_layout.py tests/test_concurrent_actions.py` と `python3 scripts/dev.py check --related`。
 
-**完了の条件** `worker/` で `safe_path` が残るのは、`main.py` の `purge_workspace` と `cleanup`、`supervision.py` の結果の場所の記録だけ。K4-1 と同じ基準との比較と、ブランチでの Fiji と Windows の試験に合格する。
+**完了の条件** `worker/` で `safe_path` が残るのは、`main.py` の `purge_workspace` と `cleanup`（`_returned_after_purge` を含む）だけ。`supervision.py` には、結果の場所を記録する `relative_path` が 1 か所残る。K4-1 と同じ基準との比較と、ブランチでの Fiji と Windows の試験に合格する。
 
 **戻し方** RB-1。
 
@@ -351,9 +359,10 @@ class Objects:                                            # boto3 は作る時�
 | 数値の表 | `numerical_tables` の 1 行 | `table.json`、`input.csv` |
 | 図 | 元の統計の仕事、同じ設定で描いた最も新しい図の仕事、代表画像の版と `fields` | 2 つの `result.json`、代表画像の `labels.npy` と元画像 |
 | 論文用のまとめ | 図の仕事、書き出しの仕事 | 図の `result.json` と、それが指す図のファイル、`analysis.zip` |
-| 書き出し | 対象の版、終わった統計の仕事すべて、依存する核と核小体の版 | `measurements.json`、`provenance.json`、`labels.npy`、統計の `result.json` と `statistics_files()` の名前（K4-2）、依存する版の `measurements.json` と `labels.npy`。元画像を含める時は元画像 |
+| 書き出し | 対象の版、終わった統計の仕事すべて、依存する核と核小体の版 | `measurements.json`、`provenance.json`、`labels.npy`、統計の `result.json`、`result-summary.json`（F6。前の版の結果にはないので `absent`）と `statistics_files()` の名前（K4-2）、依存する版の `measurements.json` と `labels.npy`。元画像を含める時は元画像 |
 
 - 旧形式の版では、`<役割>.npy`、`masks.npz`、`synthetic-truth.npz` を入れる。`cloud` では旧形式の登録の窓口を外す（K7）ので、使うのは PC から写した時（W19）だけになる。
+- 図の描き直しは、元の結果と同じになったファイルを、同じディスクの 1 つのファイルにまとめる（`worker/kept_files.py` の `share_unchanged`、F6）。台では元の結果が手元にないので、呼ばない。
 - ほかの解析の版を指す番号は、行を入れずに `absent` に入れる。ない行とないファイルも `absent` に入れ、台は、PC 版で見つからなかった時と同じように扱う。
 - `BundleStore(Store)`：`run_bundle` が行を入れた手元の SQLite を、子プロセスの側で開く `Store`。行を入れ直さない（子プロセスの見張りが、親の延ばした期限を、同じ DB で読むため）。開くのは `_run_job` の `try` の中（開く時の失敗も、状態のファイルに書くため）。`files` は、宣言した名前だけを返す `BundleFiles`。宣言にも `absent` にもない行やファイルを引いたら、`missing` に書き足して `ValueError("bundle_incomplete")`。`rows()` は、`jobs` を（`revision_id`、`kind`、`state`）と（`workspace_id`、`kind`、`state`）で引く 2 つだけを許す。ファイルは、開く時に 8 本ずつ取り、`.cyz` を戻し、大きさと SHA-256 を確かめ、配列は `rebuild_array`（K5-1）で作る。違えば `bundle_file_damaged`。同じ解析の次の仕事では、手元に残ったファイルを、ハッシュ値を確かめてから使い回す。
 - `run_bundle(root, work, session=None, cancel=None, memory_mb=4096) -> Ended(error, output, outcome, peak_rss_mb)`：手元の SQLite（`Store(root)`）の全部の行を消し、束の行を入れ、仕事を `running` にして、いまの `supervision.execute` を `extra={"bundle": …}` で呼ぶ。`cancel` が立ったら手元の仕事を `cancelled` にする（監視が 1 秒以内に子を止める）。`outcome` は、K2-1 の `outcomes.attempt_outcome(job, output)` の値。`workspaces` の行は、`deleted` を偽、`expires` を今から 1 日後に替えて入れる（クラウドの `expires` は作った時の 24 時間後のまま延びず、手元の `Store` は `ttl` なので、替えないと、1 日たった解析の仕事がすべて止まる）。設定は `Settings(root, fiji_executable=os.environ.get("CYTELLECT_FIJI_EXECUTABLE", ""), job_timeout_seconds=work["run_seconds"], worker_memory_mb=memory_mb)` を手元で作り、AI の鍵などを渡さない。`memory_mb` は、K22 だけが 600 にする。

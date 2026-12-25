@@ -19,12 +19,21 @@ from cytellect_analysis.region_metadata import current_annotations, image_conten
 from cytellect_analysis.regions import Id, RegionModel
 from fastapi import Depends, HTTPException
 from pydantic import Field, model_validator
-from sqlalchemy import select, update
+from sqlalchemy import Text, cast, select, update
 
 from .acquisition import read_missing_records
 from .analysis_spec import saved_experiment
 from .channel_assignments import apply_channel_assignments, effective_assignments
-from .db import fields, jobs, revisions, rows_by_id, uid, workspace_selections, workspaces
+from .db import (
+    fields,
+    jobs,
+    revisions,
+    row_order,
+    rows_by_id,
+    uid,
+    workspace_selections,
+    workspaces,
+)
 from .regions import is_region
 from .results import require_result, result_file
 from .storage import read_json
@@ -191,13 +200,16 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             elif conn.execute(select(workspace_selections.c.workspace_id).where(workspace_selections.c.workspace_id == wid)).first():
                 raise HTTPException(409, "workspace_selection_required")
             # Same request after response loss can recover its queued/completed job.
-            existing = conn.execute(select(revisions.c.id, revisions.c.config).where(revisions.c.workspace_id == wid,
-                revisions.c.config["cohort_request_sha256"].as_string() == fingerprint,
-                revisions.c.state.in_(["queued", "running", "succeeded"]))).mappings().all()
+            # The fingerprint is searched for as text: PostgreSQL does not look into a document that holds a NUL character.
+            existing = [item for item in conn.execute(select(revisions.c.id, revisions.c.config).where(
+                revisions.c.workspace_id == wid, revisions.c.state.in_(["queued", "running", "succeeded"]),
+                cast(revisions.c.config, Text).contains(fingerprint)).order_by(*row_order(revisions))).mappings()
+                if item["config"].get("cohort_request_sha256") == fingerprint]
             for item in existing:
                 if (not item["config"].get("reuse_revision")
                         and live["active_revision"] in (body.expected_active_revision_id, item["id"])):
-                    job = conn.execute(select(jobs).where(jobs.c.revision_id == item["id"], jobs.c.kind == "analysis")).mappings().first()
+                    job = conn.execute(select(jobs).where(jobs.c.revision_id == item["id"], jobs.c.kind == "analysis")
+                                       .order_by(*row_order(jobs))).mappings().first()
                     if job:
                         return {"revision_id": item["id"], "job_id": job["id"]}
             if live["active_revision"] != body.expected_active_revision_id:

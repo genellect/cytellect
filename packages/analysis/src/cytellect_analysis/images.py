@@ -127,6 +127,24 @@ def read_pixels(series: tifffile.TiffPageSeries) -> np.ndarray:
     return series.asarray(out=None if whole else np.zeros(series.shape, series.dtype))
 
 
+def described_channels(image, pixel) -> list:
+    """The channels an OME file describes: in Pixels, or beside it as LogicalChannel, as was done until 2009. They need
+    not be as many as SizeC, which alone says how many there are: OME lets channels go undescribed."""
+    def named(parent, name):
+        return [node for node in parent if node.tag.rsplit("}", 1)[-1] == name]
+    return named(pixel, "Channel") or named(image, "LogicalChannel")
+
+
+def channel_names(image, pixel, count: int) -> list[str | None]:
+    """The names of the `count` channels, in the order of the planes. Where the descriptions are not one for each channel, or
+    state another order of their own (ChannelComponent, until 2009), a name could stand at the wrong image: none is given."""
+    channels = described_channels(image, pixel)
+    places = [[part.get("Index") for part in channel if part.tag.rsplit("}", 1)[-1] == "ChannelComponent"] for channel in channels]
+    if len(channels) != count or any(places) and places != [[str(index)] for index in range(count)]:
+        return [None] * count
+    return [channel.get("Name", "").strip() or None for channel in channels]
+
+
 def _validate_ome_planes(tif, root, *, max_channels=3):
     """Reject incomplete acquisitions before tifffile can synthesize zero planes.
 
@@ -154,21 +172,19 @@ def _validate_ome_planes(tif, root, *, max_channels=3):
         raise ImageRefused("channel_limit", channels=dims["C"])
     if max(dims["X"], dims["Y"]) > MAX_SIDE:
         raise ImageRefused("side_limit", width=dims["X"], height=dims["Y"])
-    if "Type" not in pixel.attrib:
+    kind = pixel.attrib.get("Type") or pixel.attrib.get("PixelType", "").lower()  # PixelType: until 2009.
+    if not kind:
         raise ValueError("invalid_ome_metadata")
-    if pixel.attrib["Type"] not in ("uint8", "uint16"):
+    if kind not in ("uint8", "uint16"):
         raise ValueError("uint8_or_uint16_required")
     order = pixel.attrib.get("DimensionOrder", "")
     if not order.startswith("XY") or set(order) != set("XYZTC") or len(order) != 5:
         raise ValueError("invalid_ome_metadata")
-    children = list(pixel)
-    channels = [node for node in children if node.tag.rsplit("}", 1)[-1] == "Channel"]
-    records = [node for node in children if node.tag.rsplit("}", 1)[-1] == "TiffData"]
+    channels = described_channels(images[0], pixel)
+    records = [node for node in pixel if node.tag.rsplit("}", 1)[-1] == "TiffData"]
     try:
-        if any(int(c.attrib.get("SamplesPerPixel", "1")) != 1 for c in channels):
+        if any(int(channel.get("SamplesPerPixel", "1")) != 1 for channel in channels):
             raise ValueError("grayscale_axes_required")
-        if len(channels) != dims["C"]:
-            raise ValueError("ome_channel_count_mismatch")
         if not records or len(tif.pages) != dims["C"]:
             raise ValueError("ome_plane_coverage_invalid")
         mapping: dict[int, int] = {}
@@ -178,7 +194,7 @@ def _validate_ome_planes(tif, root, *, max_channels=3):
                 raise ValueError("ome_plane_coverage_invalid")
             first = int(attrs.get("FirstC", "0"))
             ifd = int(attrs.get("IFD", "0"))
-            count = int(attrs.get("PlaneCount", "1" if "IFD" in attrs else str(len(tif.pages))))
+            count = int(attrs.get("PlaneCount", attrs.get("NumPlanes", "1" if "IFD" in attrs else str(len(tif.pages)))))  # NumPlanes: until 2009.
             if first < 0 or ifd < 0 or count < 1 or first + count > dims["C"] or ifd + count > len(tif.pages):
                 raise ValueError("ome_plane_coverage_invalid")
             for offset in range(count):
@@ -191,7 +207,7 @@ def _validate_ome_planes(tif, root, *, max_channels=3):
         raise ValueError("invalid_ome_metadata") from exc
     for index in mapping.values():
         page = tif.pages[index]
-        if (page.shape != (dims["Y"], dims["X"]) or page.dtype != np.dtype(pixel.attrib["Type"])
+        if (page.shape != (dims["Y"], dims["X"]) or page.dtype != np.dtype(kind)
                 or page.samplesperpixel != 1):
             raise ValueError("ome_plane_metadata_mismatch")
         # Empty or out-of-file strips may otherwise decode as missing pixels.
@@ -210,7 +226,8 @@ def sha256(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3) -> np.ndarray:
+def read_tiff(path: Path, *, legacy=False, channel_indices=None, every_channel=False, max_channels=3) -> np.ndarray:
+    """One plane, or with `channel_indices` (or `every_channel`, as the file orders them) a stack of planes."""
     with open_tiff(path) as tif:
         if tif.is_ome:
             xml = tif.ome_metadata
@@ -261,6 +278,8 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
             raise ValueError("grayscale_axes_required")
         if any(axis not in "TCZYX" for axis in axes):
             raise ValueError("invalid_dimensions")
+        if every_channel and tif.is_ome and dims.get("C", 1) > 1:
+            channel_indices = list(range(dims["C"]))
         if channel_indices is None and dims.get("C", 1) > 1:
             raise ImageRefused("explicit_channels_required", channels=dims["C"])
         if channel_indices is not None:
@@ -297,11 +316,55 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
         return array
 
 
+def _between(counts: np.ndarray, first: int, percent: float) -> float:
+    """np.percentile of whole numbers, from how often each of them occurs: the same arithmetic between two values."""
+    until, last = np.cumsum(counts), int(counts.sum()) - 1
+    place = percent / 100 * last
+    below = math.floor(place)
+    a, b = (float(first + int(np.searchsorted(until, min(index, last), side="right"))) for index in (below, below + 1))
+    part = place - below
+    return b - (b - a) * (1 - part) if part >= .5 else a + (b - a) * part
+
+
+def _gray(plane: np.ndarray, low: float, high: float, gain: float) -> tuple[np.ndarray, float, float]:
+    """One plane as 8-bit gray, and the two values at its percentiles. The values of a camera are whole numbers and are
+    looked up in a table: the same picture as calculating every pixel, several times faster."""
+    first, last = (int(plane.min()), int(plane.max())) if plane.dtype.kind in "ui" else (0, 2**16)
+    whole = last - first < 2**16
+    if whole:
+        places = plane.astype(np.int64) - first if plane.dtype.kind == "i" else plane - plane.dtype.type(first)
+        counts = np.bincount(places.ravel())
+        lo, hi = (_between(counts, first, percent) for percent in (low, high))
+        values = np.arange(first, last + 1, dtype=float)
+    else:
+        lo, hi = (float(value) for value in np.percentile(plane, [low, high]))
+        values = plane.astype(float)
+    shown = (np.clip((values - lo) / max(hi - lo, 1) * gain, 0, 1) * 255).astype(np.uint8)
+    return shown[places] if whole else shown, lo, hi
+
+
+# The longest side of a small picture: for a list of images, and for one that is open while its full size is on its way.
+REDUCED_SIDES = {"small": 256, "reduced": 1024}
+
+
+def reduced_picture(picture: np.ndarray, side: int) -> np.ndarray:
+    """An 8-bit gray picture made smaller by a whole number: every pixel is the mean of a square of pixels, at the edge of
+    those that exist. For the screen only; nothing is measured on it."""
+    by = math.ceil(max(picture.shape) / side)
+    if by <= 1:
+        return picture
+    starts = [np.arange(0, length, by) for length in picture.shape]
+    sums = np.add.reduceat(np.add.reduceat(picture, starts[0], axis=0, dtype=np.uint32), starts[1], axis=1)
+    counts = np.outer(*(np.minimum(by, length - own) for own, length in zip(starts, picture.shape, strict=True)))
+    return ((2 * sums + counts) // (2 * counts)).astype(np.uint8)
+
+
 def render_preview_with_display(
     channels: dict[str, np.ndarray], channel="merge", low=0., high=100., gain=1.,
-    *, field_id: str = "", legacy: bool = False, composite: bool | None = None,
+    *, field_id: str = "", legacy: bool = False, composite: bool | None = None, side: int | None = None,
 ) -> tuple[bytes, PreviewDisplayMetadata]:
-    """Return pixels and their display transform together, without mutating inputs."""
+    """Return pixels and their display transform together, without mutating inputs. With ``side`` a gray picture is made
+    smaller; its brightness follows from all pixels all the same."""
     if not 0 <= low < high <= 100 or not 0.1 <= gain <= 10:
         raise ValueError("invalid_display_settings")
     merge = channel == "merge" if composite is None else composite
@@ -314,26 +377,26 @@ def render_preview_with_display(
         a = channels[c]
         if a.ndim != 2 or not a.size or a.dtype.kind not in "uif" or not np.isfinite(a).all():
             raise ValueError("invalid_display_pixels")
-        lo, hi = np.percentile(a, [low, high])
+        shown, lo, hi = _gray(a, low, high, gain)
         span = max(hi - lo, 1)
         minimum, maximum = float(a.min()), float(a.max())
         planes.append(PreviewPlaneDisplay(
             channel_id=c, dtype=str(a.dtype),
             value_basis="legacy-imported" if legacy else "native-grayscale",
             source_min=minimum, source_max=maximum,
-            percentile_low_value=float(lo), percentile_high_value=float(hi),
-            normalization_span=float(span), display_black_value=float(lo),
+            percentile_low_value=lo, percentile_high_value=hi,
+            normalization_span=float(span), display_black_value=lo,
             display_white_value=float(lo + span / gain), constant_plane=minimum == maximum,
         ))
-        return np.clip((a.astype(float) - lo) / max(hi - lo, 1) * gain, 0, 1)
+        return shown
     if merge:
-        zero = np.zeros_like(next(iter(channels.values())), dtype=float)
-        rgb = np.stack([scale(c) if c in channels else zero for c in ("ncl", "gfp", "dapi")], axis=-1)
-        image = Image.fromarray((rgb * 255).astype(np.uint8))
+        zero = np.zeros_like(next(iter(channels.values())), dtype=np.uint8)
+        image = Image.fromarray(np.stack([scale(c) if c in channels else zero for c in ("ncl", "gfp", "dapi")], axis=-1))
     else:
         # One gray plane: the same display values as three equal RGB planes, a third of the data to encode
         # (#317 A7). A browser draws a grayscale PNG with R = G = B.
-        image = Image.fromarray((scale(channel) * 255).astype(np.uint8), mode="L")
+        gray = scale(channel)
+        image = Image.fromarray(gray if side is None else reduced_picture(gray, side), mode="L")
     stream = io.BytesIO()
     # Fast compression: previews travel over loopback or a LAN; encoding time, not size, made opening slow.
     image.save(stream, format="PNG", compress_level=1)

@@ -32,7 +32,7 @@ def drawn_version(store, job, source, result):
                 if row["payload"].get("source_job_id") == source["id"] and row["payload"].get("plot") == plot and row["result_dir"]]
     if drawings:
         latest = max(drawings, key=lambda row: row["created"])
-        figure = read_json(store.safe_path(latest["result_dir"], "result.json")).get("figure") or {}
+        figure = read_json(store.files.get(latest["result_dir"], "result.json")).get("figure") or {}
     elif validated_plot(result, {}) == plot:
         figure = result.get("figure") or {}
     else:
@@ -46,7 +46,7 @@ def run_figure_render(store, job, output):
     if (source is None or source["workspace_id"] != job["workspace_id"]
             or source["revision_id"] != job["revision_id"] or source["state"] != "succeeded"):
         raise ValueError("figure_source_mismatch")
-    result = deepcopy(read_json(store.safe_path(source["result_dir"], "result.json")))
+    result = deepcopy(read_json(store.files.get(source["result_dir"], "result.json")))
     recorded = {"figure": result.get("figure", {})}
     common = result.get("analysis_kind") == "region-association" or result.get("region_comparison_version") == "2.0.0"
     version = drawn_version(store, job, source, result) if common else FIGURE_VERSION
@@ -68,7 +68,7 @@ def run_figure_render(store, job, output):
     result["figure"] = manifest
     result["source_job_id"] = source["id"]
     write_result(output, result)
-    share_unchanged(store.safe_path(source["result_dir"]), output)
+    share_unchanged(store.files, source["result_dir"], output)
     if manifest.get("status", "ready") == "ready":
         names = manifest["source_files"]
         if any(Path(name).name != name or not (output / name).is_file() for name in names):
@@ -103,19 +103,19 @@ def figure_images(store, job, result):
             continue
         # Only the arrays the saved result records are shown: a field whose labels or channel are missing
         # or differ from the record is left out, and the figure is drawn without images.
-        labels_path = store.safe_path(revision["result_dir"], field_id, "labels.npy")
-        if not labels_path.is_file():
+        if not store.files.has(revision["result_dir"], field_id, "labels.npy"):
             continue
-        labels = np.load(labels_path, allow_pickle=False)
+        labels = np.load(store.files.get(revision["result_dir"], field_id, "labels.npy"), allow_pickle=False)
         if _array_hash(labels, "<u4") != source.get("mask_sha256"):
             continue
         records = (source.get("image_info") or {}).get("channel_arrays") or {}
         channels = {}
         for channel_id in (measured, counterstain):
             record = records.get(channel_id) if channel_id else None
-            if record:
-                path = store.safe_path("workspaces", job["workspace_id"], "fields", field_id, f"channel-{channel_id}.npy")
-                if path.is_file() and path.stat().st_size == record["bytes"] and sha256(path) == record["sha256"]:
+            name = f"channel-{channel_id}.npy"
+            if record and store.files.field_has(job["workspace_id"], field_id, name):
+                path = store.files.field(job["workspace_id"], field_id, name)
+                if path.stat().st_size == record["bytes"] and sha256(path) == record["sha256"]:
                     channels[channel_id] = np.load(path, allow_pickle=False)
         if measured in channels and channels[measured].shape == labels.shape:
             loaded[field_id] = {"channels": channels, "labels": labels}
@@ -130,25 +130,25 @@ def run_publication_package(store, job, output):
            or not record["result_dir"] for record in records):
         raise ValueError("figure_source_mismatch")
     figure, analysis = records
-    figure_root, analysis_root = (store.safe_path(record["result_dir"]) for record in records)
-    result = read_json(figure_root / "result.json")
+    files = store.files
+    result = read_json(files.get(figure["result_dir"], "result.json"))
     source_id = result.get("table_id") if result.get("source_kind") == "measured-numerical-assay" else result.get("revision_id")
     if source_id != job["revision_id"]:
         raise ValueError("figure_source_mismatch")
     manifest = result.get("figure", {})
     names = list(dict.fromkeys([*manifest.get("source_files", []), *[f"figure.{suffix}" for suffix in manifest.get("formats", []) if suffix in ("svg", "pdf", "png")]]))
-    if not names or any(Path(name).name != name or not (figure_root / name).is_file()
-                        or (figure_root / name).is_symlink() for name in names):
+    if not names or any(Path(name).name != name or not files.has(figure["result_dir"], name) for name in names):
         raise ValueError("figure_artifact_mismatch")
-    original = analysis_root / "analysis.zip"
-    if not original.is_file() or original.is_symlink():
+    if not files.has(analysis["result_dir"], "analysis.zip"):
         raise ValueError("publication_source_unavailable")
+    original = files.get(analysis["result_dir"], "analysis.zip")
+    drawn = {name: files.get(figure["result_dir"], name) for name in names}
     output.mkdir(parents=True, exist_ok=True)
-    keep_file(figure_root / "result.json", output / "figure-result.json")
+    keep_file(files.get(figure["result_dir"], "result.json"), output / "figure-result.json")
     receipt = {"version": "1.0.0", "revision_id": job["revision_id"],
                "figure_job_id": figure["id"], "analysis_job_id": analysis["id"],
                "files": {"analysis.zip": sha256(original), "figure-result.json": sha256(output / "figure-result.json"),
-                         **{f"edited-figure/{name}": sha256(figure_root / name) for name in names}}}
+                         **{f"edited-figure/{name}": sha256(path) for name, path in drawn.items()}}}
     write_json(output / "manifest.json", receipt)
     (output / "README.md").write_text(
         "# Cytellect publication package\n\n"
@@ -164,8 +164,8 @@ def run_publication_package(store, job, output):
     archive = output / "publication.zip"
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as bundle:
         bundle.write(original, "analysis.zip")
-        for name in names:
-            bundle.write(figure_root / name, f"edited-figure/{name}")
+        for name, path in drawn.items():
+            bundle.write(path, f"edited-figure/{name}")
         for name in ("figure-result.json", "manifest.json", "README.md", "replay-figure.py"):
             bundle.write(output / name, name)
     write_json(output / "publication-archive.json", {"sha256": sha256(archive), "bytes": archive.stat().st_size})

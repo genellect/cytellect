@@ -32,7 +32,7 @@ class FieldResult(BaseModel):
     regions: int = Field(description="The outlined regions, excluded ones included")
     channels: list[str] = Field(description="The channels measured")
     saturated: list[str] = Field(description="The channels with a saturated pixel in a region that is not excluded")
-    channel_provenance: list[dict[str, Any]]
+    channel_provenance: list[dict[str, Any]] = Field(description="What each channel, named by its ID, was measured from")
     stains: dict[str, str | None] = Field(description="Each channel's stain as the analysis recorded it")
     failure: str | None
 

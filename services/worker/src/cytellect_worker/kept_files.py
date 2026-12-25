@@ -16,12 +16,13 @@ def keep_file(source: Path, destination: Path) -> None:
         shutil.copyfile(source, destination)
 
 
-def share_unchanged(earlier: Path, output: Path) -> None:
-    """Keeps each file of `output` that is the same, byte for byte, in the earlier result as that result's file."""
+def share_unchanged(files, result_dir: str, output: Path) -> None:
+    """Keeps each file of `output` that is the same, byte for byte, in the earlier result `result_dir` as that result's
+    file (`files`: the Store's)."""
     for path in list(output.iterdir()):
-        source = earlier / path.name
-        if path.is_symlink() or source.is_symlink() or not path.is_file() or not source.is_file():
+        if path.is_symlink() or not path.is_file() or not files.has(result_dir, path.name):
             continue
+        source = files.get(result_dir, path.name)
         if not filecmp.cmp(source, path, shallow=False):
             continue
         spare = path.with_name(f"{path.name}.same")

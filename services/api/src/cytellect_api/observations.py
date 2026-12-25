@@ -62,10 +62,11 @@ def write_result(output, result: dict) -> None:
         write_json(output / SUMMARY, without_observations(result))
 
 
-def saved_spec(folder) -> dict | None:
-    """What a saved result was asked for, without reading its observations where it was saved without them as well."""
-    summary = folder / SUMMARY
-    return read_json(summary if summary.is_file() else folder / "result.json").get("spec")
+def saved_without_observations(files, result_dir) -> dict:
+    """A saved result without its observations, which are read only where it was not saved without them as well."""
+    if files.has(result_dir, SUMMARY):
+        return read_json(files.get(result_dir, SUMMARY))
+    return without_observations(read_json(files.get(result_dir, "result.json")))
 
 
 def plotted(result: dict) -> list[dict]:

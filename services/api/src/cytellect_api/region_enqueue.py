@@ -25,7 +25,18 @@ from .channel_assignments import (
     validate_assigned_roles,
     with_nuclear,
 )
-from .db import DIRECT_JOBS_WAITING, direct_jobs_waiting, fields, jobs, revisions, rows_by_id, uid, workspaces
+from .db import (
+    DIRECT_JOBS_WAITING,
+    FIELD_ORDER,
+    direct_jobs_waiting,
+    field_snapshot,
+    fields,
+    jobs,
+    revisions,
+    rows_by_id,
+    uid,
+    workspaces,
+)
 from .mask_dependencies import can_rebind_compartment
 from .outcomes import outcome_of
 from .planning import bind_revision_plan, inherit_plan_resolution
@@ -126,10 +137,9 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     else:
         wanted = set(body.field_ids)
         with store.read() as read_conn:
-            # In the order of registration, as all fields of a workspace are.
-            order = [fid for fid in read_conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid)).scalars() if fid in wanted]
-            found = rows_by_id(read_conn, fields, order)
-        rows = [found[fid] for fid in order]
+            order = [fid for fid in read_conn.execute(select(fields.c.id).where(
+                fields.c.workspace_id == wid).order_by(*FIELD_ORDER)).scalars() if fid in wanted]
+            rows = list(rows_by_id(read_conn, fields, order).values())
     selected = [dict(f) for f in rows if f["image_info"].get("kind") == "region-2d"]
     if body.field_ids is not None and set(body.field_ids) - {f["id"] for f in selected}:
         raise HTTPException(422, "unknown_region_field")
@@ -211,7 +221,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     validate_region_request(store, body, selected, reused_masks)
     rid = uid()
     config = {**region_request_config(body), "analysis_kind": "region-2d",
-              "field_ids": [f["id"] for f in selected], "field_snapshot": {f["id"]: f for f in selected}}
+              "field_ids": [f["id"] for f in selected], "field_snapshot": {f["id"]: field_snapshot(f) for f in selected}}
     if assignment_snapshot["version"]:
         config["channel_assignments"] = assignments_of(assignment_snapshot, config["field_ids"])
     if annotation_updates:

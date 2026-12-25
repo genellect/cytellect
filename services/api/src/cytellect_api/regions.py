@@ -20,8 +20,15 @@ from cytellect_analysis.gfp_gate import (
     control_thresholds,
     exploratory_thresholds,
 )
-from cytellect_analysis.images import open_tiff, read_pixels, render_preview_with_display, sha256
+from cytellect_analysis.images import (
+    REDUCED_SIDES,
+    open_tiff,
+    read_pixels,
+    render_preview_with_display,
+    sha256,
+)
 from cytellect_analysis.masks import contours
+from cytellect_analysis.pixel_size import field_pixel_size
 from cytellect_analysis.region_contracts import (
     RegionAnalysisRequest,
     RegionFieldInput,
@@ -41,9 +48,9 @@ from PIL import Image
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError, model_validator
 from sqlalchemy import select, update
 
-from .acquisition import current_report, read_missing_records
+from .acquisition import current_report, file_calibration, read_missing_records
 from .capacity import check_room, ended_by_full_disk, require_disk
-from .db import fields, uid, workspaces
+from .db import CommitUnanswered, fields, next_position, uid, workspaces
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
 from .region_enqueue import enqueue_region, validate_region_request
@@ -75,10 +82,10 @@ def is_region(value):
 
 
 def holds_other_workflow(conn, wid, *, region: bool) -> bool:
-    """Whether the workspace already holds images of the other workflow (generic regions, or the nuclear recipes)."""
-    generic = fields.c.image_info["kind"].as_string() == "region-2d"
-    other = fields.c.image_info["kind"].as_string().is_distinct_from("region-2d") if region else generic
-    return conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid, other).limit(1)).first() is not None
+    """Whether the workspace holds images of the other workflow (generic regions, or the nuclear recipes). Every
+    registration asks this first, so all images of a workspace are of one kind and any of them answers."""
+    held = conn.execute(select(fields.c.image_info).where(fields.c.workspace_id == wid).limit(1)).scalar()
+    return held is not None and (held.get("kind") == "region-2d") != region
 
 
 def require_compartment_revision(rev):
@@ -219,7 +226,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 info = candidate["image_info"]
                 if (not is_region(candidate) or info.get("inputs") != inputs
                         or info.get("input_mode", "native") != spec.input_mode
-                        or info.get("calibration") != (spec.calibration.model_dump(mode="json") if spec.calibration else None)
+                        or stated(info) != (spec.calibration.model_dump(mode="json") if spec.calibration else None)
                         or candidate["metadata"] != spec.metadata.model_dump(mode="json")):
                     continue
                 channels = [{key: value for key, value in channel.items() if key != "identity_source"}
@@ -230,6 +237,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 if channels == requested_channels and sources != requested_sources:
                     return dict(candidate)
             return None
+
+        def stated(info):
+            # The size the files record is the same for the same files.
+            size = info.get("calibration")
+            return None if size and size.get("source") == "file" else size
 
         reading = REGION_IMAGE_ERRORS
         try:
@@ -277,9 +289,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 label_info = {"sha256": sha256(path), "bytes": path.stat().st_size}
             if shape is None:
                 raise ValueError("region_channels_required")
+            recorded = field_pixel_size(folder / f"ch{i}.tif" for i in range(len(spec.channels)))
             info = RegionImageInfo.model_validate({"shape": list(shape), "channels": spec.channels,
                                    "inputs": inputs, "channel_arrays": arrays, "labels_array": label_info,
-                                   "calibration": spec.calibration, "input_mode": spec.input_mode})
+                                   "calibration": spec.calibration or file_calibration(recorded),
+                                   "calibration_proposal": recorded, "input_mode": spec.input_mode})
             require_disk(store)
             with store.transaction() as conn:
                 touch(conn, wid)
@@ -298,11 +312,14 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                              metadata=spec.metadata.model_dump(mode="json"),
                              image_info=info.model_dump(mode="json"), synthetic=False,
                              client_upload_id=spec.client_upload_id, upload_fingerprint=fingerprint,
-                             display_name=spec.display_name))
+                             display_name=spec.display_name, position=next_position(conn, wid)))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             keep_folder = True
             return result
+        except CommitUnanswered:
+            keep_folder = True
+            raise
         except HTTPException:
             raise
         except RegionReadError as exc:
@@ -321,7 +338,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 await file.close()
 
     @api.get("/v1/region-fields/{fid}/preview", response_class=Response, responses=REGION_PREVIEW_PNG_RESPONSE)
-    def preview(fid: str, channel_id: str, who: Owner, low: float = 0, high: float = 100, gain: float = 1):
+    def preview(fid: str, channel_id: str, who: Owner, low: float = 0, high: float = 100, gain: float = 1,
+                size: Literal["full", "reduced", "small"] = "full"):
         f = field_record(fid, who)
         if not is_region(f):
             raise HTTPException(404, "field_not_found")
@@ -368,7 +386,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         # images rendered each plane again. The key holds the plane's identity, the display settings and the
         # renderer's version; the folder goes with the field when the workspace is deleted.
         key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, channel_id, low, high, gain, path.stat().st_size,
-                                         path.stat().st_mtime_ns]).encode("ascii")).hexdigest()[:32]
+                                         path.stat().st_mtime_ns, *([size] if size != "full" else [])]).encode("ascii")).hexdigest()[:32]
         cache = store.files.work("workspaces", f["workspace_id"], "fields", fid, "previews")
         png_path, display_path = cache / f"{key}.png", cache / f"{key}.json"
         if png_path.is_file() and display_path.is_file():
@@ -376,7 +394,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         else:
             pixels = np.load(path, allow_pickle=False)
             png, display = render_preview_with_display(
-                {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False,
+                {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False, side=REDUCED_SIDES.get(size),
             )
             header = json.dumps(display.model_dump(), ensure_ascii=True, separators=(",", ":"))
             cache.mkdir(exist_ok=True)

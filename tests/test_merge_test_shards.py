@@ -1,5 +1,6 @@
 """Sharded runs rebuild the full-run receipt only when every shard of one collection is present."""
 
+import ast
 import importlib.util
 import json
 import os
@@ -41,7 +42,8 @@ def run_shards(tmp_path, count, failing=False):
     (tests / "test_other.py").write_text(body, encoding="utf-8")
     (tests / "test_third.py").write_text("def test_a(): pass\ndef test_b(): pass\ndef test_c(): pass\n", encoding="utf-8")
     (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = fiji: separate runtime gate\n", encoding="utf-8")
-    env = {key: value for key, value in os.environ.items() if key not in {"PYTEST_ADDOPTS", "PYTEST_PLUGINS"}}
+    env = {key: value for key, value in os.environ.items()
+           if key not in {"PYTEST_ADDOPTS", "PYTEST_PLUGINS", "CYTELLECT_TEST_DATABASE_URL"}}
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     shards = []
     for index in range(count):
@@ -51,6 +53,19 @@ def run_shards(tmp_path, count, failing=False):
                        cwd=tmp_path, env=env, capture_output=True, timeout=30)
         shards.append(MERGE.strip(xml.read_bytes(), json.loads(receipt.read_text(encoding="utf-8"))))
     return shards
+
+
+def test_no_module_is_skipped_as_a_whole():
+    """Every shard would report it, and the same report twice is refused (scientific_review.py). A test that needs a package of
+    the extra `cloud` calls pytest.importorskip itself, or a fixture does."""
+    found = []
+    for path in sorted((REPO / "tests").glob("test_*.py")):
+        for statement in ast.parse(path.read_text(encoding="utf-8")).body:
+            if not isinstance(statement, (ast.FunctionDef, ast.ClassDef)) and any(
+                    isinstance(node, ast.Call) and ast.unparse(node.func) in ("pytest.importorskip", "pytest.skip")
+                    for node in ast.walk(statement)):
+                found.append(f"{path.name}:{statement.lineno}")
+    assert found == []
 
 
 def test_all_shards_rebuild_a_full_run(tmp_path):

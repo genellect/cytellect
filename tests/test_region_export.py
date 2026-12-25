@@ -2,6 +2,7 @@
 import csv
 import json
 import zipfile
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,10 +10,12 @@ from cytellect_analysis.descriptive import describe_regions
 from cytellect_analysis.descriptive_contracts import DescriptiveRequest
 from cytellect_analysis.region_exports import build_region_bundle, replay_region_bundle
 from cytellect_analysis.roi import import_roi_zip
-from cytellect_api.storage import read_json
+from cytellect_api.db import jobs, revisions
+from cytellect_api.storage import read_json, write_json
 from cytellect_worker.regions import run_region_export
 from region_bundles import unpacked
-from test_region_worker import execute, setup_fields
+from sqlalchemy import update
+from test_region_worker import execute, lose, setup_fields
 
 
 def bundle_inputs(store, config, report):
@@ -158,8 +161,6 @@ def test_worker_export_writes_private_job_artifacts(tmp_path):
 
 
 def test_missing_saved_statistics_fail_export_instead_of_silently_omitting(tmp_path):
-    from cytellect_api.db import jobs
-
     store, settings, config = setup_fields(tmp_path)
     execute(store, settings, config)
     payload = {"mode": "descriptive", "selection": {"source": "compartment-summary", "region_set_id": "cells",
@@ -171,3 +172,38 @@ def test_missing_saved_statistics_fail_export_instead_of_silently_omitting(tmp_p
     with pytest.raises(FileNotFoundError):
         run_region_export(store, {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": False}}, output)
     assert not (output / "analysis.zip").exists()
+
+
+@pytest.mark.parametrize("how", ["missing", "no answer"])
+@pytest.mark.parametrize("lost", ["results/r1/f1/labels.npy", "workspaces/w/fields/f1/ch0.tif"])
+def test_an_export_reports_a_lost_file_after_what_it_checks_first(tmp_path, monkeypatch, lost, how):
+    """Which of two failures is recorded does not depend on how the files are found: the bundle reports both."""
+    store, settings, config = setup_fields(tmp_path)
+    report = execute(store, settings, config)
+    described = describe_regions(report, config["field_snapshot"], DescriptiveRequest.model_validate({
+        "mode": "descriptive", "selection": {"source": "region", "region_set_id": "reviewed", "metric": "area_px"}}))
+    write_json(store.root / "statistics/result.json", {**described, "revision_id": "r1"})
+    with store.transaction() as conn:
+        conn.execute(update(revisions).values(reviewed=True, review_record={"confirmed_at": 1.0}))
+        conn.execute(jobs.insert().values(id="j", workspace_id="w", revision_id="r1", kind="statistics", state="succeeded",
+                                          payload={}, created=1.0, result_dir="statistics"))
+    job = {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": True}}
+    run_region_export(store, job, tmp_path / "whole")
+    if how == "missing":
+        lose(store.root / lost)
+    else:
+        ask = Path.stat
+
+        def stat(path, *, follow_symlinks=True):
+            if path.name == Path(lost).name and follow_symlinks:
+                raise PermissionError("not now")
+            return ask(path, follow_symlinks=follow_symlinks)
+
+        monkeypatch.setattr(Path, "stat", stat)
+    with pytest.raises(OSError):
+        run_region_export(store, job, tmp_path / "lost")
+    assert not (tmp_path / "lost" / "analysis.zip").exists()
+    described["plot_data"][0]["value"] = 999.0
+    write_json(store.root / "statistics/result.json", {**described, "revision_id": "r1"})
+    with pytest.raises(ValueError, match="region_export_statistics_source_mismatch"):
+        run_region_export(store, job, tmp_path / "both")

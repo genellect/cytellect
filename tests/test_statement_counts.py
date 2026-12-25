@@ -105,5 +105,6 @@ def test_more_ids_than_one_statement_takes_are_asked_for_in_parts(tmp_path, monk
     asked = []
     event.listen(app.state.store.engine, "before_cursor_execute", lambda _c, _cur, _statement, parameters, *_: asked.append(len(parameters)) if parameters else None)
     with app.state.store.read() as conn:
-        found = rows_by_id(conn, fields, [*ids, "missing", ids[0]])
-    assert set(found) == set(ids) and asked == [2, 2, 2]
+        found = rows_by_id(conn, fields, [*reversed(ids), "missing", ids[0]])
+    # In the order they were asked for, whatever order the database finds them in.
+    assert list(found) == ids[::-1] and asked == [2, 2, 2]

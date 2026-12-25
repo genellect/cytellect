@@ -32,7 +32,7 @@ def run_descriptive(store, job, output):
     if (rev is None or rev["workspace_id"] != job["workspace_id"]
             or rev["state"] != "succeeded" or (not rev["reviewed"] and not preview_allowed)):
         raise ValueError("review_required")
-    report = read_json(store.safe_path(rev["result_dir"], "measurements.json"))
+    report = read_json(store.files.get(rev["result_dir"], "measurements.json"))
     accepted = set((rev["review_record"] or {}).get("accepted_invalidated_fields", []))
     if report["field_failures"] or set(report.get("invalidated_nucleoli", [])) - accepted:
         raise ValueError("review_required")
@@ -53,7 +53,7 @@ def run_descriptive(store, job, output):
     config = {**rev["config"], "review_record": rev["review_record"] or {}}
     # Unresolved nucleoli kept as missing (Q-05): the confirmed ledger must still hold for any selection.
     if not preview and confirmed_policy(config) is not None:
-        assert_reviewed_compartments(config, report, read_json(store.safe_path(rev["result_dir"], "provenance.json")))
+        assert_reviewed_compartments(config, report, read_json(store.files.get(rev["result_dir"], "provenance.json")))
     if request.selection.source == "compartment-summary":
         from cytellect_analysis.compartment_observations import describe_compartment_summary
 
@@ -62,7 +62,7 @@ def run_descriptive(store, job, output):
         if not generic or preview:
             raise ValueError("descriptive_source_mismatch")
         if request.selection.version == "1.1.0":
-            assert_reviewed_compartments(config, report, read_json(store.safe_path(rev["result_dir"], "provenance.json")))
+            assert_reviewed_compartments(config, report, read_json(store.files.get(rev["result_dir"], "provenance.json")))
         summaries = load_compartment_summaries(store, rev, report)
         shapes = (load_nucleolar_shapes(store, rev, report, summaries)
                   if request.selection.metric in ("nucleolar_eccentricity", "largest_nucleolus_fraction", "nucleolar_circularity") else None)
@@ -104,7 +104,7 @@ def run_descriptive(store, job, output):
         from cytellect_analysis.mask_corrections import with_mask_corrections
 
         # Hand edits are part of the measured masks' provenance, not exclusions (requirements U05).
-        with_mask_corrections(result, report, read_json(store.safe_path(rev["result_dir"], "provenance.json")))
+        with_mask_corrections(result, report, read_json(store.files.get(rev["result_dir"], "provenance.json")))
     if preview:
         result["source_review"] = "automatic_unreviewed"
     else:

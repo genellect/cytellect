@@ -13,7 +13,7 @@ from cytellect_api.storage import read_json
 from cytellect_worker import regions
 from sqlalchemy import update
 from test_region_nuclear_worker import detected_labels, install_detector, nuclear_fields
-from test_region_worker import execute
+from test_region_worker import execute, lose
 
 
 def compartment_config(base, source="nuclear"):
@@ -63,6 +63,39 @@ def test_modified_nuclear_mask_fails_hash_check(tmp_path, monkeypatch):
     np.save(store.safe_path("results", "nuclear", "f1", "labels.npy"), np.zeros((8,8), dtype=np.uint32))
     report = execute(store, settings, compartment_config(config), "child")
     assert report["field_tables"] == {} and report["field_failures"]
+
+
+def compartments(tmp_path, monkeypatch):
+    """Nuclei, the nucleolus of one of them, and the nucleoplasm made from both; and its settings."""
+    store, settings, config = nuclear_fields(tmp_path)
+    install_detector(monkeypatch)
+
+    def detect(*, nuclei, **_):
+        children = np.zeros_like(nuclei)
+        children[2, 2] = 1
+        return ({"nucleoli": children, "nucleoplasm": np.where(children, 0, nuclei)},
+                {"nucleolar_states": {"7": "candidate", "19": "candidate"}})
+
+    monkeypatch.setattr(regions, "detect_compartments", detect)
+    execute(store, settings, config, "nuclear")
+    execute(store, settings, compartment_config(config), "nucleoli")
+    plasm = {**config, "recipe": RegionCompartmentRecipe(
+        region_set_id="nucleoplasm", label="Nucleoplasm", compartment="nucleoplasm", nuclear_revision_id="nuclear",
+        nuclear_channel_id="dna", defining_channel_id="actin", nucleolar_revision_id="nucleoli").model_dump(mode="json")}
+    return store, settings, plasm
+
+
+@pytest.mark.parametrize("how", ["missing", "link"])
+@pytest.mark.parametrize("source,name,reason", [
+    ("nuclear", "f1/labels.npy", "region_input_file_missing"), ("nucleoli", "f1/labels.npy", "region_input_file_missing"),
+    ("nuclear", "measurements.json", "region_field_analysis_failed"),
+    ("nucleoli", "measurements.json", "region_field_analysis_failed"),
+    ("nucleoli", "provenance.json", "region_field_analysis_failed")])
+def test_nucleoplasm_needs_every_file_of_its_two_sources(tmp_path, monkeypatch, source, name, reason, how):
+    store, settings, plasm = compartments(tmp_path, monkeypatch)
+    lose(store.files.get(f"results/{source}", name), how)
+    report = execute(store, settings, plasm, "plasm")
+    assert report["field_failures"] == [{"field_id": "f1", "reason": reason}] and report["field_masks"] == {}
 
 
 @pytest.mark.parametrize("paths", [",", "measurement"])

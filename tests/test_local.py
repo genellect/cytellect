@@ -192,6 +192,7 @@ def test_worker_bytecode_policy_is_only_overridden_for_no_bytecode_parent(
         monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
     else:
         monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", inherited)
+    monkeypatch.setenv("CYTELLECT_DATABASE_URL", "postgresql+psycopg://another-database.invalid/")
     launched = []
 
     def fake_process(pid=None):
@@ -211,6 +212,7 @@ def test_worker_bytecode_policy_is_only_overridden_for_no_bytecode_parent(
     args, options = launched[0]
     assert args == [sys.executable, *(["-B"] if dont_write else []), "-m", "cytellect_api.local_worker", "123", "4.0"]
     assert options["env"].get("PYTHONDONTWRITEBYTECODE") == expected
+    assert options["env"]["CYTELLECT_DATABASE_URL"] == ""  # The worker uses the database of the launcher that starts it.
     assert os.environ.get("PYTHONDONTWRITEBYTECODE") == inherited
 
 

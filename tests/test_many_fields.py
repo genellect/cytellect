@@ -42,7 +42,9 @@ def register(client, wid, index, outlined=True):
     files = {"ch0": ("a.tif", tiff_bytes(pixels(index)), "image/tiff")}
     if outlined:
         files["labels"] = ("l.tif", tiff_bytes(labels), "image/tiff")
-    return client.post(f"/v1/workspaces/{wid}/region-fields", headers=HEADERS, data={"specification": json.dumps(specification)}, files=files)
+    answer = client.post(f"/v1/workspaces/{wid}/region-fields", headers=HEADERS, data={"specification": json.dumps(specification)}, files=files)
+    assert answer.status_code == 201, answer.text
+    return answer.json()
 
 
 def metadata(index):
@@ -58,9 +60,7 @@ def many(tmp_path_factory):
     """A workspace of 120 registered fields, each analysed on its own, and the comparison made of them."""
     client, app, settings = authenticated(tmp_path_factory.mktemp("many"))
     wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "many"}).json()["id"]
-    answers = [register(client, wid, index) for index in range(FIELDS)]
-    assert {answer.status_code for answer in answers} == {201}, answers[-1].text
-    ids, sources = [answer.json()["id"] for answer in answers], {}
+    ids, sources = [register(client, wid, index)["id"] for index in range(FIELDS)], {}
     for fid in ids:
         body = {"field_ids": [fid], "recipe": {"region_set_id": "objects", "label": "Reviewed", "source": "imported"},
                 "measurement": RAW, "backgrounds": {}}
@@ -103,8 +103,7 @@ def test_a_workspace_registers_and_lists_as_many_fields_as_were_sent(many):
     listed = client.get(f"/v1/workspaces/{wid}/region-fields").json()
     assert [field["id"] for field in listed] == ids and len(ids) == FIELDS
     # Sent again after a lost answer, an image is still the same field.
-    again = register(client, wid, 7)
-    assert again.status_code == 201 and again.json()["id"] == ids[7]
+    assert register(client, wid, 7)["id"] == ids[7]
     assert app.state.store.one(fields, id=ids[7])["display_name"] == "view 007"
 
 
@@ -118,7 +117,8 @@ def test_the_results_of_all_fields_are_listed_without_their_regions(many):
     assert summary["regions"] == 1 and summary["channels"] == ["actin"] and summary["saturated"] == []
     assert summary["mask_revision_id"] == report["field_masks"][ids[3]]["mask_revision_id"]
     assert summary["protocol_version"] == report["protocol_version"] == "3.0.0" and summary["measurement"] == RAW
-    assert summary["channel_provenance"] == report["field_tables"][ids[3]]["channel_provenance"]
+    assert summary["channel_provenance"] == [{**source, "channel": {"channel_id": source["channel"]["channel_id"]}}
+                                             for source in report["field_tables"][ids[3]]["channel_provenance"]]
     assert summary["recipe"] == revision["config"]["recipe"] and summary["failure"] is None
     # Read from its report above. The worker saves these counts with the result now; an earlier version saved it without them.
     whole = analysis_outcome(report)
@@ -132,9 +132,9 @@ def test_a_summary_counts_regions_and_names_channels_with_saturated_pixels():
     def row(region, channel, storage=0.0, acquisition=None):
         return {"region_id": region, "channel_id": channel, "storage_limit_fraction": storage, "acquisition_saturation_fraction": acquisition}
 
-    table = {"rows": [row(1, "a"), row(1, "b", .2), row(2, "a", 0, .1), row(2, "b"), row(3, "a", None), row(3, "b")], "channel_provenance": [{"channel": {}}]}
+    table = {"rows": [row(1, "a"), row(1, "b", .2), row(2, "a", 0, .1), row(2, "b"), row(3, "a", None), row(3, "b")], "channel_provenance": [{"channel": {"channel_id": "a", "label": "Actin"}, "dtype": "uint8"}]}
     assert analysis_outcome({"field_tables": {"f": table}})["fields"]["f"] == {
-        "regions": 3, "channels": ["a", "b"], "saturated": ["a", "b"], "provenance": [{"channel": {}}]}
+        "regions": 3, "channels": ["a", "b"], "saturated": ["a", "b"], "provenance": [{"channel": {"channel_id": "a"}, "dtype": "uint8"}]}
     # An excluded region is still counted as outlined, and its saturated pixels stop nothing.
     excluded = {"field_tables": {"f": table}, "exclusions": [{"field_id": "f", "region_id": 2}, {"field_id": "other", "region_id": 1}]}
     assert analysis_outcome(excluded)["fields"]["f"]["regions"] == 3
@@ -144,7 +144,7 @@ def test_a_summary_counts_regions_and_names_channels_with_saturated_pixels():
 def test_an_analysis_keeps_its_own_fields_assignments_only(tmp_path):
     client, app, _ = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "assignments"}).json()["id"]
-    ids = [register(client, wid, index).json()["id"] for index in range(4)]
+    ids = [register(client, wid, index)["id"] for index in range(4)]
     actin = [{"channel_id": "actin", "stain": "Actin", "role": "measure"}]
     first = client.put(f"/v1/workspaces/{wid}/channel-assignments", headers=HEADERS, json={"version": 0, "assignments": actin, "field_ids": ids[:3]})
     assert first.status_code == 200, first.text
@@ -254,7 +254,7 @@ def test_a_run_over_many_fields_is_followed_by_what_changed(tmp_path):
     client, app, settings = authenticated(tmp_path)
     store = app.state.store
     wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "run"}).json()["id"]
-    ids = [register(client, wid, index, outlined=False).json()["id"] for index in range(30)]
+    ids = [register(client, wid, index, outlined=False)["id"] for index in range(30)]
     client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={"version": 0, "spec": {"channel_assignment_version": 0, "target": "cell"}})
     path = f"/v1/workspaces/{wid}/runs"
     run = client.post(path, headers=HEADERS, json={"request_id": "a", "spec_version": 1, "target": "cell", "field_ids": ids}).json()
@@ -280,6 +280,43 @@ def test_a_run_over_many_fields_is_followed_by_what_changed(tmp_path):
     assert {result["field_id"]: result["revision_id"] for result in adopted} == {fid: held[fid]["revision_id"] for fid in ids}
     # Adopted: its results are the fields' own, and are not read a second time.
     assert "result" not in client.get(f"{path}/current").json()["steps"][0]
+
+
+def test_a_nul_character_in_a_reason_holds_nothing_up(tmp_path):
+    """JSON keeps it as an escape. PostgreSQL refuses to look inside a document that holds one (docs/architecture.md): the next
+    run and a comparison that is sent again find the earlier one in another way."""
+    client, app, settings = authenticated(tmp_path)
+    store = app.state.store
+    base = f"/v1/workspaces/{client.post('/v1/workspaces', headers=HEADERS, json={'title': 'nul'}).json()['id']}"
+
+    def posted(path, body):
+        answer = client.post(f"{base}/{path}", headers=HEADERS, json=body)
+        assert answer.is_success, answer.text
+        return answer.json()
+
+    def run(request_id):
+        path = f"{base}/runs/{posted('runs', {'request_id': request_id, 'spec_version': 1, 'target': 'cell', 'field_ids': ids})['id']}"
+        while (read := client.get(path).json())["state"] in ("queued", "running"):
+            advance_workspace_runs(store, settings)
+            while store.rows(jobs, state="queued"):
+                finish_analysis(app, settings)
+        return read
+
+    *ids, blurred = [register(client, base.rsplit("/", 1)[1], index, outlined=False)["id"] for index in range(4)]
+    selection = client.get(f"{base}/selection").json()
+    posted("selection", {**selection, "entries": [
+        {**entry, "exclusion_reason": "out of\0focus" if entry["field_id"] == blurred else None} for entry in selection["entries"]]})
+    client.put(f"{base}/analysis-spec", headers=HEADERS, json={"version": 0, "spec": {
+        "channel_assignment_version": 0, "target": "cell", "settings": {"background": "raw"}, "measurement": RAW}})
+    first, second = run("a"), run("b")
+    assert [step["state"] for step in first["steps"]] == ["succeeded"] * 3
+    assert [(step["state"], step["revision_id"]) for step in second["steps"]] == [("reused", step["revision_id"]) for step in first["steps"]]
+    posted(f"runs/{second['id']}/accept", {})
+    comparison = {"sources": [{"field_id": step["field_id"], "revision_id": step["revision_id"]} for step in first["steps"]],
+                  "metadata": {fid: metadata(index) for index, fid in enumerate(ids)}, "workspace_selection": client.get(f"{base}/selection").json(),
+                  "expected_active_revision_id": client.get(base).json()["active_revision"]}
+    assert comparison["workspace_selection"]["entries"][3]["exclusion_reason"] == "out of\0focus"
+    assert posted("region-cohorts", comparison) == posted("region-cohorts", comparison)
 
 
 def test_the_working_copies_of_a_detector_go_and_its_records_stay(tmp_path):

@@ -34,7 +34,7 @@ def normalize(command: str) -> str:
 
 
 # The python area runs side by side in several CI jobs; the python job reports them as one check.
-AREA_JOBS = {"python": ("python-tests", "python-checks", "security-scans", "python")}
+AREA_JOBS = {"python": ("python-tests", "postgres-tests", "python-checks", "security-scans", "python")}
 
 
 def ci_commands(area: str) -> list[str]:

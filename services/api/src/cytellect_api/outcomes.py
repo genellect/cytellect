@@ -4,7 +4,9 @@ A run's next step, a remeasurement and a reused outline ask which fields were me
 a field failed; the screen asks how many regions a field has, without reading each of them (`field_results.py`). The
 report (measurements.json) stays the record of the result; this copy lets a write transaction decide without opening it.
 A published result never changes, so the copy is written once, together with the success of its analysis
-(`Store.finish`). Exclusions are not copied: a report repeats its revision's `config["exclusions"]`.
+(`Store.finish`). Exclusions are not copied: a report repeats its revision's `config["exclusions"]`. Neither are the names
+of the channels: a statement looks inside this document, which must hold no text of the researcher (docs/architecture.md,
+Database access).
 """
 import threading
 import time
@@ -41,7 +43,9 @@ def _field_summaries(report) -> dict:
             (row.get("storage_limit_fraction") or 0) > 0 or (row.get("acquisition_saturation_fraction") or 0) > 0)}
         summaries[fid] = {"regions": len({row["region_id"] for row in rows}),
                           "channels": list(dict.fromkeys(row["channel_id"] for row in rows)),
-                          "saturated": sorted(saturated), "provenance": table.get("channel_provenance", [])}
+                          "saturated": sorted(saturated),
+                          "provenance": [{**source, "channel": {"channel_id": source["channel"]["channel_id"]}}
+                                         for source in table.get("channel_provenance", [])]}
     return summaries
 
 

@@ -1,4 +1,4 @@
-"""Local SQLite transactions; CAS leases prevent stale workers publishing."""
+"""The database: SQLite in the data folder, or PostgreSQL (cloud/postgres.py); CAS leases prevent stale workers publishing."""
 
 import contextlib
 import hashlib
@@ -14,6 +14,7 @@ from types import MappingProxyType
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Column,
     Connection,
@@ -26,6 +27,7 @@ from sqlalchemy import (
     create_engine,
     event,
     false,
+    func,
     select,
     update,
 )
@@ -43,11 +45,17 @@ workspaces = Table(
     Column("expires", Float, nullable=False),
     Column("deleted", Boolean, default=False, nullable=False),
     Column("active_revision", String),
-    Column("bytes", Integer, default=0, nullable=False),
+    # SQLite's integers have 64 bits already.
+    Column("bytes", BigInteger().with_variant(Integer, "sqlite"), default=0, nullable=False),
     Column("analysis_plan", JSON),
     # When the screen last asked to start this workspace's analysis engine ahead of a run (#317, SP-10); the worker
     # clears it when it takes the request (Store.take_engine_warm_request).
     Column("engine_warm_requested", Float),
+    # Of the Web service, empty on a PC: the laboratory, the person who made the workspace, and when it was last changed.
+    Column("lab_id", String, index=True),
+    Column("created_by", String),
+    Column("updated", Float),
+    Index("ix_workspaces_deleted_expires", "deleted", "expires"),
 )
 # One installation-wide row. Once manual retention is recorded, a later TTL start
 # is refused even if the marker file beside the database is lost.
@@ -89,7 +97,7 @@ workspace_analysis_runs = Table(
     Column("selection_snapshot", JSON, nullable=False),
     Column("assignments_snapshot", JSON, nullable=False),
     Column("target", String, nullable=False),
-    Column("state", String, nullable=False),
+    Column("state", String, nullable=False, index=True),
     Column("steps", JSON, nullable=False),
     Column("created", Float, nullable=False),
     Column("updated", Float, nullable=False),
@@ -113,7 +121,7 @@ sessions = Table(
     meta,
     Column("digest", String, primary_key=True),
     Column("owner", String, nullable=False),
-    Column("expires", Float, nullable=False),
+    Column("expires", Float, nullable=False, index=True),
     Column("revoked", Boolean, default=False, nullable=False),
 )
 fields = Table(
@@ -127,6 +135,8 @@ fields = Table(
     Column("client_upload_id", String),
     Column("upload_fingerprint", String),
     Column("display_name", String),
+    # The place among the workspace's images, in the order they were registered (next_position).
+    Column("position", Integer),
     Index("uq_fields_workspace_client_upload_id", "workspace_id", "client_upload_id", unique=True),
 )
 revisions = Table(
@@ -150,7 +160,7 @@ jobs = Table(
     meta,
     Column("id", String, primary_key=True),
     Column("workspace_id", String, nullable=False, index=True),
-    Column("revision_id", String, nullable=False),
+    Column("revision_id", String, nullable=False, index=True),
     Column("kind", String, nullable=False),
     Column("state", String, nullable=False),
     Column("payload", JSON, nullable=False),
@@ -160,6 +170,7 @@ jobs = Table(
     Column("attempts", Integer, default=0, nullable=False),
     Column("error", String),
     Column("result_dir", String),
+    Index("ix_jobs_state_created", "state", "created"),
 )
 attempts = Table(
     "job_attempts",
@@ -238,6 +249,34 @@ def uid():
 
 def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+# A row that an older version of the Web service registered has no position: it comes last.
+FIELD_ORDER = (fields.c.position.asc().nulls_last(), fields.c.id)
+
+
+def row_order(table):
+    """The order of a table's rows: images as they were registered, other rows as they were made. Without one a database
+    returns them as it finds them, which changes when a row is written or an index is added."""
+    if table is fields:
+        return FIELD_ORDER
+    return (table.c.created, table.c.id) if "created" in table.c else tuple(table.primary_key)
+
+
+def next_position(conn, wid) -> int:
+    """The position of the next image of the workspace; asked in the transaction that registers it."""
+    count, last = conn.execute(select(func.count(), func.max(fields.c.position)).where(fields.c.workspace_id == wid)).one()
+    return count if last is None else max(count, last + 1)
+
+
+FIELD_SNAPSHOT = frozenset({"id", "workspace_id", "metadata", "image_info", "synthetic", "client_upload_id",
+                            "upload_fingerprint", "display_name"})
+
+
+def field_snapshot(row) -> dict:
+    """What a revision keeps of an image and what the key of a saved AI answer is made of. These columns stay as they are:
+    one more would change configurations, exports and hashes, and a question that was asked before would be charged again."""
+    return {name: value for name, value in row.items() if name in FIELD_SNAPSHOT}
 
 
 def _windows_storage_path(path: PureWindowsPath) -> PureWindowsPath | None:
@@ -346,13 +385,14 @@ IDS_AT_ONCE = 500
 
 
 def rows_by_id(conn, table, ids, *columns) -> dict[str, dict]:
-    """The rows of `table` with these ids, by id: all columns, or only the ones given (and the id)."""
+    """The rows of `table` with these ids, by id and in the order of `ids`: all columns, or only the ones given (and the
+    id)."""
     wanted, found = list(dict.fromkeys(ids)), {}
     chosen = select(table) if not columns else select(table.c.id, *columns)
     for start in range(0, len(wanted), IDS_AT_ONCE):
         for row in conn.execute(chosen.where(table.c.id.in_(wanted[start:start + IDS_AT_ONCE]))).mappings():
             found[row["id"]] = dict(row)
-    return found
+    return {key: found[key] for key in wanted if key in found}
 
 
 def migrations():
@@ -373,14 +413,35 @@ def schema_head() -> str:
     return head
 
 
+class CommitUnanswered(RuntimeError):
+    """The database ended the connection before it answered COMMIT (PostgreSQL). The rows may be saved, so the files that were
+    written for them stay: files without a row take space, a row without its files is a lost image."""
+
+
 class Store:
-    def __init__(self, root: Path, *, workspace_retention_mode: str = "ttl"):
+    def __init__(self, root: Path, *, workspace_retention_mode: str = "ttl", database_url: str = ""):
         if workspace_retention_mode not in {"ttl", "manual"}:
             raise ValueError("workspace_retention_mode_invalid")
         self.workspace_retention_mode = workspace_retention_mode
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.files: Files = LocalFiles(self)
+        # How long each write transaction waited for the lock, in seconds, whether it got it or not.
+        self.on_lock_wait: Callable[[float], None] = lambda seconds: None
+        self._postgres = bool(database_url)
+        if database_url:
+            from .cloud import postgres
+
+            # Nothing is asked of the database yet, so that the API starts while it is stopped. `cytellect cloud migrate`
+            # prepares it and records the retention policy.
+            self.engine = postgres.connect(database_url)
+            self._begin_write, self._begin_read, self._now = postgres.BEGIN_WRITE, postgres.BEGIN_READ, postgres.NOW
+            self._busy: Callable[[], contextlib.AbstractContextManager[None]] = postgres.busy
+            self._commit: Callable[[], contextlib.AbstractContextManager[None]] = postgres.commit
+            self._policy_recorded = True
+            return
+        self._begin_write, self._begin_read, self._now = "BEGIN IMMEDIATE", "BEGIN", ""
+        self._busy = self._commit = contextlib.nullcontext
         # A permanent, empty marker prevents a later TTL launch from deleting
         # workspaces with dormant historical deadlines. Never auto-remove it.
         marker = self.root / ".manual-workspace-retention"
@@ -422,6 +483,12 @@ class Store:
             command.upgrade(migration, "head")
         self._activate_retention_mode()
 
+    @classmethod
+    def open(cls, settings) -> "Store":
+        """The database that the settings name."""
+        return cls(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode,
+                   database_url=settings.database_url)
+
     def _activate_retention_mode(self):
         now = time.time()
         with self.transaction() as conn:
@@ -438,6 +505,8 @@ class Store:
         self._policy_recorded = True
 
     def assert_retention_mode(self):
+        if self._postgres:
+            return  # The policy is recorded in the database alone (transaction()).
         marker = self.root / ".manual-workspace-retention"
         if marker.is_symlink() or (marker.exists() and not marker.is_file()):
             raise ValueError("workspace_retention_marker_invalid")
@@ -469,14 +538,23 @@ class Store:
         """Whether a write transaction of this Store is open in this context."""
         return id(self) in _WRITING.get() and self.open_connection() is not None
 
+    def _connection(self) -> Connection:
+        with self._busy():
+            return self.engine.connect()
+
     @contextlib.contextmanager
     def transaction(self) -> Iterator[Connection]:
         """The write transaction: short, and database only. The whole service waits for it, so nothing in it opens a
         stored file, calls the network, starts a thread or opens another transaction (docs/architecture.md)."""
         if self.open_connection() is not None:
             raise RuntimeError("nested_store_transaction")
-        with self.engine.connect() as conn:
-            conn.exec_driver_sql("BEGIN IMMEDIATE")
+        with self._connection() as conn:
+            asked = time.perf_counter()
+            try:
+                with self._busy():
+                    conn.exec_driver_sql(self._begin_write)
+            finally:
+                self.on_lock_wait(time.perf_counter() - asked)
             with _opened(self, conn, writing=True):
                 self.assert_retention_mode()
                 if self.workspace_retention_mode == "ttl" and getattr(self, "_policy_recorded", False) and conn.execute(
@@ -484,7 +562,8 @@ class Store:
                     raise ValueError("workspace_retention_manual_to_ttl_forbidden")
                 try:
                     yield conn
-                    conn.commit()
+                    with self._commit():
+                        conn.commit()
                 except BaseException:
                     conn.rollback()
                     raise
@@ -497,8 +576,8 @@ class Store:
         if current is not None:
             yield current
             return
-        with self.engine.connect() as conn:
-            conn.exec_driver_sql("BEGIN")
+        with self._connection() as conn:
+            conn.exec_driver_sql(self._begin_read)
             with _opened(self, conn, writing=False):
                 try:
                     yield conn
@@ -512,7 +591,7 @@ class Store:
         if current is not None:
             yield current
             return
-        with self.engine.connect() as conn:
+        with self._connection() as conn:
             yield conn
 
     def one(self, table, **filters):
@@ -521,7 +600,11 @@ class Store:
 
     def rows(self, table, **filters):
         with self._statement() as conn:
-            return list(conn.execute(select(table).filter_by(**filters)).mappings())
+            return list(conn.execute(select(table).filter_by(**filters).order_by(*row_order(table))).mappings())
+
+    def now(self, conn: Connection) -> float:
+        """The time that leases are given and compared with: the database's, where several machines share one."""
+        return conn.exec_driver_sql(self._now).scalar_one() if self._now else time.time()
 
     def invite(self, ttl=86400):
         token = secrets.token_urlsafe(32)
@@ -542,8 +625,8 @@ class Store:
         function of a workspace id takes only the run steps of the workspaces it accepts (a slot whose engine is warm
         for one workspace and cold for the others).
         """
-        now = time.time()
         with self.transaction() as c:
+            now = self.now(c)
             expired = (
                 c.execute(select(jobs).where(jobs.c.state == "running", jobs.c.lease_until < now))
                 .mappings()
@@ -659,15 +742,16 @@ class Store:
             )
             if not self.workspace_is_live(workspace):
                 return False
+            now = self.now(c)
             result = c.execute(
                 update(jobs)
                 .where(
                     jobs.c.id == job["id"],
                     jobs.c.lease == job["lease"],
                     jobs.c.state == "running",
-                    jobs.c.lease_until > time.time(),
+                    jobs.c.lease_until > now,
                 )
-                .values(lease_until=time.time() + 60)
+                .values(lease_until=now + 60)
             )
             return result.rowcount == 1
 
@@ -697,7 +781,7 @@ class Store:
                     jobs.c.id == job["id"],
                     jobs.c.lease == job["lease"],
                     jobs.c.state == "running",
-                    jobs.c.lease_until > time.time(),
+                    jobs.c.lease_until > self.now(c),
                 )
                 .values(state=state, result_dir=result_dir, error=error)
             )

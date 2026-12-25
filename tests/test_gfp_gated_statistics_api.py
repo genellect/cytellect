@@ -3,6 +3,7 @@ import json
 
 import numpy as np
 import pytest
+from cytellect_api.files import LocalFiles
 from cytellect_worker.main import process_one
 from cytellect_worker.regions import run_region_analysis
 from region_bundles import unpacked
@@ -194,10 +195,13 @@ def test_gated_requests_are_refused_with_safe_codes(tmp_path, monkeypatch):
 
 class FakeStore:
     def __init__(self, root, rows):
-        self.root, self.rows = root, rows
+        self.root, self.rows, self.files = root, rows, LocalFiles(self)
 
     def one(self, table, id):
         return self.rows.get(id)
+
+    def writing(self):
+        return False
 
     def safe_path(self, *parts):
         return self.root.joinpath(*parts)
@@ -253,5 +257,10 @@ def test_nucleoplasm_revision_binds_the_recorded_nuclear_mask_exactly(tmp_path):
     provenance["fields"]["b2"]["nuclear_source"] = original
     write(tmp_path / "np" / "provenance.json", provenance)
     nuclear["config"]["recipe"] = {"source": "manual"}
+    with pytest.raises(ValueError, match="gfp_gate_nuclear_source_unbound"):
+        load_gfp_nuclear_source(store, rev, report)
+    nuclear["config"]["recipe"] = {"source": "stardist_nuclear"}
+    assert load_gfp_nuclear_source(store, rev, report) == bound
+    (tmp_path / "nuclei" / "measurements.json").unlink()
     with pytest.raises(ValueError, match="gfp_gate_nuclear_source_unbound"):
         load_gfp_nuclear_source(store, rev, report)

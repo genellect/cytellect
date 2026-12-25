@@ -5,7 +5,8 @@ import shutil
 from typing import Annotated
 
 import numpy as np
-from cytellect_analysis.images import open_tiff, read_tiff, sha256
+from cytellect_analysis.images import channel_names, open_tiff, read_tiff, sha256
+from cytellect_analysis.pixel_size import recorded_pixel_size
 from cytellect_analysis.recalibration import same_size
 from cytellect_analysis.region_contracts import DISPLAY_NAME, RegionFieldInput, RegionImageInfo
 from defusedxml import ElementTree
@@ -15,7 +16,7 @@ from sqlalchemy import select, update
 
 from .acquisition import file_calibration, ome_record, register_acquisition_routes
 from .capacity import check_room, ended_by_full_disk, require_disk
-from .db import fields, rows_by_id, uid, workspaces
+from .db import CommitUnanswered, fields, next_position, rows_by_id, uid, workspaces
 from .region_inputs import GENERIC_OME_CODE, RegionReadError, refusal
 
 
@@ -27,45 +28,12 @@ def read_region_ome(path):
         root = ElementTree.fromstring(xml)
         images = [node for node in root if node.tag.rsplit("}", 1)[-1] == "Image"]
         pixels = [node for image in images for node in image if node.tag.rsplit("}", 1)[-1] == "Pixels"]
-        channels = [node for node in (pixels[0] if pixels else ()) if node.tag.rsplit("}", 1)[-1] == "Channel"]
-        names = [node.attrib.get("Name", "").strip() or None for node in channels]
-        count = len(channels)
-    # The existing decoder verifies the one image, Z/T, dimensions, datatype, external UUIDs, that every channel is
-    # described, IFD coverage and byte ranges before allocating/decoding image planes.
-    stack = read_tiff(path, channel_indices=list(range(count)) if 1 < count <= 4 else None, max_channels=4)
-    if count == 1:
+    # The existing decoder verifies the one image, Z/T, dimensions, datatype, external UUIDs, IFD coverage and byte
+    # ranges before allocating/decoding image planes.
+    stack = read_tiff(path, every_channel=True, max_channels=4)
+    if stack.ndim == 2:
         stack = stack[None, ...]
-    return stack, names
-
-
-_UNITS_UM = {"µm": 1.0, "um": 1.0, "\u03bcm": 1.0, "micron": 1.0, "nm": 1e-3, "mm": 1e3}
-
-
-def ome_pixel_size(path):
-    """The pixel size an OME file records (PhysicalSizeX/Y in µm, nm or mm; OME's default unit is µm), or None when
-    either is missing, not positive or in another unit."""
-    try:
-        with open_tiff(path) as tif:
-            xml = tif.ome_metadata
-        if not xml or len(xml) > 4 * 1024 * 1024:
-            return None
-        root = ElementTree.fromstring(xml)
-        pixels = [node for image in root if image.tag.rsplit("}", 1)[-1] == "Image"
-                  for node in image if node.tag.rsplit("}", 1)[-1] == "Pixels"]
-        if len(pixels) != 1:
-            return None
-        values = []
-        for axis in ("X", "Y"):
-            raw, unit = pixels[0].attrib.get(f"PhysicalSize{axis}"), pixels[0].attrib.get(f"PhysicalSize{axis}Unit", "µm")
-            if raw is None or unit not in _UNITS_UM:
-                return None
-            value = float(raw) * _UNITS_UM[unit]
-            if not (value > 0 and value < 1e6):
-                return None
-            values.append(value)
-        return {"pixel_size_x_um": values[0], "pixel_size_y_um": values[1], "source": "ome_metadata"}
-    except Exception:
-        return None
+    return stack, channel_names(images[0], pixels[0], len(stack))
 
 
 class CalibrationEntry(BaseModel):
@@ -190,7 +158,7 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 output = folder / f"channel-{channel.channel_id}.npy"
                 np.save(output, stack[index], allow_pickle=False)
                 arrays[channel.channel_id] = {"sha256": sha256(output), "bytes": output.stat().st_size}
-            pixel_size = ome_pixel_size(path)
+            pixel_size = recorded_pixel_size(path)
             info = RegionImageInfo.model_validate({"shape": list(stack.shape[1:]), "channels": spec.channels,
                 "inputs": inputs, "channel_arrays": arrays, "labels_array": None,
                 "calibration": file_calibration(pixel_size), "calibration_proposal": pixel_size, "input_mode": "native",
@@ -207,11 +175,14 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                     raise HTTPException(409, "workflow_kind_mismatch")
                 conn.execute(fields.insert().values(id=fid, workspace_id=wid, metadata=spec.metadata.model_dump(mode="json"),
                     image_info=info.model_dump(mode="json"), synthetic=False, client_upload_id=client_upload_id,
-                    upload_fingerprint=fingerprint, display_name=spec.display_name))
+                    upload_fingerprint=fingerprint, display_name=spec.display_name, position=next_position(conn, wid)))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=record["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             keep = True
             return result
+        except CommitUnanswered:
+            keep = True
+            raise
         except HTTPException:
             raise
         except RegionReadError as exc:

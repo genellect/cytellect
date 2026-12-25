@@ -167,6 +167,17 @@ def configured(tmp_path, monkeypatch, reply, *, upload=True):
     return client, wid, calls
 
 
+def test_a_nul_character_in_the_answer_is_left_out(tmp_path, monkeypatch):
+    """The database of the Web service holds no text with one, and the answer is paid for."""
+    draft = {**ACTIN_DRAFT, "rationale": "面積は \0b5m² です。"}
+    body = json.dumps({"draft": draft, "model": "m", "prompt_version": PROPOSAL_PROMPT_VERSION}).encode()
+    client, wid, calls = configured(tmp_path, monkeypatch, lambda request: FakeResponse(body))
+    question = {"goal": "細胞ごとのアクチン輝度", "transmission_confirmed": True}
+    shown = [client.post(f"/v1/workspaces/{wid}/proposal-drafts", json=question, headers=HEADERS) for _ in range(2)]
+    assert [response.status_code for response in shown] == [200, 200] and len(calls) == 1
+    assert all("面積は b5m² です。" in response.json()["message"]["reply"] and "\\u0000" not in response.text for response in shown)
+
+
 def test_only_a_goal_is_asked_and_the_context_is_derived_from_the_workspace(tmp_path, monkeypatch):
     body = json.dumps({"draft": ACTIN_DRAFT, "model": "gpt-6.1-sol", "prompt_version": PROPOSAL_PROMPT_VERSION}).encode()
     client, wid, calls = configured(tmp_path, monkeypatch, lambda request: FakeResponse(body))
