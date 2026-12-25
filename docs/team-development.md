@@ -78,7 +78,7 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
 
 | 区分 | 例 | 保存場所 | Git・CI・開発用 AI |
 |---|---|---|---|
-| 非公開データ | 研究室の未発表画像、正解の輪郭、測定表、論文草稿、ファイル名とパス、参加者情報 | 研究室が管理するストレージ（checkout の外）。[実装計画](drafts/cloud-migration/plan.md)の手順 3-3 の了承の後は、その研究室が使う Web アプリにも置く。検証環境に置けるのはオーナーの研究室だけで、最後に使ってから 30 日で消える。了承の前は置かない | 使用不可（開発用 AI は下の隔離ローカル環境の例外だけ） |
+| 非公開データ | 研究室の未発表画像、正解の輪郭、測定表、論文草稿、ファイル名とパス、参加者情報 | 研究室が管理するストレージ（checkout の外）。その研究室が使う Web アプリ（[実装計画](drafts/cloud-migration/plan.md)）にも置く。いつ、何を置くかは、その研究室が決める | 使用不可（開発用 AI は下の隔離ローカル環境の例外だけ） |
 | 公開データ | 出典とライセンスを確認した公開画像。種類を幅広く集める | 出典、染色情報、再配布条件、ハッシュを記録した一覧と fixture | 使用可（リポジトリに置くのは再配布できるものだけ） |
 | 合成データ | 計算の照合に使う最小の数値・ラベルの配列（細胞を模した画像は除く） | リポジトリ | [開発の原則](development-principles.md#研究データと検証)の条件を満たす場合に限り使用可 |
 | 認証情報 | API キー、トークン、招待リンク | 各サービスの secret 管理 | 使用不可 |
@@ -184,7 +184,7 @@ Research data falls into these categories.
 
 | Category | Examples | Storage | Git, CI and development AI |
 |---|---|---|---|
-| Private data | Unpublished lab images, ground-truth contours, measurement tables, manuscript drafts, file names and paths, participant information | Lab-managed storage outside the checkout. After the consent of step 3-3 of the [implementation plan](drafts/cloud-migration/plan.md) (Japanese), also the web application that the laboratory uses. In its staging environment, only the owner's laboratory, and an analysis is deleted 30 days after its last use. Never before that consent | Not permitted (development AI only under the isolated local environment exception below) |
+| Private data | Unpublished lab images, ground-truth contours, measurement tables, manuscript drafts, file names and paths, participant information | Lab-managed storage outside the checkout. Also the web application that the laboratory uses ([implementation plan](drafts/cloud-migration/plan.md), Japanese). When and what to place there is that laboratory's decision | Not permitted (development AI only under the isolated local environment exception below) |
 | Public data | Published images with confirmed source and license, collected across many kinds | A catalog and fixtures with recorded source, stain metadata, redistribution terms and hashes | Permitted (only redistributable assets in the repository) |
 | Synthetic data | Minimal numeric or label arrays for checking calculations (not images imitating cells) | Repository | Permitted only under the conditions in [Development principles](development-principles.md#研究データと検証) |
 | Credentials | API keys, tokens, invitation links | Each service's secret store | Not permitted |
