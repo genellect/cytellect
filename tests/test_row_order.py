@@ -161,15 +161,23 @@ ANY_ORDER = {
     "app.py synthetic": ["whether one is a region image"],
     "app.py upload_field": ["whether one is a region image"],
     "channel_assignments.py save_assignments": ["sets"],
-    "db.py claim": ["each is written by itself", "their number"],
+    "db.py _recover_leases": ["each is written by itself"],
+    "db.py claim": ["their number"],
+    "db.py claim_import": ["whether there is one"],
     "db.py direct_jobs_waiting": ["their number"],
     "field_links.py save_link": ["a set"],
     "0008_channel_groups.py upgrade": ["each is written by itself", "asked only whether an image is among them"],
+    "imports.py add_import": ["whether one is not a region image"],
+    "imports.py ask_for_reading": ["whether there is one"],
+    "imports.py delete_import": ["whether there is one", "whether there is one"],
+    "imports.py finish": ["a set"],
+    "imports.py forget_attempts": ["folders, each deleted by itself"],
     "outcomes.py _missing": ["each is written by itself"],
     "region_cohorts.py assemble": ["a set"],
     "region_ome.py enter_calibration": ["a dictionary", "a dictionary"],
     "region_ome.py upload_ome": ["whether one is not a region image"],
     "regions.py upload_region_field": ["whether one is not a region image"],
+    "replacement.py saved": ["the one row that a workspace has in each of these tables"],
     "workspace_runs.py run_view": ["each belongs to its own step"],
     "workspace_runs.py advance_workspace_runs": ["sets"],
     "workspace_runs.py start_run": ["a set"],
@@ -300,6 +308,8 @@ def test_an_update_numbers_the_images_and_changes_nothing_that_was_saved(tmp_pat
     store = Store(tmp_path)
     after = saved_rows(tmp_path / "cytellect.sqlite")
     assert before.pop("alembic_version") != after.pop("alembic_version") == [{"version_num": schema_head()}]
+    # Tables that came later are empty.
+    assert not any(after.pop(name) for name in set(after) - set(before))
     # To the byte, with JSON as it is written in the file.
     assert {name: [{column: row[column] for column in old} for old, row in zip(before[name], rows, strict=True)]
             for name, rows in after.items()} == before

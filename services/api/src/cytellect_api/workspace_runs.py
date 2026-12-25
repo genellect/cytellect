@@ -26,7 +26,7 @@ from .db import (
 from .mask_dependencies import can_rebind_compartment
 from .outcomes import ensure_outcomes
 from .region_enqueue import enqueue_region
-from .workspace_selection import revision_target, selection_at, update_target_adoption
+from .workspace_selection import revision_target, same_selection, selection_at, update_target_adoption
 
 Target = Literal["nuclei", "nucleoli", "nucleoplasm", "cell"]
 DONE = {"succeeded", "reused", "failed", "blocked"}
@@ -270,9 +270,11 @@ def advance_workspace_runs(store, settings):
                     )
                 try:
                     specification = run["spec_snapshot"]
-                    source_field = (
-                        conn.execute(select(fields).where(fields.c.id == step["field_id"])).mappings().one()
-                    )
+                    source_field = conn.execute(select(fields).where(fields.c.id == step["field_id"])).mappings().first()
+                    if source_field is None:  # taken out by the researcher, or read in another way since (replacement.py)
+                        step.update(state="failed", error="analysis_run_image_gone")
+                        changed = True
+                        continue
                     channel_ids = {value["channel_id"] for value in source_field["image_info"]["channels"]}
                     background_ids = set(specification.get("backgrounds", {}).get(step["field_id"], {}))
                     pending_background = specification["settings"]["background"] == "confirmed_roi" and (
@@ -597,11 +599,13 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             if assignments_at(conn, wid) != run["assignments_snapshot"]:
                 raise HTTPException(409, "channel_assignments_changed")
             current = selection_at(conn, wid)
-            if current != run["selection_snapshot"]:
+            if not same_selection(current, run["selection_snapshot"]):
                 raise HTTPException(409, "workspace_selection_changed")
             entries = deepcopy(current["entries"])
             for step in run["steps"]:
-                entry = next(value for value in entries if value.get("field_id") == step["field_id"])
+                entry = next((value for value in entries if value.get("field_id") == step["field_id"]), None)
+                if entry is None:  # its image was read in another way since: the outlines belong to the old one
+                    raise HTTPException(409, "workspace_selection_changed")
                 before = deepcopy(entry)
                 entry["revision_id"] = step["revision_id"]
                 update_target_adoption(conn, wid, entry, before)

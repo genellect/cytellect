@@ -125,26 +125,27 @@
 
 ### 3.3 移行
 
-- 移行は 1 本の系列で、SQLite と PostgreSQL の両方で動かす。番号は、マージの時点で空いている次の番号を使う（下の番号は 2026-12-24 の `main` の続き）。
+- 移行は 1 本の系列で、SQLite と PostgreSQL の両方で動かす。番号は、マージの時点で空いている次の番号を使う（`0017` は取り込みが使い、2026-12-25 に、後の番号を 1 つずつずらした）。
 - `local` は、いまのとおり `Store` の起動時に移行する。`cloud` は、公開の手順の中で `cytellect cloud migrate` を 1 回だけ動かし、API の起動時には移行しない。API は起動時に版を比べ、DB が古ければ `/v1/ready` を 503 にする。
 
 | 番号 | 作業 | 中身 |
 |---|---|---|
 | `0015_revision_outcome` | K2-1 | `revisions.outcome`（JSON。測った画像、輪郭の記録、失敗の理由）。結果のファイルを読まずに、実行を先へ進めるため |
 | `0016_cloud_base` | K2-2 | `workspaces.bytes` を 64 ビットに（PostgreSQL だけ）。`workspaces` に `lab_id`、`created_by`、`updated`。`fields` に `position`（既存の行は登録した順に埋める）。索引：`jobs(state, created)`、`jobs(revision_id)`、`workspace_analysis_runs(state)`、`workspaces(deleted, expires)`、`workspaces(lab_id)`、`sessions(expires)` |
-| `0017_field_storage` | K5-1 | `fields.storage` と `numerical_tables.storage`（JSON。ファイル名から置き場所を引く）、`job_attempts.outputs`（JSON。残したファイルの番号と名前）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
-| `0018_job_queue` | K6-1 | `jobs` に `lab_id`、`pool`、`stage`、`dispatches`、`started`、`call_id`、`version`、`waiting`。表 `usage_ledger`、`service_flags` |
-| `0019_uploads` | W13 | 表 `uploads` |
-| `0020_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
-| `0021_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
-| `0022_lab_limits` | W07-1 | 表 `lab_limits`、`lab_usage` |
-| `0023_lab_columns` | K17-1 | 研究室の番号の列（解析の行がある表すべて） |
-| `0024_row_security` | K17-2 | 行ごとの見える範囲（PostgreSQL だけ）。列を足した版が 7 日動いた後の、別の公開にする |
+| `0017_imports` | R2 | 表 `imports`（選んだファイル、計画、進み具合、使わなかったもの、組ごとに見えたもの `seen`）と `replaced_fields`（読み方を変えて置き換わった視野）。`fields` に `import_id`、`import_key` と `made_of`（どのファイルの何番目の絵か）。`workspaces.readings`（ファイルの形ごとの読み方） |
+| `0018_field_storage` | K5-1 | `fields.storage` と `numerical_tables.storage`（JSON。ファイル名から置き場所を引く）、`job_attempts.outputs`（JSON。残したファイルの番号と名前）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
+| `0019_job_queue` | K6-1 | `jobs` に `lab_id`、`pool`、`stage`、`dispatches`、`started`、`call_id`、`version`、`waiting`。表 `usage_ledger`、`service_flags` |
+| `0020_uploads` | W13 | 表 `uploads` |
+| `0021_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
+| `0022_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
+| `0023_lab_limits` | W07-1 | 表 `lab_limits`、`lab_usage` |
+| `0024_lab_columns` | K17-1 | 研究室の番号の列（解析の行がある表すべて） |
+| `0025_row_security` | K17-2 | 行ごとの見える範囲（PostgreSQL だけ）。列を足した版が 7 日動いた後の、別の公開にする |
 | その後 | W17、W19、K18、W26 | 足す列と表は、それぞれの作業に書いた |
 
 中継サービスの D1 は別の系列で、`0006_web_access`（W05-1）、`0007_web_request_lab`（W05-2）、`0008_lab_invitations`（W11-1）、`0009_run_notices`（W17）、`0010_identities`（W29）、`0011_terms`（W25-2）の順に足す。
 
-版の条件に入れる画像の写しは、`api/db.py` の `field_snapshot(row)` で作り、いまの 8 つの列だけを入れる。新しい列（`position`、`storage`、`lab_id`）が、版の条件、書き出し、ハッシュ値に入らないようにするため。最初に列を足す作業が、この関数も足す。
+版の条件に入れる画像の写しは、`api/db.py` の `field_snapshot(row)` で作り、いまの 8 つの列だけを入れる。新しい列（`position`、`import_id`、`import_key`、`made_of`、`storage`、`lab_id`）が、版の条件、書き出し、ハッシュ値に入らないようにするため。最初に列を足す作業が、この関数も足す。
 
 新しい列は、値がなくても読めるようにする（`nullable=True` か既定値）。型は、時刻が `Float`（UNIX 秒）、番号が `String`、金額が `Float`（ドル）で、いまの表に合わせる。
 

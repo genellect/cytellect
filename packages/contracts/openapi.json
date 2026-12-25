@@ -1825,6 +1825,7 @@
     "/v1/region-fields/{fid}/preview": {
       "get": {
         "summary": "Preview",
+        "description": "A colour of a field. `plane=outline` shows the plane that outlines are detected on (the largest value of a stack);\nit is the measured one where there is no other.",
         "operationId": "preview_v1_region_fields__fid__preview_get",
         "parameters": [
           {
@@ -1888,6 +1889,20 @@
               "type": "string",
               "default": "full",
               "title": "Size"
+            }
+          },
+          {
+            "name": "plane",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "measured",
+                "outline"
+              ],
+              "type": "string",
+              "default": "measured",
+              "title": "Plane"
             }
           }
         ],
@@ -4235,6 +4250,559 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IntakeInspection"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/imports": {
+      "post": {
+        "summary": "Add Import",
+        "description": "Announce the files that were chosen. The same `client_import_id` with the same files gives the same import.",
+        "operationId": "add_import_v1_workspaces__wid__imports_post",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "List Imports",
+        "operationId": "list_imports_v1_workspaces__wid__imports_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportView"
+                  },
+                  "title": "Response List Imports V1 Workspaces  Wid  Imports Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/imports/{iid}": {
+      "get": {
+        "summary": "Get Import",
+        "operationId": "get_import_v1_workspaces__wid__imports__iid__get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          },
+          {
+            "name": "fields_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Leaves out the first fields, which the screen has: `progress.fields` counts all",
+              "default": 0,
+              "title": "Fields From"
+            },
+            "description": "Leaves out the first fields, which the screen has: `progress.fields` counts all"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Import",
+        "description": "Forget an import that gave no field, with its files: chosen by mistake, or stopped.",
+        "operationId": "delete_import_v1_workspaces__wid__imports__iid__delete",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/imports/{iid}/files": {
+      "get": {
+        "summary": "List Import Files",
+        "description": "How much of each file has arrived, to go on after a break.",
+        "operationId": "list_import_files_v1_workspaces__wid__imports__iid__files_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportFileView"
+                  },
+                  "title": "Response List Import Files V1 Workspaces  Wid  Imports  Iid  Files Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add Import Files",
+        "description": "Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes\nand time of change) keeps its number; one without a time of change is always another file. Answers the asked files in\ntheir order; start the reading again when they have been sent.",
+        "operationId": "add_import_files_v1_workspaces__wid__imports__iid__files_post",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoreFiles"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportFileView"
+                  },
+                  "title": "Response Add Import Files V1 Workspaces  Wid  Imports  Iid  Files Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/imports/{iid}/files/{number}": {
+      "put": {
+        "summary": "Receive File",
+        "description": "The bytes of a file from `offset` on, at most `piece_bytes` in one request. The answer says how much has arrived;\na piece that is sent twice changes nothing.",
+        "operationId": "receive_file_v1_workspaces__wid__imports__iid__files__number__put",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Number"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivedView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/imports/{iid}/start": {
+      "post": {
+        "summary": "Start Import",
+        "description": "Read what has arrived. A file that has not arrived whole is listed as such, and read after the next start. Starting\nagain reads what is new and keeps what was read.",
+        "operationId": "start_import_v1_workspaces__wid__imports__iid__start_post",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/imports/{iid}/arrangement": {
+      "put": {
+        "summary": "Change Arrangement",
+        "description": "Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when\nthe new ones are there; results that were saved with them stay.",
+        "operationId": "change_arrangement_v1_workspaces__wid__imports__iid__arrangement_put",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportArrangement"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/reading": {
+      "put": {
+        "summary": "Change Reading",
+        "description": "Read fields in another way. New fields take the place of the old ones when all of them are read; until then, and in\nthe results that were saved with them, the old ones stay. Answers the imports that are read again.",
+        "operationId": "change_reading_v1_workspaces__wid__reading_put",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadingChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportView"
+                  },
+                  "title": "Response Change Reading V1 Workspaces  Wid  Reading Put"
                 }
               }
             }
@@ -7197,6 +7765,97 @@
         "title": "CohortStratum",
         "description": "The stratum a cohort request selects, bound to the saved design it was read from."
       },
+      "ColourRead": {
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Channel Id"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Number"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "dye": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dye"
+          },
+          "excitation_nm": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excitation Nm"
+          },
+          "emission_nm": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emission Nm"
+          },
+          "transmitted": {
+            "type": "boolean",
+            "title": "Transmitted",
+            "default": false
+          },
+          "matched": {
+            "type": "string",
+            "enum": [
+              "new",
+              "name",
+              "wavelength",
+              "number",
+              "position"
+            ],
+            "title": "Matched",
+            "default": "new"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "channel_id",
+          "number"
+        ],
+        "title": "ColourRead",
+        "description": "A colour of the field, as its file names it."
+      },
       "CommonComparisonPlot": {
         "properties": {
           "style": {
@@ -9836,6 +10495,243 @@
         ],
         "title": "FieldMetadata"
       },
+      "FieldReading": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "const": "field-reading/1.0.0",
+            "title": "Version",
+            "default": "field-reading/1.0.0"
+          },
+          "import_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Import Id"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingSource"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Sources"
+          },
+          "format": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Format"
+          },
+          "reader": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Reader"
+          },
+          "reader_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Version"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Number",
+            "default": 0
+          },
+          "of": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Of",
+            "default": 1
+          },
+          "place_um": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place Um"
+          },
+          "form": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Form"
+          },
+          "colours": {
+            "items": {
+              "$ref": "#/components/schemas/ColourRead"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Colours"
+          },
+          "heights": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeightsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "times": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimesRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "axis": {
+            "type": "string",
+            "enum": [
+              "recorded",
+              "not_recorded",
+              "chosen"
+            ],
+            "title": "Axis",
+            "default": "recorded"
+          },
+          "exported": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "three",
+                  "equal",
+                  "one_hue",
+                  "largest"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported"
+          },
+          "bright_ground": {
+            "type": "boolean",
+            "title": "Bright Ground",
+            "default": false
+          },
+          "inverted": {
+            "type": "boolean",
+            "title": "Inverted",
+            "default": false
+          },
+          "lines_over_time": {
+            "type": "boolean",
+            "title": "Lines Over Time",
+            "default": false
+          },
+          "upright": {
+            "type": "boolean",
+            "title": "Upright",
+            "default": false
+          },
+          "cut_off": {
+            "type": "boolean",
+            "title": "Cut Off",
+            "default": false
+          },
+          "not_read": {
+            "items": {
+              "$ref": "#/components/schemas/PlanesNotRead"
+            },
+            "type": "array",
+            "title": "Not Read"
+          },
+          "absent": {
+            "items": {
+              "type": "string",
+              "maxLength": 300,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Absent"
+          },
+          "same_place": {
+            "items": {
+              "type": "string",
+              "maxLength": 300,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Same Place"
+          },
+          "other_size": {
+            "items": {
+              "type": "string",
+              "maxLength": 300,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Other Size"
+          },
+          "how": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "one_place",
+                  "several_places"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "How"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "import_id",
+          "sources",
+          "format",
+          "reader",
+          "form",
+          "colours"
+        ],
+        "title": "FieldReading"
+      },
       "FieldSummarySelection": {
         "additionalProperties": false,
         "description": "One observation per field: nucleus counts and positivity among adopted nuclei.\n\nPositivity reuses the recorded nucleus gates (negative-control gfp-gate/2.0.0\nor exploratory gfp-gate/3.0.0) with keep=\"positive\"; the gate channel is the\nchannel that is judged, whatever its stain.",
@@ -10538,6 +11434,97 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HeightsChoice": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "projection",
+              "plane"
+            ],
+            "title": "Mode",
+            "default": "projection"
+          },
+          "first": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "HeightsChoice",
+        "description": "``projection`` puts planes together: all of them, or from ``first`` to ``last``. ``plane`` uses the one of ``first``. A\nfile with fewer planes gives its nearest ones."
+      },
+      "HeightsRead": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Count"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "projection",
+              "plane",
+              "middle"
+            ],
+            "title": "Mode"
+          },
+          "first": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "First"
+          },
+          "last": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Last"
+          },
+          "step_um": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Um"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "mode",
+          "first",
+          "last"
+        ],
+        "title": "HeightsRead",
+        "description": "The planes along Z. In a projection the values are the sum of the planes used and the outlines come from their\nlargest value; of one plane both are the same. ``middle``: the file does not say what its planes are, so the one in the\nmiddle is used and nothing is put together."
+      },
       "ImageInfo": {
         "properties": {
           "shape": {
@@ -10611,6 +11598,371 @@
           "channel_mapping"
         ],
         "title": "ImageInfo"
+      },
+      "ImportArrangement": {
+        "properties": {
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportPlan"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Instead of the plan that was sent"
+          },
+          "use": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "minLength": 1
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use",
+            "description": "The ids of all pictures that are used although they were set aside"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ImportArrangement",
+        "description": "Which files are one field, and what is used of the pictures that were set aside. What is not given stays."
+      },
+      "ImportFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "description": "The name with the folders above it, as it was chosen (webkitRelativePath)"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Bytes"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified",
+            "description": "When it was last changed, in milliseconds (File.lastModified). Two files are one only when path, bytes and this agree: images of one camera have one size, and two folders one name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "bytes"
+        ],
+        "title": "ImportFile"
+      },
+      "ImportFileView": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified"
+          },
+          "received": {
+            "type": "integer",
+            "title": "Received",
+            "description": "Bytes that have arrived: the next piece begins there"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "path",
+          "bytes",
+          "received"
+        ],
+        "title": "ImportFileView"
+      },
+      "ImportPlan": {
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedField"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ImportPlan",
+        "description": "Which files are one field, read from their names. A file that is not named here, or that a file of the microscope\nnames as its own, needs no plan. Where several files have one path, the first mention means the first of them."
+      },
+      "ImportProblem": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "next": {
+            "type": "string",
+            "title": "Next"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "reason",
+          "next"
+        ],
+        "title": "ImportProblem",
+        "description": "What stopped the whole reading. What was read before stays, and starting again goes on from there."
+      },
+      "ImportProgress": {
+        "properties": {
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "read": {
+            "type": "integer",
+            "title": "Read",
+            "description": "Files that the reading is done with, whether they gave a picture or not"
+          },
+          "fields": {
+            "type": "integer",
+            "title": "Fields",
+            "description": "Fields so far. Each is registered, and listed with the others of the workspace, as soon as it is read"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Now",
+            "description": "The file that is being read"
+          }
+        },
+        "type": "object",
+        "required": [
+          "files",
+          "bytes",
+          "read",
+          "fields"
+        ],
+        "title": "ImportProgress"
+      },
+      "ImportRequest": {
+        "properties": {
+          "client_import_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Client Import Id"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ImportFile"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Files"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "client_import_id",
+          "files"
+        ],
+        "title": "ImportRequest",
+        "description": "What was chosen. The files themselves follow, each by its place in this list, counted from 0."
+      },
+      "ImportView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "client_import_id": {
+            "type": "string",
+            "title": "Client Import Id"
+          },
+          "created": {
+            "type": "number",
+            "title": "Created"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "receiving",
+              "queued",
+              "reading",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "The job that reads it, for cancelling"
+          },
+          "piece_bytes": {
+            "type": "integer",
+            "title": "Piece Bytes",
+            "description": "The most that one request carries of a file",
+            "default": 67108864
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ImportProgress"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedField"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "aside": {
+            "items": {
+              "$ref": "#/components/schemas/SetAside"
+            },
+            "type": "array",
+            "title": "Aside"
+          },
+          "without_picture": {
+            "items": {
+              "$ref": "#/components/schemas/WithoutPicture"
+            },
+            "type": "array",
+            "title": "Without Picture"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "client_import_id",
+          "created",
+          "state",
+          "job_id",
+          "progress",
+          "fields",
+          "aside",
+          "without_picture"
+        ],
+        "title": "ImportView"
+      },
+      "ImportedField": {
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "title": "Field Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "The first file that it was read from"
+          },
+          "form": {
+            "type": "string",
+            "title": "Form",
+            "description": "Fields of one form are read in one way; see the scope of a change"
+          },
+          "replaces": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Replaces",
+            "description": "Fields that this one took the place of when the reading was changed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field_id",
+          "name",
+          "path",
+          "form"
+        ],
+        "title": "ImportedField"
       },
       "IntakeInspection": {
         "properties": {
@@ -10816,7 +12168,8 @@
               "table-statistics",
               "export",
               "figure-render",
-              "publication-package"
+              "publication-package",
+              "import"
             ],
             "title": "Kind"
           },
@@ -11126,6 +12479,25 @@
           "manual"
         ],
         "title": "MasksView"
+      },
+      "MoreFiles": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ImportFile"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Files"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "title": "MoreFiles",
+        "description": "Files that are added to an import, such as the folder that belongs to one of its files."
       },
       "NclCellposeDetectorSpec": {
         "properties": {
@@ -13951,6 +15323,156 @@
         ],
         "title": "PlanSnapshot"
       },
+      "PlanesNotRead": {
+        "properties": {
+          "colour": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Colour"
+          },
+          "channel_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Id"
+          },
+          "planes": {
+            "items": {
+              "type": "integer",
+              "minimum": 0.0
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Planes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "colour",
+          "planes"
+        ],
+        "title": "PlanesNotRead",
+        "description": "Planes that the file names and does not hold, or that are damaged. They are left out, never filled in."
+      },
+      "PlannedField": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedFile"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Files"
+          },
+          "overlays": {
+            "items": {
+              "type": "string",
+              "maxLength": 4096,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Overlays"
+          },
+          "sure": {
+            "type": "boolean",
+            "title": "Sure"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "title": "PlannedField"
+      },
+      "PlannedFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "colour": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Colour"
+          },
+          "stain": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stain"
+          },
+          "z": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z"
+          },
+          "t": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "T"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "PlannedFile",
+        "description": "One file of a field whose colours, heights or times lie in files of their own."
+      },
       "PlotSpec": {
         "properties": {
           "style": {
@@ -14664,6 +16186,158 @@
           "mode"
         ],
         "title": "RawIntensityPolicy"
+      },
+      "ReadingChange": {
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Field Id",
+            "description": "The field that is looked at"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "form",
+              "field"
+            ],
+            "title": "Scope",
+            "description": "Every field of its form in this workspace, those that are added later too, or this one alone",
+            "default": "form"
+          },
+          "reading": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReadingChoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null: back to the usual way (for one field: to that of its form)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field_id",
+          "reading"
+        ],
+        "title": "ReadingChange"
+      },
+      "ReadingChoice": {
+        "properties": {
+          "heights": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeightsChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "time": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time"
+          },
+          "axis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "colours",
+                  "heights",
+                  "times"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Axis"
+          },
+          "exported": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "three",
+                  "largest"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReadingChoice",
+        "description": "Another way to read than the usual one. What is None stays as usual, and so does what a file does not have."
+      },
+      "ReadingSource": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "sha256",
+          "bytes"
+        ],
+        "title": "ReadingSource"
+      },
+      "ReceivedView": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "received": {
+            "type": "integer",
+            "title": "Received"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "received",
+          "bytes"
+        ],
+        "title": "ReceivedView"
       },
       "Recipe": {
         "properties": {
@@ -16344,6 +18018,28 @@
               }
             ],
             "title": "Display Name"
+          },
+          "reading_lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reading Lines",
+            "description": "How an import read it, in words: one line for each thing that can be seen or changed",
+            "readOnly": true
+          },
+          "axis_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Axis Note",
+            "description": "What of the reading changes the values, for the axis of a figure of this field",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -16352,7 +18048,9 @@
           "workspace_id",
           "metadata",
           "image_info",
-          "synthetic"
+          "synthetic",
+          "reading_lines",
+          "axis_note"
         ],
         "title": "RegionFieldView"
       },
@@ -16481,6 +18179,29 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/AcquisitionRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outline_arrays": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "$ref": "#/components/schemas/RegionStoredFile"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Outline Arrays"
+          },
+          "reading": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FieldReading"
               },
               {
                 "type": "null"
@@ -19864,6 +21585,87 @@
         ],
         "title": "SessionView"
       },
+      "SetAside": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture",
+            "description": "Its name in a file that holds several"
+          },
+          "why": {
+            "type": "string",
+            "enum": [
+              "regions",
+              "overview",
+              "reduced",
+              "tiles",
+              "overlay",
+              "snapshot",
+              "projection",
+              "computed",
+              "repeats",
+              "reference",
+              "copy",
+              "instead"
+            ],
+            "title": "Why"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "In words, for the screen"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Pictures of the file that are set aside for this reason; for `instead`, how many would leave",
+            "default": 1
+          },
+          "of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Of",
+            "description": "The picture that is used instead, or that it belongs to"
+          },
+          "used": {
+            "type": "boolean",
+            "title": "Used",
+            "description": "The researcher uses it all the same",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "path",
+          "picture",
+          "why",
+          "reason"
+        ],
+        "title": "SetAside",
+        "description": "A picture that was found and is not a field, because another one shows the same, or because it is none to measure. `instead`: it\nwas added later and shows what others show that were there before; they leave when it is used."
+      },
       "ShownSummary": {
         "properties": {
           "heading": {
@@ -20793,6 +22595,50 @@
         "title": "TableChannel",
         "description": "The recorded identity of one channel, so a saved table names the stain of every column."
       },
+      "TimesRead": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Count"
+          },
+          "used": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Used"
+          },
+          "step_s": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step S"
+          },
+          "used_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used S"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "used"
+        ],
+        "title": "TimesRead"
+      },
       "ValidatedDiscussion": {
         "properties": {
           "protocol": {
@@ -20940,6 +22786,78 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WithoutPicture": {
+        "properties": {
+          "why": {
+            "type": "string",
+            "enum": [
+              "not_an_image",
+              "format_not_read_yet",
+              "companions_missing",
+              "part_of_another",
+              "empty",
+              "cut_off",
+              "damaged",
+              "failed",
+              "memory",
+              "time",
+              "password",
+              "archive",
+              "reader_missing",
+              "not_received",
+              "disk_full"
+            ],
+            "title": "Why"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "In words, for the screen"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next",
+            "description": "What helps, in words; null where nothing is to be done"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "needs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Needs",
+            "description": "Names of the files or folders that belong to them and were not chosen"
+          },
+          "kept": {
+            "type": "boolean",
+            "title": "Kept",
+            "description": "An image of them is there all the same: from an earlier reading, or read in another way than the one that was chosen",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "why",
+          "reason",
+          "next",
+          "files"
+        ],
+        "title": "WithoutPicture",
+        "description": "Files that gave no picture, for one reason."
       },
       "WorkspaceCalibration": {
         "properties": {

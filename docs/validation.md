@@ -122,6 +122,41 @@ The images of `large` are downloaded from Zenodo once; the others are in the rep
 - [Figures](figures.md): physical/vector/font/source checks.
 - [Browser evidence](web.md), [Fiji installation evidence](fiji.md), and [release path](deployment.md).
 
+## One place or several
+
+Names such as `WT_c1` and `WT_c2` can mean two stains of one field or two coverslips. The import asks the pixels
+([`same_place.py`](../packages/analysis/src/cytellect_analysis/same_place.py), same-place/1.0.0): two stains of one place agree in their
+pattern when the pictures lie exactly on each other, and at no other shift.
+
+Tried on 2026-12-25 with the public images of 18 of the twenty experiments on which the flow of the workspace is measured (cultures,
+sections of several organs, a plate; F13 and F20 were left out because their files were not at hand as single planes), 499 fields with up
+to five colours. For
+every case 1 to 6 fields and 2 to 4 pictures of each were drawn at random, either the colours of one field or as many fields in one
+stain. The limit was chosen on the experiments with an odd number; the others were looked at once before it was fixed and once after.
+
+| | One group of names | Two to six groups |
+|---|---|---|
+| Colours of one place, recognized | 60 of 63 | 80 of 80 |
+| Several places, recognized | 97 of 108 | 118 of 120 |
+
+Sections whose tissue has the same outline in every picture are the hardest (F15). What is not recognized as one place becomes separate
+images, which the researcher sees.
+
+The numbers above are for single planes. Of a stack the import compares the plane in the middle, so that not all planes are read for
+it, and that has a price. Tried on the same day with the 19 stacks of two or more stains among the public files of the microscope
+makers and the [varied images](varied-images.md), each as a group of names of its own:
+
+| | Middle plane | Largest value of all planes |
+|---|---|---|
+| Colours of one stack, recognized as one place | 16 of 19 | 16 of 19 |
+| One stain of a stack with another stain of another stack, kept apart | 63 of 66 | 65 of 66 |
+
+Only the middle plane takes two of these pairs for one place, both with the second stain of I11 (3D-SIM): the first stain of
+`Lan_Larval_Chitin_DMSO_control_01.lsm` (agreement 5.7, by the largest value 1.8) and that of G01 (`cells3d.tif`, 7.2 and 3.0). The
+limit is 5. Both ways take the first stain of the second picture of `Project007.lif` for one place with the second stain of
+`DAPI_mCherry_4Z_5Lambda-420-630-w10nm-s50nm.oir` (5.4 and 5.5). These are single pairs; with two groups of names or more, the mean of all
+decides.
+
 ## Completion audit regression coverage
 
 The post-local.6 audit follows the researcher workflow against requirements, including combinations
