@@ -151,6 +151,12 @@ def _text(value: Any) -> str | None:
     return text[:80] or None
 
 
+def _dye(value: Any) -> str | None:
+    """The name of a stain. Where none is known, some programs write "None", or number them for their own use: "Dye2"."""
+    name = _text(value)
+    return None if name and re.fullmatch(r"Dye ?\d+|None", name) else name
+
+
 def _wavelength(value: Any, nm: float = 1.0) -> float | None:
     """A number of nanometres, when light has such a wavelength: some programs write 1 or 10 where nothing was set."""
     number = _positive(value, nm)
@@ -404,7 +410,7 @@ def _ome_channel(node: Any, exposure_s: float | None) -> Channel:
     laser = next((_number(one.get("Attenuation")) for one in _inside(node, "LightSourceSettings") if one.get("Attenuation")), None)
     excited, emitted = (_measure(node, f"{name}Wavelength", LENGTHS_UM, "nm") for name in ("Excitation", "Emission"))
     return Channel(
-        name=_text(node.get("Name")), dye=_text(node.get("Fluor")), excitation_nm=_wavelength(excited, 1e3), emission_nm=_wavelength(emitted, 1e3),
+        name=_text(node.get("Name")), dye=_dye(node.get("Fluor")), excitation_nm=_wavelength(excited, 1e3), emission_nm=_wavelength(emitted, 1e3),
         transmitted=bool(re.search(r"Bright ?field|\bDIC\b|Phase|Transmitted|\bTL\b|\bBF\b", light, re.I)),
         exposure_ms=exposure_s * 1000 if exposure_s is not None else None,
         gain=_number(detector.get("Gain") or detector.get("Voltage")) if detector is not None else None,
@@ -427,20 +433,21 @@ class _Czi(ImageFile):
         looks = {node.get("Id"): node for node in shown}
         channels = tuple(self._channel(node, looks.get(node.get("Id"), {})) for node in settings or shown)
         places, step = self._places(image), _positive(_first((image.get("Dimensions") or {}).get("T"), "Increment"))
+        sides = {node.get("Id"): _positive(node.get("Value"), METRES_TO_UM) for node in _nodes(record.get("Scaling") or {}, "Distance") if isinstance(node, Mapping)}
         # The parts of a recording that was too large for one file: "x.czi", "x(1).czi", "x(2).czi".
         tiles = int(_positive(image.get("SizeM")) or 1)
         parts = 0 if self.cut else tiles - len({entry.mosaic_index for entry in self._file.filtered_subblock_directory})
         self.absent = tuple(name for number in range(1, parts + 1) if not (path.parent / (name := f"{path.stem}({number}).czi")).is_file())
         self.pictures = []
         for series, (key, scene) in enumerate(self._file.scenes.items()):
-            size, scale, objective, own = scene.mpp, scene.coord_scales, scene.objective or {}, channels
+            size, scale, objective, own = scene.mpp or (sides.get("X"), sides.get("Y")), scene.coord_scales, scene.objective or {}, channels
             if self.cut and len(channels) > (count := scene.sizes.get("C", 1)):  # the record also names those that are lost
                 start = min(dict(zip(entry.dims, entry.start, strict=False)).get("C", 0) for entry in scene.directory_entries)
                 own = channels[start:start + count]
             self.pictures += _arranged(Picture(
                 name=_text(scene.name) or "", sizes={}, dtype=np.dtype(scene.dtype).newbyteorder("="), channels=own, series=series,
                 place_um=places.get(key), bits=int(_positive(image.get("ComponentBitCount")) or 0) or None,
-                pixel_size_um=_pair(_positive(size[0]), _positive(size[1])) if size else None,
+                pixel_size_um=_pair(_positive(size[0]), _positive(size[1])),
                 z_step_um=_positive(abs(scale["Z"]), METRES_TO_UM) if "Z" in scale and scene.coord_units.get("Z") == "meter" else None,
                 time_step_s=step, moments_s=self._moments(scene),  # the library would give the step that was planned
                 magnification=_positive(objective.get("NominalMagnification")), numerical_aperture=_positive(objective.get("LensNA")),
@@ -507,9 +514,7 @@ class _Czi(ImageFile):
         behind = setting.get("ContrastMethod") == "Other" and not stain and not setting.get("EmissionWavelength")
         lit = setting.get("ExcitationWavelength") or _first(setting.get("LightSourcesSettings"), "Wavelength")
         kept = _number(_first(setting.get("LightSourcesSettings"), "Attenuation"))
-        # Where no dye is known, the program numbers them for its own use: "Dye2".
-        dye = next((name for one in (shown.get("DyeName"), stain) if (name := _text(one)) and not re.fullmatch(r"Dye ?\d+", name)), None)
-        return Channel(name=_text(shown.get("Name") or setting.get("Name") or setting.get("Id")), dye=dye, excitation_nm=_wavelength(lit),
+        return Channel(name=_text(shown.get("Name") or setting.get("Name") or setting.get("Id")), dye=_dye(shown.get("DyeName")) or _dye(stain), excitation_nm=_wavelength(lit),
                        emission_nm=_wavelength(setting.get("EmissionWavelength")),
                        transmitted=behind or bool(re.search(r"Bright ?field|DIC|Phase|Transmitted", contrast, re.I)),
                        exposure_ms=_positive(setting.get("ExposureTime"), 1e-6),  # it counts in nanoseconds
@@ -520,6 +525,8 @@ class _Czi(ImageFile):
         first = dict(zip(scene.dims, scene.start, strict=True))  # a selection names the numbers of the file, not the place in the picture
         # A plane of a file that was cut off may lack some of its tiles. They would come out black.
         tiles = max(tiles, len({entry.mosaic_index for entry in scene.directory_entries})) if self.cut else 0
+        # The library leaves out an axis of one place: the rows of a line that is scanned again and again.
+        shape = (scene.sizes.get("Y", 1), scene.sizes.get("X", 1), *([scene.sizes["S"]] if "S" in scene.sizes else []))
 
         def read(at: dict[str, int]) -> np.ndarray:
             try:
@@ -528,8 +535,8 @@ class _Czi(ImageFile):
                     raise MissingPlane("missing_tiles")
                 if self._begins:
                     plane.directory_entries[0].read_segment_data(self._file).data()
-                    return _nothing(tuple(plane.sizes.values()), np.dtype(plane.dtype))
-                return plane.asarray()
+                    return _nothing(shape, np.dtype(plane.dtype))
+                return plane.asarray().reshape(shape)
             except ValueError as problem:
                 raise MissingPlane("missing_plane") if "no subblocks" in str(problem) else problem from None
         return read
@@ -706,8 +713,7 @@ class _Oib(ImageFile):
     @staticmethod
     def _channel(more: Mapping[str, Any]) -> Channel:
         name = _text(more.get("CH Name"))
-        dye = _text(more.get("DyeName"))
-        return Channel(name=name, dye=None if dye == "None" else dye, excitation_nm=_wavelength(more.get("ExcitationWavelength")),
+        return Channel(name=name, dye=_dye(more.get("DyeName")), excitation_nm=_wavelength(more.get("ExcitationWavelength")),
                        emission_nm=_wavelength(more.get("EmissionWavelength")), transmitted=bool(name and name.upper().startswith("TD")),
                        gain=_number(more.get("AnalogPMTVoltage")))
 
@@ -758,7 +764,7 @@ class _Oir(ImageFile):
         if not key:
             return {}
         said = {name: found[1] for name in ("dyeName", "excitationWavelength", "emissionWavelength") if (found := re.search(rf":{name}>([^<]*)<", text))}
-        return {key[1]: Channel(dye=_text(said.get("dyeName")), excitation_nm=_wavelength(said.get("excitationWavelength")),
+        return {key[1]: Channel(dye=_dye(said.get("dyeName")), excitation_nm=_wavelength(said.get("excitationWavelength")),
                                 emission_nm=_wavelength(said.get("emissionWavelength")))}
 
     def _at(self, at: dict[str, int]) -> np.ndarray:

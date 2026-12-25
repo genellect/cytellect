@@ -67,6 +67,7 @@ def every_plane(file, picture):
 # plane, which the reader used here and Bio-Formats agree on.
 REAL = {
     "chchd10.czi": ((2, 1, 1, 512, 512), ["Alexa Fluor 555", "DAPI"], 0.131788),
+    "line-scan.czi": ((1, 1, 150, 1, 512), ["Ch1"], 0.207161),
     "retina.lif": ((1, 1, 1, 512, 512), ["Green"], 1.51663),
     "spleen.oib": ((2, 1, 1, 640, 640), ["DAPI", "Alexa Fluor 594"], 0.994),
     "septin.lsm": ((3, 1, 1, 512, 512), ["DAPI", "Alexa Fluor 488", "Alexa Fluor 546"], 0.195684),
@@ -116,7 +117,7 @@ def test_the_colours_of_a_czi_are_told_apart_by_their_place(tmp_path):
 
 
 @needs_fiji
-@pytest.mark.parametrize(("name", "shape"), [("hippocampus.nd2", (2, 1, 1, 194, 194)), ("line-scan.czi", (1, 1, 150, 1, 512))])
+@pytest.mark.parametrize(("name", "shape"), [("hippocampus.nd2", (2, 1, 1, 194, 194))])
 def test_a_file_that_only_the_general_reader_knows(general, name, shape):
     with open_images(FORMATS / name) as file:
         first = file.pictures[0]
@@ -260,6 +261,13 @@ def test_a_pixel_of_a_metre_is_no_size(tmp_path):
         assert [picture.pixel_size_um for picture in file.pictures] == [one.pixel_size_um if one.pixel_size_um[0] < 1 else None for one in whole.pictures]
 
 
+@pytest.mark.parametrize(("written", "dye"), [("Alexa Fluor 488", "Alexa Fluor 488"), ("Dye2", None), ("Dye 5", None), ("None", None), ("DyLight 405", "DyLight 405")])
+def test_a_placeholder_is_no_stain(tmp_path, written, dye):
+    channel = f'<Channel ID="Channel:0:0" SamplesPerPixel="1" Name="Ch1" Fluor="{written}"/>'
+    with open_images(described(tmp_path / "a.ome.tif", pixels({}).replace('<Channel ID="Channel:0:0" SamplesPerPixel="1"/>', channel), numbers(1, 10, 12))) as file:
+        assert (file.pictures[0].channels[0].name, file.pictures[0].channels[0].dye) == ("Ch1", dye)
+
+
 @pytest.mark.parametrize(("unit", "number"), [("nm", 488), ("µm", .488), ("Å", 4880), ("pm", 488000), ("m", 4.88e-7)])
 def test_wavelengths_are_nanometres_whatever_the_file_counts_in(tmp_path, unit, number):
     channel = f'<Channel ID="Channel:0:0" SamplesPerPixel="1" ExcitationWavelength="{number}" ExcitationWavelengthUnit="{unit}" EmissionWavelength="1"/>'
@@ -269,12 +277,9 @@ def test_wavelengths_are_nanometres_whatever_the_file_counts_in(tmp_path, unit, 
 
 def test_a_czi_knows_when_its_images_were_taken():
     """150 lines, 0.1 s apart: by the time beside each of them, not by the step that was planned."""
-    file = reading._Czi(FORMATS / "line-scan.czi")
-    try:
+    with open_images(FORMATS / "line-scan.czi") as file:
         picture = file.pictures[0]
         assert picture.time_step_s == pytest.approx(.1, rel=1e-3) and len(picture.moments_s) == 150 and picture.moments_s[:2] == (0, pytest.approx(.1, abs=.01))
-    finally:
-        file.close()
 
 
 def test_where_the_focus_stood_for_a_file_of_one_plane(tmp_path):
@@ -600,7 +605,7 @@ def test_a_file_that_was_cut_off_never_gives_planes_of_zeros(general, tmp_path):
 
 
 @needs_fiji
-@pytest.mark.parametrize("name", [*REAL, "line-scan.czi", "hippocampus.nd2"])
+@pytest.mark.parametrize("name", [*REAL, "hippocampus.nd2"])
 def test_a_real_file_that_was_cut_off_has_its_own_planes_or_none(general, tmp_path, name):
     """At any length. What Bio-Formats made of the Nikon file was another picture, and it said nothing."""
     with open_images(FORMATS / name) as whole:
