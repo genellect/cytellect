@@ -2213,6 +2213,73 @@ export interface components {
              */
             confirmed: boolean;
         };
+        /** BackgroundLevelConstants */
+        BackgroundLevelConstants: {
+            /** Block Px */
+            block_px: number;
+            /** Perinuclear Margin Px */
+            perinuclear_margin_px: number;
+            /** Margin Metric */
+            margin_metric: string;
+            /** Min Free Fraction */
+            min_free_fraction: number;
+            /** Level Of Block */
+            level_of_block: string;
+            /** Quantile Of Levels */
+            quantile_of_levels: number;
+            /** Quantile Method */
+            quantile_method: string;
+        };
+        /**
+         * BackgroundLevelProvenance
+         * @description The level of the background of one colour (background_level.py), found in ``blocks_used`` of the blocks of the image.
+         */
+        BackgroundLevelProvenance: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "established" | "not_established";
+            /**
+             * Background Source
+             * @default automatic_level
+             * @constant
+             */
+            background_source: "automatic_level";
+            /**
+             * Confirmed
+             * @default false
+             * @constant
+             */
+            confirmed: false;
+            /**
+             * Algorithm
+             * @default cytellect-background-level
+             * @constant
+             */
+            algorithm: "cytellect-background-level";
+            /**
+             * Algorithm Version
+             * @default 2.0.0
+             * @constant
+             */
+            algorithm_version: "2.0.0";
+            constants: components["schemas"]["BackgroundLevelConstants"];
+            /** Exclusion Mask Sha256 */
+            exclusion_mask_sha256: string;
+            /** Additional Exclusion */
+            additional_exclusion: boolean;
+            /** Block Count */
+            block_count: number;
+            /** Blocks Used */
+            blocks_used: number;
+            /** Uniform Block Count */
+            uniform_block_count: number;
+            /** Level */
+            level: number | null;
+            /** Reason */
+            reason: "background_level_no_free_block" | null;
+        };
         /** Body_import_table_v1_workspaces__wid__tables_post */
         Body_import_table_v1_workspaces__wid__tables_post: {
             /** File */
@@ -2716,7 +2783,8 @@ export interface components {
             storage_maximum: number;
             /** Missing Pixels */
             missing_pixels?: number | null;
-            background: components["schemas"]["RawBackgroundProvenance"];
+            /** Background */
+            background: components["schemas"]["RawBackgroundProvenance"] | components["schemas"]["BackgroundLevelProvenance"];
         };
         /** ChannelProvenanceV4 */
         ChannelProvenanceV4: {
@@ -6607,13 +6675,17 @@ export interface components {
              */
             reason: "raw_measurement_only";
         };
-        /** RawIntensityPolicy */
+        /**
+         * RawIntensityPolicy
+         * @description Raw values, the same in both versions. 1.3.0 also records the level of the background of every colour
+         *     (background_level.py), which is subtracted from none of them: a comparison decides that for all its images.
+         */
         RawIntensityPolicy: {
             /**
              * Version
-             * @constant
+             * @enum {string}
              */
-            version: "1.1.0";
+            version: "1.1.0" | "1.3.0";
             /**
              * Mode
              * @constant

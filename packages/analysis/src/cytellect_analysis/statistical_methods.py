@@ -138,6 +138,15 @@ def _automatic_background(result, metric, fields, channel_id):
     return lines
 
 
+def _raw_background(fields):
+    """What is known of the background of raw values: nothing, or its level since policy 1.3.0."""
+    from .background_level import ALGORITHM, PROTOCOL_VERSION
+
+    found = {(entry.get("background") or {}).get("algorithm") == ALGORITHM for field in fields for entry in field["channel_provenance"]}
+    return (f"The level of the background was recorded for every field and channel ({ALGORITHM} {PROTOCOL_VERSION}) and is not subtracted "
+            "from these values." if found == {True} else "Background was not established; corrected intensities are missing.")
+
+
 def _measurement(result, version="1.0.0"):
     source, metric, fields = result["source_kind"], result["metric"], result["source_fields"]
     if not fields:
@@ -199,14 +208,13 @@ def _measurement(result, version="1.0.0"):
             if input_modes == {"display-rgb"}:
                 lines.append("Raw-intensity protocol 3.0.0 used display-RGB transform 1.0.0: max(R,G,B), "
                              "ignoring alpha, at original resolution. Values are display codes, not acquired raw fluorescence. "
-                             "Acquisition LUTs, clipping and gamma cannot be reversed. "
-                             "Background was not established; corrected intensities are missing.")
+                             "Acquisition LUTs, clipping and gamma cannot be reversed. " + _raw_background(fields))
             elif len(input_modes) > 1 and not reads_no_stain(metric):
                 raise ValueError("statistical_methods_source_invalid")
             else:
                 lines.append("Raw-intensity protocol 3.0.0 measured "
                              + ("the sum along Z of the original pixels" if any(summed(field.get("image_info")) for field in fields) else "original pixels")
-                             + ". Background was not established; corrected intensities are missing.")
+                             + ". " + _raw_background(fields))
         if "area_only" in modes:
             summary_geometry = (result["spec"]["selection"]["source"] in ("field-summary", "compartment-summary")
                                 and metric in ("nucleus_count", "nucleus_density_per_mm2", "nucleolar_area_px",

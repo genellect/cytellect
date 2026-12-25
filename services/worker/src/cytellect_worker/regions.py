@@ -55,7 +55,7 @@ from cytellect_analysis.region_contracts import (
 )
 from cytellect_analysis.region_measurement_v2 import measure_regions_versioned
 from cytellect_analysis.region_metadata import channel_pixel_identity, image_content, validate_region_reuse
-from cytellect_analysis.region_policy import measurement_protocol
+from cytellect_analysis.region_policy import finds_background, measurement_protocol
 from cytellect_analysis.regions import _array_hash, plane_hash
 from cytellect_analysis.saved_files import statistics_files
 from cytellect_analysis.signal_engine import detect_positive_regions
@@ -626,9 +626,8 @@ def run_region_analysis(store, settings, job, output):
                 recipe=request.recipe, image_info=image_info,
                 measurement=request.measurement,
             )
-            automatic = request.measurement is not None and request.measurement.mode == "automatic_background"
             table = measure_regions_versioned(channels, labels, background_masks, specification,
-                                              background_exclusion=background_exclusion if automatic else None)
+                                              background_exclusion=background_exclusion if finds_background(request.measurement) else None)
             if (summary_inputs is None and isinstance(request.recipe, RegionCompartmentRecipe)
                     and isinstance(source_recipe, RegionCompartmentRecipe)
                     and source_recipe.nucleolar_revision_id is not None):

@@ -3,7 +3,8 @@
 Protocol 1.0.0 (background_candidate.py) looks for clean tiles in three quarters of the image. Where cells lie close together it
 finds none, or it takes the cytoplasm for background. This one asks for less, and says a lower level where cells cover much:
 
-1. A pixel is free when it holds a number and lies more than ``PERINUCLEAR_MARGIN_PX`` from every nucleus.
+1. A pixel is free when it holds a number and lies more than ``PERINUCLEAR_MARGIN_PX`` from every measured region and every
+   nucleus.
 2. The image is cut into blocks of ``BLOCK_PX`` pixels a side, from the origin; what is left over at the far edges is not used.
    A block is looked at when at least half of its pixels are free. Its level is the median of these.
 3. The background is the ``DARK`` quantile of the levels: the median of a block hardly moves with the noise of its pixels, and
@@ -16,21 +17,31 @@ Definitions and the images that it was tried on: docs/methods.md, "Background le
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 
-from .background_candidate import PERINUCLEAR_MARGIN_PX
+from .background_candidate import (
+    PERINUCLEAR_MARGIN_PX,
+    Occupied,
+    Regions,
+    perinuclear_rows,
+)
+from .field_bands import band_rows, let_go
+from .pixel_values import is_plane
 
 ALGORITHM = "cytellect-background-level"
 PROTOCOL_VERSION = "2.0.0"
 BLOCK_PX = 16
 DARK = .05
-NO_FREE_BLOCK = "background_level_no_free_block"
+Failure = Literal["background_level_no_free_block"]
+NO_FREE_BLOCK: Failure = "background_level_no_free_block"
 CONSTANTS = {"block_px": BLOCK_PX, "perinuclear_margin_px": PERINUCLEAR_MARGIN_PX, "margin_metric": "euclidean",
              "min_free_fraction": .5, "level_of_block": "median", "quantile_of_levels": DARK, "quantile_method": "linear"}
-# How many rows of blocks are read at once: a large field never has to be held as a whole.
-ROWS_AT_ONCE = 32
+# How many pixels are read at once: a large field never has to be held as a whole.
+PIXELS_AT_ONCE = 2 ** 22
 
 
 @dataclass(frozen=True)
@@ -41,7 +52,7 @@ class BackgroundLevel:
     blocks: int
     of: int
     uniform: int
-    reason: str | None = None
+    reason: Failure | None = None
 
 
 def _levels(image: np.ndarray, free: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -64,30 +75,30 @@ def _levels(image: np.ndarray, free: np.ndarray) -> tuple[np.ndarray, np.ndarray
     return middle, ordered[:, 0] == ordered[at, count - 1]
 
 
-def background_level(image: np.ndarray, near: np.ndarray) -> BackgroundLevel:
-    """The background of one colour of a field, or the reason why there is none.
+def background_levels(channels: Mapping[str, np.ndarray], regions: Regions) -> dict[str, BackgroundLevel]:
+    """The background of every colour of a field, or the reason why there is none.
 
-    ``image``: whole numbers or fractions, a single plane or the planes of a stack added up. ``near``: every pixel of a nucleus
-    and within the margin of one (``background_candidate.perinuclear``), the same for all colours. Nothing is modified."""
-    if not isinstance(image, np.ndarray) or image.ndim != 2 or image.dtype.kind not in "uif":
-        raise ValueError("region_source_shape_or_dtype_invalid")
-    if not isinstance(near, np.ndarray) or near.shape != image.shape or near.dtype != np.bool_:
+    ``channels``: whole numbers or fractions, single planes or the planes of a stack added up. ``regions``: a label array, or
+    what gives its rows; every nonzero pixel belongs to a region or a nucleus. Nothing is modified."""
+    if not isinstance(regions, (np.ndarray, Occupied)) or any(image.shape != regions.shape for image in channels.values()):
         raise ValueError("region_background_exclusion_invalid")
-    levels, single = [np.zeros(0)], [np.zeros(0, dtype=bool)]
-    band = ROWS_AT_ONCE * BLOCK_PX
-    for top in range(0, image.shape[0] - BLOCK_PX + 1, band):
-        part = np.asarray(image[top:top + band])
-        free = ~near[top:top + band]
-        if part.dtype.kind == "f":
-            free = free & np.isfinite(part)
-        own, one = _levels(part, free)
-        levels.append(own)
-        single.append(one)
-    found, uniform = np.concatenate(levels), np.concatenate(single)
-    of = (image.shape[0] // BLOCK_PX) * (image.shape[1] // BLOCK_PX)
-    aside = int(uniform.sum()) if not uniform.all() else 0
-    if aside:
-        found = found[~uniform]
-    if not found.size:
-        return BackgroundLevel(None, 0, of, 0, NO_FREE_BLOCK)
-    return BackgroundLevel(float(np.quantile(found, DARK)), int(found.size), of, aside)
+    if not all(is_plane(image) for image in channels.values()):
+        raise ValueError("region_source_shape_or_dtype_invalid")
+    parts: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {cid: [] for cid in channels}
+    for rows in band_rows(regions.shape, PIXELS_AT_ONCE, BLOCK_PX):
+        free = ~perinuclear_rows(regions, rows)
+        for cid, image in channels.items():
+            pixels = np.asarray(image[rows])
+            parts[cid].append(_levels(pixels, free & np.isfinite(pixels) if pixels.dtype.kind == "f" else free))
+            let_go(image)
+        let_go(*regions.labels if isinstance(regions, Occupied) else (regions,))
+    of = (regions.shape[0] // BLOCK_PX) * (regions.shape[1] // BLOCK_PX)
+
+    def level(found: np.ndarray, uniform: np.ndarray) -> BackgroundLevel:
+        aside = int(uniform.sum()) if not uniform.all() else 0
+        if aside:
+            found = found[~uniform]
+        if not found.size:
+            return BackgroundLevel(None, 0, of, 0, NO_FREE_BLOCK)
+        return BackgroundLevel(float(np.quantile(found, DARK)), int(found.size), of, aside)
+    return {cid: level(*(np.concatenate(part) for part in zip(*bands, strict=True))) for cid, bands in parts.items()}

@@ -74,8 +74,9 @@ export interface MeasuredChannelProvenance {
 /** Raw values (3.0.0) or raw values plus an automatic, unconfirmed background candidate (4.0.0). */
 /** Mask corrections the workspace offers; delete goes through the exclusion/delete path. */
 export type MaskOperation = "add" | "replace" | "split" | "merge";
-export type MeasurementPolicy = {version: "1.1.0"; mode: "raw_intensity"} | {version: "1.2.0"; mode: "automatic_background"};
-export const rawMeasurement: MeasurementPolicy = {version: "1.1.0", mode: "raw_intensity"};
+export type MeasurementPolicy = {version: "1.1.0" | "1.3.0"; mode: "raw_intensity"} | {version: "1.2.0"; mode: "automatic_background"};
+/** Raw values with the level of the background beside them. The API measures an analysis that already holds raw values in the version of these. */
+export const rawMeasurement: MeasurementPolicy = {version: "1.3.0", mode: "raw_intensity"};
 export const automaticBackground: MeasurementPolicy = {version: "1.2.0", mode: "automatic_background"};
 /** The name the workspace list shows for a registered field: the last segment of its grouping key or file name.
  * It is saved only as a label (1–120 characters, no control characters); nothing is inferred from it. */
@@ -84,7 +85,7 @@ export function displayNameOf(key: string): {display_name?: string} {
   const control = [...name].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
   return name && name.length <= 120 && !control ? {display_name: name} : {};
 }
-const measurementOf = (result: SavedResult) => result.measurement !== undefined ? result.measurement : result.protocol === "1.0.0" ? null : result.protocol === "2.0.0" ? {version:"1.0.0",mode:"area_only"} : result.protocol === "4.0.0" ? automaticBackground : rawMeasurement;
+const measurementOf = (result: SavedResult) => result.measurement !== undefined ? result.measurement : result.protocol === "1.0.0" ? null : result.protocol === "2.0.0" ? {version:"1.0.0",mode:"area_only"} : result.protocol === "4.0.0" ? automaticBackground : {version:"1.1.0",mode:"raw_intensity"};
 interface Report {
   revision_id: string; protocol_version?: string; field_tables: Record<string, {rows: MeasurementRow[]; channel_provenance?: MeasuredChannelProvenance[]}>;
   field_failures: Array<{field_id: string; reason: string}>;

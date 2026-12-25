@@ -1,6 +1,6 @@
 # Saved-field cohorts
 
-`POST /v1/workspaces/{wid}/region-cohorts` assembles separately saved field analyses into one immutable source revision for the existing statistics API. It is restricted to generic 2D region recipes with raw-intensity policy 1.1.0; it does not change measurement equations.
+`POST /v1/workspaces/{wid}/region-cohorts` assembles separately saved field analyses into one immutable source revision for the existing statistics API. It is restricted to generic 2D region recipes with raw-intensity policy 1.1.0 or 1.3.0; it does not change measurement equations.
 
 The request contains `sources: [{field_id, revision_id}]`, an explicit `metadata` map keyed by every field ID, and `expected_active_revision_id`. Metadata uses `RegionFieldMetadata`; unknown independent units, pairs, dates, and samples remain null. Every registered workspace field must be represented. Failed or unmeasured sources cannot disappear from the comparison by omission.
 

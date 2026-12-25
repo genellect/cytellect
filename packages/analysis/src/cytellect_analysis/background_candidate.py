@@ -230,6 +230,12 @@ class Occupied:
         return found
 
 
+def perinuclear_rows(regions: Regions, rows: slice) -> np.ndarray:
+    """``perinuclear`` for some rows of a field."""
+    around = slice(max(0, rows.start - PERINUCLEAR_MARGIN_PX), rows.stop + PERINUCLEAR_MARGIN_PX)
+    return perinuclear(regions[around])[rows.start - around.start:][:rows.stop - rows.start]
+
+
 def occupied_sha256(regions: Regions) -> str:
     """The SHA-256 of the mask of every pixel that belongs to a region, as a whole mask is hashed."""
     digest = _array_digest(regions.shape, "|u1")
@@ -258,8 +264,7 @@ class _Search:
         if len(self.bands) == 1:
             self.near = (perinuclear if self.quick else _perinuclear_by_distance)(self.regions[rows])
             return self.near
-        around = slice(max(0, rows.start - PERINUCLEAR_MARGIN_PX), rows.stop + PERINUCLEAR_MARGIN_PX)
-        return perinuclear(self.regions[around])[rows.start - around.start:][:rows.stop - rows.start]
+        return perinuclear_rows(self.regions, rows)
 
     def excluded(self, rows: slice) -> np.ndarray:
         if self._left_out is not None and self._left_out[0] == rows:

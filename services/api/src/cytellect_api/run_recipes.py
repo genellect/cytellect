@@ -7,6 +7,7 @@ from cytellect_analysis.ncl_objects import NclObjectDetector
 from cytellect_analysis.nuclear_scale import PROTOCOLS as EARLIER_NUCLEAR_SCALES
 from cytellect_analysis.nucleolar_detector_v2 import MINIMUM_CONTRAST_SNR
 from cytellect_analysis.region_contracts import RegionAnalysisRequest
+from cytellect_analysis.region_policy import RAW_VERSION
 
 from .analysis_spec import AnalysisSpec
 
@@ -47,8 +48,10 @@ def _nucleolar_defaults(definition):
 
 
 def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
-                      channel_assignments: dict, nuclear_scale: str | None = None) -> RegionAnalysisRequest:
-    """Mirror runtimeRecipe; parents are persisted, owned revisions resolved by orchestration."""
+                      channel_assignments: dict, nuclear_scale: str | None = None,
+                      raw_version: str | None = None) -> RegionAnalysisRequest:
+    """Mirror runtimeRecipe; parents are persisted, owned revisions resolved by orchestration. ``raw_version``: how the
+    analysis has measured raw values so far (region_enqueue.raw_version_of); it goes before the one of ``spec``."""
     spec = AnalysisSpec.model_validate(spec).model_dump(mode="json")
     if target not in ("nuclei", "nucleoli", "nucleoplasm", "cell"):
         raise ValueError("analysis_run_target_invalid")
@@ -170,7 +173,9 @@ def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
                 raise ValueError("analysis_run_nucleolar_parent_required")
             recipe["nucleolar_revision_id"] = child["id"]
     measurement = spec["measurement"] or ({"version": "1.2.0", "mode": "automatic_background"}
-                  if settings["background"] == "automatic" else {"version": "1.1.0", "mode": "raw_intensity"})
+                  if settings["background"] == "automatic" else {"version": RAW_VERSION, "mode": "raw_intensity"})
+    if raw_version is not None and measurement["mode"] == "raw_intensity":
+        measurement = {**measurement, "version": raw_version}
     backgrounds = {}
     confirmed = []
     if settings["background"] == "confirmed_roi":

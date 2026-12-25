@@ -109,6 +109,14 @@ bundle `/3`, measurement Methods `1.3.0`. Corrected values are null with
 `background_not_established`. Existing corrected protocol 1 and area-only protocol
 2 retain their definitions.
 
+Policy `1.3.0/raw_intensity` (2026-12-25, Methods `1.5.0`) gives the same values and records beside them, for every channel,
+the [level of the background](#background-level-200-2026-12-25) or the reason why there is none. It is subtracted from no
+value of the table: whether a background is subtracted is decided for all images of a figure together
+([how brightness is decided](#how-brightness-is-decided-100-2026-12-25-no-comparison-uses-it-yet)). Every measured region and,
+for compartments and cells, every nucleus of the source revision is left out of the background. New analyses use 1.3.0. An
+analysis that holds raw values keeps their version for the images that are added to it (`region_enqueue.raw_version_of`), so
+that one figure never mixes them. Tables of 1.1.0 stay as they are and replay to the same bytes.
+
 For each original-coordinate label and channel, mean and median use all original
 pixels that hold a number; integrated intensity is their sum. Storage-limit and recorded
 acquisition-limit fractions remain distinct. Calibration is never inferred.
@@ -177,13 +185,14 @@ protocol 4.0.0 sources from their saved provenance, as listed in
 the automatic candidate median as the correction basis. None of these steps
 recalculates or alters the measured values.
 
-## Background level 2.0.0 (2026-12-25; no measurement uses it yet)
+## Background level 2.0.0 (2026-12-25)
 
-`cytellect-background-level` 2.0.0 (`background_level.py`) is the successor of the candidate above for new analyses. Saved
-analyses keep protocol 1.0.0 and their values. It is written for whole numbers and fractions, single planes and added
-stacks, and reads a large field in bands. Per field and colour, on original values:
+`cytellect-background-level` 2.0.0 (`background_level.py`) is what the
+[raw measurement](#automatic-workspace-raw-measurement-protocol-300) of new analyses records for every colour. The automatic
+background candidate above and its protocol 4.0.0 stay as they are. It is written for whole numbers and fractions, single
+planes and added stacks, and reads a large field in bands. Per field and colour, on original values:
 
-1. A pixel is free when it holds a number and lies more than 8 px (Euclidean) from every nucleus.
+1. A pixel is free when it holds a number and lies more than 8 px (Euclidean) from every measured region and every nucleus.
 2. Blocks of 16 × 16 px from the origin; what is left over at the far edges is not used. A block is looked at when at least
    half of its pixels are free, and its level is the median of these.
 3. The background is the 5% quantile (linear interpolation) of the levels.
@@ -842,7 +851,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots |
 | Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
-| [Background level](#background-level-200-2026-12-25-no-measurement-uses-it-yet) | `cytellect-background-level` 2.0.0 | Calculated by `background_level.py`; no measurement uses it yet | Measurement protocol 4.0.0 and its background 1.0.0 unchanged |
+| Raw measurement with the [background level](#background-level-200-2026-12-25) | Policy 1.3.0 (`raw_intensity`), protocol 3.0.0; `cytellect-background-level` 2.0.0 | New analyses: the values of policy 1.1.0 with the level of every colour beside them (`background_level.py`) | Policy 1.1.0 unchanged and still accepted; an analysis that began with it keeps it. Measurement protocol 4.0.0 and its background 1.0.0 unchanged |
 | [How brightness is decided](#how-brightness-is-decided-100-2026-12-25-no-comparison-uses-it-yet) | `brightness/1.0.0` | Decided by `brightness.py`; no comparison uses it yet | Comparison 3.0.0 unchanged |
 | [Positive nuclei](#positive-nuclei-100-2026-12-25-no-analysis-uses-it-yet) | `positive-nuclei/1.0.0` | Decided by `positive_nuclei.py`; a comparison 3.0.0 accepts it as a `positivity` (`gate_protocol`, `channel_id`, `shift`) and does not calculate it yet | GFP and channel gates unchanged; other requests refuse it (`positive_nuclei_comparison_3_required`) |
 | Region comparison 1.0.0, common statistics 2.0.0, statistics 1.2.3, figure policies | unchanged | Implemented | Replayed with their original definitions |

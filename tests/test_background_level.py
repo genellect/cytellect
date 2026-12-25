@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis import background_level as module
-from cytellect_analysis.background_candidate import automatic_background, perinuclear
-from cytellect_analysis.background_level import BLOCK_PX, DARK, NO_FREE_BLOCK, background_level
+from cytellect_analysis.background_candidate import Occupied, automatic_background
+from cytellect_analysis.background_level import BLOCK_PX, DARK, NO_FREE_BLOCK, background_levels
 from test_background_candidate import FIELDS
 
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
@@ -19,6 +19,10 @@ def fields():
         for name, files in FIELDS.items():
             for file in files:
                 yield file, tifffile.imread(PUBLIC / file), saved[f"{name}/nuclei"]
+
+
+def background_level(image, regions):
+    return background_levels({"colour": image}, regions)["colour"]
 
 
 def by_hand(image, labels):
@@ -44,7 +48,7 @@ def by_hand(image, labels):
 def test_the_level_is_the_definition_calculated_again():
     for file, image, labels in fields():
         piece = image[:320, :320], labels[:320, :320]
-        found = background_level(piece[0], perinuclear(piece[1]))
+        found = background_level(*piece)
         level, blocks = by_hand(*piece)
         assert found.level == pytest.approx(level, abs=1e-9), file
         assert (found.blocks, found.of, found.reason) == (blocks, 400, None)
@@ -54,11 +58,11 @@ def test_the_level_is_the_definition_calculated_again():
 def test_small_and_dense_pieces_have_a_level_where_the_earlier_protocol_finds_none():
     earlier = now = pieces = 0
     for _, image, labels in fields():
-        whole = background_level(image, perinuclear(labels)).level
+        whole = background_level(image, labels).level
         for top in range(0, image.shape[0] - 127, 128):
             for left in range(0, image.shape[1] - 127, 128):
                 piece, nuclei = image[top:top + 128, left:left + 128], labels[top:top + 128, left:left + 128]
-                found = background_level(piece, perinuclear(nuclei))
+                found = background_level(piece, nuclei)
                 pieces += 1
                 earlier += automatic_background(piece, nuclei)[0] is not None
                 now += found.level is not None
@@ -71,41 +75,39 @@ def test_small_and_dense_pieces_have_a_level_where_the_earlier_protocol_finds_no
 
 def test_brighter_exposures_and_another_offset_move_the_level_with_the_values():
     for _, image, labels in fields():
-        near = perinuclear(labels)
-        level = background_level(image, near).level
-        assert background_level(image.astype(np.float64) * 2.5 + 100, near).level == pytest.approx(level * 2.5 + 100)
-        assert background_level(image.astype(np.float32), near) == background_level(image, near)
+        level = background_level(image, labels).level
+        assert background_level(image.astype(np.float64) * 2.5 + 100, labels).level == pytest.approx(level * 2.5 + 100)
+        assert background_level(image.astype(np.float32), labels) == background_level(image, labels)
 
 
-def test_reading_in_bands_changes_nothing(monkeypatch):
+def test_neither_reading_in_bands_nor_the_colours_beside_it_change_a_level(monkeypatch):
     for _, image, labels in fields():
-        near = perinuclear(labels)
-        whole = background_level(image, near)
-        monkeypatch.setattr(module, "ROWS_AT_ONCE", 3)
-        assert background_level(image, near) == whole
+        whole = background_level(image, labels)
+        half = np.where(np.arange(labels.shape[1]) % 2, labels, 0)
+        monkeypatch.setattr(module, "PIXELS_AT_ONCE", 48 * image.shape[1])
+        assert background_levels({"a": image[::-1], "b": image}, Occupied((half, labels)))["b"] == whole
         monkeypatch.undo()
 
 
 def test_the_black_border_of_a_stitched_image_is_no_background():
     _, image, labels = next(fields())
-    level = background_level(image, perinuclear(labels))
+    level = background_level(image, labels)
     black, nothing = np.zeros((image.shape[0], 320), image.dtype), np.zeros((image.shape[0], 320), labels.dtype)
-    near = perinuclear(np.hstack([nothing, labels]))
-    bordered = background_level(np.hstack([black, image]), near)
+    bordered = background_level(np.hstack([black, image]), np.hstack([nothing, labels]))
     assert bordered.level == level.level and bordered.uniform == level.uniform + image.shape[0] // 16 * 20
     # Where every block holds one value, as in an export whose dark end was cut off, that value is the background.
-    assert background_level(black, np.zeros(black.shape, bool)).level == 0
+    assert background_level(black, nothing).level == 0
 
 
 def test_a_pixel_without_a_number_is_not_free_and_nothing_free_is_a_reason():
     _, image, labels = next(fields())
-    near, holed = perinuclear(labels), image.astype(np.float32)
+    holed = image.astype(np.float32)
     holed[::5, ::3] = np.nan
-    assert background_level(holed, near).level == pytest.approx(background_level(image, near).level, rel=.05)
+    assert background_level(holed, labels).level == pytest.approx(background_level(image, labels).level, rel=.05)
     for shape, covered in ((image.shape, np.ones(image.shape, bool)), ((15, 400), np.zeros((15, 400), bool))):
         found = background_level(np.resize(image, shape), covered)
         assert (found.level, found.blocks, found.reason) == (None, 0, NO_FREE_BLOCK)
     with pytest.raises(ValueError, match="region_background_exclusion_invalid"):
-        background_level(image, labels)
+        background_level(image, labels[1:])
     with pytest.raises(ValueError, match="region_source_shape_or_dtype_invalid"):
-        background_level(image[..., None], near)
+        background_level(image.astype(complex), labels)
