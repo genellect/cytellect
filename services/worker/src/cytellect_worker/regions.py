@@ -66,7 +66,10 @@ from cytellect_api.mask_dependencies import can_rebind_compartment
 from cytellect_api.storage import read_json, write_json
 
 from .provenance import software_identity
+from .report_files import checked_outlines, write_report, write_table
 
+# Rows of a table (regions x colours) beside which the JVM of the detections, two gigabytes, may stay in memory.
+ROWS_BESIDE_THE_ENGINE = 200_000
 REGION_FIELD_ERRORS = {
     "cellpose_adapter_missing", "cellpose_runtime_missing", "cellpose_model_missing",
     "cellpose_adapter_integrity_failed", "cellpose_model_integrity_failed", "cellpose_input_invalid",
@@ -150,11 +153,6 @@ def _has_large_field(config: dict) -> bool:
     return any(in_bands(snapshot["image_info"]["shape"]) for snapshot in config["field_snapshot"].values())
 
 
-def _without_rows(report: dict) -> dict:
-    """A report that was checked, for its outlines only: which fields have a table, without what the tables hold."""
-    return {**report, "field_tables": dict.fromkeys(report["field_tables"])}
-
-
 def _initial_labels(original_file: Callable[[str], Path], image_info: RegionImageInfo, source: str) -> np.ndarray:
     if source == "manual":
         if image_info.labels_array is not None:
@@ -180,8 +178,7 @@ def _compartment_nuclei(store, recipe, workspace_id, fid, image_info, folder: Pa
     if (original is None or image_content(RegionImageInfo.model_validate(original["image_info"]).model_dump(mode="json"))
             != image_content(image_info.model_dump(mode="json"))):
         raise ValueError("compartment_source_image_mismatch")
-    report = read_json(store.files.get(source["result_dir"], "measurements.json"))
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), source["config"])
+    report = checked_outlines(store.files.get(source["result_dir"], "measurements.json"), source["config"])
     mask = report.get("field_masks", {}).get(fid)
     if (not mask or fid not in report.get("field_tables", {}) or mask["source"] != "stardist_nuclear"
             or mask["shape"] != image_info.shape):
@@ -238,8 +235,7 @@ def _adopted_nucleoli(store, recipe, workspace_id, fid, image_info, folder: Path
             or source_recipe.get("nuclear_channel_id") != recipe.nuclear_channel_id
             or source_recipe.get("defining_channel_id") != recipe.defining_channel_id):
         raise ValueError("compartment_nucleolar_source_invalid")
-    report = read_json(store.files.get(source["result_dir"], "measurements.json"))
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), source["config"])
+    report = checked_outlines(store.files.get(source["result_dir"], "measurements.json"), source["config"])
     mask = report.get("field_masks", {}).get(fid)
     if not mask or mask["shape"] != image_info.shape:
         raise ValueError("compartment_nucleolar_source_invalid")
@@ -322,9 +318,7 @@ def run_region_analysis(store, settings, job, output):
         )
         validate_region_reuse(parent, config, request.recipe.model_dump(mode="json"),
                               verified_dependency_rebind=dependency_rebind)
-        previous_report = read_json(store.files.get(parent["result_dir"], "measurements.json"))
-        validate_region_report_policy(region_report_from_json(json.dumps(previous_report)), parent["config"])
-        previous_report = _without_rows(previous_report)
+        previous_report = checked_outlines(store.files.get(parent["result_dir"], "measurements.json"), parent["config"])
         previous_provenance = read_json(store.files.get(parent["result_dir"], "provenance.json"))
     elif edit:
         raise ValueError("region_edit_requires_parent")
@@ -335,6 +329,7 @@ def run_region_analysis(store, settings, job, output):
         raise ValueError("cohort_source_invalid")
     output.mkdir(parents=True, exist_ok=False)
     field_tables, field_masks, provenance_fields = {}, {}, {}
+    table_files: dict[str, Path] = {}  # with all their rows; field_tables has those of one region of each
     outcomes: dict[str, str] = {}
     failures, excluded_failures = [], []
     detector_executed = False
@@ -358,10 +353,8 @@ def run_region_analysis(store, settings, job, output):
                 if (sha256(saved("measurements.json")) != pin["report_sha256"]
                         or sha256(saved("provenance.json")) != pin["provenance_sha256"]):
                     raise ValueError("cohort_source_changed")
-                previous_report = read_json(saved("measurements.json"))
+                previous_report = checked_outlines(saved("measurements.json"), parent["config"])
                 previous_provenance = read_json(saved("provenance.json"))
-                validate_region_report_policy(region_report_from_json(json.dumps(previous_report)), parent["config"])
-                previous_report = _without_rows(previous_report)
                 original = parent["config"].get("field_snapshot", {}).get(fid)
                 supplied = config["field_snapshot"][fid]
                 # A cohort supplies the experimental metadata and the field's current pixel size and acquisition record.
@@ -633,6 +626,8 @@ def run_region_analysis(store, settings, job, output):
                 recipe=request.recipe, image_info=image_info,
                 measurement=request.measurement,
             )
+            if int(labels.max()) * len(channels) > ROWS_BESIDE_THE_ENGINE:
+                stop_kept_engine()
             automatic = request.measurement is not None and request.measurement.mode == "automatic_background"
             intensities = request.measurement is None or request.measurement.mode != "area_only"
             table = measure_regions_versioned(channels, labels, background_masks, specification,
@@ -654,9 +649,10 @@ def run_region_analysis(store, settings, job, output):
             if summary_inputs is not None:
                 write_json(destination / "compartment-summary.json",
                            _compartment_summary_report(summary_inputs, labels, channels, table))
-            field_tables[fid] = table.model_dump(mode="json")
+            table_files[fid] = output.parent / "scratch" / f"{fid}.table.json"
+            field_tables[fid] = write_table(table_files[fid], table)
             outcomes[fid] = table.status
-            del table  # the same rows once more
+            del table
         except Exception as exc:
             error = str(exc) if str(exc) in REGION_FIELD_ERRORS else "region_field_analysis_failed"
             if detection_started:
@@ -685,10 +681,16 @@ def run_region_analysis(store, settings, job, output):
         "exclusions": [item.model_dump(mode="json") for item in request.exclusions],
         **policy,
     }
-    # Refuse mixed or unknown table protocols before publishing a result. JSON
-    # validation preserves the strict tuple-bearing scientific models.
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
-    write_json(output / "measurements.json", report)
+    try:
+        # Refuse mixed or unknown table protocols before publishing a result. JSON
+        # validation preserves the strict tuple-bearing scientific models. Every row was checked when its table was made.
+        validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
+        write_report(output / "measurements.json", report, table_files)
+    finally:
+        for file in table_files.values():
+            file.unlink(missing_ok=True)
+        with suppress(OSError):
+            (output.parent / "scratch").rmdir()
     write_json(output / "provenance.json", {
         "analysis_kind": "region-2d", "revision_id": revision["id"], "fields": provenance_fields,
         "software": software_identity(), "recipe": request.recipe.model_dump(mode="json"),
