@@ -1,4 +1,5 @@
 import {aiReadFixture} from "./ai-read-fixture";
+import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {readFileSync} from "node:fs";
 import path from "node:path";
@@ -29,7 +30,7 @@ async function comparedWorkspace(context:BrowserContext,page:Page,extra:Record<s
   let request:Record<string,unknown>={};
   const figure=(plot:Plot)=>({source_files:["figure.svg"],forms:[{id:"points",kind:"superplot",observations:"points"},{id:"bar",kind:"unit-mean-bar"}],compositions:["quantification","images-quantification"],presentation:plot.presentation,style:{width_mm:89}});
   await context.route("**/v1/**",async route=>{
-    if(await aiReadFixture(route))return;
+    if(await aiReadFixture(route)||await noImports(route))return;
     const req=route.request(),url=new URL(req.url()),target=url.pathname,method=req.method();
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,PATCH,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});

@@ -4,7 +4,7 @@ import {planeChoice,readingOptions,timeChoice,type ReadingChoice} from "@/lib/fl
 import type {ReviewField} from "@/lib/workspace/review-preview";
 import styles from "./connected-workspace.module.css";
 
-/** How the image on screen was read from its files (docs/drafts/open-any-image/plan.md §2.3), below the image, and how it is
+/** How the image on screen was read from its files (docs/drafts/open-any-image/plan.md, section 2.3), below the image, and how it is
  * read instead: all images of its form follow. */
 export function ImageReading({read,disabled,onRead}:{read:NonNullable<ReviewField["read"]>;disabled:boolean;onRead:(choice:ReadingChoice)=>void}){
   const [open,setOpen]=useState(false),opener=useRef<HTMLButtonElement>(null);

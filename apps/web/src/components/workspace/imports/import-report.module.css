@@ -10,5 +10,6 @@
 .stopped{background:#f3f6fb;border:1px solid #d5deea;border-radius:8px;padding:10px 12px;color:#1c2330}
 .report.report button{font:inherit;background:#fff;color:#1c2330;border:1px solid #cfd6df;border-radius:8px;padding:0 12px;min-height:32px;cursor:pointer}
 .report.report button:hover{background:#f3f6fb;border-color:#aeb9c8}
+.report .forget{align-self:flex-start}
 .report :focus-visible{outline:2px solid #1f5fd0;outline-offset:2px}
 @media (max-width:640px){.report.report button{min-height:44px}}

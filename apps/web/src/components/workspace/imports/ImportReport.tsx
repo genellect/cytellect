@@ -13,7 +13,7 @@ interface Props {
   onResume: (id: string) => void;
   /** The pictures of an import that are used although they were set aside: all of them. */
   onUse: (id: string, pictures: string[]) => void;
-  /** Gives up an import whose files did not all arrive. */
+  /** Gives up an import that gave no image, with its files: one that did not arrive whole, or one that was chosen by mistake. */
   onForget?: (id: string) => void;
   /** What an earlier version could not read, and the way to forget it. */
   unread?: readonly UnreadImage[];
@@ -59,6 +59,8 @@ export function ImportReport({state, onComplete, onResume, onUse, onForget, unre
   const {views, unreadable, error, under} = state;
   if (!reported(state, unread)) return null;
   const halted = haltedOf(state), stopped = under ? [] : views.filter(({problem}) => problem);
+  // One that gave some images keeps its files with them.
+  const empty = under ? [] : views.filter(view => !view.fields.length && !halted.includes(view) && view.without_picture.length + view.aside.length > 0);
   const told = toldOf(views), count = told.reduce((sum, {row}) => sum + row.files.length, 0) + unreadable.length;
   const aside = views.flatMap(view => groupsOf(view).map(group => ({view, ...group}))), set = aside.reduce((sum, {pictures}) => sum + pictures.length, 0);
   return <section className={styles.report} aria-label="取り込んだファイル">
@@ -82,6 +84,7 @@ export function ImportReport({state, onComplete, onResume, onUse, onForget, unre
     {unread.length > 0 && <details open={open}><summary>前の版で読めなかった画像 {unread.length} 枚</summary><ul>
       <li><p>もう一度選ぶと、いまの版で読めることがある。</p><small>{names(unread.map(({names: own}) => own.length ? own.join("、") : "名前の記録なし"))}</small>
         <span><button type="button" onClick={onForgetUnread}>記録を消す</button></span></li></ul></details>}
+    {onForget && empty.length > 0 && <button type="button" className={styles.forget} onClick={() => {for (const {id} of empty) onForget(id);}}>画像が出なかった取り込みを消す</button>}
   </section>;
 }
 

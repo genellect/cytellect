@@ -1,4 +1,5 @@
 import {aiReadFixture} from "./ai-read-fixture";
+import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 
@@ -28,7 +29,7 @@ async function workspace(context:BrowserContext,page:Page,{declaredAt,calculated
     ...(job==="figure-1"?{source_job_id:"stats-1"}:{}),spec:{mode:"descriptive",selection:{source:"region",region_set_id:"nuclei",channel_id:null,metric:"area_px"},plot:{}},
     source_fields:[{field_id:"f1",region_set:{region_set_id:"nuclei"}}],warnings:[],plot_data:[],field_summary:[],figure:{source_files:["figure.svg"]}});
   await context.route("**/v1/**",async route=>{
-    if(await aiReadFixture(route))return;
+    if(await aiReadFixture(route)||await noImports(route))return;
     const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});

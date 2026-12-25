@@ -311,6 +311,10 @@ export const messages:Record<string,string> = {
  // What stops the sending of files; why a file gave no image comes from the service, in words (import_words.py).
  disk_full:"保存する場所の空きが足りません。空きを作ると、続けられます。",
  import_failed:"ファイルの取り込みが途中で止まりました。",
+ // Another tab changed what this one still shows.
+ field_not_found:"この画像は、別の画面で変わりました。ページを開き直してください。",
+ import_not_found:"この取り込みは、別の画面で消されました。ページを開き直してください。",
+ import_aside_not_found:"使わなかった画像が、別の画面で変わりました。ページを開き直してください。",
  batch_must_include_reused_fields:"修正済みの視野を含めて全視野解析を実行してください。",
  stale_region_mask:"領域の版が更新されています。最新の領域を確認してから修正してください。",
  batch_reuse_requires_unchanged_recipe:"代表視野の条件が変更されています。変更を反映した解析版を確認してから一括解析してください。",

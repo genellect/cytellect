@@ -127,6 +127,13 @@ export function importService(find: (path: string, content: string) => Found = (
   }
   return service;
 }
+/** The answer of a simulated workspace whose images all came before: it has no import. True when it was asked for them. */
+export async function noImports(route: Route): Promise<boolean> {
+  const request = route.request();
+  if (request.method() !== "GET" || !/^\/v1\/workspaces\/[^/]+\/imports$/.test(new URL(request.url()).pathname)) return false;
+  await route.fulfill({status: 200, headers: {"Access-Control-Allow-Origin": request.headers().origin ?? "*", "Access-Control-Allow-Credentials": "true"}, contentType: "application/json", body: "[]"});
+  return true;
+}
 /** A file to choose. Its bytes are a text: the service of the test reads what the test says. */
 export const chosenFile = (name: string, content = "image") => ({name, mimeType: "application/octet-stream", buffer: Buffer.from(content)});
 

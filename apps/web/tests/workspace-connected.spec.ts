@@ -133,6 +133,15 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   await expect(page.getByRole("button", {name:"描画を保存",exact:true})).toBeEnabled();
   await page.getByRole("button", {name:"描画の取り消し",exact:true}).click();
   await page.getByRole("combobox", {name:"背景補正",exact:true}).selectOption("raw");
+  // A changed setting is tried on the image by itself, but not while nobody has named its nuclear stain. Whoever asks for a
+  // measurement then is told what is missing, and naming it answers that. A quick hand names it at once.
+  const missing = page.getByText("核の検出には、核染色の指定が必要です。");
+  if (viewport.height !== 554) {
+    await page.waitForTimeout(900);
+    await expect(missing).toHaveCount(0);
+    await page.getByRole("button", {name: "測定", exact: true}).click();
+    await expect(missing).toBeVisible();
+  }
   // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
   await page.locator("summary[aria-label='画像の設定']").click();
   await page.getByRole("button", {name: "染色対応", exact: true}).click();
@@ -142,6 +151,7 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   await page.getByLabel("c2の役割").selectOption("measure");
   await page.getByRole("button", {name: "保存", exact: true}).click();
   await expect(page.getByText("核 · 検出候補", {exact: true})).toBeVisible();
+  await expect(missing).toHaveCount(0);
   expect(selection.entries[0]?.revision_id ?? null).toBeNull();
   expect(runCount).toBe(1);
   await expect(page.getByRole("button", {name: "DAPI · c1", exact: true})).toBeVisible();

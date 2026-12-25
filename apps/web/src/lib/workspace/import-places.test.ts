@@ -7,7 +7,7 @@ import type {ImportView} from "./imports";
 const view = (id: string, fields: Array<[string, string[]?]>) => ({id, fields: fields.map(([field_id, replaces = []]) => ({field_id, name: field_id, path: `${field_id}.czi`, form: "f", replaces}))}) as unknown as ImportView;
 const design = addRun(emptyDesign("pair"), {label: "Rep1", performed_on: null}), target = {group_id: design.groups[1].id, run_id: design.runs![0].id, sample: null};
 const places: Places = {i1: {target, placed: []}}, all = new Set(["a", "b", "c"]);
-beforeEach(() => localStorage.clear());
+beforeEach(() => sessionStorage.clear());
 
 describe("images that were added to a cell of the experiment", () => {
   it("go there as they come, those of another import do not", () => {
@@ -24,8 +24,9 @@ describe("images that were added to a cell of the experiment", () => {
     expect(toPlace(places, [view("i1", [["a"]])], null, all)).toEqual([]);
     expect(toPlace(places, [view("i1", [["a"]])], emptyDesign("pair"), all)).toEqual([]);
   });
-  it("keep their cell when the page is closed; what cannot be read is none", () => {
-    savePlaces(places);expect(savedPlaces()).toEqual(places);
-    localStorage.setItem("cytellect.import-places", "{");expect(savedPlaces()).toEqual({});
+  it("keep their cell when the page is read again, in this tab alone; what cannot be read is none", () => {
+    savePlaces({});expect(sessionStorage).toHaveLength(0);
+    savePlaces(places);expect(savedPlaces()).toEqual(places);expect(localStorage).toHaveLength(0);
+    sessionStorage.setItem("cytellect.import-places", "{");expect(savedPlaces()).toEqual({});
   });
 });

@@ -406,6 +406,20 @@ test("a request that waits for the images waits for those chosen after it too (#
 
 
 
+test("a request that waits for images stays unsent when the researcher stops them (#317)",async({page,context})=>{
+  const {service}=await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const proposals:string[]=[],cards=page.locator("[class*=fieldCard]");
+  page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);});
+  await page.goto("/workspace?id=w");await expect(cards).toHaveCount(2);
+  service.until=1;await page.getByTestId("file-input").setInputFiles([chosenFile("B01.czi"),chosenFile("B02.czi")]);await expect(cards).toHaveCount(3);
+  const box=page.getByLabel("AIへの指示",{exact:true});await box.fill("核小体の面積を比べたい");await box.press("Enter");
+  await expect(page.getByText("画像の追加が終わりしだい送ります")).toBeVisible();
+  await page.getByRole("button",{name:"取り込みを中止",exact:true}).click();
+  await expect(page.getByText("画像の追加が終わりしだい送ります")).toHaveCount(0);await page.waitForTimeout(800);
+  expect(proposals).toEqual([]);await expect(box).toHaveValue("核小体の面積を比べたい");await expect(cards).toHaveCount(3);
+  // Sent again it goes, over the images that are there.
+  await box.press("Enter");await expect.poll(()=>proposals).toEqual(["核小体の面積を比べたい"]);
+});
 test("while the added images are being detected, the confirmation before the first request can be cancelled or sent (#347)",async({page,context})=>{
   await imageWorkspace(context,page);
   const proposals:string[]=[];

@@ -407,6 +407,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   }
   function setSetting<K extends keyof RuntimeSettings>(key:K,value:RuntimeSettings[K]){r.setSettings(previous=>({...previous,[key]:value}));queuePreview();}
   const previewNow=useEffectEvent(async(request:{field:string;target:ReviewTarget})=>{
+    // Without its nuclear stain there is nothing to try yet; naming it detects the nuclei with the setting as it is then. The
+    // attempt would only fail, and refuse the stain that is saved at that moment.
+    if(request.target!=="cell"&&!r.canDetectNuclei(request.field)){setPreviewRequest(null);r.clearPreparing([request.field]);return;}
     const definition=r.settings.nucleolarDefinition;
     if(request.target==="cell"&&r.settings.cellDefinition?.source==="cellpose"&&!r.settings.cellDefinition.channel){r.clearPreparing([request.field]);return;}
     if((request.target==="nucleoli"||request.target==="nucleoplasm")&&definition.source!=="dapi_poor"&&!definition.marker){r.clearPreparing([request.field]);return;}
@@ -823,6 +826,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
    * a result is previewed alone, as after any changed setting. */
   async function saveStains(assignments:ChannelAssignment[],of=field?.id){
     if(!of)return;const again=undetected();
+    // An error on the screen, such as 「核染色の指定が必要です」, is answered by what is saved now, and holds the detection back no more.
+    setLocalError("");
     // Saving ends a running detection early; the queue starts the next one only after the stains are saved.
     setSavingStains(true);
     try{await r.saveAssignments(assignments,of);}catch(error){queueDetection(again);throw error;}finally{setSavingStains(false);}
@@ -850,10 +855,11 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // The groups and stains the opening proposes are saved before the message goes, which reads them.
   const settleHeld=useEffectEvent(()=>{if(!held)return;const same=held.text===instruction;
     if(!held.wait){if(!same||canSend&&!adding)setHeld(null);return;}
-    const next=heldSend({same,failed:!!r.error||!!localError,available:aiAccess.available,adding,opening:isOpening(),free:canSend&&(!r.getSnapshot().busy||r.detecting)});
+    // An adding that broke off left images out: a request over fewer of them is the researcher's to send, by sending again.
+    const next=heldSend({same,failed:!!r.error||!!localError||!!imports.error,available:aiAccess.available,adding,opening:isOpening(),free:canSend&&(!r.getSnapshot().busy||r.detecting)});
     if(next==="keep")return;
     setHeld(next==="explain"?{text:held.text,...blockedSend({opening:false,editing,answering:!!sending})}:null);if(next==="send")void send();});
-  useEffect(()=>{settleHeld();},[held,instruction,canSend,adding,setupWaits,researcherBusy,r.operation,r.busy,r.error,localError,aiAccess.available]);
+  useEffect(()=>{settleHeld();},[held,instruction,canSend,adding,setupWaits,researcherBusy,r.operation,r.busy,r.error,localError,imports.error,aiAccess.available]);
   useEffect(()=>{
     if(demo||!detectable.length||r.busy||r.loading||savingStains||setupWaits||researcherBusy||!data?.workspaceId)return;
     const ids=detectable;setDetectQueue(previous=>previous.filter(id=>!ids.includes(id)));
@@ -884,8 +890,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     onDrop:(event:DragEvent)=>{if(!event.dataTransfer.types.includes("Files"))return;event.preventDefault();if(demo)showcase.requestUpload("image");else if(!intakeDisabled)add(droppedFiles(event.dataTransfer));}};
   const report=intakeCount>0?<ImportReport state={imports} open unread={r.unread} onForgetUnread={()=>void act(()=>r.forgetUnread())} onForget={id=>void act(()=>imports.forget(id))}
     onComplete={(id,chosen)=>void imports.complete(id,chosen)} onResume={id=>void imports.resume(id)} onUse={(id,pictures)=>void act(()=>imports.use(id,pictures))}/>:null;
-  // Stopped by the researcher: what did not come needs no explanation.
-  function stopImports(){chosenLast.current=null;void act(imports.cancel);}
+  // Stopped by the researcher: what did not come needs no explanation, and a request that waited for it stays unsent.
+  function stopImports(){chosenLast.current=null;setHeld(null);void act(imports.cancel);}
   // The AI, and what came of the chosen files, lie beside every view; the settings belong to the image.
   const filesBeside=files&&intakeCount>0&&!starting,beside=ai||filesBeside;
   return <main className={styles.workspace} data-mode={mode} data-panel={beside||(mode==="image"&&!!field&&panel)} data-ai={beside} {...dropFiles}>

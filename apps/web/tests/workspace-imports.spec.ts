@@ -60,6 +60,22 @@ test("files that gave no image are explained at once, and go on with what they l
   expect(state.service.imports()).toHaveLength(1);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+test("a choice that gave no image at all is taken back in one step, one that gave some is not",async({page,context})=>{
+  const note:Found={without:{why:"not_an_image",reason:"画像ではないファイル",next:null,needs:[]}};
+  const state=await importWorkspace(page,context,{find:path=>path.endsWith(".txt")?note:path==="broken.czi"?damaged:{}});
+  await open(page,"/workspace");
+  await page.getByTestId("file-input").setInputFiles(["a.txt","b.txt"].map(name=>chosenFile(name)));
+  const start=page.getByRole("region",{name:"画像を追加",exact:true}),back=page.getByRole("button",{name:"画像が出なかった取り込みを消す",exact:true});
+  await expect(start.getByRole("listitem").filter({hasText:"a.txt、b.txt"})).toContainText("画像ではないファイル");
+  await back.click();
+  await expect(start.getByRole("list",{name:"選ぶ画像の見本"})).toBeVisible();expect(state.service.imports()).toEqual([]);
+  // The broken file came with an image: its import stays, and so does the reason.
+  await page.getByTestId("file-input").setInputFiles(["A01.czi","broken.czi"].map(name=>chosenFile(name)));
+  await expect(cards(page)).toHaveCount(1);await page.getByRole("button",{name:"取込 1件",exact:true}).click();
+  await expect(files(page).getByRole("listitem").filter({hasText:"broken.czi"})).toBeVisible();await expect(back).toHaveCount(0);
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 test("a disk without room stops the sending, which goes on where it stopped",async({page,context})=>{
   const state=await importWorkspace(page,context);let full=true;
   state.service.instead=async(route,method,path)=>{if(!full||method!=="PUT"||!path.endsWith("/files/1"))return false;
@@ -73,7 +89,7 @@ test("a disk without room stops the sending, which goes on where it stopped",asy
   expect(state.service.imports()).toHaveLength(1);expect(state.pageErrors).toEqual([]);
 });
 
-test("images added to a cell of the experiment stand there as they come, also when the page was closed meanwhile, and stay out once taken out",async({page,context})=>{
+test("images added to a cell of the experiment stand there as they come, also when the page is read again meanwhile, and stay out once taken out",async({page,context})=>{
   const state=await importWorkspace(page,context);state.service.until=1;
   await open(page,"/workspace");
   const views=page.getByRole("navigation",{name:"作業の切替"});

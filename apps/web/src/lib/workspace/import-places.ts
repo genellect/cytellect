@@ -1,7 +1,6 @@
 /**
- * The cell of the experiment (a group and a run) that images were added to. They come one by one and may still come after the
- * page was closed, so the cell of their import is kept in this browser. An image is put there once: one that the researcher
- * takes out stays out.
+ * The cell of the experiment (a group and a run) that images were added to. They come one by one, also after the page was read
+ * again, so this tab keeps the cell of their import. An image is put there once: one that the researcher takes out stays out.
  */
 import type {IntakeTarget} from "./api-adapter";
 import type {ExperimentDesign} from "./experiment-design";
@@ -13,10 +12,11 @@ export interface ToPlace {id: string; target: IntakeTarget; fields: string[]}
 
 const KEY = "cytellect.import-places", MOST = 50;
 export function savedPlaces(): Places {
-  try {return JSON.parse(localStorage.getItem(KEY) ?? "{}") as Places;} catch {return {};}
+  try {return JSON.parse(sessionStorage.getItem(KEY) ?? "{}") as Places;} catch {return {};}
 }
 export function savePlaces(places: Places): void {
-  try {localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(Object.entries(places).slice(-MOST))));} catch {/* The images are placed by hand. */}
+  const kept = Object.entries(places).slice(-MOST);
+  try {if (kept.length) sessionStorage.setItem(KEY, JSON.stringify(Object.fromEntries(kept)));} catch {/* The images are placed by hand. */}
 }
 /** The images that came for a cell and are not in the experiment yet. `shown`: the images of the workspace. */
 export function toPlace(places: Places, views: readonly ImportView[], design: ExperimentDesign | null, shown: ReadonlySet<string>): ToPlace[] {

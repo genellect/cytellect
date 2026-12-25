@@ -6,7 +6,7 @@ interface Stored {path: string; bytes: number; modified?: number | null; got: nu
 /** The service as the screens meet it: it keeps the bytes, and one image comes of every file that is asked about. */
 function service() {
   const imports = new Map<string, {view: ImportView; files: Stored[]; ready: string[]}>(), asked: string[] = [], plans: unknown[] = [];
-  let lost = 0;
+  let lost = 0, silent = 0, held = 0;
   const view = (id: string): ImportView => ({id, client_import_id: id, created: 1, state: "receiving", job_id: null, piece_bytes: 4, progress: {files: 0, bytes: 0, read: 0, fields: 0, now: null}, fields: [], aside: [], without_picture: [], problem: null});
   const listed = (files: Stored[]) => files.map((file, number) => ({number, path: file.path, bytes: file.bytes, modified: file.modified, received: file.got.length}));
   const send = vi.fn(async (path: string, options: RequestInit = {}): Promise<unknown> => {
@@ -37,7 +37,9 @@ function service() {
       own.ready = own.files.filter(file => file.got.length === file.bytes && /\.(tif|czi)$/.test(file.path)).map(file => file.path);
       return own.view;
     }
-    if (method === "DELETE") {imports.delete(id);return {deleted: true};}
+    if (rest === "/arrangement") {own.view = {...own.view, state: "queued"};return own.view;}
+    if (method === "DELETE") {if (held > 0) {held--;throw new ApiError("import_is_being_read", 409);}imports.delete(id);return {deleted: true};}
+    if (silent > 0) {silent--;throw new ApiError(UNREACHABLE_CODE, 0);}
     // Each look finds one image more.
     const from = Number(/fields_from=(\d+)/.exec(rest)?.[1] ?? 0);
     if (own.view.state !== "receiving" && own.view.fields.length < own.ready.length) {
@@ -47,7 +49,7 @@ function service() {
     own.view = {...own.view, progress: {...own.view.progress, files: own.files.length, read: own.view.state === "done" ? own.files.length : own.view.fields.length, fields: own.view.fields.length}};
     return {...own.view, fields: own.view.fields.slice(from)};
   });
-  return {imports, asked, plans, send: send as unknown as <T>(path: string, options?: RequestInit) => Promise<T>, lose: (count: number) => {lost = count;}};
+  return {imports, asked, plans, send: send as unknown as <T>(path: string, options?: RequestInit) => Promise<T>, lose: (count: number) => {lost = count;}, silence: (count: number) => {silent = count;}, hold: (count: number) => {held = count;}};
 }
 const file = (name: string, content = "12345", modified = 1) => new File([content], name, {lastModified: modified});
 function set() {
@@ -126,6 +128,26 @@ describe("images on their way", () => {
     await later.open("w");
     expect(later.getSnapshot()).toMatchObject({under: null, arrived: ["i1:a.tif"], views: [{state: "done"}]});
   });
+  it("goes on with a reading once more that the connection ended, and says nothing of one that was stopped", async () => {
+    const own = set();
+    await own.imports.add([file("a.tif")]);
+    own.silence(100);await own.imports.use("i1", ["label"]);
+    expect(own.state()).toMatchObject({under: null, error: UNREACHABLE_CODE, views: [{state: "queued", fields: [{path: "a.tif"}]}]});
+    own.silence(0);await own.imports.resume("i1");
+    expect(own.state()).toMatchObject({under: null, error: "", arrived: ["i1:a.tif"], views: [{state: "done"}]});
+    let stopped: Promise<void> | null = null;
+    const watching = own.imports.subscribe(() => {if (own.state().under?.phase === "reading") stopped ??= own.imports.cancel();});
+    await own.imports.use("i1", []);await stopped;watching();
+    expect(stopped).not.toBeNull();expect(own.state()).toMatchObject({under: null, error: "", views: [{fields: [{path: "a.tif"}]}]});
+  });
+  it("keeps an import that begins while the earlier ones are listed", async () => {
+    const own = service(), options = {workspace: async () => "w", onFields: () => {}, wait: async () => {}};
+    await createImports({...options, send: own.send}).add([file("a.tif")]);
+    let answer = () => {};const listing = new Promise<void>(resolve => {answer = resolve;});
+    const later = createImports({...options, send: async <T,>(path: string, request?: RequestInit) => {const result = await own.send<T>(path, request);if (path.endsWith("/imports") && !request?.method) await listing;return result;}});
+    const opening = later.open("w");await later.add([file("b.tif")]);answer();await opening;
+    expect(later.getSnapshot().views).toMatchObject([{id: "i1", fields: [{path: "a.tif"}]}, {id: "i2", fields: [{path: "b.tif"}]}]);
+  });
   it("forgets an import that is stopped before it gave an image", async () => {
     const own = set();let release = () => {};
     const slow = file("a.tif");slow.slice = () => ({arrayBuffer: () => new Promise<ArrayBuffer>(resolve => {release = () => resolve(new ArrayBuffer(4));})}) as unknown as Blob;
@@ -134,5 +156,18 @@ describe("images on their way", () => {
     await own.imports.cancel();release();await adding;
     expect(own.state()).toMatchObject({under: null, views: [], error: ""});
     expect(own.imports && own.asked.at(-1)).toBe("DELETE /imports/i1");
+  });
+  it("forgets one that is stopped while it is read, once the reading has let go of it, and keeps one that gave an image", async () => {
+    const own = set();own.hold(2);
+    /** Stops as soon as this holds, once. */
+    const stopWhen = (now: () => boolean) => {let stopping: Promise<void> | null = null, done = false;
+      const leave = own.imports.subscribe(() => {if (!done && now()) {done = true;stopping = own.imports.cancel();}});
+      return async () => {expect(done).toBe(true);await stopping;leave();};};
+    let stopped = stopWhen(() => own.state().under?.phase === "reading");
+    await own.imports.add([file("notes.txt")]);await stopped();
+    expect(own.asked.filter(line => line.startsWith("DELETE"))).toHaveLength(3);expect(own.state()).toMatchObject({under: null, views: [], error: ""});
+    stopped = stopWhen(() => own.state().arrived.length > 0);
+    await own.imports.add([file("a.tif"), file("b.tif")]);await stopped();
+    expect(own.asked.filter(line => line.startsWith("DELETE"))).toHaveLength(3);expect(own.state().views).toMatchObject([{fields: [{path: "a.tif"}, {path: "b.tif"}]}]);
   });
 });

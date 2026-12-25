@@ -135,6 +135,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
   /** Looks at a reading until it ends, and tells about every new image. */
   async function follow(own: string, first: ImportView, signal: AbortSignal) {
     let view = first;
+    keep(view);
     for (let turn = 0; ; turn++) {
       step(view.id, {phase: "reading", done: view.progress.read, of: view.progress.files, now: view.progress.now ?? null});
       if (ended(view)) return;
@@ -148,16 +149,35 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       view = next;keep(view);
     }
   }
-  /** One import from its files to its images. Whatever ends it leaves what arrived, and it goes on from there. */
+  /** Does something with an import until it ends. Whatever stops it leaves what arrived, and it goes on from there; what the
+   * researcher stopped is no error. */
+  async function until(id: string, work: (signal: AbortSignal) => Promise<void>) {
+    const {signal} = stop;
+    try {await work(signal);}
+    catch (error) {if (!signal.aborted) publish({error: error instanceof ApiError ? error.code : "import_failed"});}
+    finally {step(id, null);}
+  }
+  /** One import from its files to its images. */
   async function run(own: string, view: ImportView, files: ReadonlyArray<{at: FileView; file: File}>) {
-    const {signal} = stop, {id} = view;
     keep(view);
-    try {
+    await until(view.id, async signal => {
       if (files.length) await sendAll(own, view, files, signal);
-      await follow(own, await surely(() => send<ImportView>(`${base(own, id)}/start`, {method: "POST", signal}), signal), signal);
-    } catch (error) {
-      if (!signal.aborted) publish({error: error instanceof ApiError ? error.code : "import_failed"});
-    } finally {step(id, null);}
+      await follow(own, await surely(() => send<ImportView>(`${base(own, view.id)}/start`, {method: "POST", signal}), signal), signal);
+    });
+  }
+  /** Imports that the service reads now, each until it ended. */
+  const readings = (own: string, views: readonly ImportView[]) => Promise.all(views.map(view => until(view.id, signal => follow(own, view, signal))));
+  /** Forgets an import that gave no image. One that was stopped is held for a moment by the reading that ends. */
+  async function drop(own: string, id: string) {
+    for (let turn = 1; ; turn++) {
+      try {await send(base(own, id), {method: "DELETE"});break;}
+      catch (error) {
+        if (error instanceof ApiError && error.status === 404) break;
+        if (!(error instanceof ApiError && error.code === "import_is_being_read") || turn === TRIES) throw error;
+        await wait(1000);
+      }
+    }
+    publish({views: state.views.filter(one => one.id !== id)});
   }
   const announce = (files: readonly File[]) => files.map((file): Announced => ({path: intakePath(file), bytes: file.size, modified: file.lastModified}));
 
@@ -177,8 +197,10 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       let views: ImportView[];
       try {views = await send<ImportView[]>(base(id), {signal});} catch {return;}
       if (signal.aborted) return;
-      publish({views});
-      await Promise.all(views.filter(view => view.state === "queued" || view.state === "reading").map(view => follow(id, view, signal).catch(() => {}).finally(() => step(view.id, null))));
+      // An import that began meanwhile is newer than this answer.
+      const begun = new Set(state.views.map(view => view.id)), earlier = views.filter(view => !begun.has(view.id));
+      publish({views: [...earlier, ...state.views]});
+      await readings(id, earlier.filter(view => view.state === "queued" || view.state === "reading"));
     },
     /** Sends the files and has their pictures taken out. Files that an import still waits for go on where they stopped.
      * ``named``: told the import that they are in, before the first image comes. */
@@ -230,15 +252,16 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     /** Reads fields in another way; their import is read again. */
     async read(change: components["schemas"]["ReadingChange"]) {
       if (!opened) return;
-      const own = opened, views = await send<ImportView[]>(`/v1/workspaces/${own}/reading`, {...json(change, "PUT"), signal: stop.signal});
-      await Promise.all(views.map(view => {keep(view);return follow(own, view, stop.signal).finally(() => step(view.id, null));}));
+      const own = opened;
+      publish({error: ""});
+      await readings(own, await send<ImportView[]>(`/v1/workspaces/${own}/reading`, {...json(change, "PUT"), signal: stop.signal}));
     },
     /** Another arrangement of the files of an import, and what comes of it. */
     async again(id: string, path: string, body: unknown) {
       if (!opened) return;
-      const own = opened, view = await send<ImportView>(`${base(own, id)}${path}`, {...json(body, "PUT"), signal: stop.signal});
-      keep(view);
-      await follow(own, view, stop.signal).finally(() => step(view.id, null));
+      const own = opened;
+      publish({error: ""});
+      await readings(own, [await send<ImportView>(`${base(own, id)}${path}`, {...json(body, "PUT"), signal: stop.signal})]);
     },
     /** Stops what is under way. Images that are there stay; an import without any is forgotten. */
     async cancel() {
@@ -247,19 +270,15 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       running.clear();publish({under: null});
       if (!own) return;
       for (const id of ids) {
-        const view = views.find(one => one.id === id);
+        const view = views.find(one => one.id === id), look = () => send<ImportView>(base(own, id)).catch(() => null);
         if (view?.job_id && !ended(view)) await send(`/v1/jobs/${view.job_id}/cancel`, {method: "POST"}).catch(() => {});
-        const now = await send<ImportView>(base(own, id)).catch(() => null);
-        if (now && !now.fields.length && await send(base(own, id), {method: "DELETE"}).then(() => true, () => false)) publish({views: state.views.filter(one => one.id !== id)});
-        else if (now) keep(now);
+        let now = await look();
+        if (now && !now.fields.length) now = await drop(own, id).then(() => null, look);
+        if (now) keep(now);
       }
     },
     /** Gives up an import whose files did not all arrive. */
-    async forget(id: string) {
-      if (!opened) return;
-      await send(base(opened, id), {method: "DELETE", signal: stop.signal});
-      publish({views: state.views.filter(one => one.id !== id)});
-    },
+    async forget(id: string) {if (opened) await drop(opened, id);},
     dispose() {stop.abort();stop = new AbortController();opened = null;running.clear();state = {...state, under: null};},
   };
   return imports;
