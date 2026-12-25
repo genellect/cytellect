@@ -5,7 +5,6 @@ original, which the workspace keeps, the first time the workspace lists or uses 
 """
 from typing import Annotated
 
-import tifffile
 from cytellect_analysis.acquisition_record import (
     AcquisitionRecord,
     acquisition_dates,
@@ -13,6 +12,7 @@ from cytellect_analysis.acquisition_record import (
     pixel_sizes,
     record_from_ome,
 )
+from cytellect_analysis.images import open_tiff
 from cytellect_analysis.recalibration import recalibrated_report
 from cytellect_analysis.region_contracts import RegionImageInfo
 from defusedxml import ElementTree
@@ -28,7 +28,7 @@ def ome_record(path, channel_ids) -> AcquisitionRecord:
     """The file's acquisition record; an absent or malformed one is a record of nothing. A file that cannot be opened now
     raises OSError: that says nothing about its record."""
     try:
-        with tifffile.TiffFile(path, _multifile=False) as tif:
+        with open_tiff(path) as tif:
             xml = tif.ome_metadata
         if not xml or len(xml) > MAX_XML:
             return AcquisitionRecord()

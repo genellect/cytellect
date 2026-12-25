@@ -5,8 +5,7 @@ import shutil
 from typing import Annotated
 
 import numpy as np
-import tifffile
-from cytellect_analysis.images import read_tiff, sha256
+from cytellect_analysis.images import open_tiff, read_tiff, sha256
 from cytellect_analysis.recalibration import same_size
 from cytellect_analysis.region_contracts import DISPLAY_NAME, RegionFieldInput, RegionImageInfo
 from defusedxml import ElementTree
@@ -21,7 +20,7 @@ from .region_inputs import GENERIC_OME_CODE, RegionReadError
 
 
 def read_region_ome(path):
-    with tifffile.TiffFile(path, _multifile=False) as tif:
+    with open_tiff(path) as tif:
         xml = tif.ome_metadata
         if not tif.is_ome or not xml or len(xml) > 4 * 1024 * 1024:
             raise ValueError("valid_ome_metadata_required")
@@ -52,7 +51,7 @@ def ome_pixel_size(path):
     """The pixel size an OME file records (PhysicalSizeX/Y in µm, nm or mm; OME's default unit is µm), or None when
     either is missing, not positive or in another unit."""
     try:
-        with tifffile.TiffFile(path, _multifile=False) as tif:
+        with open_tiff(path) as tif:
             xml = tif.ome_metadata
         if not xml or len(xml) > 4 * 1024 * 1024:
             return None

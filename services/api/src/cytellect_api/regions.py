@@ -8,7 +8,6 @@ import shutil
 from typing import Annotated, Literal
 
 import numpy as np
-import tifffile
 from cytellect_analysis.display_contracts import (
     PREVIEW_DISPLAY_HEADER,
     REGION_PREVIEW_PNG_RESPONSE,
@@ -21,7 +20,7 @@ from cytellect_analysis.gfp_gate import (
     control_thresholds,
     exploratory_thresholds,
 )
-from cytellect_analysis.images import render_preview_with_display, sha256
+from cytellect_analysis.images import open_tiff, read_pixels, render_preview_with_display, sha256
 from cytellect_analysis.masks import contours
 from cytellect_analysis.region_contracts import (
     RegionAnalysisRequest,
@@ -327,7 +326,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             if (not original.is_file() or original.stat().st_size != recorded.bytes
                     or sha256(original) != recorded.sha256):
                 raise HTTPException(409, "region_original_image_mismatch")
-            with tifffile.TiffFile(original, _multifile=False) as tif:
+            with open_tiff(original) as tif:
                 series = tif.series[0]
                 if series.axes in ("YXS", "SYX"):
                     if (len(tif.series) != 1 or series.dtype != np.uint8 or len(series.shape) != 3
@@ -342,7 +341,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                         # Premultiplied/unspecified alpha cannot be represented as
                         # unchanged straight-alpha PNG samples without guessing.
                         raise HTTPException(422, "unsupported_original_rgb_alpha")
-                    rgb = np.moveaxis(series.asarray(), series.axes.index("S"), -1)
+                    rgb = np.moveaxis(read_pixels(series), series.axes.index("S"), -1)
                     output = io.BytesIO()
                     Image.fromarray(rgb).save(output, format="PNG")
                     original_display = OriginalRgbPreviewMetadata(

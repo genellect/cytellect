@@ -2,6 +2,9 @@
 import hashlib
 import io
 import math
+import struct
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +16,108 @@ from .display_contracts import PreviewDisplayMetadata, PreviewPlaneDisplay
 
 MAX_SIDE = 4096
 MAX_PIXELS = MAX_SIDE * MAX_SIDE
+# Far beyond what is written for one field: the pages of a file with those nested in them, their tags, and the bytes of the
+# values that the library loads with each page.
+MAX_PAGES, MAX_TAGS, MAX_VALUES = 10_000, 1_000_000, 16 * 1024 * 1024
+# Tiles of one plane: 4,096 pixels a side in tiles of 16, the smallest that the format allows.
+MAX_TILES = 65_536
+# ImageJ keeps all that it was told about an experiment in the second one, as bytes: they may be as long as the file.
+SUB_PAGES, IMAGEJ_METADATA = 330, 50839
+LOADED = tifffile.TIFF.TAG_LOAD | tifffile.TIFF.TAG_ATTRIBUTES.keys()
+VALUE_FORMS = {1: "B", 2: "B", 3: "H", 4: "I", 5: "2I", 6: "b", 7: "B", 8: "h", 9: "i", 10: "2i", 11: "f", 12: "d", 13: "I", 16: "Q",
+               17: "q", 18: "Q"}
+
+
+def _check_pages(path: Path) -> None:
+    """Refuse pages that lead back, and more pages, tags or values than a field can have, before the library reads them."""
+    with path.open("rb") as file:
+        size, head = path.stat().st_size, file.read(16)
+        order = {b"II": "<", b"EP": "<", b"MM": ">"}.get(head[:2])
+        if order is None or len(head) < 16:
+            return  # not a TIFF, or one without a page: the library says so
+        big = struct.unpack_from(f"{order}H", head, 2)[0] == 43
+        count_form, tag_form, link_form = (f"{order}Q", f"{order}HHQ8s", f"{order}Q") if big else (f"{order}H", f"{order}HHI4s", f"{order}I")
+        count_bytes, tag_bytes, link_bytes = map(struct.calcsize, (count_form, tag_form, link_form))
+        pages = tags = values = metadata = 0
+
+        def add(page: int, nested: bool) -> int | None:
+            """Counts what the library loads with a page and those nested in it. Says where the tags of the page end."""
+            nonlocal pages, tags, values, metadata
+            file.seek(page)
+            head = file.read(count_bytes)
+            count = struct.unpack(count_form, head)[0] if len(head) == count_bytes else None
+            if count is None or count > 4096:
+                return None  # broken here: the library takes it for the end of the chain
+            directory = file.read(count * tag_bytes)
+            pages, tags, inside = pages + (not nested), tags + count, list[tuple[str, int, bytes]]()
+            for code, kind, number, field in struct.iter_unpack(tag_form, directory[:len(directory) // tag_bytes * tag_bytes]):
+                form = VALUE_FORMS.get(kind)
+                if code not in LOADED or form is None:
+                    continue
+                length = number * struct.calcsize(form)
+                if length > link_bytes:  # elsewhere in the file, or the tag is broken and the library leaves it out
+                    place = struct.unpack(link_form, field)[0]
+                    if place < 8 or place + length > size:
+                        continue
+                    if code == IMAGEJ_METADATA and kind == 1:
+                        metadata += length
+                    else:
+                        values += length
+                if code == SUB_PAGES and not nested:
+                    # Every number is one for the library, also of a pair, and wherever it leads.
+                    pages += length // struct.calcsize(form[-1])
+                    inside.append((form[-1], length, field))
+            if pages > MAX_PAGES or tags > MAX_TAGS or values > MAX_VALUES or metadata > max(MAX_VALUES, size):
+                raise ValueError("invalid_pages")
+            for form, length, field in inside:
+                if length > link_bytes:
+                    file.seek(struct.unpack(link_form, field)[0])
+                    field = file.read(length)
+                for (place,) in struct.iter_unpack(order + form, field[:length]):
+                    if 8 <= place < size:
+                        add(int(place), nested=True)
+            return page + count_bytes + count * tag_bytes
+
+        link, page, seen = struct.unpack_from(link_form, head, 8 if big else 4)[0], 0, set[int]()
+        while 0 < link < size:
+            if link in seen:
+                # The library, too, ends the chain at a page that names itself. Any other loop it follows up to the 100th
+                # page, and how many pages it then keeps depends on the length of the loop.
+                if link == page and len(seen) < 100:
+                    return
+                raise ValueError("invalid_pages")
+            seen.add(page := link)
+            end = add(page, nested=False)
+            # Where the file ends within the tags, the library takes its last bytes for the link.
+            if end is None or (at := min(end, size - link_bytes)) < page + count_bytes:
+                return
+            file.seek(at)
+            link = struct.unpack(link_form, file.read(link_bytes))[0]
+
+
+@contextmanager
+def open_tiff(path: Path) -> Iterator[tifffile.TiffFile]:
+    """A TIFF with a known, limited number of pages. References to other files are never followed."""
+    _check_pages(Path(path))
+    # In a file that calls itself one of these, the library would change its pages after it has read them, or make up more.
+    with tifffile.TiffFile(path, _multifile=False, is_lsm=False, is_ndpi=False, is_scanimage=False) as tif:
+        len(tif.pages)  # only a question about all pages makes the library end a chain at a page that names itself
+        yield tif
+
+
+def read_pixels(series: tifffile.TiffPageSeries) -> np.ndarray:
+    """The pixels of a series. What the library would return without pixels of the file behind it, or would unpack to far
+    more than the image, is refused first."""
+    page = series.keyframe
+    if page.samplesperpixel > 1 and page.planarconfig not in (1, 2):
+        raise ValueError("invalid_planes")  # neither together nor apart: it fills one plane and leaves the others as they were
+    if page.is_tiled and (max(page.tilelength, page.tilewidth) > MAX_SIDE or page.tiledepth > 1
+                          or math.prod(page.chunked) > MAX_TILES * max(page.samplesperpixel, 1)):
+        raise ValueError("invalid_tiles")
+    # One page in one piece is read whole or not at all. Of strips, tiles or several pages the library makes an array of its
+    # own, and leaves in it what the memory held before wherever it reads nothing.
+    whole = len(series.pages) == 1 and page.is_contiguous
+    return series.asarray(out=None if whole else np.zeros(series.shape, series.dtype))
 
 
 def _validate_ome_planes(tif, root, *, max_channels=3):
@@ -88,8 +193,7 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3) -> np.ndarray:
-    # Do not follow references to other files from untrusted OME metadata.
-    with tifffile.TiffFile(path, _multifile=False) as tif:
+    with open_tiff(path) as tif:
         if tif.is_ome:
             xml = tif.ome_metadata
             if not xml or len(xml) > 4 * 1024 * 1024:
@@ -125,7 +229,7 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
         if legacy and axes in ("YXS", "SYX") and dims["S"] in (3, 4) and series.dtype == np.uint8:
             if channel_indices is not None:
                 raise ValueError("rgb_channel_mapping_unsupported")
-            return np.take(series.asarray(), [0, 1, 2], axis=axes.index("S")).max(axis=axes.index("S"))
+            return np.take(read_pixels(series), [0, 1, 2], axis=axes.index("S")).max(axis=axes.index("S"))
         if any(axis not in "TCZYX" for axis in axes):
             raise ValueError("grayscale_axes_required")
         if channel_indices is not None:
@@ -147,7 +251,7 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
                     or any(page is None or page.offset != tif.pages[ome_mapping[i]].offset
                            for i, page in enumerate(resolved))):
                 raise ValueError("ome_plane_coverage_invalid")
-        array = series.asarray()
+        array = read_pixels(series)
         for axis in "TZ":
             if axis in axes:
                 index = axes.index(axis)

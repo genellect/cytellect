@@ -11,9 +11,11 @@ from starlette.responses import JSONResponse
 
 from .db import digest, fields, sessions, workspaces
 
+# Matched as the router matches its paths, so that every path that reaches an upload passes here first.
 UPLOAD_ROUTE = re.compile(r"^/v1/workspaces/([^/]+)/(fields|region-fields|region-fields/ome|tables)$")
 # The intake inspection (#284 W4) names no workspace; it is authenticated and bounded like a field upload.
 INTAKE_ROUTE = "/v1/intake/inspect"
+INTAKE_PATH = re.compile(f"^{INTAKE_ROUTE}$")
 
 
 class UploadGuardMiddleware:
@@ -39,8 +41,8 @@ class UploadGuardMiddleware:
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
-        route = UPLOAD_ROUTE.fullmatch(path)
-        if scope["type"] != "http" or scope.get("method") != "POST" or (route is None and path != INTAKE_ROUTE):
+        route = UPLOAD_ROUTE.match(path)
+        if scope["type"] != "http" or scope.get("method") != "POST" or (route is None and not INTAKE_PATH.match(path)):
             await self.app(scope, receive, send)
             return
 
