@@ -14,7 +14,7 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   const origin = process.env.CYTELLECT_WEB_URL!;
   for (const value of [python, output, api, origin, process.env.CYTELLECT_TEST_DATA_DIR]) expect(value).toBeTruthy();
   await mkdir(output, {recursive: true});
-  execFileSync(python, ["-B", "-c", ["import sys,numpy as np,tifffile", "from pathlib import Path", "from cytellect_analysis.synthetic import synthetic_field", "root=Path(sys.argv[1]);root.mkdir(parents=True,exist_ok=True)", "for i in range(4):", " channels,_,_=synthetic_field(seed=i)", " tifffile.imwrite(root/f'f{i+1}_c1.tif',channels['dapi'])", " tifffile.imwrite(root/f'f{i+1}_c2.tif',(channels['gfp'].astype(np.uint32)+i*500).astype(np.uint16))"].join("\n"), path.join(output, "inputs")], {env: process.env, stdio: "pipe"});
+  execFileSync(python, ["-B", "-c", ["import sys,numpy as np,tifffile", "from pathlib import Path", "from cytellect_analysis.synthetic import synthetic_field", "root=Path(sys.argv[1]);root.mkdir(parents=True,exist_ok=True)", "for i in range(4):", " channels,_,_=synthetic_field(seed=i)", " colours=np.stack([channels['dapi'],(channels['gfp'].astype(np.uint32)+i*500).astype(np.uint16)])", " tifffile.imwrite(root/f'f{i+1}.tif',colours,imagej=True,metadata={'axes':'CYX'})"].join("\n"), path.join(output, "inputs")], {env: process.env, stdio: "pipe"});
   const resume = process.env.CYTELLECT_COMPARISON_RESUME;
   if (resume) {
     // Recovery is limited to this exact four-field synthetic fixture by raw-byte hashes.
@@ -23,19 +23,18 @@ test("synthetic fields reach real independent-unit comparison and editable expor
       "store=Store(Path(os.environ['CYTELLECT_TEST_DATA_DIR']),workspace_retention_mode=('manual' if (Path(os.environ['CYTELLECT_TEST_DATA_DIR'])/'.manual-workspace-retention').exists() else 'ttl'));wid=sys.argv[1];w=store.one(workspaces,id=wid)",
       "assert w and not w['deleted']; fs=store.rows(fields,workspace_id=wid);assert len(fs)==4",
       "hashes=lambda files: sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in files)",
-      "assert hashes(store.safe_path('workspaces',wid,'fields').glob('*/*.tif'))==hashes(Path(sys.argv[2]).glob('*.tif'))",
+      "assert sorted(source['sha256'] for f in fs for source in f['image_info']['reading']['sources'])==hashes(Path(sys.argv[2]).glob('*.tif'))",
       "token=secrets.token_urlsafe(32)", "with store.transaction() as conn: conn.execute(sessions.insert().values(digest=digest(token),owner=w['owner'],expires=time.time()+1800,revoked=False))", "print(token)"
     ].join("\n"), resume, path.join(output, "inputs")], {encoding: "utf8", env: process.env, stdio: ["ignore", "pipe", "ignore"]}).trim();
     await page.context().addCookies([{name: "cytellect_dev", value: session, url: api, httpOnly: true, sameSite: "Strict"}]);
   }
   const writes: string[] = []; page.on("request", request => {if (request.method() === "POST") writes.push(new URL(request.url()).pathname);});
-  const files = [1,2,3,4].flatMap(i => [1,2].map(c => path.join(output, "inputs", `f${i}_c${c}.tif`)));
+  const files = [1,2,3,4].map(i => path.join(output, "inputs", `f${i}.tif`));
   await page.goto(resume ? `/workspace?id=${resume}` : await openEmptyWorkspace(page, "Synthetic comparison"));
   if (!resume) {
     await expect(page.getByTestId("file-input")).toBeEnabled();
     await page.getByTestId("file-input").setInputFiles(files);
-    // Unpaired groups with typed independent units: registered without a form, groups are entered in statistics.
-    await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+    // Unpaired groups with typed independent units: added without a form, groups are entered in statistics.
     await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/未測定|核の画像を選択/})).toHaveCount(4, {timeout:120000});
     await page.getByRole("region", {name:"核の画像"}).getByRole("button", {name:"c1", exact:true}).click();
     // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).

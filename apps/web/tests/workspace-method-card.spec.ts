@@ -60,7 +60,7 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   const image=page.getByRole("group",{name:/DNA/}).first();
   const modes=page.getByRole("navigation",{name:"作業の切替"});
   await expect(image).toBeVisible();
-  expect(await image.locator("[data-region]").count()).toBeGreaterThan(0);
+  await expect.poll(()=>image.locator("[data-region]").count()).toBeGreaterThan(0);
   const before=selectionWrites.length;
   await modes.getByRole("button",{name:"統計",exact:true}).click();
   await expect(page.getByRole("region",{name:"測定結果の統計解析"})).toBeVisible();
