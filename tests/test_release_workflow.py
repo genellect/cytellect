@@ -295,26 +295,49 @@ def test_the_suite_runs_on_postgresql_as_it_does_on_sqlite():
     assert "uv sync --locked --dev --extra cloud\n" in weekly and "scripts/audit_python.py --local\n" in weekly
 
 
+def test_the_images_of_the_web_service_are_tried_before_merging_and_never_hold_up_the_pc_version():
+    """Its releases need a run on main without any failure."""
+    images = job(CI, "cloud-image")
+    assert condition("cloud-image").strip() == "if: github.event_name != 'push' && needs.changes.outputs.python == 'true'"
+    assert "for stage in cloud-api cloud-check; do" in images and '--build-arg "CYTELLECT_CODE_REVISION=$GITHUB_SHA"' in images
+    # Without one of these the tests would be skipped, and the job would pass.
+    [tried] = [step for step in images.split("\n      - ") if "uv run pytest tests/test_cloud_image.py" in step]
+    needed = re.findall(r'os\.environ\.get\("(\w+)"', (ROOT / "tests/test_cloud_image.py").read_text(encoding="utf-8"))
+    assert len(needed) == 3 and all(f"\n          {name}: " in tried for name in needed)
+    # The screens are public as well.
+    [scan] = [step for step in job(CI, "web").split("\n      - ") if "--directory apps/web/out" in step]
+    assert "\n        if: github.event_name != 'push'" in scan and "build:cloud" in job(CI, "web").split(scan)[0].splitlines()[-2]
+
+
+ALL, NONE = "success success success success success", "success success success skipped skipped"
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash on a Linux runner")
-@pytest.mark.parametrize(("selected", "results", "passes"), [
-    ("true", "success success success success success", True),
-    ("false", "success success success skipped skipped", True),
-    ("true", "success success success skipped skipped", False),
-    ("true", "success success success failure success", False),
-    ("true", "success success success success failure", False),
-    ("true", "success success success success skipped", False),
-    ("false", "success failure success skipped skipped", False),
-    ("false", "success success cancelled skipped skipped", False),
-    ("", "failure skipped success skipped skipped", False),
+@pytest.mark.parametrize(("selected", "results", "event", "images", "passes"), [
+    ("true", ALL, "pull_request", "success", True),
+    ("true", ALL, "workflow_dispatch", "success", True),
+    ("true", ALL, "push", "skipped", True),
+    ("false", NONE, "pull_request", "skipped", True),
+    ("false", NONE, "push", "skipped", True),
+    ("true", NONE, "pull_request", "success", False),
+    ("true", "success success success failure success", "pull_request", "success", False),
+    ("true", "success success success success failure", "pull_request", "success", False),
+    ("true", "success success success success skipped", "push", "skipped", False),
+    ("false", "success failure success skipped skipped", "pull_request", "skipped", False),
+    ("false", "success success cancelled skipped skipped", "pull_request", "skipped", False),
+    ("true", ALL, "pull_request", "failure", False),
+    ("true", ALL, "pull_request", "skipped", False),
+    ("true", ALL, "workflow_dispatch", "cancelled", False),
+    ("", "failure skipped success skipped skipped", "pull_request", "skipped", False),
 ])
-def test_the_python_check_passes_only_when_every_part_passed(selected, results, passes):
+def test_the_python_check_passes_only_when_every_part_passed(selected, results, event, images, passes):
     """The branch protection reads a skipped job as passed, so the python job must always run and decide."""
     text = job(CI, "python")
     assert condition("python").strip() == "if: always()"
-    assert "    needs: [changes, python-tests, postgres-tests, python-checks, security-scans]\n" in text
+    assert "    needs: [changes, python-tests, postgres-tests, cloud-image, python-checks, security-scans]\n" in text
     assert re.findall(r"needs\.([\w-]+)\.result", text) == [
-        "changes", "python-checks", "security-scans", "python-tests", "postgres-tests"]
+        "changes", "python-checks", "security-scans", "python-tests", "postgres-tests", "cloud-image"]
     script = text.split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
-    ended = subprocess.run(["bash", "-e", "-c", script], env={**os.environ, "SELECTED": selected, "RESULTS": results},
-                           capture_output=True, text=True)
+    ended = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                           env={**os.environ, "SELECTED": selected, "RESULTS": results, "EVENT": event, "IMAGE": images})
     assert (ended.returncode == 0) is passes, ended.stdout + ended.stderr
