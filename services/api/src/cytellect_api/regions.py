@@ -22,6 +22,7 @@ from cytellect_analysis.gfp_gate import (
 )
 from cytellect_analysis.images import open_tiff, read_pixels, render_preview_with_display, sha256
 from cytellect_analysis.masks import contours
+from cytellect_analysis.pixel_size import field_pixel_size
 from cytellect_analysis.region_contracts import (
     RegionAnalysisRequest,
     RegionFieldInput,
@@ -40,7 +41,7 @@ from PIL import Image
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError, model_validator
 from sqlalchemy import func, select, update
 
-from .acquisition import current_report, read_missing_records
+from .acquisition import current_report, file_calibration, read_missing_records
 from .db import fields, uid, workspaces
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
@@ -209,7 +210,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 if (not is_region(candidate) or info.get("inputs") != inputs
                         or candidate["display_name"] != spec.display_name
                         or info.get("input_mode", "native") != spec.input_mode
-                        or info.get("calibration") != (spec.calibration.model_dump(mode="json") if spec.calibration else None)
+                        or stated(info) != (spec.calibration.model_dump(mode="json") if spec.calibration else None)
                         or candidate["metadata"] != spec.metadata.model_dump(mode="json")):
                     continue
                 channels = [{key: value for key, value in channel.items() if key != "identity_source"}
@@ -220,6 +221,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 if channels == requested_channels and sources != requested_sources:
                     return dict(candidate)
             return None
+
+        def stated(info):
+            # The size the files record is the same for the same files.
+            size = info.get("calibration")
+            return None if size and size.get("source") == "file" else size
 
         reading = REGION_IMAGE_ERRORS
         try:
@@ -266,9 +272,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 label_info = {"sha256": sha256(path), "bytes": path.stat().st_size}
             if shape is None:
                 raise ValueError("region_channels_required")
+            recorded = field_pixel_size(folder / f"ch{i}.tif" for i in range(len(spec.channels)))
             info = RegionImageInfo.model_validate({"shape": list(shape), "channels": spec.channels,
                                    "inputs": inputs, "channel_arrays": arrays, "labels_array": label_info,
-                                   "calibration": spec.calibration, "input_mode": spec.input_mode})
+                                   "calibration": spec.calibration or file_calibration(recorded),
+                                   "calibration_proposal": recorded, "input_mode": spec.input_mode})
             with store.transaction() as conn:
                 touch(conn, wid)
                 # Decode outside the write lock, then recheck within the same

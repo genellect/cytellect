@@ -6060,7 +6060,11 @@
           },
           "source": {
             "type": "string",
-            "const": "ome_metadata",
+            "enum": [
+              "ome_metadata",
+              "imagej_metadata",
+              "metamorph_metadata"
+            ],
             "title": "Source",
             "default": "ome_metadata"
           }
@@ -6072,7 +6076,7 @@
           "pixel_size_y_um"
         ],
         "title": "CalibrationProposal",
-        "description": "The pixel size the file records (OME PhysicalSizeX/Y). It is the field's Calibration2D (source ``file``) unless\nthe researcher enters another; it is kept so that the file's own value stays known."
+        "description": "The pixel size the file records (pixel_size.py). It is the field's Calibration2D (source ``file``) unless\nthe researcher enters another; it is kept so that the file's own value stays known."
       },
       "CellDefinitionDraft": {
         "properties": {

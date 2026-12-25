@@ -99,6 +99,7 @@
  "tests/test_open_tiff.py": 6.0,
  "tests/test_owned_scratch.py": 1.8,
  "tests/test_packaged.py": 0.0,
+ "tests/test_pixel_size.py": 3.0,
  "tests/test_plan_adoption.py": 0.2,
  "tests/test_planning.py": 0.3,
  "tests/test_planning_api.py": 82.8,
