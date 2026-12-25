@@ -194,16 +194,20 @@ class Draft:
 ### 5.1 名前
 
 ```text
-incoming/<研究室>/<受付>/<スロット>.tif                 送られたままの元画像。圧縮の仕事（K5-3）が終わるまで、ここが置き場所になる
-labs/<研究室>/<解析>/fields/<画像>/<試行>/<名前>.cyz     元画像（ch0.tif から ch3.tif、ome.tif、labels.tif）、array0.npy など
+incoming/<研究室>/<受付>/<スロット>.tif                 送られたままの元画像（ch<番号>、ome、labels）。圧縮の仕事（K5-3）が終わるまで、ここが置き場所になる
+incoming/<研究室>/<取り込み>/<番号>                      取り込みで選ばれたファイル（形式を問わない）。番号は、選んだファイルの一覧の順（0 から）
+labs/<研究室>/<解析>/fields/<画像>/<試行>/<名前>.cyz     画像のファイル（ch<番号>.tif、ome.tif、labels.tif、array<番号>.npy、outline<番号>.npy）
 labs/<研究室>/<解析>/fields/<画像>/<試行>/preview<番号>.png  縮小画像。段階 4 から（K14）。圧縮しない
+labs/<研究室>/<解析>/imports/<取り込み>/<試行>/<番号>.cyz  取り込みで選ばれたファイル。圧縮の後
 labs/<研究室>/<解析>/tables/<表>/<名前>.cyz              table.json、input.csv
 labs/<研究室>/<解析>/runs/<試行>/<番号>.cyz              輪郭、測定値、統計、図。番号は 0 からの整数
 labs/<研究室>/<解析>/runs/<試行>/<番号>.zip              書き出し（二重に圧縮しない）
 ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、戻した、消し終えた記録（DB の外の控え）
 ```
 
-- 研究室、解析、画像、表、試行、受付の番号はすべて UUID。ファイル名、条件、染色の名前を、オブジェクトの名前とメタデータに入れない。結果のファイル名（`background-<染色>.npy` の `<染色>` は、画面がファイル名から作ることがある）とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` だけに置く。3 つとも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`codec` は `cyz` か `none`。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。
+- 研究室、解析、画像、取り込み、表、試行、受付の番号はすべて UUID。ファイル名、条件、染色の名前を、オブジェクトの名前とメタデータに入れない。研究者が選んだファイルの名前にも、画像の面の名前（取り込みは、色の番号をファイルの記録から作る。例：`channel-alexa488-tubulin.npy`）にも、結果のファイル名（`background-<染色>.npy`）にも、染色や条件が入るため。
+- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。
+- 1 つのファイルは、1 つのオブジェクトにする。1 回の PUT で書けるのは 5 GiB まで。それより大きいファイルと、続きから送れる送り方は、送り方を作り直す作業（W13、W14）が、分けて送る形を足して扱う。
 - 名前は `api/cloud/objects.py` の関数だけが作る。番号が UUID の形でなければ例外にする（空の番号で広い範囲を消さないため）。
 - `result_dir` には、`cloud` では `labs/<研究室>/<解析>/runs/<試行>` を入れる。
 - 書き込みは `If-None-Match: *` を付け、同じ名前への 2 回目を断る。
@@ -234,6 +238,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - 住所の発行の前に、研究室とオブジェクトの関係を DB で確かめる。
 - PUT の住所は、`If-None-Match: *` を署名に含める。送る側は同じヘッダーを付ける。中身の大きさは、住所では縛らず、`complete` と `finish` で保管先に問い合わせて確かめる。
 - 保管先の CORS は、`app` の住所からの PUT、GET、HEAD だけを許し、依頼のヘッダーは `content-type` と `if-none-match`、見せるヘッダーは `etag` だけにする。切れた住所への応答には CORS のヘッダーが付かないので、画面は、読めない失敗を「期限切れか通信の失敗」として扱う。受け付けを読み直し、届いていなければ、新しい住所で送り直す。通信の失敗は、間隔を空けて約 2 分まで続ける。
+- 住所は、バケットの名前がホストの名前に入る形にする（`https://<バケット>.<保管先>/…`）。Tigris は新しいバケットでこの形だけを受け付け、R2 はこの形も受け付ける（M1-1）。バケットの名前には、点を使わない。
 - S3 の呼び出しには `boto3` を使い（依存 `cloud`）、`request_checksum_calculation="when_required"`、`response_checksum_validation="when_required"` にする。中身の一致は、保管先の検査値に頼らず、API か台が SHA-256 を計算して確かめる。
 
 ## 6. 解析の受け渡し（K6、K12、K23）

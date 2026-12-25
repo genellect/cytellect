@@ -117,6 +117,11 @@ CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
     "CYTELLECT_APP_ORIGIN": lambda value, _: is_origin(value.rstrip("/")),
     "CYTELLECT_DATABASE_URL": is_cloud_database,
     "CYTELLECT_DATA_DIR": lambda value, _: not _inside_checkout(Path(value).resolve()),
+    # The object storage. The name of the bucket becomes a part of the host's, where a certificate knows no further dot.
+    "CYTELLECT_OBJECT_ENDPOINT": lambda value, _: is_origin(value),
+    "CYTELLECT_OBJECT_BUCKET": lambda value, _: re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", value) is not None,
+    "CYTELLECT_OBJECT_ACCESS_KEY_ID": lambda value, _: re.fullmatch(r"[!-~]+", value) is not None,
+    "CYTELLECT_OBJECT_SECRET_ACCESS_KEY": lambda value, _: re.fullmatch(r"[!-~]+", value) is not None,
     # In production an analysis stays until someone deletes it, in staging until 30 days after its last use (contracts.md §1.1).
     "CYTELLECT_WORKSPACE_RETENTION_MODE": lambda value, environment: value == ("manual" if environment == "production" else "ttl"),
     "CYTELLECT_CODE_REVISION": lambda value, _: re.fullmatch(r"[0-9a-f]{40}", value) is not None,
@@ -185,6 +190,14 @@ class Settings:
     workspace_retention_mode: str = "ttl"
     # The address of a PostgreSQL database, with its password; without one the Store uses SQLite in data_dir.
     database_url: str = field(default="", repr=False)
+    # The object storage that keeps the files; without an address they are in data_dir (cloud/files.py).
+    object_endpoint: str = ""
+    object_bucket: str = ""
+    object_region: str = "auto"
+    object_access_key_id: str = field(default="", repr=False)
+    object_secret_access_key: str = field(default="", repr=False)
+    # How many bytes of files that were fetched from there stay in data_dir.
+    file_cache_bytes: int = 256 * 1024**2
     # `cloud` in the Web service, `local` everywhere else (docs/drafts/cloud-migration/contracts.md §1).
     runtime: str = "local"
     # Of the Web service: `staging` or `production`. Few may ask (tests/test_cloud_app.py): both answer alike.
@@ -244,6 +257,12 @@ class Settings:
             discussion_prompt_version=os.environ.get("CYTELLECT_DISCUSSION_PROMPT_VERSION", DISCUSSION_PROMPT_VERSION),
             desktop_owner=os.environ.get("CYTELLECT_DESKTOP_OWNER", "false").lower() == "true",
             database_url=os.environ.get("CYTELLECT_DATABASE_URL", ""),
+            object_endpoint=os.environ.get("CYTELLECT_OBJECT_ENDPOINT", ""),
+            object_bucket=os.environ.get("CYTELLECT_OBJECT_BUCKET", ""),
+            object_region=os.environ.get("CYTELLECT_OBJECT_REGION", "auto"),
+            object_access_key_id=os.environ.get("CYTELLECT_OBJECT_ACCESS_KEY_ID", ""),
+            object_secret_access_key=os.environ.get("CYTELLECT_OBJECT_SECRET_ACCESS_KEY", ""),
+            file_cache_bytes=int(os.environ.get("CYTELLECT_FILE_CACHE_BYTES", str(256 * 1024**2))),
             runtime=runtime,
             environment=os.environ.get("CYTELLECT_ENVIRONMENT", ""),
             code_revision=os.environ.get("CYTELLECT_CODE_REVISION", ""),

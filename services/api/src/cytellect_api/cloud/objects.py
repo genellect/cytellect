@@ -1,0 +1,192 @@
+"""The object storage of the Web service (docs/drafts/cloud-migration/contracts.md, section 5): how its objects are named, and what
+is asked of it. Any storage that answers as Amazon S3 does will do.
+
+A name is made here alone, of fixed words and of numbers. The name of a file, a condition or a stain is in no name and in no header:
+the database says which object is which file (`fields.storage` and the columns like it). One file is one object, and is never
+written over.
+"""
+
+import contextlib
+import re
+import secrets
+from collections.abc import Iterable, Iterator, Mapping
+from pathlib import Path
+from typing import Literal
+
+from ..config import Settings
+from ..db import uid
+
+UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+NUMBER = r"(0|[1-9][0-9]*)"
+# The originals that were registered as images, the arrays of an image and the planes that its outlines are detected on.
+FIELD_FILE = re.compile(rf"(ch{NUMBER}|ome|labels)\.tif|(array|outline){NUMBER}\.npy")
+PIECE = 1024**2
+
+
+def _numbers(*values: str) -> str:
+    """Numbers as parts of a name. An empty one would widen the name to the images of everybody."""
+    if not all(isinstance(value, str) and UUID.fullmatch(value) for value in values):
+        raise ValueError("object_name_invalid")
+    return "/".join(values)
+
+
+def _place(value: int) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError("object_name_invalid")
+    return value
+
+
+def incoming_key(lab: str, receipt: str, sent: str | int) -> str:
+    """Where a file lies as the browser sent it, until it is packed: an original of one image by its name (`ch0.tif`), a file of
+    an import by its place in the list of the files that were chosen."""
+    if isinstance(sent, str) and not re.fullmatch(rf"(ch{NUMBER}|ome|labels)\.tif", sent):
+        raise ValueError("object_name_invalid")
+    return f"incoming/{_numbers(lab, receipt)}/{sent if isinstance(sent, str) else _place(sent)}"
+
+
+def workspace_prefix(lab: str, workspace: str) -> str:
+    """Of all that is kept for a workspace. What was sent for it and is not packed yet lies under incoming/."""
+    return f"labs/{_numbers(lab, workspace)}/"
+
+
+def field_key(lab: str, workspace: str, field: str, attempt: str, name: str) -> str:
+    if not FIELD_FILE.fullmatch(name):
+        raise ValueError("object_name_invalid")
+    return f"{workspace_prefix(lab, workspace)}fields/{_numbers(field, attempt)}/{name}.cyz"
+
+
+def import_key(lab: str, workspace: str, import_: str, attempt: str, number: int) -> str:
+    """A file that a researcher chose, by its place in the list of the files of its import."""
+    return f"{workspace_prefix(lab, workspace)}imports/{_numbers(import_, attempt)}/{_place(number)}.cyz"
+
+
+def table_key(lab: str, workspace: str, table: str, name: str) -> str:
+    if name not in ("table.json", "input.csv"):
+        raise ValueError("object_name_invalid")
+    return f"{workspace_prefix(lab, workspace)}tables/{_numbers(table)}/{name}.cyz"
+
+
+def run_key(lab: str, workspace: str, attempt: str, number: int, *, packed: bool = True) -> str:
+    """A file of a result. A ZIP is not packed a second time: it is downloaded as it is."""
+    return f"{workspace_prefix(lab, workspace)}runs/{_numbers(attempt)}/{_place(number)}.{'cyz' if packed else 'zip'}"
+
+
+def deletion_key(workspace: str, milliseconds: int, event: Literal["trash", "restore", "purge"]) -> str:
+    if event not in ("trash", "restore", "purge"):
+        raise ValueError("object_name_invalid")
+    return f"ledger/deletions/{_numbers(workspace)}/{_place(milliseconds):013}-{event}.json"
+
+
+def belongs(key: str, lab: str | None, workspace: str) -> bool:
+    """Whether a name that a row of the workspace records is one of its laboratory."""
+    return lab is not None and key.startswith((workspace_prefix(lab, workspace), f"incoming/{_numbers(lab)}/"))
+
+
+class ObjectExists(FileExistsError):
+    """An object of this name is there. The storage may have written it for the same request, whose answer was lost."""
+
+
+class StorageError(OSError):
+    """The storage did not do what it was asked, or did not answer. The text is the code that it gave, or the kind of the fault,
+    and nothing of its address."""
+
+
+@contextlib.contextmanager
+def _asked() -> Iterator[None]:
+    """Around a request: what this module's callers know instead of the errors of the library, whose text holds the address."""
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    try:
+        yield
+    except ClientError as error:
+        code = str(error.response.get("Error", {}).get("Code", ""))
+        if code in ("PreconditionFailed", "412"):
+            raise ObjectExists("stored_file_exists") from None
+        if code in ("NoSuchKey", "404"):  # Without a text where the storage was only asked for the head. Not NoSuchBucket.
+            raise FileNotFoundError("stored_file_missing") from None
+        raise StorageError(code if re.fullmatch(r"[A-Za-z0-9]{1,64}", code) else "unknown") from None
+    except BotoCoreError as error:
+        raise StorageError(type(error).__name__) from None
+
+
+class Objects:
+    """The bucket of one environment. Several threads may use it at once."""
+
+    def __init__(self, endpoint: str, bucket: str, access_key_id: str, secret_access_key: str, region: str = "auto"):
+        import boto3  # Takes a second: once, and only in the Web service.
+        from botocore.config import Config
+
+        self._bucket = bucket
+        self._client = boto3.client(
+            "s3", endpoint_url=endpoint, region_name=region, aws_access_key_id=access_key_id, aws_secret_access_key=secret_access_key,
+            # The bucket in the host's name: not every storage takes it in the path. An address of numbers, as in the tests, has it
+            # there all the same. No checksum that only Amazon knows: whoever reads compares the SHA-256 of the file.
+            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}, connect_timeout=5, read_timeout=30,
+                          retries={"mode": "standard", "total_max_attempts": 3}, max_pool_connections=16,
+                          request_checksum_calculation="when_required", response_checksum_validation="when_required"))
+
+    @classmethod
+    def open(cls, settings: Settings) -> "Objects":
+        return cls(settings.object_endpoint, settings.object_bucket, settings.object_access_key_id,
+                   settings.object_secret_access_key, settings.object_region)
+
+    def put(self, key: str, data: bytes | Path, *, content_type: str = "application/octet-stream", disposition: str | None = None) -> None:
+        """Write an object, from memory or from a file, which is read as it is sent. ObjectExists where the name is taken."""
+        more = {} if disposition is None else {"ContentDisposition": disposition}
+        with (data.open("rb") if isinstance(data, Path) else contextlib.nullcontext(data)) as body, _asked():
+            self._client.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=content_type, IfNoneMatch="*", **more)
+
+    def stream(self, key: str) -> Iterator[bytes]:
+        """An object in pieces of 1 MiB, asked for when the first is taken. FileNotFoundError where there is none."""
+        with _asked():
+            with contextlib.closing(self._client.get_object(Bucket=self._bucket, Key=key)["Body"]) as body:
+                yield from body.iter_chunks(PIECE)
+
+    def get(self, key: str) -> bytes:
+        return b"".join(self.stream(key))
+
+    def size(self, key: str) -> int | None:
+        """How many bytes an object has; None where there is none."""
+        try:
+            with _asked():
+                return self._client.head_object(Bucket=self._bucket, Key=key)["ContentLength"]
+        except FileNotFoundError:
+            return None
+
+    def delete(self, keys: Iterable[str]) -> list[str]:
+        """Delete objects. Returns the names of those that are still there; one that was not there counts as deleted."""
+        names, left = list(keys), []
+        for start in range(0, len(names), 1000):  # as many as one request takes
+            some = [{"Key": name} for name in names[start:start + 1000]]
+            with _asked():
+                answer = self._client.delete_objects(Bucket=self._bucket, Delete={"Objects": some, "Quiet": True})
+            left += [refused["Key"] for refused in answer.get("Errors", ())]
+        return left
+
+    def list(self, prefix: str) -> Iterator[tuple[str, int, float]]:
+        """The name, the size and the time of writing of each object whose name begins so, in the order of the names."""
+        with _asked():
+            for page in self._client.get_paginator("list_objects_v2").paginate(Bucket=self._bucket, Prefix=prefix):
+                for found in page.get("Contents", ()):
+                    yield found["Key"], found["Size"], found["LastModified"].timestamp()
+
+    def url(self, method: Literal["GET", "PUT", "HEAD"], key: str, *, headers: Mapping[str, str] | None = None) -> str:
+        """An address with which anybody may do this one thing with this one object for 15 minutes. Whoever sends to it has to send
+        `If-None-Match: *` and the `headers` that are given here (content-type, content-disposition), which are signed with it."""
+        given = {{"content-type": "ContentType", "content-disposition": "ContentDisposition"}[name.lower()]: value
+                 for name, value in (headers or {}).items()}
+        return self._client.generate_presigned_url(f"{method.lower()}_object", ExpiresIn=900, Params={
+            "Bucket": self._bucket, "Key": key, **({"IfNoneMatch": "*"} if method == "PUT" else {}), **given})
+
+
+def check_storage(settings: Settings) -> None:
+    """For `cytellect cloud check`: whether the storage of these settings lets an object be written, read and deleted. It lies under
+    incoming/, where nothing is kept from being deleted. StorageError where it does not."""
+    objects, key, content = Objects.open(settings), incoming_key(uid(), uid(), 0), secrets.token_bytes(1024)
+    objects.put(key, content)
+    try:
+        same = objects.get(key) == content
+    finally:
+        objects.delete([key])
+    if not same or objects.size(key) is not None:
+        raise StorageError("OtherContent" if not same else "NotDeleted")

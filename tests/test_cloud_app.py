@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -49,6 +50,8 @@ def configured(environment, folder):
     return {"CYTELLECT_RUNTIME": "cloud", "CYTELLECT_ENVIRONMENT": environment, "CYTELLECT_APP_ORIGIN": ORIGIN,
             "CYTELLECT_DATABASE_URL": address, "CYTELLECT_DATABASE_DIRECT_URL": address + "&application_name=direct",
             "CYTELLECT_DATA_DIR": str(folder / "data"), "CYTELLECT_WORKSPACE_RETENTION_MODE": RETENTION[environment],
+            "CYTELLECT_OBJECT_ENDPOINT": "https://storage.example", "CYTELLECT_OBJECT_BUCKET": "bucket-1",
+            "CYTELLECT_OBJECT_ACCESS_KEY_ID": "an-id", "CYTELLECT_OBJECT_SECRET_ACCESS_KEY": "a-password",
             "CYTELLECT_CODE_REVISION": COMMIT, **({"CYTELLECT_RETENTION_SECONDS": "2592000"} if environment == "staging" else {})}
 
 
@@ -135,6 +138,13 @@ def test_the_service_starts_with_all_its_settings(run, tmp_path, monkeypatch, en
     settings = Settings.from_env()
     assert (settings.runtime, settings.environment, settings.code_revision) == ("cloud", environment, COMMIT)
     assert (settings.app_origin, settings.database_url) == (ORIGIN, values["CYTELLECT_DATABASE_URL"])
+    assert (settings.object_endpoint, settings.object_bucket, settings.object_region) == ("https://storage.example", "bucket-1", "auto")
+    assert (settings.object_access_key_id, settings.object_secret_access_key) == ("an-id", "a-password")
+    assert settings.file_cache_bytes == 256 * 1024**2
+    monkeypatch.setenv("CYTELLECT_OBJECT_REGION", "apac")
+    monkeypatch.setenv("CYTELLECT_FILE_CACHE_BYTES", "1000")
+    assert (Settings.from_env().object_region, Settings.from_env().file_cache_bytes) == ("apac", 1000)
+    assert not {"an-id", "a-password"} & set(re.findall(r"[a-z-]+", repr(settings)))
     assert settings.retention_policy == {"staging": {"retention_mode": "ttl", "retention_hours": 720},
                                          "production": {"retention_mode": "manual", "retention_hours": None}}[environment]
 
@@ -168,6 +178,13 @@ def test_a_missing_setting_stops_the_start_and_only_its_name_is_shown(run, tmp_p
         ADDRESS, f"{ADDRESS}?sslmode=require", f"{ADDRESS}?sslmode=verify-full", f"{ADDRESS}?sslmode=verify-full&sslrootcert=system",
         VERIFIED.replace("verify-full", "verify-ca"), f"{VERIFIED}&sslmode=disable", VERIFIED.replace("+psycopg", ""))),
     pytest.param("production", "CYTELLECT_DATA_DIR", str(ROOT / "data"), id="data-in-the-checkout"),
+    *(("production", "CYTELLECT_OBJECT_ENDPOINT", value) for value in (
+        "http://storage.example", "storage.example", "https://storage.example/", "https://storage.example/bucket-1",
+        "https://someone@storage.example", "https://storage.example?a=b")),
+    *(("production", "CYTELLECT_OBJECT_BUCKET", value) for value in (
+        "b", "Bucket", "bucket.example", "bucket/labs", "-bucket", "bucket-", "a bucket", "b" * 64)),
+    *(("production", name, value) for name in ("CYTELLECT_OBJECT_ACCESS_KEY_ID", "CYTELLECT_OBJECT_SECRET_ACCESS_KEY")
+      for value in ("a-password\n", "a password", "パスワード")),
     ("production", "CYTELLECT_WORKSPACE_RETENTION_MODE", "ttl"),
     ("staging", "CYTELLECT_WORKSPACE_RETENTION_MODE", "manual"),
     ("staging", "CYTELLECT_RETENTION_SECONDS", "86400"),
