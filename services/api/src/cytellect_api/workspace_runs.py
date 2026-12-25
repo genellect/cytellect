@@ -30,6 +30,7 @@ from .field_results import field_results
 from .mask_dependencies import can_rebind_compartment
 from .outcomes import ensure_outcomes
 from .region_enqueue import RunContext, enqueue_region
+from .request_body import Checked
 from .workspace_selection import adopted_revisions, revision_target, selection_at, update_target_adoption
 
 Target = Literal["nuclei", "nucleoli", "nucleoplasm", "cell"]
@@ -495,7 +496,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             return with_results(view, conn) if results else view
 
     @api.post("/v1/workspaces/{wid}/runs", status_code=202)
-    def start_run(wid: str, body: WorkspaceRunRequest, who: Owner):
+    def start_run(wid: str, body: Checked[WorkspaceRunRequest], who: Owner):
         workspace(wid, who)
         with store.transaction() as conn:
             previous = (

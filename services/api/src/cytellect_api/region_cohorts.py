@@ -35,6 +35,7 @@ from .db import (
     workspaces,
 )
 from .regions import is_region
+from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json
 from .workspace_selection import WorkspaceSelection, assert_selection
@@ -93,7 +94,7 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         return adoption
 
     @api.post("/v1/workspaces/{wid}/region-cohorts", status_code=202)
-    def assemble(wid: str, body: RegionCohortRequest, who: Owner):
+    def assemble(wid: str, body: Checked[RegionCohortRequest], who: Owner):
         workspace(wid, who)
         read_missing_records(store, wid)
         registered = {row["id"]: row for row in store.rows(fields, workspace_id=wid)}

@@ -18,6 +18,7 @@ from .acquisition import file_calibration, ome_record, register_acquisition_rout
 from .capacity import check_room, ended_by_full_disk, require_disk
 from .db import CommitUnanswered, fields, next_position, rows_by_id, uid, workspaces
 from .region_inputs import GENERIC_OME_CODE, RegionReadError, refusal
+from .request_body import Checked
 
 
 def read_region_ome(path):
@@ -93,13 +94,13 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
         return [saved[fid] for fid in field_ids]
 
     @api.put("/v1/workspaces/{wid}/region-fields/{fid}/calibration", response_model=view_model)
-    def field_calibration(wid: str, fid: str, body: CalibrationEntry, who: Owner):
+    def field_calibration(wid: str, fid: str, body: Checked[CalibrationEntry], who: Owner):
         """The researcher corrects one field's pixel size, before or after it is measured (requirement M-02)."""
         workspace(wid, who)
         return enter_calibration(wid, [fid], body)[0]
 
     @api.put("/v1/workspaces/{wid}/calibration", response_model=list[view_model])  # type: ignore[valid-type]
-    def workspace_calibration(wid: str, body: WorkspaceCalibration, who: Owner):
+    def workspace_calibration(wid: str, body: Checked[WorkspaceCalibration], who: Owner):
         """The same correction for several fields at once: all of them change, or none."""
         workspace(wid, who)
         return enter_calibration(wid, list(dict.fromkeys(body.field_ids)), body)

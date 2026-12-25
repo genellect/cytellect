@@ -8,6 +8,7 @@ from pydantic import Field, field_validator, model_validator
 from sqlalchemy import select
 
 from .db import fields, uid, workspace_channel_assignments
+from .request_body import Checked
 
 
 class ChannelAssignment(RegionModel):
@@ -128,7 +129,7 @@ def register_channel_assignment_routes(api, store, owner, workspace, touch):
             return assignments_at(conn, wid)
 
     @api.put("/v1/workspaces/{wid}/channel-assignments", response_model=ChannelAssignments)
-    def save_assignments(wid: str, body: ChannelAssignmentsWrite, who: Owner):
+    def save_assignments(wid: str, body: Checked[ChannelAssignmentsWrite], who: Owner):
         workspace(wid, who)
         with store.transaction() as conn:
             touch(conn, wid)

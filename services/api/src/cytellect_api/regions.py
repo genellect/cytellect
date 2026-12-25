@@ -63,6 +63,7 @@ from .region_inputs import (
     read_region_channel,
 )
 from .region_ome import register_region_ome_routes
+from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json
 
@@ -410,7 +411,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         return Response(png, media_type="image/png", headers={PREVIEW_DISPLAY_HEADER: header})
 
     @api.post("/v1/workspaces/{wid}/region-analyses", status_code=202)
-    def start(wid: str, body: RegionAnalysisRequest, who: Owner):
+    def start(wid: str, body: Checked[RegionAnalysisRequest], who: Owner):
         workspace(wid, who)
         return enqueue_region(store, settings, wid, body)
 
@@ -429,7 +430,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             for fid, value in provenance.get("fields", {}).items()}}
 
     @api.post("/v1/workspaces/{wid}/gfp-gate")
-    def gfp_gate(wid: str, body: GfpGateRequest, who: Owner):
+    def gfp_gate(wid: str, body: Checked[GfpGateRequest], who: Owner):
         """Classify saved nuclei by mean GFP intensity; no new pixel masks are created."""
         workspace(wid, who)
         rows = []
@@ -528,7 +529,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                                         "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}})
 
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
-    def edit(rid: str, body: RegionMaskEdit, who: Owner):
+    def edit(rid: str, body: Checked[RegionMaskEdit], who: Owner):
         parent = region_revision(rid, who)
         require_result(store, parent)
         if body.field_id not in parent["config"]["field_ids"]:
@@ -546,7 +547,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         return child_revision(parent, config)
 
     @api.post("/v1/revisions/{rid}/region-reconfigure", status_code=202)
-    def reconfigure(rid: str, body: RegionAnalysisRequest, who: Owner):
+    def reconfigure(rid: str, body: Checked[RegionAnalysisRequest], who: Owner):
         parent = region_revision(rid, who)
         require_result(store, parent)
         if body.recipe.model_dump(mode="json") != parent["config"]["recipe"]:
@@ -569,7 +570,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         return child_revision(parent, config)
 
     @api.post("/v1/revisions/{rid}/region-metadata", status_code=202)
-    def metadata(rid: str, body: RegionMetadataEdit, who: Owner):
+    def metadata(rid: str, body: Checked[RegionMetadataEdit], who: Owner):
         parent = region_revision(rid, who)
         require_result(store, parent)
         try:

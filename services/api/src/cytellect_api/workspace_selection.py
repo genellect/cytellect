@@ -8,6 +8,7 @@ from pydantic import Field, model_validator
 from sqlalchemy import select
 
 from .db import FIELD_ORDER, fields, revisions, rows_by_id, workspace_selections, workspaces
+from .request_body import Checked
 
 Target = Literal["nuclei", "gfp", "ncl", "nucleoli", "nucleoplasm", "cell"]
 
@@ -199,7 +200,7 @@ def register_workspace_selection_routes(api, store, owner, workspace, touch):
             return selection_at(conn, wid)
 
     @api.post("/v1/workspaces/{wid}/selection", response_model=WorkspaceSelection)
-    def save_selection(wid: str, body: WorkspaceSelection, who: Owner):
+    def save_selection(wid: str, body: Checked[WorkspaceSelection], who: Owner):
         workspace(wid, who)
         entries = [entry.model_dump(mode="json") for entry in body.entries]
         with store.transaction() as conn:

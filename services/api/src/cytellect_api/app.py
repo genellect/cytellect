@@ -82,6 +82,7 @@ from .region_cohorts import register_region_cohort_routes
 from .region_comparisons import register_region_comparison_routes
 from .region_partitions import register_region_partition_routes
 from .regions import holds_other_workflow, is_region, register_region_routes
+from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
@@ -271,7 +272,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         }
 
     @api.post("/v1/invitations/redeem")
-    def redeem(body: InviteInput, request: Request, response: Response):
+    def redeem(body: Checked[InviteInput], request: Request, response: Response):
         key = digest(request.client.host if request.client else "unknown")
         now = time.time()
         recent = [t for t in attempts.get(key, []) if t > now - 60]
@@ -335,7 +336,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         ]
 
     @api.post("/v1/workspaces", status_code=201, response_model=WorkspaceView)
-    def new_workspace(body: WorkspaceInput, who: Owner):
+    def new_workspace(body: Checked[WorkspaceInput], who: Owner):
         wid = uid()
         selected_plan = None
         if body.plan is not None and body.plan_candidate_id is not None:
@@ -596,7 +597,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         })
 
     @api.post("/v1/workspaces/{wid}/analyses", status_code=202)
-    def start_analysis(wid: str, body: AnalysisRequest, who: Owner):
+    def start_analysis(wid: str, body: Checked[AnalysisRequest], who: Owner):
         selected_workspace = workspace(wid, who)
         selected = [f for f in store.rows(fields, workspace_id=wid) if not is_region(f)]
         if body.field_ids is not None:
@@ -686,7 +687,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             }
 
     @api.post("/v1/revisions/{rid}/edits", status_code=202)
-    def edit(rid: str, body: MaskEdit, who: Owner):
+    def edit(rid: str, body: Checked[MaskEdit], who: Owner):
         parent = legacy_revision(rid, who)
         require_result(store, parent)
         if body.field_id not in parent["config"]["field_ids"]:
@@ -719,7 +720,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {"revision_id": child, "job_id": jid}
 
     @api.post("/v1/workspaces/{wid}/current")
-    def choose_revision(wid: str, body: RevisionInput, who: Owner):
+    def choose_revision(wid: str, body: Checked[RevisionInput], who: Owner):
         workspace(wid, who)
         rev = revision(body.revision_id, who)
         if rev["workspace_id"] != wid or rev["state"] != "succeeded":
@@ -750,7 +751,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {"policy": MISSING_POLICY, "fields": ledger}
 
     @api.post("/v1/revisions/{rid}/review")
-    def review(rid: str, who: Owner, body: ReviewInput = ReviewInput()):
+    def review(rid: str, who: Owner, body: Checked[ReviewInput] = ReviewInput()):
         rev = revision(rid, who)
         report = read_json(result_file(store, rev, "measurements.json"))
         if report["field_failures"]:
@@ -803,7 +804,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {"reviewed": True}
 
     @api.post("/v1/revisions/{rid}/statistics", status_code=202)
-    def statistics(rid: str, body: StatisticsRequest, who: Owner):
+    def statistics(rid: str, body: Checked[StatisticsRequest], who: Owner):
         rev = legacy_revision(rid, who)
         if rev["state"] != "succeeded" or not rev["reviewed"]:
             raise HTTPException(409, "review_required")
@@ -864,7 +865,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {"revision_id": rid, "job_id": jid}
 
     @api.post("/v1/revisions/{rid}/reconfigure", status_code=202)
-    def reconfigure(rid: str, body: AnalysisRequest, who: Owner):
+    def reconfigure(rid: str, body: Checked[AnalysisRequest], who: Owner):
         parent = legacy_revision(rid, who)
         require_result(store, parent)
         previous = Recipe.model_validate(parent["config"]["recipe"])
@@ -911,7 +912,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return child_revision(parent, config)
 
     @api.post("/v1/revisions/{rid}/resegment", status_code=202)
-    def resegment(rid: str, body: ResegmentInput, who: Owner):
+    def resegment(rid: str, body: Checked[ResegmentInput], who: Owner):
         parent = legacy_revision(rid, who)
         require_result(store, parent)
         if not set(body.field_ids).issubset(parent["config"]["field_ids"]):
@@ -1043,7 +1044,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return [dict(r) for r in store.rows(tables, workspace_id=wid)]
 
     @api.post("/v1/tables/{tid}/statistics", status_code=202)
-    def table_statistics(tid: str, body: StatisticsRequest, who: Owner):
+    def table_statistics(tid: str, body: Checked[StatisticsRequest], who: Owner):
         table = store.one(tables, id=tid)
         if table is None:
             raise HTTPException(404, "table_not_found")
@@ -1061,7 +1062,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {"job_id": jid}
 
     @api.post("/v1/tables/{tid}/descriptive", status_code=202)
-    def table_descriptive(tid: str, body: DescriptiveRequestType, who: Owner):
+    def table_descriptive(tid: str, body: Checked[DescriptiveRequestType], who: Owner):
         table = store.one(tables, id=tid)
         if table is None:
             raise HTTPException(404, "table_not_found")

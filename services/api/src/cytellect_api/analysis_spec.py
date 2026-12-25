@@ -27,6 +27,7 @@ from sqlalchemy import select
 
 from .channel_assignments import assignments_at
 from .db import fields, workspace_analysis_specs
+from .request_body import Checked
 
 
 class NucleolarDefinitionDraft(RegionModel):
@@ -317,7 +318,7 @@ def register_analysis_spec_routes(api, store, owner, workspace, touch):
             return analysis_spec_at(conn, wid)
 
     @api.put("/v1/workspaces/{wid}/analysis-spec", response_model=AnalysisSpecView)
-    def save_spec(wid: str, body: AnalysisSpecWrite, who: Owner):
+    def save_spec(wid: str, body: Checked[AnalysisSpecWrite], who: Owner):
         workspace(wid, who)
         with store.transaction() as conn:
             touch(conn, wid)
