@@ -64,7 +64,13 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     return own.length ? {phase: own[0].phase, done: own.reduce((sum, {done}) => sum + done, 0), of: own.reduce((sum, {of}) => sum + of, 0), now: own.find(({now}) => now)?.now ?? null} : null;
   };
   const step = (id: string, next: UnderWay | null) => {if (next) running.set(id, next);else running.delete(id);publish({under: under()});};
-  const keep = (view: ImportView) => publish({views: state.views.some(({id}) => id === view.id) ? state.views.map(own => own.id === view.id ? view : own) : [...state.views, view]});
+  /** An import as the service has it now; the screen is told when its images are others than before. */
+  const keep = (view: ImportView) => {
+    const before = state.views.find(({id}) => id === view.id)?.fields ?? [], had = new Set(before.map(({field_id}) => field_id)), has = new Set(view.fields.map(({field_id}) => field_id));
+    const fresh = [...has].filter(id => !had.has(id));
+    publish({views: state.views.some(({id}) => id === view.id) ? state.views.map(own => own.id === view.id ? view : own) : [...state.views, view], arrived: [...state.arrived, ...fresh]});
+    if (fresh.length || [...had].some(id => !has.has(id))) onFields();
+  };
   const base = (own: string, id?: string) => `/v1/workspaces/${own}/imports${id ? `/${id}` : ""}`;
   const json = (body: unknown, method = "POST"): RequestInit => ({method, body: JSON.stringify(body)});
 
@@ -114,15 +120,12 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       if (ended(view)) return;
       await wait(turn < 10 ? 400 : 1000);
       signal.throwIfAborted();
-      const known = view.fields, seen = new Set(known.map(({field_id}) => field_id)), ask = (from: number) => surely(() => send<ImportView>(`${base(own, view.id)}${from ? `?fields_from=${from}` : ""}`, {signal}), signal);
+      const known = view.fields, ask = (from: number) => surely(() => send<ImportView>(`${base(own, view.id)}${from ? `?fields_from=${from}` : ""}`, {signal}), signal);
       let next = await ask(known.length);
       next = {...next, fields: [...known, ...next.fields]};
       // Images that were read in another way take the place of the ones before when all of them are there.
       if (ended(next)) next = await ask(0);
       view = next;keep(view);
-      const fresh = view.fields.map(({field_id}) => field_id).filter(id => !seen.has(id)), now = new Set(view.fields.map(({field_id}) => field_id));
-      if (fresh.length) publish({arrived: [...state.arrived, ...fresh]});
-      if (fresh.length || known.some(({field_id}) => !now.has(field_id))) onFields();
     }
   }
   /** One import from its files to its images. Whatever ends it leaves what arrived, and it goes on from there. */
