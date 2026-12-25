@@ -40,7 +40,7 @@ from cytellect_api.proposals import _source_stamp
 from cytellect_api.region_enqueue import enqueue_region
 from fastapi.testclient import TestClient
 from older_database import older_database
-from sqlalchemy import func, select, update
+from sqlalchemy import Float, Integer, String, func, select, update
 from test_api_optional_channels import metadata, tif_bytes
 from test_api_worker import HEADERS, authenticated
 from test_concurrent_actions import IMAGES, upload
@@ -49,8 +49,9 @@ from test_proposal_intent import answer
 from test_proposals import FakeResponse, configured
 
 ROOT = Path(__file__).resolve().parents[1]
-# The columns that only the Web service fills (cloud/files.py).
-WEB_SERVICE = (fields.c.storage, tables.c.storage, attempts.c.outputs, attempts.c.worker)
+# The columns that only the Web service fills (cloud/files.py, cloud/job_queue.py).
+WEB_SERVICE = (fields.c.storage, tables.c.storage, attempts.c.outputs, attempts.c.worker, *(jobs.c[name] for name in (
+    "lab_id", "pool", "stage", "dispatches", "started", "call_id", "version", "waiting")))
 SEED = ROOT / "apps/web/public/showcase/seed.zip"
 
 
@@ -145,8 +146,8 @@ def test_the_migrations_make_the_tables_that_the_code_defines(tmp_path):
 
 
 def test_what_the_web_service_writes_beside_a_row_is_in_no_answer_and_no_copy(tmp_path):
-    """Where the files are (`storage`, `outputs`) and which container worked (`worker`). A copy with one column more would make
-    another analysis of the same images, and a saved answer of the AI would be asked for and charged again."""
+    """Where the files are (`storage`, `outputs`), which container worked (`worker`), and what the queue knows of a job. A copy with
+    one column more would make another analysis of the same images, and a saved answer of the AI would be asked for and charged again."""
     client, app, settings = authenticated(tmp_path)
     client.headers.update(HEADERS)
     store, wid = app.state.store, workspace(client)
@@ -173,7 +174,9 @@ def test_what_the_web_service_writes_beside_a_row_is_in_no_answer_and_no_copy(tm
     assert [set(row) for row in before[2]] == [{"id", "workspace_id", "metadata", "row_count", "created"}]
     with store.transaction() as conn:
         for column in WEB_SERVICE:
-            conn.execute(update(column.table).values({column: {"ch0.tif": {"key": "labs/…", "codec": "none", "sha256": "0" * 64, "bytes": 1, "stored_bytes": 1}}}))
+            value = {String: "cpu", Integer: 1, Float: 1.0}.get(type(column.type), {
+                "ch0.tif": {"key": "labs/…", "codec": "none", "sha256": "0" * 64, "bytes": 1, "stored_bytes": 1}})
+            conn.execute(update(column.table).values({column: value}))
     assert answers() == before and _source_stamp(store, wid) == stamp
     assert json.dumps(analysed()) == json.dumps(first)
 

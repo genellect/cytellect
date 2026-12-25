@@ -173,6 +173,17 @@ jobs = Table(
     Column("attempts", Integer, default=0, nullable=False),
     Column("error", String),
     Column("result_dir", String),
+    # Of the Web service, empty on a PC (cloud/job_queue.py): whose the job is, the containers it is for (`cpu`, `gpu`), its stage
+    # (`gpu`, then `main`), how often it was handed over since a container last started, when this one did, the provider's number
+    # of the call, the version that ran, and why the job waits for more than its turn.
+    Column("lab_id", String),
+    Column("pool", String),
+    Column("stage", String),
+    Column("dispatches", Integer),
+    Column("started", Float),
+    Column("call_id", String),
+    Column("version", String),
+    Column("waiting", String),
     Index("ix_jobs_state_created", "state", "created"),
 )
 attempts = Table(
@@ -239,6 +250,31 @@ result_discussions = Table(
     Column("lease_until", Float, nullable=False),
     Column("discussion", JSON),
     Index("uq_result_discussion_workspace_key", "workspace_id", "cache_key", unique=True),
+)
+# Of the Web service: what its containers cost, one row for each attempt of a stage.
+usage_ledger = Table(
+    "usage_ledger", meta,
+    Column("id", String, primary_key=True),
+    Column("month", String, nullable=False, index=True),
+    Column("lab_id", String),
+    Column("workspace_id", String),
+    Column("job_id", String),
+    Column("pool", String, nullable=False),
+    Column("state", String, nullable=False),
+    Column("seconds", Float),
+    Column("reserved_usd", Float),
+    Column("usd", Float),
+    Column("created", Float, nullable=False),
+    Column("settled", Float),
+)
+# Of the Web service: what it does otherwise than usual, such as taking no new analysis, and when something was last done.
+service_flags = Table(
+    "service_flags", meta,
+    Column("key", String, primary_key=True),
+    Column("value", JSON, nullable=False),
+    Column("reason", String),
+    Column("updated", Float, nullable=False),
+    Column("updated_by", String),
 )
 events = Table(
     "events",
