@@ -14,7 +14,7 @@ from cytellect_analysis import importing
 from cytellect_analysis.colour_identity import KnownColours
 from cytellect_analysis.import_planes import hue_of, positions, put_together, smallest
 from cytellect_analysis.import_sets import File, arranged, look, stem
-from cytellect_analysis.import_words import axis_note, reading_lines
+from cytellect_analysis.import_words import axis_note, methods_lines, methods_sentence, reading_lines
 from cytellect_analysis.importing import Reading, common_name, main, mark_of, named
 from cytellect_analysis.open_images import Channel, OutOfRoom, Picture
 from cytellect_analysis.reading_contracts import ImportPlan
@@ -524,12 +524,20 @@ def test_the_files_of_the_makers(root):
     assert not read.aside and not read.without
 
 
-def test_the_methods_say_how_a_field_was_read(root):
-    from cytellect_analysis.import_words import methods_sentence
+def test_the_methods_say_how_the_images_were_read(root):
     tifffile.imwrite(root / "a.tif", numbers(3, 5, 20, 20), imagej=True, metadata={"axes": "TZYX", "spacing": 0.5, "unit": "um", "finterval": 30.0})
-    sentence = methods_sentence(Import(root, forms={"TIFF C1 Z T": {"heights": {"first": 1, "last": 3}, "time": 2}}).info().reading.model_dump())
-    assert sentence == (f"read with tifffile {tifffile.__version__} (TIFF); the values are the sum of Z planes 2-4 of 5, 0.5 um apart, pixel by pixel and "
-                        "without scaling, and outlines were detected on the largest value of the same planes; time point 3 of 3 (60 s) was used.")
+    part = Import(root, forms={"TIFF C1 Z T": {"heights": {"first": 1, "last": 3}, "time": 2}}).info().reading.model_dump()
+    by = f"read with tifffile {tifffile.__version__} (TIFF)"
+    projected = "pixel by pixel and without scaling, and outlines were detected on the largest value of the same planes"
+    assert methods_sentence(part) == f"{by}; the values are the sum of Z planes 2-4 of 5, 0.5 um apart, {projected}; time point 3 of 3 (60 s) was used."
+    # Stacks of several sizes that were read in one way are one sentence; an image that no import read is only counted.
+    (root / "a.tif").unlink()
+    for name, count, step in (("b", 4, 0.5), ("c", 9, 0.3), ("d", 6, 0.5)):
+        tifffile.imwrite(root / f"{name}.tif", numbers(count, 20, 20), imagej=True, metadata={"axes": "ZYX", "spacing": step, "unit": "um"})
+    tifffile.imwrite(root / "flat.tif", numbers(20, 20), metadata=None)
+    read = Import(root)
+    assert methods_lines([*(read.info(name).reading.model_dump() for name in ("b", "c", "d", "flat")), None]) == [
+        f"3 of 5 images: {by}; the values are the sum of all Z planes (4 to 9), 0.3 to 0.5 um apart, {projected}.", f"1 of 5 images: {by}."]
 
 
 def test_a_set_of_a_microscope_may_come_in_a_zip(root):

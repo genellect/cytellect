@@ -15,7 +15,7 @@ import tifffile
 from .exports import environment
 from .exports_csv import write_csv
 from .images import read_tiff, sha256
-from .import_words import methods_sentence
+from .import_words import FOR_A_SCREEN, methods_sentence, summed
 from .masks import polygon_mask, validate_label_array
 from .nuclear_features import compute_features, selections_of
 from .nuclear_scale import TARGET_DIAMETER_PX
@@ -298,6 +298,11 @@ def region_methods(config, report, provenance):
                          f"model SHA-256: {engine.get('model_sha256', 'unavailable')}.")
         elif nuclear:
             lines.append(f"Field {fid}: no successful detector origin is recorded; inspect the retained failure ledger.")
+    infos = [config["field_snapshot"][fid]["image_info"] for fid in request.field_ids]
+    if any(info.get("reading") for info in infos):
+        lines = [re.sub(r"^Measurement uses (?=.*unchanged native)", "Measurement uses, where a field does not say otherwise, ", line) for line in lines]
+        lines.append("Imported fields are measured and replayed from `<field_id>/ome.tif`, which holds the planes taken from the chosen files; these are "
+                     "named in revision.json with their SHA-256 and stay unchanged in the workspace.")
     lines.extend(["", f"Unresolved failed fields: {len(report.get('field_failures', []))}; "
                   f"explicitly excluded failed fields: {len(report.get('excluded_failed_fields', []))}.",
                   "Failures, absent regions, exclusions and missing calibration/saturation are retained in measurements.json. "
@@ -316,6 +321,15 @@ def region_methods(config, report, provenance):
     return "\n".join(lines + planning_methods(config))
 
 
+def _intensity_source(info):
+    reading = info.get("reading") or {}
+    if info.get("input_mode") == "display-rgb":
+        return "display_code_max_rgb"
+    if reading.get("exported") and reading["format"] in FOR_A_SCREEN:
+        return "display_code_rgb"
+    return "sum_of_z_planes" if summed(info) else "acquired_grayscale"
+
+
 def _long_rows(report, config):
     exclusions = {(item["field_id"], item.get("region_id")): item["reason"] for item in report["exclusions"]}
     rows = []
@@ -328,9 +342,7 @@ def _long_rows(report, config):
             rows.append({**row, "region_label": table["region_set"]["label"],
                          "channel_label": channel["label"], "stain": channel["stain"],
                          "input_mode": config["field_snapshot"][fid]["image_info"].get("input_mode", "native"),
-                         "intensity_source": ("display_code_max_rgb" if
-                             config["field_snapshot"][fid]["image_info"].get("input_mode") == "display-rgb"
-                             else "acquired_grayscale"),
+                         "intensity_source": _intensity_source(config["field_snapshot"][fid]["image_info"]),
                          **metadata, "excluded": bool(reason), "exclusion_reason": reason})
     return rows
 
@@ -597,6 +609,22 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
     return archive_path
 
 
+def _original_planes(raw_dir: Path, fid: str, info: RegionImageInfo) -> dict[str, np.ndarray]:
+    """The planes of a field, read again from its files: one for each colour, or the OME-TIFF that holds them all."""
+    paths = {}
+    for slot, source in info.inputs.items():
+        paths[slot] = path = _safe_path(raw_dir, f"{fid}/{slot}.tif")
+        if not path.is_file() or path.stat().st_size != source.bytes or sha256(path) != source.sha256:
+            raise ValueError("region_replay_input_mismatch")
+    if "ome" in paths:
+        count = len(info.channels)
+        stack = (read_tiff(paths["ome"], channel_indices=tuple(range(count)), max_channels=4) if count > 1
+                 else [read_tiff(paths["ome"], max_channels=4)])
+        return {channel.channel_id: plane for channel, plane in zip(info.channels, stack, strict=True)}
+    return {channel.channel_id: read_tiff(paths[f"ch{index}"], legacy=info.input_mode == "display-rgb")
+            for index, channel in enumerate(info.channels)}
+
+
 def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
     """Recompute successful fields with saved masks; retain failure diagnostics."""
     manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -645,13 +673,7 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
     replay_labels, replay_channels = {}, {}
     for fid in sorted(report["field_tables"]):
         info = RegionImageInfo.model_validate(config["field_snapshot"][fid]["image_info"])
-        for slot, source in info.inputs.items():
-            path = _safe_path(raw_dir, f"{fid}/{slot}.tif")
-            if not path.is_file() or path.stat().st_size != source.bytes or sha256(path) != source.sha256:
-                raise ValueError("region_replay_input_mismatch")
-        channels = {channel.channel_id: read_tiff(_safe_path(raw_dir, f"{fid}/ch{index}.tif"),
-                                               legacy=info.input_mode == "display-rgb")
-                    for index, channel in enumerate(info.channels)}
+        channels = _original_planes(raw_dir, fid, info)
         if any(list(array.shape) != info.shape for array in channels.values()):
             raise ValueError("region_replay_input_shape_mismatch")
         mask_record = report["field_masks"][fid]

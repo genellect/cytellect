@@ -105,38 +105,73 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def methods_sentence(reading: Mapping[str, Any]) -> str:
-    """The same for the Methods of a paper, in English and without the names of files."""
-    heights, times, said = reading.get("heights"), reading.get("times"), []
-    said.append(f"read with {reading['reader']}{' ' + reading['reader_version'] if reading.get('reader_version') else ''} ({reading['format']})")
+def summed(info: Mapping[str, Any] | None) -> bool:
+    """Whether the values of a field are the sum of several planes."""
+    heights = ((info or {}).get("reading") or {}).get("heights") or {"mode": "none"}
+    return heights["mode"] == "projection" and heights["first"] != heights["last"]
+
+
+def methods_lines(readings: Sequence[Mapping[str, Any] | None]) -> list[str]:
+    """How the images of an analysis were read, for the Methods of a paper: one sentence for each way, in English and without the
+    names of files. An image that no import read has None."""
+    ways: dict[Any, list[Mapping[str, Any]]] = {}
+    for reading in readings:
+        if reading:
+            heights, times = reading.get("heights"), reading.get("times")
+            planes = heights and ("all" if heights["mode"] == "projection" and (heights["first"], heights["last"]) == (0, heights["count"] - 1)
+                                  else (heights["mode"], *(() if heights["mode"] == "middle" else (heights["first"], heights["last"]))))
+            ways.setdefault((reading["format"], reading["reader"], reading.get("reader_version"), planes, times and times["used"], reading.get("exported"),
+                             reading.get("lines_over_time"), _by_position(reading)), []).append(reading)
+    return [f"{len(alike)} of {len(readings)} images: {methods_sentence(*alike)}" for alike in ways.values()]
+
+
+def methods_sentence(first: Mapping[str, Any], *others: Mapping[str, Any]) -> str:
+    """How one image was read, or several in the same way."""
+    alike, heights, times = [first, *others], first.get("heights"), first.get("times")
+    said = [f"read with {first['reader']}{' ' + first['reader_version'] if first.get('reader_version') else ''} ({first['format']})"]
     if heights:
-        count, first, last = heights["count"], heights["first"] + 1, heights["last"] + 1
-        step = f", {_number(heights['step_um'])} um apart" if heights.get("step_um") else ""
+        stacks = [one["heights"] for one in alike]
+        count, low, high = _range([stack["count"] for stack in stacks]), heights["first"] + 1, heights["last"] + 1
+        steps = [stack["step_um"] for stack in stacks if stack.get("step_um")]
+        step = f", {_range(steps)} um apart" if len(steps) == len(stacks) else ""
         if heights["mode"] == "projection":
-            said.append(f"the values are the sum of Z planes {first}-{last} of {count}{step}, pixel by pixel and without scaling, and outlines were "
-                        "detected on the largest value of the same planes")
+            planes = f"Z planes {low}-{high} of {count}" if (low, high) != (1, heights["count"]) else f"all Z planes ({count})"
+            said.append(f"the values are the sum of {planes}{step}, pixel by pixel and without scaling, and outlines were detected on the largest "
+                        "value of the same planes")
         elif heights["mode"] == "plane":
-            said.append(f"Z plane {first} of {count}{step} was used")
+            said.append(f"Z plane {low} of {count}{step} was used")
         else:
-            said.append(f"the file does not record what its {count} planes are, so plane {first}, the middle one, was used and none were combined")
+            said.append(f"the file does not record what its {count} planes are, so the one in the middle was used and none were combined")
     if times:
-        when = f" ({_number(times['used_s'])} s)" if times.get("used_s") is not None else ""
-        said.append(f"time point {times['used'] + 1} of {times['count']}{when} was used")
+        moments = [one["times"].get("used_s") for one in alike]
+        when = f" ({_range(moments)} s)" if None not in moments else ""
+        said.append(f"time point {times['used'] + 1} of {_range([one['times']['count'] for one in alike])}{when} was used")
     exported = {"three": "red, green and blue of a colour picture are three channels", "equal": "red, green and blue were equal, and one was used",
                 "one_hue": "a colour picture of one hue gives one channel, that with its largest values",
                 "largest": "a colour picture gives one channel, the largest of red, green and blue"}
-    if reading.get("exported"):
-        said.append(exported[reading["exported"]] + ("; these are values as they were saved for display" if reading["format"] in FOR_A_SCREEN else ""))
-    if reading.get("lines_over_time"):
+    if first.get("exported"):
+        said.append(exported[first["exported"]] + ("; these are values as they were saved for display" if first["format"] in FOR_A_SCREEN else ""))
+    if first.get("lines_over_time"):
         said.append("the rows are successive scans of one line")
-    if len(reading["colours"]) > 1 and any(one.get("matched") == "position" for one in reading["colours"]):
+    if _by_position(first):
         said.append("its channels are matched to those of the other images by their order, because the file names none")
-    for lost in reading.get("not_read") or []:
-        planes = ", ".join(str(number + 1) for number in lost["planes"])
-        said.append(f"planes that could not be read were left out ({lost['colour']}: {planes})")
-    if reading.get("cut_off"):
-        said.append("the file ends before all of its planes do")
+    lacking = [one for one in alike if one.get("not_read") or one.get("cut_off")]
+    if lacking and others:
+        said.append(f"in {len(lacking)} of them planes that could not be read were left out")
+    elif lacking:
+        for lost in first.get("not_read") or []:
+            said.append(f"planes that could not be read were left out ({lost['colour']}: {', '.join(str(number + 1) for number in lost['planes'])})")
+        said += ["the file ends before all of its planes do"] if first.get("cut_off") else []
     return "; ".join(said) + "."
+
+
+def _by_position(reading: Mapping[str, Any]) -> bool:
+    return len(reading["colours"]) > 1 and any(one.get("matched") == "position" for one in reading["colours"])
+
+
+def _range(numbers: Sequence[float]) -> str:
+    low, high = _number(min(numbers)), _number(max(numbers))
+    return low if low == high else f"{low} to {high}"
 
 
 def _some(names: Sequence[str], most: int = 3) -> str:
