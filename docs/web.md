@@ -52,14 +52,15 @@ settings, undo and candidates that wait to be used go only when the stains of th
 its own file come first, and what was chosen for the images before it is taken only for a colour that has no name.
 
 What gave no image holds nothing up. 「取込 n件」 opens a column beside the image, the experiment or the result and closes it
-again (`components/workspace/imports/ImportReport.tsx`). A line belongs to files of one import, so an image of the same name that
-comes later does not take it away, and no file is counted twice. It says why files gave no image and what helps, in the service's
-words where the service has looked at them, which pictures were set aside, with 「この画像も使う」, and which import stopped halfway,
-with 「続ける」. Files that are no images, and images that lack a stain which others of their import have, are named without being
-counted. When a choice gave no image at all, the column opens by itself, and in an empty workspace the start says it.
-「この一覧を消す」 puts the list away, also for the next time, and forgets an import that gave no image with its files. What an
-earlier version could not read is listed there by name, and 「記録を消す」 forgets it. The researcher is never asked for a reason. A
-comparison that was saved with such rows still counts them in its n breakdown, by group and reason.
+again (`components/workspace/imports/ImportReport.tsx`). A line belongs to files of one import, so an image of the same name
+that comes later does not take it away, and no file is counted twice. It says why files gave no image and what helps, in the
+service's words where the service has looked at them, which pictures were set aside, with 「この画像も使う」 (or 「こちらを使う」 for one that
+takes the place of others which show the same), and which import stopped halfway, with 「続ける」. Files that are no images, and
+images that lack a stain which others of their import have, are named without being counted. When a choice gave no image at
+all, the column opens by itself, and in an empty workspace the start says it. 「この一覧を消す」 puts the list away, also for the next
+time, and forgets an import that gave no image with its files. What an earlier version could not read is listed there by
+name, and 「記録を消す」 forgets it. The researcher is never asked for a reason. A comparison that was saved with such rows still
+counts them in its n breakdown, by group and reason.
 
 Images that are added from a group's cell go to that group and run as they come. The tab keeps the cell of the import, so this
 also holds when the page is read again meanwhile. An image that the researcher takes out stays out, also while others are still
@@ -197,6 +198,24 @@ group beside the choice (「明るさが上限に達した核：DMSO 3 個（1%�
 where that value lies. With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
 The public demo shows the distribution of a stain whose comparison it has not recorded.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
+
+### What the screen reads
+
+An experiment can hold a thousand images (requirement I07), so the screen reads the images, outlines and values that are
+on it, and for all others their counts (2026-12-25, F6 of the [cloud migration plan](drafts/cloud-migration/units-images.md#f6-枚数色の数容量の上限を見直す)).
+Nothing about it shows, except that an image can appear a moment after its card.
+
+| What | Read |
+|---|---|
+| The fields, their design and their stains | Whole, when the workspace opens and after a change |
+| Each field's adopted results | Their counts, stains and conditions (`GET /v1/workspaces/{id}/adopted-results`), without outlines or values |
+| The image, outlines and values of a field | When it is on the screen (one field, or the two side by side), and again when it comes back after 120 others |
+| The image of a card in a list | A small one (`size=small`), when the card scrolls into view, four at a time |
+| A run | The steps that changed since the last read (`?since=`), a finished one with its counts (`&results=true`) |
+| A comparison | Its estimates, tests, counts and conditions (`GET /v1/jobs/{id}/result?observations=false`). The value of every nucleus is read when 図の元データ is opened, 1,000 rows at a time (`GET /v1/jobs/{id}/observations`) |
+| A figure of more than 10,000 marks | The saved SVG, whose small marks the screen shows as a picture (`figure-marks.ts`): as elements, the nuclei of a thousand fields are more than a browser holds. A click still opens the nucleus under it, and the files saved are the vector figures |
+
+The public demo replays recorded answers and keeps the requests it was recorded with (`recorded()` in `api-adapter.ts`).
 
 ### Which files are one field
 

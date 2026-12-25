@@ -496,7 +496,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** What the record of adoption says of a field: the results that are used, and whether it is excluded. The service adopts a run while this
    * is as it was for the run's own fields (workspace_runs.same_for_fields); what is adopted of another field, or an image that is added,
    * changes nothing for them. */
-  function adoptionRecord(field:string){const entry=adapter.selection?.()?.entries.find(value=>value.field_id===field);return fingerprint([entry?.revision_id??null,Object.entries(entry?.target_revisions??{}).sort(),entry?.exclusion_reason??null]);}
+  let entries:{of:unknown;byField:ReadonlyMap<string|null|undefined,SelectionEntry>}|null=null;
+  function adoptionRecord(field:string){const selection=adapter.selection?.();if(!entries||entries.of!==selection)entries={of:selection,byField:new Map([...selection?.entries??[]].reverse().map(value=>[value.field_id,value]))};
+    const entry=entries.byField.get(field);return fingerprint([entry?.revision_id??null,Object.entries(entry?.target_revisions??{}).sort(),entry?.exclusion_reason??null]);}
   /** The candidates of `target` one action adopts together: the run holding the most of them (a run is adopted whole),
    * or the fields' own candidates when they were made without a run. Where these can be adopted, so are those of the other runs
    * that can: images that came later were looked at in a run of their own. */

@@ -70,16 +70,20 @@ test.describe("real files against the real API", () => {
     await page.getByRole("button", {name:"取込 3件", exact:true}).click();
     await expect(row(page, "BBBC007-e3.tif")).toContainText("途中で切れているファイル");await expect(row(page, "BBBC007-e3.tif")).toContainText("もう一度コピーして選ぶ");
     await expect(row(page, "BBBC007-a9 のコピー.tif")).toContainText("「BBBC007-a9」と同じ中身");await expect(row(page, "a9 の輪郭.tif")).toContainText("領域の番号が入った画像");
-    await expect(list(page)).not.toContainText("読み方.txt");
-    // A whole file of the same name takes its place in the list, and the image comes.
+    // A text is no image: it is named, and not counted.
+    await expect(row(page, "読み方.txt")).toContainText("画像ではなかったもの");
+    // A whole file of the same name comes with the next choice. What was broken of the first one stays named: it could be another day's.
     await page.getByTestId("file-input").setInputFiles(input.whole);
     await expect(cards(page)).toHaveCount(3, {timeout:120000});
-    await expect(page.getByRole("button", {name:"取込 2件", exact:true})).toBeVisible();await expect(row(page, "BBBC007-e3.tif")).toHaveCount(0);
+    await expect(page.getByRole("button", {name:"取込 3件", exact:true})).toBeVisible();await expect(row(page, "BBBC007-e3.tif")).toHaveCount(1);
     // The values are those of the files, and the same is there when the page is read again.
     const fields = await read<Array<{display_name:string;image_info:{shape:number[];channels:Array<{channel_id:string}>}}>>(page, "region-fields");
     expect(fields.map(field => [field.display_name, field.image_info.channels.length]).sort()).toEqual([["BBBC007-a9", 2], ["BBBC007-e3", 1], ["BBBC007-f9620", 2]]);
     await page.reload();await expect(cards(page)).toHaveCount(3, {timeout:60000});
-    await page.getByRole("button", {name:"取込 2件", exact:true}).click();await expect(row(page, "BBBC007-a9 のコピー.tif")).toBeVisible();
+    await page.getByRole("button", {name:"取込 3件", exact:true}).click();await expect(row(page, "BBBC007-a9 のコピー.tif")).toBeVisible();
+    // Read once, the list is put away, also for the next time.
+    await list(page).getByRole("button", {name:"この一覧を消す", exact:true}).click();await expect(page.getByRole("button", {name:/^取込/})).toHaveCount(0);
+    await page.reload();await expect(cards(page)).toHaveCount(3, {timeout:60000});await expect(page.getByRole("button", {name:/^取込/})).toHaveCount(0);
   });
 
   test("files of one colour each are one image where their names say so, whatever the order in which they are chosen", async ({page}) => {

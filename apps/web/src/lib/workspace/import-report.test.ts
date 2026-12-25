@@ -61,6 +61,8 @@ describe("the list of what gave no image", () => {
     const {told, forget} = putAway([some, none, halted], {});
     expect(forget).toEqual(["none"]);expect(importsReport([some, halted], told)).toMatchObject({count: 1, lines: []});
     expect(importsReport([{...some, view: {...some.view!, without_picture: [row("cut_off", "2.tif", "4.tif")]}}], told).count).toBe(2);
+    // One that is still being read may have more to say: until then there is nothing to put away.
+    expect([some, {...some, stage: "reading" as const}, halted].map(one => importsReport([one]).settled)).toEqual([true, false, false]);expect(importsReport([some], told).settled).toBe(false);
   });
 });
 describe("what was put away", () => {
