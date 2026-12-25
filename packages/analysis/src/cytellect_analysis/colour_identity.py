@@ -126,6 +126,9 @@ class KnownColours:
     said: dict[str, list[Colour]] = field(default_factory=dict)  # of each id, once
     orders: list[tuple[str, ...]] = field(default_factory=list)  # the ids of the fields in the order of their files
 
+    def copy(self) -> KnownColours:
+        return KnownColours({name: list(said) for name, said in self.said.items()}, list(self.orders))
+
     def add(self, colours: Iterable[tuple[str, Colour]]) -> None:
         pairs = list(colours)
         for name, colour in pairs:

@@ -66,6 +66,7 @@ from .open_images import (
 from .reading_contracts import FieldReading, ImportPlan, PlannedFile, ReadingChoice
 
 NUCLEAR = {"dapi": "DAPI", "hoechst": "Hoechst", "draq5": "DRAQ5", "draq7": "DRAQ7"}
+RECORD = re.compile(r"\.(?:ome|xml)$|metadata\.txt$", re.I)  # files that hold no planes, but what the others show
 OPEN_AT_ONCE = 16  # files of one planned field
 PACKED_ABOVE = 32 * 1024**2  # bytes of pixels
 
@@ -362,12 +363,19 @@ class Reading:
         if not self.room(12 * pixels):  # twice the values, at four bytes or more, and the outlines
             raise OSError(errno.ENOSPC, "no_room")
         folder.mkdir(parents=True)
-        written = self._colours(draft, taken, folder, mode == "projection")
-        if not written.colours:
-            shutil.rmtree(folder)
+        info, before = None, self.known.copy()
+        try:
+            written = self._colours(draft, taken, folder, mode == "projection")
+            if written.colours:
+                info = self._image_info(draft, written, folder, view, moment, mode, heights, exported, bright)
+        finally:
+            if info is None:  # what is no field names no colours, and nothing is a copy of it
+                self.known.said, self.known.orders = before.said, before.orders
+                self.copies = {mark: field_ for mark, field_ in self.copies.items() if field_[0] != draft.key}
+                shutil.rmtree(folder)
+        if info is None:
             report["without"].append({"why": "cut_off" if draft.opened.cut else "damaged", "path": f"{first.path} / {place}" if place else first.path})
             return
-        info = self._image_info(draft, written, folder, view, moment, mode, heights, exported, bright)
         self._made(one, Made(draft.name, {stem(file.name) for file in one.files}, tuple(info["shape"]), picture.pixel_size_um,
                              view.sizes["C"], view.sizes["Z"], bool(STITCHED.search(name_of(one)))))
         report["fields"].append(draft.key)
@@ -447,6 +455,9 @@ class Reading:
             if planes.values is None:
                 continue
             channel = specification(name, said, source)
+            alike = sum(one["name"] == said.name and one["dye"] == said.dye for one in written.colours)
+            if alike and channel["label"] != name:  # a file may call two colours the same, as by the filter that both passed
+                channel["label"] = f"{channel['label'][:112]} ({alike + 1})"
             written.shape = planes.values.shape
             written.kinds[name] = planes.values.dtype
             written.arrays[name] = saved(folder / f"channel-{name}.npy", planes.values)
@@ -485,8 +496,10 @@ class Reading:
 
         opened, picture = draft.opened, draft.position.pictures[0]
         size = None if view.lines or not picture.pixel_size_um else plausible_size(*picture.pixel_size_um)
-        # The files of an OME set hold other places, too, which this field does not lack. Elsewhere they are parts of one recording.
-        absent = opened.absent if written.lost or not opened.format.endswith("TIFF") else ()
+        # The files of a TIFF set hold other places, which this field does not lack, or the record of all of them, which it does.
+        # Elsewhere they are parts of one recording.
+        among_places = opened.format in ("TIFF", "OME-TIFF", "Tagged Image File Format") and not written.lost
+        absent = [name for name in opened.absent if not among_places or RECORD.search(name)]
         ids, path = list(written.arrays), folder / "ome.tif"
         document = write_copy(path, [folder / f"channel-{name}.npy" for name in ids], replace(
             picture, name=draft.name, sizes={"C": len(ids), "Z": 1, "T": 1, "Y": written.shape[0], "X": written.shape[1]}, dtype=written.kind,
