@@ -213,12 +213,14 @@ NAMES, RUNS, PAIRS = (rf"({one}(?:(?:, | and | or ){one})*{end})" for one, end i
 
 
 def random_images(rng):
-    """Images of up to five groups in up to six experiments, with gaps and cultures of their own; or the first group in all of
-    them and each of the others in a batch. What the files record is the same for all, or differs between groups, experiments,
-    values or images."""
-    names, count, batches = GROUPS[:int(rng.choice([1, 2, 2, 3, 3, 4, 5]))], int(rng.integers(1, 7)), rng.random() < .2
-    keep, lone, free = float(rng.choice([1, 1, .85, .7])), float(rng.choice([0, 0, 0, .15, .4, 1])) * (not batches), set(VALUES)
+    """Images of up to five groups in up to six experiments, with gaps and cultures of their own; or half of the groups in the
+    first and half in the later experiments (two cell lines with runs of their own), the first group in all of them as well (a
+    control for two batches) or not. What the files record is the same for all, or differs between groups, experiments, values
+    or images."""
+    names, count, halves = GROUPS[:int(rng.choice([1, 2, 2, 3, 3, 4, 5]))], int(rng.integers(1, 7)), str(rng.choice(["none"] * 5 + ["batches", "batches", "lines"]))
+    keep, lone, free = float(rng.choice([1, 1, .85, .7])), float(rng.choice([0, 0, 0, .15, .4, 1])) * (halves == "none"), set(VALUES)
     levels, effects = 260 + rng.normal(size=count) * float(rng.choice([0, 20, 90])), {name: float(rng.choice([0, 0, 40, 120])) for name in names}
+    levels[count // 2:] += 150 * (halves == "batches")  # the later batch is brighter
 
     def recorded(*choices):
         by, found = int(rng.choice([0, 0, 1, 2, 3, 4])), {}
@@ -227,7 +229,7 @@ def random_images(rng):
     gain, day = recorded(100, 100, 100, 400, 400, None), recorded("2026-03-02", "2026-03-03", "2026-03-04")
     bits, images = recorded("uint16", "uint16", "uint8") if rng.random() < .1 else lambda *_: "uint16", []
     for name, run in itertools.product(names, range(1, count + 1)):
-        if rng.random() < keep and (not batches or name == names[0] or (run > count / 2) == names.index(name) % 2):
+        if rng.random() < keep and (halves == "none" or halves == "batches" and name == names[0] or (run > count / 2) == (names.index(name) % 4 > 1)):
             own = rng.random() < lone
             for place in ((name, run, number) for number in range(int(rng.choice([1, 1, 2])))):
                 wanted = levels[run - 1] + effects[name] + rng.normal() * 15
@@ -369,8 +371,10 @@ class Raw:
     def pale(self, part, every, listed):
         for name, group in (found := re.findall(r"((?:R|[A-Z]\w+ )\d) \((\w+)\)", listed)):
             assert (group, name) in self.value and (group, name) not in self.full and (part == "test") == bool(self.against[group])
-            # Without a wanted difference it is the comparison of all groups together, which can lack a P value.
+            # Without a wanted difference, or where it rests on this value, it is the comparison of all groups together, which can lack a P value.
             partners = self.against[group] or {other for pair in self.changes if group in pair for other in pair if other != group} or {*self.groups} - {group}
+            if self.result["method_settings"]["omnibus_untested"] == "units_needed":
+                partners = partners | {other for other in self.groups if len(self.of[other]) > 1 and other != group}
             beside = {other for other in (self.against[group] or {*self.groups} - {group}) if name in self.held[other]}
             assert not beside if every == "no" else beside and any(name not in self.held[other] for other in partners)
         self.said["pale"] += [(group, name) for name, group in found]
@@ -403,9 +407,10 @@ class Raw:
         assert self.names(listed) == self.together or listed == "All groups" and self.groups == self.together
         assert hold is None or int(hold) == len(self.shared(*self.together))
 
-    def residual(self, *listed):
-        spread = self.names(listed[-1])
-        assert all(len(self.of[group]) > 1 for group in spread) and any(row["method_settings"].get("residual_groups") == spread for row in [*self.rows.values(), self.result["omnibus"]] if row)
+    def residual(self, _, listed, how):
+        spread, rows = self.names(listed), [row for row in [*self.rows.values(), self.result["omnibus"]] if row]
+        assert all(len(self.of[group]) > 1 for group in spread) and any(
+            row["method_settings"].get("residual_groups") == spread and (not how or (row["method_settings"]["blocks"] is None) == ("independent" in how)) for row in rows)
 
     def way(self, how):
         """The sentence of Methods about how the groups were compared."""
@@ -449,7 +454,7 @@ CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
     (r"the values, or the changes, are the same in every experiment", Raw.all_the_same),
     (r"Not tested, because of too few experiments: (.+)", Raw.not_tested),
     (rf"(All groups|{NAMES}) together: P [=<] [\d.]+(?: \([^)]*?(?:n = (\d+) experiments? that holds? all of them|n = [\d, and]+)?\))?", Raw.all_together),
-    (rf"The residual (?:of (?:{PAIRS}|.*all groups together) )?is that of {NAMES}", Raw.residual),
+    (rf"The residual (?:of (?:{PAIRS}|.*all groups together) )?is that of {NAMES}( within the experiments|, all values as independent)?", Raw.residual),
     (r"Tests?: .+, on the values of the experiments(; P values adjusted for the number of comparisons \(Holm\))?", lambda raw, holm: (len(raw.rows) > 1) == bool(holm) or pytest.fail("Holm")),
     (r"The groups were compared (.+)", Raw.way)]]
 
