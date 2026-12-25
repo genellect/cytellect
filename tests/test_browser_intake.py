@@ -501,14 +501,21 @@ SCHEMA = "http://www.openmicroscopy.org/Schemas/OME/2016-06"
 
 
 def described(count, *, records="<TiffData/>", names=(), head=DECLARATION, schema=SCHEMA, root="", before="", inside="",
-              after="", samples=1, **changes):
-    """An OME description of `count` planes."""
+              after="", samples=1, channels=None, **changes):
+    """An OME description of `count` planes, with other `channels` in the place of its own."""
     pixel = {"DimensionOrder": "XYCZT", "Type": "uint16", "SizeX": 70, "SizeY": 90, "SizeC": count, "SizeZ": 1, "SizeT": 1}
     sizes = " ".join(f'{key}="{value}"' for key, value in {**pixel, **changes}.items() if value is not None)
-    channels = "".join(f'<Channel ID="Channel:0:{index}" SamplesPerPixel="{samples}"'
+    channels = channels if channels is not None else "".join(f'<Channel ID="Channel:0:{index}" SamplesPerPixel="{samples}"'
                        + (f' Name="{names[index]}"' if index < len(names) else "") + "/>" for index in range(count))
     return (f'{head}<OME xmlns="{schema}"{root}>{before}<Image ID="Image:0">{inside}'
             f'<Pixels ID="Pixels:0" {sizes}>{channels}{records}</Pixels></Image>{after}</OME>').encode()
+
+
+def beside(count, places=None):
+    """The channels as they were described until 2009, beside the pixels, with the `places` they may state of their own."""
+    return "".join(f'<LogicalChannel ID="LogicalChannel:{index}" Name="Dye {index}" SamplesPerPixel="1">'
+                   + "".join(f'<ChannelComponent Index="{place}" Pixels="Pixels:0"/>' for place in (places[index] if places else ())) + "</LogicalChannel>"
+                   for index in range(count))
 
 
 def each(count, inside):
@@ -543,7 +550,19 @@ def descriptions(count):
         "an empty name": described(count, records=each(count, "<UUID/>"), root=' UUID=""'),
         "a part of another file": described(count, before='<BinaryOnly MetadataFile="a.companion.ome"/>'),
         "described in another file": f'{DECLARATION}<OME xmlns="{SCHEMA}"><BinaryOnly MetadataFile="a.companion.ome"/></OME>'.encode(),
-        "the schema of 2008": described(count, Type=None, PixelType="uint16"),
+        # Until 2009: another name of the type, and the channels beside the pixels. They may also go undescribed.
+        "no channels": described(count, channels=""), "the type of 2008": described(count, Type=None, PixelType="Uint16"),
+        "no type": described(count, Type=None), "an empty type": described(count, Type="", PixelType="uint16"),
+        "signed in 2008": described(count, Type=None, PixelType="int16"), "both types": described(count, PixelType="float"),
+        "the schema of 2008": described(count, Type=None, PixelType="uint16", channels="", inside=beside(count)),
+        "places of 2008": described(count, channels="", inside=beside(count, [[index] for index in range(count)])),
+        "places in another order": described(count, channels="", inside=beside(count, [[index] for index in range(count - 1, -1, -1)])),
+        "all places in one": described(count, channels="", inside=beside(count, [range(count), *[()] * (count - 1)])),
+        "one channel beside less": described(count, channels="", inside=beside(count - 1)),
+        "one channel beside more": described(count, channels="", inside=beside(count + 1)),
+        "channels beside and inside": described(count, names=["DAPI"], inside=beside(count)),
+        "one channel of two": described(count, channels='<Channel ID="Channel:0:0"/>'),
+        "colours of 2008": described(count, Type=None, PixelType="uint8", channels="", inside='<LogicalChannel ID="L:0" SamplesPerPixel="3"/>'),
         # What only the library reads.
         "times": described(count, records="<TiffData/>" + delay.format(0)),
         "an odd time": described(count, records="<TiffData/>" + delay.format("x")),
@@ -585,7 +604,9 @@ def test_ome_descriptions(judge):
     for records in ('<TiffData IFD="1" FirstC="0"/><TiffData IFD="0" FirstC="1"/>', '<TiffData IFD="0" PlaneCount="2"/>',
                     '<TiffData IFD="0" PlaneCount="3"/>', '<TiffData IFD="0"/><TiffData IFD="0" FirstC="1"/>',
                     '<TiffData IFD="0"/>', '<TiffData IFD="0" FirstZ="1" PlaneCount="2"/>', '<TiffData IFD="x"/>',
-                    '<TiffData IFD="-1" PlaneCount="2"/>', '<TiffData PlaneCount="0"/>', '<TiffData NumPlanes="2"/>'):
+                    '<TiffData IFD="-1" PlaneCount="2"/>', '<TiffData PlaneCount="0"/>', '<TiffData NumPlanes="2"/>', '<TiffData IFD="0" NumPlanes="2"/>',
+                    '<TiffData IFD="0" NumPlanes="3"/>', '<TiffData IFD="0" NumPlanes="1" PlaneCount="2"/>', '<TiffData IFD="0" NumPlanes="x" PlaneCount="2"/>',
+                    '<TiffData IFD="1" FirstC="0" NumPlanes="1"/><TiffData IFD="0" FirstC="1" NumPlanes="1"/>'):
         files[records] = ome(described(2, records=records), Page(), Page(WORDS[::-1]))
     # Registration takes channel names of up to 120 characters without control characters.
     files |= {f"a name of {len(name)} {name[:4]!r}": ome(described(2, names=[name, "GFP"]), Page(), Page())
@@ -604,7 +625,16 @@ def test_ome_descriptions(judge):
     # An OME file of other numbers is an image that is missing, never a mask, whichever way it is sent.
     assert {(answers[f"1 {name} as {kind}"][0]["role"], answers[f"1 {name} as {kind}"][0]["code"])
             for name in ("fractions", "whole 32 bits", "16 signed bits") for kind in KINDS} == {("unreadable", SAMPLE_TYPE)}
-    assert roles(answers)["2 described in another file as ome"] == roles(answers)["2 the schema of 2008 as ome"] == "unreadable"
+    assert roles(answers)["2 described in another file as ome"] == "unreadable"
+    # Files of 2008 are read with the names that stand beside the pixels; without any, the channels have none.
+    # Descriptions that are not one for each channel name none.
+    names = {name: answers[f"2 {name} as ome"][0]["channel_names"] for name in (
+        "the schema of 2008", "places of 2008", "places in another order", "all places in one", "no channels", "one channel beside less", "one channel beside more", "one channel of two", "channels beside and inside")}
+    none = [None, None]
+    assert names == {"the schema of 2008": ["Dye 0", "Dye 1"], "places of 2008": ["Dye 0", "Dye 1"], "places in another order": none, "all places in one": none, "no channels": none, "one channel beside less": none, "one channel beside more": none,
+                     "one channel of two": none, "channels beside and inside": ["DAPI", None]}
+    assert answers["2 colours of 2008 as ome"][0]["code"] == COLOUR
+    assert {answers[f'<TiffData IFD="0" {name}="2"/> as ome'][0]["code"] for name in ("NumPlanes", "PlaneCount")} == {None}
     assert answers["2 two images as ome"][0]["found"] == {"images": 2}
     assert answers["5 plain as ome"][0]["found"] == {"channels": 5}
     readable = {name for name in descriptions(2) if roles(answers)[f"2 {name} as ome"] == "image"}

@@ -76,7 +76,7 @@ const endingOf = (name: string) => /\.([^./\\]+)$/.exec(name)?.[1].toLowerCase()
 function otherFile(name: string): Refusal {
   const ending = endingOf(name);
   if (MAKERS.includes(ending)) return {reason: "顕微鏡の会社の形式", next: "Fiji で OME-TIFF に保存してください。", save: true};
-  if (OWN_PROGRAM.includes(ending)) return {reason: "撮影したソフトだけが開ける形式", next: "そのソフトで TIFF に保存してください。", save: true};
+  if (OWN_PROGRAM.includes(ending)) return {reason: "Fiji で開けない形式", next: "撮影したソフトで TIFF に保存してください。", save: true};
   if (PICTURES.includes(ending)) return {reason: "PNG・JPEG などの画像", next: "撮影した時のファイルから保存してください。", save: true};
   return {reason: "画像ではないファイル", next: "解析には使いません。"};
 }

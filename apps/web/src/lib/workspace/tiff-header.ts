@@ -513,28 +513,29 @@ async function omePlanes(tiff: Tiff, text: string, most: number): Promise<OmePla
   if (pixels.length !== 1) refuse();
   const [pixel] = pixels, size = (axis: string) => whole(pixel.getAttribute(`Size${axis}`) ?? "");
   const [width, height, z, t, c] = [..."XYZTC"].map(size);
-  const type = pixel.getAttribute("Type") ?? "", order = pixel.getAttribute("DimensionOrder") ?? "";
+  // Until 2009 the type had another name, and the channels were described beside the pixels.
+  const type = pixel.getAttribute("Type") || (pixel.getAttribute("PixelType") ?? "").toLowerCase(), order = pixel.getAttribute("DimensionOrder") ?? "";
   if (Math.min(width, height, z, t, c) < 1) refuse();
   if (z > 1 || t > 1) refuse(NOT_2D, {z, t});
   if (c > most) refuse(MANY_CHANNELS, {channels: c});
   if (Math.max(width, height) > MAX_SIDE) refuse(SIDE, {width, height});
-  if (!pixel.hasAttribute("Type")) refuse();
+  if (!type) refuse();
   if (type !== "uint8" && type !== "uint16") {
     const page = (await tiff.page(0))!;
     throw new SampleType({pages: [page], shape: page.shape, axes: page.axes}, true);
   }
   if (!order.startsWith("XY") || order.length !== 5 || new Set(order).size !== 5 || !/^[XYZTC]+$/.test(order)) refuse();
-  const channels = children(pixel, "Channel"), records = children(pixel, "TiffData"), pages = await tiff.count();
+  const inside = children(pixel, "Channel"), channels = inside.length ? inside : children(images[0], "LogicalChannel");
+  const records = children(pixel, "TiffData"), pages = await tiff.count();
   if (channels.some(channel => whole(channel.getAttribute("SamplesPerPixel") ?? "1") !== 1)) refuse(COLOUR);
-  if (channels.length !== c || !records.length || pages !== c) refuse();
+  if (!records.length || pages !== c) refuse();
   const planes = new Map<number, number>();
   if (children(root, "BinaryOnly").length) throw new NotJudged("a part of another file");
   for (const record of records) {
     const number = (name: string, missing: number) => record.hasAttribute(name) ? whole(record.getAttribute(name)!) : missing;
-    const first = number("FirstC", 0), ifd = number("IFD", 0), count = number("PlaneCount", record.hasAttribute("IFD") ? 1 : pages);
+    // NumPlanes: the name of PlaneCount until 2009.
+    const first = number("FirstC", 0), ifd = number("IFD", 0), count = number("PlaneCount", number("NumPlanes", record.hasAttribute("IFD") ? 1 : pages));
     if (number("FirstZ", 0) || number("FirstT", 0) || first < 0 || ifd < 0 || count < 1 || first + count > c || ifd + count > pages) refuse();
-    // An older name of PlaneCount, which only the library's own mapping reads.
-    if (!record.hasAttribute("PlaneCount") && number("NumPlanes", count) !== count) throw new NotJudged("NumPlanes");
     for (let index = 0; index < count; index++) {
       if (planes.has(first + index) || [...planes.values()].includes(ifd + index)) refuse();
       planes.set(first + index, ifd + index);
@@ -554,7 +555,11 @@ async function omePlanes(tiff: Tiff, text: string, most: number): Promise<OmePla
     if (page.axes !== "YX" || page.height !== height || page.width !== width || page.type !== type || page.samples !== 1) refuse();
     if (!await tiff.complete(page)) refuse();
   }
-  return {names: channels.map(channel => strip(channel.getAttribute("Name") ?? "") || null), width, height, type,
+  // Names that are not one for each channel, or that state another order, could stand at the wrong image.
+  const places = channels.map(channel => children(channel, "ChannelComponent").map(part => part.getAttribute("Index")));
+  const inOrder = !places.some(own => own.length) || places.every((own, index) => own.length === 1 && own[0] === String(index));
+  const names = channels.length === c && inOrder ? channels.map(channel => strip(channel.getAttribute("Name") ?? "") || null) : Array.from({length: c}, () => null);
+  return {names, width, height, type,
     planes: Array.from({length: c}, (_, index) => planes.get(index)!)};
 }
 

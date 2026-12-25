@@ -5,7 +5,7 @@ import shutil
 from typing import Annotated
 
 import numpy as np
-from cytellect_analysis.images import open_tiff, read_tiff, sha256
+from cytellect_analysis.images import channel_names, open_tiff, read_tiff, sha256
 from cytellect_analysis.pixel_size import recorded_pixel_size
 from cytellect_analysis.recalibration import same_size
 from cytellect_analysis.region_contracts import DISPLAY_NAME, RegionFieldInput, RegionImageInfo
@@ -27,15 +27,12 @@ def read_region_ome(path):
         root = ElementTree.fromstring(xml)
         images = [node for node in root if node.tag.rsplit("}", 1)[-1] == "Image"]
         pixels = [node for image in images for node in image if node.tag.rsplit("}", 1)[-1] == "Pixels"]
-        channels = [node for node in (pixels[0] if pixels else ()) if node.tag.rsplit("}", 1)[-1] == "Channel"]
-        names = [node.attrib.get("Name", "").strip() or None for node in channels]
-        count = len(channels)
-    # The existing decoder verifies the one image, Z/T, dimensions, datatype, external UUIDs, that every channel is
-    # described, IFD coverage and byte ranges before allocating/decoding image planes.
-    stack = read_tiff(path, channel_indices=list(range(count)) if 1 < count <= 4 else None, max_channels=4)
-    if count == 1:
+    # The existing decoder verifies the one image, Z/T, dimensions, datatype, external UUIDs, IFD coverage and byte
+    # ranges before allocating/decoding image planes.
+    stack = read_tiff(path, every_channel=True, max_channels=4)
+    if stack.ndim == 2:
         stack = stack[None, ...]
-    return stack, names
+    return stack, channel_names(images[0], pixels[0], len(stack))
 
 
 class CalibrationEntry(BaseModel):
