@@ -158,8 +158,9 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
         key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         request_id = str(uuid.uuid4())
         now = time.time()
-        lease = now + settings.proposal_timeout_seconds + 30
         with store.transaction() as conn:
+            asked = store.now(conn)
+            lease = asked + settings.proposal_timeout_seconds + 30
             live = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().first()
             if not store.workspace_is_live(live, now) or live["owner"] != who:
                 raise HTTPException(404, "workspace_not_found")
@@ -168,7 +169,7 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
             if cached and cached["state"] == "complete":
                 return DiscussionView(job_id=jid, created=cached["created"], discussion=ValidatedDiscussion.model_validate(cached["discussion"]))
             if cached:
-                if cached["state"] == "pending" and cached["lease_until"] > now:
+                if cached["state"] == "pending" and cached["lease_until"] > asked:
                     raise HTTPException(409, "proposal_request_in_progress")
                 if not body.retry_failed and cached["state"] != "unbilled":
                     # A timeout may already have incurred cost; never silently pay again.

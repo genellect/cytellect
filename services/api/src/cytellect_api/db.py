@@ -14,6 +14,7 @@ from types import MappingProxyType
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Column,
     Connection,
@@ -26,6 +27,7 @@ from sqlalchemy import (
     create_engine,
     event,
     false,
+    func,
     select,
     update,
 )
@@ -41,11 +43,17 @@ workspaces = Table(
     Column("expires", Float, nullable=False),
     Column("deleted", Boolean, default=False, nullable=False),
     Column("active_revision", String),
-    Column("bytes", Integer, default=0, nullable=False),
+    # SQLite's integers have 64 bits already.
+    Column("bytes", BigInteger().with_variant(Integer, "sqlite"), default=0, nullable=False),
     Column("analysis_plan", JSON),
     # When the screen last asked to start this workspace's analysis engine ahead of a run (#317, SP-10); the worker
     # clears it when it takes the request (Store.take_engine_warm_request).
     Column("engine_warm_requested", Float),
+    # Of the Web service, empty on a PC: the laboratory, the person who made the workspace, and when it was last changed.
+    Column("lab_id", String, index=True),
+    Column("created_by", String),
+    Column("updated", Float),
+    Index("ix_workspaces_deleted_expires", "deleted", "expires"),
 )
 # One installation-wide row. Once manual retention is recorded, a later TTL start
 # is refused even if the marker file beside the database is lost.
@@ -87,7 +95,7 @@ workspace_analysis_runs = Table(
     Column("selection_snapshot", JSON, nullable=False),
     Column("assignments_snapshot", JSON, nullable=False),
     Column("target", String, nullable=False),
-    Column("state", String, nullable=False),
+    Column("state", String, nullable=False, index=True),
     Column("steps", JSON, nullable=False),
     Column("created", Float, nullable=False),
     Column("updated", Float, nullable=False),
@@ -111,7 +119,7 @@ sessions = Table(
     meta,
     Column("digest", String, primary_key=True),
     Column("owner", String, nullable=False),
-    Column("expires", Float, nullable=False),
+    Column("expires", Float, nullable=False, index=True),
     Column("revoked", Boolean, default=False, nullable=False),
 )
 fields = Table(
@@ -125,6 +133,8 @@ fields = Table(
     Column("client_upload_id", String),
     Column("upload_fingerprint", String),
     Column("display_name", String),
+    # The place among the workspace's images, in the order they were registered (next_position).
+    Column("position", Integer),
     Index("uq_fields_workspace_client_upload_id", "workspace_id", "client_upload_id", unique=True),
 )
 revisions = Table(
@@ -148,7 +158,7 @@ jobs = Table(
     meta,
     Column("id", String, primary_key=True),
     Column("workspace_id", String, nullable=False, index=True),
-    Column("revision_id", String, nullable=False),
+    Column("revision_id", String, nullable=False, index=True),
     Column("kind", String, nullable=False),
     Column("state", String, nullable=False),
     Column("payload", JSON, nullable=False),
@@ -158,6 +168,7 @@ jobs = Table(
     Column("attempts", Integer, default=0, nullable=False),
     Column("error", String),
     Column("result_dir", String),
+    Index("ix_jobs_state_created", "state", "created"),
 )
 attempts = Table(
     "job_attempts",
@@ -236,6 +247,34 @@ def uid():
 
 def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+# A row that an older version of the Web service registered has no position: it comes last.
+FIELD_ORDER = (fields.c.position.asc().nulls_last(), fields.c.id)
+
+
+def row_order(table):
+    """The order of a table's rows: images as they were registered, other rows as they were made. Without one a database
+    returns them as it finds them, which changes when a row is written or an index is added."""
+    if table is fields:
+        return FIELD_ORDER
+    return (table.c.created, table.c.id) if "created" in table.c else tuple(table.primary_key)
+
+
+def next_position(conn, wid) -> int:
+    """The position of the next image of the workspace; asked in the transaction that registers it."""
+    count, last = conn.execute(select(func.count(), func.max(fields.c.position)).where(fields.c.workspace_id == wid)).one()
+    return count if last is None else max(count, last + 1)
+
+
+FIELD_SNAPSHOT = frozenset({"id", "workspace_id", "metadata", "image_info", "synthetic", "client_upload_id",
+                            "upload_fingerprint", "display_name"})
+
+
+def field_snapshot(row) -> dict:
+    """What a revision keeps of an image and what the key of a saved AI answer is made of. These columns stay as they are:
+    one more would change configurations, exports and hashes, and a question that was asked before would be charged again."""
+    return {name: value for name, value in row.items() if name in FIELD_SNAPSHOT}
 
 
 def _windows_storage_path(path: PureWindowsPath) -> PureWindowsPath | None:
@@ -504,7 +543,11 @@ class Store:
 
     def rows(self, table, **filters):
         with self._statement() as conn:
-            return list(conn.execute(select(table).filter_by(**filters)).mappings())
+            return list(conn.execute(select(table).filter_by(**filters).order_by(*row_order(table))).mappings())
+
+    def now(self, conn: Connection) -> float:
+        """The time that leases are given and compared with."""
+        return time.time()
 
     def invite(self, ttl=86400):
         token = secrets.token_urlsafe(32)
@@ -525,8 +568,8 @@ class Store:
         function of a workspace id takes only the run steps of the workspaces it accepts (a slot whose engine is warm
         for one workspace and cold for the others).
         """
-        now = time.time()
         with self.transaction() as c:
+            now = self.now(c)
             expired = (
                 c.execute(select(jobs).where(jobs.c.state == "running", jobs.c.lease_until < now))
                 .mappings()
@@ -642,15 +685,16 @@ class Store:
             )
             if not self.workspace_is_live(workspace):
                 return False
+            now = self.now(c)
             result = c.execute(
                 update(jobs)
                 .where(
                     jobs.c.id == job["id"],
                     jobs.c.lease == job["lease"],
                     jobs.c.state == "running",
-                    jobs.c.lease_until > time.time(),
+                    jobs.c.lease_until > now,
                 )
-                .values(lease_until=time.time() + 60)
+                .values(lease_until=now + 60)
             )
             return result.rowcount == 1
 
@@ -680,7 +724,7 @@ class Store:
                     jobs.c.id == job["id"],
                     jobs.c.lease == job["lease"],
                     jobs.c.state == "running",
-                    jobs.c.lease_until > time.time(),
+                    jobs.c.lease_until > self.now(c),
                 )
                 .values(state=state, result_dir=result_dir, error=error)
             )

@@ -788,8 +788,8 @@ def purge_workspace(store, wid) -> bool:
     it, and reads which folders are its own. The second removes the rows and empties the title: an empty title marks a
     finished purge. A purge that stops in between keeps the title and the rows, and the next cleanup starts it again.
     """
-    now = time.time()
     with store.transaction() as conn:
+        now = store.now(conn)
         record = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().first()
         if record is None or store.workspace_is_live(record, now):
             return False

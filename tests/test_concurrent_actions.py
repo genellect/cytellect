@@ -258,7 +258,8 @@ def test_uploads_stop_at_the_limit(tmp_path, retention):
     responses, store, wid = filled(tmp_path, retention)
     assert told(responses) == {(201, None): 3, (413, "workspace_limit"): 3}
     kept = {response.json()["id"] for response in responses if response.is_success}
-    assert {row["id"] for row in store.rows(fields, workspace_id=wid)} == kept
+    images = store.rows(fields, workspace_id=wid)
+    assert ({row["id"] for row in images}, [row["position"] for row in images]) == (kept, [0, 1, 2])
     assert {folder.name for folder in store.safe_path("workspaces", wid, "fields").iterdir()} == kept
 
 

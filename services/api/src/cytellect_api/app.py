@@ -54,9 +54,11 @@ from .db import (
     Store,
     digest,
     direct_jobs_waiting,
+    field_snapshot,
     fields,
     invitations,
     jobs,
+    next_position,
     revisions,
     sessions,
     tables,
@@ -466,7 +468,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     raise HTTPException(413, "workspace_limit")
                 c.execute(
                     fields.insert().values(
-                        id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=False
+                        id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=False,
+                        position=next_position(c, wid),
                     )
                 )
                 c.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
@@ -539,8 +542,9 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     raise HTTPException(413, "field_limit")
                 if current["bytes"] + generated_bytes > settings.max_upload_bytes:
                     raise HTTPException(413, "workspace_limit")
-                for row in rows:
-                    c.execute(fields.insert().values(**row))
+                first = next_position(c, wid)
+                for index, row in enumerate(rows):
+                    c.execute(fields.insert().values(**row, position=first + index))
                 c.execute(
                     update(workspaces)
                     .where(workspaces.c.id == wid)
@@ -619,7 +623,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         rid = uid()
         config = body.model_dump()
         config["field_ids"] = [f["id"] for f in selected]
-        config["field_snapshot"] = {f["id"]: dict(f) for f in selected}
+        config["field_snapshot"] = {f["id"]: field_snapshot(f) for f in selected}
         if parent is not None and "plan_resolution" not in body.model_fields_set:
             inherit_plan_resolution(config, parent["config"])
         bind_revision_plan(config, selected_workspace["analysis_plan"],
@@ -940,7 +944,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             raise HTTPException(409, "only_failed_or_cancelled_jobs_can_retry")
         with store.transaction() as conn:
             current = conn.execute(select(jobs).where(jobs.c.id == jid)).mappings().one()
-            if current["lease_until"] and current["lease_until"] > time.time():
+            if current["lease_until"] and current["lease_until"] > store.now(conn):
                 raise HTTPException(409, "worker_still_stopping")
             if original["kind"] == "analysis":
                 rev = (

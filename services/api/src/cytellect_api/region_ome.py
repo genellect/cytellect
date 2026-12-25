@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select, update
 
 from .acquisition import file_calibration, ome_record, register_acquisition_routes
-from .db import fields, uid, workspaces
+from .db import fields, next_position, uid, workspaces
 from .public_uploads import require_registered
 from .region_inputs import GENERIC_OME_CODE, RegionReadError
 
@@ -214,7 +214,7 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                     raise HTTPException(409, "workflow_kind_mismatch")
                 conn.execute(fields.insert().values(id=fid, workspace_id=wid, metadata=spec.metadata.model_dump(mode="json"),
                     image_info=info.model_dump(mode="json"), synthetic=False, client_upload_id=client_upload_id,
-                    upload_fingerprint=fingerprint, display_name=spec.display_name))
+                    upload_fingerprint=fingerprint, display_name=spec.display_name, position=next_position(conn, wid)))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=record["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             keep = True

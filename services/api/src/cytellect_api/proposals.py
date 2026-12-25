@@ -54,7 +54,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import and_, select, update
 
 from .channel_assignments import apply_channel_assignments
-from .db import assistant_messages, fields, proposal_drafts, revisions, workspaces
+from .db import assistant_messages, field_snapshot, fields, proposal_drafts, revisions, workspaces
 from .regions import is_region
 
 MAX_RESPONSE_BYTES = 64 * 1024
@@ -703,7 +703,7 @@ def _source_stamp(store, wid: str) -> str:
         raise HTTPException(404, "workspace_not_found")
     active = store.one(revisions, id=record["active_revision"], workspace_id=wid) if record["active_revision"] else None
     config = active["config"] if active else {}
-    payload = {"fields": sorted([dict(row) for row in store.rows(fields, workspace_id=wid)], key=lambda row: row["id"]),
+    payload = {"fields": sorted([field_snapshot(row) for row in store.rows(fields, workspace_id=wid)], key=lambda row: row["id"]),
                "recipe": config.get("recipe"), "measurement": config.get("measurement"),
                "backgrounds": config.get("backgrounds"), "snapshot": config.get("field_snapshot")}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
@@ -868,6 +868,8 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
         request_id = str(uuid.uuid4())
         now = time.time()
         with store.transaction() as conn:
+            asked = store.now(conn)
+            lease = asked + settings.proposal_timeout_seconds + 30
             live = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().first()
             if not store.workspace_is_live(live, now) or live["owner"] != who:
                 raise HTTPException(404, "workspace_not_found")
@@ -883,19 +885,18 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
                 row = conn.execute(MESSAGE_ROWS.where(assistant_messages.c.id == mid)).mappings().one()
                 return ProposalDraftResponse(proposal=cached_proposal, channels=links, message=message_view(row), fields=field_links)
             if cached:
-                if cached["state"] == "pending" and cached["lease_until"] > now:
+                if cached["state"] == "pending" and cached["lease_until"] > asked:
                     raise HTTPException(409, "proposal_request_in_progress")
                 if not body.retry_failed and cached["state"] != "unbilled":
                     # A timeout may already have incurred cost; never silently pay again.
                     raise HTTPException(409, "proposal_explicit_retry_required")
                 draft_id = cached["id"]
                 conn.execute(update(proposal_drafts).where(proposal_drafts.c.id == cached["id"]).values(
-                    request_id=request_id, state="pending", lease_until=now + settings.proposal_timeout_seconds + 30))
+                    request_id=request_id, state="pending", lease_until=lease))
             else:
                 draft_id = str(uuid.uuid4())
                 conn.execute(proposal_drafts.insert().values(id=draft_id, workspace_id=wid, cache_key=key,
-                    request_id=request_id, state="pending", created=now,
-                    lease_until=now + settings.proposal_timeout_seconds + 30))
+                    request_id=request_id, state="pending", created=now, lease_until=lease))
             mid = open_message(conn, wid, body, now)
             conn.execute(update(assistant_messages).where(assistant_messages.c.id == mid).values(request_id=request_id))
         proposal = None
