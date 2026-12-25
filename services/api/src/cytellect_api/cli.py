@@ -39,6 +39,8 @@ def main():
         # The operator receives this once. Never send stdout to central logs.
         print(Store.open(settings).invite(args.hours * 3600))
     elif args.command == "migrate":
+        if settings.database_url:
+            parser.error("this database is prepared by `cytellect cloud migrate`")
         Store.open(settings)
     elif args.command == "cleanup":
         from cytellect_worker.main import cleanup

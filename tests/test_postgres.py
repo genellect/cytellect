@@ -3,19 +3,21 @@
 
 import json
 import math
+import os
+import subprocess
+import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import numpy as np
 import postgres_store
 import pytest
 from alembic import command
-from cytellect_api import cli
+from cytellect_api import cli, db
 from cytellect_api.app import create_app
 from cytellect_api.cloud import postgres
-from cytellect_api.cloud.cli import migrate
 from cytellect_api.config import Settings
 from cytellect_api.db import (
     Store,
@@ -130,6 +132,17 @@ def test_the_api_starts_while_the_database_is_stopped(tmp_path):
     assert [path.name for path in tmp_path.iterdir()] == ["tmp"]
 
 
+def test_a_process_that_deletes_after_a_day_is_refused_by_a_database_that_keeps(tmp_path):
+    """At its first write, since it asks nothing at its start."""
+    Store(tmp_path, workspace_retention_mode="manual")
+    address = postgres_store.address(tmp_path) + "&application_name=unprepared"  # Opened as the Web service opens it.
+    for mode, refused in (("ttl", True), ("manual", False)):
+        store = Store(tmp_path, workspace_retention_mode=mode, database_url=address)
+        with pytest.raises(ValueError, match="manual_to_ttl_forbidden") if refused else nullcontext(), store.transaction():
+            pass
+        store.engine.dispose()
+
+
 def test_a_connection_that_the_database_ended_is_replaced(tmp_path):
     store = Store(tmp_path)
     with store.read() as conn:
@@ -198,16 +211,19 @@ def test_json_keeps_the_order_of_its_keys_and_its_numbers(tmp_path):
 def test_a_text_with_a_nul_character_is_refused(tmp_path):
     client, app, _ = authenticated(tmp_path)
     refused = (422, "invalid_request_parameters")
-    assert answers(workspace(client, "a\0b")) == refused
+    titled = workspace(client, "a\0b")
+    assert answers(titled) == refused and titled.headers["access-control-allow-origin"] == "http://test"
     assert answers(client.get("/v1/workspaces/%00")) == refused
     assert answers(client.post("/v1/workspaces/%00/region-fields", headers=HEADERS)) == refused
     assert app.state.store.rows(workspaces) == [] and workspace(client, "ab").status_code == 201
 
 
-def test_the_time_of_leases_is_the_databases(tmp_path):
+def test_the_time_of_leases_is_the_databases(tmp_path, monkeypatch):
     store = Store(tmp_path)
     with store.transaction() as conn:
-        first = store.now(conn)
+        with monkeypatch.context() as patch:
+            patch.setattr(db, "time", SimpleNamespace(time=lambda: 0.0))  # This machine's clock is not asked.
+            first = store.now(conn)
         time.sleep(0.05)
         assert 0.04 < store.now(conn) - first < 5  # Not the time at which the transaction began.
         assert first == pytest.approx(conn.exec_driver_sql("SELECT extract(epoch from now())::float8").scalar_one(), abs=5)
@@ -221,7 +237,8 @@ def test_the_time_of_leases_is_the_databases(tmp_path):
     assert store.heartbeat(job) and store.one(jobs, id=job["id"])["lease_until"] == 1_000_110.0
     store.now = lambda conn: 1_000_111.0
     assert not store.heartbeat(job) and not store.finish(job, error="late")
-    assert store.claim()["attempts"] == 2
+    again = store.claim()
+    assert again["attempts"] == 2 and store.finish(again, error="in time")
 
 
 def test_an_open_read_does_not_hold_a_writer_up(tmp_path):
@@ -281,9 +298,12 @@ def test_migrate_prepares_a_database_once(empty_schema, monkeypatch, capsys):
 
 
 def test_two_migrations_at_once_do_the_work_once(empty_schema):
-    with ThreadPoolExecutor(2) as pool:
-        done = list(pool.map(migrate, [empty_schema] * 2))
-    assert sorted(done, key=lambda found: found["before"] or "") == [
+    command = [sys.executable, "-m", "cytellect_api.cli", "cloud", "migrate"]
+    environment = {**os.environ, "CYTELLECT_DATABASE_DIRECT_URL": empty_schema}
+    both = [subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True) for _ in range(2)]
+    shown = [process.communicate(timeout=120)[0] for process in both]
+    assert [process.returncode for process in both] == [0, 0]
+    assert sorted(map(json.loads, shown), key=lambda found: found["before"] or "") == [
         {"before": None, "after": schema_head()}, {"before": schema_head(), "after": schema_head()}]
 
 

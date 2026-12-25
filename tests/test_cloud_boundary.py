@@ -3,6 +3,8 @@
 import subprocess
 import sys
 
+import pytest
+from cytellect_api import cli
 from cytellect_api.config import Settings
 from cytellect_api.db import Store
 
@@ -39,6 +41,16 @@ def test_the_address_of_the_database_is_read_from_the_environment_and_not_shown(
     assert "a-password" not in repr(settings) and "database_url" not in repr(settings)
     monkeypatch.delenv("CYTELLECT_DATABASE_URL")
     assert Settings.from_env().database_url != ADDRESS
+
+
+def test_the_migration_of_the_pc_version_does_not_pass_over_the_web_services_database(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CYTELLECT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CYTELLECT_DATABASE_URL", ADDRESS)
+    monkeypatch.setattr("sys.argv", ["cytellect", "migrate"])
+    with pytest.raises(SystemExit) as ended:
+        cli.main()
+    shown = capsys.readouterr()
+    assert ended.value.code == 2 and "cytellect cloud migrate" in shown.err and "a-password" not in shown.out + shown.err
 
 
 def test_the_store_opens_the_database_that_the_settings_name(tmp_path, monkeypatch):

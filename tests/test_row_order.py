@@ -32,6 +32,7 @@ from cytellect_api.db import (
     revisions,
     schema_head,
     uid,
+    workspace_analysis_runs,
 )
 from cytellect_api.proposals import _source_stamp
 from cytellect_api.region_enqueue import enqueue_region
@@ -110,20 +111,26 @@ def test_every_way_to_register_images_numbers_them_and_an_analysis_keeps_the_sam
 
 
 def test_other_rows_stay_in_the_order_they_were_made(tmp_path):
+    """Jobs whose state changes, and runs: without an order, SQLite lists these by their request_id, the index it uses."""
     store = Store(tmp_path)
     names = [uid() for _ in range(4)]
 
     def listed():
-        return [row["id"] for row in store.rows(jobs, revision_id="r", kind="analysis")]
+        return [[row["id"] for row in store.rows(jobs, revision_id="r", kind="analysis")],
+                [row["id"] for row in store.rows(workspace_analysis_runs, workspace_id="w")]]
 
     with store.transaction() as conn:
         for index, name in enumerate(names):
             conn.execute(jobs.insert().values(id=name, workspace_id="w", revision_id="r", kind="analysis", state="failed",
                                               payload={}, created=float(index), attempts=1))
+            conn.execute(workspace_analysis_runs.insert().values(
+                id=name, workspace_id="w", request_id=str(9 - index), request_fingerprint="f", spec_version=1, spec_snapshot={}, selection_snapshot=[],
+                assignments_snapshot={}, target="nuclei", state="queued", steps=[], created=float(index), updated=0.0))
     for name in names[:3]:
         with store.transaction() as conn:
             conn.execute(update(jobs).where(jobs.c.id == name).values(state="cancelled"))
-        assert listed() == names
+            conn.execute(update(workspace_analysis_runs).where(workspace_analysis_runs.c.id == name).values(state="cancelled"))
+        assert listed() == [names, names]
 
 
 def test_the_migrations_make_the_tables_that_the_code_defines(tmp_path):
