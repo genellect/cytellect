@@ -298,6 +298,8 @@ done
 CYTELLECT_TEST_CLOUD_IMAGE=cytellect-cloud-api-ci CYTELLECT_TEST_CLOUD_CHECK_IMAGE=cytellect-cloud-check-ci uv run pytest tests/test_cloud_image.py
 ```
 
+シークレットの走査も手元で行う時は、`CYTELLECT_GITLEAKS_TEST_CACHE=<checkout の外のフォルダー>` を足す。固定版の道具を、そこに取る。
+
 - コードに必須の設定（`config.py` の `CLOUD_REQUIRED`）を足したら、同じ PR で、置き場所を 1 つ決める。公開してよい値は `infra/cloud/run/*.json`、鍵は `scripts/cloud_release.py` の `SECRETS` と、[手順書の鍵の表](docs/drafts/cloud-migration/runbooks.md#4-鍵の一覧と交換)。`tests/test_cloud_release.py` が確かめる。
 - 足した依存のライセンスがソースの提供を求め、その場所が分からないと、組み立てが `image_source_unknown` で止まる。同じ版のソースの場所を確かめ、`scripts/image_notices.py` の `ELSEWHERE` に足す（[記録の決まり](docs/oss.md#web-サービスの-api-のイメージ)）。
 - 土台の Python のイメージは、段 `cloud-python` に digest で固定している。Python と Debian の修正は、この行を替えた時に入る。月に 1 回と、急ぐ修正が出た時に、新しい版へ替える。`docker buildx imagetools inspect python:3.12-slim-bookworm` で版と digest を確かめ、`python:<版>-slim-bookworm@sha256:<digest>` の形で書く。
