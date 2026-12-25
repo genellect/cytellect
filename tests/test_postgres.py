@@ -1,9 +1,11 @@
 """What the Store does on PostgreSQL alone (docs/drafts/cloud-migration/contracts.md §3.1). Every other test runs there as well
 (postgres_store.py)."""
 
+import contextvars
 import json
 import math
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -38,6 +40,7 @@ from cytellect_api.db import (
     uid,
     workspaces,
 )
+from cytellect_worker.main import cleanup
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select, update
@@ -86,6 +89,7 @@ def test_a_write_transaction_begins_as_the_contract_says(tmp_path):
 def test_the_connections_are_made_as_the_contract_says(tmp_path, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(postgres, "create_engine", lambda url, **options: (url, options))
+        patch.setattr(postgres, "event", SimpleNamespace(listen=lambda *_: None))
         url, options = postgres.connect("address")
     assert url == "address" and callable(options.pop("json_serializer")) and options == {
         "pool_size": 5, "max_overflow": 5, "pool_timeout": 10, "pool_pre_ping": True, "pool_recycle": 300, "hide_parameters": True,
@@ -148,15 +152,61 @@ def test_the_api_starts_while_the_database_is_stopped(tmp_path):
     assert [path.name for path in tmp_path.iterdir()] == ["tmp"]
 
 
-def test_a_process_that_deletes_after_a_day_is_refused_by_a_database_that_keeps(tmp_path):
+OTHER_ENVIRONMENT = pytest.mark.parametrize(("recorded", "own"), [("manual", "ttl"), ("ttl", "manual")])
+
+
+@OTHER_ENVIRONMENT
+def test_a_process_is_refused_by_the_database_of_another_environment(tmp_path, recorded, own):
     """At its first write, since it asks nothing at its start."""
-    Store(tmp_path, workspace_retention_mode="manual")
-    address = postgres_store.address(tmp_path) + "&application_name=unprepared"  # Opened as the Web service opens it.
-    for mode, refused in (("ttl", True), ("manual", False)):
+    with Store(tmp_path).engine.begin() as conn:  # As `cytellect cloud migrate` does.
+        conn.execute(retention_policy.insert().values(id=1, mode=recorded, activated=1.0))
+    address = postgres_store.address(tmp_path) + "&application_name=service"  # Opened as the Web service opens it.
+    for mode, refused in ((own, True), (recorded, False)):
         store = Store(tmp_path, workspace_retention_mode=mode, database_url=address)
-        with pytest.raises(ValueError, match="manual_to_ttl_forbidden") if refused else nullcontext(), store.transaction():
+        with pytest.raises(HTTPException, match="service_read_only") if refused else nullcontext(), store.transaction():
             pass
         store.engine.dispose()
+
+
+@OTHER_ENVIRONMENT
+def test_nothing_changes_in_the_database_of_another_environment(tmp_path, recorded, own):
+    """Neither by a researcher nor by a clean-up. What is saved can be seen."""
+    client, app, _ = authenticated(tmp_path)
+    store, wid, deleted = app.state.store, workspace(client).json()["id"], workspace(client).json()["id"]
+    with store.engine.begin() as conn:
+        conn.execute(retention_policy.insert().values(id=1, mode=recorded, activated=1.0))
+        conn.execute(update(workspaces).where(workspaces.c.id == deleted).values(deleted=True))
+    before, store.workspace_retention_mode = store.rows(workspaces), own
+    for response in (workspace(client), make_field(client, wid), client.delete(f"/v1/workspaces/{wid}", headers=HEADERS)):
+        assert answers(response) == (503, "service_read_only")
+    with pytest.raises(HTTPException, match="service_read_only"):
+        cleanup(store)
+    assert store.rows(workspaces) == before and client.get(f"/v1/workspaces/{wid}").status_code == 200
+    store.workspace_retention_mode = recorded
+    assert make_field(client, wid).status_code == 201
+    cleanup(store)
+    assert store.one(workspaces, id=deleted)["title"] == ""
+
+
+def test_the_database_is_waited_for_as_long_as_the_context_says(tmp_path):
+    store = Store(tmp_path)
+
+    def impatient():
+        postgres.PATIENCE.set(1)
+        with pytest.raises(OperationalError), store.read() as conn:
+            conn.exec_driver_sql("SELECT 1 FROM pg_sleep(4)")
+        # The late answer is not taken for that of the next statement, which has a connection of its own.
+        with store.read() as conn:
+            assert conn.exec_driver_sql("SELECT 2").scalar_one() == 2
+        with socket.create_server(("127.0.0.1", 0)) as silent:  # Takes a connection and says nothing.
+            began = time.monotonic()
+            with pytest.raises(OperationalError):
+                postgres.connect(f"postgresql+psycopg://cytellect@127.0.0.1:{silent.getsockname()[1]}/none").connect()
+            assert time.monotonic() - began < 7  # The driver waits for at least 2 seconds, and here otherwise for 10.
+
+    contextvars.copy_context().run(impatient)
+    with store.read() as conn:
+        assert conn.exec_driver_sql("SELECT 1 FROM pg_sleep(1.2)").scalar_one() == 1
 
 
 def test_a_connection_that_the_database_ended_is_replaced(tmp_path):
@@ -498,7 +548,7 @@ def test_a_migration_that_fails_changes_nothing_and_shows_no_address(empty_schem
         code, shown, reason = run_migrate(monkeypatch, capsys, url)
         assert (code, shown) == (1, "") and reason.startswith("cloud_migrate_failed: ") and url not in reason
         assert "a-password" not in reason and "127.0.0.1" not in reason
-    assert run_migrate(monkeypatch, capsys, "") == (1, "", "cloud_setting_missing: CYTELLECT_DATABASE_DIRECT_URL\n")
+    assert run_migrate(monkeypatch, capsys, "") == (2, "", "cloud_setting_missing: CYTELLECT_DATABASE_DIRECT_URL\n")
 
 
 def test_a_migration_with_another_retention_policy_changes_nothing(empty_schema, monkeypatch, capsys):

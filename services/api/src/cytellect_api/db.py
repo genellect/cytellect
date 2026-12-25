@@ -423,10 +423,12 @@ class Store:
             self._begin_write, self._begin_read, self._now = postgres.BEGIN_WRITE, postgres.BEGIN_READ, postgres.NOW
             self._busy: Callable[[], contextlib.AbstractContextManager[None]] = postgres.busy
             self._commit: Callable[[], contextlib.AbstractContextManager[None]] = postgres.commit
+            self._other_policy: Callable[[], Exception] = postgres.other_policy
             self._policy_recorded = True
             return
         self._begin_write, self._begin_read, self._now = "BEGIN IMMEDIATE", "BEGIN", ""
         self._busy = self._commit = contextlib.nullcontext
+        self._other_policy = lambda: ValueError("workspace_retention_manual_to_ttl_forbidden")
         # A permanent, empty marker prevents a later TTL launch from deleting
         # workspaces with dormant historical deadlines. Never auto-remove it.
         marker = self.root / ".manual-workspace-retention"
@@ -542,9 +544,11 @@ class Store:
                 self.on_lock_wait(time.perf_counter() - asked)
             with _opened(self, conn, writing=True):
                 self.assert_retention_mode()
-                if self.workspace_retention_mode == "ttl" and getattr(self, "_policy_recorded", False) and conn.execute(
-                        select(retention_policy.c.mode).where(retention_policy.c.id == 1)).scalar() == "manual":
-                    raise ValueError("workspace_retention_manual_to_ttl_forbidden")
+                # With SQLite a `manual` process need not ask: its start has recorded `manual`, or found it there.
+                if getattr(self, "_policy_recorded", False) and (self._postgres or self.workspace_retention_mode == "ttl"):
+                    recorded = conn.execute(select(retention_policy.c.mode).where(retention_policy.c.id == 1)).scalar()
+                    if recorded not in (None, self.workspace_retention_mode):
+                        raise self._other_policy()
                 try:
                     yield conn
                     with self._commit():

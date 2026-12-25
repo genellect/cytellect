@@ -3,8 +3,10 @@
 import contextlib
 import json
 from collections.abc import Iterator
+from contextvars import ContextVar
+from typing import Any
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.exc import OperationalError, TimeoutError
 
 from ..db import CommitUnanswered
@@ -17,19 +19,47 @@ BEGIN_WRITE = ("SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '3
                "SET LOCAL idle_in_transaction_session_timeout = '30s'; SELECT pg_advisory_xact_lock(1129927729)")
 BEGIN_READ = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
 NOW = "SELECT extract(epoch from clock_timestamp())::float8"
+# Whether a write would be taken, asked without one: not by a database that is set to read only, as a provider does when its disk is
+# nearly full, not by a replica, and not from a role that may only read.
+WRITABLE = ("SELECT current_setting('default_transaction_read_only') = 'off' AND NOT pg_is_in_recovery() "
+            "AND has_table_privilege('workspaces', 'INSERT')")
 # The lock was not free in time, too many connections, and a database that is stopping or starting.
 BUSY = frozenset({"55P03", "53300", "57P01", "57P02", "57P03"})
+# How many seconds the code of this context waits for a new connection and for the answer to each statement. None: as connect()
+# says, and without end. The limits above are the server's own, and end nothing where it is silent.
+PATIENCE: ContextVar[float | None] = ContextVar("cytellect_database_patience", default=None)
 
 
 def connect(url: str) -> Engine:
     """The pool of connections; the first is opened when it is needed. A pooler does not know the statements that another
     connection prepared (prepare_threshold). An error leaves out the values of its statement (hide_parameters); what the server
     itself says of it can still hold a row, so the text of an error is logged nowhere."""
-    return create_engine(
+    import psycopg
+
+    class Connection(psycopg.Connection):
+        def wait(self, gen: Any, *arguments: Any, **options: Any) -> Any:
+            patience = PATIENCE.get()
+            if patience is None:
+                return super().wait(gen, *arguments, **options)
+            try:
+                return super().wait(gen, timeout=patience)
+            except psycopg.OperationalError as error:
+                # A late answer would be taken for that of the next statement. The pool replaces a connection that is closed.
+                if error.sqlstate is None:
+                    self.pgconn.finish()
+                raise
+
+    def opened(_dialect: Any, _record: Any, arguments: list[Any], options: dict[str, Any]) -> Connection:
+        patience = PATIENCE.get()
+        return Connection.connect(*arguments, **options if patience is None else {**options, "connect_timeout": patience})
+
+    engine = create_engine(
         url, pool_size=5, max_overflow=5, pool_timeout=10, pool_pre_ping=True, pool_recycle=300, hide_parameters=True,
         connect_args={"prepare_threshold": None, "connect_timeout": 10},
         json_serializer=lambda value: json.dumps(clean(value), allow_nan=False),
     )
+    event.listen(engine, "do_connect", opened)
+    return engine
 
 
 def _unavailable(error: OperationalError) -> bool:
@@ -63,3 +93,10 @@ def busy() -> Iterator[None]:
     from fastapi import HTTPException
 
     raise HTTPException(503, "busy_try_again")
+
+
+def other_policy() -> Exception:
+    """Of a write to a database that says otherwise than this process how long workspaces stay: that of another environment."""
+    from fastapi import HTTPException
+
+    return HTTPException(503, "service_read_only")
