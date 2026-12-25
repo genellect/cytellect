@@ -291,6 +291,37 @@ def test_a_failed_analysis_is_retried_once(tmp_path):
     assert {row["id"] for row in store.rows(jobs, workspace_id=wid)} == {failed["job_id"], accepted(responses)["job_id"]}
 
 
+@pytest.mark.parametrize("kind, payload", [("statistics", {"metric": "area_px"}), ("export", {"include_images": True})])
+def test_other_failed_work_is_done_again_once(tmp_path, kind, payload):
+    """Not one of the 21 scenes: they found that every press made one more job of the same work."""
+    client, store, wid = started(tmp_path)
+    _, analysis = analysed(client, store, wid)
+    failed, other = uid(), uid()
+    with store.transaction() as conn:
+        for jid, content in ((failed, payload), (other, {**payload, "other": 1})):
+            conn.execute(jobs.insert().values(id=jid, workspace_id=wid, revision_id=analysis["revision_id"], kind=kind,
+                                              state="failed", payload=content, created=time.time(), attempts=2))
+
+    def press(times):
+        responses = together(store, *(partial(tab(client).post, f"/v1/jobs/{failed}/retry") for _ in range(times)))
+        assert told(responses) == {(202, None): times}
+        return {response.json()["job_id"] for response in responses}
+
+    def end(jid, state):
+        with store.transaction() as conn:
+            conn.execute(update(jobs).where(jobs.c.id == jid).values(state=state))
+
+    first, = press(4)
+    assert press(1) == {first} and len(store.rows(jobs, kind=kind)) == 3
+    end(first, "failed")
+    second, = press(2)  # what failed again is done again
+    assert second not in (first, failed) and len(store.rows(jobs, kind=kind)) == 4
+    end(second, "succeeded")
+    assert press(2) == {second} and len(store.rows(jobs, kind=kind)) == 4
+    again = tab(client).post(f"/v1/jobs/{other}/retry").json()["job_id"]  # with other settings it is other work
+    assert store.one(jobs, id=again)["payload"] == {**payload, "other": 1} and len(store.rows(jobs, kind=kind)) == 5
+
+
 def test_a_run_requested_again_is_the_same_run(tmp_path):
     """Scene 17."""
     client, store, wid = started(tmp_path)

@@ -946,6 +946,15 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 if rev["state"] not in ("failed", "cancelled"):
                     raise HTTPException(409, "revision_already_retried")
                 conn.execute(update(revisions).where(revisions.c.id == rev["id"]).values(state="queued"))
+            else:
+                # Another press, or another tab: the same work waits, runs or is done already.
+                later = conn.execute(select(jobs).where(
+                    jobs.c.workspace_id == original["workspace_id"], jobs.c.revision_id == original["revision_id"],
+                    jobs.c.kind == original["kind"], jobs.c.id != jid, jobs.c.created >= original["created"],
+                    jobs.c.state.notin_(("failed", "cancelled"))).order_by(jobs.c.created.desc())).mappings()
+                same = next((job["id"] for job in later if job["payload"] == original["payload"]), None)
+                if same:
+                    return {"job_id": same, "revision_id": original["revision_id"]}
             new_id = queue(
                 conn, original["workspace_id"], original["revision_id"], original["kind"], original["payload"]
             )
