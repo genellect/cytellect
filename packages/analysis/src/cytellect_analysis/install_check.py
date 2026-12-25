@@ -18,6 +18,7 @@ import tifffile
 
 from .engine import detect_nuclei
 from .engine_diagnostics import installation_execution_policy, owned_temporary_directory
+from .held_files import replace_file
 from .measurement import region_values
 from .region_contracts import NuclearDetectorSpec
 from .temporary_storage import scratch_ownership_scope
@@ -70,10 +71,6 @@ def verify_installation(fiji: str, scratch: Path) -> dict:
                 "bridge_sha256": info["bridge_sha256"]}
 
 
-# Windows refuses to replace a file while another program (a virus scanner, for example) has it open.
-REPLACE_WAITS = (0.1, 0.2, 0.4, 0.8)
-
-
 def _write_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
@@ -84,13 +81,7 @@ def _write_json(path: Path, value: dict) -> None:
             json.dump(value, output, ensure_ascii=True, indent=2, allow_nan=False)
             output.flush()
             os.fsync(output.fileno())
-        for wait in REPLACE_WAITS:
-            try:
-                temporary.replace(path)
-                return
-            except PermissionError:
-                time.sleep(wait)
-        temporary.replace(path)
+        replace_file(temporary, path)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

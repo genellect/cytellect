@@ -7,6 +7,7 @@ import math
 import re
 import shutil
 import zipfile
+from contextlib import suppress
 from pathlib import Path
 
 import numpy as np
@@ -497,11 +498,12 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
                          statistics_roots=statistics_roots, include_raw=include_raw, omitted_statistics=omitted_statistics,
                          dependencies=dependencies, features=features)
     except BaseException:
-        # A refused export leaves nothing that could be taken for one.
-        for path in (archive_path, destination / "methods.md"):
-            path.unlink(missing_ok=True)
-        if created:
-            destination.rmdir()
+        # A refused export leaves nothing that could be taken for one, unless another program holds it.
+        with suppress(OSError):
+            for path in (archive_path, destination / "methods.md"):
+                path.unlink(missing_ok=True)
+            if created:
+                destination.rmdir()
         raise
     return archive_path
 
@@ -537,12 +539,16 @@ class _Bundle:
             shutil.copyfileobj(stream, target, length=1024 * 1024)
 
     def pack(self) -> None:
-        """Moves the files made so far into the archive."""
+        """Moves the files made so far into the archive. One that another program holds (Windows; `held_files`) is in it all
+        the same, and is deleted by a later call or at the end."""
         for path in sorted(path for path in self.content.rglob("*") if path.is_file()):
-            self.add(path.relative_to(self.content).as_posix(), path)
-            path.unlink()
+            name = path.relative_to(self.content).as_posix()
+            if name not in self.hashes:
+                self.add(name, path)
+            with suppress(PermissionError):
+                path.unlink()
         for folder in self.content.iterdir():
-            shutil.rmtree(folder)
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def _add_statistics(bundle: _Bundle, *, report, config, provenance, statistics_results, statistics_roots, dependencies, features):

@@ -5,7 +5,10 @@ saved file is never written to, and is gone from the disk when its last name is.
 import filecmp
 import os
 import shutil
+from contextlib import suppress
 from pathlib import Path
+
+from cytellect_analysis.held_files import replace_file
 
 
 def keep_file(source: Path, destination: Path) -> None:
@@ -30,4 +33,8 @@ def share_unchanged(files, result_dir: str, output: Path) -> None:
             os.link(source, spare)
         except OSError:
             return  # The disk has no second names: the files stay as they were written.
-        os.replace(spare, path)
+        try:
+            replace_file(spare, path)
+        except PermissionError:
+            with suppress(OSError):
+                spare.unlink()  # Another program goes on holding the file, which stays as it was written.
