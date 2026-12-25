@@ -111,17 +111,20 @@ test.describe("real files against the real API", () => {
   });
 
   test("where the names can be read in two ways, the pixels say whether it is one place, and how the image was read says so when one looks", async ({page}) => {
-    const input = await files(), panel = page.getByRole("dialog", {name:"画像の読み方"}), open = page.getByRole("button", {name:/^読み方を/});
+    const input = await files(), panel = page.getByRole("dialog", {name:"画像の読み方"}), open = page.getByRole("button", {name:/^読み方を/}), none = page.getByRole("button", {name:"核の画像はない", exact:true});
     await signIn(page);
     // DNA and actin of a9: two stains of one place.
     await page.getByTestId("file-input").setInputFiles([tiff("WT_c1.tif", input.colours[0].buffer), tiff("WT_c2.tif", input.colours[1].buffer)]);
     await expect(line(page)).toHaveText("画像を 1 枚追加", {timeout:120000});await expect(cards(page)).toHaveCount(1);
-    await expect(page.getByText("画素を比べて")).toHaveCount(0);await open.click();
+    // No name says which colour shows the nuclei: that is asked first.
+    await none.click();await expect(open).toBeVisible({timeout:60000});await expect(page.getByText("画素を比べて")).toHaveCount(0);await open.click();
     await expect(panel).toContainText("同じ場所の別の色と判断した");await panel.getByRole("button", {name:"閉じる", exact:true}).click();
     // Two corners of f9620: two places, whatever the names could mean.
     const corner = (name:string, part:string) => tiff(name, written(["f9620-dna.tif"], `tifffile.imwrite(out,images[0][${part}].copy())`));
     await page.getByTestId("file-input").setInputFiles([corner("GFP_1.tif", ":200,:200"), corner("RFP_1.tif", "200:,200:")]);
     await expect(cards(page)).toHaveCount(3, {timeout:120000});await cards(page).filter({hasText:"RFP_1"}).click();
+    // GFP and RFP are images of two kinds now: it is asked for each.
+    for (const name of ["GFP_1", "RFP_1"]) {await expect(page.getByText(`${name} と同じ染色の 1 視野`)).toBeVisible({timeout:60000});await none.click();}
     await expect(open).toBeVisible({timeout:60000});await open.click();await expect(panel).toContainText("別の場所の画像と判断した");
   });
 

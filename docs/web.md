@@ -39,7 +39,8 @@ after the other stay images of their own. The service finds the images inside
 beside it, and any other operation under way ends first. The line beside the input counts the files that are sent (from 200 MB on
 also their share), then those that are read (「画像を読み取り中：12 / 40」), with 「中止」: images that came stay, an import that gave
 none is forgotten, and a change of how images are read is taken back at the service as well. Files chosen meanwhile are an import
-of their own. A new workspace is called like the chosen folder.
+of their own. A new workspace is called like the chosen folder. When another workspace is opened, the sending goes on, and the line
+there says so (「別の解析へ取り込み中：3 / 12」).
 
 Each import has one state, which `imports.ts` alone changes, and what the service says of it wins over what the page believed.
 Another window shows what this one sends (「ほかの画面で取り込み中：3 / 12」) and offers nothing that would end it: windows of one
@@ -71,7 +72,7 @@ an empty one: the image view says why, with 「もう一度読み込む」.
 A colour is called by its stain, else as its file calls it (AF647, Cy3), else by its number. How an image was read stands below
 the image, in the service's words (`reading_lines`: 「読み方：Z 14 枚：明るさは合計、輪郭は最大値」).
 「変える」 reads all images of the same form in another way: one plane, another time, colours as one or as three. Their outlines
-are found again. Where the values of a brightness depend on it, the name of the table and of the result says so (`axis_note`:
+are found again. That the pixels decided which files are one image stands only in the list that 「見る」 or 「変える」 opens. Where the values of a brightness depend on it, the name of the table and of the result says so (`axis_note`:
 「核の平均輝度（NPM1、Z 14 枚の合計）」). `GET /v1/region-fields/{id}/preview?plane=outline` gives the plane on which outlines are
 detected; no screen shows it yet.
 
