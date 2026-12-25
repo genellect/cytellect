@@ -1540,6 +1540,9 @@ the figure becomes as high as they need. No name is shortened. In a figure of a 
 nothing where these do not fit, and the legend has the rest; it becomes wider than asked only for more groups than it has room
 for (a plate of wells). More than 12 experiments or animals are joined by lines and not told apart by colours. More than three
 differences are in the legend and the table, without brackets.
+The value axis ends at the numbers around the values, and begins at 0 when an amount lies only a little below it (up to 2% of
+the largest value): that is what a subtracted background leaves of nothing. The axis and the intervals of a share go from 0%
+to 100%; where an interval reaches beyond, the legend says that it is drawn only so far, and the tables hold all of it.
 
 **Why the spread is common to all groups.** With three experiments, a spread estimated for each pair alone finds few of the
 differences that are there. `scripts/simulate_group_tests.py` (20,000 studies for each line; a difference is found when its

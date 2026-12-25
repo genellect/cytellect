@@ -250,7 +250,8 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     lines.extend([*_selection_sentence(canonical), *brightness_sentences(canonical, said=above_background(canonical)), *positive_sentences(canonical)])
     groups = drawn.summary
     if groups and any(g.get("ci_low") is not None for g in groups):
-        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}.")
+        cut = ", drawn from 0% to 100%" if drawn.description.get("interval_cut") else ""
+        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}{cut}.")
     lines.extend(sentence if sentence.endswith(".") else sentence + "." for sentence in drawn.annotations.legend)
     if pooled:
         lines.extend(acquisition_sentences(canonical))

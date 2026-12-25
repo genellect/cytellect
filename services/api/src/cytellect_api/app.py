@@ -1178,6 +1178,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             "sample-summary.csv": "text/csv",
             "observations.csv": "text/csv",
             "pair-ledger.csv": "text/csv",
+            "positive-limits.csv": "text/csv",
+            "positive-nuclei.csv": "text/csv",
             "unit-ledger.csv": "text/csv",
             "source-fields.csv": "text/csv",
             "excluded-failed-fields.csv": "text/csv",

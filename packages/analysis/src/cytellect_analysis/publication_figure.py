@@ -213,6 +213,9 @@ class Drawn:
 
 
 MOST_RUN_COLOURS = 12
+# How little below 0 an amount may lie, by its share of the largest one, for the axis to begin at 0 all the same; and how much
+# room there is below the end of the axis, by the share of its length: enough for these values and for half a symbol.
+NOTHING, END_MARGIN = .02, .03
 
 
 def resolve_presentation(result, plot) -> dict[str, Any]:
@@ -262,6 +265,17 @@ def _observations(canonical, order):
             if row.get("selection_status", "selected") == "selected" and row.get("value") is not None
             and row["condition"] in order and (row["condition"], row["experimental_unit"]) in units]
     return rows
+
+
+def _reach(values: list[float], scale: str) -> list[float]:
+    """The values by which the axis of a comparison 3.0.0 ends. What a subtracted background leaves of nothing lies around 0,
+    and the interval of a share can reach beyond what a share can be: neither makes the axis go on to the next number below 0,
+    or above 100%."""
+    if scale == "fraction":
+        return [min(max(value, 0.0), 1.0) for value in values]
+    if scale == "ratio" and -NOTHING * max(values) <= min(values) < 0:
+        return [max(value, 0.0) for value in values]
+    return values
 
 
 def _y_range(values, scale, plot):
@@ -381,8 +395,10 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
 
     candidates = [r["value"] for r in rows] + [u["value"] for u in units if u["condition"] in order]
     candidates += [v for s in summaries.values() for v in (s[0], s[1], s[2]) if v is not None]
-    bottom, top, ticks = _y_range(candidates, scale, plot)
+    bottom, top, ticks = _y_range(_reach(candidates, scale) if pooled else candidates, scale, plot)
     span = top - bottom
+    # In a comparison 3.0.0 the symbols at the end of the axis are drawn whole, and so is what lies just below 0.
+    margin = END_MARGIN if pooled and plot.get("y_min") is None else .01 if bottom != 0 else 0
     line_step = .085 * span
     # Adjacent contrasts sit lowest; brackets that do not overlap share a level.
     position = {group: i for i, group in enumerate(order)}
@@ -405,7 +421,7 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
     levels = [top + .05 * span + sum(heights[:k]) for k in level_of]
     headroom = (sum(heights) + .03 * span) if brackets else .02 * span
     ax.set_xlim(-.6, len(order) - .4)
-    ax.set_ylim(bottom - .01 * span if bottom != 0 else bottom, top + headroom)
+    ax.set_ylim(bottom - margin * span, top + headroom)
     if canonical.get("metric") in COUNT_METRICS and plot.get("y_tick_step") is None:
         counted = MaxNLocator(nbins=5, integer=True, min_n_ticks=3).tick_values(bottom, top)
         ticks = counted[(counted >= bottom - 1e-9) & (counted <= top + 1e-9)]
@@ -592,7 +608,10 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
         if not bars and mean is not None:
             ax.hlines(mean, i - half_mean, i + half_mean, color=INK, linewidth=1.1, zorder=4.5)
         if mean is not None and low is not None and high is not None:
-            ax.errorbar(i, mean, yerr=[[mean - low], [high - mean]], fmt="none", ecolor=INK, elinewidth=.7,
+            ends = (max(low, 0.0), min(high, 1.0)) if pooled and scale == "fraction" else (low, high)
+            if ends != (low, high):
+                drawn.description["interval_cut"] = True
+            ax.errorbar(i, mean, yerr=[[mean - ends[0]], [ends[1] - mean]], fmt="none", ecolor=INK, elinewidth=.7,
                         capsize=2.2, capthick=.7, zorder=4.4)
         for j, unit in enumerate(group_units):
             index = runs.index(unit["pair"]) if unit.get("pair") in runs else j

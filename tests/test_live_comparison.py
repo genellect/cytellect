@@ -140,6 +140,8 @@ def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_aga
     saved = client.get(f"/v1/jobs/{job}/common-statistics").json()
     same(moved, saved)
     assert [own["limit"] for own in saved["positive"]["units"]] == [own["limit"] for own in moved["positive"]["units"]] and len(saved["nucleus_ledger"]) == 4
+    assert {"positive-limits.csv", "positive-nuclei.csv"} <= set(saved["figure"]["source_files"])
+    assert {name: client.get(f"/v1/jobs/{job}/files/{name}").status_code for name in saved["figure"]["source_files"]} == dict.fromkeys(saved["figure"]["source_files"], 200)
     # With the analysis it is written into the ZIP, from which both are calculated again.
     exported = client.post(f"/v1/revisions/{rid}/export?include_raw=true", headers=HEADERS).json()["job_id"]
     process_one(app.state.store, settings)

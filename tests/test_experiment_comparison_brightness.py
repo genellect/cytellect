@@ -5,6 +5,7 @@ Single labelled pixels hold the values: 合成の最小の数値, no image is im
 were measured in public images (fixtures/public/positive-nuclei)."""
 import json
 import math
+import re
 
 import numpy as np
 import pytest
@@ -131,6 +132,33 @@ def test_without_a_background_in_one_image_no_value_is_changed(tmp_path):
     earlier = compared(days(), version="1.1.0")
     assert earlier["brightness"]["basis"] == "as_recorded" and units(earlier)["DMSO", "day 1"] == 320
     assert "not looked for when these images were measured" in told(earlier, tmp_path)[1]
+
+
+def numbers_on_the_axis(folder):
+    """The labels of the value axis of a drawn figure, with the sign that the figure writes."""
+    return re.findall(r'<g id="ytick_\d+">.*?<text[^>]*>([^<]*)</text>', (folder / "figure.svg").read_text(encoding="utf-8"), re.S)
+
+
+def test_the_axis_begins_at_zero_when_a_nucleus_is_as_dark_as_the_background(tmp_path):
+    images = days()
+    images["DMSO", "day 1"] = light([-1, 401])  # 99 and 501 on an offset of 100
+    told(compared(images), tmp_path)
+    assert numbers_on_the_axis(tmp_path)[0] == "0"
+    # What lies clearly below the background is shown where it is.
+    images["DMSO", "day 1"] = light([-80, 480])
+    told(compared(images), tmp_path)
+    assert numbers_on_the_axis(tmp_path)[0].startswith("\u2212")
+
+
+def test_the_interval_of_a_share_ends_where_shares_end(tmp_path):
+    """No nucleus, 1 of 20 and 4 of 20 are positive: the interval of their mean reaches below 0."""
+    images = {(group, day): light([20] * (20 - count) + [900] * count) for group, counts in (("DMSO", (0, 1, 4)), ("Drug", (10, 11, 12)))
+              for day, count in zip(("day 1", "day 2", "day 3"), counts, strict=True)}
+    result = compared(images, "positive_fraction")
+    legend, _ = told(result, tmp_path)
+    assert numbers_on_the_axis(tmp_path)[0] == "0" and "confidence interval of the mean of experiments, drawn from 0% to 100%." in legend
+    summary = (tmp_path / "graphical-summary.csv").read_text(encoding="utf-8-sig")
+    assert float(summary.splitlines()[1].split(",")[2]) < 0  # the table holds the interval as it is
 
 
 def test_a_sum_over_a_region_loses_the_background_of_every_pixel():
