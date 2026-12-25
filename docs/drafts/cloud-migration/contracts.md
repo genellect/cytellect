@@ -60,7 +60,7 @@
 | `CYTELLECT_CPU_CONTAINERS` / `CYTELLECT_GPU_CONTAINERS` | API、台を置く時 | `9` / `4` | 同時に動かす台の上限。GPU が `0` なら、GPU を使う検出を受け付けない |
 | `CYTELLECT_BUDGET_USD` | API | — | 用途ごとの月の枠（JSON：`{"production": …}`）。値は別紙 |
 | `CYTELLECT_LAB_LIMITS` | API | — | 段階 4 から。研究室ごとの枠の既定の値（JSON：`images_per_month`、`storage_bytes`、`concurrent_jobs`）。値は別紙 |
-| `CYTELLECT_WORKSPACE_RETENTION_MODE` | API | `ttl` | 既存。`production` では `manual`（消すまで残す）だけを受け付ける。`staging` では `ttl` だけ（§1.1） |
+| `CYTELLECT_WORKSPACE_RETENTION_MODE` | API、移行 | `ttl` | 既存。`production` では `manual`（消すまで残す）だけを受け付ける。`staging` では `ttl` だけ（§1.1）。移行が同じ値を DB に記録する（§3.3） |
 | `CYTELLECT_RETENTION_SECONDS` | API | `86400` | 既存。`ttl` の時に、最後に使ってから消すまでの秒数。`staging` では `2592000`（30 日） |
 | `CYTELLECT_TRASH_DAYS` | API、夜間 | `14` | 消した解析を戻せる日数。14 より小さい値は断る |
 | `CYTELLECT_BACKUP_BUCKET` | 夜間 | — | バックアップの置き場所。API と台には渡さない |
@@ -127,6 +127,7 @@
 
 - 移行は 1 本の系列で、SQLite と PostgreSQL の両方で動かす。番号は、マージの時点で空いている次の番号を使う（下の番号は 2026-12-24 の `main` の続き）。
 - `local` は、いまのとおり `Store` の起動時に移行する。`cloud` は、公開の手順の中で `cytellect cloud migrate` を 1 回だけ動かし、API の起動時には移行しない。API は `/v1/ready` のたびに版を比べ、DB が古ければ 503 にする。
+- `cytellect cloud migrate` は、その環境の保存の決まり（`CYTELLECT_WORKSPACE_RETENTION_MODE`）も `retention_policy` に記録する。記録済みの決まりと違えば、何も変えずに失敗する。`manual` と記録した DB には、`ttl` の API は 1 行も書けない（誤った設定の API が、残すと決めた解析を消さないように）。
 
 | 番号 | 作業 | 中身 |
 |---|---|---|
@@ -476,7 +477,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 
 | コマンド | 作る作業 | すること |
 |---|---|---|
-| `migrate` | K2-2 | 移行を 1 回当てる。最新なら何もしない |
+| `migrate` | K2-2、K7 | 移行を 1 回当て、保存の決まりを記録する。最新なら何もしない |
 | `check [--skip-workers]` | W20-1（K5-1、K12-3、K17-2 が足す） | その環境の設定で動くかを確かめる |
 | `nightly [--only <段>] [--accept <数>]` | K16-2（K19 が足す） | 夜間の処理。`--accept` は、掃除の上限を 1 回だけ超える時 |
 | `flag <名前> <true か false> --reason <文>` | K20-1 と、先に必要になった作業 | スイッチを変える |

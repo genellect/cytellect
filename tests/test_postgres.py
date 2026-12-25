@@ -25,6 +25,7 @@ from cytellect_api.db import (
     CommitUnanswered,
     Store,
     assistant_messages,
+    digest,
     events,
     fields,
     jobs,
@@ -32,6 +33,7 @@ from cytellect_api.db import (
     result_discussions,
     retention_policy,
     schema_head,
+    sessions,
     tables,
     uid,
     workspaces,
@@ -439,8 +441,9 @@ def empty_schema(tmp_path):
         conn.exec_driver_sql(f"DROP SCHEMA {schema} CASCADE")
 
 
-def run_migrate(monkeypatch, capsys, url):
+def run_migrate(monkeypatch, capsys, url, mode="manual"):
     monkeypatch.setenv("CYTELLECT_DATABASE_DIRECT_URL", url)
+    monkeypatch.setenv("CYTELLECT_WORKSPACE_RETENTION_MODE", mode)
     monkeypatch.setattr("sys.argv", ["cytellect", "cloud", "migrate"])
     code = cli.main()
     return code, *capsys.readouterr()
@@ -469,7 +472,7 @@ def test_migrate_prepares_a_database_once(empty_schema, monkeypatch, capsys):
 
 def test_two_migrations_at_once_do_the_work_once(empty_schema):
     command = [sys.executable, "-m", "cytellect_api.cli", "cloud", "migrate"]
-    environment = {**os.environ, "CYTELLECT_DATABASE_DIRECT_URL": empty_schema}
+    environment = {**os.environ, "CYTELLECT_DATABASE_DIRECT_URL": empty_schema, "CYTELLECT_WORKSPACE_RETENTION_MODE": "ttl"}
     both = [subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True) for _ in range(2)]
     shown = [process.communicate(timeout=120)[0] for process in both]
     assert [process.returncode for process in both] == [0, 0]
@@ -496,6 +499,40 @@ def test_a_migration_that_fails_changes_nothing_and_shows_no_address(empty_schem
         assert (code, shown) == (1, "") and reason.startswith("cloud_migrate_failed: ") and url not in reason
         assert "a-password" not in reason and "127.0.0.1" not in reason
     assert run_migrate(monkeypatch, capsys, "") == (1, "", "cloud_setting_missing: CYTELLECT_DATABASE_DIRECT_URL\n")
+
+
+def test_a_migration_with_another_retention_policy_changes_nothing(empty_schema, monkeypatch, capsys):
+    engine, migration = postgres.connect(empty_schema), db.migrations()
+    recorded = {"id": 1, "mode": "manual", "activated": 1.0}
+    with engine.begin() as conn:
+        migration.attributes["connection"] = conn
+        command.upgrade(migration, "0015")
+        conn.execute(retention_policy.insert().values(**recorded))
+    assert run_migrate(monkeypatch, capsys, empty_schema, "ttl") == (
+        1, "", "cloud_migrate_failed: the database records the retention mode manual, CYTELLECT_WORKSPACE_RETENTION_MODE is ttl\n")
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0015"
+        assert conn.execute(select(retention_policy)).mappings().all() == [recorded]
+    engine.dispose()
+
+
+@pytest.mark.parametrize(("environment", "mode"), [("staging", "ttl"), ("production", "manual")])
+def test_the_web_service_is_ready_and_writes_once_its_database_is_migrated(empty_schema, tmp_path, monkeypatch, capsys, environment, mode):
+    """The API that was started before the migration, in both environments (contracts.md §1.1)."""
+    app = create_app(Settings(tmp_path, app_origin="https://app.example", workspace_retention_mode=mode, runtime="cloud",
+                              environment=environment, code_revision="a" * 40,
+                              database_url=empty_schema + "&application_name=service"))  # Opened as the Web service opens it.
+    store = app.state.store
+    client = TestClient(app, base_url="https://app.example", headers={"origin": "https://app.example", "x-cytellect-request": "1"},
+                        cookies={"__Host-cytellect": "a-session"})
+    assert answers(client.get("/v1/ready")) == (503, "schema_outdated")
+    assert run_migrate(monkeypatch, capsys, empty_schema, mode)[0] == 0
+    ready = client.get("/v1/ready")
+    assert (ready.status_code, ready.json()) == (200, {"status": "ready", "version": "a" * 40, "schema": schema_head()})
+    with store.transaction() as conn:
+        conn.execute(sessions.insert().values(digest=digest("a-session"), owner="o", expires=time.time() + 60, revoked=False))
+    assert client.post("/v1/workspaces", json={"title": "w"}).status_code == 201 and len(store.rows(workspaces)) == 1
+    store.engine.dispose()
 
 
 def test_an_error_of_the_driver_is_never_an_answer(tmp_path):

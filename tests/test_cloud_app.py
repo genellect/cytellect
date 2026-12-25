@@ -20,10 +20,12 @@ import pytest
 from cytellect_api import cli, config
 from cytellect_api.app import create_app
 from cytellect_api.cloud import app as cloud_app
+from cytellect_api.cloud.cli import OtherRetention, prepare_database
 from cytellect_api.config import Settings
-from cytellect_api.db import digest, schema_head, sessions
+from cytellect_api.db import Store, digest, schema_head, sessions
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
 from sqlalchemy.exc import OperationalError, ProgrammingError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -177,6 +179,7 @@ def test_a_pc_starts_as_before_whatever_the_other_settings_say(tmp_path, monkeyp
 # images, refuse with the same words and calculate alike; an answer that asked for the environment could differ.
 READS_THE_ENVIRONMENT = {
     "services/api/src/cytellect_api/config.py": "checks the settings that the service needs",
+    "services/api/src/cytellect_api/cloud/cli.py": "checks the address of the database that a migration prepares",
 }
 
 
@@ -329,6 +332,62 @@ def test_the_service_starts_as_a_process_while_its_database_is_stopped(tmp_path)
         process.terminate()
         shown = process.communicate(timeout=30)[0]
     assert "a-password" not in shown
+
+
+# The database that `cytellect cloud migrate` prepares
+
+def writes(app):
+    """Whether someone can add a workspace, which the policy of the database allows or refuses."""
+    return signed_in(app).post("/v1/workspaces", json={"title": "w"}).status_code == 201
+
+
+@pytest.mark.parametrize(("environment", "mode"), RETENTION.items())
+def test_the_api_of_an_environment_writes_to_the_database_that_was_prepared_for_it(tmp_path, environment, mode):
+    engine = Store(tmp_path).engine  # Its tables, and no policy.
+    for _ in range(2):  # The second release finds nothing to do.
+        with engine.begin() as conn:
+            assert prepare_database(conn, mode) == {"before": schema_head(), "after": schema_head()}
+    other = {"ttl": "manual", "manual": "ttl"}[mode]
+    with pytest.raises(OtherRetention) as raised, engine.begin() as conn:
+        prepare_database(conn, other)
+    assert str(raised.value) == f"the database records the retention mode {mode}, CYTELLECT_WORKSPACE_RETENTION_MODE is {other}"
+    app = service(tmp_path, environment=environment, workspace_retention_mode=mode)
+    assert writes(app) and asked(app).status_code == 200
+
+
+@pytest.mark.sqlite_only
+@pytest.mark.parametrize(("environment", "mode"), RETENTION.items())
+def test_an_empty_database_is_prepared_for_an_environment(tmp_path, environment, mode):
+    engine = create_engine("sqlite:///" + (tmp_path / "cytellect.sqlite").as_posix())
+    with engine.begin() as conn:
+        assert prepare_database(conn, mode) == {"before": None, "after": schema_head()}
+    engine.dispose()
+    app = service(tmp_path, environment=environment, workspace_retention_mode=mode)
+    assert writes(app) and asked(app).json() == {"status": "ready", "version": COMMIT, "schema": schema_head()}
+
+
+@pytest.mark.parametrize(("environment", "address", "mode", "reason"), [
+    (None, None, "manual", "cloud_setting_missing: CYTELLECT_DATABASE_DIRECT_URL"),
+    (None, ADDRESS, None, "cloud_setting_missing: CYTELLECT_WORKSPACE_RETENTION_MODE"),
+    (None, ADDRESS, "forever", "cloud_setting_invalid: CYTELLECT_WORKSPACE_RETENTION_MODE"),
+    ("staging", ADDRESS, "ttl", "cloud_setting_invalid: CYTELLECT_DATABASE_DIRECT_URL"),
+    ("production", ADDRESS + "?sslmode=require", "manual", "cloud_setting_invalid: CYTELLECT_DATABASE_DIRECT_URL"),
+    # These go on to the database: a developer's own, and those of the two environments.
+    (None, ADDRESS, "manual", "cloud_migrate_failed: ConnectionError"),
+    ("staging", ADDRESS + "?sslmode=require", "ttl", "cloud_migrate_failed: ConnectionError"),
+    ("production", VERIFIED, "manual", "cloud_migrate_failed: ConnectionError"),
+])
+def test_a_migration_asks_the_database_only_with_the_right_settings(monkeypatch, capsys, environment, address, mode, reason):
+    def refuse(url):
+        raise ConnectionError(url)
+
+    for name, value in {"CYTELLECT_RUNTIME": environment and "cloud", "CYTELLECT_ENVIRONMENT": environment,
+                        "CYTELLECT_DATABASE_DIRECT_URL": address, "CYTELLECT_WORKSPACE_RETENTION_MODE": mode}.items():
+        if value:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setattr("sys.argv", ["cytellect", "cloud", "migrate"])
+    monkeypatch.setattr("cytellect_api.cloud.postgres.connect", refuse)
+    assert (cli.main(), *capsys.readouterr()) == (1, "", reason + "\n")
 
 
 # The number and the version of every answer

@@ -51,7 +51,7 @@ The tables, the migrations and the code above are the same for both. The PC and 
 | `store.read()` | A transaction | A read-only transaction at REPEATABLE READ |
 | Time of leases | This computer's | The database's, since several machines share it |
 | Migrations | When a `Store` opens | `cytellect cloud migrate`, once per release. A `Store` asks the database nothing when it opens, so the API starts while the database is stopped |
-| Retention policy | In the database and in a marker file beside it | In the database |
+| Retention policy | In the database and in a marker file beside it | In the database, where the migration records that of the environment. One that knows another policy fails and changes nothing |
 
 `Store.on_lock_wait` is told how long each write transaction waited for the lock. The tests run on both databases ([CONTRIBUTING](../CONTRIBUTING.md#postgresql-で試験する)).
 
