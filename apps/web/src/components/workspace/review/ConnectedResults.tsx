@@ -16,7 +16,7 @@ import type {ReviewTarget} from "@/lib/workspace/review-preview";
 import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity,withReading} from "@/lib/workspace/metric-catalog";
 import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
 import {requestedMetric,type RequestedMetric} from "@/lib/workspace/requested-metric";
-import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,saturatedGroups,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
+import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,regionsAtLimit,atLimitLine,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
 import styles from "./connected-results.module.css";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {AutomaticBackground} from "./AutomaticBackground";
@@ -25,7 +25,7 @@ import {automaticBackgrounds,type BackgroundSource} from "./automatic-background
 import {METRIC_HINTS} from "../../../lib/showcase/terms";
 import {DiscussionPanel} from "./DiscussionPanel";
 import {showcaseNotices,type RecordedStatistic,type ShowcaseDataset} from "@/lib/showcase";
-import {SATURATED_REASON,automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,testWithheld,withheldCodes,type ResultCondition,type SavedResultLike} from "./result-choice";
+import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,testWithheld,withheldCodes,type ResultCondition,type SavedResultLike} from "./result-choice";
 import {declarations as statisticsDeclarations,remainingWork,requestedRuns,type RemainingWork} from "./statistics-readiness";
 import {RunChoice,runsName} from "./RunChoice";
 import {fieldsText,resultAcquisition,runDatesText,withheldText,type ResultAcquisition} from "@/lib/workspace/acquisition";
@@ -290,16 +290,12 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const pairs=conditions.flatMap((a,index)=>conditions.slice(index+1).map(b=>declared&&new Set([a,b,declared.control,declared.treatment]).size===2?declared.contrasts[0]:[a,b]));
   const channels=[...new Set(sources.flatMap(source=>source.result.rows.map(row=>row.channel_id)))];
   // Only choices the calculation accepts are offered: an association needs two different region measurements.
-  // Groups with saturated brightness are not analysed. With a GFP filter the analysed nuclei are not
-  // known here, so the API decides.
-  const saturatedIn=(value:string,stain:string|null)=>gfp||channelGate?new Set<string>():saturatedGroups(sources,fields,value,stain);
-  const saturatedSet=saturatedIn(metric,channel),saturatedKey=[...saturatedSet].sort().join("\n");
-  const unsaturatedPair=(pair:string[])=>pair.every(value=>!saturatedSet.has(value));
-  const saturated=saturatedSet.size>0&&!pairs.some(unsaturatedPair);
-  // The horizontal axis needs a stain for brightness; one without saturated pixels is offered first.
-  const xStain=channels.find(value=>value===xChannel&&!saturatedIn("mean",value).size)??channels.find(value=>!saturatedIn("mean",value).size)??null;
+  // Regions whose brightness was cut off are counted beside the choice (F9). With a GFP filter the analysed nuclei are not known here.
+  const limitLine=gfp||channelGate?"":atLimitLine(regionsAtLimit(sources,fields,metric,channel),regionNames[regionSet]??"領域");
+  // The horizontal axis needs a stain for brightness.
+  const xStain=channels.find(value=>value===xChannel)??channels[0]??null;
   const xAxes=associationAxes(metric,channel,xStain).filter(value=>value.startsWith("area_")||!!xStain);
-  const canAssociate=associationSupported({regionSet,metric,channel,gfp,channelGate})&&!saturatedSet.size&&xAxes.length>0;
+  const canAssociate=associationSupported({regionSet,metric,channel,gfp,channelGate})&&xAxes.length>0;
   // How the runs were prepared (E-05): only separate runs are tested; any other answer, or none, is described.
   const runs=requestedRuns({demo,experiment,typedRuns}),chosenRuns=runs==="not_stated"?null:runs??null;
   // The recorded demo keeps the wording of its recording.
@@ -312,13 +308,6 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const comparable=conditions.length>=2&&(demo||Object.entries(fields).every(([id,value])=>(channelGate?.control_field_ids??[]).includes(id)||!!value.condition?.trim()&&!!value.experimental_unit?.trim()));
   const measureKey=JSON.stringify([regionSet,metric,channel]);
   const [switched,setSwitched]=useState<{reason:string;key:string}|null>(null);
-  useEffect(()=>{
-    // An analysis can change twice (相関 → 分布 → 群間比較): the view goes to the last one and says the first reason.
-    let next=operation,reason="";
-    for(let step=0;step<3;step++){const change=automaticOperation({operation:next,comparable,canAssociate:canAssociate&&!unconfirmed,saturated,saturatedAny:saturatedSet.size>0,descriptive:descriptiveSupported(metric)});
-      if(!change)break;next=change.operation;reason||=change.reason;}
-    if(next===operation)return;setOperation(next);setSwitched(reason?{reason,key:measureKey}:null);},[operation,comparable,canAssociate,unconfirmed,saturated,metric]);// eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(()=>{if(saturatedKey&&contrasts.some(pair=>!unsaturatedPair(pair)))setContrasts(previous=>previous.filter(unsaturatedPair));},[saturatedKey,contrasts]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{if(xAxes.length&&!xAxes.includes(xMetric))setXMetric(xAxes[0]);},[xAxes.join(),xMetric]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{if(xStain!==xChannel)setXChannel(xStain);},[xStain,xChannel]);
   // Fields included in the comparison without an adopted measurement of this region (画像's work, not done yet).
@@ -665,6 +654,15 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     &&(nucleusPositivity(value.metric)?item.positivity===value.channel:!metricUsesChannel(value.metric)||item.channel===value.channel)
     &&recordedGateMatches(item.gate,value.filter)&&(value.operation!=="association"||(!!item.x&&item.x.metric===value.x?.metric&&item.x.channel===value.x?.channel)));
   const recordedOperation=(value:ResultOperation)=>recordedChoice({...condition,operation:value});
+  // The demo recorded no comparison of a stain with regions at the highest brightness, while those were refused: until it is recorded anew,
+  // it shows what it has.
+  const describedOnly=demo&&!recordedOperation("comparison")&&recordedOperation("distribution");
+  useEffect(()=>{
+    // An analysis can change twice (相関 → 分布 → 群間比較): the view goes to the last one and says the first reason.
+    let next=operation,reason="";
+    for(let step=0;step<3;step++){const change=describedOnly&&next==="comparison"?{operation:"distribution" as const,reason:""}:automaticOperation({operation:next,comparable:comparable&&!describedOnly,canAssociate:canAssociate&&!unconfirmed,descriptive:descriptiveSupported(metric)});
+      if(!change)break;next=change.operation;reason||=change.reason;}
+    if(next===operation)return;setOperation(next);setSwitched(reason?{reason,key:measureKey}:null);},[operation,comparable,canAssociate,unconfirmed,describedOnly,metric]);// eslint-disable-line react-hooks/exhaustive-deps
   // The current condition, read when a calculation ends: a result calculated for an earlier choice is kept, not shown.
   const choiceNow=useRef(choiceKey);
   useLayoutEffect(()=>{choiceNow.current=choiceKey;});
@@ -773,9 +771,9 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {invalidSaved&&<button disabled={!!busy||disabled} onClick={()=>void repairUnsupported().catch(cause=>setError(fail(cause)))}>未対応の相関案を解除</button>}
         {unsupportedAxes&&<p role="alert">保存した相関案の横軸と縦軸の測定領域が一致していません。同じ領域を指定して解析案を作り直してください。</p>}
         {proposals.length>1&&<label>AIの解析案<select value={proposedIndex} disabled={!!busy} onChange={event=>selectProposal(Number(event.target.value))}>{proposals.map((value,index)=><option key={index} value={index}>{index+1} · {value.kind==="association"?"相関":value.kind==="comparison"?"群間比較":"分布"}</option>)}</select></label>}
-        <label>解析<select value={operation} disabled={!!busy} onChange={event=>{compareWanted.current=false;setSwitched(null);setOperation(event.target.value as ResultOperation);}}>{(!comparable||saturated)&&<option value="distribution" disabled={!descriptiveSupported(metric)||!recordedOperation("distribution")}>{descriptiveSupported(metric)?"分布":"分布（この指標は群間比較のみ）"}</option>}<option value="comparison" disabled={saturated||!recordedOperation("comparison")}>{saturated?"群間比較（飽和画素を含む）":"群間比較"}</option><option value="association" disabled={!canAssociate||unconfirmed||!recordedOperation("association")}>{unconfirmed?"相関（独立性：未確認）":canAssociate?"相関":saturatedSet.size?"相関（飽和画素を含む）":"相関（面積・輝度のみ）"}</option></select></label>
+        <label>解析<select value={operation} disabled={!!busy} onChange={event=>{compareWanted.current=false;setSwitched(null);setOperation(event.target.value as ResultOperation);}}>{(!comparable||describedOnly)&&<option value="distribution" disabled={!descriptiveSupported(metric)||!recordedOperation("distribution")}>{descriptiveSupported(metric)?"分布":"分布（この指標は群間比較のみ）"}</option>}<option value="comparison" disabled={!recordedOperation("comparison")}>群間比較</option><option value="association" disabled={!canAssociate||unconfirmed||!recordedOperation("association")}>{unconfirmed?"相関（独立性：未確認）":canAssociate?"相関":"相関（面積・輝度のみ）"}</option></select></label>
         {/* Also when it opened this way (nothing was switched then), the reason is said (#326). */}
-        {(switched?.key===measureKey||operation==="distribution"&&comparable&&saturated)&&<p className={styles.switched} role="status">{switched?.key===measureKey?switched.reason:SATURATED_REASON}</p>}
+        {switched?.key===measureKey&&<p className={styles.switched} role="status">{switched.reason}</p>}{limitLine&&<p className={styles.switched}>{limitLine}</p>}
         {operation!=="distribution"&&<>
           <div className={styles.row}>{demo&&operation==="comparison"&&(unconfirmed||exploratory)?<div className={styles.methodNone}><label>方法<select value="none" disabled><option value="none">記述統計</option></select></label><details><summary>検定の条件</summary><p>{exploratory?"検定には、陰性対照に基づくしきい値が必要です。":"検定には、実験回の独立性の確認が必要です。"}</p></details></div>
             :(demo||testable)&&<label>方法<select value={rank?"rank":"parametric"} onChange={event=>setRank(event.target.value==="rank")}><option value="parametric">{operation==="association"?"Pearson":"t 検定 / Welch ANOVA"}</option><option value="rank">{operation==="association"?"Spearman":"順位に基づく検定"}</option></select></label>}{operation==="comparison"&&<label>対応<select value={paired?"paired":"independent"} disabled={demo} onChange={event=>setPaired(event.target.value==="paired")}><option value="independent">対応なし</option><option value="paired">対応あり</option></select></label>}</div>
@@ -784,7 +782,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
           {declared?<p className={styles.designLine}><span>実験回 {experiment?.runs?.length??0}</span><span>{paired?"対応あり":"対応なし"}</span>{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験 ↗</button>}</p>:<>
           <label>実験単位（任意）<input value={unit} maxLength={200} placeholder="例：別の日に調製した培養" onChange={event=>setUnit(event.target.value)}/></label>
           {paired&&operation==="comparison"&&<label>対応の根拠（任意）<input value={pairing} maxLength={200} placeholder="例：同じ実験回の対照と処理" onChange={event=>setPairing(event.target.value)}/></label>}</>}
-          {operation==="comparison"&&<fieldset><legend>比較する群</legend>{pairs.length?pairs.map(pair=><label className={styles.check} key={JSON.stringify(pair)}><input type="checkbox" disabled={demo||!unsaturatedPair(pair)} checked={contrasts.some(value=>JSON.stringify(value)===JSON.stringify(pair))} onChange={event=>setContrasts(previous=>event.target.checked?[...previous,pair]:previous.filter(value=>JSON.stringify(value)!==JSON.stringify(pair)))}/>{declared&&JSON.stringify(pair)===JSON.stringify(declared.contrasts[0])?`${pair[0]} − ${pair[1]}${demo||experiment?.control_group_id?"（処理 − 対照）":""}`:pair.join(" / ")}{unsaturatedPair(pair)?"":"（飽和画素を含む）"}</label>):<p>{experiment&&unmeasured.length>0?"測定のあとに選べます。":"実験情報に群名を入力してください。"}</p>}</fieldset>}
+          {operation==="comparison"&&<fieldset><legend>比較する群</legend>{pairs.length?pairs.map(pair=><label className={styles.check} key={JSON.stringify(pair)}><input type="checkbox" disabled={demo} checked={contrasts.some(value=>JSON.stringify(value)===JSON.stringify(pair))} onChange={event=>setContrasts(previous=>event.target.checked?[...previous,pair]:previous.filter(value=>JSON.stringify(value)!==JSON.stringify(pair)))}/>{declared&&JSON.stringify(pair)===JSON.stringify(declared.contrasts[0])?`${pair[0]} − ${pair[1]}${demo||experiment?.control_group_id?"（処理 − 対照）":""}`:pair.join(" / ")}</label>):<p>{experiment&&unmeasured.length>0?"測定のあとに選べます。":"実験情報に群名を入力してください。"}</p>}</fieldset>}
           {/* The one question left (E-05): only the researcher knows it, and only the p value depends on it. */}
           {noTest?<p role="status" className={styles.figureHint} data-no-test="">{noTest}</p>:!demo&&!exploratory&&(conditions.length>0)&&<RunChoice name={runsName(runNames)} value={chosenRuns} disabled={!!busy||disabled} onChange={chooseRuns}
             dates={runDatesText(runNames.map(label=>({label,dates:sources.filter(source=>runOf(source.field)===label).map(source=>source.metadata.acquisition_date||byField.get(source.field)?.acquiredOn)})))}

@@ -107,7 +107,7 @@ test("#257 SR-06: the chosen condition's own result opens in 統計 and グラ�
   await expect(saved.locator("option:checked")).toContainText("平均輝度");
   expect(described.length).toBe(requests);
   // The automatic change of the analysis and its one-line reason needs a design the public field cannot make here
-  // (saturated pairs, an association of unconfirmed runs); it is checked on the public demo (showcase-result-choice.spec.ts).
+  // (an association of unconfirmed runs); it is checked on the public demo (showcase-result-choice.spec.ts).
 });
 
 /** The shown result: its figure has loaded and no condition card stands in its place. */

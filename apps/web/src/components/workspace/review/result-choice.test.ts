@@ -224,14 +224,14 @@ describe("one name for a measure (#257 B-3)",()=>{
 });
 
 describe("analysis changed by the view (#257 SR-04, owner decision 15)",()=>{
-  const base={operation:"comparison" as const,comparable:true,canAssociate:true,saturated:false,saturatedAny:false,descriptive:true};
+  const base={operation:"comparison" as const,comparable:true,canAssociate:true,descriptive:true};
   it("compares two or more groups instead of describing their distribution, without a notice",()=>{
     expect(automaticOperation({...base,operation:"distribution"})).toEqual({operation:"comparison",reason:""});
     // A design without a comparison keeps the distribution.
     expect(automaticOperation({...base,operation:"distribution",comparable:false})).toBeNull();
   });
   it("says why an analysis someone chose cannot be calculated",()=>{
-    expect(automaticOperation({...base,operation:"comparison",saturated:true,saturatedAny:true})?.operation).toBe("distribution");
+    expect(automaticOperation({...base,operation:"association",canAssociate:false})).toEqual({operation:"comparison",reason:"この指標では相関を計算できません。"});
     expect(automaticOperation({...base,operation:"distribution",comparable:false,descriptive:false})).toEqual({operation:"comparison",reason:"この指標は分布を出せません。"});
   });
   it("leaves an analysis the measure and design can have",()=>{
