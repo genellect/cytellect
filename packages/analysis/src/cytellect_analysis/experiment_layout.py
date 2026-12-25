@@ -46,12 +46,18 @@ class ExperimentLabel(RegionModel):
     label: Name
     read_from: LabelSource | None = Field(default=None, exclude_if=_absent)
 
+    @field_validator("label", mode="before")
+    @classmethod
+    def one_form(cls, value):
+        """A folder of a Mac and one of Windows look alike and differ in their bytes. Its length is that of the form that is kept."""
+        return unicodedata.normalize("NFC", value) if isinstance(value, str) else value
+
     @field_validator("label")
     @classmethod
     def clean_label(cls, value):
         if value != value.strip() or any(ord(char) < 32 for char in value):
             raise ValueError("experiment_design_invalid_label")
-        return unicodedata.normalize("NFC", value)  # a folder of a Mac and one of Windows look alike and differ in their bytes
+        return value
 
 
 class FurtherDifference(RegionModel):
@@ -132,24 +138,31 @@ class ExperimentLayout(RegionModel):
         return SEPARATOR.join(names) or UNGROUPED
 
 
-def _called(design: ExperimentLayout, held: dict[str, set[str]]) -> dict[str, str]:
+def _called(design: ExperimentLayout, held: dict[str, set[tuple[str | None, str | None]]]) -> dict[str, str]:
     """The name of every run or animal that holds an image. Animals numbered anew in every group have the same names: the
-    groups then tell them apart, the first of them where there are many. ``held``: their groups, without the levels."""
-    alike = Counter(unit.label for unit in design.units if unit.id in held)
-    called: dict[str, str] = {}
-    for unit in design.units:
-        if unit.id not in held:
-            continue
-        own = [group.label for group in design.groups if group.id in held[unit.id]]
-        name = unit.label
-        if alike[unit.label] > 1 and own:
-            name = SEPARATOR.join((unit.label, own[0])) + (f" +{len(own) - 1}" if len(own) > 1 else "")
-        number, first = 1, name
-        while name in called.values():
-            number += 1
-            name = f"{first} ({number})"
-        called[unit.id] = name
-    return called
+    groups then tell them apart, the first of them where there are many; where they are numbered anew in every level too, the
+    level as well. What is still alike gets a number. ``held``: where each of them stands, by group and level."""
+    units = [unit for unit in design.units if unit.id in held]
+    alike, names = Counter(unit.label for unit in units), {}
+    for unit in units:
+        own = [group.label for group in design.groups if any(group.id == held_in for held_in, _ in held[unit.id])] if alike[unit.label] > 1 else []
+        names[unit.id] = SEPARATOR.join((unit.label, own[0])) + (f" +{len(own) - 1}" if len(own) > 1 else "") if own else unit.label
+    alike = Counter(names.values())
+    used: set[str] = set()
+    numbered: Counter[str] = Counter()
+    for unit in units:
+        first = names[unit.id]
+        if alike[first] > 1 and len(held[unit.id]) == 1:
+            [(group, level)] = held[unit.id]
+            if group is not None and level is not None:
+                first = SEPARATOR.join((unit.label, design.name_of(ComparedGroup(group_id=group, level_id=level))))
+        name = first
+        while name in used:
+            numbered[first] += 1
+            name = f"{first} ({numbered[first] + 1})"
+        used.add(name)
+        names[unit.id] = name
+    return names
 
 
 def field_metadata(design: ExperimentLayout, images: Iterable[str] = ()) -> dict[str, RegionFieldMetadata]:
@@ -161,7 +174,7 @@ def field_metadata(design: ExperimentLayout, images: Iterable[str] = ()) -> dict
     held: dict[str, set[tuple[str | None, str | None]]] = defaultdict(set)
     for fid, unit in units.items():
         held[unit].add((standing[fid].group_id, standing[fid].level_id))
-    called = _called(design, {unit: {group for group, _ in own if group is not None} for unit, own in held.items()})
+    called = _called(design, held)
     names = {(one.group_id, one.level_id): design.name_of(one) for one in design.compared()}
     metadata = {fid: RegionFieldMetadata() for fid in sorted({*design.fields, *images})}
     for fid, group in standing.items():

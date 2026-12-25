@@ -35,6 +35,7 @@ from sqlalchemy import select
 
 from .acquisition import read_missing_records
 from .db import fields, revisions
+from .region_cohorts import channel_meanings
 from .regions import is_region
 from .storage import read_json
 
@@ -202,10 +203,12 @@ def _answer(value: dict[str, Any]) -> LiveComparison:
         "p_value": value["p_value"], "notes": value["notes"]})
 
 
-def way_of(result: dict[str, Any], report: dict[str, Any]) -> str:
-    """How the outlines and the values of an image came about: the settings of the detection, and what was subtracted. A saved
-    set of results (region_cohorts.py) holds images of one way only, so a figure of several could not be kept."""
-    return json.dumps([report.get("protocol_version", "1.0.0"), result["config"].get("measurement"), comparable_region_recipe(result["config"]["recipe"])],
+def way_of(result: dict[str, Any], report: dict[str, Any], fid: str) -> str:
+    """How the outlines and the values of an image came about: the settings of the detection, what was subtracted, and what its
+    colours were then said to show. A saved set of results (region_cohorts.py) holds images of one way only, so a figure of
+    several could not be kept."""
+    config = result["config"]
+    return json.dumps([report.get("protocol_version", "1.0.0"), config.get("measurement"), comparable_region_recipe(config["recipe"]), channel_meanings(config, fid)],
                       sort_keys=True)
 
 
@@ -252,7 +255,7 @@ def register_live_comparison_routes(api, store, owner, workspace):
         if not found:
             raise HTTPException(409, "analysis_not_ready")
         # Only values that came about in one way are compared, as in a saved set of results.
-        ways = {fid: way_of(result, report) for fid, (_, result, report) in found.items()}
+        ways = {fid: way_of(result, report, fid) for fid, (_, result, report) in found.items()}
         usual = max(sorted(set(ways.values())), key=list(ways.values()).count)
         otherwise = [fid for fid, way in ways.items() if way != usual]
         _, first, report = found[next(fid for fid, way in ways.items() if way == usual)]

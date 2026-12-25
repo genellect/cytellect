@@ -121,6 +121,21 @@ def test_images_that_were_detected_with_other_settings_are_named_and_not_compare
     # Who said which colour shows the nuclei is no setting of the detection.
     said = [copied(experiment, f"said-{source}", recipe={**recipe, "nuclear_role_source": source}) for source in ("recorded_stain", "user_selected_role")]
     assert live(experiment, results=[*images(said[0], fids)[:3], *images(said[1], fids)[3:]])["measured_otherwise"] == []
+    # Cells that were found together with the nuclei name the nuclei of their own image: they were all found in one way.
+    cells = [copied(experiment, f"cells-{index}", recipe={**recipe, "source": "cellpose_cell", "nuclear_revision_id": f"nuclei-{index}"}) for index in range(4)]
+    together = live(experiment, results=[images(cell, fids)[index] for index, cell in enumerate(cells)])
+    assert together["measured_otherwise"] == [] and len(together["comparisons"][0]["units"]) == 4
+
+
+def test_an_image_whose_colours_were_named_since_is_named_and_not_compared(experiment):
+    """A saved set of results refuses colours of two meanings: what is shown could not be kept."""
+    _, app, _, _, rid, fids = experiment
+    own = app.state.store.one(revisions, id=rid)["config"]
+    channel = own["field_snapshot"][fids[0]]["image_info"]["channels"][0]["channel_id"]
+    later = copied(experiment, "named-since", channel_assignments={"version": 1, "assignments": [{"channel_id": channel, "role": "nuclei"}]})
+    answer = live(experiment, results=[*images(rid, fids)[:3], *images(later, fids)[3:]])
+    assert answer["measured_otherwise"] == [fids[3]] and len(answer["comparisons"][0]["units"]) == 3
+    assert live(experiment, results=images(later, fids))["measured_otherwise"] == []
 
 
 def test_nucleoli_are_left_to_the_statistics_job(experiment):

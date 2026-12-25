@@ -10866,7 +10866,7 @@
               "minLength": 1
             },
             "propertyNames": {
-              "maxLength": 80,
+              "maxLength": 200,
               "minLength": 1
             },
             "type": "object",
@@ -10925,7 +10925,7 @@
             },
             "maxProperties": 100,
             "propertyNames": {
-              "maxLength": 80,
+              "maxLength": 200,
               "minLength": 1
             },
             "title": "Series Colors",

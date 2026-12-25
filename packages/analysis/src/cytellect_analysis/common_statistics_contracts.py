@@ -46,7 +46,7 @@ class FigurePresentation(RegionModel):
     # Representative images beside the quantification (panel a), one field per condition.
     composition: Literal["quantification", "images-quantification"] = "quantification"
     # The researcher's field for a condition; an omitted condition uses the rule (closest to the mean of runs).
-    image_fields: dict[Annotated[str, Field(min_length=1, max_length=80)],
+    image_fields: dict[Annotated[str, Field(min_length=1, max_length=200)],
                        Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=dict, max_length=30)
     outlines: bool = True
 

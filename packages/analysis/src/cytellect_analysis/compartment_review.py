@@ -21,7 +21,7 @@ def comparable_region_recipe(recipe: dict) -> dict:
     said which colour shows the nuclei is evidence, not a setting."""
     value = deepcopy(recipe)
     value.pop("nuclear_role_source", None)
-    if value.get("source") == "fiji_nuclear_compartment":
+    if value.get("source") in ("fiji_nuclear_compartment", "cellpose_cell"):
         value.pop("nuclear_revision_id", None)
         value.pop("nucleolar_revision_id", None)
     return value
