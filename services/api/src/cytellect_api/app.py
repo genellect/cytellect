@@ -947,11 +947,13 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     raise HTTPException(409, "revision_already_retried")
                 conn.execute(update(revisions).where(revisions.c.id == rev["id"]).values(state="queued"))
             else:
-                # Another press, or another tab: the same work waits, runs or is done already.
+                # Another press, or another tab: the same work waits, runs or is done already. An export gathers the
+                # statistics and the review there are when it runs, so only one that has not begun is the same work.
+                same_work = ("queued",) if original["kind"] == "export" else ("queued", "running", "succeeded")
                 later = conn.execute(select(jobs).where(
                     jobs.c.workspace_id == original["workspace_id"], jobs.c.revision_id == original["revision_id"],
                     jobs.c.kind == original["kind"], jobs.c.id != jid, jobs.c.created >= original["created"],
-                    jobs.c.state.notin_(("failed", "cancelled"))).order_by(jobs.c.created.desc())).mappings()
+                    jobs.c.state.in_(same_work)).order_by(jobs.c.created.desc())).mappings()
                 same = next((job["id"] for job in later if job["payload"] == original["payload"]), None)
                 if same:
                     return {"job_id": same, "revision_id": original["revision_id"]}

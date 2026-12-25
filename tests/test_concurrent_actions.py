@@ -291,9 +291,10 @@ def test_a_failed_analysis_is_retried_once(tmp_path):
     assert {row["id"] for row in store.rows(jobs, workspace_id=wid)} == {failed["job_id"], accepted(responses)["job_id"]}
 
 
-@pytest.mark.parametrize("kind, payload", [("statistics", {"metric": "area_px"}), ("export", {"include_images": True})])
+@pytest.mark.parametrize("kind, payload", [("statistics", {"metric": "area_px"}), ("export", {"include_raw": True})])
 def test_other_failed_work_is_done_again_once(tmp_path, kind, payload):
-    """Not one of the 21 scenes: they found that every press made one more job of the same work."""
+    """Not one of the 21 scenes: they found that every press made one more job of the same work. An export gathers the
+    statistics there are when it runs: once it has begun, another press asks for a package with what came since."""
     client, store, wid = started(tmp_path)
     _, analysis = analysed(client, store, wid)
     failed, other = uid(), uid()
@@ -316,10 +317,15 @@ def test_other_failed_work_is_done_again_once(tmp_path, kind, payload):
     end(first, "failed")
     second, = press(2)  # what failed again is done again
     assert second not in (first, failed) and len(store.rows(jobs, kind=kind)) == 4
-    end(second, "succeeded")
-    assert press(2) == {second} and len(store.rows(jobs, kind=kind)) == 4
+    for state in ("running", "succeeded"):
+        end(second, state)
+        third, = press(2)
+        assert (third == second) == (kind == "statistics")
+        end(third, "failed" if kind == "export" else state)
+    count = len(store.rows(jobs, kind=kind))
+    assert count == (4 if kind == "statistics" else 6)
     again = tab(client).post(f"/v1/jobs/{other}/retry").json()["job_id"]  # with other settings it is other work
-    assert store.one(jobs, id=again)["payload"] == {**payload, "other": 1} and len(store.rows(jobs, kind=kind)) == 5
+    assert store.one(jobs, id=again)["payload"] == {**payload, "other": 1} and len(store.rows(jobs, kind=kind)) == count + 1
 
 
 def test_a_run_requested_again_is_the_same_run(tmp_path):
