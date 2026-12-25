@@ -6,6 +6,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -1167,9 +1168,13 @@ def test_a_slot_warm_for_the_workspace_does_not_warm_it_again(tmp_path, monkeypa
     assert store.one(workspaces, id=wid)["engine_warm_requested"] is None
 
 
-def test_a_joining_slot_shares_the_first_slot_deadline(tmp_path):
+def test_a_joining_slot_shares_the_first_slot_deadline(tmp_path, monkeypatch):
+    from cytellect_worker import main
     from cytellect_worker.main import Slots, warm_ahead
 
+    passed = [0.0]  # seconds that go by for the worker without a wait here
+    monkeypatch.setattr(main, "time", SimpleNamespace(time=time.time, sleep=time.sleep,
+                                                      monotonic=lambda: time.monotonic() + passed[0]))
     client, app, settings = authenticated(tmp_path)
     store = app.state.store
     wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "deadline"}).json()["id"]
@@ -1179,26 +1184,26 @@ def test_a_joining_slot_shares_the_first_slot_deadline(tmp_path):
     slots.sessions.extend([first, second, Warmable(slots)])
 
     def during(workspace_id):
-        time.sleep(0.2)
+        passed[0] += 5
         assert warm_ahead(store, configured, second, slots)  # its own limit would be WARM_AHEAD_SECONDS
 
     first.during = during
     store.request_engine_warm(wid)
     assert warm_ahead(store, configured, first, slots, timeout=45)
-    assert first.timeouts[0] <= 45 and 0 < second.timeouts[0] <= first.timeouts[0] - 0.2
+    assert first.timeouts[0] <= 45 and 0 < second.timeouts[0] <= first.timeouts[0] - 5
 
     # A slot that would join when no time is left starts nothing, and is idle again.
     late = Warmable(slots)
 
     def expired(workspace_id):
-        time.sleep(0.3)
+        passed[0] += 60
         assert not warm_ahead(store, configured, late, slots)
         assert slots.being_warmed() == {wid}
 
     first.during, first.warm = expired, None
     store.request_engine_warm(wid)
     slots.sessions[:] = [first, late, Warmable(slots)]
-    assert warm_ahead(store, configured, first, slots, timeout=0.2)
+    assert warm_ahead(store, configured, first, slots, timeout=45)
     assert late.prepared == [] and slots.reserve() and slots.reserve() and not slots.reserve()
 
 
