@@ -434,6 +434,11 @@ def process_one(store, settings, session=None, capacity=1, warming=None, enough_
         return session is None or warming is None or workspace_id == mine or (starts and workspace_id not in enough)
     try:
         job = store.claim(capacity, run_steps=run_steps)
+        if job is None and session is None and (job := store.claim_import()) is not None:
+            from .imports import run_import
+
+            run_import(store, settings, job)  # a worker without slots does everything in turn
+            return True
         # The lock is kept only while this slot starts an engine for a run step; it is not needed for other jobs.
         if holding and (job is None or run_step(job["payload"]) is None or job["workspace_id"] == mine):
             holding = False
@@ -765,7 +770,17 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
         finally:
             session.stop()
 
+    def read_imports():
+        from .imports import import_loop
+
+        try:
+            import_loop(store, settings, stopped, poll_seconds)
+        except BaseException as error:
+            failures.append(error)
+            stopped.set()
+
     threads = [threading.Thread(target=slot, daemon=True, name=f"cytellect-slot-{index}") for index in range(capacity)]
+    threads.append(threading.Thread(target=read_imports, daemon=True, name="cytellect-imports"))
     for thread in threads:
         thread.start()
     return threads, failures

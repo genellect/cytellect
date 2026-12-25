@@ -16,6 +16,7 @@ import math
 import re
 import shutil
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
@@ -114,11 +115,14 @@ class Reading:
     done: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     settled: Mapping[str, int] = field(default_factory=dict)
     copies: dict[str, tuple[str, str]] = field(default_factory=dict)  # by the hash of its files: the key and the name of a field
+    asides: Mapping[str, Sequence[str]] = field(default_factory=dict)  # the ids of what was set aside before, by its set
+    skip: frozenset[str] = frozenset()  # sets that are read another time, with more memory
     within: Path | None = None
     keep_free: int = 0  # bytes on the disk
     strict: bool = False  # for the tests: a fault of this code ends the reading
     hashes: dict[Path, str] = field(default_factory=dict)
     made: list[Made] = field(default_factory=list)
+    _said: float = field(default_factory=time.monotonic)
 
     # --- all files ---
 
@@ -143,6 +147,8 @@ class Reading:
 
         while waiting:
             one = waiting.pop(0)
+            if one.key in self.skip:
+                continue
             free = [file for file in one.files if file.place.resolve() not in used]
             if len(free) < len(one.files):  # a file of the microscope has named them
                 waiting[:0] = [Together([file]) for file in free]
@@ -185,6 +191,12 @@ class Reading:
     def room(self, needed: int) -> bool:
         return shutil.disk_usage(self.scratch).free - needed > self.keep_free
 
+    def _alive(self) -> None:
+        """Said while planes are read, so that a long stack is not taken for a file that hangs."""
+        if time.monotonic() - self._said > 1:
+            self._said = time.monotonic()
+            self.say({"alive": True})
+
     def _choice(self, key: str, form: str) -> dict[str, Any]:
         return dict(self.single.get(key) or self.forms.get(form) or {})
 
@@ -192,6 +204,8 @@ class Reading:
         """Whether a set was read, in the way in which it is wanted now, with all that belongs to it."""
         fields = {key: kept for key, kept in self.done.items() if key.rpartition("-")[0] == one.key}
         if self.settled.get(one.key) != len(fields) or any(kept["way"] != way_of(self._choice(key, kept["form"])) for key, kept in fields.items()):
+            return False
+        if any((name in self.use) != (name in fields) for name in self.asides.get(one.key, ())):
             return False
         chosen = {part for file in self.files for part in file.path.split("/")}
         return not any(set(kept["image_info"]["reading"].get("absent", ())) & chosen for kept in fields.values())
@@ -284,8 +298,9 @@ class Reading:
 
     def _field(self, one: Together, draft: Draft, report: dict[str, Any]) -> None:
         """Decide on the planes of a field, write it, and say so."""
-        kept, view, picture = self.done.get(draft.key), draft.views[0], draft.position.pictures[0]
-        if kept is not None and kept["way"] == way_of(draft.choice) and not kept["image_info"]["reading"].get("absent"):
+        kept, view, picture, wanted = self.done.get(draft.key), draft.views[0], draft.position.pictures[0], draft.key in self.use
+        if (kept is not None and kept["way"] == way_of(draft.choice) and not kept["image_info"]["reading"].get("absent")
+                and draft.key not in self.asides.get(one.key, ())):
             report["fields"].append(draft.key)
             return
         first, place = draft.sources[0], position_of(picture, draft.sources[0]) if draft.of > 1 else None
@@ -293,38 +308,52 @@ class Reading:
         def aside(why: str, of: str | None) -> None:
             report["aside"].append({"id": draft.key, "path": first.path, "picture": place, "why": why, "count": 1, "of": of})
 
-        wanted, together = draft.key in self.use, len(one.files) > 1 and not one.index
-        if not wanted and (shown := (None if together else self._copy_of(draft)) or self._shown_by(one, view, picture)):
-            return aside(*shown)
+        together = len(one.files) > 1 and not one.index
+        if shown := (None if together else self._copy_of(draft)) or self._shown_by(one, view, picture):
+            aside(*shown)
+            if not wanted:
+                return
         settings = ReadingChoice.model_validate(draft.choice)
-        time = min(settings.time or 0, view.sizes["T"] - 1)
+        moment = min(settings.time or 0, view.sizes["T"] - 1)
         mode, heights = heights_of(view, settings.heights)
+        for part in draft.views:
+            part.plane = self._heard(part.plane)
         taken, exported, bright = list[Taken](), None, False
         for index, part in enumerate(draft.views):
-            colours, kind, light = colours_of(part, time, heights, settings.exported)
+            colours, kind, light = colours_of(part, moment, heights, settings.exported)
             words = draft.words[index] if index < len(draft.words) else None
             for colour in colours:
                 if words is not None and len(colours) == 1:
                     colour.written, colour.stain = words.colour, words.stain
                 taken.append(replace(colour, number=len(taken)) if len(draft.views) > 1 else colour)
             exported, bright = kind or exported, bright or light
-        if len(taken) == 1 and not wanted and not together and view.sizes["Z"] == view.sizes["T"] == 1:
+        if len(taken) == 1 and not shown and not together and view.sizes["Z"] == view.sizes["T"] == 1:
             planes = taken[0].read()
             taken[0].read = lambda: planes
             if planes.values is not None and holds_regions(planes.values):
-                return aside("regions", None)
-        folder = self.out / draft.key
+                aside("regions", None)
+                if not wanted:
+                    return
+        folder, pixels = self.out / draft.key, view.sizes["Y"] * view.sizes["X"] * len(taken)
+        if not self.room(12 * pixels):  # twice the values, at four bytes or more, and the outlines
+            raise OSError(errno.ENOSPC, "no_room")
         folder.mkdir(parents=True)
         written = self._colours(draft, taken, folder, mode == "projection")
         if not written.colours:
             shutil.rmtree(folder)
             report["without"].append({"why": "cut_off" if draft.opened.cut else "damaged", "path": f"{first.path} / {place}" if place else first.path})
             return
-        info = self._image_info(draft, written, folder, view, time, mode, heights, exported, bright)
+        info = self._image_info(draft, written, folder, view, moment, mode, heights, exported, bright)
         self.made.append(Made(draft.name, first.folder, [stem(file.name) for file in one.files], tuple(info["shape"]), picture.pixel_size_um,
                               view.sizes["C"], view.sizes["Z"], bool(STITCHED.search(name_of(one)))))
         report["fields"].append(draft.key)
         self.say({"field": {"key": draft.key, "way": way_of(draft.choice), "form": draft.form, "name": draft.name, "folder": folder.name, "image_info": info}})
+
+    def _heard(self, plane: Callable[[int, int, int], np.ndarray]) -> Callable[[int, int, int], np.ndarray]:
+        def read(c: int, z: int, t: int) -> np.ndarray:
+            self._alive()
+            return plane(c, z, t)
+        return read
 
     def _copy_of(self, draft: Draft) -> tuple[str, str] | None:
         """The field that was made from the same bytes, here or in another import of the workspace."""
@@ -410,7 +439,7 @@ class Reading:
             return ids
         return [*self.known.identify([said for said, _ in evidence])]
 
-    def _image_info(self, draft: Draft, written: Written, folder: Path, view: View, time: int, mode: str, heights: Sequence[int],
+    def _image_info(self, draft: Draft, written: Written, folder: Path, view: View, moment: int, mode: str, heights: Sequence[int],
                     exported: str | None, bright: bool) -> dict[str, Any]:
         import tifffile
         from defusedxml import ElementTree
@@ -432,7 +461,7 @@ class Reading:
             "position": position_of(picture, first) if draft.of > 1 else None, "number": draft.position.number, "of": draft.of,
             "place_um": [float(value) for value in place] if place else None, "form": draft.form, "colours": written.colours,
             "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1], "step_um": picture.z_step_um} if count > 1 else None,
-            "times": {"count": times, "used": time, "step_s": picture.time_step_s} if times > 1 else None, "axis": view.axis, "exported": exported,
+            "times": {"count": times, "used": moment, "step_s": picture.time_step_s} if times > 1 else None, "axis": view.axis, "exported": exported,
             "bright_ground": bright, "lines_over_time": view.lines, "not_read": written.lost, "absent": [name[-300:] for name in opened.absent],
             "same_place": [name for other in draft.position.same_place if (name := position_of(other, first))],
             "other_size": [name[-300:] for name in draft.other_size], "cut_off": opened.cut}
@@ -636,7 +665,11 @@ def main(source: TextIO | None = None, target: TextIO | None = None) -> None:
     try:
         Reading(job["import_id"], [File(one["path"], Path(one["place"]), one["bytes"]) for one in job["files"]], Path(job["out"]), Path(job["scratch"]), say,
                 ImportPlan.model_validate(job["plan"] or {}), frozenset(job["use"]), job["forms"], job["single"], known, job["done"], job["settled"],
-                {mark: (key, name) for mark, (key, name) in job["copies"].items()}, Path(job["within"]), job["keep_free"]).run()
+                {mark: (key, name) for mark, (key, name) in job["copies"].items()}, job["asides"], frozenset(job["skip"]), Path(job["within"]), job["keep_free"]).run()
+    except OSError as problem:
+        if problem.errno not in (errno.ENOSPC, errno.EDQUOT):
+            raise
+        say({"disk_full": True})
     finally:
         readers.close_general_reader()
 

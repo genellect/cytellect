@@ -337,7 +337,7 @@ def test_what_shows_the_same_once_more_is_set_aside_and_named(root):
     assert {(one["path"], one["why"], one["of"]) for one in read.aside} == {("1_Overlay.tif", "overlay", "1"), ("1_regions.tif", "regions", None)}
     # Whoever wants them gets them.
     wanted = Import(root, plan, use=frozenset(one["id"] for one in read.aside))
-    assert set(wanted.fields) == {"1", "again", "1_Overlay", "1_regions"} and not wanted.aside
+    assert set(wanted.fields) == {"1", "again", "1_Overlay", "1_regions"} and len(wanted.aside) == 2
     # Alone, an overlay is the picture that there is.
     for name in ("1_CH1.tif", "1_CH2.tif", "again.tif"):
         (root / name).unlink()
@@ -515,7 +515,7 @@ def test_the_process_reads_one_import_and_ends(root):
         (root.parent / name).mkdir()
     job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size}], "out": str(root.parent / "out"),
            "scratch": str(root.parent / "scratch"), "within": str(root), "plan": None, "use": [], "forms": {}, "single": {}, "known": [], "done": {}, "settled": {},
-           "copies": {}, "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
+           "copies": {}, "asides": {}, "skip": [], "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
     out = io.StringIO()
     main(io.StringIO(json.dumps(job) + "\n"), out)
     events = [json.loads(line) for line in out.getvalue().splitlines()]

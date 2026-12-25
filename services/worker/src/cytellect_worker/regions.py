@@ -324,8 +324,12 @@ def run_region_analysis(store, settings, job, output):
             channels = {channel.channel_id: _load_array(folder / f"channel-{channel.channel_id}.npy",
                                                          image_info.channel_arrays[channel.channel_id])
                         for channel in image_info.channels}
+            # Outlines are detected on the plane that shows them best: of a stack whose sum is measured, its largest values.
+            # Everything below that finds or checks outlines takes `outlines`, and everything that measures takes `channels`.
+            outlines = {**channels, **{name: _load_array(folder / f"outline-{name}.npy", record)
+                                       for name, record in image_info.outline_arrays.items()}}
             if any(list(array.shape) != image_info.shape or array.dtype not in (np.uint8, np.uint16)
-                   for array in channels.values()):
+                   for array in (*channels.values(), *outlines.values())):
                 raise ValueError("region_source_shape_or_dtype_invalid")
             if request.recipe.defining_channel_id is not None and request.recipe.defining_channel_id not in channels:
                 raise ValueError("region_unknown_defining_channel")
@@ -385,7 +389,7 @@ def run_region_analysis(store, settings, job, output):
                 if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe)):
                     detector = deepcopy(previous_provenance.get("fields", {}).get(fid, {}).get("detector"))
                     channel = next(c for c in image_info.channels if c.channel_id == request.recipe.defining_channel_id)
-                    image = channels[channel.channel_id]
+                    image = outlines[channel.channel_id]
                     pixel_hash = _array_hash(image, "|u1" if image.dtype.itemsize == 1 else "<u2")
                     recorded_channel = detector.get("defining_channel") if isinstance(detector, dict) else None
                     current_channel = channel.model_dump(mode="json")
@@ -419,7 +423,7 @@ def run_region_analysis(store, settings, job, output):
                     raise ValueError("region_parent_mask_missing")
                 if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe)):
                     channel = next(c for c in image_info.channels if c.channel_id == request.recipe.defining_channel_id)
-                    image = channels[channel.channel_id]
+                    image = outlines[channel.channel_id]
                     detection_started = True
                     detector_attempted = True
                     if (isinstance(request.recipe, RegionCompartmentRecipe)
@@ -435,7 +439,7 @@ def run_region_analysis(store, settings, job, output):
                     elif isinstance(request.recipe, RegionCompartmentRecipe):
                         assert source_nuclei is not None
                         masks, engine_info = detect_compartments(
-                            channels={"dapi": channels[request.recipe.nuclear_channel_id], "ncl": image},
+                            channels={"dapi": outlines[request.recipe.nuclear_channel_id], "ncl": image},
                             nuclei=source_nuclei, parameters=request.recipe.detector,
                             output_dir=destination / "engine", executable=settings.fiji_executable or "",
                             scratch_root=output.parent,

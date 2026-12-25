@@ -173,7 +173,8 @@ def test_names_from_outside_never_leave_the_folder_and_never_meet():
 def test_every_answer_has_words():
     for why in get_args(module.Aside):
         assert aside_reason(why, "a.tif", 2) and aside_reason(why)
-    for why in get_args(module.Nothing):
+    assert set(module.REASONS) == set(get_args(module.Nothing))
+    for why in module.REASONS:
         reason, _ = no_picture_words(why, names=["a.oif"], needs=["a.oif.files"], form=".mrxs", size=8)
         assert reason
     reading = {"heights": {"count": 14, "mode": "projection", "first": 0, "last": 13, "step_um": 0.5}, "times": {"count": 3, "used": 0}, "colours": []}
