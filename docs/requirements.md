@@ -43,6 +43,7 @@ Common metadata application must change only explicitly populated columns. Blank
 | Files of one field | 256 MiB together | One image is held in memory while it is read | Saves the part to be analysed, or only the channels used |
 | Detection of nuclei (StarDist) | Both sides ≤ 2,048 px and ≤ 2,700,000 pixels | Memory of the bundled model (provisional, standard-2g) | Looks at the outlines: a larger image is detected on a reduced copy, which the record names and which can miss small nuclei. Its original pixels are measured |
 | A numerical table | 8 MiB, 100,000 rows | Read whole into memory | Splits the table |
+| A request without files | 64 MiB | It is held in memory whole. The largest names every image of an experiment, about 1.3 KB for each: room for some 50,000 images | Works on part of the images at a time |
 | Fields an AI request names | The first 200 | Size and cost of one request | Nothing: the runs and groups of the others come from the folders, or are entered in 実験 |
 | Groups of an experiment | 2 | The saved design compares a treatment with a control; to be lifted (unit J3a) | Assigns the images of two groups at a time |
 | Groups and compared pairs of one comparison | 30 and 100 | One figure and one family of tests that can be read | Compares fewer groups at a time |

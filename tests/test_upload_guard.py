@@ -6,9 +6,15 @@ from types import SimpleNamespace
 import pytest
 from cytellect_api.capacity import RESERVE_BYTES
 from cytellect_api.db import digest
-from cytellect_api.upload_guard import UploadGuardMiddleware
+from cytellect_api.upload_guard import (
+    BODY_LIMIT,
+    SIGNED_OUT_BODY_LIMIT,
+    UploadGuardMiddleware,
+)
+from fastapi import FastAPI
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+from test_api_worker import HEADERS, authenticated
 
 
 class AuthStore:
@@ -242,6 +248,43 @@ def test_valid_multipart_reaches_parser_and_frees_slot():
     guard = UploadGuardMiddleware(parse, AuthStore(), settings())
     messages, reads = asyncio.run(invoke(guard, context(route="tables"), [(body, False)]))
     assert status(messages) == 201 and reads == 1 and guard.active == 0
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+@pytest.mark.parametrize("signed_in,size,expected", [
+    (True, 300_000, (200, {"characters": 299_988})), (True, 300_001, (413, {"detail": "request_body_limit"})),
+    (True, 900_000, (413, {"detail": "request_body_limit"})),
+    (False, SIGNED_OUT_BODY_LIMIT, (200, {"characters": SIGNED_OUT_BODY_LIMIT - 12})),
+    (False, SIGNED_OUT_BODY_LIMIT + 1, (401, {"detail": "session_required"}))])
+def test_the_body_of_another_request_is_counted_while_it_is_read(method, signed_in, size, expected):
+    """Whatever length it declares. An invitation is sent without a session."""
+    api = FastAPI()
+
+    @api.api_route("/v1/workspaces/workspace/selection", methods=["POST", "PUT"])
+    def characters(body: dict):
+        return {"characters": len(body["text"])}
+
+    content = b'{"text": "' + b"a" * (size - 12) + b'"}'
+    chunks = [(content[start:start + 30_000], start + 30_000 < size) for start in range(0, size, 30_000)]
+    headers = [(b"content-type", b"application/json"), (b"content-length", b"1")]
+    scope = context(route="selection", auth=signed_in) | {"method": method}
+    scope["headers"] = headers + scope["headers"][1:]
+    guard = UploadGuardMiddleware(api, AuthStore(), settings(), body_limit=300_000)
+    messages, reads = asyncio.run(invoke(guard, scope, chunks))
+    assert (status(messages), json.loads(b"".join(message.get("body", b"") for message in messages))) == expected
+    limit = 300_000 if signed_in else SIGNED_OUT_BODY_LIMIT
+    assert reads == min(len(chunks), limit // 30_000 + 1)
+    assert guard.active == 0
+
+
+def test_the_api_counts_the_bodies_of_its_requests(tmp_path):
+    client, _, _ = authenticated(tmp_path)
+    too_large = client.post("/v1/workspaces", headers=HEADERS, content=b" " * (BODY_LIMIT + 1))
+    assert (too_large.status_code, too_large.json()) == (413, {"detail": "request_body_limit"})
+    assert client.post("/v1/workspaces", headers=HEADERS, json={"title": "a" * 100}).status_code == 201
+    client.cookies.clear()
+    unknown = client.post("/v1/invitations/redeem", headers=HEADERS, json={"token": "a" * SIGNED_OUT_BODY_LIMIT})
+    assert (unknown.status_code, unknown.json()) == (401, {"detail": "session_required"})
 
 
 def test_private_tmp_is_explicit_even_if_tempfile_was_previously_cached(tmp_path, monkeypatch):
