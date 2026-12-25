@@ -281,15 +281,16 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
 
 def windows_with_structure(image: np.ndarray) -> list[tuple[slice, slice]]:
     """The parts of a large field that say most about its nuclei: where the pixels differ most from their neighbours."""
-    height, width = (length // BLOCK_PX for length in image.shape)
+    block = [min(BLOCK_PX, length) for length in image.shape]  # in a strip as high or as wide as that is
+    height, width = (length // side for length, side in zip(image.shape, block, strict=True))
     contrast = []
-    for rows in band_rows((height * BLOCK_PX, image.shape[1]), multiple=BLOCK_PX):
-        blocks = image[rows, :width * BLOCK_PX].reshape(-1, BLOCK_PX, width, BLOCK_PX)
+    for rows in band_rows((height * block[0], image.shape[1]), multiple=block[0]):
+        blocks = image[rows, :width * block[1]].reshape(-1, block[0], width, block[1])
         contrast.append(blocks.std(axis=(1, 3), dtype=np.float64))
         let_go(image)
     grid = np.concatenate(contrast)
     grid = np.minimum(grid, np.percentile(grid, 99))  # a few bright specks do not make a window
-    size = [min(WINDOW_PX // BLOCK_PX, length) for length in grid.shape]
+    size = [min(WINDOW_PX // side, length) for side, length in zip(block, grid.shape, strict=True)]
     summed = np.pad(grid, ((1, 0), (1, 0))).cumsum(axis=0).cumsum(axis=1)
     places = [range(0, length - part + 1, max(1, part // 4)) for length, part in zip(grid.shape, size, strict=True)]
     found = {(y, x): float(summed[y + size[0], x + size[1]] - summed[y, x + size[1]] - summed[y + size[0], x] + summed[y, x])
@@ -300,8 +301,8 @@ def windows_with_structure(image: np.ndarray) -> list[tuple[slice, slice]]:
             break
         if all(abs(place[0] - y) >= size[0] or abs(place[1] - x) >= size[1] for y, x in chosen):
             chosen.append(place)
-    return [(slice(y * BLOCK_PX, min(image.shape[0], y * BLOCK_PX + WINDOW_PX)),
-             slice(x * BLOCK_PX, min(image.shape[1], x * BLOCK_PX + WINDOW_PX))) for y, x in chosen]
+    return [(slice(y * block[0], min(image.shape[0], y * block[0] + WINDOW_PX)),
+             slice(x * block[1], min(image.shape[1], x * block[1] + WINDOW_PX))) for y, x in chosen]
 
 
 def detect_sized_field(image: np.ndarray, detect: Callable[[np.ndarray, int | None, int], tuple[np.ndarray, dict]], *,

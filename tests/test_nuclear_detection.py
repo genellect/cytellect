@@ -286,10 +286,26 @@ def test_the_size_in_a_large_field_is_looked_for_in_windows_and_used_for_the_who
     calls.clear()
     detect_sized_field(plane, detect, diameter_px=8.0)
     assert calls == [(plane.shape, round(plane.shape[1] * 2.5))]
+    calls.clear()
+    detect_sized_field(plane, detect, diameter_px=2.0)  # never more than three times
+    assert calls == [(plane.shape, plane.shape[1] * 3)]
     # Without nuclei the field is detected all the same.
     empty = np.zeros_like(outlines)
     record = detect_sized_field(plane, lambda part, side, number: (empty[:part.shape[0], :part.shape[1]], {}))[2]
     assert record["diameter_px"] is None and record["looks"][0]["nuclei"] == 0
+
+
+@pytest.mark.parametrize("width", [1, 3, 50, 64, 100])
+def test_a_strip_beyond_one_run_has_windows_too(width):
+    """A line scan, or a cut through a slide: narrower than the blocks that the windows are chosen by."""
+    strip = np.full((width, 6000), 200, np.uint16)
+    strip[:, 3000:3600] = np.arange(600) % 40 * 90
+    for plane, long in ((strip, 1), (strip.T, 0)):
+        window = windows_with_structure(plane)[0]
+        assert window[long].start <= 3000 and window[long].stop >= 3600 and window[1 - long] == slice(0, width)
+        labels = np.zeros(plane.shape, np.uint32)
+        record = detect_sized_field(plane, lambda part, side, number: (np.zeros(part.shape, np.uint32), {}))[2]
+        assert record["looks"][0]["nuclei"] == labels.max()
 
 
 def test_the_estimate_measures_nuclei_that_touch_and_leaves_a_uniform_image_open():
