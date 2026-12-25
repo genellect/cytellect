@@ -10,8 +10,12 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
+import threading
+import types
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
@@ -156,7 +160,7 @@ OTHER_GROUP = result()
 OTHER_GROUP["estimates"]["groups"][0]["condition"] = "Other"
 INDEPENDENT = {"design": "independent"}
 WITHOUT = {count: np.where(SQUARES > 100 - count, 0, SQUARES) for count in (1, 2)}
-NUCLEOLI = {"region": "nucleoli"}
+NUCLEOLI, CELL = {"region": "nucleoli"}, {"region": "cell"}
 LIMITS = {
     # A: the image, the outline, and every text, whole number or empty value
     "A image": ("exact", recorded(), recorded(), recorded(image="1" * 64)),
@@ -180,6 +184,7 @@ LIMITS = {
     "D 1 and 2 of 100 lost": ("gpu", recorded(**NUCLEOLI), recorded(WITHOUT[1], **NUCLEOLI), recorded(WITHOUT[2], **NUCLEOLI)),
     "D agreement 0.990 and 0.989": ("gpu", recorded(**NUCLEOLI), recorded(smaller(10, 10), **NUCLEOLI),
                                     recorded(smaller(11, 10), **NUCLEOLI)),
+    "D cells, 1 and 2 of 100 lost": ("gpu", recorded(**CELL), recorded(WITHOUT[1], **CELL), recorded(WITHOUT[2], **CELL)),
     # E: a tenth of the spread between runs, the direction of a run, the side of 0.05, 0 in the interval
     "E paired": ("conclusion", result(), result((1.09, 2.09, 3.09)), result((1.11, 2.11, 3.11))),
     "E independent": ("conclusion", result(**INDEPENDENT), result(means=(1.0, 3.09), **INDEPENDENT),
@@ -196,6 +201,19 @@ def test_each_level_fails_just_over_its_limit(limit):
     how, old, inside, outside = LIMITS[limit]
     assert differing(old, inside, how) == set()
     assert differing(old, outside, how) == {limit[0]}
+
+
+def test_each_kind_of_region_is_judged_by_itself():
+    """Cells that stayed the same say nothing about the nucleoli: with 1,000 of them, 2 lost nucleoli of 100 would be 0.2 %."""
+    def both(nucleoli):
+        record = recorded(np.kron(np.arange(1, 1001, dtype=np.uint32).reshape(20, 50), np.ones((2, 2), np.uint32)), **CELL)
+        record.add(recorded(nucleoli, **NUCLEOLI))
+        return record
+
+    summary, report = baseline.compare(both(SQUARES), both(WITHOUT[2]), "gpu")
+    assert {item[:3] for item in report.found} == {("D", "all nucleoli", "changes of the number per field"),
+                                                   ("D", "all nucleoli", "overlap agreement")}
+    assert summary["D"]["cell"]["overlap agreement"] == 1 and summary["D"]["nucleoli"]["regions"] == 100
 
 
 def test_one_run_cannot_be_judged():
@@ -353,6 +371,193 @@ def test_a_recording_that_lacks_a_field_does_not_replace_the_baseline(tmp_path, 
     assert not (tmp_path / "baseline").exists()
 
 
+def detected_on_a_gpu(folder, number=1):
+    """A recording of `cellpose` as scripts/cloud_measure.py keeps it, of the outlines ``recorded`` makes."""
+    record = baseline.Record()
+    for key, region in baseline.SETS["cellpose"]["regions"].items():
+        place = f"cellpose/{key}"
+        record.fields[place], record.outlines[f"{place}/{region}"] = {"dna": {"sha256": "0" * 64}}, SQUARES + number
+        record.values[f"{place}/{region}/raw"] = {"mask_sha256": _array_hash(SQUARES + number, "<u4"), "rows": []}
+    record.recipes["cellpose"] = {"cell": {"batch_size": number}}
+    baseline.write(record, folder, {"release": {"tag": None, "commit": f"{number}" * 40}, "machine": {"gpu": "Tesla L4"}})
+    return folder
+
+
+def test_a_gpus_detections_are_added_and_kept_when_the_other_sets_are_recorded_again(tmp_path, monkeypatch, capsys):
+    """The baseline has two parts, each from one recording: neither takes anything of the other along."""
+    def released(folder, commit):
+        record = recorded()
+        record = baseline.Record({f"{one}/{key}": item for item in record.fields.values()},
+                                 {f"{one}/{key}/nuclei": SQUARES}, {f"{one}/{key}/nuclei/raw": item for item in record.values.values()})
+        baseline.write(record, folder, {"release": {"tag": "v1", "commit": commit}, "machine": {"cpu": "x"}, "recorded": commit})
+        return folder
+
+    def packed(folder):
+        assert baseline.main(["pack", str(folder)]) == 0
+        manifest = baseline.read_json(tmp_path / "public/baseline/manifest.json")
+        return baseline.load(tmp_path / "public/baseline"), manifest
+
+    one, (key, ) = "nuclear-scale", baseline.listed("nuclear-scale")
+    monkeypatch.setattr(baseline, "RECORDED", [one])  # so that a small recording is a whole one
+    monkeypatch.setattr(baseline, "BASELINE", tmp_path / "public/baseline")
+    (tmp_path / "public").mkdir()
+    (tmp_path / "public/allowlist.json").write_text('{"other": {"sha256": "1"}}', encoding="utf-8")
+    before, first = packed(released(tmp_path / "v1", "a" * 40))
+    assert set(before.fields) == {f"{one}/{key}"} and "cellpose" not in first
+
+    record, manifest = packed(detected_on_a_gpu(tmp_path / "gpu"))
+    assert list(record.fields) == [f"{one}/{key}", *(f"cellpose/{name}" for name in baseline.listed("cellpose"))]
+    assert len(record.outlines) == 7 and record.recipes["cellpose"] == {"cell": {"batch_size": 1}}
+    assert {name: value for name, value in manifest.items() if name in baseline.ORIGIN} == {
+        name: value for name, value in first.items() if name in baseline.ORIGIN}
+    assert manifest["cellpose"] == {"release": {"tag": None, "commit": "1" * 40}, "machine": {"gpu": "Tesla L4"}}
+    allowed = baseline.read_json(tmp_path / "public/allowlist.json")
+    entry = allowed["fixtures/public/baseline/outlines.npz"]
+    assert allowed["other"] and entry["sha256"] == baseline.digest((tmp_path / "public/baseline/outlines.npz").read_bytes())
+    assert "4dnucleome.org" in entry["source"] and "4DN public-data use policy" in entry["license"]
+    assert "BBBC013" in entry["source"] and "zenodo.org/records/6643470" in entry["source"]
+
+    record, manifest = packed(released(tmp_path / "v2", "b" * 40))
+    assert manifest["release"]["commit"] == manifest["recorded"] == "b" * 40 and manifest["cellpose"]["release"]["commit"] == "1" * 40
+    assert len(record.fields) == 7 and len(record.outlines) == 7 and len(record.values) == 7 and "cellpose" in record.recipes
+    record, manifest = packed(detected_on_a_gpu(tmp_path / "gpu2", 2))  # the whole part is replaced
+    assert manifest["cellpose"]["release"]["commit"] == "2" * 40 and record.outlines["cellpose/A01/cell"].max() == 102
+    assert manifest["release"]["commit"] == "b" * 40 and len(record.outlines) == 7
+
+    small = baseline.load(tmp_path / "gpu")
+    small.fields.pop("cellpose/A12")
+    baseline.write(small, tmp_path / "part", {})
+    with pytest.raises(SystemExit, match="lacks 1 fields, the first of them cellpose/A12"):
+        baseline.main(["pack", str(tmp_path / "part")])
+    monkeypatch.setattr(baseline, "MAXIMUM_BYTES", 1_000)
+    with pytest.raises(SystemExit, match="more than 1,000"):
+        baseline.main(["pack", str(tmp_path / "gpu")])
+    assert baseline.read_json(tmp_path / "public/baseline/manifest.json") == manifest
+
+
+def test_a_set_that_needs_a_gpu_is_not_recorded_here(tmp_path):
+    with pytest.raises(SystemExit, match="--sets takes actd, .*, nuclear-scale$"):
+        baseline.main(["record", "--here", "--sets", "cellpose", "--output", str(tmp_path / "a"), "--cache", str(tmp_path / "b")])
+
+
+@pytest.fixture
+def small_sources(tmp_path, monkeypatch):
+    """In the place of the published images: a corner of registered ones, served by this machine under its own digests."""
+    def corner(name, at):
+        return tifffile.imread(ROOT / f"fixtures/public/bbbc013/{name}.tif")[at:at + 16, at:at + 16]
+
+    served, asked = {}, []
+
+    class Files(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(served[self.path])
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Files)
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+
+    def publish(name, planes):
+        path = tmp_path / f"{name}.tiff"
+        tifffile.imwrite(path, np.stack(planes), metadata={"axes": "CYX"}, photometric="minisblack", ome=True)
+        served[f"/{name}.tiff"] = data = path.read_bytes()
+        return {"url": f"http://127.0.0.1:{server.server_port}/{name}.tiff", "bytes": len(data),
+                "sha256": baseline.digest(data), "md5": hashlib.md5(data).hexdigest()}
+
+    public, datasets = tmp_path / "public", tmp_path / "datasets"
+    shutil.copytree(ROOT / "fixtures/public/bbbc013", public / "bbbc013")
+    ncl = baseline.read_json(ROOT / "fixtures/public/nucleolar/manifest.json")
+    planes = {"ncl": corner("A01-gfp", 0), "dapi": corner("A01-dapi", 0)}
+    source = publish("ncl", [planes["ncl"], planes["dapi"]])
+    (public / "nucleolar").mkdir()
+    (public / "nucleolar/manifest.json").write_text(json.dumps({**ncl, **source, "download_url": source["url"]}))
+    large = baseline.read_json(baseline.DATASETS / "zenodo-6643470.json")
+    for number, item in enumerate(large["fields"]):
+        item["crop"] = [0, 0, 8, 8]
+        large["sources"][item["id"]] = publish(f"large-{number}", [corner("A06-gfp", number + index) for index in range(4)])
+    datasets.mkdir()
+    (datasets / "zenodo-6643470.json").write_text(json.dumps(large))
+    record = baseline.Record()
+    for number, item in enumerate(large["fields"]):
+        planes[item["id"]] = corner("A06-gfp", number + 1)[:8, :8]
+        for stain, index in (("hoechst", 3), ("npm1", 1)):
+            path = tmp_path / "plane.tif"
+            tifffile.imwrite(path, np.ascontiguousarray(corner("A06-gfp", number + index)[:8, :8]), photometric="minisblack")
+            record.fields.setdefault(f"large/{item['id']}", {})[stain] = {"sha256": baseline.digest(path.read_bytes())}
+        record.outlines[f"large/{item['id']}/nuclei"] = np.full((8, 8), number + 1, np.uint32)
+    baseline.write(record, tmp_path / "baseline", {})
+    for name, value in {"PUBLIC": public, "DATASETS": datasets, "BASELINE": tmp_path / "baseline"}.items():
+        monkeypatch.setattr(baseline, name, value)
+    monkeypatch.setattr(build.time, "sleep", lambda seconds: None)
+    monkeypatch.setenv("CYTELLECT_FIJI_EXECUTABLE", "fiji")
+    monkeypatch.setattr(baseline, "nuclei_of", lambda image, fiji: (image == planes["dapi"]).astype(np.uint32) * 7)
+    yield types.SimpleNamespace(served=served, asked=asked, planes=planes, record=record, folder=tmp_path)
+    server.shutdown()
+    server.server_close()
+
+
+def test_a_gpu_gets_six_public_planes_with_their_nuclei(small_sources, tmp_path):
+    fields = {field["id"]: field for field in baseline.gpu_fields(tmp_path / "cache")}
+    first, fourth = ([item["id"] for item in baseline.read_json(ROOT / "services/showcase/datasets/zenodo-6643470.json")["fields"]][at]
+                     for at in (0, 3))
+    assert list(fields) == ["A01", "A06", "A12", "4DNFI7FAWT6C", first, fourth] == baseline.listed("cellpose")
+    for name in ("A01", "A06", "A12"):  # the cells, from the nuclear stain, on the whole image
+        assert np.array_equal(fields[name]["image"], tifffile.imread(ROOT / f"fixtures/public/bbbc013/{name}-dapi.tif"))
+        assert (fields[name]["nuclei"], fields[name]["detector"].engine) == (None, "cellpose-sam")
+    ncl = fields["4DNFI7FAWT6C"]
+    assert np.array_equal(ncl["image"], small_sources.planes["ncl"]) and (ncl["nuclei"] == 7).all()  # found in the DAPI plane
+    for number, name in ((1, first), (4, fourth)):  # NPM1, with the nuclei the released edition found
+        assert np.array_equal(fields[name]["image"], small_sources.planes[name]) and (fields[name]["nuclei"] == number).all()
+        assert fields[name]["inputs"] == small_sources.record.fields[f"large/{name}"]
+    for name in (first, fourth, "4DNFI7FAWT6C"):
+        detector = fields[name]["detector"]
+        assert (detector.engine, detector.protocol_version, detector.model) == ("cellpose-sam-ncl-parent", "4.3.0", "cpsam_v2")
+    assert small_sources.asked == ["/ncl.tiff", "/large-0.tiff", "/large-3.tiff"]  # and none of the other four
+    baseline.gpu_fields(tmp_path / "cache")
+    assert len(small_sources.asked) == 3
+
+
+def test_an_image_that_is_not_the_published_one_is_refused(small_sources, tmp_path):
+    served = small_sources.served["/ncl.tiff"]
+    for other in (served[:-1], served[:-1] + bytes([served[-1] ^ 1])):  # cut short, or one bit of it changed
+        small_sources.served["/ncl.tiff"] = other
+        with pytest.raises(SystemExit, match="source integrity mismatch"):
+            baseline.gpu_fields(tmp_path / "cache")
+        assert not list((tmp_path / "cache").iterdir())  # nothing is left that the next try would take
+    small_sources.served["/ncl.tiff"] = served
+    assert len(baseline.gpu_fields(tmp_path / "cache")) == 6
+
+
+def test_the_nuclei_of_a_baseline_are_used_for_its_own_image_only(small_sources, tmp_path, monkeypatch):
+    small_sources.record.fields[f"large/{baseline.listed('cellpose')[4]}"]["npm1"] = {"sha256": "0" * 64}
+    baseline.write(small_sources.record, tmp_path / "baseline", {})
+    with pytest.raises(SystemExit, match="the baseline's nuclei were found in another image"):
+        baseline.gpu_fields(tmp_path / "cache")
+
+
+def test_the_nuclei_of_the_ncl_image_come_from_the_baseline_once_it_has_them(small_sources, tmp_path, monkeypatch):
+    monkeypatch.delenv("CYTELLECT_FIJI_EXECUTABLE")
+    with pytest.raises(SystemExit, match="set CYTELLECT_FIJI_EXECUTABLE"):
+        baseline.gpu_fields(tmp_path / "cache")
+    assert small_sources.asked == []  # before anything is downloaded
+    small_sources.record.outlines["cellpose/4DNFI7FAWT6C/nuclei"] = np.full((16, 16), 5, np.uint32)
+    baseline.write(small_sources.record, tmp_path / "baseline", {})
+    assert (baseline.gpu_fields(tmp_path / "cache")[3]["nuclei"] == 5).all()
+
+
+@pytest.mark.fiji
+def test_the_nuclei_for_a_gpu_are_found_as_the_product_finds_them(saved):
+    fiji = os.environ.get("CYTELLECT_FIJI_EXECUTABLE")
+    if not fiji:
+        pytest.skip("Real Fiji runtime not configured; this check has NOT passed")
+    nuclei = baseline.nuclei_of(tifffile.imread(ROOT / "fixtures/public/bbbc013/A01-dapi.tif"), fiji)
+    assert np.array_equal(nuclei, saved.outlines["bbbc013/A01/nuclei"])
+
+
 @pytest.mark.parametrize(("changes", "commit"), [("", "a" * 40), (" M services/api/app.py", None)])
 def test_a_recording_in_this_process_names_the_commit_of_its_source_only(changes, commit, tmp_path, monkeypatch):
     """Not one left in the shell by the recording of a release, and none for a source with uncommitted changes."""
@@ -371,13 +576,22 @@ def test_the_files_match_the_manifest(saved):
     """Each file is the one the manifest describes, small enough to keep, without generated numbers or paths, and made
     from registered images only."""
     folder = baseline.BASELINE
-    assert set(saved.fields) == {f"{name}/{key}" for name in baseline.SETS for key in baseline.listed(name)}
+    # `cellpose` comes with the first measurement on a GPU (units-analysis.md, M1-2), and then as a whole.
+    sets = [name for name in baseline.SETS if name != "cellpose" or any(place.startswith("cellpose/") for place in saved.fields)]
+    assert set(saved.fields) == {f"{name}/{key}" for name in sets for key in baseline.listed(name)}
     assert sum(path.stat().st_size for path in folder.iterdir()) <= baseline.MAXIMUM_BYTES
     allowed = baseline.read_json(ROOT / "fixtures/public/allowlist.json")
     scenes = {scene["id"]: scene for scene in baseline.read_json(build.PUBLIC / "manifest.json")["scenes"]}
     for name in dict.fromkeys(place.split("/")[0] for place in saved.fields):
         entry = baseline.SETS[name]
         inputs = {place.split("/", 1)[1]: files for place, files in saved.fields.items() if place.startswith(f"{name}/")}
+        if entry.get("gpu"):
+            ncl = baseline.read_json(baseline.PUBLIC / "nucleolar/manifest.json")
+            assert inputs == {
+                **{key: {"dapi": saved.fields[f"bbbc013/{key}"]["dapi"]} for key in ("A01", "A06", "A12")},
+                ncl["accession"]: dict.fromkeys(("dapi", "ncl"), {"sha256": ncl["sha256"]}),
+                **{key: saved.fields[f"large/{key}"] for key in inputs if f"large/{key}" in saved.fields}}
+            continue
         if "files" in entry:
             assert inputs == {key: {stain: {"sha256": allowed[f"fixtures/public/{entry['list']}/{file}"]["sha256"]}
                                     for stain, file in files.items()} for key, files in entry["files"].items()}
