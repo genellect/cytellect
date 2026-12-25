@@ -1,0 +1,248 @@
+"""Varied real public images: the list of them, fetching them, and drawing images that nobody has looked at yet.
+
+    python3 scripts/variety.py check
+    python3 scripts/variety.py fetch --output <outside the checkout> [--id Z01 …] [--kind 飽和 …]
+    python3 scripts/variety.py draw --count 30 --seed 7
+
+`fixtures/public/variety/catalog.json` names what each image shows, where it comes from and the answer that is expected of
+the product; `sources.json` names public files to draw from. No image is kept in the repository (docs/varied-images.md).
+"""
+import argparse
+import collections
+import datetime
+import hashlib
+import http.client
+import io
+import json
+import random
+import re
+import shutil
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FOLDER = ROOT / "fixtures/public/variety"
+ANSWERS = {"automatic", "outline", "part", "refuse"}
+LICENCES = {"CC0", "CC BY 3.0", "CC BY 4.0", "CC BY-SA 4.0", "パブリックドメイン"}
+AXES = ("target", "mode", "file", "look")
+SHARE = 5  # Of the images chosen by hand, one source has a fifth at most.
+STEP = 8 * 1024 * 1024
+BROKEN = (OSError, EOFError, http.client.HTTPException, zlib.error, zipfile.BadZipFile)
+
+
+def load(name: str) -> dict:
+    return json.loads((FOLDER / name).read_text(encoding="utf-8"))
+
+
+def plain(name: str) -> bool:
+    """Whether a file or a folder of this name stays where it is put."""
+    return bool(re.fullmatch(r"[^/\\:\x00-\x1f]+", name)) and name not in (".", "..")
+
+
+def problems(catalog: dict) -> list[str]:
+    """What is wrong with the list: its form, its kinds, and the share of one source among the images chosen by hand."""
+    images, found = catalog["images"], []
+    for name, count in collections.Counter(image["id"] for image in images).items():
+        if count > 1:
+            found.append(f"{name}: listed {count} times")
+    for image in images:
+        name = image["id"]
+        if not plain(name):  # It names a folder.
+            found.append(f"{name}: not the name of a folder")
+        if image["expect"]["answer"] not in ANSWERS or not image["expect"]["why"]:
+            found.append(f"{name}: no expected answer with its reason")
+        if image["licence"] not in LICENCES:
+            found.append(f"{name}: licence {image['licence']}")
+        # A drawn image is listed with its answer before the product sees it: `seen` is false until then.
+        if not isinstance(image["seen"], bool) or not re.fullmatch(r"\d{4}-\d\d-\d\d", image["decided"]):
+            found.append(f"{name}: when its answer was decided")
+        lot = image.get("draw", {"seed": 0, "drawn": image["decided"]})
+        if not (isinstance(lot, dict) and isinstance(lot.get("seed"), int) and re.fullmatch(r"\d{4}-\d\d-\d\d", str(lot.get("drawn")))):
+            found.append(f"{name}: the draw it comes from")
+        for file in image["files"]:
+            if not (re.fullmatch(r"[0-9a-f]{64}", file["sha256"]) and file["bytes"] > 0 and file["url"].startswith("https://")
+                    and plain(file["name"])):
+                found.append(f"{name}: {file['name']}")
+        for axis in AXES:
+            kinds = image["kinds"][axis]
+            found += [f"{name}: unknown kind {kind}" for kind in ([kinds] if isinstance(kinds, str) else kinds)
+                      if kind not in catalog["kinds"][axis]]
+    for axis in AXES:
+        held = {kind for image in images for kind in ([image["kinds"][axis]] if isinstance(image["kinds"][axis], str) else image["kinds"][axis])}
+        for kind, missing in catalog["kinds"][axis].items():
+            if (kind in held) == bool(missing):  # `missing` says why no image of the kind was found.
+                found.append(f"{axis}: {kind} {'is said to be missing' if missing else 'has no image and no reason'}")
+    chosen = [image["source"] for image in images if "draw" not in image]
+    for source, count in collections.Counter(chosen).items():
+        if count * SHARE > len(chosen):
+            found.append(f"{source}: {count} of {len(chosen)} images chosen by hand")
+    return found
+
+
+def ask(url: str, span: tuple[int, int] | None = None):
+    """The answer to a request, asked again when the host is busy or the connection breaks."""
+    request = urllib.request.Request(url, headers={"User-Agent": "image-fetch/1.0", **({"Range": f"bytes={span[0]}-{span[1]}"} if span else {})})
+    for wait in (2, 8, 20, None):
+        try:
+            return urllib.request.urlopen(request, timeout=120)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            if wait is None or isinstance(error, urllib.error.HTTPError) and error.code not in (429, 500, 502, 503, 504):
+                raise
+            time.sleep(wait)
+
+
+class RemoteFile(io.RawIOBase):
+    """A file on a server, read by ranges: one image of an archive is taken without the rest."""
+
+    def __init__(self, url: str, size: int):
+        self.url, self.at, self.size = url, 0, size
+
+    def seekable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.at = offset + {io.SEEK_SET: 0, io.SEEK_CUR: self.at, io.SEEK_END: self.size}[whence]
+        return self.at
+
+    def tell(self):
+        return self.at
+
+    def readinto(self, buffer):
+        count = min(len(buffer), self.size - self.at)
+        if count <= 0:
+            return 0
+        with ask(self.url, (self.at, self.at + count - 1)) as answer:
+            if answer.status != 206:
+                raise ConnectionError("a range was answered with the whole file")
+            data = answer.read(count)
+        buffer[:len(data)] = data
+        self.at += len(data)
+        return len(data)
+
+
+def opened(url: str, folder: Path) -> zipfile.ZipFile:
+    """An archive, read by ranges. A host that sends whole files only gives all of it, into a file without a name."""
+    with ask(url, (0, 0)) as answer:
+        if answer.status == 206 and (size := re.fullmatch(r"bytes 0-0/(\d+)", answer.headers.get("Content-Range", ""))):
+            return zipfile.ZipFile(io.BufferedReader(RemoteFile(url, int(size[1])), STEP))
+        whole = tempfile.TemporaryFile(dir=folder)
+        shutil.copyfileobj(answer, whole, STEP)
+    return zipfile.ZipFile(whole)
+
+
+def take(file: dict, target: Path) -> None:
+    """One file of the list, taken again when the connection breaks."""
+    for wait in (2, 8, 20, None):
+        try:
+            return once(file, target)
+        except BROKEN as error:
+            if wait is None or isinstance(error, urllib.error.URLError):  # `ask` has asked again already
+                raise
+            time.sleep(wait)
+
+
+def once(file: dict, target: Path) -> None:
+    """One file of the list, kept only when its size and hash are the recorded ones."""
+    digest, size, part = hashlib.sha256(), 0, target.with_name(target.name + ".part")
+    archive = opened(file["url"], target.parent) if "member" in file else None
+    try:
+        with (archive.open(file["member"]) if archive else ask(file["url"])) as source, part.open("wb") as out:
+            while size <= file["bytes"] and (data := source.read(1024 * 1024)):
+                out.write(data)
+                digest.update(data)
+                size += len(data)
+        if size < file["bytes"]:
+            raise ConnectionError(f"ended after {size} of {file['bytes']} bytes")
+        if (size, digest.hexdigest()) != (file["bytes"], file["sha256"]):
+            raise ValueError("not the recorded file")
+        part.replace(target)
+    finally:
+        part.unlink(missing_ok=True)
+        if archive:
+            archive.close()
+
+
+def fetch(catalog: dict, output: Path, ids=(), kinds=()) -> int:
+    """Fetches the chosen images; a file that is there already is checked and kept. The number of files that failed."""
+    output = output.expanduser().resolve()
+    if output == ROOT or ROOT in output.parents:
+        raise SystemExit("The output folder must be outside the checkout")
+    chosen = [image for image in catalog["images"] if (not ids or image["id"] in ids)
+              and (not kinds or {image["kinds"][axis] for axis in AXES[:3]} | set(image["kinds"]["look"]) >= set(kinds))]
+    if not chosen or set(ids) - {image["id"] for image in chosen}:
+        raise SystemExit("No such image in the list")
+    if not all(plain(name) for image in chosen for name in (image["id"], *(file["name"] for file in image["files"]))):
+        raise SystemExit("A name in the list would leave the output folder")
+    failed = 0
+    for image in chosen:
+        folder = output / image["id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        for file in image["files"]:
+            target = folder / file["name"]
+            try:
+                if not (target.is_file() and target.stat().st_size == file["bytes"]
+                        and hashlib.sha256(target.read_bytes()).hexdigest() == file["sha256"]):
+                    take(file, target)
+                print(image["id"], file["name"], flush=True)
+            except (*BROKEN, ValueError, KeyError) as error:
+                failed += 1
+                print(f"{image['id']} {file['name']}: {type(error).__name__} {error}", file=sys.stderr, flush=True)
+    return failed
+
+
+def draw(sources: dict, catalog: dict, count: int, seed: int) -> list[dict]:
+    """Files that nobody has looked at, by lot: the study first, then the file, so that a study with many files does not
+    fill the draw. One file per study, whichever collection keeps it: a collection is a place, not a laboratory. The studies of
+    the list are left out, so that the next draw takes others once the drawn ones are listed."""
+    seen = {image["page"] for image in catalog["images"]} | {file["url"] for image in catalog["images"] for file in image["files"]}
+    studies = [(name, study) for name, part in sorted(sources["collections"].items()) for study in part["studies"]
+               if study["page"] not in seen and not any(url.startswith(study["base"]) for url in seen)]
+    if len(studies) < count:
+        raise SystemExit(f"Only {len(studies)} studies to draw from")
+    lot = random.Random(seed)
+    drawn: list[dict] = []
+    for name, study in lot.sample(studies, count):
+        path, size, *member = lot.choice(study["files"])
+        drawn.append({"collection": name, "study": study["id"], "licence": study["licence"], "page": study["page"], "url": study["base"] + path,
+                      **({"member": member[0]} if member else {}), "bytes": size})
+    return drawn
+
+
+def main(arguments=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check")
+    fetching = commands.add_parser("fetch")
+    fetching.add_argument("--output", type=Path, required=True)
+    fetching.add_argument("--id", action="append", default=[])
+    fetching.add_argument("--kind", action="append", default=[])
+    drawing = commands.add_parser("draw")
+    drawing.add_argument("--count", type=int, default=30)
+    drawing.add_argument("--seed", type=int, required=True)
+    args = parser.parse_args(arguments)
+    catalog = load("catalog.json")
+    if args.command == "check":
+        found = problems(catalog)
+        print("\n".join(found) or f"{len(catalog['images'])} images")
+        return bool(found)
+    if args.command == "fetch":
+        return bool(fetch(catalog, args.output, args.id, args.kind))
+    # The list matters as well: its studies are left out.
+    text = {name: (FOLDER / f"{name}.json").read_bytes() for name in ("sources", "catalog")}
+    print(json.dumps({"seed": args.seed, "drawn": datetime.date.today().isoformat(),
+                      **{f"{name}_sha256": hashlib.sha256(data).hexdigest() for name, data in text.items()},
+                      "images": draw(json.loads(text["sources"]), catalog, args.count, args.seed)}, ensure_ascii=False, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

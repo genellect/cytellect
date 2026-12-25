@@ -43,7 +43,7 @@ export interface ImportedField {
     /** What the file records about its acquisition (acquisition-record/1.0.0). */
     acquisition?: {acquired_on?: string | null} | null;
     /** The pixel size an OME file records, kept also after another one is entered. */
-    calibration_proposal?: {pixel_size_x_um: number; pixel_size_y_um: number; source: "ome_metadata"} | null};
+    calibration_proposal?: {pixel_size_x_um: number; pixel_size_y_um: number; source: "ome_metadata" | "imagej_metadata" | "metamorph_metadata"} | null};
 }
 export interface MeasurementRow {
   region_id: number; channel_id: string; area_px: number; area_um2: number | null;

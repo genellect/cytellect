@@ -1,7 +1,7 @@
 import os
 import re
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -115,6 +115,8 @@ class Settings:
     discussion_prompt_version: str = DISCUSSION_PROMPT_VERSION
     desktop_owner: bool = False
     workspace_retention_mode: str = "ttl"
+    # The address of a PostgreSQL database, with its password; without one the Store uses SQLite in data_dir.
+    database_url: str = field(default="", repr=False)
 
     def __post_init__(self):
         if self.workspace_retention_mode not in {"ttl", "manual"}:
@@ -166,6 +168,7 @@ class Settings:
             proposal_prompt_version=os.environ.get("CYTELLECT_PROPOSAL_PROMPT_VERSION", PROPOSAL_PROMPT_VERSION),
             discussion_prompt_version=os.environ.get("CYTELLECT_DISCUSSION_PROMPT_VERSION", DISCUSSION_PROMPT_VERSION),
             desktop_owner=os.environ.get("CYTELLECT_DESKTOP_OWNER", "false").lower() == "true",
+            database_url=os.environ.get("CYTELLECT_DATABASE_URL", ""),
         )
 
 

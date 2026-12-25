@@ -51,6 +51,8 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 - [本番構成での動作確認と研究者 UX 評価：実施計画（案）](drafts/cloud-development/verification.md)：オーナーの承認待ち
 - [エージェントによる画面の評価：2026-10-27](drafts/cloud-development/agent-evaluation-2026-10-27.md)：研究者による評価ではない
 - [クラウド移行：実装計画](drafts/cloud-migration/plan.md)：PC に入れずに、ブラウザーだけで使える Web アプリへ移す計画。[契約](drafts/cloud-migration/contracts.md)、作業の仕様（[DB と受け渡し](drafts/cloud-migration/units-database.md)、[ファイルと解析の台](drafts/cloud-migration/units-worker.md)、[解析の計算](drafts/cloud-migration/units-analysis.md)、[画面とログイン](drafts/cloud-migration/units-web.md)、[公開と運用](drafts/cloud-migration/units-operations.md)）、[試験と戻し方](drafts/cloud-migration/tests.md)、[手順書](drafts/cloud-migration/runbooks.md)。2026-12-24 に承認、実装中
+- [画像を入れたら、図が出る（製品の流れの設計）](drafts/researcher-flow/plan.md)：研究者の操作を通して見つけた、図まで届かない原因と、名前から実験を読み、図の上で直す流れ。2026-12-25 に承認、実装中
+- [動物の組織の画像（in vivo）への対応](drafts/in-vivo/plan.md)：組織の範囲と区画、染まった面積、作業と順番。2026-12-25 に承認。流れの作業の後に始める
 
 ## 設計と実装
 
@@ -90,6 +92,7 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 ## 検証
 
 - [検証の階層](validation.md)（英語）
+- [幅広い実画像での結果](varied-images.md)：公開の実画像 85 点を製品に入れた結果と、直す作業
 - [独立した再現レビュー](scientific-review.md)（英語）
 - [公開画像での検証：BBBC039v1](public-validation.md)（英語）
 - [公開画像での検証：GFP](public-gfp-validation.md)（英語）

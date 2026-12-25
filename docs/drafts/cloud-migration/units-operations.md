@@ -267,7 +267,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | `release` | 新しいコミットで、`ci_changes.areas_for` が 1 つでも区分を選ぶファイルが変わった | 置く |
 | `same` | 同じコミット | 置き直す（鍵を替えた後に使う） |
 | `nothing` | 文書だけが変わった | 置かない |
-| `older` | いま置いてある版のほうが新しい | 置かない。CI の終わる順番は、合流の順番と違うことがある |
+| `older` | いま置いてある版のほうが新しい | 置かない。CI の終わる順番は、マージの順番と違うことがある |
 
 組み立て。1 つのコミットで 1 回だけ。段 `cloud-api`、`cloud-check`（W20-1）、`cloud-worker`（K12-3）を、`ghcr.io/<所有者>/cytellect-cloud-api`、`-worker`、`-check` に、コミットの番号のタグで置く。どの段にも `--build-arg CYTELLECT_CODE_REVISION=<コミット>` を渡す。タグがあれば作り直さない。以後は digest だけを使う。画面は、`CYTELLECT_BUILD_ID=<コミット>` で `apps/web/scripts/build-cloud.mjs`（W02）を動かして書き出す。成果物 `cloud-<コミット>-api`、`-worker`、`-check`、`-screen` を残す（90 日）。イメージの 3 つは、名前と digest を 1 行書いたファイル（`api.txt` など）。置き終わった時の成果物 `cloud-<コミット>-<環境>` は、`placed.json`（`{"commit", "before", "images", "at"}`。`before` は 1 つ前の版）。`cloud-worker` には、Fiji の確かめた写しを `ci.yml` の `fiji-browser` と同じキャッシュから渡す。
 - 成果物は、名前だけで選ばない。PR の実行も、同じ名前の成果物を残せるため。`cloud_release.py artifact` が、このリポジトリの `main` で動いた実行（`workflow_run` の `head_branch` が `main` で、`head_repository_id` と `repository_id` が同じ）の、期限の内で最も新しいものだけを選ぶ。イメージの名前と digest の形も確かめる。
@@ -307,7 +307,7 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 1. `ci_changes.py` の規則と試験を足す。
 2. `cloud_place.sh` と `test_cloud_place.py` を作る。各社の道具の代わりに、呼ばれ方だけを書き残す偽物を使う。
 3. 2 つの workflow を作り、`actionlint` と `shellcheck` を手元で通す。
-4. 合流の後、変数を `true` にして手動で 1 回動かす。次の合流で、自動で動くことを確かめる。
+4. マージの後、変数を `true` にして手動で 1 回動かす。次のマージで、自動で動くことを確かめる。
 
 **試験**
 - `tests/test_cloud_release.py`：`decide` の 4 つの答え（小さな Git のリポジトリを作って試す）。`artifact` が、フォークの `main` という名前のブランチも断る。
@@ -316,7 +316,7 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 - `tests/test_cellpose_modal.py` の既存の 2 つの試験が、新しい workflow にも通る（action はコミットで固定、checkout はトークンを残さない）。
 - コマンド：`uv run pytest tests/test_cloud_place.py tests/test_cloud_release.py tests/test_ci_changes.py tests/test_cellpose_modal.py`
 
-**完了の条件** `main` への合流から、人の手を介さずに検証環境へ反映される。どの画像も、PC 版と同じ答えで受け付けるか断る（IM-05）。わざと落とした確認の後に、前の版で `page` が通る。
+**完了の条件** `main` へのマージから、人の手を介さずに検証環境へ反映される。どの画像も、PC 版と同じ答えで受け付けるか断る（IM-05）。わざと落とした確認の後に、前の版で `page` が通る。
 
 **戻し方** 変数 `CLOUD_STAGING_ENABLED` を消すと、自動の反映が止まる。前の版へは、W21 の `cloud-return.yml` か、手元の `scripts/cloud_place.sh back <コミット>`（RB-5、RB-6）。
 
@@ -340,7 +340,7 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 
 **変えるもの**
 - `api/cloud/logs.py`（新規）：下の 4 つの関数。`worker/cloud/` も、これを使う。
-- `app.py:148`：`except Exception as error:` にし、`api.state.failed` があれば渡す。`create_app` の最後で、`cloud` の時だけ `logs.attach(api)` を呼ぶ。`attach` は、W06-1 が用意した `api.state.refused` も、`cross_lab_refused` を記録する関数に替える。
+- `app.py:148`：`except Exception as error:` にし、`api.state.failed` があれば渡す。`create_app` の最後で、`cloud` の時だけ `logs.attach(api)` を呼ぶ。`attach` は、W06-1 が用意した `api.state.refused` を、`cross_lab_refused` を記録する関数に、K2-2 が用意した `api.state.store.on_lock_wait` を、100 ミリ秒以上の時だけ `db_lock_wait` を記録する関数に替える。
 - `services/app-worker/src/log.ts`（新規）と `wrangler.toml` の `[observability]`。
 - `pyproject.toml` の任意の依存 `cloud` に `sentry-sdk>=3.1,<4`。
 - `tests/test_cloud_logs.py`、`services/app-worker/src/log.test.ts`（新規）。
@@ -416,7 +416,7 @@ Cloud Run と Workers が自動で残す記録。
 | `CLOUD_PRODUCTION_AUTO` | `false` | `true` なら、検証環境の成功に続けて本番へ置く。段階 2 の間は手で動かす。変えるのは段階 2 の判定の後 |
 | `CLOUD_PRODUCTION_RETURN` | `false` | `true` なら、確認に落ちた時に自動で前の版へ戻す。0-3 で許可された時だけ `true` にする |
 
-- 合流の許可は、本番への反映の許可を兼ねる（チーム開発ルール §7）。手動の実行にも、版ごとの承認は求めない。切り戻しは、`CLOUD_PRODUCTION_RETURN` の場合を除いて、オーナーの指示が要る。
+- マージの許可は、本番への反映の許可を兼ねる（チーム開発ルール §7）。手動の実行にも、版ごとの承認は求めない。切り戻しは、`CLOUD_PRODUCTION_RETURN` の場合を除いて、オーナーの指示が要る。
 - 本番の中継サービスは、この workflow では置かない。設定のファイルが公開できないため、`docs/proposal-deployment.md` の手順のまま。順番は、中継サービスが先、入口が後。
 
 確認。切り替えの後、`cloud_check.py closed` と `cpu`、続けて 5 分間の `request` の記録（新しい版だけ）を数える。5xx が 2% を超え、かつ 3 件以上なら失敗とする。3 件の下限は、依頼が少ない時に 1 件の失敗で戻さないため。記録を読むために、反映用のサービスアカウントに `roles/logging.viewer` を付ける。
@@ -533,7 +533,7 @@ pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/
 
 **仕様**
 
-スイッチは、どれも表 `service_flags` の 1 行で、変えるコマンドは `flag` だけにする。止める、戻すための短い別名は作らない。形が 1 つなら、覚えることも試すことも 1 つで済むため。K16-2 の `purge` と `sweep_delete`、K5-3 の `originals_compress`、K21 の `workers_on_cloudrun` も、同じ `flags.py` の名前の一覧に入れる（先に合流したものがコマンドを作り、後のものは名前だけを足す）。`nightly_done` のように処理が書く行は、`flag` では変えられない。
+スイッチは、どれも表 `service_flags` の 1 行で、変えるコマンドは `flag` だけにする。止める、戻すための短い別名は作らない。形が 1 つなら、覚えることも試すことも 1 つで済むため。K16-2 の `purge` と `sweep_delete`、K5-3 の `originals_compress`、K21 の `workers_on_cloudrun` も、同じ `flags.py` の名前の一覧に入れる（先にマージしたものがコマンドを作り、後のものは名前だけを足す）。`nightly_done` のように処理が書く行は、`flag` では変えられない。
 
 | スイッチ | 行がない時 | 受け付ける、渡す | 断る、待たせる |
 |---|---|---|---|
@@ -767,7 +767,7 @@ PF-05 は、K13 の輪郭の直しを 20 回行い、依頼を出してから新
 **目的** 検証環境で基準と一致した新しい計算の道すじを、PC 版でも有効にする。PC 版は前の版に戻せないので、段階 1 の最後に出す。
 
 **いまの動き**
-- `main` への合流は、CI に成功すると、Windows の EXE 版（`local-release.yml`、変数 `WINDOWS_EXE_AUTO_RELEASE`）と Microsoft Store 版（`windows-store-release.yml`、変数 `STORE_SUBMISSIONS_ENABLED`）へ自動で配布される。
+- `main` へのマージは、CI に成功すると、Windows の EXE 版（`local-release.yml`、変数 `WINDOWS_EXE_AUTO_RELEASE`）と Microsoft Store 版（`windows-store-release.yml`、変数 `STORE_SUBMISSIONS_ENABLED`）へ自動で配布される。
 - K8、K10、K13 の変更は、環境変数 `CYTELLECT_FAST_PATHS` が空の間は動かない。値を読むのは `analysis/options.py`（K8-1 が作る）だけ。クラウドの API と台は、3 つとも有効にしている。
 
 **変えるもの**
@@ -785,7 +785,7 @@ PF-05 は、K13 の輪郭の直しを 20 回行い、依頼を出してから新
 | 保存した輪郭から測り直した値（EQ-02） | 検証環境と、同じ PC | 個数と面積は同じ。測定値の相対差は 10⁻¹² 以下 |
 | 核の検出（EQ-03） | 検証環境と、同じ PC | 個数が同じ。面積の差 0.02% 以内。99% の核で重なり 0.99 以上 |
 | 統計（EQ-06） | CI | 9 桁以上が一致 |
-| Fiji と Windows の試験 | この PR のブランチ | [手順書](runbooks.md#13-合流の前に-fiji-と-windows-の試験を動かす)の 9 つのジョブがすべて成功 |
+| Fiji と Windows の試験 | この PR のブランチ | [手順書](runbooks.md#13-マージの前に-fiji-と-windows-の試験を動かす)の 9 つのジョブがすべて成功 |
 
 - 3 つのうち 1 つだけが基準に合わない時は、合ったものだけを既定に入れる。
 - EXE 版で出した結果のエンジンの記録に、`prepared_engine` と `class_path` がないことを確かめる。あれば、準備した部品か JAR の一覧を使えず、前の起こし方に戻っている（輪郭は同じで、起動だけが速くならない。[K10](units-analysis.md#k10-解析の起動を速くすること) の仕様の 3 と 5）。
@@ -798,7 +798,7 @@ PF-05 は、K13 の輪郭の直しを 20 回行い、依頼を出してから新
 1. 検証環境の記録から、上の表を埋める。
 2. 既定を変え、E1 の比較を同じ PC で動かす。
 3. ブランチで Fiji と Windows の試験を動かし、結果を PR に書く。
-4. オーナーの合流の許可を得る。許可は、配布の許可を兼ねる。
+4. オーナーのマージの許可を得る。許可は、配布の許可を兼ねる。
 5. 配布された版を PC に入れ、E1 の比較をもう 1 回動かす。Store 版も、審査が終わった後に確かめる。
 
 **試験** 既存の試験を、3 つの道すじを有効にした状態と、`CYTELLECT_FAST_PATHS=,` の状態の両方で動かす（K8-1 が CI に足す組み合わせ）。`tests/test_options.py`（K8-1 が作る）の既定の値を直す。
@@ -807,7 +807,7 @@ PF-05 は、K13 の輪郭の直しを 20 回行い、依頼を出してから新
 
 **戻し方** RB-1。既定を空に戻した新しい版を出す。それまでの間、`WINDOWS_EXE_AUTO_RELEASE` と `STORE_SUBMISSIONS_ENABLED` をオーナーが止めれば、まだ入れていない PC への広がりは止まる。入れた PC は、前の版へは戻せない。
 
-**注意** 動きを変えない作り直し（K2-1、K4）は、この作業を待たずに `main` に入り、そのまま配布される。それぞれの PR で、合流の前に、同じ比較と試験を済ませる。
+**注意** 動きを変えない作り直し（K2-1、K4）は、この作業を待たずに `main` に入り、そのまま配布される。それぞれの PR で、マージの前に、同じ比較と試験を済ませる。
 
 ### W25-1 利用者向けの説明：オーナーのほかの人が使い始める日
 
@@ -843,7 +843,7 @@ PF-05 は、K13 の輪郭の直しを 20 回行い、依頼を出してから新
 **手順**
 1. 事実を、[契約](contracts.md)と設定のファイルから拾い、出典の表を PR に付ける。数字を記憶で書かない。
 2. 日本語を書き、オーナーが確かめた後に、英語を合わせる。
-3. Draft PR のまま待ち、使い始める日（3-3）が決まったら、その日までに合流する。
+3. Draft PR のまま待ち、使い始める日（3-3）が決まったら、その日までにマージする。
 
 **試験** `python3 scripts/dev.py check --related`。画面は `cytellect-screen-check` の手順で、1440 と 390 の幅で確かめる。`grep` で「クラウドに置かず」「Cytellect のクラウドには保存しない」が、PC 版と明記した文のほかにないこと。
 
@@ -911,7 +911,7 @@ PF-05 は、K13 の輪郭の直しを 20 回行い、依頼を出してから新
 - 計測、検索の設定、`robots.txt`、`sitemap.xml` は同じ住所のまま変えない。
 
 **手順**
-1. 書き出しと、大きいファイルの分け方を作る。Vercel のままで合流し、デモが同じに動くことを確かめる。
+1. 書き出しと、大きいファイルの分け方を作る。Vercel のままでマージし、デモが同じに動くことを確かめる。
 2. `site.ts` を作り、仮の住所に置く。いまのサイトと、全ページの状態、ヘッダー、本文の SHA-256 を比べる。
 3. 住所の向き先を変える（オーナー。[手順書](runbooks.md#3-住所とメールの設定)）。切り替えの前日に、DNS の期限を 300 秒にする。
 4. 7 日のあいだ、Vercel のプロジェクトを残す。問題がなければ、転送だけにする。

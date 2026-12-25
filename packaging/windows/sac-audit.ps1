@@ -362,7 +362,7 @@ try {
     } finally {
         if ($Msix) { Stop-CiMsix $process } else { Stop-Cytellect $process }
     }
-} catch { $failure = $_.Exception.Message; Add-Error 'use' $failure }
+} catch { $failure = Get-FailureText $_; Add-Error 'use' $failure }
 
 # ---------------------------------------------------------------- signatures and static inventory before uninstall
 Step 'signature status of every executable file under the install root'
