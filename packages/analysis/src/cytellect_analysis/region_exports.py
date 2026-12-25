@@ -12,9 +12,11 @@ from pathlib import Path
 import numpy as np
 import tifffile
 
+from .background_candidate import Occupied, occupied_sha256
 from .exports import environment
 from .exports_csv import write_csv
-from .images import read_tiff, sha256
+from .field_bands import save_plane
+from .images import MAX_SIDE, read_tiff, sha256
 from .masks import polygon_mask, validate_label_array
 from .nuclear_detection import (
     ENLARGED_DIAMETER_PX,
@@ -53,6 +55,7 @@ AREA_FORMAT = "cytellect-region-reproducibility/2"
 AREA_METHODS_VERSION = "1.2.0"
 RAW_FORMAT = "cytellect-region-reproducibility/3"
 DEPENDENT_FORMAT = "cytellect-region-reproducibility/4"
+ZIP_WITHOUT_LARGE_FILES = 2 ** 31 - 2 ** 20  # bytes: a larger file needs the wider sizes of the ZIP format
 
 
 def bundle_format(policy):
@@ -582,12 +585,12 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
     _, _, background_exclusions = inputs(dependencies, report, config)
     for fid, table in report["field_tables"].items():
         if table["protocol_version"] == "4.0.0":
-            labels = np.load(mask_files[fid], allow_pickle=False)
+            labels = np.load(mask_files[fid], allow_pickle=False, mmap_mode="r")
             extra = background_exclusions.get(fid)
-            exclusion = (labels != 0) | (extra != 0) if extra is not None else labels != 0
+            excluded = occupied_sha256(Occupied((labels,) if extra is None else (labels, extra)))
             for channel in table["channel_provenance"]:
                 bg = channel["background"]
-                if bg["additional_exclusion"] != (extra is not None) or bg["exclusion_mask_sha256"] != _array_hash(exclusion, "|u1"):
+                if bg["additional_exclusion"] != (extra is not None) or bg["exclusion_mask_sha256"] != excluded:
                     raise ValueError("region_bundle_background_exclusion_mismatch")
     descriptions = []
     for result in statistics_results:
@@ -609,7 +612,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
             _json(folder / "sources.json", {key: value for key, value in entry.items() if not key.endswith("_labels")})
             for kind in ("nuclear", "nucleolar"):
                 if kind in entry:
-                    np.save(folder / f"{kind}.npy", entry[kind + "_labels"], allow_pickle=False)
+                    save_plane(folder / f"{kind}.npy", entry[kind + "_labels"], np.uint32)
     write_csv(content / "regions.csv", _long_rows(report, config))
     write_csv(content / "field-outcomes.csv", [{"field_id": fid, "outcome": status}
                                                 for fid, status in report["field_outcomes"].items()])
@@ -638,8 +641,13 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
         raw_files = list(raw_files)
         expected = {f"{fid}/{slot}.tif": record for fid, snapshot in config["field_snapshot"].items()
                     for slot, record in snapshot["image_info"]["inputs"].items()}
-        if len(raw_files) != len(expected) or {name for name, _ in raw_files} != set(expected):
+        # The planes that were measured, for a field that the files alone do not give back (``needs_planes``).
+        planes = {f"{fid}/channel-{cid}.npy": record for fid, snapshot in config["field_snapshot"].items()
+                  for cid, record in snapshot["image_info"]["channel_arrays"].items()}
+        given = [name for name, _ in raw_files]
+        if len(given) != len(set(given)) or not set(expected) <= set(given) <= set(expected) | set(planes):
             raise ValueError("region_raw_inputs_incomplete")
+        expected |= planes
         for name, source in raw_files:
             target = _safe_path(content, f"raw/{name}")
             source = Path(source)
@@ -679,7 +687,10 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
         "fields remain diagnostic and are not reassessed. Descriptive or experimental-unit figures are regenerated "
         "from the recorded selector, design and source metadata. A zero exit status confirms regenerated "
         "measurements and statistical values equal the saved values. "
-        "It does not confirm biological annotation correctness. Keep input and output directories private.\n", encoding="utf-8")
+        "It does not confirm biological annotation correctness. Keep input and output directories private.\n"
+        + ("\nFor some fields the measured planes, `<field_id>/channel-<id>.npy`, take the place of the original files: they "
+           "are bound to the measurement by their hash, and originals of any format are read back from them.\n"
+           if any("/channel-" in entry["path"] for entry in raw_manifest) else ""), encoding="utf-8")
     members = sorted(path for path in content.rglob("*") if path.is_file())
     _json(content / "manifest.json", {
         "format": DEPENDENT_FORMAT if dependencies else bundle_format(request.measurement),
@@ -693,9 +704,43 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
             entry = zipfile.ZipInfo(path.relative_to(content).as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
             entry.compress_type = zipfile.ZIP_DEFLATED
             entry.external_attr = 0o600 << 16
-            with path.open("rb") as source_stream, archive.open(entry, "w") as archive_target:
+            with path.open("rb") as source_stream, archive.open(
+                    entry, "w", force_zip64=path.stat().st_size > ZIP_WITHOUT_LARGE_FILES) as archive_target:
                 shutil.copyfileobj(source_stream, archive_target, length=1024 * 1024)
     return archive_path
+
+
+def needs_planes(info: RegionImageInfo, planes: list[np.ndarray]) -> bool:
+    """Whether the replay needs the measured planes themselves: the TIFF reader takes the files of a field of 8 or 16 bits
+    and up to 4,096 px a side, one file for each colour or one OME-TIFF."""
+    slots = set(info.inputs) - {"labels"}
+    return (max(info.shape) > MAX_SIDE or any(plane.dtype not in (np.uint8, np.uint16) for plane in planes)
+            or slots not in ({f"ch{index}" for index in range(len(info.channels))}, {"ome"})
+            or "ome" in slots and len(info.channels) > 4)
+
+
+def _original_planes(raw_dir: Path, fid: str, info: RegionImageInfo) -> dict[str, np.ndarray]:
+    """The planes of a field: those that were measured, if they are there, else read again from its files."""
+    def checked(name: str, record) -> Path:
+        path = _safe_path(raw_dir, f"{fid}/{name}")
+        if not path.is_file() or path.stat().st_size != record.bytes or sha256(path) != record.sha256:
+            raise ValueError("region_replay_input_mismatch")
+        return path
+
+    planes = all(_safe_path(raw_dir, f"{fid}/channel-{cid}.npy").is_file() for cid in info.channel_arrays)
+    # An original that is there is checked, also when the planes make it unnecessary.
+    paths = {slot: checked(f"{slot}.tif", source) for slot, source in info.inputs.items()
+             if not planes or _safe_path(raw_dir, f"{fid}/{slot}.tif").is_file()}
+    if planes:
+        return {channel.channel_id: np.load(checked(f"channel-{channel.channel_id}.npy", info.channel_arrays[channel.channel_id]),
+                                            mmap_mode="r", allow_pickle=False) for channel in info.channels}
+    if "ome" in paths:
+        count = len(info.channels)
+        stack = (read_tiff(paths["ome"], channel_indices=tuple(range(count)), max_channels=4) if count > 1
+                 else [read_tiff(paths["ome"], max_channels=4)])
+        return {channel.channel_id: plane for channel, plane in zip(info.channels, stack, strict=True)}
+    return {channel.channel_id: read_tiff(paths[f"ch{index}"], legacy=info.input_mode == "display-rgb")
+            for index, channel in enumerate(info.channels)}
 
 
 def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
@@ -724,7 +769,7 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
                 if kind in entry:
                     if f"dependencies/{fid}/{kind}.npy" not in manifest["files"]:
                         raise ValueError("region_bundle_file_hash_mismatch")
-                    entry[kind + "_labels"] = np.load(folder / f"{kind}.npy", allow_pickle=False)
+                    entry[kind + "_labels"] = np.load(folder / f"{kind}.npy", allow_pickle=False, mmap_mode="r")
             dependencies[fid] = entry
     from .region_export_dependencies import inputs, replay_field
     provenance = json.loads((bundle_dir / "provenance.json").read_text(encoding="utf-8"))
@@ -746,13 +791,7 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
     replay_labels, replay_channels = {}, {}
     for fid in sorted(report["field_tables"]):
         info = RegionImageInfo.model_validate(config["field_snapshot"][fid]["image_info"])
-        for slot, source in info.inputs.items():
-            path = _safe_path(raw_dir, f"{fid}/{slot}.tif")
-            if not path.is_file() or path.stat().st_size != source.bytes or sha256(path) != source.sha256:
-                raise ValueError("region_replay_input_mismatch")
-        channels = {channel.channel_id: read_tiff(_safe_path(raw_dir, f"{fid}/ch{index}.tif"),
-                                               legacy=info.input_mode == "display-rgb")
-                    for index, channel in enumerate(info.channels)}
+        channels = _original_planes(raw_dir, fid, info)
         if any(list(array.shape) != info.shape for array in channels.values()):
             raise ValueError("region_replay_input_shape_mismatch")
         mask_record = report["field_masks"][fid]

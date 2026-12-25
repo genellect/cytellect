@@ -28,7 +28,8 @@ from pydantic import Field, FiniteFloat
 
 from .compartment_engine import adopted_nucleolar_states
 from .exports_csv import write_csv_stream
-from .masks import validate_label_array, validate_labels
+from .field_bands import label_areas
+from .masks import label_pairs, validate_label_array, validate_labels, without_labels
 from .nucleolar_shape import nucleolar_eccentricity, nucleolar_objects
 from .regions import FIELD_EXCLUSION_REASON_MAX, Calibration2D, Id, Label, RegionModel
 
@@ -214,10 +215,7 @@ def nucleolar_morphology(nuclei: np.ndarray, nucleoli: np.ndarray, states: Mappi
     """
     validate_labels(nuclei, nucleoli)
     excluded_objects = excluded_objects or {}
-    parents, parent_area = np.unique(nuclei, return_counts=True)
-    nuclear_area = {int(label): int(area) for label, area in zip(parents, parent_area, strict=True) if label}
-    labels, label_area = np.unique(nucleoli[nucleoli > 0], return_counts=True)
-    child_area = {int(label): int(area) for label, area in zip(labels, label_area, strict=True)}
+    nuclear_area, child_area = label_areas(nuclei), label_areas(nucleoli)
     objects = {parent: [child_area[child] for child in children]
                for parent, children in nucleolar_objects(nuclei, nucleoli).items()}
     shapes = nucleolar_eccentricity(nuclei, nucleoli)
@@ -285,19 +283,20 @@ def nucleus_table(*, field_id: str, nuclear_revision_id: str, nuclear_mask: Mapp
         validate_labels(nuclear_labels, nucleoli)
         nucleolar_field_reason, dropped_ids = _excluded(nucleolar_exclusions)
         nucleolar_field_excluded = nucleolar_field_reason is not None
-        dropped = np.isin(nucleoli, sorted(dropped_ids))
         dropped_by_parent: dict[int, int] = {}
-        for child, parent in {int(c): int(p) for c, p in zip(nucleoli[dropped], nuclear_labels[dropped], strict=True)}.items():
-            dropped_by_parent[parent] = dropped_by_parent.get(parent, 0) + 1
+        for child, under in label_pairs(nucleoli, nuclear_labels).items() if dropped_ids else ():
+            if child in dropped_ids:
+                parent = next(iter(under))
+                dropped_by_parent[parent] = dropped_by_parent.get(parent, 0) + 1
         # The same rule as comparisons and descriptions: a nucleus with an adopted nucleolus (added,
         # kept or edited by the researcher) is confirmed; one whose nucleoli were all excluded keeps
         # that state, so its reason stays "no adopted nucleolus" with the excluded count.
         states = adopted_nucleolar_states(nuclear_labels, nucleoli, nucleolar_states)
-        morphology = nucleolar_morphology(nuclear_labels, np.where(dropped, 0, nucleoli).astype(nucleoli.dtype),
+        morphology = nucleolar_morphology(nuclear_labels, without_labels(nucleoli, dropped_ids) if dropped_ids else nucleoli,
                                           states, pixel_area if nucleolar_calibration_matches else None,
                                           dropped_by_parent,
                                           "calibration_unknown" if pixel_area is None else "calibration_mismatch")
-    present = {int(value) for value in np.unique(nuclear_labels) if value}
+    present = set(label_areas(nuclear_labels))
     grouped: dict[int, list] = {}
     for row in nuclear_table.rows:
         grouped.setdefault(row.region_id, []).append(row)

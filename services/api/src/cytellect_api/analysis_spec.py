@@ -209,7 +209,7 @@ class AnalysisSpec(RegionModel):
     processing: SavedProcessing | None = None
     measurement: RawIntensityPolicy | AutomaticBackgroundPolicy | None = None
     backgrounds: dict[Id, dict[Id, RegionBackground]] = Field(default_factory=dict, max_length=100)
-    confirmed_channel_ids: list[Id] = Field(default_factory=list, max_length=6)
+    confirmed_channel_ids: list[Id] = Field(default_factory=list)
     metrics: list[SavedDraftMetric] = Field(default_factory=list, max_length=8)
     selection: AnalysisSelectionDraft = Field(default_factory=AnalysisSelectionDraft)
     statistics: StatisticsDraft | None = None

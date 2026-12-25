@@ -1,5 +1,6 @@
 """The worker on images of any type, number of colours, size and label numbers. Numbers made to check arithmetic."""
 import copy
+import shutil
 
 import numpy as np
 import pytest
@@ -11,15 +12,26 @@ from cytellect_analysis.nuclear_parts import detect_by_parts, needs_parts
 from cytellect_analysis.nuclear_parts import nuclear_parts as parts_of
 from cytellect_analysis.nucleolar_detector_v2 import NucleolarDetectorV22
 from cytellect_analysis.region_contracts import RegionSignalRecipe
-from cytellect_analysis.region_exports import region_methods
+from cytellect_analysis.region_exports import region_methods, replay_region_bundle
 from cytellect_analysis.regions import plane_hash
 from cytellect_analysis.signal_engine import SignalDetectorSpec
-from cytellect_api.db import fields
+from cytellect_api.db import fields, revisions
 from cytellect_api.storage import read_json
 from cytellect_worker import regions
 from sqlalchemy import update
 from test_region_nuclear_worker import detected_labels, nuclear_fields
 from test_region_worker import _record, execute
+
+
+def analysed(store, settings, config, rid):
+    """``execute`` for every measurement policy."""
+    with store.transaction() as conn:
+        conn.execute(revisions.insert().values(id=rid, workspace_id="w", config=config, state="running", reviewed=False,
+                                               created=1.0, parent_id=config.get("reuse_revision")))
+    regions.run_region_analysis(store, settings, {"revision_id": rid, "workspace_id": "w"}, store.safe_path("results", rid))
+    with store.transaction() as conn:
+        conn.execute(update(revisions).where(revisions.c.id == rid).values(state="succeeded", result_dir=f"results/{rid}"))
+    return read_json(store.safe_path("results", rid, "measurements.json"))
 
 
 def with_planes(store, config, planes):
@@ -193,3 +205,34 @@ def test_edits_of_a_large_field_are_written_to_disk(tmp_path, monkeypatch):
         apply_label_edit(nuclei, "add", [], square)
     with pytest.raises(ValueError, match="split_requires_partial_region"):
         apply_label_edit(nuclei, "split", [1], [[0, 0], [150, 0], [150, 120], [0, 120]])
+
+
+def test_the_export_of_an_image_of_any_type_replays_from_the_measured_planes(tmp_path):
+    store, settings, config = nuclear_fields(tmp_path)
+    random = np.random.default_rng(4)
+    planes = {"dna": random.normal(0, 1, (300, 200)).astype(np.float32), **{f"c{n}": random.integers(-9, 9, (300, 200), np.int32) for n in range(5)}}
+    planes["dna"][7, 7] = np.nan
+    with_planes(store, config, planes)
+    config["recipe"] = {"id": "region-2d", "version": "1.0.0", "source": "manual", "region_set_id": "cells", "label": "Cells",
+                        "defining_channel_id": None}
+    config.pop("backgrounds")
+    config["measurement"] = {"version": "1.2.0", "mode": "automatic_background"}
+    config = {**config, "backgrounds": {}}
+    first = analysed(store, settings, config, "drawn")
+    assert first["field_failures"] == []
+    config["reuse_revision"] = "drawn"
+    config["region_edit"] = {"field_id": "f1", "region_set_id": "cells", "operation": "add", "ids": [],
+                             "polygon": [[5, 5], [90, 5], [90, 60], [5, 60]]}
+    report = analysed(store, settings, config, "r1")
+    assert report["field_failures"] == [] and len(report["field_tables"]["f1"]["rows"]) == 6
+    output = store.safe_path("export-attempt")
+    regions.run_region_export(store, {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": True}}, output)
+    raw = output / "bundle/raw/f1"
+    assert sorted(path.name for path in raw.iterdir()) == [*(f"channel-c{n}.npy" for n in range(5)), "channel-dna.npy", "ome.tif"]
+    assert "channel-<id>.npy" in (output / "bundle/REPLAY.md").read_text()
+    result = replay_region_bundle(output / "bundle", output / "bundle/raw", tmp_path / "replay")
+    assert result["matched_saved_measurements"] and result["measured_fields_replayed"] == ["f1"]
+    changed = shutil.copytree(output / "bundle/raw", tmp_path / "originals")
+    (changed / "f1/channel-c0.npy").write_bytes(b"other")
+    with pytest.raises(ValueError, match="region_replay_input_mismatch"):
+        replay_region_bundle(output / "bundle", changed, tmp_path / "again")

@@ -230,6 +230,15 @@ class Occupied:
         return found
 
 
+def occupied_sha256(regions: Regions) -> str:
+    """The SHA-256 of the mask of every pixel that belongs to a region, as a whole mask is hashed."""
+    digest = _array_digest(regions.shape, "|u1")
+    for rows in bands_of(regions.shape):
+        digest.update(np.ascontiguousarray(regions[rows], dtype=bool))
+        let_go(*regions.labels if isinstance(regions, Occupied) else ())
+    return digest.hexdigest()
+
+
 class _Search:
     """The background candidate of one plane, whatever its size."""
 

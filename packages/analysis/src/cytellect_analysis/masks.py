@@ -127,13 +127,16 @@ def detect_nucleoli(nuclei, ncl, dapi, recipe: Recipe):
         states[int(nucleus)] = "candidate" if (labels[region] > 0).any() else "none"
     return labels, states
 
-def contours(labels):
+def contours(labels, tolerance: float = 0.0):
+    """The outline of every region. With a ``tolerance`` its line has fewer corners and stays within so many pixels of it."""
     result = []
     validate_label_array(labels)
     for label, box in region_boxes(labels).items():
         y0, x0 = box[0].start, box[1].start
         local = np.pad(labels[box] == label, 1)
         for contour in measure.find_contours(local.astype(float), .5):
+            if tolerance:
+                contour = measure.approximate_polygon(contour, tolerance)
             points = [[float(x + x0 - .5), float(y + y0 - .5)] for y, x in contour]
             result.append({"id": label, "points": points})
     return result

@@ -16,10 +16,12 @@ class PreviewPlaneDisplay(BaseModel):
     source_max: FiniteFloat
     percentile_low_value: FiniteFloat
     percentile_high_value: FiniteFloat
-    normalization_span: FiniteFloat = Field(ge=1)
+    normalization_span: FiniteFloat = Field(gt=0)  # at least 1 for planes of 8 and 16 bits
     display_black_value: FiniteFloat
     display_white_value: FiniteFloat
     constant_plane: bool
+    # The picture of a plane beyond 4,096 px: every pixel is the mean of a square of so many pixels a side.
+    pixels_per_picture_pixel: int | None = Field(default=None, ge=2, exclude_if=lambda value: value is None)
 
 
 class PreviewDisplayMetadata(BaseModel):

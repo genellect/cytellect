@@ -653,7 +653,7 @@ def run_region_analysis(store, settings, job, output):
 
 def run_region_export(store, job, output):
     """Use the same private job/download boundary as the legacy export path."""
-    from cytellect_analysis.region_exports import build_region_bundle
+    from cytellect_analysis.region_exports import build_region_bundle, needs_planes
 
     revision = store.one(revisions, id=job["revision_id"])
     if revision is None or revision["workspace_id"] != job["workspace_id"]:
@@ -670,6 +670,11 @@ def run_region_export(store, job, output):
             for slot in snapshot["image_info"]["inputs"]:
                 raw.append((f"{fid}/{slot}.tif", store.safe_path("workspaces", revision["workspace_id"],
                                                                 "fields", fid, f"{slot}.tif")))
+            info = RegionImageInfo.model_validate(snapshot["image_info"])
+            planes = {cid: store.safe_path("workspaces", revision["workspace_id"], "fields", fid, f"channel-{cid}.npy")
+                      for cid in info.channel_arrays}
+            if needs_planes(info, [np.load(path, mmap_mode="r", allow_pickle=False) for path in planes.values()]):
+                raw += [(f"{fid}/channel-{cid}.npy", path) for cid, path in planes.items()]
     from .feature_sources import load_nuclear_features
     from .region_export_sources import collect_dependencies
 

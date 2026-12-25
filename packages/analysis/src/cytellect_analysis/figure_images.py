@@ -12,7 +12,10 @@ from typing import Any
 
 import numpy as np
 
+from .field_bands import label_areas
 from .masks import region_boxes
+from .pixel_values import numbers
+from .plane_pictures import LONGEST_SIDE
 
 OUTLINE = "#FFD400"
 GREEN = np.array([0.10, 0.85, 0.25])
@@ -139,10 +142,11 @@ def build_panels(canonical, order, loaded: dict[str, dict[str, Any]], chosen=Non
     # A third of the field (or four region diameters, if larger), the same in micrometres everywhere.
     first = loaded[next(iter(picks.values()))[0]]
     height, width = first["labels"].shape
-    sizes = dict(zip(*(values.tolist() for values in np.unique(first["labels"], return_counts=True)), strict=True))
+    sizes = label_areas(first["labels"])
     areas = [sizes.get(region, 0) for region, _ in _regions_of(canonical, next(iter(picks.values()))[0])[:50]]
     diameter = 2 * math.sqrt(float(np.median(areas)) / math.pi) if areas else 0
-    side_px = int(min(height, width, max(min(height, width) / 3, 4 * diameter)))
+    # Of a field beyond 4,096 px a third would show no nucleus any more: there it is a third of 4,096 px.
+    side_px = int(min(height, width, max(min(height, width, LONGEST_SIDE) / 3, 4 * diameter)))
     first_um = ((sources.get(next(iter(picks.values()))[0]) or {}).get("calibration") or {}).get("pixel_size_x_um")
     panels = []
     for group in order:
@@ -172,8 +176,8 @@ def build_panels(canonical, order, loaded: dict[str, dict[str, Any]], chosen=Non
     for cid in (measured, counterstain):
         if cid is None:
             continue
-        shown = np.concatenate([p.channels[cid].ravel().astype(float) for p in panels if cid in p.channels])
-        low, high = (float(v) for v in np.percentile(shown, DISPLAY_PERCENTILES))
+        shown = numbers(np.concatenate([p.channels[cid].ravel().astype(float) for p in panels if cid in p.channels]))
+        low, high = (float(v) for v in np.percentile(shown, DISPLAY_PERCENTILES)) if shown.size else (0.0, 0.0)
         figure.display[cid] = (low, high if high > low else low + 1)
     pixel_sizes = {p.pixel_um for p in panels}
     if None not in pixel_sizes and len(pixel_sizes) == 1:
@@ -184,7 +188,8 @@ def build_panels(canonical, order, loaded: dict[str, dict[str, Any]], chosen=Non
 
 def scaled(figure: ImageFigure, panel: ImagePanel, cid: str) -> np.ndarray:
     low, high = figure.display[cid]
-    return np.clip((panel.channels[cid].astype(float) - low) / (high - low), 0, 1)
+    pixels = panel.channels[cid].astype(float)
+    return np.clip((np.where(np.isfinite(pixels), pixels, low) - low) / (high - low), 0, 1)  # no number: black
 
 
 def merge(figure: ImageFigure, panel: ImagePanel) -> np.ndarray:

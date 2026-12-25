@@ -2,10 +2,8 @@
 import json
 from copy import deepcopy
 
-import numpy as np
-
 from .compartment_summary import compartment_summary
-from .masks import polygon_mask, validate_label_array
+from .masks import polygon_mask, validate_label_array, without_labels
 from .region_contracts import (
     RegionAnalysisRequest,
     RegionImageInfo,
@@ -25,11 +23,10 @@ def checked_parent(entry, kind, shape):
     identity = record["identity"]
     if list(labels.shape) != shape or _array_hash(labels, "<u4") != identity["mask_sha256"]:
         raise ValueError("region_bundle_parent_mask_mismatch")
-    effective = labels.copy()
     exclusions = identity["exclusions"]
     if any(item["region_id"] is None for item in exclusions):
         raise ValueError("region_bundle_parent_excluded")
-    effective[np.isin(labels, [item["region_id"] for item in exclusions])] = 0
+    effective = without_labels(labels, [item["region_id"] for item in exclusions]) if exclusions else labels
     if _array_hash(effective, "<u4") != identity["effective_mask_sha256"]:
         raise ValueError("region_bundle_parent_mask_mismatch")
     return labels, effective
@@ -69,7 +66,7 @@ def inputs(dependencies, report, config):
 
 def replay_field(entry, fid, channels, labels, measured):
     """Recalculate every numerical dependency; saved source tables are assertions only."""
-    result = deepcopy(entry)
+    result = {key: value if key.endswith("_labels") else deepcopy(value) for key, value in entry.items()}
     original = result["nuclear"]
     config, report = original["config"], original["report"]
     request = RegionAnalysisRequest.model_validate({key: config[key] for key in

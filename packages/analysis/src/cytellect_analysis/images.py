@@ -13,6 +13,8 @@ from defusedxml import ElementTree
 from PIL import Image
 
 from .display_contracts import PreviewDisplayMetadata, PreviewPlaneDisplay
+from .pixel_values import is_plane
+from .plane_pictures import drawn_as_before, gray_picture
 
 MAX_SIDE = 4096
 MAX_PIXELS = MAX_SIDE * MAX_SIDE
@@ -279,6 +281,8 @@ def render_preview_with_display(
     ids = [c for c in ("ncl", "gfp", "dapi") if c in channels] if merge else [channel]
     if not ids or any(c not in channels for c in ids):
         raise ValueError("invalid_display_channels")
+    if any(not drawn_as_before(channels[c]) for c in ids):
+        return _any_picture(channels, ids, channel, merge, low, high, gain, field_id, legacy)
     planes: list[PreviewPlaneDisplay] = []
 
     def scale(c):
@@ -307,6 +311,26 @@ def render_preview_with_display(
         image = Image.fromarray((scale(channel) * 255).astype(np.uint8), mode="L")
     stream = io.BytesIO()
     # Fast compression: previews travel over loopback or a LAN; encoding time, not size, made opening slow.
+    image.save(stream, format="PNG", compress_level=1)
+    return stream.getvalue(), PreviewDisplayMetadata(
+        field_id=field_id, requested_channel=channel, composite=merge,
+        low_percentile=low, high_percentile=high, gain=gain, planes=planes,
+    )
+
+
+def _any_picture(channels, ids, channel, merge, low, high, gain, field_id, legacy) -> tuple[bytes, PreviewDisplayMetadata]:
+    """The picture of planes of other types than 8 and 16 bits, or beyond 4,096 px, which it shows smaller."""
+    if any(not is_plane(channels[c]) or not channels[c].size for c in ids):
+        raise ValueError("invalid_display_pixels")
+    grays, planes = {}, []
+    for c in ids:
+        grays[c], shown = gray_picture(channels[c], low, high, gain)
+        planes.append(PreviewPlaneDisplay(channel_id=c, dtype=str(channels[c].dtype),
+                                          value_basis="legacy-imported" if legacy else "native-grayscale", **shown))
+    black = np.zeros_like(grays[ids[0]])
+    image = (Image.fromarray(np.stack([grays.get(c, black) for c in ("ncl", "gfp", "dapi")], axis=-1)) if merge
+             else Image.fromarray(grays[channel], mode="L"))
+    stream = io.BytesIO()
     image.save(stream, format="PNG", compress_level=1)
     return stream.getvalue(), PreviewDisplayMetadata(
         field_id=field_id, requested_channel=channel, composite=merge,

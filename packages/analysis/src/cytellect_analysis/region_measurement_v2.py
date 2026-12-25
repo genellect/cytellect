@@ -33,7 +33,6 @@ from .regions import (
     RegionModel,
     RegionSetSpec,
     _absent,
-    _array_digest,
     _array_hash,
     check_acquisition_limit,
     measure_regions,
@@ -524,11 +523,7 @@ def _measure_automatic_background(channels: dict[str, np.ndarray], labels: np.nd
         whole = exclusion[bands[0]]
         near = background_candidate.perinuclear(whole) if fast("measurement") else None
         exclusion = whole
-    digest = _array_digest(labels.shape, "|u1")
-    for band in bands:
-        digest.update(exclusion[band])
-        let_go(labels)
-    exclusion_sha256 = digest.hexdigest()
+    exclusion_sha256 = background_candidate.occupied_sha256(exclusion)
     backgrounds: dict[str, AutomaticBackgroundProvenance] = {}
     medians: dict[str, float | None] = {}
     for channel in specification.channels:

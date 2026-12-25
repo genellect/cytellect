@@ -23,6 +23,7 @@ from cytellect_analysis.gfp_gate import (
 from cytellect_analysis.images import open_tiff, read_pixels, render_preview_with_display, sha256
 from cytellect_analysis.masks import contours
 from cytellect_analysis.pixel_size import field_pixel_size
+from cytellect_analysis.plane_pictures import reduction
 from cytellect_analysis.region_contracts import (
     RegionAnalysisRequest,
     RegionFieldInput,
@@ -141,6 +142,14 @@ class GfpGateRequest(BaseModel):
 
 # The version of render_preview_with_display's output; a change of the rendered pixels or format changes it.
 PREVIEW_RENDERER = "grayscale-png/2"
+
+
+def outlines_of(path):
+    """The outlines of a saved label image for the screen. Where the picture of a large field shows several pixels as one,
+    they have only the corners that can be seen there; the regions themselves are the label image."""
+    labels = np.load(path, allow_pickle=False, mmap_mode="r")
+    by = reduction(labels.shape)
+    return contours(labels, by / 2 if by > 1 else 0.0)
 
 
 def register_region_routes(api, store, settings, owner, workspace, revision,
@@ -372,7 +381,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if png_path.is_file() and display_path.is_file():
             png, header = png_path.read_bytes(), display_path.read_text(encoding="ascii")
         else:
-            pixels = np.load(path, allow_pickle=False)
+            pixels = np.load(path, allow_pickle=False, mmap_mode="r")
             png, display = render_preview_with_display(
                 {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False,
             )
@@ -482,7 +491,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if not store.files.has(rev["result_dir"], field_id, "labels.npy"):
             raise HTTPException(409, "field_failed")
         report = read_json(result_file(store, rev, "measurements.json"))
-        return {"regions": contours(np.load(result_file(store, rev, field_id, "labels.npy"), allow_pickle=False)),
+        return {"regions": outlines_of(result_file(store, rev, field_id, "labels.npy")),
                 "metadata": report.get("field_masks", {}).get(field_id)}
 
     @api.get("/v1/revisions/{rid}/region-result")
@@ -498,7 +507,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         validate_region_report_policy(typed, rev["config"])
         masks = None
         if store.files.has(rev["result_dir"], field_id, "labels.npy"):
-            masks = {"regions": contours(np.load(result_file(store, rev, field_id, "labels.npy"), allow_pickle=False)),
+            masks = {"regions": outlines_of(result_file(store, rev, field_id, "labels.npy")),
                      "metadata": report.get("field_masks", {}).get(field_id)}
         config = rev["config"]
         return {"report": json.loads(typed.model_dump_json()), "masks": masks,

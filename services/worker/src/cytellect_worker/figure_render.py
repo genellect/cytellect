@@ -102,7 +102,7 @@ def figure_images(store, job, result):
         labels_path = store.safe_path(revision["result_dir"], field_id, "labels.npy")
         if not labels_path.is_file():
             continue
-        labels = np.load(labels_path, allow_pickle=False)
+        labels = np.load(labels_path, allow_pickle=False, mmap_mode="r")
         if _array_hash(labels, "<u4") != source.get("mask_sha256"):
             continue
         records = (source.get("image_info") or {}).get("channel_arrays") or {}
@@ -112,7 +112,7 @@ def figure_images(store, job, result):
             if record:
                 path = store.safe_path("workspaces", job["workspace_id"], "fields", field_id, f"channel-{channel_id}.npy")
                 if path.is_file() and path.stat().st_size == record["bytes"] and sha256(path) == record["sha256"]:
-                    channels[channel_id] = np.load(path, allow_pickle=False)
+                    channels[channel_id] = np.load(path, allow_pickle=False, mmap_mode="r")
         if measured in channels and channels[measured].shape == labels.shape:
             loaded[field_id] = {"channels": channels, "labels": labels}
     return loaded
