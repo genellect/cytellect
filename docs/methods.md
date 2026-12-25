@@ -578,6 +578,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 
 | Contract | Version | Status | Compatibility |
 |---|---|---|---|
+| Analysis spec `experiment` ([experiment design](#experiment-design-200-2026-12-25)) | 2.0.0 | Accepted by `PUT /v1/workspaces/{wid}/analysis-spec` and by the live comparison; cohorts without `metadata` read it. Up to 100 groups, a further difference, animals, images without a place | 1.0.0 and 1.1.0 documents and their bytes unchanged; not yet written by the workspace |
 | Analysis spec `experiment` (experiment design, declared strata) | 1.1.0 | Accepted by `PUT /v1/workspaces/{wid}/analysis-spec`; cohorts, descriptions and comparisons read one declared stratum | 1.0.0 documents and their bytes unchanged; results gain `stratum` only for stratified cohorts |
 | Analysis spec `experiment` (experiment design) | 1.0.0 | Accepted by `PUT /v1/workspaces/{wid}/analysis-spec` | Optional key; specs saved without it read back with `experiment: null` |
 | Field-summary selection (`source: "field-summary"`) | 1.0.0 | Comparisons and per-field descriptions: `nucleus_count`, `nucleus_density_per_mm2` (`field_summary_source.py`). Positivity metrics refused (`field_summary_positivity_not_connected`) | New source; existing sources unchanged |
@@ -585,6 +586,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Nucleus table | `nucleus-table/1.1.0` | Read-only `GET /v1/revisions/{rid}/nucleus-table` and its CSV/JSON ZIP, shown beside the nuclei on screen (candidates or adopted) | 1.1.0 also gives the values of nucleoli not adopted yet, named as candidates; the values of adopted nucleoli, saved measurements, masks and results are unchanged |
 | Common-statistics comparison; association | 2.1.0; 1.2.0 | `acquisition_review.basis: "file-records"`, `design.runs`; no confirmations ([Acquisition records](#acquisition-records-100)) | 2.0.0, 1.0.0 and 1.1.0 requests and results unchanged and still accepted |
 | Common-statistics comparison | 3.0.0 | One value for each experiment or animal, the test from their shape ([Group comparison 3.0.0](#group-comparison-300-2026-12-25)); accepted by the endpoint, not yet used by the workspace | 1.0.0 and 2.x requests and results unchanged and still accepted |
+| Live comparison | `POST /v1/workspaces/{wid}/live-comparison` | Comparison 3.0.0 of an [experiment 2.0.0](#experiment-design-200-2026-12-25) as the screen has it, over the results it is given, answered in the same request; the same numbers as a saved comparison, without its ledgers. No result is stored. Compared are the images that were detected with the same settings and measured in the same way as most, their colours said to show the same; the others are named (`measured_otherwise`), as are those without values (`without_result`). Measures that need the outlines (nuclear shape, nuclei chosen by a stain) and everything inside the nuclei (nucleoli, nucleoplasm) are left to the statistics job (`live_comparison_unsupported` stands in the place of their answer; the others are answered) | New route |
 | Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots |
 | Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
@@ -775,6 +777,37 @@ workspace binds the selected stratum and the design hash into the identities of 
 classifications, cohorts and results, so changing either makes them stale instead of
 reusing them; a channel gate's digest recomputed over another stratum's fields does not
 match. Unstratified designs and earlier results are unchanged.
+
+### Experiment design 2.0.0 (2026-12-25)
+
+What the folders and names of the images say, corrected by the researcher (owner decision 2026-12-25,
+[design](drafts/researcher-flow/plan.md) §4.1). Code: `experiment_layout.py`. Designs of 1.0.0 and 1.1.0 keep their model,
+their bytes and their comparisons; the workspace does not write 2.0.0 yet.
+
+A design holds up to 100 groups in the order of the figure, the control if there is one, one further difference with its
+levels (a cell line, a genotype, a time), the runs or the animals (`unit` says which of them n counts), and the place of
+every image: its group, its level and its run or animal, each of them empty where nothing says it. Every name keeps where it was
+read (`read_from`: a folder, a part of the name, a pasted table). Labels are at most 80 characters. Nothing is attested, and an
+incomplete design is saved like any other.
+
+What a comparison 3.0.0 makes of it (`field_metadata`, `comparison_of`), the same for the screen, a cohort and a saved result:
+
+- **condition** = the group; with a further difference, the level and the group (`HeLa · Drug`). An image without its group, or
+  without its level where others have one, is not compared. Levels are never averaged over. What no image has yet does not count:
+  a further difference without any level is left out, levels alone are the groups, and while neither is known all images are one
+  group (`All images`) in which the runs or animals are counted all the same.
+- **experimental unit** = the run or the animal. Animals that have the same name in different groups are different animals and
+  carry the name of the group as well (the first of several, with the number of the others: `1 · WT +1`), and that of the level
+  where they are numbered anew in every level too (`1 · HeLa · Drug`).
+- **pair**: a run always matches its groups. An animal does only when it holds several of them (two sides, before and after).
+- **contrasts**, unless the researcher chooses them: every group against the control; with a further difference, within each
+  level. Two groups without a control are compared with each other in their order.
+
+Names are compared in Unicode form NFC: a folder of a Mac and one of Windows that look alike are one group.
+
+`POST /v1/workspaces/{wid}/region-cohorts` without `metadata` takes the groups and experiments of the saved design 2.0.0, so
+a browser never derives them. The request names the design that the figure was shown with (`experiment_sha256`, from the answer
+of the live comparison); another one, saved meanwhile in another window, is refused with `cohort_experiment_changed`.
 
 ### Field-summary selection 1.0.0
 
@@ -1072,11 +1105,11 @@ chosen. Results of 1.0.0 and 2.x keep their definitions and values. Code: `exper
 what, and the arithmetic), `experiment_comparison_images.py` (how the images were taken), `experiment_comparison_result.py`
 (from saved measurements), `experiment_comparison_text.py` (words).
 
-**The unit** is the independent experiment or the animal of the saved experiment (`condition`, `experimental_unit`; `pair`
-names an experiment or animal that holds several groups, and all images of one group in it are one unit, also when only some
-of them name it and the unit has a name of its own). The same name in two groups without `pair` is two units. Images that
-nothing divides are one experiment. An image is not used and is counted (`images_without_unit`) when its experiment is not named
-in a group that has named ones, or when it is one of several that its unit is said to be from.
+**The unit** is the independent experiment or the animal of the [experiment](#experiment-design-200-2026-12-25) (`condition`,
+`experimental_unit`; `pair` names an experiment or animal that holds several groups, and all images of one group in it are one
+unit, also when only some of them name it and the unit has a name of its own). The same name in two groups without `pair` is two
+units. Images that nothing divides are one experiment. An image is not used and is counted (`images_without_unit`) when its
+experiment is not named in a group that has named ones, or when it is one of several that its unit is said to be from.
 
 **The value of a unit** is that of all its cells together: the mean of all cells for a size, a shape or a brightness; all
 positive nuclei divided by all nuclei that could be judged; all nuclei divided by the whole area imaged, or by the number

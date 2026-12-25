@@ -18,12 +18,15 @@ import unicodedata
 import urllib.error
 import urllib.request
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated, Literal, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 
 import numpy as np
 from cytellect_analysis.acquisition_record import acquisition_dates
+from cytellect_analysis.experiment_design import parse_design
+from cytellect_analysis.experiment_layout import UNGROUPED, ExperimentLayout, field_metadata
 from cytellect_analysis.images import render_preview_with_display
 from cytellect_analysis.proposal_contracts import (
     INTENT_FIELDS,
@@ -545,7 +548,19 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
         raise HTTPException(409, "proposal_requires_images")
     if len(channels) > 6:
         raise HTTPException(409, "proposal_channel_limit")
-    conditions = {row["metadata"].get("condition") for row in rows if row["metadata"].get("condition")}
+    # Persisted configuration is authoritative; only opaque channels/settings leave the PC.
+    from .analysis_spec import analysis_spec_at
+    with store.read() as conn:
+        specification = analysis_spec_at(conn, wid).get("spec") or {}
+    layout = specification.get("experiment")
+    layout = parse_design(layout) if isinstance(layout, dict) and layout.get("version") == "2.0.0" else None
+    if isinstance(layout, ExperimentLayout):
+        # Groups and experiments of a design 2.0.0 are in the design alone, also before anything is compared.
+        places = {fid: own.model_dump(mode="json", include={"condition", "experimental_unit", "pair"})
+                  for fid, own in field_metadata(layout, [row["id"] for row in rows]).items()}
+        rows = [{**row, "metadata": {**(row["metadata"] or {}), **places[row["id"]]}} for row in rows]
+    # "All images" is the name of the figure's one group while nobody has said a group: no condition of the experiment.
+    conditions = {row["metadata"].get("condition") for row in rows if row["metadata"].get("condition")} - {UNGROUPED}
     backgrounds = config.get("backgrounds", {})
     background_available = bool(rows) and all(
         row["id"] in snapshots and (
@@ -564,10 +579,6 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
     unit_counts = [len({row["metadata"].get("experimental_unit") for row in rows
                        if row["metadata"].get("condition") == condition and row["metadata"].get("experimental_unit")})
                    for condition in sorted(conditions)]
-    # Persisted configuration is authoritative; only opaque channels/settings leave the PC.
-    from .analysis_spec import analysis_spec_at
-    with store.read() as conn:
-        specification = analysis_spec_at(conn, wid).get("spec") or {}
     channel_tokens = {link.channel_id: link.token for link in links}
     background_mode = specification.get("settings", {}).get("background")
     gate = specification.get("selection", {}).get("gfp")
@@ -602,13 +613,14 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
     if extended:
         stored_fields = experiment.get("fields")
         assigned: dict = stored_fields if isinstance(stored_fields, dict) else {}
-        run_names = {run.get("id"): _label(run.get("label")) for run in experiment.get("runs") or [] if isinstance(run, dict)}
-        group_names = {group.get("id"): _label(group.get("label")) for group in experiment.get("groups") or [] if isinstance(group, dict)}
+        # 1.0.0 and 1.1.0 have `runs` and `run_id`, 2.0.0 `units` (runs or animals) and `unit_id`.
+        run_names = _labels(experiment.get("runs") or experiment.get("units") or [])
+        group_names = _labels(experiment.get("groups") or [])
         for index, (row, record) in enumerate(zip(sent, field_records)):
             stored_place = assigned.get(row["id"])
             placed: dict = stored_place if isinstance(stored_place, dict) else {}
             names = [name for name in (_added_name(value) for value in added.get(row["id"], [])[:4]) if name]
-            record.update({"id": f"f{index + 1}", "paths": names, "run": run_names.get(placed.get("run_id")),
+            record.update({"id": f"f{index + 1}", "paths": names, "run": run_names.get(placed.get("run_id") or placed.get("unit_id")),
                            "group": group_names.get(placed.get("group_id"))})
             if field_links is not None:
                 field_links.append(ProposalFieldLink(token=f"f{index + 1}", field_id=row["id"]))
@@ -645,9 +657,26 @@ def _text(value) -> str | None:
     return value.strip()[:120] if isinstance(value, str) and value.strip() else None
 
 
-def _label(value) -> str | None:
-    """A run or group name of the design (at most 24 characters, as the design stores it)."""
-    return value if isinstance(value, str) and value.strip() and len(value) <= 24 else None
+def _labels(items) -> dict[Any, str | None]:
+    """The names of the runs or groups of a design, with at most 24 characters, by their ids. A longer one keeps its beginning
+    and its end, which tell names of one pattern apart; two that would then be alike get a number."""
+    found: dict[Any, str | None] = {}
+    used: set[str] = set()
+    numbered: Counter[str] = Counter()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("label")
+        if not isinstance(name, str) or not name.strip():
+            found[item.get("id")] = None
+            continue
+        short, first = name if len(name) <= 24 else f"{name[:11]}…{name[-12:]}", f"{name[:10]}…{name[-9:]}"
+        while len(name) > 24 and short in used:
+            numbered[first] += 1
+            short = f"{first} {numbered[first] + 1}"
+        used.add(short)
+        found[item.get("id")] = short
+    return found
 
 
 # A root, a home, a drive letter, a URL scheme, or a path that starts at the users' folder (`Users/…`, `home/…`).

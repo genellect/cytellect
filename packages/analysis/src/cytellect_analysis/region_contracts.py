@@ -58,7 +58,7 @@ from .signal_engine import SignalDetectorSpec
 
 Point = Annotated[list[FiniteFloat], Field(min_length=2, max_length=2)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
-OptionalText = Annotated[str, Field(min_length=1, max_length=80)]
+OptionalText = Annotated[str, Field(min_length=1, max_length=200)]
 
 
 def _display_name(value: str) -> str:

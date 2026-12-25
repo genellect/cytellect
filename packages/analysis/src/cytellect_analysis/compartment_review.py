@@ -17,9 +17,11 @@ MISSING_RATE_WARNING_POINTS = 10
 
 
 def comparable_region_recipe(recipe: dict) -> dict:
-    """Compare detector settings for cohorts whose per-field parents are separately pinned."""
+    """Compare detector settings for cohorts whose per-field parents are separately pinned. Whether the file or the researcher
+    said which colour shows the nuclei is evidence, not a setting."""
     value = deepcopy(recipe)
-    if value.get("source") == "fiji_nuclear_compartment":
+    value.pop("nuclear_role_source", None)
+    if value.get("source") in ("fiji_nuclear_compartment", "cellpose_cell"):
         value.pop("nuclear_revision_id", None)
         value.pop("nucleolar_revision_id", None)
     return value
