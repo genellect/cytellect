@@ -207,8 +207,10 @@ G. 最初の 1 回だけ、手で置く。
 
     ```sh
     gcloud iam service-accounts keys create "$W/front.json" --iam-account="$(account front)"
+    read -rp "管理者のメール（別紙）: " RELAY_OWNER_EMAIL; read -rp "メールの差出人（別紙）: " RELAY_MAIL_FROM
     ( cd services/proposal-worker
-      CLOUD_RELAY_DATABASE_ID="$RELAY_DATABASE_ID" python3 ../../scripts/cloud_release.py render wrangler.staging.json > wrangler.generated.json
+      CLOUD_RELAY_DATABASE_ID="$RELAY_DATABASE_ID" CLOUD_RELAY_OWNER_EMAIL="$RELAY_OWNER_EMAIL" CLOUD_RELAY_MAIL_FROM="$RELAY_MAIL_FROM" \
+        python3 ../../scripts/cloud_release.py render wrangler.staging.json > wrangler.generated.json
       pnpm cf d1 migrations apply DB --remote --config wrangler.generated.json
       pnpm cf deploy --config wrangler.generated.json                       # オーナーの許可が要る
       pnpm cf secret put IDENTITY_SIGNING_KEY --config wrangler.generated.json < "$W/identity-private.json"
