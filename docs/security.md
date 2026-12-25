@@ -69,7 +69,7 @@ Use `uv run cytellect invite --hours 24` (or `docker compose exec api cytellect 
 
 ## Shared development environments
 
-No setting limits uploads to a list of files (owner's decision, 2026-12-25). An environment that others can reach accepts every image that the product supports, as every installation does, and is protected by sign-in, short-lived invitations and the separation of owners. What must not enter development is a rule for people and tools, not a refusal in the product: private research data stays out of the repository, CI, logs and development AI ([Team development, section 6](team-development.md#6-research-data)).
+No setting limits uploads to a list of files (owner's decision, 2026-12-25; `CYTELLECT_UPLOAD_ALLOWLIST`, which once did, is no longer read). An environment that others can reach accepts every image that the product supports, as every installation does, and is protected by sign-in, short-lived invitations and the separation of owners. What must not enter development is a rule for people and tools, not a refusal in the product: private research data stays out of the repository, CI, logs and development AI ([Team development, section 6](team-development.md#6-research-data)).
 
 ## Windows local mode
 
