@@ -256,8 +256,8 @@ def test_a_connection_that_ends_at_commit_is_answered_503(tmp_path):
     assert store.rows(workspaces) == [] and workspace(client).status_code == 201
 
 
-def losing_connections(store, monkeypatch):
-    """The next `left` connections cannot be had."""
+def losing_connections(store, monkeypatch, seen=lambda: None):
+    """After `skip` more connections, the next `left` cannot be had. `seen` is called at each wait for the next try."""
     real, state = store.engine.connect, {"left": 0, "skip": 0}
 
     def connect():
@@ -269,25 +269,27 @@ def losing_connections(store, monkeypatch):
         return real()
 
     monkeypatch.setattr(store.engine, "connect", connect)
-    monkeypatch.setattr(proposals.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(proposals.time, "sleep", lambda seconds: seen())
     return state
 
 
 @pytest.mark.parametrize("kept", [True, False], ids=["usable", "text-only"])
-@pytest.mark.parametrize("skip", range(6))
-def test_a_paid_answer_is_saved_once_the_database_is_free_again(tmp_path, monkeypatch, skip, kept):
+@pytest.mark.parametrize(("skip", "left"), [*((skip, 1) for skip in range(6)), (0, 3)])
+def test_a_paid_answer_is_saved_once_the_database_is_free_again(tmp_path, monkeypatch, skip, left, kept):
     """Whichever step after the answer finds the database busy: the model is asked once, and the answer is shown."""
     draft = answer(channels=[]) if kept else {**ACTIN_DRAFT, "rationale": "アクチンを測ります。"}  # It has no such image.
     body = json.dumps({"draft": draft, "model": "m", "prompt_version": PROPOSAL_PROMPT_VERSION}).encode()
-    state = {}
-    client, wid, calls = configured(tmp_path, monkeypatch, lambda request: (state.update(left=2, skip=skip), FakeResponse(body))[1], upload=False)
+    state, waiting = {}, []
+    client, wid, calls = configured(tmp_path, monkeypatch, lambda request: (state.update(left=left, skip=skip), FakeResponse(body))[1], upload=False)
     store = client.app.state.store
-    state = losing_connections(store, monkeypatch)
+    state = losing_connections(store, monkeypatch, lambda: state["left"] or waiting.append(store.rows(proposal_drafts)[0]["state"]))
     question = {"goal": "核染色はどれですか。", "transmission_confirmed": True}
     shown = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json=question, headers=HEADERS)
     assert shown.status_code == 200 and len(calls) == 1
     assert (shown.json()["proposal"] is not None) == kept and shown.json()["message"]["state"] == "answered" and shown.json()["message"]["reply"]
     state.update(left=0)
+    # The request is held meanwhile: a second one would be paid for again.
+    assert set(waiting) <= ({"pending", "complete"} if kept else {"pending", "failed"}) and (waiting or skip > 1)
     assert [row["state"] for row in store.rows(proposal_drafts, workspace_id=wid)] == ["complete" if kept else "failed"]
     assert [row["state"] for row in store.rows(assistant_messages, workspace_id=wid)] == ["answered"]
 
