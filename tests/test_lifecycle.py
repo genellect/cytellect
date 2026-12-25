@@ -482,6 +482,7 @@ def test_a_cleanup_with_nothing_to_do_takes_no_write_lock(tmp_path, monkeypatch)
     assert cleanup(store) == {"workspaces_removed": 0}
 
 
+@pytest.mark.sqlite_only
 def test_versioned_migration_upgrades_existing_bootstrap_and_is_idempotent(tmp_path):
     import sqlite3
 

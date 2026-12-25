@@ -48,7 +48,7 @@ from pydantic import BaseModel, Field, FiniteFloat, ValidationError, model_valid
 from sqlalchemy import func, select, update
 
 from .acquisition import current_report, file_calibration, read_missing_records
-from .db import fields, uid, workspaces
+from .db import CommitUnanswered, fields, next_position, uid, workspaces
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
 from .region_enqueue import enqueue_region, validate_region_request
@@ -304,11 +304,14 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                              metadata=spec.metadata.model_dump(mode="json"),
                              image_info=info.model_dump(mode="json"), synthetic=False,
                              client_upload_id=spec.client_upload_id, upload_fingerprint=fingerprint,
-                             display_name=spec.display_name))
+                             display_name=spec.display_name, position=next_position(conn, wid)))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             keep_folder = True
             return result
+        except CommitUnanswered:
+            keep_folder = True
+            raise
         except HTTPException:
             raise
         except RegionReadError as exc:

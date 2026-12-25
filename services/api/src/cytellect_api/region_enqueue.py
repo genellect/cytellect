@@ -23,7 +23,16 @@ from .channel_assignments import (
     validate_assigned_roles,
     with_nuclear,
 )
-from .db import DIRECT_JOBS_WAITING, direct_jobs_waiting, fields, jobs, revisions, uid, workspaces
+from .db import (
+    DIRECT_JOBS_WAITING,
+    direct_jobs_waiting,
+    field_snapshot,
+    fields,
+    jobs,
+    revisions,
+    uid,
+    workspaces,
+)
 from .mask_dependencies import can_rebind_compartment
 from .outcomes import outcome_of
 from .planning import bind_revision_plan, inherit_plan_resolution
@@ -187,7 +196,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     validate_region_request(store, body, selected, reused_masks)
     rid = uid()
     config = {**region_request_config(body), "analysis_kind": "region-2d",
-              "field_ids": [f["id"] for f in selected], "field_snapshot": {f["id"]: f for f in selected}}
+              "field_ids": [f["id"] for f in selected], "field_snapshot": {f["id"]: field_snapshot(f) for f in selected}}
     if assignment_snapshot["version"]:
         config["channel_assignments"] = assignment_snapshot
     if annotation_updates:

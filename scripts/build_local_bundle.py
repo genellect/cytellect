@@ -205,6 +205,17 @@ def normalized_dependencies(values) -> set[Requirement]:
         raise ValueError("bundle_project_wheel_dependencies") from None
 
 
+def declared_dependencies(project: dict) -> list[str]:
+    """The dependencies of pyproject.toml as a wheel names them: an optional one (the extra `cloud`) with the extra that asks for
+    it. The release installs the wheel without an extra, and its locked list (`canonical_requirements`) holds none of these."""
+    declared = list(project.get("dependencies", []))
+    for extra, values in project.get("optional-dependencies", {}).items():
+        for value in values:
+            requirement, _, marker = value.partition(";")
+            declared.append(f'{requirement}; {f"({marker}) and " if marker else ""}extra == "{extra}"')
+    return declared
+
+
 def install_payload(root: Path, wheel: Path, requirements: Path) -> dict[str, bytes]:
     """Bind the normally built wheel's Python sources to this release checkout."""
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
@@ -245,7 +256,7 @@ def install_payload(root: Path, wheel: Path, requirements: Path) -> dict[str, by
                 set(project["requires-python"].replace(" ", "").split(","))):
             raise ValueError("bundle_project_wheel_metadata")
         if (normalized_dependencies(metadata.get_all("Requires-Dist", [])) !=
-                normalized_dependencies(project.get("dependencies", []))):
+                normalized_dependencies(declared_dependencies(project))):
             raise ValueError("bundle_project_wheel_dependencies")
     dependency_bytes = requirements.read_bytes()
     dependencies = dependency_bytes.decode("utf-8")

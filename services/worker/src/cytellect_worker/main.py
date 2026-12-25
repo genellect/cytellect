@@ -792,8 +792,8 @@ def purge_workspace(store, wid) -> bool:
     it, and reads which folders are its own. The second removes the rows and empties the title: an empty title marks a
     finished purge. A purge that stops in between keeps the title and the rows, and the next cleanup starts it again.
     """
-    now = time.time()
     with store.transaction() as conn:
+        now = store.now(conn)
         record = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().first()
         if record is None or store.workspace_is_live(record, now):
             return False
@@ -889,7 +889,11 @@ def main():
     args = parser.parse_args()
     options.enabled()  # A misspelt name stops the start, not the first analysis.
     settings = Settings.from_env()
-    store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
+    if settings.database_url:
+        # The Web service hands its jobs one by one to containers with a database of their own. This loop writes the settings
+        # to a file for each job and compares the time of a lease with this computer's clock.
+        parser.error("CYTELLECT_DATABASE_URL is set: the worker uses the database in its data folder")
+    store = Store.open(settings)
     if args.once:
         cleanup(store)
         process_one(store, settings)
