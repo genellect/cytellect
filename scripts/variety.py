@@ -11,15 +11,19 @@ import argparse
 import collections
 import datetime
 import hashlib
+import http.client
 import io
 import json
 import random
 import re
+import shutil
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,12 +31,19 @@ FOLDER = ROOT / "fixtures/public/variety"
 ANSWERS = {"automatic", "outline", "part", "refuse"}
 LICENCES = {"CC0", "CC BY 3.0", "CC BY 4.0", "CC BY-SA 4.0", "パブリックドメイン"}
 AXES = ("target", "mode", "file", "look")
-SHARE = 5  # Of a list, one source has a fifth at most.
+SHARE = 5  # Of the list, one source has a fifth at most.
+SHARE_OF_DRAW = .4  # Of a draw, one collection has two fifths at most: the small ones are used up first.
 STEP = 8 * 1024 * 1024
+BROKEN = (OSError, EOFError, http.client.HTTPException, zlib.error, zipfile.BadZipFile)
 
 
 def load(name: str) -> dict:
     return json.loads((FOLDER / name).read_text(encoding="utf-8"))
+
+
+def plain(name: str) -> bool:
+    """Whether a file or a folder of this name stays where it is put."""
+    return bool(re.fullmatch(r"[^/\\:\x00-\x1f]+", name)) and name not in (".", "..")
 
 
 def problems(catalog: dict) -> list[str]:
@@ -43,15 +54,18 @@ def problems(catalog: dict) -> list[str]:
             found.append(f"{name}: listed {count} times")
     for image in images:
         name = image["id"]
+        if not plain(name):  # It names a folder.
+            found.append(f"{name}: not the name of a folder")
         if image["expect"]["answer"] not in ANSWERS or not image["expect"]["why"]:
             found.append(f"{name}: no expected answer with its reason")
         if image["licence"] not in LICENCES:
             found.append(f"{name}: licence {image['licence']}")
-        if not image["seen"] or not re.fullmatch(r"\d{4}-\d\d-\d\d", image["decided"]):
+        # A drawn image is listed with its answer before the product sees it: `seen` is false until then.
+        if not isinstance(image["seen"], bool) or not re.fullmatch(r"\d{4}-\d\d-\d\d", image["decided"]):
             found.append(f"{name}: when its answer was decided")
         for file in image["files"]:
             if not (re.fullmatch(r"[0-9a-f]{64}", file["sha256"]) and file["bytes"] > 0 and file["url"].startswith("https://")
-                    and Path(file["name"]).name == file["name"]):
+                    and plain(file["name"])):
                 found.append(f"{name}: {file['name']}")
         for axis in AXES:
             kinds = image["kinds"][axis]
@@ -83,12 +97,8 @@ def ask(url: str, span: tuple[int, int] | None = None):
 class RemoteFile(io.RawIOBase):
     """A file on a server, read by ranges: one image of an archive is taken without the rest."""
 
-    def __init__(self, url: str):
-        self.url, self.at = url, 0
-        with ask(url, (0, 0)) as answer:
-            if answer.status != 206:
-                raise ValueError("the host sends whole archives only")
-            self.size = int(answer.headers["Content-Range"].rsplit("/", 1)[1])
+    def __init__(self, url: str, size: int):
+        self.url, self.at, self.size = url, 0, size
 
     def seekable(self):
         return True
@@ -108,22 +118,47 @@ class RemoteFile(io.RawIOBase):
         if count <= 0:
             return 0
         with ask(self.url, (self.at, self.at + count - 1)) as answer:
+            if answer.status != 206:
+                raise ConnectionError("a range was answered with the whole file")
             data = answer.read(count)
         buffer[:len(data)] = data
         self.at += len(data)
         return len(data)
 
 
+def opened(url: str, folder: Path) -> zipfile.ZipFile:
+    """An archive, read by ranges. A host that sends whole files only gives all of it, into a file without a name."""
+    with ask(url, (0, 0)) as answer:
+        if answer.status == 206 and (size := re.fullmatch(r"bytes 0-0/(\d+)", answer.headers.get("Content-Range", ""))):
+            return zipfile.ZipFile(io.BufferedReader(RemoteFile(url, int(size[1])), STEP))
+        whole = tempfile.TemporaryFile(dir=folder)
+        shutil.copyfileobj(answer, whole, STEP)
+    return zipfile.ZipFile(whole)
+
+
 def take(file: dict, target: Path) -> None:
+    """One file of the list, taken again when the connection breaks."""
+    for wait in (2, 8, 20, None):
+        try:
+            return once(file, target)
+        except BROKEN as error:
+            if wait is None or isinstance(error, urllib.error.HTTPError):
+                raise
+            time.sleep(wait)
+
+
+def once(file: dict, target: Path) -> None:
     """One file of the list, kept only when its size and hash are the recorded ones."""
     digest, size, part = hashlib.sha256(), 0, target.with_name(target.name + ".part")
-    archive = zipfile.ZipFile(io.BufferedReader(RemoteFile(file["url"]), STEP)) if "member" in file else None
+    archive = opened(file["url"], target.parent) if "member" in file else None
     try:
         with (archive.open(file["member"]) if archive else ask(file["url"])) as source, part.open("wb") as out:
             while size <= file["bytes"] and (data := source.read(1024 * 1024)):
                 out.write(data)
                 digest.update(data)
                 size += len(data)
+        if size < file["bytes"]:
+            raise ConnectionError(f"ended after {size} of {file['bytes']} bytes")
         if (size, digest.hexdigest()) != (file["bytes"], file["sha256"]):
             raise ValueError("not the recorded file")
         part.replace(target)
@@ -142,6 +177,8 @@ def fetch(catalog: dict, output: Path, ids=(), kinds=()) -> int:
               and (not kinds or {image["kinds"][axis] for axis in AXES[:3]} | set(image["kinds"]["look"]) >= set(kinds))]
     if not chosen or set(ids) - {image["id"] for image in chosen}:
         raise SystemExit("No such image in the list")
+    if not all(plain(name) for image in chosen for name in (image["id"], *(file["name"] for file in image["files"]))):
+        raise SystemExit("A name in the list would leave the output folder")
     failed = 0
     for image in chosen:
         folder = output / image["id"]
@@ -153,7 +190,7 @@ def fetch(catalog: dict, output: Path, ids=(), kinds=()) -> int:
                         and hashlib.sha256(target.read_bytes()).hexdigest() == file["sha256"]):
                     take(file, target)
                 print(image["id"], file["name"], flush=True)
-            except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+            except (*BROKEN, ValueError, KeyError) as error:
                 failed += 1
                 print(f"{image['id']} {file['name']}: {type(error).__name__} {error}", file=sys.stderr, flush=True)
     return failed
@@ -161,7 +198,8 @@ def fetch(catalog: dict, output: Path, ids=(), kinds=()) -> int:
 
 def draw(sources: dict, catalog: dict, count: int, seed: int) -> list[dict]:
     """Files that nobody has looked at, by lot: the study first, then the file, so that a study with many files does not
-    fill the draw. One file per study, and a fifth of the draw from one collection."""
+    fill the draw. One file per study, and two fifths of the draw from one collection. The studies of the list are left out, so
+    that the next draw takes others once the drawn ones are listed."""
     seen = {image["page"] for image in catalog["images"]} | {file["url"] for image in catalog["images"] for file in image["files"]}
     studies = [(name, study) for name, part in sorted(sources["collections"].items()) for study in part["studies"]
                if study["page"] not in seen and not any(url.startswith(study["base"]) for url in seen)]
@@ -172,11 +210,11 @@ def draw(sources: dict, catalog: dict, count: int, seed: int) -> list[dict]:
     for name, study in studies:
         if len(drawn) == count:
             break
-        if (taken[name] + 1) * SHARE > count + SHARE - 1:
+        if taken[name] >= count * SHARE_OF_DRAW:
             continue
         path, size, *member = lot.choice(study["files"])
         taken[name] += 1
-        drawn.append({"collection": name, "study": study["id"], "page": study["page"], "url": study["base"] + path,
+        drawn.append({"collection": name, "study": study["id"], "licence": study["licence"], "page": study["page"], "url": study["base"] + path,
                       **({"member": member[0]} if member else {}), "bytes": size})
     if len(drawn) < count:
         raise SystemExit(f"Only {len(drawn)} studies to draw from")
@@ -202,9 +240,11 @@ def main(arguments=None) -> int:
         return bool(found)
     if args.command == "fetch":
         return bool(fetch(catalog, args.output, args.id, args.kind))
-    text = (FOLDER / "sources.json").read_bytes()
-    print(json.dumps({"seed": args.seed, "drawn": datetime.date.today().isoformat(), "sources_sha256": hashlib.sha256(text).hexdigest(),
-                      "images": draw(json.loads(text), catalog, args.count, args.seed)}, ensure_ascii=False, indent=1))
+    # The list matters as well: its studies are left out.
+    text = {name: (FOLDER / f"{name}.json").read_bytes() for name in ("sources", "catalog")}
+    print(json.dumps({"seed": args.seed, "drawn": datetime.date.today().isoformat(),
+                      **{f"{name}_sha256": hashlib.sha256(data).hexdigest() for name, data in text.items()},
+                      "images": draw(json.loads(text["sources"]), catalog, args.count, args.seed)}, ensure_ascii=False, indent=1))
     return 0
 
 
