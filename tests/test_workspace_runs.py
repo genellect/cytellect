@@ -189,6 +189,7 @@ def test_a_run_made_under_other_stains_is_not_current(tmp_path):
     run = client.post(path, headers=HEADERS, json=body).json()
     complete(app, settings)
     assert [value["spec_current"] for value in client.get(path).json()] == [True]
+    assert client.get(f"{path}/current").json()["id"] == run["id"]
     url = f"/v1/workspaces/{wid}/channel-assignments"
     stored = client.get(url).json()
     channels = client.get(f"/v1/workspaces/{wid}/region-fields").json()[0]["image_info"]["channels"]
@@ -197,6 +198,7 @@ def test_a_run_made_under_other_stains_is_not_current(tmp_path):
     saved = client.put(url, headers=HEADERS, json={"version": stored["version"], "assignments": renamed, "field_ids": [fid]})
     assert saved.status_code == 200, saved.text
     assert [value["spec_current"] for value in client.get(path).json()] == [False]
+    assert client.get(f"{path}/current").json() is None
     assert client.post(f"{path}/{run['id']}/accept", headers=HEADERS).json()["detail"] == "channel_assignments_changed"
 
 
