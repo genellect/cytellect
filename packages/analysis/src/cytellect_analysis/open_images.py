@@ -157,6 +157,12 @@ def _dye(value: Any) -> str | None:
     return None if name and re.fullmatch(r"Dye ?\d+|None", name) else name
 
 
+def _lens(name: Any) -> tuple[float | None, float | None]:
+    """The magnification and the aperture in the name of a lens: "Plan-Apochromat 63x/1.40 Oil DIC M27", "HCX PL APO CS 20.0x0.70 DRY"."""
+    found = re.search(r"(\d+(?:[.,]\d+)?) ?x ?/? ?(\d[.,]\d+)", str(name or ""), re.I)
+    return (_positive(found[1]), _positive(found[2])) if found else (None, None)
+
+
 def _wavelength(value: Any, nm: float = 1.0) -> float | None:
     """A number of nanometres, when light has such a wavelength: some programs write 1 or 10 where nothing was set."""
     number = _positive(value, nm)
@@ -579,13 +585,17 @@ class _Lif(ImageFile):
                 own = own.rpartition("/")[0]
                 above.append(own)
             settings = attrs.get("HardwareSetting") or attrs.get("HardwareSettingList")
+            # The older files keep the lens with the other parts of the stand.
+            stand = {node.get("Attribute"): node.get("Variant") for node in image.xml_element.iter("FilterSettingRecord") if "Turret" in str(node.get("ObjectName"))}
+            magnification, aperture = _lens(stand.get("Objective"))
             picture = Picture(
                 name=" / ".join(str(image.path).split("/")), sizes={}, dtype=np.dtype(image.dtype).newbyteorder("="), series=series,
                 place_um=self._place(image.xml_element), made_from=next((one.replace("/", " / ") for one in above if one in paths), None),
                 channels=channels, bits=max((int(_positive(node.get("Resolution")) or 0) for node in described), default=0) or None,
                 pixel_size_um=plausible_size(_positive(step["X"], METRES_TO_UM), _positive(step["Y"], METRES_TO_UM)),
                 z_step_um=_positive(abs(step["Z"] or 0), METRES_TO_UM), time_step_s=_positive(step["T"]),
-                magnification=_positive(_first(settings, "Magnification")), numerical_aperture=_positive(_first(settings, "NumericalAperture")),
+                magnification=_positive(_first(settings, "Magnification")) or magnification,
+                numerical_aperture=_positive(_first(settings, "NumericalAperture")) or _positive(stand.get("NumericalAperture")) or aperture,
                 acquired=_moment(next(iter(image.timestamps if image.timestamps is not None else ()), None)))
             self.pictures += _arranged(picture, sizes, self._reader(image), colours=colours, lifetimes="H" if isinstance(image, LifFlimImage) else "")
 
@@ -681,7 +691,7 @@ class _Oib(ImageFile):
         step = {axis: one if one.get("AxisCode") == axis else {} for axis, one in step.items()}
         # Images that follow each other without a pause have no interval, only the time that all of them took.
         lasted = (_number(step["T"].get("EndPosition")) or 0) - (_number(step["T"].get("StartPosition")) or 0)
-        lens = self._lens(next(iter(files.values())))
+        lens = self._settings(next(iter(files.values())))
 
         def read(at: dict[str, int]) -> np.ndarray:
             name = files.get(tuple(at.get(axis, 0) for axis in series.axes))
@@ -703,7 +713,7 @@ class _Oib(ImageFile):
             magnification=_positive(lens.get("Magnification")), numerical_aperture=_positive(lens.get("ObjectiveLens NAValue")),
             acquired=_moment(common.get("ImageCaputreDate"))), sizes, read)
 
-    def _lens(self, name: str) -> Mapping[str, Any]:
+    def _settings(self, name: str) -> Mapping[str, Any]:
         """The settings of a plane, which lie in a text beside it: "s_C001.pty" beside "s_C001.tif"."""
         from oiffile import SettingsFile
         with _tolerant(), self._file.open_file(re.sub(r"\.tif$", ".pty", name, flags=re.I)) as stream:
@@ -745,27 +755,43 @@ class _Oir(ImageFile):
         size = [_positive(scale.get(axis)) if unit.get(axis) == "micrometer" else None for axis in "XYZ"]
         names = [str(name) for name in self._file.coords.get("C", ())]
         known = {channel.name: channel for channel in reversed(self._file.channels)}
-        chosen, dyes = [known.get(name) for name in names] if names else list(self._file.channels[:1]), self._dyes(self._file.xml_metadata)
+        chosen, texts = [known.get(name) for name in names] if names else list(self._file.channels[:1]), self._texts(self._file.xml_metadata)
+        dyes, (magnification, aperture) = self._dyes(texts), self._optics(texts)
         self.pictures = _arranged(Picture(
             name=path.stem, sizes={}, dtype=np.dtype(self._file.dtype).newbyteorder("="),
             channels=tuple(replace(dyes.get(channel.id, Channel()), name=_text(channel.name), transmitted=str(channel.name).upper().startswith("TD"))
                            if channel else Channel() for channel in chosen),
             bits=self._file.bitspersample or None, pixel_size_um=_pair(size[0], size[1]), z_step_um=size[2],
-            time_step_s=_positive(scale.get("T")) if unit.get("T") == "second" else None, acquired=_moment(self._file.datetime)),
+            time_step_s=_positive(scale.get("T")) if unit.get("T") == "second" else None, acquired=_moment(self._file.datetime),
+            magnification=magnification, numerical_aperture=aperture),
             {"E" if axis == "L" else axis: length for axis, length in self._file.sizes.items()}, self._at, colours=self._file.sizes.get("S") == 3)
 
     @classmethod
-    def _dyes(cls, record: Any) -> dict[str, Channel]:
-        """The dye of each colour, by the number of the colour: each has a text of its own in the file."""
+    def _texts(cls, record: Any) -> list[str]:
+        """The texts of a file, in which it describes itself, however the library groups them."""
         if isinstance(record, (Mapping, list, tuple)):
-            return {key: dye for one in (record.values() if isinstance(record, Mapping) else record) for key, dye in cls._dyes(one).items()}
-        text = record.decode("utf-8", "replace") if isinstance(record, bytes) else str(record)
-        key = re.search(r'xsi:type="lsmimage:NormalChannel"[^>]*\bid="([^"]+)"', text[:2000])
-        if not key:
-            return {}
-        said = {name: found[1] for name in ("dyeName", "excitationWavelength", "emissionWavelength") if (found := re.search(rf":{name}>([^<]*)<", text))}
-        return {key[1]: Channel(dye=_dye(said.get("dyeName")), excitation_nm=_wavelength(said.get("excitationWavelength")),
-                                emission_nm=_wavelength(said.get("emissionWavelength")))}
+            return [text for one in (record.values() if isinstance(record, Mapping) else record) for text in cls._texts(one)]
+        return [record.decode("utf-8", "replace") if isinstance(record, bytes) else str(record)]
+
+    @staticmethod
+    def _dyes(texts: Iterable[str]) -> dict[str, Channel]:
+        """The dye of each colour, by the number of the colour: each has a text of its own."""
+        found = {}
+        for text in texts:
+            if key := re.search(r'xsi:type="lsmimage:NormalChannel"[^>]*\bid="([^"]+)"', text[:2000]):
+                said = {name: one[1] for name in ("dyeName", "excitationWavelength", "emissionWavelength") if (one := re.search(rf":{name}>([^<]*)<", text))}
+                found[key[1]] = Channel(dye=_dye(said.get("dyeName")), excitation_nm=_wavelength(said.get("excitationWavelength")),
+                                        emission_nm=_wavelength(said.get("emissionWavelength")))
+        return found
+
+    @staticmethod
+    def _optics(texts: Iterable[str]) -> tuple[float | None, float | None]:
+        """The magnification and the aperture of the lens."""
+        for text in texts:
+            if lens := re.search(r":objectiveLens\b(.*?)</\w+:objectiveLens>", text, re.S):
+                said = [re.search(rf":{name}>([^<]*)<", lens[1]) for name in ("magnification", "naValue")]
+                return _positive(said[0][1]) if said[0] else None, _positive(said[1][1]) if said[1] else None
+        return None, None
 
     def _at(self, at: dict[str, int]) -> np.ndarray:
         """One plane. The library itself gives all planes at once, and zeros for whatever the file does not hold."""
@@ -1110,10 +1136,11 @@ class _Tiff(ImageFile):
                     # Two tracks may use one detector: then the names of the colours count the tracks, "Ch2-T1" and "Ch2-T2".
                     colours |= {name: colour, f"{name}-T{number}": colour}
         x, y, z = (_positive(record.get(f"VoxelSize{axis}"), METRES_TO_UM) for axis in "XYZ")
+        magnification, aperture = _lens(scan.get("Objective"))
         stamps = record.get("TimeStamps")
         return Picture(name=_text(scan.get("Name")) or "", sizes={}, dtype=np.dtype("u1"),
                        channels=tuple(replace(colours.get(str(name), Channel()), name=_text(name)) for name in names),
-                       pixel_size_um=_pair(x, y), z_step_um=z, time_step_s=_positive(record.get("TimeIntervall")),
+                       pixel_size_um=_pair(x, y), z_step_um=z, time_step_s=_positive(record.get("TimeIntervall")), magnification=magnification, numerical_aperture=aperture,
                        moments_s=tuple(float(stamp) for stamp in stamps) if stamps is not None else ())
 
     def _pictures(self, series: Any, record: Picture) -> list[Picture]:

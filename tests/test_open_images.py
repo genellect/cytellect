@@ -63,24 +63,23 @@ def every_plane(file, picture):
     return np.stack([file.plane(picture, c=i, z=j, t=k) for i in range(c) for j in range(z) for k in range(t)]).reshape(c, z, t, y, x)
 
 
-# The real files: sizes, the colours as the file names them, the pixel size, and the first 16 digits of the hash of the first
-# plane, which the reader used here and Bio-Formats agree on.
+# The real files: sizes, the colours as the file names them, the pixel size, and the lens.
 REAL = {
-    "chchd10.czi": ((2, 1, 1, 512, 512), ["Alexa Fluor 555", "DAPI"], 0.131788),
-    "line-scan.czi": ((1, 1, 150, 1, 512), ["Ch1"], 0.207161),
-    "retina.lif": ((1, 1, 1, 512, 512), ["Green"], 1.51663),
-    "spleen.oib": ((2, 1, 1, 640, 640), ["DAPI", "Alexa Fluor 594"], 0.994),
-    "septin.lsm": ((3, 1, 1, 512, 512), ["DAPI", "Alexa Fluor 488", "Alexa Fluor 546"], 0.195684),
+    "chchd10.czi": ((2, 1, 1, 512, 512), ["Alexa Fluor 555", "DAPI"], 0.131788, (63, 1.4)),
+    "line-scan.czi": ((1, 1, 150, 1, 512), ["Ch1"], 0.207161, (20, .8)),
+    "retina.lif": ((1, 1, 1, 512, 512), ["Green"], 1.51663, (20, .7)),
+    "spleen.oib": ((2, 1, 1, 640, 640), ["DAPI", "Alexa Fluor 594"], 0.994, (20, .75)),
+    "septin.lsm": ((3, 1, 1, 512, 512), ["DAPI", "Alexa Fluor 488", "Alexa Fluor 546"], 0.195684, (63, 1.4)),
 }
 
 
 @pytest.mark.parametrize("name", REAL)
 def test_a_file_of_a_microscope_maker(name):
-    shape, colours, size = REAL[name]
+    shape, colours, size, lens = REAL[name]
     with open_images(FORMATS / name) as file:
         first = file.pictures[0]
         assert sizes(first) == shape and [channel.dye or channel.name for channel in first.channels] == colours
-        assert first.pixel_size_um == pytest.approx((size, size), rel=1e-5)
+        assert first.pixel_size_um == pytest.approx((size, size), rel=1e-5) and (first.magnification, first.numerical_aperture) == pytest.approx(lens)
         assert file.plane(first).max() > 0
 
 
@@ -177,6 +176,20 @@ def test_two_readers_see_the_same_values(general, name):
         assert not isinstance(file, reading._General)
         for mine, theirs in zip([one for one in file.pictures if not one.beside], other.pictures, strict=True):
             assert np.array_equal(every_plane(file, mine), every_plane(other, theirs))
+            for fact in ("pixel_size_um", "z_step_um", "time_step_s", "magnification", "numerical_aperture"):
+                assert getattr(mine, fact) == (pytest.approx(getattr(theirs, fact), rel=1e-3) if getattr(theirs, fact) else None), fact
+
+
+@pytest.mark.parametrize(("name", "lens"), [("Plan-Apochromat 63x/1.40 Oil DIC M27", (63, 1.4)), ("HCX PL APO CS  20.0x0.70 DRY  UV", (20, .7)), ("C-Apochromat 40x/1,2 W corr", (40, 1.2)),
+                                            ("UPLSAPO  60X O NA:1.35", (None, None)), ("Dummy3", (None, None)), (None, (None, None))])
+def test_the_lens_by_its_name(name, lens):
+    assert reading._lens(name) == lens
+
+
+def test_the_lens_of_an_olympus_file():
+    lens = '<commonimage:objectiveLens id="x"><opticalelement:naValue>1.3</opticalelement:naValue><opticalelement:magnification>40.0</opticalelement:magnification></commonimage:objectiveLens>'
+    texts = reading._Oir._texts({"a": ["<none/>", {"b": f"<image><other:magnification>7</other:magnification>{lens}</image>".encode()}]})
+    assert reading._Oir._optics(texts) == (40, 1.3) and reading._Oir._optics(["<none/>"]) == (None, None)
 
 
 @pytest.mark.parametrize(("name", "library"), [("chchd10.czi", "czifile"), ("retina.lif", "liffile"), ("spleen.oib", "oiffile"), ("septin.lsm", "tifffile")])
