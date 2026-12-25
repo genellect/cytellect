@@ -11,7 +11,7 @@ from collections.abc import Callable
 from fastapi import HTTPException
 from sqlalchemy import Connection, select
 
-from ..config import Settings, is_cloud_database
+from ..config import Settings, is_cloud_database, require_settings, runtime_from_env
 from ..db import Store, events, migrations, retention_policy, uid
 from . import postgres
 from .app import readiness
@@ -31,7 +31,7 @@ class OtherRetention(NotReady):
 def prepare_database(conn: Connection, retention_mode: str) -> dict[str, str | None]:
     """In the transaction of `conn`: bring the database to this version, and record how long its workspaces stay, `ttl` or
     `manual`. The database's version before and after. A recorded policy is never changed. Where it is another one, this fails:
-    a `ttl` API would be refused at every write of a `manual` database (Store.transaction)."""
+    the API of this environment could not write there (Store.transaction)."""
     from alembic import command
     from alembic.runtime.migration import MigrationContext
 
@@ -104,7 +104,7 @@ def check(*, skip_workers: bool) -> int:
     settings = Settings.from_env()
     if settings.runtime != "cloud":
         raise ValueError("cloud_setting_invalid: CYTELLECT_RUNTIME")
-    passed = {"settings": "ok"}  # start.py has checked them.
+    passed = {"settings": "ok"}  # Settings.from_env() refuses the others.
     for name, ask in CHECKS:
         if name == "workers" and skip_workers:
             continue
@@ -119,17 +119,13 @@ def check(*, skip_workers: bool) -> int:
 
 
 def run_migrate() -> int:
-    url, retention_mode = os.environ.get(DIRECT_URL, ""), os.environ.get(RETENTION_MODE, "")
-    # The image of the Web service names the runtime. A developer's own database, and that of the tests, has no encryption.
-    in_service = os.environ.get("CYTELLECT_RUNTIME") == "cloud"
-    for name, value, fits in (
-            (DIRECT_URL, url, not in_service or is_cloud_database(url, os.environ.get("CYTELLECT_ENVIRONMENT", ""))),
-            (RETENTION_MODE, retention_mode, retention_mode in ("ttl", "manual"))):
-        if not value or not fits:
-            print(f"cloud_setting_{'invalid' if value else 'missing'}: {name}", file=sys.stderr)
-            return 1
+    # The same check as that of the API. Outside the Web service this prepares a developer's own database, or that of the tests,
+    # whose connection is not encrypted.
+    in_service = runtime_from_env() == "cloud"
+    require_settings({DIRECT_URL: is_cloud_database if in_service else lambda *_: True,
+                      RETENTION_MODE: lambda value, _: value in ("ttl", "manual")})
     try:
-        print(json.dumps(migrate(url, retention_mode)))
+        print(json.dumps(migrate(os.environ[DIRECT_URL], os.environ[RETENTION_MODE])))
         return 0
     except Exception as error:
         print(f"cloud_migrate_failed: {described(error)}", file=sys.stderr)

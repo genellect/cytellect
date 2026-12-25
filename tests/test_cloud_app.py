@@ -4,18 +4,22 @@ it. No database server is needed; test_postgres.py starts the same API on Postgr
 
 import ast
 import asyncio
+import contextlib
 import json
 import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import Future
 from pathlib import Path
 
 import httpx
+import postgres_store
 import pytest
 from cytellect_api import cli, config
 from cytellect_api.app import create_app
@@ -26,7 +30,8 @@ from cytellect_api.db import Store, digest, schema_head, sessions
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://app.example"
@@ -39,29 +44,58 @@ NUMBER = "10000000-0000-4000-8000-000000000001"
 
 
 def configured(environment, folder):
-    """All that the Web service needs, by the names of the environment variables."""
+    """All that the Web service needs, by the names of the environment variables. The second address is for a migration alone."""
+    address = VERIFIED if environment == "production" else ADDRESS + "?sslmode=require"
     return {"CYTELLECT_RUNTIME": "cloud", "CYTELLECT_ENVIRONMENT": environment, "CYTELLECT_APP_ORIGIN": ORIGIN,
-            "CYTELLECT_DATABASE_URL": VERIFIED if environment == "production" else ADDRESS + "?sslmode=require",
+            "CYTELLECT_DATABASE_URL": address, "CYTELLECT_DATABASE_DIRECT_URL": address + "&application_name=direct",
             "CYTELLECT_DATA_DIR": str(folder / "data"), "CYTELLECT_WORKSPACE_RETENTION_MODE": RETENTION[environment],
             "CYTELLECT_CODE_REVISION": COMMIT, **({"CYTELLECT_RETENTION_SECONDS": "2592000"} if environment == "staging" else {})}
 
 
+def without_ours():
+    """The environment variables of this computer but ours, which a developer has set (CONTRIBUTING.md)."""
+    return {name: value for name, value in os.environ.items() if not name.startswith("CYTELLECT_")}
+
+
+COMMANDS = {"serve": ["serve", "--host", "0.0.0.0", "--port", "8080"], "migrate": ["cloud", "migrate"]}
+
+
 @pytest.fixture
-def serve(monkeypatch, capsys):
-    """Runs `cytellect serve` with these environment variables of ours and no others: its exit code, what it wrote, and how it
-    started the server."""
-    def run(values):
-        started = []
+def run(monkeypatch, capsys):
+    """Runs one of the COMMANDS with these environment variables of ours and no others: its exit code, what it wrote, and what it
+    then began, a server or a migration."""
+    def run(command, values):
+        began = []
+
+        def migrate(*asked):
+            began.append(asked)
+            return {}
+
         with monkeypatch.context() as patch:
-            for name in [name for name in os.environ if name.startswith("CYTELLECT_")]:
+            for name in os.environ.keys() - without_ours().keys():
                 patch.delenv(name)
             for name, value in values.items():
                 patch.setenv(name, value)
-            patch.setattr("uvicorn.run", lambda application, **options: started.append((application, options)))
-            patch.setattr("sys.argv", ["cytellect", "serve", "--host", "0.0.0.0", "--port", "8080"])
+            patch.setattr("uvicorn.run", lambda application, **options: began.append((application, options)))
+            patch.setattr("cytellect_api.cloud.cli.migrate", migrate)
+            patch.setattr("sys.argv", ["cytellect", *COMMANDS[command]])
             code = cli.main()
-        return code, *capsys.readouterr(), started
+        return code, *capsys.readouterr(), began
     return run
+
+
+def within(seconds, call):
+    """What `call` returns. When it takes longer the test fails, and is not held up."""
+    answer: Future = Future()
+
+    def ask():
+        try:
+            answer.set_result(call())
+        except BaseException as error:
+            answer.set_exception(error)
+
+    threading.Thread(target=ask, daemon=True).start()
+    return answer.result(seconds)
 
 
 def service(folder, **settings):
@@ -89,12 +123,13 @@ def answers(response):
 # The settings
 
 @pytest.mark.parametrize("environment", RETENTION)
-def test_the_service_starts_with_all_its_settings(serve, tmp_path, monkeypatch, environment):
+def test_the_service_starts_with_all_its_settings(run, tmp_path, monkeypatch, environment):
     values = configured(environment, tmp_path)
-    code, shown, reason, started = serve(values)
+    code, shown, reason, started = run("serve", values)
     assert (code, shown, reason) == (None, "", "")
     assert [(application, options["host"], options["port"]) for application, options in started] == [
         ("cytellect_api.app:create_app", "0.0.0.0", 8080)]
+    assert run("migrate", values) == (0, "{}\n", "", [(values["CYTELLECT_DATABASE_DIRECT_URL"], RETENTION[environment])])
     for name, value in values.items():
         monkeypatch.setenv(name, value)
     settings = Settings.from_env()
@@ -104,22 +139,27 @@ def test_the_service_starts_with_all_its_settings(serve, tmp_path, monkeypatch, 
                                          "production": {"retention_mode": "manual", "retention_hours": None}}[environment]
 
 
+@pytest.mark.parametrize("command", COMMANDS)
 @pytest.mark.parametrize(("environment", "name"), [
-    *((environment, name) for environment in RETENTION for name in config.CLOUD_REQUIRED), ("staging", "CYTELLECT_RETENTION_SECONDS")])
-def test_a_missing_setting_stops_the_start_and_only_its_name_is_shown(serve, tmp_path, environment, name):
+    # Where an environment is named, so is the runtime.
+    *((environment, name) for environment in RETENTION for name in ("CYTELLECT_RUNTIME", *config.CLOUD_REQUIRED)),
+    ("staging", "CYTELLECT_RETENTION_SECONDS")])
+def test_a_missing_setting_stops_the_start_and_only_its_name_is_shown(run, tmp_path, command, environment, name):
     values = configured(environment, tmp_path)
     assert name in values
     for value in (None, ""):
         less = {key: kept for key, kept in values.items() if key != name} | ({} if value is None else {name: value})
-        assert serve(less) == (2, "", f"cloud_setting_missing: {name}\n", [])
+        assert run(command, less) == (2, "", f"cloud_setting_missing: {name}\n", [])
 
 
+@pytest.mark.parametrize("command", COMMANDS)
 @pytest.mark.parametrize(("environment", "name", "value"), [
-    ("production", "CYTELLECT_RUNTIME", "clowd"),
-    ("production", "CYTELLECT_ENVIRONMENT", "live"),
+    *(("production", "CYTELLECT_RUNTIME", value) for value in ("local", "clowd", "Cloud", "cloud ")),
+    *(("production", "CYTELLECT_ENVIRONMENT", value) for value in ("live", "prod", "Production")),
     *(("production", "CYTELLECT_APP_ORIGIN", value) for value in (
         "http://app.example", "https://", "https://app.example/workspace", "https://APP.example", "https://someone@app.example",
-        "https://app.example, https://other.example", "app.example")),
+        "https://app.example, https://other.example", "app.example", "https://.", "https://app..example",
+        *(f"https://app.example:{port}" for port in ("", "443", "0", "08443", "65536", "99999", "port")))),
     *(("staging", "CYTELLECT_DATABASE_URL", value) for value in (
         "db.invalid", "postgresql+psycopg://service:a-password@db.invalid:port/cytellect?sslmode=require",
         "postgresql://service:a-password@db.invalid/cytellect?sslmode=require", "sqlite:///cytellect.sqlite?sslmode=require",
@@ -134,15 +174,24 @@ def test_a_missing_setting_stops_the_start_and_only_its_name_is_shown(serve, tmp
     *(("production", "CYTELLECT_CODE_REVISION", value) for value in ("main", COMMIT[:-1], COMMIT + "0", COMMIT.upper())),
     *(("production", name, value) for name in ("CYTELLECT_DEMO", "CYTELLECT_DESKTOP_OWNER") for value in ("true", "True")),
 ])
-def test_a_setting_of_another_form_stops_the_start_and_its_value_is_not_shown(serve, tmp_path, monkeypatch, environment, name, value):
+def test_a_setting_of_another_form_stops_the_start_and_its_value_is_not_shown(
+        run, tmp_path, monkeypatch, command, environment, name, value):
     values = {**configured(environment, tmp_path), name: value}
-    assert serve(values) == (2, "", f"cloud_setting_invalid: {name}\n", [])
+    assert run(command, values) == (2, "", f"cloud_setting_invalid: {name}\n", [])
     for key, kept in values.items():
         monkeypatch.setenv(key, kept)
     with pytest.raises(ValueError) as raised:
         Settings.from_env()
     # No earlier error, whose text could hold the value, is shown with it.
     assert raised.value.__cause__ is None and (raised.value.__context__ is None or raised.value.__suppress_context__)
+
+
+@pytest.mark.parametrize("sent", ["https://app.example", "https://app.example:8443", "https://a-1.app.example:65535", "https://localhost:80"])
+def test_an_origin_is_that_which_a_browser_sends(run, tmp_path, sent):
+    for given in (sent, sent + "/"):
+        assert run("serve", {**configured("staging", tmp_path), "CYTELLECT_APP_ORIGIN": given})[2] == ""
+    client = TestClient(service(tmp_path, app_origin=sent), base_url=sent)
+    assert answers(client.post("/v1/workspaces", headers={**HEADERS, "origin": sent})) == (401, "session_required")
 
 
 def test_a_setting_that_is_refused_while_the_api_is_built_ends_the_command_the_same_way(tmp_path, monkeypatch, capsys):
@@ -157,11 +206,11 @@ def test_a_setting_that_is_refused_while_the_api_is_built_ends_the_command_the_s
     assert cli.main() == 2 and capsys.readouterr().err.endswith("cloud_setting_invalid: CYTELLECT_APP_ORIGIN\n")
 
 
-def test_other_errors_of_the_command_stay_what_they_are(serve, tmp_path):
+def test_other_errors_of_the_command_stay_what_they_are(run, tmp_path):
     with pytest.raises(ValueError, match="CYTELLECT_DATA_DIR must explicitly name"):
-        serve({"CYTELLECT_DATA_DIR": ""})
+        run("serve", {"CYTELLECT_DATA_DIR": ""})
     with pytest.raises(ValueError, match="workspace_retention_mode_invalid"):
-        serve({"CYTELLECT_DATA_DIR": str(tmp_path), "CYTELLECT_WORKSPACE_RETENTION_MODE": "unlimited"})
+        run("serve", {"CYTELLECT_DATA_DIR": str(tmp_path), "CYTELLECT_WORKSPACE_RETENTION_MODE": "unlimited"})
 
 
 def test_a_pc_starts_as_before_whatever_the_other_settings_say(tmp_path, monkeypatch):
@@ -170,7 +219,9 @@ def test_a_pc_starts_as_before_whatever_the_other_settings_say(tmp_path, monkeyp
     assert (Settings.from_env().runtime, Settings.from_env().code_revision) == ("local", "")
     for name, value in configured("production", tmp_path).items():
         monkeypatch.setenv(name, value)
+    # The two that say what runs, and where, are of the Web service alone.
     monkeypatch.setenv("CYTELLECT_RUNTIME", "")
+    monkeypatch.setenv("CYTELLECT_ENVIRONMENT", "")
     # A laboratory's own server still deletes what nobody uses.
     with pytest.raises(ValueError, match="workspace_retention_manual_requires_loopback"):
         Settings.from_env()
@@ -182,7 +233,6 @@ def test_a_pc_starts_as_before_whatever_the_other_settings_say(tmp_path, monkeyp
 # images, refuse with the same words and calculate alike; an answer that asked for the environment could differ.
 READS_THE_ENVIRONMENT = {
     "services/api/src/cytellect_api/config.py": "checks the settings that the service needs",
-    "services/api/src/cytellect_api/cloud/cli.py": "checks the address of the database that a migration prepares",
 }
 
 
@@ -259,10 +309,10 @@ def asked(app):
 def test_ready_answers_from_the_database_as_it_is_now(tmp_path):
     """Asked again each time: when the database has been prepared, the same process is ready."""
     app = service(tmp_path)
-    store, newest = app.state.store, schema_head()
+    engine, newest = app.state.store.engine, schema_head()
 
     def change(statement):
-        with store.transaction() as conn:
+        with engine.begin() as conn:
             conn.exec_driver_sql(statement)
 
     ready = {"status": "ready", "version": COMMIT, "schema": newest}
@@ -303,13 +353,143 @@ def test_a_database_that_cannot_be_asked_is_unreachable(tmp_path, monkeypatch, e
     assert answers(asked(app)) == (503, "database_unreachable")
 
 
-def test_the_service_starts_as_a_process_while_its_database_is_stopped(tmp_path):
+def test_ready_answers_in_time_when_the_database_does_not(tmp_path, monkeypatch):
+    """Before those who ask give up: the monitors wait for 10 seconds (docs/drafts/cloud-migration/runbooks.md, §2)."""
+    assert 0 < cloud_app.ANSWER_SECONDS < cloud_app.READY_SECONDS <= 5
+    monkeypatch.setattr(cloud_app, "READY_SECONDS", 0.3)
+    app, answer = service(tmp_path), threading.Event()
+    connection = app.state.store._connection
+
+    def silent():
+        assert answer.wait(60)
+        return connection()
+
+    monkeypatch.setattr(app.state.store, "_connection", silent)
+    with TestClient(app, base_url=ORIGIN) as client:  # One server for all the requests.
+        try:
+            for _ in range(3):
+                assert answers(within(20, lambda: client.get("/v1/ready"))) == (503, "database_unreachable")
+            assert client.get("/v1/health").status_code == 200
+        finally:
+            answer.set()
+        monkeypatch.setattr(cloud_app, "READY_SECONDS", 20)
+        assert client.get("/v1/ready").status_code == 200
+
+
+class Line:
+    """A way to the database of the tests. When it falls silent, its connections stay open and carry nothing more."""
+
+    def __init__(self):
+        self.target = make_url(postgres_store.URL)
+        self.sockets, self.silences, self.new_ones_are_silent = [], [], False
+        self.entry = socket.create_server(("127.0.0.1", 0))
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def address(self, folder):
+        url = make_url(postgres_store.address(folder)).set(host="127.0.0.1", port=self.entry.getsockname()[1])
+        return url.render_as_string(hide_password=False)
+
+    def fall_silent(self):
+        for silence in self.silences:
+            silence.set()
+
+    def _accept(self):
+        while True:
+            try:
+                near, _ = self.entry.accept()
+            except OSError:
+                return
+            far, silence = socket.create_connection((self.target.host, self.target.port or 5432)), threading.Event()
+            if self.new_ones_are_silent:
+                silence.set()
+            self.sockets += near, far
+            self.silences.append(silence)
+            for source, sink in ((near, far), (far, near)):
+                threading.Thread(target=self._carry, args=(source, sink, silence), daemon=True).start()
+
+    def _carry(self, source, sink, silence):
+        try:
+            while (data := source.recv(65536)) and not silence.is_set():
+                sink.sendall(data)
+        except OSError:
+            pass
+        if not silence.is_set():
+            sink.close()
+
+    def close(self):
+        """Whoever still waits hears of it."""
+        for one in (self.entry, *self.sockets):
+            with contextlib.suppress(OSError):
+                one.shutdown(socket.SHUT_RDWR)
+            one.close()
+
+
+@pytest.fixture
+def line():
+    if not make_url(postgres_store.URL).host:
+        pytest.skip("the database of the tests is reached by a file")
+    line = Line()
+    yield line
+    line.close()
+
+
+@postgres_store.on_postgres
+def test_a_connection_that_fell_silent_is_given_up(tmp_path, monkeypatch, line):
+    """As after a failure of the machine that the database ran on: nothing tells the API that its connections lead nowhere."""
+    monkeypatch.setattr(cloud_app, "ANSWER_SECONDS", 1.5)
+    monkeypatch.setattr(cloud_app, "READY_SECONDS", 15)
+    Store(tmp_path, workspace_retention_mode="manual")
+    app = service(tmp_path, database_url=line.address(tmp_path))
+    pool = app.state.store.engine.pool
+    with TestClient(app, base_url=ORIGIN) as client:
+        try:
+            assert client.get("/v1/ready").status_code == 200 and pool.checkedin() == 1
+            line.fall_silent()
+            # The database has another machine: a new connection reaches it, in the same request.
+            assert within(20, lambda: client.get("/v1/ready")).status_code == 200
+            line.new_ones_are_silent = True
+            line.fall_silent()
+            with monkeypatch.context() as patch:
+                patch.setattr(cloud_app, "READY_SECONDS", 2)
+                assert answers(within(20, lambda: client.get("/v1/ready"))) == (503, "database_unreachable")
+            line.new_ones_are_silent = False
+            assert within(20, lambda: client.get("/v1/ready")).status_code == 200
+        finally:
+            line.close()  # The connection that is still being opened ends, and does not wait for its 10 seconds.
+    assert pool.checkedout() == 0
+    app.state.store.engine.dispose()
+
+
+@postgres_store.on_postgres
+@pytest.mark.parametrize(("prepare", "options"), [
+    pytest.param("SELECT 1", "-csearch_path={0} -cdefault_transaction_read_only=on", id="set-to-read-only"),
+    pytest.param("SELECT 1", "-csearch_path={0} -crole=pg_read_all_data", id="a-role-that-only-reads"),
+    # Of two functions with this name, the first is asked.
+    pytest.param("CREATE FUNCTION {0}.pg_is_in_recovery() RETURNS boolean LANGUAGE sql AS 'SELECT true'",
+                 "-csearch_path={0},pg_catalog", id="a-replica"),
+])
+def test_a_database_that_takes_no_write_is_not_ready(tmp_path, request, prepare, options):
+    store, schema = Store(tmp_path, workspace_retention_mode="manual"), postgres_store.schema_of(tmp_path)
+    with store.engine.begin() as conn:
+        conn.exec_driver_sql(prepare.format(schema))
+    url = make_url(postgres_store.address(tmp_path)).update_query_dict({"options": options.format(schema)})
+    app = service(tmp_path, database_url=url.render_as_string(hide_password=False))
+    assert answers(asked(app)) == (503, "database_read_only")
+    if "replica" not in request.node.name:  # That one is only played.
+        with pytest.raises(DBAPIError), app.state.store.transaction() as conn:
+            conn.execute(sessions.insert().values(digest="d", owner="o", expires=1.0, revoked=False))
+    assert app.state.store.rows(sessions) == []
+    app.state.store.engine.dispose()
+
+
+def test_the_service_starts_as_a_process_while_its_database_is_stopped(tmp_path, monkeypatch):
     """Port 9 of this computer answers nobody."""
     pytest.importorskip("psycopg")
+    monkeypatch.setenv("CYTELLECT_FIJI_EXECUTABLE", "a developer's own")
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
-    environment = {**os.environ, **configured("staging", tmp_path),
+    environment = {**without_ours(), **configured("staging", tmp_path),
                    "CYTELLECT_DATABASE_URL": "postgresql+psycopg://service:a-password@127.0.0.1:9/none?sslmode=require"}
     process = subprocess.Popen([sys.executable, "-m", "cytellect_api.cli", "serve", "--port", str(port)], env=environment,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
@@ -369,29 +549,33 @@ def test_an_empty_database_is_prepared_for_an_environment(tmp_path, environment,
     assert writes(app) and asked(app).json() == {"status": "ready", "version": COMMIT, "schema": schema_head()}
 
 
-@pytest.mark.parametrize(("environment", "address", "mode", "reason"), [
-    (None, None, "manual", "cloud_setting_missing: CYTELLECT_DATABASE_DIRECT_URL"),
-    (None, ADDRESS, None, "cloud_setting_missing: CYTELLECT_WORKSPACE_RETENTION_MODE"),
-    (None, ADDRESS, "forever", "cloud_setting_invalid: CYTELLECT_WORKSPACE_RETENTION_MODE"),
-    ("staging", ADDRESS, "ttl", "cloud_setting_invalid: CYTELLECT_DATABASE_DIRECT_URL"),
-    ("production", ADDRESS + "?sslmode=require", "manual", "cloud_setting_invalid: CYTELLECT_DATABASE_DIRECT_URL"),
-    # These go on to the database: a developer's own, and those of the two environments.
-    (None, ADDRESS, "manual", "cloud_migrate_failed: ConnectionError"),
-    ("staging", ADDRESS + "?sslmode=require", "ttl", "cloud_migrate_failed: ConnectionError"),
-    ("production", VERIFIED, "manual", "cloud_migrate_failed: ConnectionError"),
+@pytest.mark.parametrize(("environment", "name", "value", "reason"), [
+    ("staging", "CYTELLECT_DATABASE_DIRECT_URL", "", "missing"),
+    ("staging", "CYTELLECT_DATABASE_DIRECT_URL", ADDRESS, "invalid"),
+    ("production", "CYTELLECT_DATABASE_DIRECT_URL", ADDRESS + "?sslmode=require", "invalid"),
+    # A developer's own database: its connection is not encrypted, and it can stand for either environment.
+    (None, "CYTELLECT_DATABASE_DIRECT_URL", "", "missing"),
+    (None, "CYTELLECT_WORKSPACE_RETENTION_MODE", "", "missing"),
+    (None, "CYTELLECT_WORKSPACE_RETENTION_MODE", "forever", "invalid"),
+    (None, "CYTELLECT_RUNTIME", "Cloud", "invalid"),
 ])
-def test_a_migration_asks_the_database_only_with_the_right_settings(
-        tmp_path, monkeypatch, capsys, environment, address, mode, reason):
+def test_a_migration_has_an_address_of_its_own(run, tmp_path, environment, name, value, reason):
+    for mode in [RETENTION[environment]] if environment else ["ttl", "manual"]:
+        values = configured(environment, tmp_path) if environment else {
+            "CYTELLECT_DATABASE_DIRECT_URL": ADDRESS, "CYTELLECT_WORKSPACE_RETENTION_MODE": mode}
+        assert run("migrate", values) == (0, "{}\n", "", [(values["CYTELLECT_DATABASE_DIRECT_URL"], mode)])
+        assert run("migrate", {**values, name: value}) == (2, "", f"cloud_setting_{reason}: {name}\n", [])
+
+
+def test_a_migration_that_fails_shows_no_address(monkeypatch, capsys):
     def refuse(url):
         raise ConnectionError(url)
 
-    for name, value in {**(configured(environment, tmp_path) if environment else {}),
-                        "CYTELLECT_DATABASE_DIRECT_URL": address, "CYTELLECT_WORKSPACE_RETENTION_MODE": mode}.items():
-        if value:
-            monkeypatch.setenv(name, value)
+    monkeypatch.setenv("CYTELLECT_DATABASE_DIRECT_URL", ADDRESS)
+    monkeypatch.setenv("CYTELLECT_WORKSPACE_RETENTION_MODE", "manual")
     monkeypatch.setattr("sys.argv", ["cytellect", "cloud", "migrate"])
     monkeypatch.setattr("cytellect_api.cloud.postgres.connect", refuse)
-    assert (cli.main(), *capsys.readouterr()) == (1, "", reason + "\n")
+    assert (cli.main(), *capsys.readouterr()) == (1, "", "cloud_migrate_failed: ConnectionError\n")
 
 
 # The number and the version of every answer

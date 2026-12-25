@@ -1,6 +1,7 @@
 """Metadata-only retention checks: no images, pixel arrays, engines or workers run."""
 import time
 
+import postgres_store
 import pytest
 from cytellect_api.app import create_app
 from cytellect_api.config import Settings
@@ -8,6 +9,7 @@ from cytellect_api.db import Store, digest, jobs, recorded_retention_mode, sessi
 from cytellect_api.local import local_retention_mode
 from cytellect_worker.child import lease_is_live
 from cytellect_worker.main import cleanup
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 
@@ -68,11 +70,13 @@ def test_manual_policy_survives_restart_and_rejects_ttl(tmp_path):
     # A deadline that already passed under TTL is not revived by the new policy.
     assert not manual.workspace_is_live(manual.one(workspaces, id=expired))
     assert manual.workspace_is_live(manual.one(workspaces, id=current))
-    with pytest.raises(ValueError, match="manual_to_ttl_forbidden"):
+    # With PostgreSQL it is the answer to a request (test_postgres.py).
+    refused = (HTTPException, "service_read_only") if postgres_store.URL else (ValueError, "manual_to_ttl_forbidden")
+    with pytest.raises(refused[0], match=refused[1]):
         Store(tmp_path)
-    with pytest.raises(ValueError, match="manual_to_ttl_forbidden"):
+    with pytest.raises(refused[0], match=refused[1]):
         cleanup(legacy)
-    with pytest.raises(ValueError, match="manual_to_ttl_forbidden"):
+    with pytest.raises(refused[0], match=refused[1]):
         legacy.claim()
     assert cleanup(manual)["workspaces_removed"] == 1
     assert Store(tmp_path, workspace_retention_mode="manual").workspace_is_live(
