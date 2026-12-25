@@ -4,6 +4,7 @@
  "script": "scripts/validate_nuclear_size_public.py",
  "seed": 20261225,
  "originals": "Downloaded outside the checkout; never committed.",
+ "hashes": "sha256 is that of a whole file; pixels_sha256 that of the pixels read of a file on a server: the planes, members or window named with it, one after another.",
  "split_rule": "By source: laboratory, instrument and specimen. No source serves both roles.",
  "model_overlap": "StarDist's Versatile (fluorescent nuclei) model was trained on images of the 2018 Data Science Bowl, which overlap BBBC039. No independent performance is claimed on BBBC039 and BBBC006.",
  "sources": {
@@ -64,23 +65,63 @@
     },
     {
      "name": "BBBC006_v1_images_z_00.zip",
-     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_00.zip"
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_00.zip",
+     "bytes": 836753429,
+     "members": [
+      "BBBC006_v1_images_z_00/mcf-z-stacks-03212011_e05_s2_w1eddc8b10-ad7c-4f51-a4bb-ede9386a8e45.tif",
+      "BBBC006_v1_images_z_00/mcf-z-stacks-03212011_e08_s2_w1909b2e02-b130-4023-8b83-4cd019807bdd.tif",
+      "BBBC006_v1_images_z_00/mcf-z-stacks-03212011_m24_s1_w1fc1c8684-5597-4f70-b26e-570973df29e7.tif",
+      "BBBC006_v1_images_z_00/mcf-z-stacks-03212011_p01_s2_w178ec551f-9e8b-4e89-af0f-d8558615db5a.tif"
+     ],
+     "pixels_sha256": "5452ab37ba93db64ad2132d67824a38c9bfe35a4eeba1c420b54532beebb7f06"
     },
     {
      "name": "BBBC006_v1_images_z_08.zip",
-     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_08.zip"
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_08.zip",
+     "bytes": 848535044,
+     "members": [
+      "BBBC006_v1_images_z_08/mcf-z-stacks-03212011_e05_s2_w171f9d850-f972-42c7-8b2a-64a159e68f6d.tif",
+      "BBBC006_v1_images_z_08/mcf-z-stacks-03212011_e08_s2_w17359dca3-1144-41b5-a518-80575091046b.tif",
+      "BBBC006_v1_images_z_08/mcf-z-stacks-03212011_m24_s1_w18166b234-e532-4869-add7-02d40c1226bc.tif",
+      "BBBC006_v1_images_z_08/mcf-z-stacks-03212011_p01_s2_w13e1ff8ea-a479-4207-9940-d24c8c9bb0f7.tif"
+     ],
+     "pixels_sha256": "5ecd7b2a724ec06f14aadac7a0a5b28a3dc999bb7b205c9065d7961023d4ba18"
     },
     {
      "name": "BBBC006_v1_images_z_16.zip",
-     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_16.zip"
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_16.zip",
+     "bytes": 838730060,
+     "members": [
+      "BBBC006_v1_images_z_16/mcf-z-stacks-03212011_e05_s2_w106ee6ce6-3152-496b-9ede-90a5040d316b.tif",
+      "BBBC006_v1_images_z_16/mcf-z-stacks-03212011_e08_s2_w1b58b2c06-396f-4fd1-bbbd-13db06b60832.tif",
+      "BBBC006_v1_images_z_16/mcf-z-stacks-03212011_m24_s1_w1a8671354-da84-48d6-8e8b-5dd8f3959852.tif",
+      "BBBC006_v1_images_z_16/mcf-z-stacks-03212011_p01_s2_w1be362db7-910b-4de8-b300-87a4198716c2.tif"
+     ],
+     "pixels_sha256": "4c1a5fb789557e0376911433b662259d8fc83b1a4937011fcee00b45a3873bf5"
     },
     {
      "name": "BBBC006_v1_images_z_24.zip",
-     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_24.zip"
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_24.zip",
+     "bytes": 833064158,
+     "members": [
+      "BBBC006_v1_images_z_24/mcf-z-stacks-03212011_e05_s2_w1e1bf4466-9fbf-471f-a518-72007df05f44.tif",
+      "BBBC006_v1_images_z_24/mcf-z-stacks-03212011_e08_s2_w1f5283ff6-9a5d-48c3-b2d9-e32a71900a61.tif",
+      "BBBC006_v1_images_z_24/mcf-z-stacks-03212011_m24_s1_w16ca5f1bd-c69d-4ee0-8c11-6d1279196836.tif",
+      "BBBC006_v1_images_z_24/mcf-z-stacks-03212011_p01_s2_w127afca2d-6d4a-417e-baeb-908a44449036.tif"
+     ],
+     "pixels_sha256": "13d257844cf988fe2c3b4b927dcd9a76cdbfab2f836c384afd58fb3a407b5196"
     },
     {
      "name": "BBBC006_v1_images_z_33.zip",
-     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_33.zip"
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_33.zip",
+     "bytes": 844352967,
+     "members": [
+      "BBBC006_v1_images_z_33/mcf-z-stacks-03212011_e05_s2_w10895a752-2050-4269-b04c-bbf47ece86ae.tif",
+      "BBBC006_v1_images_z_33/mcf-z-stacks-03212011_e08_s2_w19adba9ef-f8d1-4fda-ba51-f58758028e4c.tif",
+      "BBBC006_v1_images_z_33/mcf-z-stacks-03212011_m24_s1_w18481a4eb-6d78-4c7c-bf8d-d33aa50dcac7.tif",
+      "BBBC006_v1_images_z_33/mcf-z-stacks-03212011_p01_s2_w18e51cf34-aaeb-4667-9ac7-d4fc4543641f.tif"
+     ],
+     "pixels_sha256": "e2250fd63e336e1420f498f5c2821b7e9ca9cf665d4edef052e751305b927a1e"
     }
    ]
   },
@@ -199,20 +240,24 @@
     {
      "name": "E875_Zone_3.tif",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0062-blin-nuclearsegmentation/20190605-ftp/E875_Zone_3.tif",
+     "bytes": 63630476,
      "planes": [
       60,
       122,
       123
-     ]
+     ],
+     "pixels_sha256": "f844a1ad5fdbfa8e7fa6efb7ba679f4e4655c07ae11e41aebb3166b182a576f5"
     },
     {
      "name": "B4_C1.tif",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0062-blin-nuclearsegmentation/20190429-ftp/Blastocysts/B4_C1.tif",
+     "bytes": 51603688,
      "planes": [
       150,
       257,
       258
-     ]
+     ],
+     "pixels_sha256": "42b2dcd0d56768d494f5b30840ecab44a3c166d61bda1cb22931c42d3049abdd"
     }
    ]
   },
@@ -229,26 +274,32 @@
     {
      "name": "MMStack_Pos7.ome.tif",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0138-lohoff-seqfish/20210917-Globus/test_submission/HybCycle_0/MMStack_Pos7.ome.tif",
+     "bytes": 201575563,
      "planes": [
       3,
       9,
       15,
       21
-     ]
+     ],
+     "pixels_sha256": "a1f6a01fd871b3fcc0234fe7de62daca40f1c537c8b7aa429e9024bb1272f703"
     },
     {
      "name": "MMStack_Pos25.ome.tif",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0138-lohoff-seqfish/20210917-Globus/test_submission/HybCycle_0/MMStack_Pos25.ome.tif",
+     "bytes": 201575647,
      "planes": [
       21
-     ]
+     ],
+     "pixels_sha256": "fe1289f95504173ceba340590206ca8911633acf7443552f0c132ff8bb41852b"
     },
     {
      "name": "MMStack_Pos43.ome.tif",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0138-lohoff-seqfish/20210917-Globus/test_submission/HybCycle_0/MMStack_Pos43.ome.tif",
+     "bytes": 201575647,
      "planes": [
       21
-     ]
+     ],
+     "pixels_sha256": "c9aa08c02955c947323203cdedee621e4e4789a617898422ac61fde275e6fc8c"
     }
    ]
   },
@@ -295,11 +346,13 @@
     {
      "name": "Image5D_bf3345_SPOT17.tif",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0113-bottes-opcclones/20210607-ftp/bf3345/Image5D_bf3345_SPOT17.tif",
+     "bytes": 28318457,
      "planes": [
       24,
       25,
       26
-     ]
+     ],
+     "pixels_sha256": "ce924768c4ea032daf23a8ba1aa5111861c965fbf994eb705c4d333daf0a1a14"
     }
    ]
   },
@@ -762,6 +815,7 @@
     {
      "name": "cardioblast_nuclei_20200121_e3.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20200121_e3/cardioblast_nuclei_20200121_e3.tif",
+     "bytes": 183544976,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20200121_e3/cardioblast_nuclei_20200121_e3_mask.tif",
      "page": 175,
      "pixels_sha256": "514150ced8ae1fe0f2a99e668a4c3f2215033362c0b2bb65c1e25d30fc10f6df"
@@ -769,6 +823,7 @@
     {
      "name": "cardioblast_nuclei_20200127_e1.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200127_e1/cardioblast_nuclei_20200127_e1.tif",
+     "bytes": 210290090,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200127_e1/cardioblast_nuclei_20200127_e1_mask.tif",
      "page": 200,
      "pixels_sha256": "b24ef0bffa3367e4a29b8d7c90876d031a7e2bedd4e77b1e9c1d105f9e6a3c46"
@@ -776,6 +831,7 @@
     {
      "name": "cardioblast_nuclei_20200131_e1.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200131_e1/cardioblast_nuclei_20200131_e1.tif",
+     "bytes": 125859436,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200131_e1/cardioblast_nuclei_20200131_e1_mask.tif",
      "page": 120,
      "pixels_sha256": "bab6a641be3dead2efb54770da660a3ab98711bac9e62a5d62cddd7108a53036"
@@ -783,6 +839,7 @@
     {
      "name": "cardioblast_nuclei_20200206_e1.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200206_e1/cardioblast_nuclei_20200206_e1.tif",
+     "bytes": 209765676,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200206_e1/cardioblast_nuclei_20200206_e1_mask.tif",
      "page": 200,
      "pixels_sha256": "4357325fe4d44c2348697b0826f9a38658516c80fe930d25865cd895c0fbff0d"
@@ -790,6 +847,7 @@
     {
      "name": "cardioblast_nuclei_20200206_e3.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200206_e3/cardioblast_nuclei_20200206_e3.tif",
+     "bytes": 199277396,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200206_e3/cardioblast_nuclei_20200206_e3_mask.tif",
      "page": 190,
      "pixels_sha256": "5ea6c82442b37eb5093300ac7b12863745e5ed3763e6761d0e6074fccfbe4d24"
@@ -797,6 +855,7 @@
     {
      "name": "cardioblast_nuclei_20200219_e1.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20200219_e1/cardioblast_nuclei_20200219_e1.tif",
+     "bytes": 126391868,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20200219_e1/cardioblast_nuclei_20200219_e1_mask.tif",
      "page": 120,
      "pixels_sha256": "c482c6b89f9d91cd4d985f56577be2de024b33b15ae8fcd0ca1311ea83ecd759"
@@ -804,6 +863,7 @@
     {
      "name": "cardioblast_nuclei_20220811_e1.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220811_e1/cardioblast_nuclei_20220811_e1.tif",
+     "bytes": 63454168,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220811_e1/cardioblast_nuclei_20220811_e1_mask.tif",
      "page": 60,
      "pixels_sha256": "15e8786c4ba385c9ec9aee80042ec1b7f0df82c287565de8202095e9726208a2"
@@ -811,6 +871,7 @@
     {
      "name": "cardioblast_nuclei_20220811_e2.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220811_e2/cardioblast_nuclei_20220811_e2.tif",
+     "bytes": 67649496,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220811_e2/cardioblast_nuclei_20220811_e2_mask.tif",
      "page": 64,
      "pixels_sha256": "89ed7098d21e9657d1e637fdc490bca9af6aa91841611d49b1ab4bf7de90ae1a"
@@ -818,6 +879,7 @@
     {
      "name": "cardioblast_nuclei_20220812_e1.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220812_e1/cardioblast_nuclei_20220812_e1.tif",
+     "bytes": 77088984,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220812_e1/cardioblast_nuclei_20220812_e1_mask.tif",
      "page": 60,
      "pixels_sha256": "fdb5e2be165f34d30d7e99bdaa7c8d6a0c161d671eb7dc75665e5dbc31324c04"
@@ -825,6 +887,7 @@
     {
      "name": "cardioblast_nuclei_20220825_e1.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220825_e1/cardioblast_nuclei_20220825_e1.tif",
+     "bytes": 84430808,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220825_e1/cardioblast_nuclei_20220825_e1_mask.tif",
      "page": 80,
      "pixels_sha256": "e48a4202bc361cca34935e77945006a4778278ce5ed1dabad582c01608798c1d"
@@ -832,6 +895,7 @@
     {
      "name": "cardioblast_nuclei_20220826_e2.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220826_e2/cardioblast_nuclei_20220826_e2.tif",
+     "bytes": 63454168,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220826_e2/cardioblast_nuclei_20220826_e2_mask.tif",
      "page": 60,
      "pixels_sha256": "a0105395367106624076709317261df81565b91dd4e9f28babf6df964952d8f6"
@@ -839,6 +903,7 @@
     {
      "name": "cardioblast_nuclei_20220828_e1.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e1/cardioblast_nuclei_20220828_e1.tif",
+     "bytes": 63454168,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e1/cardioblast_nuclei_20220828_e1_mask.tif",
      "page": 60,
      "pixels_sha256": "77a5aa6569ba4bbed5691a173a30f9618983d047450f37ded149026d7c514fc8"
@@ -846,6 +911,7 @@
     {
      "name": "cardioblast_nuclei_20220828_e2.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e2/cardioblast_nuclei_20220828_e2.tif",
+     "bytes": 63454168,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e2/cardioblast_nuclei_20220828_e2_mask.tif",
      "page": 60,
      "pixels_sha256": "82e1ee3a7116a83ae7124d7dee05cd1467ac96866f79f6ca1bb74cc50b672682"
@@ -853,6 +919,7 @@
     {
      "name": "cardioblast_nuclei_20220828_e3.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220828_e3/cardioblast_nuclei_20220828_e3.tif",
+     "bytes": 63454168,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220828_e3/cardioblast_nuclei_20220828_e3_mask.tif",
      "page": 60,
      "pixels_sha256": "da0e083a5e5d99235419c0c2a9861762d9bc2f99db33c29c98b9f92b70517763"
@@ -860,6 +927,7 @@
     {
      "name": "cardioblast_nuclei_20220828_e4.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e4/cardioblast_nuclei_20220828_e4.tif",
+     "bytes": 63454168,
      "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e4/cardioblast_nuclei_20220828_e4_mask.tif",
      "page": 60,
      "pixels_sha256": "0ba8a8e531937b3b8caa9315670f80fee0dfd79c19bba94ca329df24082ddf4c"
@@ -880,26 +948,31 @@
     {
      "name": "200v801_A02_s2200_w1.TIF",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-02-17_MN0-1_200-800/tiffs/200v801_A02_s2200_w1.TIF",
+     "bytes": 1342612,
      "pixels_sha256": "3f97b3c8965c7199b5c2cd90e262cadd779e7e15b096649edf5350b88add56f1"
     },
     {
      "name": "MN_200ms_A01_s5_w1.TIF",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-03-18_MN0-1_200-800/tiffs/MN_200ms_A01_s5_w1.TIF",
+     "bytes": 1342370,
      "pixels_sha256": "015a6f94ed333a7231f73081de2668fa3c5a9a4a7f13a76f05fa76cc8ba2a0a3"
     },
     {
      "name": "800-200_A01_s16_w1.TIF",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-04-14_MN0-1_800-200/tiffs/800-200_A01_s16_w1.TIF",
+     "bytes": 1342392,
      "pixels_sha256": "b9bd4cb39a0ceeec9a141a3d27cd4705f2f5378ae7c2d8f635d424ce9539123c"
     },
     {
      "name": "post_s2121_w1.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-07-01_Neg_BAY/tiffs/post_s2121_w1.tif",
+     "bytes": 1354489,
      "pixels_sha256": "98025e265aa1716691eac3f546116eb81fc43798ddd85e295ac5d5c872b963d5"
     },
     {
      "name": "post_s2125_w1.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-07-01_Neg_BAY/tiffs/post_s2125_w1.tif",
+     "bytes": 1354491,
      "pixels_sha256": "ddf61db0110ee48ff5fc736b647d44ba2fb9be5b1f98f1454a6b65a1582d3b15"
     }
    ]
@@ -918,21 +991,25 @@
     {
      "name": "r05c10f07p02-ch1sk1fk1fl1.tiff",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r05c10f07p02-ch1sk1fk1fl1.tiff",
+     "bytes": 10428781,
      "pixels_sha256": "14b5800275cf4b32b3aa1f0c42af49469721a0cc56d8466fa06f089df9b2d8a1"
     },
     {
      "name": "r05c16f01p02-ch1sk1fk1fl1.tiff",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r05c16f01p02-ch1sk1fk1fl1.tiff",
+     "bytes": 8335884,
      "pixels_sha256": "0adf3c615da00920390023ff24e46704338ad2492e442b543a565ef6edf468f5"
     },
     {
      "name": "r11c07f08p02-ch1sk1fk1fl1.tiff",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r11c07f08p02-ch1sk1fk1fl1.tiff",
+     "bytes": 12008332,
      "pixels_sha256": "da4e65118301f4c533d008d32cd7801aac0da2be6160fbcf7265550f7e7d3818"
     },
     {
      "name": "r13c13f08p02-ch1sk1fk1fl1.tiff",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r13c13f08p02-ch1sk1fk1fl1.tiff",
+     "bytes": 8039138,
      "pixels_sha256": "5c69cadced3a6c50ef30fc283a3d51309346c5f8dd6f7c5a632a234b38f45c15"
     }
    ]
@@ -952,18 +1029,21 @@
     {
      "name": "dapi_005.tif",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211026-ftp/Dataset6_iFISH%20chr2%20spotting%20Replicate%201/dapi_005.tif",
+     "bytes": 169879526,
      "page": 40,
      "pixels_sha256": "ff7fd572a94763a99438a6ecb4d1306368c2a21d91711797f24b64194c137313"
     },
     {
      "name": "dapi_007.tif",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211028-ftp/uncorrected_images/Dataset3/dapi_007.tif",
+     "bytes": 106961186,
      "page": 25,
      "pixels_sha256": "ef670eed8c4092ee24ba93324d4d05a92f18d7890b679a10f7c66579eebf1dd7"
     },
     {
      "name": "dapi_003.tif",
      "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211028-ftp/uncorrected_images/Dataset4/dapi_003.tif",
+     "bytes": 106961186,
      "page": 25,
      "pixels_sha256": "77a9fde4a2e6796529f6c923ab4d8d3ea857d77bb485ccfeff40bf9444f89075"
     }
@@ -984,18 +1064,21 @@
     {
      "name": "tile_x2_y15.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_x2_y15.tif",
+     "bytes": 943793286,
      "page": 225,
      "pixels_sha256": "35ee243b02880e30dcbf1456d094e05917b2ada62eda5052044749e6adb786a5"
     },
     {
      "name": "tile_x3_y20.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_x3_y20.tif",
+     "bytes": 943793286,
      "page": 225,
      "pixels_sha256": "56fd181d8dce4619a1c3f61dd97f04daf041e43966a6682e1c47d8a68c54ab50"
     },
     {
      "name": "tile_x5_y4.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_x5_y4.tif",
+     "bytes": 943793286,
      "page": 225,
      "pixels_sha256": "f4b2774d04de90ba4bbd7570c677ed394692776af2aaf567eb1f0ba4a2856358"
     }
@@ -1016,18 +1099,21 @@
     {
      "name": "tile_28.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_28.tif",
+     "bytes": 1177840344,
      "page": 105,
      "pixels_sha256": "1fd2694564049f1d9b40feac0ab0773f3dad6f1b4aaa6766d87d5425a5cf4a4b"
     },
     {
      "name": "tile_35.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_35.tif",
+     "bytes": 1177840344,
      "page": 105,
      "pixels_sha256": "9085182794d5c03a4ae88a2bb16c99117522e653ce24bf1b04bebfe6c53f2dfe"
     },
     {
      "name": "tile_41.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_41.tif",
+     "bytes": 1177840344,
      "page": 105,
      "pixels_sha256": "fc4d5bdca9b6c7659923ed339327499ce090b0effe9811130f6cf4326d78e7cd"
     }
@@ -1047,18 +1133,21 @@
     {
      "name": "Sham in Leu-rich.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/787/S-BIAD2787/Files/Microscopy%20Images/Figure%205%20microscopy/Figure%205G/TUNEL/Sham%20in%20Leu-rich.tif",
+     "bytes": 6475864,
      "channel": 2,
      "pixels_sha256": "9ecd247fa7a573fc1468978af42afb3f98d2eb768f3f3094eea73ef18a5f3ec8"
     },
     {
      "name": "BDL in sgBcat2.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/787/S-BIAD2787/Files/Microscopy%20Images/Figure%207%20microscopy/Figure%207F/TUNEL/BDL%20in%20sgBcat2.tif",
+     "bytes": 8593009,
      "channel": 2,
      "pixels_sha256": "55506014d3192b904a268a2e8930ac807124a88c4f7675fcc7e3008df30a7233"
     },
     {
      "name": "BDL in siCtrl.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/787/S-BIAD2787/Files/Microscopy%20Images/Figure%207%20microscopy/Figure%207F/TUNEL/BDL%20in%20siCtrl.tif",
+     "bytes": 8593009,
      "channel": 2,
      "pixels_sha256": "3c1ee428bb749365a8922deaabdcfbbe0674f0f2026efbd4969daf31723b569b"
     }
@@ -1079,6 +1168,7 @@
     {
      "name": "Sample_24L008226_V13F27_405_Scene02.ome.tiff",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/664/S-BIAD3664/Files/Sample_24L008226_V13F27_405_Scene02.ome.tiff",
+     "bytes": 114956362,
      "window": [
       9417,
       8809,
@@ -1090,6 +1180,7 @@
     {
      "name": "Sample_24L008227_V13F27_405_Scene03.ome.tiff",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/664/S-BIAD3664/Files/Sample_24L008227_V13F27_405_Scene03.ome.tiff",
+     "bytes": 101381422,
      "window": [
       9420,
       9350,
@@ -1115,6 +1206,7 @@
     {
      "name": "my_submission_Fig_1F_data_CT26 PPV 01 GLUT1 CD8.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_1F_data_CT26%20PPV%2001%20GLUT1%20CD8.tif",
+     "bytes": 595828345,
      "window": [
       2764,
       5529,
@@ -1125,6 +1217,7 @@
     {
      "name": "my_submission_Fig_1F_data_CT26 Saline 01 GLUT1 CD8.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_1F_data_CT26%20Saline%2001%20GLUT1%20CD8.tif",
+     "bytes": 260682505,
      "window": [
       1843,
       2764,
@@ -1135,6 +1228,7 @@
     {
      "name": "my_submission_Fig_2H_data_CT26 PPV 01 GLUT1 MHC I.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_2H_data_CT26%20PPV%2001%20GLUT1%20MHC%20I.tif",
+     "bytes": 709939165,
      "window": [
       3686,
       3686,
@@ -1159,6 +1253,7 @@
     {
      "name": "Mouse 52970.tif",
      "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/184/S-BIAD1184/Files/Whole_Slide_Images_1/Mouse%2052970.tif",
+     "bytes": 3896706009,
      "window": [
       10560,
       9488,
@@ -1181,6 +1276,7 @@
     {
      "name": "DAPI stained Gonatus onyx retina.tif",
      "url": "https://zenodo.org/api/records/7988827/files/DAPI%20stained%20Gonatus%20onyx%20retina.tif/content",
+     "bytes": 7622840,
      "channel": 2,
      "pixels_sha256": "69722c9228d709f13256eb578a4c57aeffe8245f514421ff09fe0291a44b04c0"
     }
