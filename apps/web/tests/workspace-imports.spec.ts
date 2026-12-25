@@ -35,10 +35,10 @@ test("every chosen file is sent as it is, the images come one by one, and what g
   await files(page).getByRole("button",{name:"この画像も使う",exact:true}).click();
   await expect(cards(page)).toHaveCount(4);await expect(files(page).getByRole("button",{name:"使わない",exact:true})).toBeVisible();
   await files(page).getByRole("button",{name:"パネルを閉じる",exact:true}).click();await expect(files(page)).toHaveCount(0);
-  // The nuclei of all of them are looked for in one run, once they are there. The picture that was taken in later joins them, so
-  // that one press uses the outlines of all.
+  // The nuclei of all of them are looked for in one run, once they are there. Those of the picture that was taken in later are
+  // looked for alone, nothing is done twice, and one press uses the outlines of all.
   await expect(page.getByRole("button",{name:"この輪郭を使う · 4 視野",exact:true})).toBeEnabled();
-  expect(state.detected.map(ids=>[...ids].sort())).toEqual([["field-1","field-2","field-3"],["field-1","field-2","field-3","field-4"]]);
+  expect(state.detected.map(ids=>[...ids].sort())).toEqual([["field-1","field-2","field-3"],["field-4"]]);
   expect(state.warmed).toBe(1);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
@@ -60,37 +60,71 @@ test("files that gave no image are explained at once, and go on with what they l
   expect(state.service.imports()).toHaveLength(1);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
-test("a choice that gave no image at all is taken back in one step, one that gave some is not",async({page,context})=>{
+test("the list is put away in one step: a choice without any image is forgotten, one that gave some stays",async({page,context})=>{
   const note:Found={without:{why:"not_an_image",reason:"画像ではないファイル",next:null,needs:[]}};
   const state=await importWorkspace(page,context,{find:path=>path.endsWith(".txt")?note:path==="broken.czi"?damaged:{}});
   await open(page,"/workspace");
-  await page.getByTestId("file-input").setInputFiles(["a.txt","b.txt"].map(name=>chosenFile(name)));
-  const start=page.getByRole("region",{name:"画像を追加",exact:true}),back=page.getByRole("button",{name:"画像が出なかった取り込みを消す",exact:true});
-  await expect(start.getByRole("listitem").filter({hasText:"a.txt、b.txt"})).toContainText("画像ではないファイル");
-  await back.click();
+  // A document is surely no image: it stays on the computer. A text may belong to an image: the service says what it is.
+  await page.getByTestId("file-input").setInputFiles(["a.txt","b.txt","memo.docx"].map(name=>chosenFile(name)));
+  const start=page.getByRole("region",{name:"画像を追加",exact:true}),away=page.getByRole("button",{name:"この一覧を消す",exact:true});
+  await expect(start.getByRole("listitem").filter({hasText:"a.txt、b.txt"})).toContainText("画像ではなかったもの");
+  await expect(start.getByRole("listitem").filter({hasText:"memo.docx"})).toContainText("画像ではないので送っていない");expect(state.service.sent().sort()).toEqual(["a.txt","b.txt"]);
+  await away.click();
   await expect(start.getByRole("list",{name:"選ぶ画像の見本"})).toBeVisible();expect(state.service.imports()).toEqual([]);
-  // The broken file came with an image: its import stays, and so does the reason.
+  // The broken file came with an image: its import stays, and the reason is read once.
   await page.getByTestId("file-input").setInputFiles(["A01.czi","broken.czi"].map(name=>chosenFile(name)));
   await expect(cards(page)).toHaveCount(1);await page.getByRole("button",{name:"取込 1件",exact:true}).click();
-  await expect(files(page).getByRole("listitem").filter({hasText:"broken.czi"})).toBeVisible();await expect(back).toHaveCount(0);
+  await expect(files(page).getByRole("listitem").filter({hasText:"broken.czi"})).toBeVisible();await away.click();
+  await expect(page.getByRole("button",{name:/^取込/})).toHaveCount(0);expect(state.service.imports()).toHaveLength(1);
+  await page.reload();await expect(cards(page)).toHaveCount(1);await expect(page.getByRole("button",{name:/^取込/})).toHaveCount(0);
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
-test("a disk without room stops the sending, which goes on where it stopped",async({page,context})=>{
-  const state=await importWorkspace(page,context);let full=true;
+test("a file that cannot be stored is named and holds nothing up, and is sent once more alone",async({page,context})=>{
+  const state=await importWorkspace(page,context,{find:()=>stained});let full=true;
   state.service.instead=async(route,method,path)=>{if(!full||method!=="PUT"||!path.endsWith("/files/1"))return false;
     await route.fulfill({status:413,headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},contentType:"application/json",body:'{"detail":"disk_full"}'});return true;};
   await open(page,"/workspace");
-  await page.getByTestId("file-input").setInputFiles(["a.tif","b.tif"].map(name=>chosenFile(name)));
-  const start=page.getByRole("region",{name:"画像を追加",exact:true});
-  await expect(start.getByText("空きが足りません",{exact:false})).toBeVisible();
-  full=false;await start.getByRole("button",{name:"続ける",exact:true}).click();
-  await expect(cards(page)).toHaveCount(2);await expect(page.getByRole("button",{name:/^取込/})).toHaveCount(0);
+  const names=Array.from({length:12},(_,at)=>`${String.fromCharCode(97+at)}.tif`);
+  await page.getByTestId("file-input").setInputFiles(names.map(name=>chosenFile(name)));
+  // The others are images, and their nuclei are looked for.
+  await expect(cards(page)).toHaveCount(11);await expect(line(page)).toHaveText("画像を 11 枚追加");await expect.poll(()=>state.detected.flat().length).toBe(11);
+  await page.getByRole("button",{name:"取込 1件",exact:true}).click();const said=files(page).getByRole("listitem").filter({hasText:"b.tif"});
+  await expect(said).toContainText("ディスクの空きが足りず、保存できなかったファイル");
+  full=false;await said.getByRole("button",{name:"もう一度送る",exact:true}).click();
+  await expect(cards(page)).toHaveCount(12);await expect(page.getByRole("button",{name:/^取込/})).toHaveCount(0);
   expect(state.service.imports()).toHaveLength(1);expect(state.pageErrors).toEqual([]);
 });
 
+test("a workspace whose images cannot be read says so and is read again, and does not look like an empty one",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>stained});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("a.tif")]);await expect(cards(page)).toHaveCount(1);
+  state.failing="internal_error";await page.reload();
+  const said=page.getByRole("region",{name:"画像を読み込めませんでした",exact:true});
+  await expect(said).toContainText("サービスの中でエラーが起きました。");await expect(page.getByRole("button",{name:"画像を選択",exact:true})).toHaveCount(0);
+  await expect(appAlerts(page).filter({hasText:/\S/})).toHaveCount(1);
+  // Asked for too early, it says the same.
+  await said.getByRole("button",{name:"もう一度読み込む",exact:true}).click();await expect(said).toBeVisible();
+  state.failing="";await said.getByRole("button",{name:"もう一度読み込む",exact:true}).click();
+  await expect(cards(page)).toHaveCount(1);await expect(said).toHaveCount(0);expect(state.pageErrors).toEqual([]);
+});
+
+test("another window shows what is being sent, offers nothing that would end it, and shows the images when they are there",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>stained});let hold=true;
+  state.service.instead=async(route,method,path)=>{if(method==="PUT"&&path.endsWith("/files/1"))while(hold)await new Promise(done=>setTimeout(done,50));return false;};
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.tif","b.tif"].map(name=>chosenFile(name)));
+  await expect.poll(()=>state.service.sent()).toEqual(["a.tif"]);
+  const other=await context.newPage();await open(other,"/workspace?id=w");
+  await expect(other.getByText("ほかの画面で取り込み中：1 / 2",{exact:true})).toBeVisible();
+  for(const name of ["やめる","続ける","取り込みを中止"])await expect(other.getByRole("button",{name,exact:true})).toHaveCount(0);
+  hold=false;await expect(cards(page)).toHaveCount(2);await expect(cards(other)).toHaveCount(2);
+  await expect(other.getByText("ほかの画面で取り込み中",{exact:false})).toHaveCount(0);
+  // Their nuclei are looked for by the window that brought them.
+  await expect.poll(()=>state.detected).toEqual([["field-1","field-2"]]);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 test("images added to a cell of the experiment stand there as they come, also when the page is read again meanwhile, and stay out once taken out",async({page,context})=>{
-  const state=await importWorkspace(page,context);state.service.until=1;
+  const state=await importWorkspace(page,context,{find:()=>stained});state.service.until=1;
   await open(page,"/workspace");
   const views=page.getByRole("navigation",{name:"作業の切替"});
   await views.getByRole("button",{name:"実験",exact:true}).click();await page.getByRole("button",{name:/^2 画面/}).click();
@@ -105,14 +139,18 @@ test("images added to a cell of the experiment stand there as they come, also wh
   await expect.poll(()=>design().groups.map(({label})=>label)).toContain("ActD");
   await page.reload();await views.getByRole("button",{name:"実験",exact:true}).click();
   const again=page.getByRole("cell").filter({hasText:"ActD"}).first();await expect(again).toContainText("1 視野");
+  // The first one is taken out while the others come: it stays out, at the first time.
+  await again.getByRole("button",{name:"1 の割り当てを外す",exact:true}).click();await expect(again).not.toContainText("1 視野");
   state.service.until=Infinity;
-  await expect(again).toContainText("3 視野");
-  await expect.poll(()=>Object.keys(design().fields??{}).length).toBe(3);
+  await expect(again).toContainText("2 視野");
+  await expect.poll(()=>Object.keys(design().fields??{}).sort()).toEqual(["field-2","field-3"]);
   expect(new Set(Object.values(design().fields!).map(({group_id,run_id})=>`${group_id} ${run_id}`))).toEqual(new Set([`${treated.id} ${design().runs![0].id}`]));
+  // The nuclei of the one that came before the page was read again are looked for as well.
+  await expect.poll(()=>[...new Set(state.detected.flat())].sort()).toEqual(["field-1","field-2","field-3"]);
   await again.getByRole("button",{name:"2 の割り当てを外す",exact:true}).click();
-  await expect.poll(()=>Object.keys(design().fields??{}).length).toBe(2);
+  await expect.poll(()=>Object.keys(design().fields??{})).toEqual(["field-3"]);
   await page.reload();await views.getByRole("button",{name:"実験",exact:true}).click();
-  await expect(again).toContainText("2 視野");await page.waitForTimeout(500);expect(Object.keys(design().fields??{})).toHaveLength(2);
+  await expect(again).toContainText("1 視野");await page.waitForTimeout(500);expect(Object.keys(design().fields??{})).toEqual(["field-3"]);
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
@@ -144,6 +182,12 @@ test("how an image was read stands below it, and is changed for all images of it
   await expect(page.getByText("読み方：Z 14 枚のうち、3 枚目")).toBeVisible();await expect(page.getByRole("group",{name:/^stack2/})).toBeVisible();
   expect(state.service.changes).toEqual([{path:"/v1/workspaces/w/reading",body:{field_id:"field-2",scope:"form",reading:expect.objectContaining({heights:{mode:"plane",first:2,last:null}})}}]);
   await expect(cards(page)).toHaveCount(3);await expect(line(page)).toHaveText("画像を 3 枚追加");
+  // Stopped before it was read, another change is taken back at the service as well.
+  state.service.until=0;await page.getByRole("button",{name:"読み方を変える",exact:true}).click();
+  await dialog.getByRole("button",{name:"Z の 14 枚を合わせる",exact:true}).click();await expect(line(page)).toContainText("画像を読み取り中");
+  await page.getByRole("button",{name:"取り込みを中止",exact:true}).click();await expect.poll(()=>state.service.changes.length).toBe(3);state.service.until=Infinity;
+  expect(state.service.changes[2].body).toMatchObject({field_id:expect.any(String),scope:"form",reading:{heights:{mode:"plane",first:2}}});
+  await expect(line(page)).toHaveText("画像を 3 枚追加");await expect(page.getByText("読み方：Z 14 枚のうち、3 枚目")).toBeVisible();await expect(page.getByRole("button",{name:/^取込/})).toHaveCount(0);
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
