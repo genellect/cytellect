@@ -1,4 +1,6 @@
 """Experiment design 2.0.0: groups and experiments as they were read and corrected, and what the comparison makes of them."""
+import random
+
 import pytest
 from cytellect_analysis.experiment_design import field_metadata, parse_design
 from cytellect_analysis.experiment_layout import ComparedGroup, ExperimentLayout, comparison_of
@@ -84,6 +86,27 @@ def test_animals_of_one_number_have_names_that_can_be_read():
     second = {"label": "Cells", "levels": named("HeLa", "A549")}
     anew = design([(0, 0, 0), (1, 1, 0), (0, 2, 1), (1, 3, 1), (1, 4, 1)], units=("1",) * 5, unit="animal", second=second)
     assert [own for _, own, _ in read(anew)] == ["1 · HeLa · DMSO", "1 · HeLa · Drug", "1 · A549 · DMSO", "1 · A549 · Drug", "1 · A549 · Drug (2)"]
+    # A run of one line that holds both groups, and lines alone.
+    both = design([(0, 0, 0), (1, 0, 0), (0, 1, 1), (1, 1, 1)], units=("Rep1", "Rep1"), second=second)
+    assert [own for _, own, _ in read(both)] == ["Rep1 · HeLa · DMSO +1"] * 2 + ["Rep1 · A549 · DMSO +1"] * 2
+    assert [own for _, own, _ in read(design([(None, 0, 0), (None, 1, 1)], units=("1", "1"), unit="animal", second=second))] == ["1 · HeLa", "1 · A549"]
+
+
+def test_every_design_that_can_be_saved_has_names_for_its_animals():
+    """However long the names are, and however often one is given: each animal has its own, which the records can hold."""
+    long = design([(0, 0, 0), (0, 1, 1)], groups=("G" * 80, "Drug"), units=("m" * 60, "m" * 60), unit="animal", second={"levels": named("L" * 80, "K" * 80)})
+    assert [own for _, own, _ in read(long)] == [f"{'m' * 60} · {'G' * 80}", f"{'m' * 60} · {'G' * 80} (2)"]
+    chance = random.Random(417)
+
+    def label():
+        return chance.choice("ab") * chance.choice((1, 40, 79, 80))
+
+    for _ in range(400):
+        groups, levels = ([f"{index}{label()}"[:80] for index in range(3)] for _ in range(2))
+        units = [chance.choice((label(), "1", "1 · 0a", "1 (2)")) for _ in range(8)]
+        fields = [(chance.randrange(3), chance.randrange(8), chance.randrange(3)) for _ in range(12)]
+        places = read(design(fields, groups=groups, units=units, unit="animal", second={"levels": named(*levels)}))
+        assert len({own for _, own, _ in places}) == len({unit for _, unit, _ in fields})
 
 
 def test_as_many_runs_of_one_name_as_a_design_holds():

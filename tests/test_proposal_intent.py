@@ -313,6 +313,19 @@ def test_the_context_has_the_groups_and_experiments_of_a_design_of_any_shape(tmp
         ("A549 · Drug + rescue", "mouse 1", "mouse 1", "Drug + rescue"), (None, None, None, None)]
 
 
+def test_the_context_names_no_condition_before_anybody_has_said_a_group(tmp_path, monkeypatch):
+    """The figure calls its one group "All images"; to the assistant this would be a condition of the experiment."""
+    client, wid, calls, ids = designed_workspace(tmp_path, monkeypatch, [answer()])
+    design = {"version": "2.0.0", "groups": [], "unit": "animal", "units": [{"id": "m1", "label": "mouse 1"}], "fields": {ids[0]: {"unit_id": "m1"}, ids[1]: {}}}
+    saved = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS,
+                       json={"version": 1, "spec": {"channel_assignment_version": 0, "experiment": design}})
+    assert saved.status_code == 200, saved.text
+    assert send(client, wid, "図の説明を書いて").status_code == 200
+    sent = calls[0]["context"]
+    assert (sent["condition_count"], sent["units_per_condition"]) == (0, []) and "All images" not in json.dumps(sent)
+    assert [(field["condition"], field["experimental_unit"]) for field in sent["fields"]] == [(None, "mouse 1"), (None, None)]
+
+
 def test_a_long_name_of_a_group_is_shortened_and_not_left_out():
     from cytellect_api.proposals import _labels
 

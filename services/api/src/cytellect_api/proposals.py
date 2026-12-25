@@ -26,7 +26,7 @@ from typing import Annotated, Any, Literal, TypeVar
 import numpy as np
 from cytellect_analysis.acquisition_record import acquisition_dates
 from cytellect_analysis.experiment_design import parse_design
-from cytellect_analysis.experiment_layout import UNGROUPED, ExperimentLayout, field_metadata
+from cytellect_analysis.experiment_layout import ComparedGroup, ExperimentLayout, field_metadata
 from cytellect_analysis.images import render_preview_with_display
 from cytellect_analysis.proposal_contracts import (
     INTENT_FIELDS,
@@ -558,9 +558,11 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
         # Groups and experiments of a design 2.0.0 are in the design alone, also before anything is compared.
         places = {fid: own.model_dump(mode="json", include={"condition", "experimental_unit", "pair"})
                   for fid, own in field_metadata(layout, [row["id"] for row in rows]).items()}
+        if layout.compared() == [ComparedGroup()]:
+            # Nobody has said a group: "All images" names the one group of the figure, no condition of the experiment.
+            places = {fid: {**own, "condition": None} for fid, own in places.items()}
         rows = [{**row, "metadata": {**(row["metadata"] or {}), **places[row["id"]]}} for row in rows]
-    # "All images" is the name of the figure's one group while nobody has said a group: no condition of the experiment.
-    conditions = {row["metadata"].get("condition") for row in rows if row["metadata"].get("condition")} - {UNGROUPED}
+    conditions = {row["metadata"].get("condition") for row in rows if row["metadata"].get("condition")}
     backgrounds = config.get("backgrounds", {})
     background_available = bool(rows) and all(
         row["id"] in snapshots and (
