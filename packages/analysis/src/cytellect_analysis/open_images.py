@@ -7,9 +7,9 @@ size or setting is guessed. Whatever the format, five rules hold, and each has i
 1. That something is missing is said when it is proven (``_proven``; ``region`` in CytellectImages.java): bytes that a pixel needs
    are not there, or cannot be unpacked. What a file says of its own length, an end mark or any other number, is only a reason to
    look. What is whole is read. A plane that is not is named (``MissingPlane``), and never filled in.
-2. A name in a record means one file (``_Chosen``): the one whose path ends most like it, among those whose own mark does not say
-   that they are another. When several fit, or none, the name is told as missing (``absent``). Only files below the folder
-   ``within`` are opened.
+2. A name in a record means one file (``_Chosen``): the one that lies where the record says, or that has the mark which the record
+   gives it. When there is none, the name is told as missing (``absent``), and no other file is taken for it. Only files below the
+   folder ``within`` are opened.
 3. An axis keeps its meaning (``_arranged``). Rows that are moments are times, rows that are heights belong to one picture that
    stands upright (``upright``), and planes whose difference the file does not say are marked (``unnamed``).
 4. A plane keeps the values of the file, whatever their type (``_colours``), also when the file is changed or deleted later
@@ -20,6 +20,7 @@ size or setting is guessed. Whatever the format, five rules hold, and each has i
 from __future__ import annotations
 
 import bisect
+import filecmp
 import glob
 import io
 import itertools
@@ -1176,17 +1177,16 @@ Said = tuple[str, str]  # a file in a record: its name, and its mark, or nothing
 class _Chosen:
     """The files below a folder, for the names in the record of one of them.
 
-    A set is copied as a whole: a file is where its name says, seen from the file with the record, or from where that had been
-    (``_moved``). Otherwise it is the one whose path ends most like the name, when that is a single one. Its own mark must not
-    be another one than the record has for it. One that shares no more than the last part of its name is only believed by its
-    mark, or when all files were put into one folder: the folders of several colours or places hold files of the same names. A
-    name for which that leaves several files or none means no file, and neither do two names that would mean the same one."""
+    A name means the file that lies where the record says: seen from the file with the record, from where that had been when the set
+    was copied as a whole (``_moved``), or as it is written. When none lies there, it means the one that has the mark which the
+    record gives it. Nothing else is taken for it, however much its name is like that: other days and plates have files of the same
+    names. A file with another mark is another file, wherever it lies (``_fits``), and two names never mean the same one."""
     MOST = 100_000  # files among which one is looked for: when there are more, nobody knows whether it is the only one
 
     def __init__(self, path: Path, folder: Path):
         self._path, self._folder, self._marks = path.resolve(), folder.resolve(), dict[Path, str]()
         self._here, self._holds = _parts(self._path.parent.as_posix()), False
-        self._kept = False  # whether the folder of the file still has the name that the record gives it
+        self._names = dict[str, str]()  # by the mark that only one of them has
 
     @cached_property
     def _by_name(self) -> dict[str, list[Path]]:
@@ -1199,6 +1199,14 @@ class _Chosen:
                 found.setdefault(unicodedata.normalize("NFC", name).casefold(), []).append(Path(above, name))
         return found
 
+    @cached_property
+    def _by_mark(self) -> dict[str, list[Path]]:
+        """The TIFFs beside the file with the record, by their own marks: one that was renamed still has its mark."""
+        beside, found = [one for one in self._path.parent.iterdir() if re.search(r"\.(tiff?|tf[28]|btf)$", one.name, re.I)], dict[str, list[Path]]()
+        for one in sorted(beside) if len(beside) <= 2000 else ():
+            found.setdefault(self.mark(one), []).append(one)
+        return found
+
     def mark(self, place: Path) -> str:
         """The mark that a file has for itself. Nothing when it has none."""
         if place not in self._marks:
@@ -1207,17 +1215,19 @@ class _Chosen:
                 self._marks[place] = _own_mark(place)
         return self._marks[place]
 
-    def find(self, said: Iterable[Said], own: str | None = None) -> dict[Said, Path]:
+    def find(self, said: Iterable[Said], own: str | None = None, others: bool = False) -> dict[Said, Path]:
         """The files that a record means, by what it says of each. ``own``: the mark of the file with the record, when that has
-        pixels itself and may be one of them. None when it only holds the record."""
+        pixels itself and may be one of them. None when it only holds the record. ``others``: it also has planes without a name,
+        which lie in the file with the record, so that the names are those of others."""
         names, self._holds = list(dict.fromkeys(said)), own is not None
         if own is not None:
             self._marks[self._path] = own
-            if len({name for name, _ in names}) == 1 and all(not own or mark in ("", own) for _, mark in names):
-                return {one: self._path for one in names}  # it speaks of no other file, whatever it calls this one
+            if not others and len({name for name, _ in names}) == 1 and len({mark for _, mark in names if mark}) < 2:
+                return {one: self._path for one in names}  # it speaks of one file, whatever it calls this one
         shared = Counter(mark for _, mark in {(tuple(_parts(name)), mark) for name, mark in names})  # a mark of several files says nothing
         marks = {one: one[1] if shared[one[1]] == 1 else "" for one in names}
-        moved, by_place = self._moved(marks), dict[Path, dict[Said, tuple[int, int, int]]]()
+        self._names = {mark: name for (name, _), mark in marks.items() if mark}
+        moved, by_place = self._moved(marks), dict[Path, dict[Said, tuple[int, int]]]()
         for one, mark in marks.items():
             if best := self._best(one[0], mark, moved):
                 by_place.setdefault(best[1], {})[one] = best[0]
@@ -1233,59 +1243,63 @@ class _Chosen:
         another one, or else most of them, when its path also ends most like that of the folder. None when that may be several."""
         named, alike = {one: _parts(one[0]) for one in marks}, dict[tuple[str, ...], int]()
         if self._holds:
-            own, here = self.mark(self._path), [*self._here, self._path.name]
-            mine = [parts for one, parts in named.items() if own and marks[one] == own] or [
-                parts for one, parts in named.items() if parts and parts[-1].casefold() == here[-1].casefold() and self._fits(self._path, marks[one])]
-            alike = {tuple(parts[:-1]): _ends_alike(parts, here, exactly=False) for parts in mine}
-            self._kept = max(alike.values(), default=0) > 1
+            own, here = self.mark(self._path), [*self._here, _parts(self._path.name)[-1]]
+            alike = {tuple(parts[:-1]): _ends_alike(parts, here) for one, parts in named.items()
+                     if parts and (own and marks[one] == own or parts[-1].casefold() == here[-1].casefold())}
         else:  # the folder of the files, or one above them
             above = os.path.commonprefix([parts[:-1] for one, parts in named.items() if _is_whole_path(one[0])])
             alike = {tuple(above[:length]): 0 for length in range(len(above) + 1)}
         if len(alike) * len(named) > self.MOST * 10:
             return None
-        led = {folder: len({self._at(parts, folder, marks[one]) for one, parts in named.items()} - {None}) for folder in alike}
+        led = {folder: len({self._at(one[0], marks[one], folder) for one in named} - {None}) for folder in alike}
         best = [folder for folder in led if led[folder] == len({*map(tuple, named.values())})] or [
             folder for folder in led if led[folder] == max(led.values()) > 0 and alike[folder] == max(alike.values())]
         return best[0] if len(best) == 1 else None
 
-    def _written(self, name: str) -> list[str]:
-        """Where a name leads as it is written: from the file with the record, unless it is a whole path."""
-        return _parts(name) if _is_whole_path(name) else _parts("/" + "/".join([*self._here, name.replace("\\", "/")]))
+    def _best(self, name: str, mark: str, moved: tuple[str, ...] | None) -> tuple[tuple[int, int], Path] | None:
+        """The file that one name means, and how much speaks for it: a mark that is the same, and that it lies in its place."""
+        parts = _parts(name)
+        for folder, much in (*([(moved, 2)] if moved is not None else []), (None, 1)):
+            if parts and (place := self._at(name, mark, folder)) is not None:
+                return (1 + bool(mark and self.mark(place) == mark), much), place
+        if not mark:
+            return None
+        called = {found[-1].casefold() for one in self._names.values() if (found := _parts(one))}  # a file with such a name is that one, or none
+        there = [place for place in (self._by_name.get(parts[-1].casefold(), ()) if parts else ()) if self.mark(place) == mark] or [
+            place for place in self._by_mark.get(mark, ()) if _parts(place.name)[-1].casefold() not in called]
+        there = [place for place in there if self._fits(place, mark, None)]
+        # There may be copies of it.
+        return ((2, 0), max(there, key=lambda place: (_ends_alike(_parts(place.as_posix()), parts), place == self._path, place.parent == self._path.parent, str(place)))) if there else None
 
-    def _at(self, parts: Sequence[str], moved: Sequence[str], mark: str) -> Path | None:
-        """The file where a name leads from the folder that the record calls ``moved``."""
-        above = "/-" * 64  # a name may begin with the way up
-        way = os.path.relpath("/".join([above, *parts]), "/".join([above, *moved])).replace("\\", "/")
-        place = Path(self._path.anchor, *_parts("/" + "/".join([*self._here, way])))
-        return place if parts and self._fits(place, mark) else None
-
-    def _best(self, name: str, mark: str, moved: Sequence[str] | None) -> tuple[tuple[int, int, int], Path] | None:
-        """The file that one name means, and how much speaks for it: a mark that is the same, and how many parts of its path. When
-        none has the name, it is the file with the record itself if that has the mark: it was renamed."""
-        parts, renamed = _parts(name), ((2, 0, 0), self._path) if self._holds and mark and mark == self.mark(self._path) else None
+    def _at(self, name: str, mark: str, moved: tuple[str, ...] | None) -> Path | None:
+        """The file where a name leads from the folder that the record calls ``moved``, or as it is written (None)."""
+        parts, above = _parts(name), "/-" * 64  # a name may begin with the way up
         if not parts:
-            return renamed
-        wanted = self._written(name)
-        for place, much in ((self._at(parts, moved, mark) if moved is not None else None, 2 << 20), (Path(self._path.anchor, *wanted), 1 << 20)):
-            if place is not None and self._fits(place, mark):
-                return (1 + bool(mark and self.mark(place) == mark), much, much), place
-        ranked = []
-        for place in self._by_name.get(parts[-1].casefold(), ()):
-            if self._fits(place, mark):
-                own = _parts(place.as_posix())
-                certain, alike, same = 2 if mark and self.mark(place) == mark else 1, _ends_alike(own, wanted, exactly=False), _ends_alike(own, wanted, exactly=True)
-                if certain == 2 or alike > 1 or place.parent == self._path.parent and not self._kept:
-                    ranked.append(((certain, alike, same), place))
-        most = max((rank for rank, _ in ranked), default=None)
-        best = [place for rank, place in ranked if rank == most]
-        if len(best) > 1 and most and most[0] == 2:  # copies of one file
-            best = [next((place for place in best if place.parent == self._path.parent), min(best))]
-        return (most, best[0]) if most and len(best) == 1 else renamed
+            return None
+        if moved is not None:
+            way = os.path.relpath("/".join([above, *parts]), "/".join([above, *moved])).replace("\\", "/")
+            parts = _parts("/" + "/".join([*self._here, way]))
+        elif not _is_whole_path(name):
+            parts = _parts("/" + "/".join([*self._here, name.replace("\\", "/")]))
+        place: Path | None = Path(self._path.anchor, *parts)
+        if parts and place is not None and not place.is_file():  # its letters may be written in another way: by a Mac, or in capitals
+            same = [one for one in self._by_name.get(parts[-1].casefold(), ()) if [*map(str.casefold, _parts(one.as_posix()))] == [*map(str.casefold, parts)]]
+            place = same[0] if len(same) == 1 else None
+        return place if parts and place is not None and self._fits(place, mark, moved) else None
 
-    def _fits(self, place: Path, mark: str) -> bool:
-        """Whether a file can be the one that has this mark in the record: it lies in the folder, and has no other mark itself."""
-        return place.is_relative_to(self._folder) and (self._holds or place != self._path) and place.is_file() and (
-            place.resolve().is_relative_to(self._folder)) and (not mark or self.mark(place) in ("", mark))
+    def _fits(self, place: Path, mark: str, moved: tuple[str, ...] | None) -> bool:
+        """Whether a file can be the one that has this mark in the record: it lies in the folder, and has no other mark itself. Some
+        programs write one text into all files of a set: then the mark in it is that of the set, or of one of the files, and says
+        nothing about the others. But when one is the same as that file, it is a copy of it."""
+        if not (place.is_relative_to(self._folder) and (self._holds or place != self._path) and place.is_file() and place.resolve().is_relative_to(self._folder)):
+            return False
+        own = self.mark(place)
+        if not mark or own in ("", mark):
+            return True
+        if not self._holds or own != self.mark(self._path):
+            return False
+        first = self._at(self._names[own], own, moved) if own in self._names else None
+        return own not in self._names or first is not None and first != place and not filecmp.cmp(first, place, shallow=False)
 
 
 def _is_whole_path(name: str) -> bool:
@@ -1293,10 +1307,9 @@ def _is_whole_path(name: str) -> bool:
     return bool(re.match(r"[A-Za-z]:|[/\\]", name))
 
 
-def _ends_alike(one: Sequence[str], other: Sequence[str], *, exactly: bool) -> int:
+def _ends_alike(one: Sequence[str], other: Sequence[str]) -> int:
     """How many of their last parts two paths share."""
-    pairs = zip(reversed(one), reversed(other), strict=False)
-    return sum(1 for _ in itertools.takewhile(lambda pair: pair[0] == pair[1] if exactly else pair[0].casefold() == pair[1].casefold(), pairs))
+    return sum(1 for _ in itertools.takewhile(lambda pair: pair[0].casefold() == pair[1].casefold(), zip(reversed(one), reversed(other), strict=False)))
 
 
 # --- TIFF ---
@@ -1470,7 +1483,8 @@ class _Set:
                 ElementTree.SubElement(data, "UUID", FileName=path.name).text = root.get("UUID")
         named = [node for node in root.iter() if _kind(node) == "UUID"]
         said = [(node.get("FileName") or "", _mark(node.text)) for node in named]
-        meant = _Chosen(path, folder).find(said, _mark(root.get("UUID")) if holds else None)
+        others = any(not _inside(node, "UUID") for node in root.iter() if _kind(node) == "TiffData")
+        meant = _Chosen(path, folder).find(said, _mark(root.get("UUID")) if holds else None, others)
         absent, held = dict[str, None](), opened or 0
         for place in dict.fromkeys(meant.values()):
             if opened is None or place != self.path:
@@ -1485,6 +1499,7 @@ class _Set:
             else:
                 absent[one[0] or one[1]] = None
                 node.text = f"absent {one[0]}"
+                node.attrib.setdefault("FileName", "absent")
         self.absent, images = tuple(filter(None, absent)), _ome_images(root)
         root.set("UUID", "own")
         most = max((math.prod(int(pixels.get(f"Size{axis}", 1)) for axis in "CZT") for _, pixels in images), default=0)

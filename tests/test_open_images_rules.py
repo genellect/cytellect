@@ -408,10 +408,88 @@ def test_files_of_the_same_name_in_two_folders(tmp_path, called, marked):
     assert came_out(tmp_path / "set/DAPI/z1.ome.tif", tmp_path / "set")[0] == {key: value if marked or key[0] == 0 else None for key, value in right.items()}
 
 
-def test_files_that_were_all_put_into_one_folder(tmp_path):
+@pytest.mark.parametrize("marked", [True, False], ids=["with marks", "without marks"])
+def test_files_that_were_all_put_into_one_folder(tmp_path, marked):
+    """By their marks they are found. Without marks nothing tells them from files of another day that somebody put there."""
     names = ["C:\\data\\DAPI\\a0.ome.tif", "C:\\data\\GFP\\b0.ome.tif", "C:\\data\\DAPI\\a1.ome.tif", "C:\\data\\GFP\\b1.ome.tif"]
-    written(tmp_path / "all", [name.rpartition("\\")[2] for name in names], names, [""] * 4, [100, 200, 101, 201])
-    assert came_out(tmp_path / "all/b1.ome.tif", tmp_path)[:2] == ({(0, 0): 100, (1, 0): 200, (0, 1): 101, (1, 1): 201}, ())
+    written(tmp_path / "all", [name.rpartition("\\")[2] for name in names], names, [f"urn:uuid:{index}" if marked else "" for index in range(4)], [100, 200, 101, 201])
+    right = {(0, 0): 100, (1, 0): 200, (0, 1): 101, (1, 1): 201}
+    found, absent, _ = came_out(tmp_path / "all/b1.ome.tif", tmp_path)
+    assert (found, absent) == ((right, ()) if marked else ({**dict.fromkeys(right), (1, 0): 200, (1, 1): 201}, tuple(sorted(name for name in names if "DAPI" in name))))
+
+
+@pytest.mark.parametrize("marked", ["by nobody", "only in the record", "everywhere"])
+@pytest.mark.parametrize("form", ["a record beside plain files", "files with the record"])
+def test_a_missing_file_is_not_replaced_by_that_of_another_plate(tmp_path, form, marked):
+    """Two plates of the same folders and names, of which one lacks a file, or all but its record."""
+    if form == "a record beside plain files":
+        for plate, value in (("plate1", 1000), ("plate2", 2000)):
+            texts = []
+            for well, more in (("A1", 0), ("A2", 100)):
+                (tmp_path / plate / well).mkdir(parents=True)
+                names = [f"{well}/a_C{colour}.tif" for colour in range(2)]
+                for colour, name in enumerate(names):
+                    tifffile.imwrite(tmp_path / plate / name, np.full((12, 14), value + more + colour, np.uint16), metadata=None)
+                texts.append(record(names, [f"urn:uuid:{plate}{well}{colour}" if marked != "by nobody" else "" for colour in range(2)], f"urn:uuid:{plate}").decode())
+            images = [text[text.index("<Image"):text.index("</OME>")].replace(":0", f":{number}") for number, text in enumerate(texts)]
+            (tmp_path / plate / "set.companion.ome").write_text(texts[0][:texts[0].index("<Image")] + "".join(images) + "</OME>")
+        (tmp_path / "plate1/A2/a_C1.tif").unlink()
+
+        def values(plate):
+            with open_images(tmp_path / plate / "set.companion.ome", within=tmp_path) as file:
+                found = []
+                for picture in file.pictures:
+                    for colour in range(2):
+                        try:
+                            found.append(int(file.plane(picture, c=colour)[0, 0]))
+                        except MissingPlane:
+                            found.append(None)
+                return found, file.absent
+        assert values("plate1") == ([1000, 1001, 1100, None], ("A2/a_C1.tif",)) and values("plate2") == ([2000, 2001, 2100, 2101], ())
+        for well in ("A1", "A2"):
+            shutil.rmtree(tmp_path / "plate1" / well)
+        with pytest.raises(NoPicture) as said, open_images(tmp_path / "plate1/set.companion.ome", within=tmp_path):
+            pass
+        assert said.value.why == "companions_missing" and len(said.value.absent) == 4
+    else:
+        names = ["a_C0.ome.tif", "a_C1.ome.tif"]
+        for day, value in (("day1", 100), ("day2", 200)):
+            marks = [f"urn:uuid:{day}{colour}" if marked != "by nobody" else "" for colour in range(2)]
+            for colour, name in enumerate(names):
+                (tmp_path / day / "Pos0").mkdir(parents=True, exist_ok=True)
+                tifffile.imwrite(tmp_path / day / "Pos0" / name, np.full((12, 14), value + colour, np.uint16), metadata=None,
+                                 description=record(names, marks, marks[colour] if marked == "everywhere" else ""))
+        (tmp_path / "day1/Pos0/a_C1.ome.tif").unlink()
+        assert came_out(tmp_path / "day1/Pos0/a_C0.ome.tif", tmp_path)[:2] == ({(0, 0): 100, (1, 0): None}, ("a_C1.ome.tif",))
+
+
+@pytest.mark.parametrize("own", ["that of the first", "one of the whole set"])
+def test_a_text_that_all_files_of_a_set_hold(tmp_path, own):
+    """Some programs write the same text into each file. The mark in it is then none of the file."""
+    names, marks = [f"DAPI/z{index}.ome.tif" for index in range(3)], [f"urn:uuid:{index}" for index in range(3)]
+    for index, name in enumerate(names):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        tifffile.imwrite(tmp_path / name, np.full((12, 14), 100 + index, np.uint16), metadata=None,
+                         description=record(names, marks, marks[0] if own == "that of the first" else "urn:uuid:set", 3))
+    for name in names:
+        assert came_out(tmp_path / name, tmp_path)[:2] == ({(0, 0): 100, (1, 0): 101, (2, 0): 102}, ())
+    if own == "that of the first":  # but a copy of the first one in the place of another is no other colour
+        shutil.copyfile(tmp_path / names[0], tmp_path / names[2])
+        assert came_out(tmp_path / names[1], tmp_path)[:2] == ({(0, 0): 100, (1, 0): 101, (2, 0): None}, (names[2],))
+        (tmp_path / names[0]).unlink()  # and without the first one nobody can tell
+        found, absent, _ = came_out(tmp_path / names[1], tmp_path)
+        assert names[0] in absent and set(found.values()) <= {101, None}
+
+
+def test_a_single_file_is_what_its_record_speaks_of(tmp_path):
+    """Whatever name and mark it has for it: some programs give the file a new mark and leave the old one in the record."""
+    number = iter(range(6))  # its planes lie one behind the other
+    text = re.sub(r'IFD="0"', lambda _: f'IFD="{next(number)}"', record(["cells.ome.tif"] * 6, ["urn:uuid:B"] * 6, "urn:uuid:A").decode())
+    for name in ("cells.ome.tif", "WT.ome.tif"):
+        with tifffile.TiffWriter(tmp_path / name) as out:
+            for number in range(6):
+                out.write(np.full((12, 14), number, np.uint16), contiguous=False, metadata=None, photometric="minisblack", description=text if number == 0 else None)
+        assert came_out(tmp_path / name, tmp_path) == ({(number % 2, number // 2): number for number in range(6)}, (), "")
 
 
 def test_a_file_whose_mark_is_another_one_is_another_file(tmp_path):
@@ -423,7 +501,7 @@ def test_a_file_whose_mark_is_another_one_is_another_file(tmp_path):
     # The right one lies in another folder.
     written(tmp_path / "copy", names, names, marks, [100, 200])
     assert came_out(tmp_path / "a.ome.tif", tmp_path)[:2] == ({(0, 0): 100, (1, 0): 200}, ())
-    # The record of a renamed copy means the first one as long as that is there, and then the copy itself: it has the mark.
+    # The record of a renamed copy means the first one as long as that is there, and then the copy: it has the mark.
     (tmp_path / "copy/a.ome.tif").unlink()
     for name in ("a.ome.tif", "a - Copy.ome.tif"):
         if name != "a.ome.tif":
@@ -432,7 +510,9 @@ def test_a_file_whose_mark_is_another_one_is_another_file(tmp_path):
             others = {Path(one).relative_to(tmp_path).as_posix() for one in file.files}
             assert others == {"copy/b.ome.tif", *({"a.ome.tif"} if name != "a.ome.tif" else ())} and not file.absent
     (tmp_path / "a.ome.tif").rename(tmp_path / "kept")
-    assert came_out(tmp_path / "a - Copy.ome.tif", tmp_path)[:2] == ({(0, 0): 100, (1, 0): 200}, ())
+    for name in ("a - Copy.ome.tif", "copy/b.ome.tif"):
+        expected = {(0, 0): 100, (1, 0): 200} if name[0] == "a" else {(0, 0): None, (1, 0): 200}  # which looks for renamed files only beside it
+        assert came_out(tmp_path / name, tmp_path)[0] == expected
     (tmp_path / "kept").rename(tmp_path / "a.ome.tif")
     (tmp_path / "a - Copy.ome.tif").unlink()
     shutil.rmtree(tmp_path / "copy")
