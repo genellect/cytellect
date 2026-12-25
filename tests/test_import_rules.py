@@ -81,6 +81,7 @@ class Play:
         self.bench, self.random, self.rng, self.tmp = bench, random.Random(seed), np.random.default_rng(seed), tmp
         self.steps, self.iid, self.plan, self.names = list[str](), None, list[dict](), Counter()
         self.files, self.later, self.waiting = list[tuple[str, bytes]](), list[tuple[str, bytes]](), list[tuple[int, bytes]]()
+        self.one_place = seed % 2 == 0
 
     # --- files ---
 
@@ -97,7 +98,8 @@ class Play:
         """A few files of one kind: what a researcher would drop at once."""
         self.names["set"] += 1
         # Now and then a name that is there already, in the same folder or in another one: two folders may be called alike.
-        name, kind = f"s{self.random.randint(1, self.names['set']) if self.random.random() < 0.15 else self.names['set']}", self.random.choice(("one", "colours", "set", "places", "zip", "again", "joined", "stack"))
+        name, kind = f"s{self.random.randint(1, self.names['set']) if self.random.random() < 0.15 else self.names['set']}", self.random.choice(
+            ("one", "colours", "set", "places", "zip", "again", "joined", "stack", "open"))
         folder = self.random.choice(("", "Day 1/", "Day 2/"))
         cursed = "cursed" if self.random.random() < 0.15 else ""  # one that ends the process each time it is opened
         if kind == "one":
@@ -133,6 +135,15 @@ class Play:
             if self.random.random() < 0.3:
                 content[60 + self.random.randrange(200)] ^= 255
             found = [(f"{folder}{name}.zip", bytes(content))]
+        elif kind == "open":  # names that can be read in two ways. In one sequence they all mean the same: what is there would stay.
+            pattern, found = self.rng.normal(size=(64, 60)), []
+            for number in (1, 2):
+                out = io.BytesIO()
+                shown = (3 - number) * pattern if self.one_place else self.rng.normal(size=pattern.shape)
+                tifffile.imwrite(out, (2000 + 300 * shown).astype(np.uint16), metadata=None)
+                found.append((f"{folder}{name}_c{number}.tif", out.getvalue()))
+            self.plan.append({"name": name, "sure": False, "files": [{"path": path, "colour": f"c{number}"} for number, (path, _) in enumerate(found, 1)]})
+            return found
         elif kind == "again" and self.files:
             found = [(f"{folder}{name}.tif", self.random.choice([content for path, content in self.files if path.endswith(".tif")] or [self.plane()]))]
         elif kind == "joined":

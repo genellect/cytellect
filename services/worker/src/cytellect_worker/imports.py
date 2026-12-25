@@ -45,7 +45,7 @@ GIVEN = frozenset("""PATH HOME USER LOGNAME SHELL LANG LANGUAGE LC_ALL LC_CTYPE 
     DYLD_FALLBACK_LIBRARY_PATH SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA PROGRAMDATA
     PROGRAMFILES NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE OS PYTHONPATH PYTHONHOME PYTHONUTF8 PYTHONIOENCODING PYTHONDONTWRITEBYTECODE VIRTUAL_ENV
     JAVA_HOME OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS NUMEXPR_NUM_THREADS CYTELLECT_ENGINE_ASSETS CYTELLECT_FIJI_EXECUTABLE""".split())
-MAY_BE_ABSENT = frozenset({"same_place", "other_size", "absent"})  # of what a record says of the files around its picture (facts_of)
+MAY_BE_ABSENT = frozenset({"same_place", "other_size", "absent", "how"})  # of what a record says of the files around its picture (facts_of)
 PROGRESS_SECONDS, FOUND_SECONDS, SEEN_SECONDS = 0.5, 2.0, 15.0  # how often the database hears of the progress, and of the longer lists
 START_SECONDS = 300.0  # for the process to load its libraries: on a busy computer that takes longer than any file
 type Part = tuple[str, int]  # a file, and the number of the picture in it

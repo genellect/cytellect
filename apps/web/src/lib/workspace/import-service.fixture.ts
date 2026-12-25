@@ -42,15 +42,15 @@ export interface ServiceOptions<T> {
   pieceBytes?: number;
   /** Images of the same content are set aside, as the service does it. Off where the files of a test all say the same. */
   copies?: boolean;
+  /** What the pixels say of files whose names can be read in two ways (`sure: false`): whether they are colours of one place. */
+  onePlace?: (files: StoredFile[]) => boolean;
 }
-export function createImportService<T>({find, named = count => `field-${count}`, pieceBytes = 64 * 1024 ** 2, copies = false}: ServiceOptions<T>) {
+export function createImportService<T>({find, named = count => `field-${count}`, pieceBytes = 64 * 1024 ** 2, copies = false, onePlace = () => true}: ServiceOptions<T>) {
   let imports: Stored[] = [], fields: StoredField<T>[] = [], serial = 0, count = 0, jobCount = 0, pass: Pass<T> | null = null;
   const jobs: Job[] = [], readings = new Map<string, unknown>(), successor = new Map<string, {by: string | null; import: string}>();
   const stored = (id: string) => {const own = imports.find(one => one.id === id);if (!own) throw new Refused("import_not_found", 404);return own;};
   const whole = (file: StoredFile) => file.content.length === file.bytes;
 
-  /** The contract takes nothing that it does not know. */
-  function fits(plan?: ImportPlan | null) {if (plan?.fields?.some(field => Object.keys(field).some(key => !["name", "files", "overlays"].includes(key)))) throw new Refused("invalid_request", 422);}
   function askForReading(own: Stored) {
     own.revised++;
     if (!jobs.some(job => job.import === own.id && (job.state === "queued" || job.state === "running"))) jobs.push({id: `job-${++jobCount}`, import: own.id, state: "queued", error: "", lease: false});
@@ -101,7 +101,7 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     const [, id, rest = "", query = ""] = /\/imports(?:\/([^/?]+))?([^?]*)(?:\?(.*))?$/.exec(path) ?? [];
     if (!id) {
       if (method === "GET") return imports.map(own => view(own));
-      const {client_import_id: client, files, plan} = body as {client_import_id: string; files: Announced[]; plan: ImportPlan | null};fits(plan);
+      const {client_import_id: client, files, plan} = body as {client_import_id: string; files: Announced[]; plan: ImportPlan | null};
       const asked = JSON.stringify([files, plan]), known = imports.find(own => own.client === client);
       if (known) {if (known.asked !== asked) throw new Refused("import_id_conflict", 409);return view(known);}
       const bytes = files.reduce((sum, file) => sum + file.bytes, 0);
@@ -130,7 +130,7 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     }
     if (rest === "/start") {own.receiving = false;askForReading(own);return view(own);}
     if (rest === "/arrangement") {
-      const {plan, use} = body as {plan?: ImportPlan | null; use?: string[] | null};fits(plan);
+      const {plan, use} = body as {plan?: ImportPlan | null; use?: string[] | null};
       if (use?.some(name => !own.found.aside.some(picture => picture.id === name))) throw new Refused("import_aside_not_found", 404);
       if (plan) own.plan = plan;
       if (use) own.use = [...new Set(use)].sort();
@@ -150,9 +150,16 @@ export function createImportService<T>({find, named = count => `field-${count}`,
   const wayOf = (own: Stored, unit: Unit, form: string) => JSON.stringify([unit.files.map(number => own.files[number].path), readings.get(form) ?? null]);
   function begin(job: Job, own: Stored) {
     const taken = new Set<number>(), units: Unit[] = [], numberOf = (path: string) => own.files.findIndex((file, number) => file.path === path && !taken.has(number));
-    for (const planned of own.plan.fields ?? []) {
-      const numbers = planned.files.flatMap(({path}) => {const number = numberOf(path);if (number < 0) return [];taken.add(number);return [number];}), arrived = numbers.filter(number => whole(own.files[number]));
-      if (arrived.length) units.push({key: own.files[arrived[0]].path, files: arrived, of: numbers.length, name: planned.name});
+    const planned = (own.plan.fields ?? []).map(field => ({...field, files: field.files.flatMap(({path, colour}) => {const number = numberOf(path);if (number < 0) return [];taken.add(number);return [{number, colour}];})}));
+    // Whoever wrote the names meant the same everywhere: it is decided once for all that differ by the same words.
+    const words = ({files}: typeof planned[number]) => JSON.stringify([...new Set(files.map(({colour}) => colour?.toLowerCase()))].sort()), open = planned.filter(({sure, files}) => sure === false && new Set(files.map(({colour}) => colour)).size > 1);
+    const apart = new Set(open.map(words).filter(same => !open.filter(field => words(field) === same).every(({files}) => onePlace(files.map(({number}) => own.files[number]).filter(whole)))));
+    for (const field of planned) {
+      const several = open.includes(field) && apart.has(words(field));
+      for (const files of several ? Map.groupBy(field.files, ({colour}) => colour).values() : [field.files]) {
+        const arrived = files.map(({number}) => number).filter(number => whole(own.files[number]));
+        if (arrived.length) units.push({key: several && files.length === 1 ? `${own.files[arrived[0]].path}#${arrived[0]}` : own.files[arrived[0]].path, files: arrived, of: files.length, name: several ? null : field.name});
+      }
     }
     own.files.forEach((file, number) => {if (!taken.has(number) && whole(file)) units.push({key: `${file.path}#${number}`, files: [number], of: 1});});
     const without = own.files.filter(file => !whole(file)).map((file): Row => ({set: "", why: "not_received", path: file.path, row: NOT_RECEIVED}));

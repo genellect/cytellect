@@ -22,8 +22,10 @@ function names() {
 
 describe("the imitation of the import", () => {
   it.each(book.scenarios.map(({name, steps}) => [name, steps as Step[]] as const))("%s", (_name, steps) => {
-    const service = createImportService<string>({copies: true, find: files => {
-      const name = Object.keys(sizes).find(own => files.length && content(own).join() === files[0].content.join()) ?? "";
+    const nameOf = (own: Uint8Array) => Object.keys(sizes).find(name => content(name).join() === own.join()) ?? "";
+    // "place 1 2" is what lies at place 1, in colour 2.
+    const service = createImportService<string>({copies: true, onePlace: files => new Set(files.map(file => nameOf(file.content).split(" ")[1])).size === 1, find: files => {
+      const name = files.length ? nameOf(files[0].content) : "";
       return (name in NOTHING ? {without: {...NOTHING[name as keyof typeof NOTHING], needs: []}} : {image: name, form: name.split(" ")[0]}) satisfies Found<string>;}}), said: Step[] = [], {written, read} = names();
     for (const step of steps) {
       if (step === "read") {while (service.work());said.push("read");continue;}

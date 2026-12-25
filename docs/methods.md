@@ -167,9 +167,11 @@ pixels, Σ lead·plane / Σ lead².
   sum. The lead is measured. So a second stain counts from a difference of 2 of 255 on, also in a single pixel, and a dark
   picture is measured where its light is.
 - In a JPEG or WebP single pixels go astray, and packing them has mixed the three. There the mean difference over 7 × 7 pixels
-  has to stay within 3 + 0.025 × the largest value of the lead. On real two-colour overlays, saved as JPEG with quality 90, a
-  second stain that was cut to a patch of 14 × 14 pixels is seen from 12 of 255 on. A picture of one stain with a scale bar or
-  a text in another colour, or packed more tightly, becomes three colours: nothing is lost, and one click makes it one.
+  has to stay within 3 + 0.025 × the largest value of the lead. Tried on seven real exports of one stain (LAS X), with a piece
+  of a real nucleus of 14 × 14 pixels, dimmed, in an empty plane: as saved it is seen from 2 of 255 on, in a JPEG of quality 90
+  from 6 to 12 of 255 on, the later the brighter the first stain is. A picture of one stain with a scale bar or a text in
+  another colour becomes three colours, and so may one that was packed more tightly (1 of the 7 at quality 75): nothing is
+  lost, and one click makes it one.
 - Everything else is three colours. Where the median of the smallest of the three is above 0.2 of the range, as with DAB, H&E
   or a photograph, the field is marked: there a larger value means less stain, and only number and area mean something.
 
@@ -179,6 +181,20 @@ Methods and the table of an export (`intensity_source=display_code_rgb`; `sum_of
 **Numbers of regions.** A picture of whole numbers is set aside as a drawing of outlines when at least 90 % of horizontal
 neighbours are equal, it holds two numbers or more besides 0 and fewer than one for 16 pixels, and each number is one piece
 (at most 5 % more pieces than numbers).
+
+**Files whose names can be read in two ways (same-place/1.0.0).** `WT_c1` and `WT_c2` are two stains of one place, or two places.
+For each colour one plane is compared, of a stack the one in the middle:
+
+1. It is reduced by the mean of blocks to at most 320 px a side. Its values are replaced by their ranks, and the difference of
+   two Gaussians (sigma 1 and 8 px) leaves the pattern without noise and without slow changes of the light. The border is
+   faded out.
+2. The patterns of two colours are correlated at all shifts. Their agreement is the largest absolute difference between the
+   correlation within 2 px of no shift and its mean beyond 16 px, in standard deviations of the latter. More than 12 counts as
+   12; pictures of two sizes agree by 0.
+3. The files are one place when the mean agreement over all pairs of colours, of up to 12 fields whose names differ by the same
+   words, is at least 5. [How often that is right](validation.md#one-place-or-several).
+
+Only which files are one field depends on it, and no value. The reading of the field and, for one place, the Methods say so.
 
 **The same cells twice.** Fields of one file whose stage positions are closer than a quarter of the narrower field, and at
 least 1 µm, name each other (`same_place`). They stay fields: whether they are repeats is for the researcher to say.

@@ -3831,6 +3831,11 @@ export interface components {
              */
             lines_over_time: boolean;
             /**
+             * Upright
+             * @default false
+             */
+            upright: boolean;
+            /**
              * Cut Off
              * @default false
              */
@@ -3843,6 +3848,8 @@ export interface components {
             same_place?: string[];
             /** Other Size */
             other_size?: string[];
+            /** How */
+            how?: ("one_place" | "several_places") | null;
         };
         /**
          * FieldResult
@@ -5791,6 +5798,8 @@ export interface components {
             files: components["schemas"]["PlannedFile"][];
             /** Overlays */
             overlays?: string[];
+            /** Sure */
+            sure?: boolean;
         };
         /**
          * PlannedFile

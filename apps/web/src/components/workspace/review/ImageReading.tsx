@@ -1,6 +1,6 @@
 "use client";
 import {useId,useRef,useState} from "react";
-import {planeChoice,readingOptions,timeChoice,type ReadingChoice} from "@/lib/flow/image-reading";
+import {planeChoice,readingBelow,readingOptions,timeChoice,type ReadingChoice} from "@/lib/flow/image-reading";
 import type {ReviewField} from "@/lib/workspace/review-preview";
 import styles from "./connected-workspace.module.css";
 
@@ -8,14 +8,14 @@ import styles from "./connected-workspace.module.css";
  * read instead: all images of its form follow. */
 export function ImageReading({read,disabled,onRead}:{read:NonNullable<ReviewField["read"]>;disabled:boolean;onRead:(choice:ReadingChoice)=>void}){
   const [open,setOpen]=useState(false),opener=useRef<HTMLButtonElement>(null);
-  const {options,plane,time}=readingOptions(read.how),changeable=options.length>0||plane!==null||time!==null,[first,...more]=read.lines;
-  if(!first)return null;
+  const {options,plane,time}=readingOptions(read.how),changeable=options.length>0||plane!==null||time!==null,{first,more}=readingBelow(read);
+  if(!read.lines.length)return null;
   function close(){setOpen(false);opener.current?.focus();}
   const change=(choice:ReadingChoice)=>{setOpen(false);onRead(choice);};
   return <span className={styles.imageReading}>
-    <span>読み方：{first}{more.length>0&&` ほか ${more.length}`} {(changeable||more.length>0)&&<button ref={opener} type="button" aria-expanded={open} aria-label={changeable?"読み方を変える":"読み方を見る"} onClick={()=>setOpen(!open)}>{changeable?"変える":"見る"}</button>}</span>
+    <span>読み方{first&&`：${first}`}{more>0&&` ほか ${more}`} {(changeable||more>0||!first)&&<button ref={opener} type="button" aria-expanded={open} aria-label={changeable?"読み方を変える":"読み方を見る"} onClick={()=>setOpen(!open)}>{changeable?"変える":"見る"}</button>}</span>
     {open&&<div className={styles.pixelSize} role="dialog" aria-label="画像の読み方" onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();close();}}}>
-      {more.length>0&&<ul>{read.lines.map(line=><li key={line}>{line}</li>)}</ul>}
+      {(more>0||!first)&&<ul>{read.lines.map(line=><li key={line}>{line}</li>)}</ul>}
       {options.length>0&&<div className={styles.readingOptions}>{options.map(({key,label,chosen,choice})=><button key={key} type="button" aria-pressed={chosen} disabled={disabled||chosen} onClick={()=>change(choice)}>{label}</button>)}</div>}
       {plane!==null&&<OneOf label="Z の 1 枚だけを使う" of={plane} now={read.how.heights!.mode==="projection"?null:read.how.heights!.first+1} disabled={disabled} onChoose={number=>change(planeChoice(read.how,number))}/>}
       {time!==null&&<OneOf label="使う時刻" of={time} now={read.how.times!.used+1} disabled={disabled} onChoose={number=>change(timeChoice(read.how,number))}/>}

@@ -472,16 +472,32 @@ def test_a_colour_table_only_shows_the_values(tmp_path, name):
         assert np.array_equal(every_plane(file, file.pictures[0])[0, 0], film)
 
 
-def test_a_colour_table_that_holds_the_picture(tmp_path):
-    values = numbers(16, 16, kind=np.uint8, top=255)
-    table = numbers(3, 256, top=65535)  # no order from one colour to the next: the table is the picture
-    tifffile.imwrite(tmp_path / "picture.tif", values, colormap=table, photometric="palette")
-    with open_images(tmp_path / "picture.tif") as file:
-        assert file.pictures[0].colours and np.array_equal(file.plane(file.pictures[0], c=1), (table[1] // 257)[values])
-    # But a program that measures says that its numbers are the image: those of areas, for example, with a colour for each.
-    tifffile.imwrite(tmp_path / "areas.tif", values, colormap=table, photometric="palette", description="ImageJ=1.54p\nloop=false\n", metadata=None)
-    with open_images(tmp_path / "areas.tif") as file:
-        assert not file.pictures[0].colours and np.array_equal(file.plane(file.pictures[0]), values)
+@pytest.mark.parametrize("ending", ["tif", "png", "gif"])
+def test_a_colour_table_that_holds_the_picture(tmp_path, ending):
+    """A photograph with 256 colours of its own: a number is only the name of a colour. The same table may as well show what was
+    measured, and the values are the numbers then. The pixels tell which it is: neighbours are alike in what is real."""
+    ramp, names = np.arange(256), RNG.permutation(256)
+    table = np.empty((256, 3), np.uint8)
+    table[names] = np.stack([ramp, 255 - ramp, np.abs(255 - 2 * ramp)], axis=-1)  # no order from one number to the next
+    smooth = np.add.outer(np.arange(40), 5 * np.arange(43)).astype(np.uint8)
+
+    def opened(values, **more):
+        if ending == "tif":
+            tifffile.imwrite(tmp_path / "a.tif", values, colormap=table.T.astype(np.uint16) * 257, photometric="palette", metadata=None, **more)
+        else:
+            picture = Image.fromarray(values, "P")
+            picture.putpalette(table.tobytes())
+            picture.save(tmp_path / f"a.{ending}", optimize=False)
+        with open_images(tmp_path / f"a.{ending}") as file:
+            return file.pictures[0].colours, every_plane(file, file.pictures[0])[:, 0, 0]
+    colours, planes = opened(names[smooth].astype(np.uint8))
+    assert colours and np.array_equal(np.moveaxis(planes, 0, -1), table[names[smooth]])
+    for measured in (smooth, numbers(40, 43, kind=np.uint8, top=256)):  # in doubt, as with values that have nothing to do with each other, they stay what they are
+        colours, planes = opened(measured)
+        assert not colours and np.array_equal(planes[0], measured)
+    if ending == "tif":  # a program that measures says that its numbers are the image: those of areas, for example, with a colour for each
+        colours, planes = opened(names[smooth].astype(np.uint8), description="ImageJ=1.54p\nloop=false\n")
+        assert not colours and np.array_equal(planes[0], names[smooth])
 
 
 def test_more_colours_and_pixels_than_the_analysis_takes_today(tmp_path):
@@ -720,9 +736,9 @@ def test_a_tiff_whose_page_stands_before_its_lists(tmp_path):
     (tmp_path / "whole.tif").write_bytes(whole)
     with open_images(tmp_path / "whole.tif") as file:
         assert not file.cut and np.array_equal(file.plane(file.pictures[0]), values)
-    (tmp_path / "words.tif").write_bytes(whole[:-5])  # only its description is lost
+    (tmp_path / "words.tif").write_bytes(whole[:-5])  # only its description is lost: every pixel is there
     with open_images(tmp_path / "words.tif") as file:
-        assert file.cut and np.array_equal(file.plane(file.pictures[0]), values)
+        assert not file.cut and np.array_equal(file.plane(file.pictures[0]), values)
     (tmp_path / "lists.tif").write_bytes(whole[:-len(lists)])
     with pytest.raises(NoPicture) as said, open_images(tmp_path / "lists.tif"):
         pass
@@ -1406,7 +1422,7 @@ def test_a_picture_that_no_reader_can_unpack_says_so():
     """The photons of a lifetime image, which Leica packs in a way of its own. The picture made from them can be read."""
     from liffile import LifFlimImage
     with pytest.raises(MissingPlane):
-        reading._Lif._reader(object.__new__(LifFlimImage))({"H": 0})
+        reading._Lif._reader(object.__new__(reading._Lif), object.__new__(LifFlimImage))({"H": 0})
 
 
 @needs_fiji
