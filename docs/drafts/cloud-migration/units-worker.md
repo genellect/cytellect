@@ -22,7 +22,7 @@
 - 新規 `api/results.py`：`require_result(store, rev)`（`result_root` と同じ検査。結果がなければ 409 `analysis_not_ready`、記録した場所がデータの置き場所の外なら `ValueError`）と `result_file(store, rev, *names)`。`result_root` を消し、8 つの登録関数の引数から外す。
 - 変更 `api/db.py`：`Store.__init__` で `self.files = LocalFiles(self)` を持つ。
 - 変更 `tests/conftest.py`：見張りが、書き込みの取引の中の `store.files` の呼び出しを、`safe_path` と同じく挙げる。
-- 変更：次の API のモジュール（`api/` を省く。か所は `8f4999a6` の数）。この後に `safe_path` が残るのは、書く所と消す所の 7 か所（`app.py` 3、`intake.py` 2、`regions.py` 1、`region_ome.py` 1）だけ。
+- 変更：次の API のモジュール（`api/` を省く。か所は `8f4999a6` の数）。この後に `safe_path` が残るのは、書く所と消す所の 7 か所（`app.py` 3、`intake.py` 2、`regions.py` 1、`region_ome.py` 1）だけ。`channel_gates.py` が呼ぶ `load_gate_nuclear_source` は、作業プロセスの関数（`gfp_sources.py`）なので、K4-2 で移す。
 
 | ファイル | か所 | 変え方 |
 |---|---|---|
