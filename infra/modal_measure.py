@@ -1,11 +1,12 @@
-"""The containers of the first cloud measurement (docs/drafts/cloud-migration/units-analysis.md, M1-1).
+"""The containers of the first cloud measurement (docs/drafts/cloud-migration/units-analysis.md, M1-1 and M1-2).
 
-scripts/cloud_measure.py runs this Modal app while one of its commands runs, and nothing deploys it. The provider
-then stops the app when the command ends or its machine disappears, and gives up on a container that keeps crashing;
-the container of a deployed app would be started again without end.
+scripts/cloud_measure.py runs one of these two Modal apps while one of its commands runs, and nothing deploys them. The
+provider then stops the app when the command ends or its machine disappears, and gives up on a container that keeps
+crashing; the container of a deployed app would be started again without end.
 
-The image is built from the working folder, from the files Git tracks or would add: a private file that Git ignores
-stays out. It holds Fiji, so it is not published. Containers receive registered public images only.
+The image of the CPU containers is built from the working folder, from the files Git tracks or would add: a private file
+that Git ignores stays out. It holds Fiji, so it is not published. The GPU containers run the published image of
+infra/modal_cellpose.py. Containers receive registered public images only.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import os
 import queue
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -46,6 +48,9 @@ CPU = {
     "restrict_modal_access": True,
 }
 PAUSE_TIMEOUT = 30  # the same container for an empty job, which has no reason to run longer
+# What the container of K12-4 (`Gpu` there) has instead. The type of its GPU comes with the command. One at a time: how many
+# the product gets is what the measurement decides.
+GPU = {"cpu": (2.0, 2.0), "memory": (8192, 10240), "max_containers": 1}
 # K8-1 to K8-3 and K10 write "measurement,engine-start,corrections" here together with the preparation K10 adds to the
 # image. The settings are decided from containers with all three only.
 FAST_PATHS = ""
@@ -57,6 +62,12 @@ ANALYSIS = {
     "TF_NUM_INTRAOP_THREADS": "2", "TF_NUM_INTEROP_THREADS": "2",
     "CYTELLECT_DATA_DIR": f"{IN_IMAGE}/data", "CYTELLECT_FIJI_EXECUTABLE": "/opt/fiji",
     "CYTELLECT_ENGINE_ASSETS": "/app/engines/fiji", "CYTELLECT_FAST_PATHS": FAST_PATHS,
+}
+# What infra/modal_cellpose.py hands to the same server. Only this container reaches it here.
+SERVER = {
+    "PYTHONDONTWRITEBYTECODE": "1", "CYTELLECT_CELLPOSE_RUNTIME_LOCK": "gpu.lock.json",
+    "CYTELLECT_CELLPOSE_MODEL": "/opt/cellpose-models/cpsam_v2", "CYTELLECT_CELLPOSE_HOST": "127.0.0.1",
+    "CYTELLECT_CELLPOSE_PORT": "8080", "CYTELLECT_REQUIRE_GPU": "1",
 }
 
 
@@ -82,6 +93,8 @@ def files_of(steps: list[list[str]]) -> Path:
         if name and (ROOT / name).is_file():
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, folder / name)
+            # The analysis is not root there, and a checkout made under `umask 077` (runbooks.md §0) is its owner's alone.
+            (folder / name).chmod(stat.S_IMODE((ROOT / name).stat().st_mode) | 0o444)
     return folder
 
 
@@ -112,18 +125,71 @@ def build(revision: str) -> modal.Image:
     return image.env({"CYTELLECT_CODE_REVISION": revision})
 
 
+def published() -> modal.Image:
+    """The image of the deployed GPU server, by its digest, with the measuring script next to it. It adds no weights."""
+    name, script = cloud_measure.written(ROOT / "infra/modal_cellpose.py", "IMAGE"), "scripts/cloud_measure.py"
+    folder = files_of([[f"COPY {script} /app/scripts/"]])
+    return modal.Image.from_registry(name, setup_dockerfile_commands=["USER root"]).add_local_file(
+        folder / script, f"/app/{script}")
+
+
 if modal.is_local():
     import cloud_measure
 
-    IMAGE = build(cloud_measure.commit() or "")
+    IMAGE, GPU_IMAGE = build(cloud_measure.commit() or ""), published()
 else:  # in the container, which already is the image
-    IMAGE = None
+    IMAGE = GPU_IMAGE = None
 
-app = modal.App("cytellect-measure")
+# An app builds the image of everything in it, and no command needs both.
+app, gpu_app = modal.App("cytellect-measure"), modal.App("cytellect-measure")
+
+
+class Supervised:
+    """A process of this container that answers line by line."""
+
+    ENDED = "analysis_process_ended"
+
+    def begin(self, command: list[str], environment: dict[str, str], folder: Path) -> None:
+        self.lines: queue.Queue[str | None] = queue.Queue()
+        self.process: subprocess.Popen[str] | None = None
+        try:
+            self.process = subprocess.Popen(
+                command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, encoding="utf-8", bufsize=1, cwd=folder, user=10001, group=10001)
+            threading.Thread(target=self.read, args=(self.process, self.lines), daemon=True).start()
+        except Exception:
+            self.lines.put(None)
+
+    def read(self, process: subprocess.Popen[str], lines: queue.Queue[str | None]) -> None:
+        assert process.stdout is not None
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    def answer(self, until: float) -> dict:
+        """The next line of the process. One that is late is stopped, so that it uses no more time."""
+        try:
+            line = self.lines.get(timeout=max(0.0, until - time.monotonic()))
+        except queue.Empty:
+            self.end()
+            return {"code": "time_limit"}
+        if line is None:
+            self.lines.put(None)
+            self.end()
+            return {"code": self.ENDED}
+        return json.loads(line)
+
+    def end(self) -> None:
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
 
 
 @app.cls(image=IMAGE, **CPU)
-class Cpu:
+class Cpu(Supervised):
     """One container as K12-3 runs it: the analysis in a process of its own, started before the first call arrives.
 
     Nothing here raises. After an exception, or while a start fails, the provider would start container after container.
@@ -137,37 +203,9 @@ class Cpu:
     def launch(self, data: str) -> None:
         """Starts the analysis process, with a folder of its own: a process that ended can have left jobs in the last."""
         self.boot: dict | None = None
-        self.lines: queue.Queue[str | None] = queue.Queue()
-        self.process: subprocess.Popen[str] | None = None
-        try:
-            self.process = subprocess.Popen(
-                ["/opt/venv/bin/python", "/app/scripts/cloud_measure.py", "inside", repr(LOADED)],
-                env={**ANALYSIS, "CYTELLECT_DATA_DIR": data,
-                     "CYTELLECT_CODE_REVISION": os.environ.get("CYTELLECT_CODE_REVISION", "")},
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
-                bufsize=1, cwd=WORK, user=10001, group=10001)
-            threading.Thread(target=self.read, args=(self.process, self.lines), daemon=True).start()
-        except Exception:
-            self.lines.put(None)
-
-    def read(self, process: subprocess.Popen[str], lines: queue.Queue[str | None]) -> None:
-        assert process.stdout is not None
-        for line in process.stdout:
-            lines.put(line)
-        lines.put(None)
-
-    def answer(self, until: float) -> dict:
-        """The next line of the analysis process. One that is late is stopped, so that it uses no more time."""
-        try:
-            line = self.lines.get(timeout=max(0.0, until - time.monotonic()))
-        except queue.Empty:
-            self.end()
-            return {"code": "time_limit"}
-        if line is None:
-            self.lines.put(None)
-            self.end()
-            return {"code": "analysis_process_ended"}
-        return json.loads(line)
+        self.begin(["/opt/venv/bin/python", "/app/scripts/cloud_measure.py", "inside", repr(LOADED)],
+                   {**ANALYSIS, "CYTELLECT_DATA_DIR": data,
+                    "CYTELLECT_CODE_REVISION": os.environ.get("CYTELLECT_CODE_REVISION", "")}, WORK)
 
     @modal.method()
     def run(self, expires: float, request: dict | None = None) -> dict:
@@ -208,13 +246,67 @@ class Cpu:
     def stop(self) -> None:
         self.end()
 
-    def end(self) -> None:
-        if self.process is not None and self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
+
+@gpu_app.cls(image=GPU_IMAGE, **{**CPU, **GPU})
+class Gpu(Supervised):
+    """One container as K12-4 runs it: the published server in a process of its own, started before the first call arrives
+    and asked from here. Nothing here raises, for the same reason as above."""
+
+    ENDED = "server_ended"
+
+    @modal.enter()
+    def start(self) -> None:
+        self.calls = 0
+        self.ready: float | None = None
+        self.started = time.monotonic()
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("MODAL")}
+        self.begin(["/opt/cellpose-runtime/bin/python", "-I", "/app/scripts/cloud_measure.py", "serve",
+                    "/app/engines/cellpose/server.py"], {**environment, **SERVER}, Path("/app"))
+        threading.Thread(target=self.wait, daemon=True).start()
+
+    def wait(self) -> None:
+        """Notes when the server first answers, whatever the calls do meanwhile."""
+        while self.process is not None and self.process.poll() is None:
+            if tool().healthy():
+                self.ready = time.monotonic()
+                return
+            time.sleep(0.05)
+
+    @modal.method()
+    def run(self, expires: float, images: list[tuple[str, bytes]], count: int) -> dict:
+        """Every image through the server, so many times in a row. After a failure the row is over: what is left failed,
+        too."""
+        until = time.monotonic() + CPU["timeout"] - 30
+        self.calls += 1
+        if time.time() > expires:
+            return {"code": "call_expired"}
+        try:
+            while self.ready is None:
+                if self.process is None or self.process.poll() is not None or time.monotonic() > until:
+                    self.end()
+                    return {"code": "server_not_started"}
+                time.sleep(0.05)
+            runs: list[dict] = []
+            for _ in range(count):
+                over = bool(runs) and "code" in runs[-1]
+                runs.append(runs[-1] if over else tool().detections(images, self.answer, until))
+            if "code" in runs[-1]:  # the server can be still at work, for nobody
+                self.end()
+            return {"runs": runs, "calls": self.calls, "server": self.ready - self.started,
+                    "since_ready": time.monotonic() - self.ready, "cpu": tool().processor()}
+        except Exception:
+            self.end()
+            return {"code": "container_failed"}
+
+    @modal.exit()
+    def stop(self) -> None:
+        self.end()
+
+
+def gpu(kind: str):
+    """`Gpu` with one GPU of this type. Its size is given again: what the provider makes of an option that is left out is
+    not documented."""
+    return Gpu.with_options(gpu=kind, cpu=GPU["cpu"], memory=GPU["memory"])()
 
 
 @app.function(image=IMAGE, **{**CPU, "timeout": PAUSE_TIMEOUT})

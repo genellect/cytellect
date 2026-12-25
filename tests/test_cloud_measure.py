@@ -3,11 +3,14 @@
 It will spend money, so most of this is about when it must not start, must stop, or must not decide. No connection leaves
 this machine and the provider's SDK is not imported; every record here is invented and only checks a rule's arithmetic.
 """
+import ast
 import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -18,19 +21,31 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("cloud_measure", ROOT / "scripts/cloud_measure.py")
-assert spec is not None and spec.loader is not None
-tool = importlib.util.module_from_spec(spec)
-sys.modules["cloud_measure"] = tool
-spec.loader.exec_module(tool)
 
+
+def script(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / f"scripts/{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = sys.modules[name] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+tool, baseline = script("cloud_measure"), script("baseline")
 COMMIT, SECOND_TIME = "a" * 40, tool.FAST_PATHS
+PRICES = {"L4": 1, "A10": 2, "L40S": 3}  # invented, and no price of anything
 
 
-# --- the rules (2 to 6 of units-analysis.md, M1-1), just inside and just outside of each limit ------------------------
+@pytest.fixture(autouse=True)
+def _one_baseline(monkeypatch):
+    monkeypatch.setitem(sys.modules, "baseline", baseline)  # tests/test_baseline.py loads one of its own
+
+
+# --- the rules (2 to 6 of units-analysis.md, M1-1, and 1 to 5 of M1-2), just inside and just outside of each limit -----
 
 def write(folder, kind, runs, version=COMMIT, **more):
     """Invented records: run -> its parts, or the code of a failure."""
@@ -44,10 +59,30 @@ def write(folder, kind, runs, version=COMMIT, **more):
                 "version": version, **more}) + "\n")
 
 
+SAME = {"cellpose/A01/cell": "0" * 64}  # what every GPU detected, but where a test says otherwise
+
+
+def on_a_gpu(folder, seconds, runs, outlines=SAME):
+    """Records of runs on a GPU: ``seconds`` until the model was loaded on the slowest cold container, and for the longest
+    image in a row."""
+    start, image = seconds
+    for run in runs:
+        number = int(run[-1])
+        images = {name: 0.001 for name in baseline.listed("cellpose")}
+        parts = ({"health": start - 1.5 - 3 + number, "server": 0.5, "model": 1.5, **images} if "/cold/" in run
+                 else {"model": 0.001, **images, "4DNFI7FAWT6C": image - 3 + number})
+        write(folder, "gpu", {run: {name: round(value, 6) for name, value in parts.items()}}, outlines=outlines)
+
+
+def runs_of(gpu):
+    return [run for run in tool.RUNS["gpu"] if run.startswith(f"{gpu}/")]
+
+
 def measured(folder, *, cold=10.0, slower=2, awake=100.0, longest=20.0, peak=2000, gap=0.5, lost=0, api=0.2, database=0.002,
-             r2=1.0, tigris=1.0, lost_r2=0, lost_tigris=0, lacking=None, fast_paths=SECOND_TIME, leave_out=()):
+             r2=1.0, tigris=1.0, lost_r2=0, lost_tigris=0, lacking=None, fast_paths=SECOND_TIME, leave_out=(), **gpus):
     """A folder with every record. ``slower`` cold starts take longer than ``cold``, so that the 38th of 40 is ``cold``
-    with 2 of them; one speed of the storage takes ``r2`` and ``tigris``, all others are the same."""
+    with 2 of them; one speed of the storage takes ``r2`` and ``tigris``, all others are the same. ``gpus`` are the seconds
+    of ``on_a_gpu`` for each type."""
     def cold_start(number):
         return {"handover": 0.1, "container": 1.0, "python": 2.0, "fiji": 3.0, "answer": 3.5,
                 "total": 999.0 if number <= slower else cold}
@@ -72,11 +107,13 @@ def measured(folder, *, cold=10.0, slower=2, awake=100.0, longest=20.0, peak=200
         write(folder, kind, {run: parts for run, parts in runs.items() if run not in leave_out},
               **({"fast_paths": fast_paths} if kind in ("start", "cpu") else {}),
               **({"peak_rss_mb": peak} if kind == "cpu" else {}))
+    for gpu in tool.GPUS:
+        on_a_gpu(folder, gpus.get(gpu, SLOW), [run for run in runs_of(gpu) if run not in leave_out])
     return folder
 
 
-def decided(folder):
-    found, records = {}, tool.Records(folder)
+def decided(folder, prices=PRICES):
+    found, records = {}, tool.Records(folder, {gpu: tool.Decimal(price) for gpu, price in prices.items()})
     for name, rule in tool.RULES:
         records.versions = set()
         try:
@@ -86,7 +123,12 @@ def decided(folder):
     return found
 
 
-COLD, STAGING, PRODUCTION, ALL, HAND_OVER, K15, LIMIT, MEMORY, STORAGE, WAKE = (name for name, _ in tool.RULES)
+(COLD, STAGING, PRODUCTION, ALL, HAND_OVER, K15, LIMIT, MEMORY, DETECTION, GPU, GPU_COUNT, GPU_LIMIT, STORAGE,
+ WAKE) = (name for name, _ in tool.RULES)
+GPU_SETTINGS = {DETECTION, GPU, GPU_COUNT, GPU_LIMIT}
+# Seconds until a loaded model, and of an image: SLOW fits into 150 s on four containers, TOO_SLOW does not.
+SLOW, TOO_SLOW = (20.0, 18.0), (20.0, 50.0)
+ALONE = {"A10": TOO_SLOW, "L40S": TOO_SLOW}  # leaves L4
 LIMITS = {
     "PF-07: 14 s": (COLD, {"cold": 14.0}, "合格", {"cold": 14.0001}, "不合格"),
     "PF-07: 2 and 3 of 40 slower": (COLD, {"slower": 2}, "合格", {"slower": 3}, "不合格"),
@@ -106,6 +148,18 @@ LIMITS = {
     "storage: 1.2 times": (STORAGE, {"r2": 0.7, "tigris": 0.84}, "Tigris", {"r2": 0.7, "tigris": 0.8401}, "R2"),
     "storage: failures": (STORAGE, {"lost_r2": 1, "lost_tigris": 1}, "Tigris", {"lost_r2": 1, "lost_tigris": 2}, "R2"),
     "wake: 3 s": (WAKE, {"cold": 3.0}, "画像を選んだ時", {"cold": 3.0001}, "画像を選んだ時と、解析の画面を開いた時"),
+    # s + ceil(18 / n) * t + 40 <= 150: with 4 containers 5 t, with 3, 2 and 1 of them 6, 9 and 18 t.
+    "GPU: 150 s on 4 containers, s": (GPU, {**ALONE, "L4": (60.0, 10.0)}, "L4", {**ALONE, "L4": (60.0001, 10.0)}, "オーナーが決める"),
+    "GPU: 150 s on 4 containers, t": (GPU, {**ALONE, "L4": (60.0, 10.0)}, "L4", {**ALONE, "L4": (60.0, 10.0001)}, "オーナーが決める"),
+    "GPU: 1 and 2 containers": (GPU_COUNT, {**ALONE, "L4": (20.0, 5.0)}, "1", {**ALONE, "L4": (20.0, 5.0001)}, "2"),
+    "GPU: 2 and 3 containers": (GPU_COUNT, {**ALONE, "L4": (20.0, 10.0)}, "2", {**ALONE, "L4": (20.0, 10.0001)}, "3"),
+    "GPU: 3 and 4 containers": (GPU_COUNT, {**ALONE, "L4": (50.0, 10.0)}, "3", {**ALONE, "L4": (50.0, 10.0001)}, "4"),
+    "GPU: 4 containers and none": (GPU_COUNT, {**ALONE, "L4": (60.0, 10.0)}, "4", {**ALONE, "L4": (60.0, 10.0001)}, "オーナーが決める"),
+    # With the prices 1 and 2: 10 for an image on L4, and 11 or a little more on A10, which is faster.
+    "GPU: a price within 10 %": (GPU, {"L4": (20.0, 10.0), "A10": (20.0, 5.5), "L40S": TOO_SLOW}, "A10",
+                                 {"L4": (20.0, 10.0), "A10": (20.0, 5.5001), "L40S": TOO_SLOW}, "L4"),
+    "GPU: 60 s for an image": (GPU_LIMIT, dict.fromkeys(tool.GPUS, (20.0, 60.0)), "変えない",
+                               {**dict.fromkeys(tool.GPUS, (20.0, 60.0)), "A10": (20.0, 60.0001)}, "A10 では 180 秒に余裕がない"),
     **{f"storage: {name}": (STORAGE, {}, "Tigris", {"lacking": ("tigris", name)}, "R2") for name in tool.FEATURES},
 }
 
@@ -119,8 +173,12 @@ def test_a_rule_changes_its_answer_just_over_its_limit(limit, tmp_path):
         assert decided(tmp_path / "inside")[setting] == answer
 
 
+def decide(folder):
+    return tool.main(["decide", str(folder), *(option for gpu, price in PRICES.items() for option in ("--price", f"{gpu}={price}"))])
+
+
 def test_complete_records_decide_every_setting(tmp_path, capsys):
-    assert tool.main(["decide", str(measured(tmp_path))]) == 0
+    assert decide(measured(tmp_path)) == 0
     table = capsys.readouterr().out
     assert table.count("\n| ") == len(tool.RULES) and "決めない" not in table
     assert "n = ceil(W ÷ (60 - S - 5)) = 3" in table  # 100 s in 45 s
@@ -137,11 +195,13 @@ def test_complete_records_decide_every_setting(tmp_path, capsys):
     ("database/1", {K15}),
     ("r2/pc/put-25mb-18-at-once/5", {STORAGE}),
     ("tigris/features/cors", {STORAGE}),
+    ("L4/cold/1", GPU_SETTINGS),
+    ("L40S/awake/3", GPU_SETTINGS),
 ])
 def test_one_missing_record_keeps_its_settings_open(lost, settings, tmp_path, capsys):
     folder = measured(tmp_path, leave_out={lost})
     assert {name for name, value in decided(folder).items() if value is None} == settings
-    assert tool.main(["decide", str(folder)]) == 1
+    assert decide(folder) == 1
     shown = capsys.readouterr()
     assert f"（{lost} など）" in shown.out and f"{len(settings)} of {len(tool.RULES)} settings are not decided" in shown.err
 
@@ -166,8 +226,16 @@ def test_records_that_cannot_be_trusted_decide_nothing(spoil, reason, tmp_path, 
     assert reason in capsys.readouterr().out
 
 
+def test_the_same_run_on_a_gpu_twice_decides_nothing(tmp_path, capsys):
+    folder = measured(tmp_path)
+    on_a_gpu(folder, (10.0, 10.0), ["A10/cold/2"])  # made again, because the first one was slow
+    assert {name for name, value in decided(folder).items() if value is None} == GPU_SETTINGS
+    assert decide(folder) == 1 and "`gpu` に、同じ回が 2 つある（A10/cold/2）" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(("kind", "runs", "settings"), [
-    ("storage", "tigris/", {STORAGE}), ("cpu", "", {STAGING, PRODUCTION, ALL}), ("network", "api/", {HAND_OVER})])
+    ("storage", "tigris/", {STORAGE}), ("cpu", "", {STAGING, PRODUCTION, ALL}), ("network", "api/", {HAND_OVER}),
+    ("gpu", "A10/", GPU_SETTINGS)])
 def test_one_rule_never_compares_two_commits(kind, runs, settings, tmp_path):
     """Each command is of one commit, but a rule reads two of them. What reads only one of them is decided."""
     folder = measured(tmp_path)
@@ -212,6 +280,140 @@ def test_memory_that_was_not_measured_is_not_little_memory(tmp_path):
     assert decided(measured(tmp_path, peak=0))[MEMORY] is None
 
 
+SQUARES = np.zeros((20, 200), np.uint32)  # synthetic: 100 regions of 1 x 10 pixels, and no picture of anything
+SQUARES[::2] = np.repeat(np.arange(1, 101, dtype=np.uint32).reshape(10, 10), 20, axis=1) * (np.arange(200) % 20 < 10)
+
+
+def lost(count, labels=SQUARES):
+    """Without the last regions."""
+    return np.where(labels > labels.max() - count, 0, labels)
+
+
+def recorded(folder, run, cells=SQUARES, nucleoli=SQUARES, nuclei=SQUARES > 0, image="1" * 64):
+    """The outlines of one run as `gpu` keeps them; returns what its line of the record says of them."""
+    given = {"inputs": {"ncl": {"sha256": image}}, "detector": types.SimpleNamespace(model_dump=lambda mode: {})}
+    run_of_the_server = {"service": {}, "precision": "float32", "runtime_packages": {}}
+    record = baseline.gpu_record(
+        [{**given, "id": "A01", "nuclei": None}, {**given, "id": "4DNFI7FAWT6C", "nuclei": nuclei.astype(np.uint32)}],
+        [(cells, run_of_the_server), (nucleoli, run_of_the_server)])
+    baseline.write(record, folder / run.replace("/", "-"), {})
+    return {key.rsplit("/", 1)[0]: value["mask_sha256"] for key, value in record.values.items()}
+
+
+def detecting(folder, others, first=None):
+    """A folder in which one run or more detected something else than the first of L4: run -> what ``recorded`` takes."""
+    outlines = recorded(folder, "L4/cold/1", **(first or {}))
+    for run in tool.RUNS["gpu"]:
+        on_a_gpu(folder, SLOW, [run], recorded(folder, run, **others[run]) if run in others else outlines)
+    return folder
+
+
+@pytest.mark.parametrize(("inside", "outside"), [
+    ({"nucleoli": lost(1)}, {"nucleoli": lost(2)}),
+    ({"cells": lost(1)}, {"cells": lost(2)}),
+])
+def test_a_type_that_detects_something_else_is_not_used(inside, outside, tmp_path, capsys):
+    """Rule 1: level D of E1-1, 1 % of the regions and an overlap of 0.99, for every run and for each kind of region."""
+    assert decided(detecting(tmp_path / "inside", {"A10/awake/3": inside, "L40S/cold/2": inside}))[DETECTION] == "L4、A10、L40S"
+    folder = detecting(tmp_path / "outside", {"A10/awake/3": outside, "L40S/cold/2": inside})
+    assert decided(folder)[DETECTION] == "L4、L40S"
+    decide(folder)
+    table = capsys.readouterr().out
+    assert "A10（None）：1 画素も違わない／" in table and "の個数の差 2 / 100、重なりの一致 0.980000" in table
+
+
+def test_cells_do_not_hide_what_changed_in_the_nucleoli(tmp_path):
+    """Two of 100 nucleoli are 0.2 % of all regions when 1,000 cells are counted with them."""
+    cells = np.repeat(np.arange(1, 1001, dtype=np.uint32).reshape(10, 100), 2, axis=0)
+    folder = detecting(tmp_path, {"A10/cold/1": {"cells": cells, "nucleoli": lost(2)}}, {"cells": cells})
+    assert decided(folder)[DETECTION] == "L4、L40S"
+
+
+def test_a_type_that_is_not_used_cannot_be_the_cheapest(tmp_path):
+    folder = detecting(tmp_path, {"L4/cold/2": {"nucleoli": lost(1)}, "A10/cold/1": {"nucleoli": lost(2)}})
+    assert decided(folder, {"L4": 2, "A10": 1, "L40S": 3})[GPU] == "L4"
+    assert decided(folder, {"L4": 3, "A10": 1, "L40S": 2})[GPU] == "L40S"
+
+
+@pytest.mark.parametrize(("others", "reason"), [
+    ({"L4/awake/1": {"nucleoli": lost(2)}}, "L4 の中でも、回ごとに D を超えて違う"),
+    ({"A10/cold/1": {"nucleoli": lost(1), "nuclei": lost(1) > 0}}, "別の画像か、別の核の中で検出している"),
+    ({"A10/cold/1": {"nucleoli": lost(1), "image": "2" * 64}}, "別の画像か、別の核の中で検出している"),
+])
+def test_detections_that_cannot_be_compared_decide_nothing(others, reason, tmp_path, capsys):
+    folder = detecting(tmp_path, others)
+    assert {name for name, value in decided(folder).items() if value is None} >= GPU_SETTINGS
+    assert decide(folder) == 1 and reason in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("spoil", "reason"), [
+    (lambda folder: shutil.rmtree(folder / "A10-cold-1"), "`A10/cold/1` の輪郭を読めない（FileNotFoundError"),
+    (lambda folder: (folder / "A10-cold-1/outlines.npz").write_bytes(b""), "`A10/cold/1` の輪郭を読めない（SystemExit"),
+    (lambda folder: recorded(folder, "A10/cold/1", nucleoli=lost(3)), "`A10/cold/1` のフォルダーの輪郭が、記録の時のものではない"),
+    (lambda folder: recorded(folder, "L4/cold/1", nucleoli=lost(1)), "`L4/cold/1` のフォルダーの輪郭が、記録の時のものではない"),
+])
+def test_outlines_that_are_not_those_of_the_record_decide_nothing(spoil, reason, tmp_path, capsys):
+    folder = detecting(tmp_path, {"A10/cold/1": {"nucleoli": lost(1)}})
+    assert decided(folder)[DETECTION] == "L4、A10、L40S"
+    spoil(folder)
+    assert decided(folder)[DETECTION] is None
+    assert decide(folder) == 1 and reason in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("runs", [["A10/cold/1"], tool.RUNS["gpu"]])
+def test_a_record_without_outlines_decides_nothing(runs, tmp_path):
+    """Nor when none has any, although nothing differs then."""
+    folder = measured(tmp_path, leave_out=runs)
+    on_a_gpu(folder, SLOW, runs, {})
+    assert {name for name, value in decided(folder).items() if value is None} == GPU_SETTINGS
+
+
+def test_a_price_is_needed_for_a_choice_and_never_shown(tmp_path, capsys):
+    folder = measured(tmp_path / "three")
+    without = decided(folder, {"L4": 1, "A10": 2})
+    assert {name for name, value in without.items() if value is None} == {GPU, GPU_COUNT, GPU_LIMIT}
+    assert decided(measured(tmp_path / "one", **ALONE), {})[GPU] == "L4"  # there is nothing to choose
+    assert tool.main(["decide", str(folder), *"--price L4=7182 --price A10=9000 --price L40S=7181".split()]) == 0
+    shown = capsys.readouterr().out
+    # The times are the same: nothing but the price can decide, and neither it nor t × price is in the table.
+    assert f"| {GPU} | L40S |" in shown and not re.search(r"718|9,?000|129,?2|162,?0", shown)
+    for wrong in ("L4", "L4=", "L4=0", "L4=-1", "L4=1e3", "T4=1", "=1"):
+        with pytest.raises(SystemExit):
+            tool.main(["decide", str(folder), "--price", wrong])
+    with pytest.raises(SystemExit, match="twice"):  # the second was meant for another type
+        tool.main(["decide", str(folder), *"--price L4=7182 --price A10=9000 --price L4=7181".split()])
+
+
+def test_the_faster_of_two_types_of_about_the_same_price_is_taken(tmp_path):
+    """Rule 3: within 10 % the price does not count, not even between those that are within it."""
+    folder = measured(tmp_path, L4=(20.0, 11.0), A10=(20.0, 5.2), L40S=(20.0, 3.5))  # 11, 10.4 and 10.5 for an image
+    assert decided(folder)[GPU] == "L40S"
+
+
+def test_a_type_with_a_failed_run_is_not_used(tmp_path, capsys):
+    """A failed run counts as the longest. When every type has one, no number is left to show to anyone."""
+    folder = measured(tmp_path / "one", leave_out={"L4/awake/2", "A10/cold/2"})
+    write(folder, "gpu", {"L4/awake/2": "cellpose_memory_exhausted", "A10/cold/2": "no_answer"}, outlines={})
+    assert decided(folder)[DETECTION] == "L4、A10、L40S" and decided(folder)[GPU] == "L40S"
+    decide(folder)
+    assert "L4 は、失敗した回がある。A10 は、失敗した回がある。L40S は s 20 秒、t 18 秒、4 台で 150 秒" in capsys.readouterr().out
+    folder = measured(tmp_path / "never", leave_out=runs_of("A10"))  # of which nobody knows what it detects
+    write(folder, "gpu", dict.fromkeys(runs_of("A10"), "no_answer"), outlines={})
+    assert decided(folder)[DETECTION] == "L4、L40S" and decided(folder)[GPU] == "L4"
+    folder = measured(tmp_path / "all", leave_out={f"{gpu}/awake/1" for gpu in tool.GPUS})
+    write(folder, "gpu", {f"{gpu}/awake/1": "no_answer" for gpu in tool.GPUS}, outlines={})
+    assert {name for name, value in decided(folder).items() if value is None} == {GPU, GPU_COUNT, GPU_LIMIT}
+    folder = measured(tmp_path / "first", leave_out={"L4/cold/1"})  # what the others are compared with
+    write(folder, "gpu", {"L4/cold/1": "no_answer"}, outlines={})
+    assert {name for name, value in decided(folder).items() if value is None} == GPU_SETTINGS
+    decide(folder)
+    assert "比べる元になる L4 の 1 回目が失敗している（no_answer）" in capsys.readouterr().out
+
+
+def test_the_limit_of_the_gpu_part_is_judged_for_the_type_that_is_used(tmp_path):
+    assert decided(measured(tmp_path, A10=(20.0, 61.0)))[GPU_LIMIT].startswith("変えない")
+
+
 def test_a_check_that_fails_at_r2_too_is_a_fault_of_the_check(tmp_path):
     assert decided(measured(tmp_path, lacking=("r2", "cors")))[STORAGE] is None
     many = decided(measured(tmp_path / "many", lost_r2=3))
@@ -251,6 +453,10 @@ def test_the_estimate_counts_every_second_a_container_can_run():
     assert limits.estimate(limits.work("start", once=True)) == 1800 + 830
     assert limits.estimate(limits.work("cpu")) == 1800 + 6 * 830
     assert limits.estimate(limits.work("dispatch")) == 1800 + 54 * 260
+    for gpu in tool.GPUS:  # three cold containers; the runs in a row are part of the last call
+        assert limits.estimate(limits.work("gpu", gpu)) == 1800 + 3 * 830
+    limits.gpu = {**limits.gpu, "timeout": 700, "scaledown_window": 20}
+    assert limits.one_call("L4") == 180 + 700 + 20 + 40 and limits.one_call("Cpu") == 830
     limits.container = {**limits.container, "retries": 2}
     assert limits.one_call("Cpu") == 3 * 830
 
@@ -273,16 +479,18 @@ def test_plan_prints_the_seconds_to_allow_and_connects_to_nothing(no_cloud, caps
     table = capsys.readouterr().out
     limits = tool.Limits()
     for name, calls, at_once, seconds in (("`start`", 40, 1, 35_000), ("`cpu`", 6, 3, 6_780), ("`dispatch`", 54, 9, 15_840),
-                                          ("`network --from container`", 1, 1, 2_630)):
+                                          ("`gpu --gpu L4`", 3, 1, 4_290), ("`gpu --gpu A10`", 3, 1, 4_290),
+                                          ("`gpu --gpu L40S`", 3, 1, 4_290), ("`network --from container`", 1, 1, 2_630)):
         assert f"| {name} | {calls} | {at_once} | {seconds:,} |" in table
     assert limits.estimate(limits.work("start")) == 35_000
     assert tool.main(["plan", "--once"]) == 0
-    assert "| `start --once` | 1 | 1 | 2,630 |" in capsys.readouterr().out
+    table = capsys.readouterr().out
+    assert "| `start --once` | 1 | 1 | 2,630 |" in table and "| `gpu --gpu L4 --once` | 1 | 1 | 2,630 |" in table
 
 
 MEASURING = {
-    "start": [], "cpu": ["--cache", "CACHE"], "dispatch": [], "network": ["--from", "container"],
-    "storage": ["--from", "container", "--provider", "r2"],
+    "start": [], "cpu": ["--cache", "CACHE"], "dispatch": [], "gpu": ["--gpu", "A10", "--cache", "CACHE"],
+    "network": ["--from", "container"], "storage": ["--from", "container", "--provider", "r2"],
 }
 
 
@@ -314,7 +522,7 @@ def test_nothing_starts_without_the_allowed_seconds_or_with_too_few(kind, no_clo
     assert missing.value.code == 2 and "--limit-container-seconds" in capsys.readouterr().err
     limits = tool.Limits()
     with pytest.raises(SystemExit, match="nothing was started"):
-        tool.main(command(kind, tmp_path, limits.estimate(limits.work(kind)) - 1))
+        tool.main(command(kind, tmp_path, limits.estimate(limits.work(kind, "A10" if kind == "gpu" else "container")) - 1))
     assert list(tmp_path.iterdir()) == []
 
 
@@ -326,6 +534,9 @@ def test_a_measurement_is_named_by_its_commit(no_cloud, settings, tmp_path):
     settings.setattr(tool, "commit", lambda: COMMIT)
     with pytest.raises(SystemExit, match="outside the checkout"):
         tool.main(["start", "--output", str(ROOT / "work"), "--limit-container-seconds", "35000"])
+    for kind in ("cpu", "gpu"):
+        with pytest.raises(SystemExit, match="--cache must be outside the checkout"):
+            tool.main([*command(kind, tmp_path, 6_780), "--cache", str(ROOT / "work")])
 
 
 def test_a_changed_or_new_file_leaves_no_commit(monkeypatch, tmp_path):
@@ -394,6 +605,33 @@ class Fake:
         return "modal app stop ap-MARKER --yes"
 
 
+LOCK = json.loads((ROOT / "engines/cellpose/gpu.lock.json").read_text("utf-8"))
+PUBLISHED = re.search(r'^IMAGE = "(ghcr\.io/.+@sha256:[0-9a-f]{64})"$', (ROOT / "infra/modal_cellpose.py").read_text("utf-8"), re.M)[1]
+
+
+def answer_of_the_server(body, gpu="NVIDIA A10G", **service):
+    """What the GPU server says to one request of the product. Its labels are made up: a 1 in the first corner."""
+    with np.load(io.BytesIO(body)) as sent:
+        labels = np.zeros(sent["image"].shape, np.uint32)
+    labels[0, 0] = 1
+    run = {"gpu": gpu, "device": "cuda", "precision": "float32", "runtime_packages": LOCK["packages"], "service": {
+        "runner_sha256": LOCK["baseline_runner_sha256"], "server_sha256": "0" * 64,
+        "requirements_sha256": LOCK["requirements_sha256"], "model_sha256": LOCK["model"]["sha256"], **service}}
+    stream = io.BytesIO()
+    np.savez_compressed(stream, labels=labels, receipt=np.frombuffer(json.dumps(run).encode(), np.uint8))
+    return stream.getvalue()
+
+
+def awake_gpu(call, gpu=None, network=None, **service):
+    """A GPU container that did what it was asked for."""
+    images, count = call.arguments
+    device = gpu or {"L4": "Tesla L4", "A10": "NVIDIA A10G", "L40S": "NVIDIA L40S"}[call.name]
+    return {"calls": 1, "server": 2.0, "since_ready": 0.0, "cpu": "Intel test", "runs": [{
+        "parts": {name: 1.0 for name, _ in images},
+        "network": {name: {"calls": {"model": 0, **(network or {})}.get(name, 1), "seconds": 0.5} for name, _ in images},
+        "answers": {name: answer_of_the_server(body, device, **service) for name, body in images}} for _ in range(count)]}
+
+
 class FakeCall:
     def __init__(self, provider, name, expires, arguments):
         self.provider, self.name, self.expires, self.arguments = provider, name, expires, arguments
@@ -411,6 +649,8 @@ class FakeCall:
 
 def awake(call):
     """A container that did what it was asked for."""
+    if call.name in tool.GPUS:
+        return awake_gpu(call)
     if call.name == "pause":
         begun = time.monotonic()
         return {"container": str(call.number % 9), "began": begun, "ended": begun + 1e-6, "cpu": "Intel test"}
@@ -445,11 +685,28 @@ def fake(settings):
 
     def use(behave=awake):
         provider = Fake(behave)
-        settings.setattr(tool, "Provider", lambda: provider)
+
+        def opened(app="app"):
+            provider.app = app
+            return provider
+
+        settings.setattr(tool, "Provider", opened)
         return provider
 
     settings.setattr(tool, "public_images", lambda name, cache: {"set": name, "fields": []})
+    settings.setattr(baseline, "gpu_fields", lambda cache: small_fields())
     return use
+
+
+def small_fields():
+    """The fields a GPU gets, in name; each of four numbers."""
+    from cytellect_analysis.cellpose_engine import CellposeDetectorSpec, NclParentCellposeDetectorSpec
+
+    numbers = np.arange(4, dtype=np.uint16).reshape(2, 2)
+    return [{"id": name, "image": numbers, "inputs": {"dapi": {"sha256": "1" * 64}},
+             "nuclei": None if region == "cell" else np.ones((2, 2), np.uint32),
+             "detector": CellposeDetectorSpec() if region == "cell" else NclParentCellposeDetectorSpec()}
+            for name, region in baseline.SETS["cellpose"]["regions"].items()]
 
 
 def most_used(shown):
@@ -490,6 +747,22 @@ def test_a_call_stays_valid_while_its_input_is_on_its_way(settings):
     assert 3 * 100 + 200 < provider.handed[0].expires - time.time() < 3 * 101 + 210  # three inputs share the line
 
 
+def test_a_call_is_counted_and_waited_for_by_the_limits_of_its_own_container(settings, monkeypatch):
+    clock = Clock()
+    settings.setattr(tool, "time", clock)
+    limits = tool.Limits()
+    limits.gpu = {**limits.gpu, "startup_timeout": 1_000, "timeout": 2_000, "scaledown_window": 300}
+    for name, start, run, idle in (("Cpu", 180, 600, 10), ("L4", 1_000, 2_000, 300)):
+        provider, meter = Fake(lambda call: {}), tool.Meter(100_000)
+        calls = tool.Calls(provider, meter, limits, tool.Work(name, 2, 1))
+        calls.make()
+        assert provider.handed[0].timeout == start + run + idle and 0 <= meter.used - idle - 40 < 5
+        assert 0 < provider.handed[0].expires - clock.time() <= start + 30
+        slept = clock.slept
+        calls.none_left()
+        assert clock.slept - slept == idle
+
+
 def test_a_warm_container_is_no_cold_start(fake, tmp_path):
     provider = fake(lambda call: {**awake(call), "calls": 2 if call.number == 5 else 1})
     assert tool.main(command("start", tmp_path, 35_000)) == 1
@@ -519,7 +792,7 @@ def test_a_failed_call_is_recorded_and_not_made_again(fake, tmp_path):
     assert len(provider.handed) == 40 and provider.cancelled == [2, 4, 6]
 
 
-@pytest.mark.parametrize("kind", ["start", "cpu", "dispatch"])
+@pytest.mark.parametrize("kind", ["start", "cpu", "dispatch", "gpu"])
 def test_three_failures_in_a_row_end_a_command(kind, fake, tmp_path, capsys):
     def behave(call):
         raise ProviderError
@@ -532,9 +805,9 @@ def test_three_failures_in_a_row_end_a_command(kind, fake, tmp_path, capsys):
     assert {record["code"] for record in records(tmp_path, kind)} == {"call_failed"} and len(records(tmp_path, kind)) >= 3
 
 
-@pytest.mark.parametrize("kind", ["start", "cpu", "dispatch", "network"])
+@pytest.mark.parametrize("kind", ["start", "cpu", "dispatch", "gpu", "network"])
 def test_ctrl_c_cancels_what_runs_ends_the_app_and_shows_how_to_stop_it(kind, fake, tmp_path, capsys):
-    at_once = {"start": 1, "cpu": 3, "dispatch": 9, "network": 1}[kind]
+    at_once = {"start": 1, "cpu": 3, "dispatch": 9, "gpu": 1, "network": 1}[kind]
     waiting = threading.Semaphore(0)
 
     def behave(call):
@@ -548,7 +821,7 @@ def test_ctrl_c_cancels_what_runs_ends_the_app_and_shows_how_to_stop_it(kind, fa
         tool.interrupt()
 
     provider = fake(behave)
-    if kind in ("start", "network"):  # the main thread itself waits for the call, and no signal ends its wait on Windows
+    if at_once == 1:  # the main thread itself waits for the call, and no signal ends its wait on Windows
         def behave_in_main(call):
             raise KeyboardInterrupt
         provider.behave = behave_in_main
@@ -735,6 +1008,85 @@ def test_the_results_of_the_containers_are_kept_in_the_form_of_the_baseline(fake
     lines = [line for line in capsys.readouterr().err.splitlines() if "baseline.py compare" in line]
     assert len(lines) == 6 and all(("--partial" in line) == ("large" in line) for line in lines)
     assert len(provider.handed) == 6
+
+
+def test_a_type_of_gpu_runs_on_three_cold_containers_and_then_three_times_in_a_row(fake, tmp_path, capsys):
+    provider = fake()
+    assert tool.main(command("gpu", tmp_path, 4_290)) == 0
+    found = records(tmp_path, "gpu")
+    assert [record["run"] for record in found] == [f"A10/{series}/{n}" for series in ("cold", "awake") for n in (1, 2, 3)]
+    # The row is the rest of the third call: whatever this machine or its line does, nothing comes between its runs.
+    assert [(call.name, call.arguments[1]) for call in provider.handed] == [("A10", 1), ("A10", 1), ("A10", 4)]
+    assert provider.app == "gpu_app"  # which has no part of the CPU containers, so that their image is not built
+    names = ["model", *baseline.listed("cellpose")]
+    assert all([name for name, _ in call.arguments[0]] == names for call in provider.handed)
+    assert tool.time.slept == 2 * 10  # before each of the others the container of the last one was left alone
+    cold, awake = found[0], found[5]
+    assert cold["parts"].keys() == {"health", "server", *names} and awake["parts"].keys() == set(names)
+    assert cold["machine"] == awake["machine"] == {"cpu": "Intel test", "gpu": "NVIDIA A10G"}
+    assert cold["network"] == {name: {"calls": 1, "seconds": 0.5} for name in names[1:]}
+    saved = baseline.load(tmp_path / "out/A10-awake-3")
+    assert saved.masks() == awake["outlines"] and len(saved.outlines) == 9 and saved.outlines["cellpose/A01/cell"].tolist() == [[1, 0], [0, 0]]
+    origin = json.loads((tmp_path / "out/A10-awake-3/manifest.json").read_text("utf-8"))
+    assert origin["release"] == {"tag": None, "commit": COMMIT} and origin["machine"] == {"gpu": "NVIDIA A10G"}
+    assert origin["software"]["image"] == PUBLISHED and origin["engine"]["runner_sha256"] == LOCK["baseline_runner_sha256"]
+    assert "Recorded 6 of 6 runs, 0 failed" in capsys.readouterr().err
+
+
+def test_the_first_try_of_a_gpu_is_one_run(fake, tmp_path):
+    provider = fake()
+    assert tool.main(command("gpu", tmp_path, 2_630, "--once")) == 0
+    assert len(provider.handed) == 1 and [record["run"] for record in records(tmp_path, "gpu")] == ["A10/cold/1"]
+
+
+def test_the_images_on_their_way_are_no_part_of_a_cold_start(fake, settings, tmp_path):
+    """s ends when the server answers: neither the images before it nor what the container does after it belong to it, and
+    both are taken from durations, not from two clocks."""
+    provider = fake(lambda call: (tool.time.sleep(100), {**awake(call), "since_ready": 70.0})[1])
+    hand_over = provider.spawn
+
+    def slowly(*arguments):
+        tool.time.sleep(1_000)
+        return hand_over(*arguments)
+
+    provider.spawn = slowly
+    assert tool.main(command("gpu", tmp_path, 100_000, "--once")) == 0
+    assert 0 <= records(tmp_path, "gpu")[0]["parts"]["health"] - 30 < 5
+
+
+@pytest.mark.parametrize(("behave", "code"), [
+    (lambda call: {**awake_gpu(call), "calls": 2}, "container_was_warm"),
+    (lambda call: awake_gpu(call, "NVIDIA L40S"), "another_gpu"),
+    (lambda call: awake_gpu(call, runner_sha256="0" * 64), "cellpose_remote_version_mismatch"),
+    (lambda call: awake_gpu(call, model_sha256="0" * 64), "cellpose_remote_version_mismatch"),
+    (lambda call: awake_gpu(call, network={"A06": 0}), "network_not_seen"),
+    (lambda call: awake_gpu(call, network={"model": 1}), "network_not_seen"),
+    (lambda call: {"code": "server_not_started"}, "server_not_started"),
+])
+def test_a_run_that_was_not_what_was_asked_for_is_a_failure(behave, code, fake, tmp_path, capsys):
+    provider = fake(behave)
+    arguments = ["gpu", "--gpu", "L4", "--cache", str(tmp_path / "cache"), "--output", str(tmp_path / "out"),
+                 "--limit-container-seconds", "4290"]
+    assert tool.main(arguments) == 1
+    found = records(tmp_path, "gpu")
+    assert [record["code"] for record in found] == [code] * 6 and len(provider.handed) == 3
+    assert all(record["parts"] == record["outlines"] == record["network"] == {} for record in found)
+    assert [path.name for path in (tmp_path / "out").iterdir()] == ["gpu.jsonl"]
+    assert found[0]["machine"]["gpu"] == ("NVIDIA L40S" if code == "another_gpu" else None)
+    assert f"three calls in a row failed, the last with {code}" in capsys.readouterr().err
+
+
+def test_a_failure_in_the_row_keeps_the_runs_before_it(fake, tmp_path):
+    """The third container: its cold run and the first one after it are results, the two that are left are failures."""
+    def behave(call):
+        answer = awake(call)
+        return {**answer, "runs": [*answer["runs"][:2], *[{"code": "time_limit"}] * 2]} if call.number == 3 else answer
+
+    fake(behave)
+    assert tool.main(command("gpu", tmp_path, 4_290)) == 1
+    assert [record["code"] for record in records(tmp_path, "gpu")] == [None] * 4 + ["time_limit"] * 2
+    assert sorted(path.name for path in (tmp_path / "out").iterdir()) == [
+        "A10-awake-1", "A10-cold-1", "A10-cold-2", "A10-cold-3", "gpu.jsonl"]
 
 
 def test_gaps_are_between_jobs_of_one_container():
@@ -1146,12 +1498,16 @@ def test_objects_are_deleted_after_a_failure_and_what_is_left_is_reported(bucket
 class Image:
     """Notes how the image is built."""
 
-    def __init__(self, name):
-        self.name, self.groups, self.values = name, [], {}
+    def __init__(self, name, setup):
+        self.name, self.setup, self.groups, self.values, self.files = name, setup, [], {}, {}
 
     @classmethod
-    def from_registry(cls, name):
-        return cls(name)
+    def from_registry(cls, name, setup_dockerfile_commands=()):
+        return cls(name, [*setup_dockerfile_commands])
+
+    def add_local_file(self, local, remote):
+        self.files[remote] = Path(local)
+        return self
 
     def dockerfile_commands(self, lines, context_dir, ignore):
         self.groups.append((lines, context_dir, ignore))
@@ -1175,6 +1531,8 @@ class App:
     def keep(self, **options):
         def note(thing):
             self.options[thing.__name__] = options
+            if isinstance(thing, type):
+                thing.with_options = classmethod(lambda cls, **more: type(cls.__name__, (cls,), {"options": more}))
             return thing
         return note
 
@@ -1208,6 +1566,32 @@ def test_the_provider_runs_the_app_in_the_test_environment_and_ctrl_c_ends_it(ap
     with pytest.raises(KeyboardInterrupt), provider.running():
         raise KeyboardInterrupt
     assert app.app.environment == "staging" and provider.stop_command().endswith(" modal app stop ap-1 --yes")
+    # An app builds the images of everything in it: that of the GPU containers has one of its own.
+    assert app.gpu_app.app_id is None and app.gpu_app.options.keys() == {"Gpu"}
+    with tool.warnings.catch_warnings():
+        provider = tool.Provider("gpu_app")
+    with provider.running():
+        assert provider.function("L40S").__self__.options == {"gpu": "L40S", "cpu": (2.0, 2.0), "memory": (8192, 10240)}
+    assert app.gpu_app.environment == "staging" and provider.stop_command().endswith(" modal app stop ap-1 --yes")
+
+
+def test_the_gpu_container_runs_the_published_server_as_the_deployed_one_does(app):
+    """K12-4 in units-worker.md: its size, and otherwise what the CPU container has. One at a time: how many the product
+    gets is what is measured. The image is that of infra/modal_cellpose.py, with the measuring script next to its files."""
+    assert app.gpu_app.name == "cytellect-measure"
+    assert app.gpu_app.options["Gpu"] == {"image": app.GPU_IMAGE, **tool.Limits().gpu} == {
+        "image": app.GPU_IMAGE, **tool.Limits().container, "cpu": (2.0, 2.0), "memory": (8192, 10240), "max_containers": 1}
+    image = app.GPU_IMAGE
+    assert (image.name, image.setup, image.groups, image.values) == (PUBLISHED, ["USER root"], [], {})
+    assert {remote: local.read_bytes() for remote, local in image.files.items()} == {
+        "/app/scripts/cloud_measure.py": (ROOT / "scripts/cloud_measure.py").read_bytes()}
+    deployed = ast.parse((ROOT / "infra/modal_cellpose.py").read_text("utf-8"))
+    environment = next(node.value for node in ast.walk(deployed) if isinstance(node, ast.Assign)
+                       and getattr(node.targets[0], "id", "") == "environment")
+    settings = {key.value: value.value if isinstance(value, ast.Constant) else ast.unparse(value)
+                for key, value in zip(environment.keys, environment.values) if key}
+    assert app.SERVER == {**settings, "CYTELLECT_CELLPOSE_HOST": "127.0.0.1", "CYTELLECT_CELLPOSE_PORT": "8080"}
+    assert tool.GPU_SERVER == "http://127.0.0.1:8080" and settings["CYTELLECT_CELLPOSE_PORT"] == "str(PORT)"
 
 
 def test_every_container_has_the_settings_of_the_plan(app):
@@ -1246,8 +1630,10 @@ def test_a_private_file_in_the_checkout_stays_out_of_the_image(app, monkeypatch,
     subprocess.run(["git", "add", "services/a.py", "services/gone.py"], cwd=tmp_path, check=True, capture_output=True)
     (tmp_path / "services/gone.py").unlink()
     monkeypatch.setattr(app, "ROOT", tmp_path)
+    (tmp_path / "services/a.py").chmod(0o600)  # as under the `umask 077` of the operator's terminal
     folder = app.files_of([["COPY services /app/services", "RUN true"]])
     assert sorted(path.name for path in folder.rglob("*") if path.is_file()) == ["a.py", "new.py"]
+    assert all(path.stat().st_mode & 0o444 == 0o444 for path in folder.rglob("*.py"))  # the analysis there is not root
 
 
 def test_the_analysis_gets_what_the_plan_lists_and_nothing_of_the_provider(app):
@@ -1356,6 +1742,182 @@ def test_a_program_that_cannot_start_is_a_code(app, monkeypatch, tmp_path):
     one.start()
     assert one.run(time.time() + 60) == {"code": "analysis_process_ended", "loaded": app.LOADED, "calls": 1}
     one.stop()
+
+
+RUNNER = '''
+"""Synthetic: in the place of the runner of the image, of Cellpose and of Torch. It labels nothing."""
+import json, os, time
+from pathlib import Path
+
+_NETWORK = {}
+runtime_lock = lambda: json.loads(Path(__file__).with_name("gpu.lock.json").read_text("utf-8"))
+selected_model = lambda lock, parameters: lock["model"]
+
+def prepare_runtime(path):
+    os.environ["CELLPOSE_LOCAL_MODELS_PATH"] = str(path.parent)  # Cellpose reads it when it is imported
+    from cellpose import core
+    return runtime_lock()["packages"]
+
+def infer(parameters, image, nuclei, path, versions):
+    from cellpose import core
+    print("a library prints")
+    if image.max() == 99:
+        os._exit(1)
+    if image.max() == 98 and not _NETWORK:  # the first time only
+        _NETWORK["network"] = "loaded"
+        raise RuntimeError("CUDA out of memory")
+    if image.max() == 97:
+        time.sleep(600)
+    for tile in range(int(image.max())):
+        assert core._forward("network", tile, last=True) == ("network", tile, True)
+    return image if nuclei is None else nuclei, {"device": "cuda", "precision": "float32", "gpu": "Tesla L4",
+                                                 "runtime_packages": versions}
+'''
+CORE = """
+import os, time
+assert os.environ["CELLPOSE_LOCAL_MODELS_PATH"]
+def _forward(net, x, last=False):
+    time.sleep(0.02)
+    return net, x, last
+"""
+
+
+@pytest.fixture
+def gpu_container(app, monkeypatch, tmp_path):
+    """A GPU container on this machine: the server of this checkout, started as the container starts it, around RUNNER."""
+    image, started, popen = tmp_path / "image", [], subprocess.Popen
+    (image / "cellpose").mkdir(parents=True)
+    for name, text in {"runner.py": RUNNER, "torch.py": "class cuda:\n    is_available = staticmethod(lambda: True)\n",
+                       "cellpose/__init__.py": "", "cellpose/core.py": CORE}.items():
+        (image / name).write_text(text, encoding="utf-8")
+    shutil.copy(ROOT / "engines/cellpose/server.py", image)
+    shutil.copy(ROOT / "engines/cellpose/requirements.lock", image)
+    runner = baseline.digest((image / "runner.py").read_bytes())
+    for name in ("gpu.lock.json", "runtime.lock.json"):  # the client accepts the answers of this runner only
+        lock = json.loads((ROOT / "engines/cellpose" / name).read_text("utf-8"))
+        (image / name).write_text(json.dumps({**lock, "runner_sha256": runner, "ncl_candidates": {}}), encoding="utf-8")
+    monkeypatch.setenv("CYTELLECT_CELLPOSE_ASSETS", str(image))
+    with ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as free:
+        port = free.server_port
+    monkeypatch.setitem(app.SERVER, "CYTELLECT_CELLPOSE_PORT", str(port))
+    monkeypatch.setattr(tool, "GPU_SERVER", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("MODAL_TOKEN_SECRET", "must not be handed on")
+
+    def start(command, env, user, group, cwd, **options):
+        assert command == ["/opt/cellpose-runtime/bin/python", "-I", "/app/scripts/cloud_measure.py", "serve",
+                           "/app/engines/cellpose/server.py"]
+        assert user == group == 10001 and not any(name.startswith("MODAL") for name in env)
+        program = [str(ROOT / "scripts/cloud_measure.py"), "serve", str(image / "server.py")]
+        return popen([sys.executable, *program], env={**env, "PYTHONPATH": str(image)}, **options)
+
+    monkeypatch.setattr(app.subprocess, "Popen", start)
+
+    def begin():
+        started.append(app.Gpu())
+        started[-1].start()
+        return started[-1]
+
+    yield begin
+    for one in started:
+        one.stop()
+
+
+def asked(**images):
+    """What the product sends for these images, each of a single value: RUNNER calls its network that often for one."""
+    return [(name, tool.through_the_client({**small_fields()[0], "image": np.full((2, 3), value, np.uint8)}))
+            for name, value in images.items()]
+
+
+def test_a_gpu_container_answers_with_its_times_and_the_raw_labels(gpu_container):
+    """The product's client asks and reads, the real server answers, and the clock at the network counts what it runs."""
+    one = gpu_container()
+    answer = one.run(time.time() + 60, asked(model=0, A01=1, A06=3), 2)
+    assert answer.keys() == {"runs", "calls", "server", "since_ready", "cpu"} and answer["calls"] == 1 and answer["server"] > 0
+    assert len(answer["runs"]) == 2 and answer["since_ready"] >= sum(sum(run["parts"].values()) for run in answer["runs"])
+    for run in answer["runs"]:
+        assert {name: seen["calls"] for name, seen in run["network"].items()} == {"model": 0, "A01": 1, "A06": 3}
+        assert run["parts"]["A06"] >= run["network"]["A06"]["seconds"] >= 0.05  # three times 0.02
+        labels, who = tool.through_the_client({**small_fields()[0], "image": np.full((2, 3), 3, np.uint8)}, run["answers"]["A06"])
+        assert labels.tolist() == [[3] * 3] * 2 and who["gpu"] == "Tesla L4"
+    assert one.run(time.time() + 60, asked(model=0), 1)["calls"] == 2  # so that a warm one is noticed
+
+
+def test_a_gpu_container_gives_the_nuclei_to_the_detector(gpu_container):
+    field = small_fields()[3]
+    run, = gpu_container().run(time.time() + 60, [("A01", tool.through_the_client(field))], 1)["runs"]
+    assert tool.through_the_client(field, run["answers"]["A01"])[0].tolist() == field["nuclei"].tolist()
+
+
+def test_the_clock_at_the_network_is_there_for_one_request_only(monkeypatch, tmp_path):
+    """Else the clocks of all requests would lie one around the other."""
+    core, said = types.ModuleType("cellpose.core"), []
+    core._forward = plain = lambda net, x: x
+    package = types.ModuleType("cellpose")
+    package.core = core
+    for name, module in (("cellpose", package), ("cellpose.core", core)):
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(tool, "answers", lambda: said.append)
+    monkeypatch.setattr(sys, "argv", [*sys.argv])  # `serve` leaves it to the server
+    core.seen = []
+    (tmp_path / "server.py").write_text("""
+import contextlib
+from cellpose import core
+
+class Service:
+    def infer(self, tiles):
+        for tile in tiles:
+            core._forward("network", tile)
+        1 / len(tiles)
+
+def main():
+    for tiles in ("ab", "", "abc"):
+        with contextlib.suppress(ZeroDivisionError):
+            Service().infer(tiles)
+        core.seen.append(core._forward)
+""", encoding="utf-8")
+    assert tool.main(["serve", str(tmp_path / "server.py")]) == 0
+    assert [line["calls"] for line in said] == [2, 0, 3] and core.seen == [plain] * 3
+
+
+def test_an_answer_without_the_times_of_its_network_is_a_failure(server, monkeypatch):
+    monkeypatch.setattr(tool, "GPU_SERVER", server(lambda handler: (200, {}, b"labels")))
+    until = time.monotonic() + 60
+    assert tool.detections([("A01", b"image")], lambda late: {"code": f"no_line_by_{late == until}".lower()}, until) == {
+        "code": "no_line_by_true"}
+
+
+def test_a_gpu_call_that_comes_again_after_its_time_does_nothing(gpu_container):
+    assert gpu_container().run(time.time() - 1, asked(A01=1), 1) == {"code": "call_expired"}
+
+
+@pytest.mark.parametrize(("value", "code"), [(98, "cellpose_memory_exhausted"), (99, "server_ended")])
+def test_a_failure_of_the_gpu_server_is_a_code_and_ends_the_row(value, code, gpu_container):
+    """Also one that would not come again: three times in a row is without a break."""
+    one = gpu_container()
+    begun = time.monotonic()
+    assert one.run(time.time() + 60, asked(model=0, A01=value, A06=1), 3)["runs"] == [{"code": code}] * 3
+    assert one.process.wait(timeout=30) is not None and time.monotonic() - begun < 25
+
+
+def test_a_gpu_server_that_does_not_start_is_a_code(gpu_container, app, monkeypatch, tmp_path):
+    (tmp_path / "image/torch.py").write_text("class cuda:\n    is_available = staticmethod(lambda: False)\n")
+    assert gpu_container().run(time.time() + 60, asked(A01=1), 1) == {"code": "server_not_started"}
+    monkeypatch.setattr(app.subprocess, "Popen", lambda *args, **options: (_ for _ in ()).throw(OSError("no such file")))
+    assert gpu_container().run(time.time() + 60, asked(A01=1), 1) == {"code": "server_not_started"}
+
+
+@pytest.mark.parametrize("hanging", ["start", "image"])
+def test_a_gpu_server_that_hangs_is_stopped_before_the_providers_limit(hanging, gpu_container, app, monkeypatch, tmp_path):
+    if hanging == "start":
+        (tmp_path / "image/torch.py").write_text("import time\ntime.sleep(600)\n")
+    one = gpu_container()
+    if hanging == "image":
+        assert "runs" in one.run(time.time() + 60, asked(A01=1), 1)  # it has started, however slow this machine is
+    monkeypatch.setitem(app.CPU, "timeout", 31)  # it stops 30 s before
+    begun = time.monotonic()
+    answer = one.run(time.time() + 60, asked(A01=97), 4)
+    assert answer == {"code": "server_not_started"} if hanging == "start" else answer["runs"] == [{"code": "time_limit"}] * 4
+    assert one.process.wait(timeout=30) is not None and time.monotonic() - begun < 25
 
 
 def analysis(folder, fiji):
