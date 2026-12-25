@@ -125,6 +125,44 @@ protocol 4.0.0 sources from their saved provenance, as listed in
 the automatic candidate median as the correction basis. None of these steps
 recalculates or alters the measured values.
 
+## Background level 2.0.0 (2026-12-25; no measurement uses it yet)
+
+`cytellect-background-level` 2.0.0 (`background_level.py`) is the successor of the candidate above for new analyses. Saved
+analyses keep protocol 1.0.0 and their values. It is written for whole numbers and fractions, single planes and added
+stacks, and reads a large field in bands. Per field and colour, on original values:
+
+1. A pixel is free when it holds a number and lies more than 8 px (Euclidean) from every nucleus.
+2. Blocks of 16 × 16 px from the origin; what is left over at the far edges is not used. A block is looked at when at least
+   half of its pixels are free, and its level is the median of these.
+3. The background is the 5% quantile (linear interpolation) of the levels.
+4. Blocks whose free pixels all hold one value are left aside while there are others: the black border of a stitched or
+   turned image is no background.
+
+Without a block there is no level but a reason (`background_level_no_free_block`), and never a background of zero.
+
+**Why.** Protocol 1.0.0 needs four clean tiles in three quarters of the image. It finds none where cells lie close together,
+where the image is small, where the cells lie on one side, and on clean images whose dark pixels all hold the same value; and
+between dense cells it can take the cytoplasm for background, so that its level rises with the number of cells. Both were
+compared with the brightness of squares without any cell, marked by eye on public images before a method was run on them. The
+error is given in percent of the brightest nuclei of the colour. The rule was chosen on 23 fields of S-BIAD1013, idr0019,
+S-BIAD1349, Zenodo 6643470 and 14228726 and then run once on 20 fields of six other studies (S-BIAD1494, S-BIAD1495,
+S-BIAD1294, Zenodo 8325281, 19055391, 11237850), whole and cut into pieces:
+
+| Studies not used for the choice | 1.0.0 finds a level | nine of ten within, worst | 2.0.0 finds a level | nine of ten within, worst |
+|---|---|---|---|---|
+| Pieces of 128 px (85) | 25% | 23%, +38% | 100% | 7%, +23% |
+| Pieces of 256 px (61) | 74% | 17%, +28% | 100% | 6%, −8% |
+| Pieces of 400 px (37) | 86% | 14%, +22% | 100% | 7%, −8% |
+| Whole images (20) | 90% | 8%, +13% | 100% | 6%, −8% |
+
+In 26 dense confocal images of another study (Zenodo 7950222), 1.0.0 finds a level in 8 to 11 of them, depending on the
+colour, and 2.0.0 in all.
+
+**Limits.** The level is that of the darkest part: on average 1 to 2% of the brightest nuclei too low, and up to 11% where the
+illumination is uneven (Zenodo 7950222). Where cells cover a small image altogether it is that of the thinnest cytoplasm (up
+to +43% in pieces of 128 px of the studies it was chosen on). In tissue without any gap nothing tells the background from
+the tissue, and the level says nothing about it. Pixels are not corrected for uneven illumination.
+
 
 ## Generic display-RGB input transform 1.0.0
 
@@ -590,6 +628,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots |
 | Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
+| [Background level](#background-level-200-2026-12-25-no-measurement-uses-it-yet) | `cytellect-background-level` 2.0.0 | Calculated by `background_level.py`; no measurement uses it yet | Measurement protocol 4.0.0 and its background 1.0.0 unchanged |
 | Region comparison 1.0.0, common statistics 2.0.0, statistics 1.2.3, figure policies | unchanged | Implemented | Replayed with their original definitions |
 
 ### Descriptive observation-source extension
