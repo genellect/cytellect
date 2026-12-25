@@ -229,6 +229,9 @@ def test_the_records_of_one_state_are_judged_together(tmp_path, monkeypatch):
     assert json.loads((tmp_path / "results-workspace.json").read_text(encoding="utf-8"))["version"] == "old"
     with pytest.raises(SystemExit, match="No records"):
         yard.results(LISTED, tmp_path / "elsewhere", "workspace")
+    (places / "F02.json").write_text(json.dumps({"events": []}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="did not say which product it measured: F02"):
+        yard.results(LISTED, tmp_path, "workspace")
 
 
 def test_a_checkout_with_edited_files_is_another_state(tmp_path, monkeypatch):

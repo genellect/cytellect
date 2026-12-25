@@ -20,8 +20,9 @@ export class Stop extends Error {constructor(why, says) {super(says);this.why = 
 const stem = path => path.replaceAll("\\", "/").split("/").at(-1).replace(/\.ome\.tiff?$|\.[^.]+$/i, "");
 
 /** One experiment on one screen. `open` gives the side of the screen, `note` is called after every event, `picture` when a figure
- * is shown; `late` says whether the time for the experiment is over. Gives the record: {events, reached | stopped and says | broken}. */
-export async function research(task, open, {note = () => {}, picture = async () => {}, late = () => false} = {}) {
+ * is shown; `late` says whether the time for the experiment is over, `gone` what has become of the page when something breaks: null while
+ * it answers. Gives the record: {events, reached | stopped and says | broken}. */
+export async function research(task, open, {note = () => {}, picture = async () => {}, late = () => false, gone = async () => null} = {}) {
   const {experiment} = task, {files} = experiment, truth = truthOf(experiment), record = {id: experiment.id, events: []}, done = new Set();
   const say = event => {record.events.push(event);note(record);}, act = async (kind, what, work) => {await work();say({op: kind, what});};
   const first = step => !done.has(step) && !!done.add(step);
@@ -120,7 +121,9 @@ export async function research(task, open, {note = () => {}, picture = async () 
       if (!found.images.only || !screen.takeOut || !first("taken out")) throw new Stop("images", found.images.text);
       await screen.takeOut(found.images.extra);return false;
     }
-    if (found.groups || found.names || found.n || figure.units.length === 0) {await correct(all);return false;}
+    // Images that stand by themselves wait for their groups. Where the screen knows these and draws them so all the same, it does not compare them.
+    const alone = figure.units.length === 0;
+    if (found.groups || found.names || found.n || alone && reading(experiment, all, truth).read !== "right") {await correct(all);return false;}
     if (isWanted(experiment, shown, found, truth)) return true;
     // Outlines around something else than nuclei are seen as well.
     const nuclear = found.nuclear && experiment.nuclear && screen.nucleiIn && first("recoloured") ? colourOf(all, experiment.nuclear) : null;
@@ -128,7 +131,10 @@ export async function research(task, open, {note = () => {}, picture = async () 
     if (!screen.offers(measure)) throw new Stop("measure", "測りたいものが、画面にない");
     const colour = of ? colourOf(all, of) : null;
     if (of && !colour) throw new Stop("colour", `${of} だけを測れない（色が 1 つに混ざっている）`);
-    if (measuresIt(experiment, shown, truth)) throw new Stop("wrong", Object.values(found).map(({text}) => text).join("。"));
+    if (measuresIt(experiment, shown, truth)) {
+      const said = figure.beside.filter(({about}) => !["value", "caution"].includes(about)).map(({text}) => text).join("");
+      throw alone ? new Stop("alone", `群を比べる図が出ない${said && `：${said}`}`) : new Stop("wrong", Object.values(found).map(({text}) => text).join("。"));
+    }
     if (!first("measured")) throw new Stop("measure", "測るものを選んでも、図が変わらない");
     if (!await screen.measure(measure, colour && {...colour, limit})) throw new Stop("measure", "測りたいものを、選べない");
     return false;
@@ -176,10 +182,11 @@ export async function research(task, open, {note = () => {}, picture = async () 
     screen = checked(await open(act));
     await play();record.reached = "wanted";
   } catch (error) {
-    if (error instanceof Stop) Object.assign(record, {stopped: error.why, says: error.message});
-    // A product that never comes to rest has failed; whatever else breaks is the tool's own fault, and nothing is measured.
-    else if (error instanceof NeverAtRest || late()) Object.assign(record, {stopped: "hangs", says: "いつまでも終わらない"});
-    else record.broken = String(error).replace(/\u001b\[\d+m/g, "").split("\n").slice(0, 3).join(" ").slice(0, 600);
+    const message = String(error).replace(/\u001b\[\d+m/g, "").split("\n").slice(0, 3).join(" ").slice(0, 600);
+    // A product that never comes to rest, or whose page is gone, has failed. While the page answers, what breaks is the tool's own fault, and
+    // nothing is measured.
+    const failed = error instanceof Stop ? null : error instanceof NeverAtRest || late() ? ["hangs", "いつまでも終わらない"] : await gone().then(why => why && ["crashes", why]);
+    Object.assign(record, error instanceof Stop ? {stopped: error.why, says: error.message} : failed ? {stopped: failed[0], says: failed[1], error: message} : {broken: message});
   }
   return {record, screen};
 }
@@ -193,11 +200,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const {chromium} = await import("@playwright/test"), {openScreen} = await SCREENS[task.view](), {CYTELLECT_CHROMIUM_EXECUTABLE: executablePath} = process.env;
   const browser = await chromium.launch(executablePath ? {executablePath} : {}), context = await browser.newContext({viewport: {width: 1440, height: 900}, ...(existsSync(task.state) ? {storageState: task.state} : {})}), page = await context.newPage();
   page.setDefaultTimeout(60_000);
+  let crashed = false;
+  page.on("crash", () => {crashed = true;});
+  /** What has become of the page: it crashed, it answers nothing for half a minute, or null. */
+  const gone = async () => crashed || page.isClosed() ? "ページが落ちた" : Promise.race([page.evaluate(() => null).catch(() => "ページが落ちた"), new Promise(done => {setTimeout(done, 30_000, "ページが固まった");})]);
   const picture = name => task.picture ? page.screenshot({path: `${task.picture}-${name}.png`}) : null;
   const until = began + task.minutes * 60_000, {record, screen} = await research(task, async act => {
     const side = await openScreen(page, {origin: task.origin, invitation: task.invitation, act, until});
     await context.storageState({path: task.state});return side;
-  }, {note: own => save(own, {broken: "途中で終わった"}), picture: async own => picture(own.events.filter(event => event.figure).length)?.catch(() => {}), late: () => Date.now() > until});
+  }, {note: own => save(own, {broken: "途中で終わった"}), picture: async own => picture(own.events.filter(event => event.figure).length)?.catch(() => {}), late: () => Date.now() > until, gone});
   await picture("end")?.catch(() => {});
   save(record);
   if (!task.keep) await screen?.leave().catch(() => {});

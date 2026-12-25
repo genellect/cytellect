@@ -21,14 +21,20 @@
  * figure(): what the figure on the screen stands on
  *   measure    a name of MEASURES, or the API's own name of another one
  *   colour     the id of the measured colour; null for a size or a number
- *   units      every run or animal with a value in the figure: {group, unit, paired, counted, fields}; none while images stand by
- *              themselves. `counted`: whether the mean and n of its group hold it, or its value is only drawn
+ *   units      every run or animal with a value in the figure, as the product divided them for this very figure: {group, unit,
+ *              paired, counted, fields}. None while images stand by themselves, also when the screen knows their groups. No two of a
+ *              group have one name: points of n that the screen calls alike have null. `counted`: whether the mean and the n of its
+ *              group hold it, or its value is only drawn
  *   fields     the images with a value in the figure. What was left out, excluded or not measured is not among them
  *   nuclei     {image: {colour, count}} for the images in which nuclei were looked for: in which colour, and how many there are
- *   beside     every line of text beside the figure that is seen without opening anything: {text, about, count, fields}
+ *   beside     every line of text beside the figure that is seen without opening anything: {text, about, count, fields, colour}. It tells
+ *              the researcher of an error only as far as it names what is wrong, and only when it says what is so
  *     about    what it speaks of, one of ABOUT
- *     count    "missing", "outline": of how many images. "n": how many runs or animals it says there are. Else null
- *     fields   the images it speaks of, where the screen tells which. Else null
+ *     count    the number that it says. "missing", "outline": of images. "n": of the runs or animals in each of the groups that it
+ *              speaks of. Else null, and where it differs between them
+ *     fields   the images it speaks of, as far as the side can find them out by what the screen counts: then as many as it says.
+ *              "n": the images of the groups that it speaks of. Null where they are not known, and for a line about the whole figure
+ *     colour   with "colour" and "nuclear" alone: the id of the colour that it names, null for none
  *
  * What the researcher asks a side to do; each counts its own operations by `act(kind, what, work)`:
  *   choose(paths, folder): the files. leave(): deletes what the measurement has made
@@ -85,21 +91,25 @@ function fields(value) {
   }
   return value;
 }
-function figure(value) {
+export function figure(value) {
   need(text(value.measure) && orNull(text)(value.colour), "figure().measure and .colour", [value.measure, value.colour]);
   need(list(text)(value.fields) && new Set(value.fields).size === value.fields.length, "figure().fields", value.fields);
   const inside = value.units.flatMap(unit => unit.fields);
   need(value.units.every(unit => text(unit.group) && orNull(text)(unit.unit) && typeof unit.paired === "boolean" && typeof unit.counted === "boolean" && unit.fields.length > 0), "figure().units", value.units);
+  const called = value.units.filter(({unit}) => unit !== null).map(({group, unit}) => `${group}\n${unit}`);
+  need(new Set(called).size === called.length, "figure().units, two of one name in a group", called.filter((name, at) => called.indexOf(name) !== at));
   need(!value.units.length || inside.length === value.fields.length && new Set(inside).size === inside.length && inside.every(id => value.fields.includes(id)), "figure().units, each image in one of them", [inside.length, value.fields.length]);
   need(Object.entries(value.nuclei).every(([id, {colour, count}]) => value.fields.includes(id) && text(colour) && number(count)), "figure().nuclei", value.nuclei);
   need(!ON_NUCLEI.has(value.measure) || value.fields.every(id => value.nuclei[id]), "figure().nuclei of every image", [value.measure, Object.keys(value.nuclei).length, value.fields.length]);
-  need(value.beside.every(line => text(line.text) && Object.hasOwn(ABOUT, line.about) && orNull(number)(line.count) && orNull(list(text))(line.fields)), "figure().beside", value.beside);
+  need(value.beside.every(line => text(line.text) && Object.hasOwn(ABOUT, line.about) && orNull(number)(line.count) && orNull(list(text))(line.fields) && (!["colour", "nuclear"].includes(line.about) || orNull(text)(line.colour))), "figure().beside", value.beside);
   return value;
 }
-/** The figure and the images belong together: every image of the figure is known, and has the colours that are spoken of. */
+/** The figure and the images belong together: every image of the figure and of the lines beside it is known, and has the colours that are
+ * spoken of. */
 export function together(shown, images) {
   const known = new Map(images.map(image => [image.id, image])), has = (id, colour) => known.get(id).colours.some(item => item.id === colour);
   need(shown.fields.every(id => known.has(id)), "images of the figure that fields() does not have", shown.fields.filter(id => !known.has(id)));
+  need(shown.beside.every(line => (line.fields ?? []).every(id => known.has(id))), "a line about images that fields() does not have", shown.beside.filter(line => line.fields?.some(id => !known.has(id))));
   need(shown.colour === null || shown.fields.every(id => has(id, shown.colour)), "a measured colour that an image of the figure does not have", shown.colour);
   need(Object.entries(shown.nuclei).every(([id, {colour}]) => has(id, colour)), "nuclei in a colour that the image does not have", shown.nuclei);
 }

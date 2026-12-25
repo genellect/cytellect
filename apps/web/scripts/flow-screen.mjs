@@ -25,8 +25,8 @@ const MEASURES = {
 /** The names the API gives these measures. */
 const METRICS = {area_px: "nuclear_area", area_um2: "nuclear_area", mean: "nuclear_mean", mean_corrected: "nuclear_mean",
   nucleus_count: "nuclei_count", nucleus_density_per_mm2: "nuclei_density", positive_fraction: "positive_fraction"};
-/** What a line beside the figure speaks of (ABOUT of flow-shape.mjs). The first that fits counts; a number in it is that of the images or
- * runs it speaks of. A sentence that fits none is reported as unknown: the product has a new one, and it belongs here. */
+/** What a line beside the figure speaks of (ABOUT of flow-shape.mjs), and the number in it: of the images or runs it speaks of. The first that
+ * fits counts. A sentence that fits none is reported as unknown: the product has a new one, and it belongs here. */
 const LINES = [
   ["exposure", /撮影設定が違うため|^撮影設定：.*違う|(?:露光|ゲイン|ビニング|カメラ|対物レンズの NA|対物レンズの倍率)が(?: .*（ほかは|違う：)/],
   ["dates", /撮影日が(?:重ならない|違(?:う|い)| 1 日も重なりません)/],
@@ -34,15 +34,19 @@ const LINES = [
   ["saturation", /飽和/],
   ["exported", /書き出した画像/],
   ["n", /^実験回が (\d+) 回のため、p 値なし/],
-  // Outlines that wait to be used are not in the figure, and neither is what was left out or not measured yet.
-  ["missing", /^検出した輪郭：(\d+) 視野|^(\d+) 視野の測定が未完了|視野 · 除外 (\d+)$/],
+  // Neither what was left out is in the figure, nor outlines that wait to be used, nor what is not measured yet. No image is two of these.
+  ["missing", /視野 · 除外 (\d+)$/, "out"],
+  ["missing", /^検出した輪郭：(\d+) 視野|^(\d+) 視野の測定が未完了/, "open"],
   ["outline", /^輪郭を見てほしい画像 (\d+) 枚/],
   ["caution", /記録なし|必要です|未設定|判断せず|示すものではない|確認してください|再計算してください/],
   ["value", /^\d+ 視野$|^実験回 \d+$|^対応(?:あり|なし)$|の細胞$|^撮影日：|p 値(?:：あり|を計算$)|^平均：|^差（|^効果量（|^実験回ごとの|^\d+ 回(?:の実験すべて|中)|n = \d|^撮影設定(?:は|：)\s?\d+ 視野で同じ|の分類記録：|しきい値 [\d.]+$|^全体検定 |^層：|信頼区間(?:を付けます|は描きません)|(?:輝度|面積|率|数|密度|比|度|長さ)(?:（[^（）]*）)?$/],
 ];
-export function lineOf(text) {
-  for (const [about, words] of LINES) {const hit = text.match(words);if (hit) return {text, about, count: Number(hit.slice(1).find(Boolean) ?? NaN) || null, fields: null};}
-  return {text, about: "unknown", count: null, fields: null};
+/** The lines beside the figure. `images`: the ids of those that a sentence about missing ones can mean, {out, open}. A sentence names them when
+ * its number, or that of the two about `open` together, is that of these images; which of the two an image belongs to the API does not say. */
+export function linesOf(texts, images) {
+  const all = texts.map(text => {for (const [about, words, of] of LINES) {const hit = text.match(words);if (hit) return {text, about, of, count: Number(hit.slice(1).find(Boolean) ?? NaN) || null};} return {text, about: "unknown", count: null};});
+  const left = {out: [...images.out], open: [...images.open]}, whole = of => all.filter(line => line.of === of).reduce((sum, {count}) => sum + count, 0) === images[of].length;
+  return all.map(({of, ...line}) => ({...line, fields: of && line.count && whole(of) ? left[of].splice(0, line.count) : null}));
 }
 /** The rows of 「取り込みの一覧」, and the files that gave no image, under their reasons: 「このままでは使えないファイル」 of the chosen ones, 「登録していない画像」
  * and 「確認する画像」 of those that were added. Files are also found while their reason is folded. It runs in the page, and sees nothing of
@@ -64,19 +68,18 @@ export function refusedIn({names, why}) {
   return [.../^名(?:前|称)の記録なし$/.test(listed) ? [null] : listed.split("、"), ...Array(Number(more ?? 0)).fill(null)].map(name => ({name, picture: null, why}));
 }
 /** What the figure stands on, from the result of its job. The API's ledger keeps a run and an image that were left out, marked by their
- * status: neither is in the figure. `tables`: the measured regions of every image; `images`: as fields() gives them. */
-export function figureOf(result, tables, images, lines) {
+ * status: neither is in the figure. A result without a ledger of runs, a distribution, shows every image by itself and says nothing of groups,
+ * also when the images have theirs. `tables`: the measured regions of every image; `images`: the ids of all, and of those left out. */
+export function figureOf(result, tables, {all, out}, lines) {
   const inside = new Set((result.source_field_ledger ?? result.selection?.by_field ?? []).filter(({status}) => status === "selected").map(row => row.field_id));
-  // A comparison lists its units. A figure of every image by itself may still colour the images by their groups, when all have one.
-  const own = images.filter(({id}) => inside.has(id)), byGroup = own.every(({group}) => group) ? Object.values(Object.groupBy(own, ({group, run}) => `${group}\n${run}`)) : [];
-  const units = result.unit_ledger?.filter(({status}) => status === "selected").map(unit => ({group: unit.condition, unit: unit.pair ?? unit.experimental_unit, paired: !!unit.pair, counted: true, fields: unit.field_ids.filter(id => inside.has(id))}))
-    ?? byGroup.map(some => ({group: some[0].group, unit: some[0].run, paired: false, counted: true, fields: some.map(({id}) => id)}));
+  const units = (result.unit_ledger ?? []).filter(({status}) => status === "selected").map(unit => ({group: unit.condition, unit: unit.pair ?? unit.experimental_unit, paired: !!unit.pair, counted: true, fields: unit.field_ids.filter(id => inside.has(id))}));
   const fields = units.length ? units.flatMap(unit => unit.fields) : [...inside], nuclei = {};
   for (const id of fields) {
     const table = tables[id];
     if (table?.region_set?.region_set_id === "nuclei") nuclei[id] = {colour: table.region_set.defining_channel_id, count: new Set(table.rows.map(row => row.region_id)).size};
   }
-  return {measure: METRICS[result.metric] ?? result.metric, colour: result.channel?.channel_id ?? result.spec?.selection?.channel_id ?? null, units, fields, nuclei, beside: lines.map(lineOf)};
+  return {measure: METRICS[result.metric] ?? result.metric, colour: result.channel?.channel_id ?? result.spec?.selection?.channel_id ?? null, units, fields, nuclei,
+    beside: linesOf(lines, {out, open: all.filter(id => !tables[id] && !out.includes(id))})};
 }
 
 export async function openScreen(page, {origin, invitation, act, until = Infinity}) {
@@ -240,8 +243,9 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
     /** What the figure on the screen stands on, and the lines beside it. */
     async figure() {
       const id = workspace(), jobs = (await read(`/v1/workspaces/${id}/jobs`)).filter(job => job.kind === "statistics" && job.state === "succeeded");
-      const job = jobs.sort((a, b) => a.calculated_at - b.calculated_at).at(-1), result = await read(`/v1/jobs/${job.id}/result`), images = await screen.fields(), tables = {};
-      for (const {id: field} of images) tables[field] = (await read(`/v1/revisions/${result.revision_id}/region-result?field_id=${field}`))?.report?.field_tables?.[field];
+      const job = jobs.sort((a, b) => a.calculated_at - b.calculated_at).at(-1), result = await read(`/v1/jobs/${job.id}/result`), all = (await screen.fields()).map(image => image.id), tables = {};
+      const out = (await read(`/v1/workspaces/${id}/selection`)).entries.filter(entry => entry.exclusion_reason && all.includes(entry.field_id)).map(entry => entry.field_id);
+      for (const field of all) tables[field] = (await read(`/v1/revisions/${result.revision_id}/region-result?field_id=${field}`))?.report?.field_tables?.[field];
       // Every visible line of text beside it, but for controls, tables, folded parts and the box of the AI.
       const lines = await main.evaluate(root => {
         const shown = [...root.querySelectorAll("section[aria-label='測定結果の統計解析'], section[aria-label='図の作成・保存']")].flatMap(place => [...place.querySelectorAll("*")])
@@ -249,7 +253,7 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
         const no = "button, label, select, textarea, table, svg, legend, h1, h2, h3, h4, summary, details:not([open]), [aria-label='考察']";
         return [...new Set(shown.filter(line => line.getClientRects().length && !line.closest(no)).map(line => line.innerText.trim()))].filter(Boolean);
       });
-      return figureOf(result, tables, images, lines);
+      return figureOf(result, tables, {all, out}, lines);
     },
   };
 

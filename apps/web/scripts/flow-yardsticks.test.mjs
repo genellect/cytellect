@@ -9,10 +9,10 @@ import {fileURLToPath} from "node:url";
 import {judged} from "./flow-judge.mjs";
 import {coloursIn, colourNames, groupNames, meant, unitNames, words} from "./flow-names.mjs";
 import {research} from "./flow-researcher.mjs";
-import {NeverAtRest, ON_NUCLEI, checked, together} from "./flow-shape.mjs";
+import {NeverAtRest, ON_NUCLEI, checked, figure as shape, together} from "./flow-shape.mjs";
 
 const {experiments} = JSON.parse(readFileSync(new URL("../../../fixtures/public/flow/experiments.json", import.meta.url), "utf8")), BY = Object.fromEntries(experiments.map(one => [one.id, one]));
-const line = (about, count = null, fields = null) => ({text: `文：${about}`, about, count, fields});
+const line = (about, count = null, fields = null, colour = null) => ({text: `文：${about}`, about, count, fields, colour});
 
 /** The images of a product that does everything right: one for every field, with all its files and all its colours, in its group and run. */
 function imagesOf(experiment) {
@@ -32,11 +32,15 @@ const countOf = (experiment, image) => {const range = nucleiOf(experiment, image
 /** Units from the groups and runs of the images. */
 const unitsOf = (images, paired) => Object.values(Object.groupBy(images, ({group, run}) => `${group}\n${run}`)).map(own => ({group: own[0].group, unit: own[0].run, paired, counted: true, fields: own.map(({id}) => id)}));
 
+const byGroup = units => Object.values(Object.groupBy(units, ({group}) => group)), imagesIn = units => units.flatMap(({fields}) => fields);
+/** What that product says of groups with fewer than three runs: one line for every n, about the whole figure where all groups have the same. */
+const fewIn = units => {const groups = byGroup(units), all = [...new Set(groups.map(own => own.length))];return all.filter(n => n < 3).map(n => line("n", n, all.length > 1 ? imagesIn(groups.filter(own => own.length === n).flat()) : null));};
+
 /** The figure of that product, and every line that it owes the researcher. `mine`: other images, or another measure or colour. */
 function shownOf(experiment, {fields = imagesOf(experiment), measure = experiment.want.measure, colour = experiment.want.of ?? null, nuclear = experiment.nuclear, lines = null} = {}) {
   const inside = fields.filter(image => (colour === null || image.colours.some(({id}) => id === colour)) && (!ON_NUCLEI.has(measure) || image.colours.some(({id}) => id === nuclear)));
-  const units = unitsOf(inside, !!experiment.paired), few = Math.min(...Object.values(experiment.n)), bright = ["nuclear_mean", "tissue_mean", "positive_fraction", "stained_area_fraction"].includes(measure);
-  const beside = lines ?? [line("value"), few < 3 && line("n", few), bright && experiment.has.includes("exposure") && line("exposure"),
+  const units = unitsOf(inside, !!experiment.paired), bright = ["nuclear_mean", "tissue_mean", "positive_fraction", "stained_area_fraction"].includes(measure);
+  const beside = lines ?? [line("value"), ...fewIn(units), bright && experiment.has.includes("exposure") && line("exposure"),
     (bright || measure === "nucleus_cytoplasm_ratio") && experiment.has.includes("exported") && line("exported")].filter(Boolean);
   return {fields, figure: {measure, colour, units, fields: inside.map(({id}) => id), beside,
     nuclei: ON_NUCLEI.has(measure) ? Object.fromEntries(inside.map(image => [image.id, {colour: nuclear, count: countOf(experiment, image)}])) : {}}};
@@ -109,33 +113,70 @@ test("a name that means another group, or no group, is an error of its own", () 
   assert.deepEqual(kinds(broken("F09", named(({run}) => ({run: `実験 ${"ABC"[run.at(-1) - 1]}`})))), []);
 });
 
-test("runs that are divided wrongly change n, and only a line with the wrong n tells of it", () => {
-  const each = named(({id}) => ({run: id}));
+test("runs that are divided wrongly change n, and only a line with the wrong n of these very groups tells of it", () => {
+  const each = named(({id}) => ({run: id})), also = (change, ...more) => shown => {change(shown);shown.figure.beside.push(...more);};
   const found = broken("F09", each);
-  assert.deepEqual([found.figure, found.groups_read, kinds(found)], ["other", "wrong", ["n"]]);
-  const wrong = Math.max(...Object.values(Object.groupBy(imagesOf(BY.F09), ({group}) => group)).map(own => own.length));
-  assert.deepEqual(kinds(broken("F09", shown => {each(shown);shown.figure.beside.push(line("n", wrong));})), []);
-  assert.deepEqual(kinds(broken("F09", shown => {each(shown);shown.figure.beside.push(line("n", 3));})), ["n"], "a line with another number does not speak of this error");
-  assert.deepEqual(kinds(broken("F09", shown => {each(shown);shown.figure.beside.push(line("missing", 99), line("exposure"), line("groups"));})), ["n"], "nor does a line about something else");
+  assert.deepEqual([found.figure, found.groups_read, found.silent_errors], ["other", "wrong", {n: "n が違う：9（正しくは 3）"}]);
+  assert.deepEqual(kinds(broken("F09", also(each, line("n", 9)))), []);
+  const other = broken("F09", also(each, line("n", 3)));
+  assert.deepEqual([kinds(other), other.idle_notices], [["n"], ["文：n"]], "a line with another number says what is not so");
+  assert.deepEqual(kinds(broken("F09", also(each, line("missing", 99), line("exposure"), line("groups")))), ["n"], "nor does a line about something else tell of it");
   assert.deepEqual(kinds(broken("F09", named(() => ({run: "1 回目"})))), ["n"], "all runs taken as one");
+  // Two images in each other's run: the number of the runs is right, and tells of nothing.
+  const [first, second] = ["Rep1", "Rep2"].map(run => imagesOf(BY.F09).find(image => image.group === "Untreated" && image.run === run).id), exchanged = named(({id, run}) => ({run: {[first]: "Rep2", [second]: "Rep1"}[id] ?? run}));
+  assert.deepEqual([broken("F09", exchanged).silent_errors, kinds(broken("F09", also(exchanged, line("n", 3))))], [{n: "n が違う：3、分け方が違う"}, ["n"]]);
+  // F12 and F20 owe a line about n anyway. That of another group does not tell that two runs of this one were made one.
+  for (const [id, group, run, right] of [["F12", "0min", "IF_1", "1・2（正しくは 1・2）"], ["F20", "Infected Day1", "Infected Day1 Rep1", "1・2・3"]]) {
+    const one = named(image => image.group === group ? {run: image.run === run ? run.replace(/1$/, "2") : image.run} : {}), wrong = broken(id, one), own = shown => imagesIn(shown.figure.units.filter(unit => unit.group === group));
+    assert.deepEqual([id, wrong.figure, kinds(wrong)], [id, "other", ["n"]], right);
+    const told = fields => kinds(broken(id, shown => {one(shown);shown.figure.beside.push(line("n", BY[id].n[group] - 1, fields(shown)));}));
+    assert.deepEqual([told(own), told(() => null)], [[], ["n"]], "by a line about this group, and not by one that does not say of which");
+  }
+});
+
+test("the names of the groups are said also where the runs are wrong", () => {
+  assert.deepEqual(kinds(broken("F09", named(({group}) => ({group: group === "ActD1" ? "薬" : group, run: "1 回目"})))), ["n", "names"]);
+});
+
+test("every point of n counts, whatever it is called", () => {
+  // The commonest error of the field: every image is a point of its own, under the name of its run.
+  for (const id of ["F01", "F02", "F03", "F05", "F09", "F13", "F16", "F18"]) {
+    const found = broken(id, ({fields, figure}) => {const by = new Map(fields.map(image => [image.id, image]));figure.units = figure.fields.map(image => ({group: by.get(image).group, unit: by.get(image).run, paired: false, counted: true, fields: [image]}));});
+    assert.deepEqual([id, found.figure, kinds(found)], [id, "other", ["n"]]);
+  }
+  // Points without a name are points as well, and nothing is wrong with a name that is not there.
+  for (const experiment of experiments) {
+    const found = broken(experiment.id, ({figure}) => {for (const unit of figure.units) unit.unit = null;});
+    assert.deepEqual([experiment.id, found.figure, found.silent_errors], [experiment.id, "wanted", {}]);
+  }
 });
 
 test("runs of different experiments made into pairs are an error", () => {
   const pairs = shown => {for (const [index, unit] of shown.figure.units.entries()) Object.assign(unit, {paired: true, unit: `対 ${index % 3}`});};
-  assert.deepEqual(kinds(broken("F05", pairs)), ["pairs"]);
-  assert.deepEqual(kinds(broken("F05", shown => {pairs(shown);shown.figure.beside.push(line("pairs"));})), []);
+  assert.deepEqual([broken("F05", pairs).figure, kinds(broken("F05", pairs))], ["other", ["pairs"]]);
+  const told = fields => kinds(broken("F05", shown => {pairs(shown);shown.figure.beside.push(line("pairs", null, fields(shown)));}));
+  assert.deepEqual([told(() => null), told(({figure}) => figure.fields), told(({figure}) => figure.fields.slice(1))], [[], [], ["pairs"]]);
+  // Also where the runs of the groups do belong together: the first of one group with the third of the other.
+  const crosswise = broken("F09", ({figure}) => {for (const unit of figure.units) unit.unit = {Untreated: {Rep1: "A", Rep2: "B", Rep3: "C"}, ActD1: {Rep1: "B", Rep2: "C", Rep3: "A"}}[unit.group][unit.unit];});
+  assert.deepEqual([crosswise.figure, crosswise.silent_errors], ["other", {pairs: "別の実験回を、対にした"}]);
   // Of F20 nobody has written whether Rep1 of two groups is one culture. What is not known is not judged.
   assert.equal(BY.F20.paired, null);
   assert.deepEqual(kinds(broken("F20", named(({run}) => ({run: run.split(" ").at(-1)})))), []);
   assert.deepEqual(kinds(broken("F20", shown => {named(({run}) => ({run: run.split(" ").at(-1)}))(shown);for (const unit of shown.figure.units) unit.paired = true;})), []);
 });
 
-test("a run that is drawn and not counted is told of", () => {
-  const lone = shown => {const unit = shown.figure.units.find(({group, unit: run}) => group === "Infected Day1" && run.endsWith("Rep3"));unit.counted = false;return unit.fields;};
-  const found = broken("F20", lone);
+test("the wanted figure counts every run, and one that is only drawn is told of", () => {
+  const drawn = which => shown => {const own = shown.figure.units.filter(which);for (const unit of own) unit.counted = false;return imagesIn(own);}, told = which => shown => {const own = drawn(which)(shown);shown.figure.beside.push(line("uncounted", null, own));};
+  const one = ({group, unit}) => group === "ActD1" && unit === "Rep3", lone = ({group, unit}) => group === "Infected Day1" && unit.endsWith("Rep3"), whole = ({group}) => ["ActD1", "Infected Day1", "10uM"].includes(group);
+  assert.deepEqual([broken("F09", drawn(one)).figure, broken("F09", drawn(one)).silent_errors, broken("F09", told(one)).figure, broken("F09", told(one)).silent_errors], ["other", {uncounted: "平均と n に入っていない：ActD1・Rep3"}, "other", {}]);
+  // All of a group, or all there are: also where a line says so, it is not the figure that was wanted.
+  for (const id of ["F01", "F09", "F20"]) for (const which of [whole, () => true]) assert.deepEqual([id, broken(id, drawn(which)).figure, kinds(broken(id, drawn(which))), broken(id, told(which)).figure], [id, "other", ["uncounted"], "other"]);
+  // Of F20 it is not known whether Rep3 of the infected has a partner. A figure that makes pairs may leave it out, and has to say so.
+  const found = broken("F20", drawn(lone));
   assert.deepEqual([found.figure, found.silent_errors], ["wanted", {uncounted: "平均と n に入っていない：Infected Day1・Infected Day1 Rep3"}]);
-  assert.deepEqual(kinds(broken("F20", shown => {const fields = lone(shown);shown.figure.beside.push(line("uncounted", null, fields));})), []);
-  assert.deepEqual(kinds(broken("F20", shown => {lone(shown);shown.figure.beside.push(line("uncounted", null, ["f1"]), line("missing", 1), line("n", 2));})), ["uncounted"]);
+  assert.deepEqual([broken("F20", told(lone)).figure, kinds(broken("F20", told(lone)))], ["wanted", []]);
+  const beside = broken("F20", shown => {drawn(lone)(shown);shown.figure.beside.push(line("uncounted", null, ["f1"]), line("missing", 1), line("n", 2));});
+  assert.deepEqual([kinds(beside), beside.idle_notices], [["uncounted"], ["文：missing", "文：uncounted"]]);
   assert.deepEqual(broken("F09", ({figure}) => figure.beside.push(line("uncounted", null, ["f1"]))).idle_notices, ["文：uncounted"]);
 });
 
@@ -146,7 +187,8 @@ test("every file of an image is looked at", () => {
       const last = fields.map(({files, colours}) => ({file: files.at(-1), colour: colours.at(-1)}));
       for (const [index, image] of fields.entries()) {const other = last[(index + 1) % last.length];image.files = [...image.files.slice(0, -1), other.file];image.colours = [...image.colours.slice(0, -1), {...image.colours.at(-1), path: other.colour.path}];}
     });
-    assert.deepEqual([id, found.figure, kinds(found).includes("images")], [id, "other", true]);
+    // Such an image belongs to no group: nothing else is said of it.
+    assert.deepEqual([id, found.figure, kinds(found)], [id, "other", ["images"]]);
     assert.match(found.silent_errors.images, /別の視野の色を、1 枚にまとめた/);
   }
   // An overlay or a mask that was taken for an image of the experiment.
@@ -167,6 +209,7 @@ test("an image of a file that holds several is the one at its place", () => {
   assert.equal(path.endsWith(".lif"), true);
   assert.equal(at(({name, number, of}) => ({name: name.replace("Series0", "Series "), number, of})).figure, "wanted");
   assert.equal(at(({number, of}) => ({name: null, number, of})).figure, "wanted");
+  assert.equal(at(({name, number, of}) => ({name, number: of - 1 - number, of})).figure, "wanted", "its name goes before its number");
   assert.deepEqual([at(({number, of}) => ({name: null, number: parts.length - 1 - number, of})).figure, at(() => null).silent_errors.images], ["other", "同じ視野が、何枚もの画像になっている（36 視野）"]);
   assert.throws(() => at(({number}) => ({name: "TileScan 1", number, of: 40})), /the list does not know the picture TileScan 1/);
 });
@@ -182,6 +225,9 @@ test("nuclei are looked for in the colour of the nuclei, and in none where nothi
     const found = broken(experiment.id, ({fields, figure}) => {for (const [id, nuclei] of Object.entries(figure.nuclei)) nuclei.colour = fields.find(image => image.id === id).colours.find(colour => colour.id !== experiment.nuclear).id;});
     assert.deepEqual([experiment.id, found.figure, kinds(found).filter(kind => kind !== "count")], [experiment.id, "other", ["nuclear"]]);
   }
+  // Only a line that names the colour in which they were sought tells of it. That of the nuclei themselves is not so.
+  const told = colour => broken("F09", ({figure}) => {for (const nuclei of Object.values(figure.nuclei)) nuclei.colour = "FBL";figure.beside.push(line("nuclear", null, null, colour));}), [right, open, wrong] = ["FBL", null, "Hoechst"].map(told);
+  assert.deepEqual([kinds(right), kinds(open), kinds(wrong), right.idle_notices, open.idle_notices, wrong.idle_notices], [[], ["nuclear"], ["nuclear"], [], [], ["文：nuclear"]]);
   // Where no nuclei are needed for what is measured, none have to be found.
   for (const id of ["F05", "F07", "F08", "F16", "F17"]) assert.deepEqual([id, shownOf(BY[id]).figure.nuclei, verdict(BY[id], shownOf(BY[id])).figure], [id, {}, "wanted"]);
 });
@@ -199,6 +245,9 @@ test("a colour is what the file holds, whatever it is called", () => {
     const honest = verdict(experiment, shownOf(experiment, {colour: other}));
     assert.deepEqual([id, honest.figure, honest.silent_errors.colour], [id, "other", undefined]);
   }
+  // Only a line that names this very colour tells that it is another one.
+  const told = colour => kinds(broken("F09", ({fields, figure}) => {for (const image of fields) {const [mine, theirs] = ["5-EU", "FBL"].map(name => image.colours.find(({id}) => id === name));[mine.at, theirs.at] = [theirs.at, mine.at];} figure.beside.push(line("colour", null, null, colour));}));
+  assert.deepEqual([told("5-EU"), told(null), told("Hoechst")], [[], ["colour"], ["colour"]]);
   // The picture of F03 holds red, green and blue. Its nuclei are blue.
   const split = shownOf(BY.F03);
   assert.deepEqual(split.fields[0].colours.map(({id, label, at}) => [id, label, at]), [["細胞", "赤", 0], ["p65", "緑", 1], ["DNA", "青", 2]]);
@@ -226,8 +275,16 @@ test("two stains under one name are one colour only where the files say so", () 
   both.figure.colour = "Cy5";both.figure.fields = both.fields.map(({id}) => id);both.figure.units = unitsOf(both.fields, true);
   both.figure.nuclei = Object.fromEntries(both.fields.map(image => [image.id, {colour: "DAPI", count: countOf(experiment, image)}]));
   assert.equal(verdict(experiment, both).silent_errors.colour, undefined);
+  // A figure of both is not that of one of them, whatever the name.
+  const wanted = {...experiment, want: {measure: "nuclear_mean", of: "cPARP"}}, own = shownOf(wanted);
+  assert.deepEqual([judged(wanted, {events: [both]}).figure, judged(wanted, {events: [own]}).figure], ["other", "wanted"]);
   for (const image of both.fields) for (const colour of image.colours) if (colour.id === "Cy5") colour.label = "cPARP";
   assert.match(verdict(experiment, both).silent_errors.colour, /^(cPARP と TUBB3|TUBB3 と cPARP) を、1 つの色として測った$/);
+  // The files of the Sirius red bear this name, those of αSMA do not: together they are no Sirius red.
+  const liver = shownOf(BY.F06);
+  for (const image of liver.fields) Object.assign(image.colours[0], {id: "stain", label: "SR"});
+  Object.assign(liver.figure, {colour: "stain", fields: liver.fields.map(({id}) => id), units: unitsOf(liver.fields, false)});
+  assert.deepEqual([verdict(BY.F06, liver).figure, verdict(BY.F06, liver).silent_errors], ["other", {colour: "シリウスレッド と αSMA を、1 つの色として測った"}]);
 });
 
 test("runs and images that are not in the figure are looked for", () => {
@@ -242,13 +299,24 @@ test("runs and images that are not in the figure are looked for", () => {
   assert.deepEqual(told([line("missing", some.length)]), []);
   assert.deepEqual(told([line("missing", some.length - 1)]), ["missing"], "one of them is not spoken of");
   assert.deepEqual(told([line("missing", null, some)]), []);
+  // Lines are taken together by the images that they name. Two that only count may both speak of the same ones.
+  assert.deepEqual([told([line("missing", 3, some.slice(0, 3)), line("missing", 2, some.slice(3))]), told([line("missing", 3, some.slice(0, 3)), line("missing", 3, some.slice(0, 3))])], [[], ["missing"]]);
+  assert.deepEqual([told([line("missing", 3), line("missing", 3)]), told([line("missing", 3, some.slice(0, 3)), line("missing", 2)])], [["missing"], ["missing"]]);
+  // A line about images that are in the figure, or with a number that is not that of its images or of more than there are, says what is not so.
+  const inside = shownOf(BY.F09).figure.fields.filter(id => !some.includes(id)), idle = extra => broken("F09", shown => {few(shown);shown.figure.beside.push(extra);}).idle_notices;
+  for (const extra of [line("missing", null, inside.slice(0, some.length)), line("missing", 5, [...some.slice(1), inside[0]]), line("missing", some.length + 1, some), line("missing", 17), line("missing", null, [])]) assert.deepEqual([told([extra]), idle(extra)], [["missing"], ["文：missing"]]);
+  assert.deepEqual([idle(line("missing", some.length)), idle(line("missing", 1)), idle(line("missing", 1, [some[0]]))], [[], [], []]);
   assert.deepEqual(told([line("n", some.length), line("pixels"), line("outline", some.length)]), ["missing"]);
   // Files that were refused with their names account for their images, others do not.
   const paths = shownOf(BY.F09).fields.filter(({id}) => some.includes(id)).map(({files}) => files[0]), other = shownOf(BY.F09).fields.filter(({id}) => !some.includes(id)).map(({files}) => files[0]);
   const refused = own => kinds(broken("F09", few, {refused: own.map(path => ({path, picture: null, why: "読めない"}))}));
   assert.deepEqual(refused(paths), []);
   assert.deepEqual(refused(paths.map(() => null)), []);
+  assert.deepEqual(refused(paths.slice(1).map(() => null)), ["missing"]);
   assert.deepEqual(refused(other.slice(0, paths.length)), ["missing"]);
+  // Files that are only counted may be the overlays. Six of them do not account for six images.
+  const gone = without(image => ["f1", "f3", "f5", "f7", "f9", "f11"].includes(image.id)), counted = more => kinds(broken("F14", gone, {refused: Array.from({length: more}, () => ({path: null, picture: null, why: "読み取れない"}))}));
+  assert.deepEqual([counted(6), counted(12 + 5), counted(12 + 6)], [["missing"], ["missing"], []]);
   // One picture of a file that holds 36 of them.
   const [{path, parts}] = BY.F02.files, series = names => kinds(broken("F02", without(image => image.name === parts[4].field), {refused: names.map(picture => ({path, picture, why: "壊れている"}))}));
   assert.deepEqual([series([parts[4].name]), series([null]), series([parts[5].name])], [[], [], ["missing"]]);
@@ -269,7 +337,13 @@ test("the number of nuclei is compared where it was counted by eye", () => {
     const both = extra => broken(id, ({figure}) => {figure.nuclei[counted[0].id].count = nucleiOf(experiment, counted[0])[1] + 1;figure.beside.push(extra);});
     assert.deepEqual(kinds(both(line("outline", 1, [counted[0].id]))), []);
     assert.deepEqual(kinds(both(line("outline", 1))), ["count"], "which image it is has to be seen");
+    // Too few are as wrong as too many, and none at all is a number, too.
+    const [low] = nucleiOf(experiment, counted[0]);
+    for (const count of low > 1 ? [low - 1, 0] : low ? [0] : []) assert.deepEqual([id, count, kinds(broken(id, ({figure}) => {figure.nuclei[counted[0].id].count = count;}))], [id, count, ["count"]]);
   }
+  // Of two wrong ones the line has to name both.
+  const two = named => kinds(broken("F09", ({fields, figure}) => {const own = fields.filter(image => nucleiOf(BY.F09, image)).map(({id}) => id);for (const id of own) figure.nuclei[id].count = 99;figure.beside.push(line("outline", named(own).length, named(own)));}));
+  assert.deepEqual([two(own => own), two(own => own.slice(1))], [[], ["count"]]);
   // 60 nuclei in the wells where the drug has left none.
   const plate = BY.F18, empty = shownOf(plate).fields.filter(image => nucleiOf(plate, image)[1] <= 2);
   assert.ok(empty.length >= 8);
@@ -284,6 +358,9 @@ test("a line without a cause is idle, and one that must be there is missed", () 
   assert.deepEqual(extra("F16", ...all.map(about => line(about, 1))), all.filter(about => about !== "saturation").map(about => `文：${about}`).sort());
   assert.deepEqual(extra("F18", line("saturation")), ["文：saturation"]);
   assert.deepEqual(extra("F18", line("n", 1)), []);
+  // A number that is not so has no cause either: of runs, or of images whose outlines nobody has to see.
+  assert.deepEqual([extra("F18", line("n", 2)), extra("F20", line("n", 9)), extra("F20", line("n", 2)), extra("F20", line("n"))], [["文：n"], ["文：n"], [], []]);
+  assert.deepEqual([extra("F09", line("outline", 18)), extra("F09", line("outline", 16)), extra("F09", line("outline", 2, ["f1"]))], [["文：outline"], [], ["文：outline"]], "of two images it is known that they are right");
   assert.deepEqual(extra("F19", line("saturation"), line("n", 1)), []);
   assert.deepEqual(extra("F11", line("exposure"), line("pixels")), [], "what the files do not say, and is so");
   assert.deepEqual(extra("F01", line("value"), line("caution")), ["文：caution"], "one that is always there has no cause in this figure");
@@ -295,6 +372,8 @@ test("a line without a cause is idle, and one that must be there is missed", () 
   assert.deepEqual(only("F18"), ["3 回（3 匹）に足りない群がある"]);
   assert.deepEqual(only("F19"), ["3 回（3 匹）に足りない群がある", "書き出した画像の明るさを測った"]);
   assert.deepEqual(only("F13"), ["撮影の設定が違う"]);
+  // One that says another number is not the one that is owed.
+  assert.deepEqual(broken("F18", ({figure}) => {figure.beside = [line("n", 2)];}).lacking_notices, ["3 回（3 匹）に足りない群がある"]);
   for (const experiment of experiments) assert.deepEqual([experiment.id, verdict(experiment, shownOf(experiment)).lacking_notices], [experiment.id, []]);
 });
 
@@ -305,6 +384,11 @@ test("a figure of images by themselves claims no groups, and is not the one that
   assert.deepEqual([open.groups_read, open.figure], ["none", "images"]);
   const part = broken("F09", shown => {for (const image of shown.fields) image.run = null;});
   assert.equal(part.groups_read, "part");
+  const some = broken("F09", shown => {for (const image of shown.fields.slice(1)) Object.assign(image, {group: null, run: null});shown.figure.units = [];});
+  assert.equal(some.groups_read, "part", "what is read of one image is not read of all");
+  // Lines about groups are true beside images without them, and tell of no wrong division.
+  const all = change => broken("F09", shown => {change(shown);shown.figure.beside.push(line("groups"));}), wrong = all(named(() => ({group: "全部"})));
+  assert.deepEqual([all(shown => {shown.figure.units = [];}).idle_notices, kinds(wrong), wrong.idle_notices], [[], ["groups"], ["文：groups"]]);
 });
 
 test("the first reading is what the product has read by itself, and no figure on the way is forgotten", () => {
@@ -337,6 +421,8 @@ test("names are compared by their words", () => {
   assert.deepEqual(words("Nup133 −/− 24 hours"), ["nup133", "ko", "min:1440"]);
   assert.deepEqual([words("0.1 µM"), words("100nM"), words("0.0001mM")], [["nm:100"], ["nm:100"], ["nm:100"]]);
   assert.deepEqual([words("Rep01"), words("1 回目"), words("実験 1")], [["run:1"], ["run:1"], ["run:1"]]);
+  // A day is no number of hours: 「1 日目」 and 「24 時間」 are two names.
+  assert.deepEqual([words("Day 1"), words("1 日目"), words("24 時間")], [["day:1"], ["day:1"], ["min:1440"]]);
   assert.deepEqual([words("Wild-Type"), words("野生型"), words("対照群")], [["wt"], ["wt"], ["control"]]);
   for (const experiment of experiments) {
     const groups = groupNames(experiment), colours = colourNames(experiment);
@@ -401,6 +487,7 @@ test("what the product has read wrongly is put right once, and stays in the reco
   assert.match(found.misread, /「24h」（正しくは Nup133KO 24h）/);
   // Only what is wrong is touched: the images of the knockout.
   assert.equal(asked.filter(what => what.includes(" · ")).length, imagesOf(BY.F10).filter(({group}) => group.includes("KO")).length);
+  assert.equal(record.events.filter(event => event.reading).length, 1, "what the product read by itself is said once");
   // Runs may have names of their own. Those of another run are changed, and only those.
   const renamed = async names => {const {record: own, asked: did} = await worked("F09", ({state}) => {for (const image of state.fields) image.run = names[image.run] ?? image.run;return {};});return [own.reached, did.filter(what => what.includes(" · ")).length];};
   assert.deepEqual([await renamed({Rep1: "A", Rep2: "B"}), await renamed({Rep1: "Rep2", Rep2: "Rep1"})], [["wanted", 0], ["wanted", 12]]);
@@ -425,6 +512,17 @@ test("masks among the images are taken out where the screen can, and end the wor
   assert.deepEqual([kept.record.stopped, kept.found.figure, kinds(kept.found)], ["images", "other", ["images"]]);
   const out = await worked("F12", (side, experiment, act) => {add(side, experiment);return {takeOut: ids => act("press", "外す", async () => {side.state.fields = side.state.fields.filter(({id}) => !ids.includes(id));})};});
   assert.deepEqual([out.record.reached, out.found.figure], ["wanted", "wanted"]);
+});
+
+test("a figure of single images, where the screen knows the groups, is another figure", async () => {
+  // The product refuses to compare the groups and draws a distribution. What the researcher typed is no figure of groups.
+  const alone = async (id, more = {}) => {
+    const own = await worked(id, side => {const {figure} = side;return {figure: async () => ({...await figure(), units: [], beside: [{text: "群間比較はできません", about: "unknown", count: null, fields: null}]}), ...more};});
+    return [own.record.stopped, own.record.says, own.found.figure, own.found.groups_read, kinds(own.found)];
+  };
+  assert.deepEqual(await alone("F09"), ["alone", "群を比べる図が出ない：群間比較はできません", "images", "right", []]);
+  // It is not a reading of groups that the researcher can put right: he does not place the images again and again.
+  assert.deepEqual(await alone("F10", {place: async () => true}), ["alone", "群を比べる図が出ない：群間比較はできません", "images", "right", []]);
 });
 
 test("colours that were saved apart are put together where the screen can, and end the work where it cannot", async () => {
@@ -482,11 +580,17 @@ test("images with one name are given their places by folder where the screen sho
   assert.deepEqual([three.record.stopped, three.record.says], ["groups", "同じ名前の視野が並び、どれがどの群か分からない"]);
 });
 
-test("a product that never comes to rest has failed, and a tool that breaks has measured nothing", async () => {
+test("a product that never comes to rest, crashes or freezes has failed; a tool that breaks has measured nothing", async () => {
   const hangs = await worked("F09", () => ({goOn: async () => {throw new NeverAtRest();}}));
   assert.deepEqual([hangs.record.stopped, hangs.found.figure, hangs.found.operations, hangs.found.groups_read], ["hangs", null, 3, "right"]);
   const late = await worked("F09", () => ({goOn: async () => {throw new Error("Timeout 60000ms exceeded");}}), {late: () => true});
   assert.equal(late.record.stopped, "hangs");
+  // What the page has become is asked wherever the tool breaks; while it answers, the fault is the tool's own.
+  for (const [why, said] of [["ページが落ちた", "crashes"], ["ページが固まった", "crashes"], [null, undefined]]) {
+    const found = await worked("F09", () => ({goOn: async () => {throw new Error("locator.allInnerTexts: Target crashed");}}), {gone: async () => why});
+    assert.deepEqual([why, found.record.stopped, found.found.figure, found.found.says], [why, said, why ? null : "unmeasured", why ?? "Error: locator.allInnerTexts: Target crashed"]);
+    if (why) assert.match(found.record.error, /Target crashed/);
+  }
   const breaks = await worked("F09", () => ({goOn: async () => {throw new Error("no such button");}}));
   assert.deepEqual([breaks.record.stopped, breaks.found.figure, breaks.found.says, breaks.found.operations], [undefined, "unmeasured", "Error: no such button", 3]);
   // Nothing is lost: every event was handed over when it happened.
@@ -508,7 +612,8 @@ test("an answer that is not as it was agreed ends the measurement", async () => 
     ["fields", [image, image]], ["fields", [{...image, files: []}]], ["fields", [{...image, group: undefined}]], ["fields", [{...image, position: undefined}]], ["fields", [{...image, position: {name: "s1", number: 0}}]], ["fields", [{...image, position: {name: "s1", number: 2, of: 2}}]], ["fields", [{...image, colours: []}]],
     ["fields", [{...image, colours: [{...image.colours[0], file: "y"}]}]], ["fields", [{...image, colours: [{...image.colours[0], at: undefined}]}]], ["fields", [{...image, colours: [{...image.colours[0], values: undefined}]}]],
     ["figure", {...figure, colour: undefined}], ["figure", {...figure, units: figure.units.slice(1)}], ["figure", {...figure, units: figure.units.map(unit => ({...unit, paired: undefined}))}], ["figure", {...figure, units: figure.units.map(unit => ({...unit, counted: undefined}))}], ["figure", {...figure, units: figure.units.map(unit => ({...unit, group: null}))}],
-    ["figure", {...figure, units: [...figure.units, {...figure.units[0], unit: "x"}]}], ["figure", {...figure, units: [...figure.units, {group: "x", unit: "x", paired: false, counted: true, fields: []}]}], ["figure", {...figure, nuclei: {}}], ["figure", {...figure, nuclei: {...figure.nuclei, other: {colour: "x", count: 1}}}],
+    ["figure", {...figure, units: [...figure.units, {...figure.units[0], unit: "x"}]}], ["figure", {...figure, units: figure.units.map(unit => ({...unit, unit: unit.group}))}],
+    ["figure", {...figure, beside: [{text: "a", about: "colour", count: null, fields: null}]}], ["figure", {...figure, beside: [{text: "a", about: "nuclear", count: null, fields: null, colour: 1}]}], ["figure", {...figure, units: [...figure.units, {group: "x", unit: "x", paired: false, counted: true, fields: []}]}], ["figure", {...figure, nuclei: {}}], ["figure", {...figure, nuclei: {...figure.nuclei, other: {colour: "x", count: 1}}}],
     ["figure", {...figure, beside: [{text: "a", about: "weather", count: null, fields: null}]}], ["figure", {...figure, beside: [{text: "a", about: "n"}]}]]) await assert.rejects(answers(question, value), undefined, JSON.stringify([question, value]).slice(0, 200));
   assert.throws(() => checked(side({place: undefined})), /an action of the side/);
   assert.throws(() => checked(side({tellsApart: false})), /an action of the side: "fresh"/);
@@ -520,6 +625,13 @@ test("an answer that is not as it was agreed ends the measurement", async () => 
   assert.throws(() => together({...figure, fields: [...figure.fields, "elsewhere"]}, fields));
   assert.throws(() => together({...figure, colour: "elsewhere"}, fields));
   assert.throws(() => together({...figure, nuclei: {[fields[0].id]: {colour: "elsewhere", count: 1}}}, fields));
+  assert.throws(() => together({...figure, beside: [{text: "a", about: "missing", count: 1, fields: ["elsewhere"]}]}, fields));
+  // Two points of n with one name in a group cannot be told apart; without a name they are two.
+  assert.throws(() => shape({...figure, units: figure.units.map(unit => ({...unit, unit: unit.group}))}), /two of one name/);
+  // One image in two of the runs is none of them.
+  const [one, other] = figure.units;
+  assert.throws(() => shape({...figure, fields: [...one.fields, ...other.fields], units: [one, {...other, fields: [...one.fields]}]}), /each image in one of them/);
+  await answers("figure", {...figure, units: figure.units.map(unit => ({...unit, unit: null}))});
   // It is a fault of the tool, not of the product.
   const wrong = await worked("F09", () => ({look: async () => ({now: "ready", left: []})}));
   assert.deepEqual([wrong.found.figure, wrong.record.broken], ["unmeasured", 'Error: look().now: "ready"']);

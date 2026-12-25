@@ -262,6 +262,8 @@ def results(listed: dict, cache: Path, view: str, only: str | None = None) -> di
     found = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in sorted((cache / "records" / view).glob("F*.json"), key=lambda path: path.stat().st_mtime)}
     if not found:
         raise SystemExit(f"No records of {view} in {cache}")
+    if older := [name for name, record in found.items() if "version" not in record or "measured" not in record]:
+        raise SystemExit(f"Records of a version of the tool that did not say which product it measured: {'、'.join(sorted(older))}")
     state = only or list(found.values())[-1]["version"]
     if others := [name for name, record in found.items() if record["version"] != state]:
         print(f"Measured on another state, and left out: {'、'.join(sorted(others))}", file=sys.stderr)
