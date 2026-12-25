@@ -52,7 +52,8 @@ export interface RuntimeSnapshot {
   /** Run and group suggestions from the latest AI answer that made any (#284 W7). Shown in the experiment table and
    * saved only by the researcher's 「案を適用」; nothing here changes the design. */
   assignmentSuggestions: Suggestion[];
-  /** The images that an analysis has taken up, as it was when the workspace was opened; null until that is known. */
+  /** The images of the newest analysis with these settings, whose candidates come back when the workspace is opened; null until it is
+   * known. One without a result that is not among them was not looked at yet, or in an earlier analysis whose steps are used again. */
   looked: ReadonlySet<string> | null;
 }
 /** What an answer received in this session offers (#284 W7, plan 5.6): the kind of request, the fields a run covers,
@@ -78,10 +79,10 @@ const WARM_AGAIN_MS=60_000;
 /** How many results the workspace keeps after reading them (#317 A4): a few runs of a hundred fields with three regions. */
 const RESULT_CACHE_LIMIT=1200;
 type Adapter = ReturnType<typeof createApiAdapter>;
-/** `selection`: the version of the workspace selection the run started from; a later change (an exclusion, another
+/** `record`: what was adopted of the field when the run started (`adoptionRecord`); a later change of it (an exclusion, another
  * adoption) makes the server refuse to adopt the run. Unknown for a run read back after a reload. */
-export interface RuntimeCandidate {result:SavedResult;recipe:Recipe;settingsFingerprint:string;runId?:string;runState?:WorkspaceRun["state"];backgroundPending?:boolean;/** What was adopted of the field when the run began (`adoptionRecord`). */record?:string}
-/** The candidates one action adopts together (one run), and why it cannot when it cannot (#326 D4): the run is still
+export interface RuntimeCandidate {result:SavedResult;recipe:Recipe;settingsFingerprint:string;runId?:string;runState?:WorkspaceRun["state"];backgroundPending?:boolean;record?:string}
+/** The candidates one action adopts together (one run and those that are just as ready), and why it cannot when it cannot (#326 D4): the run is still
  * going, a field failed, a field waits for its background region, or what is analysed changed after the run (the
  * server refuses each). `blocking` names the fields concerned: failed, waiting for their background, or excluded since. */
 export interface CandidateAdoption {fields:string[];state:"ready"|"running"|"failed"|"background"|"changed";blocking:string[]}
@@ -460,12 +461,18 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
    * changes nothing for them. */
   function adoptionRecord(field:string){const entry=adapter.selection?.()?.entries.find(value=>value.field_id===field);return fingerprint([entry?.revision_id??null,Object.entries(entry?.target_revisions??{}).sort(),entry?.exclusion_reason??null]);}
   /** The candidates of `target` one action adopts together: the run holding the most of them (a run is adopted whole),
-   * or the fields' own candidates when they were made without a run. */
+   * or the fields' own candidates when they were made without a run. Where these can be adopted, so are those of the other runs
+   * that can: images that came later were looked at in a run of their own. */
   function adoptionOf(target:ReviewTarget):CandidateAdoption|null{
     const fields=state.data?.fields??[],runs=new Map<string,string[]>();
-    for(const field of fields){const value=candidate(field.id,target);if(value)runs.set(value.runId??"",[...runs.get(value.runId??"")??[],field.id]);}
-    const [runId,ids]=[...runs].sort((a,b)=>b[1].length-a[1].length)[0]??[];
-    if(!ids)return null;
+    for(const field of fields){const value=candidate(field.id,target);if(value){const run=value.runId??"",own=runs.get(run);if(own)own.push(field.id);else runs.set(run,[field.id]);}}
+    const all=[...runs].sort((a,b)=>b[1].length-a[1].length).map(([runId,ids])=>runAdoption(target,runId,ids)),first=all[0];
+    if(first?.state!=="ready"||all.length===1)return first??null;
+    const ready=new Set(all.flatMap(value=>value.state==="ready"?value.fields:[]));
+    return {...first,fields:fields.flatMap(({id})=>ready.has(id)?[id]:[])};
+  }
+  function runAdoption(target:ReviewTarget,runId:string,ids:string[]):CandidateAdoption{
+    const fields=state.data?.fields??[];
     if(!runId)return {fields:ids,state:"ready",blocking:[]};
     const values=ids.map(id=>candidate(id,target)!),runState=values[0].runState;
     if(runState==="queued"||runState==="running")return {fields:ids,state:"running",blocking:[]};
@@ -584,10 +591,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   async function recoverRun(){
     if(!state.data?.workspaceId||!("listWorkspaceRuns" in adapter))return;
-    const runs=await adapter.listWorkspaceRuns(workspace());publish({looked:new Set(runs.flatMap(run=>run.steps.map(step=>step.field_id)))});
+    const runs=await adapter.listWorkspaceRuns(workspace());
     // The newest run of these settings. When it was adopted (for example the run of the fields that succeeded after
     // another failed), nothing is recovered: an older, failed run's candidates are not shown over adopted results.
     const latest=runs.filter(run=>run.spec_current??run.spec_version===specification.version).sort((a,b)=>b.created-a.created)[0];
+    publish({looked:new Set(latest?.steps.map(step=>step.field_id))});
     if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return;
     activeRunId=latest.id;activeTargets=new Set(latest.steps.map(step=>step.target));
     const reader=resultReader();

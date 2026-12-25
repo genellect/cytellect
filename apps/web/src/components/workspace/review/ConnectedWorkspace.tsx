@@ -829,7 +829,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const [detectQueue,setDetectQueue]=useState<string[]>([]);
   function queueDetection(ids:string[]){if(!demo)setDetectQueue(previous=>[...new Set([...previous,...ids])]);}
   // Images that an import has brought: their nuclei are detected once all of them are there, in one run that one action adopts.
-  // So are those of an import that was read while no page was open.
+  // So are those that were read while no page was open, and those of an earlier addition whose candidates wait: they come back.
   const waited=demo?{all:[],arrange:[]}:unattended(imports.items,r.looked,experiment);
   const taken=useRef(new Set<string>()),arrived=[...new Set([...imports.arrived,...waited.all.filter(id=>!r.hasAnalysis(id))])].filter(id=>fields.some(value=>value.id===id)).join("\n");
   const takeArrived=useEffectEvent((ids:string[])=>{const fresh=ids.filter(id=>!taken.current.has(id));if(!fresh.length)return;for(const id of fresh)taken.current.add(id);
@@ -864,8 +864,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // still on screen (starting would clear it before it was read).
   const researcherBusy=adding||editing||!!sending||scopePending!==null||retryPending!==null||!!r.error||!!localError;
   const saveSetup=useEffectEvent(()=>{if(!pendingSetup)return;setSetupTried(setupKey);
-    // Candidates are bound to the saved stains: those there are join the images that came, in one run that one action adopts.
-    // They are in the queue before the runtime is free again, or the new images would start alone.
+    // An image whose stains are others now loses its candidates and is looked at again; the others keep theirs. All are in the queue
+    // before the runtime is free again: one run looks at them together.
     queueDetection(undetected());
     void r.applySetup(pendingSetup).then(()=>{if(cells.length)setPlaces(previous=>withPlaced(previous,cells));}).catch(error=>{
       // Another action took the runtime first: it is saved once the runtime is free. Another failure is the error line's.

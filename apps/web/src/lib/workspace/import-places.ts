@@ -30,8 +30,9 @@ export function toPlace(places: Places, views: readonly ImportView[], design: Ex
 }
 /** Images are added to a cell. Those that the import has already keep their places: it may be an earlier one that is completed. */
 export const addedTo = (places: Places, id: string, target: IntakeTarget, there: readonly string[]): Places => ({...places, [id]: {target, placed: [...new Set([...places[id]?.placed ?? [], ...there])]}});
-/** Images that were read while no page was open: no analysis has taken them up. `looked`: those that one has, null while that is not
- * known. `arrange`: the ones of an import of which nothing stands in the experiment yet; what the researcher took out stays out. */
+/** Images whose nuclei nobody shows: they were read while no page was open, or their candidates do not come back when the workspace is
+ * opened. `looked`: those whose do, null while that is not known. `arrange`: the ones of an import of which nothing stands in the
+ * experiment yet; what the researcher took out stays out. */
 export function unattended(items: ReadonlyArray<Pick<ImportItem, "view" | "theirs">>, looked: ReadonlySet<string> | null, design: ExperimentDesign | null): {all: string[]; arrange: string[]} {
   const own = looked ? items.flatMap(({view, theirs}) => view && !theirs ? [view.fields.map(({field_id}) => field_id)] : []) : [], left = own.map(ids => ids.filter(id => !looked!.has(id)));
   return {all: left.flat(), arrange: left.filter((_, at) => !own[at].some(id => design?.fields?.[id])).flat()};

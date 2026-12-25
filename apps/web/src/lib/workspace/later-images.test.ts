@@ -18,7 +18,8 @@ function workspace(measured: boolean) {
   const names = new Map([["f1", "NPM1"]]);
   let ids = ["f1"], version = 1, groups = [{id: "g1", field_ids: ["f1"], channel_ids: ["c4", "c5"], assignments: stains()}], entries: SelectionEntry[] = [{id: "f1", field_id: "f1", revision_id: null, exclusion_reason: null} as never], records = 1;
   let spec: RuntimeSpecification = {version: 3, spec: {channel_assignment_version: 1, target: "nucleoli", settings, processing, measurement: {version: "1.1.0", mode: "raw_intensity"}} as never};
-  const run = {id: "run-1", workspace_id: "w", spec_version: 3, target: "nucleoli", state: "succeeded", created: 1, updated: 1, steps: ([["nuclei", nuclei], ["nucleoli", nucleoli]] as Array<[string, Recipe]>).map(([target, recipe]) => ({field_id: "f1", target, state: "succeeded", revision_id: `cand-${target}`, job_id: "j", recipe, error: null, background_pending: false}))};
+  const runOf = (id = "f1") => ({id: id === "f1" ? "run-1" : `run-of-${id}`, workspace_id: "w", spec_version: 3, target: "nucleoli", state: "succeeded", created: 1, updated: 1, steps: ([["nuclei", nuclei], ["nucleoli", nucleoli]] as Array<[string, Recipe]>)
+    .map(([target, recipe]) => ({field_id: id, target, state: "succeeded", revision_id: `cand-${target}${id === "f1" ? "" : `-${id}`}`, job_id: "j", recipe, error: null, background_pending: false}))});
   const adapter = {
     restore: vi.fn(async () => ({record: {id: "w"}, fields: ids.map(id => ({id, workspace_id: "w", metadata: {}, image_info: {shape: [10, 10], channels: [{channel_id: "c4", label: "DAPI", stain: "DAPI"}, {channel_id: "c5", label: names.get(id), stain: names.get(id)}]}})),
       revisions: Object.entries(recipes).map(([id, recipe]) => ({id, state: "succeeded", created: 1, config: {recipe, field_ids: ["f1"]}})), jobs: [], selection: {version: records, entries}})),
@@ -26,7 +27,7 @@ function workspace(measured: boolean) {
     saveChannelAssignments: vi.fn(async (_workspace: string, body: {assignments: ChannelAssignment[]; field_ids: string[]}) => {
       version++;groups = [...groups.map(group => ({...group, field_ids: group.field_ids.filter(id => !body.field_ids.includes(id))})).filter(group => group.field_ids.length), {id: `g${version}`, field_ids: body.field_ids, channel_ids: ["c4", "c5"], assignments: body.assignments}];}),
     editMask: vi.fn(async (_workspace: string, source: SavedResult) => {const own = result(`${source.revision}+edit`, "f1");recipes[own.revision] = nuclei;edited.push(own.revision);return own;}),
-    startWorkspaceRun: vi.fn(async () => run), waitWorkspaceRun: vi.fn(async () => run), listWorkspaceRuns: vi.fn(async () => []), readResult: vi.fn(async (revision: string, field: string) => result(revision, field)), acceptWorkspaceRun: vi.fn(async () => {}),
+    startWorkspaceRun: vi.fn(async (_workspace: string, body: {field_ids: string[]}) => runOf(body.field_ids[0])), waitWorkspaceRun: vi.fn(async (_workspace: string, id: string) => runOf(id === "run-1" ? "f1" : id.slice(7))), listWorkspaceRuns: vi.fn(async () => []), readResult: vi.fn(async (revision: string, field: string) => result(revision, field)), acceptWorkspaceRun: vi.fn(async () => {}),
   };
   const own = (id: string, channel: string) => groups.find(group => group.field_ids.includes(id))?.assignments.find(value => value.channel_id === channel);
   const loadPreview = vi.fn(async (): Promise<ReviewData> => ({workspaceId: "w", title: "t", channels: [], fields: ids.map(id => ({id, label: id, width: 10, height: 10, channels: [["c4", "DAPI"], ["c5", names.get(id)!]].map(([channel, name]) => ({id: channel, label: own(id, channel)?.stain ?? name, stain: own(id, channel)?.stain ?? name, role: own(id, channel)?.role ?? null})),
@@ -75,7 +76,10 @@ describe("an image that comes later", () => {
     const before = [...waiting()];expect(before).toEqual(["cand-nuclei", "cand-nucleoli", {fields: ["f1"], state: "ready", blocking: []}]);
     await come("f2");await runtime.saveExperiment({version: "1.0.0", layout: "single", groups: [{id: "g", label: "A"}], control_group_id: null, independence_confirmed: false} as never);
     expect(waiting()).toEqual(before);
-    await runtime.acceptRun("nucleoli");expect(adapter.acceptWorkspaceRun).toHaveBeenCalledWith("w", "run-1");
+    // Its own outlines are found in a run of their own, and one step uses those of both.
+    await runtime.preview("f2", "nucleoli");expect(waiting().slice(0, 2)).toEqual(before.slice(0, 2));
+    expect(runtime.adoption("nucleoli")).toEqual({fields: ["f1", "f2"], state: "ready", blocking: []});
+    await runtime.acceptRun("nucleoli");expect(adapter.acceptWorkspaceRun.mock.calls).toEqual([["w", "run-1"], ["w", "run-of-f2"]]);
   });
 });
 describe("outlines that wait to be used", () => {
@@ -83,6 +87,11 @@ describe("outlines that wait to be used", () => {
     const {runtime, come, record} = workspace(false);await runtime.load("w");await runtime.preview("f1", "nucleoli");await come("f2");
     record("f2", {exclusion_reason: "out of focus"});expect(runtime.adoption("nucleoli")?.state).toBe("ready");
     record("f1", {revision_id: "adopted elsewhere"});expect(runtime.adoption("nucleoli")?.state).toBe("changed");
+  });
+  it("are used without those that are out of date", async () => {
+    const {runtime, adapter, come, record} = workspace(false);await runtime.load("w");await runtime.preview("f1", "nucleoli");await come("f2");await runtime.preview("f2", "nucleoli");
+    record("f2", {revision_id: "adopted elsewhere"});expect(runtime.adoption("nucleoli")).toEqual({fields: ["f1"], state: "ready", blocking: []});
+    await runtime.acceptRun("nucleoli");expect(adapter.acceptWorkspaceRun.mock.calls).toEqual([["w", "run-1"]]);
   });
   it("go when the stains of their own image become others", async () => {
     const {runtime} = workspace(false);await runtime.load("w");await runtime.preview("f1", "nucleoli");
