@@ -93,7 +93,7 @@ beside 16-bit originals). They are described with their means and runs, and the 
 
 | Limit | Value | Reason | What happens |
 |---|---|---|---|
-| Pixels of the copy in which nuclei are detected | 4 × 10⁸ | The work grows with it: about 6 processor seconds per 10⁶ pixels | A larger copy is made this large; the record holds both sizes |
+| Pixels of the copy in which nuclei are detected | 4 × 10⁸ | The work grows with it: 5 to 10 processor seconds per 10⁶ pixels | A larger copy is made this large; the record holds both sizes |
 | Enlargement for small nuclei | 3 times | Nine times the work; four times found hardly more | Smaller nuclei are looked at in the copy enlarged three times |
 | Time of a job | 1 hour for up to 5 × 10⁷ pixels of its fields, more in proportion | Ends a job that hangs | `job_time_limit`, as before |
 | Outlines as an ImageJ ROI set | 10⁶ runs of pixels per field | ImageJ keeps every run as an object | A note takes the place of the file; `labels.tif` holds the same regions |
