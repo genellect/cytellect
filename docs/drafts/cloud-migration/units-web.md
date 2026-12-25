@@ -4,7 +4,7 @@
 
 行番号は `757d2f60`。ずれていたら、書いてある関数か文で探す。
 
-画面を変える作業は、登録済みの公開画像で実際に表示して確かめる（`cytellect-screen-check`）。画面の文は、[UI の文言の決まり](../results-and-demo-story/requirements.md#e-ui-の文言uc)に従って決めてある。変える時は、PR に理由を書く。
+画面を変える作業は、種類の違う公開の実画像で実際に表示して確かめる（`cytellect-screen-check`、[試験 §1.1](tests.md#11-試す画像の決まり)）。画面の文は、[UI の文言の決まり](../results-and-demo-story/requirements.md#e-ui-の文言uc)に従って決めてある。変える時は、PR に理由を書く。
 
 画面のフォントは、使う文字だけを入れてある。新しい文字が入る作業（W10-2 の「ミ」、W11-2 の「抜」、W26 の「求」と「刷」など）では、`uv run --with brotli==1.2.1 python scripts/build_marketing_media.py --fonts-only` で作り直す（引数はファイルの先頭の説明にある）。足りない文字は `tests/test_web_font_subset.py` が見つける。
 
@@ -577,7 +577,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 - 見た目：左に 1 列の欄（幅 416 px まで）、右に、LP で使っている登録済みの公開画像の蛍光画像を大きく置く（飾り。読み上げに出さない）。スマートフォンでは、画像を上の帯にする。画面とメールで、言葉を「番号」にそろえる（PC 版は「コード」のまま）。
 - WCAG 2.2 の AA：段が変わったら、欄か見出しへフォーカスを移す。欄は `autocomplete="email"`、`one-time-code`、`organization`。貼り付けられる。失敗は、欄のすぐ下に `role="alert"` で出し、欄に `aria-invalid` を付ける。キーボードだけで操作でき、押す所の高さは 44 px 以上。幅 320 px でも横に動かさずに読める。
-- アカウントの画面：見出し「アカウント」。項目は「メールアドレス」「研究室」「役割」（`owner` は代表、`admin` は管理、`member` はメンバー）。検証環境では「環境：検証」「使える画像：登録済みの公開画像」を足す。見出し「AI への送信」の下に、いまの `AI_SCOPE` と `DISCUSSION_SCOPE`、選択「代表的な視野の縮小画像も送信（チャンネルごと、512 px 以下）」（いまの設定と同じ保存先）。ボタン「ログアウト」。
+- アカウントの画面：見出し「アカウント」。項目は「メールアドレス」「研究室」「役割」（`owner` は代表、`admin` は管理、`member` はメンバー）。検証環境では「環境：検証」「解析の保存：最後に使ってから 30 日」を足す。見出し「AI への送信」の下に、いまの `AI_SCOPE` と `DISCUSSION_SCOPE`、選択「代表的な視野の縮小画像も送信（チャンネルごと、512 px 以下）」（いまの設定と同じ保存先）。ボタン「ログアウト」。
 - ログインの後の行き先 `next` は、この住所の道だけを受ける（`/` で始まり、`//` と `/\` で始まらず、空白を含まない）。`/login` で始まる値と、ほかの値は `/` にする。
 - 画面を開くたびに `me` を 1 回読む。ログイン状態の期限（最後に使ってから 90 日）は中継サービスが延ばし、Cookie は書き直さない。
 - W09-2 が残した文を、`cloud` の時だけ替える：
@@ -672,7 +672,7 @@ def register_field(store, settings, *, wid, fid, draft, submission, files, touch
 async def receive_field(store, settings, wid, submission, uploads, touch) -> dict: ...   # PC 版の 2 つの窓口
 ```
 
-`register_field` の順番は、いまと同じにする：(1) 合計が 256 MiB を超えたら 413 `field_upload_limit`。(2) 公開画像の一覧（403 `unregistered_upload`）。(3) 取引の中で、同じ `client_upload_id` の行を探す。指紋が同じならその行を返し、違えば 409 `region_upload_id_conflict`。(4) 取引の外で読み取り、`image_info` を作る。(5) `draft.publish()` を 1 回呼び、ファイルを最後の場所に置く。(6) 取引の中で (3) をもう一度確かめ、上限（413 `workspace_limit`）と種類（409 `workflow_kind_mismatch`）を見て、行を足す。`position` は、K2-2 の `next_position(conn, wid)` で決める。`confirm` があれば、行を足す直前に、同じ取引の中で呼ぶ（W13-3 が使う）。(7) 行を足した時だけ `draft.keep()` を呼ぶ。
+`register_field` の順番は、いまと同じにする：(1) 合計が 256 MiB を超えたら 413 `field_upload_limit`。(2) 取引の中で、同じ `client_upload_id` の行を探す。指紋が同じならその行を返し、違えば 409 `region_upload_id_conflict`。(3) 取引の外で読み取り、`image_info` を作る。(4) `draft.publish()` を 1 回呼び、ファイルを最後の場所に置く。(5) 取引の中で (2) をもう一度確かめ、上限（413 `workspace_limit`）と種類（409 `workflow_kind_mismatch`）を見て、行を足す。`position` は、K2-2 の `next_position(conn, wid)` で決める。`confirm` があれば、行を足す直前に、同じ取引の中で呼ぶ（W13-3 が使う）。(6) 行を足した時だけ `draft.keep()` を呼ぶ。
 
 - 指紋の作り方は、`channels` と `ome` で違う。どちらも、いまの文字列のまま変えない（保存済みの行と比べるため）。
 - `workspaces.bytes` は `bytes = bytes + <合計>` と SQL の中で足す。先に読んだ値に足すと、同時の登録で消える（DB-03）。
@@ -720,9 +720,8 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 受け付けの順番：
 1. 解析の持ち主を確かめる。
 2. 形を確かめる。`specification` は、いまの `RegionFieldInput`。スロットは、`channels` なら `ch0` から順にチャンネルの数だけと、任意の `labels`。`ome` なら `ome` だけ（違えば 422 `region_channel_file_count_mismatch`）。`sha256` は 16 進 64 文字、`bytes` は 1 以上。合計が 256 MiB を超えたら 413 `field_upload_limit`。
-3. 一覧にない画像を、住所を作る前に断る（403 `unregistered_upload`。申告したハッシュ値で見る。W13-3 が、実際の中身でもう一度見る）。
-4. 1 つの取引で：同じ `client_upload_id` の画像か受け付けがあり、中身（種類、条件、ファイルの大きさとハッシュ値）が同じならそれを返す。違えば 409 `region_upload_id_conflict`。期限が切れたか取り消した受け付けは、中身が違っても同じ行を使い直し、`id`、`field_id`、期限、中身を新しくする（差し替えた画像は同じ `client_upload_id` で送られてくるため。前に送ったファイルには頼らない）。新しい時は上限を見る。数は「画像 + 期限内の受け付け」が `max_fields` 以上、量は「`workspaces.bytes` + 期限内の受け付けの合計 + 今回」が `max_upload_bytes` を超えたら、413 `workspace_limit`。種類の違う解析なら 409 `workflow_kind_mismatch`。`id` と `field_id` をここで決めて、行を足す。
-5. 取引の外で、住所を作る（K5-1 の `incoming_key` と `Objects.url`）。名前は `incoming/<研究室>/<受付>/<スロット>.tif`、期限は 15 分（[契約 §5.3](contracts.md#53-一時的な住所)）。受け付けの期限は 24 時間で、延ばさない（K16-2 が、48 時間を過ぎた `incoming/` を消すため）。
+3. 1 つの取引で：同じ `client_upload_id` の画像か受け付けがあり、中身（種類、条件、ファイルの大きさとハッシュ値）が同じならそれを返す。違えば 409 `region_upload_id_conflict`。期限が切れたか取り消した受け付けは、中身が違っても同じ行を使い直し、`id`、`field_id`、期限、中身を新しくする（差し替えた画像は同じ `client_upload_id` で送られてくるため。前に送ったファイルには頼らない）。新しい時は上限を見る。数は「画像 + 期限内の受け付け」が `max_fields` 以上、量は「`workspaces.bytes` + 期限内の受け付けの合計 + 今回」が `max_upload_bytes` を超えたら、413 `workspace_limit`。種類の違う解析なら 409 `workflow_kind_mismatch`。`id` と `field_id` をここで決めて、行を足す。
+4. 取引の外で、住所を作る（K5-1 の `incoming_key` と `Objects.url`）。名前は `incoming/<研究室>/<受付>/<スロット>.tif`、期限は 15 分（[契約 §5.3](contracts.md#53-一時的な住所)）。受け付けの期限は 24 時間で、延ばさない（K16-2 が、48 時間を過ぎた `incoming/` を消すため）。
 
 - `sent` は、保管先に問い合わせ、大きさが申告と同じなら真。問い合わせは同時に 8 件まで。
 - 取り消しは、行を `expired` にし、`incoming/` の自分のファイルを消す。消せなくても成功にする（残りは K16-2 が消す）。
@@ -735,7 +734,6 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 **試験** `tests/test_cloud_uploads.py`（保管先は K5-1 の `tests/fake_s3.py`）
 - 同じ依頼を 2 回送ると、同じ番号が返る。中身が違えば 409。登録した後に送ると、その画像が返る。
 - 上限まで残り 1 枚の時に 2 件を同時に受け付けると、1 件だけ通る。期限が切れた受け付けは、`tick` の前でも数えない。
-- 一覧にない画像では、住所が 1 つも作られない。
 - TN-03：住所はその 1 つのファイルにだけ使え、15 分で切れる。名前にファイル名と研究室の名前が入らない。
 - コマンド：`uv run --extra cloud pytest tests/test_cloud_uploads.py tests/test_cloud_maintenance.py tests/test_route_access.py`
 
@@ -778,7 +776,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - DB-03 を `complete` でもう一度行う：25 MB の視野 18 件を同時に終えて、`workspaces.bytes` が合計と 1 バイトも違わず、行が 18、`position` が 0 から 17 で重ならない。SQLite と PostgreSQL の両方で行う。
 - 同じ `complete` を 4 つ同時に呼ぶと、画像は 1 件。`complete` と取り消しを同時に呼ぶと、画像が開けるか、画像がないかのどちらかになる（50 回くり返す）。
 - 1 から 6 の各段の直後で止め、もう一度呼ぶと、画像が 1 件になる。中途半端な画像が一覧に出ない。
-- 申告したハッシュ値だけを公開画像のものにし、中身を替えたファイルは登録できない。
+- 申告したハッシュ値と、中身のハッシュ値が違うファイルは登録できない。
 - `complete` が、保管先に 1 バイトも書かない。
 - 読み取りが上限を超えた 1 件だけが 422 になり、同時に動いているほかの登録は終わる。
 - メモリー：`scripts/measure_upload_memory.py --fields 18 --parallel 18` を、メモリー 1 GiB のコンテナで動かす。手元の試作では、25 MB の視野 18 件を同時に終えて、台の全体で 333〜368 MiB、134 MB の視野 4 件で 398 MiB（始まりは 206 MiB）。`MALLOC_MMAP_THRESHOLD_` がないと、同じ 18 件で 728 MiB になった。解放した配列を、スレッドごとに持ち続けるため。

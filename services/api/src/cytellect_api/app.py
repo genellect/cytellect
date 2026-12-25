@@ -800,12 +800,20 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             jid = queue(c, rev["workspace_id"], rid, "statistics", body.model_dump())
         return {"job_id": jid}
 
+    def export_payload(conn, rid, include_raw):
+        """What an export is asked for, with what there is to gather now. It gathers what it finds when it runs, and that
+        only grows: while there is no more than this, it holds what a new export would."""
+        review = conn.execute(select(revisions.c.review_record).where(revisions.c.id == rid)).scalar() or {}
+        found = conn.execute(select(jobs.c.id).where(jobs.c.revision_id == rid, jobs.c.kind == "statistics",
+                                                     jobs.c.state == "succeeded").order_by(jobs.c.id)).scalars()
+        return {"include_raw": include_raw, "reviewed_at": review.get("confirmed_at"), "statistics": list(found)}
+
     @api.post("/v1/revisions/{rid}/export", status_code=202)
     def export(rid: str, who: Owner, include_raw: bool = False):
         rev = revision(rid, who)
         require_result(store, rev)
         with store.transaction() as c:
-            jid = queue(c, rev["workspace_id"], rid, "export", {"include_raw": include_raw})
+            jid = queue(c, rev["workspace_id"], rid, "export", export_payload(c, rid, include_raw))
         return {"job_id": jid}
 
     def child_revision(parent, config):
@@ -930,6 +938,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         original = job_record(jid, who)
         if original["state"] not in ("failed", "cancelled"):
             raise HTTPException(409, "only_failed_or_cancelled_jobs_can_retry")
+        payload = original["payload"]
         with store.transaction() as conn:
             current = conn.execute(select(jobs).where(jobs.c.id == jid)).mappings().one()
             if current["lease_until"] and current["lease_until"] > time.time():
@@ -943,9 +952,21 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 if rev["state"] not in ("failed", "cancelled"):
                     raise HTTPException(409, "revision_already_retried")
                 conn.execute(update(revisions).where(revisions.c.id == rev["id"]).values(state="queued"))
-            new_id = queue(
-                conn, original["workspace_id"], original["revision_id"], original["kind"], original["payload"]
-            )
+            else:
+                if original["kind"] == "export":
+                    payload = export_payload(conn, original["revision_id"], payload.get("include_raw", False))
+                # Another press, or another tab: the same work waits, runs or is done already.
+                later = conn.execute(select(jobs).where(
+                    jobs.c.workspace_id == original["workspace_id"], jobs.c.revision_id == original["revision_id"],
+                    jobs.c.kind == original["kind"], jobs.c.id != jid, jobs.c.created >= original["created"],
+                    jobs.c.state.notin_(("failed", "cancelled"))).order_by(jobs.c.created.desc())).mappings()
+                # An export that waits still finds all there is by then.
+                same = next((job["id"] for job in later if job["payload"] == payload or (
+                    original["kind"] == "export" and job["state"] == "queued"
+                    and job["payload"].get("include_raw", False) == payload["include_raw"])), None)
+                if same:
+                    return {"job_id": same, "revision_id": original["revision_id"]}
+            new_id = queue(conn, original["workspace_id"], original["revision_id"], original["kind"], payload)
         return {"job_id": new_id, "revision_id": original["revision_id"]}
 
     @api.post("/v1/workspaces/{wid}/tables", status_code=201)
