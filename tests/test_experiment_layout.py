@@ -1,0 +1,125 @@
+"""Experiment design 2.0.0: groups and experiments as they were read and corrected, and what the comparison makes of them."""
+import pytest
+from cytellect_analysis.experiment_design import field_metadata, parse_design
+from cytellect_analysis.experiment_layout import ComparedGroup, ExperimentLayout, comparison_of
+from cytellect_api.db import revisions
+from cytellect_worker.main import process_one
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from test_api_worker import HEADERS, authenticated
+from test_live_comparison import images, layout, measure, same
+from test_region_comparison_api import reviewed_units
+
+
+def named(*labels):
+    return [{"id": f"i{index}", "label": label} for index, label in enumerate(labels)]
+
+
+def design(fields, *, groups=("DMSO", "Drug"), units=("Rep1", "Rep2", "Rep3"), **more):
+    """``fields``: the place of the group and of the experiment of every image, and of the level when there is one."""
+    names = ("group_id", "unit_id", "level_id")
+    return parse_design({"version": "2.0.0", "groups": named(*groups), "units": named(*units), "fields": {
+        f"f{index}": {name: f"i{place}" for name, place in zip(names, own, strict=False) if place is not None} for index, own in enumerate(fields)}, **more})
+
+
+def read(value):
+    return [(own.condition, own.experimental_unit, own.pair) for own in field_metadata(value).values()]
+
+
+def test_a_run_matches_its_groups_and_what_is_not_known_stays_open():
+    value = design([(0, 0), (1, 0), (0, 1), (1, None), (None, 1), (None, None)])
+    assert isinstance(value, ExperimentLayout)
+    assert read(value) == [("DMSO", "Rep1", "Rep1"), ("Drug", "Rep1", "Rep1"), ("DMSO", "Rep2", "Rep2"), ("Drug", None, None),
+                           (None, None, None), (None, None, None)]
+
+
+def test_an_animal_matches_groups_only_when_it_holds_several():
+    sides = design([(0, 0), (1, 0), (0, 1), (1, 1)], groups=("left", "right"), units=("mouse 1", "mouse 2"), unit="animal")
+    assert [pair for *_, pair in read(sides)] == ["mouse 1", "mouse 1", "mouse 2", "mouse 2"]
+    # Mice are numbered anew in every group: mouse 1 of the knockout is not mouse 1 of the wild type.
+    alike = design([(0, 0), (0, 1), (1, 2), (1, 3)], groups=("WT", "KO"), units=("1", "2", "1", "3"), unit="animal")
+    assert read(alike) == [("WT", "1 · WT", None), ("WT", "2", None), ("KO", "1 · KO", None), ("KO", "3", None)]
+    # Two mice of one name in one group are still two mice.
+    twice = design([(0, 0), (0, 1)], units=("1", "1"), unit="animal")
+    assert len({unit for _, unit, _ in read(twice)}) == 2
+
+
+def test_a_further_difference_is_never_averaged_over():
+    second = {"label": "Cells", "levels": named("HeLa", "A549")}
+    value = design([(0, 0, 0), (1, 0, 0), (0, 0, 1), (1, 0, 1), (1, 1, None)], second=second, control_group_id="i0")
+    assert [condition for condition, *_ in read(value)] == ["HeLa · DMSO", "HeLa · Drug", "A549 · DMSO", "A549 · Drug", None]
+    asked = comparison_of(value)
+    assert asked["conditions"] == ["HeLa · DMSO", "HeLa · Drug", "A549 · DMSO", "A549 · Drug"] and asked["control"] is None
+    assert asked["contrasts"] == [["HeLa · Drug", "HeLa · DMSO"], ["A549 · Drug", "A549 · DMSO"]]
+    # A level without the control group has nothing to be compared with, unless it holds just two groups.
+    partly = design([(0, 0, 0), (1, 0, 0), (1, 0, 1), (2, 0, 1)], groups=("DMSO", "low", "high"), second=second, control_group_id="i0")
+    assert comparison_of(partly)["contrasts"] == [["HeLa · low", "HeLa · DMSO"], ["A549 · high", "A549 · low"]]
+
+
+def test_the_figure_holds_the_groups_that_have_images_in_the_order_of_the_design():
+    value = design([(2, 0), (0, 0)], groups=("DMSO", "low", "high"), control_group_id="i0")
+    assert comparison_of(value) == {"conditions": ["DMSO", "high"], "control": "DMSO", "contrasts": None, "unit": "run"}
+    # A control without images is no control, and a chosen pair without images is not compared.
+    assert comparison_of(design([(1, 0), (2, 0)], groups=("DMSO", "low", "high"), control_group_id="i0"))["control"] is None
+    chosen = [[ComparedGroup(group_id="i2"), ComparedGroup(group_id="i0")], [ComparedGroup(group_id="i1"), ComparedGroup(group_id="i0")]]
+    assert comparison_of(value, chosen)["contrasts"] == [["high", "DMSO"]]
+
+
+@pytest.mark.parametrize("change, code", [
+    ({"groups": named("DMSO", "DMSO")}, "experiment_design_duplicate"),
+    ({"groups": [{"id": "i0", "label": "a"}, {"id": "i0", "label": "b"}]}, "experiment_design_duplicate"),
+    ({"groups": named("DMSO ", "Drug")}, "experiment_design_invalid_label"),
+    ({"groups": named("a\tb", "Drug")}, "experiment_design_invalid_label"),
+    # Half of an emoji cannot be written to any file.
+    ({"groups": named("\ud83d", "Drug")}, "string_unicode"),
+    ({"control_group_id": "elsewhere"}, "experiment_design_unknown_group"),
+    ({"fields": {"f0": {"group_id": "elsewhere"}}}, "experiment_design_unknown_group"),
+    ({"fields": {"f0": {"unit_id": "elsewhere"}}}, "experiment_design_unknown_run"),
+    ({"fields": {"f0": {"level_id": "i0"}}}, "experiment_design_unknown_level"),
+    # "HeLa · DMSO" in the figure must be one group.
+    ({"groups": named("DMSO", "b · DMSO"), "second": {"levels": named("a · b", "a")}}, "experiment_design_duplicate"),
+])
+def test_a_design_that_cannot_be_told_apart_or_refers_to_nothing_is_refused(change, code):
+    with pytest.raises(ValidationError) as refused:
+        parse_design({"version": "2.0.0", "groups": named("DMSO", "Drug"), "units": [], "fields": {}, **change})
+    assert code in str(refused.value) or code in {error["type"] for error in refused.value.errors()}
+
+
+def test_earlier_designs_keep_their_model():
+    earlier = parse_design({"layout": "single", "groups": [{"id": "g", "label": "WT"}], "runs": [{"id": "r", "label": "R1"}],
+                            "fields": {"f": {"group_id": "g", "run_id": "r"}}})
+    assert earlier.version == "1.0.0" and field_metadata(earlier)["f"].experimental_unit == "R1 · WT"
+
+
+def test_a_saved_figure_has_the_numbers_of_the_screen(tmp_path):
+    """The saved experiment alone says which image belongs where: for the screen, for the cohort and for the saved result."""
+    client, app, settings = authenticated(tmp_path)
+    wid, rid, fids = reviewed_units(client, app, settings)
+    saved = layout(fids, units="1212")
+    body = {"sources": [{"field_id": fid, "revision_id": rid} for fid in fids], "expected_active_revision_id": rid}
+    path = f"/v1/workspaces/{wid}/region-cohorts"
+    assert client.post(path, headers=HEADERS, json=body).json()["detail"] == "cohort_field_metadata_mismatch"
+    spec = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={
+        "version": 0, "spec": {"channel_assignment_version": 0, "experiment": saved}})
+    assert spec.status_code == 200, spec.text
+    assert parse_design(spec.json()["spec"]["experiment"]) == parse_design(saved)
+
+    screen = client.post(f"/v1/workspaces/{wid}/live-comparison", headers=HEADERS, json={
+        "experiment": saved, "images": images(rid, fids), "measures": [measure()]}).json()["comparisons"][0]
+    queued = client.post(path, headers=HEADERS, json=body)
+    assert queued.status_code == 202, queued.text
+    cohort = queued.json()["revision_id"]
+    process_one(app.state.store, settings)
+    snapshot = app.state.store.one(revisions, id=cohort)["config"]["field_snapshot"]
+    assert {fid: field["metadata"] for fid, field in snapshot.items()} == {
+        fid: own.model_dump(mode="json") for fid, own in field_metadata(parse_design(saved)).items()}
+    assert client.post(f"/v1/revisions/{cohort}/review", headers=HEADERS, json={}).status_code == 200
+    job = client.post(f"/v1/revisions/{cohort}/common-statistics", headers=HEADERS, json=screen["spec"]).json()["job_id"]
+    process_one(app.state.store, settings)
+    result = client.get(f"/v1/jobs/{job}/common-statistics").json()
+    assert result["spec"] == screen["spec"] and result["spec"]["design"]["kind"] == "paired"
+    same(screen, result)
+    # Nobody else can read the experiment or make a cohort from it.
+    foreign = TestClient(app)
+    foreign.post("/v1/invitations/redeem", headers=HEADERS, json={"token": app.state.store.invite()})
+    assert foreign.post(path, headers=HEADERS, json=body).status_code == 404

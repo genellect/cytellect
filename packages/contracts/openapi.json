@@ -4833,6 +4833,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/StratifiedExperimentDesign"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ExperimentLayout"
                   }
                 ]
               },
@@ -7719,6 +7722,38 @@
         "title": "ComparedDesign",
         "description": "How the units of a request 3.0.0 stand to each other, as the calculation found it in the saved experiment."
       },
+      "ComparedGroup": {
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Group Id"
+          },
+          "level_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group_id"
+        ],
+        "title": "ComparedGroup",
+        "description": "One group of the figure: a group, in one level when there is a further difference."
+      },
       "ComparisonDesign": {
         "properties": {
           "kind": {
@@ -9923,6 +9958,120 @@
         ],
         "title": "ExperimentGroup"
       },
+      "ExperimentLabel": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label"
+          },
+          "read_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LabelSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "ExperimentLabel",
+        "description": "A group, a level of the further difference, a run or an animal."
+      },
+      "ExperimentLayout": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "const": "2.0.0",
+            "title": "Version"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ExperimentLabel"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Groups"
+          },
+          "control_group_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Control Group Id"
+          },
+          "second": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FurtherDifference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "run",
+              "animal"
+            ],
+            "title": "Unit",
+            "default": "run"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/ExperimentLabel"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "Units"
+          },
+          "fields": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "$ref": "#/components/schemas/ImagePlace"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "maxProperties": 5000,
+            "title": "Fields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "groups"
+        ],
+        "title": "ExperimentLayout"
+      },
       "ExperimentNote": {
         "properties": {
           "purpose": {
@@ -10713,6 +10862,39 @@
         "title": "FigureStyle",
         "type": "object"
       },
+      "FurtherDifference": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/ExperimentLabel"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Levels"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "levels"
+        ],
+        "title": "FurtherDifference",
+        "description": "What differs between the images beside the groups (a cell line, a genotype, a time)."
+      },
       "GfpGateField": {
         "properties": {
           "field_id": {
@@ -11037,6 +11219,56 @@
         ],
         "title": "ImageInfo"
       },
+      "ImagePlace": {
+        "properties": {
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "level_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Id"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ImagePlace",
+        "description": "What is known of an image; None where nothing says it."
+      },
       "IntakeInspection": {
         "properties": {
           "kind": {
@@ -11312,6 +11544,33 @@
         ],
         "title": "JobView"
       },
+      "LabelSource": {
+        "properties": {
+          "place": {
+            "type": "string",
+            "enum": [
+              "folder",
+              "name",
+              "table"
+            ],
+            "title": "Place"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "place",
+          "text"
+        ],
+        "title": "LabelSource",
+        "description": "Where a name was read, as it is written there. The researcher's own words have none."
+      },
       "LegacyParameters": {
         "properties": {
           "version": {
@@ -11435,9 +11694,9 @@
           "spec": {
             "$ref": "#/components/schemas/RegionComparisonRequestV3"
           },
-          "unit_name": {
+          "measured_in": {
             "type": "string",
-            "title": "Unit Name"
+            "title": "Measured In"
           },
           "images": {
             "items": {
@@ -11456,18 +11715,23 @@
           "points": {
             "$ref": "#/components/schemas/LivePoints"
           },
+          "means": {
+            "items": {
+              "$ref": "#/components/schemas/LiveMean"
+            },
+            "type": "array",
+            "title": "Means"
+          },
           "counts": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/LiveCount"
             },
             "type": "array",
             "title": "Counts"
           },
           "comparisons": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/LiveDifference"
             },
             "type": "array",
             "title": "Comparisons"
@@ -11475,27 +11739,27 @@
           "omnibus": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/LiveOmnibus"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Omnibus"
+            ]
           },
           "left_out": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/LiveLeftOut"
             },
             "type": "array",
             "title": "Left Out"
           },
-          "selection": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Selection"
+          "saturated_observations": {
+            "type": "integer",
+            "title": "Saturated Observations"
+          },
+          "saturated_fields": {
+            "type": "integer",
+            "title": "Saturated Fields"
           },
           "p_value": {
             "$ref": "#/components/schemas/PValueState"
@@ -11512,15 +11776,17 @@
         "type": "object",
         "required": [
           "spec",
-          "unit_name",
+          "measured_in",
           "images",
           "units",
           "points",
+          "means",
           "counts",
           "comparisons",
           "omnibus",
           "left_out",
-          "selection",
+          "saturated_observations",
+          "saturated_fields",
           "p_value",
           "notes"
         ],
@@ -11528,6 +11794,13 @@
       },
       "LiveComparisonAnswer": {
         "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LiveGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
           "comparisons": {
             "items": {
               "anyOf": [
@@ -11553,6 +11826,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "groups",
           "comparisons",
           "without_result"
         ],
@@ -11560,6 +11834,9 @@
       },
       "LiveComparisonRequest": {
         "properties": {
+          "experiment": {
+            "$ref": "#/components/schemas/ExperimentLayout"
+          },
           "images": {
             "items": {
               "$ref": "#/components/schemas/LiveImage"
@@ -11569,23 +11846,214 @@
             "minItems": 1,
             "title": "Images"
           },
-          "comparisons": {
+          "measures": {
             "items": {
-              "$ref": "#/components/schemas/RegionComparisonRequestV3"
+              "$ref": "#/components/schemas/LiveMeasure"
             },
             "type": "array",
             "maxItems": 16,
             "minItems": 1,
-            "title": "Comparisons"
+            "title": "Measures"
+          },
+          "contrasts": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "$ref": "#/components/schemas/ComparedGroup"
+                  },
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contrasts"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "experiment",
           "images",
-          "comparisons"
+          "measures"
         ],
         "title": "LiveComparisonRequest"
+      },
+      "LiveCount": {
+        "properties": {
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "observations": {
+            "type": "integer",
+            "title": "Observations"
+          },
+          "selected_fields": {
+            "type": "integer",
+            "title": "Selected Fields"
+          },
+          "experimental_units": {
+            "type": "integer",
+            "title": "Experimental Units"
+          },
+          "cut_observations": {
+            "type": "integer",
+            "title": "Cut Observations"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "condition",
+          "observations",
+          "selected_fields",
+          "experimental_units",
+          "cut_observations"
+        ],
+        "title": "LiveCount",
+        "description": "What stands in one group of the figure."
+      },
+      "LiveDifference": {
+        "properties": {
+          "group_a": {
+            "type": "string",
+            "title": "Group A"
+          },
+          "group_b": {
+            "type": "string",
+            "title": "Group B"
+          },
+          "mean_a": {
+            "type": "number",
+            "title": "Mean A"
+          },
+          "mean_b": {
+            "type": "number",
+            "title": "Mean B"
+          },
+          "n_a": {
+            "type": "integer",
+            "title": "N A"
+          },
+          "n_b": {
+            "type": "integer",
+            "title": "N B"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate"
+          },
+          "ci_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci Low"
+          },
+          "ci_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci High"
+          },
+          "percent_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent Change"
+          },
+          "p_value": {
+            "type": "number",
+            "title": "P Value"
+          },
+          "p_holm": {
+            "type": "number",
+            "title": "P Holm"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group_a",
+          "group_b",
+          "mean_a",
+          "mean_b",
+          "n_a",
+          "n_b",
+          "estimate",
+          "ci_low",
+          "ci_high",
+          "percent_change",
+          "p_value",
+          "p_holm"
+        ],
+        "title": "LiveDifference",
+        "description": "The difference a \u2212 b with its test."
+      },
+      "LiveGroup": {
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Group Id"
+          },
+          "level_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Id"
+          },
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group_id",
+          "condition"
+        ],
+        "title": "LiveGroup",
+        "description": "A group of the figure with the name it has there."
       },
       "LiveImage": {
         "properties": {
@@ -11602,45 +12070,6 @@
             "minLength": 1,
             "pattern": "^[A-Za-z0-9_-]+$",
             "title": "Revision Id"
-          },
-          "condition": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Condition"
-          },
-          "experimental_unit": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Experimental Unit"
-          },
-          "pair": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pair"
           }
         },
         "additionalProperties": false,
@@ -11650,7 +12079,142 @@
           "revision_id"
         ],
         "title": "LiveImage",
-        "description": "An image with the result to read, and its place in the experiment as the screen shows it."
+        "description": "An image with the result to read."
+      },
+      "LiveLeftOut": {
+        "properties": {
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "units": {
+            "type": "integer",
+            "title": "Units"
+          },
+          "needed": {
+            "type": "integer",
+            "title": "Needed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "condition",
+          "units",
+          "needed"
+        ],
+        "title": "LiveLeftOut",
+        "description": "A group that is drawn and not tested, and how many experiments or animals it lacks."
+      },
+      "LiveMean": {
+        "properties": {
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "mean": {
+            "type": "number",
+            "title": "Mean"
+          },
+          "ci_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci Low"
+          },
+          "ci_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci High"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "condition",
+          "mean",
+          "ci_low",
+          "ci_high"
+        ],
+        "title": "LiveMean",
+        "description": "The mean over the units of a group, with its 95% confidence interval where there is one."
+      },
+      "LiveMeasure": {
+        "properties": {
+          "selection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RegionSelection"
+              },
+              {
+                "$ref": "#/components/schemas/CompartmentSummarySelection"
+              },
+              {
+                "$ref": "#/components/schemas/CompartmentSummarySelectionV11"
+              },
+              {
+                "$ref": "#/components/schemas/FieldSummarySelection"
+              }
+            ],
+            "title": "Selection"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "automatic",
+              "separate-variance",
+              "rank"
+            ],
+            "title": "Method",
+            "default": "automatic"
+          },
+          "p_from": {
+            "type": "integer",
+            "enum": [
+              2,
+              3
+            ],
+            "title": "P From",
+            "default": 3
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "selection"
+        ],
+        "title": "LiveMeasure",
+        "description": "What is measured, and the choices a researcher can make about its test (RegionComparisonRequestV3)."
+      },
+      "LiveOmnibus": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "p_value": {
+            "type": "number",
+            "title": "P Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "method",
+          "p_value"
+        ],
+        "title": "LiveOmnibus"
       },
       "LivePoints": {
         "properties": {
@@ -16045,18 +16609,25 @@
             "title": "Sources"
           },
           "metadata": {
-            "patternProperties": {
-              "^[A-Za-z0-9_-]+$": {
-                "$ref": "#/components/schemas/RegionFieldMetadata"
+            "anyOf": [
+              {
+                "patternProperties": {
+                  "^[A-Za-z0-9_-]+$": {
+                    "$ref": "#/components/schemas/RegionFieldMetadata"
+                  }
+                },
+                "propertyNames": {
+                  "maxLength": 80,
+                  "minLength": 1
+                },
+                "type": "object",
+                "maxProperties": 100,
+                "minProperties": 1
+              },
+              {
+                "type": "null"
               }
-            },
-            "propertyNames": {
-              "maxLength": 80,
-              "minLength": 1
-            },
-            "type": "object",
-            "maxProperties": 100,
-            "minProperties": 1,
+            ],
             "title": "Metadata"
           },
           "expected_active_revision_id": {
@@ -16110,7 +16681,6 @@
         "type": "object",
         "required": [
           "sources",
-          "metadata",
           "expected_active_revision_id"
         ],
         "title": "RegionCohortRequest"
@@ -17195,7 +17765,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 80,
+                "maxLength": 200,
                 "minLength": 1
               },
               {
@@ -17208,7 +17778,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 80,
+                "maxLength": 200,
                 "minLength": 1
               },
               {
@@ -17221,7 +17791,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 80,
+                "maxLength": 200,
                 "minLength": 1
               },
               {
@@ -17234,7 +17804,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 80,
+                "maxLength": 200,
                 "minLength": 1
               },
               {
@@ -17247,7 +17817,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 80,
+                "maxLength": 200,
                 "minLength": 1
               },
               {

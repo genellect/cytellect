@@ -1,22 +1,28 @@
 """The comparison of the images as they are now, answered at once (docs/drafts/researcher-flow/plan.md §3).
 
-The figure follows every correction, so it cannot wait for a job of the worker. This route reads the saved measurements of
-the results it is given and lets the shared implementation calculate (region comparison 3.0.0): the values and the tests
-are the ones a saved comparison has. Nothing is stored and nothing is changed; a figure that is kept is made by the
-statistics job, from an immutable set of results.
+The figure follows every correction, so it cannot wait for a job of the worker. This route takes the experiment as the
+screen has it, also before it is saved, reads the saved measurements of the results it is given, and lets the shared
+implementation calculate (region comparison 3.0.0): the values and the tests are the ones a saved comparison has. Nothing
+is stored and nothing is changed; a figure that is kept is made by the statistics job, from an immutable set of results.
 """
 import time
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from cytellect_analysis.common_statistics_contracts import (
     ComparisonNote,
+    ComparisonSelection,
     PValueState,
     RegionComparisonRequestV3,
+)
+from cytellect_analysis.experiment_layout import (
+    ComparedGroup,
+    ExperimentLayout,
+    comparison_of,
+    field_metadata,
 )
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_analysis.nuclear_features import is_feature
 from cytellect_analysis.recalibration import recalibrated_report
-from cytellect_analysis.region_comparison_contracts import Condition, Text
 from cytellect_analysis.region_metadata import current_annotations
 from cytellect_analysis.regions import Id, RegionModel
 from fastapi import Depends, HTTPException
@@ -29,22 +35,30 @@ from .regions import is_region
 from .storage import read_json
 
 LIVE = "live"
+# While no image has a group, all of them are shown together and none is compared.
+UNGROUPED = "All images"
 
 
 class LiveImage(RegionModel):
-    """An image with the result to read, and its place in the experiment as the screen shows it."""
+    """An image with the result to read."""
     field_id: Id
     revision_id: Id
-    condition: Condition | None = None
-    experimental_unit: Text | None = None
-    # The experiment or animal, when it holds several groups.
-    pair: Text | None = None
+
+
+class LiveMeasure(RegionModel):
+    """What is measured, and the choices a researcher can make about its test (RegionComparisonRequestV3)."""
+    selection: ComparisonSelection
+    method: Literal["automatic", "separate-variance", "rank"] = "automatic"
+    p_from: Literal[2, 3] = 3
 
 
 class LiveComparisonRequest(RegionModel):
+    experiment: ExperimentLayout
     images: Annotated[list[LiveImage], Field(min_length=1, max_length=5000)]
     # The measure of the figure, and those of the small figures beside it.
-    comparisons: Annotated[list[RegionComparisonRequestV3], Field(min_length=1, max_length=16)]
+    measures: Annotated[list[LiveMeasure], Field(min_length=1, max_length=16)]
+    # The differences a − b that the researcher chose as [a, b]; absent: every group against the control.
+    contrasts: Annotated[list[Annotated[list[ComparedGroup], Field(min_length=2, max_length=2)]], Field(max_length=100)] | None = None
 
     @model_validator(mode="after")
     def one_result_per_image(self):
@@ -61,6 +75,11 @@ class LivePoints(RegionModel):
     value: list[float]
 
 
+class LiveGroup(ComparedGroup):
+    """A group of the figure with the name it has there."""
+    condition: str
+
+
 class LiveUnit(RegionModel):
     condition: str
     unit: str
@@ -70,27 +89,83 @@ class LiveUnit(RegionModel):
     images: int
 
 
+class LiveCount(RegionModel):
+    """What stands in one group of the figure."""
+    condition: str
+    observations: int
+    selected_fields: int
+    experimental_units: int
+    cut_observations: int
+
+
+class LiveMean(RegionModel):
+    """The mean over the units of a group, with its 95% confidence interval where there is one."""
+    condition: str
+    mean: float
+    ci_low: float | None
+    ci_high: float | None
+
+
+class LiveDifference(RegionModel):
+    """The difference a − b with its test."""
+    group_a: str
+    group_b: str
+    mean_a: float
+    mean_b: float
+    n_a: int
+    n_b: int
+    # Tests of ranks have no interval.
+    estimate: float | None
+    ci_low: float | None
+    ci_high: float | None
+    percent_change: float | None
+    p_value: float
+    p_holm: float
+
+
+class LiveOmnibus(RegionModel):
+    method: str
+    p_value: float
+
+
+class LiveLeftOut(RegionModel):
+    """A group that is drawn and not tested, and how many experiments or animals it lacks."""
+    condition: str
+    units: int
+    needed: int
+
+
 class LiveComparison(RegionModel):
-    # As the calculation filled it in: the design it found and the test it used.
+    # As the calculation filled it in: the design it found and the test it used. Sent to the statistics job, it keeps this figure.
     spec: RegionComparisonRequestV3
-    unit_name: str
+    # a.u., px² or µm², or what a count or a proportion is of.
+    measured_in: str
     images: list[str]
     units: list[LiveUnit]
     points: LivePoints
-    counts: list[dict[str, Any]]
-    comparisons: list[dict[str, Any]]
-    omnibus: dict[str, Any] | None
-    left_out: list[dict[str, Any]]
-    selection: dict[str, Any]
+    means: list[LiveMean]
+    counts: list[LiveCount]
+    comparisons: list[LiveDifference]
+    omnibus: LiveOmnibus | None
+    left_out: list[LiveLeftOut]
+    saturated_observations: int
+    saturated_fields: int
     p_value: PValueState
     notes: list[ComparisonNote]
 
 
 class LiveComparisonAnswer(RegionModel):
-    # One for each comparison asked for; an error code where its measure has no value in these results.
+    # In the order of the figure; empty while no image has a group.
+    groups: list[LiveGroup]
+    # One for each measure asked for; an error code where it has no value in these results.
     comparisons: list[LiveComparison | str]
     # Images whose result has no measurement (the detection failed).
     without_result: list[str]
+
+
+def _part(model: type[RegionModel], row: dict[str, Any]) -> dict[str, Any]:
+    """What the screen shows of a row of the result."""
+    return {name: row.get(name) for name in model.model_fields}
 
 
 def _answer(value: dict[str, Any]) -> LiveComparison:
@@ -99,18 +174,20 @@ def _answer(value: dict[str, Any]) -> LiveComparison:
     unit = {(row["condition"], row["experimental_unit"]): index for index, row in enumerate(value["unit_summary"])}
     rows = [row for row in value["plot_data"] if (row["condition"], row["experimental_unit"]) in unit]
     return LiveComparison.model_validate({
-        "spec": value["spec"], "unit_name": value["unit"], "images": images,
-        "units": [{"condition": row["condition"], "unit": row["experimental_unit"], "pair": row["pair"], "value": row["value"],
-                   "observations": row["observations"], "images": row["images"]} for row in value["unit_summary"]],
+        "spec": value["spec"], "measured_in": value["unit"], "images": images,
+        "units": [{**_part(LiveUnit, row), "unit": row["experimental_unit"]} for row in value["unit_summary"]],
         "points": {"unit": [unit[row["condition"], row["experimental_unit"]] for row in rows], "image": [place[row["field_id"]] for row in rows],
                    "region": [row["region_id"] for row in rows], "value": [row["value"] for row in rows]},
-        "counts": value["counts"], "comparisons": value["comparisons"], "omnibus": value["omnibus"],
-        "left_out": value["method_settings"]["left_out"], "selection": value["selection"], "p_value": value["p_value"], "notes": value["notes"]})
+        "means": [_part(LiveMean, row) for row in value["means"]], "counts": [_part(LiveCount, row) for row in value["counts"]],
+        "comparisons": [_part(LiveDifference, row) for row in value["comparisons"]],
+        "omnibus": _part(LiveOmnibus, value["omnibus"]) if value["omnibus"] else None,
+        "left_out": [_part(LiveLeftOut, row) for row in value["method_settings"]["left_out"]],
+        **{name: value["selection"].get(name, 0) for name in ("saturated_observations", "saturated_fields")},
+        "p_value": value["p_value"], "notes": value["notes"]})
 
 
-def supported(comparison: RegionComparisonRequestV3) -> bool:
+def supported(selection) -> bool:
     """The measures that the saved tables hold. The others need the outlines as well and are left to the statistics job."""
-    selection = comparison.selection
     if selection.source == "field-summary":
         return selection.positivity is None
     return selection.source == "region" and gate_of(selection) is None and not is_feature(selection.metric)
@@ -119,7 +196,7 @@ def supported(comparison: RegionComparisonRequestV3) -> bool:
 def register_live_comparison_routes(api, store, owner, workspace):
     Owner = Annotated[str, Depends(owner)]
 
-    def joined(wid: str, images: list[LiveImage]):
+    def joined(wid: str, images: list[LiveImage], places: dict[str, dict]):
         """The measured tables of the images as one source, with their place in the experiment and their current pixel size."""
         with store.read() as conn:
             wanted = {image.revision_id for image in images}
@@ -152,8 +229,7 @@ def register_live_comparison_routes(api, store, owner, workspace):
             tables[fid] = {**table, "analysis_revision_id": LIVE, "rows": [{**row, "analysis_revision_id": LIVE} for row in table["rows"]]}
             original = result["config"]["field_snapshot"][fid]
             snapshot[fid] = {**original, "image_info": current_annotations(original["image_info"], current),
-                             "metadata": {**(original.get("metadata") or {}), "condition": image.condition,
-                                          "experimental_unit": image.experimental_unit, "pair": image.pair}}
+                             "metadata": places.get(fid, {})}
             exclusions += [item for item in result["config"].get("exclusions", []) if item["field_id"] == fid]
         if not tables:
             raise HTTPException(409, "analysis_not_ready")
@@ -169,12 +245,20 @@ def register_live_comparison_routes(api, store, owner, workspace):
         from cytellect_analysis.common_statistics import SAFE_ERROR_CODES, analyze_region_comparison
 
         workspace(wid, who)
-        if not all(supported(comparison) for comparison in body.comparisons):
+        if not all(supported(measure.selection) for measure in body.measures):
             raise HTTPException(422, "live_comparison_unsupported")
         read_missing_records(store, wid)
-        report, config, missing = joined(wid, body.images)
+        places = {fid: own.model_dump(mode="json") for fid, own in field_metadata(body.experiment).items()}
+        compared = body.experiment.compared()
+        request = comparison_of(body.experiment, body.contrasts)
+        if not compared:
+            places = {image.field_id: {**places.get(image.field_id, {}), "condition": UNGROUPED} for image in body.images}
+            request = {**request, "conditions": [UNGROUPED], "contrasts": None}
+        report, config, missing = joined(wid, body.images, places)
         answers: list[LiveComparison | str] = []
-        for comparison in body.comparisons:
+        for measure in body.measures:
+            comparison = RegionComparisonRequestV3(mode="region-experimental-unit", version="3.0.0", selection=measure.selection,
+                                                   method=measure.method, p_from=measure.p_from, **request)
             try:
                 answers.append(_answer(analyze_region_comparison(report, config, comparison)))
             except ValueError as error:
@@ -182,4 +266,5 @@ def register_live_comparison_routes(api, store, owner, workspace):
                 if code not in SAFE_ERROR_CODES:
                     raise
                 answers.append(code)
-        return LiveComparisonAnswer(comparisons=answers, without_result=missing)
+        groups = [LiveGroup(**own.model_dump(), condition=body.experiment.name_of(own)) for own in compared]
+        return LiveComparisonAnswer(groups=groups, comparisons=answers, without_result=missing)

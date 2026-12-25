@@ -297,6 +297,22 @@ def test_the_context_names_fields_by_identifier_with_their_folder_relative_names
     assert body["message"]["reply"] == suggestion["answer"] and body["message"]["applicable"] is None
 
 
+def test_the_context_has_the_groups_and_experiments_of_a_design_of_any_shape(tmp_path, monkeypatch):
+    client, wid, calls, ids = designed_workspace(tmp_path, monkeypatch, [answer()])
+    names = [{"id": f"g{index}", "label": label} for index, label in enumerate(["DMSO", "Drug", "Drug + rescue"])]
+    second = {"levels": [{"id": "hela", "label": "HeLa"}, {"id": "a549", "label": "A549"}]}
+    design = {"version": "2.0.0", "groups": names, "second": second, "unit": "animal", "units": [{"id": "m1", "label": "mouse 1"}],
+              "fields": {ids[0]: {"group_id": "g2", "level_id": "a549", "unit_id": "m1"}, ids[1]: {}}}
+    saved = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS,
+                       json={"version": 1, "spec": {"channel_assignment_version": 0, "experiment": design}})
+    assert saved.status_code == 200, saved.text
+    response = send(client, wid, "図の説明を書いて")
+    assert response.status_code == 200, response.text
+    sent = calls[0]["context"]
+    assert "design" not in sent and [(field["condition"], field["experimental_unit"], field.get("run"), field.get("group")) for field in sent["fields"]] == [
+        ("A549 · Drug + rescue", "mouse 1", "mouse 1", "Drug + rescue"), (None, None, None, None)]
+
+
 def test_an_installed_clients_prompt_keeps_context_1_2_0(tmp_path, monkeypatch):
     client, wid, calls, _ = designed_workspace(tmp_path, monkeypatch, [ACTIN_DRAFT], prompt=FIGURE_PROMPT_VERSION)
     assert send(client, wid, "細胞ごとのアクチン輝度").status_code == 200

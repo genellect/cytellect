@@ -17,34 +17,53 @@ def experiment(tmp_path_factory):
     return client, app, settings, wid, rid, fids
 
 
-def asked(**more):
-    return {"mode": "region-experimental-unit", "version": "3.0.0", "selection": SELECTION, "conditions": ["A", "B"], "control": "A", "p_from": 2, **more}
+def layout(fids, groups="AABB", units="1234", **more):
+    """The experiment as the screen has it: a letter and a number for each image, or a blank where it is not known."""
+    return {"version": "2.0.0", "control_group_id": "A", "groups": [{"id": name, "label": name} for name in "AB"],
+            "units": [{"id": f"u{name}", "label": f"culture {name}"} for name in sorted(set(units) - {" "})],
+            "fields": {fid: {"group_id": group.strip() or None, "unit_id": f"u{unit}" if unit != " " else None}
+                       for fid, group, unit in zip(fids, groups, units, strict=True)}, **more}
 
 
-def images(rid, fids, groups="AABB", **more):
-    return [{"field_id": fid, "revision_id": rid, "condition": group, "experimental_unit": f"culture-{index}", **more}
-            for index, (fid, group) in enumerate(zip(fids, groups, strict=True))]
+def images(rid, fids):
+    return [{"field_id": fid, "revision_id": rid} for fid in fids]
 
 
-def live(experiment, *comparisons, places=None, status=200):
+def measure(**more):
+    return {"selection": SELECTION, "p_from": 2, **more}
+
+
+def live(experiment, *measures, design=None, results=None, status=200, **more):
     client, _, _, wid, rid, fids = experiment
     response = client.post(f"/v1/workspaces/{wid}/live-comparison", headers=HEADERS,
-                           json={"images": places or images(rid, fids), "comparisons": list(comparisons) or [asked()]})
+                           json={"experiment": design or layout(fids), "images": results or images(rid, fids),
+                                 "measures": list(measures) or [measure()], **more})
     assert response.status_code == status, response.text
     return response.json()
+
+
+def same(answer, saved):
+    """Everything the screen has is in the saved result, with the same values."""
+    for key in ("comparisons", "counts", "means"):
+        assert answer[key] == [{name: row[name] for name in shown} for shown, row in zip(answer[key], saved[key], strict=True)], key
+    for key in ("p_value", "notes"):
+        assert answer[key] == saved[key], key
+    assert (answer["omnibus"] is None) == (saved["omnibus"] is None)
 
 
 def test_the_answer_is_the_one_a_saved_comparison_has(experiment):
     client, app, settings, wid, rid, fids = experiment
     before = [app.state.store.rows(table, workspace_id=wid) for table in (jobs, revisions)]
-    answer = live(experiment)["comparisons"][0]
+    whole = live(experiment)
+    answer = whole["comparisons"][0]
+    assert whole["groups"] == [{"condition": name, "group_id": name, "level_id": None} for name in "AB"]
     assert [app.state.store.rows(table, workspace_id=wid) for table in (jobs, revisions)] == before
-    job = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS, json=asked()).json()["job_id"]
+    # The specification that comes back is the request that keeps this figure.
+    job = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS, json=answer["spec"]).json()["job_id"]
     process_one(app.state.store, settings)
     saved = client.get(f"/v1/jobs/{job}/common-statistics").json()
-    for key in ("comparisons", "counts", "omnibus", "p_value", "notes"):
-        assert answer[key] == saved[key], key
-    assert answer["spec"] == {**saved["spec"], "plot": answer["spec"]["plot"]}
+    same(answer, saved)
+    assert answer["spec"] == saved["spec"]
     assert [(row["condition"], row["value"]) for row in answer["units"]] == [(row["condition"], row["value"]) for row in saved["unit_summary"]]
     shown = answer["points"]
     assert sorted((answer["images"][image], region, value) for image, region, value in zip(shown["image"], shown["region"], shown["value"], strict=True)) \
@@ -53,27 +72,59 @@ def test_the_answer_is_the_one_a_saved_comparison_has(experiment):
 
 def test_moving_an_image_changes_the_figure_at_once(experiment):
     *_, rid, fids = experiment
-    moved = live(experiment, places=images(rid, fids, "ABBB"))["comparisons"][0]
+    moved = live(experiment, design=layout(fids, "ABBB"))["comparisons"][0]
     assert [(row["condition"], row["experimental_units"]) for row in moved["counts"]] == [("A", 1), ("B", 3)]
     assert moved["p_value"]["shown"] is False and moved["left_out"] == [{"condition": "A", "units": 1, "needed": 1}]
-    # The same experiment in both groups makes pairs, and an image without a group is not shown.
-    pairs = [{**place, "pair": f"day {index % 2}"} for index, place in enumerate(images(rid, fids))]
-    assert live(experiment, places=pairs)["comparisons"][0]["spec"]["design"]["kind"] == "paired"
-    alone = live(experiment, places=[*images(rid, fids)[:3], {"field_id": fids[3], "revision_id": rid}])["comparisons"][0]
+    # The same culture in both groups makes pairs, and an image without a group is not shown.
+    assert live(experiment, design=layout(fids, units="1212"))["comparisons"][0]["spec"]["design"]["kind"] == "paired"
+    alone = live(experiment, design=layout(fids, "AAB "))["comparisons"][0]
     assert fids[3] not in alone["images"] and len(alone["units"]) == 3
 
 
+def test_an_animal_matches_groups_only_when_it_holds_both(experiment):
+    *_, fids = experiment
+    both = live(experiment, design=layout(fids, units="1212", unit="animal"))["comparisons"][0]
+    assert both["spec"]["design"]["kind"] == "paired" and both["spec"]["unit"] == "animal"
+    # Animal 1 of one group is not animal 1 of the other: the names are alike, the animals are not.
+    alike = {**layout(fids, unit="animal"), "units": [{"id": f"u{name}", "label": label} for name, label in zip("1234", "1212", strict=True)]}
+    apart = live(experiment, design=alike)["comparisons"][0]
+    assert apart["spec"]["design"]["kind"] == "independent"
+    assert [row["unit"] for row in apart["units"]] == ["1 · A", "2 · A", "1 · B", "2 · B"]
+
+
+def test_a_further_difference_gives_every_level_its_own_groups(experiment):
+    *_, fids = experiment
+    second = {"label": "Cells", "levels": [{"id": "hela", "label": "HeLa"}, {"id": "a549", "label": "A549"}]}
+    design = layout(fids, "ABAB", "1111", second=second)
+    for index, place in enumerate(design["fields"].values()):
+        place["level_id"] = "hela" if index < 2 else "a549"
+    answer = live(experiment, design=design)
+    assert [group["condition"] for group in answer["groups"]] == ["HeLa · A", "HeLa · B", "A549 · A", "A549 · B"]
+    assert answer["comparisons"][0]["spec"]["contrasts"] == [["HeLa · B", "HeLa · A"], ["A549 · B", "A549 · A"]]
+    # The researcher asks for the difference between the cell lines instead.
+    chosen = live(experiment, design=design, contrasts=[[{"group_id": "A", "level_id": "a549"}, {"group_id": "A", "level_id": "hela"}]])
+    assert chosen["comparisons"][0]["spec"]["contrasts"] == [["A549 · A", "HeLa · A"]]
+
+
+def test_images_without_any_group_are_shown_and_not_compared(experiment):
+    *_, fids = experiment
+    answer = live(experiment, design=layout(fids, "    "))
+    shown = answer["comparisons"][0]
+    assert answer["groups"] == [] and sorted(shown["images"]) == sorted(fids) and shown["comparisons"] == []
+    assert shown["p_value"] == {"shown": False, "reason": "one_group", "from_two": False}
+
+
 def test_several_measures_in_one_answer(experiment):
-    size, count, no_scale = (live(experiment, asked(), asked(selection={**SELECTION, "metric": "area_px", "channel_id": None}),
-                                  asked(selection={**SELECTION, "metric": "area_um2", "channel_id": None}))["comparisons"])
-    assert size["unit_name"] != count["unit_name"] and {row["value"] for row in count["units"]} == {4}
+    signal, area, no_scale = (live(experiment, measure(), measure(selection={**SELECTION, "metric": "area_px", "channel_id": None}),
+                                  measure(selection={**SELECTION, "metric": "area_um2", "channel_id": None}))["comparisons"])
+    assert (signal["measured_in"], area["measured_in"]) == ("a.u.", "pixel²") and {row["value"] for row in area["units"]} == {4}
     # Without a pixel size there is no area in µm²: this measure says so and the others are answered.
     assert no_scale == "no_valid_selected_measurements"
 
 
 def test_a_corrected_pixel_size_counts_from_the_next_answer(experiment):
     _, app, _, _, _, fids = experiment
-    area = asked(selection={**SELECTION, "metric": "area_um2", "channel_id": None})
+    area = measure(selection={**SELECTION, "metric": "area_um2", "channel_id": None})
     store, saved = app.state.store, {}
     with store.transaction() as conn:
         for fid in fids:
@@ -92,16 +143,16 @@ def test_only_the_owners_results_are_read(experiment):
     client, app, settings, wid, rid, fids = experiment
     foreign = TestClient(app)
     foreign.post("/v1/invitations/redeem", headers=HEADERS, json={"token": app.state.store.invite()})
-    body = {"images": images(rid, fids), "comparisons": [asked()]}
+    body = {"experiment": layout(fids), "images": images(rid, fids), "measures": [measure()]}
     assert foreign.post(f"/v1/workspaces/{wid}/live-comparison", headers=HEADERS, json=body).status_code == 404
     other = foreign.post("/v1/workspaces", headers=HEADERS, json={"title": "Another"}).json()["id"]
     assert foreign.post(f"/v1/workspaces/{other}/live-comparison", headers=HEADERS, json=body).status_code == 404
-    live(experiment, places=[{**images(rid, fids)[0], "field_id": "nothing"}], status=404)
-    live(experiment, places=[images(rid, fids)[0]] * 2, status=422)
+    live(experiment, results=[{**images(rid, fids)[0], "field_id": "nothing"}], status=404)
+    live(experiment, results=[images(rid, fids)[0]] * 2, status=422)
 
 
 def test_a_measure_that_needs_the_outlines_is_left_to_the_statistics_job(experiment):
-    assert live(experiment, asked(selection={**SELECTION, "region_set_id": "nuclei", "metric": "circularity", "channel_id": None}),
+    assert live(experiment, measure(selection={**SELECTION, "region_set_id": "nuclei", "metric": "circularity", "channel_id": None}),
                 status=422)["detail"] == "live_comparison_unsupported"
 
 
@@ -111,6 +162,6 @@ def test_an_image_whose_detection_failed_is_named(experiment):
     unfinished = {**store.one(revisions, id=rid), "id": "unfinished", "state": "failed", "result_dir": None}
     with store.transaction() as conn:
         conn.execute(revisions.insert().values(**unfinished))
-    places = images(rid, fids)
-    answer = live(experiment, places=[*places[:3], {**places[3], "revision_id": "unfinished"}])
+    results = images(rid, fids)
+    answer = live(experiment, results=[*results[:3], {**results[3], "revision_id": "unfinished"}])
     assert answer["without_result"] == [fids[3]] and len(answer["comparisons"][0]["units"]) == 3
