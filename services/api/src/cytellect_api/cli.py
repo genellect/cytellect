@@ -11,7 +11,7 @@ def main():
     try:
         return run()
     except ValueError as error:
-        # The name of a setting that the Web service needs (config.check_cloud_settings), and never its value.
+        # The name of a setting that the Web service needs (config.require_settings), and never its value.
         if not str(error).startswith("cloud_setting_"):
             raise
         print(error, file=sys.stderr)

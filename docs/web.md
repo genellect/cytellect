@@ -215,7 +215,8 @@ optimization, analytics, service worker, persistent Query cache, or localStorage
 Blob URLs are revoked when preview/result components change or unmount. Logout clears
 in-memory queries. All API fetches use `credentials: include` and `cache: no-store`;
 mutation requests add `X-Cytellect-Request: 1`. The server validates Origin.
-Save outputs before the 24-hour activity-based retention expires.
+Save outputs before the workspace expires, where it does: 24 hours after the last explicit action, unless
+[manual retention](security.md#explicit-manual-workspace-retention) is chosen. That section also covers the web service.
 
 ## Browser verification
 
