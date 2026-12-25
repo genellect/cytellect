@@ -994,10 +994,11 @@ E. データを、バックアップからも消すように求められた
    }
    storage r2 pc 0; storage tigris pc 0                                                                       # オーナーの許可が要る
    storage r2 container <秒数>; storage tigris container <秒数>                                                # オーナーの許可が要る
-   job cytellect-api storage --provider r2; job cytellect-measure storage --provider tigris                   # オーナーの許可が要る
+   beside=$(jq -r .version "$RESULTS/all/storage.jsonl" | sort -u); echo "$beside"                              # 上の 4 回のコミット。1 つだけ出る
+   job cytellect-api storage --provider r2 --beside "$beside"; job cytellect-measure storage --provider tigris --beside "$beside"   # オーナーの許可が要る
    ```
 
-   1 行目で `tigris lacks …` と出たら、R2 に決まる。残りの 2 行は動かさない。
+   1 行目で `tigris lacks …` と出たら、R2 に決まる。残りの 3 行（台からの `storage` と、2 つの `job`）は動かさない。
 
 6. 決める。通信はしない。GPU の単価は、台 1 つ（GPU 1 つ、2 コア、8 GiB）の 1 秒の合計。測った日の公式の価格表で計算して渡す（値は別紙。表には出ない）。表を PR に書き、決まった値を、検証環境の変数（`CPU_CONTAINERS`、`GPU_CONTAINERS`、`DISPATCH_MODE`）と、表が名前を挙げた所に入れる。
 
@@ -1021,6 +1022,7 @@ E. データを、バックアップからも消すように求められた
 
 **注意**
 - 失敗した回も、結果として数える。その回だけをやり直さない。道具か設定の誤りで失敗した時は、直してから、新しいフォルダーで、その命令の全部の回をやり直す。コミットが変わった時は、同じ設定を決める命令を、組でやり直す：`start` と `cpu`、`dispatch` と `network --from container`、`gpu` の 3 つの種類、`storage` の 2 社の全部。`decide` はフォルダーごとに動かし、そろっている組の答えを使う。
-- `gpu` の 3 つの種類は、同じ PC と同じ Fiji で動かす。4DN の画像の核が 1 画素でも違うと、種類どうしを比べられない。違う時と、フォルダーに別のコミットの `gpu` の記録がある時は、台を始める前に止まる。
+- `gpu` の 3 つの種類は、同じ PC と同じ Fiji で動かす。4DN の画像の核が 1 画素でも違うと、種類どうしを比べられない。違う時は、台を始める前に止まる。
+- `gpu` と `storage` は、フォルダーに、別のコミットで測った同じ種類の記録がある時も、始める前に止まる。Cloud Run の中からはそのフォルダーが見えないので、`--beside` で渡したコミットと比べる。
 - `gpu` は、1 回でも失敗した種類を、使わない種類とする。空きがなかったような、会社の側の一時的な失敗でやり直す時も、許可を得て、新しいフォルダーで 3 つの種類の全部をやり直す。
 - `storage` は、会社と場所の組み合わせごとに 3.5 GB を送り、終わりに消す。Cloud Run からは、外へ送る量にも料金がかかる。Tigris では、消した分の 14 日の保存料もかかる。額を示す時に、これらも入れる。
