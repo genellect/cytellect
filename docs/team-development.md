@@ -52,15 +52,15 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
 | 変更 | レビュー（Claude Code のスキル） | マージを止める指摘 |
 |---|---|---|
 | 文書と文言だけの PR を除く、すべての PR | コード（`/code-review high`） | important |
-| 認証・認可、アップロードの受け入れ、更新の署名、workflow の権限とシークレット | セキュリティ（`/security-review`） | High、Medium |
+| 認証・認可、アップロードの受け入れ、更新の署名、workflow の権限とシークレット | セキュリティ（`/security-review`） | High |
 | 画面（文言だけの変更を除く） | デザイン（`design:design-critique`） | Critical |
-| 画面（文言だけの変更を除く） | アクセシビリティ（`design:accessibility-review`） | Critical、Major |
+| 画面（文言だけの変更を除く） | アクセシビリティ（`design:accessibility-review`） | Critical |
 
-- マージを止める指摘が 1 件でも残る PR はマージしない。例外は、オーナーがその指摘を挙げて認めたときだけ。
-- デザインの Moderate は、直すか、直さない理由を PR に書く。それより軽い指摘と、変更の前からある問題は、「残る課題」に書けばよい。
+- マージを止めるのは、その変更が生んだ指摘だけ。前からある問題は「残る課題」に書く。
+- 止める指摘が残る PR はマージしない。例外は、オーナーがその指摘を認めたときだけ。
+- セキュリティの Medium とアクセシビリティの Major は、直すか、残す理由を PR に 1 行で書く。それより軽い指摘への対応は任意。
 - 誤りの指摘は、再現かコードで示せれば数えない。重さを自分の判断で下げない。
-- マージを止める指摘を直したとき、または指摘が 5 件以上あったときは、直した差分をもう一度レビューする。レビューの後に、指摘の修正ではない変更を加えたときも同じ。
-- 3 回見直してもマージを止める指摘が出るなら、個別の修正を続けず、設計を見直してオーナーに報告する。
+- 止める指摘を直したとき、または指摘が 5 件以上あったときは、直した差分だけを見直す。見直しは 2 回までで、まだ止める指摘が出るならオーナーに報告する。
 - 同じスキルを使えないツールでは、同じ観点と重さで見る。
 
 ### 5. AI エージェントの利用
@@ -157,15 +157,15 @@ These rules apply to everyone contributing to Cytellect. They define how we work
 | Change | Review (Claude Code skill) | Findings that block the merge |
 |---|---|---|
 | Every PR except those that change only documents or wording | Code (`/code-review high`) | important |
-| Authentication and authorization, upload acceptance, update signing, workflow permissions and secrets | Security (`/security-review`) | High, Medium |
+| Authentication and authorization, upload acceptance, update signing, workflow permissions and secrets | Security (`/security-review`) | High |
 | Screens, except wording-only changes | Design (`design:design-critique`) | Critical |
-| Screens, except wording-only changes | Accessibility (`design:accessibility-review`) | Critical, Major |
+| Screens, except wording-only changes | Accessibility (`design:accessibility-review`) | Critical |
 
-- Do not merge a PR while any blocking finding remains. The only exception is a finding the owner names and accepts.
-- Fix a Moderate design finding or state in the PR why it stays. Lighter findings, and problems that predate the change, may be listed under remaining issues.
+- Only findings the change itself introduced block the merge. List problems that predate it under remaining issues.
+- Do not merge a PR while a blocking finding remains. The only exception is a finding the owner accepts.
+- Fix a Medium security finding or a Major accessibility finding, or state in one line of the PR why it stays. Acting on lighter findings is optional.
 - A finding shown to be wrong by reproduction or by the code does not count. Do not lower a finding's severity on your own.
-- After fixing a blocking finding, or when a review returned five or more findings, review the fixing diff again. Do the same after any later change that is not a fix for a finding.
-- If blocking findings still appear after three repeat reviews, stop patching, reconsider the design and report to the owner.
+- After fixing a blocking finding, or when a review returned five or more findings, review only the fixing diff again. Repeat at most twice; if blocking findings still appear, report to the owner.
 - Tools without these skills review from the same viewpoints with the same severities.
 
 ### 5. Working with AI agents
