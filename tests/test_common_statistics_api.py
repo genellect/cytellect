@@ -32,9 +32,9 @@ def common_request(association=False):
 
 
 def units_request():
-    """Region comparison 3.0.0: what is compared, and nothing about how."""
+    """Region comparison 3.0.0: what is compared, and nothing about how, not even whether a background is subtracted."""
     request = comparison_request()
-    return {"mode": request["mode"], "version": "3.0.0", "selection": request["selection"], "conditions": request["conditions"],
+    return {"mode": request["mode"], "version": "3.0.0", "selection": {**request["selection"], "metric": "mean"}, "conditions": request["conditions"],
             "control": request["conditions"][0], "p_from": 2, "plot": {"kind": "superplot", "presentation": {"version": "1.0.0"}}}
 
 
