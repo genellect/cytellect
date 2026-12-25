@@ -25,11 +25,13 @@ public class CytellectImages {
     static final long PIECE = 64L * 1024 * 1024;
     /** A picture is known to be readable when a corner of it is. */
     static final int CORNER = 256;
+    /** What the memory holds into which a plane is read, see region(). */
+    static final byte UNREAD = 0x5a;
     /** Where the answers lie that are too long for a line: the OME record of the file that was opened last, and one plane. */
     static final Path RECORD = Path.of(System.getProperty("java.io.tmpdir"), "record.xml"), PLANE = Path.of(System.getProperty("java.io.tmpdir"), "plane.raw");
 
-    /** A file that is open: its reader, itself, and the folder in which the files that it names have to lie. */
-    record Opened(IFormatReader reader, String path, String folder) { }
+    /** A file that is open: its reader, the one of its format within that one, itself, and the folder in which the files that it names have to lie. */
+    record Opened(ChannelSeparator reader, ImageReader formats, String path, String folder) { }
 
     static final Map<Integer, Opened> files = new HashMap<>();
     static Fence fence;
@@ -63,7 +65,11 @@ public class CytellectImages {
             if (request.has("open")) return open(file, request);
             if (request.has("close")) return close(file);
             fence.around(files.get(file));
-            return plane(files.get(file).reader(), request);
+            try {
+                return plane(files.get(file), request);
+            } catch (Exception problem) { // the readers say many things when a file ends in the middle of a plane
+                throw request.has("cut") ? new EOFException(problem.toString()) : problem;
+            }
         } catch (Throwable problem) { // also an error of a library: the next file has to be read all the same
             answer = new JsonObject();
             answer.addProperty("error", problem.getClass().getSimpleName() + ": " + problem.getMessage());
@@ -92,8 +98,8 @@ public class CytellectImages {
         ImageReader formats = new ImageReader(known);
         if (request.has("looped") && !request.get("looped").getAsBoolean()) withoutLoops(formats);
         // A colour table that is only for the display is left alone; one that holds the colours themselves is applied.
-        IFormatReader reader = new ChannelSeparator(new ChannelFiller(formats));
-        Opened opened = new Opened(reader, path, request.get("folder").getAsString());
+        ChannelSeparator reader = new ChannelSeparator(new ChannelFiller(formats));
+        Opened opened = new Opened(reader, formats, path, request.get("folder").getAsString());
         fence.around(opened);
         fence.refused.clear();
         boolean read = false;
@@ -109,6 +115,7 @@ public class CytellectImages {
             }
             Files.writeString(RECORD, service().getOMEXML(record), StandardCharsets.UTF_8);
             JsonObject answer = described(reader);
+            answer.addProperty("cut", endsEarly(opened));
             files.put(file, opened);
             read = true;
             return answer;
@@ -229,20 +236,22 @@ public class CytellectImages {
         return answer;
     }
 
-    static JsonObject plane(IFormatReader reader, JsonObject request) throws Exception {
+    static JsonObject plane(Opened opened, JsonObject request) throws Exception {
+        IFormatReader reader = opened.reader();
         reader.setSeries(request.get("series").getAsInt());
         reader.setResolution(0);
         int index = reader.getIndex(request.get("z").getAsInt(), request.get("c").getAsInt(), request.get("t").getAsInt());
         int width = reader.getSizeX(), height = reader.getSizeY(), tile = Math.max(1, reader.getOptimalTileHeight());
         long written = 0;
+        boolean cut = request.has("cut");
         if (!request.has("plane")) {
-            written = reader.openBytes(index, 0, 0, Math.min(width, CORNER), Math.min(height, CORNER)).length;
+            written = region(opened, index, 0, 0, Math.min(width, CORNER), Math.min(height, CORNER), cut).length;
         } else {
             long row = (long)width * FormatTools.getBytesPerPixel(reader.getPixelType());
             int rows = (int)Math.min(height, Math.max(tile, PIECE / row / tile * tile));
             try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(PLANE))) {
                 for (int top = 0; top < height; top += rows) {
-                    byte[] piece = reader.openBytes(index, 0, top, width, Math.min(rows, height - top));
+                    byte[] piece = region(opened, index, 0, top, width, Math.min(rows, height - top), cut);
                     out.write(piece);
                     written += piece.length;
                 }
@@ -251,6 +260,66 @@ public class CytellectImages {
         JsonObject answer = new JsonObject();
         answer.addProperty("bytes", written);
         return answer;
+    }
+
+    /**
+     * A part of a plane. Where a file ends early, or a file of a set is not there, many readers say nothing and leave the
+     * memory that they were given as it was. So when the part ends with what stood there before, it is read once more into
+     * a memory that holds something else: what differs then was not in the file.
+     * Other readers fill it with a value of their own, as they do for the tiles that a slide scanner left out. In a file
+     * that is known to be cut off (cut) that value is no part of the picture either, and it is changed for the second time.
+     */
+    static byte[] region(Opened opened, int index, int left, int top, int width, int height, boolean cut) throws Exception {
+        ChannelSeparator reader = opened.reader();
+        ImageReader formats = opened.formats();
+        int row = width * FormatTools.getBytesPerPixel(reader.getPixelType());
+        byte[] pixels = reader.openBytes(index, filled((long)row * height, UNREAD), left, top, width, height);
+        // Colours that lie together are taken apart in a memory of the library's own, which begins with zeros.
+        boolean together = formats.getSizeC() != reader.getSizeC() || formats.getRGBChannelCount() > 1;
+        if (cut || endsWith(together ? 0 : UNREAD, pixels, row)) {
+            int source = reader.getOriginalIndex(index);
+            long size = (long)width * height * FormatTools.getBytesPerPixel(formats.getPixelType()) * formats.getRGBChannelCount();
+            byte[] first = formats.openBytes(source, filled(size, UNREAD), left, top, width, height);
+            if (cut) formats.setFillColor((byte)0xff);
+            byte[] second = formats.openBytes(source, filled(size, (byte)~UNREAD), left, top, width, height);
+            formats.setFillColor((byte)0);
+            if (!Arrays.equals(first, second)) throw new EOFException("The file does not have all of this plane.");
+        }
+        return pixels;
+    }
+
+    static byte[] filled(long size, byte value) {
+        byte[] memory = new byte[Math.toIntExact(size)];
+        Arrays.fill(memory, value);
+        return memory;
+    }
+
+    /** Whether the first or the last row ends with this value, or any row with several of them. */
+    static boolean endsWith(byte value, byte[] pixels, int row) {
+        if (pixels[row - 1] == value || pixels[pixels.length - 1] == value) return true;
+        for (int end = row; end <= pixels.length - row; end += row) {
+            int at = end - Math.min(row, 16);
+            while (at < end && pixels[at] == value) at++;
+            if (at == end) return true;
+        }
+        return false;
+    }
+
+    /** Whether the last plane lacks its end, as after a copy that stopped. */
+    static boolean endsEarly(Opened opened) {
+        IFormatReader reader = opened.reader();
+        for (int series = reader.getSeriesCount() - 1; series >= 0; series--) {
+            reader.setSeries(series);
+            if (reader.isThumbnailSeries()) continue;
+            int width = Math.min(reader.getSizeX(), CORNER), height = Math.min(reader.getSizeY(), CORNER);
+            try {
+                region(opened, reader.getImageCount() - 1, reader.getSizeX() - width, reader.getSizeY() - height, width, height, false);
+                return false;
+            } catch (Exception problem) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
