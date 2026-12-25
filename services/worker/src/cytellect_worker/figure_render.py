@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from cytellect_analysis.common_statistics_contracts import COMMON_COMPARISONS
 from cytellect_analysis.common_statistics_figures import (
     FIGURE_VERSION,
     PUBLICATION_VERSIONS,
@@ -45,7 +46,7 @@ def run_figure_render(store, job, output):
         raise ValueError("figure_source_mismatch")
     result = deepcopy(read_json(store.safe_path(source["result_dir"], "result.json")))
     recorded = {"figure": result.get("figure", {})}
-    common = result.get("analysis_kind") == "region-association" or result.get("region_comparison_version") == "2.0.0"
+    common = result.get("analysis_kind") == "region-association" or result.get("region_comparison_version") in COMMON_COMPARISONS
     version = drawn_version(store, job, source, result) if common else FIGURE_VERSION
     result.pop("figure", None)
     result.pop("source_job_id", None)
@@ -188,7 +189,7 @@ result = json.loads((root / 'figure-result.json').read_text(encoding='utf-8'))
 template = result.get('figure', {}).get('methods_template')
 version = result.get('figure', {}).get('common_statistics_figure_version')
 result.pop('figure', None)
-if result.get('analysis_kind') == 'region-association' or result.get('region_comparison_version') == '2.0.0':
+if result.get('analysis_kind') == 'region-association' or result.get('region_comparison_version') in ('2.0.0', '3.0.0'):
     renderer = render_common_statistics
 elif result.get('analysis_kind') == 'region-comparison':
     renderer = render_region_comparison

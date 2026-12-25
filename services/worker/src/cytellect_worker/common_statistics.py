@@ -7,6 +7,7 @@ from cytellect_analysis.common_statistics_contracts import (
     CommonStatisticsResult,
     RegionAssociationRequest,
     RegionComparisonRequestV2,
+    RegionComparisonRequestV3,
 )
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_api.db import revisions
@@ -64,8 +65,8 @@ def run_common_statistics(store, job, output):
             or accepted["reviewed_at"] != config["review_record"].get("confirmed_at")
             or accepted["source_fingerprint"] != source_fingerprint(report, config)):
         raise ValueError("region_comparison_source_review_mismatch")
-    request: RegionComparisonRequestV2 | RegionAssociationRequest = TypeAdapter(CommonStatisticsRequest).validate_python(payload)
-    if isinstance(request, RegionComparisonRequestV2) and (
+    request: RegionComparisonRequestV2 | RegionComparisonRequestV3 | RegionAssociationRequest = TypeAdapter(CommonStatisticsRequest).validate_python(payload)
+    if not isinstance(request, RegionAssociationRequest) and (
             request.selection.source == "compartment-summary" or gate_of(request.selection) is not None):
         from .compartment_sources import load_compartment_summaries, load_nucleolar_shapes
         from .gfp_sources import load_gate_nuclear_source

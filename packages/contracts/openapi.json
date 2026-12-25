@@ -2966,16 +2966,12 @@
                     "$ref": "#/components/schemas/RegionComparisonRequestV2"
                   },
                   {
+                    "$ref": "#/components/schemas/RegionComparisonRequestV3"
+                  },
+                  {
                     "$ref": "#/components/schemas/RegionAssociationRequest"
                   }
                 ],
-                "discriminator": {
-                  "propertyName": "mode",
-                  "mapping": {
-                    "region-experimental-unit": "#/components/schemas/RegionComparisonRequestV2",
-                    "region-association": "#/components/schemas/RegionAssociationRequest"
-                  }
-                },
                 "title": "Body"
               }
             }
@@ -3029,16 +3025,12 @@
                       "$ref": "#/components/schemas/CommonComparisonView"
                     },
                     {
+                      "$ref": "#/components/schemas/ExperimentComparisonView"
+                    },
+                    {
                       "$ref": "#/components/schemas/AssociationView"
                     }
                   ],
-                  "discriminator": {
-                    "propertyName": "analysis_kind",
-                    "mapping": {
-                      "region-comparison": "#/components/schemas/CommonComparisonView",
-                      "region-association": "#/components/schemas/AssociationView"
-                    }
-                  },
                   "title": "Response Result V1 Jobs  Jid  Common Statistics Get"
                 }
               }
@@ -7624,6 +7616,60 @@
         ],
         "title": "CommonComparisonView"
       },
+      "ComparedDesign": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "paired"
+            ],
+            "title": "Kind"
+          },
+          "units": {
+            "type": "string",
+            "enum": [
+              "run",
+              "animal"
+            ],
+            "title": "Units"
+          },
+          "unit_definition": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Unit Definition"
+          },
+          "pairing_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairing Basis"
+          },
+          "runs": {
+            "type": "string",
+            "const": "separate",
+            "title": "Runs",
+            "default": "separate"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "units",
+          "unit_definition"
+        ],
+        "title": "ComparedDesign",
+        "description": "How the units of a request 3.0.0 stand to each other, as the calculation found it in the saved experiment."
+      },
       "ComparisonDesign": {
         "properties": {
           "kind": {
@@ -7840,6 +7886,67 @@
           "contrasts"
         ],
         "title": "ComparisonFamily"
+      },
+      "ComparisonNote": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "one_unit",
+              "units_needed",
+              "settings_differ",
+              "settings_differ_in_units",
+              "pixel_sizes_differ",
+              "without_pixel_size",
+              "groups_not_tested",
+              "no_variation"
+            ],
+            "title": "Code"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conditions"
+          },
+          "units": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Units"
+          },
+          "needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needed"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "ComparisonNote",
+        "description": "One line beside the figure. The screen writes the words; the facts are here."
       },
       "CompartmentMissingConfirmation": {
         "properties": {
@@ -9358,6 +9465,294 @@
           "reason"
         ],
         "title": "Exclusion"
+      },
+      "ExperimentComparisonView": {
+        "properties": {
+          "analysis_kind": {
+            "type": "string",
+            "const": "region-comparison",
+            "title": "Analysis Kind",
+            "default": "region-comparison"
+          },
+          "source_kind": {
+            "type": "string",
+            "const": "region-2d",
+            "title": "Source Kind",
+            "default": "region-2d"
+          },
+          "region_comparison_version": {
+            "type": "string",
+            "const": "3.0.0",
+            "title": "Region Comparison Version",
+            "default": "3.0.0"
+          },
+          "inference_version": {
+            "type": "string",
+            "title": "Inference Version"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          },
+          "source_fingerprint": {
+            "type": "string",
+            "title": "Source Fingerprint"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/RegionComparisonRequestV3"
+          },
+          "metric": {
+            "type": "string",
+            "title": "Metric"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "region": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Region"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          },
+          "source_fields": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Source Fields"
+          },
+          "source_field_ledger": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Source Field Ledger"
+          },
+          "observation_ledger": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Observation Ledger"
+          },
+          "plot_data": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Plot Data"
+          },
+          "field_summary": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Field Summary"
+          },
+          "sample_summary": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Sample Summary"
+          },
+          "unit_summary": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Unit Summary"
+          },
+          "unit_ledger": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Unit Ledger"
+          },
+          "pair_ledger": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Pair Ledger"
+          },
+          "counts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Counts"
+          },
+          "selection": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Selection"
+          },
+          "missingness": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Missingness"
+          },
+          "excluded_failed_fields": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Excluded Failed Fields"
+          },
+          "acquisition": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Acquisition"
+          },
+          "comparisons": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Comparisons"
+          },
+          "means": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Means"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "omnibus": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Omnibus"
+          },
+          "method_settings": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Method Settings"
+          },
+          "estimates": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonEstimates"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "compartment_missing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompartmentMissingSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stratum": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StratumRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p_value": {
+            "$ref": "#/components/schemas/PValueState"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonNote"
+            },
+            "type": "array",
+            "title": "Notes"
+          },
+          "figure": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Figure"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "inference_version",
+          "revision_id",
+          "source_fingerprint",
+          "spec",
+          "metric",
+          "unit",
+          "region",
+          "channel",
+          "source_fields",
+          "source_field_ledger",
+          "observation_ledger",
+          "plot_data",
+          "field_summary",
+          "sample_summary",
+          "unit_summary",
+          "unit_ledger",
+          "pair_ledger",
+          "counts",
+          "selection",
+          "missingness",
+          "excluded_failed_fields",
+          "acquisition",
+          "comparisons",
+          "means",
+          "warnings",
+          "omnibus",
+          "method_settings",
+          "p_value",
+          "notes",
+          "figure"
+        ],
+        "title": "ExperimentComparisonView"
       },
       "ExperimentDesign": {
         "properties": {
@@ -12829,6 +13224,45 @@
         "title": "ObservedChannelSpec",
         "description": "Recorded import evidence is not a human acquisition confirmation."
       },
+      "PValueState": {
+        "properties": {
+          "shown": {
+            "type": "boolean",
+            "title": "Shown"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "one_group",
+                  "one_unit",
+                  "units_needed",
+                  "no_variation",
+                  "settings_differ",
+                  "pixel_sizes_differ"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "from_two": {
+            "type": "boolean",
+            "title": "From Two",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "shown"
+        ],
+        "title": "PValueState",
+        "description": "Whether the comparison has a p value, and if not why."
+      },
       "PagedDescriptiveRequest": {
         "additionalProperties": false,
         "properties": {
@@ -15680,6 +16114,200 @@
           "test"
         ],
         "title": "RegionComparisonRequestV2"
+      },
+      "RegionComparisonRequestV3": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "region-experimental-unit",
+            "title": "Mode"
+          },
+          "version": {
+            "type": "string",
+            "const": "3.0.0",
+            "title": "Version"
+          },
+          "selection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RegionSelection"
+              },
+              {
+                "$ref": "#/components/schemas/CompartmentSummarySelection"
+              },
+              {
+                "$ref": "#/components/schemas/CompartmentSummarySelectionV11"
+              },
+              {
+                "$ref": "#/components/schemas/FieldSummarySelection"
+              }
+            ],
+            "title": "Selection"
+          },
+          "conditions": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Conditions"
+          },
+          "control": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Control"
+          },
+          "contrasts": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "minLength": 1
+                  },
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contrasts"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "run",
+              "animal"
+            ],
+            "title": "Unit",
+            "default": "run"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "automatic",
+              "separate-variance",
+              "rank"
+            ],
+            "title": "Method",
+            "default": "automatic"
+          },
+          "p_from": {
+            "type": "integer",
+            "enum": [
+              2,
+              3
+            ],
+            "title": "P From",
+            "default": 3
+          },
+          "plot": {
+            "$ref": "#/components/schemas/CommonComparisonPlot"
+          },
+          "design": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparedDesign"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comparison_family": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonFamily"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "test": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "welch-t",
+                  "paired-t",
+                  "anova-t",
+                  "block-anova-t",
+                  "mann-whitney-u",
+                  "wilcoxon",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test"
+          },
+          "omnibus": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "anova",
+                  "block-anova",
+                  "welch-anova",
+                  "kruskal-wallis",
+                  "friedman"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Omnibus"
+          },
+          "aggregation": {
+            "type": "string",
+            "const": "unit-mean-of-observations-v1",
+            "title": "Aggregation",
+            "default": "unit-mean-of-observations-v1"
+          },
+          "estimates": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "comparison-estimates/1.0.0"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimates"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "version",
+          "selection",
+          "conditions"
+        ],
+        "title": "RegionComparisonRequestV3",
+        "description": "What is compared; how follows from the experiment (docs/drafts/researcher-flow/plan.md \u00a74.2).\n\nNothing is attested and no test is chosen: the groups and the independent experiments or animals come from the saved\nexperiment, and the test from their shape (experiment_comparison.py). The fields after ``plot`` are filled in by the\ncalculation and are what the result records; a request that holds them is calculated anew."
       },
       "RegionComparisonView": {
         "properties": {

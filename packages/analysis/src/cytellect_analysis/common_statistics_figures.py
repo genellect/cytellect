@@ -19,6 +19,8 @@ from matplotlib.ticker import MaxNLocator
 from .common_statistics_contracts import CommonStatisticsResult
 from .compartment_observations import DEFINITIONS as COMPARTMENT_DEFINITIONS
 from .compartment_review import compartment_missing_lines, compartment_missing_tables
+from .experiment_comparison_text import methods as experiment_comparison_methods
+from .experiment_comparison_text import over_units
 from .experiment_strata import stratum_methods_lines
 from .exports_csv import write_csv
 from .figure_sources import attach_svg_sources, bind_points
@@ -168,12 +170,13 @@ def pixel_area_words(source):
 def common_statistics_methods(result):
     spec = result["spec"]
     association = result["analysis_kind"] == "region-association"
+    pooled = over_units(result)
     # A descriptive comparison (test "none") never calls its units independent.
     descriptive = not runs_independent(result)
     # What a request of 2.1.0 or 1.2.0 says about the runs; the earlier ones had only the confirmation.
     chosen = (spec.get("design") or {}).get("runs")
     unit_noun = "recorded experimental unit" if descriptive else "independent experimental unit"
-    lines = ["# Cytellect common-statistics Methods", "", "Review this saved-settings draft before publication.",
+    lines = [] if pooled else ["# Cytellect common-statistics Methods", "", "Review this saved-settings draft before publication.",
              "Methods template: cytellect-common-statistics-methods 1.0.0.",
              f"Source revision: {result['revision_id']}; fingerprint: {result['source_fingerprint']}.",
              f"Inference core: {result['inference_version']}; request protocol: {spec['version']}.",
@@ -219,6 +222,8 @@ def common_statistics_methods(result):
                      f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
         lines.extend(compartment_missing_lines(source))
         lines.append(acquisition_line(axis, source["acquisition"]))
+    if pooled:
+        return experiment_comparison_methods(result, [*stratum_methods_lines(result.get("stratum")), *lines])
     if association:
         if recorded_gate_lines(result["x_source"].get("selection")):
             lines.append("Both axes used the same explicit GFP selection and identical retained region identities before independent-unit aggregation.")

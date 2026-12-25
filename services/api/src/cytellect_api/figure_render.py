@@ -1,7 +1,11 @@
 """Re-render an immutable result without recalculating observations or tests."""
 from typing import Annotated, Any
 
-from cytellect_analysis.common_statistics_contracts import AssociationPlot, CommonComparisonPlot
+from cytellect_analysis.common_statistics_contracts import (
+    COMMON_COMPARISONS,
+    AssociationPlot,
+    CommonComparisonPlot,
+)
 from cytellect_analysis.contracts import PlotSpec, StrictModel
 from cytellect_analysis.descriptive_contracts import DescriptivePlot
 from cytellect_analysis.figures import figure_settings
@@ -28,7 +32,7 @@ def validated_plot(result, proposed):
     model: type[AssociationPlot] | type[CommonComparisonPlot] | type[PlotSpec] | type[DescriptivePlot]
     if kind == "region-association":
         model = AssociationPlot
-    elif result.get("region_comparison_version") == "2.0.0":
+    elif result.get("region_comparison_version") in COMMON_COMPARISONS:
         model = CommonComparisonPlot
     elif kind == "region-comparison":
         model = PlotSpec

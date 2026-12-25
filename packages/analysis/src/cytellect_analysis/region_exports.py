@@ -337,9 +337,11 @@ def uses_compartment_summary(spec):
 
 
 def _uses_common_statistics(result):
+    from .common_statistics_contracts import COMMON_COMPARISONS
+
     return (result.get("analysis_kind") == "region-association"
             or (result.get("analysis_kind") == "region-comparison"
-                and result.get("region_comparison_version") == "2.0.0"))
+                and result.get("region_comparison_version") in COMMON_COMPARISONS))
 
 
 def _statistics_methods_template(result):

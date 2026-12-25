@@ -584,6 +584,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Compartment-summary selection | 1.1.0 | Comparisons and per-field descriptions (`compartment_observations.py`; eccentricity from the adopted masks, `nucleolar_shape.py`) | 1.0.0 requests (with or without `version`) and results unchanged |
 | Nucleus table | `nucleus-table/1.1.0` | Read-only `GET /v1/revisions/{rid}/nucleus-table` and its CSV/JSON ZIP, shown beside the nuclei on screen (candidates or adopted) | 1.1.0 also gives the values of nucleoli not adopted yet, named as candidates; the values of adopted nucleoli, saved measurements, masks and results are unchanged |
 | Common-statistics comparison; association | 2.1.0; 1.2.0 | `acquisition_review.basis: "file-records"`, `design.runs`; no confirmations ([Acquisition records](#acquisition-records-100)) | 2.0.0, 1.0.0 and 1.1.0 requests and results unchanged and still accepted |
+| Common-statistics comparison | 3.0.0 | One value for each experiment or animal, the test from their shape ([Group comparison 3.0.0](#group-comparison-300-2026-12-25)); accepted by the endpoint, not yet used by the workspace | 1.0.0 and 2.x requests and results unchanged and still accepted |
 | Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots |
 | Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
@@ -1055,6 +1056,63 @@ declared test's; estimates never select or replace a test.
 The saved estimates are exported with the common-statistics figure as
 `estimates.csv` (difference and ratio with basis or reason), `estimates-groups.csv`
 and `estimates-runs.csv`, and stated in its Methods.
+
+### Group comparison 3.0.0 (2026-12-25)
+
+Request and result 3.0.0 of the common-statistics comparison (owner decision 2026-12-25,
+[design](drafts/researcher-flow/plan.md) §4.2). The request says what is compared; nothing is attested and no test is
+chosen. Results of 1.0.0 and 2.x keep their definitions and values. Code: `experiment_comparison.py` (arithmetic),
+`experiment_comparison_result.py` (from saved measurements), `experiment_comparison_text.py` (words).
+
+**The unit** is the independent experiment or the animal of the saved experiment (`condition`, `experimental_unit`; `pair`
+names an experiment or animal that holds several groups). The same name in two groups without `pair` is two units. Images
+that nothing divides are one experiment.
+
+**The value of a unit** is that of all its cells together: the mean of all cells for a size, a shape or a brightness; all
+positive nuclei divided by all nuclei that could be judged; all nuclei divided by the whole area imaged, or by the number
+of images. Versions 2.x took the median of each field, then the mean of the fields. A cell cut by the edge of the image is
+left out of sizes, shapes, integrated brightness, and nucleolar number and area (its other values are used); the number is
+kept in `counts[].cut_observations`. Saturated cells stay and are counted (`selection.saturated_observations`).
+
+**The test** follows from the number of groups and from whether the units hold all of them, never from the values:
+
+| Groups | Units hold | Test | Differences |
+|---|---|---|---|
+| 2 | one group | Welch t | Welch t interval |
+| 2 | both groups | paired t | mean of the differences within the units |
+| 3 or more | one group | one-way analysis of variance | t tests with its residual |
+| 3 or more | all groups | analysis of variance with the units as blocks (randomised block design) | t tests with its residual |
+
+- With a control every group is compared with it; without one, two groups with each other, and more only together (the test
+  over all groups). Other pairs can be asked for. P values of several pairs are Holm-adjusted; intervals are those of each
+  difference alone.
+- Units count as holding all groups when at least as many as a P value needs hold every tested group. A unit that lacks a
+  group then still counts for the others (least squares for value = group + unit). With fewer, the units are taken as
+  independent.
+- A P value needs three units in a group, or two when the researcher asks for it (`p_from: 2`). A group with fewer is not
+  tested and is named; the others are. When nothing can be tested the figure is drawn and `p_value.reason` says why.
+- The researcher can ask for a spread of its own for every group (`separate-variance`: Welch tests; paired tests for shared
+  units) or for ranks (Mann–Whitney and Kruskal–Wallis; Wilcoxon and Friedman).
+
+**Settings of the microscope.** What the files record is compared within each unit that holds the groups, else between the
+groups. A setting that differs only from unit to unit changes nothing. Units whose groups were taken differently are named
+(`settings_differ_in_units`) and stay. When no unit had its groups taken alike, or groups of independent units share no
+setting, a difference in brightness has no P value; numbers and sizes are compared as always. Correction for background and
+exposure is not part of this version.
+
+**Why the spread is common to all groups.** With three experiments, a spread estimated for each pair alone finds few of the
+differences that are there. `scripts/simulate_group_tests.py` (20,000 studies for each line; a difference is found when its
+Holm-adjusted P value is below 0.05):
+
+| Four groups, n = 3 | Finds a difference of 3 SD | Finds one that is not there | The same, one treated group spread 3 times as wide |
+|---|---|---|---|
+| Independent units, common spread (default) | 73% | 4.0% | 7.6% |
+| Independent units, Welch t for each pair | 35% | 2.5% | 3.2% |
+| Units hold all groups, blocks (default) | 66% | 3.8% | 6.8% |
+| Units hold all groups, paired t for each pair | 21% | 4.7% | 4.6% |
+
+The common spread has a price: when one group is spread much wider than the others, a difference that is not there is found
+in 6 to 9 of 100 studies instead of 5. `separate-variance` avoids this.
 
 ### Unresolved-nucleoli policy 1.0.0 (2026-10-26)
 

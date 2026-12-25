@@ -28,25 +28,36 @@ def common_request(association=False):
     }.items() if key not in {"selection", "comparison_family"}}
 
 
-@pytest.mark.parametrize("association", [False, True])
-def test_common_statistics_pixel_job_download_and_replay(tmp_path, association):
+def units_request():
+    """Region comparison 3.0.0: what is compared, and nothing about how."""
+    request = comparison_request()
+    return {"mode": request["mode"], "version": "3.0.0", "selection": request["selection"], "conditions": request["conditions"],
+            "control": request["conditions"][0], "p_from": 2, "plot": {"kind": "superplot", "presentation": {"version": "1.0.0"}}}
+
+
+@pytest.mark.parametrize("version", ["2.0.0", "3.0.0", "association"])
+def test_common_statistics_pixel_job_download_and_replay(tmp_path, version):
+    association = version == "association"
     client, app, settings = authenticated(tmp_path)
     wid, rid, _ = reviewed_units(client, app, settings)
     response = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS,
-                           json=common_request(association))
+                           json=units_request() if version == "3.0.0" else common_request(association))
     assert response.status_code == 202, response.text
     jid = response.json()["job_id"]
     process_one(app.state.store, settings)
     job_response = client.get(f"/v1/jobs/{jid}")
     assert job_response.status_code == 200, job_response.text
     job = job_response.json()
-    assert job["analysis_version"] == ("1.0.0" if association else "2.0.0")
+    assert job["analysis_version"] == ("1.0.0" if association else version)
     assert job["state"] == "succeeded", job
     response = client.get(f"/v1/jobs/{jid}/common-statistics")
     assert response.status_code == 200, response.text
     value = response.json()
     if association:
         assert value["associations"][0]["coefficient"] == pytest.approx(1)
+    elif version == "3.0.0":
+        assert value["region_comparison_version"] == "3.0.0" and value["p_value"]["shown"]
+        assert value["spec"]["test"] == "welch-t" and value["comparisons"][0]["n_a"] == 2
     else:
         assert value["comparisons"][0]["p_holm"] == pytest.approx(1 / 3)
     assert value["figure"]["common_statistics_methods"] == {"kind": "common-statistics", "version": "1.0.0"}

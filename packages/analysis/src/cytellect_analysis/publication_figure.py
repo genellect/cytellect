@@ -17,6 +17,7 @@ from matplotlib.lines import Line2D
 from matplotlib.text import Text
 from matplotlib.ticker import MaxNLocator
 
+from .experiment_comparison_text import over_units, words
 from .figure_annotations import Annotations, association_label, comparison_annotations
 from .figure_forms import figure_forms
 from .figure_layout import beeswarm
@@ -372,7 +373,7 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
     if multiplier:
         unit_note = f"{multiplier} {unit}".strip()
     counts = {g: sum(r["condition"] == g for r in rows) for g in order}
-    run_word = "runs" if paired else ""
+    run_word = "runs" if paired and not over_units(canonical) else ""
     # The width each group's label has: the figure less the value axis and the run legend (as the panel is laid out).
     legend_mm = 13 if by_run and (plot.get("style") or {}).get("show_legend", True) else 3
     group_width = (fig.get_figwidth() / MM - 15 - legend_mm) / max(1, len(order))
@@ -399,7 +400,7 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
         handles = [Line2D([], [], marker=run_marker(i) if i >= len(OKABE_ITO) else "o", linestyle="",
                           markerfacecolor=colours[run], markeredgecolor=INK, markeredgewidth=.4, markersize=3.8,
                           label=str(run)) for i, run in enumerate(runs)]
-        legend = ax.legend(handles=handles, title="Run", loc="upper left", bbox_to_anchor=(1.0, 1.0),
+        legend = ax.legend(handles=handles, title=words(canonical)[2] if over_units(canonical) else "Run", loc="upper left", bbox_to_anchor=(1.0, 1.0),
                            alignment="left", handlelength=.8)
         legend.get_title().set_fontsize(max(5.0, (plot.get("font_size") or 7) - .5))
     tick_height = .025 * span

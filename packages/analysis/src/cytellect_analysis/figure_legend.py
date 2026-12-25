@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
+from .experiment_comparison_text import acquisition_sentences, over_units, unit_value_words, words
+from .experiment_comparison_text import left_out as cut_by_edge
 from .figure_annotations import _grouped
 from .publication_figure import axis_title
 from .untested import runs_independent, untested_reason
@@ -63,7 +65,7 @@ def _title(canonical, order) -> str:
     unit = canonical.get("unit") or ""
     unit = "" if unit in UNITLESS else unit
     estimates = canonical.get("estimates")
-    if not estimates or len(order) != 2:
+    if not estimates or len(order) != 2 or over_units(canonical) and not canonical["p_value"]["shown"]:
         return f"{title} in {_join(list(order))}"
     control, treatment, scale = estimates["control"], estimates["treatment"], estimates["scale"]
     runs = estimates.get("runs") or []
@@ -198,17 +200,19 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     counts = {row["condition"]: row for row in canonical.get("counts") or []}
     nouns = description.get("observations", "observations")
     paired = description.get("paired")
-    unit_word = "runs" if paired else "experimental units"
+    pooled = over_units(canonical)
+    unit_word = words(canonical)[1] if pooled else "runs" if paired else "experimental units"
     lines = [_opening(title, str(canonical.get("metric", "")).endswith("_corrected"))]
     lines.extend(panels or [])
     # What the figure draws: the observations (unless a summary of dense data leaves them out), each run, and
     # the summary the chosen form adds.
     parts = []
     if description.get("points", True):
-        parts.append(f"small dots show individual {nouns}" + (", coloured by run" if description.get("by_run") else ""))
-    parts.append(f"large symbols show the value of each {unit_word[:-1]} ({_run_value(spec, counts, order, nouns)})")
+        parts.append(f"small dots show individual {nouns}" + (f", coloured by {unit_word[:-1]}" if description.get("by_run") else ""))
+    value = unit_value_words(canonical, nouns) if pooled else _run_value(spec, counts, order, nouns)
+    parts.append(f"large symbols show the value of each {unit_word[:-1]} ({value})")
     if paired:
-        parts.append("lines join the same run")
+        parts.append(f"lines join the same {unit_word[:-1]}")
     summarised = "run values" if description.get("run_level") else nouns
     shape = description.get("shape") or ("violin" if description.get("density") else None)
     if shape == "box":
@@ -235,9 +239,11 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     if groups and any(g.get("ci_low") is not None for g in groups):
         lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}.")
     lines.extend(sentence if sentence.endswith(".") else sentence + "." for sentence in drawn.annotations.legend)
+    if pooled:
+        lines.extend(acquisition_sentences(canonical))
     excluded = sum(row.get("explicitly_excluded_units", 0) for row in canonical.get("counts") or [])
     missing = len(canonical.get("missingness") or [])
-    left_out = []
+    left_out = cut_by_edge(canonical, nouns) if pooled else []
     if missing:
         noun = description.get("observation", "observation") if missing == 1 else nouns
         left_out.append(f"{missing:,} {noun} without a value for this measure")
