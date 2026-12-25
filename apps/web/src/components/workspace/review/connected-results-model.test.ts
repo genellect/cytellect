@@ -1,6 +1,6 @@
 import {descriptiveSupported} from "../../../lib/workspace/comparison-adapter";
 import {describe,it,expect} from "vitest";
-import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,regionsAtLimit,atLimitLine,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign,defaultPlot,draftComposition,figurePages,pagePng} from "./connected-results-model";
+import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,regionsAtLimit,resultAtLimit,atLimitLine,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign,defaultPlot,draftComposition,figurePages,pagePng} from "./connected-results-model";
 
 const design:ResultDesign={operation:"comparison",metric:"mean",channel:"gfp",regionSet:"nuclei",paired:false,rank:false,unit:"independent cultures",pairing:"",independence:true,acquisition:true,sampling:true,missingness:true,contrasts:[["A","B"]],xMetric:"area_px",xChannel:null};
 const fields={f1:{...emptyMetadata,condition:"A",sample:"s1",experimental_unit:"u1",acquisition_date:"day1"},f2:{...emptyMetadata,condition:"B",sample:"s2",experimental_unit:"u2",acquisition_date:"day1"}};
@@ -131,6 +131,9 @@ describe("regions at the highest brightness that an image can hold", () => {
     expect(atLimitLine([{group: "DMSO", count: 1, of: 300, unknown: 0}, {group: "ActD", count: 0, of: 280, unknown: 280}], "細胞")).toBe("明るさが上限に達した細胞：DMSO 1 個（1% 未満）、ActD 不明");
     expect(atLimitLine([{group: "DMSO", count: 0, of: 300, unknown: 0}], "核")).toBe("");expect(atLimitLine([], "核")).toBe("");
     expect(regionsAtLimit([source("a", [row(1, "hoechst", null, null)])], fields, "mean", "hoechst")[0].unknown).toBe(1);
+    // A result says it of the regions that it analysed; one without groups says it once.
+    expect(atLimitLine(resultAtLimit([{condition: "WT", regions: 40, saturated: 10, unknown: 0}, {condition: "KO", regions: 30, saturated: 0, unknown: 0}]), "核")).toBe("明るさが上限に達した核：WT 10 個（25%）、KO 0 個");
+    expect(atLimitLine(resultAtLimit([{condition: null, regions: 40, saturated: 2, unknown: 0}]), "核")).toBe("明るさが上限に達した核：2 個（5%）");expect(resultAtLimit(undefined)).toEqual([]);
   });
 });
 
