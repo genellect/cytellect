@@ -283,9 +283,13 @@ public class CytellectImages {
             int source = reader.getOriginalIndex(index);
             long size = (long)width * height * FormatTools.getBytesPerPixel(formats.getPixelType()) * formats.getRGBChannelCount();
             byte[] first = formats.openBytes(source, filled(size, UNREAD), left, top, width, height);
+            byte[] second;
             if (cut) formats.setFillColor((byte)0xff);
-            byte[] second = formats.openBytes(source, filled(size, (byte)~UNREAD), left, top, width, height);
-            formats.setFillColor((byte)0);
+            try {
+                second = formats.openBytes(source, filled(size, (byte)~UNREAD), left, top, width, height);
+            } finally {
+                formats.setFillColor((byte)0);
+            }
             if (!Arrays.equals(first, second)) throw new EOFException("The file does not have all of this plane.");
         }
         return pixels;
