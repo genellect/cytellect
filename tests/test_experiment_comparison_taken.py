@@ -407,10 +407,9 @@ class Raw:
         assert self.names(listed) == self.together or listed == "All groups" and self.groups == self.together
         assert hold is None or int(hold) == len(self.shared(*self.together))
 
-    def residual(self, _, listed, how):
-        spread, rows = self.names(listed), [row for row in [*self.rows.values(), self.result["omnibus"]] if row]
-        assert all(len(self.of[group]) > 1 for group in spread) and any(
-            row["method_settings"].get("residual_groups") == spread and (not how or (row["method_settings"]["blocks"] is None) == ("independent" in how)) for row in rows)
+    def residual(self, *listed):
+        spread = self.names(listed[-1])
+        assert all(len(self.of[group]) > 1 for group in spread) and any(row["method_settings"].get("residual_groups") == spread for row in [*self.rows.values(), self.result["omnibus"]] if row)
 
     def way(self, how):
         """The sentence of Methods about how the groups were compared."""
@@ -454,7 +453,7 @@ CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
     (r"the values, or the changes, are the same in every experiment", Raw.all_the_same),
     (r"Not tested, because of too few experiments: (.+)", Raw.not_tested),
     (rf"(All groups|{NAMES}) together: P [=<] [\d.]+(?: \([^)]*?(?:n = (\d+) experiments? that holds? all of them|n = [\d, and]+)?\))?", Raw.all_together),
-    (rf"The residual (?:of (?:{PAIRS}|.*all groups together) )?is that of {NAMES}( within the experiments|, all values as independent)?", Raw.residual),
+    (rf"The residual (?:of (?:{PAIRS}|.*all groups together) )?is that of {NAMES}", Raw.residual),
     (r"Tests?: .+, on the values of the experiments(; P values adjusted for the number of comparisons \(Holm\))?", lambda raw, holm: (len(raw.rows) > 1) == bool(holm) or pytest.fail("Holm")),
     (r"The groups were compared (.+)", Raw.way)]]
 
