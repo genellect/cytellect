@@ -42,7 +42,7 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `windows-sac-audit` | Smart App Control（SAC）が止めるはずのファイルの一覧（監査だけ。[下記](#smart-app-control-の監査)） | `main` と手動実行だけ。配布の条件ではない |
 | `windows-msix` | 現行の Windows ZIP から作った MSIX を開発用の署名で入れ、公開実画像の解析・保存・削除・再導入を確認する。[MSIX の受入](windows-msix.md#受入) | 関連ファイルを変えた `main` への push と、手動実行だけ |
 | `CodeQL`（`codeql.yml`） | GitHub Actions、JavaScript・TypeScript、Python の静的解析。結果は Security タブの Code scanning に出る。週 1 回の定期実行もある | 常に |
-| `Dependency scan`（`dependency-scan.yml`） | `main` のロックファイルの依存パッケージを、OSV の悪性パッケージの記録と照合する（`scripts/scan_dependencies.py`）。入れたあとに悪性と報告された版を見つけるため、週 1 回実行する。PR と `main` への push では、同じ照合を `security-scans` ジョブが行う。同じ実行で、外す日を過ぎた待機期間の例外があれば失敗する | PR では実行しない（定期実行と手動実行だけ） |
+| `Dependency scan`（`dependency-scan.yml`） | `main` のロックファイルの依存パッケージを、OSV の悪性パッケージの記録と照合する（`scripts/scan_dependencies.py`）。入れたあとに悪性と報告された版を見つけるため、週 1 回実行する。PR と `main` への push では、同じ照合を `security-scans` ジョブが行う。同じ実行で、外す日を過ぎた待機期間の例外があれば失敗する。Web サービスだけが使う部品（任意の依存 `cloud`）の脆弱性の監査も、ここで行う。`python-checks` の監査に入れると、PC 版の配布まで止まるため | PR では実行しない（定期実行と手動実行だけ） |
 
 ジョブは並行して走り、PR の待ちは最も長いジョブで決まる。Windows のテスト一式は 1 つのジョブで約 34 分かかっていたため、テストのモジュール単位で 4 つに分けた。分けた結果は `scripts/merge_test_shards.py` が、同じ収集のすべての分割がそろい、合わせて全テストになることを確かめてから 1 回の実行にまとめ、科学的な回帰試験のレシートを作る（[独立した確認](scientific-review.md)）。分け方は、モジュールごとの所要時間の記録（`tests/shard_weights.json`）で均す。記録にない新しいモジュールは、1 テストあたりの平均で見積もる。偏りが出たら、`scripts/merge_test_shards.py weights` で記録を作り直す。今の記録は、2026-11-20 に Linux の開発環境で 4 つの分割を同時に実行して測った（196 モジュール）。それまでの記録は 166 モジュール分で、Windows の分割のジョブの所要が 7〜18 分に偏っていた。
 

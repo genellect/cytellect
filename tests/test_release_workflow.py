@@ -290,6 +290,9 @@ def test_the_suite_runs_on_postgresql_as_it_does_on_sqlite():
     assert "CYTELLECT_TEST_DATABASE_URL: postgresql+psycopg://" in postgres and "upload-artifact" not in postgres
     # Every other job, those of the Windows version among them, runs without what only the Web service uses.
     assert CI.count("--extra cloud") == postgres.count("--extra cloud") == 1
+    # What an audit in Verify does not see is audited weekly.
+    weekly = (WORKFLOWS / "dependency-scan.yml").read_text(encoding="utf-8")
+    assert "uv sync --locked --dev --extra cloud\n" in weekly and "scripts/audit_python.py --local\n" in weekly
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash on a Linux runner")

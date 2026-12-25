@@ -22,7 +22,8 @@ BUSY = frozenset({"55P03", "53300", "57P01", "57P02", "57P03"})
 
 def connect(url: str) -> Engine:
     """The pool of connections; the first is opened when it is needed. A pooler does not know the statements that another
-    connection prepared (prepare_threshold), and an error does not repeat what was to be saved (hide_parameters)."""
+    connection prepared (prepare_threshold). An error leaves out the values of its statement (hide_parameters); what the server
+    itself says of it can still hold a row, so the text of an error is logged nowhere."""
     return create_engine(
         url, pool_size=5, max_overflow=5, pool_timeout=10, pool_pre_ping=True, pool_recycle=300, hide_parameters=True,
         connect_args={"prepare_threshold": None, "connect_timeout": 10},

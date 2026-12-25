@@ -885,6 +885,10 @@ def main():
     args = parser.parse_args()
     options.enabled()  # A misspelt name stops the start, not the first analysis.
     settings = Settings.from_env()
+    if settings.database_url:
+        # The Web service hands its jobs one by one to containers with a database of their own. This loop writes the settings
+        # to a file for each job and compares the time of a lease with this computer's clock.
+        parser.error("CYTELLECT_DATABASE_URL is set: the worker uses the database in its data folder")
     store = Store.open(settings)
     if args.once:
         cleanup(store)

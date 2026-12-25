@@ -8,6 +8,7 @@ from conftest import DEVELOPER_SERVICES
 from cytellect_api import cli
 from cytellect_api.config import Settings
 from cytellect_api.db import Store
+from cytellect_worker import main as worker
 
 ADDRESS = "postgresql+psycopg://cytellect:a-password@db.invalid/cytellect"
 
@@ -58,6 +59,17 @@ def test_the_migration_of_the_pc_version_does_not_pass_over_the_web_services_dat
         cli.main()
     shown = capsys.readouterr()
     assert ended.value.code == 2 and "cytellect cloud migrate" in shown.err and "a-password" not in shown.out + shown.err
+
+
+def test_the_worker_does_not_start_on_the_web_services_database(tmp_path, monkeypatch, capsys):
+    """It would write the address, with the password, to the file of each job."""
+    monkeypatch.setenv("CYTELLECT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CYTELLECT_DATABASE_URL", ADDRESS)
+    monkeypatch.setattr("sys.argv", ["cytellect-worker", "--once"])
+    with pytest.raises(SystemExit) as ended:
+        worker.main()
+    shown = capsys.readouterr()
+    assert ended.value.code == 2 and "CYTELLECT_DATABASE_URL" in shown.err and "a-password" not in shown.out + shown.err
 
 
 def test_the_store_opens_the_database_that_the_settings_name(tmp_path, monkeypatch):

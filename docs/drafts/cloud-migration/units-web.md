@@ -186,7 +186,7 @@ enabled = false
 **仕様** `node scripts/assets.mjs --out <W02 の out> --dist dist --object-origin https://<保管先の住所> --live https://<app の住所>`
 1. 前に作った `dist/` を消し、`out/` を `dist.partial/` に写す。全部が終わってから `dist/` に名前を替えるので、途中で止まると `dist/` はない。`dist/` が画面のフォルダーでない時（`index.html` がない）と、`out/` と同じか、一方が他方の中にある時、`out/` が作業用の `dist.partial/` の中にある時は、何も消さずに `dist_is_another_folder` で止める。引数の誤りは `arguments_invalid`（Node.js の文は、引数の住所を表示するため）。`out/` に、書き出しの最後に作る `version.json` がなければ `export_unfinished`。2 つの住所は、`https://` とホストの名前だけを受ける（違えば `object_origin_invalid`、`live_address_invalid`）。
 2. いま動いている版の `/_next/static/kept.json` を読む。形は `{"files": {"<名前>": {"until": null か "2027-02-15", "sha256": "…"}}}`。`until` が `null` のものは、いまの版が使っている部品。404 なら初めての公開とみなす。ほかの失敗は、1 秒後と 4 秒後にもう一度試し、それでもだめなら `previous_list_unavailable_<状態>` で止める（気づかないうちに前の部品を落とさないため）。状態は、HTTP の番号（転送は追わない）か、つながらない理由（`ENOTFOUND` など。30 秒で終わらなければ `unreachable`）。中身がこの形でなければ `previous_list_invalid`。名前は外から来た値なので、`/_next/static/` の下の、英数字と `.` `_` `~` `-` だけのファイル名を受ける（`..`、絶対の道、`%` の形、`\`、クエリーを断る）。新しい版の部品にほかの字があれば、次の公開が読めない一覧になるので、`part_name_unsupported_<名前>` で止める。
-3. 新しい版にない部品は、`until` が `null` なら今日 + 14 日、日付があればその日まで残す（日付は UTC）。中身を取り寄せ（検証環境では合流のたびに公開するので、数百個になることがある。1 つの失敗で止めないよう、一覧と同じく 3 回まで試す）、取れなければ `previous_file_unavailable_<状態>_<名前>`、SHA-256 が一覧と違えば `previous_file_changed_<名前>` で止める。
+3. 新しい版にない部品は、`until` が `null` なら今日 + 14 日、日付があればその日まで残す（日付は UTC）。中身を取り寄せ（検証環境ではマージのたびに公開するので、数百個になることがある。1 つの失敗で止めないよう、一覧と同じく 3 回まで試す）、取れなければ `previous_file_unavailable_<状態>_<名前>`、SHA-256 が一覧と違えば `previous_file_changed_<名前>` で止める。
 4. 新しい `kept.json` と `_headers` を書く。
 5. 25 MiB を超えるファイル（`file_too_large_<名前>`）、2 万個を超えるファイル（`too_many_files_<数>`）があれば止める。1 回の公開で残す部品は、手元で作った版どうしで 4〜6 個だった。
 6. 終わると `{"assets": {"files": 53, "kept": 5, "first": false}}` の形の 1 行を出す。`kept` は残した前の部品の数、`first` は初めての公開とみなしたかどうか。失敗の文は、名前と状態だけにし、住所を出さない（公開の記録は、だれでも読める）。`pnpm` は命令の行を住所ごと表示するので、公開の手順では、上のとおり `node` で呼ぶ。
@@ -426,8 +426,9 @@ END;
 - `reserveForLab(id, month, amount, budget, now, lab, limit)` は、全体の予算と研究室の上限の両方に入る時だけ、1 つの文で `reservations` に書く。上限は `labs.proposal_usd_month`、なければ `LAB_PROPOSAL_USD_MONTH`。入らなければ、研究室の上限なら 429 `quota_exceeded` と `resets_at`、全体の予算なら、いまの利用者の時と同じ答え。
 - `reservations` と `settlements` には `lab_id` だけを書き、`user_email` と端末の列は空にする。中継サービスは、どの利用者の依頼かを知らない。
 - API は、403 `lab_unknown` を `proposal_service_unauthorized` として扱い、`X-Cytellect-Lab` の値を記録に残さない。
+- 支払った答えを失わない（提案と考察の両方）。答えが届いた後の読み取りと保存は、DB が混み合う間（503 `busy_try_again`）だけ、貸し出しの期限の中でやり直す。混み合いを、文脈の変更（409 `proposal_context_changed`）と読まない。答えの文の NUL は、保存の前に除く。いまは、答えの直後に DB が一瞬使えないだけで、答えが残らない（K2-2 のレビューで再現）。
 
-**試験** `relay/lab-requests.test.ts`（モデルは代わりのもの）：研究室と全体の両方で数え、利用者と端末には数えない。上限に達したら 429 と再開日。端末のトークンが研究室を名乗っても、何も変わらない。鍵を 2 つ書いた時は両方が通る。`tests/test_proposals.py`：研究室の持ち主の時だけ、ヘッダーを付ける。コマンド：`pnpm --filter @cytellect/proposal-worker test`、`uv run pytest tests/test_proposals.py tests/test_ai_status.py tests/test_result_discussion_api.py`。
+**試験** `relay/lab-requests.test.ts`（モデルは代わりのもの）：研究室と全体の両方で数え、利用者と端末には数えない。上限に達したら 429 と再開日。端末のトークンが研究室を名乗っても、何も変わらない。鍵を 2 つ書いた時は両方が通る。`tests/test_proposals.py`：研究室の持ち主の時だけ、ヘッダーを付ける。PostgreSQL で、答えの直後に DB が 2 秒使えなくても、NUL を含む答えでも、答えが保存され、モデルの呼び出しは 1 回。コマンド：`pnpm --filter @cytellect/proposal-worker test`、`uv run pytest tests/test_proposals.py tests/test_ai_status.py tests/test_result_discussion_api.py`。
 
 **完了の条件** 同じ依頼を 2 回送っても、支払いは 1 回。PC 版の依頼の答えと数え方が変わらない。
 
@@ -678,6 +679,8 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - `workspaces.bytes` は `bytes = bytes + <合計>` と SQL の中で足す。先に読んだ値に足すと、同時の登録で消える（DB-03）。
 - `channels` では、中身と名前が同じで `identity_source` だけが違う画像も、いまと同じく、既存の画像を返す。
 - 答えの 2 つ目は、新しく作ったかどうか。
+- 確定の答えが届かず、成否がわからない時は、新しい接続で行の有無を確かめ、行がない時だけファイルを消す。いまは、行だけが残り、画像が開けなくなることがある（K2-2 のレビューで再現）。
+- 受け取る前の確認（`upload_guard.py`、CSV の取り込みを含む）と受け取りの DB の読み書きは、スレッドで行う。いまはイベントループの中で待つので、ロックが空くまで、ほかの依頼も止まる。
 - `draft.publish()` の戻り値が `None` でなければ、`fields.storage` に入れる（列は K5-1）。
 - `keep_arrays=False` の時は、`channel-<番号>.npy` と `labels.npy` を書かず、書いた時と同じハッシュ値だけを計算する。値は同じになる（試作で、`image_info` が一致した）。Web サービスでは、配列は、要る時に元画像から作り直す（K5-1）。
 
@@ -788,7 +791,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 
 **注意**
 - Cloud Run の一時的な場所はメモリーの上にあり、1 GiB に含まれる。K5-2 の後に、手元の控え（256 MiB）を満たした状態で、もう一度測る。最大が 900 MiB を超えたら、`CYTELLECT_FILE_CACHE_BYTES` を半分にする。それでも超えたら、枠の 256 MiB を 128 MiB にする。
-- 古い 3 つの窓口を外すと、W14-2 が入るまで、Web サービスの画面から画像を足せない。W13-3 と W14-2 は続けて合流する。
+- 古い 3 つの窓口を外すと、W14-2 が入るまで、Web サービスの画面から画像を足せない。W13-3 と W14-2 は続けてマージする。
 - K16-2 の `incoming/` の掃除（48 時間）は、`fields.storage` が指す名前を除く。圧縮（K5-3）が遅れた時に、登録した画像を消さないため。
 
 ### W14-1 画像の確認をブラウザーで行う
@@ -916,7 +919,7 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 1 | 1-13 | 中 | K13-2 | 切り替えを切ったまま合流する。PC 版で有効にするのは P1-1 |
+| 1 | 1-13 | 中 | K13-2 | 切り替えを切ったままマージする。PC 版で有効にするのは P1-1 |
 
 **目的** 輪郭を直してから新しい輪郭が見えるまでを 0.1 秒以内、数字が変わるまでを 1 秒以内にする。
 
