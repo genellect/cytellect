@@ -9,7 +9,8 @@ from cytellect_analysis import field_bands
 from cytellect_analysis.gfp_selection import gate_warnings
 from cytellect_analysis.nucleus_table import _channel_values
 from cytellect_analysis.region_contracts import RegionImageInfo
-from cytellect_analysis.regions import SaturationRecord
+from cytellect_analysis.region_measurement_v2 import measure_regions_versioned
+from cytellect_analysis.regions import ChannelSpec, SaturationRecord
 from cytellect_analysis.saturation import (
     Limit,
     by_condition,
@@ -23,7 +24,7 @@ from cytellect_analysis.saturation import (
     saved_limits,
     warnings_of,
 )
-from test_pixel_values import measured
+from test_pixel_values import measured, specification
 
 PUBLIC = Path(__file__).parents[1] / "fixtures/public"
 IMAGES = sorted((PUBLIC / "bbbc039/image").glob("*.tif")) + [PUBLIC / "nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif"]
@@ -140,6 +141,19 @@ def test_the_same_pixels_are_saturated_in_every_form_of_an_image(protocol):
     # Results from before the decision are calculated again as they were: only the end of the type counts.
     before = measured(protocol, channels, labels, limits=end_of_type(channels))
     assert all(row.storage_limit_fraction == 0 for row in before.rows) and '"saturation":' not in before.model_dump_json()
+
+
+@pytest.mark.parametrize("limit", [0.3, 0.7])
+def test_a_limit_that_a_person_gives_is_met_in_the_type_of_the_image(limit):
+    """In 32 bits 0.3 is a little more than 0.3, and 0.7 a little less."""
+    plane = np.linspace(0, limit, 100, dtype=np.float32).reshape(10, 10)
+    plane[:, 0] = limit
+    channel = ChannelSpec(channel_id="a", label="a", identity_confirmed=True, acquisition_saturation_value=limit, acquisition_saturation_confirmed=True)
+    given = specification("3.0.0", "a").model_copy(update={"channels": (channel,)})
+    row, = measure_regions_versioned({"a": plane}, np.ones((10, 10), np.uint32), {}, given).rows
+    assert row.acquisition_saturation_fraction == 0.11
+    with pytest.raises(ValueError, match="acquisition_limit_inconsistent_with_source"):
+        measure_regions_versioned({"a": plane * 2}, np.ones((10, 10), np.uint32), {}, given)
 
 
 @pytest.mark.filterwarnings("error")

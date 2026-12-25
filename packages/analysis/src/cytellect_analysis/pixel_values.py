@@ -101,8 +101,11 @@ def extremes(plane: np.ndarray) -> tuple[float, float] | None:
 
 
 def reaches(values: np.ndarray, limit: int | float) -> np.ndarray:
-    """Which of the values reach a limit, also one beyond what their type holds, as 65,535 is for 16-bit fractions."""
-    reached: np.ndarray = values >= (np.float64(limit) if values.dtype.kind == "f" else limit)
+    """Which of the values reach a limit, compared in their type: 0.7 is a little less in 32 bits. None reaches a limit beyond
+    what the type holds, as 65,535 is for 16-bit fractions."""
+    if values.dtype.kind != "b" and limit > largest_value(values.dtype):
+        return np.zeros(values.shape, bool)
+    reached: np.ndarray = values >= limit
     return reached
 
 

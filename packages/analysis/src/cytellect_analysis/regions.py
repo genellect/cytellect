@@ -316,7 +316,7 @@ def check_acquisition_limit(plane: np.ndarray, limit: int | float | None) -> Non
     if limit is None:
         return
     ends = extremes(plane)
-    if limit > largest_value(plane.dtype) or ends is not None and ends[1] > limit:
+    if limit > largest_value(plane.dtype) or ends is not None and ends[1] > float(plane.dtype.type(limit)):
         raise ValueError("acquisition_limit_inconsistent_with_source")
 
 
