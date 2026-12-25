@@ -841,7 +841,9 @@ selected nuclear region set (`field_summary.field_summary_values`):
   intensity. A per-date threshold does not remove this confound.
 - A threshold that no designated negative control fixed (manual, Otsu; legacy
   `gfp-gate/3.0.0`) is exploratory and can be moved after the values are seen. With
-  such a gate the positive count and fraction are described only: a comparison
+  such a gate the positive count and fraction are described only in comparisons 1.x
+  and 2.x ([3.0.0](#group-comparison-300-2026-12-25) tests them and says how the
+  threshold was set): a comparison
   must use `test: "none"` (unit values and differences, no test, p-value or
   interval); any test is refused
   (`field_positivity_exploratory_threshold_descriptive_only`). Tests require the
@@ -1091,41 +1093,87 @@ Request and result 3.0.0 of the common-statistics comparison (owner decision 202
 chosen. Results of 1.0.0 and 2.x keep their definitions and values. Code: `experiment_comparison.py` (arithmetic),
 `experiment_comparison_result.py` (from saved measurements), `experiment_comparison_text.py` (words).
 
-**The unit** is the independent experiment or the animal of the [experiment](#experiment-design-200-2026-12-25) (`condition`,
-`experimental_unit`; `pair` names an experiment or animal that holds several groups). The same name in two groups without `pair` is two units. Images
-that nothing divides are one experiment.
+**The unit** is the independent experiment or the animal of the [experiment](#experiment-design-200-2026-12-25)
+(`condition`, `experimental_unit`; `pair` names an experiment or animal that holds several groups, and all images of one
+group in it are one unit). The same name in
+two groups without `pair` is two units. Images that nothing divides are one experiment. An image whose experiment is not
+named in a group that has named ones is not used and is counted (`images_without_unit`).
 
 **The value of a unit** is that of all its cells together: the mean of all cells for a size, a shape or a brightness; all
 positive nuclei divided by all nuclei that could be judged; all nuclei divided by the whole area imaged, or by the number
-of images. Versions 2.x took the median of each field, then the mean of the fields. A cell cut by the edge of the image is
-left out of sizes, shapes, integrated brightness, and nucleolar number and area (its other values are used); the number is
-kept in `counts[].cut_observations`. Saturated cells stay and are counted (`selection.saturated_observations`).
+of images (an image without any nucleus counts as one with none). Versions 2.x took the median of each field, then the mean
+of the fields. A cell cut by the edge of the image is left out of sizes, shapes, integrated brightness, and nucleolar number
+and area (its other values are used); the number is kept in `counts[].cut_observations`. Saturated cells stay and are counted
+(`selection.saturated_observations`). A unit without any value is named (`units_without_value`).
 
-**The test** follows from the number of groups and from whether the units hold all of them, never from the values:
+**The test** follows from the number of groups and from whether the units hold several of them, never from the values:
 
 | Groups | Units hold | Test | Differences |
 |---|---|---|---|
 | 2 | one group | Welch t | Welch t interval |
 | 2 | both groups | paired t | mean of the differences within the units |
 | 3 or more | one group | one-way analysis of variance | t tests with its residual |
-| 3 or more | all groups | analysis of variance with the units as blocks (randomised block design) | t tests with its residual |
+| 3 or more | several groups | analysis of variance with the units as blocks (randomised block design) | t tests with its residual |
 
-- With a control every group is compared with it; without one, two groups with each other, and more only together (the test
-  over all groups). Other pairs can be asked for. P values of several pairs are Holm-adjusted; intervals are those of each
-  difference alone.
-- Units count as holding all groups when at least as many as a P value needs hold every tested group. A unit that lacks a
-  group then still counts for the others (least squares for value = group + unit). With fewer, the units are taken as
-  independent.
-- A P value needs three units in a group, or two when the researcher asks for it (`p_from: 2`). A group with fewer is not
-  tested and is named; the others are. When nothing can be tested the figure is drawn and `p_value.reason` says why.
-- The researcher can ask for a spread of its own for every group (`separate-variance`: Welch tests; paired tests for shared
-  units) or for ranks (Mann–Whitney and Kruskal–Wallis; Wilcoxon and Friedman).
+- The differences that the request names, or every group against its control, or the two groups there are, are tested; with
+  three or more groups also all of them together. P values of several differences are Holm-adjusted; intervals are those of
+  each difference alone.
+- **Within units or not.** A unit that holds one group only says nothing in a test within units. The groups are compared
+  within units when this sets aside at most one value in five and leaves every group as many as a P value needs; a unit that
+  lacks some of three or more groups still counts for those that it holds (least squares for value = group + unit). Values
+  set aside are drawn pale, named (`units_not_compared`) and not counted in n. Otherwise all values are compared as
+  independent, those of units that hold several groups too. `p_from` does not enter this choice.
+- `mean_a` and `mean_b` of a tested difference are the means that the test compares (for blocks: over all units, as if each
+  held every group), so their difference is the estimate. The same means are drawn, and the legend says so where a unit
+  lacks a group (`method_settings.adjusted_means`). `percent_change` is the estimate in percent of `mean_b`, given for
+  amounts (not for proportions, logarithms or uncorrected brightness) when every value is above zero and `mean_b` is larger
+  than the standard deviation of its group. `changes` holds the wanted differences also where nothing is tested.
+- A P value needs three units in a group, or two when the researcher asks for it (`p_from: 2`; `p_value.from_two` says that
+  this would add one). A group with fewer is not tested and is named; the others are. When nothing can be tested the figure
+  is drawn and `p_value.reason` says why. A pair whose values or changes are all the same has no P value and does not take
+  the others with it (`method_settings.untested`).
+- The researcher can ask for a spread of its own for every group (`separate-variance`: Welch tests; paired tests over all
+  units that hold both groups) or for ranks (Mann–Whitney and Kruskal–Wallis; Wilcoxon, and Friedman over the units that hold
+  all groups).
+- The analysis of variance is calculated with correctly rounded sums and without a library of linear algebra: the same saved
+  measurements give the same estimate, standard error and statistic, to the last bit, on every processor.
 
-**Settings of the microscope.** What the files record is compared within each unit that holds the groups, else between the
-groups. A setting that differs only from unit to unit changes nothing. Units whose groups were taken differently are named
-(`settings_differ_in_units`) and stay. When no unit had its groups taken alike, or groups of independent units share no
-setting, a difference in brightness has no P value; numbers and sizes are compared as always. Correction for background and
-exposure is not part of this version.
+Why one value in five: both ways keep to five false positives in a hundred (4.9 to 5.2% at most), and which one finds more
+depends on how much the days differ. `scripts/simulate_group_tests.py` (two groups, 20,000 studies for each line, a
+difference of 2.5 times the spread within a day; the part of the studies that finds it within units / as independent):
+
+| Units that hold both / one group | Set aside | Days differ 0.7 times as much as within a day | 1.5 times | 3 times |
+|---|---|---|---|---|
+| 3 / 1 | 14% | 40% / 51% | 40% / 27% | 40% / 8% |
+| 4 / 2 | 20% | 66% / 81% | 66% / 48% | 66% / 12% |
+| 3 / 2 | 25% | 40% / 65% | 40% / 34% | 40% / 9% |
+| 4 / 4 | 33% | 65% / 90% | 65% / 60% | 65% / 18% |
+| 3 / 4 | 40% | 40% / 81% | 40% / 47% | 40% / 14% |
+
+**How the images were taken.** What the files record is compared for each tested difference, over the images of the units that
+its test compares: the exposure, gain, binning, detector and objective for a brightness or a positive nucleus; the size of a
+pixel for everything counted or measured in pixels; the area that an image shows for a count per image (within 5%). Two
+groups are alike as far as the shares of their units taken in each way overlap; every unit counts the same.
+
+| The groups were taken | Result |
+|---|---|
+| alike in every unit, whatever differs from unit to unit | tested |
+| differently in some units, or in part (at least half alike) | tested, and named (`settings_differ_in_units`, `settings_differ`, `pixel_sizes_differ`) |
+| mostly differently: less than half alike in every unit that holds both, or over all independent units | that difference has no P value and the reason is given; the others keep theirs, and there is no test of all groups together |
+| in files with different numbers of bits (brightness only) | no P value (`storage_differs`): the numbers of an 8-bit and a 16-bit file mean different things |
+| on entirely different days (brightness only) | tested, and named (`days_differ`): the days are often those of different experiments, which the units already are |
+
+Correction for background and exposure is not part of this version.
+
+**The threshold of a positive nucleus** can be set by the researcher, by the distribution of the images or by a control
+without the primary antibody. Versions 2.x test a positive number or proportion only with the last one. Version 3.0.0 tests
+all of them ([design](drafts/researcher-flow/plan.md) §4: one threshold for all groups of an experiment), and the legend and
+Methods say how the threshold was set.
+
+**The figure** is always the publication figure and is always drawn: a unit that lacks a group, a group without any value and
+units that hold nothing in common keep their places. Text that does not fit gets a wider panel; in a figure of a fixed width
+the P values stay on the brackets and the legend has the rest. More than 12 experiments or animals are joined by lines and
+not told apart by colours.
 
 **Why the spread is common to all groups.** With three experiments, a spread estimated for each pair alone finds few of the
 differences that are there. `scripts/simulate_group_tests.py` (20,000 studies for each line; a difference is found when its

@@ -196,14 +196,18 @@ class Drawn:
     description: dict[str, Any] = field(default_factory=dict)
 
 
+MOST_RUN_COLOURS = 12
+
+
 def resolve_presentation(result, plot) -> dict[str, Any]:
     """The presentation actually drawn, with the result-dependent defaults filled in."""
     saved = dict(plot.get("presentation") or {})
     forms = figure_forms(result)
-    paired = result["spec"]["design"]["kind"] == "paired"
+    # More experiments or animals than colours tell apart are joined by their lines alone.
+    by_run = result["spec"]["design"]["kind"] == "paired" and not (over_units(result) and len(result["pair_ledger"]) > MOST_RUN_COLOURS)
     observations = saved.get("observations") or forms["default"].get("observations") or "points"
     return {"version": "1.0.0", "observations": observations,
-            "color_by": saved.get("color_by") or ("run" if paired else "group"),
+            "color_by": saved.get("color_by") or ("run" if by_run else "group"),
             "annotation": saved.get("annotation") or "value", "size": saved.get("size") or default_size(plot),
             "composition": saved.get("composition") or "quantification",
             "image_fields": dict(saved.get("image_fields") or {}), "outlines": saved.get("outlines", True)}
@@ -284,8 +288,26 @@ def _y_range(values, scale, plot):
     return bottom, top, ticks
 
 
-def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
-    """The run hierarchy: observations, runs, mean of runs and the saved effect."""
+# The mean, its interval, how many values it is from, and what the interval is.
+Summary = tuple[float | None, float | None, float | None, int, str]
+
+
+def _pooled_summary(values, interval: bool) -> Summary:
+    """The mean of the experiments or animals compared, with an interval from three values on; a group can be without any."""
+    if not len(values):
+        return None, None, None, 0, "not computed"
+    centre = float(values.mean())
+    if len(values) < 3 or not interval:
+        return centre, None, None, len(values), "not computed"
+    from scipy import stats
+
+    half = float(stats.t.ppf(.975, len(values) - 1) * values.std(ddof=1) / np.sqrt(len(values)))
+    return centre, centre - half, centre + half, len(values), "95% t interval of the values"
+
+
+def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=True) -> Drawn:
+    """The run hierarchy: observations, runs, mean of runs and the saved effect. Without ``effects`` only the P values
+    stand on the brackets, where a figure of a fixed width has no room for more; the legend has the rest."""
     from scipy import stats
 
     drawn = Drawn()
@@ -304,6 +326,9 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
     notes = comparison_annotations(canonical, order, presentation["annotation"])
     drawn.annotations = notes
     brackets = notes.brackets if presentation["annotation"] != "none" else []
+    if not effects:
+        for bracket in brackets:
+            bracket.lines = bracket.lines[-1:]
     text_size = max(5.0, (plot.get("font_size") or 7) - .5)
     room_mm = fig.get_figwidth() / MM - 8
     for bracket in brackets:
@@ -311,11 +336,21 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
 
     # Group summaries: the saved two-group estimates, else the mean of the saved run values.
     saved_groups = {g["condition"]: g for g in ((canonical.get("estimates") or {}).get("groups") or [])}
-    summaries = {}
+    summaries: dict[str, Summary] = {}
+    pooled = over_units(canonical)
+    # The means that the test compares where some experiments lack a group; an interval of the values does not belong to them.
+    adjusted = {row["condition"]: row["mean"] for row in canonical["means"]} if pooled and canonical["method_settings"]["adjusted_means"] else None
+    aside = {(u["condition"], u["experimental_unit"]) for u in units if pooled and canonical["p_value"]["shown"] and not u["tested"]
+             and any(other["tested"] for other in units if other["condition"] == u["condition"])}
     for group in order:
-        values = np.array([u["value"] for u in units if u["condition"] == group], dtype=float)
+        values = np.array([u["value"] for u in units if u["condition"] == group and (group, u["experimental_unit"]) not in aside], dtype=float)
+        if pooled:
+            summaries[group] = _pooled_summary(values, not descriptive and adjusted is None)
+            if adjusted is not None and group in adjusted:
+                summaries[group] = (adjusted[group], None, None, len(values), "not computed")
+            continue
         saved = saved_groups.get(group)
-        mean = float(saved["mean"]) if saved and saved.get("mean") is not None else float(values.mean())
+        centre = float(saved["mean"]) if saved and saved.get("mean") is not None else float(values.mean())
         low = high = None
         interval = "not computed (descriptive comparison)" if descriptive else "95% t interval of run values"
         if not descriptive:
@@ -323,8 +358,8 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
                 low, high = float(saved["ci_low"]), float(saved["ci_high"])
             elif len(values) >= 2:
                 half = float(stats.t.ppf(.975, len(values) - 1) * values.std(ddof=1) / np.sqrt(len(values)))
-                low, high = mean - half, mean + half
-        summaries[group] = (mean, low, high, len(values), interval)
+                low, high = centre - half, centre + half
+        summaries[group] = (centre, low, high, len(values), interval)
 
     candidates = [r["value"] for r in rows] + [u["value"] for u in units if u["condition"] in order]
     candidates += [v for s in summaries.values() for v in (s[0], s[1], s[2]) if v is not None]
@@ -484,7 +519,7 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
         summarised = unit_values if run_level else values
         of = "run values" if run_level else "observations"
         shown: dict[str, Any] = {}
-        if bars:
+        if bars and mean is not None:
             ax.bar(i, mean, width=bar_width, color=BAR_FILL, edgecolor=INK, linewidth=.5, zorder=.5)
         if shape == "violin" and len(summarised) >= 3 and np.ptp(summarised) > 0:
             grid = np.linspace(summarised.min(), summarised.max(), 120)
@@ -521,22 +556,23 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
                                 for j, (lo, hi, n) in enumerate(zip(edges[:-1], edges[1:], heights, strict=True)))
         if show_points and len(values):
             offsets = beeswarm(values, dx=to_dx(obs_d * 1.05), dy=to_dy(obs_d * 1.05), half_width=half_swarm)
-            colour = [colours[r.get("pair")] if by_run else colours[group] for r in group_rows]
+            colour = [colours.get(r.get("pair"), MUTED) if by_run else colours[group] for r in group_rows]
             collection = ax.scatter(i + offsets, values, s=observation_size, c=colour, alpha=.3 if faint and (shown or bars) else .55,
                                     linewidths=0, zorder=2, rasterized=False)
             bind_points(collection, group_rows, keys=("field_id", "region_id", "nucleus_id"), focusable=False)
         unit_offsets = beeswarm(unit_values, dx=to_dx(run_d), dy=to_dy(run_d), half_width=half_runs)
-        if not bars:
+        if not bars and mean is not None:
             ax.hlines(mean, i - half_mean, i + half_mean, color=INK, linewidth=1.1, zorder=4.5)
-        if low is not None and high is not None:
+        if mean is not None and low is not None and high is not None:
             ax.errorbar(i, mean, yerr=[[mean - low], [high - mean]], fmt="none", ecolor=INK, elinewidth=.7,
                         capsize=2.2, capthick=.7, zorder=4.4)
         for j, unit in enumerate(group_units):
             index = runs.index(unit["pair"]) if unit.get("pair") in runs else j
-            colour = colours[unit["pair"]] if by_run else colours[group]
+            colour = colours.get(unit["pair"], MUTED) if by_run else colours[group]
             marker = run_marker(index) if by_run else "o"
+            pale = {"alpha": .35} if (group, unit["experimental_unit"]) in aside else {}
             collection = ax.scatter([i + unit_offsets[j]], [unit["value"]], s=run_size, color=colour, marker=marker,
-                                    edgecolor=INK, linewidth=.5, zorder=5)
+                                    edgecolor=INK, linewidth=.5, zorder=5, **pale)
             bind_points(collection, [unit])
             drawn.glyphs.append({**unit, "display_x": float(i + unit_offsets[j]), "display_y": unit["value"]})
         if shown:
@@ -549,9 +585,11 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
         for pair in canonical["pair_ledger"]:
             if pair["status"] != "selected":
                 continue
+            # An experiment that lacks a group joins those it holds.
+            held = [c for c in order if c in pair["units"]] if pooled else order
             members = [(positions.get((c, pair["units"][c])),
                         next((u["value"] for u in units if u["condition"] == c and u["experimental_unit"] == pair["units"][c]), None))
-                       for c in order]
+                       for c in held]
             if any(x is None or y is None for x, y in members):
                 continue
             ax.plot([x for x, _ in members], [y for _, y in members], color=colours.get(pair["pair"], MUTED) if by_run else MUTED,

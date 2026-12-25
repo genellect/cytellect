@@ -31,7 +31,8 @@ def silver_f(subtract="0"):
 
 def silicon():
     units = [Unit(name, str(index), float(value)) for name, values in CASES["sirstv"]["data"].items() for index, value in enumerate(values)]
-    return compare_units(units, list(CASES["sirstv"]["data"]), control="instrument_1")
+    first, *others = CASES["sirstv"]["data"]
+    return compare_units(units, [first, *others], contrasts=[(name, first) for name in others])
 
 
 ANSWERS = {

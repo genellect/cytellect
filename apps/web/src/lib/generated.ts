@@ -2893,13 +2893,16 @@ export interface components {
         /**
          * ComparisonNote
          * @description One line beside the figure. The screen writes the words; the facts are here.
+         *
+         *     ``conditions`` of ``settings_differ`` and ``pixel_sizes_differ``: the groups that were mostly taken in another way than
+         *     the one they are compared with, and so have no test; none where only a part of the images differs.
          */
         ComparisonNote: {
             /**
              * Code
              * @enum {string}
              */
-            code: "one_unit" | "units_needed" | "settings_differ" | "settings_differ_in_units" | "pixel_sizes_differ" | "without_pixel_size" | "images_without_unit" | "groups_not_tested" | "no_variation";
+            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "settings_differ" | "settings_differ_in_units" | "storage_differs" | "days_differ" | "pixel_sizes_differ" | "without_pixel_size";
             /** Conditions */
             conditions?: string[];
             /** Units */
@@ -4448,6 +4451,8 @@ export interface components {
             observations: number;
             /** Images */
             images: number;
+            /** Tested */
+            tested: boolean;
         };
         /** MaskEdit */
         MaskEdit: {
@@ -5306,7 +5311,7 @@ export interface components {
             /** Shown */
             shown: boolean;
             /** Reason */
-            reason?: ("one_group" | "one_unit" | "units_needed" | "no_variation" | "settings_differ" | "pixel_sizes_differ") | null;
+            reason?: ("one_group" | "one_unit" | "units_needed" | "none_chosen" | "no_variation" | "settings_differ" | "storage_differs" | "pixel_sizes_differ") | null;
             /**
              * From Two
              * @default false

@@ -8020,13 +8020,17 @@
             "enum": [
               "one_unit",
               "units_needed",
+              "groups_not_tested",
+              "no_variation",
+              "units_not_compared",
+              "units_without_value",
+              "images_without_unit",
               "settings_differ",
               "settings_differ_in_units",
+              "storage_differs",
+              "days_differ",
               "pixel_sizes_differ",
-              "without_pixel_size",
-              "images_without_unit",
-              "groups_not_tested",
-              "no_variation"
+              "without_pixel_size"
             ],
             "title": "Code"
           },
@@ -8073,7 +8077,7 @@
           "code"
         ],
         "title": "ComparisonNote",
-        "description": "One line beside the figure. The screen writes the words; the facts are here."
+        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``conditions`` of ``settings_differ`` and ``pixel_sizes_differ``: the groups that were mostly taken in another way than\nthe one they are compared with, and so have no test; none where only a part of the images differs."
       },
       "CompartmentMissingConfirmation": {
         "properties": {
@@ -12374,6 +12378,10 @@
           "images": {
             "type": "integer",
             "title": "Images"
+          },
+          "tested": {
+            "type": "boolean",
+            "title": "Tested"
           }
         },
         "additionalProperties": false,
@@ -12384,7 +12392,8 @@
           "pair",
           "value",
           "observations",
-          "images"
+          "images",
+          "tested"
         ],
         "title": "LiveUnit"
       },
@@ -14245,8 +14254,10 @@
                   "one_group",
                   "one_unit",
                   "units_needed",
+                  "none_chosen",
                   "no_variation",
                   "settings_differ",
+                  "storage_differs",
                   "pixel_sizes_differ"
                 ]
               },
