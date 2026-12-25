@@ -1,7 +1,7 @@
 import os
 import re
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -117,6 +117,8 @@ class Settings:
     workspace_retention_mode: str = "ttl"
     # Digests of the registered public files a shared development environment accepts (public_uploads.py).
     upload_allowlist: frozenset[str] | None = None
+    # The address of a PostgreSQL database, with its password; without one the Store uses SQLite in data_dir.
+    database_url: str = field(default="", repr=False)
 
     def __post_init__(self):
         if self.workspace_retention_mode not in {"ttl", "manual"}:
@@ -167,6 +169,7 @@ class Settings:
             desktop_owner=os.environ.get("CYTELLECT_DESKTOP_OWNER", "false").lower() == "true",
             upload_allowlist=(load_allowlist(os.environ["CYTELLECT_UPLOAD_ALLOWLIST"])
                               if os.environ.get("CYTELLECT_UPLOAD_ALLOWLIST") else None),
+            database_url=os.environ.get("CYTELLECT_DATABASE_URL", ""),
         )
 
 

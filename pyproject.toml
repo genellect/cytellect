@@ -30,6 +30,10 @@ dependencies = [
   "cryptography>=50,<51",
 ]
 
+[project.optional-dependencies]
+# The Web service's API alone installs these (uv sync --extra cloud); the Windows and Docker versions never do.
+cloud = ["psycopg[binary]>=3.2,<4"]
+
 [project.scripts]
 cytellect = "cytellect_api.cli:main"
 cytellect-worker = "cytellect_worker.main:main"

@@ -885,7 +885,7 @@ def main():
     args = parser.parse_args()
     options.enabled()  # A misspelt name stops the start, not the first analysis.
     settings = Settings.from_env()
-    store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
+    store = Store.open(settings)
     if args.once:
         cleanup(store)
         process_one(store, settings)

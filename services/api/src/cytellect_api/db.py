@@ -1,4 +1,4 @@
-"""Local SQLite transactions; CAS leases prevent stale workers publishing."""
+"""The database: SQLite in the data folder, or PostgreSQL (cloud/postgres.py); CAS leases prevent stale workers publishing."""
 
 import contextlib
 import hashlib
@@ -397,12 +397,27 @@ def schema_head() -> str:
 
 
 class Store:
-    def __init__(self, root: Path, *, workspace_retention_mode: str = "ttl"):
+    def __init__(self, root: Path, *, workspace_retention_mode: str = "ttl", database_url: str = ""):
         if workspace_retention_mode not in {"ttl", "manual"}:
             raise ValueError("workspace_retention_mode_invalid")
         self.workspace_retention_mode = workspace_retention_mode
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+        # How long each write transaction waited for the lock, in seconds, whether it got it or not.
+        self.on_lock_wait: Callable[[float], None] = lambda seconds: None
+        self._postgres = bool(database_url)
+        if database_url:
+            from .cloud import postgres
+
+            # Nothing is asked of the database yet, so that the API starts while it is stopped. `cytellect cloud migrate`
+            # prepares it and records the retention policy.
+            self.engine = postgres.connect(database_url)
+            self._begin_write, self._begin_read, self._now = postgres.BEGIN_WRITE, postgres.BEGIN_READ, postgres.NOW
+            self._busy: Callable[[], contextlib.AbstractContextManager[None]] = postgres.busy
+            self._policy_recorded = True
+            return
+        self._begin_write, self._begin_read, self._now = "BEGIN IMMEDIATE", "BEGIN", ""
+        self._busy = contextlib.nullcontext
         # A permanent, empty marker prevents a later TTL launch from deleting
         # workspaces with dormant historical deadlines. Never auto-remove it.
         marker = self.root / ".manual-workspace-retention"
@@ -444,6 +459,12 @@ class Store:
             command.upgrade(migration, "head")
         self._activate_retention_mode()
 
+    @classmethod
+    def open(cls, settings) -> "Store":
+        """The database that the settings name."""
+        return cls(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode,
+                   database_url=settings.database_url)
+
     def _activate_retention_mode(self):
         now = time.time()
         with self.transaction() as conn:
@@ -460,6 +481,8 @@ class Store:
         self._policy_recorded = True
 
     def assert_retention_mode(self):
+        if self._postgres:
+            return  # The policy is recorded in the database alone (transaction()).
         marker = self.root / ".manual-workspace-retention"
         if marker.is_symlink() or (marker.exists() and not marker.is_file()):
             raise ValueError("workspace_retention_marker_invalid")
@@ -491,14 +514,23 @@ class Store:
         """Whether a write transaction of this Store is open in this context."""
         return id(self) in _WRITING.get() and self.open_connection() is not None
 
+    def _connection(self) -> Connection:
+        with self._busy():
+            return self.engine.connect()
+
     @contextlib.contextmanager
     def transaction(self) -> Iterator[Connection]:
         """The write transaction: short, and database only. The whole service waits for it, so nothing in it opens a
         stored file, calls the network, starts a thread or opens another transaction (docs/architecture.md)."""
         if self.open_connection() is not None:
             raise RuntimeError("nested_store_transaction")
-        with self.engine.connect() as conn:
-            conn.exec_driver_sql("BEGIN IMMEDIATE")
+        with self._connection() as conn:
+            asked = time.perf_counter()
+            try:
+                with self._busy():
+                    conn.exec_driver_sql(self._begin_write)
+            finally:
+                self.on_lock_wait(time.perf_counter() - asked)
             with _opened(self, conn, writing=True):
                 self.assert_retention_mode()
                 if self.workspace_retention_mode == "ttl" and getattr(self, "_policy_recorded", False) and conn.execute(
@@ -519,8 +551,8 @@ class Store:
         if current is not None:
             yield current
             return
-        with self.engine.connect() as conn:
-            conn.exec_driver_sql("BEGIN")
+        with self._connection() as conn:
+            conn.exec_driver_sql(self._begin_read)
             with _opened(self, conn, writing=False):
                 try:
                     yield conn
@@ -534,7 +566,7 @@ class Store:
         if current is not None:
             yield current
             return
-        with self.engine.connect() as conn:
+        with self._connection() as conn:
             yield conn
 
     def one(self, table, **filters):
@@ -546,8 +578,8 @@ class Store:
             return list(conn.execute(select(table).filter_by(**filters).order_by(*row_order(table))).mappings())
 
     def now(self, conn: Connection) -> float:
-        """The time that leases are given and compared with."""
-        return time.time()
+        """The time that leases are given and compared with: the database's, where several machines share one."""
+        return conn.exec_driver_sql(self._now).scalar_one() if self._now else time.time()
 
     def invite(self, ttl=86400):
         token = secrets.token_urlsafe(32)

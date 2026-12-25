@@ -364,6 +364,23 @@ def test_the_export_keeps_the_project_cooldown_that_no_config_would_drop():
     assert bundle.cooldown_options((Path(__file__).resolve().parents[1] / "pyproject.toml").read_bytes()) == ["--exclude-newer", "3 days"]
 
 
+@pytest.mark.skipif(shutil.which("uv") is None, reason="uv is not installed")
+def test_the_pc_and_docker_versions_do_not_install_what_only_the_web_service_uses():
+    root = Path(__file__).resolve().parents[1]
+
+    def exported(*extra):
+        """As the workflows that build the Windows versions ask for it (ci.yml, local-release.yml, windows-*.yml)."""
+        command = ["uv", "export", "--locked", "--no-dev", "--no-emit-project", "--no-header", "--offline", *extra]
+        lines = subprocess.run(command, cwd=root, capture_output=True, text=True, check=True).stdout.splitlines()
+        return {line.split("==")[0] for line in lines if "==" in line}
+
+    assert exported("--extra", "cloud") - exported() == {"psycopg", "psycopg-binary"}
+    stages = {stage.split("\n", 1)[0].split(" AS ")[-1]: stage for stage in
+              (root / "infra/Dockerfile.python").read_text(encoding="utf-8").split("\nFROM ")}
+    assert "uv sync --frozen --no-dev" in stages["base"]
+    assert not [name for name in ("base", "api", "worker") if "--extra" in stages[name]]
+
+
 @pytest.mark.parametrize("version", [b"uv 0.12.3\n", b"uv 0.12.2-extra\n"])
 def test_changed_export_tool_never_produces_release_inputs(tmp_path, monkeypatch, version):
     package_inputs(tmp_path)

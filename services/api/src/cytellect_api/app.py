@@ -42,6 +42,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import DataError
 
 from .analysis_spec import register_analysis_spec_routes
 from .app_update import register_app_update_routes
@@ -117,7 +118,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     settings = settings or Settings.from_env()
     options.enabled()  # A misspelt name stops the start, not the first analysis.
     configure_private_tmp(settings)
-    store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
+    store = Store.open(settings)
     api = FastAPI(title="Cytellect private API", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
     api.state.store, api.state.settings = store, settings
     if settings.desktop_owner:
@@ -149,6 +150,11 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 )
         try:
             response = await call_next(request)
+        # These two come from another middleware (upload_guard.py); an endpoint's are answered before they get here.
+        except HTTPException as error:
+            response = JSONResponse({"detail": error.detail}, status_code=error.status_code)
+        except DataError:
+            response = JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
         except Exception:
             # Never send exception details or request payloads to public logs.
             response = JSONResponse({"detail": "internal_error"}, status_code=500)
@@ -163,6 +169,11 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     @api.exception_handler(RequestValidationError)
     async def invalid_request(_request, _error):
+        return JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
+
+    @api.exception_handler(DataError)
+    async def unusable_text(_request, _error):
+        """A text that the database cannot hold, such as one with a NUL character (PostgreSQL)."""
         return JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
 
     @api.exception_handler(ValueError)

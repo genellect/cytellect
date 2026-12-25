@@ -102,7 +102,7 @@ def main():
     descriptor = Path(sys.argv[1])
     data = read_json(descriptor)
     settings = _settings(data)
-    store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
+    store = Store.open(settings)
     from cytellect_analysis.engine import configure_bridge_cache
     configure_bridge_cache(store.safe_path("engine-cache"))
     job = data["job"]
@@ -197,7 +197,7 @@ def session(parent_pid):
                 answers.flush()
             if store is None:
                 settings = _settings(data)
-                store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
+                store = Store.open(settings)
                 engine.configure_bridge_cache(store.safe_path("engine-cache"))
                 bridge = engine.enable_bridge_session(store.safe_path("runs"), short=data.get("short_engine") is True)
                 current["store"] = store
