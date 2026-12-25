@@ -53,7 +53,7 @@ export function reported(state: Props["state"], told: Told, unread: readonly Unr
 
 /** What did not become an image and why, beside the images that did: it holds nothing up (docs/drafts/open-any-image/plan.md). */
 export function ImportReport({state, told = {}, stains, onComplete, onResume, onUse, onForget, onPutAway, unread = [], onForgetUnread, open = false}: Props) {
-  const {items, error} = state, {halted, broken, lines, aside, lacks, notSent, noImages} = importsReport(items, told, stains);
+  const {items, error} = state, {halted, broken, lines, aside, lacks, notSent, noImages, settled} = importsReport(items, told, stains);
   if (!reported(state, told, unread, stains).any) return null;
   const count = lines.reduce((sum, {files}) => sum + files.length, 0), set = aside.reduce((sum, {pictures}) => sum + pictures.length, 0), others = notSent.length + noImages.length, lacking = lacks.reduce((sum, {images}) => sum + images.length, 0);
   const viewOf = (key: string) => items.find(item => item.key === key)!.view!;
@@ -83,6 +83,6 @@ export function ImportReport({state, told = {}, stains, onComplete, onResume, on
     {unread.length > 0 && <details open={open}><summary>前の版で読めなかった画像 {unread.length} 枚</summary><ul>
       <li><p>もう一度選ぶと、いまの版で読めることがある。</p><small>{names(unread.map(({names: own}) => own.length ? own.join("、") : "名前の記録なし"))}</small>
         <span><button type="button" onClick={onForgetUnread}>記録を消す</button></span></li></ul></details>}
-    {onPutAway && count + set + others + lacking > 0 && <button type="button" className={styles.forget} onClick={onPutAway}>この一覧を消す</button>}
+    {onPutAway && settled && <button type="button" className={styles.forget} onClick={onPutAway}>この一覧を消す</button>}
   </section>;
 }

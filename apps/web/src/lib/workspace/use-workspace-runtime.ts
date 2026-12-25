@@ -211,7 +211,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // saved with the next write of the analysis settings, and survives a reload of the saved state until then.
   let requestedChoice:RequestedMetric|null|undefined;
   // Images that an import has registered (takeFields): asked for again while they are read, read now, and the engine's last call.
-  let fieldsWanted=false,taking:Promise<void>|null=null,reading:Promise<unknown>|null=null,warmedAt=0;
+  let fieldsWanted=false,taking:Promise<void>|null=null,fetching:Promise<unknown>|null=null,warmedAt=0;
   const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
   let closed=false,epoch=0,stopped=false,activeRunId:string|null=null,opened:string|undefined;
   const runRequests=new Map<string,string>();
@@ -375,14 +375,14 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(detects){detectionRunning=true;detectionStart=new Promise(resolve=>{detectionStarted=resolve;});}
     publish({busy:true,error:"",operation});
     // New images that are being read are read first: what is saved next is saved over what they were read with.
-    try{await reading;return await task();}catch(error){publish({error:message(error)});throw error;}
+    try{await fetching;return await task();}catch(error){publish({error:message(error)});throw error;}
     finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
   }
   /** Sends to the AI beside the detection after registration, never beside another operation or another message. */
   async function ask<T>(task:()=>Promise<T>){
     if(asking||state.busy&&!detectionRunning)throw new Error(BUSY);
     publish({busy:true,error:"",...(detectionRunning?{}:{operation:ASKING})});
-    const answer=Promise.resolve(reading).then(task);asking=answer;
+    const answer=Promise.resolve(fetching).then(task);asking=answer;
     try{return await answer;}catch(error){publish({error:message(error)});throw error;}
     finally{asking=null;publish({busy:detectionRunning,...(detectionRunning?{}:{operation:""})});saveDeferredRequest();}
   }
@@ -462,7 +462,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** What the record of adoption says of a field: the results that are used, and whether it is excluded. The service adopts a run while this
    * is as it was for the run's own fields (workspace_runs.same_for_fields); what is adopted of another field, or an image that is added,
    * changes nothing for them. */
-  function adoptionRecord(field:string){const entry=adapter.selection?.()?.entries.find(value=>value.field_id===field);return fingerprint([entry?.revision_id??null,Object.entries(entry?.target_revisions??{}).sort(),entry?.exclusion_reason??null]);}
+  let entries:{of:unknown;byField:ReadonlyMap<string|null|undefined,SelectionEntry>}|null=null;
+  function adoptionRecord(field:string){const selection=adapter.selection?.();if(!entries||entries.of!==selection)entries={of:selection,byField:new Map([...selection?.entries??[]].reverse().map(value=>[value.field_id,value]))};
+    const entry=entries.byField.get(field);return fingerprint([entry?.revision_id??null,Object.entries(entry?.target_revisions??{}).sort(),entry?.exclusion_reason??null]);}
   /** The candidates of `target` one action adopts together: the run holding the most of them (a run is adopted whole),
    * or the fields' own candidates when they were made without a run. Where these can be adopted, so are those of the other runs
    * that can: images that came later were looked at in a run of their own. */
@@ -912,7 +914,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
           if(!registered.size&&definitionUntouched())definitionOpen=true;
           if(Date.now()-warmedAt>WARM_AGAIN_MS){warmedAt=Date.now();warmEngine();}
           let problem:unknown=null;
-          await (reading=refresh(workspace()).then(proposeDefinition,error=>{problem=error;}));reading=null;
+          await (fetching=refresh(workspace()).then(proposeDefinition,error=>{problem=error;}));fetching=null;
           if(problem===null)tries=0;
           else if(++tries<4){fieldsWanted=true;await pause(1000*2**(tries-1));}
           else publish({error:message(problem)});

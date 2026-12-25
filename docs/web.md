@@ -52,14 +52,15 @@ settings, undo and candidates that wait to be used go only when the stains of th
 its own file come first, and what was chosen for the images before it is taken only for a colour that has no name.
 
 What gave no image holds nothing up. 「取込 n件」 opens a column beside the image, the experiment or the result and closes it
-again (`components/workspace/imports/ImportReport.tsx`). A line belongs to files of one import, so an image of the same name that
-comes later does not take it away, and no file is counted twice. It says why files gave no image and what helps, in the service's
-words where the service has looked at them, which pictures were set aside, with 「この画像も使う」, and which import stopped halfway,
-with 「続ける」. Files that are no images, and images that lack a stain which others of their import have, are named without being
-counted. When a choice gave no image at all, the column opens by itself, and in an empty workspace the start says it.
-「この一覧を消す」 puts the list away, also for the next time, and forgets an import that gave no image with its files. What an
-earlier version could not read is listed there by name, and 「記録を消す」 forgets it. The researcher is never asked for a reason. A
-comparison that was saved with such rows still counts them in its n breakdown, by group and reason.
+again (`components/workspace/imports/ImportReport.tsx`). A line belongs to files of one import, so an image of the same name
+that comes later does not take it away, and no file is counted twice. It says why files gave no image and what helps, in the
+service's words where the service has looked at them, which pictures were set aside, with 「この画像も使う」 (or 「こちらを使う」 for one that
+takes the place of others which show the same), and which import stopped halfway, with 「続ける」. Files that are no images, and
+images that lack a stain which others of their import have, are named without being counted. When a choice gave no image at
+all, the column opens by itself, and in an empty workspace the start says it. 「この一覧を消す」 puts the list away, also for the next
+time, and forgets an import that gave no image with its files. What an earlier version could not read is listed there by
+name, and 「記録を消す」 forgets it. The researcher is never asked for a reason. A comparison that was saved with such rows still
+counts them in its n breakdown, by group and reason.
 
 Images that are added from a group's cell go to that group and run as they come. The tab keeps the cell of the import, so this
 also holds when the page is read again meanwhile. An image that the researcher takes out stays out, also while others are still

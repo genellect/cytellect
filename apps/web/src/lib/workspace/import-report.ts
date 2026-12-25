@@ -26,6 +26,8 @@ export interface ImportsReport {
   notSent: string[]; noImages: string[];
   /** What is counted beside 「取込」: all but the files that are no images, and the images that lack a stain. */
   count: number;
+  /** Something of it can be put away: an import that is still under way may have more to say. */
+  settled: boolean;
 }
 /** By import, how much its lines said when the researcher put them away. One that says more is shown again. */
 export type Told = Readonly<Record<string, number>>;
@@ -91,7 +93,7 @@ export function importsReport(items: readonly ImportItem[], told: Told = {}, sta
   // What did not arrive of an import that is halted is said with it.
   const lines = shown.flatMap(item => linesOf(item).filter(({why}) => why !== "not_received" || item.stage === "done")), aside = shown.flatMap(asideOf);
   return {halted, broken, lines, aside, lacks: shown.flatMap(item => lacksOf(item, stains)), notSent: shown.flatMap(({left}) => left), noImages: shown.flatMap(({view}) => (view?.without_picture ?? []).filter(({why}) => why === "not_an_image").flatMap(({files}) => files)),
-    count: halted.length + broken.length + total(lines, ({files}) => files) + total(aside, ({pictures}) => pictures)};
+    count: halted.length + broken.length + total(lines, ({files}) => files) + total(aside, ({pictures}) => pictures), settled: shown.some(item => item.stage === "done" && saidOf(item, stains) > 0)};
 }
 /** The list is put away: what the imports with images have said, and the keys of those without any, which are forgotten with their files. */
 export function putAway(items: readonly ImportItem[], told: Told, stains: Stains = new Map()): {told: Told; forget: string[]} {
