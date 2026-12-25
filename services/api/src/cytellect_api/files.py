@@ -116,8 +116,10 @@ class LocalFiles:
         return FileResponse(self.get(*parts), media_type=media_type, filename=filename)
 
     def free(self) -> int | None:
-        """The bytes this place still takes. None where it has no end of its own (a cloud store) or cannot say."""
+        """The bytes this place still takes. None where it has no end of its own (a cloud store) or cannot say: some shared
+        folders give a size of 0."""
         try:
-            return shutil.disk_usage(self._store.root).free
+            disk = shutil.disk_usage(self._store.root)
         except OSError:
             return None
+        return disk.free if disk.total else None

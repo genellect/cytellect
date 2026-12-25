@@ -154,8 +154,13 @@ def test_what_counts_as_a_full_disk(tmp_path, disk):
 def test_the_free_space_is_that_of_the_disk_with_the_data_folder(tmp_path, monkeypatch):
     _, store, _, _ = started(tmp_path)
     asked = []
-    monkeypatch.setattr(shutil, "disk_usage", lambda path: asked.append(path) or SimpleNamespace(free=7))
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: asked.append(path) or SimpleNamespace(total=9, free=7))
     assert store.files.free() == 7 and asked == [store.root]
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(total=9, free=0))
+    assert store.files.free() == 0 and disk_is_full(store)
+    # A shared folder that does not know its size is not a full one.
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(total=0, free=0))
+    assert store.files.free() is None and not disk_is_full(store)
 
     def unanswered(path):
         raise OSError("unavailable")
