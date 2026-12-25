@@ -229,6 +229,40 @@ def test_real_gitleaks_detects_deleted_history_and_tracked_changes_only(tmp_path
     assert "Synthetic fixture" not in serialized
 
 
+def test_a_folder_without_a_file_does_not_pass(tmp_path, monkeypatch, capsys):
+    """What was to be published is somewhere else: nothing was looked at."""
+    (tmp_path / "published" / "screens").mkdir(parents=True)
+    monkeypatch.setattr(scanner, "get_tool", lambda cache: pytest.fail("nothing to scan"))
+    for folder in ("published", "nowhere"):
+        monkeypatch.setattr("sys.argv", ["scan_secrets.py", "--directory", str(tmp_path / folder), "--cache-dir", str(tmp_path / "tools"),
+                                         "--output", str(tmp_path / "receipt.json")])
+        assert scanner.main() == 2
+        assert json.loads(capsys.readouterr().out) == {"schema_version": 1, "status": "error", "error_code": "directory_without_files"}
+
+
+def test_real_gitleaks_scans_every_file_of_a_folder_that_is_published(tmp_path, monkeypatch, capsys):
+    """Also those in folders that it passes over by their names, where an image keeps the installed packages."""
+    cache_value = os.environ.get("CYTELLECT_GITLEAKS_TEST_CACHE")
+    if not cache_value:
+        pytest.skip("set CYTELLECT_GITLEAKS_TEST_CACHE to test the pinned external tool")
+    published = tmp_path / "published"
+    names = ("version.json", "_next/static/chunks/a.js", "lib/python3.12/site-packages/package/a.py", "package-1.0.dist-info/METADATA",
+             "venv/lib/a.py", "node_modules/package/a.js")
+    for name in names:
+        (published / name).parent.mkdir(parents=True, exist_ok=True)
+        (published / name).write_text(f"token = {synthetic_token(name)}\n")
+    monkeypatch.setattr("sys.argv", ["scan_secrets.py", "--directory", str(published), "--cache-dir", cache_value,
+                                     "--output", str(tmp_path / "receipt.json")])
+    assert scanner.main() == 1
+    shown = capsys.readouterr().out
+    receipt = json.loads(shown)
+    assert receipt["directory"] == {"files_scanned": len(names), "finding_count": len(names), "rules": {"github-pat": len(names)}}
+    assert receipt["finding_count"] == len(names) and "site-packages" not in shown and synthetic_token(names[0]) not in shown
+    for name in names:
+        (published / name).write_text("nothing\n")
+    assert scanner.main() == 0 and json.loads(capsys.readouterr().out)["status"] == "clean"
+
+
 def test_real_gitleaks_scans_the_history_of_head_not_other_branches(tmp_path):
     """A branch is judged by its own complete history: another branch's commits are that branch's run."""
     cache_value = os.environ.get("CYTELLECT_GITLEAKS_TEST_CACHE")

@@ -4,6 +4,10 @@ Scan all reachable Git commits and a snapshot of tracked working files. Never
 walk the working directory or open local .env.local files. A historical commit
 of such a file is still inspected by the history scan. Raw scanner JSON remains
 in process memory; only aggregate rule counts can leave this wrapper.
+
+`--directory` scans one folder of what is to be published instead, such as the
+screens of the Web service or the files of its image: all of its files, whether
+Git tracks them or not.
 """
 
 from __future__ import annotations
@@ -213,6 +217,18 @@ def rules_configuration() -> str:
     return "\n".join(lines) + "\n"
 
 
+def scanner_options(scratch: Path) -> list[str]:
+    """The options of every scan, with its rules written to `scratch`."""
+    config = scratch / "rules.toml"
+    config.write_text(rules_configuration(), encoding="utf-8")
+    ignore = scratch / "empty-ignore"
+    ignore.write_text("", encoding="utf-8")
+    return ["--config", str(config), "--gitleaks-ignore-path", str(ignore),
+            "--ignore-gitleaks-allow", "--no-banner", "--no-color", "--redact=100",
+            "--log-level", "error", "--report-format", "json", "--report-path", "-",
+            "--exit-code", str(FINDINGS_EXIT), "--timeout", "600", "--max-decode-depth", "5"]
+
+
 def scan(repo: Path, cache_dir: Path) -> dict[str, Any]:
     repo = repo.resolve()
     cache_dir = cache_dir.resolve()
@@ -227,14 +243,7 @@ def scan(repo: Path, cache_dir: Path) -> dict[str, Any]:
     # Only tracked public source is staged, never untracked local research/runtime.
     with tempfile.TemporaryDirectory(prefix="cytellect-secret-scan-", dir=cache_dir) as directory:
         scratch = Path(directory)
-        config = scratch / "rules.toml"
-        config.write_text(rules_configuration(), encoding="utf-8")
-        ignore = scratch / "empty-ignore"
-        ignore.write_text("", encoding="utf-8")
-        common = ["--config", str(config), "--gitleaks-ignore-path", str(ignore),
-                  "--ignore-gitleaks-allow", "--no-banner", "--no-color", "--redact=100",
-                  "--log-level", "error", "--report-format", "json", "--report-path", "-",
-                  "--exit-code", str(FINDINGS_EXIT), "--timeout", "600", "--max-decode-depth", "5"]
+        common = scanner_options(scratch)
         # The complete history of the checked-out commit, never other branches: a pull request is
         # judged with the reviewed exceptions of its own tree, so another branch's unmerged commits
         # (scanned by that branch's own run) cannot fail it. Each branch reaches main only through a
@@ -256,16 +265,36 @@ def scan(repo: Path, cache_dir: Path) -> dict[str, Any]:
             "tracked": tracked, "finding_count": total}
 
 
+def scan_directory(folder: Path, cache_dir: Path) -> dict[str, Any]:
+    """Every file of the folder. The scanner passes over folders that hold other people's code by their names (lib/python3.12,
+    *.dist-info, venv, node_modules), and says nothing of it: each file is scanned in a folder that has a number."""
+    files = [path for path in sorted(folder.rglob("*")) if path.is_file() and not path.is_symlink()]
+    if not files:
+        raise ScanError("directory_without_files")
+    executable, identity = get_tool(cache_dir.resolve())
+    with tempfile.TemporaryDirectory(prefix="cytellect-secret-scan-", dir=cache_dir) as directory:
+        scratch = Path(directory).resolve()
+        target = scratch / "published"
+        for number, path in enumerate(files):
+            (target / str(number)).mkdir(parents=True, mode=0o700)
+            shutil.copyfile(path, target / str(number) / path.name)
+        found = aggregate(run_capture([str(executable), "dir", str(target), *scanner_options(scratch)],
+                                      cwd=scratch, timeout=660))
+    return {"schema_version": 1, "tool": identity, "status": "findings" if found["finding_count"] else "clean",
+            "directory": {"files_scanned": len(files), **found}, "finding_count": found["finding_count"]}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
+    parser.add_argument("--directory", type=Path, help="Scan this folder instead of the repository")
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.output.resolve().is_relative_to(args.repo.resolve()):
             raise ScanError("receipt_must_be_outside_repository")
-        receipt = scan(args.repo, args.cache_dir)
+        receipt = scan_directory(args.directory, args.cache_dir) if args.directory else scan(args.repo, args.cache_dir)
     except ScanError as error:
         receipt = {"schema_version": 1, "status": "error", "error_code": str(error)}
     except Exception:
