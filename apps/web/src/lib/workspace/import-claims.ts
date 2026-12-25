@@ -13,7 +13,8 @@ export interface Claims {
 
 const NAME = "cytellect.import.";
 
-export function browserClaims(locks: LockManager | undefined = typeof navigator === "undefined" ? undefined : navigator.locks): Claims {
+/** `locks`: null where the browser has none, as on a page without HTTPS on another computer. */
+export function browserClaims(locks: LockManager | null = typeof navigator === "undefined" ? null : navigator.locks ?? null): Claims {
   /** Those of this window, each with what ends it. */
   const mine = new Map<string, () => void>();
   return {

@@ -6,7 +6,7 @@ import type {IntakeTarget} from "./api-adapter";
 import type {ExperimentDesign} from "./experiment-design";
 import type {ImportItem, ImportView} from "./imports";
 
-/** By import (`client_import_id`): its cell, and its images that were put there. */
+/** For the `client_import_id` of each import: its cell, and its images that were put there. */
 export type Places = Readonly<Record<string, {target: IntakeTarget; placed: readonly string[]}>>;
 export interface ToPlace {id: string; target: IntakeTarget; fields: string[]}
 

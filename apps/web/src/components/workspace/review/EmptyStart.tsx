@@ -7,8 +7,8 @@ import styles from "./empty-start.module.css";
  * image. Display pictures for this screen only (apps/web/public/samples/NOTICE.json); nothing is measured from them.
  */
 const SAMPLES = [
-  {file: "bbbc007-a9-dna", title: "測る蛍光画像", note: "例：a9-C01.tif · DNA"},
-  {file: "bbbc007-a9-actin", title: "同じ視野の別の染色", note: "例：a9-C02.tif · アクチン"},
+  {file: "bbbc007-a9-dna", title: "測る蛍光画像", note: "例：a9_ch01.tif · DNA"},
+  {file: "bbbc007-a9-actin", title: "同じ視野の別の染色", note: "例：a9_ch02.tif · アクチン"},
 ] as const;
 
 interface Props {

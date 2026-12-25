@@ -452,8 +452,10 @@ describe("another workspace", () => {
     void imports.open("w");await world.rest();
     void imports.add([world.file("a.tif", "image 1")]);await until(world, () => window.state().under !== null && world.pending().some(({what}) => what.includes("/files/0")));
     now = "v";void imports.open("v");imports.subscribe(() => told(window.state().items.length, underWay(window.state()), window.state().arrived.length));
+    // Only that it goes on is said there.
+    expect(window.state().apart).toMatchObject({phase: "sending", done: 0, of: 1});
     await world.rest();
-    expect(new Set(told.mock.calls.map(call => call.join()))).toEqual(new Set(["0,,0"]));expect(world.service.fields()).toHaveLength(1);
+    expect(new Set(told.mock.calls.map(call => call.join()))).toEqual(new Set(["0,,0"]));expect(world.service.fields()).toHaveLength(1);expect(window.state().apart).toBeNull();
     now = "w";void imports.open("w");await world.rest();
     expect(window.state()).toMatchObject({items: [{stage: "done", view: {fields: [{path: "a.tif"}]}}]});
   });

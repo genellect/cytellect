@@ -58,6 +58,7 @@
 |---|---|
 | 目次のファイルがある（`.oif`、`.vsi`、`.nd`、`.HTD`、`Index.idx.xml`、`plate.companion.ome` など） | 先に開く。それが使ったファイルは、もう一度開かない |
 | 色、Z、時刻だけが違う名前（`_CH1`〜`_CH4`、`_z0_`、`_t0001`、`w1`） | 1 つの視野にまとめる（[名前の読み方](../../web.md#which-files-are-one-field)。Keyence の `CH1`〜`CH4` を含む） |
+| 色とも、場所の番号とも読める名前（`WT_c1`、`WT_c2` は、2 つの色か、2 枚のカバーガラス。`GFP_1`、`RFP_1` は、1 つの視野か、2 つの細胞株） | 画素で確かめる。同じ場所の 2 つの色は、ぴったり重ねた時にだけ模様が合う（[`same_place.py`](../../../packages/analysis/src/cytellect_analysis/same_place.py)、[試した結果](../../validation.md#one-place-or-several)）。合わなければ、別々の画像にする |
 | 同じ視野の別の形：つなぎ合わせた絵と元の区画、色を重ねた絵（`Overlay`、`merge`）、写し | 1 つだけ使う：つなぎ合わせた絵、色ごとの絵。使わなかったものは、1 行で示す |
 | ZIP | フォルダーと同じに開く |
 

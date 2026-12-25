@@ -77,6 +77,8 @@ export interface ImportsState {
   under: UnderWay | null;
   /** What another window has under way. */
   elsewhere: UnderWay | null;
+  /** What this page still has under way for a workspace that was left: it goes on. */
+  apart: UnderWay | null;
   /** The images that this page brought since the workspace was opened. */
   arrived: readonly string[];
   /** The files of the images that are still to come, as far as their names tell: one list for each. */
@@ -180,7 +182,7 @@ const unread = (view: ImportView | null) => new Set(view?.without_picture.flatMa
 const lacks = ({view, stage}: Own) => !!view && ["unclear", "waiting", "stopped", "done"].includes(stage) && (view.state === "receiving" || unread(view).size > 0);
 /** Where an import stands when nothing is left to do for this page. */
 const rest = (own: Own): Stage => !own.view || own.view.state === "done" || own.view.state === "failed" ? "done" : own.view.state === "receiving" && !holds(own) && !complete(own) ? "waiting" : "stopped";
-const EMPTY: ImportsState = {items: [], views: [], under: null, elsewhere: null, arrived: [], promised: [], error: ""};
+const EMPTY: ImportsState = {items: [], views: [], under: null, elsewhere: null, apart: null, arrived: [], promised: [], error: ""};
 
 export function createImports({workspace, onFields, plan = () => ({fields: []}), send = request, wait = pause, claims = browserClaims()}: ImportsOptions) {
   /** The imports of all workspaces that this page has something to do with: one that is sent goes on when another workspace is opened. */
@@ -214,6 +216,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       items: shown.map((own): ImportItem => ({key: own.key, stage: own.stage, view: own.view, error: own.error, failed: [...own.failed.values(), ...own.unopened.map(path => ({path, why: "unreadable"}))], left: [...own.left],
         missing: own.stage === "waiting" || own.stage === "stopped" ? [...own.known].flatMap(([number, {path, bytes}]) => (own.there.get(number) ?? 0) < bytes ? [path] : []) : [], holds: holds(own), theirs: own.theirs})), views,
       under: together(shown.filter(active).map(progressOf)), elsewhere: together(shown.filter(({stage}) => stage === "elsewhere").map(progressOf)),
+      apart: together(owns.filter(own => active(own) && !shown.includes(own)).map(progressOf)),
       arrived: shown.flatMap(({arrived}) => arrived),
       promised: shown.filter(active).flatMap(({images, view}) => {const there = new Set(view?.fields.map(({path}) => path));return images.filter(paths => !paths.some(path => there.has(path)));}),
       error: trouble || (shown.find(({stage, error}) => stage === "stopped" && error)?.error ?? ""),
