@@ -95,17 +95,18 @@ describe("functional workspace runtime",()=>{
     await runtime.load("w");await expect(runtime.preview("f1","nucleoli")).rejects.toThrow("synthetic_failure");
     expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");expect(adopted.get("nuclei")?.revision).toBe("corrected");expect(acceptWorkspaceRun).not.toHaveBeenCalled();expect(runtime.getSnapshot().activeTarget).toBe("nuclei");expect(runtime.getSnapshot().data?.fields[0].error).toContain("synthetic_failure");
   });
-  it("starts a new run, not the earlier one, when only the selection version changed (#326 D4 rerun)",async()=>{
+  it("starts a new run, not the earlier one, once something else is adopted of its image; what is adopted elsewhere changes nothing (#326 D4 rerun)",async()=>{
     const {runtime,adapter,recipe}=fixture();
     const run:import("./api-adapter").WorkspaceRun={id:"preview",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
     const startWorkspaceRun=vi.fn(async(_w:string,_body:{request_id:string})=>run);
     Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun:vi.fn(),listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
     await runtime.load("w");
-    await runtime.preview("f1","nuclei");await runtime.preview("f1","nuclei");
-    adapter.selection.mockImplementation(()=>({version:2,entries:[]}));
-    await runtime.preview("f1","nuclei");
+    const row=(field:string,revision_id:string|null)=>({id:field,field_id:field,revision_id,exclusion_reason:null}),adoptedIs=(version:number,...entries:ReturnType<typeof row>[])=>adapter.selection.mockImplementation(()=>({version,entries}) as never);
+    adoptedIs(1,row("f1",null));await runtime.preview("f1","nuclei");await runtime.preview("f1","nuclei");
+    adoptedIs(2,row("f1",null),row("f2","of another image"));await runtime.preview("f1","nuclei");
+    adoptedIs(3,row("f1","elsewhere"),row("f2","of another image"));await runtime.preview("f1","nuclei");
     const ids=startWorkspaceRun.mock.calls.map(call=>call[1].request_id);
-    expect(ids[1]).toBe(ids[0]);expect(ids[2]).not.toBe(ids[0]);
+    expect(ids[1]).toBe(ids[0]);expect(ids[2]).toBe(ids[0]);expect(ids[3]).not.toBe(ids[0]);
   });
   it("detects the nuclei of registered fields as candidates, never adopting them, and skips fields that have nuclei (U03)",async()=>{
     const {runtime,adapter,recipe}=fixture(false);
@@ -128,7 +129,7 @@ describe("functional workspace runtime",()=>{
     await runtime.load("w");
     const detection=runtime.detectNuclei(["f1"]);
     await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
-    let confirmed=false;const confirming=runtime.applySetup({nuclear:[],design:null}).then(()=>{confirmed=true;});
+    let confirmed=false;const confirming=runtime.applySetup({stains:[],design:null}).then(()=>{confirmed=true;});
     await new Promise(resolve=>setTimeout(resolve,10));expect(confirmed).toBe(false);
     finish();await detection;await confirming;
     expect(confirmed).toBe(true);expect(runtime.detecting).toBe(false);expect(runtime.getSnapshot().error).toBe("");
@@ -311,7 +312,7 @@ describe("functional workspace runtime",()=>{
   it("no longer offers nuclei detected under other stains than the saved ones (#337)",async()=>{
     const {runtime,adapter,recipe,assignments}=fixture(false);
     const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,spec_current:false,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
-    const saveChannelAssignments=vi.fn(async()=>{adapter.getChannelAssignments.mockResolvedValue({...assignments,version:2});});
+    const saveChannelAssignments=vi.fn(async(_workspace:string,body:{assignments:never[]})=>{adapter.getChannelAssignments.mockResolvedValue({...assignments,version:2,assignments:body.assignments});});
     // After the change the server lists the run as made under other stains: its candidates are not offered again.
     Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>run),listWorkspaceRuns:vi.fn(async()=>[run]),readResult:vi.fn(async()=>result("candidate")),saveChannelAssignments});
     await runtime.load("w");await runtime.detectNuclei(["f1"]);
@@ -733,9 +734,10 @@ describe("the kind of request (#284 W7)",()=>{
     const {runtime,adapter,writeSpecification}=context,id=(await runtime.requestProposal("全視野で核を数えて","f1")).message.id;
     const design={version:"1.0.0",layout:"single",groups:[{id:"group-1",label:"ActD"}],control_group_id:null,runs:[{id:"Rep1",label:"Rep1",performed_on:null,acquired_on:null}],independence_confirmed:false,
       fields:{f1:{group_id:"group-1",run_id:"Rep1",sample:null,acquired_on:null}}} as const;
-    await runtime.applySetup({nuclear:[{fieldId:"f1",channel:"c4"}],design:design as never});
+    const settled=[{channel_id:"c4",stain:"Hoechst",role:"nuclear" as const},{channel_id:"c5",stain:"NPM1",role:"measure" as const}];
+    await runtime.applySetup({stains:[{fieldIds:["f1"],assignments:settled}],design:design as never});
     // The stain's role as 染色対応 records it (the other channel is measured), and the design with its runs and groups.
-    expect(saved).toEqual([expect.objectContaining({assignments:[{channel_id:"c4",stain:"Hoechst",role:"nuclear"},{channel_id:"c5",stain:"NPM1",role:"measure"}]})]);
+    expect(saved).toEqual([expect.objectContaining({assignments:settled,field_ids:["f1"]})]);
     expect(writeSpecification.mock.calls.at(-1)?.[1].spec).toMatchObject({experiment:design});
     expect(runtime.experiment()).toEqual(design);
     // It applies no AI settings and runs nothing; the run follows only from 「適用して実行」.
@@ -743,16 +745,9 @@ describe("the kind of request (#284 W7)",()=>{
     expect(runtime.canRun(id,"f1")).toBe(true);
     await runtime.runAnswer(id,"f1");
     expect(adapter.run).toHaveBeenCalledTimes(1);expect(adapter.recordEffect).toHaveBeenCalledWith("w",id,"run");
-    // A channel the field does not have is refused before anything is saved.
-    await expect(runtime.applySetup({nuclear:[{fieldId:"f1",channel:"c9"}],design:null})).rejects.toThrow();
+    // An image that is not there any more is refused before anything is saved.
+    await expect(runtime.applySetup({stains:[{fieldIds:["gone"],assignments:settled}],design:null})).rejects.toThrow();
     expect(saved).toHaveLength(1);
-    // An image that came later is read like the one before it, with the names and roles the researcher gave there.
-    const image=(id:string,values:Array<[string,string|null,string|null]>)=>({id,label:id,width:10,height:10,channels:values.map(([channel,stain,own])=>({id:channel,label:stain??channel,stain,role:own})),previews:{},results:{}});
-    context.loadPreview.mockImplementation(async()=>({workspaceId:"w",title:"fixture",channels:[],fields:[image("f1",[["c4","DNA","nuclear"],["c5","blank","unused"]]),image("f2",[["c4",null,null],["c5",null,null]])]}) as never);
-    const restore=adapter.restore.getMockImplementation()!;
-    adapter.restore.mockImplementation(async(...args:Parameters<typeof restore>)=>{const value=await restore(...args);return {...value,fields:[...value.fields,{...value.fields[0],id:"f2"}]};});
-    await runtime.reload();await runtime.applySetup({nuclear:[{fieldId:"f2",channel:"c4"}],design:null});
-    expect(saved[1]).toMatchObject({assignments:[{channel_id:"c4",stain:"DNA",role:"nuclear"},{channel_id:"c5",stain:"blank",role:"unused"}]});
   });
   it("waits for the researcher's choice when an answer names several nuclear stains",async()=>{
     const context=fixture();let role:"nuclear"|null=null;
@@ -977,11 +972,14 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     await background.runtime.load("w");await background.runtime.preview("f1","nuclei");
     expect(background.runtime.adoption("nuclei")).toEqual({fields:["f1","f2"],state:"background",blocking:["f2"]});
 
-    // An exclusion or another adoption after the run changes the selection it was made from: the server would refuse it.
+    // An exclusion or another adoption of its images after the run changes what it was made from: the server would refuse it.
     const changed=three(recipe=>[step(recipe,"f1"),step(recipe,"f2")]);
     await changed.runtime.load("w");await changed.runtime.preview("f1","nuclei");
     expect(changed.runtime.adoption("nuclei")?.state).toBe("ready");
-    changed.adapter.selection.mockImplementation(()=>({version:2,entries:[]}));
+    const row=(field:string,revision_id:string|null=null)=>({id:field,field_id:field,revision_id,exclusion_reason:null});
+    changed.adapter.selection.mockImplementation(()=>({version:2,entries:[row("f3","adopted since")]}) as never);
+    expect(changed.runtime.adoption("nuclei")?.state).toBe("ready");
+    changed.adapter.selection.mockImplementation(()=>({version:3,entries:[row("f2","adopted since"),row("f3","adopted since")]}) as never);
     expect(changed.runtime.adoption("nuclei")).toEqual({fields:["f1","f2"],state:"changed",blocking:[]});
     await expect(changed.runtime.acceptRun("nuclei")).rejects.toThrow("採用できる候補がありません。");
   });
