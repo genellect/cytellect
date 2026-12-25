@@ -24,11 +24,12 @@ import numpy as np
 from .field_bands import band_rows, let_go
 from .import_words import summed
 from .measurement import limit_fraction
-from .pixel_values import extremes, largest_value, numbers, whole
-from .regions import SaturationRecord
+from .pixel_values import extremes, is_plane, largest_value, numbers, reaches, whole
+from .regions import ChannelSpecType, SaturationRecord
 
 if TYPE_CHECKING:
     from .region_contracts import RegionImageInfo
+    from .region_measurement_v2 import RegionMeasurementSpecType
 
 # A limit in the values: at least LEAST pixels hold the largest one, and TIMES as many as the median of the NEAR values below it.
 # At the end of a detector of 10 to 16 bits FEW are enough: by chance an image ends at exactly 4,095 once in thousands.
@@ -105,12 +106,27 @@ class Limit:
         if self.value is None or self.added is None:
             return None if self.value is None else limit_fraction(pixels, self.value)
         held = np.isfinite(pixels)
-        return float(np.mean((np.asarray(self.added[box])[inside] >= self.value)[held])) if held.any() else 0.0
+        return float(np.mean(reaches(np.asarray(self.added[box])[inside], self.value)[held])) if held.any() else 0.0
 
 
 def end_of_type(channels: Mapping[str, np.ndarray]) -> dict[str, Limit]:
     """As it was decided before 2026-12-25; results from then are calculated again in this way."""
     return {cid: Limit(None, largest_value(plane.dtype)) for cid, plane in channels.items()}
+
+
+def limit_of(plane: np.ndarray, channel: ChannelSpecType, bits: int | None = None) -> Limit:
+    """The limit of one colour of a field, from its own plane."""
+    if channel.acquisition_saturation_value is not None:  # the researcher has said it: acquisition_saturation_fraction
+        return Limit(None, largest_value(plane.dtype))
+    record = record_of(plane, bits)
+    as_ever = record.found_by == "type" and record.limit == largest_value(plane.dtype)
+    return Limit(None if as_ever else record, record.limit)
+
+
+def limits_of_planes(channels: Mapping[str, np.ndarray], specification: RegionMeasurementSpecType) -> dict[str, Limit]:
+    """Where nothing is known of the images but their values. A plane that cannot be measured is refused by the measurement."""
+    return {channel.channel_id: limit_of(channels[channel.channel_id], channel) for channel in specification.channels
+            if is_plane(channels.get(channel.channel_id))}
 
 
 def limits_of(info: RegionImageInfo, channels: Mapping[str, np.ndarray], outlines: Mapping[str, np.ndarray]) -> dict[str, Limit]:
@@ -125,12 +141,8 @@ def limits_of(info: RegionImageInfo, channels: Mapping[str, np.ndarray], outline
             record = (SaturationRecord(limit=None, found_by=None, of_added_planes=True) if largest is None or largest is plane
                       else record_of(largest, bits, of_added_planes=True))
             limits[cid] = Limit(record, record.limit, largest)
-        elif channel.acquisition_saturation_value is not None:  # the researcher has said it: acquisition_saturation_fraction
-            limits[cid] = Limit(None, largest_value(plane.dtype))
         else:
-            record = record_of(plane, bits)
-            as_ever = record.found_by == "type" and record.limit == largest_value(plane.dtype)
-            limits[cid] = Limit(None if as_ever else record, record.limit)
+            limits[cid] = limit_of(plane, channel, bits)
     return limits
 
 
@@ -156,7 +168,7 @@ def saturated_pixels(limit: Limit) -> np.ndarray | None:
         return None
     where = np.zeros(limit.added.shape, bool)
     for rows in band_rows(where.shape):
-        where[rows] = np.asarray(limit.added[rows]) >= limit.value
+        where[rows] = reaches(np.asarray(limit.added[rows]), limit.value)
         let_go(limit.added)
     return where if where.any() else None
 

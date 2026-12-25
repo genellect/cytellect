@@ -329,7 +329,7 @@ def measure_regions(
     IDs may be sparse or describe disconnected pixel unions. Neither property
     implies multiple biological cells. All backgrounds must be confirmed and
     outside the union of this region set. No unconfirmed offset is assumed zero.
-    ``limits`` tells the saturated pixels (saturation.py); without it they are those at the end of the type.
+    ``limits`` tells the saturated pixels (saturation.py); without it the values of the planes alone decide.
     """
     specification = RegionMeasurementSpec.model_validate(specification)
     validate_label_array(labels)
@@ -349,6 +349,10 @@ def measure_regions(
             raise ValueError("region_background_nonempty_boolean_shape_required")
         check_acquisition_limit(image, channel.acquisition_saturation_value)
 
+    if limits is None:
+        from .saturation import limits_of_planes  # it is built on the contracts of this module
+
+        limits = limits_of_planes(channels, specification)
     backgrounds = {entry.channel_id: entry for entry in specification.backgrounds}
     provenance = tuple(ChannelProvenance(
         channel=channel,
@@ -359,7 +363,7 @@ def measure_regions(
         background_pixel_count=int(background_masks[channel.channel_id].sum()),
         background_median=median(numbers(channels[channel.channel_id][background_masks[channel.channel_id]])),
         storage_maximum=largest_value(channels[channel.channel_id].dtype),
-        saturation=None if limits is None else limits[channel.channel_id].record,
+        saturation=limits[channel.channel_id].record,
         missing_pixels=missing_pixels(channels[channel.channel_id]) or None,
     ) for channel in specification.channels)
     by_channel = {record.channel.channel_id: record for record in provenance}
@@ -380,8 +384,7 @@ def measure_regions(
             origin = by_channel[channel.channel_id]
             saturation = channel.acquisition_saturation_value
             missing = area_px - len(numbers(pixels))
-            saturated = (limit_fraction(pixels, origin.storage_maximum) if limits is None
-                         else limits[channel.channel_id].share(pixels, box, mask))
+            saturated = limits[channel.channel_id].share(pixels, box, mask)
             rows.append(RegionMeasurementRow(
                 field_id=specification.field_id, analysis_revision_id=specification.analysis_revision_id,
                 region_set_id=specification.region_set.region_set_id,

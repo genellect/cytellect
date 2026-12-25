@@ -79,7 +79,9 @@ def test_every_type_is_measured_with_its_own_values(protocol, dtype):
         exact = [float(value) for value in inside]
         assert (row.mean, row.median, row.integrated) == (sum(exact) / len(exact), sorted(exact)[(len(exact) - 1) // 2]
                                                           if len(exact) % 2 else sum(exact) / 2, sum(exact))
-        assert row.storage_limit_fraction == 0 and "missing_pixels" not in row.model_dump()
+        # Nobody can know it of fractions, and of whole numbers with signs beyond 16 bits (saturation.py).
+        assert row.storage_limit_fraction == (None if np.dtype(dtype).name in ("int32", "int64", "float16", "float32", "float64") else 0)
+        assert "missing_pixels" not in row.model_dump()
         if protocol == "1.0.0":
             assert row.mean_corrected == pytest.approx(row.mean - 1) and row.integrated_corrected == row.integrated - len(exact)
     assert type(table).model_validate_json(table.model_dump_json()) == table
@@ -188,7 +190,9 @@ def test_a_field_read_in_bands_gives_the_record_of_the_field_in_one_piece(protoc
     plane = plane.astype(dtype) if np.dtype(dtype).kind != "f" else (plane / 3000 - 0.03).astype(dtype)
     if np.dtype(dtype).kind == "f":
         plane[random.random(shape) < 0.01] = np.nan
-    labels = np.where((np.indices(shape) // 20 % 5 == 0).all(axis=0), 1 + np.indices(shape)[0] // 100 * 3 + np.indices(shape)[1] // 100, 0)
+    y, x = np.indices(shape)
+    # Slanted: a region begins and ends at another column in every band.
+    labels = np.where((np.indices(shape) // 20 % 5 == 0).all(axis=0) & (abs(y % 20 - x % 20) < 14), 1 + y // 100 * 3 + x // 100, 0)
     labels = (labels * 9_000_000).astype(np.uint32)
     extra = np.roll(labels, 30, axis=0)
     more = {"background_exclusion": extra} if protocol == "4.0.0" else {}
@@ -202,7 +206,7 @@ def test_a_field_read_in_bands_gives_the_record_of_the_field_in_one_piece(protoc
     more = {"background_exclusion": saved["extra"]} if more else {}
     banded = measured(protocol, {name: saved[name] for name in "ab"}, saved["labels"], **more)
     assert banded.model_dump_json() == whole.model_dump_json() and region_boxes(saved["labels"]) == boxes
-    assert label_pairs(saved["labels"], extra + labels // 9_000_000) == pairs and {sum(under.values()) for under in pairs.values()} == {400}
+    assert label_pairs(saved["labels"], extra + labels // 9_000_000) == pairs and {sum(under.values()) for under in pairs.values()} == {358}
     if protocol == "4.0.0":
         assert isinstance(whole, RegionMeasurementTableV4)
         assert {item.background.status for item in whole.channel_provenance} == {"established"}

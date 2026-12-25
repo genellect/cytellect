@@ -100,6 +100,12 @@ def extremes(plane: np.ndarray) -> tuple[float, float] | None:
     return (min(found), max(found)) if found else None
 
 
+def reaches(values: np.ndarray, limit: int | float) -> np.ndarray:
+    """Which of the values reach a limit, also one beyond what their type holds, as 65,535 is for 16-bit fractions."""
+    reached: np.ndarray = values >= (np.float64(limit) if values.dtype.kind == "f" else limit)
+    return reached
+
+
 def whole(plane: np.ndarray) -> bool:
     """Whether a plane holds only whole numbers."""
     if plane.dtype.kind in "iu":

@@ -13,6 +13,7 @@ from cytellect_analysis.regions import SaturationRecord
 from cytellect_analysis.saturation import (
     Limit,
     by_condition,
+    end_of_type,
     largest_values,
     limits_of,
     methods_lines,
@@ -134,9 +135,20 @@ def test_the_same_pixels_are_saturated_in_every_form_of_an_image(protocol):
     assert {name: (record.found_by, record.of_added_planes) for name, record in records.items()} == {
         "sixteen": ("values", False), "fractions": ("values", False), "wide": ("values", False), "sum": ("values", True)}
     assert records["sum"].limit == top
-    # Without the decision, as results from before it are calculated again, only the end of the type counts.
-    before = measured(protocol, channels, labels)
+    # Whoever measures without saying where the limits are gets the same decision, from the values.
+    assert measured(protocol, channels, labels) == single
+    # Results from before the decision are calculated again as they were: only the end of the type counts.
+    before = measured(protocol, channels, labels, limits=end_of_type(channels))
     assert all(row.storage_limit_fraction == 0 for row in before.rows) and '"saturation":' not in before.model_dump_json()
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_limit_beyond_what_the_type_holds_is_reached_by_no_pixel():
+    """Whole numbers of a 16-bit camera as 16-bit fractions, which end at 65,504."""
+    plane = np.arange(200, 300, dtype=np.float16).reshape(10, 10)
+    plane[0, 0] = 65_504
+    table = measured("3.0.0", {"a": plane}, np.eye(10, dtype=np.uint32))
+    assert table.channel_provenance[0].saturation.limit == 65_535 and table.rows[0].storage_limit_fraction == 0
 
 
 def test_what_nobody_can_know_is_unknown_and_never_zero():

@@ -41,7 +41,7 @@ from .regions import (
     measure_regions,
     plane_hash,
 )
-from .saturation import Limit, end_of_type
+from .saturation import Limit, limits_of_planes
 
 Digest64 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 PositiveInt = Annotated[int, Field(ge=1)]
@@ -497,16 +497,16 @@ def measure_regions_versioned(channels: dict[str, np.ndarray], labels: np.ndarra
                               limits: Mapping[str, Limit] | None = None) -> RegionMeasurementTableType:
     """``background_exclusion`` adds nonzero pixels (e.g. source nuclei) to the
     automatic-background exclusion of protocol 4.0.0; other protocols refuse it. ``limits`` tells the saturated pixels
-    (saturation.py); without it they are those at the end of the type."""
+    (saturation.py); without it the values of the planes alone decide."""
     specification = _SPEC.validate_python(specification, strict=True)
-    limits = end_of_type(channels) if limits is None else limits
     if isinstance(specification, RegionMeasurementSpecV4):
-        return _measure_automatic_background(channels, labels, background_masks, specification,
-                                             background_exclusion, limits)
+        return _measure_automatic_background(channels, labels, background_masks, specification, background_exclusion,
+                                             limits or limits_of_planes(channels, specification))
     if background_exclusion is not None:
         raise ValueError("region_background_exclusion_invalid")
     if isinstance(specification, RegionMeasurementSpecV3):
         validate_area_backgrounds(specification.measurement, background_masks)
+        limits = limits or limits_of_planes(channels, specification)
         head = _head(channels, labels, specification, limits)
         rows = tuple(_raw_rows(channels, labels, specification, region_boxes(labels), limits))
         provenance = tuple(ChannelProvenanceV3(**{**p.model_dump(), "background": RawBackgroundProvenance()})

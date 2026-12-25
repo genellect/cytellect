@@ -8,7 +8,7 @@ from skimage.filters import threshold_otsu
 from .contracts import Recipe, required_channel_roles
 from .field_bands import in_bands
 from .masks import region_boxes, validate_label_array, validate_labels
-from .pixel_values import is_plane, largest_value, mean, median, numbers, total
+from .pixel_values import is_plane, largest_value, mean, median, numbers, reaches, total
 from .signal_qc import native_signal_quality
 from .steps import step_done
 
@@ -45,7 +45,7 @@ def region_values(raw, mask, background, legacy=False):
 def limit_fraction(pixels: np.ndarray, limit: int | float) -> float:
     """The part of the pixels with a number that reach the limit of the type or of the detector."""
     pixels = numbers(pixels)
-    return float(np.mean(pixels >= limit)) if len(pixels) else 0.0
+    return float(np.mean(reaches(pixels, limit))) if len(pixels) else 0.0
 
 
 NUCLEOLAR_STATES = frozenset({"candidate", "no_candidate", "indeterminate", "unclassified",
