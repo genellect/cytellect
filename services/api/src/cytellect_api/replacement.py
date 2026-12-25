@@ -11,7 +11,6 @@ from sqlalchemy import select, update
 
 from .channel_assignments import assignments_at
 from .db import (
-    fields,
     workspace_analysis_specs,
     workspace_channel_assignments,
     workspace_field_links,
@@ -42,21 +41,21 @@ def renamed(value: Any, after: dict[str, str | None]) -> Any:
     return after.get(value, value) if isinstance(value, str) else value
 
 
-def carry_over(conn, wid: str, after: dict[str, str | None], gone: dict[str, Any]) -> None:
-    """``after``: the new id for each field that is gone, or None; ``gone``: their rows. Within the caller's transaction."""
-    colours: dict[str, set[str]] = {}
-    for old, new in after.items():
-        if new is None:
-            continue
-        row = conn.execute(select(fields.c.metadata, fields.c.image_info).where(fields.c.id == new)).mappings().one()
-        before, info = gone[old], dict(row["image_info"])
-        colours[old] = {channel["channel_id"] for channel in before["image_info"]["channels"]}
-        colours[new] = {channel["channel_id"] for channel in info["channels"]}
-        known = {key: value for key, value in before["metadata"].items() if value is not None}
-        if (before["image_info"].get("calibration") or {}).get("source") == "entered" and before["image_info"]["shape"] == info["shape"]:
-            info["calibration"] = before["image_info"]["calibration"]
-            info["calibration_history"] = before["image_info"].get("calibration_history", [])
-        conn.execute(update(fields).where(fields.c.id == new).values(metadata={**row["metadata"], **known}, image_info=info))
+def inherited(old, new) -> dict[str, Any]:
+    """What the row of a field takes over from that of the one whose place it takes: the condition and the sample, and a pixel
+    size that somebody entered."""
+    info, before = dict(new["image_info"]), old["image_info"]
+    if (before.get("calibration") or {}).get("source") == "entered" and before["shape"] == info["shape"]:
+        info["calibration"] = before["calibration"]
+        info["calibration_history"] = before.get("calibration_history", [])
+    return {"metadata": {**new["metadata"], **{key: value for key, value in old["metadata"].items() if value is not None}}, "image_info": info}
+
+
+def carry_over(conn, wid: str, after: dict[str, str | None], rows: dict[str, Any]) -> None:
+    """What the documents of a workspace say about its fields. ``after``: the new id for each field that is gone, or None;
+    ``rows``: the rows of both. Within the caller's transaction."""
+    colours = {fid: {channel["channel_id"] for channel in rows[fid]["image_info"]["channels"]}
+               for old, new in after.items() if new is not None for fid in (old, new)}
 
     def saved(table):
         return conn.execute(select(table).where(table.c.workspace_id == wid)).mappings().first()

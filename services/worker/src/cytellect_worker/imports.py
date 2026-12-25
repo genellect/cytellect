@@ -14,7 +14,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -35,14 +35,17 @@ from cytellect_api.db import (
     workspaces,
 )
 from cytellect_api.imports import RESERVE_BYTES, import_folder, picture_key
-from cytellect_api.replacement import carry_over
+from cytellect_api.replacement import carry_over, inherited
 from sqlalchemy import delete, select, update
 
 from .supervision import _stop_attempt_processes, interpreter_flags
 
-# What a process that opens files of others has no use for.
-SECRETS = re.compile(r"TOKEN|SECRET|PASSWORD|KEY|CREDENTIAL|PROXY_", re.I)
+# A process that opens files of others gets no key, no address of a service or a database, and of our own settings only those
+# that the general reader needs.
+SECRETS = re.compile(r"TOKEN|SECRET|PASS|KEY|CREDENTIAL|PROXY|DATABASE|DSN|AUTH|COOKIE|_UR[LI]$|^(?:PG|AWS|GOOGLE|AZURE)", re.I)
+NEEDED = frozenset({"CYTELLECT_ENGINE_ASSETS", "CYTELLECT_FIJI_EXECUTABLE"})
 PROGRESS_SECONDS, FOUND_SECONDS = 0.5, 2.0  # how often the database hears of the progress, and of the longer lists
+START_SECONDS = 300.0  # for the process to load its libraries: on a busy computer that takes longer than any file
 # Reasons that may have gone when an import is started again: the files were added, or the computer has more to give.
 MAY_CHANGE = frozenset({"companions_missing", "part_of_another", "failed", "memory", "time", "disk_full", "reader_missing"})
 
@@ -73,12 +76,18 @@ class Limits:
         return cls(memory, int(memory * 0.6), 1200)
 
 
+def given(environment: Mapping[str, str]) -> dict[str, str]:
+    """What the reading process gets of the environment."""
+    return {name: value for name, value in environment.items()
+            if name in NEEDED or not name.upper().startswith("CYTELLECT_") and not SECRETS.search(name)}
+
+
 class Reader:
     """The process that reads one import. It may be started ahead: it loads its libraries and waits."""
     PROGRAM = ("-m", "cytellect_analysis.importing")
 
     def __init__(self, settings):
-        environment = {name: value for name, value in os.environ.items() if not SECRETS.search(name)}
+        environment = given(os.environ)
         if settings.fiji_executable:
             environment["CYTELLECT_FIJI_EXECUTABLE"] = str(settings.fiji_executable)
         self.process = subprocess.Popen(
@@ -208,7 +217,7 @@ class Pass:
     def _read(self, reader: Reader, limits: Limits, skip: set[str]) -> tuple[str, str, str] | None:
         """Read what is not there. None at the end; else the set at which the process had to be stopped, its file, and why."""
         self.progress["read"] = 0
-        now, path, heard, beat, looked = "", "", time.monotonic(), 0.0, 0.0
+        now, path, begun, heard, beat, looked = "", "", False, time.monotonic(), 0.0, 0.0
         try:
             reader.ask(self.request(limits, skip))
             while True:
@@ -223,10 +232,10 @@ class Pass:
                 try:
                     line = reader.said.get(timeout=0.25)
                 except queue.Empty:
-                    if time.monotonic() - heard > limits.silence_s:
+                    if time.monotonic() - heard > (limits.silence_s if begun else START_SECONDS):
                         return now, path, "time"
                     continue
-                heard = time.monotonic()
+                heard, begun = time.monotonic(), True
                 if line is None:
                     return now, path, "failed"
                 event = json.loads(line)
@@ -334,25 +343,32 @@ class Pass:
         """The new fields take the place of the old ones, and the job ends, in one transaction. False when more was asked for
         meanwhile: then the import is read once more, and these are the old ones."""
         iid, there = self.record["id"], {key for one in self.sets.values() for key in one["fields"]}
+        came = [self._row(found, found["id"]) for found in self.held.values()]
         with self.store.transaction() as conn:
             self._leased(conn)
-            before = self._rows(conn) if self.held else []
-            for found in self.held.values():
-                conn.execute(fields.insert().values(**self._row(found, found["id"])))
-            live = [dict(row) for row in conn.execute(select(fields).where(fields.c.import_id == iid).order_by(*FIELD_ORDER)).mappings()]
-            new = {found["id"] for found in self.held.values()}
-            kept = [row for row in live if row["id"] in new or picture_key(row) not in self.held and (
-                picture_key(row) in there or picture_key(row).rpartition("-")[0] in self.given_up)]
-            gone = [row for row in live if row not in kept]
-            after = {row["id"]: successor(row, kept) for row in gone}
-            for row in gone:
-                conn.execute(replaced_fields.insert().values(**row, replaced_by=after[row["id"]]))
+            before = self._rows(conn)
+            kept = [*(row for row in before if row["import_id"] == iid and picture_key(row) not in self.held and (
+                picture_key(row) in there or picture_key(row).rpartition("-")[0] in self.given_up)), *came]
+            stays = {row["id"] for row in kept}
+            gone = {row["id"]: row for row in before if row["import_id"] == iid and row["id"] not in stays}
+            after = successors(gone, kept)
+            places = {fid: position for position, fid in enumerate(in_place(before, gone, came))}
+            rows = {row["id"]: row for row in kept}
+            for fid, name in after.items():
+                if name is not None:
+                    rows[name] = {**rows[name], **inherited(gone[fid], rows[name])}
+            if came:
+                conn.execute(fields.insert(), [{**rows[row["id"]], "position": places[row["id"]]} for row in came])
             if gone:
-                conn.execute(delete(fields).where(fields.c.id.in_(list(after))))
-                carry_over(conn, self.record["workspace_id"], after, {row["id"]: row for row in gone})
-            if self.held:
-                for position, fid in enumerate(in_place(before, {row["id"]: row for row in gone}, [row for row in kept if row["id"] in new])):
-                    conn.execute(update(fields).where(fields.c.id == fid, fields.c.position.is_distinct_from(position)).values(position=position))
+                conn.execute(replaced_fields.insert(), [{**row, "replaced_by": after[fid]} for fid, row in gone.items()])
+                conn.execute(delete(fields).where(fields.c.id.in_(list(gone))))
+                carry_over(conn, self.record["workspace_id"], after, {**gone, **rows})
+            for row in before:  # what was there: a condition that it takes over, and its place among the images
+                values = {name: rows[row["id"]][name] for name in ("metadata", "image_info") if row["id"] in rows and rows[row["id"]][name] != row[name]}
+                if came and row["id"] in places and places[row["id"]] != row["position"]:
+                    values["position"] = places[row["id"]]
+                if values:
+                    conn.execute(update(fields).where(fields.c.id == row["id"]).values(**values))
             self.progress.pop("now", None)
             conn.execute(update(imports).where(imports.c.id == iid).values(found=self._found(), progress=self.progress))
             self.held = {}
@@ -373,32 +389,40 @@ def brief(info) -> dict[str, Any] | None:
     return {"channels": info["channels"], "reading": {"colours": (info.get("reading") or {}).get("colours", [])}}
 
 
-def successor(row, candidates) -> str | None:
-    """The field that takes the place of another one: the same picture, or the one that is made of the same files."""
-    same = next((one for one in candidates if picture_key(one) == picture_key(row)), None)
-    if same is not None:
-        return same["id"]
-    sources = {one["path"] for one in row["image_info"]["reading"]["sources"]}
-    shared = {one["id"]: len(sources & {source["path"] for source in one["image_info"]["reading"]["sources"]}) for one in candidates}
-    best = max(shared, key=lambda fid: shared[fid], default=None)
-    return best if best is not None and shared[best] else None
+def made_of(row) -> set[str]:
+    return {one["path"] for one in row["image_info"]["reading"]["sources"]}
 
 
-def in_place(before, gone, new) -> list[str]:
+def successors(gone, kept) -> dict[str, str | None]:
+    """The field that takes the place of each old one: the same picture, or the one that is made of the most of its files."""
+    same, files = {picture_key(row): row["id"] for row in kept}, {row["id"]: made_of(row) for row in kept}
+    after: dict[str, str | None] = {}
+    for fid, row in gone.items():
+        after[fid] = same.get(picture_key(row))
+        if after[fid] is None:
+            mine = made_of(row)
+            best = max(files, key=lambda name: len(mine & files[name]), default=None)
+            after[fid] = best if best is not None and mine & files[best] else None
+    return after
+
+
+def in_place(before, gone, came) -> list[str]:
     """The order of the images of a workspace after another reading: a new field stands where that one stood which was made of the
     same picture, or of the same files."""
-    order, waiting = [], list(new)
-    keys = {picture_key(row) for row in gone.values()}
+    keys, order = {picture_key(row) for row in gone.values()}, list[str]()
+    waiting = {row["id"]: row for row in came}
+    same = {picture_key(row): row["id"] for row in came}
+    others = {fid: made_of(row) for fid, row in waiting.items() if picture_key(row) not in keys}
     for row in before:
         if row["id"] not in gone:
             order.append(row["id"])
             continue
-        files = {one["path"] for one in row["image_info"]["reading"]["sources"]}
-        here = [one for one in waiting if picture_key(one) == picture_key(row)] or [
-            one for one in waiting if picture_key(one) not in keys and files & {source["path"] for source in one["image_info"]["reading"]["sources"]}]
-        order += [one["id"] for one in here]
-        waiting = [one for one in waiting if one not in here]
-    return [*order, *(one["id"] for one in waiting)]
+        own = same.get(picture_key(row))
+        here = [own] if own is not None and own in waiting else [fid for fid, files in others.items() if fid in waiting and files & made_of(row)]
+        order += here
+        for fid in here:
+            del waiting[fid]
+    return [*order, *waiting]
 
 
 def run_import(store, settings, job, ends: Callable[[], bool] = lambda: False, reader: Reader | None = None) -> None:

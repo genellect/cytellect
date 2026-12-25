@@ -49,9 +49,11 @@ also holds when the page is read again meanwhile, and an image that the research
 connection is shown by the connection notice, and the sending goes on once the service answers
 ([Packaged local browser workspace](#packaged-local-browser-workspace)).
 
-How an image was read stands below it (「読み方：Z 14 枚：明るさは合計、輪郭は最大値」). 「変える」 reads all images of the same
-form in another way: one plane, another time, colours as one or as three. Their outlines are found again. Where the values of a
-brightness depend on it, the name of the table and of the result says so (「核の平均輝度（NPM1、Z 14 枚の合計）」).
+How an image was read stands below it, in the service's words (`reading_lines`: 「読み方：Z 14 枚：明るさは合計、輪郭は最大値」).
+「変える」 reads all images of the same form in another way: one plane, another time, colours as one or as three. Their outlines
+are found again. Where the values of a brightness depend on it, the name of the table and of the result says so (`axis_note`:
+「核の平均輝度（NPM1、Z 14 枚の合計）」). `GET /v1/region-fields/{id}/preview?plane=outline` gives the plane on which outlines are
+detected; no screen shows it yet.
 
 Beside 実験, 統計 and グラフ the AI panel is a column of its own and covers neither the figure nor the settings
 ([#347](https://github.com/genellect/cytellect/issues/347)). From 1,700 px the settings and the AI stand side by side; below

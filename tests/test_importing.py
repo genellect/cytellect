@@ -1,6 +1,7 @@
 """Whatever files are chosen, each place that was imaged becomes one field with the values of the file, and what was read and how
-is said. The planes made here hold numbers drawn at random: they check the arithmetic and the arrangement, not a biological
-image. The files of the makers are real ones (fixtures/public/formats)."""
+is said. The planes made here are synthetic (合成), numbers drawn at random: they check the arithmetic and the arrangement, not a
+biological image. The files of the makers are real ones (fixtures/public/formats)."""
+import hashlib
 import io
 import json
 import shutil
@@ -12,9 +13,9 @@ import pytest
 import tifffile
 from cytellect_analysis import importing
 from cytellect_analysis.colour_identity import KnownColours
-from cytellect_analysis.import_planes import hue_of, positions, put_together, smallest
+from cytellect_analysis.import_planes import hue_of, positions, put_together, type_of_sum
 from cytellect_analysis.import_sets import File, arranged, look, stem
-from cytellect_analysis.import_words import axis_note, reading_lines
+from cytellect_analysis.import_words import axis_note, methods_lines, methods_sentence, reading_lines
 from cytellect_analysis.importing import Reading, common_name, main, mark_of, named
 from cytellect_analysis.open_images import Channel, OutOfRoom, Picture
 from cytellect_analysis.reading_contracts import ImportPlan
@@ -47,7 +48,7 @@ class Import:
         self.events, self.count = [], len(files)
         self.known = more.pop("known", None) or KnownColours()
         Reading("import-1", files, self.folder / "out", self.folder / "scratch", lambda event: self.events.append(json.loads(json.dumps(event))),
-                ImportPlan.model_validate(plan or {}), known=self.known, within=root, strict=True, **more).run()
+                ImportPlan.model_validate(plan or {}), known=self.known, within=root, **{"strict": True, **more}).run()
         self.fields = {event["field"]["name"]: event["field"] for event in self.events if "field" in event}
         self.aside = [one for event in self.events for one in event.get("aside", ())]
         self.without = {one["path"]: one["why"] for event in self.events for one in event.get("without", ())}
@@ -105,8 +106,10 @@ def test_another_plane_or_a_range(root, choice, used, mode):
     assert bool(read.info().outline_arrays) is (len(used) > 1)
 
 
-def test_sums_stay_exact_in_the_smallest_type_that_holds_them():
-    for kind, top, expected in ((np.uint8, 28, np.uint8), (np.uint8, 255, np.uint16), (np.uint16, 60000, np.uint32), (np.int16, 30000, np.int32)):
+def test_sums_stay_exact_and_their_type_does_not_depend_on_the_values():
+    """Values of two types are not tested against each other: a dark and a bright stack of one experiment are to have one."""
+    for kind, top, expected in ((np.uint8, 3, np.uint16), (np.uint8, 255, np.uint16), (np.uint16, 9, np.uint32), (np.uint16, 60000, np.uint32),
+                                (np.int16, 30000, np.int32)):
         stack = numbers(9, 8, 8, kind=kind, top=top) - (np.int16(5) if kind == np.int16 else 0)
         stack[:, 0, 0] = top
         result = put_together(lambda z, stack=stack: stack[z], range(9))
@@ -115,7 +118,11 @@ def test_sums_stay_exact_in_the_smallest_type_that_holds_them():
     values[2, 0, 0] = np.nan
     result = put_together(lambda z: values[z], range(4))
     assert result.values.dtype == np.float32 and np.isnan(result.values[0, 0]) and result.outline[0, 0] == np.nanmax(values[:, 0, 0])
-    assert smallest(np.full((2, 2), 2 ** 40, np.uint64), np.dtype(np.uint16)).dtype == np.float64
+    assert [type_of_sum(np.dtype(kind), count) for kind, count in ((np.uint8, 257), (np.uint8, 258), (np.uint32, 2), (np.int8, 256))] == [
+        np.uint16, np.uint32, np.float64, np.int16]
+    whole = np.array([[[1, 2]], [[3, 2 ** 40]]], np.int64)
+    result = put_together(lambda z: whole[z], range(2))
+    assert result.values.tolist() == [[4, 2 ** 40 + 2]] and result.outline.tolist() == [[3, 2 ** 40]]
 
 
 def test_colours_of_different_types_keep_their_values(root):
@@ -308,6 +315,42 @@ def test_a_zip_is_read_like_a_folder(root):
     assert Import(root).without["images.zip"] == "cut_off"
 
 
+def test_a_picture_that_became_no_field_leaves_nothing_behind(root, monkeypatch):
+    """Neither the names of its colours, nor itself as that of which another file would be a copy."""
+    content = io.BytesIO()
+    tifffile.imwrite(content, numbers(2, 12, 12), imagej=True, metadata={"axes": "CYX", "Labels": ["DAPI", "GFP"]})
+    for name in ("a.tif", "b.tif"):
+        (root / name).write_bytes(content.getvalue())
+    write_colours(root, ["c.tif"])
+    whole = Reading._image_info
+    monkeypatch.setattr(Reading, "_image_info", lambda self, draft, *more: whole(self, draft, *more) if draft.name == "c" else 1 / 0)
+    read = Import(root, strict=False)
+    assert read.without == {"a.tif": "failed", "b.tif": "failed"} and not read.aside
+    assert [channel.channel_id for channel in read.info("c").channels] == ["c1"] and [path.name for path in (read.folder / "out").iterdir()] == [
+        read.fields["c"]["folder"]]
+
+
+def test_colours_that_the_file_calls_the_same_can_be_told_apart(root):
+    for name in ("a.tif", "b.tif"):
+        tifffile.imwrite(root / name, numbers(2, 12, 12), ome=True, photometric="minisblack", metadata={"axes": "CYX", "Channel": {"Name": ["488/640 1x", "488/640 1x"]}})
+    read = Import(root)
+    channels = [[(channel.channel_id, channel.label) for channel in read.info(name).channels] for name in ("a", "b")]
+    assert channels[0] == channels[1] and [label for _, label in channels[0]] == ["488/640 1x", "488/640 1x (2)"] and channels[0][0][0] != channels[0][1][0]
+
+
+def test_long_work_on_a_file_shows_that_it_goes_on(root, monkeypatch):
+    """Else a ZIP that takes minutes to unpack would be stopped like a file that hangs."""
+    content = bytes(20 * 1024**2)
+    with zipfile.ZipFile(root / "a.zip", "w") as out:
+        out.writestr("a.bin", content)
+    said = []
+    look([File("a.zip", root / "a.zip", len(content))], root, lambda _bytes: True, lambda: said.append("unpacked"))
+    assert len(said) == 2 + 3  # each file, and the three pieces of the one inside
+    reading = Reading("i", [], root, root, lambda _event: None)
+    monkeypatch.setattr(reading, "_alive", lambda: said.append("hashed"))
+    assert reading._hash(File("a.zip", root / "a.zip", 1)) == hashlib.sha256((root / "a.zip").read_bytes()).hexdigest() and said.count("hashed") == 3
+
+
 def test_names_in_a_zip_of_windows_in_japan(root):
     name = "画像/核.tif".encode("cp932").decode("cp437")
     entry = zipfile.ZipInfo(name)
@@ -495,6 +538,15 @@ def test_one_position_of_a_set_lacks_nothing_and_the_others_can_follow(root):
     assert [len(event["fields"]) for event in again.events if "fields" in event] == [2]
 
 
+def test_a_file_whose_record_lies_in_another_one_says_so(root):
+    """As from a plate: the TIFF holds the planes, and the names and the size are in a file that was not chosen."""
+    record = ('<?xml version="1.0"?><OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06" UUID="urn:uuid:1">'
+              '<BinaryOnly MetadataFile="plate.companion.ome" UUID="urn:uuid:2"/></OME>')
+    tifffile.imwrite(root / "A01.ome.tif", numbers(12, 12), description=record, metadata=None)
+    read = Import(root)
+    assert reading_lines(read.info().reading.model_dump()) == ["一緒に選ばれていないファイル：「plate.companion.ome」"]
+
+
 def test_a_colour_whose_file_is_missing_is_named_and_can_follow(root):
     files = {"f_C0.ome.tif": (0, 0), "f_C1.ome.tif": (0, 1), "f_C2.ome.tif": (0, 2)}
     planes = ome_set(root, files, 1, ["DAPI", "GFP", "Cy5"])
@@ -524,12 +576,20 @@ def test_the_files_of_the_makers(root):
     assert not read.aside and not read.without
 
 
-def test_the_methods_say_how_a_field_was_read(root):
-    from cytellect_analysis.import_words import methods_sentence
+def test_the_methods_say_how_the_images_were_read(root):
     tifffile.imwrite(root / "a.tif", numbers(3, 5, 20, 20), imagej=True, metadata={"axes": "TZYX", "spacing": 0.5, "unit": "um", "finterval": 30.0})
-    sentence = methods_sentence(Import(root, forms={"TIFF C1 Z T": {"heights": {"first": 1, "last": 3}, "time": 2}}).info().reading.model_dump())
-    assert sentence == (f"read with tifffile {tifffile.__version__} (TIFF); the values are the sum of Z planes 2-4 of 5, 0.5 um apart, pixel by pixel and "
-                        "without scaling, and outlines were detected on the largest value of the same planes; time point 3 of 3 (60 s) was used.")
+    part = Import(root, forms={"TIFF C1 Z T": {"heights": {"first": 1, "last": 3}, "time": 2}}).info().reading.model_dump()
+    by = f"read with tifffile {tifffile.__version__} (TIFF)"
+    projected = "pixel by pixel and without scaling, and outlines were detected on the largest value of the same planes"
+    assert methods_sentence(part) == f"{by}; the values are the sum of Z planes 2-4 of 5, 0.5 um apart, {projected}; time point 3 of 3 (60 s) was used."
+    # Stacks of several sizes that were read in one way are one sentence; an image that no import read is only counted.
+    (root / "a.tif").unlink()
+    for name, count, step in (("b", 4, 0.5), ("c", 9, 0.3), ("d", 6, 0.5)):
+        tifffile.imwrite(root / f"{name}.tif", numbers(count, 20, 20), imagej=True, metadata={"axes": "ZYX", "spacing": step, "unit": "um"})
+    tifffile.imwrite(root / "flat.tif", numbers(20, 20), metadata=None)
+    read = Import(root)
+    assert methods_lines([*(read.info(name).reading.model_dump() for name in ("b", "c", "d", "flat")), None]) == [
+        f"3 of 5 images: {by}; the values are the sum of all Z planes (4 to 9), 0.3 to 0.5 um apart, {projected}.", f"1 of 5 images: {by}."]
 
 
 def test_a_set_of_a_microscope_may_come_in_a_zip(root):
