@@ -172,8 +172,20 @@ def registered_intake(intake):
     return {key: value for key, value in intake.items() if key not in ("stage", "code")} | {"state": "registered"}
 
 
+def says_something(entry) -> bool:
+    """Whether a row says more than that its field is there. A field without a row is one whose outlines are not found yet, so
+    fields that an import adds meanwhile change nothing that was selected."""
+    return bool(not entry.get("field_id") or entry.get("revision_id") or entry.get("exclusion_reason")
+                or entry.get("target_revisions") or entry.get("intake"))
+
+
+def same_selection(one, other) -> bool:
+    return one["version"] == other["version"] and [entry for entry in one["entries"] if says_something(entry)] == [
+        entry for entry in other["entries"] if says_something(entry)]
+
+
 def assert_selection(conn, wid, expected):
-    if selection_at(conn, wid) != expected:
+    if not same_selection(selection_at(conn, wid), expected):
         raise HTTPException(409, "workspace_selection_changed")
 
 
@@ -198,10 +210,10 @@ def register_workspace_selection_routes(api, store, owner, workspace, touch):
             old = {entry["id"]: entry for entry in previous["entries"]}
             current = {entry["id"]: entry for entry in entries}
             # Only a row that never became a field may be removed ("追加をやめる"); a field's row stays.
-            if any(old[eid]["field_id"] for eid in set(old) - set(current)):
+            if any(old[eid]["field_id"] and says_something(old[eid]) for eid in set(old) - set(current)):
                 raise HTTPException(409, "workspace_entries_cannot_disappear")
             registered = set(conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid)).scalars())
-            if {entry["field_id"] for entry in entries if entry["field_id"]} != registered:
+            if {entry["field_id"] for entry in entries if entry["field_id"]} - registered:
                 raise HTTPException(409, "workspace_all_fields_required")
             for entry in entries:
                 before = old.get(entry["id"])

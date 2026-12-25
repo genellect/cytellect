@@ -337,7 +337,7 @@ def test_what_shows_the_same_once_more_is_set_aside_and_named(root):
     assert {(one["path"], one["why"], one["of"]) for one in read.aside} == {("1_Overlay.tif", "overlay", "1"), ("1_regions.tif", "regions", None)}
     # Whoever wants them gets them.
     wanted = Import(root, plan, use=frozenset(one["id"] for one in read.aside))
-    assert set(wanted.fields) == {"1", "again", "1_Overlay", "1_regions"} and not wanted.aside
+    assert set(wanted.fields) == {"1", "again", "1_Overlay", "1_regions"} and len(wanted.aside) == 2
     # Alone, an overlay is the picture that there is.
     for name in ("1_CH1.tif", "1_CH2.tif", "again.tif"):
         (root / name).unlink()
@@ -489,6 +489,14 @@ def test_the_files_of_the_makers(root):
     assert not read.aside and not read.without
 
 
+def test_the_methods_say_how_a_field_was_read(root):
+    from cytellect_analysis.import_words import methods_sentence
+    tifffile.imwrite(root / "a.tif", numbers(3, 5, 20, 20), imagej=True, metadata={"axes": "TZYX", "spacing": 0.5, "unit": "um", "finterval": 30.0})
+    sentence = methods_sentence(Import(root, forms={"TIFF C1 Z T": {"heights": {"first": 1, "last": 3}, "time": 2}}).info().reading.model_dump())
+    assert sentence == (f"read with tifffile {tifffile.__version__} (TIFF); the values are the sum of Z planes 2-4 of 5, 0.5 um apart, pixel by pixel and "
+                        "without scaling, and outlines were detected on the largest value of the same planes; time point 3 of 3 (60 s) was used.")
+
+
 # --- names, and the process ---
 
 def test_names():
@@ -515,7 +523,7 @@ def test_the_process_reads_one_import_and_ends(root):
         (root.parent / name).mkdir()
     job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size}], "out": str(root.parent / "out"),
            "scratch": str(root.parent / "scratch"), "within": str(root), "plan": None, "use": [], "forms": {}, "single": {}, "known": [], "done": {}, "settled": {},
-           "copies": {}, "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
+           "copies": {}, "asides": {}, "skip": [], "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
     out = io.StringIO()
     main(io.StringIO(json.dumps(job) + "\n"), out)
     events = [json.loads(line) for line in out.getvalue().splitlines()]

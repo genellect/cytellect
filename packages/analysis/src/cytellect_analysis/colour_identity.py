@@ -12,6 +12,7 @@ import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Literal
 
 Matched = Literal["new", "name", "wavelength", "number", "position"]
@@ -36,6 +37,7 @@ COUNTS = re.compile(r"(?:ch(?:annel|an|s|a)?|c|w|t|tr|track|cam(?:era)?|pmt|hyd|
                     r"|unknown|untitled|none|seq|ex|em|smc|sk|fk|fl|spinning|disk|live|raw|projection|\d+)+")
 
 
+@lru_cache(maxsize=4096)
 def stain_of(text: str | None) -> str | None:
     """The one word for the stain that a text names, or None when it names none or several."""
     plain = unicodedata.normalize("NFKC", text or "").casefold().replace("_", " ")

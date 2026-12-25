@@ -272,17 +272,18 @@ def _other_colour(one: Picture, other: Picture) -> bool:
 
 def positions(pictures: Sequence[Picture], wanted: Callable[[int], bool] = lambda _number: False) -> tuple[list[Position], list[Left]]:
     """The places that were imaged, from all that a file holds, and what only shows them once more. ``wanted`` says of the first
-    number of what would be set aside that the researcher uses it all the same."""
+    number of what is set aside that the researcher uses it all the same: then it is among both."""
     left: list[Left] = []
     rest = dict(enumerate(pictures))
     kept: dict[int, Picture] = {}
 
     def aside(why: str, members: Iterable[int], of: str | None = None) -> None:
-        chosen = [number for number in members if number in rest]
-        if chosen and wanted(chosen[0]):
-            kept.update({number: rest.pop(number) for number in chosen})
-        elif chosen:
-            left.append(Left(why, [rest.pop(number) for number in chosen], chosen[0], of or None))
+        chosen = {number: rest.pop(number) for number in list(members) if number in rest}
+        if chosen:
+            first_ = next(iter(chosen))
+            left.append(Left(why, list(chosen.values()), first_, of or None))
+            if wanted(first_):
+                kept.update(chosen)
 
     main = [number for number, one in rest.items() if not one.beside]
     if not main:  # a file with nothing but such pictures: its largest one

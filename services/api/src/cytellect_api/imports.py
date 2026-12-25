@@ -162,6 +162,23 @@ def received(store, record, number: int) -> int:
         return 0
 
 
+# What the researcher can do something about comes first.
+REASONS = ("companions_missing", "part_of_another", "not_received", "cut_off", "empty", "damaged", "failed", "memory", "time", "disk_full", "password",
+           "archive", "reader_missing", "format_not_read_yet", "not_an_image")
+
+
+def without_picture(found) -> list[dict[str, Any]]:
+    """Files that gave no picture, one entry for each reason."""
+    groups: dict[tuple, dict[str, Any]] = {}
+    for one in found.get("without", []):
+        size = one.get("bytes") if (one.get("bytes") or 1000) < 1000 else None
+        entry = groups.setdefault((one["why"], one.get("form"), tuple(one.get("needs", ())), size), {"why": one["why"], "files": [], "needs": one.get("needs", [])})
+        entry["files"].append(one["path"])
+    for (why, form, needs, size), entry in groups.items():
+        entry["reason"], entry["next"] = no_picture_words(why, names=entry["files"], needs=needs, form=form, size=size)
+    return sorted(groups.values(), key=lambda entry: REASONS.index(entry["why"]))
+
+
 def ask_for_reading(conn, wid: str, iid: str) -> None:
     """Queue the reading of an import. While one runs it is only noted: that one goes on with what was asked meanwhile."""
     conn.execute(update(imports).where(imports.c.id == iid).values(revised=imports.c.revised + 1))
@@ -188,8 +205,6 @@ def import_view(conn, record, fields_from: int = 0) -> dict[str, Any]:
             new = after[new]
         replaces.setdefault(new, []).append(old)
     progress, found, used = record["progress"], record["found"], set(record["choices"].get("use", []))
-    without = [{**one, **dict(zip(("reason", "next"), no_picture_words(one["why"], names=one["files"], needs=one.get("needs", ()), form=one.get("form"),
-                                                                      size=one.get("bytes")), strict=True))} for one in found.get("without", [])]
     return {
         "id": iid, "client_import_id": record["client_import_id"], "created": record["created"], "job_id": job.id if job else None,
         "state": "receiving" if record["receiving"] or job is None else states[job.state],
@@ -198,7 +213,7 @@ def import_view(conn, record, fields_from: int = 0) -> dict[str, Any]:
                    for row in live[fields_from:]],
         "aside": [{**one, "reason": aside_reason(one["why"], one.get("of"), one.get("count", 1)), "used": one["id"] in used}
                   for one in found.get("aside", [])],
-        "without_picture": without,
+        "without_picture": without_picture(found),
         "problem": (dict(zip(("code", "reason", "next"), (job.error, *problem_words(job.error)), strict=True))
                     if job is not None and job.state == "failed" else None),
     }

@@ -578,27 +578,12 @@ class Store:
         """
         now = time.time()
         with self.transaction() as c:
-            expired = (
-                c.execute(select(jobs).where(jobs.c.state == "running", jobs.c.lease_until < now))
-                .mappings()
-                .all()
-            )
-            for job in expired:
-                state = "queued" if job["attempts"] < 2 else "failed"
-                c.execute(
-                    update(jobs)
-                    .where(jobs.c.id == job["id"])
-                    .values(
-                        state=state, lease=None, error="worker_interrupted" if state == "failed" else None
-                    )
-                )
-                if state == "failed" and job["kind"] == "analysis":
-                    c.execute(
-                        update(revisions).where(revisions.c.id == job["revision_id"]).values(state="failed")
-                    )
-            # At most `capacity` live scientific tasks across multiple accidental worker processes.
+            self._recover_leases(c, now)
+            # At most `capacity` live scientific tasks across multiple accidental worker processes. The reading of an
+            # import runs beside them (claim_import).
             live = c.execute(
-                select(jobs.c.payload).where(jobs.c.lease_until > now, jobs.c.state.in_(["running", "cancelled"]))
+                select(jobs.c.payload).where(jobs.c.lease_until > now, jobs.c.state.in_(["running", "cancelled"]),
+                                             jobs.c.kind != "import")
             ).all()
             if len(live) >= capacity:
                 return None
@@ -609,7 +594,8 @@ class Store:
                     select(jobs)
                     .join(workspaces, jobs.c.workspace_id == workspaces.c.id)
                     .where(
-                        jobs.c.state == "queued", workspaces.c.deleted.is_(False), ~self.workspace_expired_filter(now)
+                        jobs.c.state == "queued", workspaces.c.deleted.is_(False), ~self.workspace_expired_filter(now),
+                        jobs.c.kind != "import"
                     )
                     .order_by(jobs.c.created)
                 )
@@ -640,6 +626,53 @@ class Store:
                     update(revisions).where(revisions.c.id == job["revision_id"]).values(state="running")
                 )
             return {**dict(job), "lease": lease, "attempts": job["attempts"] + 1}
+
+    def claim_import(self):
+        """Lease the next import: its files are read beside the analyses, so that neither waits for the other. In one
+        workspace one at a time, because the colours of a new field are named by those of the fields before it."""
+        now = time.time()
+        waiting = jobs.c.state.in_(["queued", "running"]) & ((jobs.c.state == "queued") | (jobs.c.lease_until < now))
+        with self._statement() as c:
+            if c.execute(select(jobs.c.id).where(jobs.c.kind == "import", waiting).limit(1)).first() is None:
+                return None  # asked often, so that a researcher does not wait: the database is locked for no reason
+        with self.transaction() as c:
+            self._recover_leases(c, now)
+            busy = select(jobs.c.workspace_id).where(jobs.c.kind == "import", jobs.c.lease_until > now)
+            job = (
+                c.execute(
+                    select(jobs)
+                    .join(workspaces, jobs.c.workspace_id == workspaces.c.id)
+                    .where(jobs.c.kind == "import", jobs.c.state == "queued", workspaces.c.deleted.is_(False),
+                           ~self.workspace_expired_filter(now), jobs.c.workspace_id.not_in(busy))
+                    .order_by(jobs.c.created)
+                )
+                .mappings()
+                .first()
+            )
+            if job is None:
+                return None
+            lease = uid()
+            c.execute(update(jobs).where(jobs.c.id == job["id"])
+                      .values(state="running", lease=lease, lease_until=now + 60, attempts=job["attempts"] + 1))
+            return {**dict(job), "lease": lease, "attempts": job["attempts"] + 1}
+
+    @staticmethod
+    def _recover_leases(c, now):
+        """Queue again, or fail, the jobs whose worker went away. An import goes on from the fields that it has, so it may
+        be started more often."""
+        for job in c.execute(select(jobs).where(jobs.c.state == "running", jobs.c.lease_until < now)).mappings().all():
+            state = "queued" if job["attempts"] < (10 if job["kind"] == "import" else 2) else "failed"
+            c.execute(
+                update(jobs)
+                .where(jobs.c.id == job["id"])
+                .values(
+                    state=state, lease=None, error="worker_interrupted" if state == "failed" else None
+                )
+            )
+            if state == "failed" and job["kind"] == "analysis":
+                c.execute(
+                    update(revisions).where(revisions.c.id == job["revision_id"]).values(state="failed")
+                )
 
     # A request older than this is dropped: the researcher has had time to start the run, which warms the engine.
     ENGINE_WARM_REQUEST_SECONDS = 120
@@ -719,11 +752,11 @@ class Store:
             # An already completed artifact stays immutable; only the running
             # attempt is rejected when another tab changed its selected inputs.
             if not error and job["kind"] == "statistics" and job["payload"].get("mode") in ("region-experimental-unit", "region-association"):
-                from .workspace_selection import selection_at
+                from .workspace_selection import same_selection, selection_at
 
                 source = c.execute(select(revisions).where(revisions.c.id == job["revision_id"])).mappings().first()
                 adoption = source["config"].get("workspace_selection") if source else None
-                if adoption and selection_at(c, job["workspace_id"]) != adoption:
+                if adoption and not same_selection(selection_at(c, job["workspace_id"]), adoption):
                     state, error, result_dir = "failed", "workspace_selection_changed", None
             result = c.execute(
                 update(jobs)

@@ -104,6 +104,40 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def methods_sentence(reading: Mapping[str, Any]) -> str:
+    """The same for the Methods of a paper, in English and without the names of files."""
+    heights, times, said = reading.get("heights"), reading.get("times"), []
+    said.append(f"read with {reading['reader']}{' ' + reading['reader_version'] if reading.get('reader_version') else ''} ({reading['format']})")
+    if heights:
+        count, first, last = heights["count"], heights["first"] + 1, heights["last"] + 1
+        step = f", {_number(heights['step_um'])} um apart" if heights.get("step_um") else ""
+        if heights["mode"] == "projection":
+            said.append(f"the values are the sum of Z planes {first}-{last} of {count}{step}, pixel by pixel and without scaling, and outlines were "
+                        "detected on the largest value of the same planes")
+        elif heights["mode"] == "plane":
+            said.append(f"Z plane {first} of {count}{step} was used")
+        else:
+            said.append(f"the file does not record what its {count} planes are, so plane {first}, the middle one, was used and none were combined")
+    if times:
+        when = f" ({_number(times['used'] * times['step_s'])} s)" if times.get("step_s") else ""
+        said.append(f"time point {times['used'] + 1} of {times['count']}{when} was used")
+    exported = {"three": "red, green and blue of a colour picture are three channels", "equal": "red, green and blue were equal, and one was used",
+                "one_hue": "a colour picture of one hue gives one channel, that with its largest values",
+                "largest": "a colour picture gives one channel, the largest of red, green and blue"}
+    if reading.get("exported"):
+        said.append(exported[reading["exported"]] + ("; these are values as they were saved for display" if reading["format"] in FOR_A_SCREEN else ""))
+    if reading.get("lines_over_time"):
+        said.append("the rows are successive scans of one line")
+    if len(reading["colours"]) > 1 and any(one.get("matched") == "position" for one in reading["colours"]):
+        said.append("its channels are matched to those of the other images by their order, because the file names none")
+    for lost in reading.get("not_read") or []:
+        planes = ", ".join(str(number + 1) for number in lost["planes"])
+        said.append(f"planes that could not be read were left out ({lost['colour']}: {planes})")
+    if reading.get("cut_off"):
+        said.append("the file ends before all of its planes do")
+    return "; ".join(said) + "."
+
+
 def _some(names: Sequence[str], most: int = 3) -> str:
     shown = "、".join(f"「{name}」" for name in names[:most])
     return shown if len(names) <= most else f"{shown} ほか {len(names) - most}"
