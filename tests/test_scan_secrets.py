@@ -283,7 +283,7 @@ def test_real_gitleaks_scans_the_history_of_head_not_other_branches(tmp_path):
     assert receipt["history"] == {"scope": "commits_reachable_from_head", "finding_count": 0, "rules": {}}
 
 
-@pytest.mark.parametrize("entry", json.loads(scanner.LOCK.read_text())["reviewed_non_secrets"])
+@pytest.mark.parametrize("entry", json.loads(scanner.LOCK.read_text())["reviewed_public_checksums"])
 def test_real_gitleaks_public_checksum_exceptions_are_exact_and_do_not_hide_adjacent_key(tmp_path, entry):
     cache_value = os.environ.get("CYTELLECT_GITLEAKS_TEST_CACHE")
     if not cache_value:
@@ -307,7 +307,7 @@ def test_public_preview_checksum_exception_matches_the_actual_allowlisted_png():
     # The former public explorer's manifest stays in history, so its reviewed
     # checksum is still needed by the history scan; it must match the published PNG.
     root = Path(__file__).parents[1]
-    exception = json.loads(scanner.LOCK.read_text())["reviewed_non_secrets"][1]
+    exception = json.loads(scanner.LOCK.read_text())["reviewed_public_checksums"][1]
     name = "apps/web/public/demo/bbbc013/demo-dapi.png"
     public_preview = root / name
     if public_preview.exists():

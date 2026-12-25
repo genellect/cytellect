@@ -202,7 +202,7 @@ def aggregate(result: subprocess.CompletedProcess) -> dict[str, Any]:
 def rules_configuration() -> str:
     # Built-in rules remain enabled. Reviewed public checksums need all of:
     # generic rule, exact public source path, and exact full checksum value.
-    entries = json.loads(LOCK.read_text(encoding="utf-8"))["reviewed_non_secrets"]
+    entries = json.loads(LOCK.read_text(encoding="utf-8"))["reviewed_public_checksums"]
     lines = ["[extend]", "useDefault = true", "", "[[rules]]", 'id = "generic-api-key"']
     for entry in entries:
         if (entry["rule_id"] != "generic-api-key" or not re.fullmatch(r"[a-f0-9]{64}", entry["sha256"])

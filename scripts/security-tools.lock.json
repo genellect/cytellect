@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_non_secrets": [
+  "reviewed_public_checksums": [
     {
       "rule_id": "generic-api-key",
       "path": "docs/resource-benchmark.md",
