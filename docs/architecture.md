@@ -28,16 +28,16 @@ Inside a transaction or a `read()`, every read of the same `Store` uses the conn
 
 ## Stored files
 
-The API reads saved files through `store.files` ([`files.py`](../services/api/src/cytellect_api/files.py)), by the place the database recorded and the file's name, so that the Web service can keep them in object storage.
+The API and the worker read saved files through `store.files` ([`files.py`](../services/api/src/cytellect_api/files.py)), by the place the database recorded and the file's name, so that the Web service can keep them in object storage.
 
 | Call | Use |
 |---|---|
 | `get()`, `has()`, `record()`, `send()` | A file of a saved result: its path to read, whether it is there, its size and SHA-256, or an answer that sends it. For a revision, `result_file()` ([`results.py`](../services/api/src/cytellect_api/results.py)) refuses an analysis that has not succeeded first. |
 | `field()`, `field_has()`, `table()` | A file of a registered field or of an imported table. |
-| `folder()` | A result folder, for the analysis functions that take one. |
+| `folder()` | A result folder, for the analysis functions that take one, with the names of the files they read there. `statistics_files()` ([`saved_files.py`](../packages/analysis/src/cytellect_analysis/saved_files.py)) names those an export copies. |
 | `work()` | A place for files that are not a result, such as attempts, scratch, the engine cache and the saved previews. |
 
-A saved file is only read; a change is a new result elsewhere. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`). Registration and deletion in the API, and the worker, still build paths with `store.safe_path()` until K4-2 and K4-3 of the [cloud migration plan](drafts/cloud-migration/plan.md) move them.
+A saved file is only read; a change is a new result elsewhere. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`). Registration, the place recorded for a finished result and deletion still use `store.safe_path()` and `store.relative_path()` until K4-3 of the [cloud migration plan](drafts/cloud-migration/plan.md) moves them.
 
 ## SQLite and PostgreSQL
 

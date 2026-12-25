@@ -17,6 +17,7 @@ from cytellect_analysis.measurement import apply_gfp_gate, measure, normalize_nu
 from cytellect_analysis.numeric_export import build_numeric_bundle
 from cytellect_analysis.numerical_csv import analyze_numeric
 from cytellect_analysis.plan_adoption import validate_revision_plan
+from cytellect_analysis.saved_files import statistics_files
 from cytellect_analysis.statistics import analyze_sensitivity
 from cytellect_api.config import Settings
 from cytellect_api.db import (
@@ -65,12 +66,12 @@ FIELD_ERRORS = {
 }
 
 
-def _load_channels(folder, image_info):
-    return {name: np.load(folder / f"{name}.npy", allow_pickle=False)
+def _load_channels(field, files, image_info):
+    return {name: np.load(files.field(field["workspace_id"], field["id"], f"{name}.npy"), allow_pickle=False)
             for name in image_info.get("channel_roles", ("dapi", "ncl", "gfp"))}
 
 
-def _initial_masks(field, folder, channels, recipe, settings, destination, nuclei=None):
+def _initial_masks(field, files, channels, recipe, settings, destination, nuclei=None):
     if settings.fiji_executable:
         from cytellect_analysis.engine import detect
 
@@ -89,7 +90,7 @@ def _initial_masks(field, folder, channels, recipe, settings, destination, nucle
                 np.zeros_like(nuclei),
                 {"engine": "synthetic-python-reference", "candidate_status": statuses},
             )
-        with np.load(folder / "synthetic-truth.npz", allow_pickle=False) as truth:
+        with np.load(files.field(field["workspace_id"], field["id"], "synthetic-truth.npz"), allow_pickle=False) as truth:
             return (
                 truth["nuclei"],
                 np.zeros_like(truth["nuclei"]) if recipe.id == "gfp-nuclear-2d" else truth["nucleoli"],
@@ -97,6 +98,11 @@ def _initial_masks(field, folder, channels, recipe, settings, destination, nucle
                 {"engine": "synthetic-truth"},
             )
     raise ValueError("fiji_not_configured")
+
+
+def failed_fields(report):
+    """The fields that a first-release result has no outlines of. Of any other field a missing file is a lost one."""
+    return {row["field_id"] for name in ("field_failures", "excluded_failed_fields") for row in report.get(name) or []}
 
 
 def run_analysis(store, settings, job, output):
@@ -124,8 +130,9 @@ def run_analysis(store, settings, job, output):
             or parent["state"] != "succeeded"
         ):
             raise ValueError("parent_revision_unavailable")
-        previous_report = read_json(store.safe_path(parent["result_dir"], "measurements.json"))
-        previous_provenance = read_json(store.safe_path(parent["result_dir"], "provenance.json"))
+        previous_report = read_json(store.files.get(parent["result_dir"], "measurements.json"))
+        previous_provenance = read_json(store.files.get(parent["result_dir"], "provenance.json"))
+    reused = set(parent["config"]["field_ids"]) - failed_fields(previous_report) if parent else set()
     invalidated = set(previous_report.get("invalidated_nucleoli", []))
     accepted = (
         set((parent["review_record"] or {}).get("accepted_invalidated_fields", [])) if parent else set()
@@ -148,15 +155,12 @@ def run_analysis(store, settings, job, output):
             if field is None or field["workspace_id"] != revision["workspace_id"]:
                 raise ValueError("field_snapshot_missing")
             snapshot = config["field_snapshot"][field_id]
-            folder = store.safe_path("workspaces", revision["workspace_id"], "fields", field_id)
-            channels = _load_channels(folder, snapshot["image_info"])
+            channels = _load_channels(field, store.files, snapshot["image_info"])
             destination = output / field_id
             destination.mkdir()
-            old_path = store.safe_path(parent["result_dir"], field_id, "masks.npz") if parent else None
             nucleolar_states = {}
-            if old_path and old_path.is_file():
-                assert parent is not None
-                with np.load(old_path, allow_pickle=False) as old:
+            if parent is not None and field_id in reused:
+                with np.load(store.files.get(parent["result_dir"], field_id, "masks.npz"), allow_pickle=False) as old:
                     nuclei, nucleoli, manual = old["nuclei"], old["nucleoli"], old["manual"]
                 engine_provenance[field_id] = {
                     "engine": "reused-reviewed-labels",
@@ -190,14 +194,14 @@ def run_analysis(store, settings, job, output):
                                     "candidate" if np.any(nucleoli[nuclei == label]) else "no_candidate")
                 if field_id in config.get("resegment_fields", []):
                     nuclei, nucleoli, _, provenance = _initial_masks(
-                        field, folder, channels, recipe, settings, destination, nuclei=nuclei
+                        field, store.files, channels, recipe, settings, destination, nuclei=nuclei
                     )
                     engine_provenance[field_id] = provenance
                     nucleolar_states = normalize_nucleolar_states(provenance)
                     invalidated.discard(field_id)
             else:
                 nuclei, nucleoli, manual, provenance = _initial_masks(
-                    field, folder, channels, recipe, settings, destination
+                    field, store.files, channels, recipe, settings, destination
                 )
                 engine_provenance[field_id] = provenance
                 nucleolar_states = normalize_nucleolar_states(provenance)
@@ -295,8 +299,7 @@ def run_statistics(store, job, output):
     from cytellect_api.region_sensitivity import validate_region_revision
 
     revision = store.one(revisions, id=job["revision_id"])
-    root = store.safe_path(revision["result_dir"])
-    report = read_json(root / "measurements.json")
+    report = read_json(store.files.get(revision["result_dir"], "measurements.json"))
     accepted = set((revision["review_record"] or {}).get("accepted_invalidated_fields", []))
     if (
         not revision["reviewed"]
@@ -321,11 +324,11 @@ def run_statistics(store, job, output):
         write_json(destination / "revision.json", {"id": rid, "config": {
             **alternate["config"], "review_record": alternate["review_record"] or {}}})
         write_json(destination / "measurements.json", alternate_report)
-        shutil.copyfile(store.safe_path(alternate["result_dir"], "provenance.json"), destination / "provenance.json")
+        shutil.copyfile(store.files.get(alternate["result_dir"], "provenance.json"), destination / "provenance.json")
         for fid in alternate["config"]["field_ids"]:
             target = destination / "masks" / fid / "labels.npz"
             target.parent.mkdir(parents=True)
-            shutil.copyfile(store.safe_path(alternate["result_dir"], fid, "masks.npz"), target)
+            shutil.copyfile(store.files.get(alternate["result_dir"], fid, "masks.npz"), target)
         alternate_sources.append({"revision_id": rid, "relative_path": relative_path,
                                   "reviewed": True, "nucleolar_definition": {
                                       key: alternate["config"]["recipe"][key] for key in sorted(DEFINITION_KEYS)}})
@@ -341,7 +344,7 @@ def run_table_statistics(store, job, output):
     table = store.one(tables, id=job["revision_id"])
     if table is None or table["workspace_id"] != job["workspace_id"]:
         raise ValueError("table_not_found")
-    data = read_json(store.safe_path("workspaces", job["workspace_id"], "tables", table["id"], "table.json"))
+    data = read_json(store.files.table(job["workspace_id"], table["id"], "table.json"))
     descriptive = job["payload"].get("mode") == "descriptive"
     result = (describe_numeric(data["rows"], parse_descriptive_request(job["payload"])) if descriptive
               else analyze_numeric(data["rows"], StatisticsRequest.model_validate(job["payload"])))
@@ -349,7 +352,7 @@ def run_table_statistics(store, job, output):
     result["figure"] = (render_descriptive_output(result, output) if descriptive else render_figures(result, output))
     build_numeric_bundle(
         output,
-        content=store.safe_path("workspaces", job["workspace_id"], "tables", table["id"], "input.csv").read_bytes(),
+        content=store.files.table(job["workspace_id"], table["id"], "input.csv").read_bytes(),
         table_id=table["id"], result=result, provenance={"software": software_identity()},
     )
     write_json(output / "result.json", result)
@@ -362,32 +365,33 @@ def run_export(store, job, output):
         from .regions import run_region_export
 
         return run_region_export(store, job, output)
-    root = store.safe_path(revision["result_dir"])
+    from .region_export_sources import bundle_file
+
+    files, field_ids = store.files, revision["config"]["field_ids"]
+    report = read_json(files.get(revision["result_dir"], "measurements.json"))
+
     def masks():
         # Decode only one field while the bundle writer consumes it.
-        for file in sorted(root.glob("*/masks.npz")):
-            with np.load(file, allow_pickle=False) as data:
-                yield file.parent.name, {k: data[k] for k in ("nuclei", "nucleoli", "manual")}
+        for fid in sorted(set(field_ids) - failed_fields(report)):
+            with np.load(files.get(revision["result_dir"], fid, "masks.npz"), allow_pickle=False) as data:
+                yield fid, {k: data[k] for k in ("nuclei", "nucleoli", "manual")}
     raw = []
     if job["payload"].get("include_raw", False):
         for fid, snapshot in revision["config"]["field_snapshot"].items():
             for role in snapshot["image_info"]["inputs"]:
-                raw.append(
-                    (
-                        f"{fid}/{role}.tif",
-                        store.safe_path("workspaces", revision["workspace_id"], "fields", fid, f"{role}.tif"),
-                    )
-                )
+                raw.append((f"{fid}/{role}.tif", bundle_file(files.field, output, revision["workspace_id"], fid, f"{role}.tif")))
     statistics_results: list[dict] = []
     statistics_roots = []
     for record in store.rows(jobs, revision_id=revision["id"], kind="statistics", state="succeeded"):
-        statistics_roots.append((len(statistics_results), store.safe_path(record["result_dir"])))
-        statistics_results.append(read_json(store.safe_path(record["result_dir"], "result.json")))
+        result = read_json(files.get(record["result_dir"], "result.json"))
+        statistics_roots.append((len(statistics_results),
+                                 files.folder(record["result_dir"], statistics_files(result, field_ids))))
+        statistics_results.append(result)
     build_export_bundle(
         output,
-        report=read_json(root / "measurements.json"),
+        report=report,
         config={**revision["config"], "review_record": revision["review_record"] or {}},
-        provenance=read_json(root / "provenance.json"),
+        provenance=read_json(files.get(revision["result_dir"], "provenance.json")),
         field_masks=masks(),
         raw_files=raw,
         statistics_results=statistics_results,
