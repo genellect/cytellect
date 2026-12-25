@@ -47,7 +47,7 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
   - 非公開データや認証情報が含まれていないか
   - 検証の結果が事実どおりに書かれ、未実施の項目が明示されているか
 
-**マージの条件。** 人によるレビューとは別に、AI によるレビューを行い、結果を PR の「レビュー」に書く。
+**マージの条件。** 人によるレビューとは別に、AI によるレビューを行い、結果を PR の「レビュー」に書く（2026-12-25、オーナーの判断）。
 
 | 変更 | レビュー（Claude Code のスキル） | マージを止める指摘 |
 |---|---|---|
@@ -152,7 +152,7 @@ These rules apply to everyone contributing to Cytellect. They define how we work
   - no private data or credentials are included;
   - validation results are reported accurately and unrun checks are stated.
 
-**Merge conditions.** Separately from human review, run the AI reviews below and record the results in the PR's review section (レビュー).
+**Merge conditions.** Separately from human review, run the AI reviews below and record the results in the PR's review section (レビュー) (owner's decision, 2026-12-25).
 
 | Change | Review (Claude Code skill) | Findings that block the merge |
 |---|---|---|
