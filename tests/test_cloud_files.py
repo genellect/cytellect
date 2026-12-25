@@ -413,6 +413,22 @@ def test_a_file_that_is_in_use_stays_even_when_there_is_no_room(pc, web):
         assert not paths[0].exists() and file.read() == DAPI
 
 
+def test_the_files_of_a_folder_stay_until_whoever_asked_can_read_them(pc, web, monkeypatch):
+    files, result_dir, restore = web.files, f"labs/{web.one(workspaces, id=pc.wid)['lab_id']}/{pc.wid}/runs/{pc.attempt}", window.restore
+    files._cache_bytes = 1
+
+    def slow(pieces, record, target):
+        restore(pieces, record, target)
+        for path in (web.root / "cache").rglob("*.*"):  # Minutes have passed since the others came.
+            used(path, 100)
+
+    monkeypatch.setattr(window, "restore", slow)
+    folder = files.folder(result_dir, pc.results)
+    monkeypatch.undo()
+    files.table(pc.wid, pc.table, "table.json")  # Another file needs room at once.
+    assert {name: (folder / name).read_bytes() for name in pc.results} == pc.results and not files._stay
+
+
 def test_previews_make_room_as_the_other_files_and_are_found_again(pc, web):
     files, fid = web.files, pc.images["two files"]
     folder = files.work("workspaces", pc.wid, "fields", fid, "previews")

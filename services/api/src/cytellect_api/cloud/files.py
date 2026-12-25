@@ -76,13 +76,18 @@ class CloudFiles:
         return {"bytes": entry["bytes"], "sha256": entry["sha256"]}
 
     def folder(self, result_dir: str, names: Iterable[str]) -> Path:
-        """A folder with those of the files that the result has."""
+        """A folder with those of the files that the result has. None of them is deleted before all are there."""
         read, path, _ = self._result((result_dir,))
-        row = read()
-        for name in names:
-            _, place, _ = self._result((result_dir, name))
-            if self._entry(row, name) is not None:
-                self._file(place, row, read, name)
+        row, there = read(), []
+        with contextlib.ExitStack() as together:
+            for name in names:
+                _, place, _ = self._result((result_dir, name))
+                if self._entry(row, name) is not None:
+                    together.enter_context(self._needed(place))
+                    there.append(self._file(place, row, read, name))
+            with self._changed:
+                for place in there:
+                    self._present(place)
         return path
 
     def field(self, wid: str, fid: str, name: str) -> Path:
