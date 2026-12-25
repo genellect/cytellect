@@ -1874,6 +1874,21 @@
               "default": 1,
               "title": "Gain"
             }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "full",
+                "reduced",
+                "small"
+              ],
+              "type": "string",
+              "default": "full",
+              "title": "Size"
+            }
           }
         ],
         "responses": {

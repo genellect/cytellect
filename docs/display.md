@@ -16,6 +16,8 @@ Both owned PNG endpoints return ASCII-escaped JSON in `X-Cytellect-Preview-Displ
 
 The header is exposed only through the existing restricted CORS policy. PNGs and metadata retain authentication, ownership, expiry and `no-store` behavior. Metadata contains no original filename, filesystem path, experiment condition or credential. Browser state is in memory only.
 
+The picture of a generic channel is also given smaller (`size=reduced`: the longest side is at most 1024 pixels, `size=small`: at most 256). Each of its pixels is the mean of a square of pixels of the full-size PNG, rounded; at the edge, of those that exist. The black and white points follow from the whole plane as before, so an image has the same brightness in every size. An original RGB picture is always given in full size. Nothing is measured on any of them.
+
 Display protocol 1.0.0 adds no manual image range, saved display recipe or quantitative pipeline; the two-group view's shared range (below) is a separate display-only step. The current gain control retains its behavior across views. Public precomputed samples have a separate display pipeline and are not assigned invented original-value ranges. Use measurement tables, with appropriate acquisition checks, for comparisons between images.
 
 ## Shared display range 1.1.0 (two groups side by side, 2026-10-26)

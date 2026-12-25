@@ -9294,6 +9294,7 @@ export interface operations {
                 low?: number;
                 high?: number;
                 gain?: number;
+                size?: "full" | "reduced" | "small";
             };
             header?: never;
             path: {
