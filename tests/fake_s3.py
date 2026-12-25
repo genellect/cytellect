@@ -13,6 +13,7 @@ What it holds is `storage.objects`, by name, and can be changed there. `storage.
 
 import hashlib
 import hmac
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -20,8 +21,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, unquote
-from xml.etree import ElementTree
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, unescape
 
 DAYS_KEPT = 14
 XML = 'xmlns="http://s3.amazonaws.com/doc/2006-03-01/"'
@@ -171,7 +171,7 @@ class _Handler(BaseHTTPRequestHandler):
             return 200, {}, b""
         if self.command == "POST" and "delete" in query:
             answers = []
-            for name in (node.text or "" for node in ElementTree.fromstring(body).iter() if node.tag.endswith("Key")):
+            for name in (unescape(text) for text in re.findall(r"<(?:\w+:)?Key>([^<]*)</", body.decode())):
                 if self.storage.locked(name):
                     answers.append(f"<Error><Key>{escape(name)}</Key><Code>AccessDenied</Code><Message>locked</Message></Error>")
                 else:
