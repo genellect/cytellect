@@ -146,10 +146,10 @@ PREVIEW_RENDERER = "grayscale-png/2"
 
 def outlines_of(path):
     """The outlines of a saved label image for the screen. Where the picture of a large field shows several pixels as one,
-    they have only the corners that can be seen there; the regions themselves are the label image."""
+    they have about as many corners as can be seen there; the regions themselves are the label image."""
     labels = np.load(path, allow_pickle=False, mmap_mode="r")
     by = reduction(labels.shape)
-    return contours(labels, by / 2 if by > 1 else 0.0)
+    return contours(labels, int(1.4 * by) if by > 1 else 1)
 
 
 def register_region_routes(api, store, settings, owner, workspace, revision,

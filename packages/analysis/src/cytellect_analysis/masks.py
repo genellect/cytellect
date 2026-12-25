@@ -127,18 +127,21 @@ def detect_nucleoli(nuclei, ncl, dapi, recipe: Recipe):
         states[int(nucleus)] = "candidate" if (labels[region] > 0).any() else "none"
     return labels, states
 
-def contours(labels, tolerance: float = 0.0):
-    """The outline of every region. With a ``tolerance`` its line has fewer corners and stays within so many pixels of it."""
+def contours(labels, every: int = 1):
+    """The outline of every region. Of its corners, about one for each pixel along the line, every second, third ... can be
+    kept, but not fewer than eight: the outline then stays within half as many pixels."""
     result = []
     validate_label_array(labels)
     for label, box in region_boxes(labels).items():
-        y0, x0 = box[0].start, box[1].start
-        local = np.pad(labels[box] == label, 1)
-        for contour in measure.find_contours(local.astype(float), .5):
-            if tolerance:
-                contour = measure.approximate_polygon(contour, tolerance)
-            points = [[float(x + x0 - .5), float(y + y0 - .5)] for y, x in contour]
-            result.append({"id": label, "points": points})
+        inside = labels[box] == label
+        local = np.zeros((inside.shape[0] + 2, inside.shape[1] + 2))
+        local[1:-1, 1:-1] = inside
+        for contour in measure.find_contours(local, .5):
+            step = min(every, max(1, (len(contour) - 1) // 8))
+            if step > 1:
+                contour = np.concatenate([contour[:-1:step], contour[-1:]])
+            corners = contour[:, ::-1] + np.array([box[1].start, box[0].start]) - .5
+            result.append({"id": label, "points": corners.tolist()})
     return result
 
 def without_labels(labels, ids, file: Path | None = None):
