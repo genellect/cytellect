@@ -1,5 +1,5 @@
 """An import from the choice of its files to its fields: through the routes, the queue, the reading process and the database. The
-planes made here hold numbers drawn at random; the files of the makers are real ones (fixtures/public/formats)."""
+planes made here are synthetic (合成), numbers drawn at random; the files of the makers are real ones (fixtures/public/formats)."""
 import io
 import json
 import threading
@@ -251,6 +251,8 @@ def test_new_fields_stand_where_those_stood_that_were_made_of_the_same_files():
     # The second is taken apart, the two pictures of a file are read in another way, and one is new. They came in this order.
     came = [row("9", "x-0", "b2"), row("8", "y-0", "b1"), row("7", "c-1", "c"), row("6", "c-0", "c"), row("5", "d-0", "d")]
     assert worker.in_place(before, gone, came) == ["1", "9", "8", "6", "7", "5"]
+    joined, other = row("8", "z-0", "b1", "b2", "a"), row("7", "c-1", "c")
+    assert worker.successors(gone, [joined, other]) == {"2": "8", "3": "7", "4": "7"} and worker.successors(gone, [joined]) == {"2": "8", "3": None, "4": None}
 
 
 def test_what_was_set_aside_can_be_used_and_taken_back(bench):

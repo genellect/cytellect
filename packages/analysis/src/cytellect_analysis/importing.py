@@ -66,6 +66,7 @@ from .open_images import (
 from .reading_contracts import FieldReading, ImportPlan, PlannedFile, ReadingChoice
 
 NUCLEAR = {"dapi": "DAPI", "hoechst": "Hoechst", "draq5": "DRAQ5", "draq7": "DRAQ7"}
+RECORD = re.compile(r"\.(?:ome|xml)$|metadata\.txt$", re.I)  # files that hold no planes, but what the others show
 OPEN_AT_ONCE = 16  # files of one planned field
 PACKED_ABOVE = 32 * 1024**2  # bytes of pixels
 
@@ -492,8 +493,10 @@ class Reading:
 
         opened, picture = draft.opened, draft.position.pictures[0]
         size = None if view.lines or not picture.pixel_size_um else plausible_size(*picture.pixel_size_um)
-        # The files of an OME set hold other places, too, which this field does not lack. Elsewhere they are parts of one recording.
-        absent = opened.absent if written.lost or not opened.format.endswith("TIFF") else ()
+        # The files of a TIFF set hold other places, which this field does not lack, or the record of all of them, which it does.
+        # Elsewhere they are parts of one recording.
+        among_places = opened.format in ("TIFF", "OME-TIFF", "Tagged Image File Format") and not written.lost
+        absent = [name for name in opened.absent if not among_places or RECORD.search(name)]
         ids, path = list(written.arrays), folder / "ome.tif"
         document = write_copy(path, [folder / f"channel-{name}.npy" for name in ids], replace(
             picture, name=draft.name, sizes={"C": len(ids), "Z": 1, "T": 1, "Y": written.shape[0], "X": written.shape[1]}, dtype=written.kind,

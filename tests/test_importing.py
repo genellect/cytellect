@@ -1,6 +1,6 @@
 """Whatever files are chosen, each place that was imaged becomes one field with the values of the file, and what was read and how
-is said. The planes made here hold numbers drawn at random: they check the arithmetic and the arrangement, not a biological
-image. The files of the makers are real ones (fixtures/public/formats)."""
+is said. The planes made here are synthetic (合成), numbers drawn at random: they check the arithmetic and the arrangement, not a
+biological image. The files of the makers are real ones (fixtures/public/formats)."""
 import hashlib
 import io
 import json
@@ -528,6 +528,15 @@ def test_one_position_of_a_set_lacks_nothing_and_the_others_can_follow(root):
     again = Import(root, **first.done)
     assert np.array_equal(again.array("dapi"), planes[1, 0]) and len(again.fields) == 1
     assert [len(event["fields"]) for event in again.events if "fields" in event] == [2]
+
+
+def test_a_file_whose_record_lies_in_another_one_says_so(root):
+    """As from a plate: the TIFF holds the planes, and the names and the size are in a file that was not chosen."""
+    record = ('<?xml version="1.0"?><OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06" UUID="urn:uuid:1">'
+              '<BinaryOnly MetadataFile="plate.companion.ome" UUID="urn:uuid:2"/></OME>')
+    tifffile.imwrite(root / "A01.ome.tif", numbers(12, 12), description=record, metadata=None)
+    read = Import(root)
+    assert reading_lines(read.info().reading.model_dump()) == ["一緒に選ばれていないファイル：「plate.companion.ome」"]
 
 
 def test_a_colour_whose_file_is_missing_is_named_and_can_follow(root):
