@@ -486,10 +486,45 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.post("/v1/workspaces/{wid}/synthetic", status_code=201)
     def synthetic(wid: str, who: Owner):
         workspace(wid, who)
-        ids = []
+        rows = []
         generated_bytes = 0
         created_folders = []
         try:
+            # The images are complete before the write transaction opens; a refusal inside it removes them again.
+            for i in range(6):
+                fid = uid()
+                folder = store.safe_path("workspaces", wid, "fields", fid)
+                created_folders.append(folder)
+                folder.mkdir(parents=True)
+                channels, nuclei, nucleoli = synthetic_field(i)
+                inputs = {}
+                for role, array in channels.items():
+                    np.save(folder / f"{role}.npy", array, allow_pickle=False)
+                    tifffile.imwrite(folder / f"{role}.tif", array)
+                    inputs[role] = {
+                        "sha256": sha256(folder / f"{role}.tif"),
+                        "bytes": (folder / f"{role}.tif").stat().st_size,
+                    }
+                    generated_bytes += inputs[role]["bytes"]
+                np.savez_compressed(folder / "synthetic-truth.npz", nuclei=nuclei, nucleoli=nucleoli)
+                md = FieldMetadata(
+                    condition="Control" if i % 2 == 0 else "Treatment",
+                    experimental_unit=f"replicate-{i // 2 + 1}",
+                    sample=f"sample-{i}",
+                    acquisition_date=f"batch-{i // 2 + 1}",
+                    pair=f"pair-{i // 2 + 1}",
+                    pixel_size_um=0.25,
+                )
+                info = {
+                    "shape": [256, 256],
+                    "dtype": "uint16",
+                    "legacy": False,
+                    "inputs": inputs,
+                    "axes": "YX",
+                    "channel_mapping": ["dapi", "ncl", "gfp"],
+                    "channel_roles": ["dapi", "ncl", "gfp"],
+                }
+                rows.append(dict(id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=True))
             with store.transaction() as c:
                 current = c.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
                 touch(c, wid)
@@ -502,64 +537,22 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     raise HTTPException(409, "workflow_kind_mismatch")
                 if count + 6 > settings.max_fields:
                     raise HTTPException(413, "field_limit")
-                for i in range(6):
-                    fid = uid()
-                    folder = store.safe_path("workspaces", wid, "fields", fid)
-                    created_folders.append(folder)
-                    folder.mkdir(parents=True)
-                    channels, nuclei, nucleoli = synthetic_field(i)
-                    inputs = {}
-                    for role, array in channels.items():
-                        np.save(folder / f"{role}.npy", array, allow_pickle=False)
-                        tifffile.imwrite(folder / f"{role}.tif", array)
-                        inputs[role] = {
-                            "sha256": sha256(folder / f"{role}.tif"),
-                            "bytes": (folder / f"{role}.tif").stat().st_size,
-                        }
-                        generated_bytes += inputs[role]["bytes"]
-                    np.savez_compressed(folder / "synthetic-truth.npz", nuclei=nuclei, nucleoli=nucleoli)
-                    md = FieldMetadata(
-                        condition="Control" if i % 2 == 0 else "Treatment",
-                        experimental_unit=f"replicate-{i // 2 + 1}",
-                        sample=f"sample-{i}",
-                        acquisition_date=f"batch-{i // 2 + 1}",
-                        pair=f"pair-{i // 2 + 1}",
-                        pixel_size_um=0.25,
-                    )
-                    info = {
-                        "shape": [256, 256],
-                        "dtype": "uint16",
-                        "legacy": False,
-                        "inputs": inputs,
-                        "axes": "YX",
-                        "channel_mapping": ["dapi", "ncl", "gfp"],
-                        "channel_roles": ["dapi", "ncl", "gfp"],
-                    }
-                    c.execute(
-                        fields.insert().values(
-                            id=fid,
-                            workspace_id=wid,
-                            metadata=md.model_dump(),
-                            image_info=info,
-                            synthetic=True,
-                        )
-                    )
-                    ids.append(fid)
                 if current["bytes"] + generated_bytes > settings.max_upload_bytes:
                     raise HTTPException(413, "workspace_limit")
+                for row in rows:
+                    c.execute(fields.insert().values(**row))
                 c.execute(
                     update(workspaces)
                     .where(workspaces.c.id == wid)
                     .values(bytes=current["bytes"] + generated_bytes)
                 )
-                touch(c, wid)
         except Exception:
             for folder in created_folders:
                 if folder.exists():
                     shutil.rmtree(folder)
             raise
         return {
-            "field_ids": ids,
+            "field_ids": [row["id"] for row in rows],
             "synthetic": True,
             "background_polygon": [[0, 0], [15, 0], [15, 15], [0, 15]],
         }
@@ -980,14 +973,15 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         tid = uid()
         folder = store.safe_path("workspaces", wid, "tables", tid)
         try:
+            # Written before the write transaction opens; a refusal inside it removes them again.
+            folder.mkdir(parents=True)
+            (folder / "input.csv").write_bytes(content)
+            write_json(folder / "table.json", parsed)
             with store.transaction() as conn:
                 touch(conn, wid)
                 current = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
                 if current["bytes"] + len(content) > settings.max_upload_bytes:
                     raise HTTPException(413, "workspace_limit")
-                folder.mkdir(parents=True)
-                (folder / "input.csv").write_bytes(content)
-                write_json(folder / "table.json", parsed)
                 conn.execute(
                     tables.insert().values(
                         id=tid,

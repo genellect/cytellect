@@ -4,8 +4,9 @@ from copy import deepcopy
 import pytest
 from cytellect_api.analysis_spec import AnalysisSpec
 from cytellect_api.app import create_app
-from cytellect_api.db import Store, jobs, workspace_analysis_specs
+from cytellect_api.db import Store, jobs, schema_head, workspace_analysis_specs
 from fastapi.testclient import TestClient
+from older_database import older_database
 from pydantic import ValidationError
 from test_api_worker import HEADERS, authenticated
 
@@ -142,24 +143,11 @@ def test_exploratory_gfp_intent_saved_without_control_fields(tmp_path, method, t
 
 
 def test_migration_creates_empty_spec_table(tmp_path):
-    store = Store(tmp_path)
-    with store.transaction() as conn:
-        conn.exec_driver_sql("ALTER TABLE workspaces DROP COLUMN engine_warm_requested")
-        conn.exec_driver_sql("ALTER TABLE fields DROP COLUMN display_name")
-        conn.exec_driver_sql("DROP TABLE result_discussions")
-        conn.exec_driver_sql("DROP TABLE assistant_messages")
-        conn.exec_driver_sql("DROP TABLE retention_policy")
-        conn.exec_driver_sql("DROP TABLE workspace_field_links")
-        conn.exec_driver_sql("ALTER TABLE workspace_channel_assignments DROP COLUMN groups")
-        conn.exec_driver_sql("ALTER TABLE workspace_channel_assignments DROP COLUMN global_field_ids")
-        conn.exec_driver_sql("DROP TABLE workspace_analysis_runs")
-        conn.exec_driver_sql("DROP TABLE workspace_analysis_specs")
-        conn.exec_driver_sql("UPDATE alembic_version SET version_num = '0005'")
-    store.engine.dispose()
+    older_database(tmp_path, "0005")
     migrated = Store(tmp_path)
     assert migrated.one(workspace_analysis_specs, workspace_id="absent") is None
-    with migrated.engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
+    with migrated.read() as conn:
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == schema_head()
 
 
 def test_a_figure_without_a_drawing_stays_without_one(tmp_path):

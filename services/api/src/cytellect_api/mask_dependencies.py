@@ -2,7 +2,7 @@
 from cytellect_analysis.region_metadata import image_pixel_identity
 
 from .db import revisions
-from .storage import read_json
+from .outcomes import outcome_of
 
 
 def _inputs(info):
@@ -25,25 +25,29 @@ def same_mask_dependency(store, before_id, after_id, workspace_id, field_ids, ex
         store, old_recipe, new_recipe, workspace_id, field_ids
     ):
         return False
+    first, second = outcome_of(store, before), outcome_of(store, after)
+    if first is None or second is None:
+        return False
+    outcomes = (first, second)
     try:
-        reports = [read_json(store.safe_path(row["result_dir"], "measurements.json")) for row in (before, after)]
         for fid in field_ids:
             snapshots = [row["config"].get("field_snapshot", {}).get(fid) for row in (before, after)]
             if any(snapshot is None for snapshot in snapshots):
                 return False
             if _inputs(snapshots[0]["image_info"]) != _inputs(snapshots[1]["image_info"]):
                 return False
-            masks = [report.get("field_masks", {}).get(fid) for report in reports]
-            if any(not mask or fid not in report.get("field_tables", {}) for mask, report in zip(masks, reports)):
+            masks = [outcome["masks"].get(fid) for outcome in outcomes]
+            if any(not mask or fid not in outcome["measured"] for mask, outcome in zip(masks, outcomes)):
                 return False
             keys = ("mask_revision_id", "mask_sha256", "shape", "region_set_id", "source", "file")
             if any(masks[0].get(key) is None or masks[0].get(key) != masks[1].get(key) for key in keys):
                 return False
-            exclusions = [[item for item in report["exclusions"] if item["field_id"] == fid] for report in reports]
+            exclusions = [[item for item in row["config"].get("exclusions", []) if item["field_id"] == fid]
+                          for row in (before, after)]
             if exclusions[0] != exclusions[1]:
                 return False
         return True
-    except (OSError, ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
         return False
 
 

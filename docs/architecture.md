@@ -6,6 +6,23 @@ A revision snapshots input SHA-256, channel mapping, metadata, recipe, masks, ex
 
 The worker persists attempts under short internal IDs, renews a lease, enforces process-tree time/memory limits, rejects stale publication and records sanitized codes. A child watchdog terminates if its parent, lease or workspace is lost. Partial field failures remain visible and prevent statistics until explicitly resolved or excluded in a new revision. Retry retains scientific inputs and uses a distinct attempt directory.
 
+## Database access
+
+The API and the worker reach the database only through `Store` ([`db.py`](../services/api/src/cytellect_api/db.py)), which alone opens connections.
+
+| Call | Use |
+|---|---|
+| `store.transaction()` | The write transaction. Every other writer waits for it, so it is short and touches the database only: no stored file, network request, new thread or second transaction (`nested_store_transaction`). What a write depends on is read inside it. |
+| `store.read()` | Several reads of one state of the database, without the write lock. |
+| `store.one()`, `store.rows()` | One read. |
+
+Inside a transaction or a `read()`, every read of the same `Store` uses the connection that is already open. A second one could wait for connections whose holders wait for this transaction. Files are written before the transaction that records them opens, and deleted again when it refuses.
+
+- **Results.** A run's next step asks which fields an analysis measured, which outlines they have and why a field failed. These facts are copied from the report, `measurements.json`, to `revisions.outcome`, once and together with the success of the analysis ([`outcomes.py`](../services/api/src/cytellect_api/outcomes.py)). Results saved before migration 0015 get theirs before the first run after the update: their reports are read once. A report that could not be read then is looked at again whenever a run starts.
+- **Deletion.** The worker removes a deleted or expired workspace in three parts (`purge_workspace`): a transaction that closes it and reads which folders belong to it, the deletion of these folders, and a transaction that removes its rows and empties its title. A purge that stops in between keeps the title, and the next cleanup starts it again. A request that was already under way can leave a folder or a row after the purge; about once a minute, cleanup looks for these and purges the workspace again.
+
+`tests/conftest.py` watches every test. When the code it runs opens, creates, moves or deletes a stored file inside a write transaction, or borrows a second connection while one is open, the test fails and names the place.
+
 ## Replacement boundaries
 
 | Boundary | Current implementation | Replacement |

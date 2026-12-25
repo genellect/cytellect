@@ -89,14 +89,14 @@ def run_descriptive(store, job, output):
         from cytellect_analysis.experiment_strata import check_preview_strata
         from cytellect_api.analysis_spec import saved_experiment
 
-        with store.transaction() as conn:
+        with store.read() as conn:
             check_preview_strata(saved_experiment(conn, rev["workspace_id"]), rev["config"])
     if generic and not preview:
         from cytellect_analysis.experiment_strata import check_source_strata, with_stratum
         from cytellect_api.analysis_spec import saved_experiment
 
         # The saved design may have changed after the request was accepted (one declared stratum, never pooled).
-        with store.transaction() as conn:
+        with store.read() as conn:
             check_source_strata(saved_experiment(conn, rev["workspace_id"]), rev["config"])
         with_stratum(result, config)
     if generic:

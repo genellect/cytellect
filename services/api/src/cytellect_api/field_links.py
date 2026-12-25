@@ -40,7 +40,7 @@ def register_field_link_routes(api, store, owner, workspace, touch):
     @api.get("/v1/workspaces/{wid}/field-links")
     def get_links(wid: str, who: Owner):
         workspace(wid, who)
-        with store.engine.connect() as conn:
+        with store.read() as conn:
             return field_links_at(conn, wid)
 
     @api.put("/v1/workspaces/{wid}/field-links/{fid}")

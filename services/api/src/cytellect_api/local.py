@@ -606,9 +606,9 @@ def revoke_local_sessions(app, settings: Settings) -> None:
     A later same-origin bootstrap (POST /v1/local/session) resumes the stable local owner's
     work; the workspace's update banner does that when the new version answers 401.
     """
+    owner = _local_owner(settings.data_dir)
     with app.state.store.transaction() as conn:
-        conn.execute(update(sessions).where(sessions.c.owner == _local_owner(settings.data_dir))
-                     .values(revoked=True))
+        conn.execute(update(sessions).where(sessions.c.owner == owner).values(revoked=True))
 
 
 def run_local(settings: Settings, web_dir: Path, port: int = 8765, *, open_browser=True, gui=False,

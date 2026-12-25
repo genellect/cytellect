@@ -90,7 +90,7 @@
 - `cytellect` コマンドは `api/cli.py:10-57`。`local` だけを、引数の解析より前に別のモジュールへ渡す（11〜14 行）。`serve` は、記録を残さない設定で uvicorn を動かす（55〜57 行）。
 
 **変えるもの**
-- `infra/Dockerfile.python`：新しい段 `cloud-api` と、それに開発用の依存と `tests/`、`fixtures/public/` を足した段 `cloud-check`（本物の DB での試験に使う。K2-3）。
+- `infra/Dockerfile.python`：新しい段 `cloud-api` と、それに開発用の依存と `tests/`、`fixtures/public/`、`scripts/cloud_measure.py` を足した段 `cloud-check`（本物の DB での試験と、東京からの測定に使う。K2-3、M1-1）。
 - `api/cli.py`：`CYTELLECT_RUNTIME` が `cloud` の時だけ、ほかの何よりも先に `api/cloud/start.py` の `prepare()` を呼ぶ。`serve` に、`cloud` の時だけの引数を足す。
 - `api/cloud/start.py`（新規）：秘密の値の読み込み。W22 が、ここに記録の設定を足す。
 - `api/cloud/cli.py`（K2-2 が作る）：`check` を足す。

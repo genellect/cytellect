@@ -183,7 +183,7 @@ def register_workspace_selection_routes(api, store, owner, workspace, touch):
     @api.get("/v1/workspaces/{wid}/selection", response_model=WorkspaceSelection)
     def get_selection(wid: str, who: Owner):
         workspace(wid, who)
-        with store.transaction() as conn:
+        with store.read() as conn:
             return selection_at(conn, wid)
 
     @api.post("/v1/workspaces/{wid}/selection", response_model=WorkspaceSelection)

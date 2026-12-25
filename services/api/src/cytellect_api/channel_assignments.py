@@ -75,7 +75,7 @@ def effective_assignments(snapshot, field_id):
 
 def apply_channel_assignments(store, wid, rows, *, include_roles=False, assignment_snapshot=None):
     if assignment_snapshot is None:
-        with store.engine.connect() as conn:
+        with store.read() as conn:
             assignment_snapshot = assignments_at(conn, wid)
     result = deepcopy([dict(row) for row in rows])
     for row in result:
@@ -115,7 +115,7 @@ def register_channel_assignment_routes(api, store, owner, workspace, touch):
     @api.get("/v1/workspaces/{wid}/channel-assignments", response_model=ChannelAssignments)
     def get_assignments(wid: str, who: Owner):
         workspace(wid, who)
-        with store.engine.connect() as conn:
+        with store.read() as conn:
             return assignments_at(conn, wid)
 
     @api.put("/v1/workspaces/{wid}/channel-assignments", response_model=ChannelAssignments)
