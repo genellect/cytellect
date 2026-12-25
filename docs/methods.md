@@ -848,7 +848,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Common-statistics comparison; association | 2.1.0; 1.2.0 | `acquisition_review.basis: "file-records"`, `design.runs`; no confirmations ([Acquisition records](#acquisition-records-100)) | 2.0.0, 1.0.0 and 1.1.0 requests and results unchanged and still accepted |
 | Common-statistics comparison | 3.0.0 | One value for each experiment or animal, the test from their shape ([Group comparison 3.0.0](#group-comparison-300-2026-12-25)); accepted by the endpoint, not yet used by the workspace | 1.0.0 and 2.x requests and results unchanged and still accepted |
 | Live comparison | `POST /v1/workspaces/{wid}/live-comparison` | Comparison 3.0.0 of an [experiment 2.0.0](#experiment-design-200-2026-12-25) as the screen has it, over the results it is given, answered in the same request; the same numbers as a saved comparison, without its ledgers. Nothing is stored. While only the limit between positive and negative nuclei moves, nothing is read again (15,000 nuclei: 0.1 s). Measures that need the outlines (nuclear shape, nucleoli, nuclei chosen by a gate) are left to the statistics job (`live_comparison_unsupported`) | New route |
-| Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots |
+| Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots. `digital_gain`, `light_power`, `pinhole_um` and `scanned` are left out where they are not known, as in every record before 2026-12-25 |
 | Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
 | Raw measurement with the [background level](#background-level-200-2026-12-25) | Policy 1.3.0 (`raw_intensity`), protocol 3.0.0; `cytellect-background-level` 2.0.0 | New analyses: the values of policy 1.1.0 with the level of every colour beside them (`background_level.py`) | Policy 1.1.0 unchanged and still accepted; an analysis that began with it keeps it. Measurement protocol 4.0.0 and its background 1.0.0 unchanged |
@@ -909,12 +909,40 @@ reported effect is treatment − control.
 
 ### Acquisition records 1.0.0
 
-`acquisition-record/1.0.0` (genellect/cytellect#337, 2026-12-22) reads what a microscope wrote into an OME file: per
-channel the exposure, gain, binning and detector, per field the objective's numerical aperture and magnification, and
-the acquisition date as written, without a time-zone conversion. A value the file does not hold stays missing; nothing is
+`acquisition-record/1.0.0` (genellect/cytellect#337, 2026-12-22) reads what a microscope wrote into its file, and the
+acquisition date as written, without a time-zone conversion. A value the file does not hold stays missing; nothing is
 filled in, and a date never decides whether runs are separate (E-05). Fields registered before it are read from their
 stored files once. The record and the pixel size are not part of an image's identity: masks, measurements and hashes
 stay as they are.
+
+| Recorded | What it is |
+|---|---|
+| `exposure_ms` | The exposure of a camera. A scanned image has none: some files write the time of the whole image there |
+| `gain` | The gain of a camera (the multiplier of an EMCCD), or the voltage of a photomultiplier, which sets its gain |
+| `digital_gain` | What the microscope multiplied the values by after the detector |
+| `binning`, `detector` | The pixels of the camera that became one ("2x2"), and the name of the camera or detector |
+| `light_power` | The power of the laser or lamp that lit the channel, as the file gives it, mostly in percent |
+| `pinhole_um` | The diameter of the pinhole |
+| `scanned` | `true`: a laser went over the sample point by point. `false`: a camera took the image at once |
+| `objective_na`, `objective_magnification` | Of the whole field |
+
+The rows from `digital_gain` on, but for `binning` and `detector`, are read since 2026-12-25, and since then also from the
+files of the makers and not only from OME: CZI, LIF, OIB, OIF, OIR, LSM and ND2 (`open_images.py`). Earlier records lack them
+and keep their bytes.
+
+- **Several lasers at once.** The channel was lit by the longest line below the light that its detector lets in (the start of
+  its window, or the emission that the file names). Where neither is recorded, the power stays missing.
+- **Which detector made which channel.** Leica and Nikon list the detectors that were on. They belong to the channels in their
+  order, when there are as many; otherwise their gain and laser stay missing.
+- **Nikon (ND2).** The settings come from the text that the microscope writes about each colour; the names that are used in it
+  are the same in every language of the program. The general reader (Bio-Formats) gives other numbers. Of five published files
+  of scanning microscopes, two had a gain of -1, 0 or 1 and three an exposure of 1 to 4.2 s, the time of the whole image; one
+  of a SIM microscope had 3.1 s where the text says 100 ms.
+- **Not read:** the speed, averaging and accumulation of a scan, and the offset of a detector.
+
+The values were compared with those of Bio-Formats in the 33 published files (CZI, LIF, LSM, OIR) in which both give some, 344
+in all. They agree but for four files. There the record of the file has the value given here, and Bio-Formats has that of
+another colour.
 
 A comparison request 2.1.0 (association 1.2.0) names this reading (`acquisition_review: {"basis": "file-records"}`) and
 how the runs were prepared (`design.runs`: `separate`, `shared`, `unknown`, `not_stated`), and carries no confirmation.
@@ -922,7 +950,7 @@ The fields it uses are compared:
 
 | State | Meaning | Result |
 |---|---|---|
-| `same` | Every field records the settings, exposure included, and they agree within 1% (cameras write 999.992 ms for 1 s) | As requested |
+| `same` | Every field records the exposure, or of a scanned image the gain or the power of the laser, and nothing that is recorded differs. Numbers within 1% are the same (cameras write 999.992 ms for 1 s), for the gain within 0.1%: the signal of a photomultiplier grows with about the seventh power of its voltage | As requested |
 | `different` | A recorded setting differs | Intensity: the test is withheld and the item, its values and fields are named |
 | `partial`, `absent` | Some or all fields lack a record | As requested, with the missing record named |
 
@@ -1543,9 +1571,9 @@ reads no pixel. The compared brightness of a region is `(measured − background
 - **Stacks.** With a background the brightness is the sum of the planes times their distance, so it does not depend on how
   finely the depth was cut; without one it is the mean of the planes. Stacks that show a depth differing by more than 25%, and
   a stack beside a single plane, count as taken in another way.
-- **Settings that nothing makes up for** (gain, binning, detector, light power, pinhole, objective, scanned or not, number
-  format, exported or not) are listed (`settings_left`); `comparable` says that there are none. Numbers within 1% are the
-  same setting, and what a file does not record is not known to differ. What they mean for two groups is decided in
+- **Settings that nothing makes up for** (gain, digital gain, binning, detector, light power, pinhole, objective, scanned or
+  not, number format, exported or not; [what they are](#acquisition-records-100)) are listed (`settings_left`); `comparable`
+  says that there are none. What a file does not record is not known to differ. What they mean for two groups is decided in
   [group comparison 3.0.0](#group-comparison-300-2026-12-25).
 
 A background taken from the other images of the experiment was tried by leaving out each image in turn: nine of ten lie

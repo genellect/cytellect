@@ -18,7 +18,14 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, FiniteFloat
 
-from .acquisition_record import SETTING_TOLERANCE, _groups, record_of
+from .acquisition_record import (
+    CHANNEL_ITEMS,
+    FIELD_ITEMS,
+    SETTING_TOLERANCE,
+    _groups,
+    record_of,
+    tolerance_of,
+)
 from .import_words import for_a_screen
 from .regions import Id, RegionModel
 
@@ -28,17 +35,18 @@ DEPTH_TOLERANCE = .25
 
 Positive = Annotated[FiniteFloat, Field(gt=0)]
 Name = Annotated[str, Field(min_length=1, max_length=200)]
-Item = Literal["exposure_ms", "gain", "binning", "detector", "light_power", "pinhole_um", "scanned", "objective_na", "objective_magnification",
+Item = Literal["exposure_ms", "gain", "digital_gain", "binning", "detector", "light_power", "pinhole_um", "scanned", "objective_na", "objective_magnification",
                "storage", "exported", "stack", "planes", "step_um", "depth_um"]
 # Settings that change the numbers of an image in a way that nobody can undo afterwards.
-NEVER_CORRECTED: tuple[Item, ...] = ("gain", "binning", "detector", "light_power", "pinhole_um", "scanned", "objective_na", "objective_magnification",
-                                    "storage", "exported")
+NEVER_CORRECTED: tuple[Item, ...] = ("gain", "digital_gain", "binning", "detector", "light_power", "pinhole_um", "scanned", "objective_na",
+                                    "objective_magnification", "storage", "exported")
 
 
 class ImageSettings(RegionModel):
     """What the file of an image records about one colour; None where it says nothing."""
     exposure_ms: Positive | None = None
     gain: FiniteFloat | None = None
+    digital_gain: Positive | None = None
     binning: Name | None = None
     detector: Name | None = None
     # Of a laser or a lamp, in the unit of the file.
@@ -126,8 +134,7 @@ def settings_of(image_info: Mapping[str, Any], channel_id: str, storage: str | N
     heights = reading.get("heights") or {}
     planes = heights["last"] - heights["first"] + 1 if heights.get("mode") == "projection" else 1
     return ImageSettings.model_validate({
-        **{name: channel.get(name) for name in ("exposure_ms", "gain", "binning", "detector", "light_power", "pinhole_um", "scanned")},
-        **{name: record.get(name) for name in ("objective_na", "objective_magnification")},
+        **{name: channel.get(name) for name in CHANNEL_ITEMS}, **{name: record.get(name) for name in FIELD_ITEMS},
         "storage": storage, "planes": planes, "step_um": heights.get("step_um") if planes > 1 else None,
         "exported": image_info.get("input_mode") == "display-rgb" or for_a_screen(reading)})
 
@@ -148,7 +155,7 @@ def _alike(first: ImageSettings, second: ImageSettings) -> bool:
         a, b = getattr(first, name), getattr(second, name)
         if name == "exposure_ms" and first.scanned and second.scanned or a == b:
             continue
-        if a is None or b is None or len(_ways({"a": a, "b": b})) > 1:
+        if a is None or b is None or len(_ways({"a": a, "b": b}, tolerance_of(name))) > 1:
             return False
     return True
 
@@ -184,7 +191,7 @@ def _left(images: Sequence[BrightnessImage], *, above: bool, exposure: bool, ste
         if step:
             values["step_um"] = dict(steps)
         values["depth_um"] = {image.field_id: own * (image.settings.planes - 1) for image in stacks if (own := steps[image.field_id]) is not None}
-    found = [(name, _ways(own, DEPTH_TOLERANCE if name == "depth_um" else SETTING_TOLERANCE)) for name, own in values.items()]
+    found = [(name, _ways(own, DEPTH_TOLERANCE if name == "depth_um" else tolerance_of(name))) for name, own in values.items()]
     return [SettingLeft(item=name, values=[SettingValue(value=value, field_ids=sorted(members)) for value, members in ways]) for name, ways in found if len(ways) > 1]
 
 

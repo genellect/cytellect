@@ -7,8 +7,10 @@ from cytellect_analysis.acquisition_record import (
     AcquisitionRecord,
     compare_settings,
     dates_disjoint,
+    light_on,
     pixel_sizes,
     record_from_ome,
+    scanned_by,
 )
 from cytellect_analysis.common_statistics import analyze_region_association, analyze_region_comparison
 from cytellect_analysis.common_statistics_contracts import RegionAssociationRequest, RegionComparisonRequestV2
@@ -61,6 +63,54 @@ def test_settings_that_are_not_described_for_each_channel_are_nobodys():
     for record in (one, more):
         assert {name: (channel.binning, channel.detector) for name, channel in record.channels.items()} == {"c1": (None, None), "c2": (None, None)}
         assert (record.channels["c1"].exposure_ms, record.channels["c2"].exposure_ms) == (1000, 5.007)  # Each names its channel.
+
+
+# A scanned image as OME describes it, with the time of the whole image where an exposure would stand.
+SCANNED = """<OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06"><Instrument ID="Instrument:0"><Detector ID="Detector:0"/></Instrument>
+<Image ID="Image:0"><Pixels SizeC="1"><Channel AcquisitionMode="LaserScanningConfocalMicroscopy" PinholeSize="95.5" PinholeSizeUnit="µm" EmissionWavelength="519">
+<LightSourceSettings ID="LightSource:0" Attenuation="0.9" Wavelength="405"/><LightSourceSettings ID="LightSource:1" Attenuation="{kept}" Wavelength="488"/>
+<DetectorSettings ID="Detector:0" Voltage="{voltage}"/></Channel><Plane TheC="0" ExposureTime="{time}" ExposureTimeUnit="ms"/></Pixels></Image></OME>"""
+
+
+def scan(kept=0.75, voltage=738, time=1000):
+    return record_from_ome(ElementTree.fromstring(SCANNED.format(kept=kept, voltage=voltage, time=time)), ["c1"]).model_dump(mode="json")
+
+
+def test_a_scanned_image_has_a_gain_a_laser_and_a_pinhole_and_no_exposure():
+    assert scan()["channels"]["c1"] == {
+        "exposure_ms": None, "gain": 738, "binning": None, "detector": None, "light_power": 25, "pinhole_um": 95.5, "scanned": True}
+    # A record without what is read since then keeps its bytes.
+    assert list(AcquisitionRecord(channels={"c1": {"exposure_ms": 5}}).model_dump()["channels"]["c1"]) == ["exposure_ms", "gain", "binning", "detector"]
+
+
+def test_scanned_images_are_compared_by_what_their_light_depends_on():
+    def found(*records):
+        return compare_settings({f"f{index}": {"acquisition": record} for index, record in enumerate(records)}, ["c1"])
+    # The time of the image is no setting: twice the lines take twice as long.
+    same = found(scan(), scan(time=2000))
+    assert (same["state"], same["recorded_field_ids"]) == ("same", ["f0", "f1"])
+    other = found(scan(), scan(kept=0.5), scan(voltage=600))
+    assert other["state"] == "different" and [(row["item"], [value["value"] for value in row["values"]]) for row in other["differences"]] == [
+        ("gain", [600, 738]), ("light_power", [25, 50])]
+    # Half a percent more voltage is three percent more signal. What a microscope writes for the 650 V that were set is not.
+    assert found(scan(voltage=650), scan(voltage=653.5))["state"] == "different" and found(scan(voltage=650.006), scan(voltage=649.986))["state"] == "same"
+    camera = {**scan(), "channels": {"c1": {"exposure_ms": 100, "gain": 738, "scanned": False}}}
+    assert ("scanned", [False, True]) in [(row["item"], [value["value"] for value in row["values"]]) for row in found(scan(), camera)["differences"]]
+
+
+@pytest.mark.parametrize(("kind", "scanned"), [
+    ("LaserScanningConfocalMicroscopy", True), ("LSM", True), ("MultiPhotonMicroscopy", True), ("Widefield Fluorescence, Laser Scan Confocal", True),
+    ("Brightfield, Laser Scan Confocal", True), ("WideField", False), ("Widefield Fluorescence, Spinning Disk Confocal", False), ("SlitScanConfocal", False),
+    ("SPIM", False), ("Brightfield", None), ("Other", None), ("", None), (None, None)])
+def test_the_kind_of_microscope_by_its_name(kind, scanned):
+    assert scanned_by(kind) is scanned
+
+
+@pytest.mark.parametrize(("lines", "seen", "power"), [
+    ({405: 5}, None, 5), ({405: 5, 561: 2}, 580, 2), ({405: 5, 561: 2}, 460, 5), ({405: 5, 561: 2}, None, None), ({}, 500, None)])
+def test_the_line_that_lit_a_colour(lines, seen, power):
+    """Of several it is the longest one below the light that the detector sees."""
+    assert light_on(lines, seen) == power
 
 
 def infos(*exposures, date="2021-12-01"):

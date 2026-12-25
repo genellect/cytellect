@@ -574,6 +574,11 @@ def test_the_files_of_the_makers(root):
         "septin": [("dapi", "DAPI"), ("alexa488", "Alexa Fluor 488"), ("alexa546", "Alexa Fluor 546")]}
     assert read.info("retina Image002").reading.of == 4 and read.info("spleen").reading.reader == "oiffile"
     assert not read.aside and not read.without
+    # What the comparison of the brightness needs of the files is saved with each field.
+    record = read.fields["spleen"]["image_info"]["acquisition"]
+    assert record["channels"] == {name: {"exposure_ms": None, "gain": gain, "binning": None, "detector": None, "digital_gain": 1, "light_power": light,
+                                         "pinhole_um": 80, "scanned": True} for name, gain, light in (("dapi", 521, 10), ("alexa594", 708, 20))}
+    assert record["objective_magnification"] == 20
 
 
 def test_the_methods_say_how_the_images_were_read(root):

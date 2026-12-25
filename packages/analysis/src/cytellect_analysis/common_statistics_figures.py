@@ -19,7 +19,13 @@ from matplotlib.ticker import MaxNLocator
 from .common_statistics_contracts import CommonStatisticsResult
 from .compartment_observations import DEFINITIONS as COMPARTMENT_DEFINITIONS
 from .compartment_review import compartment_missing_lines, compartment_missing_tables
-from .experiment_comparison_text import above_background, brightness_methods, over_units, positive_methods
+from .experiment_comparison_text import (
+    SETTING_NAMES,
+    above_background,
+    brightness_methods,
+    over_units,
+    positive_methods,
+)
 from .experiment_comparison_text import methods as experiment_comparison_methods
 from .experiment_strata import stratum_methods_lines
 from .exports_csv import write_csv
@@ -136,10 +142,6 @@ def estimate_lines(estimates, result=None):
     return lines
 
 
-_SETTING_NAMES = {"exposure_ms": "exposure", "gain": "gain", "binning": "binning", "detector": "detector",
-                  "objective_na": "objective NA", "objective_magnification": "objective magnification"}
-
-
 def acquisition_line(axis, acquisition, *, decided=False):
     """What the result holds about its acquisition: the files' records, or the researcher's earlier statement. ``decided``: what
     was done about them is said on its own (3.0.0)."""
@@ -152,7 +154,7 @@ def acquisition_line(axis, acquisition, *, decided=False):
         recorded = f"{len(settings['recorded_field_ids'])} of {settings['field_count']} fields"
         found.append({"same": f"the image files of all {settings['field_count']} fields record the same acquisition settings",
                       "different": "the image files record different "
-                                   + ", ".join(dict.fromkeys(_SETTING_NAMES[row["item"]] for row in settings["differences"])),
+                                   + ", ".join(dict.fromkeys(SETTING_NAMES[row["item"]] for row in settings["differences"])),
                       "partial": f"the acquisition settings are recorded for {recorded}",
                       "absent": "the image files record no acquisition settings"}[settings["state"]])
     if sizes["state"] == "different":

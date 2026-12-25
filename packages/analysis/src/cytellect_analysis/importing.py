@@ -491,7 +491,7 @@ class Reading:
                     exported: str | None, bright: bool) -> dict[str, Any]:
         from defusedxml import ElementTree
 
-        from .acquisition_record import record_from_ome
+        from .acquisition_record import channel_record, record_from_ome
         from .region_contracts import RegionImageInfo
 
         opened, picture = draft.opened, draft.position.pictures[0]
@@ -519,11 +519,13 @@ class Reading:
             "same_place": [name for other in draft.position.same_place if (name := position_of(other, first))],
             "other_size": [name[-300:] for name in draft.other_size], "cut_off": opened.cut}
         pixel = {"pixel_size_x_um": size[0], "pixel_size_y_um": size[1]} if size else None
+        acquisition = record_from_ome(ElementTree.fromstring(document), ids).model_dump()
+        acquisition["channels"] = {name: channel_record(said).model_dump() for name, said in zip(ids, written.said, strict=True)}  # OME has no place for all of it
         return RegionImageInfo.model_validate({
             "shape": list(written.shape), "channels": written.channels, "inputs": {"ome": recorded(path)}, "channel_arrays": written.arrays,
             "outline_arrays": written.outlines, "labels_array": None, "calibration": pixel and {**pixel, "source": "file"},
             "calibration_proposal": pixel and {**pixel, "source": "ome_metadata"},
-            "acquisition": record_from_ome(ElementTree.fromstring(document), ids).model_dump(), "reading": FieldReading.model_validate(reading).model_dump(),
+            "acquisition": acquisition, "reading": FieldReading.model_validate(reading).model_dump(),
         }).model_dump(mode="json")
 
 

@@ -32,10 +32,10 @@ MOSTLY = ("storage_differs", "settings_differ", "pixel_sizes_differ")
 MOST_NAMES = 8
 BRIGHTNESS = {"mean": "mean", "median": "median", "integrated": "sum"}
 SETTING_NAMES = {
-    "exposure_ms": "exposure", "gain": "gain", "binning": "binning", "detector": "detector", "light_power": "power of the light", "pinhole_um": "pinhole",
-    "scanned": "kind of microscope", "objective_na": "objective NA", "objective_magnification": "objective magnification", "storage": "number of bits",
-    "exported": "whether the image was made for viewing", "stack": "whether a stack was taken", "planes": "number of planes", "step_um": "distance of the planes",
-    "depth_um": "depth of the stack"}
+    "exposure_ms": "exposure", "gain": "gain", "digital_gain": "digital gain", "binning": "binning", "detector": "detector",
+    "light_power": "power of the light", "pinhole_um": "pinhole", "scanned": "kind of microscope", "objective_na": "objective NA",
+    "objective_magnification": "objective magnification", "storage": "number of bits", "exported": "whether the image was made for viewing",
+    "stack": "whether a stack was taken", "planes": "number of planes", "step_um": "distance of the planes", "depth_um": "depth of the stack"}
 
 
 def over_units(result: dict[str, Any]) -> bool:

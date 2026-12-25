@@ -26,8 +26,10 @@ import psutil
 import pytest
 import tifffile
 from cytellect_analysis import open_images as reading
+from cytellect_analysis.acquisition_record import ChannelAcquisition
 from cytellect_analysis.images import read_tiff
 from cytellect_analysis.open_images import MissingPlane, NoPicture, open_images, storable, write_ome_tiff
+from defusedxml import ElementTree
 from PIL import Image
 from test_open_tiff import PIXELS, page, tiff
 
@@ -81,6 +83,133 @@ def test_a_file_of_a_microscope_maker(name):
         assert sizes(first) == shape and [channel.dye or channel.name for channel in first.channels] == colours
         assert first.pixel_size_um == pytest.approx((size, size), rel=1e-5) and (first.magnification, first.numerical_aperture) == pytest.approx(lens)
         assert file.plane(first).max() > 0
+
+
+# How each of their colours was taken: gain, digital gain, power of the light, pinhole. The makers' own programs show these numbers.
+TAKEN = {
+    "chchd10.czi": [(688, 1, 4, 55.1564), (740, 1, 3, 90.2728)],
+    "line-scan.czi": [(649.986, 1, .2, 28.5847)],
+    "retina.lif": [(573, None, None, 60.6642)],
+    "spleen.oib": [(521, 1, 10, 80), (708, 1, 20, 80)],
+    "septin.lsm": [(849.617, 1, 4, 150.5119), (660.3617, 1, 2.2, 120.8663), (852.8511, 1, 2.4, 120.8663)],
+}
+
+
+def taken(channel):
+    return {name: getattr(channel, name) for name in ChannelAcquisition.model_fields if getattr(channel, name) is not None}
+
+
+@pytest.mark.parametrize("name", TAKEN)
+def test_how_the_colours_of_a_scanned_image_were_taken(name):
+    with open_images(FORMATS / name) as file:
+        for channel, said in zip(file.pictures[0].channels, TAKEN[name], strict=True):
+            assert (channel.gain, channel.digital_gain, channel.light_power, channel.pinhole_um) == pytest.approx(said, rel=1e-5, abs=1e-9)
+            assert channel.scanned is True and channel.exposure_ms is None  # no camera
+
+
+@needs_fiji
+def test_how_the_colours_of_a_nikon_camera_were_taken(general):
+    with open_images(FORMATS / "hippocampus.nd2") as file:
+        assert [taken(channel) for channel in file.pictures[0].channels] == [
+            {"exposure_ms": 800, "binning": "1x1", "detector": "Prime 95B, A19E203009", "scanned": False}] * 2
+
+
+# What Nikon's program writes about a colour, from published files: a confocal microscope (doi.org/10.5281/zenodo.5775647), one with
+# other detectors (zenodo.22793620), a camera (zenodo.4941242), and a program that was set to Chinese (zenodo.4662744).
+CONFOCAL = """ Name: FITC
+ Modality: Widefield Fluorescence, Laser Scan Confocal
+ Camera Settings:
+  {Scanner Selection}: Galvano
+  CH1\t{Laser Wavelength}: 404.1\t{Laser Power}: 100.0
+  \t{PMT HV}: 103\t{PMT Offset}: -2
+  CH2\t{Laser Wavelength}: 488.0\t{Laser Power}: 14.0
+  \t{PMT HV}: 87\t{PMT Offset}: 0
+  {Pinhole Size(um)}: 53.9
+  Stim1\t{Type}: Nothing
+"""
+SILICON = """ Modality: Widefield Fluorescence, Laser Scan Confocal
+  CH2\t{Laser Wavelength}: 401.1\t{Laser Power}: 2.4
+  CH3\t{Laser Wavelength}: 489.2\t{Laser Power}: 3.1
+  CH2\t{Laser Wavelength}: 401.1\t{Gain}: 39
+  CH3\t{Laser Wavelength}: 489.2\t{Gain}: 45
+  TD\t{PMT HV}: 93\t{PMT Offset}: -34
+  {Pinhole Size(um)}: 30.0
+"""
+CAMERA = """ Modality: Widefield Fluorescence
+ Camera Settings:   Binning: 2x2
+  Exposure: 0.3 s
+  Multiplier: 300
+  Conversion Gain: 1x
+  SpectraIII/Celesta/Ziva, MultiLaser(Ziva):
+     Line:5; ExW:577; Power: 20.0; Off
+     Line:6; ExW:639; Power: 80.0; On
+"""
+CHINESE = """ 名称: fitc
+ 特征: 广域荧光
+ 照相机设置:   Binning: 1x1
+  Exposure: 60 ms
+  Conversion Gain: 增益 3
+"""
+
+
+@pytest.mark.parametrize(("text", "place", "said"), [
+    (CONFOCAL, (1, 2), {"scanned": True, "gain": 87, "light_power": 14, "pinhole_um": 53.9, "exposure_ms": None}),
+    # Four colours and two detectors: which of them made which is not known.
+    (CONFOCAL, (1, 4), {"scanned": True, "gain": None, "light_power": None, "pinhole_um": 53.9, "exposure_ms": None}),
+    (SILICON, (1, 3), {"scanned": True, "gain": 45, "light_power": 3.1, "pinhole_um": 30, "exposure_ms": None}),
+    (SILICON, (2, 3), {"scanned": True, "gain": 93, "light_power": None, "pinhole_um": 30, "exposure_ms": None}),
+    (CAMERA, (0, 1), {"scanned": False, "gain": 300, "light_power": 80, "binning": "2x2", "exposure_ms": 300}),
+    (CHINESE, (0, 1), {"scanned": None, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 60})])
+def test_how_a_colour_of_a_nikon_file_was_taken(text, place, said):
+    assert reading._nikon_plane(text.replace("\n", "\r\n"), *place) == said
+
+
+def leica(*settings):
+    return ElementTree.fromstring(f'<Element><Data><Image><Attachment Name="HardwareSetting">{"".join(settings)}</Attachment></Image></Data></Element>')
+
+
+def test_how_the_colours_of_a_leica_file_were_taken():
+    """The two steps of a scan as the newer files write them (doi.org/10.5281/zenodo.5011513 and zenodo.6643649): a step does not
+    repeat what all of them share, and a laser may stay on that the colour is not lit with."""
+    def step(first, second, more, pinhole=""):
+        return (f'<ATLConfocalSettingDefinition {pinhole}><Detector Channel="1" Name="PMT 1" {first}/><Detector Channel="2" Name="PMT 2" {second}/>'
+                f"{more}</ATLConfocalSettingDefinition>")
+
+    def line(wavelength, power):
+        return f'<LaserLineSetting LaserLine="{wavelength}" IntensityDev="{power}"/>'
+
+    windows = '<MultiBand Channel="1" LeftWorld="410"/><MultiBand Channel="2" LeftWorld="580"/>'
+    shared = step('IsActive="1" Gain="800"', 'IsActive="0" Gain="700"', windows, 'Pinhole="9.5E-05"')
+    first = step('IsActive="1"', 'IsActive="0"', line(405, 5))
+    second = step('IsActive="0"', 'IsActive="1"', line(405, 5) + line(561, 2) + line(633, 0), 'Pinhole="6E-05"')
+    image = leica(shared, f"<LDM_Block_Sequential_Master>{shared}</LDM_Block_Sequential_Master>",
+                  f"<LDM_Block_Sequential_List>{first}{second}</LDM_Block_Sequential_List>")
+    assert [taken(channel) for channel in reading._Lif._recorded(image)] == [
+        {"gain": 800, "detector": "PMT 1", "light_power": 5, "pinhole_um": pytest.approx(95), "scanned": True},
+        {"gain": 700, "detector": "PMT 2", "light_power": 2, "pinhole_um": pytest.approx(60), "scanned": True}]
+    camera = leica('<ATLCameraSettingDefinition><CameraFormat Binning="2"/><WideFieldChannelInfo ExposureTime="0.25" Gain="3" Intensity="4"/></ATLCameraSettingDefinition>')
+    assert [taken(channel) for channel in reading._Lif._recorded(camera)] == [
+        {"exposure_ms": 250, "gain": 3, "binning": "2x2", "light_power": 4, "scanned": False}]
+
+
+def test_how_the_colours_of_an_olympus_file_were_taken():
+    """The parts of the text that speak of it, after S-BIAD1362 (BioImage Archive)."""
+    text = """<lsmimage:imageProperties><commonphase:channel id="a" order="1"><commonphase:laserDataId>LD405_1</commonphase:laserDataId>
+      <fvCommonphase:pinholeDiameter>140.0</fvCommonphase:pinholeDiameter></commonphase:channel>
+      <commonphase:channel id="all"><fvLsmimage:laserDataId>LD405_L</fvLsmimage:laserDataId><fvLsmimage:laserDataId>LD488_L</fvLsmimage:laserDataId></commonphase:channel>
+      <lsmparam:mainLaser laserDataId="LD405_L"><commonparam:transmissivity>0.0</commonparam:transmissivity></lsmparam:mainLaser>
+      <lsmparam:mainLaser laserDataId="LD405_1"><commonparam:power>100.0</commonparam:power><commonparam:transmissivity>1.5</commonparam:transmissivity></lsmparam:mainLaser>
+      <lsmparam:pmt channelId="a" detectorId="D1"><lsmparam:voltage>565</lsmparam:voltage><lsmparam:gain>1.0</lsmparam:gain></lsmparam:pmt>
+      <lsmparam:pmt channelId="silicon" detectorId="D2"><lsmparam:voltage>0</lsmparam:voltage><lsmparam:gain>2.0</lsmparam:gain></lsmparam:pmt>
+      <commonphase:channel id="a" enable="true"><lsmimage:laserDataId>LD405_1</lsmimage:laserDataId></commonphase:channel></lsmimage:imageProperties>"""
+    assert reading._Oir._taken(["<none/>", text]) == {
+        "a": {"gain": 565, "digital_gain": 1, "light_power": 1.5, "pinhole_um": 140}, "silicon": {"gain": None, "digital_gain": 2}, "all": {}}
+    assert reading._Oir._taken(["<none/>"]) == {}
+
+
+@pytest.mark.parametrize(("written", "binning"), [("1x1", "1x1"), ("2.0x2.0", "2x2"), ((2, 1), "2x1"), ("4", "4x4"), ("Other", None), (None, None)])
+def test_the_pixels_that_a_camera_put_together(written, binning):
+    assert reading._binned(written) == binning
 
 
 def rewritten(path, target, *changes):

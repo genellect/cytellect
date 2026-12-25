@@ -2531,6 +2531,14 @@ export interface components {
             binning?: string | null;
             /** Detector */
             detector?: string | null;
+            /** Digital Gain */
+            digital_gain?: number | null;
+            /** Light Power */
+            light_power?: number | null;
+            /** Pinhole Um */
+            pinhole_um?: number | null;
+            /** Scanned */
+            scanned?: boolean | null;
         };
         /** ChannelAssignment */
         ChannelAssignment: {
@@ -8553,7 +8561,7 @@ export interface components {
              * Item
              * @enum {string}
              */
-            item: "exposure_ms" | "gain" | "binning" | "detector" | "light_power" | "pinhole_um" | "scanned" | "objective_na" | "objective_magnification" | "storage" | "exported" | "stack" | "planes" | "step_um" | "depth_um";
+            item: "exposure_ms" | "gain" | "digital_gain" | "binning" | "detector" | "light_power" | "pinhole_um" | "scanned" | "objective_na" | "objective_magnification" | "storage" | "exported" | "stack" | "planes" | "step_um" | "depth_um";
             /** Values */
             values: components["schemas"]["SettingValue"][];
         };

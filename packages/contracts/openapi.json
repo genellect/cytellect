@@ -7198,6 +7198,53 @@
               }
             ],
             "title": "Detector"
+          },
+          "digital_gain": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digital Gain"
+          },
+          "light_power": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Light Power"
+          },
+          "pinhole_um": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinhole Um"
+          },
+          "scanned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned"
           }
         },
         "additionalProperties": false,
@@ -24372,6 +24419,7 @@
             "enum": [
               "exposure_ms",
               "gain",
+              "digital_gain",
               "binning",
               "detector",
               "light_power",
