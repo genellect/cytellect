@@ -89,8 +89,8 @@ class LiveUnit(RegionModel):
     value: float
     observations: int
     images: int
-    # Whether the test compares this value; without a test all are alike.
-    tested: bool
+    # Whether the mean and the n of its group hold this value. One that has nothing to be compared with is drawn pale.
+    compared: bool
     # Its experiment holds groups that were taken with other settings, or the animal was taken in another way than most:
     # drawn hollow, and offered to be left out (``without_other_settings``).
     other_settings: bool

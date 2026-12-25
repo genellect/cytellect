@@ -14329,9 +14329,9 @@
             "type": "integer",
             "title": "Images"
           },
-          "tested": {
+          "compared": {
             "type": "boolean",
-            "title": "Tested"
+            "title": "Compared"
           },
           "other_settings": {
             "type": "boolean",
@@ -14347,7 +14347,7 @@
           "value",
           "observations",
           "images",
-          "tested",
+          "compared",
           "other_settings"
         ],
         "title": "LiveUnit"

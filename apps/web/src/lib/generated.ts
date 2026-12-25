@@ -5056,8 +5056,8 @@ export interface components {
             observations: number;
             /** Images */
             images: number;
-            /** Tested */
-            tested: boolean;
+            /** Compared */
+            compared: boolean;
             /** Other Settings */
             other_settings: boolean;
         };
