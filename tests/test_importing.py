@@ -13,7 +13,7 @@ import pytest
 import tifffile
 from cytellect_analysis import importing
 from cytellect_analysis.colour_identity import KnownColours
-from cytellect_analysis.import_planes import hue_of, positions, put_together, smallest
+from cytellect_analysis.import_planes import hue_of, positions, put_together, type_of_sum
 from cytellect_analysis.import_sets import File, arranged, look, stem
 from cytellect_analysis.import_words import axis_note, methods_lines, methods_sentence, reading_lines
 from cytellect_analysis.importing import Reading, common_name, main, mark_of, named
@@ -106,8 +106,10 @@ def test_another_plane_or_a_range(root, choice, used, mode):
     assert bool(read.info().outline_arrays) is (len(used) > 1)
 
 
-def test_sums_stay_exact_in_the_smallest_type_that_holds_them():
-    for kind, top, expected in ((np.uint8, 28, np.uint8), (np.uint8, 255, np.uint16), (np.uint16, 60000, np.uint32), (np.int16, 30000, np.int32)):
+def test_sums_stay_exact_and_their_type_does_not_depend_on_the_values():
+    """Values of two types are not tested against each other: a dark and a bright stack of one experiment are to have one."""
+    for kind, top, expected in ((np.uint8, 3, np.uint16), (np.uint8, 255, np.uint16), (np.uint16, 9, np.uint32), (np.uint16, 60000, np.uint32),
+                                (np.int16, 30000, np.int32)):
         stack = numbers(9, 8, 8, kind=kind, top=top) - (np.int16(5) if kind == np.int16 else 0)
         stack[:, 0, 0] = top
         result = put_together(lambda z, stack=stack: stack[z], range(9))
@@ -116,7 +118,11 @@ def test_sums_stay_exact_in_the_smallest_type_that_holds_them():
     values[2, 0, 0] = np.nan
     result = put_together(lambda z: values[z], range(4))
     assert result.values.dtype == np.float32 and np.isnan(result.values[0, 0]) and result.outline[0, 0] == np.nanmax(values[:, 0, 0])
-    assert smallest(np.full((2, 2), 2 ** 40, np.uint64), np.dtype(np.uint16)).dtype == np.float64
+    assert [type_of_sum(np.dtype(kind), count) for kind, count in ((np.uint8, 257), (np.uint8, 258), (np.uint32, 2), (np.int8, 256))] == [
+        np.uint16, np.uint32, np.float64, np.int16]
+    whole = np.array([[[1, 2]], [[3, 2 ** 40]]], np.int64)
+    result = put_together(lambda z: whole[z], range(2))
+    assert result.values.tolist() == [[4, 2 ** 40 + 2]] and result.outline.tolist() == [[3, 2 ** 40]]
 
 
 def test_colours_of_different_types_keep_their_values(root):
