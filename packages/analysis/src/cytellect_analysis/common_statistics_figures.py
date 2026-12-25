@@ -2,6 +2,7 @@
 import hashlib
 import json
 import textwrap
+from itertools import combinations
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -398,6 +399,10 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
     ja = plot["language"] == "ja"
     # The publication figure names its axes in English (plan FS); a figure asked for in Japanese keeps
     # the earlier drawing, which labels in the language requested.
+    if over_units(canonical):
+        # Always the publication figure: the earlier drawings expect every group in every run, and describe medians of fields.
+        plot = canonical["spec"]["plot"] = {**plot, "language": "en", "presentation": plot.get("presentation") or {"version": "1.0.0"}}
+        ja, figure_version = False, figure_version if figure_version in PUBLICATION_VERSIONS else FIGURE_VERSION
     if figure_version in PUBLICATION_VERSIONS and not ja and plot.get("presentation") and plot["kind"] in RUN_VALUE_KINDS:
         from .figure_forms import figure_forms
 
@@ -591,8 +596,32 @@ def _write_svg_font_stack(path: Path):
     path.write_text(text, encoding="utf-8")
 
 
+def _bracket_texts_apart(fig, ax) -> None:
+    """What stands on the brackets touches neither the names of the experiments beside it nor the next bracket's text."""
+    renderer, legend = fig.canvas.get_renderer(), ax.get_legend()
+    boxes = [item.get_window_extent(renderer) for item in [*ax.texts, *([legend] if legend is not None else [])]]
+    if any(first.overlaps(second) for first, second in combinations(boxes, 2)):
+        raise ValueError("figure_labels_overlap")
+
+
 def _render_publication(canonical, output: Path, template, order, images=None, formats=FIGURE_FORMATS,
                         figure_version=FIGURE_VERSION):
+    """The publication figure. Texts that do not fit get room: a panel becomes wider; a figure of a fixed width keeps only
+    the P values on its brackets, then none, and the legend has them. A figure that fits is not changed by this."""
+    plot = canonical["spec"]["plot"]
+    panel = ((plot.get("presentation") or {}).get("size") or ("panel" if plot.get("presentation") else "custom")) == "panel"
+    tries = [(0.0, True, None), *([(wider, True, None) for wider in (8.0, 16.0, 28.0, 45.0)] if panel else [(0.0, False, None)]), (45.0 * panel, False, None),
+             (45.0 * panel, False, "none")]
+    for wider, effects, annotation in tries:
+        try:
+            return _publication(canonical, output, template, order, images, formats, figure_version, wider, effects, annotation)
+        except ValueError as error:
+            if str(error) not in ("figure_text_outside_canvas", "figure_labels_overlap") or (wider, effects, annotation) == tries[-1]:
+                raise
+    raise AssertionError("unreachable")
+
+
+def _publication(canonical, output: Path, template, order, images, formats, figure_version, wider: float, effects: bool, annotation: str | None):
     """Common-statistics figures 2.0.0 and 2.1.0: the publication layout of plan.md (FS, FQ, FA, FL)."""
     from .figure_forms import figure_forms
     from .figure_legend import association_legend, comparison_legend
@@ -612,6 +641,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
     presentation = resolve_presentation(canonical, plot) if not association else {
         "version": "1.0.0", "size": (plot.get("presentation") or {}).get("size") or default_size(plot),
         "annotation": (plot.get("presentation") or {}).get("annotation") or "value"}
+    presentation = {**presentation, **({"annotation": annotation} if annotation is not None else {})}
     forms = figure_forms(canonical)
     image_figure = None
     images_missing = False
@@ -626,6 +656,8 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
         levels = len(comparison_annotations(canonical, order, presentation["annotation"]).brackets)
         paired_runs = spec["design"]["kind"] == "paired" and presentation["color_by"] == "run"
         size = layout(plot, presentation, len(order), legend=paired_runs, bracket_levels=levels, names=order)
+        if over_units(canonical) and paired_runs and presentation["size"] == "panel":
+            size.height_mm = max(size.height_mm, 8 + 3.4 * len(canonical["pair_ledger"]))  # One line of the legend for each.
         if presentation.get("composition") == "images-quantification" and images:
             try:
                 image_figure = build_panels(canonical, order, images, presentation.get("image_fields"))
@@ -648,6 +680,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
                                bracket_levels=levels)
                 size.width_mm = max(size.width_mm, panel.width_mm + image_width + 3)
             size.height_mm = max(size.height_mm, len(image_figure.panels) * tile + 12)
+    size.width_mm += wider
     style = size.style()
     with plt.rc_context(rc(size.font_size)):
         if image_figure is not None:
@@ -667,7 +700,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
                 ax = fig.add_subplot(grid[1])
                 ax.set_gid("panel-b-quantification")
             drawn = (draw_association(fig, ax, canonical, plot, order) if association
-                     else draw_comparison(fig, ax, canonical, plot, presentation, order))
+                     else draw_comparison(fig, ax, canonical, plot, presentation, order, effects=effects))
             # The panel may have widened for a long axis title; the manifest records the drawn size.
             style = {**style, "width_inches": fig.get_figwidth(), "width_mm": fig.get_figwidth() * 25.4}
             if association:
@@ -693,6 +726,8 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
                 shown.remove()
             bind_fonts(fig)
             _validate_text_layout(fig, ax)
+            if over_units(canonical):
+                _bracket_texts_apart(fig, ax)
             for suffix in formats:
                 file_metadata: dict[str, str | None] = {"Creator": "Cytellect common statistics " + figure_version}
                 if suffix == "svg":

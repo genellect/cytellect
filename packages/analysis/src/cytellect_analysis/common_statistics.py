@@ -59,7 +59,7 @@ def _observed(report, config, request, summaries=None, nuclear=None, shapes=None
     gate_record = None
     if compartment:
         snapshot, observations, sources, unit, failed = compartment_comparison_source(
-            report, config, request.selection, summaries, shapes)
+            report, config, request.selection, summaries, shapes, without_pixel_size=request.version == "3.0.0")
     elif per_field:
         area = RegionSelection(source="region", region_set_id=request.selection.region_set_id, channel_id=None,
                                metric="area_px")

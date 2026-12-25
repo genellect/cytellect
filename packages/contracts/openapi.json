@@ -7665,6 +7665,48 @@
         ],
         "title": "CommonComparisonView"
       },
+      "ComparedChange": {
+        "properties": {
+          "group_a": {
+            "type": "string",
+            "title": "Group A"
+          },
+          "group_b": {
+            "type": "string",
+            "title": "Group B"
+          },
+          "mean_a": {
+            "type": "number",
+            "title": "Mean A"
+          },
+          "mean_b": {
+            "type": "number",
+            "title": "Mean B"
+          },
+          "percent_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent Change"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group_a",
+          "group_b",
+          "mean_a",
+          "mean_b",
+          "percent_change"
+        ],
+        "title": "ComparedChange",
+        "description": "What changes from group b to group a, whether or not it is tested: the means over their experiments or animals."
+      },
       "ComparedDesign": {
         "properties": {
           "kind": {
@@ -7943,12 +7985,17 @@
             "enum": [
               "one_unit",
               "units_needed",
+              "groups_not_tested",
+              "no_variation",
+              "units_not_compared",
+              "units_without_value",
+              "images_without_unit",
               "settings_differ",
               "settings_differ_in_units",
+              "storage_differs",
+              "days_differ",
               "pixel_sizes_differ",
-              "without_pixel_size",
-              "groups_not_tested",
-              "no_variation"
+              "without_pixel_size"
             ],
             "title": "Code"
           },
@@ -7995,7 +8042,7 @@
           "code"
         ],
         "title": "ComparisonNote",
-        "description": "One line beside the figure. The screen writes the words; the facts are here."
+        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``conditions`` of ``settings_differ`` and ``pixel_sizes_differ``: the groups that were mostly taken in another way than\nthe one they are compared with, and so have no test; none where only a part of the images differs."
       },
       "CompartmentMissingConfirmation": {
         "properties": {
@@ -9751,6 +9798,13 @@
               }
             ]
           },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ComparedChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          },
           "p_value": {
             "$ref": "#/components/schemas/PValueState"
           },
@@ -9797,6 +9851,7 @@
           "warnings",
           "omnibus",
           "method_settings",
+          "changes",
           "p_value",
           "notes",
           "figure"
@@ -13604,8 +13659,10 @@
                   "one_group",
                   "one_unit",
                   "units_needed",
+                  "none_chosen",
                   "no_variation",
                   "settings_differ",
+                  "storage_differs",
                   "pixel_sizes_differ"
                 ]
               },

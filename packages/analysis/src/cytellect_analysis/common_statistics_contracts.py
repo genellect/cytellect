@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     Discriminator,
     Field,
+    FiniteFloat,
     StrictBool,
     Tag,
     TypeAdapter,
@@ -199,24 +200,39 @@ class RegionComparisonRequestV3(RegionModel):
 class PValueState(RegionModel):
     """Whether the comparison has a p value, and if not why."""
     shown: bool
-    reason: Literal["one_group", "one_unit", "units_needed", "no_variation", "settings_differ", "pixel_sizes_differ"] | None = None
-    # One experiment fewer than needed in some groups: the test exists and the researcher can ask for it.
+    reason: Literal["one_group", "one_unit", "units_needed", "none_chosen", "no_variation", "settings_differ", "storage_differs",
+                    "pixel_sizes_differ"] | None = None
+    # Two experiments per group would give a p value that is not shown now; the researcher can ask for it.
     from_two: bool = False
 
 
 class ComparisonNote(RegionModel):
-    """One line beside the figure. The screen writes the words; the facts are here."""
-    code: Literal["one_unit", "units_needed", "settings_differ", "settings_differ_in_units", "pixel_sizes_differ",
-                  "without_pixel_size", "groups_not_tested", "no_variation"]
+    """One line beside the figure. The screen writes the words; the facts are here.
+
+    ``conditions`` of ``settings_differ`` and ``pixel_sizes_differ``: the groups that were mostly taken in another way than
+    the one they are compared with, and so have no test; none where only a part of the images differs."""
+    code: Literal["one_unit", "units_needed", "groups_not_tested", "no_variation", "units_not_compared", "units_without_value", "images_without_unit",
+                  "settings_differ", "settings_differ_in_units", "storage_differs", "days_differ", "pixel_sizes_differ", "without_pixel_size"]
     conditions: list[str] = Field(default_factory=list)
     units: list[str] = Field(default_factory=list)
     needed: int | None = None
     fields: int | None = None
 
 
+class ComparedChange(RegionModel):
+    """What changes from group b to group a, whether or not it is tested: the means over their experiments or animals."""
+    group_a: str
+    group_b: str
+    mean_a: FiniteFloat
+    mean_b: FiniteFloat
+    # Where the values are amounts clearly above zero; a proportion changes by points, a logarithm by a difference.
+    percent_change: FiniteFloat | None
+
+
 class RegionComparisonResultV3(RegionComparisonResultV2):
     region_comparison_version: Literal["3.0.0"] = "3.0.0"  # type: ignore[assignment]
     spec: RegionComparisonRequestV3  # type: ignore[assignment]
+    changes: list[ComparedChange]
     p_value: PValueState
     # In the order in which they matter; the screen shows the first two.
     notes: list[ComparisonNote]

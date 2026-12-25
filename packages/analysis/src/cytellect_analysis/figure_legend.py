@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
-from .experiment_comparison_text import acquisition_sentences, over_units, unit_value_words, words
+from .experiment_comparison_text import acquisition_sentences, headline, over_units, unit_value_words, words
 from .experiment_comparison_text import left_out as cut_by_edge
 from .figure_annotations import _grouped
 from .publication_figure import axis_title
@@ -64,8 +64,10 @@ def _title(canonical, order) -> str:
     title = _outcome_title(canonical)
     unit = canonical.get("unit") or ""
     unit = "" if unit in UNITLESS else unit
+    if over_units(canonical):
+        return headline(canonical, title) or f"{title} in {_join(list(order))}"
     estimates = canonical.get("estimates")
-    if not estimates or len(order) != 2 or over_units(canonical) and not canonical["p_value"]["shown"]:
+    if not estimates or len(order) != 2:
         return f"{title} in {_join(list(order))}"
     control, treatment, scale = estimates["control"], estimates["treatment"], estimates["scale"]
     runs = estimates.get("runs") or []

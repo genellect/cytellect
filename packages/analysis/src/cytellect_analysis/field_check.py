@@ -5,7 +5,7 @@ group → run → field. Each field shows its observations and their median (in 
 what an experiment is made of there); the runs take the colours of the
 comparison figure. It is the check of which fields carry a result (genellect/cytellect#257, owner decisions
 2026-11-21 15 and 19), drawn from the same saved result as the comparison figure. Nothing is computed
-here but the median a field already reports and the positions of the marks.
+here but the median (or mean) a field already reports and the positions of the marks.
 """
 from __future__ import annotations
 
@@ -161,10 +161,10 @@ def render_field_check(canonical: dict[str, Any], order: list[str], output: Path
                 collection = ax.scatter(position + offsets, field_values, s=3.2, color=colour, alpha=.6, linewidths=0,
                                         zorder=2)
                 bind_points(collection, column["rows"], keys=("field_id", "region_id", "nucleus_id"), focusable=False)
-                centre = float(np.mean(field_values) if over_units(canonical) else np.median(field_values))
-                ax.hlines(centre, position - .32, position + .32, color=INK, linewidth=.9, zorder=3)
+                middle = float(np.mean(field_values) if over_units(canonical) else np.median(field_values))
+                ax.hlines(middle, position - .32, position + .32, color=INK, linewidth=.9, zorder=3)
                 drawn.append({"field_id": column["field_id"], "number": column["number"], "condition": column["group"],
-                              "run": column["run"], "observations": len(field_values), "mean" if over_units(canonical) else "median": centre})
+                              "run": column["run"], "observations": len(field_values), "mean" if over_units(canonical) else "median": middle})
             _validate_text_layout(fig, ax)
             for suffix in formats:
                 metadata: dict[str, str | None] = {"Creator": "Cytellect field check 1.0.0"}
