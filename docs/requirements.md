@@ -73,6 +73,7 @@ S15: (2026-11-19 owner decision, [publication figures](drafts/publication-figure
 S16: Explicit generic comparison protocol 2.0.0 adds Mann–Whitney U and paired Wilcoxon alongside Welch and paired t tests. Three or more independent conditions require a declared Welch ANOVA or Kruskal–Wallis omnibus, with separately declared planned contrasts and Holm family. Do not select a test from observed significance or a normality pretest. Record assumptions, exact/permutation/asymptotic policy, ties, zeros, random seed and p-value resolution. Historical comparison protocol 1.0.0 remains unchanged. (2026-12-25 owner decision, [design](drafts/researcher-flow/plan.md)) Protocol 3.0.0 asks for no statement and no choice of test: one value for each independent experiment or animal, the test from the number of groups and from whether the experiments hold all of them, a P value from three (from two on request), and the figure in every case ([Methods](methods.md#group-comparison-300-2026-12-25)).
 S17: Generic association protocol 1.0.0 matches two selected measurements by condition and independent experimental-unit identity. Offer Pearson and Spearman with per-condition analysis as the default. Pooling requires explicit confirmation; unmatched unexcluded units block calculation. Preserve both axis source ledgers and report the declared association family. Never infer biological independence from cell or field counts.
 S18: Common-statistics plots include distributions with unit points, paired plots, histograms, boxes, violins and association scatter. Preserve observation visibility, units, sample size, documented bin/KDE policies and source-linked SVG/PDF/CSV. New statistics, Methods and figures must replay from the same approved original-pixel measurement source. See [common statistics](common-statistics.md). The actual installed browser workflow, independent numerical references and output review are required before release.
+S19: (2026-12-25 owner decision, [flow design](drafts/researcher-flow/plan.md) §4) Comparison protocol 3.0.0 takes what is compared from the saved experiment and asks for no confirmation. One value for each independent experiment or animal comes from all its cells; the test follows from the number of groups and from whether the experiments hold several of them, never from the values. Nothing is refused for its number of experiments, its settings or its missing values: the figure is always drawn, and one line says why a P value is absent, which experiments the test does not use and which groups were imaged differently. n, means, bars and sentences are those of the tested values. Definitions: [Group comparison 3.0.0](methods.md#group-comparison-300-2026-12-25).
 
 ## System
 
@@ -172,7 +173,8 @@ reported separately. This does not establish a biological positivity threshold.
 Positive count/fraction comparisons pass the intensity acquisition review of the
 judged channel (dates, one dtype, no condition-confounded batch). With a threshold
 not fixed by a negative control (manual, Otsu) they are descriptive only; tests
-are refused. Selecting and measuring the same channel is warned and stated in
+are refused (comparison protocol 3.0.0 tests them and states how the threshold was
+set, S19). Selecting and measuring the same channel is warned and stated in
 Methods.
 
 M23: A read-only `region-partition-table/1.0.0` reports explicitly chosen target,

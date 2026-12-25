@@ -22,6 +22,7 @@ VERSION: Literal["acquisition-record/1.0.0"] = "acquisition-record/1.0.0"
 # Settings written by a camera vary in their last digits (999.99 ms for 1 s): values within 1 % are the same setting.
 SETTING_TOLERANCE = 0.01
 PIXEL_SIZE_TOLERANCE = 0.001
+IMAGED_AREA_TOLERANCE = 0.05
 
 Text = Annotated[str, Field(min_length=1, max_length=80)]
 IsoDate = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
@@ -177,6 +178,22 @@ def pixel_sizes(infos: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     state: State = ("absent" if not known else "different" if any(len(groups) > 1 for groups in axes)
                     else "partial" if len(known) < len(infos) else "same")
     return {"state": state, "field_count": len(infos), "known_field_ids": sorted(known)}
+
+
+def pixel_size_ways(infos: Mapping[str, Mapping[str, Any]]) -> list[dict[str, int]]:
+    """For each direction, the place of every image among the sizes that differ by more than the tolerance."""
+    known = {fid: value for fid, info in infos.items() if isinstance(value := info.get("calibration"), Mapping)}
+    return [{fid: index for index, (_, members) in enumerate(_groups({fid: value[axis] for fid, value in known.items()}, PIXEL_SIZE_TOLERANCE)) for fid in members}
+            for axis in ("pixel_size_x_um", "pixel_size_y_um")]
+
+
+def imaged_area_way(infos: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
+    """The place of every image among the areas that differ by more than the tolerance: in µm², or in pixels where not
+    every image has a pixel size."""
+    shapes = {fid: math.prod(shape) for fid, info in infos.items() if (shape := info.get("shape"))}
+    known = {fid: size["pixel_size_x_um"] * size["pixel_size_y_um"] for fid, info in infos.items() if isinstance(size := info.get("calibration"), Mapping)}
+    areas = {fid: pixels * known[fid] if known.keys() >= shapes.keys() else float(pixels) for fid, pixels in shapes.items()}
+    return {fid: index for index, (_, members) in enumerate(_groups(areas, IMAGED_AREA_TOLERANCE)) for fid in members}
 
 
 def acquisition_dates(snapshot: Mapping[str, Mapping[str, Any]]) -> dict[str, str | None]:

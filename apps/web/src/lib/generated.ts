@@ -2743,6 +2743,22 @@ export interface components {
             };
         };
         /**
+         * ComparedChange
+         * @description What changes from group b to group a, whether or not it is tested: the means over their experiments or animals.
+         */
+        ComparedChange: {
+            /** Group A */
+            group_a: string;
+            /** Group B */
+            group_b: string;
+            /** Mean A */
+            mean_a: number;
+            /** Mean B */
+            mean_b: number;
+            /** Percent Change */
+            percent_change: number | null;
+        };
+        /**
          * ComparedDesign
          * @description How the units of a request 3.0.0 stand to each other, as the calculation found it in the saved experiment.
          */
@@ -2850,13 +2866,16 @@ export interface components {
         /**
          * ComparisonNote
          * @description One line beside the figure. The screen writes the words; the facts are here.
+         *
+         *     ``conditions`` of ``settings_differ`` and ``pixel_sizes_differ``: the groups that were mostly taken in another way than
+         *     the one they are compared with, and so have no test; none where only a part of the images differs.
          */
         ComparisonNote: {
             /**
              * Code
              * @enum {string}
              */
-            code: "one_unit" | "units_needed" | "settings_differ" | "settings_differ_in_units" | "pixel_sizes_differ" | "without_pixel_size" | "groups_not_tested" | "no_variation";
+            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "settings_differ" | "settings_differ_in_units" | "storage_differs" | "days_differ" | "pixel_sizes_differ" | "without_pixel_size";
             /** Conditions */
             conditions?: string[];
             /** Units */
@@ -3522,6 +3541,8 @@ export interface components {
             estimates?: components["schemas"]["ComparisonEstimates"] | null;
             compartment_missing?: components["schemas"]["CompartmentMissingSummary"] | null;
             stratum?: components["schemas"]["StratumRecord"] | null;
+            /** Changes */
+            changes: components["schemas"]["ComparedChange"][];
             p_value: components["schemas"]["PValueState"];
             /** Notes */
             notes: components["schemas"]["ComparisonNote"][];
@@ -4980,7 +5001,7 @@ export interface components {
             /** Shown */
             shown: boolean;
             /** Reason */
-            reason?: ("one_group" | "one_unit" | "units_needed" | "no_variation" | "settings_differ" | "pixel_sizes_differ") | null;
+            reason?: ("one_group" | "one_unit" | "units_needed" | "none_chosen" | "no_variation" | "settings_differ" | "storage_differs" | "pixel_sizes_differ") | null;
             /**
              * From Two
              * @default false
