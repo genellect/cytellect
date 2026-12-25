@@ -180,6 +180,35 @@ means, and every replay matched. This shows that such images go all the way. It 
 and I15 have no nuclear stain, and that of X2 is not recorded. The import read the names of the five files of B06 with
 a plan, as the screen sends it.
 
+**An experiment from its files to the figure.** 60 CZI files were chosen, sent and read by the import, all nuclei were detected
+with real Fiji (nuclear recipe 1.9.0), measured with raw intensity 1.3.0 and compared by 3.0.0, by the route of the screen and by
+the statistics job; both gave the same numbers. 2026-12-25. The files hold pieces of 512 × 512 px of S-BIAD1013 (MCF7 cells, EdU
+and Hoechst): three plates stand for three experiments, and four of its treatments for four groups. In the second experiment the
+EdU values were doubled and cut at 65,535, and the file says twice the exposure. 9,017 nuclei.
+
+| Group (treatment in the study) | EdU-positive, % | The authors, % | Mean EdU, thousands | The authors, thousands |
+|---|---|---|---|---|
+| DMSO (PBS) | 83, 86, 85 | 73, 73, 72 | 14.8, 13.3, 13.6 | 14.5, 13.9, 14.6 |
+| 0.1uM (TGF-β2) | 80, 84, 82 | 65, 68, 66 | 15.1, 14.2, 14.6 | 14.0, 14.1, 13.5 |
+| 1uM (TGF-β1) | 75, 74, 75 | 58, 59, 59 | 12.7, 11.3, 12.7 | 12.1, 12.0, 11.8 |
+| 10uM (CDK4/6 inhibitor) | 2.3, 2.2, 4.3 | 3.6, 2.7, 3.4 | 0.30, 0.25, 0.53 | 0.45, 0.30, 0.38 |
+
+The authors' numbers are those of the whole wells (`Primary_analysis.xlsx` of the study), here of the two wells that a group was
+cut from.
+
+- **Exposure.** Taken as recorded, the second experiment lies at twice the others, and the 12% less at 1uM have P = 0.91.
+  Divided back, as the comparison does, P = 0.006 (Holm).
+- **Positive nuclei.** The three limits are 1,142, 1,054 and 1,085. Twice or half as much moves no share by more than 3 points.
+  In the first three groups the shares are 10 to 17 points above those of the authors, whose table compares a nucleus with a
+  ring around it. Of 113 nuclei drawn at random from these groups, Claude, an AI and no expert, saw 77.0% positive, without their
+  value, group or experiment; the limits call 78.8% of the same nuclei positive. The two that differ are dark nuclei in the light
+  of bright neighbours.
+- **Background.** It is 0 to 4 in the EdU images of this study, so it changes nothing here. In 18 images of Zenodo 6643470 (5-EU
+  with and without actinomycin D, three experiments, 159 nuclei) it is 715 to 1,327, about 40% of what is measured in a nucleus:
+  the change is -5.7% as recorded and -10.2% above the background. Neither is a difference (P = 0.61 and 0.50).
+- **Time.** While only the limit moves, an answer took 0.15 to 0.2 s, once 0.32 s; the first one, with 60 results to read, 2.9 to
+  4.4 s, about 1 s of it on the processor. The computer was busy with other work.
+
 Small nuclei in enlarged copies: [size of the nuclei to detect](public-nuclear-size-validation.md#130小さな核と1-回の検出に入らない視野)
 (Japanese). Not checked with the model itself: Cellpose in tiles. The runner's own normalization was checked to use the levels
 of the whole field in every tile, and the joining of tiles with a stand-in for the model.
