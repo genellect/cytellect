@@ -2,7 +2,7 @@
 
 The search is tested on registered public images, with two stand-ins for the detector: the outlines drawn for an image
 (BBBC039), from which what a wrong detection copy gives (a clump, pieces, nothing) is made; and what Fiji/StarDist found in
-six small crops on the copies that the search asks for (fixtures/public/nuclear-size). Detections of today need Fiji."""
+nine small crops on the copies that the search asks for (fixtures/public/nuclear-size). Detections of today need Fiji."""
 import json
 import math
 import os
@@ -266,6 +266,18 @@ def test_the_limit_on_brightness_does_not_cut_into_usual_nuclei():
     crop = Recorded("one-small-nucleus")
     labels, _, record = detect_sized_nuclei(crop.image, crop)
     assert count(labels) == matched(crop.drawn, labels) == 1 and record["kept_because"] == "explains_most"
+
+
+def test_a_noisy_plane_keeps_its_nuclei_and_an_empty_one_has_none():
+    """Planes of one public stack: weak nuclei under noise, which a coarser copy averages, and none below the cells."""
+    for name, nuclei in (("noisy-plane-12", 17), ("noisy-plane-10", 14)):
+        crop = Recorded(name)
+        labels, _, record = detect_sized_nuclei(crop.image, crop)
+        assert count(labels) == nuclei and np.array_equal(labels, crop.of_one_estimate())
+    assert record["looks"][0]["nuclei"] == 0  # on the finest copy of plane 10 the detector sees nothing at all
+    crop = Recorded("empty-plane-6")
+    labels, _, record = detect_sized_nuclei(crop.image, crop)
+    assert count(crop.of_one_estimate()) == 1 and count(labels) == 0 and record["kept_because"] == "nothing_explained"
 
 
 def test_a_clump_does_not_win_by_the_glow_around_it():
@@ -635,7 +647,8 @@ def test_real_detections_of_a_field_without_nuclei_and_of_one_under_a_bright_bac
 
 
 @pytest.mark.fiji
-@pytest.mark.parametrize("name", ["chromocentres-48h", "chromocentres-24h", "organoid", "wide-nucleus", "wide-nuclei", "one-small-nucleus"])
+@pytest.mark.parametrize("name", ["chromocentres-48h", "chromocentres-24h", "organoid", "wide-nucleus", "wide-nuclei",
+                                  "one-small-nucleus", "noisy-plane-12", "noisy-plane-10", "empty-plane-6"])
 def test_real_detections_of_the_small_crops_end_as_the_recorded_ones(fiji, name):
     """What the fast tests take from fixtures/public/nuclear-size/detections.npz is what the detector finds today."""
     crop = Recorded(name)

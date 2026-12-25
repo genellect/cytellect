@@ -262,8 +262,9 @@ explain at least 0.9 as much as the best one, those with at most 1.5 times the f
 their pieces), and of these the one whose nuclei are nearest to 40 px on its copy.
 
 **No nuclei** is a result like any other. Objects that explain less than 0.02, judged also against a background that varies
-over an eighth of the field, are what a copy shows of an uneven background, and are discarded. So are those of a coarser
-copy when the finest one shows none, unless they explain at least 0.65.
+over an eighth of the field, are what a copy shows of an uneven background, and are discarded. Where the finest copy shows
+none at all, such a background alone decides: in a noisy field a coarser copy, which averages the noise, can show nuclei
+that the finest one does not, and in an empty field it shows one object that is about as large as the field.
 
 **Given diameter.** `nucleus_diameter_px` in the recipe (original pixels, 2–4,096) takes the place of the estimates: the
 copy follows it, a detection with nuclei smaller than 0.6 of it is followed by one on the coarser copy, and the detection

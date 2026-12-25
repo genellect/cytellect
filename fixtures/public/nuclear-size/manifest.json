@@ -2285,10 +2285,10 @@
    ]
   }
  },
- "rounds": "Round 1 was run once, with the method of commit 66298efa2, and led to a change of the method. Round 2 holds images that no version had been run on, listed before it was run: two new sources, the sources without outlines of the first drawing, and the slides of the mouse tissues (cellbindb) that round 1 had left out. An independent review (2026-12-25) then found that wide nuclei were cut into pieces, and the method was repaired on the development images of round 3. Round 3 holds images of sources that no version had been run on. Sources and images were drawn by name; the copy whose detection serves as the reference was chosen by eye; all of it was written here before any method was run (method: commit d41f7f469). Of the sources drawn for it, four were left out before that: two of laboratories that had served the development (10617532, 17586449), one whose outlines do not divide nuclei that touch (13306714), and of 20721416 the phase-contrast image.",
+ "rounds": "Round 1 was run once, with the method of commit 66298efa2, and led to a change of the method. Round 2 holds images that no version had been run on, listed before it was run: two new sources, the sources without outlines of the first drawing, and the slides of the mouse tissues (cellbindb) that round 1 had left out. An independent review (2026-12-25) then found that wide nuclei were cut into pieces, and the method was repaired on the development images of round 3. Round 3 holds images of sources that no version had been run on. Sources and images were drawn by name; the copy whose detection serves as the reference was chosen by eye; all of it was written here before any method was run (method: commit d41f7f469). After that run one rule was changed because of a noisy plane that the review had named (what counts where the finest copy shows nothing); run again, none of the 207 results changed. Of the sources drawn for it, four were left out before that: two of laboratories that had served the development (10617532, 17586449), one whose outlines do not divide nuclei that touch (13306714), and of 20721416 the phase-contrast image.",
  "test_crops": {
   "what": "Small crops for the tests (tests/test_nuclear_detection.py), pixel values unchanged. detections.npz: what Fiji/StarDist found in each on the copies that the search asks for (key: crop/long side of the copy), and the published outlines (crop/drawn).",
-  "detections_sha256": "6b85a98829e9fb759df555401f03946327bec6d7ad8629645b0050bd9de96cf4",
+  "detections_sha256": "c22a753a795278a5418ffc522a82261059d2dc07c4b683a6895cf04296205ec1",
   "chromocentres-48h.tif": {
    "source": "s-biad1495",
    "file": "YAP/Nup133KO/NP_48h/Rep1/NPKO133_B8_48h_YAP-594_002.tif",
@@ -2349,6 +2349,30 @@
    ],
    "sha256": "600ddcc8b4c29b84516585436744759de6534fdf8e8387caed269827b087c471",
    "pixels_sha256": "a8ae5f1061010ed846d5d68bf12a4845dcfa46135f8d23e7af3b9b97ac436381"
+  },
+  "noisy-plane-12.tif": {
+   "source": "survey",
+   "file": "G01 (cells3d.tif) of fixtures/public/variety/catalog.json",
+   "channel": "nuclei",
+   "plane": 12,
+   "sha256": "615b64003ffe86cafb049ac4d6b8e321790e01ea5be12572bb901ff949054912",
+   "pixels_sha256": "8ec8c7ef939d4367617934d9ba72b0bd5d93ec85df69fc14f1726a0a2cd19d16"
+  },
+  "noisy-plane-10.tif": {
+   "source": "survey",
+   "file": "G01 (cells3d.tif) of fixtures/public/variety/catalog.json",
+   "channel": "nuclei",
+   "plane": 10,
+   "sha256": "3e7859b90bbccae98e834e24cf95f5bfede512403c50505a14ad60ec213cca92",
+   "pixels_sha256": "8af579e96500e093a946ecc8578cc9072a4971afe2c5cb6f9ffed56316ef6cb4"
+  },
+  "empty-plane-6.tif": {
+   "source": "survey",
+   "file": "G01 (cells3d.tif) of fixtures/public/variety/catalog.json",
+   "channel": "nuclei",
+   "plane": 6,
+   "sha256": "d5a3e8359a261b016dca511718fae6b887ba3340b84aaebf31dca5cd27c0af42",
+   "pixels_sha256": "7df4c7e4db71b66fce34c2a8c6128affed5c851536937a870423c84e1a4bd5ff"
   }
  }
 }

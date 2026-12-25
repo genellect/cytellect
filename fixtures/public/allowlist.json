@@ -1852,8 +1852,23 @@
     "license": "CC0-1.0"
   },
   "fixtures/public/nuclear-size/detections.npz": {
-    "sha256": "6b85a98829e9fb759df555401f03946327bec6d7ad8629645b0050bd9de96cf4",
+    "sha256": "c22a753a795278a5418ffc522a82261059d2dc07c4b683a6895cf04296205ec1",
     "source": "Outlines that Fiji/StarDist found in the adjacent crops, and those that S-BSST265 publishes; adjacent manifest.json (test_crops)",
     "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/noisy-plane-12.tif": {
+    "sha256": "615b64003ffe86cafb049ac4d6b8e321790e01ea5be12572bb901ff949054912",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/noisy-plane-10.tif": {
+    "sha256": "3e7859b90bbccae98e834e24cf95f5bfede512403c50505a14ad60ec213cca92",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/empty-plane-6.tif": {
+    "sha256": "d5a3e8359a261b016dca511718fae6b887ba3340b84aaebf31dca5cd27c0af42",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
   }
 }

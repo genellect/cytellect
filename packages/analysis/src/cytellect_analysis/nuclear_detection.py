@@ -245,11 +245,15 @@ def _shares(looks: list[_Look], others: tuple[float, ...] = ()) -> list[float]:
 
 def _is_nothing(look: _Look, looks: list[_Look]) -> bool:
     """Whether the nuclei found are none: what a coarse copy shows of an empty field explains no more than an uneven
-    background would, which varies as much as one can. Where the detector sees nothing at all on the finest copy, what it
-    sees on another has to explain the image well."""
-    if not look.nuclei or not max(looks, key=lambda other: other.copy).nuclei and look.explained < EXPLAINED_WELL:
+    background would, which varies as much as one can. Such a background alone decides where the detector sees nothing at
+    all on the finest copy; otherwise the nuclei's own terms count as well, since a nucleus as wide as the field is hard to
+    tell from an uneven background. In a noisy field a coarser copy can show nuclei that the finest one does not."""
+    if not look.nuclei:
         return True
-    return _shares([look], (max(look.structure.grid.shape) * UNEVEN,))[0] < NOTHING_EXPLAINED
+    uneven = max(look.structure.grid.shape) * UNEVEN
+    if not max(looks, key=lambda other: other.copy).nuclei:
+        return 1.0 - look.left_open(uneven) < NOTHING_EXPLAINED
+    return _shares([look], (uneven,))[0] < NOTHING_EXPLAINED
 
 
 def _choose(looks: list[_Look], length: int) -> _Look:
