@@ -78,14 +78,15 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
 
 | 区分 | 例 | 保存場所 | Git・CI・開発用 AI |
 |---|---|---|---|
-| 非公開データ | 研究室の未発表画像、正解の輪郭、測定表、論文草稿、ファイル名とパス、参加者情報 | 研究室が管理するストレージ（checkout の外）。[実装計画](drafts/cloud-migration/plan.md)の手順 3-3 の了承の後は、その研究室が使う Web アプリの本番環境にも置く。了承の前は置かない | 使用不可（開発用 AI は下の隔離ローカル環境の例外だけ） |
-| 公開データ | 出典とライセンスを確認した公開画像 | 登録済みの fixture。出典、染色情報、再配布条件、ハッシュを記録 | 使用可（リポジトリに置くのは再配布できるものだけ） |
+| 非公開データ | 研究室の未発表画像、正解の輪郭、測定表、論文草稿、ファイル名とパス、参加者情報 | 研究室が管理するストレージ（checkout の外）。[実装計画](drafts/cloud-migration/plan.md)の手順 3-3 の了承の後は、その研究室が使う Web アプリにも置く。検証環境に置けるのはオーナーの研究室だけで、最後に使ってから 30 日で消える。了承の前は置かない | 使用不可（開発用 AI は下の隔離ローカル環境の例外だけ） |
+| 公開データ | 出典とライセンスを確認した公開画像。種類を幅広く集める | 出典、染色情報、再配布条件、ハッシュを記録した一覧と fixture | 使用可（リポジトリに置くのは再配布できるものだけ） |
 | 合成データ | 計算の照合に使う最小の数値・ラベルの配列（細胞を模した画像は除く） | リポジトリ | [開発の原則](development-principles.md#研究データと検証)の条件を満たす場合に限り使用可 |
 | 認証情報 | API キー、トークン、招待リンク | 各サービスの secret 管理 | 使用不可 |
 
 - 非公開データは、コード、ログ、Issue、PR、スクリーンショット、CI、開発用 AI（チャットへの貼り付けを含む）に含めない。開発用 AI の例外は、次の隔離ローカル環境だけ。
 - **隔離ローカル環境の例外。** オーナーが指定した隔離ローカル領域で、オーナーが指定した開発用 AI とそのモデル提供元に限り、指定した目的のために非公開データを扱ってよい（2026-11-09、オーナーの判断）。領域・AI と送信先・目的と条件は[ローカル研究データの利用](drafts/research-measurements/local-data.md#隔離ローカル環境での-ai-の利用)に従い、その外（クラウド開発、Git、PR、CI、公開デモ、ほかの AI）には適用しない。
 - プロダクトの解析支援（解析提案と考察）は、利用者の同意のもとで、[定められた研究データ](../SECURITY.md#51-pc-の外部へ送信する情報)（目的、チャネル名、視野の名前と記録、視野を追加したときに選んだフォルダーの名前と、その中のフォルダー名・ファイル名、実験回と群の名前、代表的な視野の縮小画像、保存した結果）を LLM に示す。この機能は、開発で非公開データを扱ってよい根拠にはならない。
+- **幅広く集める。** 設計・試験・評価・学習には、対象、染色、撮り方、ファイルの形、写りの違う画像を幅広く使い、都合のよい画像を選ばない。結果は種類ごとに、失敗も数えて示す（2026-12-25、オーナーの判断。[開発の原則](development-principles.md#研究データと検証)）。
 - **評価データを分ける。** 検出精度の評価には、学習と条件調整に使わない実験回の画像を使う。分割は実験回の単位で行い、どの画像をどちらに使ったかを記録する。評価データを見て閾値やモデルを調整しない。
 - **学習済みモデルを管理する。** 独自に追加学習した重みは公開しない（2026-12-20、オーナーの判断）。非公開データで学習した重みを公開・配布する場合は、オーナーとデータ提供元の承認を得る。学習データ、重み、推論条件は組にして版を管理する。
 - **共同研究先のデータ。** 提供元との取り決め（利用目的、保存場所、保存期間）の範囲内で使う。
@@ -183,14 +184,15 @@ Research data falls into these categories.
 
 | Category | Examples | Storage | Git, CI and development AI |
 |---|---|---|---|
-| Private data | Unpublished lab images, ground-truth contours, measurement tables, manuscript drafts, file names and paths, participant information | Lab-managed storage outside the checkout. After the consent of step 3-3 of the [implementation plan](drafts/cloud-migration/plan.md) (Japanese), also the production environment of the web application that the laboratory uses; never before that consent | Not permitted (development AI only under the isolated local environment exception below) |
-| Public data | Published images with confirmed source and license | Registered fixtures with recorded source, stain metadata, redistribution terms and hashes | Permitted (only redistributable assets in the repository) |
+| Private data | Unpublished lab images, ground-truth contours, measurement tables, manuscript drafts, file names and paths, participant information | Lab-managed storage outside the checkout. After the consent of step 3-3 of the [implementation plan](drafts/cloud-migration/plan.md) (Japanese), also the web application that the laboratory uses. In its staging environment, only the owner's laboratory, and an analysis is deleted 30 days after its last use. Never before that consent | Not permitted (development AI only under the isolated local environment exception below) |
+| Public data | Published images with confirmed source and license, collected across many kinds | A catalog and fixtures with recorded source, stain metadata, redistribution terms and hashes | Permitted (only redistributable assets in the repository) |
 | Synthetic data | Minimal numeric or label arrays for checking calculations (not images imitating cells) | Repository | Permitted only under the conditions in [Development principles](development-principles.md#研究データと検証) |
 | Credentials | API keys, tokens, invitation links | Each service's secret store | Not permitted |
 
 - Keep private data out of code, logs, issues, PRs, screenshots, CI and development AI, including pasting into chat. The only exception for development AI is the isolated local environment below.
 - **Isolated local environment exception.** Only in an isolated local area the owner designates, and only the development AI the owner designates together with its model provider, may handle private data, and only for the designated purposes (owner's decision, 2026-11-09). The area, AI and recipient, purposes and conditions are in [Local research data](drafts/research-measurements/local-data.md#隔離ローカル環境での-ai-の利用); the exception never extends to cloud development, Git, PRs, CI, public demos or other AI.
 - The product's analysis assistance (proposals and discussions) shows the LLM the [defined research data](../SECURITY.en.md#51-information-transmitted-from-the-pc) (the goal, channel labels, field names and records, the name of the folder chosen when files were added and the folder and file names inside it, run and group names, display-scaled previews of a representative field, saved results) with the user's consent. It does not permit handling private data during development.
+- **Collect widely.** Design, tests, evaluation and training use images that differ in subject, stain, imaging, file format and quality, and never a convenient selection. Report the results by kind, failures included (owner's decision, 2026-12-25; [Development principles](development-principles.md#研究データと検証)).
 - **Separate evaluation data.** Evaluate detection accuracy on images from experimental runs that were not used for training or parameter tuning. Split by experimental run and record which images were used for which purpose. Do not tune thresholds or models against evaluation data.
 - **Manage trained models.** Cytellect does not publish its own fine-tuned weights (owner decision, 2026-12-20). Publishing or distributing weights trained on private data requires approval from the owner and the data provider. Version training data, weights and inference settings together.
 - **Collaborator data.** Use data from partner labs only within the agreed purpose, storage location and retention period.

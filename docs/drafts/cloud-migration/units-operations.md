@@ -50,7 +50,7 @@
 - WS-04 画像はブラウザーから非公開の保管先へ直接送り、SHA-256 を確かめてから登録する。一時的な住所は 15 分で切れる。
 - WS-05 応答を共用のキャッシュに置かない（T08 と同じ）。解析の台には、鍵を渡さない。
 - WS-06 解析は消すまで残す。消した後の期間は 0-3 の決定に従う（おすすめは、戻せるのが 14 日、完全に消えるのが 30 日以内）。
-- WS-07 研究データを置くのは、段階 2 の判定と 3-3 の了承の後だけ。
+- WS-07 受け付ける画像を一覧で制限しない。研究画像は、その研究室の了承（3-3）の後に置く（始めの版は「段階 2 の判定と 3-3 の了承の後だけ」。N2 で直した）。
 
 **表 2（動きを変える PR で直す文）**
 
@@ -76,6 +76,64 @@
 **注意**
 - 文書どうしの、もとからある食い違いは、オーナーの資料に一覧がある。この作業では直さない。オーナーの判断を受けて、W25-1 より前に、別の PR で直す。
 - `CLAUDE.md`、`docs/oss.md:126-144`、`docs/segmentation-models.ja.md:83-91` は、計画と矛盾しない。直さない。
+
+### N2 画像の受け付け方と、確かめ方を見直す
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 0 | 0-5 | 小 | N1。オーナーの判断（2026-12-25、済み） | なし（文書だけ） |
+
+**目的** 「登録済みの公開画像だけ」という前提を、計画、規則、文書からなくす。検証環境を本番と同じに動かし、幅広い実画像で作り、確かめる決まりに替える。学習に使う画像にも、同じ決まりを当てはめる。
+
+**直した理由** 計画の前の版では、どの環境でも、一覧にある少しの公開画像しか受け付けず、研究者の画像が初めて入るのは段階 3 だった。この形では、製品が少ない画像に合わせて作られ、研究者の画像で何が起きるかが、最後まで分からない。「防御的な制限を、製品の機能の設計に持ち込まない」という前からの原則（[開発の原則](../../development-principles.md#研究データと検証)）にも反していた。
+
+**変えたもの** この計画の全部の文書、[幅広い実画像と、受け付けられる画像](units-images.md)（新規）、`AGENTS.md`、`docs/development-principles.md`、`docs/team-development.md`（日本語と英語）、`docs/requirements.md`（WS-07、WS-08）、`docs/roadmap.md`、`docs/segmentation-models.ja.md`、`README.md`。
+
+**完了の条件** `grep -rnE "公開画像だけ|公開画像の一覧|uploads\.json" docs AGENTS.md README.md --include=*.md` に、CI と PR の記録、前の版の説明、公開デモ、N3 が直すもののほかが残らない。
+
+**戻し方** PR を元に戻す。動きは変わらない。
+
+### N3 一覧にない画像を断るしくみを消す
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 0 | 0-5 | 小（ほとんどが削除） | N2、K4-1 | なし（配布したものは、このしくみを使っていない） |
+
+**目的** 画像を一覧で断るコードを、製品から消す。設定 1 つで、研究者の画像を断る環境ができないようにする。
+
+**いまの動き** `CYTELLECT_UPLOAD_ALLOWLIST` に一覧を渡すと、画像と表を受け取る 5 つの所（`api/app.py` の 2 つ、`intake.py`、`regions.py`、`region_ome.py`）が、一覧にないファイルを 403 `unregistered_upload` で断る。共有の開発環境のために作った。
+
+**変えるもの**
+- 消す：`api/public_uploads.py`、`tests/test_public_uploads.py`、`api/config.py` の `upload_allowlist`、画面の 3 か所（`web/lib/api.ts`、`intake-record.ts`、`use-workspace-runtime.ts`）のコード `unregistered_upload`。
+- 残す：CI と `dev.py public-inputs` が、用意した画像が記録と同じかを確かめること。名前を、受け付けの制限と読めないものに変える（`fixtures/public/uploads.json` は `workspace-inputs.json`、`scripts/check_public_uploads.py` は `check_workspace_inputs.py`）。
+- 文書：`docs/security.md` の「Shared development environments」、`docs/generic-regions.md`、`docs/roadmap.md`、`docs/drafts/cloud-development/`（`plan.md` の R6 と WP5、`verification.md`）。
+
+**試験** 一覧に入っていなかった公開の実画像を、確認と登録の 5 つの所すべてが受け付ける。`git grep -n "upload_allowlist\|unregistered_upload"` が、記録の文書のほかに何も出さない。
+
+**完了の条件** 製品のどの設定でも、対応する形式の画像を、一覧を理由に断らない。
+
+**戻し方** RB-1。
+
+### N4 作り物の画像で試す機能を消す
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 0 | 0-5 | 中 | N3 | 前の画面（`/legacy`）の「合成データで試す」がなくなる |
+
+**目的** 細胞を模した作り物の画像を、製品と試験からなくす。[開発の原則](../../development-principles.md#研究データと検証)は、細胞や核を模した画像を認めていない。
+
+**いまの動き** `analysis/synthetic.py` が、楕円を並べた 3 色の画像を作る。`POST /v1/workspaces/{wid}/synthetic` が 6 視野を登録し、前の画面のボタン「合成データで試す」が呼ぶ。`CYTELLECT_DEMO` を付けると、この画像だけを受け付ける。試験と `scripts/container_smoke.py` の 12 個のファイルが、この画像を使っている。
+
+**変えるもの**
+- 消す：上の窓口、ボタン、`analysis/synthetic.py`、`CYTELLECT_DEMO`（`config.py`、`upload_guard.py`、`compose.yaml`、コード `demo_accepts_synthetic_only`）。
+- 残す：DB の列 `fields.synthetic`。前に作った解析を読むため。
+- 試験は、公開の実画像か、計算の照合に使う最小の数値の配列に替える。替えられない試験は、何を確かめていたかを PR に書いて消す。
+
+**試験** `git grep -n synthetic_field` が何も出さない。替えた試験が、守っていた処理を外すと落ちる（替える前と同じ数だけ確かめる）。
+
+**完了の条件** 製品に、細胞を模した画像を作る所がない。
+
+**戻し方** RB-1。
 
 ### W20-1 API のイメージと、検証環境の土台
 
@@ -109,7 +167,6 @@
 FROM base AS cloud-api
 USER root
 RUN uv sync --frozen --no-dev --no-editable --extra cloud
-COPY fixtures/public/uploads.json /app/fixtures/public/uploads.json
 ARG CYTELLECT_CODE_REVISION
 ENV CYTELLECT_CODE_REVISION=$CYTELLECT_CODE_REVISION CYTELLECT_RUNTIME=cloud CYTELLECT_DATA_DIR=/tmp/cytellect \
     TMPDIR=/tmp/cytellect/tmp MPLCONFIGDIR=/tmp/cytellect/matplotlib
@@ -181,7 +238,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 1 | 1-9 | 大 | W20-1、W02、W03-2、K5-1、K7、E1-1（公開画像の一覧に足す 18 視野）。検証環境（[手順書](runbooks.md#1-検証環境を用意する)） | なし。配布の workflow は変えない |
+| 1 | 1-9 | 大 | W20-1、W02、W03-2、K5-1、K7。検証環境（[手順書](runbooks.md#1-検証環境を用意する)） | なし。配布の workflow は変えない |
 
 **目的** `main` に入った変更を、人の手を介さずに検証環境へ置く。本番は、ここで組み立てた同じイメージと同じ画面のファイルを使う。
 
@@ -197,7 +254,6 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 - `scripts/cloud_release.py`：`decide`、`serving`、`artifact` を足す。
 - `scripts/ci_changes.py`：`scripts/cloud_*` を `python`（`scripts/*` より前）、`infra/cloud/*` を `python`（`infra/*` より前）にする。`services/app-worker/*` は W03-1 が足す。
 - `.github/workflows/windows-msix.yml:13` の `services/**` の後に `'!services/app-worker/**'` を足す。
-- `fixtures/public/uploads.json`：E1 が固定した 18 視野の TIFF（54 個）を足す。
 - `services/proposal-worker/.gitignore` に `wrangler.generated.json`。`tests/test_cloud_place.py`（新規）、`tests/test_ci_changes.py`、`docs/ci.md`、`docs/proposal-service.md:3`、`SECURITY.md:157`、`SECURITY.en.md:157`（鍵の置き場所に、`main` に限定した環境を足す）。
 
 **仕様**
@@ -242,7 +298,7 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 | 種類 | 名前 |
 |---|---|
 | シークレット | `GOOGLE_PROJECT`、`GOOGLE_PROVIDER`、`DEPLOY_ACCOUNT`、`API_ACCOUNT`、`JOBS_ACCOUNT`、`API_ORIGIN`、`OBJECT_ORIGIN`、`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`、`RELAY_DATABASE_ID`、`MODAL_TOKEN_ID`、`MODAL_TOKEN_SECRET`、`CHECK_SESSION`、`APP_ORIGIN`、`RELAY_OWNER_EMAIL`、`RELAY_MAIL_FROM` |
-| 変数 | `UPLOAD_ALLOWLIST`（`/app/fixtures/public/uploads.json`）、`DISPATCH_MODE`、`CPU_CONTAINERS`、`GPU_CONTAINERS`、`CHECK_LEVEL` |
+| 変数 | `DISPATCH_MODE`、`CPU_CONTAINERS`、`GPU_CONTAINERS`、`CHECK_LEVEL` |
 
 - Google には、鍵を置かずに入る。GitHub が実行ごとに出す証明を、Google が短い時間の権限に替える。新しい action は `google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0` の 1 つだけ。`gcloud` は GitHub の実行環境に入っているもの、`wrangler` は lockfile の版、`modal` は `infra/modal-requirements.txt` の版を使う。
 - 秘密の値は、使う段の `env` だけに渡す。各社の道具の出力は捨てる（`wrangler versions list` は、作った人のメールアドレスを出す）。
@@ -251,8 +307,7 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 1. `ci_changes.py` の規則と試験を足す。
 2. `cloud_place.sh` と `test_cloud_place.py` を作る。各社の道具の代わりに、呼ばれ方だけを書き残す偽物を使う。
 3. 2 つの workflow を作り、`actionlint` と `shellcheck` を手元で通す。
-4. `uploads.json` を足し、`scripts/check_public_uploads.py` で確かめる。
-5. 合流の後、変数を `true` にして手動で 1 回動かす。次の合流で、自動で動くことを確かめる。
+4. 合流の後、変数を `true` にして手動で 1 回動かす。次の合流で、自動で動くことを確かめる。
 
 **試験**
 - `tests/test_cloud_release.py`：`decide` の 4 つの答え（小さな Git のリポジトリを作って試す）。`artifact` が、フォークの `main` という名前のブランチも断る。
@@ -261,7 +316,7 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 - `tests/test_cellpose_modal.py` の既存の 2 つの試験が、新しい workflow にも通る（action はコミットで固定、checkout はトークンを残さない）。
 - コマンド：`uv run pytest tests/test_cloud_place.py tests/test_cloud_release.py tests/test_ci_changes.py tests/test_cellpose_modal.py`
 
-**完了の条件** `main` への合流から、人の手を介さずに検証環境へ反映される。登録済みの公開画像でない画像は 403 `unregistered_upload` になる。わざと落とした確認の後に、前の版で `page` が通る。
+**完了の条件** `main` への合流から、人の手を介さずに検証環境へ反映される。どの画像も、PC 版と同じ答えで受け付けるか断る（IM-05）。わざと落とした確認の後に、前の版で `page` が通る。
 
 **戻し方** 変数 `CLOUD_STAGING_ENABLED` を消すと、自動の反映が止まる。前の版へは、W21 の `cloud-return.yml` か、手元の `scripts/cloud_place.sh back <コミット>`（RB-5、RB-6）。
 
@@ -428,7 +483,7 @@ pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/
 - 期限は 90 日。使うたびに延びるので、試験が動いている間は切れない。止める時は、`revoked_at` を書く SQL を `--revoke` で作る。
 - 試験では、`context.addCookies` に `__Host-cytellect-session` を渡す（`url` に環境の住所、`secure`、`httpOnly`、`sameSite: "Strict"`）。Playwright 1.63 と Chromium で、この名前の Cookie が送られることを手元で確かめた。
 
-試験の流れ（`two-labs.spec.ts`）。画像は、`uploads.json` にある E1 の 18 視野。
+試験の流れ（`two-labs.spec.ts`）。画像は 2 組。数を基準と比べる組は E1 の 18 視野。もう 1 組は、E2-1 の幅広い画像から、置くたびに違う 3 点を番号の順に選び、期待した答え（[試験 §1.1](tests.md#11-試す画像の決まり)）と比べる。
 
 1. A が解析を作り、18 枚を選んで送る。1 枚につき PUT が 1 回だけ。
 2. 核、核小体、核質を実行し、終わるまで待つ（上限 15 分）。
@@ -438,7 +493,7 @@ pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/
 6. B が自分の解析を作り、A の一覧に出ない。
 7. 両方の解析を消す。
 
-どこで動かすか。検証環境では、置くたびに 3 視野で動かす。本番に出す前の版では、手動の実行の入力 `fields` で 18 視野にする。本番では、研究データを置く前（手順 2-7）と、その後の公開のたびに、確認用の 2 つの研究室だけで動かす。
+どこで動かすか。検証環境では、置くたびに 3 視野で動かす。本番に出す前の版では、手動の実行の入力 `fields` で 18 視野にする。本番では、手順 2-7 と、その後の公開のたびに、確認用の 2 つの研究室だけで動かす。段階の判定の前には、E2-2 で幅広い画像の全部を通す。
 
 **手順**
 1. `create-web-session.mjs` と試験を作る（`wrangler d1 execute --local` で、ログインの表に入ることを確かめる）。
@@ -582,7 +637,7 @@ pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/
 | 予定（UTC） | 確認 | 失敗とするもの |
 |---|---|---|
 | `*/5 * * * *` | `page`。画面、スクリプト、版、`/v1/ready`。ブラウザーは使わない | 20 秒あけて 3 回とも通らない |
-| `23 * * * *` | `cpu`。BBBC013 の A01（2 染色）を送り、核を解析し、消す | 同じ。または 180 秒を超える、核の数が E1 の基準と違う |
+| `23 * * * *` | `cpu`。画像を送り、核を解析し、消す。偶数の時は BBBC013 の A01（2 染色）、奇数の時は E2-1 の幅広い画像を番号の順に 1 点 | 同じ。または 180 秒を超える。A01 では核の数が E1 の基準と違う、ほかの画像では期待した答えと違う |
 | `37 1 * * *`（日本時間 10:37） | `gpu`。同じ画像で、GFP の染色を使い、細胞を GPU で検出する | 同じ。または 600 秒を超える、数の差が 1% を超える |
 
 `cpu` と `gpu` が呼ぶ順番。`GET /v1/auth/web/me`（ログインを延ばす）、解析を作る、選択に 1 枚分の行を足す、`uploads` で受け付け、保管先へ PUT、`complete`、染色の役割を保存（`dapi` を `nuclear`、`gfp` を `measure`）、条件を保存、`runs`（`purpose` は `measurement`）、1 秒ごとに状態を読む、採用、測定値を読む、書き出しを 1 つ作って受け取る、消す。`gpu` の条件は `cellDefinition = {"source": "cellpose", "channel": "gfp"}`、対象は `cell`。途中で失敗しても、最後に必ず消す。
@@ -640,7 +695,7 @@ uv run python scripts/cloud_load.py --origin "$APP_ORIGIN" --sessions "$SESSIONS
 ```
 
 - `--sessions` は、W23 の方法で作ったログインの値を 1 行に 1 つ置いたファイル。リポジトリの外に置く。
-- 画像は 18 視野の組だけ。枚数を増やす時は、解析を分けて同じ組を繰り返す。`uploads.json` にない画像は送れない。
+- 時間は、前の版と比べられるように、同じ 18 視野の組で測る。枚数を増やす時は、解析を分けて同じ組を繰り返す。`--variety` を付けると、E2-1 の幅広い画像で、大きさと色の数ごとの時間を測る（合否には使わず、記録する）。
 - `cpu` は核、NPM1 で決める核小体、核質。`gpu` は、それに細胞の検出（GPU）を足す。
 - `warm` は、測る直前に 1 枚の解析を終えてから始める。`cold` は、台が 0 になるまで 60 秒以上あけ、台の一覧が空なのを確かめてから始める。
 - 時刻は、画面と同じく 1 秒ごとの問い合わせで読む。API が残す `started`、`finished` も並べて出す。
@@ -754,13 +809,13 @@ PF-05 は、K13 の輪郭の直しを 20 回行い、依頼を出してから新
 
 **注意** 動きを変えない作り直し（K2-1、K4）は、この作業を待たずに `main` に入り、そのまま配布される。それぞれの PR で、合流の前に、同じ比較と試験を済ませる。
 
-### W25-1 利用者向けの説明：研究データを置く日
+### W25-1 利用者向けの説明：オーナーのほかの人が使い始める日
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
 | 3 | 3-2 | 中 | 段階 2 の判定、K16-2、K19-2、W10-2。AI の提供元での保存期間を、オーナーが画面で確かめた記録 | 文言だけ。PC 版の説明は残す |
 
-**目的** 「研究データはクラウドに置かない」という説明を、事実に合わせる。最初の非公開の画像を置く日に公開する。
+**目的** 「研究データはクラウドに置かない」という説明を、事実に合わせる。オーナーのほかの人が、最初の画像を置く前に公開する。
 
 **いまの動き** PC 版だけを前提に、研究データは PC に置くと書いている。下の表の行が、Web アプリの本番環境には当てはまらなくなる。
 
@@ -793,9 +848,9 @@ PF-05 は、K13 の輪郭の直しを 20 回行い、依頼を出してから新
 
 **試験** `python3 scripts/dev.py check --related`。画面は `cytellect-screen-check` の手順で、1440 と 390 の幅で確かめる。`grep` で「クラウドに置かず」「Cytellect のクラウドには保存しない」が、PC 版と明記した文のほかにないこと。
 
-**完了の条件** 文書とページに、事実と違う文がない。最初の非公開の画像より先に公開されている。
+**完了の条件** 文書とページに、事実と違う文がない。オーナーのほかの人が画像を置くより先に、公開されている。
 
-**戻し方** 研究データを置くのをやめて消した場合だけ、元の文に戻す。
+**戻し方** 研究画像を置くのをやめて消した場合だけ、元の文に戻す。
 
 ### W25-2 利用者向けの説明：ほかの研究室を招く日
 
