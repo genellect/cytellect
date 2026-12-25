@@ -405,6 +405,7 @@ def test_54_jobs_run_54_times(tmp_path, capsys, workers):
         assert (len(taken), len({job for job, _ in taken})) == (54, 54)
         assert all(finished for _, finished in taken)
         assert {(job["state"], job["attempts"]) for job in store.rows(jobs)} == {("succeeded", 1)}
+        store.engine.dispose()  # A real database has few connections for all ten rounds of a stage.
     assert len(waits) >= 3 * 54 * ROUNDS
     with capsys.disabled():
         print(f"\n{workers} workers on {store.engine.dialect.name}: {statistics.median(waits):.3f} s for the lock (median), "
