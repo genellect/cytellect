@@ -168,6 +168,141 @@
    "images": "The nuclear planes of A01 A02 A05 A13 A14 B01 B02 B06 B07 G01 G02 G04 G06 H01 H02 H03 I01 to I09 I11 I17 R01 X1 X3 Z02 Z05 Z06 Z08 Z11",
    "files": []
   },
+  "bbbc038": {
+   "role": "development",
+   "added": "After the split was recorded and before the method was fixed; for development only",
+   "title": "BBBC038v1, 2018 Data Science Bowl, stage 1 (Caicedo et al. 2019)",
+   "page": "https://bbbc.broadinstitute.org/BBBC038",
+   "licence": "CC0-1.0",
+   "laboratory": "Many",
+   "what": "Cultures and tissue in fluorescence, 256 to 1,272 px; drawn outlines",
+   "images": "117: of the grey images on a dark background, in an order drawn by the seed, the first 40 of 256 x 256 px and 24 of every other size",
+   "files": [
+    {
+     "name": "stage1_train.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC038/stage1_train.zip",
+     "bytes": 82923446,
+     "sha256": "dcb6edc2690f137406638b2309581a71522c4dff19157d118453b448dcddcb68"
+    }
+   ]
+  },
+  "idr0062": {
+   "role": "development",
+   "added": "After the split was recorded and before the method was fixed; for development only",
+   "title": "idr0062-blin-nuclearsegmentation",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0062",
+   "licence": "CC-BY-4.0",
+   "laboratory": "University of Edinburgh; confocal",
+   "what": "Mouse embryo and blastocyst, stacks; no outlines",
+   "images": "Six planes",
+   "files": [
+    {
+     "name": "E875_Zone_3.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0062-blin-nuclearsegmentation/20190605-ftp/E875_Zone_3.tif",
+     "planes": [
+      60,
+      122,
+      123
+     ]
+    },
+    {
+     "name": "B4_C1.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0062-blin-nuclearsegmentation/20190429-ftp/Blastocysts/B4_C1.tif",
+     "planes": [
+      150,
+      257,
+      258
+     ]
+    }
+   ]
+  },
+  "idr0138": {
+   "role": "development",
+   "added": "After the split was recorded and before the method was fixed; for development only",
+   "title": "idr0138-lohoff-seqfish",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0138",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Lohoff, Ghazanfar et al.; spinning disk",
+   "what": "Section of a mouse embryo; no outlines",
+   "images": "Six planes, three of them the nuclear stain",
+   "files": [
+    {
+     "name": "MMStack_Pos7.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0138-lohoff-seqfish/20210917-Globus/test_submission/HybCycle_0/MMStack_Pos7.ome.tif",
+     "planes": [
+      3,
+      9,
+      15,
+      21
+     ]
+    },
+    {
+     "name": "MMStack_Pos25.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0138-lohoff-seqfish/20210917-Globus/test_submission/HybCycle_0/MMStack_Pos25.ome.tif",
+     "planes": [
+      21
+     ]
+    },
+    {
+     "name": "MMStack_Pos43.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0138-lohoff-seqfish/20210917-Globus/test_submission/HybCycle_0/MMStack_Pos43.ome.tif",
+     "planes": [
+      21
+     ]
+    }
+   ]
+  },
+  "idr0154": {
+   "role": "development",
+   "added": "After the split was recorded and before the method was fixed; for development only",
+   "title": "idr0154-queen-hdbr",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0154",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Human Developmental Biology Resource",
+   "what": "Sections of embryos, bright field; no outlines",
+   "images": "Three, their blue channel and the brightest of the three",
+   "files": [
+    {
+     "name": "P1 WT T 1 Sectioned head to rear 39.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0154-queen-hdbr/P1%20WT%20T%201%20Sectioned%20head%20to%20rear%2039.tif",
+     "bytes": 4044704,
+     "sha256": "066d04cc2c21edd0bec25bdf505e2d13b372a6aa1c0bb1742089ddfb9c9fa641"
+    },
+    {
+     "name": "872 2 RBP1 KO 15.5 T Sectioned tail to head 10.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0154-queen-hdbr/872%202%20RBP1%20KO%2015.5%20T%20Sectioned%20tail%20to%20head%2010.tif",
+     "bytes": 4045148,
+     "sha256": "267a9cde756a5f748769b8dcb8ac8df2eca8aee7a98697192159858c9b63dbff"
+    },
+    {
+     "name": "CS16_1962_EIF2_S3_10X.tiff",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0154-queen-hdbr/CS16_1962_EIF2_S3_10X.tiff",
+     "bytes": 7211632,
+     "sha256": "e3d502d459c83fdccf45c019e4082079bd407c07cae0d27024965c38b385f730"
+    }
+   ]
+  },
+  "idr0113": {
+   "role": "development",
+   "added": "After the split was recorded and before the method was fixed; for development only",
+   "title": "idr0113-bottes-opcclones",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0113",
+   "licence": "CC-BY-4.0",
+   "laboratory": "University of Zurich; two-photon",
+   "what": "Brain of living mice; no outlines",
+   "images": "Three planes",
+   "files": [
+    {
+     "name": "Image5D_bf3345_SPOT17.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0113-bottes-opcclones/20210607-ftp/bf3345/Image5D_bf3345_SPOT17.tif",
+     "planes": [
+      24,
+      25,
+      26
+     ]
+    }
+   ]
+  },
   "aitslab": {
    "role": "evaluation",
    "title": "An annotated high-content fluorescence microscopy dataset with Hoechst 33342-stained nuclei (Arvidsson et al. 2022)",

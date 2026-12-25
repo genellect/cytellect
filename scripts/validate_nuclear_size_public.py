@@ -5,27 +5,37 @@ which images were used for development and which only for the evaluation. No sou
 below were drawn by ``SEED`` from lists of names, before any of them was opened or any method had been chosen; images
 and results stay outside the checkout.
 
-    uv run python scripts/validate_nuclear_size_public.py draw --data DIR    # the evaluation images, by name
+    uv run python scripts/validate_nuclear_size_public.py draw --data DIR     # the evaluation images, by name
+    uv run python scripts/validate_nuclear_size_public.py build --data DIR    # those with outlines, to DIR/evaluation
+    uv run python scripts/validate_nuclear_size_public.py run --data DIR      # both protocols, with Fiji (CYTELLECT_FIJI_EXECUTABLE)
+    uv run python scripts/validate_nuclear_size_public.py score --data DIR    # results by kind of image
 
-An annotated image is scored against its drawn outlines: objects matched at IoU above 0.5 and 0.7, the count, the area of
+``run`` and ``score`` read DIR/SET (``--set``, evaluation unless told otherwise): ID.npz with ``image`` and, if drawn,
+``truth``, and list.json with the kind of every ID. An annotated image is scored against its drawn outlines: objects matched at IoU above 0.5 and 0.7, the count, the area of
 matched objects, the largest object's share of the field, and a gross failure when the count is off by more than a factor
 of two or nuclei are found where none is drawn. Images without outlines are judged by eye, blind to the method.
 """
 from __future__ import annotations
 
 import argparse
+import io
 import json
+import os
 import random
 import re
+import tempfile
+import time
 import zipfile
 from pathlib import Path
 
 import numpy as np
+import tifffile
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "fixtures/public/nuclear-size/manifest.json"
 SEED = 20261225
 WINDOW = 2048  # side of the window taken from a scan of a whole section
+PROTOCOLS = ("nuclear-size/1.1.0", "nuclear-size/1.2.0")
 
 
 def names(archive: Path, pattern: str) -> list[str]:
@@ -90,6 +100,58 @@ def draw(data: Path) -> list[dict]:
     return found
 
 
+def read(data: Path, item: dict) -> tuple[np.ndarray, np.ndarray]:
+    """The pixels and the drawn outlines of one annotated image, as the source gives them."""
+    folder = data / item["source"]
+
+    def tiff(archive: str, member: str) -> np.ndarray:
+        with zipfile.ZipFile(folder / archive) as z:
+            return np.asarray(tifffile.imread(io.BytesIO(z.read(member))))
+
+    if item["source"] == "aitslab":
+        from PIL import Image
+
+        with zipfile.ZipFile(folder / "test_nuclei.zip") as z:
+            image = np.asarray(Image.open(io.BytesIO(z.read(item["member"]))))
+            colours = np.asarray(Image.open(io.BytesIO(z.read(item["truth"]))).convert("RGB")).astype(np.int64)
+        # Every drawn object has a colour of its own; the background is black.
+        code = colours[..., 0] * 65536 + colours[..., 1] * 256 + colours[..., 2]
+        return image, np.unique(np.append(code.ravel(), 0), return_inverse=True)[1][:-1].reshape(code.shape)
+    if item["source"] == "cellbindb":
+        def put_together(kind: str) -> list[list[np.ndarray]]:
+            return [[tiff("CellBinDB.zip", m.replace("-img.", f"-{kind}.")).astype(np.int64) for m in row]
+                    for row in item["mosaic"]]
+        image = np.block(put_together("img"))
+        masks, last = put_together("instancemask"), 0
+        for row in masks:
+            for mask in row:  # numbers start again in every crop
+                mask[mask > 0] += last
+                last = max(last, int(mask.max()))
+        return image.astype(np.uint8 if image.max() < 256 else np.uint16), np.block(masks)
+    if item["source"] == "ratbrain":
+        volume = "_CCK_6_ACQ_8 #19_019_manual_manual.tif"
+        return (tiff("annotations_BIOP.zip", f"images/{volume}")[item["plane"]],
+                tiff("annotations_BIOP.zip", f"masks/{volume}")[item["plane"]])
+    if item["source"] == "zebrafish":
+        images, masks = [], []
+        with zipfile.ZipFile(folder / "Embryo3.zip") as z:
+            for y in ("0000", "0256"):
+                images.append([tifffile.imread(io.BytesIO(z.read(f"Embryo3/image_cropped_{y}_{x}.tif")))[item["plane"]]
+                               for x in ("0000", "0256")])
+                rows = []
+                for x in ("0000", "0256"):
+                    header, _, body = z.read(f"Embryo3/labelled_{y}_{x}.nrrd").partition(b"\n\n")
+                    if b"type: unsigned short" not in header or b"encoding: raw" not in header:
+                        raise ValueError("unexpected label volume")
+                    plane = np.frombuffer(body, "<u2").reshape(122, 256, 256)[item["plane"]].astype(np.int64)
+                    rows.append(np.where(plane > 0, plane + 100_000 * (2 * (y != "0000") + (x != "0000")), 0))
+                masks.append(rows)
+        return np.block(images), np.block(masks)
+    archive = item.get("file") or {"turku": "training_dataset.zip", "celegans": "c_elegans_nuclei.zip"}[item["source"]]
+    image, truth = tiff(archive, item["member"]), tiff(archive, item["truth"])
+    return (image[item["plane"]], truth[item["plane"]]) if "plane" in item else (image, truth)
+
+
 def windows(images: list[dict], load) -> list[dict]:
     """Square windows of annotated evaluation images: ten with one to three whole nuclei, ten without any."""
     choose, out = random.Random(f"{SEED}:windows"), []
@@ -116,13 +178,142 @@ def windows(images: list[dict], load) -> list[dict]:
     return out
 
 
+def build(data: Path) -> None:
+    """Every annotated image as DIR/evaluation/ID.npz (image, truth), then the windows of them."""
+    folder = data / "evaluation"
+    folder.mkdir(exist_ok=True)
+    annotated = [item for item in draw(data) if "truth" in item or "mosaic" in item or "plane" in item]
+
+    def save(name: str, image: np.ndarray, truth: np.ndarray) -> None:
+        if image.ndim != 2 or image.shape != truth.shape or image.dtype not in (np.uint8, np.uint16):
+            raise ValueError(f"{name}: {image.shape} {image.dtype}, outlines {truth.shape}")
+        numbered = np.unique(np.append(truth.ravel(), 0), return_inverse=True)[1][:-1].reshape(truth.shape)
+        np.savez_compressed(folder / f"{name}.npz", image=image, truth=numbered.astype(np.uint16))
+
+    for item in annotated:
+        save(item["id"], *read(data, item))
+    part = windows(annotated, lambda item: tuple(np.load(folder / f"{item['id']}.npz")[k] for k in ("image", "truth")))
+    for item in part:
+        whole, (y, x, side) = np.load(folder / f"{item['of']}.npz"), item["window"]
+        save(item["id"], *(whole[k][y:y + side, x:x + side] for k in ("image", "truth")))
+    (folder / "list.json").write_text(json.dumps(annotated + part, ensure_ascii=False, indent=1) + "\n")
+    print(f"{len(annotated)} annotated images and {len(part)} windows")
+
+
+def find(image: np.ndarray, protocol: str, work: Path, executable: str) -> tuple[np.ndarray, dict]:
+    """The nuclei as the worker finds them (services/worker/src/cytellect_worker/regions.py)."""
+    from cytellect_analysis.engine import detect_nuclei
+    from cytellect_analysis.nuclear_detection import PROTOCOL, detect_sized_nuclei
+    from cytellect_analysis.nuclear_scale import automatic_detection_max_side, estimate_nuclear_diameter
+    from cytellect_analysis.region_contracts import NuclearDetectorSpec
+
+    def detect(side: int | None, number: int) -> tuple[np.ndarray, dict]:
+        return detect_nuclei(image, NuclearDetectorSpec(), work / f"engine-{number}", executable, scratch_root=work.parent,
+                             detection_max_side=side)
+
+    if protocol == PROTOCOL:
+        labels, _, scale = detect_sized_nuclei(image, detect)
+    else:
+        scale = estimate_nuclear_diameter(image, protocol)
+        scale["detection_max_side_px"] = automatic_detection_max_side(image.shape, scale["diameter_px"])
+        labels, _ = detect(scale["detection_max_side_px"], 0)
+    return labels, scale
+
+
+def run(folder: Path, results: Path) -> None:
+    """Every image with every protocol, in one running engine. Starts where an earlier run stopped."""
+    from cytellect_analysis import engine
+
+    results.mkdir(parents=True, exist_ok=True)
+    engine.configure_bridge_cache(results / "bridge")
+    scratch = results / "scratch"
+    scratch.mkdir(exist_ok=True)
+    engine.enable_bridge_session(scratch, idle_seconds=3600, max_requests=400)
+    with (results / "runs.jsonl").open("a", encoding="utf-8") as log:
+        for path in sorted(folder.glob("*.npz")):
+            image = np.load(path)["image"]
+            for protocol in PROTOCOLS:
+                target = results / f"{path.stem}.{protocol.split('/')[1]}.npz"
+                if target.exists():
+                    continue
+                with tempfile.TemporaryDirectory(dir=scratch, prefix="field-") as work:
+                    started = time.monotonic()
+                    labels, scale = find(image, protocol, Path(work), os.environ["CYTELLECT_FIJI_EXECUTABLE"])
+                    seconds = time.monotonic() - started
+                log.write(json.dumps({"id": path.stem, "protocol": protocol, "nuclei": len(np.unique(labels)) - 1,
+                                      "seconds": round(seconds, 3), "scale": scale}) + "\n")
+                log.flush()
+                np.savez_compressed(target, labels=labels.astype(np.uint16 if labels.max() < 65536 else np.uint32))
+            print(path.stem, image.shape, flush=True)
+    engine.close_bridge_session()
+
+
+def compare(truth: np.ndarray, found: np.ndarray) -> dict:
+    """Object scores of one image. A pair above IoU 0.5 is unique by itself."""
+    size_truth, size_found = np.bincount(truth.ravel()), np.bincount(found.ravel())
+    drawn, seen = int((size_truth[1:] > 0).sum()), int((size_found[1:] > 0).sum())
+    pair, pixels = np.unique(truth.ravel().astype(np.int64) * size_found.size + found.ravel(), return_counts=True)
+    a, b = np.divmod(pair, size_found.size)
+    both = (a > 0) & (b > 0)
+    a, b, pixels = a[both], b[both], pixels[both]
+    iou = pixels / (size_truth[a] + size_found[b] - pixels)
+    matched = iou > 0.5
+    return {"drawn": drawn, "found": seen, "matched_50": int(matched.sum()), "matched_70": int((iou > 0.7).sum()),
+            "area_ratio": float(np.median(size_found[b[matched]] / size_truth[a[matched]])) if matched.any() else None,
+            "gross": seen > 0 if drawn == 0 else seen == 0 or not 0.5 <= seen / drawn <= 2}
+
+
+def score(folder: Path, results: Path) -> list[dict]:
+    """One row for every image and protocol, and a table by kind of image."""
+    kinds = {item["id"]: item["kind"] for item in json.loads((folder / "list.json").read_text(encoding="utf-8"))}
+    runs = {(row["id"], row["protocol"]): row
+            for row in map(json.loads, (results / "runs.jsonl").read_text(encoding="utf-8").splitlines())}
+    rows = []
+    for (image_id, protocol), row in sorted(runs.items()):
+        saved = np.load(folder / f"{image_id}.npz")
+        found = np.load(results / f"{image_id}.{protocol.split('/')[1]}.npz")["labels"].astype(np.int64)
+        sizes = np.bincount(found.ravel())[1:]
+        rows.append({"id": image_id, "kind": kinds[image_id], "protocol": protocol, "seconds": row["seconds"],
+                     "detections": len(row["scale"].get("looks", [0])), "found": row["nuclei"],
+                     "largest_share": float(sizes.max(initial=0) / found.size),
+                     **(compare(saved["truth"].astype(np.int64), found) if "truth" in saved.files else {})})
+    (results / "scores.json").write_text(json.dumps(rows, indent=1) + "\n", encoding="utf-8")
+    print("kind | images | protocol | gross failures | F1 (IoU 0.5) | F1 (IoU 0.7) | count found / drawn | area | "
+          "largest / field | detections | seconds")
+    for kind in dict.fromkeys(kinds.values()):
+        for protocol in PROTOCOLS:
+            part = [row for row in rows if row["kind"] == kind and row["protocol"] == protocol and "drawn" in row]
+            if not part:
+                continue
+            f1 = [np.mean([2 * row[key] / (row["drawn"] + row["found"]) if row["drawn"] + row["found"] else 1.0
+                           for row in part]) for key in ("matched_50", "matched_70")]
+            counts = [row["found"] / row["drawn"] for row in part if row["drawn"]]
+            areas = [row["area_ratio"] for row in part if row["area_ratio"] is not None]
+            print(" | ".join([kind, str(len(part)), protocol, str(sum(row["gross"] for row in part)),
+                              f"{f1[0]:.3f}", f"{f1[1]:.3f}", f"{np.median(counts):.2f}" if counts else "-",
+                              f"{np.median(areas):.2f}" if areas else "-",
+                              f"{max(row['largest_share'] for row in part):.3f}",
+                              f"{np.mean([row['detections'] for row in part]):.2f}",
+                              f"{np.mean([row['seconds'] for row in part]):.2f}"]))
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("draw",))
+    parser.add_argument("command", choices=("draw", "build", "run", "score"))
     parser.add_argument("--data", type=Path, required=True, help="folder of the downloaded sources, outside the checkout")
+    parser.add_argument("--set", default="evaluation", help="folder in DIR that run and score read")
     arguments = parser.parse_args()
-    for item in draw(arguments.data):
-        print(json.dumps(item, ensure_ascii=False))
+    folder, results = arguments.data / arguments.set, arguments.data / f"{arguments.set}-results"
+    if arguments.command == "draw":
+        for item in draw(arguments.data):
+            print(json.dumps(item, ensure_ascii=False))
+    elif arguments.command == "build":
+        build(arguments.data)
+    elif arguments.command == "run":
+        run(folder, results)
+    else:
+        score(folder, results)
     return 0
 
 
