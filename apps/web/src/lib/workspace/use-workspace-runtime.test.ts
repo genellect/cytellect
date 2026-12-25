@@ -835,6 +835,35 @@ describe("functional workspace runtime",()=>{
     expect(adapter.editMask).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
     expect(runtime.specification().spec?.requested_metric).toEqual(mean);
   });
+  it("goes on without a save of the measure that gets no answer, and still takes the answer when it comes",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture();await runtime.load("w");
+    const area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null},write=writeSpecification.getMockImplementation()!;
+    let release:()=>void=()=>undefined;
+    writeSpecification.mockImplementationOnce(async(id,value)=>{await new Promise<void>(resolve=>{release=resolve;});return write(id,value);});
+    vi.useFakeTimers();
+    try{
+      void runtime.requestMetric(area);await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalledTimes(1));
+      expect(runtime.saving).toBe(true);
+      const edited=runtime.editMask("f1","nuclei","corrected","add",[[1,1],[4,1],[4,4]]);
+      await vi.advanceTimersByTimeAsync(1000);expect(adapter.editMask).not.toHaveBeenCalled();expect(runtime.getSnapshot()).toMatchObject({busy:false,operation:"表示する指標を保存中"});
+      await vi.advanceTimersByTimeAsync(10_000);await edited;expect(adapter.editMask).toHaveBeenCalledTimes(1);
+    }finally{vi.useRealTimers();}
+    release();await vi.waitFor(()=>expect(runtime.specification()).toMatchObject({version:1,spec:{requested_metric:area}}));
+    expect(runtime.getSnapshot()).toMatchObject({busy:false,operation:"",error:""});
+  });
+  it("saves the measure after the next action when its own save failed",async()=>{
+    const {runtime,writeSpecification}=fixture();await runtime.load("w");
+    const area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null};
+    writeSpecification.mockRejectedValueOnce(new Error("保存できませんでした。"));
+    await runtime.requestMetric(area);expect(runtime.getSnapshot().error).toBe("保存できませんでした。");
+    await runtime.editMask("f1","nuclei","corrected","add",[[1,1],[4,1],[4,4]]);
+    await vi.waitFor(()=>expect(runtime.specification().spec?.requested_metric).toEqual(area));
+  });
+  it("writes a measure chosen on a screen that is being replaced into neither workspace",async()=>{
+    const {runtime,writeSpecification}=fixture(),area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null};await runtime.load("w");
+    const opening=runtime.load("other").catch(()=>undefined);await runtime.requestMetric(area);await opening;await new Promise(resolve=>setTimeout(resolve,5));
+    expect(writeSpecification).not.toHaveBeenCalled();
+  });
   it("saves a measure that was chosen while the workspace was opening",async()=>{
     const {runtime,writeSpecification}=fixture(),area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null};
     const opening=runtime.load("w");await runtime.requestMetric(area);expect(writeSpecification).not.toHaveBeenCalled();
