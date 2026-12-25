@@ -498,15 +498,18 @@
    "files": [
     {
      "name": "dapi_005.tif",
-     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211026-ftp/Dataset6_iFISH%20chr2%20spotting%20Replicate%201/dapi_005.tif"
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211026-ftp/Dataset6_iFISH%20chr2%20spotting%20Replicate%201/dapi_005.tif",
+     "page": 40
     },
     {
      "name": "dapi_007.tif",
-     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211028-ftp/uncorrected_images/Dataset3/dapi_007.tif"
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211028-ftp/uncorrected_images/Dataset3/dapi_007.tif",
+     "page": 25
     },
     {
      "name": "dapi_003.tif",
-     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211028-ftp/uncorrected_images/Dataset4/dapi_003.tif"
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211028-ftp/uncorrected_images/Dataset4/dapi_003.tif",
+     "page": 25
     }
    ]
   },
@@ -593,11 +596,21 @@
    "files": [
     {
      "name": "Sample_24L008226_V13F27_405_Scene02.ome.tiff",
-     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/664/S-BIAD3664/Files/Sample_24L008226_V13F27_405_Scene02.ome.tiff"
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/664/S-BIAD3664/Files/Sample_24L008226_V13F27_405_Scene02.ome.tiff",
+     "window": [
+      9417,
+      8809,
+      2048
+     ]
     },
     {
      "name": "Sample_24L008227_V13F27_405_Scene03.ome.tiff",
-     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/664/S-BIAD3664/Files/Sample_24L008227_V13F27_405_Scene03.ome.tiff"
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/664/S-BIAD3664/Files/Sample_24L008227_V13F27_405_Scene03.ome.tiff",
+     "window": [
+      9420,
+      9350,
+      2048
+     ]
     }
    ]
   },
@@ -613,15 +626,30 @@
    "files": [
     {
      "name": "my_submission_Fig_1F_data_CT26 PPV 01 GLUT1 CD8.tif",
-     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_1F_data_CT26%20PPV%2001%20GLUT1%20CD8.tif"
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_1F_data_CT26%20PPV%2001%20GLUT1%20CD8.tif",
+     "window": [
+      2764,
+      5529,
+      2048
+     ]
     },
     {
      "name": "my_submission_Fig_1F_data_CT26 Saline 01 GLUT1 CD8.tif",
-     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_1F_data_CT26%20Saline%2001%20GLUT1%20CD8.tif"
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_1F_data_CT26%20Saline%2001%20GLUT1%20CD8.tif",
+     "window": [
+      1843,
+      2764,
+      2048
+     ]
     },
     {
      "name": "my_submission_Fig_2H_data_CT26 PPV 01 GLUT1 MHC I.tif",
-     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_2H_data_CT26%20PPV%2001%20GLUT1%20MHC%20I.tif"
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_2H_data_CT26%20PPV%2001%20GLUT1%20MHC%20I.tif",
+     "window": [
+      3686,
+      3686,
+      2048
+     ]
     }
    ]
   },
@@ -637,7 +665,12 @@
    "files": [
     {
      "name": "Mouse 52970.tif",
-     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/184/S-BIAD1184/Files/Whole_Slide_Images_1/Mouse%2052970.tif"
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/184/S-BIAD1184/Files/Whole_Slide_Images_1/Mouse%2052970.tif",
+     "window": [
+      10560,
+      9488,
+      2048
+     ]
     }
    ]
   },

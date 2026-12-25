@@ -7,6 +7,7 @@ and results stay outside the checkout.
 
     uv run python scripts/validate_nuclear_size_public.py draw --data DIR     # the evaluation images, by name
     uv run python scripts/validate_nuclear_size_public.py build --data DIR    # those with outlines, to DIR/evaluation
+    uv run python scripts/validate_nuclear_size_public.py fetch --data DIR    # the planes without outlines, to DIR/evaluation
     uv run python scripts/validate_nuclear_size_public.py run --data DIR      # both protocols, with Fiji (CYTELLECT_FIJI_EXECUTABLE)
     uv run python scripts/validate_nuclear_size_public.py score --data DIR    # results by kind of image
 
@@ -18,6 +19,7 @@ of two or nuclei are found where none is drawn. Images without outlines are judg
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -25,6 +27,7 @@ import random
 import re
 import tempfile
 import time
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -90,14 +93,18 @@ def draw(data: Path) -> list[dict]:
     items = names(data / "celegans/c_elegans_nuclei.zip", r"/images/.*\.tif$")
     take("celegans", "embryo or whole animal", ((Path(n).stem, {"member": n, "truth": n.replace("/images/", "/masks/"), "plane": 70})
                                                 for n in sorted(rng("celegans").sample(items, 4))))
-    # Without outlines: the manifest holds the files drawn from the lists of each study.
+    return found + without_outlines()
+
+
+def without_outlines() -> list[dict]:
+    """The other evaluation images: the manifest holds the files drawn from the lists of each study."""
     sources = json.loads(MANIFEST.read_text(encoding="utf-8"))["sources"]
-    for source, kind in (("rpe1", "culture"), ("idr0160", "culture"), ("idr0123", "high magnification"),
-                         ("cellcyclenet-60x", "high magnification"), ("cellcyclenet-40x", "high magnification"),
-                         ("mouse-liver", "tissue"), ("mouse-muscle", "tissue"), ("mouse-tumour", "tissue"),
-                         ("mouse-pancreas", "tissue"), ("squid-retina", "tissue")):
-        take(source, kind, ((str(k), {"file": f["name"]}) for k, f in enumerate(sources[source]["files"])))
-    return found
+    return [{"id": f"{source}-{number}", "source": source, "kind": kind, "file": entry["name"]}
+            for source, kind in (("rpe1", "culture"), ("idr0160", "culture"), ("idr0123", "high magnification"),
+                                 ("cellcyclenet-60x", "high magnification"), ("cellcyclenet-40x", "high magnification"),
+                                 ("mouse-liver", "tissue"), ("mouse-muscle", "tissue"), ("mouse-tumour", "tissue"),
+                                 ("mouse-pancreas", "tissue"), ("squid-retina", "tissue"))
+            for number, entry in enumerate(sources[source]["files"])]
 
 
 def read(data: Path, item: dict) -> tuple[np.ndarray, np.ndarray]:
@@ -150,6 +157,105 @@ def read(data: Path, item: dict) -> tuple[np.ndarray, np.ndarray]:
     archive = item.get("file") or {"turku": "training_dataset.zip", "celegans": "c_elegans_nuclei.zip"}[item["source"]]
     image, truth = tiff(archive, item["member"]), tiff(archive, item["truth"])
     return (image[item["plane"]], truth[item["plane"]]) if "plane" in item else (image, truth)
+
+
+class Remote(io.RawIOBase):
+    """A file on a server, read where it is asked for: one plane of a stack of a gigabyte."""
+
+    def __init__(self, url: str) -> None:
+        self.url, self.place = url, 0
+        self.size = int(self.ask(0, 1)[1].rpartition("/")[2])
+
+    def ask(self, start: int, stop: int) -> tuple[bytes, str]:
+        request = urllib.request.Request(self.url, headers={"Range": f"bytes={start}-{stop - 1}"})
+        for attempt in range(8):
+            try:
+                with urllib.request.urlopen(request, timeout=120) as answer:
+                    data = answer.read()
+                    if answer.status == 206 and len(data) == stop - start:
+                        return data, answer.headers["Content-Range"]
+            except OSError:
+                if attempt == 7:
+                    raise
+            time.sleep(attempt + 1)
+        raise OSError(f"no part of {self.url}")
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.place
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        self.place = offset + {io.SEEK_SET: 0, io.SEEK_CUR: self.place, io.SEEK_END: self.size}[whence]
+        return self.place
+
+    def readinto(self, buffer) -> int:
+        view = memoryview(buffer).cast("B")
+        length = max(0, min(len(view), self.size - self.place))
+        if length:
+            view[:length] = self.ask(self.place, self.place + length)[0]
+            self.place += length
+        return length
+
+
+def plane(url: str, page_number: int, window: list[int] | None) -> np.ndarray:
+    """One page of a TIFF on a server, or a square window (y, x, side) of it, from the strips or tiles that hold it."""
+    with tifffile.TiffFile(io.BufferedReader(Remote(url), 1 << 18)) as tiff:
+        page = tiff.pages[page_number]
+        assert isinstance(page, tifffile.TiffPage | tifffile.TiffFrame)
+        if window is None:
+            return page.asarray()
+        (y, x, side), columns, colours = window, page.imagewidth, page.samplesperpixel
+        height, width = (page.tilelength, page.tilewidth) if page.is_tiled else (page.rowsperstrip, columns)
+        found = np.zeros((side, side, colours), page.dtype)
+        if page.compression == 1 and not page.is_tiled and len(page.dataoffsets) == 1:
+            line = columns * colours * page.dtype.itemsize
+            tiff.filehandle.seek(page.dataoffsets[0] + y * line)
+            rows = np.frombuffer(tiff.filehandle.read(side * line), page.dtype.newbyteorder(tiff.byteorder))
+            found[:] = rows.reshape(side, columns, colours)[:, x:x + side]
+        else:
+            across = -(-columns // width)
+            for row in range(y // height, (y + side - 1) // height + 1):
+                for column in range(x // width, (x + side - 1) // width + 1):
+                    index = row * across + column
+                    tiff.filehandle.seek(page.dataoffsets[index])
+                    part = page.decode(tiff.filehandle.read(page.databytecounts[index]), index)[0]
+                    part = np.asarray(part).reshape(-1, width, colours)
+                    top, left = row * height - y, column * width - x
+                    inside = part[max(0, -top):side - top, max(0, -left):side - left]
+                    top, left = max(0, top), max(0, left)
+                    found[top:top + inside.shape[0], left:left + inside.shape[1]] = inside
+        return found[..., 0] if colours == 1 else found
+
+
+def fetch(data: Path) -> None:
+    """The planes of the evaluation images that have no outlines. The manifest says which, and their SHA-256."""
+    folder = data / "evaluation"
+    folder.mkdir(parents=True, exist_ok=True)
+    sources = json.loads(MANIFEST.read_text(encoding="utf-8"))["sources"]
+    added = []
+    for item in without_outlines():
+        entry = next(f for f in sources[item["source"]]["files"] if f["name"] == item["file"])
+        target = folder / f"{item['id']}.npz"
+        if not target.exists():
+            image = plane(entry["url"], entry.get("page", 0), entry.get("window"))
+            if "channel" in entry:  # a colour picture
+                image = image[..., entry["channel"]]
+            np.savez_compressed(target, image=image)
+        image = np.load(target)["image"]
+        digest = hashlib.sha256(np.ascontiguousarray(image).tobytes()).hexdigest()
+        if entry.get("pixels_sha256", digest) != digest:
+            raise SystemExit(f"{item['id']}: another image than the one evaluated")
+        print(item["id"], image.shape, image.dtype, digest, flush=True)
+        added.append({key: item[key] for key in ("id", "source", "kind")})
+    listed = folder / "list.json"
+    known = json.loads(listed.read_text(encoding="utf-8")) if listed.exists() else []
+    known = [item for item in known if item["id"] not in {new["id"] for new in added}]
+    listed.write_text(json.dumps(known + added, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
 def windows(images: list[dict], load) -> list[dict]:
@@ -300,7 +406,7 @@ def score(folder: Path, results: Path) -> list[dict]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("draw", "build", "run", "score"))
+    parser.add_argument("command", choices=("draw", "build", "fetch", "run", "score"))
     parser.add_argument("--data", type=Path, required=True, help="folder of the downloaded sources, outside the checkout")
     parser.add_argument("--set", default="evaluation", help="folder in DIR that run and score read")
     arguments = parser.parse_args()
@@ -310,6 +416,8 @@ def main() -> int:
             print(json.dumps(item, ensure_ascii=False))
     elif arguments.command == "build":
         build(arguments.data)
+    elif arguments.command == "fetch":
+        fetch(arguments.data)
     elif arguments.command == "run":
         run(folder, results)
     else:
