@@ -110,6 +110,30 @@ describe("the save of the measure on screen", () => {
     const pressed = follow(runtime.saveExperiment(design));await pass(30_000);
     expect({pressed, measure: measure(), error: runtime.getSnapshot().error}).toEqual({pressed: {done: true}, measure: "area_px", error: ""});
   });
+  it("does not refuse every later action when a save that was given up reaches the server after the settings were read again", async () => {
+    const {runtime, start, fates, saved, measure} = world();
+    // The store lets reads pass while a write waits for its turn (db.py: WAL, busy_timeout 30 s).
+    await start();fates.push({kind: "sent_late", ms: 10_000});void runtime.requestMetric(area);await pass(1000);
+    const first = follow(runtime.saveExperiment(design));await pass(15_000);expect(first.done).toBe(true);
+    const again = follow(runtime.saveExperiment(design));await pass(5000);
+    expect(again).toEqual({done: true});expect(saved().spec?.experiment).toBeTruthy();expect(measure()).toBe("area_px");
+  });
+  it("tells the screen when the save ends, answered or given up", async () => {
+    for (const fate of [undefined, {kind: "lost"}] as Array<Fate | undefined>) {
+      const {runtime, start, fates} = world();
+      // The screen is drawn a moment after a change, with what it reads then, and not again before the next change.
+      let shown = false;await start();runtime.subscribe(() => queueMicrotask(() => {shown = runtime.saving;}));
+      if (fate) fates.push(fate);
+      void runtime.requestMetric(area);await pass(20);expect(shown).toBe(true);
+      await pass(12_000);expect(shown).toBe(false);
+    }
+  });
+  it("sends a message to the AI after a save that the server took without an answer", async () => {
+    const {runtime, start, fates} = world();
+    await start();fates.push({kind: "taken"});void runtime.requestMetric(area);await pass(1000);
+    const sent = follow(runtime.requestProposal("GFP 陽性の核だけで群を比べる", "f1"));await pass(30_000);
+    expect(sent).toEqual({done: true});
+  });
   it("never carries an action out in the workspace that was opened after it", async () => {
     const {runtime, start, fates, specs, saved} = world(), other = {...design as object, groups: [{id: "t", label: "siRNA"}, {id: "c", label: "control"}]};
     specs.set("w2", {version: 4, spec: {channel_assignment_version: 1, target: "nuclei", settings: defaultRuntimeSettings(), processing: null, measurement: null, experiment: other as never}});

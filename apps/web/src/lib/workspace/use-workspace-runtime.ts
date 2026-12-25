@@ -470,7 +470,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(!specificationDirty&&fingerprint(specification.spec)===fingerprint(spec))return;
     const choice=requestedChoice,id=workspace(),saved=await writeSpecification(id,{version:specification.version,spec});
     // Another workspace opened meanwhile keeps its own settings, and an answer that came too late changes nothing.
-    if(state.data?.workspaceId!==id||!wanted())return;
+    if(state.data?.workspaceId!==id)return;
+    // The server took a save that was given up, perhaps after the settings were read again.
+    if(!wanted()){unsure=true;return;}
     specification=saved;specificationDirty=false;
     if(requestedChoice===choice)requestedChoice=undefined;
   }
