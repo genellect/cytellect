@@ -2744,7 +2744,8 @@ export interface components {
         };
         /**
          * ComparedChange
-         * @description What changes from group b to group a, whether or not it is tested: the means that the figure shows.
+         * @description What changes from group b to group a, whether or not it is tested: the means of both over the values that are compared.
+         *     The figure can show others: a group can have further experiments, which another difference compares or none.
          */
         ComparedChange: {
             /** Group A */
@@ -2867,9 +2868,11 @@ export interface components {
          * ComparisonNote
          * @description One line beside the figure. The screen writes the words; the facts are here.
          *
+         *     ``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.
          *     ``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than
-         *     the control, or than most other groups, and no p value compares them with these. ``settings_differ_in_units`` (within the
-         *     ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a part differs, and they are compared.
+         *     the control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).
+         *     ``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a
+         *     part differs, and they are compared.
          *     ``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.
          *     ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
          *     them (``compared`` of their unit is false).

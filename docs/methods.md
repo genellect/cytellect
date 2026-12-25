@@ -1074,8 +1074,9 @@ what, and the arithmetic), `experiment_comparison_images.py` (how the images wer
 
 **The unit** is the independent experiment or the animal of the saved experiment (`condition`, `experimental_unit`; `pair`
 names an experiment or animal that holds several groups, and all images of one group in it are one unit, also when only some
-of them name it). The same name in two groups without `pair` is two units. Images that nothing divides are one experiment. An
-image whose experiment is not named in a group that has named ones is not used and is counted (`images_without_unit`).
+of them name it and the unit has a name of its own). The same name in two groups without `pair` is two units. Images that
+nothing divides are one experiment. An image is not used and is counted (`images_without_unit`) when its experiment is not named
+in a group that has named ones, or when it is one of several that its unit is said to be from.
 
 **The value of a unit** is that of all its cells together: the mean of all cells for a size, a shape or a brightness; all
 positive nuclei divided by all nuclei that could be judged; all nuclei divided by the whole area imaged, or by the number
@@ -1084,28 +1085,38 @@ of the fields. A cell cut by the edge of the image is left out of sizes, shapes,
 and area (its other values are used); the number is kept in `counts[].cut_observations`. Saturated cells stay and are counted
 (`selection.saturated_observations`). A unit without any value is named (`units_without_value`).
 
-**What is compared with what** is decided once, in `compare_units`. The figure, n, the means, the differences, the percentages
-and the sentences are read from its answer; none of them works out again which values belong together.
+**What is compared with what** is decided once, in `compare_units`, as one record for every two groups and for all of them
+together: over which values, within the units or as independent, or why not at all. The tests, n, the differences, the
+percentages, the sentences and what the figure says about the images are read from it.
 
-1. Groups that were mostly taken differently ("How the images were taken" below) are not compared and have no influence on
-   each other. A difference is judged among its two groups and all others that were taken like both of them; of two others
-   that were taken differently from each other neither takes part. A request for these groups alone gives the same P value,
-   before the adjustment for the number of differences.
-2. These groups are compared within the units or as independent. A unit that holds only one of them says nothing within units.
-   They are compared within units when this sets aside at most one value in five, leaves each group three units, and the units
-   join all groups; a unit that lacks some of three or more groups still counts for those that it holds. The groups with three
-   units or more decide this (where fewer than two groups have as many, those with two). Otherwise all values are compared as
-   independent, those of units that hold several groups too.
-3. Every group with two units or more counts for the common spread, with or without a P value of its own. Only a group with two
-   units that shares fewer than two with the others has no part in a comparison within units. A group with one unit changes
-   nothing.
-4. A P value needs three units in both groups, or two when the researcher asks for it (`p_from: 2`; `p_value.from_two` says
+1. Groups of which all images were taken alike ("How the images were taken" below) are compared within the units or as
+   independent. A unit that holds only one of them says nothing within units. They are compared within units when this sets
+   aside at most one value in five, leaves each group three units, and the units join all groups; a unit that lacks some of
+   three or more groups still counts for those that it holds. The groups with three units or more decide this (where fewer than
+   two groups have as many, those with two). Otherwise all values are compared as independent, those of units that hold several
+   groups too.
+2. Where images of the groups were not all taken alike, a comparison stays within the units that hold all of its groups, from
+   three such units on and however many values this sets aside: side by side, values of other units could differ by the way in
+   which they were taken. Only where fewer units hold the groups are they compared as independent, and named. Two units that hold
+   them count where this is not possible with three units in each group, so that a P value from two never changes one from three.
+3. Groups that were mostly taken differently are not compared, not through a third group that was taken like both of them
+   either, and then there is no test of all groups.
+4. The spread is that of the groups compared and of all others with two units or more that were taken exactly like them: in all
+   images (1), or in every unit that is compared (2). Of two others that were taken differently from each other neither takes
+   part. A request for these groups alone gives the same P value, before the adjustment for the number of differences. Only a
+   group with two units that shares fewer than two with the others has no part in a comparison within units.
+5. A P value needs three units in both groups, or two when the researcher asks for it (`p_from: 2`; `p_value.from_two` says
    that this would add one). Asking changes no mean, no estimate and no P value that was there; only the adjustment for the
    number of differences counts the added ones. The test of all groups holds those with three units (where fewer than three
-   groups have as many, those with two), and is made only when all of them were taken alike.
-5. The means belong to the differences. Groups compared within units stand as far apart as the comparison found, as if every
-   unit held every group. A group without a test stands where the units that it shares with the others put it, at the mean of
-   its differences from their level. Every other group has its plain mean. The same holds when nothing can be tested.
+   groups have as many, those with two).
+6. The line of a group (`means`) is always the plain mean of the values drawn full, and n is their number. These are the values
+   that its comparisons rest on; in a group without a comparison all, but those whose unit holds no other group. A difference is
+   that of the values that it compares: `mean_b` is the mean of the second group, `mean_a` that of the first (where the two are
+   not in the same units, what the model gives the first in those of the second), the estimate is `mean_a` − `mean_b`, and
+   `percent_change` is in percent of `mean_b`. Where another
+   difference of a group rests on other units, or a unit lacks a group, this is not the distance of the two lines. The legend and
+   Methods then say that the difference is that within the units. Where the two lines of a tested difference stand the other way
+   round, they say this and why, and its P value or stars never stand on the bracket without the signed difference.
 
 **The test** follows from the number of groups and from whether the units hold several of them, never from the values:
 
@@ -1122,17 +1133,15 @@ and the sentences are read from its answer; none of them works out again which v
   alone.
 - Values that the comparison does not use are drawn pale, named with the reason (`units_not_compared`; `compared` in
   `unit_summary`), and are neither in n nor in the mean. `tested` marks the values behind a P value.
-- `mean_a` and `mean_b` of a difference are the means of the figure, and their difference is the estimate. The legend says so
-  where a unit lacks a group (`means[].adjusted`). Only where the wanted differences form a ring (A − B, B − C, A − C) and
-  were tested over different units, or beside different groups, can the means not show every estimate; those with three units
-  then come first, and each P value states its own n.
-- `percent_change` is the difference in percent of `mean_b`, given for amounts when every value compared is above zero and
-  `mean_b` is larger than the standard deviation of its group. A proportion changes in percentage points, and a difference of
-  logarithms is said as a ratio. A brightness from which no background was subtracted holds the background in both means;
-  Methods say which one was measured. `changes` holds the wanted differences also where nothing is tested.
-- A group with too few units is named (`groups_not_tested`, `units_needed`), and a difference without a P value has its reason
-  in `method_settings.withheld` (taken differently) or `untested` (too few units hold both, or the values or their changes are
-  all the same, also when decimals such as 0.1 are rounded). It never takes the P values of others with it. When nothing can be
+- `percent_change` is given for amounts when every value compared is above zero and `mean_b` is larger than the standard
+  deviation of its group. A proportion changes in percentage points, and a difference of logarithms is said as a ratio. The text
+  names the units that a percentage is of, where the figure shows another mean of that group. A brightness from which no
+  background was subtracted holds the background in both means; Methods say which one was measured. `changes` holds the wanted
+  differences also where nothing is tested.
+- A group with too few units is always named (`groups_not_tested`, `units_needed`, `one_unit`), before the lines about the
+  settings and also where these withhold the P values. A difference without a P value has its reason in
+  `method_settings.withheld` (taken differently) or `untested` (too few units hold both, or the values or their changes are all
+  the same, also when decimals such as 0.1 are rounded). It never takes the P values of others with it. When nothing can be
   tested the figure is drawn and `p_value.reason` says why.
 - The researcher can ask for a spread of its own for every group (`separate-variance`: Welch tests and Welch's analysis of
   variance; paired tests over all units that hold both groups) or for ranks (Mann–Whitney and Kruskal–Wallis; Wilcoxon, and
@@ -1155,25 +1164,32 @@ difference of 2.5 times the spread within a day; the part of the studies that fi
 
 **How the images were taken.** What the files record is compared for every two groups: the exposure, gain, binning, detector
 and objective for a brightness or a positive nucleus; the size of a pixel for everything counted, measured in pixels or read
-from the outline of a nucleolus; the area that an image shows for a count per image (within 5%). Within units the images of
-each unit that holds both groups are compared, as independent those of all units. Two groups are alike as far as the shares
-taken in each way overlap; every unit counts the same, and in it every image. The shares are fractions, so half is half for
-every number of images.
+from the outline of a nucleolus; the area that an image shows for a count per image (within 5%). Exactly the images behind their
+difference are judged: within units those of each unit that holds both groups, as independent those of all units. Two groups are
+alike as far as the shares taken in each way overlap; every unit counts the same, and in it every image. The shares are
+fractions, so half is half for every number of images.
 
 | The groups were taken | Result |
 |---|---|
-| alike in every unit, whatever differs from unit to unit | compared |
+| alike in every unit, whatever differs from unit to unit | compared, within the units that hold both |
 | differently in some units (`settings_differ_in_units`, `pixel_sizes_differ_in_part`) or in part (`settings_differ_in_part`, `pixel_sizes_differ_in_part`), at least half alike | compared, and named |
 | mostly differently: less than half alike in every unit that holds both, or over all independent units (`settings_differ`, `pixel_sizes_differ`) | not compared: no P value, no part in the spread or the test of the others |
-| in files with different numbers of bits (brightness only, `storage_differs`) | not compared: the numbers of an 8-bit and a 16-bit file mean different things |
+| in files with different numbers of bits (brightness only, `storage_differs`) | not compared, and here all images of both groups count: the numbers of an 8-bit and a 16-bit file mean different things, and one mean cannot hold both |
 | on entirely different days (brightness only, `days_differ`) | compared, and named: the days are often those of different experiments, which the units already are |
 | without any record, beside groups that have one (`not_recorded`) | compared, and named |
 
-A note names the groups (`conditions`) that differ from the control, or without one from the largest set of groups that are
-alike, and the units in which they do. `acquisition.differences` also has the groups that they differ from; the legend and
-Methods say both.
+`acquisition.differences` names the groups (`conditions`) that differ from the largest set of groups that were taken alike (the
+set of the control, where there is one), these others, and the units in which they do; also the two groups of every difference
+that was asked for, and two further groups that were mostly taken differently. Each entry holds for every one of its groups
+against every one of the others. A note is all entries of a kind together; the legend and Methods say every entry.
 
 Correction for background and exposure is not part of this version.
+
+**Known limits.** Settings that no file records cannot be judged: groups with other settings are then compared like all others,
+and only groups without a record beside groups that have one are named. Two sets of groups that share no unit (the left and the
+right side of wild-type mice, and those of knock-out mice) are compared as independent, all four with one spread; each set
+alone would be compared within its animals and can find more. Methods say that the groups were compared as independent. Three
+differences of three groups that rest on different units (A − B, B − C, A − C) need not add up; each states its own n.
 
 **The threshold of a positive nucleus** can be set by the researcher, by the distribution of the images or by a control
 without the primary antibody. Versions 2.x test a positive number or proportion only with the last one. Version 3.0.0 tests

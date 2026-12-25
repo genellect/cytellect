@@ -3,14 +3,14 @@
 The groups and the independent experiments (or animals) are those the saved experiment gives the images
 (``condition``, ``experimental_unit``; ``pair`` names an experiment or animal that holds several groups). What was done
 with every cell and image stays in the ledgers of the result; nothing is refused for its values, its settings or its
-number of experiments. What is compared with what is decided in experiment_comparison.py, and by how the images were taken
-in experiment_comparison_images.py; n, means, differences and notes are read from there. Definitions: docs/methods.md.
+number of experiments. What is compared with what is decided in experiment_comparison.py, by what the files record about the
+images (experiment_comparison_images.py); n, means, differences and notes are read from there. Definitions: docs/methods.md.
 """
 from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from .acquisition_record import (
@@ -28,16 +28,8 @@ from .compartment_observations import UNITS as COMPARTMENT_METRICS
 from .compartment_review import compartment_missing_summary
 from .descriptive import _finite
 from .descriptive_contracts import NUCLEAR_SHAPE_METRICS, CompartmentMissingSummary
-from .experiment_comparison import AGGREGATION, FAMILY, VERSION, Unit, compare_units, mean, unit_value
-from .experiment_comparison_images import (
-    DAYS,
-    PIXELS,
-    SETTINGS,
-    STORAGE,
-    Taken,
-    differences,
-    unlike_units,
-)
+from .experiment_comparison import AGGREGATION, FAMILY, VERSION, Change, Unit, compare_units, mean, unit_value
+from .experiment_comparison_images import DAYS, PIXELS, SETTINGS, STORAGE, Taken
 from .gfp_selection import gate_record_key, gate_warnings
 from .group_comparison_contracts import metric_scale
 from .nuclear_features import reads_no_stain, samples_space
@@ -80,14 +72,21 @@ def _ledgers(snapshot, observations, report, request, sources, control_fields, g
     controls, images = set(control_fields or ()), {}
     places = {fid: field.get("metadata") or {} for fid, field in snapshot.items()}
     named = {own.get("condition") for own in places.values() if own.get("pair") or own.get("experimental_unit")}
+    # The experiments that the images of a culture name: it is one value also when only some of them do.
+    pairs: dict[tuple[Any, Any], set[str]] = defaultdict(set)
+    for own in places.values():
+        if own.get("pair") and own.get("experimental_unit"):
+            pairs[own.get("condition"), own["experimental_unit"]].add(own["pair"])
     units: dict[tuple[str, str], dict[str, Any]] = {}
     for fid, own in sorted(places.items()):
         group = own.get("condition")
         # Images that share an experiment or an animal are one unit of their group. Images that nothing divides into
         # experiments are one experiment; one that nobody assigned beside others that are would only be guessed to be a
-        # further one, so it is not used.
-        unit = own.get("pair") or own.get("experimental_unit") or (None if group in named else UNNAMED if named else "1")
-        image = {"field_id": fid, "condition": group, "sample": own.get("sample"), "experimental_unit": unit, "pair": own.get("pair"),
+        # further one, so it is not used. The same holds for one whose culture is said to be from several experiments.
+        said = pairs.get((group, own.get("experimental_unit")), ())
+        pair = own.get("pair") or (next(iter(said)) if len(said) == 1 else None)
+        unit = pair or (None if said else own.get("experimental_unit") or (None if group in named else UNNAMED if named else "1"))
+        image = {"field_id": fid, "condition": group, "sample": own.get("sample"), "experimental_unit": unit, "pair": pair,
                  "acquisition_date": own.get("acquisition_date"), "in_scope": group in request.conditions,
                  "explicitly_excluded": fid in excluded, "exclusion_reason": excluded.get(fid)}
         if control_fields is not None:
@@ -95,10 +94,10 @@ def _ledgers(snapshot, observations, report, request, sources, control_fields, g
         images[fid] = image
         if not image["in_scope"] or fid in controls or unit is None:
             continue
-        record = units.setdefault((str(group), unit), {"condition": group, "experimental_unit": unit, "pair": own.get("pair"),
+        record = units.setdefault((str(group), unit), {"condition": group, "experimental_unit": unit, "pair": pair,
                                                   "field_ids": [], "excluded_fields": [], "selected_observations": 0})
         # The experiment can hold several groups when any of its images says so, whatever their order.
-        record["pair"] = record["pair"] or own.get("pair")
+        record["pair"] = record["pair"] or pair
         record["field_ids"].append(fid)
         if fid in excluded:
             record["excluded_fields"].append(fid)
@@ -150,8 +149,8 @@ def _ledgers(snapshot, observations, report, request, sources, control_fields, g
     return list(images.values()), list(units.values()), selected, ledger, missing, dict(counts)
 
 
-def _taken(sources, snapshot, selected, request, units):
-    """What the files record about the images shown, and how much of the groups was taken alike."""
+def _taken(sources, snapshot, selected, request) -> tuple[dict[str, Any], Taken]:
+    """What the files record about the images shown: for the result, and for the decision what is compared with what."""
     metric, selection = request.selection.metric, request.selection
     positivity = getattr(selection, "positivity", None)
     channel = (getattr(positivity, "channel_id", None) or getattr(positivity, "gfp_channel_id", None) if positivity is not None
@@ -167,10 +166,9 @@ def _taken(sources, snapshot, selected, request, units):
         "pixel_sizes": pixel_sizes(infos), "differences": [], "note": "Settings read from the image files; no intensity normalization or batch adjustment."}
     ways: dict[str, list[Mapping[str, Any]]] = {}
     recorded: dict[str, set[str]] = {}
-    storage = None
     if channel is not None and (positivity is not None or not reads_no_stain(metric)):
-        storage = {field["field_id"]: next((item["dtype"] for item in field["channel_provenance"] if item["channel"]["channel_id"] == channel), "")
-                   for field in sources if field["field_id"] in infos}
+        ways[STORAGE] = [{field["field_id"]: next((item["dtype"] for item in field["channel_provenance"] if item["channel"]["channel_id"] == channel), "")
+                          for field in sources if field["field_id"] in infos}]
         record["settings"] = compare_settings(infos, [channel])
         ways[SETTINGS] = [{fid: index for index, value in enumerate(item["values"]) for fid in value["field_ids"]} for item in record["settings"]["differences"]]
         ways[DAYS] = [{fid: date for fid, date in dates.items() if date}]
@@ -180,23 +178,19 @@ def _taken(sources, snapshot, selected, request, units):
     elif samples_space(metric) or metric in IN_PIXELS:
         ways[PIXELS] = [*pixel_size_ways(infos)]
         recorded[PIXELS] = set(record["pixel_sizes"]["known_field_ids"])
-    values: dict[str, list[tuple[str | None, set[str]]]] = defaultdict(list)
-    for unit in units:
-        values[unit.group].append((unit.block, images[unit.group, unit.unit]))
-    return record, Taken(values, ways, storage, recorded)
+    return record, Taken(images, ways, recorded)
 
 
-def _how_taken(record, taken: Taken, found, reference) -> list[dict[str, Any]]:
+def _how_taken(record, found) -> list[dict[str, Any]]:
     """Completes the record with what was compared and what was not, and returns the lines that this gives."""
-    groups = list(found["shown"])
-    record["differences"] = differences(taken, groups, found["joined"], reference, found["refused"])
-    record["units_with_other_settings"] = unlike_units(taken, found["joined"])
+    record["differences"] = found["taken"]
+    record["units_with_other_settings"] = sorted({name for item in found["taken"] if item["code"] == SETTINGS + "_in_units" for name in item["units"]})
     reasons = {row["reason"] for row in found["withheld"]} | ({found["omnibus_state"]} & WITHHELD.keys())
     record["test_withheld"] = [WITHHELD[code] for code in WITHHELD if code in reasons]
     notes: dict[str, dict[str, Any]] = {}
     for item in record["differences"]:
         note = notes.setdefault(item["code"], {"code": item["code"], "conditions": [], "units": []})
-        note["conditions"] = [group for group in groups if group in note["conditions"] or group in item["conditions"]]
+        note["conditions"] = [group for group in found["shown"] if group in note["conditions"] or group in item["conditions"]]
         note["units"] = sorted({*note["units"], *item["units"]})
     return list(notes.values())
 
@@ -225,12 +219,12 @@ def _wanted(request) -> list[tuple[str, str]]:
     return [(request.conditions[1], request.conditions[0])] if len(request.conditions) == 2 else []
 
 
-def _percent_change(change: float, base: float, first: Iterable[float], second: Iterable[float], amount: bool) -> float | None:
-    """A change in percent of the mean it is compared with. A brightness above the background can lie around zero, where a
-    percentage says nothing: it is given only when every value is above zero and the mean larger than its spread."""
-    own, other = list(first), list(second)
-    spread = math.sqrt(math.fsum((value - mean(other)) ** 2 for value in other) / (len(other) - 1)) if len(other) > 1 else 0.0
-    return 100 * change / base if amount and base > spread and min([*own, *other]) > 0 else None
+def _percent_change(change: Change, amount: bool) -> float | None:
+    """A difference in percent of its second mean. A brightness above the background can lie around zero, where a percentage
+    says nothing: it is given only when every value is above zero and the mean larger than its spread."""
+    first, second = ([unit.value for unit in own] for own in (change.first, change.second))
+    spread = math.sqrt(math.fsum((value - mean(second)) ** 2 for value in second) / (len(second) - 1)) if len(second) > 1 else 0.0
+    return 100 * (change.mean_a - change.mean_b) / change.mean_b if amount and change.mean_b > spread and min([*first, *second]) > 0 else None
 
 
 def analyze_experiment_comparison(report, config, request, observed):
@@ -243,11 +237,10 @@ def analyze_experiment_comparison(report, config, request, observed):
     fields, summary = _values(selected)
     units = [Unit(row["condition"], row["experimental_unit"], row["value"], row["pair"]) for row in summary]
     groups, wanted = request.conditions, _wanted(request)
-    acquisition, taken = _taken(sources, snapshot, selected, request, units)
+    acquisition, taken = _taken(sources, snapshot, selected, request)
     # What is compared with what is decided here, once; everything below reads it.
-    found = compare_units(units, groups, contrasts=wanted, method=request.method, least=request.p_from, verdict=taken.verdict)
-    shown, others = found["shown"], {b for _, b in wanted}
-    notes = _how_taken(acquisition, taken, found, next(iter(others)) if len(others) == 1 else None)
+    found = compare_units(units, groups, contrasts=wanted, method=request.method, least=request.p_from, taken=taken)
+    shown, notes = found["shown"], _how_taken(acquisition, found)
     p_value = {"shown": bool(found["groups"]), "reason": found["reason"], "from_two": found["from_two"]}
     compared = {(unit.group, unit.unit) for own in shown.values() for unit in own.units}
     tested = {(unit.group, unit.unit) for own in found["tested"].values() for unit in own}
@@ -256,17 +249,10 @@ def analyze_experiment_comparison(report, config, request, observed):
         notes.append({"code": "without_pixel_size", "fields": len({row["field_id"] for row in missing if row["reason"] == "calibration_unknown"})})
     metric, paired, words = request.selection.metric, found["kind"] == "paired", UNIT_WORDS[request.unit]
     amount = metric_scale(metric) == "ratio" or metric.endswith("_corrected")
-
-    def change(a: str, b: str, estimate: float | None = None) -> dict[str, Any]:
-        first, second = ([unit.value for unit in shown[group].units] for group in (a, b))
-        apart = shown[a].mean - shown[b].mean if estimate is None else estimate
-        return {"mean_a": shown[a].mean, "mean_b": shown[b].mean, "percent_change": _percent_change(apart, shown[b].mean, first, second, amount)}
-
-    comparisons = [{**row, **change(row["group_a"], row["group_b"], row["estimate"])} for row in found["comparisons"]]
-    changed = {(row["group_a"], row["group_b"]): row for row in comparisons}
-    changes = [{"group_a": a, "group_b": b, **({key: changed[a, b][key] for key in ("mean_a", "mean_b", "percent_change")} if (a, b) in changed else change(a, b))}
-               for a, b in wanted if a in shown and b in shown]
-    estimates = _estimates(found, wanted[0] if wanted else (groups[1], groups[0]), metric) if len(groups) == 2 and len(shown) == 2 else None
+    changes = {(a, b): {"group_a": a, "group_b": b, "mean_a": own.mean_a, "mean_b": own.mean_b, "percent_change": _percent_change(own, amount)}
+               for (a, b), own in found["changes"].items()}
+    comparisons = [{**row, **changes[row["group_a"], row["group_b"]]} for row in found["comparisons"]]
+    estimates = _estimates(found, metric) if len(groups) == 2 and changes else None
     contrasts = [[row["group_a"], row["group_b"]] for row in comparisons]
     spec = RegionComparisonRequestV3.model_validate({
         **request.model_dump(mode="json"),
@@ -305,13 +291,13 @@ def analyze_experiment_comparison(report, config, request, observed):
                     "complete_pairs": sum(set(own).issuperset(found["groups"] or shown) for own in blocks.values()) if paired else None}
                    for group in groups],
         "selection": selection, "missingness": missing, "excluded_failed_fields": failed, "acquisition": acquisition,
-        "changes": changes, "comparisons": comparisons, "omnibus": found["omnibus"],
-        "means": [{"condition": group, "mean": own.mean, "n": len(own.units), "adjusted": own.adjusted, "ci_low": None, "ci_high": None,
+        "changes": list(changes.values()), "comparisons": comparisons, "omnibus": found["omnibus"],
+        "means": [{"condition": group, "mean": own.mean, "n": len(own.units), "ci_low": None, "ci_high": None,
                    "interval": "not requested"} for group, own in shown.items()],
         "method_settings": {"test": found["test"], "omnibus": found["omnibus_test"], "correction": "Holm", "family_id": FAMILY,
                             "family_size": len(contrasts), "aggregation": AGGREGATION, "method": request.method, "p_from": request.p_from,
                             "left_out": found["left_out"], "untested": found["untested"], "withheld": found["withheld"],
-                            "omnibus_untested": found["omnibus_state"], "adjusted_means": any(own.adjusted for own in shown.values())},
+                            "omnibus_untested": found["omnibus_state"]},
         "estimates": estimates,
         "compartment_missing": None if unresolved is None else CompartmentMissingSummary.model_validate(unresolved).model_dump(mode="json"),
         "stratum": config.get("stratum"), "warnings": gate_warnings(gate) if gate is not None else [],
@@ -321,19 +307,21 @@ def analyze_experiment_comparison(report, config, request, observed):
 def _lines(found, p_value, request, units, compared, images, unit_ledger) -> list[dict[str, Any]]:
     """The lines about n and the test: why there is no p value, what was not tested, and which experiments say nothing."""
     lines: list[dict[str, Any]] = []
-    lacking, reason, sizes = found["left_out"], p_value["reason"], Counter(unit.group for unit in units)
-    withheld = {row["group_a"] for row in found["withheld"]}
-    if p_value["shown"] and lacking:
-        lines.append({"code": "groups_not_tested", "conditions": [item["condition"] for item in lacking]})
-    elif reason in ("units_needed", "none_chosen") and max(sizes.values(), default=0) < 2:
-        p_value["reason"] = "one_unit"
+    lacking, reason, sizes = {item["condition"]: item["needed"] for item in found["left_out"]}, p_value["reason"], Counter(unit.group for unit in units)
+    if reason not in (None, "one_group") and max(sizes.values(), default=0) < 2:
+        # Said also where the groups were taken differently: taken alike they would have no P value either.
+        p_value["reason"] = reason if reason in WITHHELD else "one_unit"
         lines.append({"code": "one_unit"})
+        lacking = {}
     elif reason == "units_needed":
         # A group with too few, unless more of it would not help either; or a pair that too few experiments hold together.
-        few = [item for item in lacking if item["condition"] not in withheld]
-        apart = [row for row in found["untested"] if row["reason"] == "units_needed"]
-        lines.append({"code": "units_needed", "conditions": [item["condition"] for item in few] or [row["group_a"] for row in apart],
-                      "needed": max((item["needed"] for item in few or apart), default=1)})
+        withheld = {row["group_a"] for row in found["withheld"]}
+        few = {group: more for group, more in lacking.items() if group not in withheld} or {
+            row["group_a"]: row["needed"] for row in found["untested"] if row["reason"] == "units_needed"}
+        lines.append({"code": "units_needed", "conditions": list(few), "needed": max(few.values(), default=1)})
+        lacking = {group: more for group, more in lacking.items() if group not in few}
+    if lacking and reason != "one_group":
+        lines.append({"code": "groups_not_tested", "conditions": list(lacking)})
     if reason == "no_variation":
         lines.append({"code": "no_variation"})
     elif flat := [row["group_a"] for row in found["untested"] if row["reason"] == "no_variation"]:
@@ -349,14 +337,12 @@ def _lines(found, p_value, request, units, compared, images, unit_ledger) -> lis
     return lines
 
 
-def _estimates(found, wanted, metric) -> dict[str, Any] | None:
-    """The estimates of a comparison of two groups (comparison-estimates/1.0.0), over the experiments that were compared."""
-    (treatment, first), (control, second) = ((group, found["shown"][group].units) for group in wanted)
-    paired = found["kind"] == "paired"
-    if paired:
-        first, second = (sorted(own, key=lambda unit: unit.block) for own in (first, second))
-    return comparison_estimates([unit.value for unit in second], [unit.value for unit in first], control_label=control, treatment_label=treatment,
-                                design=found["kind"], test=found["test"], metric=metric, pairs=[unit.block for unit in first] if paired else None).model_dump(mode="json")
+def _estimates(found, metric) -> dict[str, Any]:
+    """The estimates of a comparison of two groups (comparison-estimates/1.0.0), over the values that it compares."""
+    (treatment, control), own = next(iter(found["changes"].items()))
+    return comparison_estimates([unit.value for unit in own.second], [unit.value for unit in own.first], control_label=control, treatment_label=treatment,
+                                design="paired" if own.within else "independent", test=found["test"], metric=metric,
+                                pairs=[unit.block for unit in own.first] if own.within else None).model_dump(mode="json")
 
 
 def _saturated(report, request, selected) -> dict[str, int]:
