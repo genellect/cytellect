@@ -79,19 +79,31 @@ export function associationSupported(design: Pick<ResultDesign,"regionSet"|"metr
 export function associationAxes(metric: string, channel: string|null, xChannel: string|null) {
   return ["area_px","mean","median","integrated"].filter(value=>value!==metric||(!value.startsWith("area_")&&xChannel!==channel));
 }
-/** The API refuses brightness when an analysed region holds saturated or storage-limit pixels in that
- * channel (region_comparison_saturated_signal). The groups whose adopted regions do; a comparison
- * analyses only the groups of its pairs, an association every group. */
-export function saturatedGroups(sources: Array<{field: string; result?: {rows: MeasurementRow[]; exclusions?: Array<{region_id: number | null}>}}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null) {
-  const groups = new Set<string>();
-  if (!channel || !metricUsesChannel(metric)) return groups;
+/** How many of a group's adopted regions reach the highest brightness that their image can hold in a channel: what lies above it was cut
+ * off, so they are at least as bright as measured. It is said beside the choice and holds back no analysis. `unknown`: regions of
+ * images whose files do not say where that limit lies. */
+export interface AtLimit {group: string; count: number; of: number; unknown: number}
+export function regionsAtLimit(sources: Array<{field: string; result?: {rows: MeasurementRow[]; exclusions?: Array<{region_id: number | null}>}}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null): AtLimit[] {
+  const groups = new Map<string, AtLimit>();
+  if (!channel || !metricUsesChannel(metric)) return [];
   for (const source of sources) {
-    const group = fields[source.field]?.condition?.trim();
-    const excluded = new Set((source.result?.exclusions ?? []).map(item => item.region_id));
-    if (group && (source.result?.rows ?? []).some(row => row.channel_id === channel && !excluded.has(row.region_id)
-      && ((row.storage_limit_fraction ?? 0) > 0 || (row.acquisition_saturation_fraction ?? 0) > 0))) groups.add(group);
+    const group = fields[source.field]?.condition?.trim(), excluded = new Set((source.result?.exclusions ?? []).map(item => item.region_id));
+    if (!group) continue;
+    const own = groups.get(group) ?? {group, count: 0, of: 0, unknown: 0};
+    for (const row of source.result?.rows ?? []) if (row.channel_id === channel && !excluded.has(row.region_id)) {
+      own.of++;
+      if ((row.storage_limit_fraction ?? 0) > 0 || (row.acquisition_saturation_fraction ?? 0) > 0) own.count++;
+      else if (row.storage_limit_fraction == null && row.acquisition_saturation_fraction == null) own.unknown++;
+    }
+    groups.set(group, own);
   }
-  return groups;
+  return [...groups.values()];
+}
+/** 「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」; empty when no group has any. */
+export function atLimitLine(groups: readonly AtLimit[], region: string): string {
+  if (!groups.some(({count, unknown}) => count > 0 || unknown > 0)) return "";
+  const share = (count: number, of: number) => count * 100 < of ? "1% 未満" : `${Math.round(count * 100 / of)}%`;
+  return `明るさが上限に達した${region}：${groups.map(({group, count, of, unknown}) => `${group} ${count ? `${count} 個（${share(count, of)}）` : unknown ? "不明" : "0 個"}`).join("、")}`;
 }
 /** Figure series are exactly the analysed groups: fields for a distribution, the
  * checked groups for a comparison (as sent in the request), all groups for an association. */
