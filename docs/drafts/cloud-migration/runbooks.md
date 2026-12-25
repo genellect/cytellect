@@ -53,7 +53,7 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 
 ## 1. 検証環境を用意する
 
-**目的** 公開画像だけを使う検証環境を、上限を先に付けて作る（手順 1-2、1-9）。
+**目的** 本番と同じに動く検証環境を、上限を先に付けて作る（手順 1-2、1-9）。違ってよいものは[契約 §1.1](contracts.md#11-検証環境と本番の違い)の表だけ。
 
 **担当** オーナー（契約、上限、鍵）。エージェントは、ファイルの用意と確認。
 
@@ -194,7 +194,7 @@ G. 最初の 1 回だけ、手で置く。
     cd "$(git rev-parse --show-toplevel)"
     CLOUD_API_ACCOUNT=$(account api) CLOUD_JOBS_ACCOUNT=$(account jobs)
     export GITHUB_REPOSITORY="$REPO" CLOUD_ENVIRONMENT="$ENVIRONMENT" CLOUD_APP_ORIGIN="$APP_ORIGIN" CLOUD_API_ACCOUNT CLOUD_JOBS_ACCOUNT \
-      CLOUD_UPLOAD_ALLOWLIST=/app/fixtures/public/uploads.json CLOUD_DISPATCH_MODE=push CLOUD_CPU_CONTAINERS=9 CLOUD_GPU_CONTAINERS=4
+      CLOUD_DISPATCH_MODE=push CLOUD_CPU_CONTAINERS=9 CLOUD_GPU_CONTAINERS=4
     for part in fetch database api; do scripts/cloud_place.sh "$part" "$COMMIT"; done          # オーナーの許可が要る
     for name in front tick; do
       gcloud run services add-iam-policy-binding cytellect-api --region="$REGION" --member="serviceAccount:$(account "$name")" --role=roles/run.invoker > /dev/null
@@ -236,9 +236,14 @@ G. 最初の 1 回だけ、手で置く。
 
 **確かめ方**
 - `python3 scripts/cloud_check.py page --origin "$APP_ORIGIN"` と `python3 scripts/cloud_check.py closed --api "$API_ORIGIN"` が、どちらも `"ok": true`。
-- 登録していない画像を送ると、403 `unregistered_upload`。
+- E2-1 の幅広い画像から 10 点を送り、受け付けるか断るかと、断る理由が、PC 版と同じ（IM-05）。
+- `GET /v1/session` の `retention_hours` が 720（30 日）。
 - 一覧にない相手が API を呼べない：`gcloud run services get-iam-policy cytellect-api --region="$REGION"` に、`cytellect-front` と `cytellect-tick` だけがある。
 - 費用の上限が効くことは、「費用の歯止めを試す」の CO-04 で確かめる。
+
+**研究室の画像を使う時** いつでも使える。いつ、どの画像から使うかは、オーナーが決める。知っておくこと：検証環境の解析は、最後に使ってから 30 日で消え、バックアップは取らない。
+
+エージェントが守ること：置かれた画像、ファイル名、結果、画面の写真を見ない。検証環境の保管先と DB を読める鍵を、開発用 AI の環境に置かない（[チーム開発ルール §6](../../team-development.md#6-研究データの扱い)）。読める鍵が残っていれば、オーナーに知らせ、外し方を示す。
 
 **戻し方** 使うのをやめる時は、`gh variable delete CLOUD_STAGING_ENABLED`、`gcloud scheduler jobs pause cytellect-tick --location="$REGION"`（`cytellect-nightly` も）、続けて `gcloud projects delete "$PROJECT"`。Supabase、保管先、ログインの記録の DB、Modal の環境は、それぞれの画面で消す。保管先は、14 日の保護が切れるまで消せない。
 
@@ -301,7 +306,7 @@ C. Cloudflare、Modal、秘密の値、GitHub。
 6. 「検証環境を用意する」の C（保管先と鍵）、D、E、F を、本番の名前で行う。ログインの記録の DB（11）は作らず、いまの中継サービスのものを使う。鍵は、1 つも検証環境と共用しない。
 7. AI の鍵を分ける。中継サービスの本番と検証用に、別の鍵を作る（オーナーの許可が要る）。検証用の上限は 0 のままにする。
 8. 中継サービスの本番に、W05 の移行と設定を入れる。`docs/proposal-deployment.md` の手順で、先に 0006 と 0007 を当てる。`wrangler.enabled.json` の `main` を `src/worker.ts` にし、`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN`、`HOSTED_API_TOKEN_SHA256`、`LAB_PROPOSAL_USD_MONTH` を足して、コードを置く。続けて `IDENTITY_SIGNING_KEY` を入れ、配布済みの PC 版でログインできることを確かめる。
-9. 「検証環境を用意する」の G の 19、20（入口だけ）、22 を行う。`scripts/cloud_place.sh fetch` には、検証環境で通ったコミットを渡す。変数 `UPLOAD_ALLOWLIST` は、本番でも公開画像の一覧（`/app/fixtures/public/uploads.json`）から始める。`CPU_CONTAINERS` の値は別紙。
+9. 「検証環境を用意する」の G の 19、20（入口だけ）、22 を行う。`scripts/cloud_place.sh fetch` には、検証環境で通ったコミットを渡す。`CPU_CONTAINERS` の値は別紙。
 10. 監視を当てる（K20-2 のファイル）。通知の条件には、将来、費用がかかることがあるので、オーナーの許可が要る。宛先のアプリは、[Google Cloud のアプリ](https://docs.cloud.google.com/monitoring/support/notification-options#mobile-app)を入れて、このプロジェクトを選ぶと一覧に出る。
 
     ```sh
@@ -326,9 +331,9 @@ C. Cloudflare、Modal、秘密の値、GitHub。
 - 検証用の鍵で本番に触れない：検証環境の保管先の鍵で本番の保管先を読む、検証用の DB の役割で本番の DB に入る、検証用のサービスアカウントで本番の API を呼ぶ。3 つとも断られる。
 - K20-2 の 5 つの通知を、わざと起こして届くことを確かめる。
 
-**研究データを置く日（手順 3-4）** 段階 2 の判定と、研究室の了承（3-3）をオーナーが記録した後だけに行う。`gh variable set UPLOAD_ALLOWLIST --env cloud-production --body none` の後、「公開する」で同じコミットを置き直す。検証環境では、いまも公開画像だけを受け付けることを確かめる（登録していない画像が 403 `unregistered_upload`）。戻す時は、変数を公開画像の一覧に戻して置き直す。新しい画像の受け付けが止まり、登録した画像は残る。
+**最初の研究室で使い始める** 使い始める日は、オーナーが決める。エージェントは、それまでにバックアップ（K19-2）と、利用者向けの説明（W25-1）を用意する。間に合わない時は、まだできていないものをオーナーに伝える。ほかの研究室は、段階 2 と 3 の判定の後に招く。
 
-**戻し方** `gh variable delete CLOUD_PRODUCTION_ENABLED`。公開画像だけの間は、作った物を消して作り直せる。研究データを置いた後は、消さない。
+**戻し方** `gh variable delete CLOUD_PRODUCTION_ENABLED`。研究室の画像を置く前なら、作った物を消して作り直せる。置いた後は、消さない。
 
 ## 3. 住所とメールの設定
 
@@ -565,7 +570,7 @@ SQL
 
 ## 8. 費用の歯止めを試す
 
-**目的** 上限と枠が、書いたとおりに止めることを、研究データを置く前に確かめる（CO-04、CO-05、CO-06、CO-09）。
+**目的** 上限と枠が、書いたとおりに止めることを、ほかの研究室を招く前に確かめる（CO-04、CO-05、CO-06、CO-09）。
 
 **担当** オーナー（上限の変更）と、手を動かす 1 人。4 つとも、始める前にオーナーの許可が要る。見積もりは別紙。
 
@@ -720,9 +725,9 @@ D. 外部の会社が止まる
 
 各社の状態のページを見て、時刻と番号を書く。15 分を超えたら、使っている研究室へ知らせる。
 
-E. 置いてはいけないデータが置かれた（患者や提供者の情報など）
+E. データを、バックアップからも消すように求められた
 1. 0〜5 分：その解析をゴミ箱に移す。ファイルの名前と中身を、記録や連絡に写さない。
-2. 5〜30 分：解析の番号、置いた時刻、開いた人を、番号だけで控える。本体、DB、バックアップから消える日（30 日以内）を計算して、研究室の責任者へ知らせる。
+2. 5〜30 分：解析の番号、置いた時刻、開いた人を、番号だけで控える。本体、DB、バックアップから消える日（30 日以内）を計算して、求めた人へ知らせる。
 3. 消える日の翌日に、番号で探して（OS-08 と同じ方法）、残っていないことを確かめ、もう一度知らせる。
 
 **確かめ方** 30 分の終わりに、次の 4 つが書けている：いま止めているもの、被害の範囲（分からない所は「未確認」）、次にすること、次に知らせる時刻。
@@ -749,7 +754,8 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
 ## 段階 <n> の判定
 
 - 対象の版：<コミット 40 文字>　環境：<検証／本番>　期間：<始め>〜<終わり>（日本時間）
-- 使った画像：登録済みの公開画像だけ（段階 3 からは、了承を得た研究データ。名前は書かない）
+- 使った画像：<「見た画像」の点数>、<「まだ見ていない画像」のくじの種と点数>、研究室の画像（使った時だけ。点数だけで、名前は書かない）
+- 種類ごとの結果：<対象と染色、撮り方、ファイル、写りの表。期待した答え、違った答え、不合格の数。外した画像とその理由>
 
 | 基準 | 試験 | 結果 | 証拠（コマンド、実行の番号、記録の場所） | 確かめた所 |
 |---|---|---|---|---|
@@ -817,7 +823,7 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
 **始める前に** 試験用のイメージ `cytellect-cloud-check` が、そのコミットで組み立て済み（成果物 `cloud-<コミット>-check`）。本番の DB で動かす時は、研究室が使わない時間を選ぶ。試験は別の DB の中で動き、順番待ちのロックも DB ごとに別なので、本番の処理は止まらない。計算とつながりの数だけを分け合う。
 
 **手順**
-1. 端末で、試す DB と同じ環境のプロジェクトを選ぶ。本番の DB は、本番用のプロジェクトの台で、研究データを置く前にだけ試す。本番の DB の鍵を、検証用のプロジェクトに置かない。
+1. 端末で、試す DB と同じ環境のプロジェクトを選ぶ。本番の DB は、本番用のプロジェクトの台で、ほかの研究室を招く前にだけ試す。本番の DB の鍵を、検証用のプロジェクトに置かない。
 2. 試験だけの DB を作る。つなぐ先は、「DB と画像を戻す」の A の 3 と同じ書き方で、環境変数に入れる。
 
    ```sh
@@ -857,7 +863,7 @@ E. 置いてはいけないデータが置かれた（患者や提供者の情�
 
 **担当** オーナー。非公開の画像、輪郭、測定値を扱うので、エージェントには渡さない。渡してよいのは、判定と、名前と値を含まない集計だけ（[チーム開発ルール §6](../../team-development.md#6-研究データの扱い)）。
 
-**始める前に** 「本番環境を用意する」の「研究データを置く日」を済ませた。最初の画像を置く前に、W25-1 の説明が公開されている。PC 版は、いまの版のまま残す。
+**始める前に** 「本番環境を用意する」の「最初の研究室で使い始める」を済ませた。オーナーのほかの人が使い始める前に、W25-1 の説明が公開されている。PC 版は、いまの版のまま残す。
 
 **手順**
 1. 1 つの実験を、同じ画像、同じ条件（染色の役割、しきい値、群、実験回）で、PC 版と Web アプリの両方で解析する。条件は、片方から写さず、画面でそれぞれ入れる。
