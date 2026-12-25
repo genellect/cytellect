@@ -3,6 +3,7 @@ is, a name means one file, an axis keeps its meaning, a value stays what it is, 
 planes hold numbers drawn at random or steps: they check the reading, not a biological image."""
 import io
 import json
+import os
 import random
 import re
 import shutil
@@ -10,6 +11,7 @@ import struct
 import time
 import tracemalloc
 import zlib
+from contextlib import suppress
 from pathlib import Path
 
 import imagecodecs
@@ -132,26 +134,27 @@ def test_an_end_that_no_pixel_needs(tmp_path, kind, enough, few):
         assert refused(tmp_path / f"b.{ending}") == "cut_off", length
 
 
-def stack_file(path, planes, form, pack=None, rows=None):
+def stack_file(path, planes, form, order="<", big=False, **more):
     """A stack of six heights in two colours, as three programs write it. Gives of each plane where its pixels end, and where all that leads to them does."""
     record = IMAGEJ.format(12, 2, 6).encode()
-    more = {"photometric": "minisblack", "metadata": None, "compression": pack, "rowsperstrip": rows}
+    more = {"photometric": "minisblack", "metadata": None, **more}
     if form == "in one piece":  # ImageJ: a page, all pixels, and then the other pages
-        tifffile.imwrite(path, planes.reshape(6, 2, *planes.shape[1:]), imagej=True, metadata={"axes": "ZCYX", "spacing": .5, "unit": "um"})
+        tifffile.imwrite(path, planes.reshape(6, 2, *planes.shape[1:]), imagej=True, byteorder=order, metadata={"axes": "ZCYX", "spacing": .5, "unit": "um"})
     elif form == "OME":
         xml = pixels({"C": 2, "Z": 6, "X": planes.shape[2], "Y": planes.shape[1]}, more='PhysicalSizeZ="0.5"').replace('SamplesPerPixel="1"/>', 'SamplesPerPixel="1"/><Channel ID="Channel:0:1" SamplesPerPixel="1"/>')
         text = f'<?xml version="1.0"?><OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06">{xml}</OME>'.encode()
-        with tifffile.TiffWriter(path) as out:
+        with tifffile.TiffWriter(path, byteorder=order, bigtiff=big) as out:
             for index, plane in enumerate(planes):
                 out.write(plane, contiguous=False, description=text if index == 0 else None, **more)
     else:
-        with tifffile.TiffWriter(path) as out:
+        with tifffile.TiffWriter(path, byteorder=order, bigtiff=big) as out:
             for index, plane in enumerate(planes):
                 out.write(plane, contiguous=False, description=record if index == 0 else None, **more)
     ends, reached = [], 0
     with tifffile.TiffFile(path) as tif:
         for one in tif.pages:
-            lists = max([one.offset + 2 + 12 * len(one.tags), *(tag.valueoffset + tag.valuebytecount for tag in one.tags if tag.code in (258, 273, 339, 347))])
+            head = (8, 20) if big and form != "in one piece" else (2, 12)
+            lists = max([one.offset + head[0] + head[1] * len(one.tags), *(tag.valueoffset + tag.valuebytecount for tag in one.tags if tag.code in (258, 273, 324, 339, 347))])
             reached = max(reached, lists)
             ends.append(max(reached, *(place + length for place, length in zip(one.dataoffsets, one.databytecounts, strict=True))))
         if len(ends) < len(planes):  # one page stands for all
@@ -167,13 +170,17 @@ def test_a_file_that_ends_anywhere_gives_every_plane_that_is_whole(tmp_path):
     for turn in range(120):
         form, pack = draw.choice(["in one piece", "a page for each", "OME"]), draw.choice([None, "zlib", "lzw", "packbits", "zstd"])
         planes = np.stack([smooth(20, 30) + 1000 * index if draw.random() < .5 else numbers(20, 30, top=5000) for index in range(12)]).astype(np.uint16)
-        ends = stack_file(tmp_path / "whole.tif", planes, form, pack, draw.choice([None, 7, 20]))
+        lie = draw.choice([{}, {"rowsperstrip": 7}, {"rowsperstrip": 20}, {"tile": (16, 16)}])
+        ends = stack_file(tmp_path / "whole.tif", planes, form, draw.choice("<>"), draw.random() < .3, compression=pack, predictor=draw.random() < .3 if pack else None, **lie)
         whole = (tmp_path / "whole.tif").read_bytes()
         length = draw.choice([draw.randrange(200, len(whole)), len(whole) - draw.randrange(1, 60), draw.choice(ends) + draw.choice([-1, 0, 1, 5])])
         (tmp_path / "cut.tif").write_bytes(whole[:length])
         there = [end <= length for end in ends]
-        if not there[0]:
-            assert refused(tmp_path / "cut.tif") == "cut_off", (turn, form, pack, length)
+        try:
+            with open_images(tmp_path / "cut.tif"):
+                pass
+        except NoPicture as said:
+            assert said.why == "cut_off" and not there[0], (turn, form, pack, length)
             continue
         with open_images(tmp_path / "cut.tif") as file:
             picture, came = file.pictures[0], []
@@ -413,11 +420,22 @@ def test_a_file_whose_mark_is_another_one_is_another_file(tmp_path):
     written(tmp_path, names, names, marks, [100, 200])
     tifffile.imwrite(tmp_path / "b.ome.tif", np.full((12, 14), 999, np.uint16), metadata=None, description=record(names, ["urn:uuid:C", "urn:uuid:D"], "urn:uuid:D"))
     assert came_out(tmp_path / "a.ome.tif", tmp_path)[:2] == ({(0, 0): 100, (1, 0): None}, ("b.ome.tif",))
-    # A copy under another name is the right one.
+    # The right one lies in another folder.
     written(tmp_path / "copy", names, names, marks, [100, 200])
-    (tmp_path / "copy/b.ome.tif").rename(tmp_path / "b of the other day.ome.tif")
+    assert came_out(tmp_path / "a.ome.tif", tmp_path)[:2] == ({(0, 0): 100, (1, 0): 200}, ())
+    # The record of a renamed copy means the first one as long as that is there, and then the copy itself: it has the mark.
+    (tmp_path / "copy/a.ome.tif").unlink()
+    for name in ("a.ome.tif", "a - Copy.ome.tif"):
+        if name != "a.ome.tif":
+            shutil.copyfile(tmp_path / "a.ome.tif", tmp_path / name)
+        with open_images(tmp_path / name) as file:
+            others = {Path(one).relative_to(tmp_path).as_posix() for one in file.files}
+            assert others == {"copy/b.ome.tif", *({"a.ome.tif"} if name != "a.ome.tif" else ())} and not file.absent
+    (tmp_path / "a.ome.tif").rename(tmp_path / "kept")
+    assert came_out(tmp_path / "a - Copy.ome.tif", tmp_path)[:2] == ({(0, 0): 100, (1, 0): 200}, ())
+    (tmp_path / "kept").rename(tmp_path / "a.ome.tif")
+    (tmp_path / "a - Copy.ome.tif").unlink()
     shutil.rmtree(tmp_path / "copy")
-    assert came_out(tmp_path / "a.ome.tif", tmp_path)[:2] == ({(0, 0): 100, (1, 0): None}, ("b.ome.tif",))
     # The file that is opened has the name of another one of its set.
     tifffile.imwrite(tmp_path / "b.ome.tif", np.full((12, 14), 100, np.uint16), metadata=None, description=record(names, marks, "urn:uuid:A"))
     (tmp_path / "a.ome.tif").unlink()
@@ -643,6 +661,133 @@ def test_a_record_without_moments_keeps_its_interval(tmp_path):
     planes = "".join(f'<Plane TheC="0" TheZ="0" TheT="{index}" DeltaT="0" DeltaTUnit="s"/>' for index in range(5))
     with open_images(described(tmp_path / "a.ome.tif", pixels({"T": 5}, planes, 'TimeIncrement="10" TimeIncrementUnit="s"'), numbers(5, 10, 12))) as file:
         assert (file.pictures[0].time_step_s, file.pictures[0].moments_s) == (10, ())
+
+
+def still_held(folder):
+    """The files below a folder that this process or the general reader has open, or mapped into its memory. Only Linux tells."""
+    found, where = set(), str(folder.resolve())
+    for number in (os.getpid(), *([reading._general._process.pid] if reading._general else [])):
+        process = Path(f"/proc/{number}")
+        if process.is_dir():
+            found |= {line.split(maxsplit=5)[5] for line in (process / "maps").read_text().splitlines() if where in line}
+            for one in (process / "fd").iterdir():
+                with suppress(OSError):  # that of the listing itself is gone
+                    found.add(os.readlink(one))
+    return sorted(name for name in found if where in name)
+
+
+def is_free_when_closed(folder, path):
+    """Windows lets nobody write, move or delete a file that somebody has mapped, and a plane that is a part of its file changes
+    with it. ``folder``: holds nothing but the file and those that belong to it."""
+    planes = []
+    with open_images(path, within=folder) as file:
+        for picture in file.pictures:
+            for c, z, t in np.ndindex(*(picture.sizes[axis] for axis in "CZT")):
+                with suppress(MissingPlane):
+                    planes.append(file.plane(picture, c=c, z=z, t=t))
+    right = [plane.copy() for plane in planes]
+    assert planes
+    assert still_held(folder) == []
+    assert not any(plane.flags.writeable for plane in planes)
+    said, content = [], path.read_bytes()  # what is said about a file that breaks off keeps all that was open then
+    for share in (.7, .3, .02):
+        (part := folder / f"part{path.suffix}").write_bytes(content[:int(len(content) * share)])
+        try:
+            with open_images(part, within=folder) as file:
+                planes.append(file.plane(file.pictures[0]))
+                right.append(planes[-1].copy())
+        except (NoPicture, MissingPlane) as problem:
+            said.append(problem)
+        assert still_held(folder) == [], share
+    for one in [one for one in folder.rglob("*") if one.is_file()]:
+        one.write_bytes(b"\xa5" * one.stat().st_size)
+    assert all(np.array_equal(plane, was) for plane, was in zip(planes, right, strict=True))
+    shutil.rmtree(folder)
+    assert not folder.exists()
+
+
+def of_every_kind(folder, kind):
+    """A file that is read in a way of its own, by the readers of this package."""
+    values, path = numbers(4, 60, 50), folder / "a.tif"
+    if kind == "a page for each plane":
+        with tifffile.TiffWriter(path, byteorder=">", bigtiff=True) as out:
+            for plane in values:
+                out.write(plane, contiguous=False, metadata=None, photometric="minisblack")
+    elif kind == "all planes in one piece":
+        tifffile.imwrite(path, values, imagej=True, metadata={"axes": "ZYX", "spacing": .5, "unit": "um"})
+    elif kind == "red, green and blue":
+        tifffile.imwrite(path, numbers(60, 50, 3, kind=np.uint8, top=256), metadata=None, photometric="rgb")
+    elif kind == "packed tiles":
+        tifffile.imwrite(path, values[0], metadata=None, tile=(16, 16), compression="zlib")
+    elif kind == "a page that breaks off":
+        with tifffile.TiffWriter(path) as out:
+            for plane in values:
+                out.write(plane, contiguous=False, metadata=None, photometric="minisblack")
+        path.write_bytes(path.read_bytes()[:-4000])
+    elif kind == "a set":
+        names = ["DAPI/z.ome.tif", "GFP/z.ome.tif"]
+        written(folder, names, names, ["urn:uuid:0", "urn:uuid:1"], [100, 200])
+        path = folder / names[0]
+    elif kind == "Micro-Manager":
+        for position in (0, 1):
+            path = folder / f"run_MMStack_Pos{position}.ome.tif"
+            micromanager(path, values.reshape(2, 2, 1, 60, 50), position, 2)
+    elif kind == "Olympus, in a folder":
+        path = fluoview(folder / "stack.oif", "XYZC", {f"s_C00{c + 1}Z00{z + 1}.tif": numbers(24, 30) for c in range(2) for z in range(2)})
+    elif kind in ("BMP", "GIF", "WebP", "TGA"):
+        Image.fromarray(numbers(60, 50, kind=np.uint8, top=256)).save(path := folder / f"a.{kind.lower()}")
+    elif kind == "JPEG 2000":
+        (path := folder / "a.jp2").write_bytes(bytes(imagecodecs.jpeg2k_encode(values[0], level=0, reversible=True)))
+    elif kind == "PGM":
+        (path := folder / "a.pgm").write_bytes(b"P5\n50 60\n4000\n" + values[0].astype(">u2").tobytes())
+    elif kind in ("PNG", "PNG of 16 bits", "JPEG"):
+        (path := folder / f"a.{kind[:4].strip().lower()}").write_bytes(saved(kind, numbers(60, 50, kind=np.uint8, top=256)))
+    else:
+        shutil.copyfile(FORMATS / kind, path := folder / kind)
+    return path
+
+
+@pytest.mark.parametrize("kind", [
+    "a page for each plane", "all planes in one piece", "red, green and blue", "packed tiles", "a page that breaks off", "a set", "Micro-Manager", "Olympus, in a folder",
+    "septin.lsm", "spleen.oib", "chchd10.czi", "line-scan.czi", "retina.lif", "PNG", "PNG of 16 bits", "JPEG", "JPEG 2000", "PGM", "BMP", "GIF", "WebP", "TGA"])
+def test_a_file_is_free_when_it_is_closed(tmp_path, kind):
+    """It can be moved, written anew and deleted while its planes are in use, and they stay what they were."""
+    (tmp_path / "files").mkdir()
+    is_free_when_closed(tmp_path / "files", of_every_kind(tmp_path / "files", kind))
+
+
+@needs_fiji
+def test_a_file_of_the_general_reader_is_free_when_it_is_closed(general, tmp_path):  # noqa: F811
+    """Its process goes on, and holds neither the file nor what it had written for this one."""
+    (tmp_path / "files").mkdir()
+    shutil.copyfile(FORMATS / "hippocampus.nd2", tmp_path / "files/a.nd2")
+    is_free_when_closed(tmp_path / "files", tmp_path / "files/a.nd2")
+
+
+@pytest.mark.parametrize("order", ["<", ">"])
+@pytest.mark.parametrize("form", ["a page for each plane", "all planes in one piece", "red, green and blue", "packed"])
+def test_a_large_plane_lies_in_memory_once(tmp_path, monkeypatch, form, order):
+    """Also when the file has its bytes the other way round, and when the next one is read. Before that it is only begun."""
+    shape = (2, 3000, 2000, *([3] if form == "red, green and blue" else []))
+    planes = np.broadcast_to(smooth(3000, 2000).reshape(3000, 2000, *[1] * (len(shape) - 3)), shape)
+    if form == "all planes in one piece":
+        tifffile.imwrite(tmp_path / "a.tif", planes, imagej=True, byteorder=order, metadata={"axes": "ZYX", "spacing": .5, "unit": "um"})
+    else:
+        with tifffile.TiffWriter(tmp_path / "a.tif", byteorder=order) as out:
+            for plane in planes:
+                out.write(plane, contiguous=False, metadata=None, photometric="rgb" if len(shape) > 3 else "minisblack", compression="zlib" if form == "packed" else None)
+    monkeypatch.setattr(reading.ImageFile, "LARGE", 5_000_000)  # bytes; each of these planes has more
+    size = planes[0].nbytes
+    tracemalloc.start()
+    try:
+        with open_images(tmp_path / "a.tif") as file:
+            picture = file.pictures[0]
+            assert tracemalloc.get_traced_memory()[1] < 5_500_000 < size
+            for index in (0, 1, 0):
+                assert int(file.plane(picture, **{"z" if picture.sizes["Z"] > 1 else "c": index})[-1, -1]) == planes[index].flat[-1]
+            assert size < tracemalloc.get_traced_memory()[1] < 1.3 * size
+    finally:
+        tracemalloc.stop()
 
 
 @needs_fiji
