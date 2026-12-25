@@ -26,10 +26,11 @@ import corresponding_source as cs  # noqa: E402
 OWN = "https://github.com/genellect/cytellect/tree/{commit}"
 # The source of a package that publishes no archive of it.
 ELSEWHERE = {
-    # psycopg_c in the repository. The archive psycopg-c at PyPI has the C code that was generated of it.
+    # Its archive at PyPI, psycopg-c, has only the C code that is generated from this.
     "psycopg-binary": "https://github.com/psycopg/psycopg/tree/{version}",
 }
 DEBIAN_NOTICES = Path("/usr/share/doc")
+IMAGES = Path("fixtures/public/allowlist.json")  # In the folder that the build runs in, where the image has them.
 HEAD = """The software in this image
 
 Cytellect's own code is licensed under AGPL-3.0 (LICENSE). Its source is {own}
@@ -115,7 +116,9 @@ def main() -> int:
         HEAD.format(own=OWN.format(commit=commit), packages=Path(sys.prefix) / "lib", debian=DEBIAN_NOTICES),
         "Python", "", f"- CPython {version}", "  License: PSF-2.0; the text and those of what it has inside are in "
         f"{Path(os.__file__).parent / 'LICENSE.txt'}", f"  Source: https://www.python.org/ftp/python/{version}/", "",
-        "Python packages", "", *python, "", "Debian packages", "", *debian, ""]), encoding="utf-8")
+        "Python packages", "", *python, "", "Debian packages", "", *debian, "",
+        *(["Images of the tests", "", f"The source and the license of each are in {IMAGES}.", ""] if IMAGES.exists() else [])]),
+        encoding="utf-8")
     return 0
 
 

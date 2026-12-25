@@ -208,6 +208,11 @@ def test_the_image_beside_it_runs_the_tests_of_its_database_and_the_measurement(
     ran = docker(*run, CHECK_IMAGE, "pytest", "-q", "tests/test_concurrent_actions.py", "--collect-only")
     assert re.search(r"^tests/test_concurrent_actions\.py::test_\w+", ran, re.MULTILINE)
     assert "network" in docker(*run, CHECK_IMAGE, "python", "scripts/cloud_measure.py", "--help")
-    found = inside("import importlib.metadata, json; print(json.dumps([p.metadata['Name'].lower() for p in importlib.metadata.distributions()]))",
-                   CHECK_IMAGE)
-    assert {"pytest", "httpx"} <= set(found) and not {"mypy", "ruff", "pip-audit", "uv"} & set(found)
+    names, notices, images = inside("""
+import importlib.metadata, json
+print(json.dumps([[package.metadata["Name"] for package in importlib.metadata.distributions()],
+                  open("/app/THIRD_PARTY_NOTICES.txt").read(), json.load(open("/app/fixtures/public/allowlist.json"))]))
+""", CHECK_IMAGE)
+    assert {"pytest", "httpx"} <= set(names) and not {"mypy", "ruff", "pip-audit", "uv"} & set(names)
+    assert all(f"\n- {name} " in notices for name in names) and "fixtures/public/allowlist.json" in notices
+    assert images["fixtures/public/bbbc013/A01-dapi.tif"]["license"] == "CC-BY-3.0"
