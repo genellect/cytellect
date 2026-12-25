@@ -13,7 +13,7 @@
  * has the same partners.
  */
 import {ACQUISITION, CARRIER, CHANNEL_MARKER, COUNTED, OTHER_MARKER, UNIT, isControl, isPlainLight, isProcessing, isWavelength, stainIn, stainOf, wordKind} from "./channel-words";
-import {layouts, partTokens, parts, span, splitPath, tokens, type Cut, type Layout, type Part, type Range, type Token} from "./name-parts";
+import {GAP, layouts, partTokens, parts, signed, span, splitPath, tokens, type Cut, type Layout, type Part, type Range, type Token} from "./name-parts";
 
 /** The colour of one file and the field it belongs to. */
 export interface Placement {
@@ -27,29 +27,36 @@ export interface Placement {
   token: string;
   /** The stain, only where that part names one. */
   stain: string | null;
+  /** False where the name may be that of another place as well: a letter and a number (WT_c1), a protein, a structure or a plain
+   * colour with no dye among the others of its place (GFP_1, RFP_1), a word that nobody knows (KRAS beside DAPI), a channel that
+   * may be one of a slide (Channel 1/3), a number that goes with the colour (1_DAPI, 2_GFP), and an identifier that no other
+   * file has. */
+  sure: boolean;
   /** A picture that lays the colours of the field over each other. */
   overlay?: true;
+  /** A picture whose name calls it merged: it shows more than the colour that the name may say. */
+  merged?: true;
 }
-type Colour = Pick<Placement, "colour" | "token" | "stain">;
+type Colour = Pick<Placement, "colour" | "token" | "stain" | "sure">;
 
-/** A name with the signs of its numbers (`_-1`) set apart from the hyphens between its words. */
-const signed = (stem: string) => stem.replace(/(^|[_ .])-(?=\p{Nd})/gu, "$1\u2212");
 const INDEX = /^(?:c|ch|chan|channel|chs|w|wv|wave|wavelength|lambda|\u03bb)[ _-]?\d+$/i;
 /** The colour that a text of a name says. */
-export function colourOf(text: string): Colour {
+export function colourOf(text: string, sure = true): Colour {
   const plain = text.normalize("NFKC").trim().toLowerCase(), compact = plain.replace(/[\s_.-]+/g, "");
   const known = INDEX.test(plain) || /^[a-z0-9]+$/.test(compact) && (stainOf(compact) || wordKind(plain));
-  return {colour: text.trim().slice(0, 120).replace(/[\ud800-\udbff]$/, ""), token: known ? compact : plain, stain: stainIn(text)?.stain ?? null};
+  return {colour: text.trim().slice(0, 120).replace(/[\ud800-\udbff]$/, ""), token: known ? compact : plain, stain: stainIn(text)?.stain ?? null, sure};
 }
-const UNNAMED: Colour = {colour: null, token: "", stain: null};
+const UNNAMED: Colour = {colour: null, token: "", stain: null, sure: true};
 
 /** How surely a number counts channels.
  *  - 4: plainly the channel, also beside another part that could be the colour: `ch00`, `w1` before an identifier or behind
  *    a well and a site, the count of a row as only software writes it (`T0001_Z0001_C01`, `c1xy01t01`).
- *  - 2: a lone letter in a form that software writes: on to the count of a plane or a time (`z1c1`), or `C1-exp1`.
- *  - 1: any other lone letter (`A01_c1`). Of both the other names of the set have to make it plain.
+ *  - 3: a lone letter that only software writes so: on to the count of a plane or a time (`z1c1`), behind one with zeros
+ *    (`t0001_c0001`), or with the name of its wave written on to it (`w1LaminB`).
+ *  - 2: a lone letter as software writes it, and people as well: `C1-exp1`, `s1_w1`.
+ *  - 1: any other lone letter (`A01_c1`). Of these three the other names of the set have to make it plain.
  *  - 0: it counts something else. */
-type Sure = 0 | 1 | 2 | 4;
+type Sure = 0 | 1 | 2 | 3 | 4;
 /** The counts that software writes on to that of a channel without a gap. */
 const WRITTEN_ON = /^(?:t|z|zs|s|f|xy)$/i;
 /** What may stand behind the count of a channel at the end of a name: how the image was made, never which image it is. */
@@ -85,24 +92,29 @@ function channelIndex(name: readonly Token[], at: number): Sure {
     const site = counts(before, /^s$/i), well = site && counts(name[before - 2]?.kind === "between" ? before - 3 : before - 2, /^[a-p]$/i);
     if (name[after]?.kind === "id" || well) return 4;
     // The name of the wavelength may be written on to its number (w1LaminB, w1DAPI).
-    if (after === at + 1 && (name[after]?.text.length ?? 0) > 1) return 2;
+    if (after === at + 1 && (name[after]?.text.length ?? 0) > 1) return 3;
     // Behind anything but a well or a site it is a week (mouseA_w1).
     return endsName(name, at) ? site ? 2 : Number(counts(before, /^[a-p]$/i)) as Sure : 0;
   }
   // r02c03 is a well (row and column); of two such marks with something between them, the last counts channels.
   if (before === at - 2 && counts(before, /^r$/i)) return 0;
   for (let next = after + 2; next < name.length; next++) if (counts(next, /^c$/i)) return 0;
-  const axes = name.flatMap((_, index) => index !== at && counts(index, ACQUISITION) ? [index] : []), apart = (index: number) => name[index]?.kind === "between" ? 3 : 2;
+  const axes = name.flatMap((_, index) => index !== at && counts(index, ACQUISITION) ? [index] : []);
+  // C01, set apart, with the counts of its fields, planes or times behind it, is a well (C01_f02_z0, T001_C01_Z002).
+  if (word.text === "C" && /^(?:0[1-9]|1\d|2[0-4])$/.test(number.text) && axes.some(index => index > at + 2) && !axes.includes(at + 2) && name[at - 2]?.kind !== "number") return 0;
+  const apart = (index: number) => name[index]?.kind === "between" ? 3 : 2;
   // Written on to another count (c1xy01t01), or in a row of them behind one with zeros (Z00_C1_T0), which S6 and p62 have not.
   const last = at - apart(at - 2), chained = axes.includes(at - 2) || axes.includes(at + 2) || axes.includes(last) && /^0\d/.test(name[last].text) && (axes.includes(at + apart(at + 1)) || axes.includes(last - apart(last - 2)));
-  if (axes.length > 1 && (/^0/.test(number.text) || chained && axes.some(index => /^0\d/.test(name[index].text)))) return 4;
+  // Set apart from the others, it is plainly the channel only at their end, and in a name that says no dye (T0001_Z0001_C01).
+  const plainly = axes.includes(at - 2) || axes.includes(at + 2) || !name.some(({says}) => says === "dye" || says === "light") && name.slice(at + 1).every(({kind, text}) => kind !== "known" && (kind !== "word" || ACQUISITION.test(text) || MADE.test(text)));
+  if (axes.length > 1 && (/^0/.test(number.text) || chained && axes.some(index => /^0\d/.test(name[index].text)))) return plainly ? 4 : 3;
   // ZEN writes the place of a tile behind the channel (b0c1x0-1024y0-1024).
   const written = (index: number) => counts(index, WRITTEN_ON) || counts(index, /^x$/i) && name.some((_, other) => counts(other, /^y$/i));
-  if ((before === at - 2 && written(before) || after === at + 1 && written(after + 1)) && name.slice(at + 1).every(({kind, text}) => kind === "number" || kind === "between" || kind === "id" || kind === "word" && (ACQUISITION.test(text) || MADE.test(text)))) return 2;
+  if ((before === at - 2 && written(before) || after === at + 1 && written(after + 1)) && name.slice(at + 1).every(({kind, text}) => kind === "number" || kind === "between" || kind === "id" || kind === "word" && (ACQUISITION.test(text) || MADE.test(text)))) return 3;
   // Fiji names the channels it splits C1-, C2-… in front of the name of the image, which starts with a word (also 2DG).
   const [title, more] = [name[at + 2], name[at + 3]];
   if ((word.text === "C" || at === 1) && name[at + 1]?.text === "-" && (title?.kind === "word" || title?.kind === "known" || title?.kind === "number" && more?.kind === "word" && !UNIT.test(more.text))) return 2;
-  return endsName(name, at) ? counts(before, ACQUISITION) ? 2 : 1 : 0;
+  return !endsName(name, at) ? 0 : !counts(before, ACQUISITION) ? 1 : /^0/.test(number.text) && /^0\d/.test(name[before].text) && counts(before, /^(?:t|z|xy)$/i) ? 3 : 2;
 }
 
 /** Whether a name is nothing but a letter and a number (C1, w2_max): the image of a well or a control, not of a channel. */
@@ -126,7 +138,8 @@ interface Value {text: string; look: Look;
   alone: boolean;
   /** A lone letter with a number that does not count channels in this name (C1 in C1-2). */
   letter: boolean;
-  /** WT or KO stands behind it: what was changed in the sample (NCL_KO_1), unless other names have a dye there. */
+  /** WT, KO or a sign stands behind it: what was changed in the sample (NCL_KO_1), or which cells are meant (GFP_neg_1), unless
+   * other names have a dye there. */
   changed: boolean}
 const NONE: Value = {text: "", look: "none", sure: 0, loose: false, alone: false, letter: false, changed: false};
 
@@ -136,12 +149,22 @@ function usualGap(name: readonly Token[]): string | undefined {
   const gaps = name.filter(({kind}) => kind === "between").map(({text}) => gapOf(text)), often = (gap: string) => gaps.filter(own => own === gap).length;
   return [...new Set(gaps)].sort((a, b) => often(b) - often(a) || GAPS.indexOf(a) - GAPS.indexOf(b))[0];
 }
+/** The words that say what a sign does: which cells have the protein. */
+const SIGN = /^(?:pos|neg|positive|negative|\u967d\u6027|\u9670\u6027)$/i;
+/** Whether a sign is written on to a word, or on to the number behind it (RFP+, CD4-, GFP(+), +GFP, GFPpos, Ki67neg): it names the cells that have the
+ * protein or have it not, a group of cells and never the colour of an image. A plus between two words joins them
+ * (DAPI+GFP), and `pos1` is a position. Two hyphens are a separator only in a name that has them again (WT--GFP--1). */
+function hasSign(name: readonly Token[], from: number, to: number): boolean {
+  const [before, after, more] = [name[from - 1], name[to + 1], name[to + 2]];
+  if (after?.kind === "between" ? /^\(?[+\u2212\u00b1\u207a\u207b]/.test(after.text) && !(after.text === "+" && more && more.kind !== "number") || after.text === "--" && name.filter(({text}) => text === "--").length < 2 : !!after && SIGN.test(after.text) && !(/^pos$/i.test(after.text) && more?.kind === "number")) return true;
+  return before?.kind === "between" && (before.text.endsWith("\u2212") || /(?:^|[_ .(])\+$/.test(before.text) && (from === 1 || before.text.length > 1));
+}
 /** The word behind a stain when it says that the stain is the sample's: stained with nothing else (DAPI only), or a sample
- * without the protein (NCL-KO_1, UBF KD). In `pos1` it is a position. Set apart like all parts of the name (NCL_KO_1), it says so
- * of a protein alone. */
+ * without the protein (NCL-KO_1, UBF KD). In `pos1` it is a position. Set apart like all parts of the name (NCL_KO_1, GFP_neg_1),
+ * it says so of a protein alone. */
 function saidOf(name: readonly Token[], at: number): string | null {
   const gap = name[at + 1]?.kind === "between" ? name[at + 1].text : "", behind = gap ? at + 2 : at + 1, next = name[behind];
-  return next?.kind === "word" && !(OTHER_MARKER.test(next.text) && name[behind + 1]?.kind === "number") && (/^(?:only|alone)$/i.test(next.text) || isControl(next.text) && (name[at].says === "structure" || gapOf(gap) !== usualGap(name))) ? next.text.toLowerCase() : null;
+  return next?.kind === "word" && !(OTHER_MARKER.test(next.text) && name[behind + 1]?.kind === "number") && (/^(?:only|alone)$/i.test(next.text) || (isControl(next.text) || SIGN.test(next.text)) && (name[at].says === "structure" || name[at].says === "protein" && SIGN.test(next.text) || gapOf(gap) !== usualGap(name))) ? next.text.toLowerCase() : null;
 }
 /** Whether the tokens from `from` to `to` stand by themselves. Written on to another word (siGFP, but not 63xGFP), bound to it in
  * another way than the parts of the name are set apart (H2B-GFP_1, NCL KD_1), or in front of what carries the colour (red
@@ -157,19 +180,21 @@ function standsAlone(name: readonly Token[], from: number, to: number): boolean 
  * in full (405nm, ex405) is `sure`; a bare number may be that of an animal as well. */
 const amount = (number: string, unit: string): Look => unit === "nm" && /^[3-8]\d\d$/.test(number) ? "line" : /^(?:ms|msec)$/i.test(unit) ? "setting" : "place";
 /** Reads one stretch: its text, its tokens and the marker before its number, in the name they belong to. */
-function valueOf(text: string, own: readonly Token[], marker: Token | null, name: readonly Token[]): Value {
+function valueOf(whole: string, text: string, own: readonly Token[], marker: Token | null, name: readonly Token[]): Value {
   const pieces = own.filter(token => token.kind !== "between" && token.kind !== "id");
   if (!pieces.length) return NONE;
   const at = (token: Token) => name.findIndex(other => other.end >= token.end), last = pieces.at(-1)!, first = marker ?? pieces[0], after = name[at(last) + 1];
+  // With the marker that is written on to it, as the name has both.
+  const written = marker ? whole.slice(marker.start, marker.end) + text : text;
   let changed = false;
   const value = (look: Look, loose = false): Value => ({text, look, sure: 0, loose, alone: pieces.some(({says}) => says) && standsAlone(name, at(pieces[0]), at(last)), letter: false, changed});
   if (last.kind === "number" && pieces.length + (marker ? 1 : 0) < 3) {
     // The word that counts may stand apart from its number (Channel 1).
     const end = at(last), apart = first === last && name[end - 1]?.kind === "between" && name[end - 2]?.kind === "word" && CHANNEL_MARKER.test(name[end - 2].text), sure = first === last && !apart ? 0 : channelIndex(name, end);
-    if (sure) return {...value("index"), text: apart ? name.slice(end - 2, end + 1).map(token => token.text).join("") : marker ? marker.text + text : text, sure};
+    if (sure) return {...value("index"), text: apart ? whole.slice(name[end - 2].start, last.end) : written, sure};
     if (first.kind === "word" && first !== last && (OTHER_MARKER.test(first.text) || COUNTED.test(first.text) || first.text.length === 1)) return {...value("place"), letter: namesSample(name, at(last))};
-    // Filters are given by their excitation and emission (ex488em525).
-    if (first !== last && /^(?:ex|exc|em|emi|bp|lp)$/i.test(first.text)) return {...value(isWavelength(last.text) ? "line" : "setting"), sure: 2, text: marker ? marker.text + text : text};
+    // Filters are given by their excitation and emission (ex488em525). A small number counts experiments or embryos (Ex1, Em2).
+    if (first !== last && /^(?:ex|exc|em|emi|bp|lp)$/i.test(first.text)) return {...value(isWavelength(last.text) ? "line" : Number(last.text) < 300 ? "place" : "setting"), sure: 2, text: written};
     if (after && after.kind !== "between" && after.kind !== "number") return {...value(amount(last.text, after.text)), sure: 2};
   }
   if (pieces.length === 2 && pieces[0].kind === "number" && UNIT.test(last.text)) return {...value(amount(pieces[0].text, last.text)), sure: 2};
@@ -177,10 +202,16 @@ function valueOf(text: string, own: readonly Token[], marker: Token | null, name
   const words = pieces.filter(token => token.kind === "word"), numbers = pieces.filter(token => token.kind === "number");
   const around = [name[at(pieces[0]) - 1], after].filter(token => token?.kind === "between").map(token => token.text);
   const loose = own.some((token, index) => token.kind === "between" && index > 0 && index < own.length - 1 && !(own[index - 1].says && own[index + 1].says) && (!around.length || around.includes(token.text)));
+  // An amount in it (PI_100nM_A4GFP, GFP 24h) is what was done to the sample. A sign says which of its cells are meant.
+  if (own.some((token, index) => token.kind === "number" && own[index - 1]?.kind !== "word" && own[index + 1]?.kind === "word" && UNIT.test(own[index + 1].text) && amount(token.text, own[index + 1].text) === "place")) return value("place");
+  if (pieces.some(token => token.kind !== "number") && hasSign(name, at(pieces[0]), at(last))) {changed = true;return value("other");}
   const kind = (["dye", "protein", "light"] as const).find(says => pieces.some(token => token.says === says));
   const said = pieces.some(token => token.says && token.says !== "composite") ? saidOf(name, at(last)) : null;
-  changed = !!said && !kind && last.says === "structure" && after?.kind === "between" && gapOf(after.text) === usualGap(name) && !/^(?:only|alone)$/.test(said);
+  changed = !!said && (!kind && last.says === "structure" || kind === "protein" && SIGN.test(said)) && after?.kind === "between" && gapOf(after.text) === usualGap(name) && !/^(?:only|alone)$/.test(said);
   if (words.some(token => isControl(token.text)) || said && !changed) return value("control");
+  // A stain with the count of its images (DAPI 2) tells fields apart, as long as the number is none of its name (SYTO 13,
+  // BODIPY 493).
+  if (kind && last.kind === "number" && pieces.at(-2)?.says && last.start > pieces.at(-2)!.end && Number(last.text) < 300 && !wordKind(text)) return value("place");
   if (kind) return value(kind, loose && words.length > 0);
   if (numbers.length === 1 && isWavelength(numbers[0].text) && marker?.text.length !== 1) return value("line", loose);
   if (pieces.every(token => token.says)) return value(pieces.some(token => token.says === "structure") ? "structure" : "colour");
@@ -233,7 +264,7 @@ function stretchesOf(texts: readonly string[], layout: Layout, names: ReadonlyAr
 function readPart(text: string, row: ReadonlyArray<Token | null>, part: Part, name: readonly Token[]): {value: Value; cut: Range | null; marked: Stretch["marked"][number]} {
   const at = span(row, part), marker = part.marker === null ? null : row[part.marker];
   if (!at) return {value: NONE, cut: null, marked: {text: "", range: null}};
-  const value = valueOf(text.slice(at.start, at.end), partTokens(row, part), marker, name), whole: Range = [marker ? marker.start : at.start, at.end];
+  const value = valueOf(text, text.slice(at.start, at.end), partTokens(row, part), marker, name), whole: Range = [marker ? marker.start : at.start, at.end];
   return {value, cut: value.text.length > at.end - at.start ? whole : [at.start, at.end], marked: {text: text.slice(...whole), range: whole}};
 }
 /** The numbers that the name of a folder may begin with (1_DAPI, 20585-Hoechst), also those of a channel written on to its
@@ -245,7 +276,7 @@ const unnumbered = (folder: string) => {const number = NUMBERED.exec(folder)?.[0
 function folderNames(folders: readonly string[], level: number): Stretch {
   const read = new Map([...new Set(folders)].map(text => {
     const from = text.length - unnumbered(text).length, name = tokens(text), own = text.slice(from), range: Range = [from, text.length];
-    return [text, {value: own ? folderValue(valueOf(own, name.filter(token => token.start >= from), null, name)) : NONE, range: own ? range : null, text: own}];
+    return [text, {value: own ? folderValue(valueOf(text, own, name.filter(token => token.start >= from), null, name)) : NONE, range: own ? range : null, text: own}];
   })), at = folders.map(folder => read.get(folder)!);
   return {level, values: at.map(({value}) => value), cuts: at.map(({range}) => range), marked: at.map(({text, range}) => ({text, range}))};
 }
@@ -302,13 +333,15 @@ function identifiers(sources: readonly Source[]): Set<string> {
 /** Some names laid over each other. */
 interface Comparison {sources: Source[]; families: Family[]; shared: ReadonlySet<string>}
 
-/** A text without some of its stretches, nor the separators and empty brackets that these leave behind. */
+const [HEAD, TAIL, TAILS, IN_FRONT, BEHIND] = [`^[${GAP}]+`, `[${GAP}]$`, `[${GAP}]+$`, `[${GAP}]+([)\\]}])`, `([([{])[${GAP}]+`].map((what, index) => new RegExp(what, index > 2 ? "g" : ""));
+/** A text without some of its stretches, nor the separators and empty brackets that these leave behind. A sign is no
+ * separator (Dox-_DAPI: Dox-). */
 function cutOut(text: string, ranges: readonly Range[]): string {
   let kept = "", at = 0;
-  const add = (piece: string) => {kept += !kept || /[-_ .]$/.test(kept) ? piece.replace(/^[-_ .]+/, "") : piece;};
+  const add = (piece: string) => {kept += !kept || TAIL.test(kept) ? piece.replace(HEAD, "") : piece;};
   for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {add(text.slice(at, Math.max(at, start)));at = Math.max(at, end);}
   add(text.slice(at));
-  return kept.replace(/[-_ .]+([)\]}])/g, "$1").replace(/([([{])[-_ .]+/g, "$1").replace(/\(\)|\[\]|\{\}/g, "").replace(/[-_ .]+$/, "");
+  return kept.replace(IN_FRONT, "$1").replace(BEHIND, "$1").replace(/\(\)|\[\]|\{\}/g, "").replace(TAILS, "");
 }
 /** What is left of a path once some stretches are taken out of it, with the heights and times, and with the marks that go
  * with them: the marker left in front of a colour (wv UV - DAPI), the unit of a wavelength or an exposure (405nm, 50ms) and
@@ -322,10 +355,10 @@ function leftOf({folders, stem, name, counts}: Source, cuts: readonly Cut[], sha
     if (unit?.kind === "word" && /^(?:nm|ms|msec)$/i.test(unit.text)) extra.push([unit.start, unit.end]);
     if (before?.kind === "word" && before.text.length > 1 && CHANNEL_MARKER.test(before.text)) extra.push([before.start, before.end]);
   }
-  const above = folders.map((folder, index) => {const own = at(folders.length - index);return own.length ? cutOut(folder, own) : folder;}).filter(Boolean);
+  const hyphens = (text: string) => text.replaceAll("\u2212", "-"), above = folders.map((folder, index) => {const own = at(folders.length - index);return own.length ? hyphens(cutOut(signed(folder), own)) : folder;}).filter(Boolean);
   // A name that is nothing but an identifier and a colour is that of the field the identifier names.
   const left = cutOut(signed(stem), [...at(0), ...extra]) || (name.find(token => token.kind === "id")?.text ?? "");
-  return {key: [...above, left.split(/[-_ .]+/).filter(Boolean).join("-")].filter(Boolean).join("/"), name: left.replaceAll("\u2212", "-") || (above.at(-1) ?? "")};
+  return {key: [...above, left.normalize("NFKC").split(/[-_ .]+/).filter(Boolean).join("-")].filter(Boolean).join("/").normalize("NFKC"), name: hyphens(left) || (above.at(-1) ?? "")};
 }
 
 /** Which texts of a stretch are colours, when it can be the colour at all. */
@@ -349,7 +382,7 @@ function readingOf(stretch: Stretch, counts?: boolean): Reading | null {
     return {level, count, form: count && own.every(value => value.sure > 1), colours: new Map(own.map(value => [value.text, value])), asked: new Set(own.filter(({look, loose}) => look === "word" || look === "place" || !count && look === "index" || loose).map(value => value.text))};};
   // Beside other numbers a number like 350 or 470 is one of theirs, that of an image or an animal, and no laser line; and
   // round ones alone (300nm, 350nm, 400nm) are the sizes of something.
-  const round = as("line").every(value => Number(/\d+/.exec(value.text)) % 50 === 0), lines = as("line").filter(value => !(as("number").length && isWavelength(value.text)) && !round), counted = as("index"), sure = Math.min(...counted.map(value => value.sure));
+  const round = as("line").every(value => Number(/\d+/.exec(value.text.normalize("NFKC"))) % 50 === 0), lines = as("line").filter(value => !(as("number").length && isWavelength(value.text)) && !round), counted = as("index"), sure = Math.min(...counted.map(value => value.sure));
   const [plain, words] = as("control").length ? [[], []] : [[...as("structure"), ...as("colour")], as("word")], named = [...as("dye"), ...as("protein"), ...as("light"), ...lines];
   // C1 beside C1-2: the letter stands for the sample, of which these are the images. One odd name among many does not say so.
   const letters = held.filter(value => value.letter).length;
@@ -407,7 +440,7 @@ function marksOf({name, stem}: Source, both: boolean): Said {
       return;
     }
     // Alone, a short word written on to a number (1bf) is not surely a kind of light; any image is one of fluorescence.
-    if (!saysColour(token) || saidOf(name, index) || token.says === "light" && (/^(?:epi)?fluo/i.test(token.text) || token.text.length < 4 && name[index - 1]?.kind === "number")) return;
+    if (!saysColour(token) || saidOf(name, index) || hasSign(name, index, index) || token.says === "light" && (/^(?:epi)?fluo/i.test(token.text) || token.text.length < 4 && name[index - 1]?.kind === "number")) return;
     const level = token.says === "dye" || token.says === "light" ? 2 : 1, near = beside(index) ? last()! : null;
     if (near && !near.count && stainIn(stem.slice(near.tokens[0].start, token.end))) Object.assign(near, {text: stem.slice(near.tokens[0].start, token.end), level: Math.max(level, near.level), tokens: [...near.tokens, token]});
     else if (level < 2 && !standsAlone(name, index, index)) pieces.push(token);
@@ -425,11 +458,17 @@ function folderSays(path: string): number {
   return kind === "dye" || kind === "light" || stain?.role === "nuclear" ? 2 : kind === "protein" || stain ? 1 : INDEX.test(folder) && !/^[cw][ _-]?\d/i.test(folder) ? 4 : 0;
 }
 
+/** Whether the title of a folder names one dye: it is what the images in it show, and proteins or letters are their samples
+ * (DAPI_HeLa/GFP_1). */
+function titleSays(folder: string): boolean {
+  const [only, more] = tokens(folder).filter(saysColour);
+  return !!only && !more && (only.says === "dye" || only.says === "light" && isPlainLight(only.text));
+}
 /** The same with the words that say a colour only beside others (red, nuclei). */
 const nameOf = (folder: string) => folderSays(folder) || (["structure", "colour"].includes(wordKind(folder) ?? "") ? 1 : 0);
 
 /** The colour that a folder is called after; null for the folder of a run, a condition or a sample. */
-const folderColour = (folder: string): Colour | null => folderSays(folder) ? colourOf(unnumbered(folder)) : null;
+const folderColour = (folder: string): Colour | null => folderSays(folder) ? colourOf(unnumbered(folder), folderSays(folder) > 1) : null;
 
 /** A part of the names that could be the colour: one stretch, with the others that say the same colour. */
 interface ColourPart {main: Stretch; reading: Reading; stretches: Stretch[]}
@@ -457,7 +496,8 @@ function gap(source: Source, level: number, a: Range | null, b: Range | null): s
  *  - the folder repeats what the file name says (DAPI/A01_DAPI, 20585-Hoechst/A01_s1_w1).
  * What the names do not make plain has to come back in several files: two images left of many may change together by
  * chance. A protein written twice may be the sample and the colour (GFP_GFP). `a` lies as high as `b` or in a folder above. */
-function sayTheSame(sources: readonly Source[], family: Family, a: Pick<ColourPart, "main" | "reading">, b: Pick<ColourPart, "main" | "reading">): boolean {
+function sayTheSame(sources: readonly Source[], family: Family, samples: Samples, a: Pick<ColourPart, "main" | "reading">, b: Pick<ColourPart, "main" | "reading">): boolean {
+  if (a.main.level && a.reading.level < 2 && isAmong(a.reading, samples.merged)) return false;
   const found = new Map<string, {text: string; files: number}>(), back = new Map<string, string>(), {level} = a.main;
   const lines = [a, b].some(({main}) => main.values.every(({look}) => look === "line" || look === "none"));
   let gaps: string[] | null = level === b.main.level ? [] : null, same = true, marked = true, bound = lines && !level;
@@ -491,12 +531,12 @@ function sayTheSame(sources: readonly Source[], family: Family, a: Pick<ColourPa
   if (a.reading.count !== b.reading.count) return gaps.every(text => !text) || count.level > 3 && name.level > 1 || often;
   return marked || !(same && a.reading.level < 2) && (often || bound);
 }
-function colourParts(sources: readonly Source[], family: Family): ColourPart[] {
+function colourParts(sources: readonly Source[], family: Family, samples: Samples): ColourPart[] {
   const groups: Array<Array<Pick<ColourPart, "main" | "reading">>> = [];
   for (const main of [...family.stretches.filter(({level}) => !level), ...family.folders]) for (const reading of readingsOf(sources, family, main)) {
     let own: Pick<ColourPart, "main" | "reading"> = {main, reading};
     const near = groups.filter(group => group.some(other => {
-      const folders = main.level && !other.main.level && other.reading.count ? ofOneChannel(own, other) : own, same = !!folders && sayTheSame(sources, family, folders, other);
+      const folders = main.level && !other.main.level && other.reading.count ? ofOneChannel(own, other) : own, same = !!folders && sayTheSame(sources, family, samples, folders, other);
       if (same) own = folders;
       return same;
     }));
@@ -571,34 +611,61 @@ function uneven(files: ReadonlyArray<{key: string; colour: string}>): Set<string
   }
   return new Set([...fields].flatMap(([key, colours]) => colours.size < whole.get(setOf(key))!.size ? [setOf(key)] : []));
 }
-interface Taken {file: number; left: Pick<Placement, "key" | "name">; colour: Value; level: number}
+interface Taken {file: number; left: Pick<Placement, "key" | "name">; colour: Value; level: number; sure: boolean}
 /** The fields that one part makes of some files of a family; null when no two files become colours of one field. */
 function take({sources, shared}: Comparison, family: Family, part: ColourPart, members: readonly number[]): Taken[] | null {
   if (members.length < 2) return null;
-  const {main, reading} = part, cut = [...part.stretches, ...followers(sources, family, part, members)], name = naming(sources, family, cut, members), unsure = reading.count && reading.level < 2;
+  const {main, reading} = part, behind = followers(sources, family, part, members), numbered = behind.some(stretch => stretch.marked.some(({text}) => /^[cw]?\d+$/i.test(text))), cut = [...part.stretches, ...behind], name = naming(sources, family, cut, members), unsure = reading.count && reading.level < 2;
   let placed = members.map(index => {
     const file = family.files[index];
-    return {file, own: main.values[index], colour: name.at(index), level: name.level, left: leftOf(sources[file], cut.map(stretch => ({level: stretch.level, range: stretch.cuts[index]})), shared)};
+    const own = main.values[index], sure = (reading.count ? own.sure > 2 && !(own.sure > 3 && mayBePlace(sources[file], main, index)) : reading.level > 1 && !reading.asked.has(own.text) && !numbered) && !hasOwnId(sources[file], shared);
+    return {file, own, colour: name.at(index), level: name.level, sure, bound: boundAt(sources[file], main.level, main.cuts[index]!), left: leftOf(sources[file], cut.map(stretch => ({level: stretch.level, range: stretch.cuts[index]})), shared)};
   });
   const fields = () => {const found = new Map<string, Set<string>>();for (const {left: {key}, own} of placed) found.set(key, (found.get(key) ?? new Set()).add(own.text));return [...found.values()];};
-  // A word counts once it stands beside a known colour in a field, one written loosely once it does so in two.
-  const beside = new Map<string, number>(), told = main.values.some(value => value.look === "composite");
-  for (const colours of fields()) for (const text of colours) {
-    if (reading.asked.has(text) && [...colours].some(other => other !== text && (told || !reading.asked.has(other)))) beside.set(text, (beside.get(text) ?? 0) + 1);
+  // A word that nobody knows is a colour when it is one in the whole selection, not in one pair: it stands beside a known colour in
+  // every field that has it (one in twenty may lack it), and it is set apart in the name as the known ones are. One written loosely
+  // has to do so in two fields.
+  const beside = new Map<string, {all: number; with: number}>(), told = main.values.some(value => value.look === "composite"), bound = new Set(placed.flatMap(own => reading.asked.has(own.own.text) ? [] : [own.bound]));
+  for (const colours of fields()) for (const text of colours) if (reading.asked.has(text)) {
+    const own = beside.get(text) ?? {all: 0, with: 0};
+    beside.set(text, {all: own.all + 1, with: own.with + Number([...colours].some(other => other !== text && (told || !reading.asked.has(other))))});
   }
-  placed = placed.filter(({own}) => !reading.asked.has(own.text) || (beside.get(own.text) ?? 0) >= (own.loose ? 2 : 1));
+  placed = placed.filter(({own, bound: how}) => {
+    const {all, with: known} = beside.get(own.text) ?? {all: 0, with: 0};
+    return !reading.asked.has(own.text) || known >= (own.loose ? 2 : 1) && (all - known) * 20 <= all && (!bound.size || bound.has(how));
+  });
   // No field shows one dye or laser line twice: where it would (WT DAPI, KO DAPI) the part tells samples apart as well.
   const dyes = (text: string) => tokens(text).filter(token => saysColour(token) || token.kind === "number" && isWavelength(token.text)).map(token => fold(token.text));
   if (!reading.count && fields().some(texts => {const all = [...texts].flatMap(dyes);return new Set(all).size < all.length;})) return null;
   if (unsure) {const apart = uneven(placed.map(({left: {key}, own}) => ({key, colour: own.text.toLowerCase()})));placed = placed.filter(({left: {key}}) => !apart.has(setOf(key)));}
   const found = fields(), colours = new Set(placed.map(({own}) => own.text)).size, several = found.filter(own => own.size > 1).length;
   if (!several) return null;
-  const few = Math.min(...placed.map(({file}) => fewIn(sources[file]))), count = ({text}: Value) => {const digits = /\d+$/.exec(text)?.[0] ?? "";return isWavelength(digits) ? 0 : Number(digits);};
+  const few = Math.min(...placed.map(({file}) => fewIn(sources[file]))), count = ({text}: Value) => {const digits = /\d+$/.exec(text.normalize("NFKC"))?.[0] ?? "";return isWavelength(digits) ? 0 : Number(digits);};
   if (unsure && !reading.form && colours > few && (few < FEW || several < 2)) return null;
   // Channels are counted from the first (c0 or c1), and Fiji leaves none out.
   const numbers = unsure ? [...new Set(placed.map(({own}) => count(own)))].sort((a, b) => a - b) : [];
   if (numbers[0] > 1 || placed.some(({own}) => /^C\d/.test(own.text)) && reading.form && numbers.some((number, index) => number !== numbers[0] + index)) return null;
+  // Five or more of them, or numbers of two digits, are the wells of a row (C01 to C12), clones or slices. Programs count their
+  // channels from 0 as well, which nobody does with samples (idr0097: c0 to c5).
+  const letters = members.map(index => main.values[index]), all = new Set(letters.map(count));
+  if (unsure && !all.has(0) && letters.some(({sure}) => sure < 3) && (all.size > 4 || letters.some(({text}) => /^\D+\d\d$/.test(text.normalize("NFKC"))))) return null;
   return placed;
+}
+/** Whether a count called `ch` may be that of a chamber or an animal (Channel 1/3, ch1_2): people write it so. Programs write it at
+ * the end of a name, beside another count (pos1_ch1), or with zeros (ch00). */
+function mayBePlace({name}: Source, {level, values, cuts}: Stretch, index: number): boolean {
+  if (!/^\p{L}{2,}[ _-]?[1-9]\d*$/u.test(values[index].text.normalize("NFKC"))) return false;
+  if (level) return true;
+  const counts = (at: number) => name[at]?.kind === "number" && name[at - 1]?.kind === "word" && ACQUISITION.test(name[at - 1].text), [from, to] = cuts[index]!;
+  const first = name.findIndex(({start}) => start === from), last = name.findIndex(({end}) => end === to), gap = (at: number) => Number(name[at]?.kind === "between");
+  return !endsName(name, last) && !counts(first - 1 - gap(first - 1)) && !counts(last + 2 + gap(last + 1));
+}
+/** Whether a name has an identifier that no other file has, and that is not the one of a wave (w1 in MetaXpress). */
+const hasOwnId = ({name}: Source, shared: ReadonlySet<string>) => name.some(({kind, text}, at) => kind === "id" && !shared.has(text.toLowerCase()) && !(name[at - 1]?.kind === "number" && /^w$/i.test(name[at - 2]?.text ?? "")));
+/** Whether a stretch of a name is written on to a letter or a digit, in front and behind. */
+function boundAt({stem, folders}: Source, level: number, [start, end]: Range): string {
+  const text = level ? folders.at(-level)! : stem, joined = (char = "") => /[\p{L}\p{Nd}]/u.test(char);
+  return `${joined(text[start - 1])} ${joined(text[end])}`;
 }
 
 /** A letter and a number that stand by themselves in a name (C1, w2), not among the counts that software writes (r02c03,
@@ -618,28 +685,34 @@ function couldBe(stretch: Stretch, index: number): number {
   return looks.has("dye") || looks.has("light") ? 2 : COLOUR.has(look) ? 1 : 0;
 }
 /** What is a sample in some name of the selection, and therefore in all of them: a protein or a number like a laser line
- * beside a dye (GFP_DAPI: then GFP_H3K4me1 is no image of GFP either), and a folder with a file that says another colour by
- * itself (GFP/DAPI) or with several channels (GFP/CH1 and GFP/CH2). */
-interface Samples {words: ReadonlySet<string>; folders: ReadonlySet<string>}
+ * beside a dye or in a folder of one (GFP_DAPI, DAPI/GFP: then GFP_H3K4me1 is no image of GFP either), and a folder with a file that says another colour by
+ * itself (GFP/DAPI) or with several channels (GFP/CH1 and GFP/CH2). `merged`: folders with a merged picture, which hold
+ * several colours: only one that is called after a dye may be a colour all the same (GFP/1_merge, DAPI/1_merge). */
+interface Samples {words: ReadonlySet<string>; folders: ReadonlySet<string>; merged: ReadonlySet<string>}
+const isAmong = ({colours}: Reading, samples: ReadonlySet<string>) => [...colours.keys()].some(text => samples.has(fold(text)));
 function samplesOf(sources: readonly Source[], said: readonly Said[]): Samples {
-  const words = new Set<string>(), folders = new Set<string>(), channels = new Map<string, string>();
+  const words = new Set<string>(), folders = new Set<string>(), merged = new Set<string>(), channels = new Map<string, string>();
   sources.forEach((source, file) => {
-    const {marks} = said[file], named = marks.filter(({count}) => !count), folder = unnumbered(source.folders.at(-1) ?? ""), above = nameOf(folder) || Number(isWavelength(folder));
+    const {marks, pieces} = said[file], named = marks.filter(({count}) => !count), folder = unnumbered(source.folders.at(-1) ?? ""), above = nameOf(folder) || Number(isWavelength(folder));
     if (above && named.some(({text, level}) => level >= above && fold(text) !== fold(folder))) folders.add(fold(folder));
+    if (above && source.name.some(({says}) => says === "composite")) merged.add(fold(folder));
     for (const {text, count, level} of marks) if (above && count && level > 3) {const path = source.folders.join("/");if ((channels.get(path) ?? fold(text)) !== fold(text)) folders.add(fold(folder));channels.set(path, fold(text));}
-    if (marks.some(({level}) => level > 1)) for (const text of [...named.filter(({level}) => level < 2), ...source.name.filter((_, at) => isLine(source.name, at))].map(({text}) => fold(text))) words.add(text);
+    if (marks.some(({level}) => level > 1) || titleSays(source.folders.at(-1) ?? "")) for (const text of [...named.filter(({level}) => level < 2), ...pieces, ...source.name.filter((_, at) => isLine(source.name, at))].map(({text}) => fold(text))) words.add(text);
   });
-  return {words, folders};
+  return {words, folders, merged};
 }
 /** A bare number like that of a laser line, which belongs to no word. */
 const isLine = (name: readonly Token[], at: number) => name[at].kind === "number" && isWavelength(name[at].text) && name[at - 1]?.kind !== "word";
 /** What a file shows in whose name one part could be the colour: that part, the only other colour of the name that is surer (a
  * mark, or the folder), or null where the name does not decide. */
 function decided(source: Source, family: Family, index: number, part: ColourPart, said: Said, samples: Samples): "part" | "folder" | Mark | null {
-  const {main, reading: {level, count, form, colours}, stretches} = part, letter = count && level < 2, {name} = source, folder = source.folders.at(-1) ?? "", words = family.stretches.filter(stretch => !stretch.level);
+  const {main, reading: {level, count, form}, stretches} = part, letter = count && level < 2, {name} = source, folder = source.folders.at(-1) ?? "", words = family.stretches.filter(stretch => !stretch.level);
   const holds = (stretch: Stretch, token: Token) => {const {range} = stretch.marked[index];return !!range && token.start < range[1] && token.end > range[0];}, own = (token: Token) => stretches.some(stretch => !stretch.level && holds(stretch, token));
   if (level < 4) {
     if (level < 2 && family.folders.some(folder => !stretches.includes(folder) && couldBe(folder, index) === 2 && folder.values[index].look !== "index")) return null;
+    if (level < 2 && !main.level && titleSays(folder)) return null;
+    // A dye with a sign says what the sample is, or is the colour after all (GFP_1_DAPI-_2): then no other part is.
+    if (name.some((token, at) => token.says === "dye" && !own(token) && hasSign(name, at, at))) return null;
     // The picture called merged is none of the colours that the others have there; and a protein or a letter in the name of a
     // merged picture is not surely the one it holds.
     if ([...family.stretches, ...family.folders].some(stretch => stretch.values[index].look === "composite" && [...looksOf(stretch)].some(look => COLOUR.has(look) || look === "index")) || level < 2 && !form && (wordKind(folder) === "composite" || name.some(({says}) => says === "composite"))) return null;
@@ -671,7 +744,7 @@ function decided(source: Source, family: Family, index: number, part: ColourPart
   const equal = [...rivals.values()].filter(rival => rival.level >= level);
   if (equal.length) return equal.length === 1 && equal[0].level > level ? equal[0].says : null;
   const elsewhere = stretches.every(stretch => stretch.level) ? samples.folders : level < 2 ? samples.words : null;
-  return elsewhere && [...colours.keys()].some(text => elsewhere.has(fold(text))) ? null : "part";
+  return elsewhere && isAmong(part.reading, elsewhere) || main.level && level < 2 && isAmong(part.reading, samples.merged) ? null : "part";
 }
 
 /** The place of a tile may be written behind it (c0-3x0-1388y0-1040, ZEN). */
@@ -719,7 +792,7 @@ export function readNames(paths: readonly string[], counts: ReadonlyMap<string, 
   const all = paths.map((path): Source => {const {folders, stem} = splitPath(path);return {path, folders, stem, name: tokens(stem), counts: counts.get(path) ?? []};}), lists = overlaysOf(all), shared = identifiers(all), result = new Map<string, Placement>();
   /** A file that is a field of its own, as far as its name says. */
   const whole = (source: Source) => ({key: `\u0000${source.path}`, name: leftOf(source, [], shared).name});
-  read(all.filter((_, file) => !lists.has(file)), shared, (source, left, colour) => result.set(source.path, {...left ?? whole(source), ...colour}));
+  read(all.filter((_, file) => !lists.has(file)), shared, (source, left, colour) => result.set(source.path, {...left ?? whole(source), ...colour, ...source.name.some(({says}) => says === "composite") ? {merged: true} : {}}));
   // A picture of several colours goes with the field of the pictures it lists, or with the one that is left of its name
   // without the word that calls it merged, when several colours are there.
   const colours = new Map<string, {name: string; tokens: Set<string>}>();
@@ -758,7 +831,7 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
   const without = (file: number, mark: Mark) => leftOf(sources[file], mark.tokens.map(({start, end}): Cut => ({level: 0, range: [start, end]})), shared);
   const inFolder = (file: number) => {const {folders} = sources[file];put(file, leftOf(sources[file], [{level: 1, range: [0, folders.at(-1)!.length]}], shared), folderColour(folders.at(-1)!)!);};
   for (const family of families) {
-    const own = colourParts(sources, family), chosen = new Map<ColourPart, number[]>();
+    const own = colourParts(sources, family, samples), chosen = new Map<ColourPart, number[]>();
     family.files.forEach((file, index) => {
       varied.set(file, {family, index});
       const holds = ({main, reading}: ColourPart) => {const value = main.values[index];
@@ -766,7 +839,7 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
       const possible = own.filter(holds), plainly = possible.filter(({reading}) => reading.level > 3), part = possible.length === 1 ? possible[0] : plainly.length === 1 ? plainly[0] : null;
       if (!part) {if (possible.length) torn.add(file);return;}
       const says = decided(sources[file], family, index, part, said[file], samples);
-      if (says === "folder") inFolder(file);else if (says && says !== "part") put(file, without(file, says), colourOf(says.text));else if (!says) torn.add(file);
+      if (says === "folder") inFolder(file);else if (says && says !== "part") put(file, without(file, says), colourOf(says.text, says.level > 1));else if (!says) torn.add(file);
       if (says !== "part") return;
       const members = chosen.get(part);if (members) members.push(index);else chosen.set(part, [index]);
     });
@@ -776,7 +849,7 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
       for (const [key, own] of fields) {
         // The same rest of the name with colours of its own, written in another way, is another series of images.
         const again = own.length > 1 ? series.get(key) ?? 0 : 0;
-        for (const {file, left, colour} of own) put(file, again ? {key: `${key}\u0000${again}`, name: left.name} : left, colourOf(colour.text));
+        for (const {file, left, colour, sure} of own) put(file, again ? {key: `${key}\u0000${again}`, name: left.name} : left, colourOf(colour.text, sure));
       }
       for (const [key, own] of fields) if (own.length > 1) series.set(key, (series.get(key) ?? 0) + 1);
       // A letter that did not make its set plain names no channel either.
@@ -788,16 +861,22 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
   // The others say their colour by themselves: with the one word or count that stands alone in the name, else with a stain
   // that is a piece of a longer name (H2B-GFP), else with the folder they lie in.
   const alone: Array<{file: number; left: Pick<Placement, "key" | "name">; mark: Mark}> = [];
+  // What the sample is called in one name (GFP_1_DAPI) is no colour of a file alone either (GFP_1_KRAS), nor in a folder of DAPI.
+  const isSample = (text: string, source: Source) => samples.words.has(fold(text)) || titleSays(source.folders.at(-1) ?? "");
   for (const file of [...open]) {
     const source = sources[file], {family: changing, index} = varied.get(file)!, {pieces} = said[file], marks = said[file].marks.filter(mark => isChannel(mark, changing, index)), plainly = marks.filter(({level}) => level > 3), folder = source.folders.at(-1) ?? "";
     // The number of a channel may stand beside the name of its dye (DAPI_c1), as long as all names have the same.
-    const own = marks.length === 2 && marks.some(({count}) => count) ? marks.find(({count, level}) => !count && level > 1) : undefined, mark = marks.length === 1 ? marks[0] : plainly.length === 1 ? plainly[0] : own;
+    const own = marks.length === 2 && marks.some(({count}) => count) ? marks.find(({count, level}) => !count && level > 1) : undefined;
+    // Of a dye and a protein with another part between them the dye is the colour (GFP_1_DAPI); side by side they are a list.
+    const dyes = marks.filter(({count, level}) => !count && level === 2), apart = marks.length === 2 && !marks.some(({count}) => count) && dyes.length === 1 && source.name.some(({kind, start}) => kind !== "between" && start > marks[0].tokens.at(-1)!.start && start < marks[1].tokens[0].start);
+    const mark = marks.length === 1 ? marks[0] : plainly.length === 1 ? plainly[0] : own ?? (apart ? dyes[0] : undefined);
     const whichever = marks.length === 2 && mark === own && changing.stretches.some(stretch => !stretch.level && looksOf(stretch).has("index"));
-    if (mark && !whichever) {const whole = mark === own ? {...own, tokens: marks.flatMap(({tokens: words}) => words)} : mark;alone.push({file, mark: whole, left: without(file, whole)});}
+    if (mark && !mark.count && mark.level < 2 && isSample(mark.text, source)) put(file, null, UNNAMED);
+    else if (mark && !whichever) {const whole = mark === own ? {...own, tokens: marks.flatMap(({tokens: words}) => words)} : mark;alone.push({file, mark: whole, left: without(file, whole)});}
     else if (marks.length) put(file, null, UNNAMED);
-    else if (new Set(pieces.map(token => token.text.toLowerCase())).size === 1) put(file, null, colourOf(pieces[0].text));
+    else if (new Set(pieces.map(token => token.text.toLowerCase())).size === 1) put(file, null, isSample(pieces[0].text, source) ? UNNAMED : colourOf(pieces[0].text));
     // Beside other folders it was compared with them: then it says a colour only where all of them do.
-    else if (folderSays(folder) && (folderSays(folder) > 3 || new Set(changing.folders[0].marked.map(({text}) => text)).size < 2)) inFolder(file);
+    else if (folderSays(folder) && ![samples.folders, samples.merged].some(own => own.has(fold(unnumbered(folder)))) && (folderSays(folder) > 3 || new Set(changing.folders[0].marked.map(({text}) => text)).size < 2)) inFolder(file);
     else put(file, null, UNNAMED);
   }
   // Names written in different ways (GFP_A01, A01_DAPI) are colours of one field when nothing else is left of them. Those
@@ -806,6 +885,6 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
   for (const {file, left, mark} of alone) note(left.key, varied.get(file)!.family, fold(mark.text));
   for (const {file, left, mark} of alone) {
     const others = used.get(left.key)!, apart = others.get(varied.get(file)!.family)!.size > 1 || mark.count && mark.level < 4 && (others.size > 1 || isBare(sources[file].name, token => mark.tokens.includes(token)));
-    place(sources[file], apart ? null : left, apart && (mark.count || mark.level !== 2) ? UNNAMED : colourOf(mark.text));
+    place(sources[file], apart ? null : left, apart && (mark.count || mark.level !== 2) ? UNNAMED : colourOf(mark.text, mark.level > 1 && !hasOwnId(sources[file], shared)));
   }
 }

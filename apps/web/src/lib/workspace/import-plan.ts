@@ -1,9 +1,10 @@
 /**
  * Which of the chosen files are one field, read from their names alone.
  *
- * Every file is sent and opened, whatever this says (docs/drafts/open-any-image/plan.md). The plan names only the fields whose
- * colours, heights or times lie in files of their own. What it does not name is a field by itself, and so is whatever the
- * names leave open: a field in two parts is seen at once, two samples in one field are seen by nobody.
+ * Every file is sent and opened, whatever this says (docs/drafts/open-any-image/plan.md). The plan names the fields whose
+ * colours, heights or times lie in files of their own, and single files whose name says their colour. What it does not name is
+ * a field by itself, and so is whatever the names leave open: a field in two parts is seen at once, two samples in one field
+ * are seen by nobody. A field whose files may be samples as well as colours (WT_c1, WT_c2) says so: `sure: false`.
  */
 import type {components} from "@/lib/generated";
 import {countsOf} from "./name-axes";
@@ -19,7 +20,7 @@ const PICTURE = /\.(?:tiff?|btf|tf[28]|bmp|dib|png|jpe?g|jp2|gif|webp|stk|c01)$/
 const NONE = /(?:^|[/\\])\._|thumb(?:nail)?s?(?![\p{Ll}])/iu;
 
 /** One file as its name reads. */
-interface Read {path: string; key: string; name: string; colour: string | null; token: string; stain: string | null; z: number | null; t: number | null; overlay?: true}
+interface Read {path: string; key: string; name: string; colour: string | null; token: string; stain: string | null; sure: boolean; z: number | null; t: number | null; overlay?: true; merged?: boolean}
 
 /** Names in which a program writes every count in a place of its own, where no letter or no known one says what it is. */
 const WRITTEN: readonly RegExp[] = [
@@ -70,14 +71,17 @@ export function planOf(paths: readonly string[]): ImportPlan {
     const groups = new Map<string, Read[]>();
     for (const file of read(own)) {const group = groups.get(file.key);if (group) group.push(file);else groups.set(file.key, [file]);}
     for (const all of groups.values()) for (const group of alike(all)) {
-      const files = group.filter(({overlay}) => !overlay);
       // Two files that say the same colour, height and time are not of one field, and which one is stays open.
-      if (files.length < 2 || new Set(files.map(({token, z, t}) => [token, z, t].join("\u0000"))).size < files.length) continue;
-      const times = rounds(group.map(({path}) => at.get(path)!)), field = {
+      const files = group.filter(({overlay}) => !overlay), twins = new Set(files.map(({token, z, t}) => [token, z, t].join("\u0000"))).size < files.length, times = files.length < 2 || twins ? 0 : rounds(group.map(({path}) => at.get(path)!));
+      // A file alone keeps the colour and the stain that its name says; the server calls it by its name. Not a letter that counts
+      // (C1), which tells little of one image, nor one colour of a picture that is called merged.
+      if (!times) for (const {path, colour, stain, sure, merged} of files) if (colour !== null && !merged && !(sure ? /^c\d+$/i : /^[cw]\d+$/i).test(colour.normalize("NFKC"))) for (const {} of at.get(path)!) fields.push({files: [{path, colour, ...(stain === null ? {} : {stain})}]});
+      const field = {
         // The end of a long name tells more; half a character at its cut is taken away.
         name: group[0].name.slice(-300).replace(/^[\udc00-\udfff]/, "") || null,
         files: files.sort((a, b) => asChosen(a.path, b.path)).map(({path, colour, stain, z, t}) => ({path, ...(colour === null ? {} : {colour}), ...(stain === null ? {} : {stain}), ...(z === null ? {} : {z}), ...(t === null ? {} : {t})})),
         ...(group.length > files.length ? {overlays: group.flatMap(({path, overlay}) => overlay ? [path] : []).sort(asChosen)} : {}),
+        ...(new Set(files.map(({token}) => token)).size > 1 && files.some(({sure}) => !sure) ? {sure: false} : {}),
       };
       for (let time = 0; time < times; time++) fields.push(field);
     }

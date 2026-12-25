@@ -23,6 +23,30 @@ const JAPANESE = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\u30fc"
 const PLAIN = /^[ -~]*$/, PLAIN_RUN = /[A-Za-z]+|\d+|[^A-Za-z\d]+/g;
 /** The counts that NIS-Elements writes on to a title: nucleiz001c1, WTxy02c1. A `t` may be the end of the title (Set1c1). */
 const WRITTEN_ON = /(?<=\p{L}{2})(?:xy|z)\d+(?:(?:xy|[tzc])\d+)+(?![\p{L}\d])/giu;
+/** The separators of a name, also those of full width. */
+export const GAP = "-_ .\uff0d\uff3f\uff0e\u3000";
+const HYPHENS = /[-\uff0d]/g, BETWEEN = /[^\p{L}\p{M}\p{Nd}\p{No}]+/gu, SPACE = /^[_ .\uff3f\uff0e\u3000]$/;
+/** A name with the signs of its words set apart from the hyphens between them, which are written as U+2212: a sign stands in
+ * front of a number (_-1), on one side of a word (-Dox_1, Dox-_1), alone in brackets or at an end of the name ((-), -_1), or
+ * beside another one (-_-_1, +_-_1). Behind a title it may be written for a hyphen (Fig3C- GFP); then it stays with the title,
+ * alike in all names. Every place in the text stays the same. */
+export function signed(text: string): string {
+  if (text.search(HYPHENS) < 0) return text;
+  return text.replace(BETWEEN, (run, from: number) => {
+    const count = run.match(HYPHENS)?.length ?? 0, left = from > 0, right = from + run.length < text.length;
+    if (!count) return run;
+    const minus = () => run.replace(HYPHENS, "\u2212");
+    // Two in front of a name are what a separator leaves (--W00001).
+    if (count === run.length) return right && (left || count > 1) ? run : minus();
+    // Two signs with something between them are those of a genotype; a dash of two hyphens (WT -- DAPI) is none.
+    if (count + (run.match(/\+/g)?.length ?? 0) > 1) return run.includes("+") || !/[-\uff0d]{2}/.test(run) || left && /^[-\uff0d]/.test(run) !== (right && /[-\uff0d]$/.test(run)) ? minus() : run;
+    const at = run.search(HYPHENS), before = run[at - 1], after = run[at + 1];
+    const behind = !at && (!after || SPACE.test(after) || after === ")"), front = at === run.length - 1 && (!before || SPACE.test(before) || before === "(");
+    return behind || front || before === "(" && after === ")" ? minus() : run;
+  });
+}
+/** Letters, digits and signs of full width as the ordinary ones, one for one. */
+const ordinary = (text: string) => PLAIN.test(text) ? text : Array.from(text, char => {const own = char.normalize("NFKC");return own.length === char.length ? own : char;}).join("");
 /** Where a word written in one piece may hold two: `controlDAPI`, `ERSyto`, `DAPIMerge`. */
 const HUMP = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/u;
 const letters = (text: string) => /^[A-Za-z]/.test(text) || /^\p{L}/u.test(text), digits = (text: string) => /^\d/.test(text) || /^[\p{Nd}\p{No}]/u.test(text);
@@ -60,7 +84,8 @@ function remembered<Made>(made: Map<string, Made>, text: string, make: (text: st
   if (own === undefined) {own = make(text);made.set(text, own);}
   return own;
 }
-export const tokens = (name: string): readonly Token[] => remembered(CUT, name, cutUp);
+/** The stretches of a name. Their texts are read in ordinary letters and with signs; what is shown is cut out of the name. */
+export const tokens = (name: string): readonly Token[] => remembered(CUT, name, text => cutUp(signed(ordinary(text))));
 
 /** A path: its folders, the name of the file without its ending, and the ending. */
 export interface Path {folders: readonly string[]; stem: string; ending: string}
@@ -88,8 +113,8 @@ function known(name: string, runs: readonly Run[], index: number): {taken: numbe
   while (last < runs.length - 1 && last < index + 4 && runs[last + 1].is !== "sign" && (runs[last + 1].is !== "gap" || text.length > 1)) last++;
   for (; last > index; last--) {
     const own = runs[last], apart = runs[last - 1].is === "gap";
-    // `Overlay_S` is no plural.
-    if (own.is === "gap" || apart && /^s$/i.test(own.text)) continue;
+    // A letter set apart belongs to what follows, when the name is complete without it: BF_p53 is no BFP, Overlay_S no plural.
+    if (own.is === "gap" || apart && own.is === "letters" && own.text.length < 2 && wordKind(name.slice(start, runs[last - 1].start))) continue;
     const says = wordKind(name.slice(start, own.start + own.text.length));
     if (!says) continue;
     // Behind a name that is complete a number is a part of its own: a laser line (DAPI-405), an amount (Cy5-5uM), or the count

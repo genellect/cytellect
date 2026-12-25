@@ -281,6 +281,18 @@ const ORDINARY: Row[] = [
   ["channels and brightfield", "A0{1|2}_<ch00|ch01|BF>.tif", "ch00 · ch01 · BF"],
   ["a filter and its dye", "A0{1|2}_<UV-DAPI|Blue-FITC>.tif", "DAPI · FITC"],
   ["a wave and a name that nobody knows", "A0{1|2}_<w1KRAS|w2LC3>.tif", "KRAS · LC3"],
+  ["a sign on the condition", "Dox{-|+}_{1|2}_<DAPI|GFP>.tif", "DAPI · GFP"],
+  ["genotypes", "{-_-|+_-|+_+}_{1|2}_<DAPI|GFP>.tif", "DAPI · GFP"],
+  ["sorted cells in stains of their own", "{GFP+|GFP-}_{1|2}_<DAPI|Cy5>.tif", "DAPI · Cy5"],
+  ["a positive and a negative control beside a dye", "<DAPI|GFP>_{pos|neg}_{1|2}.tif", "DAPI · GFP"],
+  ["positions, and no positive cells", "<GFP|RFP>_pos{1|2}.tif", "GFP · RFP"],
+  ["letters of full width", "\uff57\uff54\uff3f\uff10{\uff11|\uff12}\uff3f<\uff43\uff48\uff10\uff10|\uff43\uff48\uff10\uff11>.tif", "\uff43\uff48\uff10\uff10 · \uff43\uff48\uff10\uff11"],
+  ["several experiments, each with its colours", "Ex{1|2}_{1|2}_<DAPI|GFP>.tif", "DAPI · GFP"],
+  ["exposures that go with the colours", "{1|2}_<DAPI_50ms|GFP_200ms>.tif"],
+  ["cells called p53 and p21, also in brightfield", "<BF|GFP>_{p53|p21}_{1|2}.tif", "BF · GFP"],
+  ["wells of row C in several stains", "{C01|C02|C03}_f0{1|2}_z~0|1|2~_<DAPI|GFP>.tif", "DAPI · GFP"],
+  ["six channels that a program counts from 0", "{WT|KO}_<c0|c1|c2|c3|c4|c5>.tif", "c0 · c1 · c2 · c3 · c4 · c5"],
+  ["dyes with a number that is no laser line", "WT_{1|2}_<DAPI|BODIPY 493|SYTO 13>.tif", "DAPI · BODIPY 493 · SYTO 13"],
   ["a wave behind the well", "{A01|A02}_<w1|w2>.tif", "w1 · w2"],
   ["a wave written on to the site", "exp_A01s{1|2}<w1|w2>.tif", "w1 · w2"],
   ["a channel in front of the lens", "HeLa_{1|2}_<c1|c2>_20x.tif", "c1 · c2"],
@@ -367,6 +379,31 @@ const SAMPLES: Row[] = [
   ["cells called like a protein in folders of stains with a title", "{DAPI IF|IL-1a IF}/{GFP|RFP}_XY0{1|2}.tif"],
   ["folders that only read like the dye CF 021 without their hyphens", "C-f02-_{1|2}/<blue|green>.tif", "blue · green"],
   ["cells called like a colour in a folder of merged pictures", ["HE CH{1|2}/{green|red}_1.tif", "HE Overlay/{green|red}_1.tif"]],
+  ["images that are left of a larger set, each with a number of its own", ["NCL KD DAPI (1).tif", "NCL KD E-cadherin (2).tif", "NCL KD ZO-1 (2).tif"]],
+  ["cells called like a protein, each folder with its merged pictures", "{GFP|RFP}/cell{1|2}{|_merge}.tif"],
+  ["conditions called like structures, each folder with one colour and its merged pictures", ["Actin/cell{1|2}-{GFP|merge}.tif", "Lamin/cell{1|2}-{DAPI|merge}.tif"]],
+  ["cell lines in a folder of DAPI images", "DAPI_HeLa/H2B-{GFP|RFP}.tif"],
+  ["controls in a folder of DAPI images", "DAPI_HeLa/{C1|C2}.tif"],
+  ["cells that have a protein, by a plus", "{RFP+|GFP+}_{1|2}.tif"],
+  ["cells that have it not, by a minus", "{RFP-|GFP-}_{1|2}.tif"],
+  ["cells sorted by a marker", ["{CD4+|CD8+}_{1|2}.tif", "{Ki67-|Ki67+}_x{1|2}.tif"]],
+  ["a sign in brackets, or in front", ["{GFP(+)|RFP(+)}_{1|2}.tif", "{+GFP|+RFP}_x{1|2}.tif"]],
+  ["a sign as a word", ["{GFP|RFP}pos_{1|2}.tif", "x_{GFP|RFP}_{pos|neg}_{1|2}.tif", "{CD4|CD8}neg {1|2}.tif"]],
+  ["a sign in Japanese", ["{GFP|RFP}陽性_{1|2}.tif", "{GFP|RFP}_陰性_x{1|2}.tif"]],
+  ["with and without a treatment, by a sign alone", ["Dox_1_GFP.tif", "Dox-_1_DAPI.tif"]],
+  ["Zenodo 15050478, two ways to stain with a dose in one", ["IsolatedNucleiNucBlue_00{1|2|3|4}.tif", "IsolatedNuclei_PI_100nM_A4GFP_00{1|2|3|4}.tif"]],
+  ["a stain and the hours of another one", "WT_{DAPI|GFP 24h}_{1|2}.tif"],
+  ["a word beside a dye in some fields only", ["Nuclei_NucBlue_00{1|2|3|4}.tif", "Nuclei_PI_00{2|3|4|5|6}.tif"]],
+  ["a word that is set apart in another way than the dye", "Nuclei{NucBlue|_PI}_00{1|2|3}.tif"],
+  ["segments of a spine", "rat{1|2}_C{1|2|3|4|5|6|7}.tif"],
+  ["chambers of a slide", "slide1_c{1|2|3|4|5|6|7|8}.tif"],
+  ["a row of wells on two plates", "plate{1|2}_C{01|02|03|04|05|06|07|08|09|10|11|12}.tif"],
+  ["clones with two digits", "{WT|KO}_c{01|02|03}.tif"],
+  ["wells of two slides", "s{1|2}_C{01|02}.tif"],
+  ["experiments, each with a colour", ["Ex1_GFP_{1|2}.tif", "Ex2_RFP_{1|2}.tif"]],
+  ["experiments as folders", ["Ex1/GFP_{1|2}.tif", "Ex2/RFP_{1|2}.tif"]],
+  ["embryos", ["Em1_DAPI_{1|2}.tif", "Em2_GFP_{1|2}.tif"]],
+  ["wells of row C, their planes in a stain", "{C01|C02|C03}_f0{1|2}_z~0|1|2~.tif"],
   ["weeks", "mouse{A|B}_{w1|w2}.tif"],
   ["a section with another stain", "mouse{1|2}_{HE|DAPI|IHC}.tif"],
   ["plants under a light", "{Blue|Red}_light_{1|2}.tif"],
@@ -384,16 +421,17 @@ const SAMPLES: Row[] = [
 
 const sorted = (value: Iterable<string>) => [...value].sort();
 /** A plan as the patterns write it. */
-const asExpected = ({fields = []}: ReturnType<typeof planOf>): ExpectedField[] => fields.map(({files, overlays = []}) => ({files: files.map(({path, z, t}) => ({path, ...(z === undefined ? {} : {z: z!}), ...(t === undefined ? {} : {t: t!})})), overlays}));
+const asExpected = ({fields = []}: ReturnType<typeof planOf>): ExpectedField[] => fields.filter(({files}) => files.length > 1).map(({files, overlays = []}) => ({files: files.map(({path, z, t}) => ({path, ...(z === undefined ? {} : {z: z!}), ...(t === undefined ? {} : {t: t!})})), overlays}));
 const inOrder = (value: ExpectedField[]) => value.map(({files, overlays}) => ({files: files.toSorted((a, b) => a.path < b.path ? -1 : 1), overlays: sorted(overlays)})).sort((a, b) => a.files[0].path < b.files[0].path ? -1 : 1);
 
 describe("which files are one field", () => {
   for (const [title, table] of [["public studies", STUDIES], ["studies kept aside", UNSEEN], ["studies kept aside whose colours are not found", MISSED], ["what the names leave open", UNDECIDED], ["names drawn at random", DRAWN], ["names drawn at random whose colours are not found", LEFT], ["documented names", DOCUMENTED], ["ordinary names", ORDINARY], ["samples called like a colour", SAMPLES]] as const) {
     it.each(table.map(([source, names, colours]) => ({source, names, colours})))(`${title}: $source`, ({names, colours}) => {
-      // A file alone is a field by itself, and needs no plan.
+      // A file alone is a field by itself: the plan may name it for its colour, and says no more of it.
       const expected = listed(names).filter(({files}) => files.length > 1), all = paths(names), plan = planOf(all);
       expect(inOrder(asExpected(plan))).toEqual(inOrder(expected));
-      if (colours) expect([...new Set(plan.fields![0].files.map(({colour}) => colour))].join(" · ")).toBe(colours);
+      if (colours) expect([...new Set(plan.fields!.find(({files}) => files.length > 1)!.files.map(({colour}) => colour))].join(" · ")).toBe(colours);
+      for (const {files, ...field} of plan.fields!) if (files.length < 2) expect({...field, ...files[0], stain: ""}).toEqual({path: files[0].path, colour: expect.any(String), stain: ""});
       // The order in which files are chosen says nothing.
       expect(inOrder(asExpected(planOf(all.toReversed())))).toEqual(inOrder(expected));
     });
@@ -412,6 +450,10 @@ describe("what a plan says", () => {
     expect(names("A1--W00001--P0000{1|2}--Z~00000~--T^00000|00001^--<Cy3|eGFP>.tif")).toEqual(["A1--W00001--P00001", "A1--W00001--P00002"]);
     expect(names("{-1|1}_A01_<DAPI|GFP>.tif")).toEqual(["-1_A01", "1_A01"]);
     expect(names("TimePoint_^1|2^/ZStep_~1|2~/A01_s1_w<1|2>.TIF")).toEqual(["A01_s1"]);
+    // Signs belong to the word they stand at.
+    expect(names("{Dox-|-Dox|-_-_1|+_-_1}_<DAPI|GFP>.tif")).toEqual(["Dox-", "-Dox", "-_-_1", "+_-_1"]);
+    expect(names("WT - <DAPI|GFP>.tif")).toEqual(["WT"]);
+    expect(names("--W00001--P00001--<dapi|pm-647>.tif")).toEqual(["W00001--P00001"]);
     // Nothing in common but the colours.
     expect(names("<DAPI|GFP>.tif")).toEqual([null]);
     expect(names("WT/<DAPI|GFP>.tif")).toEqual(["WT"]);
@@ -428,7 +470,7 @@ describe("what a plan says", () => {
     expect(field).toHaveLength(1);
     // Read as one more plane it would be added up with the others.
     expect(plan(...planes, "A01_BF.tif", "A01_DAPI.tif")).toEqual([field[0], {name: "A01", files: [{path: "A01_BF.tif", colour: "BF"}, {path: "A01_DAPI.tif", colour: "DAPI", stain: "DAPI"}]}]);
-    expect(plan(...planes, "A01_BF.tif")).toEqual(field);
+    expect(plan(...planes, "A01_BF.tif")).toEqual([field[0], {files: [{path: "A01_BF.tif", colour: "BF"}]}]);
     expect(plan(...planes, "A01_merge.tif")).toEqual([{...field[0], overlays: ["A01_merge.tif"]}]);
   });
   it("makes the same fields whatever the order in which the files were chosen", () => {
@@ -441,15 +483,39 @@ describe("what a plan says", () => {
     expect(plan("A01_DAPI.tif", "A01_BF.png")).toHaveLength(1);
   });
   it("leaves two files for one colour apart, whichever is the right one", () => {
-    expect(plan("A01_s1_w1164FBEEF-F77C-4892-86F5-72D0160D4FB2.tif", "A01_s1_w1264FBEEF-F77C-4892-86F5-72D0160D4FB2.tif", "A01_s1_w2364FBEEF-F77C-4892-86F5-72D0160D4FB2.tif")).toEqual([]);
+    expect(plan("A01_s1_w1164FBEEF-F77C-4892-86F5-72D0160D4FB2.tif", "A01_s1_w1264FBEEF-F77C-4892-86F5-72D0160D4FB2.tif", "A01_s1_w2364FBEEF-F77C-4892-86F5-72D0160D4FB2.tif").map(({files}) => files.map(({colour}) => colour))).toEqual([["w1"], ["w1"], ["w2"]]);
+  });
+  it("gives a file alone the colour and the stain of its name, and no name of its own", () => {
+    expect(plan("A01_DAPI.tif")).toEqual([{files: [{path: "A01_DAPI.tif", colour: "DAPI", stain: "DAPI"}]}]);
+    // All pictures of one colour in one choice, those of the next in another.
+    expect(plan(...paths("A0{1|6}_DAPI.tif"))).toEqual(["A01_DAPI.tif", "A06_DAPI.tif"].map(path => ({files: [{path, colour: "DAPI", stain: "DAPI"}]})));
+    expect(plan("GFP/1.tif")).toEqual([{files: [{path: "GFP/1.tif", colour: "GFP", stain: "GFP"}]}]);
+    // A filter says nothing about what was stained.
+    expect(plan("A01_Cy5.tif", "A02_ch01.tif")).toEqual([{files: [{path: "A01_Cy5.tif", colour: "Cy5"}]}, {files: [{path: "A02_ch01.tif", colour: "ch01"}]}]);
+    // What is the sample in one name is none of the colours in another, and a title says what all its images show.
+    expect(plan("GFP_2_KRAS.tif", "HE DAPI/GFP_3.tif", "A01_c2.tif", "GFP_1_DAPI.tif").flatMap(({files}) => files.map(({path, colour}) => [path, colour]))).toEqual([["GFP_1_DAPI.tif", "DAPI"]]);
+    // Nothing is said of the image where the name says it of the sample, or says several colours.
+    expect(plan("WT_1.tif", "RFP+_1.tif", "CD4-_1.tif", "NCL-KO_1.tif", "C1_1.tif", "HeLa GFP/1.tif", "WT_DAPI_GFP.tif", "WT_DAPI_merge.tif")).toEqual([]);
+  });
+  it("says where the files of a field may be samples as well as colours", () => {
+    const sure = (pattern: Names) => (plan(...paths(pattern)) as Array<{files: unknown[]; sure?: boolean}>).filter(({files}) => files.length > 1).map(field => field.sure ?? true);
+    // Coverslips, clones or controls; two lines; a word that nobody knows.
+    for (const open of ["{WT|KO}_<c1|c2|c3>.tif", "{day1|day2}_<C1|C2>.tif", "{A01|A02}_<w1|w2>.tif", "<C1|C2>-exp.tif", "<GFP|RFP>_{1|2}.tif", "<tdTomato|GFP>/section{1|2}.tif", "<nuclei|actin>_{1|2}.tif", "<DAPI|KRAS>_{1|2}.tif",
+      // Chambers of a slide, slides, and images of a database.
+      "<Channel 1|Channel 2>/{1|2}.tif", "<ch1|ch2>_{1|2}.tif", "<1_DAPI|2_GFP>_{a|b|c}.tif", ["cell_5af20a10-82ae-48fa-ac50-7ae8ac3aa544_GFP.tif", "cell_eaeea614-51ed-43b3-a4ff-088730911e4c_DAPI.tif"]]) expect(new Set(sure(open)), String(open)).toEqual(new Set([false]));
+    for (const plain of ["{1|2}_<DAPI|GFP>.tif", "{1|2}_<BF|GFP>.tif", "{WT|KO}_<ch00|ch01>.tif", "{A01|A02}_s1_<w1|w2>.tif", "exp{1|2}_<z1c1|z1c2>.tif", "exp{1|2}_T0001_Z0001_<C01|C02>.tif", "r01c0{1|2}f01p01-<ch1|ch2>sk1fk1fl1.tiff", "exp{1|2}_<w1DAPI|w2GFP>.tif", "<DAPI|GFP>/{1|2}.tif",
+      "{1|2}_<CH1|CH2|CH4>.tif", "{1|2}_<ch1|ch2>_z01.tif", "x{1|2}_time1_pos1_<ch1|ch2>_frame000001_Nz12.tif", "<ch00|ch01>/{1|2}.tif", ["A01_s1_w1164FBEEF-F77C-4892-86F5-72D0160D4FB2.tif", "A01_s1_w2364FBEEF-F77C-4892-86F5-72D0160D4FB2.tif"]]) expect(new Set(sure(plain)), String(plain)).toEqual(new Set([true]));
+    // The planes of one colour leave nothing open, whatever is called so.
+    expect(sure("WT_GFP_z~01|02|03~.tif")).toEqual([true]);
   });
   it("tells folders of the same name apart by the order of their files, or not at all", () => {
     const files = paths("img/A0{1|2}_<DAPI|GFP>.tif");
     // The first mention of a path is the first file that has it.
     expect(plan(...files, ...files).map(({name, files}) => [name, ...files.map(({path}) => path)])).toEqual([1, 1, 2, 2].map(well => [`A0${well}`, `img/A0${well}_DAPI.tif`, `img/A0${well}_GFP.tif`]));
     // One of the two has no GFP, and nothing says which: DAPI of the one never goes with GFP of the other.
-    expect(plan("A01_DAPI.tif", "A01_DAPI.tif", "A01_GFP.tif")).toEqual([]);
-    expect(plan("A01_DAPI.tif", "A01_DAPI.tif", "A01_GFP.tif", "A01_GFP.tif")).toEqual([]);
+    const alone = (...names: string[]) => plan(...names).map(({files}) => files.map(({colour}) => colour));
+    expect(alone("A01_DAPI.tif", "A01_DAPI.tif", "A01_GFP.tif")).toEqual([["DAPI"], ["DAPI"], ["GFP"]]);
+    expect(alone("A01_DAPI.tif", "A01_DAPI.tif", "A01_GFP.tif", "A01_GFP.tif")).toEqual([["DAPI"], ["DAPI"], ["GFP"], ["GFP"]]);
   });
   it("keeps to the lengths that the API takes", () => {
     const long = "\u{1f9eb}".repeat(400), [{name, files}] = plan(`${long}_DAPI.tif`, `${long}_${"\u{1f9eb}".repeat(150)}.tif`, `${long}_GFP.tif`);

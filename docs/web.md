@@ -186,29 +186,44 @@ Numeric CSV import handles already measured assays; no instrument-specific proce
 
 A field may lie in several files: one for each colour, plane or time. `planOf` (`import-plan.ts`) reads from the names of the
 chosen files which of them belong together, and the plan goes to the server with them ([plan](drafts/open-any-image/plan.md),
-section 2.1). It decides nothing about whether a file is used: every file is sent and opened, one that the plan does not name is
-read by itself, and the server takes a planned field apart when its files hold more than one colour or have another size.
+section 2.1). It decides nothing about whether a file is used: every file that may hold an image is sent and opened, one that the
+plan does not name is read by itself, and the server takes a planned field apart when its files hold more than one colour or have
+another size. A single file is in the plan when its name says a colour (`A01_DAPI`), for that colour and its stain.
 
 Names written alike are laid over each other (`name-parts.ts`). The part that changes while the rest stays the same is the
 colour when it reads as one (`name-reading.ts`): a dye, a filter, a fluorescent protein or a kind of light, a number after a
 channel's marker (`ch01`, `c1`, `w2`), or a word that stands in a dye's place (`A01_DAPI`, `A01_EdU`). Numbers after `z`, `t`,
 `plane`, `time` or `ZStep` are heights and times (`name-axes.ts`). Conditions, wells and positions never join files, nor does a
-number alone (`WT_1`, `WT_2`).
+number alone (`WT_1`, `WT_2`). Letters and digits of full width are read like the ordinary ones, and shown as they are written.
 
 A field in two parts is seen at once. Two samples in one field are seen by nobody. So the files stay apart wherever these rules
-do not decide:
+do not decide. Some names can be read in two ways, as the colours of one place or as several places. They are joined, and the
+field says `sure: false`: whether it is one place is left to the pixels. Such are a letter and a number (`WT_c1`, `WT_c2`), colours that samples are
+called after as well with no dye among them (`GFP_1`, `RFP_1`), a word that nobody knows beside a dye (`KRAS`), folders or titles
+called `Channel 1` that may be chambers of a slide, numbers that go with the colour (`1_DAPI`, `2_GFP`), and an identifier that no
+other file has.
 
 - **A name says its colour once.** A sample may be called like a stain: GFP cells, an NCL knock-out, control 1 as `C1`. Where
   two parts of a name could each be the colour, the files stay apart, whatever the parts are written with, unless one of
   them is plainly the channel (`ch00`, `A01_s1_w1`): it is the colour, and the other stays in the name of the field. A dye
   says more than what samples are called after too, which is a protein, a structure, a plain colour (red cells), a letter with a
-  number; and where some files have a dye or `brightfield`, any other text in its place may be a colour (`S6` beside `DAPI`).
-  What is the sample in one name is so in all of them: beside `GFP_DAPI`, `GFP_H3K4me1` is no image of GFP. Two stains of the
-  title (`DAPI-GFP_A01_GFP`) name no image.
+  number; and where some files have a dye or `brightfield`, any other text in its place may be a colour (`S6` beside `DAPI`),
+  when it is one in the whole selection and not in one pair: it stands beside a known colour in every field that has it, and is
+  set apart in the name like the dye. What is the sample in one name is so in all of them: beside `GFP_DAPI`, `GFP_H3K4me1` is
+  no image of GFP. Two stains of the title (`DAPI-GFP_A01_GFP`) name no image.
+- **A folder may be the sample too.** It is a colour when it changes with the colour that its files say
+  (`20585-Hoechst/A01_s1_w1`), or when they say none. One that holds several colours or a merged picture is none
+  (`Actin/1_GFP` beside `Actin/1_merge`), unless it is called after a dye. One dye in the title of a folder is what its images
+  show: `DAPI_HeLa/GFP_1` and `DAPI_HeLa/RFP_1` are two samples.
+- **A sign on a stain names the cells that have it or not** (`RFP+`, `CD4-`, `GFPneg`), a dose or a time beside it what was done to
+  them (`PI_100nM`): no channel is called so. Signs at the ends of a word belong to it, in the name of a field too (`Dox-`,
+  `-_-_1`).
 - **A letter and a number (`C1`, `w1`) may be a control, a well or a week.** They are channels only when the others of the
   selection make it plain: counted from the first, at the end of the name or as Fiji writes them in front of it, with the same
-  partners in every field; `w1` only behind a well or a site (`A01_w1`).
-- **A number belongs to the word it counts** (`slide 1 GFP`, `exp 5`), and a folder is a colour only with its whole name
+  partners in every field; `w1` only behind a well or a site (`A01_w1`). Five or more of them, or numbers of two digits, are a
+  row of wells, clones or slices, unless they are counted from 0, as only programs do (`c0` to `c5`). `C01` in front of the counts
+  of its fields, planes or times is a well (`C01_f02_z0`).
+- **A number belongs to the word it counts** (`slide 1 GFP`, `exp 5`, `Ex1`), and a folder is a colour only with its whole name
   (`GFP`, `1_DAPI`). `HeLa GFP`, `WT_DAPI`, `DAPI 2` and `GFP+` are samples, and `300nm`, `350nm`, `400nm` are sizes.
 - **A height or a time is read from its form** (`z001`, `T0001_XY01`, `t01z01`, `Z[00001]`), or where the other names leave no
   doubt: `z0` to `z4`, `time_1` to `time_3`, `t1` behind the count of a site. `T1` and `HE_T01` may be tumours: a capital `T` with
