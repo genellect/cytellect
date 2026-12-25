@@ -154,7 +154,8 @@ automatic background. 2026-12-25.
 **Images of 8 and 16 bits are measured and exported as before.** For nine registered fields (three of 8 bits, six of 16) the worker
 made 117 analyses from the saved nuclei, with the code before this change and with that of f3f88fa90: the four measurement
 protocols, an edit, four nucleolar detectors and the nucleoplasm of each, and the export and replay of all. All 2,205 files were
-the same byte for byte, previews and outlines included (of the ROI archives, which hold the time of writing, every entry).
+the same byte for byte, previews and outlines included (of the ROI archives, which hold the time of writing, every entry). After
+the import had been joined, the same comparison of 47f07f8a6 with the import alone (282db7927) gave no difference, either.
 
 Nuclei were also detected again with Fiji in 45 fields of the [baseline](#baseline-of-a-release) (`bbbc013`, `bbbc039`,
 `nuclear-scale`, `actd`, `plk1`) under nuclear-size/1.3.0. Against a recording of 1.2.0 of the same day and machine, all 81 outline
