@@ -176,7 +176,7 @@ def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] 
   - 置き場所が答えない時は、「ない」と数えずに、その失敗を出す。行だけを消すと、ファイルを探せなくなるため（Python 3.14 の `Path.exists` は、この時も偽を返すので使わない）。
 - `tests/test_file_access.py`：`api/` と `worker/` のすべてのファイルの構文木から、`safe_path` と `relative_path` と、データの置き場所そのもの（`store.root` と `settings.data_dir`）を使う所を探す。名前をつなぐ式だけを探すと、変数に入れてからつなぐ書き方を見落とすので、使う所を全部挙げる。
   - `safe_path` と `relative_path` を使ってよいのは `api/files.py` と `api/db.py` だけ。置き場所そのものを使ってよいのは、この 2 つと `api/config.py`、K4-1 に挙げた PC 版だけのモジュールのうち、いま使っている 5 つ（`local.py`、`local_storage.py`、`app_update.py`、`desktop.py`、`cloud_account.py`）。使わなくなったら、一覧から外す。
-  - 子プロセスに設定を渡す文（`configuration["data_dir"] = str(settings.data_dir)`）だけは、どこにあってもよい。
+  - 子プロセスに設定を渡す文（`configuration["data_dir"] = str(settings.data_dir)`）と、子プロセスがそれを受け取る文だけは、どこにあってもよい。設定の辞書からほかの所で `data_dir` を取り出すと、挙げる。
   - ほかで見つけたら、ファイルと行を示して失敗する。`cloud` の窓口（`api/cloud/files.py`、K5-1）は、作る時に一覧へ足す。
 
 **手順** `api/files.py` に 3 つの関数を足す。表、チャンネル別、OME、旧形式、合成の登録の順に移す。`publish_run`、`purge_workspace` を移す。最後に `tests/test_file_access.py` を足す。
@@ -238,7 +238,7 @@ class Objects:                                            # boto3 は作る時�
 - `CloudFiles.get`、`has`、`record`、`folder`：`result_dir` は `labs/<研究室>/<解析>/runs/<試行>` の形だけを受け付け（ほかは `ValueError("invalid_storage_path")`）、`job_attempts.outputs` を引く。`field`、`field_has`、`table` は `storage` を引く。名前がなければ `FileNotFoundError`。`has`、`field_has`、`record` は、保管先に聞かずに DB だけで答える。
 - `result_dir` か `key` が、`workspaces.lab_id` と違う研究室か、別の解析を指す時は、保管先に聞かずに `StoredFileDamaged("lab_mismatch")` で止め、その前に `on_lab_mismatch(解析, 研究室)` を呼ぶ。W22 が、ここで `event = "lab_mismatch"` を記録する。
 - 取得：大きさか SHA-256 が違う時と、途中で切れた時は、1 回だけ取り直す。保管先にない時は、行を 1 回だけ読み直し、`key` が替わっていれば、そちらを取る（K5-3 が置き場所を差し替えた直後のことがある）。
-- 手元の控えは `<data_dir>/cache/` の下に、PC 版と同じ相対の名前で置く。`.partial` に書いてから名前を替える。合計が `CYTELLECT_FILE_CACHE_BYTES` を超えたら、使った時刻の古い順に消す。60 秒以内に使ったものと、作り直しを待つ元画像は消さない。`work` は、縮小画像の控えも `<data_dir>/cache/` の下に置き、同じ上限に数え、同じ順に消す（Cloud Run では、手元のファイルもメモリーを使うため）。`workspaces/` の下で受け付けるのは、作り直せる縮小画像の控えだけ。ほかは `NotImplementedError`。更新の時刻はいつも同じにする（縮小画像の控えが、画像の更新の時刻を鍵に使うため）。
+- 手元の控えは `<data_dir>/cache/` の下に、PC 版と同じ相対の名前で置く。`.partial` に書いてから名前を替える。合計が `CYTELLECT_FILE_CACHE_BYTES` を超えたら、使った時刻の古い順に消す。60 秒以内に使ったものと、作り直しを待つ元画像と、`folder` がほかの名前を集めている間のファイルは消さない。`work` は、縮小画像の控えも `<data_dir>/cache/` の下に置き、同じ上限に数え、同じ順に消す（Cloud Run では、手元のファイルもメモリーを使うため）。`workspaces/` の下で受け付けるのは、作り直せる縮小画像の控えだけ。ほかは `NotImplementedError`。更新の時刻はいつも同じにする（縮小画像の控えが、画像の更新の時刻を鍵に使うため）。
 - 同じファイルを同時に求められたら、1 回だけ取りに行く。同時に戻す元の大きさの合計は 192 MiB まで。1 つで超えるものは単独で扱い、小さいものに追い越されない。
 - 作り直し：`storage` にない `channel-<id>.npy` と `labels.npy` は、`api/stored_arrays.py` の `rebuild_array(info, name, original, target)` で元画像から作る。何を残し、何を作り直すかは、同じファイルの `kept_files(info)` と `original_of(info, name)` が決める。チャンネルは `image_info.channels` の並び順で `ch<番号>.tif` か `ome.tif` の面に対応し、読み取りは登録と同じ `read_region_channel`、`read_region_ome_channels`、`read_label_tiff`、書き方は `np.save(..., allow_pickle=False)`。`image_info` に記録したハッシュ値と違えば `StoredFileDamaged`。
 - 取り込みの面は作り直さない。読み取りの部品の版で値が変わりうること、`outline-<id>.npy` がどの TIFF にもないこと、`ome.tif` には全部の色が入り、1 色を見るだけでも全部を取ることになる（色の数にも大きさにも上限がない）ことによる。

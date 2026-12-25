@@ -270,7 +270,7 @@ def reads_without_an_order(path):
         while isinstance(parents[last], ast.Attribute) and isinstance(parents[parents[last]], ast.Call):
             last = parents[parents[last]]
         taken = last.func.attr if isinstance(last.func, ast.Attribute) else ""
-        if taken in ("one", "scalar_one", "scalar_one_or_none") or (taken in ("first", "scalar") and names_one_row(calls)):
+        if taken in ("one", "one_or_none", "scalar_one", "scalar_one_or_none") or (taken in ("first", "scalar") and names_one_row(calls)):
             continue
         while not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
             function = parents[function]
