@@ -1,5 +1,6 @@
 """The window to a Store's saved files (cytellect_api/files.py, results.py). The files hold synthetic (合成) bytes."""
 
+import asyncio
 import errno
 import json
 import os
@@ -212,6 +213,26 @@ def test_a_draft_stays_when_nobody_knows_whether_its_row_was_saved(store):
         (draft.folder / "ch0.tif").write_bytes(b"pixels")
         raise CommitUnanswered
     assert store.files.field("w", "new", "ch0.tif").read_bytes() == b"pixels"
+    # The server stops while the request closes what was sent: the end of the request takes the place of the first error.
+    with pytest.raises(asyncio.CancelledError), store.files.draft("w", "fields", "ended") as draft:
+        (draft.folder / "ch0.tif").write_bytes(b"pixels")
+        try:
+            raise CommitUnanswered
+        finally:
+            raise asyncio.CancelledError
+    assert store.files.field("w", "ended", "ch0.tif").read_bytes() == b"pixels"
+
+
+@pytest.mark.parametrize("error", [HTTPException(422, "unsupported_or_invalid_image"), FileNotFoundError("ch0.tif")])
+def test_what_fails_because_the_workspace_was_deleted_says_so(store, error):
+    with pytest.raises(HTTPException) as refused, store.files.draft("w", "fields", "new"):
+        store.files.delete_workspace("w", ())
+        raise error
+    assert (refused.value.status_code, refused.value.detail) == (404, "workspace_not_found")
+    # A request that was ended is still ended.
+    with pytest.raises(asyncio.CancelledError), store.files.draft("w", "fields", "other"):
+        store.files.delete_workspace("w", ())
+        raise asyncio.CancelledError
 
 
 def test_a_draft_takes_no_place_that_is_taken(store):

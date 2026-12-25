@@ -68,16 +68,22 @@ class Files(Protocol):
     def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] = ()) -> int: ...
 
 
+def _exists(folder: Path) -> bool:
+    """Not Path.exists: since Python 3.14 it is False for a drive that does not answer, too."""
+    try:
+        folder.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
 def _delete(folder: Path) -> bool:
     """Delete a folder with what is in it; False when there is none. What another process deletes first is not missed."""
     def failed(_function, _path, error):
         if not isinstance(error, FileNotFoundError):
             raise error
 
-    try:
-        # Not Path.exists: since Python 3.14 it is False for a drive that does not answer, too.
-        folder.stat()
-    except (FileNotFoundError, NotADirectoryError):
+    if not _exists(folder):
         return False
     shutil.rmtree(folder, onexc=failed)
     return True
@@ -172,15 +178,25 @@ class LocalFiles:
               received: Mapping[str, str] | None = None) -> Iterator[Draft]:
         """The folder of a new image or table, where it stays once it is kept; without keep() it is deleted at the end of
         the block. It also stays when nobody knows whether the row was saved: files without a row take space, a row without
-        its files is a lost image. `received` names the originals that the Web service holds already."""
+        its files is a lost image. Where the folder is gone, the workspace was deleted meanwhile, whatever failed for it.
+        `received` names the originals that the Web service holds already."""
+        from fastapi import HTTPException
+
         from .db import CommitUnanswered
 
         draft = Draft(self._folder("workspaces", wid, kind, item))
         draft.folder.mkdir(parents=True)
         try:
             yield draft
-        except CommitUnanswered:
-            draft.keep()
+        except BaseException as error:
+            # The error that says so may have been replaced since, as when a request is ended while it closes its files.
+            replaced: BaseException | None = error
+            while replaced is not None and not isinstance(replaced, CommitUnanswered):
+                replaced = replaced.__context__
+            if replaced is not None:
+                draft.keep()
+            elif isinstance(error, Exception) and not _exists(draft.folder):
+                raise HTTPException(404, "workspace_not_found") from None
             raise
         finally:
             if not draft.kept:

@@ -28,7 +28,7 @@ Inside a transaction or a `read()`, every read of the same `Store` uses the conn
 
 ## Stored files
 
-The API and the worker read, save and delete files through `store.files` ([`files.py`](../services/api/src/cytellect_api/files.py)), by the place the database recorded and the file's name, so that the Web service can keep them in object storage. None of their other modules builds a path of a saved file: `tests/test_file_access.py` reads the source and names the line that does. Only the settings and the modules that run the PC version around the service (its lock, owner, updates and storage) use the data folder itself.
+The API and the worker read, save and delete files through `store.files` ([`files.py`](../services/api/src/cytellect_api/files.py)), by the place the database recorded and the file's name, so that the Web service can keep them in object storage. None of their other modules builds a path of a saved file: `tests/test_file_access.py` reads the source and names the lines that use the data folder or turn a name into a path. It does not see what is joined to a path that the window gave, or what is asked of `work()`: that is for files of this computer alone, which the Web service may lose at any time. Only the settings and the modules that run the PC version around the service (its lock, owner, updates and storage) use the data folder itself.
 
 | Call | Use |
 |---|---|
