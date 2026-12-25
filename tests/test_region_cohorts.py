@@ -47,7 +47,7 @@ def finish_analysis(app, settings):
     return read_json(output / "measurements.json")
 
 
-def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw"):
+def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw", recipes=({}, {})):
     client, app, settings = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", json={"title": "cohort"}, headers=HEADERS).json()["id"]
     sources, originals, metadata = [], {}, {}
@@ -64,7 +64,8 @@ def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw"):
             assert upload.status_code == 201, upload.text
             fid = upload.json()["id"]
             request = {"field_ids": [fid], "recipe": {"version": "1.2.0", "region_set_id": "nuclei", "label": "Nuclei",
-                "source": "stardist_nuclear", "defining_channel_id": "ch1", "nuclear_role_source": "recorded_stain"}}
+                "source": "stardist_nuclear", "defining_channel_id": "ch1", "nuclear_role_source": "recorded_stain",
+                **recipes[index]}}
         else:
             fid = make_field(client, wid).json()["id"]
             request = region_request(fid)

@@ -17,8 +17,12 @@ MISSING_RATE_WARNING_POINTS = 10
 
 
 def comparable_region_recipe(recipe: dict) -> dict:
-    """Compare detector settings for cohorts whose per-field parents are separately pinned."""
+    """Compare detector settings for cohorts. What belongs to one field is pinned or recorded for that field: its
+    parents, and how the size of its detection copy was chosen (nuclear recipes 1.7.0 and 1.9.0)."""
     value = deepcopy(recipe)
+    if value.get("detection_scale") is not None:
+        for key in ("version", "detection_scale", "nucleus_diameter_px"):
+            value.pop(key, None)
     if value.get("source") == "fiji_nuclear_compartment":
         value.pop("nuclear_revision_id", None)
         value.pop("nucleolar_revision_id", None)

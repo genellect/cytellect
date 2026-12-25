@@ -128,6 +128,15 @@ def test_ome_manual_region_worker_measures_all_four_original_planes(tmp_path):
     for index in range(4):
         row = next(value for value in rows if value["channel_id"] == f"c{index + 1}")
         assert row["mean"] == float(pixels[index][roi].mean())
+    # The export holds the one file that was uploaded, and the replay reads the four planes from it again.
+    from cytellect_analysis.region_exports import replay_region_bundle
+    from cytellect_worker.regions import run_region_export
+    output = tmp_path / "export-attempt"
+    run_region_export(app.state.store, {"revision_id": edited.json()["revision_id"], "workspace_id": wid,
+                                        "payload": {"include_raw": True}}, output)
+    raw = output / "bundle" / "raw"
+    assert [path.name for path in (raw / fid).iterdir()] == ["ome.tif"]
+    assert replay_region_bundle(output / "bundle", raw, tmp_path / "replayed")["matched_saved_measurements"]
 
 
 def ome_bytes(exposure=None, size=0.1625):

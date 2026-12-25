@@ -27,16 +27,20 @@ UNITS_UM = {"µm": 1.0, "\u03bcm": 1.0, "\\u00b5m": 1.0, "um": 1.0, "micron": 1.
 CENTIMETRE = 3  # ResolutionUnit of TIFF
 
 
+def plausible_size(x_um: float | None, y_um: float | None) -> tuple[float, float] | None:
+    """The size, or None when it is none of a light microscope, the resolution of a screen or a print, or the 1 µm that
+    Bio-Formats writes for an image without a size."""
+    if x_um is None or y_um is None or not all(math.isfinite(value) and MIN_UM <= value < MAX_UM for value in (x_um, y_um)):
+        return None
+    return None if x_um == y_um == 1 or any(math.isclose(x_um * dpi, 25400, rel_tol=1e-4) for dpi in PRINT_DPI) else (x_um, y_um)
+
+
 def _size(x: tuple, y: tuple, source: str) -> dict | None:
     """Two pairs of a value and its unit."""
     if any(str(unit).strip().lower() not in UNITS_UM for _, unit in (x, y)):
         return None
-    sizes = [float(value) * UNITS_UM[str(unit).strip().lower()] for value, unit in (x, y)]
-    if not all(math.isfinite(value) and MIN_UM <= value < MAX_UM for value in sizes):
-        return None
-    if any(math.isclose(sizes[0] * dpi, 25400, rel_tol=1e-4) for dpi in PRINT_DPI):
-        return None
-    return {"pixel_size_x_um": sizes[0], "pixel_size_y_um": sizes[1], "source": source}
+    size = plausible_size(*(float(value) * UNITS_UM[str(unit).strip().lower()] for value, unit in (x, y)))
+    return {"pixel_size_x_um": size[0], "pixel_size_y_um": size[1], "source": source} if size else None
 
 
 def _ome(xml: str) -> dict | None:
@@ -82,21 +86,29 @@ def _metamorph(tif: tifffile.TiffFile) -> dict | None:
     return _size((record["XCalibration"], unit), (record["YCalibration"], unit), "metamorph_metadata")
 
 
-def recorded_pixel_size(path: Path) -> dict | None:
-    """``pixel_size_x_um``, ``pixel_size_y_um`` and the ``source`` of the record, or None. Never raises: a broken record is
-    none, and whether the image can be read is not judged here."""
+def tiff_pixel_size(tif: tifffile.TiffFile) -> dict | None:
+    """The same for a file that is open. A broken record is none."""
     try:
-        with open_tiff(path) as tif:
-            if tif.is_ome:
-                xml = tif.ome_metadata
-                return _ome(xml) if xml and len(xml) <= MAX_TEXT else None
-            if tif.is_imagej:
-                return _imagej(tif)
-            if tif.is_metaseries or tif.is_stk:
-                return _metamorph(tif)
+        if tif.is_ome:
+            xml = tif.ome_metadata
+            return _ome(xml) if xml and len(xml) <= MAX_TEXT else None
+        if tif.is_imagej:
+            return _imagej(tif)
+        if tif.is_metaseries or tif.is_stk:
+            return _metamorph(tif)
     except Exception:
         pass
     return None
+
+
+def recorded_pixel_size(path: Path) -> dict | None:
+    """``pixel_size_x_um``, ``pixel_size_y_um`` and the ``source`` of the record, or None. Never raises: whether the image can
+    be read is not judged here."""
+    try:
+        with open_tiff(path) as tif:
+            return tiff_pixel_size(tif)
+    except Exception:
+        return None
 
 
 def field_pixel_size(paths: Iterable[Path]) -> dict | None:

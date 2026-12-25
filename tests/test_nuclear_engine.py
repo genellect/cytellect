@@ -69,10 +69,10 @@ def test_one_native_plane_and_requested_parameters_preserved(tmp_path, monkeypat
     assert not (tmp_path / "out" / "nucleoli.tif").exists()
 
 
-@pytest.mark.parametrize("shape", [(4097, 3), (3, 4097), (4097, 4097)])
-def test_capacity_fails_before_runtime_or_writes(tmp_path, monkeypatch, shape):
+@pytest.mark.parametrize("image", [np.zeros((40, 30), dtype) for dtype in (np.float32, np.int16, np.uint32)])
+def test_the_detector_is_given_8_or_16_bits(tmp_path, monkeypatch, image):
+    """The worker hands over a 16-bit copy of any other type (pixel_values.detector_copy)."""
     monkeypatch.setattr(engine, "runtime_info", lambda _: pytest.fail("runtime must not be inspected"))
-    image = np.zeros(shape, dtype=np.uint8)
     with pytest.raises(ValueError, match="fiji_input_format"):
         engine.detect_nuclei(image, NuclearDetectorSpec(), tmp_path / "out", "unused")
     assert not (tmp_path / "out").exists()
@@ -99,7 +99,7 @@ def test_explicit_detection_bound_preserves_capacity_and_never_upscales(shape, m
     assert engine.nuclear_detection_shape(shape, detection_max_side=maximum) == expected
 
 
-@pytest.mark.parametrize("maximum", [True, False, 63, 2049, 320.0, "320", np.int64(320)])
+@pytest.mark.parametrize("maximum", [True, False, 63, 320.0, "320", np.int64(320)])
 def test_invalid_explicit_maximum_fails_before_runtime_or_writes(tmp_path, monkeypatch, maximum):
     monkeypatch.setattr(engine, "runtime_info", lambda _: pytest.fail("runtime must not be inspected"))
     with pytest.raises(ValueError, match="fiji_detection_max_side_invalid"):

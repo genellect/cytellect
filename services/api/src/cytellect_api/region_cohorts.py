@@ -177,6 +177,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             exclusions.extend(item for item in config.get("exclusions", []) if item["field_id"] == fid)
             if fid in config.get("backgrounds", {}):
                 backgrounds[fid] = deepcopy(config["backgrounds"][fid])
+        if recipe and recipe.get("nucleus_diameter_px") is not None:
+            recipe = {**recipe, "nucleus_diameter_px": None}  # Given for a field; its provenance keeps it.
         request = RegionAnalysisRequest.model_validate({"field_ids": sorted(ids), "recipe": recipe, "measurement": policy,
                                                        "backgrounds": backgrounds, "exclusions": exclusions})
         config = {**region_request_config(request), "analysis_kind": "region-2d",

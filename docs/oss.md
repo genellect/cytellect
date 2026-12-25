@@ -90,7 +90,7 @@ CI でインストーラーを試すだけのビルド（`ci.yml` の `windows-i
 | MorphoLibJ 1.6.5 | 連結成分の処理 | LGPL-3.0-or-later（jar の POM で確認） |
 | Clipper 6.4.2（Java 版） | StarDist の多角形演算 | BSL-1.0（[上流](https://github.com/lightbringer/clipper-java)） |
 | Protobuf Java 3.25.8 | TensorFlow のグラフのメタデータ | BSD-3-Clause |
-| Bio-Formats | CZI の変換と画像形式の読み込み | GPL と BSD の部分を含む（[OME の方針](https://www.openmicroscopy.org/licensing/)） |
+| Bio-Formats | ほかの部品が読めない形式の画像を開く | GPL と BSD の部分を含む（[OME の方針](https://www.openmicroscopy.org/licensing/)） |
 
 論文の Methods では、必要に応じて ImageJ/Fiji、StarDist、CSBDeep、MorphoLibJ を引用する。核のモデルの学習領域は、核小体の検出精度や個別の実験への適合を保証しない。
 
@@ -261,7 +261,7 @@ The [Fiji runtime manifest](../engines/fiji/runtime.lock.json) records official 
 | MorphoLibJ 1.6.5 | Connected components | LGPL-3.0-or-later (from the artifact POM) |
 | Clipper 6.4.2 (Java port) | StarDist polygon operations | BSL-1.0 ([upstream](https://github.com/lightbringer/clipper-java)) |
 | Protobuf Java 3.25.8 | TensorFlow graph metadata | BSD-3-Clause |
-| Bio-Formats | CZI conversion and format support | GPL and BSD components ([OME policy](https://www.openmicroscopy.org/licensing/)) |
+| Bio-Formats | Opens the image formats that no other part reads | GPL and BSD components ([OME policy](https://www.openmicroscopy.org/licensing/)) |
 
 Cite ImageJ/Fiji, StarDist, CSBDeep and MorphoLibJ in Methods as appropriate. The nuclear model's training domain does not establish nucleolar accuracy or fitness for a particular experiment.
 

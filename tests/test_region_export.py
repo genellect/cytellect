@@ -1,11 +1,13 @@
 """Generic-region exports retain pixels, scientific identity and missingness."""
 import csv
 import json
+import shutil
 import zipfile
 from pathlib import Path
 
 import numpy as np
 import pytest
+import tifffile
 from cytellect_analysis.descriptive import describe_regions
 from cytellect_analysis.descriptive_contracts import DescriptiveRequest
 from cytellect_analysis.region_exports import build_region_bundle, replay_region_bundle
@@ -14,6 +16,8 @@ from cytellect_api.db import jobs, revisions
 from cytellect_api.storage import read_json, write_json
 from cytellect_worker.regions import run_region_export
 from sqlalchemy import update
+from test_importing import Import, numbers
+from test_region_nuclear_worker import install_detector, nuclear_fields
 from test_region_worker import execute, lose, setup_fields
 
 
@@ -60,6 +64,36 @@ def test_raw_opt_in_replays_same_measurements_from_tiffs(tmp_path):
     assert result == {"matched_saved_measurements": True, "matched_saved_descriptions": True,
                       "measured_fields_replayed": ["f1"], "unmeasured_fields_preserved_not_reassessed": []}
     assert read_json(tmp_path / "replay" / "measurements.json")["field_tables"] == report["field_tables"]
+
+
+def test_an_imported_field_is_replayed_and_the_methods_say_how_it_was_read(tmp_path, monkeypatch):
+    """Two colours of the second of three times, taken from one file. The planes hold numbers drawn at random."""
+    store, settings, config = nuclear_fields(tmp_path)
+    install_detector(monkeypatch)
+    (tmp_path / "chosen").mkdir()
+    film = numbers(3, 2, 8, 8)
+    tifffile.imwrite(tmp_path / "chosen/film.tif", film, imagej=True, metadata={"axes": "TCYX", "finterval": 90.0, "Labels": ["Hoechst", "GFP"] * 3})
+    read = Import(tmp_path / "chosen", forms={"TIFF C2 T": {"time": 1}})
+    field = read.fields["film"]
+    folder = store.safe_path("workspaces", "w", "fields", "f1")
+    for path in (read.folder / "out" / field["folder"]).iterdir():
+        shutil.copyfile(path, folder / path.name)
+    config["field_snapshot"]["f1"]["image_info"] = field["image_info"]
+    config |= {"backgrounds": {}, "measurement": {"version": "1.1.0", "mode": "raw_intensity"}}
+    config["recipe"]["defining_channel_id"] = "hoechst"
+    report = execute(store, settings, config)
+    assert not report["field_failures"]
+    row = next(row for row in report["field_tables"]["f1"]["rows"] if (row["region_id"], row["channel_id"]) == (19, "gfp"))
+    assert row["integrated"] == film[1, 1, 4:6, 4:6].sum()
+    output = tmp_path / "export"
+    build_region_bundle(output, **bundle_inputs(store, config, report), include_raw=True)
+    result = replay_region_bundle(output / "bundle", output / "bundle" / "raw", tmp_path / "replay")
+    assert result["matched_saved_measurements"] and result["measured_fields_replayed"] == ["f1"]
+    assert f"Field f1: read with tifffile {tifffile.__version__} (TIFF); time point 2 of 3 (90 s) was used." in (output / "methods.md").read_text(encoding="utf-8")
+    with (output / "bundle/regions.csv").open(encoding="utf-8-sig", newline="") as table:
+        assert {row["intensity_source"] for row in csv.DictReader(table)} == {"acquired_grayscale"}
+    source, = json.loads((output / "bundle/revision.json").read_text(encoding="utf-8"))["config"]["field_snapshot"]["f1"]["image_info"]["reading"]["sources"]
+    assert source["path"] == "film.tif" and len(source["sha256"]) == 64
 
 
 def test_diagnostic_export_and_replay_do_not_erase_or_reclassify_failed_fields(tmp_path):

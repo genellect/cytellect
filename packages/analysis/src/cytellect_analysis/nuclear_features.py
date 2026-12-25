@@ -20,7 +20,7 @@ The features describe nuclei only (StarDist nuclear region sets). Nucleolar shap
     from another image, date or publication.
   A nucleus has no signal value when the background was not established, it touches the image border, any of its
   pixels is saturated (at the acquisition limit when one was recorded, else at the storage maximum), its corrected
-  mean is not positive, or its signal is below the background spread: corrected mean / (1.4826 x MAD of the
+  mean is not positive, none of its pixels holds a number, or its signal is below the background spread: corrected mean / (1.4826 x MAD of the
   background pixels) below ``MINIMUM_SIGNAL_TO_BACKGROUND`` (the Signal QC 1.0.0 ratio).
 """
 from __future__ import annotations
@@ -31,10 +31,11 @@ from typing import Any, Callable, Literal
 
 import numpy as np
 
-from .background_candidate import MAD_SCALE, automatic_background
+from .background_candidate import MAD_SCALE, Occupied, search_background
 from .gfp_gate import batch_otsu
-from .masks import validate_label_array
-from .regions import _array_hash
+from .masks import region_boxes, validate_label_array
+from .pixel_values import is_plane, largest_value, numbers
+from .regions import NO_NUMBERS
 from .shape_circularity import circularity
 
 PROTOCOL: Literal["nuclear-features/1.0.0"] = "nuclear-features/1.0.0"
@@ -72,7 +73,7 @@ DEFINITIONS = {
 SAFE_ERROR_CODES = frozenset({"nuclear_features_unavailable", "nuclear_features_mismatch", "nuclear_features_nuclei_only",
                               "nuclear_features_unsupported_request"})
 SignalReason = Literal["background_not_established", "touches_border", "saturated_pixels", "nonpositive_mean",
-                       "background_spread_zero", "below_background_spread"]
+                       "background_spread_zero", "below_background_spread", "no_pixel_with_a_number"]
 
 
 def is_feature(metric: str) -> bool:
@@ -106,12 +107,9 @@ def nuclear_shapes(labels: np.ndarray, *, minimum_area_px: int = MINIMUM_AREA_PX
 
     touching = _border_ids(labels)
     rows: dict[int, dict[str, Any]] = {}
-    # regionprops makes one slot per label value: compact sparse saved IDs first.
-    present = np.unique(labels[labels > 0])
-    compact = np.zeros(labels.shape, np.int64)
-    compact[labels > 0] = np.searchsorted(present, labels[labels > 0]) + 1
-    for region in regionprops(compact):
-        rid, area = int(present[region.label - 1]), int(region.area)
+    for rid, box in region_boxes(labels).items():
+        region = regionprops((labels[box] == rid).astype(np.uint8))[0]
+        area = int(region.area)
         row: dict[str, Any] = {"area_px": area, "solidity": None, "axis_ratio": None, "eccentricity": None,
                                "circularity": None, "missing_reason": None}
         if rid in touching:
@@ -144,21 +142,20 @@ def background_spread(image: np.ndarray, labels: np.ndarray, record: dict[str, A
         if record.get("additional_exclusion"):
             # A compartment recipe's extra exclusion is not part of a nuclear set; it cannot be recomputed here.
             raise ValueError("nuclear_features_unavailable")
-    mask, _ = automatic_background(image, labels)
-    if mask is None:
+    search, _ = search_background(image, Occupied((labels,)))
+    if search.selected is None:
         if record is not None:
             raise ValueError("nuclear_features_mismatch")
         return None, None, "background_not_established"
-    pixels = image[mask].astype(np.float64)
-    median = float(np.median(pixels))
-    if record is not None and (_array_hash(mask, "|u1") != record.get("background_mask_sha256")
+    median = search.median()
+    if record is not None and (search.identity()[0] != record.get("background_mask_sha256")
                                or median != record.get("background_median")):
         raise ValueError("nuclear_features_mismatch")
-    return median, MAD_SCALE * float(np.median(np.abs(pixels - median))), None
+    return median, MAD_SCALE * search.spread(median), None
 
 
 def nuclear_signal(labels: np.ndarray, image: np.ndarray, *, background: float | None, spread: float | None,
-                   background_reason: str | None = None, saturation_value: int | None = None,
+                   background_reason: str | None = None, saturation_value: int | float | None = None,
                    minimum_ratio: float | None = None, keep_pixels: bool = False) -> dict[int, dict[str, Any]]:
     """Corrected pixel statistics of every nucleus label, and the reason a nucleus is not measurable.
 
@@ -167,37 +164,31 @@ def nuclear_signal(labels: np.ndarray, image: np.ndarray, *, background: float |
     ``keep_pixels`` each row also holds the nucleus's raw pixels (``pixels``) for a date's pooled threshold.
     """
     validate_label_array(labels)
-    if image.shape != labels.shape or image.ndim != 2 or image.dtype not in (np.uint8, np.uint16):
+    if image.shape != labels.shape or not is_plane(image):
         raise ValueError("nuclear_features_unavailable")
     ratio_floor = MINIMUM_SIGNAL_TO_BACKGROUND if minimum_ratio is None else minimum_ratio
     if ratio_floor is None or not math.isfinite(ratio_floor) or ratio_floor < 0:
         raise ValueError("nuclear_features_unavailable")
     if (background is None) != (spread is None) or (background is None and background_reason is None):
         raise ValueError("nuclear_features_unavailable")
-    limit = int(np.iinfo(image.dtype).max) if saturation_value is None else int(saturation_value)
+    limit = largest_value(image.dtype) if saturation_value is None else saturation_value
     touching = _border_ids(labels)
-    from scipy import ndimage as ndi
 
     rows: dict[int, dict[str, Any]] = {}
-    # Compact the labels first: find_objects makes one slot per label value, and saved IDs can be large and sparse.
-    present = np.unique(labels[labels > 0])
-    compact = np.zeros(labels.shape, np.int64)
-    inside = labels > 0
-    compact[inside] = np.searchsorted(present, labels[inside]) + 1
-    for index, window in enumerate(ndi.find_objects(compact)):
-        if window is None:
-            continue
-        rid = int(present[index])
-        original = image[window][compact[window] == index + 1]
-        raw = original.astype(np.float64)
-        mean_raw, sd_raw = float(raw.mean()), float(raw.std(ddof=0))
-        row: dict[str, Any] = {"area_px": int(raw.size), "mean_raw": mean_raw, "sd_raw": sd_raw,
-                               "cv_raw": sd_raw / mean_raw if mean_raw > 0 else None, "mean_corrected": None,
-                               "sd_corrected": None, "cv_corrected": None, "signal_to_background": None,
+    for rid, window in region_boxes(labels).items():
+        original = image[window][labels[window] == rid]
+        measured = numbers(original)  # a pixel without a number is no part of the signal
+        raw = measured.astype(np.float64)
+        mean_raw, sd_raw = (float(raw.mean()), float(raw.std(ddof=0))) if raw.size else (None, None)
+        row: dict[str, Any] = {"area_px": int(original.size), "mean_raw": mean_raw, "sd_raw": sd_raw,
+                               "cv_raw": sd_raw / mean_raw if mean_raw is not None and sd_raw is not None and mean_raw > 0 else None,
+                               "mean_corrected": None, "sd_corrected": None, "cv_corrected": None, "signal_to_background": None,
                                "missing_reason": None}
         if keep_pixels:
-            row["pixels"] = original
-        if background is None or spread is None:
+            row["pixels"] = measured
+        if not raw.size:
+            row["missing_reason"] = NO_NUMBERS
+        elif background is None or spread is None:
             row["missing_reason"] = background_reason
         elif rid in touching:
             row["missing_reason"] = "touches_border"
@@ -289,7 +280,7 @@ def compute_features(keys, report: dict[str, Any], field_snapshot: dict[str, Any
         signals, backgrounds = {}, {}
         for fid, field_labels in labels.items():
             image = np.asarray(channel_of(fid, channel_id))
-            if image.shape != field_labels.shape or image.dtype not in (np.uint8, np.uint16):
+            if image.shape != field_labels.shape or not is_plane(image):
                 raise ValueError("nuclear_features_mismatch")
             provenance_record = _channel_record(tables[fid], channel_id)
             median, spread, reason = background_spread(image, field_labels, provenance_record["background"])

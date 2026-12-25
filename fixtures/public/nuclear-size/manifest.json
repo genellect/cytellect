@@ -1,0 +1,1287 @@
+{
+ "schema": "cytellect-public-nuclear-size/1",
+ "report": "docs/public-nuclear-size-validation.md",
+ "script": "scripts/validate_nuclear_size_public.py",
+ "seed": 20261225,
+ "originals": "Downloaded outside the checkout; never committed.",
+ "hashes": "sha256 is that of a whole file; pixels_sha256 that of the pixels read of a file on a server: the planes, members or window named with it, one after another.",
+ "split_rule": "By source: laboratory, instrument and specimen. No source serves both roles.",
+ "model_overlap": "StarDist's Versatile (fluorescent nuclei) model was trained on images of the 2018 Data Science Bowl, which overlap BBBC039. No independent performance is claimed on BBBC039 and BBBC006.",
+ "sources": {
+  "s-bsst265": {
+   "role": "development",
+   "title": "An annotated fluorescence image dataset for training nuclear segmentation methods (Kromp et al. 2020)",
+   "page": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265",
+   "licence": "CC0-1.0",
+   "laboratory": "CCRI Vienna; Zeiss Axioplan II, LSM 780, Leica SP8X; 10x to 63x",
+   "what": "Tumour cryosections, touch imprints, cytospins and HaCaT cells; drawn outlines",
+   "images": "All 79, and 26 windows of them with one to three nuclei or none",
+   "files": [
+    {
+     "name": "dataset.zip",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BSST/265/S-BSST265/Files/dataset.zip",
+     "bytes": 76325475,
+     "sha256": "8285987ed4d57c46a46a55a33c1c085875ea41f429b59cde31d249741aa07ad1"
+    }
+   ]
+  },
+  "bbbc039": {
+   "role": "development",
+   "title": "BBBC039v1 (Caicedo et al. 2018)",
+   "page": "https://bbbc.broadinstitute.org/BBBC039",
+   "licence": "CC0-1.0",
+   "laboratory": "Broad Institute; ImageXpress Micro, 20x",
+   "what": "U2OS, Hoechst; drawn outlines",
+   "images": "25 drawn, and the five of fixtures/public/bbbc039",
+   "files": [
+    {
+     "name": "images.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC039/images.zip",
+     "bytes": 77915748,
+     "sha256": "6f30a5d4fe38c928ded972704f085975f8dc0d65d9aa366df00e5a9d449fddd7"
+    },
+    {
+     "name": "masks.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC039/masks.zip",
+     "bytes": 2753811,
+     "sha256": "f9e6043d8ca56344a4886f96a700d804d6ee982f31e2b2cd3194af2a053c2710"
+    }
+   ]
+  },
+  "bbbc006": {
+   "role": "development",
+   "title": "BBBC006v1 (Ljosa et al. 2012)",
+   "page": "https://bbbc.broadinstitute.org/BBBC006",
+   "licence": "CC0-1.0",
+   "laboratory": "Broad Institute; ImageXpress Micro, 20x",
+   "what": "U2OS, Hoechst, a series through focus; outlines of the focused plane",
+   "images": "Four sites drawn, planes 0, 8, 16 (focused), 24 and 33",
+   "files": [
+    {
+     "name": "BBBC006_v1_labels.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_labels.zip",
+     "bytes": 10099211,
+     "sha256": "2d3ec4e5a3ec0bb94820c9bcd6f102821862f526df2552ff9065a75b1c5e33ac"
+    },
+    {
+     "name": "BBBC006_v1_images_z_00.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_00.zip",
+     "bytes": 836753429,
+     "members": [
+      "BBBC006_v1_images_z_00/mcf-z-stacks-03212011_e05_s2_w1eddc8b10-ad7c-4f51-a4bb-ede9386a8e45.tif",
+      "BBBC006_v1_images_z_00/mcf-z-stacks-03212011_e08_s2_w1909b2e02-b130-4023-8b83-4cd019807bdd.tif",
+      "BBBC006_v1_images_z_00/mcf-z-stacks-03212011_m24_s1_w1fc1c8684-5597-4f70-b26e-570973df29e7.tif",
+      "BBBC006_v1_images_z_00/mcf-z-stacks-03212011_p01_s2_w178ec551f-9e8b-4e89-af0f-d8558615db5a.tif"
+     ],
+     "pixels_sha256": "5452ab37ba93db64ad2132d67824a38c9bfe35a4eeba1c420b54532beebb7f06"
+    },
+    {
+     "name": "BBBC006_v1_images_z_08.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_08.zip",
+     "bytes": 848535044,
+     "members": [
+      "BBBC006_v1_images_z_08/mcf-z-stacks-03212011_e05_s2_w171f9d850-f972-42c7-8b2a-64a159e68f6d.tif",
+      "BBBC006_v1_images_z_08/mcf-z-stacks-03212011_e08_s2_w17359dca3-1144-41b5-a518-80575091046b.tif",
+      "BBBC006_v1_images_z_08/mcf-z-stacks-03212011_m24_s1_w18166b234-e532-4869-add7-02d40c1226bc.tif",
+      "BBBC006_v1_images_z_08/mcf-z-stacks-03212011_p01_s2_w13e1ff8ea-a479-4207-9940-d24c8c9bb0f7.tif"
+     ],
+     "pixels_sha256": "5ecd7b2a724ec06f14aadac7a0a5b28a3dc999bb7b205c9065d7961023d4ba18"
+    },
+    {
+     "name": "BBBC006_v1_images_z_16.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_16.zip",
+     "bytes": 838730060,
+     "members": [
+      "BBBC006_v1_images_z_16/mcf-z-stacks-03212011_e05_s2_w106ee6ce6-3152-496b-9ede-90a5040d316b.tif",
+      "BBBC006_v1_images_z_16/mcf-z-stacks-03212011_e08_s2_w1b58b2c06-396f-4fd1-bbbd-13db06b60832.tif",
+      "BBBC006_v1_images_z_16/mcf-z-stacks-03212011_m24_s1_w1a8671354-da84-48d6-8e8b-5dd8f3959852.tif",
+      "BBBC006_v1_images_z_16/mcf-z-stacks-03212011_p01_s2_w1be362db7-910b-4de8-b300-87a4198716c2.tif"
+     ],
+     "pixels_sha256": "4c1a5fb789557e0376911433b662259d8fc83b1a4937011fcee00b45a3873bf5"
+    },
+    {
+     "name": "BBBC006_v1_images_z_24.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_24.zip",
+     "bytes": 833064158,
+     "members": [
+      "BBBC006_v1_images_z_24/mcf-z-stacks-03212011_e05_s2_w1e1bf4466-9fbf-471f-a518-72007df05f44.tif",
+      "BBBC006_v1_images_z_24/mcf-z-stacks-03212011_e08_s2_w1f5283ff6-9a5d-48c3-b2d9-e32a71900a61.tif",
+      "BBBC006_v1_images_z_24/mcf-z-stacks-03212011_m24_s1_w16ca5f1bd-c69d-4ee0-8c11-6d1279196836.tif",
+      "BBBC006_v1_images_z_24/mcf-z-stacks-03212011_p01_s2_w127afca2d-6d4a-417e-baeb-908a44449036.tif"
+     ],
+     "pixels_sha256": "13d257844cf988fe2c3b4b927dcd9a76cdbfab2f836c384afd58fb3a407b5196"
+    },
+    {
+     "name": "BBBC006_v1_images_z_33.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_33.zip",
+     "bytes": 844352967,
+     "members": [
+      "BBBC006_v1_images_z_33/mcf-z-stacks-03212011_e05_s2_w10895a752-2050-4269-b04c-bbf47ece86ae.tif",
+      "BBBC006_v1_images_z_33/mcf-z-stacks-03212011_e08_s2_w19adba9ef-f8d1-4fda-ba51-f58758028e4c.tif",
+      "BBBC006_v1_images_z_33/mcf-z-stacks-03212011_m24_s1_w18481a4eb-6d78-4c7c-bf8d-d33aa50dcac7.tif",
+      "BBBC006_v1_images_z_33/mcf-z-stacks-03212011_p01_s2_w18e51cf34-aaeb-4667-9ac7-d4fc4543641f.tif"
+     ],
+     "pixels_sha256": "e2250fd63e336e1420f498f5c2821b7e9ca9cf665d4edef052e751305b927a1e"
+    }
+   ]
+  },
+  "ds6b": {
+   "role": "development",
+   "title": "DS6b_5EU_TimeCourse_RawData (Schmidt, Rohatgi, Brandman 2022)",
+   "page": "https://zenodo.org/records/6643490",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Stanford University; Olympus IX83, 40x/1.4",
+   "what": "U2OS, NucBlue; no outlines",
+   "images": "30 of the tuning fields drawn for development; all 360 for the comparison with nuclear-size/1.1.0",
+   "registered": "fixtures/public/nucleolar-shape/manifest.json",
+   "files": []
+  },
+  "cellbindb-10x": {
+   "role": "development",
+   "title": "CellBinDB, the human images of 10x Genomics (Shi et al. 2024)",
+   "page": "https://zenodo.org/records/15370205",
+   "licence": "CC0-1.0",
+   "laboratory": "10x Genomics",
+   "what": "FFPE skin melanoma and prostate, DAPI; drawn outlines",
+   "images": "Ten of each tissue drawn",
+   "files": [
+    {
+     "name": "CellBinDB.zip",
+     "url": "https://zenodo.org/api/records/15370205/files/CellBinDB.zip/content",
+     "bytes": 285956212,
+     "sha256": "94c416ca5ef5ea4dbd00dfc07d2e01c40cdf9a351d1421240090bdd782e56964"
+    }
+   ]
+  },
+  "s-biad3621": {
+   "role": "development",
+   "title": "Presynaptic Changes in Mouse Rod Photoreceptors During Early Retinitis Pigmentosa",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD3621",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Leica THUNDER slide scanner",
+   "what": "Mouse retina, DAPI; no outlines",
+   "images": "Three windows of 1536 px",
+   "files": [
+    {
+     "name": "b4.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/621/S-BIAD3621/Files/SYT1_BioImage/DAPI/b4.tif",
+     "bytes": 55454551,
+     "sha256": "31278b8fac9c2b7582955a52be7ae92b769a192d2263dfd0cae4d2176918e922"
+    }
+   ]
+  },
+  "s-biad2997": {
+   "role": "development",
+   "title": "Targeted Cellular Micropharmacies Deliver Therapeutic Agents to the Brain",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD2997",
+   "licence": "CC0-1.0",
+   "laboratory": "Leica Stellaris",
+   "what": "Mouse hippocampus, the blue of a colour merge; no outlines",
+   "images": "Three",
+   "files": [
+    {
+     "name": "Mouse_1_hippocampus.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/997/S-BIAD2997/Files/Fig%204F/Mouse%201%20hippocampus.ome.tif",
+     "bytes": 1606828,
+     "sha256": "6240db442fe7e15e96a51a8880f2eb0dd3b0ea736e9ccf39efbd2c1228edae0a"
+    },
+    {
+     "name": "Mouse_2_hippocampus.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/997/S-BIAD2997/Files/Fig%204F/Mouse%202%20hippocampus.ome.tif",
+     "bytes": 1463110,
+     "sha256": "94fcc24842b65c7bd876add72e8732f5fb3f8f38b4cf285f0f7b31893e1ce3b5"
+    },
+    {
+     "name": "Mouse_1_zoom.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/997/S-BIAD2997/Files/Fig%204F/Mouse%201%20zoom.ome.tif",
+     "bytes": 2267723,
+     "sha256": "cb929326a4a3bd75765cb12b2a7215144b51c63357cebaafc2673b0e4bb0ad73"
+    }
+   ]
+  },
+  "survey": {
+   "role": "development",
+   "title": "The survey of 85 public images (2026-12-25)",
+   "page": "fixtures/public/variety/catalog.json",
+   "licence": "Per image in that list",
+   "laboratory": "Nine collections",
+   "what": "Nuclear planes of cultures, tissue, an embryo, H&E, mixed colours, an empty field, SIM and STED; no outlines",
+   "images": "The nuclear planes of A01 A02 A05 A13 A14 B01 B02 B06 B07 G01 G02 G04 G06 H01 H02 H03 I01 to I09 I11 I17 R01 X1 X3 Z02 Z05 Z06 Z08 Z11",
+   "files": []
+  },
+  "bbbc038": {
+   "role": "development",
+   "added": "After the split was recorded and before the method was fixed; for development only",
+   "title": "BBBC038v1, 2018 Data Science Bowl, stage 1 (Caicedo et al. 2019)",
+   "page": "https://bbbc.broadinstitute.org/BBBC038",
+   "licence": "CC0-1.0",
+   "laboratory": "Many",
+   "what": "Cultures and tissue in fluorescence, 256 to 1,272 px; drawn outlines",
+   "images": "117: of the grey images on a dark background, in an order drawn by the seed, the first 40 of 256 x 256 px and 24 of every other size",
+   "files": [
+    {
+     "name": "stage1_train.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC038/stage1_train.zip",
+     "bytes": 82923446,
+     "sha256": "dcb6edc2690f137406638b2309581a71522c4dff19157d118453b448dcddcb68"
+    }
+   ]
+  },
+  "idr0062": {
+   "role": "development",
+   "added": "After the split was recorded and before the method was fixed; for development only",
+   "title": "idr0062-blin-nuclearsegmentation",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0062",
+   "licence": "CC-BY-4.0",
+   "laboratory": "University of Edinburgh; confocal",
+   "what": "Mouse embryo and blastocyst, stacks; no outlines",
+   "images": "Six planes",
+   "files": [
+    {
+     "name": "E875_Zone_3.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0062-blin-nuclearsegmentation/20190605-ftp/E875_Zone_3.tif",
+     "bytes": 63630476,
+     "planes": [
+      60,
+      122,
+      123
+     ],
+     "pixels_sha256": "f844a1ad5fdbfa8e7fa6efb7ba679f4e4655c07ae11e41aebb3166b182a576f5"
+    },
+    {
+     "name": "B4_C1.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0062-blin-nuclearsegmentation/20190429-ftp/Blastocysts/B4_C1.tif",
+     "bytes": 51603688,
+     "planes": [
+      150,
+      257,
+      258
+     ],
+     "pixels_sha256": "42b2dcd0d56768d494f5b30840ecab44a3c166d61bda1cb22931c42d3049abdd"
+    }
+   ]
+  },
+  "idr0138": {
+   "role": "development",
+   "added": "After the split was recorded and before the method was fixed; for development only",
+   "title": "idr0138-lohoff-seqfish",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0138",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Lohoff, Ghazanfar et al.; spinning disk",
+   "what": "Section of a mouse embryo; no outlines",
+   "images": "Six planes, three of them the nuclear stain",
+   "files": [
+    {
+     "name": "MMStack_Pos7.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0138-lohoff-seqfish/20210917-Globus/test_submission/HybCycle_0/MMStack_Pos7.ome.tif",
+     "bytes": 201575563,
+     "planes": [
+      3,
+      9,
+      15,
+      21
+     ],
+     "pixels_sha256": "a1f6a01fd871b3fcc0234fe7de62daca40f1c537c8b7aa429e9024bb1272f703"
+    },
+    {
+     "name": "MMStack_Pos25.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0138-lohoff-seqfish/20210917-Globus/test_submission/HybCycle_0/MMStack_Pos25.ome.tif",
+     "bytes": 201575647,
+     "planes": [
+      21
+     ],
+     "pixels_sha256": "fe1289f95504173ceba340590206ca8911633acf7443552f0c132ff8bb41852b"
+    },
+    {
+     "name": "MMStack_Pos43.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0138-lohoff-seqfish/20210917-Globus/test_submission/HybCycle_0/MMStack_Pos43.ome.tif",
+     "bytes": 201575647,
+     "planes": [
+      21
+     ],
+     "pixels_sha256": "c9aa08c02955c947323203cdedee621e4e4789a617898422ac61fde275e6fc8c"
+    }
+   ]
+  },
+  "idr0154": {
+   "role": "development",
+   "added": "After the split was recorded and before the method was fixed; for development only",
+   "title": "idr0154-queen-hdbr",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0154",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Human Developmental Biology Resource",
+   "what": "Sections of embryos, bright field; no outlines",
+   "images": "Three, their blue channel and the brightest of the three",
+   "files": [
+    {
+     "name": "P1 WT T 1 Sectioned head to rear 39.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0154-queen-hdbr/P1%20WT%20T%201%20Sectioned%20head%20to%20rear%2039.tif",
+     "bytes": 4044704,
+     "sha256": "066d04cc2c21edd0bec25bdf505e2d13b372a6aa1c0bb1742089ddfb9c9fa641"
+    },
+    {
+     "name": "872 2 RBP1 KO 15.5 T Sectioned tail to head 10.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0154-queen-hdbr/872%202%20RBP1%20KO%2015.5%20T%20Sectioned%20tail%20to%20head%2010.tif",
+     "bytes": 4045148,
+     "sha256": "267a9cde756a5f748769b8dcb8ac8df2eca8aee7a98697192159858c9b63dbff"
+    },
+    {
+     "name": "CS16_1962_EIF2_S3_10X.tiff",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0154-queen-hdbr/CS16_1962_EIF2_S3_10X.tiff",
+     "bytes": 7211632,
+     "sha256": "e3d502d459c83fdccf45c019e4082079bd407c07cae0d27024965c38b385f730"
+    }
+   ]
+  },
+  "idr0113": {
+   "role": "development",
+   "added": "After the split was recorded and before the method was fixed; for development only",
+   "title": "idr0113-bottes-opcclones",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0113",
+   "licence": "CC-BY-4.0",
+   "laboratory": "University of Zurich; two-photon",
+   "what": "Brain of living mice; no outlines",
+   "images": "Three planes",
+   "files": [
+    {
+     "name": "Image5D_bf3345_SPOT17.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0113-bottes-opcclones/20210607-ftp/bf3345/Image5D_bf3345_SPOT17.tif",
+     "bytes": 28318457,
+     "planes": [
+      24,
+      25,
+      26
+     ],
+     "pixels_sha256": "ce924768c4ea032daf23a8ba1aa5111861c965fbf994eb705c4d333daf0a1a14"
+    }
+   ]
+  },
+  "aitslab": {
+   "role": "evaluation",
+   "round": 1,
+   "title": "An annotated high-content fluorescence microscopy dataset with Hoechst 33342-stained nuclei (Arvidsson et al. 2022)",
+   "page": "https://zenodo.org/records/6657260",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Lund University; Thermo Fisher CX7, 20x",
+   "what": "U2OS after RNA interference; drawn outlines",
+   "images": "The ten of the published test split",
+   "files": [
+    {
+     "name": "test_nuclei.zip",
+     "url": "https://zenodo.org/api/records/6657260/files/test_nuclei.zip/content",
+     "bytes": 23405677,
+     "sha256": "377dc719c4eaf9bfa30273f7e3a4042d98dbbfc4a1c4af2a467879237bff592f"
+    }
+   ]
+  },
+  "turku": {
+   "role": "evaluation",
+   "round": 1,
+   "title": "StarDist training dataset for MDA-MB-231 and BT20 cells (Al-Akhrass et al. 2021)",
+   "page": "https://zenodo.org/records/4811213",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Turku Bioscience; Nikon, 20x, living cells",
+   "what": "SiR-DNA; drawn outlines",
+   "images": "Ten of 46 drawn",
+   "files": [
+    {
+     "name": "training_dataset.zip",
+     "url": "https://zenodo.org/api/records/4811213/files/Training%20dataset.zip/content",
+     "bytes": 44797298,
+     "sha256": "9b17419affea5c76c509893a82d128ab86784f242124496283186bfb2fa17aaf"
+    }
+   ]
+  },
+  "cellbindb": {
+   "role": "evaluation",
+   "round": 1,
+   "title": "CellBinDB, the mouse images (Shi et al. 2024)",
+   "page": "https://zenodo.org/records/15370205",
+   "licence": "CC0-1.0",
+   "laboratory": "BGI; STOmics Go Optical, 10x and 20x",
+   "what": "Sections of more than 20 mouse tissues, ssDNA dye, DAPI and multiplex immunofluorescence; drawn outlines",
+   "images": "Neighbouring crops put back together, one field per slide: 16 slides of ssDNA drawn, 12 of DAPI, 5 of mIF",
+   "files": [
+    {
+     "name": "CellBinDB.zip",
+     "url": "https://zenodo.org/api/records/15370205/files/CellBinDB.zip/content",
+     "bytes": 285956212,
+     "sha256": "94c416ca5ef5ea4dbd00dfc07d2e01c40cdf9a351d1421240090bdd782e56964"
+    }
+   ]
+  },
+  "weizmann": {
+   "role": "evaluation",
+   "round": 1,
+   "title": "Breast Cancer Nuclei images for DL Training (Golani, Mohan, Geiger 2024)",
+   "page": "https://zenodo.org/records/11235393",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Weizmann Institute; Pannoramic SCAN 150, 20x",
+   "what": "Human FFPE breast cancer; corrected outlines",
+   "images": "Eight of 80 training crops drawn, and the four test regions",
+   "files": [
+    {
+     "name": "train_v2.zip",
+     "url": "https://zenodo.org/api/records/11235393/files/train_v2.zip/content",
+     "bytes": 3505690,
+     "sha256": "93228f2d389cc957ef4b4dcfd4cfccaf30dbec9d52c6b603bb796d0b13e7a510"
+    },
+    {
+     "name": "test_regions.zip",
+     "url": "https://zenodo.org/api/records/11235393/files/test_regions.zip/content",
+     "bytes": 662058,
+     "sha256": "a663e88bc366e5acd2a6afec9da61408fe4cebeca5d99c57eb95f56f6bd3b80b"
+    }
+   ]
+  },
+  "ratbrain": {
+   "role": "evaluation",
+   "round": 1,
+   "title": "3D Nuclei annotations and StarDist 3D models (rat brain) (Guiet et al. 2022)",
+   "page": "https://zenodo.org/records/6645978",
+   "licence": "CC-BY-4.0",
+   "laboratory": "EPFL; confocal",
+   "what": "Rat brain; drawn outlines",
+   "images": "Planes 15, 31 and 46 of the 512 px volume",
+   "files": [
+    {
+     "name": "annotations_BIOP.zip",
+     "url": "https://zenodo.org/api/records/6645978/files/annotations_BIOP.zip/content",
+     "bytes": 33532854,
+     "sha256": "97c79306b13ebcad937a053253307b78d1512930bd0870062ac7a3766ae483d4"
+    }
+   ]
+  },
+  "zebrafish": {
+   "role": "evaluation",
+   "round": 1,
+   "title": "3D Nuclei Segmentation of Zebrafish Embryos Using NISNet3D (Li et al. 2023)",
+   "page": "https://zenodo.org/records/7671626",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Purdue University",
+   "what": "Zebrafish embryo; drawn outlines",
+   "images": "Planes 30, 61 and 92 of embryo 3, four crops put back together",
+   "files": [
+    {
+     "name": "Embryo3.zip",
+     "url": "https://zenodo.org/api/records/7671626/files/Embryo3.zip/content",
+     "bytes": 105108297,
+     "sha256": "f578b6367f8aff6e65fe338966a24adb528e46bec3a84a11b068da2b521ea586"
+    }
+   ]
+  },
+  "celegans": {
+   "role": "evaluation",
+   "round": 1,
+   "title": "3D nuclei instance segmentation dataset of C. elegans (Long et al. 2009, 2022)",
+   "page": "https://zenodo.org/records/5942575",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Leica confocal, 63x",
+   "what": "Whole L1 larvae, DAPI; drawn outlines",
+   "images": "The middle plane of four of 28 volumes drawn",
+   "files": [
+    {
+     "name": "c_elegans_nuclei.zip",
+     "url": "https://zenodo.org/api/records/5942575/files/c_elegans_nuclei.zip/content",
+     "bytes": 84403531,
+     "sha256": "1def07491cdad89e381cbe4437ef03da3af8f78d127e8152cd9b32bdab152c4e"
+    }
+   ]
+  },
+  "s-biad1518": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "tissue",
+   "title": "3D Ground Truth Annotations of Nuclei in 3D Microscopy Volumes (Chen et al. 2024)",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1518",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Indiana University; confocal and two-photon, 20x to 60x",
+   "what": "Cleared mouse intestine, rat and human kidney; drawn outlines",
+   "images": "The middle plane of all 30 real volumes; the simulated ones of the study are not used",
+   "files": [
+    {
+     "name": "BABB-cleared_kidney_1-153-85.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/4_BABB-cleared_kidney_1/BABB-cleared_kidney_1-153-85/BABB-cleared_kidney_1-153-85.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/4_BABB-cleared_kidney_1/BABB-cleared_kidney_1-153-85/BABB-cleared_kidney_1-153-85_gt.tif",
+     "page": 64,
+     "bytes": 2522776,
+     "sha256": "e39e3aaa449ad675d4175fdac134f5bdb3282f87571ad2541b7a7a41e442f3f8",
+     "outlines_sha256": "4feda846667c848a7b5c25db3d82c9672a4053be5aaf916e3572834b415ba021",
+     "pixels_sha256": "5236c7599004439c1d4d8bc59f3f0db264252c531e27cc0cab8c7b6978990e5b"
+    },
+    {
+     "name": "BABB-cleared_kidney_1-274-238.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/4_BABB-cleared_kidney_1/BABB-cleared_kidney_1-274-238/BABB-cleared_kidney_1-274-238.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/4_BABB-cleared_kidney_1/BABB-cleared_kidney_1-274-238/BABB-cleared_kidney_1-274-238_gt.tif",
+     "page": 64,
+     "bytes": 2523032,
+     "sha256": "58fe90af17d5724cda6c585c0711981e5cd7d82b4d5a4f618fdb62438d86e0f1",
+     "outlines_sha256": "32831eb34713c319efc5c2badf44171d3ee3eafedb4506d69e9b3533d38f1865",
+     "pixels_sha256": "4942c6d72581d6f4ca8dbfe2a7fb79244d82f87f5f526b4f34bae6965349e1e5"
+    },
+    {
+     "name": "BABB-cleared_kidney_1-383-350.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/4_BABB-cleared_kidney_1/BABB-cleared_kidney_1-383-350/BABB-cleared_kidney_1-383-350.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/4_BABB-cleared_kidney_1/BABB-cleared_kidney_1-383-350/BABB-cleared_kidney_1-383-350_gt.tif",
+     "page": 64,
+     "bytes": 2522776,
+     "sha256": "1661ab476e70c42da5df90324bd5dc62d1aff0a695646bdb6584c98b16548b18",
+     "outlines_sha256": "561488d368bc80702c28711a83f68034b2233e145acf49fa63d2711552431ea5",
+     "pixels_sha256": "e86499600299e243b1b52f082d958fb4c12bdbd901886e435e14151059ed6c6b"
+    },
+    {
+     "name": "BABB-cleared_kidney_1-405-237.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/4_BABB-cleared_kidney_1/BABB-cleared_kidney_1-405-237/BABB-cleared_kidney_1-405-237.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/4_BABB-cleared_kidney_1/BABB-cleared_kidney_1-405-237/BABB-cleared_kidney_1-405-237_gt.tif",
+     "page": 64,
+     "bytes": 2522776,
+     "sha256": "413920a643bc91ec815bade4390ef9b9daea81f2f114de3c454211f304535e05",
+     "outlines_sha256": "b11a52088ca9042460e141edf4b8ca6970645fe37eede265b3973a9ab3250632",
+     "pixels_sha256": "fa3071f1e84fe36958d4e5de4802693a793f914076cff666f0e6287ada062d3b"
+    },
+    {
+     "name": "Cleared_mouse_intestine_1_150_800_20.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/1_Cleared_mouse_intestine_1/Cleared_mouse_intestine_1_150_800_20/Cleared_mouse_intestine_1_150_800_20.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/1_Cleared_mouse_intestine_1/Cleared_mouse_intestine_1_150_800_20/Cleared_mouse_intestine_1_150_800_20_gt.tif",
+     "page": 20,
+     "bytes": 662138,
+     "sha256": "63af3d7b5c55cee3df2af2cee49769f00960ee89b97b2cd3dcd1cf63b641d3a7",
+     "outlines_sha256": "c621467ecc969367ce596428061d03e2fef69cdf9e4c04268d51361941d708f2",
+     "pixels_sha256": "f45c8543def36dd35c79b7715bcc7a1ec2aaa92081122ef02a0bb5750321f04e"
+    },
+    {
+     "name": "Cleared_mouse_intestine_1_400_300_120.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/1_Cleared_mouse_intestine_1/Cleared_mouse_intestine_1_400_300_120/Cleared_mouse_intestine_1_400_300_120.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/1_Cleared_mouse_intestine_1/Cleared_mouse_intestine_1_400_300_120/Cleared_mouse_intestine_1_400_300_120_gt.tif",
+     "page": 20,
+     "bytes": 662138,
+     "sha256": "85120aff4c8e31891b6a0f346ae360b31bf0ec3a559b7b52bbadad1e492db4d9",
+     "outlines_sha256": "110d2c93f6af58ceacaa737ece93e8a4ad0de3b5d2f56ffa40406e9c35d7d982",
+     "pixels_sha256": "9e4046bd8b97c7c2a754d81fcb57471cb4d94a9a6560332bd147b1866976deed"
+    },
+    {
+     "name": "Cleared_mouse_intestine_1_400_850_57.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/1_Cleared_mouse_intestine_1/Cleared_mouse_intestine_1_400_850_57/Cleared_mouse_intestine_1_400_850_57.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/1_Cleared_mouse_intestine_1/Cleared_mouse_intestine_1_400_850_57/Cleared_mouse_intestine_1_400_850_57_gt.tif",
+     "page": 20,
+     "bytes": 662138,
+     "sha256": "67b4200fa23fce1ef68f9ebfa2829e938ff5a6517f0778e5befda34f7dded5b0",
+     "outlines_sha256": "81966a6192af8d265e07f689690e3f43b4d64f9d4833ab080f089c7d2768c20e",
+     "pixels_sha256": "0a03977e7983824aab6cc147a1b470d5717626f064e51ffcb3d00876fde3c561"
+    },
+    {
+     "name": "Cleared_mouse_intestine_1_430_315_74.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/1_Cleared_mouse_intestine_1/Cleared_mouse_intestine_1_430_315_74/Cleared_mouse_intestine_1_430_315_74.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/1_Cleared_mouse_intestine_1/Cleared_mouse_intestine_1_430_315_74/Cleared_mouse_intestine_1_430_315_74_gt.tif",
+     "page": 20,
+     "bytes": 662138,
+     "sha256": "7633baedcdb806bac5e19645bdb55ce75ae5e66a3f33b1b194eccb40349c7952",
+     "outlines_sha256": "6873a0365fcc6bdff7e8a8445ae5d3ddb8b8059376807241d34a24500d968d14",
+     "pixels_sha256": "c634844ada6980df45131bc447beb2ae83849780dd63de1b275b381b6b0f1593"
+    },
+    {
+     "name": "Diabetic_Biopsy_Human_Spectral_1-3100-1700.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_1/Diabetic_Biopsy_Human_Spectral_1-3100-1700/Diabetic_Biopsy_Human_Spectral_1-3100-1700.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_1/Diabetic_Biopsy_Human_Spectral_1-3100-1700/Diabetic_Biopsy_Human_Spectral_1-3100-1700_gt.tif",
+     "page": 17,
+     "bytes": 695178,
+     "sha256": "f39073c35367fa245ed84420a16185b4baee17d852b91a434ac75466081ffae1",
+     "outlines_sha256": "811407d350f45c9873eb432baacc712fe2468a1cdfc43ec6cef3055dda7677fe",
+     "pixels_sha256": "f0bc44290e92c1055147a13170bb8691fbd3be64862f4dbae2d2305d306dcda0"
+    },
+    {
+     "name": "Diabetic_Biopsy_Human_Spectral_1-5300-2300.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_1/Diabetic_Biopsy_Human_Spectral_1-5300-2300/Diabetic_Biopsy_Human_Spectral_1-5300-2300.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_1/Diabetic_Biopsy_Human_Spectral_1-5300-2300/Diabetic_Biopsy_Human_Spectral_1-5300-2300_gt.tif",
+     "page": 17,
+     "bytes": 695180,
+     "sha256": "a782c4d9f6e72aea0c91483c2ff8eddac87b3874fcfd8290a7357a14c0d59374",
+     "outlines_sha256": "373c9521ca4ebbff542dad92f71ed07506544a9b81a0cafbc3fe3b25991ca1d2",
+     "pixels_sha256": "9d66916d7e7c0286e5254e787806a548cee903ac7e54c3a0dbf4c3690cfb0d77"
+    },
+    {
+     "name": "Diabetic_Biopsy_Human_Spectral_1-5800-2500.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_1/Diabetic_Biopsy_Human_Spectral_1-5800-2500/Diabetic_Biopsy_Human_Spectral_1-5800-2500.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_1/Diabetic_Biopsy_Human_Spectral_1-5800-2500/Diabetic_Biopsy_Human_Spectral_1-5800-2500_gt.tif",
+     "page": 17,
+     "bytes": 695180,
+     "sha256": "c9523924bd5db86b223a8ef2372003978278d2d8e9f6748f7f56e27c9e89f7db",
+     "outlines_sha256": "62c84a3e21bf756c7ca96ac27baf405d6f5eb0905defebbada0e5b011a8ff10a",
+     "pixels_sha256": "0a9f7152d75d999e71e97c661ddd2b91bec478ae121f447470238645473a51f4"
+    },
+    {
+     "name": "Diabetic_Biopsy_Human_Spectral_1-6000-1150.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_1/Diabetic_Biopsy_Human_Spectral_1-6000-1150/Diabetic_Biopsy_Human_Spectral_1-6000-1150.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_1/Diabetic_Biopsy_Human_Spectral_1-6000-1150/Diabetic_Biopsy_Human_Spectral_1-6000-1150_gt.tif",
+     "page": 17,
+     "bytes": 695180,
+     "sha256": "ad8d9bc2193b29e5c1240a994761a8afa0062b73677c39aeee6c83d9a03f9402",
+     "outlines_sha256": "1b12fa4bc7c60ae1f348dda465416485794f5a57306bdc89b3fcbb66bdf209e4",
+     "pixels_sha256": "6d77729f0360d9ee575515106f81c6543452081b2ebd71f76c9eae9e98499a5f"
+    },
+    {
+     "name": "Diabetic_Biopsy_Human_Spectral_1-8000-1350.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_1/Diabetic_Biopsy_Human_Spectral_1-8000-1350/Diabetic_Biopsy_Human_Spectral_1-8000-1350.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_1/Diabetic_Biopsy_Human_Spectral_1-8000-1350/Diabetic_Biopsy_Human_Spectral_1-8000-1350_gt.tif",
+     "page": 17,
+     "bytes": 695180,
+     "sha256": "d592421c8f07e2fa4e808d8d2fa188ab26c5b0b563077a87e808609a55807a2c",
+     "outlines_sha256": "de04589860e71ec1089cd4a35753963df0d5a94fc8cc53cc325a8dc6371dadff",
+     "pixels_sha256": "0b781a6386f84a7d7a913199262b93d4c4a8a6708abb33aad7371cd0a2c00b35"
+    },
+    {
+     "name": "Diabetic_Biopsy_Human_Spectral_3-1529_864.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-1529_864/Diabetic_Biopsy_Human_Spectral_3-1529_864.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-1529_864/Diabetic_Biopsy_Human_Spectral_3-1529_864_gt.tif",
+     "page": 18,
+     "bytes": 715038,
+     "sha256": "e20176d93040be0b4dc97bd78435f6ef96397d2163b8ea05fcb09b7b5b28420d",
+     "outlines_sha256": "774ef6fc401985456ff50a50d29c40baf26571bbabc714eca80d4b1d20b976bf",
+     "pixels_sha256": "613a302886e641fcaeb23a867546e737c4eac288971fd970cfb7c82fb2724abd"
+    },
+    {
+     "name": "Diabetic_Biopsy_Human_Spectral_3-1728_1100.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-1728_1100/Diabetic_Biopsy_Human_Spectral_3-1728_1100.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-1728_1100/Diabetic_Biopsy_Human_Spectral_3-1728_1100_gt.tif",
+     "page": 18,
+     "bytes": 715038,
+     "sha256": "70f1743431a11834955f760e58b5d104c665545f6c305d67c1840ee8c949dbd0",
+     "outlines_sha256": "2b000c5f76b6755748af2ed13abad56469ad281fb26315f42ccdce7cf57dff65",
+     "pixels_sha256": "b1f3b079584eb82845dd90dfa3ba56a16d54cc75323b26a19fcc3061f6f2dfff"
+    },
+    {
+     "name": "Diabetic_Biopsy_Human_Spectral_3-3480_1070.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-3480_1070/Diabetic_Biopsy_Human_Spectral_3-3480_1070.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-3480_1070/Diabetic_Biopsy_Human_Spectral_3-3480_1070_gt.tif",
+     "page": 18,
+     "bytes": 715038,
+     "sha256": "b4d28407c1c2ec021f0acc883d1808daebffcc245639aab3bec443b1044e7b1c",
+     "outlines_sha256": "b5c768dd7e2df7836e5a0a1e6a25e514aad18cb036c7f2c8fd2c3ce400a49aa3",
+     "pixels_sha256": "0139802e1ef7813ac6ed24bf34d90a4e7d6e2f8d300c7c46646eca60a22fb5ec"
+    },
+    {
+     "name": "Diabetic_Biopsy_Human_Spectral_3-4180_1590.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-4180_1590/Diabetic_Biopsy_Human_Spectral_3-4180_1590.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-4180_1590/Diabetic_Biopsy_Human_Spectral_3-4180_1590_gt.tif",
+     "page": 18,
+     "bytes": 715036,
+     "sha256": "d6eb297d10486ed97c0b39575b99049b636ddf2521b2242669351fcd27ba11de",
+     "outlines_sha256": "549064bd58ec85ddfad8149926c512db91ec82a15209ff89287feea7cc34f043",
+     "pixels_sha256": "2b4dfb134c652b9e274dc0b48d3fb6a82bd84c158bbe9ae98bcd8ee962ad4bfe"
+    },
+    {
+     "name": "Diabetic_Biopsy_Human_Spectral_3-6137_1985l.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-6137_1985/Diabetic_Biopsy_Human_Spectral_3-6137_1985l.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-6137_1985/Diabetic_Biopsy_Human_Spectral_3-6137_1985_gt.tif",
+     "page": 18,
+     "bytes": 715038,
+     "sha256": "06736c4ef9d443dc2f05999dbbd409d880c79447d43323878dfcb31f5f118245",
+     "outlines_sha256": "9151244e83cb64256b3efe489caea1d6432985c138d2e346600cd3a91dbefef2",
+     "pixels_sha256": "a7aac2c9e16cbde54e58684f3a2ab8c5bab56c9a5f0c506c27332d5b88451b1d"
+    },
+    {
+     "name": "Diabetic_Biopsy_Human_Spectral_3-6320_1385.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-6320_1385/Diabetic_Biopsy_Human_Spectral_3-6320_1385.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/2_Diabetic_Biopsy_Human_Spectral/Diabetic_Biopsy_Human_Spectral_3/Diabetic_Biopsy_Human_Spectral_3-6320_1385/Diabetic_Biopsy_Human_Spectral_3-6320_1385_gt.tif",
+     "page": 18,
+     "bytes": 715036,
+     "sha256": "599a9c4d9c014a659bc1ed9b0b6710115bb3e88623f373fa194b26accdcc8727",
+     "outlines_sha256": "720f933982d705ba87475c9db8fca69946e071bc21500e0567ad739e67a78451",
+     "pixels_sha256": "d3b07a697d1b7c7ae7ba6711db5604aec0de413cd99a16b05574df9867be1b61"
+    },
+    {
+     "name": "Kidney_Cortex_Human_Spectral_1-1060-400.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-1060-400/Kidney_Cortex_Human_Spectral_1-1060-400.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-1060-400/Kidney_Cortex_Human_Spectral_1-1060-400_gt.tif",
+     "page": 9,
+     "bytes": 377452,
+     "sha256": "5deb8b52210697a68cd4efa4790adc91d26dfe7232d4d15a9c20d470445b1145",
+     "outlines_sha256": "89557d2a3c8030c0077c35ce08073425611fe22824ec51c5441d64bca2428076",
+     "pixels_sha256": "0d100a1d0efe381663f3a0298c9110ff92e0c58b3d532291c90574364afd1f24"
+    },
+    {
+     "name": "Kidney_Cortex_Human_Spectral_1-1317-1381.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-1317-1381/Kidney_Cortex_Human_Spectral_1-1317-1381.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-1317-1381/Kidney_Cortex_Human_Spectral_1-1317-1381_gt.tif",
+     "page": 9,
+     "bytes": 377452,
+     "sha256": "6236c28d86680d4a358af936cb9ed637c028c4debca9c514f005d716be222e2e",
+     "outlines_sha256": "1b2fe41a54fd1e6fd13ab19d5617a1a2095e27dde7b8ee56c8402043f6464833",
+     "pixels_sha256": "7401da4a0bc678a9670ecd4f0f12e2ee9d2a3c39a9139eca3c97cf147c7719c0"
+    },
+    {
+     "name": "Kidney_Cortex_Human_Spectral_1-1600-2100.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-1600-2100/Kidney_Cortex_Human_Spectral_1-1600-2100.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-1600-2100/Kidney_Cortex_Human_Spectral_1-1600-2100_gt.tif",
+     "page": 9,
+     "bytes": 377452,
+     "sha256": "794b06634b7bfcead7348b4389c4bacad93c952e2c5ea32210cceabec52c5fa7",
+     "outlines_sha256": "bdd60546f2f01ef1c78a89489123a46ad0292ff4e06d5393f15fdcd21716f4bd",
+     "pixels_sha256": "5bec875303664f66c96a4a950a187375b8318dacd4c47981602e908cbdf31b0a"
+    },
+    {
+     "name": "Kidney_Cortex_Human_Spectral_1-1600-2400.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-1600-2400/Kidney_Cortex_Human_Spectral_1-1600-2400.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-1600-2400/Kidney_Cortex_Human_Spectral_1-1600-2400_gt.tif",
+     "page": 9,
+     "bytes": 377452,
+     "sha256": "c41b4b45361f5719f124e2a794802d5049e9dca123b9777866e159360b4479b6",
+     "outlines_sha256": "102108c95c1e9ed4329b5a036ee6ac420e730c2c7ff3bad2e3453749fed2d36f",
+     "pixels_sha256": "e83aaf1daf1967ebd521737ea802b892439af5ca62e8029100366f1ec66a6fd6"
+    },
+    {
+     "name": "Kidney_Cortex_Human_Spectral_1-2000-1800.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-2000-1800/Kidney_Cortex_Human_Spectral_1-2000-1800.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-2000-1800/Kidney_Cortex_Human_Spectral_1-2000-1800_gt.tif",
+     "page": 9,
+     "bytes": 377484,
+     "sha256": "ebb3d1095683b0407a4c22a4312dc9b66db17bbdcc00b5cef4d11c813d104edb",
+     "outlines_sha256": "58bd80aca99c3b4abaf5ee94403a078474e3f4f9cccff529a0ea0b60777a8e1e",
+     "pixels_sha256": "d75ce8665bbe6a8f62462635dabbf5fb3fc421af3f47eb02522f33d9ffeb31e7"
+    },
+    {
+     "name": "Kidney_Cortex_Human_Spectral_1-750-930.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-750-930/Kidney_Cortex_Human_Spectral_1-750-930.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/3_Kidney_Cortex_Human_Spectral_1/Kidney_Cortex_Human_Spectral_1-750-930/Kidney_Cortex_Human_Spectral_1-750-930_gt.tif",
+     "page": 9,
+     "bytes": 377452,
+     "sha256": "b5f30a9a375093433d56b8a356eacab5ffcf0464965785b3498026d6f10242ed",
+     "outlines_sha256": "0e85aca9c2e38174b2d1e8d85f8386337902e59f61f34945cabc2eca543a107b",
+     "pixels_sha256": "a6505124e23830e32def5b9d31dc7f003e7b676cd16eedb3bd1e702ef4f95701"
+    },
+    {
+     "name": "Kidney_Human_Nephrectomy_1_1400_1400.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/5_Kidney_Human_Nephrectomy_1/Kidney_Human_Nephrectomy_1-1400-1400/Kidney_Human_Nephrectomy_1_1400_1400.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/5_Kidney_Human_Nephrectomy_1/Kidney_Human_Nephrectomy_1-1400-1400/Kidney_Human_Nephrectomy_1_1400_1400_gt.tif",
+     "page": 17,
+     "bytes": 579388,
+     "sha256": "6e12f7dfac4b3588008bf21a5feab1a0434679586f8bef9d54b90231dfb7bc9f",
+     "outlines_sha256": "a4888129e6d30d4ecd3386112c1d71386577131621985ee6e09ab5f759ad3011",
+     "pixels_sha256": "3e01420abece3314ee64ba982fd35207db9ba090ba3c6173a817f29fc37e7965"
+    },
+    {
+     "name": "Kidney_Human_Nephrectomy_1_1450_230.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/5_Kidney_Human_Nephrectomy_1/Kidney_Human_Nephrectomy_1-1450-230/Kidney_Human_Nephrectomy_1_1450_230.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/5_Kidney_Human_Nephrectomy_1/Kidney_Human_Nephrectomy_1-1450-230/Kidney_Human_Nephrectomy_1_1450_230_gt.tif",
+     "page": 17,
+     "bytes": 579388,
+     "sha256": "976d78b352ae6c5a15f359a47dea29e2e45752950d646b599af0e80291799235",
+     "outlines_sha256": "8a4ff5aa3897e5c81dbde4d691bb1a6f1beaf33d012a0231ae9e6d7603c6686d",
+     "pixels_sha256": "24b06c12521c995bf89548f059f3ac8144a273a637794a424922ef1c5bd35985"
+    },
+    {
+     "name": "Kidney_Human_Nephrectomy_1_2000_600.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/5_Kidney_Human_Nephrectomy_1/Kidney_Human_Nephrectomy_1-2000-600/Kidney_Human_Nephrectomy_1_2000_600.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/5_Kidney_Human_Nephrectomy_1/Kidney_Human_Nephrectomy_1-2000-600/Kidney_Human_Nephrectomy_1_2000_600_gt.tif",
+     "page": 17,
+     "bytes": 579388,
+     "sha256": "fc500c9a5f4ab914638d95c553b69f96a4e846f5fea338d95ec146672dbcc913",
+     "outlines_sha256": "f423b722c59d5c826891a7eb81e33fd2b6d9e031b85931185cb0030230673915",
+     "pixels_sha256": "b21bfa234d72874874bffd94dbb3131bdfa55fd95548994d955403706fafe68d"
+    },
+    {
+     "name": "Kidney_Human_Nephrectomy_1_400_2500.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/5_Kidney_Human_Nephrectomy_1/Kidney_Human_Nephrectomy_1-400-2500/Kidney_Human_Nephrectomy_1_400_2500.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/5_Kidney_Human_Nephrectomy_1/Kidney_Human_Nephrectomy_1-400-2500/Kidney_Human_Nephrectomy_1_400_2500_gt.tif",
+     "page": 17,
+     "bytes": 579388,
+     "sha256": "3c526901a891992ad2c93c1b3dc67b41e5f2af8532c3904915bef9d9df9b601e",
+     "outlines_sha256": "b230115f9c554779d08f9f539709e9ffb235a7e0c7f065d67272115b61253738",
+     "pixels_sha256": "256e10a548a496fc0df43bd6c6253395ef821b2ac30b0626d0fb97157f7d24fe"
+    },
+    {
+     "name": "Scale-cleared_rat_kidney_1_192-192-48.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/6_Scale-cleared_rat_kidney_1/Scale-cleared_rat_kidney_1_192-192-48/Scale-cleared_rat_kidney_1_192-192-48.tif",
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/518/S-BIAD1518/Files/6_Scale-cleared_rat_kidney_1/Scale-cleared_rat_kidney_1_192-192-48/Scale-cleared_rat_kidney_1_192-192-48_gt.tif",
+     "page": 32,
+     "bytes": 1057461,
+     "sha256": "2582968b66d5bc7ba3004e88b3bd7818e26e11099582eb3187d534132b3db240",
+     "outlines_sha256": "d0bdce8a88c3dff1a1a4e4b38d0c1cf7d3f197c9ddfa218e179c98f84f13f7ef",
+     "pixels_sha256": "cb2d91d0d2e75c856ed55af7a9e231db1a16721b04bb2ca0305dd05982eba8ba"
+    }
+   ]
+  },
+  "s-biad1410": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "embryo or whole animal",
+   "title": "ReSCU-Nets: recurrent U-Nets for segmentation of multidimensional microscopy data (Hawkins et al.)",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1410",
+   "licence": "CC0-1.0",
+   "laboratory": "University of Toronto",
+   "what": "Heart cells of living fruit fly embryos, their nuclei labelled; drawn outlines",
+   "images": "The middle frame of all 15 films of nuclei",
+   "files": [
+    {
+     "name": "cardioblast_nuclei_20200121_e3.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20200121_e3/cardioblast_nuclei_20200121_e3.tif",
+     "bytes": 183544976,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20200121_e3/cardioblast_nuclei_20200121_e3_mask.tif",
+     "page": 175,
+     "pixels_sha256": "514150ced8ae1fe0f2a99e668a4c3f2215033362c0b2bb65c1e25d30fc10f6df"
+    },
+    {
+     "name": "cardioblast_nuclei_20200127_e1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200127_e1/cardioblast_nuclei_20200127_e1.tif",
+     "bytes": 210290090,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200127_e1/cardioblast_nuclei_20200127_e1_mask.tif",
+     "page": 200,
+     "pixels_sha256": "b24ef0bffa3367e4a29b8d7c90876d031a7e2bedd4e77b1e9c1d105f9e6a3c46"
+    },
+    {
+     "name": "cardioblast_nuclei_20200131_e1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200131_e1/cardioblast_nuclei_20200131_e1.tif",
+     "bytes": 125859436,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200131_e1/cardioblast_nuclei_20200131_e1_mask.tif",
+     "page": 120,
+     "pixels_sha256": "bab6a641be3dead2efb54770da660a3ab98711bac9e62a5d62cddd7108a53036"
+    },
+    {
+     "name": "cardioblast_nuclei_20200206_e1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200206_e1/cardioblast_nuclei_20200206_e1.tif",
+     "bytes": 209765676,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200206_e1/cardioblast_nuclei_20200206_e1_mask.tif",
+     "page": 200,
+     "pixels_sha256": "4357325fe4d44c2348697b0826f9a38658516c80fe930d25865cd895c0fbff0d"
+    },
+    {
+     "name": "cardioblast_nuclei_20200206_e3.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200206_e3/cardioblast_nuclei_20200206_e3.tif",
+     "bytes": 199277396,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20200206_e3/cardioblast_nuclei_20200206_e3_mask.tif",
+     "page": 190,
+     "pixels_sha256": "5ea6c82442b37eb5093300ac7b12863745e5ed3763e6761d0e6074fccfbe4d24"
+    },
+    {
+     "name": "cardioblast_nuclei_20200219_e1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20200219_e1/cardioblast_nuclei_20200219_e1.tif",
+     "bytes": 126391868,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20200219_e1/cardioblast_nuclei_20200219_e1_mask.tif",
+     "page": 120,
+     "pixels_sha256": "c482c6b89f9d91cd4d985f56577be2de024b33b15ae8fcd0ca1311ea83ecd759"
+    },
+    {
+     "name": "cardioblast_nuclei_20220811_e1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220811_e1/cardioblast_nuclei_20220811_e1.tif",
+     "bytes": 63454168,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220811_e1/cardioblast_nuclei_20220811_e1_mask.tif",
+     "page": 60,
+     "pixels_sha256": "15e8786c4ba385c9ec9aee80042ec1b7f0df82c287565de8202095e9726208a2"
+    },
+    {
+     "name": "cardioblast_nuclei_20220811_e2.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220811_e2/cardioblast_nuclei_20220811_e2.tif",
+     "bytes": 67649496,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220811_e2/cardioblast_nuclei_20220811_e2_mask.tif",
+     "page": 64,
+     "pixels_sha256": "89ed7098d21e9657d1e637fdc490bca9af6aa91841611d49b1ab4bf7de90ae1a"
+    },
+    {
+     "name": "cardioblast_nuclei_20220812_e1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220812_e1/cardioblast_nuclei_20220812_e1.tif",
+     "bytes": 77088984,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220812_e1/cardioblast_nuclei_20220812_e1_mask.tif",
+     "page": 60,
+     "pixels_sha256": "fdb5e2be165f34d30d7e99bdaa7c8d6a0c161d671eb7dc75665e5dbc31324c04"
+    },
+    {
+     "name": "cardioblast_nuclei_20220825_e1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220825_e1/cardioblast_nuclei_20220825_e1.tif",
+     "bytes": 84430808,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220825_e1/cardioblast_nuclei_20220825_e1_mask.tif",
+     "page": 80,
+     "pixels_sha256": "e48a4202bc361cca34935e77945006a4778278ce5ed1dabad582c01608798c1d"
+    },
+    {
+     "name": "cardioblast_nuclei_20220826_e2.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220826_e2/cardioblast_nuclei_20220826_e2.tif",
+     "bytes": 63454168,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220826_e2/cardioblast_nuclei_20220826_e2_mask.tif",
+     "page": 60,
+     "pixels_sha256": "a0105395367106624076709317261df81565b91dd4e9f28babf6df964952d8f6"
+    },
+    {
+     "name": "cardioblast_nuclei_20220828_e1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e1/cardioblast_nuclei_20220828_e1.tif",
+     "bytes": 63454168,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e1/cardioblast_nuclei_20220828_e1_mask.tif",
+     "page": 60,
+     "pixels_sha256": "77a5aa6569ba4bbed5691a173a30f9618983d047450f37ded149026d7c514fc8"
+    },
+    {
+     "name": "cardioblast_nuclei_20220828_e2.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e2/cardioblast_nuclei_20220828_e2.tif",
+     "bytes": 63454168,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e2/cardioblast_nuclei_20220828_e2_mask.tif",
+     "page": 60,
+     "pixels_sha256": "82e1ee3a7116a83ae7124d7dee05cd1467ac96866f79f6ca1bb74cc50b672682"
+    },
+    {
+     "name": "cardioblast_nuclei_20220828_e3.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220828_e3/cardioblast_nuclei_20220828_e3.tif",
+     "bytes": 63454168,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_test/cardioblast_nuclei_20220828_e3/cardioblast_nuclei_20220828_e3_mask.tif",
+     "page": 60,
+     "pixels_sha256": "da0e083a5e5d99235419c0c2a9861762d9bc2f99db33c29c98b9f92b70517763"
+    },
+    {
+     "name": "cardioblast_nuclei_20220828_e4.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e4/cardioblast_nuclei_20220828_e4.tif",
+     "bytes": 63454168,
+     "outlines": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/410/S-BIAD1410/Files/cardioblast_nuclei/cardioblast_nuclei_train/cardioblast_nuclei_20220828_e4/cardioblast_nuclei_20220828_e4_mask.tif",
+     "page": 60,
+     "pixels_sha256": "0ba8a8e531937b3b8caa9315670f80fee0dfd79c19bba94ca329df24082ddf4c"
+    }
+   ]
+  },
+  "rpe1": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "culture",
+   "title": "Image-based identification and isolation of micronucleated cells (DiPeso et al. 2025)",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1990",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Fred Hutchinson Cancer Center; Leica DMi8, living cells",
+   "what": "RPE1, H2B-emiRFP703; no outlines",
+   "drawn_from": 461,
+   "files": [
+    {
+     "name": "200v801_A02_s2200_w1.TIF",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-02-17_MN0-1_200-800/tiffs/200v801_A02_s2200_w1.TIF",
+     "bytes": 1342612,
+     "pixels_sha256": "3f97b3c8965c7199b5c2cd90e262cadd779e7e15b096649edf5350b88add56f1"
+    },
+    {
+     "name": "MN_200ms_A01_s5_w1.TIF",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-03-18_MN0-1_200-800/tiffs/MN_200ms_A01_s5_w1.TIF",
+     "bytes": 1342370,
+     "pixels_sha256": "015a6f94ed333a7231f73081de2668fa3c5a9a4a7f13a76f05fa76cc8ba2a0a3"
+    },
+    {
+     "name": "800-200_A01_s16_w1.TIF",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-04-14_MN0-1_800-200/tiffs/800-200_A01_s16_w1.TIF",
+     "bytes": 1342392,
+     "pixels_sha256": "b9bd4cb39a0ceeec9a141a3d27cd4705f2f5378ae7c2d8f635d424ce9539123c"
+    },
+    {
+     "name": "post_s2121_w1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-07-01_Neg_BAY/tiffs/post_s2121_w1.tif",
+     "bytes": 1354489,
+     "pixels_sha256": "98025e265aa1716691eac3f546116eb81fc43798ddd85e295ac5d5c872b963d5"
+    },
+    {
+     "name": "post_s2125_w1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-07-01_Neg_BAY/tiffs/post_s2125_w1.tif",
+     "bytes": 1354491,
+     "pixels_sha256": "ddf61db0110ee48ff5fc736b647d44ba2fb9be5b1f98f1454a6b65a1582d3b15"
+    }
+   ]
+  },
+  "idr0160": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "culture",
+   "title": "idr0160-lippincott-pyroptosis",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0160",
+   "licence": "CC0-1.0",
+   "laboratory": "University of Colorado; Opera Phenix",
+   "what": "Blood cells with inducers of cell death, DNA channel; no outlines",
+   "images": "Wells and fields drawn from the plate's regular file names",
+   "files": [
+    {
+     "name": "r05c10f07p02-ch1sk1fk1fl1.tiff",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r05c10f07p02-ch1sk1fk1fl1.tiff",
+     "bytes": 10428781,
+     "pixels_sha256": "14b5800275cf4b32b3aa1f0c42af49469721a0cc56d8466fa06f089df9b2d8a1"
+    },
+    {
+     "name": "r05c16f01p02-ch1sk1fk1fl1.tiff",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r05c16f01p02-ch1sk1fk1fl1.tiff",
+     "bytes": 8335884,
+     "pixels_sha256": "0adf3c615da00920390023ff24e46704338ad2492e442b543a565ef6edf468f5"
+    },
+    {
+     "name": "r11c07f08p02-ch1sk1fk1fl1.tiff",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r11c07f08p02-ch1sk1fk1fl1.tiff",
+     "bytes": 12008332,
+     "pixels_sha256": "da4e65118301f4c533d008d32cd7801aac0da2be6160fbcf7265550f7e7d3818"
+    },
+    {
+     "name": "r13c13f08p02-ch1sk1fk1fl1.tiff",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r13c13f08p02-ch1sk1fk1fl1.tiff",
+     "bytes": 8039138,
+     "pixels_sha256": "5c69cadced3a6c50ef30fc283a3d51309346c5f8dd6f7c5a632a234b38f45c15"
+    }
+   ]
+  },
+  "idr0123": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "high magnification",
+   "title": "idr0123-mota-mifish",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0123",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Karolinska Institutet; 60x or 100x",
+   "what": "DNA FISH, DAPI, stacks; no outlines",
+   "images": "The middle plane",
+   "drawn_from": 41,
+   "files": [
+    {
+     "name": "dapi_005.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211026-ftp/Dataset6_iFISH%20chr2%20spotting%20Replicate%201/dapi_005.tif",
+     "bytes": 169879526,
+     "page": 40,
+     "pixels_sha256": "ff7fd572a94763a99438a6ecb4d1306368c2a21d91711797f24b64194c137313"
+    },
+    {
+     "name": "dapi_007.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211028-ftp/uncorrected_images/Dataset3/dapi_007.tif",
+     "bytes": 106961186,
+     "page": 25,
+     "pixels_sha256": "ef670eed8c4092ee24ba93324d4d05a92f18d7890b679a10f7c66579eebf1dd7"
+    },
+    {
+     "name": "dapi_003.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211028-ftp/uncorrected_images/Dataset4/dapi_003.tif",
+     "bytes": 106961186,
+     "page": 25,
+     "pixels_sha256": "77a9fde4a2e6796529f6c923ab4d8d3ea857d77bb485ccfeff40bf9444f89075"
+    }
+   ]
+  },
+  "cellcyclenet-60x": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "high magnification",
+   "title": "Predicting cell cycle stage from 3D single-cell nuclear stained images (Li et al. 2025)",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1752",
+   "licence": "CC-BY-4.0",
+   "laboratory": "University of Washington; Nikon Ti2 with CSU-W1 SoRa, 60x",
+   "what": "Mouse fibroblasts, stacks; no complete outlines",
+   "images": "The middle plane",
+   "drawn_from": 594,
+   "files": [
+    {
+     "name": "tile_x2_y15.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_x2_y15.tif",
+     "bytes": 943793286,
+     "page": 225,
+     "pixels_sha256": "35ee243b02880e30dcbf1456d094e05917b2ada62eda5052044749e6adb786a5"
+    },
+    {
+     "name": "tile_x3_y20.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_x3_y20.tif",
+     "bytes": 943793286,
+     "page": 225,
+     "pixels_sha256": "56fd181d8dce4619a1c3f61dd97f04daf041e43966a6682e1c47d8a68c54ab50"
+    },
+    {
+     "name": "tile_x5_y4.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_x5_y4.tif",
+     "bytes": 943793286,
+     "page": 225,
+     "pixels_sha256": "f4b2774d04de90ba4bbd7570c677ed394692776af2aaf567eb1f0ba4a2856358"
+    }
+   ]
+  },
+  "cellcyclenet-40x": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "high magnification",
+   "title": "Predicting cell cycle stage from 3D single-cell nuclear stained images (Li et al. 2025)",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1752",
+   "licence": "CC-BY-4.0",
+   "laboratory": "University of Washington; Keyence BZ-X800, 40x",
+   "what": "Mouse fibroblasts, stacks; no complete outlines",
+   "images": "The middle plane",
+   "drawn_from": 90,
+   "files": [
+    {
+     "name": "tile_28.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_28.tif",
+     "bytes": 1177840344,
+     "page": 105,
+     "pixels_sha256": "1fd2694564049f1d9b40feac0ab0773f3dad6f1b4aaa6766d87d5425a5cf4a4b"
+    },
+    {
+     "name": "tile_35.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_35.tif",
+     "bytes": 1177840344,
+     "page": 105,
+     "pixels_sha256": "9085182794d5c03a4ae88a2bb16c99117522e653ce24bf1b04bebfe6c53f2dfe"
+    },
+    {
+     "name": "tile_41.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_41.tif",
+     "bytes": 1177840344,
+     "page": 105,
+     "pixels_sha256": "fc4d5bdca9b6c7659923ed339327499ce090b0effe9811130f6cf4326d78e7cd"
+    }
+   ]
+  },
+  "mouse-liver": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "tissue",
+   "title": "Microscopy images of ANX A5 in cholestasis",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD2787",
+   "licence": "CC0-1.0",
+   "laboratory": "Leica confocal",
+   "what": "Mouse liver sections, the blue of a colour merge with TUNEL; no outlines",
+   "drawn_from": 16,
+   "files": [
+    {
+     "name": "Sham in Leu-rich.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/787/S-BIAD2787/Files/Microscopy%20Images/Figure%205%20microscopy/Figure%205G/TUNEL/Sham%20in%20Leu-rich.tif",
+     "bytes": 6475864,
+     "channel": 2,
+     "pixels_sha256": "9ecd247fa7a573fc1468978af42afb3f98d2eb768f3f3094eea73ef18a5f3ec8"
+    },
+    {
+     "name": "BDL in sgBcat2.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/787/S-BIAD2787/Files/Microscopy%20Images/Figure%207%20microscopy/Figure%207F/TUNEL/BDL%20in%20sgBcat2.tif",
+     "bytes": 8593009,
+     "channel": 2,
+     "pixels_sha256": "55506014d3192b904a268a2e8930ac807124a88c4f7675fcc7e3008df30a7233"
+    },
+    {
+     "name": "BDL in siCtrl.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/787/S-BIAD2787/Files/Microscopy%20Images/Figure%207%20microscopy/Figure%207F/TUNEL/BDL%20in%20siCtrl.tif",
+     "bytes": 8593009,
+     "channel": 2,
+     "pixels_sha256": "3c1ee428bb749365a8922deaabdcfbbe0674f0f2026efbd4969daf31723b569b"
+    }
+   ]
+  },
+  "mouse-muscle": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "tissue",
+   "title": "Spatial transcriptomic profiling of quadriceps muscles",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD3664",
+   "licence": "CC0-1.0",
+   "laboratory": "Slide scanner, 0.43 um/px",
+   "what": "Mouse quadriceps, DAPI; no outlines",
+   "images": "The 2048 px window in the middle",
+   "drawn_from": 4,
+   "files": [
+    {
+     "name": "Sample_24L008226_V13F27_405_Scene02.ome.tiff",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/664/S-BIAD3664/Files/Sample_24L008226_V13F27_405_Scene02.ome.tiff",
+     "bytes": 114956362,
+     "window": [
+      9417,
+      8809,
+      2048
+     ],
+     "channel": 2,
+     "pixels_sha256": "be29a366d84af1d4b5a513b7de5cb571d90c3eb1ba91df3de7f7542b189a2993"
+    },
+    {
+     "name": "Sample_24L008227_V13F27_405_Scene03.ome.tiff",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/664/S-BIAD3664/Files/Sample_24L008227_V13F27_405_Scene03.ome.tiff",
+     "bytes": 101381422,
+     "window": [
+      9420,
+      9350,
+      2048
+     ],
+     "channel": 2,
+     "pixels_sha256": "b862dd21537c90172917ce82fa1922c640c186f8f7a1bae191d9322d1d0928da"
+    }
+   ]
+  },
+  "mouse-tumour": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "tissue",
+   "title": "Immunofluorescence staining for MHC I, GLUT1, CD8 and DAPI in the CT26 mouse model",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1349",
+   "licence": "CC0-1.0",
+   "laboratory": "Slide scanner",
+   "what": "Mouse CT26 tumours, DAPI; no outlines",
+   "images": "The 2048 px window in the middle",
+   "drawn_from": 4,
+   "files": [
+    {
+     "name": "my_submission_Fig_1F_data_CT26 PPV 01 GLUT1 CD8.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_1F_data_CT26%20PPV%2001%20GLUT1%20CD8.tif",
+     "bytes": 595828345,
+     "window": [
+      2764,
+      5529,
+      2048
+     ],
+     "pixels_sha256": "1a5283d9efa14b40e23427b43e97a27498acf9e56bd38ab85deee7a1f8e2471a"
+    },
+    {
+     "name": "my_submission_Fig_1F_data_CT26 Saline 01 GLUT1 CD8.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_1F_data_CT26%20Saline%2001%20GLUT1%20CD8.tif",
+     "bytes": 260682505,
+     "window": [
+      1843,
+      2764,
+      2048
+     ],
+     "pixels_sha256": "609a6915f9caf0964b7d986d219c15bebf6296adde56967d8a4e3575b1f2ba4c"
+    },
+    {
+     "name": "my_submission_Fig_2H_data_CT26 PPV 01 GLUT1 MHC I.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_2H_data_CT26%20PPV%2001%20GLUT1%20MHC%20I.tif",
+     "bytes": 709939165,
+     "window": [
+      3686,
+      3686,
+      2048
+     ],
+     "pixels_sha256": "87d33a20796e8be16496f33185aafedaa97bd8d13ce8b7dd0d08133d5526d87a"
+    }
+   ]
+  },
+  "mouse-pancreas": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "tissue",
+   "title": "Whole slide images of pancreatic cross-sections of NOD mice",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1184",
+   "licence": "CC0-1.0",
+   "laboratory": "Slide scanner",
+   "what": "Mouse pancreas, DAPI; no outlines",
+   "images": "The 2048 px window in the middle",
+   "drawn_from": 11,
+   "files": [
+    {
+     "name": "Mouse 52970.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/184/S-BIAD1184/Files/Whole_Slide_Images_1/Mouse%2052970.tif",
+     "bytes": 3896706009,
+     "window": [
+      10560,
+      9488,
+      2048
+     ],
+     "pixels_sha256": "3d45578d0c0b4b24a29f3946e2fdc707572cfeb5e003d09015f8c8b0298e0aaa"
+    }
+   ]
+  },
+  "squid-retina": {
+   "role": "evaluation",
+   "round": 2,
+   "kind": "tissue",
+   "title": "DAPI stained Gonatus onyx retina (Howard et al. 2023)",
+   "page": "https://zenodo.org/records/7988827",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Auckland University of Technology",
+   "what": "Squid retina, DAPI; no outlines",
+   "files": [
+    {
+     "name": "DAPI stained Gonatus onyx retina.tif",
+     "url": "https://zenodo.org/api/records/7988827/files/DAPI%20stained%20Gonatus%20onyx%20retina.tif/content",
+     "bytes": 7622840,
+     "channel": 2,
+     "pixels_sha256": "69722c9228d709f13256eb578a4c57aeffe8245f514421ff09fe0291a44b04c0"
+    }
+   ]
+  }
+ },
+ "rounds": "Round 1 was run once, with the method of commit 66298efa2, and led to a change of the method. Round 2 holds images that no version had been run on, listed before it was run: two new sources, the sources without outlines of the first drawing, and the slides of the mouse tissues (cellbindb) that round 1 had left out."
+}

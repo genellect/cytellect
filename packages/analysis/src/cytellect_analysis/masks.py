@@ -1,12 +1,18 @@
 """Raster labels are canonical; polygons are edit inputs/display derivatives."""
+from pathlib import Path
+
 import numpy as np
 from scipy import ndimage as ndi
 from skimage import draw, filters, measure, morphology, segmentation
 
 from .contracts import MaskEdit, Recipe
+from .field_bands import band_rows, label_areas, let_go, scratch_plane
+
+Window = tuple[slice, slice]
 
 
-def polygon_mask(shape, polygon):
+def polygon_window(shape, polygon) -> tuple[Window, np.ndarray]:
+    """The pixels of a polygon, as the part of the image that they lie in and the mask of this part."""
     p = np.asarray(polygon, dtype=float)
     if p.ndim != 2 or p.shape[1] != 2 or len(p) < 3 or not np.isfinite(p).all():
         raise ValueError("invalid_polygon")
@@ -14,16 +20,30 @@ def polygon_mask(shape, polygon):
         raise ValueError("polygon_outside_image")
     if abs(np.dot(p[:, 0], np.roll(p[:, 1], 1)) - np.dot(p[:, 1], np.roll(p[:, 0], 1))) <= 1e-10:
         raise ValueError("degenerate_polygon")
-    mask = draw.polygon2mask(shape, p[:, ::-1] - 0.5)
-    if not mask.any():
+    rows, columns = draw.polygon(p[:, 1] - 0.5, p[:, 0] - 0.5, shape)
+    if not len(rows):
         raise ValueError("empty_polygon")
+    window = (slice(int(rows.min()), int(rows.max()) + 1), slice(int(columns.min()), int(columns.max()) + 1))
+    mask = np.zeros((window[0].stop - window[0].start, window[1].stop - window[1].start), dtype=bool)
+    mask[rows - window[0].start, columns - window[1].start] = True
+    return window, mask
+
+
+def polygon_mask(shape, polygon):
+    window, inside = polygon_window(shape, polygon)
+    mask = np.zeros(shape, dtype=bool)
+    mask[window] = inside
     return mask
+
 
 def validate_label_array(labels):
     if (not isinstance(labels, np.ndarray) or labels.ndim != 2 or not labels.size
-            or labels.dtype.kind not in "iu" or (labels < 0).any()
-            or int(labels.max()) > np.iinfo(np.uint32).max):
+            or labels.dtype.kind not in "iu"):
         raise ValueError("invalid_label_array")
+    for rows in band_rows(labels.shape):
+        if int(labels[rows].min()) < 0 or int(labels[rows].max()) > np.iinfo(np.uint32).max:
+            raise ValueError("invalid_label_array")
+        let_go(labels)
 
 
 def region_boxes(labels: np.ndarray) -> dict[int, tuple[slice, slice]]:
@@ -32,27 +52,47 @@ def region_boxes(labels: np.ndarray) -> dict[int, tuple[slice, slice]]:
     ``labels[box] == label`` selects the same pixels in the same (row) order as ``labels == label``, so every value read
     through it is the same, without reading the whole field once per region.
     """
-    # Saved labels can be large and sparse, so they are compacted for find_objects.
-    inside = labels > 0
-    present = np.unique(labels[inside])
-    compact = np.zeros(labels.shape, np.int64)
-    compact[inside] = np.searchsorted(present, labels[inside]) + 1
-    return {int(label): box for label, box in zip(present, ndi.find_objects(compact), strict=True)}
+    boxes: dict[int, tuple[slice, slice]] = {}
+    for rows in band_rows(labels.shape):
+        # Saved labels can be large and sparse, so they are compacted for find_objects.
+        band = labels[rows]
+        inside = band > 0
+        present = np.unique(band[inside])
+        compact = np.zeros(band.shape, np.int64)
+        compact[inside] = np.searchsorted(present, band[inside]) + 1
+        for label, (ys, xs) in zip(present.tolist(), ndi.find_objects(compact), strict=True):
+            ys = slice(ys.start + rows.start, ys.stop + rows.start)
+            if label in boxes:  # begun in an earlier band
+                above, beside = boxes[label]
+                ys, xs = slice(above.start, ys.stop), slice(min(beside.start, xs.start), max(beside.stop, xs.stop))
+            boxes[label] = (ys, xs)
+        let_go(labels)
+    return dict(sorted(boxes.items()))
 
 
 def validate_labels(nuclei, nucleoli):
     validate_label_array(nuclei)
     validate_label_array(nucleoli)
-    if nuclei.shape != nucleoli.shape or (nuclei < 0).any() or (nucleoli < 0).any():
+    if nuclei.shape != nucleoli.shape:
         raise ValueError("invalid_label_shapes")
-    # Every nucleolus label lies inside exactly one nonzero nucleus. One pass over the
-    # (nucleolus, nucleus) pairs instead of one full-image scan per nucleolus.
-    inside = nucleoli > 0
-    if not inside.any():
-        return
-    pairs = np.unique(np.stack([nucleoli[inside].astype(np.int64), nuclei[inside].astype(np.int64)]), axis=1)
-    if (np.unique(pairs[0], return_counts=True)[1] != 1).any() or (pairs[1] == 0).any():
+    # Every nucleolus label lies inside exactly one nonzero nucleus.
+    if any(len(parents) != 1 or 0 in parents for parents in label_pairs(nucleoli, nuclei).values()):
         raise ValueError("nucleolus_requires_single_parent")
+
+
+def label_pairs(labels: np.ndarray, under: np.ndarray) -> dict[int, dict[int, int]]:
+    """For every nonzero label the values of ``under`` at its pixels, and how many pixels have each. One pass over the pairs
+    instead of one full-image scan per label."""
+    pairs: dict[int, dict[int, int]] = {}
+    for rows in band_rows(labels.shape):
+        inside = labels[rows] > 0
+        found, counts = np.unique(np.stack([labels[rows][inside].astype(np.int64), under[rows][inside].astype(np.int64)]),
+                                  axis=1, return_counts=True)
+        for label, below, count in zip(*found.tolist(), counts.tolist(), strict=True):
+            own = pairs.setdefault(label, {})
+            own[below] = own.get(below, 0) + count
+        let_go(labels, under)
+    return dict(sorted(pairs.items()))
 
 def detect_nucleoli(nuclei, ncl, dapi, recipe: Recipe):
     signal = ncl if recipe.nucleolar_method == "ncl-otsu" else dapi
@@ -87,68 +127,96 @@ def detect_nucleoli(nuclei, ncl, dapi, recipe: Recipe):
         states[int(nucleus)] = "candidate" if (labels[region] > 0).any() else "none"
     return labels, states
 
-def contours(labels):
+def contours(labels, every: int = 1):
+    """The outline of every region. Of its corners, about one for each pixel along the line, every second, third ... can be
+    kept, but not fewer than eight: the outline then stays within half as many pixels."""
     result = []
     validate_label_array(labels)
-    ids = np.unique(labels)
-    if ids[0] != 0:
-        ids = np.insert(ids, 0, 0)
-    dense = np.searchsorted(ids, labels).astype(np.int32)
-    for region in measure.regionprops(dense):
-        y0, x0, y1, x1 = region.bbox
-        local = np.pad(dense[y0:y1, x0:x1] == region.label, 1)
-        for contour in measure.find_contours(local.astype(float), .5):
-            points = [[float(x + x0 - .5), float(y + y0 - .5)] for y, x in contour]
-            result.append({"id": int(ids[region.label]), "points": points})
+    for label, box in region_boxes(labels).items():
+        inside = labels[box] == label
+        local = np.zeros((inside.shape[0] + 2, inside.shape[1] + 2))
+        local[1:-1, 1:-1] = inside
+        for contour in measure.find_contours(local, .5):
+            step = min(every, max(1, (len(contour) - 1) // 8))
+            if step > 1:
+                contour = np.concatenate([contour[:-1:step], contour[-1:]])
+            corners = contour[:, ::-1] + np.array([box[1].start, box[0].start]) - .5
+            result.append({"id": label, "points": corners.tolist()})
     return result
 
-def apply_label_edit(labels, operation, ids, polygon, *, allowed_mask=None):
-    """Edit one original-coordinate plane without assigning biological meaning."""
-    validate_label_array(labels)
-    if len(set(ids)) != len(ids):
-        raise ValueError("invalid_edit_labels")
-    layer = labels.astype(np.uint32, copy=True)
-    available = set(np.unique(layer)) - {0}
-    if any(i not in available for i in ids):
-        raise ValueError("unknown_label")
-    if operation in ("add", "split") and int(layer.max()) == np.iinfo(np.uint32).max:
-        raise ValueError("label_id_exhausted")
-    if operation in ("add", "replace"):
-        selected = polygon_mask(layer.shape, polygon)
-        if operation == "replace" and len(ids) != 1:
-            raise ValueError("replace_requires_one_label")
-        target = ids[0] if operation == "replace" else int(layer.max()) + 1
-        if (selected & (layer > 0) & (layer != target)).any():
-            raise ValueError("overlap_requires_explicit_merge")
-        if allowed_mask is not None:
-            if (not isinstance(allowed_mask, np.ndarray) or allowed_mask.dtype != np.bool_
-                    or allowed_mask.shape != layer.shape):
-                raise ValueError("invalid_allowed_mask")
-            if (selected & ~allowed_mask).any():
-                raise ValueError("label_outside_allowed_mask")
-        layer[layer == target] = 0
-        layer[selected] = target
-    elif operation == "delete":
-        if not ids:
-            raise ValueError("select_labels")
-        layer[np.isin(layer, ids)] = 0
-    elif operation == "merge":
-        if len(ids) < 2:
-            raise ValueError("merge_requires_multiple_labels")
-        layer[np.isin(layer, ids)] = min(ids)
-    elif operation == "split":
-        if len(ids) != 1:
-            raise ValueError("split_requires_one_label")
-        selected = polygon_mask(layer.shape, polygon) & (layer == ids[0])
-        if not selected.any() or np.array_equal(selected, layer == ids[0]):
-            raise ValueError("split_requires_partial_region")
-        layer[selected] = int(layer.max()) + 1
-    else:
-        raise ValueError("unsupported_label_operation")
+def without_labels(labels, ids, file: Path | None = None):
+    """A new plane in which these labels are gone; that of a large field is written to ``file`` if there is one."""
+    layer = scratch_plane(labels.shape, np.uint32, file)
+    for rows in band_rows(labels.shape):
+        band = np.asarray(labels[rows])
+        layer[rows] = np.where(np.isin(band, list(ids)), 0, band)
+        let_go(labels, layer)
     return layer
 
 
-def apply_compartment_edit(labels, nuclei, compartment, operation, ids, polygon):
+def apply_label_edit(labels, operation, ids, polygon, *, allowed_mask=None, file: Path | None = None):
+    """Edit one original-coordinate plane without assigning biological meaning.
+
+    ``allowed_mask`` is where a drawn region may lie: a mask of the plane, or what gives the mask of a part of it.
+    The edited plane is a new one; that of a large field is written to ``file`` if there is one.
+    """
+    validate_label_array(labels)
+    if len(set(ids)) != len(ids):
+        raise ValueError("invalid_edit_labels")
+    available = label_areas(labels)
+    if any(i not in available for i in ids):
+        raise ValueError("unknown_label")
+    last = max(available, default=0)
+    if operation in ("add", "split") and last == np.iinfo(np.uint32).max:
+        raise ValueError("label_id_exhausted")
+
+    if operation in ("add", "replace"):
+        window, selected = polygon_window(labels.shape, polygon)
+        if operation == "replace" and len(ids) != 1:
+            raise ValueError("replace_requires_one_label")
+        target = ids[0] if operation == "replace" else last + 1
+        present = labels[window]
+        if (selected & (present > 0) & (present != target)).any():
+            raise ValueError("overlap_requires_explicit_merge")
+        if allowed_mask is not None:
+            if callable(allowed_mask):
+                allowed = allowed_mask(window)
+            elif (not isinstance(allowed_mask, np.ndarray) or allowed_mask.dtype != np.bool_
+                    or allowed_mask.shape != labels.shape):
+                raise ValueError("invalid_allowed_mask")
+            else:
+                allowed = allowed_mask[window]
+            if (selected & ~allowed).any():
+                raise ValueError("label_outside_allowed_mask")
+        layer = without_labels(labels, (target,), file)
+        layer[window][selected] = target
+        return layer
+    if operation == "delete":
+        if not ids:
+            raise ValueError("select_labels")
+        return without_labels(labels, ids, file)
+    if operation == "merge":
+        if len(ids) < 2:
+            raise ValueError("merge_requires_multiple_labels")
+        layer = without_labels(labels, (), file)
+        for rows in band_rows(layer.shape):
+            layer[rows][np.isin(layer[rows], ids)] = min(ids)
+            let_go(layer)
+        return layer
+    if operation == "split":
+        if len(ids) != 1:
+            raise ValueError("split_requires_one_label")
+        window, selected = polygon_window(labels.shape, polygon)
+        selected &= labels[window] == ids[0]
+        if not 0 < np.count_nonzero(selected) < available[ids[0]]:
+            raise ValueError("split_requires_partial_region")
+        layer = without_labels(labels, (), file)
+        layer[window][selected] = last + 1
+        return layer
+    raise ValueError("unsupported_label_operation")
+
+
+def apply_compartment_edit(labels, nuclei, compartment, operation, ids, polygon, *, file: Path | None = None):
     """Edit nucleolar candidates inside exactly one saved parent nucleus.
 
     Nucleoplasm is derived (nucleus minus adopted nucleoli) and is never edited
@@ -161,23 +229,23 @@ def apply_compartment_edit(labels, nuclei, compartment, operation, ids, polygon)
     if compartment != "nucleoli":
         raise ValueError("nucleoplasm_is_derived")
     if operation in ("add", "replace"):
-        selected = polygon_mask(labels.shape, polygon)
-        parents = np.unique(nuclei[selected])
+        window, selected = polygon_window(labels.shape, polygon)
+        parents = np.unique(nuclei[window][selected])
         parents = parents[parents > 0]
         if len(parents) != 1:
             raise ValueError("nucleolus_outside_parent")
         try:
-            return apply_label_edit(labels, operation, ids, polygon, allowed_mask=nuclei == parents[0])
+            return apply_label_edit(labels, operation, ids, polygon, file=file,
+                                    allowed_mask=lambda window: nuclei[window] == parents[0])
         except ValueError as exc:
             if str(exc) == "label_outside_allowed_mask":
                 raise ValueError("nucleolus_outside_parent") from None
             raise
     if operation == "merge":
-        layer = labels.astype(np.uint32, copy=False)
-        parents = np.unique(nuclei[np.isin(layer, ids)])
-        if len(parents[parents > 0]) > 1:
+        pairs = label_pairs(labels, nuclei)
+        if len(set().union(*(pairs.get(i, {}) for i in ids)) - {0}) > 1:
             raise ValueError("nucleoli_span_parents")
-    return apply_label_edit(labels, operation, ids, polygon)
+    return apply_label_edit(labels, operation, ids, polygon, file=file)
 
 
 def apply_edit(nuclei, nucleoli, manual, edit: MaskEdit):

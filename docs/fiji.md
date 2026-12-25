@@ -129,11 +129,15 @@ memory limits, retention cleanup, and network isolation. Java heap is bounded at
 
 ## Automatic detection capacity
 
-The provisional **standard-2g** profile bounds the plane submitted to StarDist to
+The provisional **standard-2g** profile bounds the plane submitted to one run of StarDist to
 **each edge at most 2048 pixels and total area at most 2,700,000 pixels**.
-The specialized native NCL/GFP adapter retains its original capacity rejection.
-The generic nuclear-only adapter additionally supports larger input planes up to
-the separate 4096x4096 input ceiling through recorded detection protocol **1.1.0**.
+Since 2026-12-25 no image is rejected for its size. What one run cannot hold is detected in overlapping
+tiles of at most 1,408 px (protocol **1.3.0**,
+[methods](methods.md#detection-in-tiles-nuclear-detector-protocol-130-2026-12-25)): fields beyond 4,096 px a side, copies
+that are enlarged for small nuclei, and the native NCL/GFP adapter beyond the bounds above, which detects the nuclei
+in tiles first and gives them back to the same operation for the nucleoli.
+For a plane of up to 4096x4096 pixels whose nuclei can be found in a smaller copy, the generic
+nuclear-only adapter reduces the copy to these bounds, as before (protocol **1.1.0**).
 It reduces only the detector copy using anti-aliased bilinear interpolation,
 rounds to the input uint8/uint16 type, and restores integer labels to original
 coordinates with nearest pixel-centre sampling. A 2221x2221 plane therefore uses
@@ -158,7 +162,7 @@ certify every admitted image or a particular cloud instance. Image content,
 object density, native TensorFlow memory and other processing stages still
 matter. Existing worker time/memory limits remain necessary. Supplying existing
 nuclear masks bypasses the automatic-nucleus guard because StarDist is not run;
-nucleolar processing, measurements and uploads retain their existing bounds.
+beyond 4,096 px a side, or with label numbers from 2^24 on, nucleoli are detected in parts that hold whole nuclei.
 The admission profile and whether it applied are saved in engine provenance.
 
 Increasing the tile count alone is not a memory-bounded fix. The pinned
@@ -166,9 +170,10 @@ Increasing the tile count alone is not a memory-bounded fix. The pinned
 retains the predicted tiles and futures, while
 [ImageJ TensorFlow 1.1.9](https://github.com/imagej/imagej-tensorflow/blob/imagej-tensorflow-1.1.9/src/main/java/net/imagej/tensorflow/Tensors.java)
 copies output tensors to heap arrays. Both capacity failures occurred in that
-conversion. A future streaming implementation needs explicit global
-normalization, overlap and cross-boundary suppression validation; independent
-tile detection and merging cannot be assumed scientifically equivalent.
+conversion. Protocol 1.3.0 therefore gives the network one tile at a time, normalized with the
+percentiles of the whole copy (the request's `normalized` switch turns the plugin's own normalization off), and settles
+overlaps across the borders itself. How far its nuclei agree with those of one run was measured, not assumed:
+[validation](validation.md#detection-in-tiles).
 
 ## Scientific behavior
 

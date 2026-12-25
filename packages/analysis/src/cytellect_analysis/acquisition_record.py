@@ -43,7 +43,7 @@ class AcquisitionRecord(RegionModel):
     acquired_on: IsoDate | None = None
     objective_na: Annotated[FiniteFloat, Field(gt=0)] | None = None
     objective_magnification: Annotated[FiniteFloat, Field(gt=0)] | None = None
-    channels: Annotated[dict[Id, ChannelAcquisition], Field(max_length=4)] = Field(default_factory=dict)
+    channels: dict[Id, ChannelAcquisition] = Field(default_factory=dict)
 
 
 CHANNEL_ITEMS = ("exposure_ms", "gain", "binning", "detector")

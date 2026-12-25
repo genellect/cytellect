@@ -9,46 +9,34 @@ from cytellect_analysis.masks import validate_labels
 from cytellect_analysis.synthetic import synthetic_field
 
 
+@pytest.mark.parametrize("shape,automatic", [
+    ((1536, 1739), True),  # The published NCL field used in resource profiling.
+    ((2048, 1318), True),  # Just below the pixel ceiling and at the edge ceiling.
+    ((1800, 1500), True),  # Exactly 2,700,000 pixels.
+    ((2049, 1), False), ((1, 2049), False), ((2048, 1319), False), ((4096, 4096), False),
+])
 @pytest.mark.parametrize("recipe_id", ["ncl-native-2d", "gfp-nuclear-2d"])
-@pytest.mark.parametrize("shape", [(2049, 1), (1, 2049), (2048, 1319), (4096, 4096)])
-def test_automatic_detection_capacity_rejected_before_runtime_or_writes(tmp_path, monkeypatch, recipe_id, shape):
+def test_what_one_run_cannot_hold_is_detected_in_two_steps(tmp_path, monkeypatch, recipe_id, shape, automatic):
+    """Beyond the capacity of one run the nuclei are detected first, in tiles, and given back for the nucleoli."""
     from cytellect_analysis import engine
-    from cytellect_worker.errors import SAFE_ERRORS
 
-    def forbidden_runtime(_):
-        pytest.fail("An over-capacity request must not inspect or launch Fiji")
+    runs = []
 
-    monkeypatch.setattr(engine, "runtime_info", forbidden_runtime)
+    def once(channels, recipe, output, executable, nuclei, scratch):
+        runs.append(nuclei is None)
+        return nuclei, np.zeros(shape, np.uint32), {"nucleolar_states": {}, "nuclei_reused": nuclei is not None}
+
+    def nuclei_first(image, detector, output, executable, scratch=None, *, in_tiles=False):
+        assert in_tiles and detector.probability == 0.4 and output == tmp_path.resolve() / "nuclei-first"
+        return np.zeros(shape, np.uint32), {"operation": "nuclear-only"}
+
+    monkeypatch.setattr(engine, "_detect_once", once)
+    monkeypatch.setattr(engine, "detect_nuclei", nuclei_first)
     # Broadcast views exercise admission without allocating full image buffers.
     pixels = np.broadcast_to(np.zeros((1, 1), dtype=np.uint16), shape)
-    channels = {"dapi": pixels, "ncl": pixels, "gfp": pixels}
-    output = tmp_path / "attempt"
-    with pytest.raises(EngineUnavailable, match="^fiji_detection_capacity_exceeded$"):
-        detect(channels, Recipe(id=recipe_id), output, "unused")
-    assert not output.exists()
-    assert "fiji_detection_capacity_exceeded" in SAFE_ERRORS
-
-
-@pytest.mark.parametrize("shape,reuse", [
-    ((1536, 1739), False),  # The published NCL field used in resource profiling.
-    ((2048, 1318), False),  # Just below the pixel ceiling and at the edge ceiling.
-    ((1800, 1500), False),  # Exactly 2,700,000 pixels.
-    ((4096, 4096), True),  # Supplied labels do not invoke automatic nuclei inference.
-])
-def test_capacity_admission_and_edited_nuclei_reuse(tmp_path, monkeypatch, shape, reuse):
-    from cytellect_analysis import engine
-
-    class RuntimeReached(Exception):
-        pass
-
-    def runtime_reached(_):
-        raise RuntimeReached
-
-    monkeypatch.setattr(engine, "runtime_info", runtime_reached)
-    pixels = np.broadcast_to(np.zeros((1, 1), dtype=np.uint16), shape)
-    labels = np.broadcast_to(np.zeros((1, 1), dtype=np.uint32), shape) if reuse else None
-    with pytest.raises(RuntimeReached):
-        detect({"dapi": pixels, "ncl": pixels}, Recipe(), tmp_path, "unused", nuclei=labels)
+    _, _, info = detect({"dapi": pixels, "ncl": pixels, "gfp": pixels}, Recipe(id=recipe_id, probability=0.4), tmp_path, "unused")
+    assert runs == [automatic] and info["nuclei_reused"] is False
+    assert info.get("nuclear_detection") == (None if automatic else {"operation": "nuclear-only"})
 
 
 def test_unconfigured_engine_fails_closed(tmp_path):
