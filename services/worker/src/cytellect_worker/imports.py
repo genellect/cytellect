@@ -444,11 +444,13 @@ class Change:
         gone = {fid: row for fid, row in there.items() if fid not in stays and fid not in stuck_ids}
         newcomers = [*(row for fid, row in there.items() if fid in stays and fid in fresh), *came]
         heirs, instead = dict[str, list[str]](), dict[str, str | None]()
+        left = {part for row in gone.values() for part in parts_of(row)}
+        # A new image that is no other reading of an old one: what was decided about those that it shows holds for it.
+        only_shows = {one["id"] for one in newcomers if left.isdisjoint(parts_of(one))}
         for fid, row in gone.items():
             parts = parts_of(row)
             others = [used[key][0] for entry in aside if not parts.isdisjoint(as_parts(entry["parts"])) for key in entry["instead"] if key in used]
-            heirs[fid] = ([one["id"] for one in newcomers if not parts.isdisjoint(parts_of(one))]
-                          or list(dict.fromkeys(other for other in others if any(one["id"] == other for one in newcomers))))
+            heirs[fid] = [one["id"] for one in newcomers if not parts.isdisjoint(parts_of(one))] or [*only_shows.intersection(others)]
             instead[fid] = next(iter([*heirs[fid], *others]), None)
         now = {**there, **{row["id"]: row for row in came}}
         return cls(came, gone, Moves(heirs), instead, {fid: {"name": one["name"], "reading": one["facts"]} for fid, one in used.values() if fid in now},

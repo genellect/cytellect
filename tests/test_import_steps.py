@@ -598,6 +598,25 @@ def test_a_picture_that_leaves_gives_nothing_to_another_one_of_its_file(bench):
         "plate Well A1": ("control", "A1"), "plate Well B1": ("treated", "B1")} and left_out(bench) == {}
 
 
+def test_what_was_decided_for_a_picture_counts_more_than_what_was_for_those_that_it_shows(bench):
+    def pieces(side):
+        out = io.BytesIO()
+        tifffile.imwrite(out, RNG.integers(0, 4000, (3, 16, side)).astype(np.uint16), imagej=True, resolution=(2, 2), metadata={"axes": "ZYX", "unit": "um"})
+        return out.getvalue()
+
+    view = chosen(bench, [("w_1.tif", pieces(16)), ("w_2.tif", pieces(16)), ("w_stitched.tif", pieces(40))])
+    view = arranged(bench, view, use=[one["id"] for one in view["aside"]])  # all three are images
+    said(bench, w_1="control", w_2="control", w_stitched="treated")
+    # The joined picture is read in another way, and in the same reading its tiles leave.
+    bench.client.put(f"/v1/workspaces/{bench.wid}/imports/{view['id']}/arrangement", headers=HEADERS, json={"use": []})
+    bench.change({"field_id": bench.fields()["w_stitched"]["id"], "scope": "field", "reading": {"heights": {"mode": "plane", "first": 1}}})
+    for _ in range(2):
+        view = read(bench, view)
+        row, = rows(bench)
+        assert (row["display_name"], row["metadata"]["condition"], row["axis_note"]) == ("w_stitched", "treated", "Z の 2 枚目")
+        bench.start(view["id"])
+
+
 def test_what_was_decided_goes_to_every_part_and_to_the_whole_only_from_all_of_them(bench):
     files = [("a_1.tif", tiff(20, 20)[0]), ("a_2.tif", tiff(20, 20)[0])]
     plan = {"fields": [{"name": "a", "files": [{"path": "a_1.tif", "colour": "DAPI", "stain": "DAPI"}, {"path": "a_2.tif", "colour": "GFP", "stain": "GFP"}]}]}

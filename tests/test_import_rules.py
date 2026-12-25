@@ -280,8 +280,8 @@ class Play:
                 assert row["metadata"] == old[row["id"]]["metadata"]
                 continue
             parts, key = {tuple(part) for part in row["made_of"]["parts"]}, row["import_key"].partition(":")[2]
-            made_of = [one for one in before if one["id"] not in {other["id"] for other in now} and (mine := {tuple(part) for part in one["made_of"]["parts"]})
-                       and (mine & parts or any(mine & put and key in keys for put, keys in instead))]
+            gone = [(one, {tuple(part) for part in one["made_of"]["parts"]}) for one in before if one["id"] not in {other["id"] for other in now}]
+            made_of = [one for one, mine in gone if mine & parts] or [one for one, mine in gone if any(mine & put and key in keys for put, keys in instead)]
             said = {one["metadata"]["condition"] for one in made_of}
             assert row["metadata"]["condition"] == (said.pop() if len(said) == 1 else None), (self.steps[-6:], row["display_name"], [one["display_name"] for one in made_of])
 
