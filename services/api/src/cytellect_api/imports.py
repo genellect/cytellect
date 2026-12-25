@@ -34,6 +34,8 @@ class ImportFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     path: ChosenPath = Field(description="The name with the folders above it, as it was chosen (webkitRelativePath)")
     bytes: Annotated[int, Field(ge=0)]
+    modified: int | None = Field(default=None, description="When it was last changed, in milliseconds (File.lastModified). Two files are "
+                                 "one only when path, bytes and this agree: images of one camera have one size, and two folders one name")
 
 
 class ImportRequest(BaseModel):
@@ -54,6 +56,7 @@ class ImportFileView(BaseModel):
     number: int
     path: str
     bytes: int
+    modified: int | None = None
     received: int = Field(description="Bytes that have arrived: the next piece begins there")
 
 
@@ -227,7 +230,11 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
 
     def announced(files, taken=()):
         found = places([file.path for file in files], taken)
-        return [{"path": file.path, "place": place, "bytes": file.bytes} for file, place in zip(files, found, strict=True)]
+        return [{**file.model_dump(), "place": place} for file, place in zip(files, found, strict=True)]
+
+    def file_view(store, record, number):
+        file = record["files"][number]
+        return {"number": number, "path": file["path"], "bytes": file["bytes"], "modified": file["modified"], "received": received(store, record, number)}
 
     def require_room(needed: int) -> None:
         if shutil.disk_usage(store.root).free - needed < RESERVE_BYTES:
@@ -298,13 +305,13 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         """How much of each file has arrived, to go on after a break."""
         workspace(wid, who)
         record = listed(wid, iid)
-        return [{"number": number, "path": file["path"], "bytes": file["bytes"], "received": received(store, record, number)}
-                for number, file in enumerate(record["files"])]
+        return [file_view(store, record, number) for number in range(len(record["files"]))]
 
     @api.post("/v1/workspaces/{wid}/imports/{iid}/files", status_code=202, response_model=list[ImportFileView])
     def add_import_files(wid: str, iid: str, body: MoreFiles, who: Owner):
-        """Add files to an import, such as a folder that one of them needs. A file that is there already keeps its number.
-        Answers the asked files in their order; start the reading again when they have been sent."""
+        """Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes
+        and time of change) keeps its number; one without a time of change is always another file. Answers the asked files in
+        their order; start the reading again when they have been sent."""
         workspace(wid, who)
         require_room(sum(file.bytes for file in body.files))
         with store.transaction() as conn:
@@ -313,20 +320,23 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             if record is None:
                 raise HTTPException(404, "import_not_found")
             files = list(record["files"])
-            numbers = {(file["path"], file["bytes"]): number for number, file in enumerate(files)}
-            new = list({(file.path, file.bytes): file for file in body.files if (file.path, file.bytes) not in numbers}.values())
-            for file in announced(new, [file["place"] for file in files]):
-                numbers[file["path"], file["bytes"]] = len(files)
-                files.append(file)
+            known = {(file["path"], file["bytes"], file["modified"]): number for number, file in enumerate(files) if file["modified"] is not None}
+            asked, new = list[int](), list[ImportFile]()
+            for file in body.files:
+                number = known.get((file.path, file.bytes, file.modified), len(files) + len(new))
+                if number == len(files) + len(new):
+                    new.append(file)
+                    if file.modified is not None:
+                        known[file.path, file.bytes, file.modified] = number
+                asked.append(number)
+            files += announced(new, [file["place"] for file in files])
             if new:
                 more = sum(file.bytes for file in new)
                 progress = {**record["progress"], "files": len(files), "bytes": record["progress"]["bytes"] + more}
                 conn.execute(update(imports).where(imports.c.id == iid).values(files=files, receiving=True, progress=progress))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes + more))
         changed = {"id": iid, "workspace_id": wid, "files": files}
-        asked = [numbers[file.path, file.bytes] for file in body.files]
-        return [{"number": number, "path": files[number]["path"], "bytes": files[number]["bytes"], "received": received(store, changed, number)}
-                for number in asked]
+        return [file_view(store, changed, number) for number in asked]
 
     @api.put("/v1/workspaces/{wid}/imports/{iid}/files/{number}", response_model=ReceivedView, openapi_extra={"requestBody": {
         "required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}})

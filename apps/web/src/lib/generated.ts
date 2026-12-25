@@ -1503,8 +1503,9 @@ export interface paths {
         put?: never;
         /**
          * Add Import Files
-         * @description Add files to an import, such as a folder that one of them needs. A file that is there already keeps its number.
-         *     Answers the asked files in their order; start the reading again when they have been sent.
+         * @description Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes
+         *     and time of change) keeps its number; one without a time of change is always another file. Answers the asked files in
+         *     their order; start the reading again when they have been sent.
          */
         post: operations["add_import_files_v1_workspaces__wid__imports__iid__files_post"];
         delete?: never;
@@ -4111,6 +4112,11 @@ export interface components {
             path: string;
             /** Bytes */
             bytes: number;
+            /**
+             * Modified
+             * @description When it was last changed, in milliseconds (File.lastModified). Two files are one only when path, bytes and this agree: images of one camera have one size, and two folders one name
+             */
+            modified?: number | null;
         };
         /** ImportFileView */
         ImportFileView: {
@@ -4120,6 +4126,8 @@ export interface components {
             path: string;
             /** Bytes */
             bytes: number;
+            /** Modified */
+            modified?: number | null;
             /**
              * Received
              * @description Bytes that have arrived: the next piece begins there

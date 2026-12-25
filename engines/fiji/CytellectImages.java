@@ -2,6 +2,8 @@ import com.google.gson.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.util.HashMap;
+import java.util.Map;
 import loci.common.DebugTools;
 import loci.common.services.ServiceFactory;
 import loci.formats.*;
@@ -40,6 +42,10 @@ public class CytellectImages {
         if (reader != null) reader.close();
         ClassList<IFormatReader> known = new ClassList<>(IFormatReader.class);
         known.append(ImageReader.getDefaultReaderClasses());
+        // One makes pictures up from the name of a file, one from a table of numbers, and one reads whatever files a text names.
+        known.removeClass(loci.formats.in.FakeReader.class);
+        known.removeClass(loci.formats.in.TextReader.class);
+        known.removeClass(loci.formats.in.FilePatternReader.class);
         // The Store package may not extract the native library that this reader brings along (CytellectEngine.java).
         if (Boolean.getBoolean("cytellect.packaged")) known.removeClass(loci.formats.in.NDPIReader.class);
         OMEXMLService service = new ServiceFactory().getInstance(OMEXMLService.class);
@@ -53,7 +59,11 @@ public class CytellectImages {
         JsonObject answer = new JsonObject();
         answer.addProperty("format", reader.getFormat());
         JsonArray files = new JsonArray(), pictures = new JsonArray();
-        for (String file : reader.getUsedFiles()) files.add(file);
+        Map<String, Integer> places = new HashMap<>();
+        for (String file : reader.getUsedFiles()) {
+            places.put(file, files.size());
+            files.add(file);
+        }
         for (int series = 0; series < reader.getSeriesCount(); series++) {
             reader.setSeries(series);
             JsonObject picture = new JsonObject();
@@ -77,6 +87,11 @@ public class CytellectImages {
                     further.add(axis.parentDimension, one);
                 }
             picture.add("further", further);
+            if (reader.getSeriesCount() > 1 && files.size() > 1) { // which of them hold this picture
+                JsonArray own = new JsonArray();
+                for (String file : reader.getSeriesUsedFiles()) if (places.containsKey(file)) own.add(places.get(file));
+                picture.add("files", own);
+            }
             pictures.add(picture);
         }
         answer.add("files", files);

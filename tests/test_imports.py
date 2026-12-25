@@ -82,7 +82,7 @@ def test_a_large_file_comes_in_pieces_and_goes_on_after_a_break(lab, monkeypatch
     assert send(client, wid, iid, 0, content[:3_000_001]).status_code == 413
     assert send(client, wid, iid, 0, content[-10:] + b"more", offset=3_000_000).json()["received"] == 3_000_014
     waiting = client.get(f"/v1/workspaces/{wid}/imports/{iid}/files").json()
-    assert waiting == [{"number": 0, "path": "big.nd2", "bytes": len(content), "received": 3_000_014}]
+    assert waiting == [{"number": 0, "path": "big.nd2", "bytes": len(content), "modified": None, "received": 3_000_014}]
     for offset in range(3_000_000, len(content), 3_000_000):
         answer = send(client, wid, iid, 0, content[offset:offset + 3_000_000], offset=offset)
     assert answer.json()["received"] == len(content)
@@ -93,15 +93,31 @@ def test_a_large_file_comes_in_pieces_and_goes_on_after_a_break(lab, monkeypatch
 
 def test_a_folder_that_was_forgotten_is_added_to_the_same_import(lab):
     client, store, wid = lab
-    iid = announce(client, wid, CHOSEN[:1]).json()["id"]
-    more = client.post(f"/v1/workspaces/{wid}/imports/{iid}/files", headers=HEADERS, json={
-        "files": [{"path": path, "bytes": len(content)} for path, content in CHOSEN[:2]]})
-    assert [(one["number"], one["path"]) for one in more.json()] == [(0, CHOSEN[0][0]), (1, CHOSEN[1][0])]
+    chosen = [{"path": path, "bytes": len(content), "modified": 1_766_000_000_000} for path, content in CHOSEN[:2]]
+    iid = client.post(f"/v1/workspaces/{wid}/imports", headers=HEADERS, json={"client_import_id": CLIENT_ID, "files": chosen[:1]}).json()["id"]
+    more = client.post(f"/v1/workspaces/{wid}/imports/{iid}/files", headers=HEADERS, json={"files": chosen})
+    assert [(one["number"], one["path"], one["modified"]) for one in more.json()] == [
+        (0, CHOSEN[0][0], 1_766_000_000_000), (1, CHOSEN[1][0], 1_766_000_000_000)]
     assert send(client, wid, iid, 1, CHOSEN[1][1]).status_code == 200
     # Beside the file that names it, so that a reader finds it there.
     found = [place.relative_to(store.root / "workspaces" / wid / "imports" / iid[:8] / "files").as_posix()
              for place in (store.root / "workspaces").rglob("*.tif")]
     assert found == ["Experiment 1/Image1.oif.files/s_C001Z001.tif"]
+
+
+def test_two_folders_of_one_name_never_lose_an_image(lab):
+    """Uncompressed images of one camera have one size, and a folder that is chosen by itself gives short names."""
+    client, store, wid = lab
+    image = {"path": "DMSO/1.tif", "bytes": 4}
+    iid = client.post(f"/v1/workspaces/{wid}/imports", headers=HEADERS, json={
+        "client_import_id": CLIENT_ID, "files": [{**image, "modified": 1}, image]}).json()["id"]
+    more = client.post(f"/v1/workspaces/{wid}/imports/{iid}/files", headers=HEADERS, json={
+        "files": [{**image, "modified": 2}, {**image, "modified": 1}, image, {**image, "modified": 2}]}).json()
+    assert [one["number"] for one in more] == [2, 0, 3, 2]  # only the one that agrees in all three is there already
+    for number in range(4):
+        assert send(client, wid, iid, number, f"day{number}".encode()).json()["received"] == 4
+    folder = store.root / "workspaces" / wid / "imports" / iid[:8] / "files"
+    assert sorted(place.read_bytes() for place in folder.rglob("*.tif")) == [b"day0", b"day1", b"day2", b"day3"]
 
 
 def test_an_import_is_reached_by_its_owner_only(lab, tmp_path):
