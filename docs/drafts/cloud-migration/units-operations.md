@@ -340,7 +340,7 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 
 **変えるもの**
 - `api/cloud/logs.py`（新規）：下の 4 つの関数。`worker/cloud/` も、これを使う。
-- `app.py:148`：`except Exception as error:` にし、`api.state.failed` があれば渡す。`create_app` の最後で、`cloud` の時だけ `logs.attach(api)` を呼ぶ。`attach` は、W06-1 が用意した `api.state.refused` も、`cross_lab_refused` を記録する関数に替える。
+- `app.py:148`：`except Exception as error:` にし、`api.state.failed` があれば渡す。`create_app` の最後で、`cloud` の時だけ `logs.attach(api)` を呼ぶ。`attach` は、W06-1 が用意した `api.state.refused` を、`cross_lab_refused` を記録する関数に、K2-2 が用意した `api.state.store.on_lock_wait` を、100 ミリ秒以上の時だけ `db_lock_wait` を記録する関数に替える。
 - `services/app-worker/src/log.ts`（新規）と `wrangler.toml` の `[observability]`。
 - `pyproject.toml` の任意の依存 `cloud` に `sentry-sdk>=3.1,<4`。
 - `tests/test_cloud_logs.py`、`services/app-worker/src/log.test.ts`（新規）。

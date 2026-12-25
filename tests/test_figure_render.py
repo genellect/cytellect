@@ -1,6 +1,7 @@
 """Presentation changes preserve saved numeric results and never call inference."""
 import copy
 import time
+from zipfile import ZipFile
 
 import pytest
 from cytellect_analysis.common_statistics import analyze_region_comparison
@@ -8,9 +9,10 @@ from cytellect_analysis.common_statistics_figures import FIGURE_VERSION
 from cytellect_api.db import Store, jobs
 from cytellect_api.figure_render import validated_plot
 from cytellect_api.storage import read_json, write_json
-from cytellect_worker.figure_render import run_figure_render
+from cytellect_worker.figure_render import run_figure_render, run_publication_package
 from test_common_statistics import request_v2
 from test_region_comparison import comparison_fixture
+from test_region_worker import lose
 
 
 def test_render_saved_result_preserves_comparisons(tmp_path, monkeypatch):
@@ -66,6 +68,30 @@ def test_saving_a_figure_keeps_the_version_it_was_drawn_in(tmp_path):
     assert version("changed", y_label="Intensity") == FIGURE_VERSION != "2.0.0"
     save("edited", "figure-render", {"source_job_id": "source", "plot": validated_plot(result, {"y_label": "Intensity"})}, result, 2)
     assert version("edited-again", y_label="Intensity") == "2.0.0"
+
+
+@pytest.mark.parametrize("how", ["missing", "link"])
+@pytest.mark.parametrize("lost,code", [("figure/plot-data.csv", "figure_artifact_mismatch"), ("figure/figure.svg", "figure_artifact_mismatch"),
+                                       ("export/analysis.zip", "publication_source_unavailable")])
+def test_a_package_says_which_of_its_two_sources_is_lost(tmp_path, lost, code, how):
+    store = Store(tmp_path / "data")
+    for jid, kind, names in (("figure", "figure-render", ("plot-data.csv", "figure.svg")), ("export", "export", ("analysis.zip",))):
+        folder = store.root / "runs" / jid
+        folder.mkdir(parents=True)
+        for name in names:
+            (folder / name).write_text(name, encoding="utf-8")
+        write_json(folder / "result.json", {"revision_id": "revision", "figure": {"source_files": ["plot-data.csv"], "formats": ["svg"]}})
+        with store.transaction() as conn:
+            conn.execute(jobs.insert().values(id=jid, workspace_id="workspace", revision_id="revision", kind=kind, state="succeeded",
+                                              payload={}, created=1, result_dir=f"runs/{jid}"))
+    job = {"workspace_id": "workspace", "revision_id": "revision", "payload": {"figure_job_id": "figure", "analysis_job_id": "export"}}
+    run_publication_package(store, job, tmp_path / "whole")
+    with ZipFile(tmp_path / "whole" / "publication.zip") as package:
+        assert package.namelist()[:3] == ["analysis.zip", "edited-figure/plot-data.csv", "edited-figure/figure.svg"]
+    lose(store.root / "runs" / lost, how)
+    with pytest.raises(ValueError, match=code):
+        run_publication_package(store, job, tmp_path / "lost")
+    assert not (tmp_path / "lost").exists()
 
 
 def test_render_rejects_unknown_style_and_invalid_axis():

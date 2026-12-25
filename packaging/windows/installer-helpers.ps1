@@ -130,6 +130,14 @@ function New-Session {
     return $session
 }
 
+# What failed, for the record: the line that asked, and every message of the exception. A connection that was cut says
+# why only in an inner one.
+function Get-FailureText([System.Management.Automation.ErrorRecord]$Failed) {
+    $messages = @()
+    for ($reason = $Failed.Exception; $reason -and $messages.Count -lt 5; $reason = $reason.InnerException) { $messages += $reason.Message }
+    return ('line {0}: {1}' -f $Failed.InvocationInfo.ScriptLineNumber, ($messages -join ' <- '))
+}
+
 function Invoke-Uninstaller([string]$Root, [string[]]$Extra = @(), [switch]$ExpectRefusal) {
     $uninstaller = Join-Path $Root 'uninstall\unins000.exe'
     if (-not (Test-Path -LiteralPath $uninstaller)) { throw 'uninstaller missing' }

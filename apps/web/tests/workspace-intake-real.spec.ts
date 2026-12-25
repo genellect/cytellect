@@ -48,6 +48,8 @@ const workspaceId = (page:Page) => new URL(page.url()).searchParams.get("id")!;
 async function entries(page:Page):Promise<Entry[]> {return (await (await page.request.get(`${api}/v1/workspaces/${workspaceId(page)}/selection`)).json()).entries;}
 const status = (page:Page, text:string) => page.getByRole("status").filter({hasText:text});
 const list = (page:Page) => page.getByRole("region", {name:"取り込みの一覧"});
+/** The entries of the files that are not used: one per reason, and the names in it. */
+const refused = (page:Page, title:string) => page.getByRole("region", {name:title}).getByRole("listitem");
 const addListed = (page:Page) => list(page).getByRole("button", {name:"追加", exact:true}).click();
 const fieldCards = (page:Page) => page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/BBBC007|A01/});
 
@@ -61,7 +63,7 @@ test.describe("#284 W1, W4, W5 intake against the real API", () => {
     // Judged by the API before anything is registered (W4): the parts add up to the 8 files received.
     await expect(list(page).getByRole("status")).toHaveText("受け取り：8 · 画像：4（2 視野） · マスクの候補：1 · 同一内容：1 · 読み取れない：1 · 対象外：1", {timeout:120000});
     await expect(list(page).getByRole("row").filter({hasText:"BBBC007-a9-核の手動輪郭.tif"})).toContainText("寸法の一致：BBBC007-a9");
-    await expect(list(page).getByRole("row").filter({hasText:"test-truncated-DRAQ.tif"})).toContainText("不正または未対応の TIFF");
+    await expect(refused(page, "このままでは使えないファイル：2 件").filter({hasText:"test-truncated-DRAQ.tif"}).first()).toContainText("読めない TIFF：1 件");
     await expect(list(page).getByRole("row").filter({hasText:"同一内容"})).toContainText("対応先：BBBC007-a9-C01.tif");
     await addListed(page);
     // One line for the whole 追加, once the unreadable file has its row.
@@ -72,7 +74,7 @@ test.describe("#284 W1, W4, W5 intake against the real API", () => {
     await expect(list(page)).toHaveCount(0);
     await page.getByRole("button", {name:"取込 4件", exact:true}).click();
     await expect(list(page).getByRole("status").first()).toHaveText("受け取り：3 · 画像：0（0 視野） · マスクの候補：1 · 同一内容：1 · 対象外：1");
-    await expect(page.locator("li").filter({hasText:"test-truncated-DRAQ.tif：不正または未対応の TIFF"})).toBeVisible();
+    await expect(refused(page, "登録していない画像：1 件").filter({hasText:"test-truncated-DRAQ.tif"}).first()).toContainText("読めない TIFF：1 件");
     await list(page).getByRole("button", {name:"閉じる", exact:true}).click();
     await expect(page.getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);
     await expect(page.getByLabel(/除外の理由/)).toHaveCount(0);
@@ -84,7 +86,7 @@ test.describe("#284 W1, W4, W5 intake against the real API", () => {
     // A restart keeps the name and reason (#284 involvement 3).
     await page.reload();
     await page.getByRole("button", {name:"取込 1件", exact:true}).click();
-    await expect(page.locator("li").filter({hasText:"test-truncated-DRAQ.tif：不正または未対応の TIFF"})).toBeVisible();
+    await expect(refused(page, "登録していない画像：1 件").filter({hasText:"test-truncated-DRAQ.tif"}).first()).toContainText("読めない TIFF：1 件");
     await expect(page.getByText(/名称不明|名前の記録なし/)).toHaveCount(0);
     await expect(fieldCards(page)).toHaveCount(2);
   });

@@ -3,14 +3,14 @@
 The groups and the independent experiments (or animals) are those the saved experiment gives the images
 (``condition``, ``experimental_unit``; ``pair`` names an experiment or animal that holds several groups). What was done
 with every cell and image stays in the ledgers of the result; nothing is refused for its values, its settings or its
-number of experiments. The arithmetic is in experiment_comparison.py; the definitions are in docs/methods.md.
+number of experiments. What is compared with what is decided in experiment_comparison.py, and by how the images were taken
+in experiment_comparison_images.py; n, means, differences and notes are read from there. Definitions: docs/methods.md.
 """
 from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
-from itertools import combinations
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .acquisition_record import (
@@ -19,13 +19,25 @@ from .acquisition_record import (
     imaged_area_way,
     pixel_size_ways,
     pixel_sizes,
+    records_setting,
 )
 from .common_statistics_contracts import RegionComparisonRequestV3, RegionComparisonResultV3
 from .comparison_estimates import comparison_estimates
+from .compartment_observations import LOG2
+from .compartment_observations import UNITS as COMPARTMENT_METRICS
 from .compartment_review import compartment_missing_summary
 from .descriptive import _finite
 from .descriptive_contracts import NUCLEAR_SHAPE_METRICS, CompartmentMissingSummary
 from .experiment_comparison import AGGREGATION, FAMILY, VERSION, Unit, compare_units, mean, unit_value
+from .experiment_comparison_images import (
+    DAYS,
+    PIXELS,
+    SETTINGS,
+    STORAGE,
+    Taken,
+    differences,
+    unlike_units,
+)
 from .gfp_selection import gate_record_key, gate_warnings
 from .group_comparison_contracts import metric_scale
 from .nuclear_features import reads_no_stain, samples_space
@@ -35,15 +47,15 @@ from .region_source import source_fingerprint
 # are wrong. Its mean brightness is not, and it still counts as a cell.
 CUT_BY_EDGE = frozenset({"area_px", "area_um2", "integrated", "integrated_corrected", *NUCLEAR_SHAPE_METRICS, "nucleolar_count",
                          "nucleolar_area_px", "nucleolar_area_um2"})
-# Values that depend on the size of a pixel, beside those of ``samples_space``; and counts of a whole image, which depend
-# on how much of the sample the image shows.
-IN_PIXELS = frozenset({"nucleolar_area_px", "nucleolar_count"})
+# Values that depend on the size of a pixel, beside those of ``samples_space``: everything read from the outlines of nucleoli
+# but an area in µm². And counts of a whole image, which depend on how much of the sample the image shows.
+IN_PIXELS = frozenset(COMPARTMENT_METRICS) - {LOG2, "nucleolar_area_um2"}
 PER_IMAGE = frozenset({"nucleus_count", "positive_count"})
 UNIT_WORDS = {"run": "independent experiment", "animal": "animal"}
 # The one experiment of a group that nothing divides, beside groups whose experiments are named.
 UNNAMED = "not named"
-# Two groups can be compared when at least half of their images were taken alike.
-ALIKE = .5
+# How a difference that was not tested because of how its images were taken stands in the acquisition record.
+WITHHELD = {STORAGE: "acquisition_storage_differs", SETTINGS: "acquisition_settings_differ", PIXELS: "acquisition_pixel_sizes_differ"}
 
 
 def _parts(row: Mapping[str, Any], metric: str, summary: Mapping[str, Any] | None) -> tuple[float, float]:
@@ -85,6 +97,8 @@ def _ledgers(snapshot, observations, report, request, sources, control_fields, g
             continue
         record = units.setdefault((str(group), unit), {"condition": group, "experimental_unit": unit, "pair": own.get("pair"),
                                                   "field_ids": [], "excluded_fields": [], "selected_observations": 0})
+        # The experiment can hold several groups when any of its images says so, whatever their order.
+        record["pair"] = record["pair"] or own.get("pair")
         record["field_ids"].append(fid)
         if fid in excluded:
             record["excluded_fields"].append(fid)
@@ -116,8 +130,9 @@ def _ledgers(snapshot, observations, report, request, sources, control_fields, g
         by_image[fid][state] += 1
         if state == "selected":
             part, whole = _parts(entry, metric, summary)
-            selected.append({**entry, "part": part, "whole": whole})
-            units[image["condition"], image["experimental_unit"]]["selected_observations"] += 1
+            unit_record = units[image["condition"], image["experimental_unit"]]
+            selected.append({**entry, "pair": unit_record["pair"], "part": part, "whole": whole})
+            unit_record["selected_observations"] += 1
         elif state == "missing":
             missing.append({"observation_id": row["observation_id"], "field_id": fid, "reason": row.get("missing_reason") or "metric_unavailable"})
     if not selected:
@@ -135,93 +150,55 @@ def _ledgers(snapshot, observations, report, request, sources, control_fields, g
     return list(images.values()), list(units.values()), selected, ledger, missing, dict(counts)
 
 
-# A way in which images can differ: the value that each image has there; one without a record is absent.
-Way = Mapping[str, Any]
-Pair = tuple[str, str]
-
-
-def _shares(way: Way, units: Iterable[Iterable[str]]) -> dict[Any, float]:
-    """What part of a group was taken in each way. Every experiment counts alike, whatever its number of images."""
-    known = [own for images in units if (own := [way[fid] for fid in images if fid in way])]
-    shares: dict[Any, float] = defaultdict(float)
-    for own in known:
-        for value in own:
-            shares[value] += 1 / len(own) / len(known)
-    return shares
-
-
-def _common(ways: Iterable[Way], first: Iterable[Iterable[str]], second: Iterable[Iterable[str]]) -> float:
-    """The part of two groups that was taken alike, in the respect in which it is smallest: 1 for all of it, 0 for none."""
-    least, first, second = 1.0, list(first), list(second)
-    for way in ways:
-        a, b = _shares(way, first), _shares(way, second)
-        if a and b:
-            least = min(least, math.fsum(min(share, b.get(value, 0)) for value, share in a.items()))
-    return least
-
-
-def _taken(ways: Sequence[Way], pairs: Sequence[Pair], images: Mapping[str, Mapping[str, set[str]]], matched: bool) -> dict[Pair, dict[str, float]]:
-    """How much of two groups was taken alike: within each experiment that holds both where the groups are matched, else
-    over all of both (under the name ""). ``images``: those of the compared values, by group and experiment."""
-    ways = [way for way in ways if len(set(way.values())) > 1]
-    if not ways:
-        return {pair: {} for pair in pairs}
-    if not matched:
-        return {(a, b): {"": _common(ways, images[a].values(), images[b].values())} for a, b in pairs}
-    return {(a, b): {block: _common(ways, [images[a][block]], [images[b][block]]) for block in sorted(images[a].keys() & images[b].keys())} for a, b in pairs}
-
-
-def _acquisition(sources, snapshot, selected, request, design, pairs: Sequence[Pair]):
-    """What the files record about the images of the compared values, the lines that this gives, and the differences that
-    may come from how the images were taken alone: they have no test."""
-    metric, selection, matched = request.selection.metric, request.selection, design["kind"] == "paired"
+def _taken(sources, snapshot, selected, request, units):
+    """What the files record about the images shown, and how much of the groups was taken alike."""
+    metric, selection = request.selection.metric, request.selection
     positivity = getattr(selection, "positivity", None)
     channel = (getattr(positivity, "channel_id", None) or getattr(positivity, "gfp_channel_id", None) if positivity is not None
                else getattr(selection, "channel_id", None))
-    names = {(unit.group, unit.unit): unit.block if matched and unit.block is not None else unit.unit for unit in design["units"]}
-    images: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    images: dict[tuple[str, str], set[str]] = defaultdict(set)
     for row in selected:
-        if (key := (row["condition"], row["experimental_unit"])) in names:
-            images[row["condition"]][names[key]].add(row["field_id"])
-    used = sorted({fid for own in images.values() for part in own.values() for fid in part})
-    infos, dates = {fid: snapshot[fid].get("image_info") or {} for fid in used}, acquisition_dates({fid: snapshot[fid] for fid in used})
+        images[row["condition"], row["experimental_unit"]].add(row["field_id"])
+    shown = sorted({fid for own in images.values() for fid in own})
+    infos, dates = {fid: snapshot[fid].get("image_info") or {} for fid in shown}, acquisition_dates({fid: snapshot[fid] for fid in shown})
     record: dict[str, Any] = {
         "review": {"basis": "file-records", "version": "acquisition-record/1.0.0"}, "field_batches": dates,
         "machine_verified_acquisition_equivalence": False, "units_with_other_settings": [], "test_withheld": [], "settings": None,
-        "pixel_sizes": pixel_sizes(infos), "note": "Settings read from the image files; no intensity normalization or batch adjustment."}
-    notes: list[dict[str, Any]] = []
-    withheld: dict[Pair, str] = {}
-
-    def judge(ways: Sequence[Way], code: str, code_in_units: str, reason: str) -> list[str]:
-        """Withholds the differences whose groups were mostly taken differently, and says what was taken differently."""
-        found = _taken(ways, pairs, images, matched)
-        nothing = {pair for pair, common in found.items() if common and max(common.values()) < ALIKE}
-        other = {pair: {name for name, share in common.items() if share < 1 - 1e-9} for pair, common in found.items()}
-        withheld.update({pair: withheld.get(pair, code) for pair in nothing})
-        if nothing:
-            record["test_withheld"].append(reason)
-            notes.append({"code": code, "conditions": sorted({a for a, _ in nothing}, key=request.conditions.index)})
-        if partly := set[str]().union(*(names for pair, names in other.items() if pair not in nothing)):
-            notes.append({"code": code_in_units, "units": sorted(partly)} if matched else {"code": code})
-        return sorted(set[str]().union(*other.values())) if matched else []
-
+        "pixel_sizes": pixel_sizes(infos), "differences": [], "note": "Settings read from the image files; no intensity normalization or batch adjustment."}
+    ways: dict[str, list[Mapping[str, Any]]] = {}
+    recorded: dict[str, set[str]] = {}
+    storage = None
     if channel is not None and (positivity is not None or not reads_no_stain(metric)):
         storage = {field["field_id"]: next((item["dtype"] for item in field["channel_provenance"] if item["channel"]["channel_id"] == channel), "")
                    for field in sources if field["field_id"] in infos}
-        if len(set(storage.values())) > 1:
-            # The numbers of an 8-bit and a 16-bit file mean different things: experiments cannot be averaged over both.
-            withheld.update(dict.fromkeys(pairs, "storage_differs"))
-            record["test_withheld"].append("acquisition_storage_differs")
-            notes.append({"code": "storage_differs"})
         record["settings"] = compare_settings(infos, [channel])
-        ways = [{fid: index for index, value in enumerate(item["values"]) for fid in value["field_ids"]} for item in record["settings"]["differences"]]
-        record["units_with_other_settings"] = judge(ways, "settings_differ", "settings_differ_in_units", "acquisition_settings_differ")
-        apart = _taken([{fid: date for fid, date in dates.items() if date}], pairs, images, matched)
-        if days := {a for (a, _), common in apart.items() if common and max(common.values()) == 0}:
-            notes.append({"code": "days_differ", "conditions": sorted(days, key=request.conditions.index)})
-    if samples_space(metric) or metric in IN_PIXELS | PER_IMAGE:
-        judge([imaged_area_way(infos)] if metric in PER_IMAGE else pixel_size_ways(infos), "pixel_sizes_differ", "pixel_sizes_differ", "acquisition_pixel_sizes_differ")
-    return record, notes, withheld
+        ways[SETTINGS] = [{fid: index for index, value in enumerate(item["values"]) for fid in value["field_ids"]} for item in record["settings"]["differences"]]
+        ways[DAYS] = [{fid: date for fid, date in dates.items() if date}]
+        recorded[SETTINGS] = {fid for fid, info in infos.items() if records_setting(info, channel)}
+    if metric in PER_IMAGE:
+        ways[PIXELS] = [imaged_area_way(infos)]
+    elif samples_space(metric) or metric in IN_PIXELS:
+        ways[PIXELS] = [*pixel_size_ways(infos)]
+        recorded[PIXELS] = set(record["pixel_sizes"]["known_field_ids"])
+    values: dict[str, list[tuple[str | None, set[str]]]] = defaultdict(list)
+    for unit in units:
+        values[unit.group].append((unit.block, images[unit.group, unit.unit]))
+    return record, Taken(values, ways, storage, recorded)
+
+
+def _how_taken(record, taken: Taken, found, reference) -> list[dict[str, Any]]:
+    """Completes the record with what was compared and what was not, and returns the lines that this gives."""
+    groups = list(found["shown"])
+    record["differences"] = differences(taken, groups, found["joined"], reference, found["refused"])
+    record["units_with_other_settings"] = unlike_units(taken, found["joined"])
+    reasons = {row["reason"] for row in found["withheld"]} | ({found["omnibus_state"]} & WITHHELD.keys())
+    record["test_withheld"] = [WITHHELD[code] for code in WITHHELD if code in reasons]
+    notes: dict[str, dict[str, Any]] = {}
+    for item in record["differences"]:
+        note = notes.setdefault(item["code"], {"code": item["code"], "conditions": [], "units": []})
+        note["conditions"] = [group for group in groups if group in note["conditions"] or group in item["conditions"]]
+        note["units"] = sorted({*note["units"], *item["units"]})
+    return list(notes.values())
 
 
 def _values(selected):
@@ -239,7 +216,7 @@ def _values(selected):
     return fields, summary
 
 
-def _wanted(request) -> list[Pair]:
+def _wanted(request) -> list[tuple[str, str]]:
     """The differences [a, b] that the figure is about, whether or not they can be tested."""
     if request.contrasts is not None:
         return [(a, b) for a, b in request.contrasts]
@@ -266,35 +243,30 @@ def analyze_experiment_comparison(report, config, request, observed):
     fields, summary = _values(selected)
     units = [Unit(row["condition"], row["experimental_unit"], row["value"], row["pair"]) for row in summary]
     groups, wanted = request.conditions, _wanted(request)
-
-    def compare(contrasts, *, least: int = request.p_from, omnibus: bool = True):
-        return compare_units(units, groups, contrasts=contrasts, method=request.method, least=least, omnibus=omnibus)
-
-    before = found = compare(wanted)
-    present = [group for group in groups if any(unit.group == group for unit in units)]
-    pairs = [(a, b) for a, b in wanted if a in present and b in present] or list(combinations(present, 2))
-    acquisition, notes, withheld = _acquisition(sources, snapshot, selected, request, found, pairs)
-    if withheld:
-        found = compare([pair for pair in wanted if pair not in withheld], omnibus=False)
-    more = compare([pair for pair in wanted if pair not in withheld], least=2, omnibus=not withheld)
-    shown = bool(found["comparisons"] or found["omnibus"])
-    tested = {(unit.group, unit.unit) for unit in found["units"]}
-    counts = {group: sum(unit.group == group for unit in (found["units"] if group in found["groups"] else units)) for group in groups}
-    p_value = {"shown": shown, "reason": None if shown else before["reason"] or next(iter(withheld.values()), found["reason"]),
-               "from_two": request.p_from > 2 and len(more["comparisons"]) + bool(more["omnibus"]) > len(found["comparisons"]) + bool(found["omnibus"])}
-    lines = _lines(found, p_value, counts, request, units, tested, images, unit_ledger)
+    acquisition, taken = _taken(sources, snapshot, selected, request, units)
+    # What is compared with what is decided here, once; everything below reads it.
+    found = compare_units(units, groups, contrasts=wanted, method=request.method, least=request.p_from, verdict=taken.verdict)
+    shown, others = found["shown"], {b for _, b in wanted}
+    notes = _how_taken(acquisition, taken, found, next(iter(others)) if len(others) == 1 else None)
+    p_value = {"shown": bool(found["groups"]), "reason": found["reason"], "from_two": found["from_two"]}
+    compared = {(unit.group, unit.unit) for own in shown.values() for unit in own.units}
+    tested = {(unit.group, unit.unit) for own in found["tested"].values() for unit in own}
+    lines = _lines(found, p_value, request, units, compared, images, unit_ledger)
     if any(row["reason"] == "calibration_unknown" for row in missing):
         notes.append({"code": "without_pixel_size", "fields": len({row["field_id"] for row in missing if row["reason"] == "calibration_unknown"})})
     metric, paired, words = request.selection.metric, found["kind"] == "paired", UNIT_WORDS[request.unit]
     amount = metric_scale(metric) == "ratio" or metric.endswith("_corrected")
-    values = {group: [unit.value for unit in units if unit.group == group and (not shown or group not in found["groups"] or (group, unit.unit) in tested)]
-              for group in groups}
-    means = {group: mean(own) for group, own in values.items() if own} | (found["adjusted"] or {})
-    comparisons = [{**row, "percent_change": _percent_change(row["mean_a"] - row["mean_b"], row["mean_b"], values[row["group_a"]], values[row["group_b"]], amount)}
-                   for row in found["comparisons"]]
-    changes = [{"group_a": a, "group_b": b, "mean_a": means[a], "mean_b": means[b],
-                "percent_change": _percent_change(means[a] - means[b], means[b], values[a], values[b], amount)} for a, b in wanted if a in means and b in means]
-    estimates = _estimates(found, wanted or [(groups[1], groups[0])], units, tested, metric) if len(groups) == 2 and len(means) == 2 else None
+
+    def change(a: str, b: str, estimate: float | None = None) -> dict[str, Any]:
+        first, second = ([unit.value for unit in shown[group].units] for group in (a, b))
+        apart = shown[a].mean - shown[b].mean if estimate is None else estimate
+        return {"mean_a": shown[a].mean, "mean_b": shown[b].mean, "percent_change": _percent_change(apart, shown[b].mean, first, second, amount)}
+
+    comparisons = [{**row, **change(row["group_a"], row["group_b"], row["estimate"])} for row in found["comparisons"]]
+    changed = {(row["group_a"], row["group_b"]): row for row in comparisons}
+    changes = [{"group_a": a, "group_b": b, **({key: changed[a, b][key] for key in ("mean_a", "mean_b", "percent_change")} if (a, b) in changed else change(a, b))}
+               for a, b in wanted if a in shown and b in shown]
+    estimates = _estimates(found, wanted[0] if wanted else (groups[1], groups[0]), metric) if len(groups) == 2 and len(shown) == 2 else None
     contrasts = [[row["group_a"], row["group_b"]] for row in comparisons]
     spec = RegionComparisonRequestV3.model_validate({
         **request.model_dump(mode="json"),
@@ -309,9 +281,10 @@ def analyze_experiment_comparison(report, config, request, observed):
     if gate is not None:
         selection[gate_record_key(gate)] = gate
     states = {(row["condition"], row["experimental_unit"]): row["status"] for row in unit_ledger}
+    # The experiments that join their values in the figure, with the groups that they hold.
     blocks: dict[str, dict[str, str]] = defaultdict(dict)
     for unit in units:
-        if unit.block is not None:
+        if unit.block is not None and unit.group in found["joined"]:
             blocks[unit.block][unit.group] = unit.unit
     unresolved = compartment_missing_summary(config, request.conditions)
     return RegionComparisonResultV3.model_validate({
@@ -319,49 +292,53 @@ def analyze_experiment_comparison(report, config, request, observed):
         "spec": spec.model_dump(mode="json"), "metric": metric, "unit": unit_name, "region": sources[0]["region_set"], "channel": channel,
         "source_fields": sources, "source_field_ledger": images, "observation_ledger": ledger, "plot_data": selected,
         "field_summary": fields, "sample_summary": [],
-        "unit_summary": [{**row, "tested": shown and (row["condition"], row["experimental_unit"]) in tested} for row in summary], "unit_ledger": unit_ledger,
-        "pair_ledger": [{"pair": block, "status": "selected", "units": own} for block, own in sorted(blocks.items()) if paired and len(own) > 1],
+        "unit_summary": [{**row, "tested": key in tested, "compared": key in compared} for row in summary for key in [(row["condition"], row["experimental_unit"])]],
+        "unit_ledger": unit_ledger,
+        "pair_ledger": [{"pair": block, "status": "selected", "units": own} for block, own in sorted(blocks.items()) if len(own) > 1],
         "counts": [{"condition": group, "observations": sum(row["condition"] == group for row in selected),
                     "input_fields": sum(row["condition"] == group for row in images),
                     "selected_fields": len({row["field_id"] for row in selected if row["condition"] == group}),
                     "samples": len({row["sample"] for row in selected if row["condition"] == group and row.get("sample")}) or None,
-                    "input_units": sum(own == group for own, _ in states), "experimental_units": counts[group],
+                    "input_units": sum(own == group for own, _ in states), "experimental_units": len(shown[group].units) if group in shown else 0,
                     "explicitly_excluded_units": sum(own == group and state == "excluded" for (own, _), state in states.items()),
                     "cut_observations": sum(row["cut_observations"] for row in images if row["condition"] == group),
-                    "complete_pairs": sum(set(own).issuperset(found["groups"] or present) for own in blocks.values()) if paired else None}
+                    "complete_pairs": sum(set(own).issuperset(found["groups"] or shown) for own in blocks.values()) if paired else None}
                    for group in groups],
         "selection": selection, "missingness": missing, "excluded_failed_fields": failed, "acquisition": acquisition,
-        "changes": changes, "comparisons": comparisons, "omnibus": {**found["omnibus"], "conditions": found["groups"]} if found["omnibus"] else None,
-        "means": [{"condition": group, "mean": own, "ci_low": None, "ci_high": None, "interval": "not requested"} for group, own in means.items()],
+        "changes": changes, "comparisons": comparisons, "omnibus": found["omnibus"],
+        "means": [{"condition": group, "mean": own.mean, "n": len(own.units), "adjusted": own.adjusted, "ci_low": None, "ci_high": None,
+                   "interval": "not requested"} for group, own in shown.items()],
         "method_settings": {"test": found["test"], "omnibus": found["omnibus_test"], "correction": "Holm", "family_id": FAMILY,
                             "family_size": len(contrasts), "aggregation": AGGREGATION, "method": request.method, "p_from": request.p_from,
-                            "left_out": found["left_out"], "untested": found["untested"], "adjusted_means": found["adjusted"] is not None,
-                            "withheld": [{"group_a": a, "group_b": b, "reason": reason} for (a, b), reason in withheld.items()]},
+                            "left_out": found["left_out"], "untested": found["untested"], "withheld": found["withheld"],
+                            "omnibus_untested": found["omnibus_state"], "adjusted_means": any(own.adjusted for own in shown.values())},
         "estimates": estimates,
         "compartment_missing": None if unresolved is None else CompartmentMissingSummary.model_validate(unresolved).model_dump(mode="json"),
         "stratum": config.get("stratum"), "warnings": gate_warnings(gate) if gate is not None else [],
         "p_value": p_value, "notes": [*lines, *notes]}).model_dump(mode="json")
 
 
-def _lines(found, p_value, counts, request, units, tested, images, unit_ledger) -> list[dict[str, Any]]:
+def _lines(found, p_value, request, units, compared, images, unit_ledger) -> list[dict[str, Any]]:
     """The lines about n and the test: why there is no p value, what was not tested, and which experiments say nothing."""
     lines: list[dict[str, Any]] = []
-    lacking, reason = found["left_out"], p_value["reason"]
+    lacking, reason, sizes = found["left_out"], p_value["reason"], Counter(unit.group for unit in units)
+    withheld = {row["group_a"] for row in found["withheld"]}
     if p_value["shown"] and lacking:
         lines.append({"code": "groups_not_tested", "conditions": [item["condition"] for item in lacking]})
+    elif reason in ("units_needed", "none_chosen") and max(sizes.values(), default=0) < 2:
+        p_value["reason"] = "one_unit"
+        lines.append({"code": "one_unit"})
     elif reason == "units_needed":
-        if max(counts.values(), default=0) < 2:
-            p_value["reason"] = "one_unit"
-            lines.append({"code": "one_unit"})
-        else:
-            # Pairs can lack experiments that hold both groups although every group has enough of its own.
-            lines.append({"code": "units_needed", "conditions": [item["condition"] for item in lacking] or [row["group_a"] for row in found["untested"]],
-                          "needed": max((item["needed"] for item in lacking), default=1)})
+        # A group with too few, unless more of it would not help either; or a pair that too few experiments hold together.
+        few = [item for item in lacking if item["condition"] not in withheld]
+        apart = [row for row in found["untested"] if row["reason"] == "units_needed"]
+        lines.append({"code": "units_needed", "conditions": [item["condition"] for item in few] or [row["group_a"] for row in apart],
+                      "needed": max((item["needed"] for item in few or apart), default=1)})
     if reason == "no_variation":
         lines.append({"code": "no_variation"})
     elif flat := [row["group_a"] for row in found["untested"] if row["reason"] == "no_variation"]:
         lines.append({"code": "no_variation", "conditions": flat})
-    if p_value["shown"] and (aside := [unit for unit in units if unit.group in found["groups"] and (unit.group, unit.unit) not in tested]):
+    if aside := [unit for unit in units if (unit.group, unit.unit) not in compared]:
         lines.append({"code": "units_not_compared", "units": sorted({unit.unit for unit in aside}),
                       "conditions": sorted({unit.group for unit in aside}, key=request.conditions.index)})
     if unknown := sum(row["status"] == "experiment_unknown" for row in images):
@@ -372,21 +349,14 @@ def _lines(found, p_value, counts, request, units, tested, images, unit_ledger) 
     return lines
 
 
-def _estimates(found, wanted, units, tested, metric) -> dict[str, Any] | None:
+def _estimates(found, wanted, metric) -> dict[str, Any] | None:
     """The estimates of a comparison of two groups (comparison-estimates/1.0.0), over the experiments that were compared."""
-    treatment, control = wanted[0]
-    own = [unit for unit in units if (unit.group, unit.unit) in tested]
+    (treatment, first), (control, second) = ((group, found["shown"][group].units) for group in wanted)
     paired = found["kind"] == "paired"
-    of = {(unit.block if paired else unit.unit, unit.group): unit.value for unit in own}
-    names = [sorted(str(name) for name, group in of if group == side) for side in (control, treatment)]
     if paired:
-        # Without a test an experiment that lacks a group can still be among them.
-        names = [sorted(set(names[0]) & set(names[1]))] * 2
-    if not names[0] or not names[1]:
-        return None
-    return comparison_estimates([of[name, control] for name in names[0]], [of[name, treatment] for name in names[1]], control_label=control,
-                                treatment_label=treatment, design=found["kind"], test=found["test"], metric=metric,
-                                pairs=names[0] if paired else None).model_dump(mode="json")
+        first, second = (sorted(own, key=lambda unit: unit.block) for own in (first, second))
+    return comparison_estimates([unit.value for unit in second], [unit.value for unit in first], control_label=control, treatment_label=treatment,
+                                design=found["kind"], test=found["test"], metric=metric, pairs=[unit.block for unit in first] if paired else None).model_dump(mode="json")
 
 
 def _saturated(report, request, selected) -> dict[str, int]:

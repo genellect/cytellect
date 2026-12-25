@@ -2,11 +2,14 @@
 import io
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 from cytellect_analysis.region_exports import replay_region_bundle
-from cytellect_api.db import jobs
+from cytellect_api.db import jobs, revisions
+from cytellect_api.storage import read_json
 from cytellect_worker.common_statistics import run_common_statistics
+from cytellect_worker.figure_render import figure_images
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
 from test_api_worker import HEADERS, authenticated
@@ -229,3 +232,30 @@ def test_the_statistics_job_draws_the_representative_images_it_was_asked_for(tmp
     assert missing["figure"]["presentation"]["composition"] == "quantification"
     assert missing["figure"]["images_missing"] is True and missing["figure"]["images"] is None
     assert statistics(drawn) == statistics(plain) == statistics(missing)
+
+
+def test_only_the_arrays_a_result_records_are_shown_as_its_images(tmp_path):
+    client, app, settings = authenticated(tmp_path)
+    wid, rid, _ = reviewed_units(client, app, settings)
+    store = app.state.store
+    response = client.post(f"/v1/revisions/{rid}/common-statistics?figure=screen", headers=HEADERS, json={
+        **common_request(), "plot": {"kind": "superplot", "language": "en", "presentation": {
+            "version": "1.0.0", "composition": "images-quantification"}}})
+    assert response.status_code == 202, response.text
+    process_one(store, settings)
+    result = read_json(store.files.get(store.one(jobs, id=response.json()["job_id"])["result_dir"], "result.json"))
+
+    def shown():
+        return len(figure_images(store, {"workspace_id": wid}, result))
+
+    channels = list((store.root / "workspaces" / wid / "fields").glob("*/channel-*.npy"))
+    outlines = list((store.root / store.one(revisions, id=rid)["result_dir"]).glob("*/labels.npy"))
+    assert shown() == 2
+    for paths, change in ((channels, lambda path: path.write_bytes(path.read_bytes() + b" ")), (channels, Path.unlink), (outlines, Path.unlink)):
+        saved = {path: path.read_bytes() for path in paths}
+        for path in paths:
+            change(path)
+        assert shown() == 0
+        for path, data in saved.items():
+            path.write_bytes(data)
+    assert shown() == 2

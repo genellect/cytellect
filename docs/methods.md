@@ -16,7 +16,7 @@ Per-nucleus nucleolar states retain detector evidence: `candidate`, `no_candidat
 
 A recoverable exception in a nucleus's candidate operation produces `processing_failed`; its nuclear NCL/GFP measurements are retained, while both unestablished NCL compartments, their areas/counts and ratio are missing. Partial candidate pixels are discarded, never reported as zero biological signal. Review, statistical analysis and replay require successful re-detection/manual correction or an explicit reasoned nucleus/field exclusion. A blanket acceptance of invalidated masks does not clear processing failures. Diagnostic measurement exports remain available and retain the failed-object count and states. Fatal input, nuclear detection, memory and JVM failures still fail the field visibly.
 
-The accepted OME-TIFF subset is a single grayscale image with Z=T=1, one to three channels and exactly one physical TIFF IFD per channel. TiffData must cover every channel exactly once, without missing or reused IFDs; dimensions, dtype and pixel data extents must agree. Missing acquisition planes are rejected before decoding, never synthesized as zero intensity. PlaneCount defaults to the number of IFDs unless IFD is explicitly given, when it defaults to one; FirstC/Z/T default to zero. These defaults follow the [primary OME-TIFF specification](https://docs.openmicroscopy.org/ome-model/6.2.2/ome-tiff/specification.html#the-tiffdata-element). The broader format permits unused extra IFDs and multifile data, but this initial supported subset rejects them explicitly. A renamed file's self UUID is allowed without following its filename; external UUID references are rejected.
+The accepted OME-TIFF subset is a single grayscale image with Z=T=1, one to three channels and exactly one physical TIFF IFD per channel. The records of 2003–2009 are read as well: `PixelType` for `Type`, and `LogicalChannel` beside the pixels. The number of channels is `SizeC`; the descriptions only name them, and when they are not one for each channel, or state another order, the channels have no name and no detector settings. TiffData must cover every channel exactly once, without missing or reused IFDs; dimensions, dtype and pixel data extents must agree. Missing acquisition planes are rejected before decoding, never synthesized as zero intensity. PlaneCount (until 2009 NumPlanes) defaults to the number of IFDs unless IFD is explicitly given, when it defaults to one; FirstC/Z/T default to zero. These defaults follow the [primary OME-TIFF specification](https://docs.openmicroscopy.org/ome-model/6.2.2/ome-tiff/specification.html#the-tiffdata-element). The broader format permits unused extra IFDs and multifile data, but this initial supported subset rejects them explicitly. A renamed file's self UUID is allowed without following its filename; external UUID references are rejected.
 
 NCL-defined regions can change with NCL redistribution. Record the region definition and limitation. DAPI-low is a separate definition. Missing candidates are never substituted with the nucleus/top fraction in native mode.
 
@@ -712,7 +712,12 @@ is refused (`region_comparison_independent_runs_required`). Two cases still have
 without a pixel size, and images stored with different sample types. Agreement of the records says only that: a stain,
 a lamp or a detector can differ without being recorded.
 
-**Pixel size.** A size the file records is used as it is (`calibration.source: "file"`), and can be entered or changed for
+**Pixel size.** The size is read where the program that wrote the file says that it is one: OME (`PhysicalSizeX/Y`), ImageJ
+and Fiji (their unit with the resolution; pixels per centimetre where the TIFF says so, as ImageJ2 writes them), MetaMorph and
+MetaXpress (their own records). The resolution of a TIFF alone is not one: it is mostly the 72 dpi of a screen or the 300 dpi of
+a print. Neither is a value below 1 nm, above 100 µm,
+or of exactly such a resolution (300 dpi is 84.67 µm), which Fiji writes when it saves such a file as OME-TIFF. The images of one field, one per stain, have to agree within 0.1%; otherwise none is
+used. A size the file records is used as it is (`calibration.source: "file"`), and can be entered or changed for
 one field or all (`source: "entered"`) before or after the measurement. An area in µm² is the saved pixel count times the
 pixel's area, so nothing is measured again: only the areas in µm² change. A saved result keeps the size it was calculated
 with, and a new calculation uses the current one. Requests 1.0.0, 1.1.0 and 2.0.0 and their saved results keep their
@@ -1131,14 +1136,14 @@ and `estimates-runs.csv`, and stated in its Methods.
 
 Request and result 3.0.0 of the common-statistics comparison (owner decision 2026-12-25,
 [design](drafts/researcher-flow/plan.md) §4.2). The request says what is compared; nothing is attested and no test is
-chosen. Results of 1.0.0 and 2.x keep their definitions and values. Code: `experiment_comparison.py` (arithmetic),
-`experiment_comparison_result.py` (from saved measurements), `experiment_comparison_text.py` (words).
+chosen. Results of 1.0.0 and 2.x keep their definitions and values. Code: `experiment_comparison.py` (what is compared with
+what, and the arithmetic), `experiment_comparison_images.py` (how the images were taken), `experiment_comparison_result.py`
+(from saved measurements), `experiment_comparison_text.py` (words).
 
-**The unit** is the independent experiment or the animal of the [experiment](#experiment-design-200-2026-12-25)
-(`condition`, `experimental_unit`; `pair` names an experiment or animal that holds several groups, and all images of one
-group in it are one unit). The same name in
-two groups without `pair` is two units. Images that nothing divides are one experiment. An image whose experiment is not
-named in a group that has named ones is not used and is counted (`images_without_unit`).
+**The unit** is the independent experiment or the animal of the [experiment](#experiment-design-200-2026-12-25) (`condition`,
+`experimental_unit`; `pair` names an experiment or animal that holds several groups, and all images of one group in it are one unit, also when only some
+of them name it). The same name in two groups without `pair` is two units. Images that nothing divides are one experiment. An
+image whose experiment is not named in a group that has named ones is not used and is counted (`images_without_unit`).
 
 **The value of a unit** is that of all its cells together: the mean of all cells for a size, a shape or a brightness; all
 positive nuclei divided by all nuclei that could be judged; all nuclei divided by the whole area imaged, or by the number
@@ -1147,6 +1152,29 @@ of the fields. A cell cut by the edge of the image is left out of sizes, shapes,
 and area (its other values are used); the number is kept in `counts[].cut_observations`. Saturated cells stay and are counted
 (`selection.saturated_observations`). A unit without any value is named (`units_without_value`).
 
+**What is compared with what** is decided once, in `compare_units`. The figure, n, the means, the differences, the percentages
+and the sentences are read from its answer; none of them works out again which values belong together.
+
+1. Groups that were mostly taken differently ("How the images were taken" below) are not compared and have no influence on
+   each other. A difference is judged among its two groups and all others that were taken like both of them; of two others
+   that were taken differently from each other neither takes part. A request for these groups alone gives the same P value,
+   before the adjustment for the number of differences.
+2. These groups are compared within the units or as independent. A unit that holds only one of them says nothing within units.
+   They are compared within units when this sets aside at most one value in five, leaves each group three units, and the units
+   join all groups; a unit that lacks some of three or more groups still counts for those that it holds. The groups with three
+   units or more decide this (where fewer than two groups have as many, those with two). Otherwise all values are compared as
+   independent, those of units that hold several groups too.
+3. Every group with two units or more counts for the common spread, with or without a P value of its own. Only a group with two
+   units that shares fewer than two with the others has no part in a comparison within units. A group with one unit changes
+   nothing.
+4. A P value needs three units in both groups, or two when the researcher asks for it (`p_from: 2`; `p_value.from_two` says
+   that this would add one). Asking changes no mean, no estimate and no P value that was there; only the adjustment for the
+   number of differences counts the added ones. The test of all groups holds those with three units (where fewer than three
+   groups have as many, those with two), and is made only when all of them were taken alike.
+5. The means belong to the differences. Groups compared within units stand as far apart as the comparison found, as if every
+   unit held every group. A group without a test stands where the units that it shares with the others put it, at the mean of
+   its differences from their level. Every other group has its plain mean. The same holds when nothing can be tested.
+
 **The test** follows from the number of groups and from whether the units hold several of them, never from the values:
 
 | Groups | Units hold | Test | Differences |
@@ -1154,30 +1182,32 @@ and area (its other values are used); the number is kept in `counts[].cut_observ
 | 2 | one group | Welch t | Welch t interval |
 | 2 | both groups | paired t | mean of the differences within the units |
 | 3 or more | one group | one-way analysis of variance | t tests with its residual |
-| 3 or more | several groups | analysis of variance with the units as blocks (randomised block design) | t tests with its residual |
+| 3 or more | several groups | analysis of variance with the units as blocks (randomised block design; least squares for value = group + unit) | t tests with its residual |
 
 - The differences that the request names, or every group against its control, or the two groups there are, are tested; with
-  three or more groups also all of them together. P values of several differences are Holm-adjusted; intervals are those of
-  each difference alone.
-- **Within units or not.** A unit that holds one group only says nothing in a test within units. The groups are compared
-  within units when this sets aside at most one value in five and leaves every group as many as a P value needs; a unit that
-  lacks some of three or more groups still counts for those that it holds (least squares for value = group + unit). Values
-  set aside are drawn pale, named (`units_not_compared`) and not counted in n. Otherwise all values are compared as
-  independent, those of units that hold several groups too. `p_from` does not enter this choice.
-- `mean_a` and `mean_b` of a tested difference are the means that the test compares (for blocks: over all units, as if each
-  held every group), so their difference is the estimate. The same means are drawn, and the legend says so where a unit
-  lacks a group (`method_settings.adjusted_means`). `percent_change` is the estimate in percent of `mean_b`, given for
-  amounts (not for proportions, logarithms or uncorrected brightness) when every value is above zero and `mean_b` is larger
-  than the standard deviation of its group. `changes` holds the wanted differences also where nothing is tested.
-- A P value needs three units in a group, or two when the researcher asks for it (`p_from: 2`; `p_value.from_two` says that
-  this would add one). A group with fewer is not tested and is named; the others are. When nothing can be tested the figure
-  is drawn and `p_value.reason` says why. A pair whose values or changes are all the same has no P value and does not take
-  the others with it (`method_settings.untested`).
-- The researcher can ask for a spread of its own for every group (`separate-variance`: Welch tests; paired tests over all
-  units that hold both groups) or for ranks (Mann–Whitney and Kruskal–Wallis; Wilcoxon, and Friedman over the units that hold
-  all groups).
-- The analysis of variance is calculated with correctly rounded sums and without a library of linear algebra: the same saved
-  measurements give the same estimate, standard error and statistic, to the last bit, on every processor.
+  three or more groups also all of them together (F over the residual of every group that counts for the spread,
+  `method_settings.residual_groups`). P values of several differences are Holm-adjusted; intervals are those of each difference
+  alone.
+- Values that the comparison does not use are drawn pale, named with the reason (`units_not_compared`; `compared` in
+  `unit_summary`), and are neither in n nor in the mean. `tested` marks the values behind a P value.
+- `mean_a` and `mean_b` of a difference are the means of the figure, and their difference is the estimate. The legend says so
+  where a unit lacks a group (`means[].adjusted`). Only where the wanted differences form a ring (A − B, B − C, A − C) and
+  were tested over different units, or beside different groups, can the means not show every estimate; those with three units
+  then come first, and each P value states its own n.
+- `percent_change` is the difference in percent of `mean_b`, given for amounts when every value compared is above zero and
+  `mean_b` is larger than the standard deviation of its group. A proportion changes in percentage points, and a difference of
+  logarithms is said as a ratio. A brightness from which no background was subtracted holds the background in both means;
+  Methods say which one was measured. `changes` holds the wanted differences also where nothing is tested.
+- A group with too few units is named (`groups_not_tested`, `units_needed`), and a difference without a P value has its reason
+  in `method_settings.withheld` (taken differently) or `untested` (too few units hold both, or the values or their changes are
+  all the same, also when decimals such as 0.1 are rounded). It never takes the P values of others with it. When nothing can be
+  tested the figure is drawn and `p_value.reason` says why.
+- The researcher can ask for a spread of its own for every group (`separate-variance`: Welch tests and Welch's analysis of
+  variance; paired tests over all units that hold both groups) or for ranks (Mann–Whitney and Kruskal–Wallis; Wilcoxon, and
+  Friedman over the units that hold all groups).
+- The analyses of variance are calculated with correctly rounded sums and without a library of linear algebra: the same saved
+  measurements give the same estimate, standard error and statistic, to the last bit, on every processor. Everything that is
+  saved is in the order of the request.
 
 Why one value in five: both ways keep to five false positives in a hundred (4.9 to 5.2% at most), and which one finds more
 depends on how much the days differ. `scripts/simulate_group_tests.py` (two groups, 20,000 studies for each line, a
@@ -1191,18 +1221,25 @@ difference of 2.5 times the spread within a day; the part of the studies that fi
 | 4 / 4 | 33% | 65% / 90% | 65% / 60% | 65% / 18% |
 | 3 / 4 | 40% | 40% / 81% | 40% / 47% | 40% / 14% |
 
-**How the images were taken.** What the files record is compared for each tested difference, over the images of the units that
-its test compares: the exposure, gain, binning, detector and objective for a brightness or a positive nucleus; the size of a
-pixel for everything counted or measured in pixels; the area that an image shows for a count per image (within 5%). Two
-groups are alike as far as the shares of their units taken in each way overlap; every unit counts the same.
+**How the images were taken.** What the files record is compared for every two groups: the exposure, gain, binning, detector
+and objective for a brightness or a positive nucleus; the size of a pixel for everything counted, measured in pixels or read
+from the outline of a nucleolus; the area that an image shows for a count per image (within 5%). Within units the images of
+each unit that holds both groups are compared, as independent those of all units. Two groups are alike as far as the shares
+taken in each way overlap; every unit counts the same, and in it every image. The shares are fractions, so half is half for
+every number of images.
 
 | The groups were taken | Result |
 |---|---|
-| alike in every unit, whatever differs from unit to unit | tested |
-| differently in some units, or in part (at least half alike) | tested, and named (`settings_differ_in_units`, `settings_differ`, `pixel_sizes_differ`) |
-| mostly differently: less than half alike in every unit that holds both, or over all independent units | that difference has no P value and the reason is given; the others keep theirs, and there is no test of all groups together |
-| in files with different numbers of bits (brightness only) | no P value (`storage_differs`): the numbers of an 8-bit and a 16-bit file mean different things |
-| on entirely different days (brightness only) | tested, and named (`days_differ`): the days are often those of different experiments, which the units already are |
+| alike in every unit, whatever differs from unit to unit | compared |
+| differently in some units (`settings_differ_in_units`, `pixel_sizes_differ_in_part`) or in part (`settings_differ_in_part`, `pixel_sizes_differ_in_part`), at least half alike | compared, and named |
+| mostly differently: less than half alike in every unit that holds both, or over all independent units (`settings_differ`, `pixel_sizes_differ`) | not compared: no P value, no part in the spread or the test of the others |
+| in files with different numbers of bits (brightness only, `storage_differs`) | not compared: the numbers of an 8-bit and a 16-bit file mean different things |
+| on entirely different days (brightness only, `days_differ`) | compared, and named: the days are often those of different experiments, which the units already are |
+| without any record, beside groups that have one (`not_recorded`) | compared, and named |
+
+A note names the groups (`conditions`) that differ from the control, or without one from the largest set of groups that are
+alike, and the units in which they do. `acquisition.differences` also has the groups that they differ from; the legend and
+Methods say both.
 
 Correction for background and exposure is not part of this version.
 
@@ -1211,10 +1248,13 @@ without the primary antibody. Versions 2.x test a positive number or proportion 
 all of them ([design](drafts/researcher-flow/plan.md) §4: one threshold for all groups of an experiment), and the legend and
 Methods say how the threshold was set.
 
-**The figure** is always the publication figure and is always drawn: a unit that lacks a group, a group without any value and
-units that hold nothing in common keep their places. Text that does not fit gets a wider panel; in a figure of a fixed width
-the P values stay on the brackets and the legend has the rest. More than 12 experiments or animals are joined by lines and
-not told apart by colours.
+**The figure** is always the publication figure and is always drawn, at every width that is offered: a unit that lacks a group, a
+group without any value and units that hold nothing in common keep their places. The names of the groups are broken over lines,
+then written smaller (not below 5 pt), then slanted, then upright, and the names of the experiments beside the panel are broken;
+the figure becomes as high as they need. No name is shortened. In a figure of a fixed width the brackets keep the P values, or
+nothing where these do not fit, and the legend has the rest; it becomes wider than asked only for more groups than it has room
+for (a plate of wells). More than 12 experiments or animals are joined by lines and not told apart by colours. More than three
+differences are in the legend and the table, without brackets.
 
 **Why the spread is common to all groups.** With three experiments, a spread estimated for each pair alone finds few of the
 differences that are there. `scripts/simulate_group_tests.py` (20,000 studies for each line; a difference is found when its

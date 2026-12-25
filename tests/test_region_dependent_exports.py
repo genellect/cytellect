@@ -63,3 +63,8 @@ def test_automatic_background_bundle_replays_original_pixels_and_parent_masks(tm
             file.write(b"corrupt")
         with pytest.raises(ValueError, match="region_bundle_file_hash_mismatch"):
             replay_region_bundle(bundle, bundle / "raw", tmp_path / "replay-corrupt")
+        # The outlines of a parent are those its report records, byte for byte.
+        with store.files.get("results/nuclear", "f1", "labels.npy").open("ab") as file:
+            file.write(b" ")
+        with pytest.raises(ValueError, match="region_bundle_parent_identity_mismatch"):
+            regions.run_region_export(store, {"revision_id": "measured", "workspace_id": "w", "payload": {}}, tmp_path / "changed")

@@ -1874,6 +1874,21 @@
               "default": 1,
               "title": "Gain"
             }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "full",
+                "reduced",
+                "small"
+              ],
+              "type": "string",
+              "default": "full",
+              "title": "Size"
+            }
           }
         ],
         "responses": {
@@ -1889,7 +1904,7 @@
             },
             "headers": {
               "X-Cytellect-Preview-Display": {
-                "description": "Exact PNG display transform, including unscaled original RGB display codes.",
+                "description": "Exact PNG display transform, including unscaled original RGB display codes. The pixels of a smaller picture are means of the pixels that this transform gives (docs/display.md).",
                 "content": {
                   "application/json": {
                     "schema": {
@@ -6104,7 +6119,11 @@
           },
           "source": {
             "type": "string",
-            "const": "ome_metadata",
+            "enum": [
+              "ome_metadata",
+              "imagej_metadata",
+              "metamorph_metadata"
+            ],
             "title": "Source",
             "default": "ome_metadata"
           }
@@ -6116,7 +6135,7 @@
           "pixel_size_y_um"
         ],
         "title": "CalibrationProposal",
-        "description": "The pixel size the file records (OME PhysicalSizeX/Y). It is the field's Calibration2D (source ``file``) unless\nthe researcher enters another; it is kept so that the file's own value stays known."
+        "description": "The pixel size the file records (pixel_size.py). It is the field's Calibration2D (source ``file``) unless\nthe researcher enters another; it is kept so that the file's own value stays known."
       },
       "CellDefinitionDraft": {
         "properties": {
@@ -7708,7 +7727,7 @@
           "percent_change"
         ],
         "title": "ComparedChange",
-        "description": "What changes from group b to group a, whether or not it is tested: the means over their experiments or animals."
+        "description": "What changes from group b to group a, whether or not it is tested: the means that the figure shows."
       },
       "ComparedDesign": {
         "properties": {
@@ -8025,11 +8044,14 @@
               "units_not_compared",
               "units_without_value",
               "images_without_unit",
+              "storage_differs",
               "settings_differ",
               "settings_differ_in_units",
-              "storage_differs",
-              "days_differ",
+              "settings_differ_in_part",
               "pixel_sizes_differ",
+              "pixel_sizes_differ_in_part",
+              "days_differ",
+              "not_recorded",
               "without_pixel_size"
             ],
             "title": "Code"
@@ -8077,7 +8099,7 @@
           "code"
         ],
         "title": "ComparisonNote",
-        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``conditions`` of ``settings_differ`` and ``pixel_sizes_differ``: the groups that were mostly taken in another way than\nthe one they are compared with, and so have no test; none where only a part of the images differs."
+        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than\nthe control, or than most other groups, and no p value compares them with these. ``settings_differ_in_units`` (within the\n``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a part differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false)."
       },
       "CompartmentMissingConfirmation": {
         "properties": {
@@ -11356,6 +11378,21 @@
             "title": "Code",
             "description": "Registration's reason code for a label or unreadable file; null for an image"
           },
+          "found": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found",
+            "description": "The file's own numbers a refusal is about: width and height, z and t, channels, pages or images"
+          },
           "sha256": {
             "type": "string",
             "title": "Sha256"
@@ -11430,6 +11467,7 @@
           "kind",
           "role",
           "code",
+          "found",
           "sha256",
           "bytes",
           "shape",

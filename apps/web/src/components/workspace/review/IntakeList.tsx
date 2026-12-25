@@ -1,8 +1,9 @@
 "use client";
 import {useRef, type ReactNode} from "react";
 import type {IntakeTarget} from "@/lib/workspace/api-adapter";
-import {intakeReason} from "@/lib/workspace/intake-record";
+import {SELECTABLE} from "@/lib/workspace/intake-reasons";
 import {breakdown, listedFields, matchingFields, type IntakeItem} from "@/lib/workspace/intake-list";
+import {RefusedImages} from "./RefusedImages";
 import styles from "./intake.module.css";
 
 interface Props {
@@ -18,6 +19,8 @@ interface Props {
   onRemove: (ids: string[]) => void;
   onReplace: (id: string, file: File) => void;
   onSeparate: (id: string) => void;
+  /** Opens 「画像の保存のしかた」. */
+  onGuide: () => void;
   onClose: () => void;
   /** The saved rows of images that did not become fields (W1), shown in the same list. */
   children?: ReactNode;
@@ -30,13 +33,14 @@ const channelText = (channels: string[]) => channels.join(" · ");
 const shortName = (name: string) => name.replaceAll("\\", "/").split("/").at(-1) || name;
 
 /**
- * The files chosen and not yet added (#284 W5): one line whose parts add up to what was received, then a row per field
- * to be made (thumbnail, name, channels, state) and a row per file that will not become a field, each with its own
- * action. 追加 registers the fields; nothing is registered before it.
+ * The files chosen and not yet added (#284 W5): one line whose parts add up to what was received, then the files that
+ * cannot be used by reason, with what to do next, and a row per field to be made (thumbnail, name, channels, state) or
+ * other file, each with its own action. 追加 registers the fields; nothing is registered before it.
  */
-export function IntakeList({items, registered, busy, targetLabel, onAdd, onMore, onUndoLast, onRemove, onReplace, onSeparate, onClose, children, notes}: Props) {
+export function IntakeList({items, registered, busy, targetLabel, onAdd, onMore, onUndoLast, onRemove, onReplace, onSeparate, onGuide, onClose, children, notes}: Props) {
   const input = useRef<HTMLInputElement>(null), replacing = useRef<string | null>(null);
-  const fields = listedFields(items), others = items.filter(item => !["追加待ち", "読み込み中"].includes(item.state) || !item.file);
+  const refused = items.filter(item => item.state === "読み取れない" || item.state === "対象外");
+  const fields = listedFields(items), others = items.filter(item => !refused.includes(item) && (!["追加待ち", "読み込み中"].includes(item.state) || !item.file));
   const loading = items.some(item => item.state === "読み込み中"), addable = fields.some(field => !field.conflicts.length) || items.some(item => item.state === "読み取れない" && item.file);
   const choose = (id: string) => {replacing.current = id;input.current?.click();};
   return <section className={styles.list} aria-label="取り込みの一覧">
@@ -52,7 +56,10 @@ export function IntakeList({items, registered, busy, targetLabel, onAdd, onMore,
         <button type="button" onClick={onClose}>閉じる</button>
       </div>
     </header>
-    {items.length > 0 && <table className={styles.table}>
+    {refused.length > 0 && <RefusedImages title="このままでは使えないファイル" files={refused.map(item => ({...item, code: item.state === "対象外" ? undefined : item.code, place: item.target ? targetLabel(item.target) : undefined}))} onGuide={onGuide} actions={(item, save) => <>
+      {(save || item.state === "読み取れない") && <button type="button" aria-label={`${item.name} を差し替え`} onClick={() => choose(item.id)}>差し替え</button>}
+      <button type="button" className={styles.remove} aria-label={`${item.name} を一覧から外す`} onClick={() => onRemove([item.id])}>×</button></>}/>}
+    {fields.length + others.length > 0 && <table className={styles.table}>
       <thead><tr><th scope="col"><span className={styles.hidden}>縮小画像</span></th><th scope="col">名前</th><th scope="col">チャンネル</th><th scope="col">状態</th><th scope="col"><span className={styles.hidden}>操作</span></th></tr></thead>
       <tbody>
         {fields.map(field => <tr key={field.key}>
@@ -74,18 +81,17 @@ export function IntakeList({items, registered, busy, targetLabel, onAdd, onMore,
           <td>{item.channelNames.length ? channelText(item.channelNames) : "—"}</td>
           <td>{item.state}{detail(item, items, registered) && <small>{detail(item, items, registered)}</small>}</td>
           <td className={styles.rowActions}>
-            {(item.state === "読み取れない" || item.state === "再選択") && <button type="button" onClick={() => choose(item.id)}>{item.state === "再選択" ? "選択" : "差し替え"}</button>}
+            {item.state === "再選択" && <button type="button" onClick={() => choose(item.id)}>選択</button>}
             {item.state === "同一内容" && <button type="button" onClick={() => onSeparate(item.id)}>別の撮影として追加</button>}
             <button type="button" className={styles.remove} aria-label={`${item.name} を一覧から外す`} onClick={() => onRemove([item.id])}>×</button>
           </td>
         </tr>)}
       </tbody>
     </table>}
-    {children && <h2 className={styles.savedHeading}>登録していない画像</h2>}
     {children}
     {notes && <h2 className={styles.savedHeading}>チャンネルの構成の違い</h2>}
     {notes}
-    <input hidden type="file" accept=".tif,.tiff" ref={input} data-testid="intake-replace-input" onChange={event => {
+    <input hidden type="file" accept={SELECTABLE} ref={input} data-testid="intake-replace-input" onChange={event => {
       const id = replacing.current, file = event.target.files?.[0];replacing.current = null;event.target.value = "";
       if (id && file) onReplace(id, file);
     }}/>
@@ -99,8 +105,6 @@ function thumbnailOf(item: IntakeItem, items: readonly IntakeItem[]): string | n
 
 function detail(item: IntakeItem, items: readonly IntakeItem[], registered: Props["registered"]): string {
   if (item.state === "マスクの候補") {const fields = matchingFields(item, items, registered);return `寸法の一致：${fields.length ? fields.join("、") : "なし"}`;}
-  if (item.state === "読み取れない") return intakeReason(item.code, false);
   if (item.state === "同一内容") return `対応先：${item.sameAs}`;
-  if (item.state === "対象外") return "TIFF 以外";
   return "";
 }

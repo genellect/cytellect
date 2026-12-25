@@ -2,7 +2,6 @@
 import hashlib
 import json
 import textwrap
-from itertools import combinations
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -393,7 +392,8 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
     spec, rows = canonical["spec"], canonical["unit_summary"]
     plot, association = spec["plot"], canonical["analysis_kind"] == "region-association"
     order = plot["group_order"] or spec["conditions"]
-    style = figure_settings(plot)
+    # A comparison 3.0.0 is drawn whatever was asked for: the limits of a journal's preset stop no figure.
+    style = figure_settings({**plot, "preset": "custom"} if over_units(canonical) else plot)
     glyphs: list[dict[str, Any]] = []
     graphical_summary: list[dict[str, Any]] = []
     ja = plot["language"] == "ja"
@@ -596,22 +596,17 @@ def _write_svg_font_stack(path: Path):
     path.write_text(text, encoding="utf-8")
 
 
-def _bracket_texts_apart(fig, ax) -> None:
-    """What stands on the brackets touches neither the names of the experiments beside it nor the next bracket's text."""
-    renderer, legend = fig.canvas.get_renderer(), ax.get_legend()
-    boxes = [item.get_window_extent(renderer) for item in [*ax.texts, *([legend] if legend is not None else [])]]
-    if any(first.overlaps(second) for first, second in combinations(boxes, 2)):
-        raise ValueError("figure_labels_overlap")
-
-
 def _render_publication(canonical, output: Path, template, order, images=None, formats=FIGURE_FORMATS,
                         figure_version=FIGURE_VERSION):
-    """The publication figure. Texts that do not fit get room: a panel becomes wider; a figure of a fixed width keeps only
-    the P values on its brackets, then none, and the legend has them. A figure that fits is not changed by this."""
+    """The publication figure. A comparison 3.0.0 is drawn at every width: its names take the room that they need
+    (figure_names.py), and what then still touches gets more. A panel becomes wider; a figure of a fixed width keeps only the
+    P values on its brackets, then none (the legend has them), and becomes wider only where its names cannot stand."""
     plot = canonical["spec"]["plot"]
     panel = ((plot.get("presentation") or {}).get("size") or ("panel" if plot.get("presentation") else "custom")) == "panel"
-    tries = [(0.0, True, None), *([(wider, True, None) for wider in (8.0, 16.0, 28.0, 45.0)] if panel else [(0.0, False, None)]), (45.0 * panel, False, None),
-             (45.0 * panel, False, "none")]
+    tries: list[tuple[float, bool, str | None]] = [(0.0, True, None), *([(wider, True, None) for wider in (8.0, 16.0, 28.0, 45.0)] if panel else []),
+                                                   (45.0 * panel, False, None), (45.0 * panel, False, "none")]
+    if over_units(canonical):
+        tries += [(wider, False, only) for wider in (15.0, 30.0, 60.0, 120.0, 240.0, 480.0) if wider > 45.0 * panel for only in (None, "none")]
     for wider, effects, annotation in tries:
         try:
             return _publication(canonical, output, template, order, images, formats, figure_version, wider, effects, annotation)
@@ -625,6 +620,7 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
     """Common-statistics figures 2.0.0 and 2.1.0: the publication layout of plan.md (FS, FQ, FA, FL)."""
     from .figure_forms import figure_forms
     from .figure_legend import association_legend, comparison_legend
+    from .figure_names import LEAST_MM, check_texts
     from .figure_style import PNG_DPI, rc
     from .publication_figure import (
         bind_fonts,
@@ -633,6 +629,7 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
         draw_comparison,
         layout,
         resolve_presentation,
+        run_names,
     )
 
     spec = canonical["spec"]
@@ -655,9 +652,8 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
 
         levels = len(comparison_annotations(canonical, order, presentation["annotation"]).brackets)
         paired_runs = spec["design"]["kind"] == "paired" and presentation["color_by"] == "run"
-        size = layout(plot, presentation, len(order), legend=paired_runs, bracket_levels=levels, names=order)
-        if over_units(canonical) and paired_runs and presentation["size"] == "panel":
-            size.height_mm = max(size.height_mm, 8 + 3.4 * len(canonical["pair_ledger"]))  # One line of the legend for each.
+        listed = run_names(canonical) if over_units(canonical) else None
+        size = layout(plot, presentation, len(order), legend=paired_runs, bracket_levels=levels, names=order, listed=listed)
         if presentation.get("composition") == "images-quantification" and images:
             try:
                 image_figure = build_panels(canonical, order, images, presentation.get("image_fields"))
@@ -677,9 +673,12 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
             elif presentation["size"] == "custom":
                 # A custom width narrower than the images beside the panel is widened to the panel's layout.
                 panel = layout(plot, {**presentation, "size": "panel"}, len(order), legend=paired_runs, names=order,
-                               bracket_levels=levels)
+                               bracket_levels=levels, listed=listed)
                 size.width_mm = max(size.width_mm, panel.width_mm + image_width + 3)
             size.height_mm = max(size.height_mm, len(image_figure.panels) * tile + 12)
+        if listed is not None:
+            # A plate has more groups than a column has room for, however small their names.
+            size.width_mm = max(size.width_mm, 17 + LEAST_MM * len(order) + (image_width if image_figure is not None else 0))
     size.width_mm += wider
     style = size.style()
     with plt.rc_context(rc(size.font_size)):
@@ -700,9 +699,12 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
                 ax = fig.add_subplot(grid[1])
                 ax.set_gid("panel-b-quantification")
             drawn = (draw_association(fig, ax, canonical, plot, order) if association
-                     else draw_comparison(fig, ax, canonical, plot, presentation, order, effects=effects))
+                     else draw_comparison(fig, ax, canonical, plot, presentation, order, effects=effects,
+                                          room_mm=size.width_mm - image_width if image_figure is not None else None))
             # The panel may have widened for a long axis title; the manifest records the drawn size.
             style = {**style, "width_inches": fig.get_figwidth(), "width_mm": fig.get_figwidth() * 25.4}
+            if over_units(canonical):
+                style = {**style, "height_inches": fig.get_figheight(), "height_mm": fig.get_figheight() * 25.4}
             if association:
                 # The researcher's axis ranges, tick steps and log display, checked as in the earlier figures
                 # (a log axis refuses non-positive values). A comparison lays out its own value axis.
@@ -725,9 +727,10 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
             if (plot.get("style") or {}).get("show_legend") is False and shown is not None:
                 shown.remove()
             bind_fonts(fig)
-            _validate_text_layout(fig, ax)
             if over_units(canonical):
-                _bracket_texts_apart(fig, ax)
+                check_texts(fig, ax)
+            else:
+                _validate_text_layout(fig, ax)
             for suffix in formats:
                 file_metadata: dict[str, str | None] = {"Creator": "Cytellect common statistics " + figure_version}
                 if suffix == "svg":
@@ -768,7 +771,7 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
     if image_figure is not None:
         from .figure_images import legend_sentence
 
-        panels = ["a, " + legend_sentence(image_figure), "b,"]
+        panels = ["a, " + (legend_sentence(image_figure, "the mean shown in b") if over_units(canonical) else legend_sentence(image_figure)), "b,"]
         arrays: dict[str, Any] = {f"{index}-{cid}": array for index, panel in enumerate(image_figure.panels)
                                   for cid, array in panel.channels.items()}
         arrays.update({f"{index}-labels": panel.labels for index, panel in enumerate(image_figure.panels)})

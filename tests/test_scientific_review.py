@@ -111,7 +111,8 @@ def run_fixture(tmp_path, options=(), targets=("tests",), collection_error=False
         (tests / "test_bad.py").write_text('raise RuntimeError("PRIVATE_RAW_DIAGNOSTIC")\n', encoding="utf-8")
     (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = fiji: separate runtime gate\n", encoding="utf-8")
     xml_path, receipt_path = tmp_path / "run.xml", tmp_path / "collection.json"
-    env = {key: value for key, value in os.environ.items() if key not in {"PYTEST_ADDOPTS", "PYTEST_PLUGINS"}}
+    env = {key: value for key, value in os.environ.items()
+           if key not in {"PYTEST_ADDOPTS", "PYTEST_PLUGINS", "CYTELLECT_TEST_DATABASE_URL"}}
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     run = subprocess.run([sys.executable, "-m", "pytest", *targets, *options, "-q",
                           f"--junitxml={xml_path}", f"--scientific-collection={receipt_path}"],

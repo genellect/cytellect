@@ -98,7 +98,9 @@ def record_from_ome(root, channel_ids: list[str]) -> AcquisitionRecord:
             pixels = node
     channels: dict[str, dict[str, Any]] = {cid: {} for cid in channel_ids}
     if pixels is not None:
-        for cid, node in zip(channel_ids, (n for n in pixels if _name(n) == "Channel"), strict=False):
+        described = [n for n in pixels if _name(n) == "Channel"]
+        # Settings that are not described for each channel could be another channel's.
+        for cid, node in zip(channel_ids, described, strict=True) if len(described) == len(channel_ids) else ():
             for setting in (n for n in node if _name(n) in ("DetectorSettings", "DetectorRef")):
                 channels[cid].update(gain=_number(setting.get("Gain")), binning=_text(setting.get("Binning")),
                                      detector=detectors.get(setting.get("ID") or ""))
@@ -168,6 +170,13 @@ def compare_settings(infos: Mapping[str, Mapping[str, Any]], channel_ids: Iterab
                     else "same" if channels and complete == set(records) else "partial")
     return {"version": VERSION, "state": state, "channel_ids": channels, "field_count": len(records),
             "recorded_field_ids": sorted(complete) if channels else [], "differences": differences}
+
+
+def records_setting(info: Mapping[str, Any], channel_id: str) -> bool:
+    """Whether the file records any setting of the objective or of this channel."""
+    record = record_of(info)
+    channel = (record.get("channels") or {}).get(channel_id) or {}
+    return any(value is not None for value in [*(record.get(name) for name in FIELD_ITEMS), *(channel.get(name) for name in CHANNEL_ITEMS)])
 
 
 def pixel_sizes(infos: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
