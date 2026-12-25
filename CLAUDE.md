@@ -10,16 +10,16 @@
 
 ## 目的別のスキル
 
-表の場面に当てはまるスキルは、依頼で名前を挙げられていなくても自分から使う。当てはまらない変更（小さな修正、文言、文書、設定、試験だけ）では、`cytellect-` で始まる 3 つ以外を使わない。レビューは PR ごとに 1 回で、PR を更新しても、レビューした部分のロジックが大きく変わらない限り繰り返さない。
+表の場面に当てはまるスキルは、依頼で名前を挙げられていなくても自分から使う。レビューで見つかった指摘の扱いと、見直しの回数は[マージの条件](docs/team-development.md#4-レビュー)に従う。
 
 | スキル | 使う場面 |
 |---|---|
 | `cytellect-verify` | コード・設定・依存パッケージ・文書を変えた |
-| `cytellect-screen-check` | 画面を変えた |
-| `cytellect-pr` | PR を作る・更新する（途中のコミットの push では使わない） |
+| `cytellect-screen-check` | 画面を変えた（`design:design-critique` と `design:accessibility-review` を含む） |
+| `cytellect-pr` | PR を作る・更新する・マージする |
 | `frontend-design:frontend-design` | 新しい画面を作る、画面の構成や導線を変える。LP は先に [LP の美術方針](docs/lp-art-direction.md)を読む |
 | `design:ux-copy` | 新しい画面や導線の文言をまとめて書く |
-| `/code-review medium`（測定・統計・検出・作図の計算は `high`） | ロジックを変えた：解析・API・計算ワーカー・提案 Worker・開発用スクリプトの処理と、画面の状態とデータの処理 |
+| `/code-review high` | 文書と文言だけの PR を除く、すべての PR。マージの前に必ず実行する |
 | `/security-review` | 認証・認可（ログイン、招待、セッション、端末トークン）、アップロードの受け入れ、更新の署名、workflow の権限とシークレットを変えた |
 | `claude-api` | 解析支援の Worker、モデル、プロンプト、費用を扱う |
 | `data:statistical-analysis`、`dataviz` | 新しい検定や図の種類を設計する。値は共通実装だけが作る |
