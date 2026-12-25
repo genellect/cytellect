@@ -5,12 +5,14 @@ would leave (`WRITERS`). Pixel values are kept; what a form changes (a coloured 
 list. Only the bytes a crop needs are fetched, over one open connection, and kept as crops in the cache: some of the images
 are hundreds of megabytes. The hash of the pixels of every file is in the list, so everybody measures the same images.
 """
+import contextlib
 import functools
 import hashlib
 import http.client
 import io
 import json
 import os
+import shutil
 import ssl
 import struct
 import sys
@@ -18,9 +20,9 @@ import time
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from xml.sax.saxutils import escape
 
 import numpy as np
@@ -29,6 +31,7 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 Take = list[Any]  # [source, {axis: index}, [y, x, height, width]]
+ORDERS = {b"II": "<", b"MM": ">"}  # How a TIFF says the order of its bytes.
 HOSTS: dict[str, http.client.HTTPSConnection] = {}
 
 
@@ -109,7 +112,7 @@ def archive(url: str, size: int) -> zipfile.ZipFile:
     return zipfile.ZipFile(io.BufferedReader(Remote(url, size), 1 << 18))
 
 
-@functools.lru_cache(maxsize=4)
+@functools.lru_cache(maxsize=8)
 def stretch(url: str, start: int, stop: int) -> bytes:
     """A range, kept for a moment: several crops lie in the same rows."""
     return ask(url, (start, stop))
@@ -126,14 +129,35 @@ def bytes_of(source: dict, index: dict, start: int, stop: int) -> bytes:
         return data.read(stop - start)
 
 
+@contextlib.contextmanager
+def complete(path: Path) -> Iterator[Path]:
+    """A place to write a file that is in the cache as a whole or not at all: it gets its name when all of it is written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(f"{path.name}.{os.getpid()}.part")
+    try:
+        yield part
+        os.replace(part, path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def whole(source: dict, index: dict, cache: Path) -> Path:
     """All of a file, kept in the cache."""
     url = address(source, index)[0]
     path = cache / "files" / hashlib.sha256(url.encode()).hexdigest()[:24]
     if not path.is_file():
         data = ask(url)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        with complete(path) as part:
+            part.write_bytes(data)
+    return path
+
+
+def recorded(source: dict, index: dict, cache: Path, digest: str) -> Path:
+    """All of a file, when it is the one whose hash is in the list. Another one is not kept: the next time it is fetched again."""
+    path = whole(source, index, cache)
+    if hashlib.sha256(path.read_bytes()).hexdigest()[:16] != digest:
+        path.unlink()
+        raise SystemExit(f"{address(source, index)[0]} is not the recorded file")
     return path
 
 
@@ -144,20 +168,27 @@ def decoded(source: dict, path: Path) -> np.ndarray:
         return file.series[0].asarray()
 
 
-def kept(take: Take, cache: Path) -> Path:
-    return cache / "crops" / f"{take[0]}-{hashlib.sha256(json.dumps(take, sort_keys=True).encode()).hexdigest()[:16]}.npz"
+def kept(source: dict, take: Take, cache: Path) -> Path:
+    """Where a crop is kept. The name holds how the list reads the source, too: when that is corrected, no crop from before is taken."""
+    read = {key: source[key] for key in ("url", "member", "at", "shape", "axes", "dtype") if key in source}
+    return cache / "crops" / f"{take[0]}-{hashlib.sha256(json.dumps([read, take], sort_keys=True).encode()).hexdigest()[:16]}.npz"
 
 
 def crop(sources: dict, take: Take, cache: Path) -> np.ndarray:
     """One plane of a public image, cut out. The rows are read by a range when the file holds them uncompressed."""
     name, index, (top, left, height, width) = take
-    source, axes, path = sources[name], sources[name]["axes"], kept(take, cache)
+    source, axes, path = sources[name], sources[name]["axes"], kept(sources[name], take, cache)
     if path.is_file():
-        return np.load(path)["plane"]
+        with np.load(path) as held:
+            return held["plane"]
     if "at" in source:
         # Files of one pattern may differ in size and in the length of the record before the pixels.
         shape, kind, rows = index.get("shape", source["shape"]), np.dtype(source["dtype"]), axes.index("Y")
         row, step = int(np.prod(shape[rows + 1:])) * kind.itemsize, kind.itemsize
+        # Read with its bytes exchanged, an image still looks like one, and its hash is as good as any: the file itself is asked.
+        order = ORDERS.get(bytes_of(source, index, 0, 2))
+        if order and kind.newbyteorder(order) != kind:
+            raise SystemExit(f"{take}: the list reads {source['dtype']}, and the file says that its bytes are in the other order")
         offset = index.get("at", source["at"])
         for position in reversed(range(len(axes))):
             if position < rows:
@@ -173,8 +204,8 @@ def crop(sources: dict, take: Take, cache: Path) -> np.ndarray:
     if plane.shape[:2] != (height, width):
         raise SystemExit(f"{take}: outside the image")
     plane = np.ascontiguousarray(plane, plane.dtype.newbyteorder("="))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(path, plane=plane)
+    with complete(path) as part, part.open("wb") as out:
+        np.savez_compressed(out, plane=plane)
     return plane
 
 
@@ -184,6 +215,17 @@ def pixels(planes: list[np.ndarray]) -> str:
     for plane in planes:
         digest.update(f"{plane.dtype.name}{plane.shape}".encode() + plane.astype(plane.dtype.newbyteorder("<")).tobytes())
     return digest.hexdigest()[:16]
+
+
+def value_hashes(planes: list[np.ndarray]) -> list[str]:
+    """The hashes by which the API knows the values of each colour (`channel_arrays` of a field): those of the array as numpy saves
+    it. They say which colour of which file an image of the product really holds."""
+    found = []
+    for plane in [part for plane in planes for part in (np.moveaxis(plane, -1, 0) if plane.ndim == 3 else [plane])]:
+        saved = io.BytesIO()
+        np.save(saved, np.ascontiguousarray(plane), allow_pickle=False)
+        found.append(hashlib.sha256(saved.getvalue()).hexdigest())
+    return found
 
 
 def stacked(planes: list[np.ndarray], how: dict) -> np.ndarray:
@@ -362,7 +404,13 @@ def write_ndpi(path: Path, planes: list[np.ndarray], how: dict) -> None:
 WRITERS: dict[str, Callable[[Path, list[np.ndarray], dict], None]] = {
     "gray": write_gray, "imagej": write_imagej, "ome": write_ome, "rgb": write_rgb, "jpeg": write_jpeg, "czi": write_czi,
     "qptiff": write_qptiff, "ndpi": write_ndpi}
-FORMS = {*WRITERS, "whole", "lif", "inside"}
+FORMS = {*WRITERS, "whole", "copy", "lif", "inside"}
+
+
+class Made(NamedTuple):
+    """A file of an experiment, and the hashes of the values of its colours; none where it holds a stack, or packs them with loss."""
+    path: Path
+    values: list[str]
 
 
 def slide(sources: dict, parts: list[dict], cache: Path, how: dict) -> tuple[list[np.ndarray], list[np.ndarray]]:
@@ -387,33 +435,40 @@ def exposed(planes: list[np.ndarray], times: list[float]) -> list[np.ndarray]:
             for plane, by in zip(planes, times, strict=True)]
 
 
-def build(listed: dict, experiment: dict, folder: Path, cache: Path) -> list[Path]:
-    """Writes the files of an experiment below `folder`, under the names a researcher would choose. A file that stands
-    there already is kept when its pixels are the recorded ones."""
+def written(planes: list[np.ndarray], file: dict, how: dict) -> list[np.ndarray]:
+    """The colours of a file as they stand in it, where every colour is one plane without loss."""
+    if file["as"] in ("lif", "ndpi", "jpeg") or len(planes) > len(how.get("channels", planes)):
+        return []
+    return [coloured(planes, how)] if file["as"] == "rgb" else planes
+
+
+def build(listed: dict, experiment: dict, folder: Path, cache: Path) -> list[Made]:
+    """Writes the files of an experiment below `folder`, under the names a researcher would choose. What stands there already is
+    written anew."""
     sources, made = listed["sources"], []
     for file in experiment["files"]:
         path, how = folder / file["path"], {**experiment.get("forms", {}).get(file["as"], {}), **file.get("how", {})}
         path.parent.mkdir(parents=True, exist_ok=True)
-        made.append(path)
         path.unlink(missing_ok=True)
-        if file["as"] == "whole":
+        if file["as"] in ("whole", "copy"):
             name, index = file["of"][0][:2]
-            fetched = whole(sources[name], index, cache)
-            if hashlib.sha256(fetched.read_bytes()).hexdigest()[:16] != file["pixels"]:
-                fetched.unlink()
-                raise SystemExit(f"{experiment['id']} {file['path']}: not the recorded file")
-            os.link(fetched, path)  # The same bytes: they take no room twice.
+            fetched = recorded(sources[name], index, cache, file["pixels"])
+            if file["as"] == "copy":  # One public file stands for several: its name behind its end makes each a file of its own.
+                shutil.copyfile(fetched, path)
+                with path.open("ab") as out:
+                    out.write(file["path"].encode())
+            else:
+                os.link(fetched, path)  # The same bytes: they take no room twice.
+            made.append(Made(path, value_hashes([decoded(sources[name], fetched)]) if path.suffix == ".tif" else []))
             continue
         if file["as"] == "lif":
             images = [(part["name"], [crop(sources, take, cache) for take in part["of"]]) for part in file["parts"]]
-            found = pixels([plane for _, planes in images for plane in planes])
+            planes = taken = [plane for _, planes in images for plane in planes]
         elif file["as"] == "qptiff":
             planes, taken = slide(sources, file["parts"], cache, how)
-            found = pixels(taken)
         else:
-            planes = [crop(sources, take, cache) for take in file["of"]]
-            found = pixels(planes)
-        if found != file["pixels"]:
+            planes = taken = [crop(sources, take, cache) for take in file["of"]]
+        if (found := pixels(taken)) != file["pixels"]:
             raise SystemExit(f"{experiment['id']} {file['path']}: not the recorded pixels ({found})")
         if "times" in how:
             planes = exposed(planes, how["times"])
@@ -421,7 +476,7 @@ def build(listed: dict, experiment: dict, folder: Path, cache: Path) -> list[Pat
             write_lif(path, images, how)
         elif file["as"] == "inside":  # The public file itself with the pixels of another field of the same study.
             base = sources[how["base"]]
-            data = bytearray(whole(base, how, cache).read_bytes())
+            data = bytearray(recorded(base, how, cache, how["file"]).read_bytes())
             put = np.stack(planes, -1)
             if put.shape != tuple(base["shape"]) or put.dtype != np.dtype(base["dtype"]):
                 raise SystemExit(f"{file['path']}: the pixels do not fit into {how['base']}")
@@ -429,6 +484,7 @@ def build(listed: dict, experiment: dict, folder: Path, cache: Path) -> list[Pat
             path.write_bytes(data)
         else:
             WRITERS[file["as"]](path, planes, how)
+        made.append(Made(path, value_hashes(written(planes, file, how))))
     return made
 
 

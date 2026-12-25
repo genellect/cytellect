@@ -1,5 +1,6 @@
 /** Everything the driver of scripts/flow_yardsticks.py knows about the screen of the workspace: what is on it, what it is
- * called, and which operations an answer takes. When the screen changes, change this file only.
+ * called, and which operations an answer takes. When the screen changes, change this file only. What it answers is said, and
+ * checked, in flow-shape.mjs.
  *
  * `flow-researcher.mjs` asks `look()` what the screen shows now and answers with the actions below. Every action goes
  * through `act(kind, what, work)`, which counts it: one choice of files, press, selection, typed field or drag is one.
@@ -7,6 +8,7 @@
  * where every image is known by the hash of its file. */
 
 import {cpSync} from "node:fs";
+import {NeverAtRest} from "./flow-shape.mjs";
 
 /** The words the screen shows while something is still going on. */
 const BUSY = /(検出|測定|登録|保存|読み込み|計算|解析|採用|確認|分類|更新|準備|作成|受付|実行|処理|取得|再開|追加|削除|差し替え|待機|適用|開始)中(?=…|\s|$)|(開始|検出)待ち|図を描いています/;
@@ -23,19 +25,48 @@ const MEASURES = {
 /** The names the API gives these measures. */
 const METRICS = {area_px: "nuclear_area", area_um2: "nuclear_area", mean: "nuclear_mean", mean_corrected: "nuclear_mean",
   nucleus_count: "nuclei_count", nucleus_density_per_mm2: "nuclei_density", positive_fraction: "positive_fraction"};
-/** What a line beside the figure is about. "caution": a line that is there whatever the data are. "other": no notice at
- * all, but the name of the measure, a value, a summary. */
-const ABOUT = [
-  ["n", /実験回が (1|2) 回|p 値なし|p 値は出していない|実験回が分からない|独立/],
-  ["groups", /群の間の(対応|割り当て)|未割り当て|群が分からない/],
-  ["exposure", /撮影(の)?(設定|条件).*(違|異|そろ)|露光(が|の)/],
-  ["exported", /書き出した画像|表示用|RGB/],
+/** What a line beside the figure speaks of (ABOUT of flow-shape.mjs). The first that fits counts; a number in it is that of the images or
+ * runs it speaks of. A sentence that fits none is reported as unknown: the product has a new one, and it belongs here. */
+const LINES = [
+  ["exposure", /撮影設定が違うため|^撮影設定：.*違う|(?:露光|ゲイン|ビニング|カメラ|対物レンズの NA|対物レンズの倍率)が(?: .*（ほかは|違う：)/],
+  ["dates", /撮影日が(?:重ならない|違(?:う|い)| 1 日も重なりません)/],
+  ["pixels", /画素の大きさが違う/],
   ["saturation", /飽和/],
-  ["count", /輪郭を見て|欠測の割合|検出した輪郭/],
-  ["caution", /記録なし|必要です|未設定|判断せず/],
+  ["exported", /書き出した画像/],
+  ["n", /^実験回が (\d+) 回のため、p 値なし/],
+  // Outlines that wait to be used are not in the figure, and neither is what was left out or not measured yet.
+  ["missing", /^検出した輪郭：(\d+) 視野|^(\d+) 視野の測定が未完了|視野 · 除外 (\d+)$/],
+  ["outline", /^輪郭を見てほしい画像 (\d+) 枚/],
+  ["caution", /記録なし|必要です|未設定|判断せず|示すものではない|確認してください|再計算してください/],
+  ["value", /^\d+ 視野$|^実験回 \d+$|^対応(?:あり|なし)$|の細胞$|^撮影日：|p 値(?:：あり|を計算$)|^平均：|^差（|^効果量（|^実験回ごとの|^\d+ 回(?:の実験すべて|中)|n = \d|^撮影設定(?:は|：)\s?\d+ 視野で同じ|の分類記録：|しきい値 [\d.]+$|^全体検定 |^層：|信頼区間(?:を付けます|は描きません)|(?:輝度|面積|率|数|密度|比|度|長さ)(?:（[^（）]*）)?$/],
 ];
+export function lineOf(text) {
+  for (const [about, words] of LINES) {const hit = text.match(words);if (hit) return {text, about, count: Number(hit.slice(1).find(Boolean) ?? NaN) || null, fields: null};}
+  return {text, about: "unknown", count: null, fields: null};
+}
+/** 「a.tif、b.tif ほか 2 件：2D 以外の画像」 of 「登録していない画像」: one entry for each file, without a name where it is only counted. This
+ * screen has one picture of every file. */
+export function refusedIn(line) {
+  const [, names, more, why] = line.match(/^(.*?)(?: ほか (\d+) 件)?：([^：]*)$/) ?? [null, "名前の記録なし", 0, line];
+  return [...names === "名前の記録なし" ? [null] : names.split("、"), ...Array(Number(more ?? 0)).fill(null)].map(name => ({name, picture: null, why}));
+}
+/** What the figure stands on, from the result of its job. The API's ledger keeps a run and an image that were left out, marked by their
+ * status: neither is in the figure. `tables`: the measured regions of every image; `images`: as fields() gives them. */
+export function figureOf(result, tables, images, lines) {
+  const inside = new Set((result.source_field_ledger ?? result.selection?.by_field ?? []).filter(({status}) => status === "selected").map(row => row.field_id));
+  // A comparison lists its units. A figure of every image by itself may still colour the images by their groups, when all have one.
+  const own = images.filter(({id}) => inside.has(id)), byGroup = own.every(({group}) => group) ? Object.values(Object.groupBy(own, ({group, run}) => `${group}\n${run}`)) : [];
+  const units = result.unit_ledger?.filter(({status}) => status === "selected").map(unit => ({group: unit.condition, unit: unit.pair ?? unit.experimental_unit, paired: !!unit.pair, counted: true, fields: unit.field_ids.filter(id => inside.has(id))}))
+    ?? byGroup.map(some => ({group: some[0].group, unit: some[0].run, paired: false, counted: true, fields: some.map(({id}) => id)}));
+  const fields = units.length ? units.flatMap(unit => unit.fields) : [...inside], nuclei = {};
+  for (const id of fields) {
+    const table = tables[id];
+    if (table?.region_set?.region_set_id === "nuclei") nuclei[id] = {colour: table.region_set.defining_channel_id, count: new Set(table.rows.map(row => row.region_id)).size};
+  }
+  return {measure: METRICS[result.metric] ?? result.metric, colour: result.channel?.channel_id ?? result.spec?.selection?.channel_id ?? null, units, fields, nuclei, beside: lines.map(lineOf)};
+}
 
-export async function openScreen(page, {origin, invitation, act}) {
+export async function openScreen(page, {origin, invitation, act, until = Infinity}) {
   const button = (name, exact = true) => page.getByRole("button", {name, exact}), region = name => page.getByRole("region", {name});
   const main = page.getByRole("main"), seen = async locator => await locator.count() > 0 && await locator.first().isVisible();
   // The API's own origin, as the page uses it, and the requests the page still waits for.
@@ -50,8 +81,8 @@ export async function openScreen(page, {origin, invitation, act}) {
   const working = async () => waiting.size > 0 || BUSY.test(await main.count() ? await main.innerText() : "読み込み中")
     || !!workspace() && (await read(`/v1/workspaces/${workspace()}/jobs`) ?? []).some(job => ["queued", "running"].includes(job.state));
   const settle = async () => {
-    for (let calm = 0, end = Date.now() + 900_000; calm < 3; calm = await working() ? 0 : calm + 1) {
-      if (Date.now() > end) throw new Error("The page never came to rest");
+    for (let calm = 0; calm < 3; calm = await working() ? 0 : calm + 1) {
+      if (Date.now() > until) throw new NeverAtRest();
       await page.waitForTimeout(300);
     }
   };
@@ -79,25 +110,25 @@ export async function openScreen(page, {origin, invitation, act}) {
       await list.or(figure).or(main.getByRole("alert")).first().waitFor({timeout: 120_000});
     },
 
-    /** What the screen shows now, in the order a researcher meets it. `left`: why images were not registered, once for each. */
+    /** What the screen shows now, in the order a researcher meets it. */
     async look() {
       await settle();
       // 「登録していない画像」 lists them with their reasons; once it is closed, the last line of the page says how many.
-      const listed = (await main.locator("li").filter({has: page.getByRole("button", {name: "記録から削除"})}).allInnerTexts()).map(text => text.split("\n")[0].split("：").at(-1));
-      const left = listed.length ? listed : Array(Number((await main.innerText()).match(/読み取れない：(\d+) 件/)?.[1] ?? 0)).fill("読み取れない");
+      const listed = (await main.locator("li").filter({has: page.getByRole("button", {name: "記録から削除"})}).allInnerTexts()).flatMap(text => refusedIn(text.split("\n")[0]));
+      const left = listed.length ? listed : Array(Number((await main.innerText()).match(/読み取れない：(\d+) 件/)?.[1] ?? 0)).fill({name: null, picture: null, why: "読み取れない"});
       if (await seen(list) && await seen(list.getByRole("button", {name: "追加", exact: true}))) {
-        const rows = await list.locator("tbody tr").evaluateAll(all => all.map(row => ({name: row.querySelector("th")?.innerText.split("\n")[0].trim() ?? "", colours: row.children[2]?.innerText.trim() ?? "", state: row.children[3]?.innerText.replace(/\n+/g, "：").trim() ?? ""})));
-        const refused = rows.filter(row => !/^(追加待ち|要確認)/.test(row.state));
-        return {now: "list", rows: rows.filter(row => !refused.includes(row)), refused};
+        const all = await list.locator("tbody tr").evaluateAll(rows => rows.map(row => ({name: row.querySelector("th")?.innerText.split("\n")[0].trim() ?? "", picture: null, why: row.children[3]?.innerText.replace(/\n+/g, "：").trim() ?? ""})));
+        const refused = all.filter(({why}) => !/^(追加待ち|要確認)/.test(why));
+        return {now: "list", rows: all.filter(row => !refused.includes(row)), left: refused};
       }
       if (await seen(pictures)) return {now: "nuclear", left};
       if (await at("統計")) {await figure.waitFor({timeout: 8_000}).catch(() => {});await settle();}  // It draws one by itself.
       if (await current()) return {now: "figure", left};
       if (await seen(button(/この輪郭(で|を使う)/, false))) return {now: "outlines", left};
-      return await at("統計") ? {now: "statistics", left, asks: await seen(main.getByText("実験情報に群名を入力してください。"))} : {now: "quiet", left};
+      return await at("統計") ? {now: "statistics", left, asks: await seen(main.getByText("実験情報に群名を入力してください。"))} : {now: "quiet", left, says: ""};
     },
 
-    async add() {await act("press", "追加", () => list.getByRole("button", {name: "追加", exact: true}).click());await list.getByRole("button", {name: "追加", exact: true}).waitFor({state: "hidden", timeout: 600_000});},
+    async add() {await act("press", "追加", () => list.getByRole("button", {name: "追加", exact: true}).click());await list.getByRole("button", {name: "追加", exact: true}).waitFor({state: "hidden", timeout: Math.max(1_000, Math.min(until - Date.now(), 3_600_000))});},
     /** Takes an image that is no field of its own (an overlay of the colours) off the list. */
     leaveOut: (name, nth) => act("press", `× ${name}`, () => list.getByRole("button", {name: `${name} を一覧から外す`, exact: true}).nth(nth).click()),
     /** 「核が写っている画像を選ぶ」. Null: none of them shows nuclei. */
@@ -107,13 +138,14 @@ export async function openScreen(page, {origin, invitation, act}) {
     toStatistics: () => tab("統計"),
     toImages: () => tab("画像"),
 
-    /** The images as the product divides them: the files of each, their colours, its group and its run. */
+    /** The images as the product divides them. */
     async fields() {
       const all = await read(`/v1/workspaces/${workspace()}/region-fields`) ?? [], experiment = await design();
-      return all.map(field => {
-        const put = experiment?.fields?.[field.id], typedIn = placed.find(item => item.id === field.id), info = field.image_info, files = Object.values(info.inputs).map(input => input.sha256);
-        return {id: field.id, name: field.display_name ?? "", files, mixed: info.input_mode === "display-rgb",
-          colours: info.channels.map((channel, index) => ({id: channel.channel_id, label: channel.stain || channel.label, file: files.length > 1 ? files[index] : files[0]})),
+      return all.map(({id, display_name, image_info: {inputs, channels, channel_arrays: kept, input_mode}}) => {
+        const put = experiment?.fields?.[id], typedIn = placed.find(item => item.id === id), files = Object.values(inputs).map(input => input.sha256);
+        // An exported picture is read as one brightness, whatever colours it holds; several files hold one colour each.
+        return {id, name: display_name ?? "", files, position: null, colours: channels.map((channel, index) => ({id: channel.channel_id, label: channel.stain || channel.label, file: files.length > 1 ? files[index] : files[0],
+          at: input_mode === "display-rgb" ? null : files.length > 1 ? 0 : index, values: kept?.[channel.channel_id]?.sha256 ?? null})),
           group: experiment?.groups.find(item => item.id === put?.group_id)?.label ?? typedIn?.group ?? null, run: experiment?.runs?.find(item => item.id === put?.run_id)?.label ?? typedIn?.unit ?? null};
       });
     },
@@ -160,7 +192,8 @@ export async function openScreen(page, {origin, invitation, act}) {
     async chooseCell(row, column, folder) {
       const setup = region("実験デザイン"), dialogue = page.waitForEvent("filechooser");
       await setup.getByRole("table", {name: "群と実験回"}).getByRole("button", {name: "フォルダー", exact: true}).nth(2 * row + column).click();await dialogue;
-      const plain = `${folder}-as-chosen`.replace(/[^\x20-\x7e]/g, "_");cpSync(folder, plain, {recursive: true});  // The browser's test interface takes no folder with a Japanese name.
+      // The browser's test interface takes no folder with a Japanese name. Every place has a folder of its own beside the chosen one.
+      const plain = `${folder.split("/").slice(0, -1).join("/")}/place-${row + 1}-${column + 1}`;cpSync(folder, plain, {recursive: true});
       await act("choose", folder.split("/").slice(-2).join("/"), () => setup.locator("input[webkitdirectory]").setInputFiles(plain));
       await list.waitFor({timeout: 120_000});
     },
@@ -195,15 +228,8 @@ export async function openScreen(page, {origin, invitation, act}) {
     /** What the figure on the screen stands on, and the lines beside it. */
     async figure() {
       const id = workspace(), jobs = (await read(`/v1/workspaces/${id}/jobs`)).filter(job => job.kind === "statistics" && job.state === "succeeded");
-      const job = jobs.sort((a, b) => a.calculated_at - b.calculated_at).at(-1), result = await read(`/v1/jobs/${job.id}/result`);
-      // A comparison lists its units. A figure of every image by itself may still colour the images by their groups.
-      const images = (result.selection?.by_field ?? []).map(row => row.field_id), put = result.unit_ledger ? [] : (await screen.fields()).filter(field => field.group && images.includes(field.id));
-      const units = result.unit_ledger?.map(unit => ({group: unit.condition, unit: unit.pair ?? unit.experimental_unit, paired: !!unit.pair, fields: unit.field_ids}))
-        ?? Object.values(Object.groupBy(put, field => `${field.group}\n${field.run}`)).map(some => ({group: some[0].group, unit: some[0].run, paired: false, fields: some.map(field => field.id)}));
-      const fields = result.unit_ledger ? units.flatMap(unit => unit.fields) : images;
-      const nuclei = {};
-      for (const field of fields) {const found = await read(`/v1/revisions/${result.revision_id}/region-result?field_id=${field}`);
-        const table = found?.report?.field_tables?.[field];if (table?.region_set?.region_set_id === "nuclei") nuclei[field] = new Set(table.rows.map(row => row.region_id)).size;}
+      const job = jobs.sort((a, b) => a.calculated_at - b.calculated_at).at(-1), result = await read(`/v1/jobs/${job.id}/result`), images = await screen.fields(), tables = {};
+      for (const {id: field} of images) tables[field] = (await read(`/v1/revisions/${result.revision_id}/region-result?field_id=${field}`))?.report?.field_tables?.[field];
       // Every visible line of text beside it, but for controls, tables, folded parts and the box of the AI.
       const lines = await main.evaluate(root => {
         const shown = [...root.querySelectorAll("section[aria-label='測定結果の統計解析'], section[aria-label='図の作成・保存']")].flatMap(place => [...place.querySelectorAll("*")])
@@ -211,8 +237,7 @@ export async function openScreen(page, {origin, invitation, act}) {
         const no = "button, label, select, textarea, table, svg, legend, h1, h2, h3, h4, summary, details:not([open]), [aria-label='考察']";
         return [...new Set(shown.filter(line => line.getClientRects().length && !line.closest(no)).map(line => line.innerText.trim()))].filter(Boolean);
       });
-      const colour = result.channel?.channel_id ?? result.spec?.selection?.channel_id ?? null, nuclear = result.region?.defining_channel_id ?? null;
-      return {measure: METRICS[result.metric] ?? result.metric, colour, nuclear, units, fields, nuclei, beside: lines.map(text => ({text, about: ABOUT.find(([, words]) => words.test(text))?.[0] ?? "other"}))};
+      return figureOf(result, tables, images, lines);
     },
   };
 

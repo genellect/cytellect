@@ -1,148 +1,205 @@
 /** A researcher who knows the experiment and not the product: chooses the files, answers what the screen asks, corrects
  * what is visibly wrong, until the figure of the measure wanted is shown or no way leads on. Started by
  * scripts/flow_yardsticks.py with a task (the truth of one experiment and its files); writes what happened: every
- * operation in order, every figure shown with what it stands on, and where it stopped. Only flow-screen.mjs knows the
- * screen.
+ * operation in order, every figure shown with what it stands on, and where it stopped. What is wrong is said by
+ * flow-judge.mjs. Only the side of a screen (SCREENS; `"view"` of the task) knows the screen, and it answers as
+ * flow-shape.mjs says.
  *
  *     node apps/web/scripts/flow-researcher.mjs <task.json> <record.json>
  */
-import {chromium} from "@playwright/test";
-import {existsSync, readFileSync, writeFileSync} from "node:fs";
-import {openScreen} from "./flow-screen.mjs";
+import {existsSync, readFileSync, renameSync, writeFileSync} from "node:fs";
+import {pathToFileURL} from "node:url";
+import {coloursIn, groupNames, levelsOf, meant, unitNames} from "./flow-names.mjs";
+import {behind, contents, isWanted, measuresIt, reading, truthOf, wrongs} from "./flow-judge.mjs";
+import {NeverAtRest, checked, together} from "./flow-shape.mjs";
 
-const [, , taskFile, recordFile] = process.argv, task = JSON.parse(readFileSync(taskFile, "utf8")), {experiment, files} = task;
-const events = [], began = Date.now(), byHash = new Map(files.map(file => [file.sha256, file])), done = new Set();
-const act = async (kind, what, work) => {await work();events.push({op: kind, what});};
-const first = step => !done.has(step) && !!done.add(step);
-const stem = path => path.split("/").at(-1).replace(/\.ome\.tiff?$|\.[^.]+$/i, "");
-class Stop extends Error {constructor(why, says) {super(says);this.why = why;}}
+/** The screens that can be measured, by the names that scripts/flow_yardsticks.py gives them. */
+const SCREENS = {workspace: () => import("./flow-screen.mjs")};
+/** No way leads on. */
+export class Stop extends Error {constructor(why, says) {super(says);this.why = why;}}
+const stem = path => path.replaceAll("\\", "/").split("/").at(-1).replace(/\.ome\.tiff?$|\.[^.]+$/i, "");
 
-/** The colour of the product's field that is the experiment's colour `name`: the file of that colour, or, in a file with
- * several, the one the file calls so (or the one in its place). */
-function colourOf(field, name) {
-  const own = field.colours.find(colour => byHash.get(colour.file)?.colour === name);if (own || field.mixed) return own ?? null;
-  for (const colour of field.colours) {
-    const inside = byHash.get(colour.file)?.colours;if (!inside) continue;
-    const at = inside.findIndex(item => item.name === name), called = inside[at]?.label.toLowerCase(), same = field.colours.filter(item => item.file === colour.file);
-    if (at >= 0) return (called && same.find(item => item.label.toLowerCase() === called)) || same[at] || null;
+/** One experiment on one screen. `open` gives the side of the screen, `note` is called after every event, `picture` when a figure
+ * is shown; `late` says whether the time for the experiment is over. Gives the record: {events, reached | stopped and says | broken}. */
+export async function research(task, open, {note = () => {}, picture = async () => {}, late = () => false} = {}) {
+  const {experiment} = task, {files} = experiment, truth = truthOf(experiment), record = {id: experiment.id, events: []}, done = new Set();
+  const say = event => {record.events.push(event);note(record);}, act = async (kind, what, work) => {await work();say({op: kind, what});};
+  const first = step => !done.has(step) && !!done.add(step);
+  let screen;
+
+  /** A file by its hash. No two files of an experiment have the same bytes. */
+  const byHash = new Map(files.map(file => [file.sha256, file])), byValues = Map.groupBy(files.flatMap(file => (file.values ?? []).map((values, at) => ({values, at, path: file.path}))), one => one.values);
+  /** The product's images with the paths of the list. A colour is the one whose values it keeps; only where no file holds these very
+   * values (a stack put together, a compressed picture) it is the one that the side says. */
+  async function images() {
+    return (await screen.fields()).map(({files: own, colours, ...image}) => {
+      const from = own.map(hash => byHash.get(hash)?.path);
+      if (from.includes(undefined)) throw new Error("an image was read from a file that nobody chose");
+      return {...image, files: from, colours: colours.map(({id, label, file, at, values}) => {
+        const same = (byValues.get(values) ?? []).filter(one => from.includes(one.path));
+        return {id, label, ...same.length === 1 ? {path: same[0].path, at: same[0].at} : {path: byHash.get(file).path, at}};
+      })};
+    });
   }
-  return null;
-}
-
-/** The experiment's fields that a field of the product holds: one, or all animals of a slide that is taken as one image. A
- * file with several positions is divided by the names of the positions, or by their order. */
-function held(field, fields) {
-  const file = field.files.map(hash => byHash.get(hash)).find(item => item && !item.beside);if (!file?.parts) return file ? [file] : [];
-  const called = file.parts.filter(part => field.name.split(/[^\p{L}\p{N}]+/u).includes(part.name)), same = fields.filter(other => other.files.includes(field.files[0]));
-  return called.length === 1 ? called : same.length === file.parts.length ? [file.parts[same.indexOf(field)]] : file.parts;
-}
-const known = fields => fields.flatMap(field => held(field, fields).map(truth => ({field, truth})));
-/** Whether fields are divided as they should be; `place` says where the product has put one. Its names may differ. */
-function rightly(fields, place) {
-  const all = known(fields).map(({field, truth}) => [place(field), `${truth.group}\n${truth.unit}`]), count = part => new Set(all.map(part)).size;
-  return all.length > 0 && all.every(([put]) => put) && count(([put]) => put) === count(([, truth]) => truth) && count(pair => pair.join("\t")) === count(([put]) => put);
-}
-/** The experiment's fields that became several fields of the product. */
-const divided = fields => Object.values(Object.groupBy(known(fields), ({truth}) => truth.field)).filter(homes => homes.length > 1).length;
-
-/** The reasons for which images were left out, each with its number. */
-const reasons = all => Object.entries(Object.groupBy(all, why => why)).map(([why, some]) => `${why}（${some.length}）`).join("、");
-/** The list of the chosen files: takes off what is no image of its own (an overlay, a mask), and adds the rest. */
-async function add(screen, {rows, refused}) {
-  const why = reasons(refused.map(row => row.state));
-  if (why && first("refused")) events.push({refused: refused.length, says: why});
-  const beside = new Set(files.filter(file => file.beside).map(file => stem(file.path)));
-  for (let at = 0; at < rows.length;) {
-    if (!beside.has(rows[at].name)) {at += 1;continue;}
-    await screen.leaveOut(rows[at].name, rows.slice(0, at).filter(row => row.name === rows[at].name).length);rows.splice(at, 1);
+  /** Where the screen names files that gave no image: the files of the list that it means. Several of one name are known when all of
+   * them are named. */
+  function refusedFiles(left) {
+    const same = (path, name) => name.includes("/") ? path.endsWith(name) || name.endsWith(`/${path}`) : [path.split("/").at(-1), stem(path)].includes(name) || stem(path) === stem(name);
+    const taken = new Set(), key = (path, picture) => `${path}\n${picture ?? ""}`;
+    return left.map(({name, picture, why}) => {
+      const all = name === null ? [] : files.filter(({path}) => same(path, name.replaceAll("\\", "/"))), alike = left.filter(other => other.name === name && other.picture === picture);
+      const own = all.length === 1 || all.length === alike.length ? all.find(({path}) => !taken.has(key(path, picture))) : null;
+      if (own) taken.add(key(own.path, picture));
+      return {path: own?.path ?? null, picture, why};
+    });
   }
-  if (!rows.length) throw new Stop("refused", why || "画像がない");
-  await screen.add();
-}
-
-/** Puts the fields into their groups and runs, by the way with the fewest operations the screen offers. */
-async function correct(screen, fields) {
-  if (!first("corrected")) throw new Stop("groups", "群と実験回を直しても、合わない");
-  if (fields.some(field => held(field, fields).length > 1)) throw new Stop("groups", "1 枚の画像に何匹も入っていて、分ける操作がない");
-  const wanted = known(fields).map(({field, truth}, index, all) => ({id: field.id, name: field.name, group: truth.group, unit: truth.unit, nth: all.slice(0, index).filter(other => other.field.name === field.name).length}));
-  const alike = wanted.some(one => wanted.some(other => other.name === one.name && (other.group !== one.group || other.unit !== one.unit)));
-  if (alike) await startOver(screen);
-  else if (!await screen.place(wanted, experiment.groups)) throw new Stop("groups", `${experiment.groups.length} 群に分ける操作がない`);
-}
-
-/** Fields with the same name cannot be told apart on the screen: begins again and gives every group and run its folder. */
-async function startOver(screen) {
-  const units = [...new Set(files.filter(file => file.unit).map(file => file.unit))], cells = [];
-  const stop = () => new Stop("groups", "同じ名前の視野が並び、どれがどの群か分からない");
-  for (const [row, unit] of units.entries()) for (const [column, group] of experiment.groups.entries()) {
-    const mine = file => file.unit === unit && file.group === group, some = files.filter(mine);if (!some.length) continue;
-    const parts = some.map(file => file.at.split("/").slice(0, -1)), depth = parts[0].findIndex((part, at) => parts.some(other => other[at] !== part));
-    const folder = parts[0].slice(0, depth < 0 ? undefined : depth).join("/");
-    if (files.some(file => file.group && !mine(file) && file.at.startsWith(`${folder}/`))) throw stop();
-    cells.push({row, column, folder});
+  const reasons = left => Object.entries(Object.groupBy(left, ({why}) => why)).map(([why, some]) => `${why}（${some.length}）`).join("、");
+  function refuse(step, left) {
+    const before = record.events.flatMap(event => event.refused ?? []), all = refusedFiles(left), known = ({path, picture}) => before.some(one => one.path === path && one.picture === picture), named = all.filter(({path}) => path);
+    // Those that are only counted may be the ones that were seen before.
+    const more = [...named.filter(one => !known(one)), ...all.filter(({path}) => !path).slice(before.length - named.filter(known).length)];
+    if (more.length && first(step)) say({refused: more});
   }
-  if (experiment.groups.length > 2) throw stop();
-  await screen.fresh();await screen.grid(experiment.groups, units);
-  for (const {row, column, folder} of cells) {await screen.chooseCell(row, column, folder);await add(screen, await screen.look());}
-  await screen.toImages();
-}
 
-/** Reads the figure. True when it is the one wanted; otherwise corrects what is wrong, or stops. */
-async function judge(screen, fields, page) {
-  const shown = await screen.figure(), put = new Map(shown.units.flatMap(unit => unit.fields.map(id => [id, `${unit.group}\n${unit.unit}`])));
-  events.push({figure: shown, fields: fields.map(field => ({id: field.id, name: field.name, mixed: field.mixed, holds: held(field, fields).map(truth => truth.field),
-    colours: field.colours.map(({file, ...colour}) => ({...colour, path: byHash.get(file)?.path}))}))});
-  if (task.picture) await page.screenshot({path: `${task.picture}-${events.filter(event => event.figure).length}.png`});
-  if (!rightly(fields, field => put.get(field.id))) {await correct(screen, fields);return false;}
-  const {measure, of, limit} = experiment.want, colour = of ? fields.map(field => colourOf(field, of)).find(Boolean) : null;
-  if (shown.measure === measure && (!of || shown.colour === colour?.id)) return true;
-  if (!screen.offers(measure)) throw new Stop("measure", "測りたいものが、画面にない");
-  if (of && !colour) throw new Stop("colour", `${of} だけを測れない（色が 1 つに混ざっている）`);
-  if (!first("measured")) throw new Stop("measure", "測るものを選んでも、図が変わらない");
-  if (!await screen.measure(measure, colour && {...colour, limit})) throw new Stop("measure", "測りたいものを、選べない");
-  return false;
-}
+  /** The colour of the product's images that is the experiment's colour `name`. */
+  const colourOf = (all, name) => all.flatMap(image => image.colours.filter(({id}) => behind(image, id, truth).name === name))[0] ?? null;
 
-async function play(screen, page) {
-  await screen.choose(files.map(file => file.at), task.folder);
-  for (let turn = 0; turn < 40; turn++) {
-    const now = await screen.look();
-    if (now.now === "list") {await add(screen, now);continue;}
-    const fields = await screen.fields(), {nuclear} = experiment, design = field => field.group && `${field.group}\n${field.run}`;
-    if (now.left.length && first("left")) events.push({refused: now.left.length, says: reasons(now.left)});
-    if (!fields.length) throw new Stop("refused", reasons(now.left) || "登録できた画像がない");
-    const apart = divided(fields);if (apart) throw new Stop("divided", `1 視野が、色ごとの別の視野になる（${apart} 視野が ${fields.length} 視野に）。まとめる操作がない`);
-    // How the product has read the groups and runs by itself, before anything is put right.
-    if (now.now !== "nuclear" && first("read")) events.push({read: !fields.some(design) ? "none" : rightly(fields, design) ? "right" : "wrong", groups: [...new Set(fields.map(field => field.group))], runs: [...new Set(fields.map(field => field.run))]});
-    if (now.now === "nuclear") {
-      // Nuclei are also to be seen in a picture that holds several colours: it is what the screen asks for.
-      const mixture = field => field.mixed && byHash.get(field.files[0])?.colours?.some(item => item.name === nuclear);
-      const colour = nuclear && (fields.map(field => colourOf(field, nuclear)).find(Boolean) ?? fields.find(mixture)?.colours[0]);
-      if (nuclear && !colour) throw new Stop("nuclear", "核の色を選べない");
-      await screen.nuclear(colour?.label ?? null);
-    } else if (now.now === "outlines") await screen.goOn();
-    else if (now.now === "figure") {if (await judge(screen, fields, page)) return "wanted";}
-    else if (now.now === "statistics") {
-      // The groups and runs the product has read stand beside the button: what is wrong is put right before it is pressed.
-      if (now.asks || !rightly(fields, design)) await correct(screen, fields);
-      else {const why = await screen.calculate(experiment.groups[0]);if (why) throw new Stop("stuck", why);}
-    } else await screen.toStatistics();
+  /** The list of the chosen files: takes off what is no image of its own (an overlay, a mask), and adds the rest. */
+  async function add({rows, left}) {
+    refuse("refused", left);
+    const beside = new Set(files.filter(file => file.beside).map(file => stem(file.path)));
+    for (let at = 0; at < rows.length;) {
+      if (!beside.has(rows[at].name)) {at += 1;continue;}
+      await screen.leaveOut(rows[at].name, rows.slice(0, at).filter(row => row.name === rows[at].name).length);rows.splice(at, 1);
+    }
+    if (!rows.length) throw new Stop("refused", reasons(left) || "画像がない");
+    await screen.add();
   }
-  throw new Stop("stuck", "同じ画面が続く");
+
+  /** Puts the images into their groups and runs, by the way with the fewest operations that the side knows. */
+  async function correct(all) {
+    if (!first("corrected")) throw new Stop("groups", "群と実験回を直しても、合わない");
+    const own = all.map(image => contents(image, truth)).filter(({holds}) => holds.length), names = groupNames(experiment), runs = reading(experiment, all, truth).runs === "right";
+    if (own.some(({holds, joined}) => holds.length > 1 && !joined)) throw new Stop("groups", "1 枚の画像に何匹も入っていて、分ける操作がない");
+    // One that was put together from the colours of two animals has no right place. It goes where its first colour belongs, and the figure is judged.
+    const wanted = own.map(({image, holds}, index) => {
+      const {group, unit} = truth.fields.get(holds[0]), called = meant(image.run ?? "", unitNames(experiment, group));
+      return {id: image.id, name: image.name, group, levels: levelsOf(experiment, group), unit, nth: own.slice(0, index).filter(other => other.image.name === image.name).length,
+        // Runs that are divided rightly may be called what they like, but not by the name of another one.
+        right: {group: image.group === group || meant(image.group ?? "", names).join("\n") === group, unit: image.run === unit || (runs ? called.length !== 1 || called[0] === unit : called.join("\n") === unit)}};
+    });
+    const alike = wanted.some(one => wanted.some(other => other.name === one.name && (other.group !== one.group || other.unit !== one.unit)));
+    if (alike && !screen.tellsApart) await startOver();
+    else if (!await screen.place(wanted, experiment.groups)) throw new Stop("groups", `${experiment.groups.length} 群に分ける操作がない`);
+  }
+
+  /** Images with the same name cannot be told apart on the screen: begins again and gives every group and run its folder. */
+  async function startOver() {
+    const units = [...new Set(files.filter(file => file.unit).map(file => file.unit))], cells = [];
+    const stop = () => new Stop("groups", "同じ名前の視野が並び、どれがどの群か分からない");
+    for (const [row, unit] of units.entries()) for (const [column, group] of experiment.groups.entries()) {
+      const mine = file => file.unit === unit && file.group === group, some = files.filter(mine);if (!some.length) continue;
+      const parts = some.map(file => file.at.split("/").slice(0, -1)), depth = parts[0].findIndex((part, at) => parts.some(other => other[at] !== part));
+      const folder = parts[0].slice(0, depth < 0 ? undefined : depth).join("/");
+      if (files.some(file => file.group && !mine(file) && file.at.startsWith(`${folder}/`))) throw stop();
+      cells.push({row, column, folder});
+    }
+    if (experiment.groups.length > 2) throw stop();
+    await screen.fresh();await screen.grid(experiment.groups, units);
+    for (const {row, column, folder} of cells) {await screen.chooseCell(row, column, folder);await add(await screen.look());}
+    await screen.toImages();
+  }
+
+  /** Reads the figure. True when it is the one wanted; otherwise corrects what is wrong, or stops. */
+  async function judge() {
+    const figure = await screen.figure(), all = await images(), shown = {figure, fields: all};
+    together(figure, all);say(shown);await picture(record);
+    const found = wrongs(experiment, shown, truth), {measure, of, limit} = experiment.want;
+    if (found.images) {
+      // A mask or an overlay among the images is seen, and taken out where the screen lets one.
+      if (!found.images.only || !screen.takeOut || !first("taken out")) throw new Stop("images", found.images.text);
+      await screen.takeOut(found.images.extra);return false;
+    }
+    if (found.groups || found.names || found.n || figure.units.length === 0) {await correct(all);return false;}
+    if (isWanted(experiment, shown, found, truth)) return true;
+    // Outlines around something else than nuclei are seen as well.
+    const nuclear = found.nuclear && experiment.nuclear && screen.nucleiIn && first("recoloured") ? colourOf(all, experiment.nuclear) : null;
+    if (nuclear) {await screen.nucleiIn(nuclear);return false;}
+    if (!screen.offers(measure)) throw new Stop("measure", "測りたいものが、画面にない");
+    const colour = of ? colourOf(all, of) : null;
+    if (of && !colour) throw new Stop("colour", `${of} だけを測れない（色が 1 つに混ざっている）`);
+    if (measuresIt(experiment, shown, truth)) throw new Stop("wrong", Object.values(found).map(({text}) => text).join("。"));
+    if (!first("measured")) throw new Stop("measure", "測るものを選んでも、図が変わらない");
+    if (!await screen.measure(measure, colour && {...colour, limit})) throw new Stop("measure", "測りたいものを、選べない");
+    return false;
+  }
+
+  /** The images of every field that is in several of them: its colours were saved apart, and the product did not put them together. */
+  const divided = all => Object.values(Object.groupBy(all.flatMap(image => contents(image, truth).holds.map(name => ({name, id: image.id}))), ({name}) => name)).filter(own => own.length > 1).map(own => own.map(({id}) => id));
+
+  async function play() {
+    let apart = Infinity;
+    await screen.choose(files.map(file => file.at), task.folder);
+    for (let turn = 0; turn < 40; turn++) {
+      const now = await screen.look();
+      if (now.now === "list") {await add(now);continue;}
+      const all = await images();
+      refuse("left", now.left);
+      if (!all.length) throw new Stop("refused", reasons(now.left) || "登録できた画像がない");
+      const homes = divided(all);
+      if (homes.length) {
+        // One field is put together, and the screen does the same with those that are named alike. It is done again as long as it helps.
+        if (screen.join && homes.length < apart && await screen.join(homes[0])) {apart = homes.length;continue;}
+        throw new Stop("divided", `1 視野が、色ごとの別の視野になる（${homes.length} 視野が ${all.length} 視野に）。${apart < Infinity ? "まとめても、残る" : "まとめる操作がない"}`);
+      }
+      // How the product has read the groups and runs by itself, before anything is put right.
+      if (now.now !== "nuclear" && first("read")) say({reading: all.map(({id, files: own, position, group, run}) => ({id, files: own, position, group, run}))});
+      if (now.now === "nuclear") {
+        // Nuclei are also to be seen in a picture that holds several colours: it is what the screen asks for.
+        const {nuclear} = experiment, mixture = all.flatMap(image => image.colours).find(({path, at}) => at === null && coloursIn(truth.files.get(path)).some(({name}) => name === nuclear));
+        const colour = nuclear && (colourOf(all, nuclear) ?? mixture);
+        if (nuclear && !colour) throw new Stop("nuclear", "核の色を選べない");
+        await screen.nuclear(colour?.label ?? null);
+      } else if (now.now === "outlines") await screen.goOn();
+      else if (now.now === "figure") {if (await judge()) return;}
+      else if (now.now === "statistics") {
+        // The groups and runs the product has read stand beside the button: what is wrong is put right before it is pressed.
+        if (now.asks || reading(experiment, all, truth).read !== "right") await correct(all);
+        else {const why = await screen.calculate(experiment.control);if (why) throw new Stop("stuck", why);}
+      } else if (now.says) throw new Stop("stuck", now.says);
+      else await screen.toStatistics();
+    }
+    throw new Stop("stuck", "同じ画面が続く");
+  }
+
+  try {
+    screen = checked(await open(act));
+    await play();record.reached = "wanted";
+  } catch (error) {
+    if (error instanceof Stop) Object.assign(record, {stopped: error.why, says: error.message});
+    // A product that never comes to rest has failed; whatever else breaks is the tool's own fault, and nothing is measured.
+    else if (error instanceof NeverAtRest || late()) Object.assign(record, {stopped: "hangs", says: "いつまでも終わらない"});
+    else record.broken = String(error).replace(/\u001b\[\d+m/g, "").split("\n").slice(0, 3).join(" ").slice(0, 600);
+  }
+  return {record, screen};
 }
 
-const {CYTELLECT_CHROMIUM_EXECUTABLE: executablePath} = process.env, browser = await chromium.launch(executablePath ? {executablePath} : {});
-const context = await browser.newContext({viewport: {width: 1440, height: 900}, ...(existsSync(task.state) ? {storageState: task.state} : {})}), page = await context.newPage();
-page.setDefaultTimeout(60_000);
-let end, screen;
-try {
-  screen = await openScreen(page, {origin: task.origin, invitation: task.invitation, act});
-  await context.storageState({path: task.state});
-  end = {reached: await play(screen, page)};
-} catch (error) {
-  end = error instanceof Stop ? {stopped: error.why, says: error.message} : {broken: String(error).replace(/\u001b\[\d+m/g, "").split("\n").slice(0, 3).join(" ").slice(0, 600)};
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [, , taskFile, recordFile] = process.argv, task = JSON.parse(readFileSync(taskFile, "utf8")), began = Date.now();
+  // The record is on the disk after every event. Until the end it says that it is not complete: whatever ends this program, what was seen stays.
+  const save = (record, more) => {
+    writeFileSync(`${recordFile}.part`, JSON.stringify({...record, ...more, seconds: Math.round((Date.now() - began) / 1000)}, null, 1));renameSync(`${recordFile}.part`, recordFile);
+  };
+  const {chromium} = await import("@playwright/test"), {openScreen} = await SCREENS[task.view](), {CYTELLECT_CHROMIUM_EXECUTABLE: executablePath} = process.env;
+  const browser = await chromium.launch(executablePath ? {executablePath} : {}), context = await browser.newContext({viewport: {width: 1440, height: 900}, ...(existsSync(task.state) ? {storageState: task.state} : {})}), page = await context.newPage();
+  page.setDefaultTimeout(60_000);
+  const picture = name => task.picture ? page.screenshot({path: `${task.picture}-${name}.png`}) : null;
+  const until = began + task.minutes * 60_000, {record, screen} = await research(task, async act => {
+    const side = await openScreen(page, {origin: task.origin, invitation: task.invitation, act, until});
+    await context.storageState({path: task.state});return side;
+  }, {note: own => save(own, {broken: "途中で終わった"}), picture: async own => picture(own.events.filter(event => event.figure).length)?.catch(() => {}), late: () => Date.now() > until});
+  await picture("end")?.catch(() => {});
+  save(record);
+  if (!task.keep) await screen?.leave().catch(() => {});
+  await browser.close();
 }
-if (task.picture) await page.screenshot({path: `${task.picture}-end.png`}).catch(() => {});
-writeFileSync(recordFile, JSON.stringify({id: experiment.id, events, ...end, seconds: Math.round((Date.now() - began) / 1000)}, null, 1));
-if (!task.keep) await screen?.leave().catch(() => {});
-await browser.close();
