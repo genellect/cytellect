@@ -67,12 +67,22 @@ recorded (`value_step`).
 **What a detector sees.** StarDist, ImageJ, Cellpose and the nucleolar detectors take 8 or 16 bits. A plane of another type
 is copied for them, once per field and channel, on one straight line (`pixel_values.py`): whole numbers that fit into 16
 bits stay what they are (moved to begin at 0 if some are negative); other values go from 0, or from the smallest one if any
-is negative, to the largest one, in 65,535 steps. Where a few stray values would press everything else into a few steps
-(more than 100 times the range from the 0.01st to the 99.99th percentile), the line ends at those percentiles and values
-beyond it are cut to its ends. A pixel without a number is 0. The line, and how many pixels were cut or had no number, are in
-the provenance of the detection (`copies_seen_by_the_detector`) and in the exported Methods. A manual threshold is given in
-the values of the image and carried onto the line. The hash that binds saved outlines to their image is that of the plane
-itself. The measurement never uses the copy. Of a stack along Z an import measures the sum of the planes, and the detectors see
+is negative, to the largest one, in 65,535 steps. A few stray values, as after a division by almost nothing, must not press
+everything else into a few steps: the line goes at most 100 times the range from the 0.01st to the 99.99th percentile beyond
+that range, so that a small object 100 times brighter than all the rest keeps its brightness, and at the dark end it ends at
+the percentile. Values beyond the line are cut to its ends. A pixel without a number is 0. The line, and how many pixels were
+cut or had no number, are in the provenance of the detection (`copies_seen_by_the_detector`) and in the exported Methods. The
+hash that binds saved outlines to their image is that of the plane itself. The measurement never uses the copy.
+
+**Brightnesses in the settings and records of a detector** are values of the image, always (`detector_units.py`): a threshold or
+a difference that a person enters, and the thresholds that a detector records. In the type of a setting stands whether it is a
+brightness (moved and scaled with the line) or a difference between two (scaled only); a test fails for a setting that does not
+say what it is. A threshold lies on the line with room above it, wherever the line would have ended. The detector of NCL objects
+(3.0.0) reads the values themselves and needs no copy. Its usual settings are counts of a camera: in an image of fractions
+whose whole range is smaller than the difference they ask for, a nucleus is `indeterminate`, not without nucleoli. The marker
+detectors 2.x take off a background with a ball that is as high as its radius, in steps of the copy as in counts of a 16-bit
+image: the same image in other units can give somewhat other outlines (in one of four colours of a public image 19 % more
+area). Of a stack along Z an import measures the sum of the planes, and the detectors see
 their largest values ([design](drafts/open-any-image/plan.md)): copy, threshold and hash are then those of that plane.
 
 **Large fields.** Planes and outlines are read from their files in bands of rows and inside the bounding box of a region, so
@@ -89,7 +99,52 @@ saved ones are put back.
 beside 16-bit originals). They are described with their means and runs, and the test is withheld
 (`acquisition_value_types_differ`), as for different exposures.
 
-**Limits that stay, and what happens at them.**
+### Saturated pixels (saturation/1.0.0)
+
+A pixel is saturated when it holds the largest value that the image can hold: the detector or the file could not go higher, and its
+true brightness is unknown. Which value that is, is decided once for every image and colour (`saturation.py`), in this order:
+
+1. The end of the detector's numbers where the file records how many bits it has (12 bits: 4,095; `recorded_bits`), else the end
+   of the type, 255 or 65,535. Whole numbers that fit into 16 bits are taken as such in every type. A record that a value goes
+   beyond is not used: the values were changed after the image was taken.
+2. A limit that shows in the values. At least 10 pixels hold the largest one, and at least three times as many as the median of the
+   eight values below it. At exactly the end of 10 to 16 bits (1,023, 2,047, 4,095, …) two pixels are enough. An image with fewer
+   than nine different values has none.
+3. In whole numbers within 16 bits without such a limit no pixel is saturated. Fractions and larger numbers were calculated from what
+   the detector gave (scaled, averaged, deconvolved), which can hide its limit: there it is **unknown**, never 0 %.
+
+Of a sum along Z the added planes decide, not the sum: a pixel is saturated where it is in any of them, which their largest values
+show.
+
+`storage_limit_fraction` is the part of a region's pixels that are saturated in this sense; where that is unknown it is null, with
+`storage_limit_missing_reason: storage_limit_unknown`. `acquisition_saturation_fraction` stays for a limit that a person enters, and
+then no other is looked for. The channel's provenance says how the limit was found (`saturation`: `limit`; `found_by` =
+`type`, `recorded_bits` or `values`; `of_added_planes`), except where it is simply the end of 8 or 16 bits, as in every result
+before 2026-12-25: these keep their bytes and are calculated again as they were.
+
+No comparison is refused because of saturated pixels. The result counts the regions that have some, and those of which nobody can know,
+for each condition (`selection.saturation`), warns of both separately (`selected_regions_have_saturated_pixels`,
+`saturation_of_selected_regions_unknown`), and the Methods and the legend of the figure say it with numbers and shares.
+
+The rule was chosen on 157 planes of [the varied public images](varied-images.md) (IDs A, B, C, E, G) and not changed
+afterwards. To test the second step, the known end of an image was hidden by saving it as fractions:
+
+| Images | Hidden ends found (10 pixels or more) | Found at no known end |
+|---|---|---|
+| Chosen on: 157 planes | 67 of 75 | 3, one grey picture saved in three colours, all at 254 |
+| The other varied images and files of all makers: 658 planes | 154 of 168 | 5: three colours of one exported picture, one image of fractions (2,047 pixels) and one of 8 bits (13 pixels at 254) |
+| Images not looked at before: 382 planes of 122 public files | 54 of 56 | 18 planes at 4,095 or 1,023 in 16-bit files that record no bits |
+
+The ends that it misses are those of coloured pictures of 8 bits, where 255 is the known end. On the images of the last row, none of
+the 287 planes without a limit was given one, also not when they were made so dark that about 4, 12 or 40 different values were left;
+cut at their own 99.9th percentile, 262 of 285 were found. The other 23 are dark (they were cut at 4 to 61 counts): the values just
+below the cut hold more than a third as many pixels themselves, so that it does not stand out. None of 11 planes with the numbers of
+regions was taken for one.
+
+**Limit.** An image that was calculated and saved again in 8 or 16 bits (deconvolved, divided by a flat field, stitched with
+blending) shows no limit any more, and says 0 %.
+
+### Limits that stay, and what happens at them
 
 | Limit | Value | Reason | What happens |
 |---|---|---|---|
@@ -110,8 +165,9 @@ bundle `/3`, measurement Methods `1.3.0`. Corrected values are null with
 2 retain their definitions.
 
 For each original-coordinate label and channel, mean and median use all original
-pixels that hold a number; integrated intensity is their sum. Storage-limit and recorded
-acquisition-limit fractions remain distinct. Calibration is never inferred.
+pixels that hold a number; integrated intensity is their sum. The fraction of
+[saturated pixels](#saturated-pixels-saturation100) and that at a limit which a person entered
+remain distinct. Calibration is never inferred.
 Recipe `region-2d/1.2.0` records whether the nuclear role came from recorded stain
 information or a user's role selection. Filename evidence is not an acquisition
 confirmation, and role adoption is not a segmentation review. NCL is measured as
@@ -554,8 +610,8 @@ quartiles). Only the observation source is new and separately versioned.
   nucleoli (compartment protocol 1.0.1). Count and fraction therefore describe
   nuclei with at least one adopted nucleolus.
 - Acquisition review: the ratio is treated as an intensity outcome (actual
-  acquisition batches, a single storage dtype, no condition-confounded batches,
-  nucleoplasm-region saturation rejected). Saturation in the nucleolar union is not
+  acquisition batches, a single storage dtype, no condition-confounded batches;
+  nuclei with saturated pixels in the nucleoplasm are counted). Saturation in the nucleolar union is not
   recorded by the summary and is reported as the warning
   `nucleolar_union_saturation_not_assessed`. Count and fraction require the
   explicit equal-spatial-sampling confirmation and a single calibration, as for

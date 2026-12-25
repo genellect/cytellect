@@ -60,15 +60,17 @@ sets emit `no_regions` and no measurement rows, rather than zero-valued objects.
 
 Two intensity-limit diagnostics remain distinct:
 
-- `storage_limit_fraction`: fraction equal to the dtype maximum, 255 or 65535.
+- `storage_limit_fraction`: fraction of saturated pixels, which hold the largest value that
+  the image can hold: the end of the dtype (255 or 65535), of the bits that the file records, or
+  a limit that shows in the values. Unknown is null with `storage_limit_unknown`, never 0
+  ([how it is decided](methods.md#saturated-pixels-saturation100)).
 - `acquisition_saturation_fraction`: fraction equal to an explicitly confirmed
   acquisition maximum. A value without confirmation or confirmation without a
   value is rejected. Values beyond the dtype or below observed source samples
   are inconsistent and rejected. If neither is provided, this diagnostic is
   missing with `acquisition_limit_unknown`.
 
-Thus a confirmed 12-bit acquisition may detect 4095-valued pixels stored in a
-16-bit TIFF, while the storage-limit fraction remains zero. These flags do not
+Where a person confirmed a limit, no other is looked for. These flags do not
 change measurements or exclude regions automatically.
 
 Protocol 2.0.0 counts the original mask pixels and computes calibrated area with
