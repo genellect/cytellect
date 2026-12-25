@@ -3049,6 +3049,55 @@
         }
       }
     },
+    "/v1/workspaces/{wid}/live-comparison": {
+      "post": {
+        "summary": "Compare",
+        "operationId": "compare_v1_workspaces__wid__live_comparison_post",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveComparisonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveComparisonAnswer"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/plans/preview": {
       "post": {
         "summary": "Preview Plan",
@@ -11380,6 +11429,323 @@
         ],
         "title": "LegacySelection",
         "type": "object"
+      },
+      "LiveComparison": {
+        "properties": {
+          "spec": {
+            "$ref": "#/components/schemas/RegionComparisonRequestV3"
+          },
+          "unit_name": {
+            "type": "string",
+            "title": "Unit Name"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Images"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/LiveUnit"
+            },
+            "type": "array",
+            "title": "Units"
+          },
+          "points": {
+            "$ref": "#/components/schemas/LivePoints"
+          },
+          "counts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Counts"
+          },
+          "comparisons": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Comparisons"
+          },
+          "omnibus": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Omnibus"
+          },
+          "left_out": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Left Out"
+          },
+          "selection": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Selection"
+          },
+          "p_value": {
+            "$ref": "#/components/schemas/PValueState"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonNote"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "spec",
+          "unit_name",
+          "images",
+          "units",
+          "points",
+          "counts",
+          "comparisons",
+          "omnibus",
+          "left_out",
+          "selection",
+          "p_value",
+          "notes"
+        ],
+        "title": "LiveComparison"
+      },
+      "LiveComparisonAnswer": {
+        "properties": {
+          "comparisons": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/LiveComparison"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Comparisons"
+          },
+          "without_result": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Without Result"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "comparisons",
+          "without_result"
+        ],
+        "title": "LiveComparisonAnswer"
+      },
+      "LiveComparisonRequest": {
+        "properties": {
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/LiveImage"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Images"
+          },
+          "comparisons": {
+            "items": {
+              "$ref": "#/components/schemas/RegionComparisonRequestV3"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Comparisons"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "images",
+          "comparisons"
+        ],
+        "title": "LiveComparisonRequest"
+      },
+      "LiveImage": {
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Field Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Revision Id"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "experimental_unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experimental Unit"
+          },
+          "pair": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pair"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field_id",
+          "revision_id"
+        ],
+        "title": "LiveImage",
+        "description": "An image with the result to read, and its place in the experiment as the screen shows it."
+      },
+      "LivePoints": {
+        "properties": {
+          "unit": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Unit"
+          },
+          "image": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Image"
+          },
+          "region": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Region"
+          },
+          "value": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit",
+          "image",
+          "region",
+          "value"
+        ],
+        "title": "LivePoints",
+        "description": "Every value shown, column by column: the unit and the image by their place in ``units`` and ``images``."
+      },
+      "LiveUnit": {
+        "properties": {
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "pair": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pair"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "observations": {
+            "type": "integer",
+            "title": "Observations"
+          },
+          "images": {
+            "type": "integer",
+            "title": "Images"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "condition",
+          "unit",
+          "pair",
+          "value",
+          "observations",
+          "images"
+        ],
+        "title": "LiveUnit"
       },
       "MaskEdit": {
         "properties": {

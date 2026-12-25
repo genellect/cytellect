@@ -1052,6 +1052,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/live-comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compare */
+        post: operations["compare_v1_workspaces__wid__live_comparison_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plans/preview": {
         parameters: {
             query?: never;
@@ -4122,6 +4139,99 @@ export interface components {
              * @enum {string}
              */
             metric: "ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release";
+        };
+        /** LiveComparison */
+        LiveComparison: {
+            spec: components["schemas"]["RegionComparisonRequestV3"];
+            /** Unit Name */
+            unit_name: string;
+            /** Images */
+            images: string[];
+            /** Units */
+            units: components["schemas"]["LiveUnit"][];
+            points: components["schemas"]["LivePoints"];
+            /** Counts */
+            counts: {
+                [key: string]: unknown;
+            }[];
+            /** Comparisons */
+            comparisons: {
+                [key: string]: unknown;
+            }[];
+            /** Omnibus */
+            omnibus: {
+                [key: string]: unknown;
+            } | null;
+            /** Left Out */
+            left_out: {
+                [key: string]: unknown;
+            }[];
+            /** Selection */
+            selection: {
+                [key: string]: unknown;
+            };
+            p_value: components["schemas"]["PValueState"];
+            /** Notes */
+            notes: components["schemas"]["ComparisonNote"][];
+        };
+        /** LiveComparisonAnswer */
+        LiveComparisonAnswer: {
+            /** Comparisons */
+            comparisons: (components["schemas"]["LiveComparison"] | string)[];
+            /** Without Result */
+            without_result: string[];
+        };
+        /** LiveComparisonRequest */
+        LiveComparisonRequest: {
+            /** Images */
+            images: components["schemas"]["LiveImage"][];
+            /** Comparisons */
+            comparisons: components["schemas"]["RegionComparisonRequestV3"][];
+        };
+        /**
+         * LiveImage
+         * @description An image with the result to read, and its place in the experiment as the screen shows it.
+         */
+        LiveImage: {
+            /** Field Id */
+            field_id: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Condition */
+            condition?: string | null;
+            /** Experimental Unit */
+            experimental_unit?: string | null;
+            /** Pair */
+            pair?: string | null;
+        };
+        /**
+         * LivePoints
+         * @description Every value shown, column by column: the unit and the image by their place in ``units`` and ``images``.
+         */
+        LivePoints: {
+            /** Unit */
+            unit: number[];
+            /** Image */
+            image: number[];
+            /** Region */
+            region: (number | null)[];
+            /** Value */
+            value: number[];
+        };
+        /** LiveUnit */
+        LiveUnit: {
+            /** Condition */
+            condition: string;
+            /** Unit */
+            unit: string;
+            /** Pair */
+            pair: string | null;
+            /** Value */
+            value: number;
+            /** Observations */
+            observations: number;
+            /** Images */
+            images: number;
         };
         /** MaskEdit */
         MaskEdit: {
@@ -10274,6 +10384,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommonComparisonView"] | components["schemas"]["ExperimentComparisonView"] | components["schemas"]["AssociationView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_v1_workspaces__wid__live_comparison_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveComparisonRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveComparisonAnswer"];
                 };
             };
             /** @description Validation Error */

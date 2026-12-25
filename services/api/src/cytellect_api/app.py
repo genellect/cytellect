@@ -67,6 +67,7 @@ from .discussions import register_discussion_routes
 from .field_links import register_field_link_routes
 from .figure_render import register_figure_render_routes
 from .intake import register_intake_routes
+from .live_comparison import register_live_comparison_routes
 from .nucleus_tables import register_nucleus_table_routes
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution, register_planning_routes
@@ -1200,6 +1201,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_region_partition_routes(api, store, owner, revision, field_record)
     register_channel_gate_routes(api, store, owner, workspace, revision)
     register_common_statistics_routes(api, store, owner, revision, queue, job_record)
+    register_live_comparison_routes(api, store, owner, workspace)
     register_planning_routes(api, owner)
     register_proposal_routes(api, store, settings, owner, workspace, credentials=proposal_credentials)
     register_discussion_routes(api, store, settings, owner, job_record, credentials=proposal_credentials)
