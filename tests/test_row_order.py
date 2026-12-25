@@ -24,6 +24,7 @@ from cytellect_api.config import Settings
 from cytellect_api.db import (
     FIELD_SNAPSHOT,
     Store,
+    attempts,
     field_snapshot,
     fields,
     jobs,
@@ -31,6 +32,7 @@ from cytellect_api.db import (
     next_position,
     revisions,
     schema_head,
+    tables,
     uid,
     workspace_analysis_runs,
 )
@@ -38,14 +40,17 @@ from cytellect_api.proposals import _source_stamp
 from cytellect_api.region_enqueue import enqueue_region
 from fastapi.testclient import TestClient
 from older_database import older_database
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from test_api_optional_channels import metadata, tif_bytes
 from test_api_worker import HEADERS, authenticated
 from test_concurrent_actions import IMAGES, upload
+from test_csv import content
 from test_proposal_intent import answer
 from test_proposals import FakeResponse, configured
 
 ROOT = Path(__file__).resolve().parents[1]
+# The columns that only the Web service fills (cloud/files.py).
+WEB_SERVICE = (fields.c.storage, tables.c.storage, attempts.c.outputs, attempts.c.worker)
 SEED = ROOT / "apps/web/public/showcase/seed.zip"
 
 
@@ -137,6 +142,40 @@ def test_the_migrations_make_the_tables_that_the_code_defines(tmp_path):
     """The tables, their columns with types, and the indexes."""
     with Store(tmp_path).read() as conn:
         assert compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), meta) == []
+
+
+def test_what_the_web_service_writes_beside_a_row_is_in_no_answer_and_no_copy(tmp_path):
+    """Where the files are (`storage`, `outputs`) and which container worked (`worker`). A copy with one column more would make
+    another analysis of the same images, and a saved answer of the AI would be asked for and charged again."""
+    client, app, settings = authenticated(tmp_path)
+    client.headers.update(HEADERS)
+    store, wid = app.state.store, workspace(client)
+    images = [upload(client, wid, image).json()["id"] for image in IMAGES[:2]]
+    client.post(f"/v1/workspaces/{wid}/tables", files={"file": ("table.csv", content(), "text/csv")}).raise_for_status()
+    request = {"field_ids": images, "recipe": {"region_set_id": "cell", "label": "Cells", "source": "manual"},
+               "measurement": {"version": "1.1.0", "mode": "raw_intensity"}}
+
+    def analysed():
+        return store.one(revisions, id=enqueue_region(store, settings, wid, RegionAnalysisRequest.model_validate(request))["revision_id"])["config"]
+
+    first = analysed()
+    with store.transaction() as conn:
+        conn.execute(attempts.insert().values(id=uid(), workspace_id=wid, job_id=store.rows(jobs, workspace_id=wid)[0]["id"], created=1.0,
+                                              outputs=None, worker=None))
+        # Nothing of it on a PC, and no `null` of JSON in its place.
+        for column in WEB_SERVICE:
+            assert conn.execute(select(func.count()).where(column.is_(None))).scalar_one() == conn.execute(select(func.count(column.table.c.id))).scalar_one() > 0
+
+    def answers():
+        return [client.get(f"/v1/workspaces/{wid}/{route}").json() for route in ("region-fields", "fields", "tables", "jobs", "selection")]
+
+    before, stamp = answers(), _source_stamp(store, wid)
+    assert [set(row) for row in before[2]] == [{"id", "workspace_id", "metadata", "row_count", "created"}]
+    with store.transaction() as conn:
+        for column in WEB_SERVICE:
+            conn.execute(update(column.table).values({column: {"ch0.tif": {"key": "labs/…", "codec": "none", "sha256": "0" * 64, "bytes": 1, "stored_bytes": 1}}}))
+    assert answers() == before and _source_stamp(store, wid) == stamp
+    assert json.dumps(analysed()) == json.dumps(first)
 
 
 def test_images_that_an_older_version_registered_come_last(tmp_path):

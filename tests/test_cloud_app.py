@@ -22,12 +22,13 @@ from pathlib import Path
 import httpx
 import postgres_store
 import pytest
+from alembic.script import ScriptDirectory
 from cytellect_api import cli, config
 from cytellect_api.app import create_app
 from cytellect_api.cloud import app as cloud_app
 from cytellect_api.cloud.cli import OtherRetention, prepare_database
 from cytellect_api.config import Settings
-from cytellect_api.db import Store, digest, schema_head, sessions
+from cytellect_api.db import Store, digest, migrations, schema_head, sessions
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -353,9 +354,12 @@ def test_ready_answers_from_the_database_as_it_is_now(tmp_path):
 
 
 def test_the_numbers_of_the_migrations_can_be_compared_as_they_are_written():
-    names = [path.name for path in sorted((ROOT / "services/api/src/cytellect_api/migrations/versions").glob("0*.py"))]
-    assert [name.split("_")[0] for name in names] == [f"{number:04}" for number in range(1, len(names) + 1)]
-    assert names[-1].startswith(f"{schema_head()}_")
+    """Each has four digits and a higher one than that before it, in the names of the files and in the chain. A number can be free
+    for a while: that of a change that is not merged yet."""
+    names = [path.name.split("_")[0] for path in sorted((ROOT / "services/api/src/cytellect_api/migrations/versions").glob("*.py"))]
+    chain = [script.revision for script in ScriptDirectory.from_config(migrations()).walk_revisions()][::-1]
+    assert names == chain == sorted(set(chain)) and all(re.fullmatch("[0-9]{4}", number) for number in chain)
+    assert chain[0] == "0001" and chain[-1] == schema_head()
 
 
 @pytest.mark.parametrize("error", [
