@@ -48,7 +48,9 @@ def sample_code(dtype: np.dtype) -> str:
 
 def median(pixels: np.ndarray) -> float:
     """The median in 64-bit floats, whatever the type: 32 bits would round the middle between two values."""
-    return float(np.median(pixels.astype(np.float64) if pixels.dtype.kind == "f" else pixels))
+    lower, upper = (pixels.size - 1) // 2, pixels.size // 2
+    parted = np.partition(pixels, (lower, upper), axis=None)
+    return (float(parted[lower]) + float(parted[upper])) / 2
 
 
 def largest_value(dtype: np.dtype) -> int | float:
@@ -62,17 +64,17 @@ def numbers(pixels: np.ndarray) -> np.ndarray:
 
 
 def total(pixels: np.ndarray) -> float:
-    """The sum. Whole numbers are added as such, however large they are, and rounded once, at the end."""
-    if pixels.dtype.kind == "f" or pixels.dtype.itemsize <= 2:
-        return float(pixels.astype(np.float64).sum())
+    """The sum. Whole numbers are added as such, however large they are, and rounded once, at the end. Of more pixels than a
+    band has, no copy in 64 bits is made at once."""
+    pieces = (pixels[piece] for piece in band_rows(pixels.shape))
+    if pixels.dtype.kind == "f":
+        return math.fsum(float(piece.astype(np.float64).sum()) for piece in pieces)
     if pixels.dtype.itemsize <= 4:
         return float(int(pixels.sum(dtype=np.int64)))
-    return float((int((pixels >> 32).sum(dtype=np.int64)) << 32) + int((pixels & 0xFFFFFFFF).sum(dtype=np.uint64)))
+    return float(sum((int((piece >> 32).sum(dtype=np.int64)) << 32) + int((piece & 0xFFFFFFFF).sum(dtype=np.uint64)) for piece in pieces))
 
 
 def mean(pixels: np.ndarray) -> float:
-    if pixels.dtype.kind == "f" or pixels.dtype.itemsize <= 2:
-        return float(pixels.astype(np.float64).mean())
     return total(pixels) / pixels.size
 
 

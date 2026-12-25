@@ -6,8 +6,9 @@ import pandas as pd
 from skimage.filters import threshold_otsu
 
 from .contracts import Recipe, required_channel_roles
+from .field_bands import in_bands
 from .masks import region_boxes, validate_label_array, validate_labels
-from .pixel_values import is_plane, largest_value, mean, numbers, total
+from .pixel_values import is_plane, largest_value, mean, median, numbers, total
 from .signal_qc import native_signal_quality
 from .steps import step_done
 
@@ -21,12 +22,16 @@ def region_values(raw, mask, background, legacy=False):
     pixels = numbers(raw[mask]) if raw is not None else np.array([], dtype=float)
     if not len(pixels):
         return {k: None for k in ("mean", "median", "integrated", "mean_corrected", "median_corrected", "integrated_corrected")}
+    small = pixels.dtype in (np.uint8, np.uint16)
+    if not legacy and (not small or in_bands(pixels.shape)):
+        # Large values of both signs: what the subtraction of every pixel would round is not in the sum of the values. And a
+        # region that is larger than any field was needs no copies of its pixels in 64 bits.
+        middle, whole, average = median(pixels), total(pixels), mean(pixels)
+        rest = whole - len(pixels) * background
+        return {"mean": average, "median": middle, "integrated": whole,
+                "mean_corrected": rest / len(pixels) if small else average - background,
+                "median_corrected": middle - background, "integrated_corrected": rest}
     values = pixels.astype(np.float64)
-    if pixels.dtype not in (np.uint8, np.uint16) and not legacy:
-        # Large values of both signs: what the subtraction of every pixel would round is not in the sum of the values.
-        middle, whole, average = float(np.median(values)), total(pixels), mean(pixels)
-        return {"mean": average, "median": middle, "integrated": whole, "mean_corrected": average - background,
-                "median_corrected": middle - background, "integrated_corrected": whole - len(pixels) * background}
     corrected = values - background
     if legacy:
         corrected = np.maximum(corrected, 0)
