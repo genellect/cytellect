@@ -162,6 +162,24 @@ images and every measured value were the same, but for the areas of `bbbc039` in
 pixel size is read from the files since). Against the published baseline (1.1.0), 79 of 81 were; the other two are the fields
 that 1.2.0 had changed. Not recorded: `cisplatin`, `oxaliplatin`, `large`.
 
+**Images of other kinds, from the choice of their files to the replay.** The files were chosen, sent and read by the import, one
+field was detected with real Fiji under nuclear-size/1.3.0, measured with the automatic background, measured again from its
+outlines, exported and replayed. 2026-12-25.
+
+| Image | Values measured | Regions |
+|---|---|---|
+| S-BIAD1495, 24 files with two colours and 5 planes along Z; the first field, 384 × 512 px | sums, `uint32`; outlines from the largest values, `uint16` | 21 |
+| R01, one RGB picture, 520 × 696 px | three colours, `uint8` | 88 |
+| B06, five files, one for each colour, 520 × 696 px | five colours, `uint16` | 74 |
+| Z10, three colours and 28 planes after deconvolution, 172 × 157 px | sums, `float32` | 3 |
+| I15, super-resolution (SIM), three colours, 256 × 256 px | `float32` | 43 |
+| X2, a mosaic exported as RGB, 4,742 × 4,749 px, detected in 25 tiles | one colour, `uint8` | 17,253 |
+
+No field failed, every integrated value was the sum of the measured plane inside the outline, the second measurement gave the same
+means, and every replay matched. This shows that such images go all the way. It does not show that the outlines are right: Z10
+and I15 have no nuclear stain, and that of X2 is not recorded. The import read the names of the five files of B06 with
+a plan, as the screen sends it.
+
 Small nuclei in enlarged copies: [size of the nuclei to detect](public-nuclear-size-validation.md#130小さな核と1-回の検出に入らない視野)
 (Japanese). Not checked with the model itself: Cellpose in tiles. The runner's own normalization was checked to use the levels
 of the whole field in every tile, and the joining of tiles with a stand-in for the model.
