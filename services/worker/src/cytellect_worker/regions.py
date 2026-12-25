@@ -16,7 +16,7 @@ from cytellect_analysis.cellpose_engine import detect_cellpose
 from cytellect_analysis.compartment_engine import detect_compartments, nucleoplasm_from_adopted_nucleoli
 from cytellect_analysis.compartment_review import comparable_region_recipe
 from cytellect_analysis.compartment_summary import compartment_regions, compartment_summary
-from cytellect_analysis.engine import ONE_RUN_FIELD_SIDE, detect_nuclei, needs_tiles
+from cytellect_analysis.engine import ONE_RUN_FIELD_SIDE, detect_nuclei, needs_tiles, stop_kept_engine
 from cytellect_analysis.field_bands import in_bands, label_areas, let_go, save_plane
 from cytellect_analysis.images import sha256
 from cytellect_analysis.masks import (
@@ -133,6 +133,15 @@ def _drop_planes(folder: Path) -> None:
         if path.suffix in (".npy", ".tif") and not path.name.startswith("cellpose-") and path.is_file():
             with suppress(OSError):  # Windows keeps a file that is still open
                 path.unlink()
+
+
+def _has_large_field(config: dict) -> bool:
+    return any(in_bands(snapshot["image_info"]["shape"]) for snapshot in config["field_snapshot"].values())
+
+
+def _without_rows(report: dict) -> dict:
+    """A report that was checked, for its outlines only: which fields have a table, without what the tables hold."""
+    return {**report, "field_tables": dict.fromkeys(report["field_tables"])}
 
 
 def _initial_labels(folder: Path, image_info: RegionImageInfo, source: str) -> np.ndarray:
@@ -285,6 +294,8 @@ def run_region_analysis(store, settings, job, output):
     edit = RegionMaskEdit.model_validate(config["region_edit"]) if config.get("region_edit") else None
     if edit and (edit.field_id not in selected or edit.region_set_id != request.recipe.region_set_id):
         raise ValueError("region_edit_set_mismatch")
+    if _has_large_field(config):
+        stop_kept_engine()
     parent = None
     dependency_rebind = False
     previous_report, previous_provenance = {}, {}
@@ -302,6 +313,7 @@ def run_region_analysis(store, settings, job, output):
                               verified_dependency_rebind=dependency_rebind)
         previous_report = read_json(store.safe_path(parent["result_dir"], "measurements.json"))
         validate_region_report_policy(region_report_from_json(json.dumps(previous_report)), parent["config"])
+        previous_report = _without_rows(previous_report)
         previous_provenance = read_json(store.safe_path(parent["result_dir"], "provenance.json"))
     elif edit:
         raise ValueError("region_edit_requires_parent")
@@ -338,6 +350,7 @@ def run_region_analysis(store, settings, job, output):
                 previous_report = read_json(root / "measurements.json")
                 previous_provenance = read_json(root / "provenance.json")
                 validate_region_report_policy(region_report_from_json(json.dumps(previous_report)), parent["config"])
+                previous_report = _without_rows(previous_report)
                 original = parent["config"].get("field_snapshot", {}).get(fid)
                 supplied = config["field_snapshot"][fid]
                 # A cohort supplies the experimental metadata and the field's current pixel size and acquisition record.
@@ -621,6 +634,7 @@ def run_region_analysis(store, settings, job, output):
                            _compartment_summary_report(summary_inputs, labels, channels, table))
             field_tables[fid] = table.model_dump(mode="json")
             outcomes[fid] = table.status
+            del table  # the same rows once more
         except Exception as exc:
             error = str(exc) if str(exc) in REGION_FIELD_ERRORS else "region_field_analysis_failed"
             if detection_started:
@@ -674,6 +688,8 @@ def run_region_export(store, job, output):
     config = revision["config"]
     if config.get("analysis_kind") != "region-2d" or revision["state"] != "succeeded":
         raise ValueError("region_revision_kind_mismatch")
+    if _has_large_field(config):
+        stop_kept_engine()
     root = store.safe_path(revision["result_dir"])
     report = read_json(root / "measurements.json")
     raw = []

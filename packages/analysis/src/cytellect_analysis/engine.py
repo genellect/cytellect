@@ -620,6 +620,13 @@ def close_bridge_session() -> None:
     _verified_runtimes.clear()
 
 
+def stop_kept_engine() -> None:
+    """End the JVM that this process keeps for its next request, for work that needs its two gigabytes. The next
+    detection starts it again."""
+    if _session is not None:
+        _session.close()
+
+
 def warm_up(executable: str, scratch_root: Path) -> bool:
     """Start this process's bridge session ahead of a run: the JVM, its ImageJ context and the StarDist model (#317,
     requirement SP-10). Returns whether the engine answered.
@@ -805,8 +812,8 @@ def _detect_in_tiles(image: np.ndarray, shape: tuple[int, int], parameters: Nucl
             found, info, _ = _run_nuclear(plane, parameters, output, runtime, java, scratch_root, normalized=True)
             joined.add(part, found)
             let_go(image, copied)
-        if _session is not None and max(image.shape) > ONE_RUN_FIELD_SIDE:
-            _session.close()  # its two gigabytes are needed for what follows
+        if max(image.shape) > ONE_RUN_FIELD_SIDE:
+            stop_kept_engine()
     joined.finish()
     numbers = np.zeros(joined.last + 1, np.uint32)
     numbers[sorted(joined.areas)] = np.arange(1, len(joined.areas) + 1)

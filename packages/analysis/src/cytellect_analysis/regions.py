@@ -204,7 +204,21 @@ class ChannelProvenance(RegionModel):
     missing_pixels: MissingPixels = None
 
 
-class RegionMeasurementRow(RegionModel):
+_FIELD_NAMES: dict[frozenset[str], set[str]] = {}
+
+
+class RegionRow(RegionModel):
+    """A row of a table. Pydantic notes for every instance which fields it was given, 2 kB each; a large field has several
+    hundred thousand rows that were given the same ones: they share one set of names."""
+
+    @model_validator(mode="after")
+    def shared_names(self):
+        names = self.__pydantic_fields_set__
+        object.__setattr__(self, "__pydantic_fields_set__", _FIELD_NAMES.setdefault(frozenset(names), names))
+        return self
+
+
+class RegionMeasurementRow(RegionRow):
     field_id: Id
     analysis_revision_id: Id
     region_set_id: Id
