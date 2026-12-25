@@ -84,8 +84,8 @@ class ReadingChange(BaseModel):
 
 ImportState = Literal["receiving", "queued", "reading", "done", "failed", "cancelled"]
 Aside = Literal["regions", "overview", "reduced", "tiles", "overlay", "snapshot", "projection", "computed", "repeats", "reference", "copy"]
-Nothing = Literal["not_an_image", "format_not_read_yet", "companions_missing", "part_of_another", "empty", "cut_off", "damaged", "memory",
-                  "time", "password", "reader_missing", "not_received", "disk_full"]
+Nothing = Literal["not_an_image", "format_not_read_yet", "companions_missing", "part_of_another", "empty", "cut_off", "damaged", "failed", "memory",
+                  "time", "password", "archive", "reader_missing", "not_received", "disk_full"]
 
 
 class ImportProgress(BaseModel):

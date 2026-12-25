@@ -7790,6 +7790,30 @@
             ],
             "title": "Dye"
           },
+          "excitation_nm": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excitation Nm"
+          },
+          "emission_nm": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emission Nm"
+          },
           "transmitted": {
             "type": "boolean",
             "title": "Transmitted",
@@ -10614,6 +10638,11 @@
           "lines_over_time": {
             "type": "boolean",
             "title": "Lines Over Time",
+            "default": false
+          },
+          "cut_off": {
+            "type": "boolean",
+            "title": "Cut Off",
             "default": false
           },
           "not_read": {
@@ -22697,9 +22726,11 @@
               "empty",
               "cut_off",
               "damaged",
+              "failed",
               "memory",
               "time",
               "password",
+              "archive",
               "reader_missing",
               "not_received",
               "disk_full"

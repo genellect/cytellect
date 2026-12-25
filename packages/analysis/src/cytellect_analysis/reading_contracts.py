@@ -62,6 +62,8 @@ class ColourRead(RegionModel):
     number: Number  # in the file
     name: Text | None = Field(default=None, exclude_if=_absent)
     dye: Text | None = Field(default=None, exclude_if=_absent)
+    excitation_nm: Annotated[FiniteFloat, Field(gt=0)] | None = Field(default=None, exclude_if=_absent)
+    emission_nm: Annotated[FiniteFloat, Field(gt=0)] | None = Field(default=None, exclude_if=_absent)
     # Light through the sample (bright field, DIC): a picture to look at, not a stain to measure.
     transmitted: bool = Field(default=False, exclude_if=_empty)
     # How it was recognised as the colour of this id in the fields that were there before. ``new``: the first of its kind.
@@ -99,10 +101,12 @@ class FieldReading(RegionModel):
     # A picture of red, green and blue: three colours, or one: because the three are equal, because every pixel has the same
     # hue, or because the researcher wants the largest of the three as one.
     exported: Literal["three", "equal", "one_hue", "largest"] | None = None
-    # A colour picture on a bright ground (DAB, H&E): more stain gives smaller values, so only number and area mean something.
+    # A colour picture on a bright ground (DAB, H&E, a photograph): its values do not say how much stain there is, so only
+    # number and area mean something.
     bright_ground: bool = Field(default=False, exclude_if=_empty)
     # The rows are not places but moments: one line, scanned again and again.
     lines_over_time: bool = Field(default=False, exclude_if=_empty)
+    cut_off: bool = Field(default=False, exclude_if=_empty)  # the file ends before all of its planes do
     not_read: list[PlanesNotRead] = Field(default_factory=list, exclude_if=_empty)
     # Files of the same set, by the names that this one gives them, that were not chosen.
     absent: list[Text] = Field(default_factory=list, exclude_if=_empty)
