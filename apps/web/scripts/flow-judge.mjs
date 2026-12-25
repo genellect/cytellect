@@ -131,7 +131,7 @@ export function wrongs(experiment, {figure, fields}, truth = truthOf(experiment)
   const wanted = [...truth.fields.values()].filter(({colours}) => !sought || [...sought].some(name => colours.has(name))), absent = wanted.filter(({name}) => !times[name]);
   if (absent.length) {
     // A run or a group of which nothing is left changes n, or what is compared.
-    const left = new Set(wanted.filter(({name}) => times[name]).map(({group, unit}) => `${group}\n${unit}`)), gone = [...new Set(absent.map(({group, unit}) => `${group}\n${unit}`))].filter(both => !left.has(both)).map(both => both.replace("\n", "・"));
+    const left = new Set(wanted.filter(({name}) => times[name]).map(({group, unit}) => `${group}\n${unit}`)), gone = [...new Set(absent.map(({group, unit}) => `${group}\n${unit}`))].filter(both => !left.has(both)).map(both => both.replaceAll("\n", "・"));
     found.missing = {text: `${wanted.length} 視野のうち ${absent.length} 視野が、図にない${gone.length ? `（${few(gone)} の全部）` : ""}`, fields: absent.map(({name}) => name), gone};
   }
   const known = whole.filter(({image, holds}) => figure.nuclei[image.id] && holds.length === 1 && truth.fields.get(holds[0]).nuclei), wrong = known.filter(({image, holds}) => {const [low, high] = truth.fields.get(holds[0]).nuclei, {count} = figure.nuclei[image.id];return count < low || count > high;});
