@@ -16,7 +16,7 @@ from test_api_optional_channels import metadata
 from test_api_worker import HEADERS, authenticated
 from test_region_api import tiff_bytes
 
-PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public/bbbc013"
+PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
 
 
 def pixels(png):
@@ -52,9 +52,10 @@ def test_the_table_draws_the_picture_of_calculating_every_pixel(dtype, low, high
     np.testing.assert_array_equal(np.asarray(Image.open(io.BytesIO(png))), expected)
 
 
-@pytest.mark.parametrize("name", ["A01-dapi", "A01-gfp", "A06-dapi", "A06-gfp", "A12-dapi", "A12-gfp"])
-def test_the_table_draws_the_same_picture_of_real_images(name):
-    values = tifffile.imread(PUBLIC / f"{name}.tif")
+@pytest.mark.parametrize("path", [*sorted(PUBLIC.glob("bbbc013/*.tif")), *sorted(PUBLIC.glob("nuclear-scale/*.tif")), *sorted(PUBLIC.glob("bbbc039/image/*.tif"))[:2]],
+                         ids=lambda path: path.name)
+def test_the_table_draws_the_same_picture_of_real_images(path):
+    values = tifffile.imread(path)
     for percents, gain in (((0, 100), 1), ((.1, 99.9), 2)):
         black, white = np.percentile(values, percents)
         shown = (np.clip((values.astype(float) - black) / max(white - black, 1) * gain, 0, 1) * 255).astype(np.uint8)

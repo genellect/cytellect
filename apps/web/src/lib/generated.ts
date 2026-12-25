@@ -9307,7 +9307,7 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
-                    /** @description Exact PNG display transform, including unscaled original RGB display codes. The pixels of a smaller picture are means of the pixels that it gives (docs/display.md). */
+                    /** @description Exact PNG display transform, including unscaled original RGB display codes. The pixels of a smaller picture are means of the pixels that this transform gives (docs/display.md). */
                     "X-Cytellect-Preview-Display"?: {
                         "application/json": components["schemas"]["RegionPreviewDisplayMetadata"];
                     };

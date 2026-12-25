@@ -811,7 +811,7 @@ arrivalRuns({save, run, show}): {add(field: string): void; stop(): void; done():
 **手順** (1) 描き方を替え、いまの PNG と比べる試験（済み）。(2) `reduced_picture` と `size`（済み）。(3) 登録の時の作成。(4) 一覧の窓口。(5) 画面。
 
 **試験**
-- `tests/test_preview_display.py::test_the_table_draws_the_same_png`：登録済みの公開画像と、8 ビット、同じ値だけの画像、`gain` の両端。
+- `tests/test_preview_display.py` の `test_the_table_draws_the_picture_of_calculating_every_pixel` と `test_the_table_draws_the_same_picture_of_real_images`（済み）：7 通りの画素の型と、登録済みの公開画像（8 ビットと 16 ビット）。
 - `tests/test_previews.py`：縮小した画像の大きさと、端の区画の平均。別の研究室には 404、期限の後は 403（`fake_s3`）。縮小画像のない古い視野でも開ける。`url` が 404 の時に、`size=reduced` で開き直す。圧縮が終わった後の `tick` が仕事を作らない。夜間の処理が `backed_up` を書く。W13-3 の試験「1 バイトも書かない」は、「縮小画像のほかは書かない」に替える。
 - PF-06：`apps/web/cloud-tests/` に、回線を 50 Mbps にした Chromium で、縮小画像と原寸の時間を 10 回ずつ測る試験を足す。検証環境で動かす。
 - 命令：`uv run pytest tests/test_preview_display.py tests/test_previews.py`
