@@ -48,10 +48,13 @@ def configured(environment, folder):
 
 @pytest.fixture
 def serve(monkeypatch, capsys):
-    """Runs `cytellect serve` with these environment variables: its exit code, what it wrote, and how it started the server."""
+    """Runs `cytellect serve` with these environment variables of ours and no others: its exit code, what it wrote, and how it
+    started the server."""
     def run(values):
         started = []
         with monkeypatch.context() as patch:
+            for name in [name for name in os.environ if name.startswith("CYTELLECT_")]:
+                patch.delenv(name)
             for name, value in values.items():
                 patch.setenv(name, value)
             patch.setattr("uvicorn.run", lambda application, **options: started.append((application, options)))
