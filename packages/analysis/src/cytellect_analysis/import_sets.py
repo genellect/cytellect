@@ -78,6 +78,7 @@ class Together:
     lost: list[PlannedFile] = field(default_factory=list)  # files of the plan that hold nothing to read
     said: PlannedFile | None = None  # what the plan says of one file that is read for itself
     apart: list[str] = field(default_factory=list)  # the names of files that it was to be one field with, and does not fit
+    how: str | None = None  # what the pixels said where the names of the files can be read in two ways (FieldReading.how)
 
     @cached_property
     def key(self) -> str:

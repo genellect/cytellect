@@ -93,6 +93,8 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
         lines.append("色の名前の記録がない画像：名前の記録がないほかの 1 色の画像と、同じ色として扱う")
     elif any(one.get("matched") == "number" for one in colours):
         lines.append("染色の名前の記録がないため、ほかの画像と、色の番号でそろえた")
+    if reading.get("how"):
+        lines.append(f"名前だけでは決まらないため、画素を比べて、{'同じ場所の別の色' if reading['how'] == 'one_place' else '別の場所の画像'}と判断した")
     if reading.get("cut_off"):
         lines.append("途中で切れているファイル：読めた面だけを使った")
     for lost in reading.get("not_read") or []:
@@ -123,7 +125,7 @@ def methods_lines(readings: Sequence[Mapping[str, Any] | None]) -> list[str]:
             planes = heights and ("all" if heights["mode"] == "projection" and (heights["first"], heights["last"]) == (0, heights["count"] - 1)
                                   else (heights["mode"], *(() if heights["mode"] == "middle" else (heights["first"], heights["last"]))))
             ways.setdefault((reading["format"], reading["reader"], reading.get("reader_version"), planes, times and times["used"], reading.get("exported"),
-                             reading.get("lines_over_time"), _by_position(reading), _without_a_name(reading)), []).append(reading)
+                             reading.get("lines_over_time"), _by_position(reading), _without_a_name(reading), reading.get("how") == "one_place"), []).append(reading)
     return [f"{len(alike)} of {len(readings)} images: {methods_sentence(*alike)}" for alike in ways.values()]
 
 
@@ -159,6 +161,8 @@ def methods_sentence(first: Mapping[str, Any], *others: Mapping[str, Any]) -> st
         said.append("its channels are matched to those of the other images by their order, because the file names none")
     if _without_a_name(first):
         said.append("the file does not name its one channel, which is taken as the same in all images of one channel without a name")
+    if first.get("how") == "one_place":
+        said.append("its files are taken as channels of one place because their patterns agree where they lie on each other (same-place/1.0.0)")
     lacking = [one for one in alike if one.get("not_read") or one.get("cut_off")]
     if lacking and others:
         said.append(f"in {len(lacking)} of them planes that could not be read were left out")

@@ -53,6 +53,7 @@ class Seen:
     other_size: list[str] = field(default_factory=list)
     absent: list[str] = field(default_factory=list)  # names of files that were not chosen, and may hold a part of it
     told: list[str] = field(default_factory=list)  # those of them that are missed also when no plane of it is
+    how: str | None = None  # Together.how
 
     def kept(self) -> dict[str, Any]:
         """As it is saved."""

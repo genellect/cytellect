@@ -119,6 +119,9 @@ class FieldReading(RegionModel):
     # Files that the plan put into one field with this one and that have another size in pixels, or another number of planes: fields
     # of their own.
     other_size: list[Text] = Field(default_factory=list, exclude_if=_empty)
+    # The names of the files could be read in two ways, and their pixels decided (same_place.py): they are the colours of this one
+    # place, or pictures of several places, of which this is one.
+    how: Literal["one_place", "several_places"] | None = Field(default=None, exclude_if=_absent)
 
 
 class HeightsChoice(RegionModel):
@@ -161,6 +164,9 @@ class PlannedField(RegionModel):
     files: Annotated[list[PlannedFile], Field(min_length=1)]
     # Pictures that lay the colours of this field over each other. They are set aside.
     overlays: list[ChosenPath] = Field(default_factory=list)
+    # False where the names can be read in two ways, as the colours of one place or as several places (WT_c1 and WT_c2, GFP_1 and
+    # RFP_1, a word nobody knows beside a dye). The pixels decide.
+    sure: bool = Field(default_factory=lambda: True)  # a plan may leave it out: with a plain default the browser would have to write it
 
 
 class ImportPlan(RegionModel):
