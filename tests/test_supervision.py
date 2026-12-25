@@ -219,7 +219,7 @@ def test_generic_child_failure_is_reported_as_analysis_failed_not_supervision_fa
 def test_a_job_with_more_pixels_has_more_time(tmp_path):
     store, settings, job = queued(tmp_path)
     assert time_limit(store, settings, job) == settings.job_timeout_seconds == 3600
-    for fields, shape, times in ((24, [2048, 2048], 1.0066), (1, [10_000, 10_000], 1), (1, [23_168, 21_024], 4.87), (3, None, 1)):
+    for fields, shape, times in ((11, [2048, 2048], 1), (24, [2048, 2048], 2.0133), (1, [10_000, 10_000], 2), (3, None, 1)):
         info = {} if shape is None else {"shape": shape}
         config = {"field_snapshot": {f"f{number}": {"image_info": info} for number in range(fields)}}
         with store.transaction() as conn:

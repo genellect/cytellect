@@ -281,8 +281,9 @@ class AnalysisSession:
         return _stop_attempt_processes(process, self.observed)
 
 
-# The pixels that ``job_timeout_seconds`` is meant for: one field of 10,000 x 10,000 px, or 24 of 2,048 x 2,048.
-PIXELS_IN_TIME_LIMIT = 100_000_000
+# The pixels that ``job_timeout_seconds`` is meant for: twelve fields of 2,048 x 2,048 px, or half of one of 10,000 x 10,000.
+# Dense small nuclei in an enlarged copy take most of it on a small computer.
+PIXELS_IN_TIME_LIMIT = 50_000_000
 
 
 def time_limit(store, settings, job) -> float:
