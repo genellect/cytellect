@@ -25,9 +25,18 @@ WRITABLE = ("SELECT current_setting('default_transaction_read_only') = 'off' AND
             "AND has_table_privilege('workspaces', 'INSERT')")
 # The lock was not free in time, too many connections, and a database that is stopping or starting.
 BUSY = frozenset({"55P03", "53300", "57P01", "57P02", "57P03"})
-# How many seconds the code of this context waits for a new connection and for the answer to each statement. None: as connect()
-# says, and without end. The limits above are the server's own, and end nothing where it is silent.
-PATIENCE: ContextVar[float | None] = ContextVar("cytellect_database_patience", default=None)
+_PATIENCE: ContextVar[float | None] = ContextVar("cytellect_database_patience", default=None)
+
+
+@contextlib.contextmanager
+def patience(seconds: float) -> Iterator[None]:
+    """Within it, nobody waits longer than this for a new connection or for the answer to a statement. Elsewhere connect() limits the
+    first, and nothing the second: the limits above are the server's own, and end nothing where it is silent."""
+    token = _PATIENCE.set(seconds)
+    try:
+        yield
+    finally:
+        _PATIENCE.reset(token)
 
 
 def connect(url: str) -> Engine:
@@ -38,11 +47,11 @@ def connect(url: str) -> Engine:
 
     class Connection(psycopg.Connection):
         def wait(self, gen: Any, *arguments: Any, **options: Any) -> Any:
-            patience = PATIENCE.get()
-            if patience is None:
+            seconds = _PATIENCE.get()
+            if seconds is None:
                 return super().wait(gen, *arguments, **options)
             try:
-                return super().wait(gen, timeout=patience)
+                return super().wait(gen, timeout=seconds)
             except psycopg.OperationalError as error:
                 # A late answer would be taken for that of the next statement. The pool replaces a connection that is closed.
                 if error.sqlstate is None:
@@ -50,8 +59,8 @@ def connect(url: str) -> Engine:
                 raise
 
     def opened(_dialect: Any, _record: Any, arguments: list[Any], options: dict[str, Any]) -> Connection:
-        patience = PATIENCE.get()
-        return Connection.connect(*arguments, **options if patience is None else {**options, "connect_timeout": patience})
+        seconds = _PATIENCE.get()
+        return Connection.connect(*arguments, **options if seconds is None else {**options, "connect_timeout": seconds})
 
     engine = create_engine(
         url, pool_size=5, max_overflow=5, pool_timeout=10, pool_pre_ping=True, pool_recycle=300, hide_parameters=True,

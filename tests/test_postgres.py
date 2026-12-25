@@ -1,7 +1,6 @@
 """What the Store does on PostgreSQL alone (docs/drafts/cloud-migration/contracts.md §3.1). Every other test runs there as well
 (postgres_store.py)."""
 
-import contextvars
 import json
 import math
 import os
@@ -188,11 +187,9 @@ def test_nothing_changes_in_the_database_of_another_environment(tmp_path, record
     assert store.one(workspaces, id=deleted)["title"] == ""
 
 
-def test_the_database_is_waited_for_as_long_as_the_context_says(tmp_path):
+def test_the_database_is_waited_for_with_the_patience_of_the_context(tmp_path):
     store = Store(tmp_path)
-
-    def impatient():
-        postgres.PATIENCE.set(1)
+    with postgres.patience(1):
         with pytest.raises(OperationalError), store.read() as conn:
             conn.exec_driver_sql("SELECT 1 FROM pg_sleep(4)")
         # The late answer is not taken for that of the next statement, which has a connection of its own.
@@ -203,8 +200,6 @@ def test_the_database_is_waited_for_as_long_as_the_context_says(tmp_path):
             with pytest.raises(OperationalError):
                 postgres.connect(f"postgresql+psycopg://cytellect@127.0.0.1:{silent.getsockname()[1]}/none").connect()
             assert time.monotonic() - began < 7  # The driver waits for at least 2 seconds, and here otherwise for 10.
-
-    contextvars.copy_context().run(impatient)
     with store.read() as conn:
         assert conn.exec_driver_sql("SELECT 1 FROM pg_sleep(1.2)").scalar_one() == 1
 
