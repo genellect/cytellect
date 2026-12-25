@@ -87,9 +87,9 @@ class Picture:
     acquired: str | None = None  # date and time as the file writes them, without a time zone conversion
     colours: bool = False  # the channels are the red, green and blue of one colour picture: a colour camera, or an export
     beside: str | None = None  # what a file holds beside its images: "label", "macro", "thumbnail", "reference"
-    # The file does not say what differs between its planes. Up to four are given as colours, more along Z: nobody knows
-    # that they are heights, so they are never to be put together.
-    unnamed: bool = False
+    # The axis (C, Z or T) under which planes are given whose difference the file does not say. Up to four are given as
+    # colours, more along Z: nobody knows that they are heights, so they are never to be put together.
+    unnamed: str = ""
     place_um: tuple[float, float] | None = None  # of the stage, along X and Y
     series: int = 0  # of the image of the file that it comes from. Pictures of one image differ in their turn alone:
     turn: Mapping[str, int] = field(default_factory=dict)  # its place along the axes that only repeat the image (FURTHER)
@@ -486,43 +486,60 @@ class _Lif(ImageFile):
 
 
 class _Oib(ImageFile):
-    format = "OIB"
+    """The files of FV1000: one file (OIB), or a text file and a folder of the same name (OIF)."""
 
     def __init__(self, path: Path):
         from oiffile import OifFile
-        self._file = OifFile(path)
-        main, series = self._file.mainfile, self._file.series[0]
-        files = dict(zip(series.indices, series, strict=True))
-        first = self._read(next(iter(files.values())))
-        sizes = {**dict(zip(series.axes, series.shape, strict=True)), "Y": first.shape[0], "X": first.shape[1]}
+        self._file, self._last, self.pictures = OifFile(path), ("", np.empty(0)), []
+        folder = _folder_of(path)
+        self.format, self.files = ("OIF", tuple(sorted(str(one) for one in folder.rglob("*") if one.is_file()))) if folder else ("OIB", ())
+        for number, series in enumerate(self._file.series):
+            files = dict(zip(series.indices, series, strict=True))
+            # The picture on which a line or a point was chosen lies beside the scan of it: "s_C001-R001.tif".
+            beside = "reference" if len(self._file.series) > 1 and all(re.search(r"-R\d+\.tif$", name, re.I) for name in files.values()) else None
+            self.pictures += self._series(path, series, files, number, beside)
+
+    def _series(self, path: Path, series: Any, files: Mapping[Any, str], number: int, beside: str | None) -> list[Picture]:
+        main, first = self._file.mainfile, self._read(next(iter(files.values())))
+        # What the rows are: of a line that is scanned again and again they are moments, and of an upright section heights.
+        order = str(main.get("Axis Parameter Common", {}).get("AxisOrder") or "XY")
+        rows = order[1] if beside is None and order[1:2] in ("T", "Z") and order[1] not in series.axes else "Y"
+        sizes = {**dict(zip(series.axes, series.shape, strict=True)), "Y": 1, rows: first.shape[0], "X": first.shape[1]}
         reference, common = main.get("Reference Image Parameter", {}), main.get("Acquisition Parameters Common", {})
         micro = {"um", "µm", "\u03bcm"}
         step = {axis: main.get(f"Axis {index} Parameters Common", {}) for index, axis in ((3, "Z"), (4, "T"))}
-        self.pictures = _arranged(Picture(
+
+        def read(at: dict[str, int]) -> np.ndarray:
+            page = self._read(files[tuple(at.get(axis, 0) for axis in series.axes)])
+            return page if rows == "Y" else page[at.get(rows, 0)][None]
+
+        return _arranged(Picture(
             name=_text(str(main.get("File Info", {}).get("DataName", "")).removesuffix(".oif").removesuffix(".oib")) or path.stem, sizes={},
             dtype=np.dtype(first.dtype).newbyteorder("="),
             channels=tuple(self._channel(main[key]) for key in sorted((key for key in main if re.fullmatch(r"Channel \d+ Parameters", key)),
                                                                      key=lambda key: int(key.split()[1]))),
-            bits=int(_positive(reference.get("ValidBitCounts")) or 0) or None,
+            bits=int(_positive(reference.get("ValidBitCounts")) or 0) or None, series=number, beside=beside,
             pixel_size_um=_pair(_positive(reference.get("WidthConvertValue")) if reference.get("WidthUnit") in micro else None,
                                 _positive(reference.get("HeightConvertValue")) if reference.get("HeightUnit") in micro else None),
             z_step_um=_positive(step["Z"].get("Interval"), 1e-3) if step["Z"].get("AxisCode") == "Z" else None,
             time_step_s=_positive(step["T"].get("Interval"), 1e-3) if step["T"].get("AxisCode") == "T" else None,
             magnification=_positive(common.get("Magnification")), numerical_aperture=_positive(common.get("ObjectiveLens NAValue")),
-            acquired=_moment(common.get("ImageCaputreDate"))), sizes,
-            lambda at: self._read(files[tuple(at.get(axis, 0) for axis in series.axes)]))
+            acquired=_moment(common.get("ImageCaputreDate"))), sizes, read)
 
     @staticmethod
     def _channel(more: Mapping[str, Any]) -> Channel:
         name = _text(more.get("CH Name"))
-        return Channel(name=name, dye=_text(more.get("DyeName")), excitation_nm=_positive(more.get("ExcitationWavelength")),
+        dye = _text(more.get("DyeName"))
+        return Channel(name=name, dye=None if dye == "None" else dye, excitation_nm=_positive(more.get("ExcitationWavelength")),
                        emission_nm=_positive(more.get("EmissionWavelength")), transmitted=bool(name and name.upper().startswith("TD")),
                        gain=_number(more.get("AnalogPMTVoltage")))
 
     def _read(self, name: str) -> np.ndarray:
         import tifffile
-        with self._file.open_file(name) as stream, tifffile.TiffFile(stream) as tif:
-            return tif.pages[0].asarray()
+        if self._last[0] != name:
+            with self._file.open_file(name) as stream, tifffile.TiffFile(stream) as tif:
+                self._last = name, tif.pages[0].asarray()
+        return self._last[1]
 
     def close(self) -> None:
         self._file.close()
@@ -748,7 +765,7 @@ class _Tiff(ImageFile):
             if axis:
                 sizes, inner_read = {axis: sizes.pop("Q"), **sizes}, read
                 read = lambda at: inner_read({**at, "Q": at.get(axis, 0)})  # noqa: E731
-                picture = replace(picture, unnamed=True, channels=picture.channels if axis != "C" else ())
+                picture = replace(picture, unnamed=axis, channels=picture.channels if axis != "C" else ())
         elif sizes.get("S", 1) == 1 and page.photometric == 3 and page.colormap is not None and not _is_scale(np.asarray(page.colormap).T):
             table, flat = np.asarray(page.colormap).T, read
             table = (table // 257 if table.max() > 255 else table).astype(np.uint8)
@@ -757,7 +774,7 @@ class _Tiff(ImageFile):
         elif kind == "imagej" and sizes.get("Z", 1) > 1:
             # ImageJ calls the planes of any stack slices, also the times of a film. A stack of heights has a distance.
             known = self._file.imagej_metadata or {}
-            picture = replace(picture, unnamed="spacing" not in known and not known.get("hyperstack"))
+            picture = replace(picture, unnamed="" if "spacing" in known or known.get("hyperstack") else "Z")
         return _arranged(picture, sizes, read, alpha=bool(page.extrasamples))
 
     def _places(self) -> bool:
@@ -1072,7 +1089,7 @@ def _folder_of(path: Path) -> Path | None:
 def _readers(path: Path) -> list[Callable[[Path], ImageFile]]:
     """The readers to try, by what the file begins with. The general one is always among them."""
     if _folder_of(path) is not None:
-        return [_General]
+        return [_Oib, _General] if path.suffix.lower() == ".oif" else [_General]
     with path.open("rb") as stream:
         head = stream.read(32)
     if head.startswith(b"ZISRAWFILE"):
@@ -1124,8 +1141,9 @@ def _better_named(path: Path, file: ImageFile) -> ImageFile:
 
 
 @contextmanager
-def open_images(path: Path) -> Iterator[ImageFile]:
-    """The open file, by the first reader that takes a picture out of it. ``NoPicture`` when none does."""
+def open_images(path: Path, within: Path | None = None) -> Iterator[ImageFile]:
+    """The open file, by the first reader that takes a picture out of it. ``NoPicture`` when none does. A file may name others
+    by any path: one that uses a file outside of the folder ``within`` gives nothing."""
     path, tried = Path(path).absolute(), dict[str, str]()  # the general reader works in a folder of its own
     folder = _folder_of(path)
     if folder is not None and not folder.is_dir():
@@ -1148,6 +1166,10 @@ def open_images(path: Path) -> Iterator[ImageFile]:
                 why = "reader_missing"
             elif why == "unknown" and not re.search("UnknownFormat|UnidentifiedImage", tried[name]):
                 why = "damaged"
+            continue
+        if within is not None and not all(Path(name).resolve().is_relative_to(within.resolve()) for name in file.files):
+            file.close()
+            tried[name] = "names files outside of the import"
             continue
         if _holds_a_plane(file):
             file = _better_named(path, file)

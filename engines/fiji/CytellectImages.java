@@ -42,8 +42,9 @@ public class CytellectImages {
         if (reader != null) reader.close();
         ClassList<IFormatReader> known = new ClassList<>(IFormatReader.class);
         known.append(ImageReader.getDefaultReaderClasses());
-        // One makes pictures up from the name of a file, the other reads whatever files a text names.
+        // One makes pictures up from the name of a file, one from a table of numbers, and one reads whatever files a text names.
         known.removeClass(loci.formats.in.FakeReader.class);
+        known.removeClass(loci.formats.in.TextReader.class);
         known.removeClass(loci.formats.in.FilePatternReader.class);
         // The Store package may not extract the native library that this reader brings along (CytellectEngine.java).
         if (Boolean.getBoolean("cytellect.packaged")) known.removeClass(loci.formats.in.NDPIReader.class);

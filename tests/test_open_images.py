@@ -98,7 +98,7 @@ def test_a_hyperstack_of_imagej_keeps_its_axes_and_names(tmp_path):
         picture = file.pictures[0]
         assert sizes(picture) == (2, 4, 3, 20, 30) and np.array_equal(every_plane(file, picture), stack.transpose(2, 1, 0, 3, 4))
         assert [channel.name for channel in picture.channels] == ["DAPI", "Ki67"] and picture.pixel_size_um == (.2, .2)
-        assert (picture.z_step_um, picture.time_step_s, picture.unnamed) == (.5, 2, False)
+        assert (picture.z_step_um, picture.time_step_s, picture.unnamed) == (.5, 2, "")
 
 
 @pytest.mark.parametrize("kind", ["u1", "u2", "u4", "i1", "i2", "i4", "f2", "f4", "f8", "?"])
@@ -143,7 +143,7 @@ def test_slices_of_imagej_are_heights_only_with_a_distance(tmp_path):
     for name, more, unnamed in (("film", {}, True), ("stack", {"spacing": .3, "unit": "um"}, False)):
         tifffile.imwrite(tmp_path / f"{name}.tif", numbers(6, 16, 16), imagej=True, metadata={"axes": "ZYX", "hyperstack": False, **more})
         with open_images(tmp_path / f"{name}.tif") as file:
-            assert file.pictures[0].sizes["Z"] == 6 and file.pictures[0].unnamed is unnamed, name
+            assert file.pictures[0].sizes["Z"] == 6 and bool(file.pictures[0].unnamed) is unnamed, name
 
 
 def test_a_colour_table_that_only_shows_the_values(tmp_path):
