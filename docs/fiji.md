@@ -64,6 +64,46 @@ Equality with one-shot runs is a real-Fiji test on registered public images
 (`test_real_bridge_session_matches_one_shot_runs_on_public_images`). Installation
 checks (`install_check`) keep one-shot runs.
 
+**Prepared engine (`CYTELLECT_FAST_PATHS=engine-start`).** No distributed edition sets
+this switch yet. Without it, every start of the JVM reads the 141 MB JAR of TensorFlow to
+check its hash, unpacks 189 MB of libraries from it into the scratch, and opens the 658
+JARs of the distribution. With it, a start uses a directory that holds the compiled bridge
+(`classes/`), TensorFlow's library (`natives/`; 189 MB on Linux, 79 MB on Windows) and
+their SHA-256 (`prepared.json`). The labels and records are the same on both ways
+(`test_a_prepared_engine_gives_the_same_labels_and_records`).
+
+| Place, the first that exists | Made | When a file is not as recorded |
+|---|---|---|
+| `<Fiji>/cytellect-prepared/engine-<id>/` | by `scripts/prepare_engine.py` while an image is built (`infra/Dockerfile.python`) | the engine stops: `fiji_artifact_hash_mismatch` |
+| `engine-cache/engine-<id>/` in the private data directory | by a worker at its first start, under another name until it is complete | the worker ends its own JVM and makes the engine again, once |
+
+`<id>` is made as that of the compiled bridge above. All files are checked before every
+start of a JVM. The pinned hash of TensorFlow's JAR is checked whenever the JAR is read or
+on the class path; the other pinned files are checked as before. A worker adds nothing to
+the Fiji directory, whose files the Windows setup compares. Each start renews the time of
+the engine's directory in the cache, and an engine of another version leaves the cache
+after a day without a start. The Store package, which ships these parts in its own way,
+starts as before, and so does the installation check, which has no cache.
+
+A prepared engine in the cache never stops a detection. A rename that is refused because a
+program holds a file open (on Windows a virus scanner, or the JVM of another worker) is
+tried for ten seconds. When the engine cannot be made, put in place or replaced, the JVM
+starts the way it does without the switch, from a bridge compiled into the output of that
+detection, and the engine records of its results have `"prepared_engine": "not-used"`.
+The next JVM tries again.
+
+With a prepared engine, the class path is the 120 JARs (131 MB) in
+[classpath.lock.json](../engines/fiji/classpath.lock.json): those that Java loaded classes
+from while it ran the four kinds of detection (nuclei, positive regions, nucleoli defined
+by NCL, the legacy recipe). Without a prepared engine, or when one of these JARs is
+missing, the whole distribution is used and the engine record of the result has
+`"class_path": "whole-distribution"`. After a change of the runtime lock, make the list
+again:
+
+```bash
+uv run python scripts/prepare_engine.py --list-jars
+```
+
 **Compatibility pin:** StarDist 0.3.0 / CSBDeep 0.6.0 use TensorFlow 1.15 generated
 protobuf classes. Fiji's protobuf 4.28.2 caused `NoSuchMethodError` during real
 model loading. The adapter explicitly puts the pinned **protobuf-java 3.25.8**

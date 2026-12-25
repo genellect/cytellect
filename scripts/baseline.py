@@ -839,6 +839,8 @@ def open_server(args, work: Path):
     from cytellect_showcase import build
 
     if args.here:
+        from cytellect_analysis.engine import configure_bridge_cache
+
         fiji = os.environ.get("CYTELLECT_FIJI_EXECUTABLE")
         if not fiji:
             raise SystemExit("set CYTELLECT_FIJI_EXECUTABLE (python3 scripts/dev.py doctor)")
@@ -846,6 +848,8 @@ def open_server(args, work: Path):
         os.environ.pop("CYTELLECT_CODE_REVISION", None)
         if not git("status", "--porcelain", "--", "packages", "services"):
             os.environ["CYTELLECT_CODE_REVISION"] = git("rev-parse", "HEAD")
+        # As a worker does. Without it, CYTELLECT_FAST_PATHS=engine-start would leave the start of the engine as it is.
+        configure_bridge_cache(work / "engine-cache")
         return build.open_api(work / "data", "http://127.0.0.1", fiji), "checkout"
     import httpx
 

@@ -199,7 +199,7 @@ def session(parent_pid):
                 settings = _settings(data)
                 store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
                 engine.configure_bridge_cache(store.safe_path("engine-cache"))
-                bridge = engine.enable_bridge_session(store.safe_path("runs"))
+                bridge = engine.enable_bridge_session(store.safe_path("runs"), short=data.get("short_engine") is True)
                 current["store"] = store
             if warm:
                 # Start the engine ahead of a run (#317, SP-10): no job, no image of the workspace, nothing saved. A

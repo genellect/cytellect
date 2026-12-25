@@ -43,7 +43,12 @@ COPY engines/fiji /app/engines/fiji
 COPY engines/cellpose /app/engines/cellpose
 COPY scripts/container_smoke.py /app/scripts/container_smoke.py
 COPY scripts/cellpose_remote_check.py /app/scripts/cellpose_remote_check.py
+COPY scripts/prepare_engine.py /app/scripts/prepare_engine.py
 ENV CYTELLECT_FIJI_EXECUTABLE=/opt/fiji CYTELLECT_ENGINE_ASSETS=/app/engines/fiji
+# The parts of the engine that every start would make again (docs/fiji.md). /opt/fiji belongs to root.
+USER root
+RUN /opt/venv/bin/python /app/scripts/prepare_engine.py
+USER 10001
 ENV CYTELLECT_CELLPOSE_PYTHON=/opt/cellpose-runtime/bin/python CYTELLECT_CELLPOSE_MODEL_DIR=/opt/cellpose-models CYTELLECT_CELLPOSE_ASSETS=/app/engines/cellpose
 RUN /opt/venv/bin/python -c "from cytellect_analysis.cellpose_engine import runtime_status; status=runtime_status(); assert status.get('available'), status"
 CMD ["cytellect-worker"]

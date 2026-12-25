@@ -6,13 +6,14 @@ import json
 import math
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
 import time
 import uuid
 import zipfile
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 import numpy as np
@@ -29,9 +30,10 @@ from .engine_diagnostics import (
 )
 from .masks import validate_labels
 from .measurement import normalize_nucleolar_states
+from .options import fast
 from .region_contracts import NuclearDetectorSpec
 from .regions import _array_hash
-from .temporary_storage import ScratchCapacityExceeded
+from .temporary_storage import ScratchCapacityExceeded, _lock
 
 # Admission bounds for the fixed -Xmx2g bridge, not a guarantee for every image.
 # The pinned CSBDeep implementation retains predicted tiles; more tiles alone
@@ -41,6 +43,16 @@ AUTOMATIC_DETECTION_PROFILE = "standard-2g"
 MAX_AUTOMATIC_DETECTION_SIDE = 2048
 MAX_AUTOMATIC_DETECTION_PIXELS = 2_700_000
 MAX_NUCLEAR_INPUT_SIDE = 4096
+
+# A prepared engine (CYTELLECT_FAST_PATHS=engine-start) keeps what every start otherwise makes again: the compiled
+# bridge, and TensorFlow's library, which the JVM otherwise unpacks from its pinned JAR into the scratch of each start.
+SHIPPED_ENGINES = "cytellect-prepared"  # in the Fiji folder of an image (scripts/prepare_engine.py)
+PREPARED_SCHEMA = "cytellect-engine-prepared/1"
+TENSORFLOW_JAR = "jars/libtensorflow_jni-1.15.0.jar"
+TENSORFLOW_LIBRARY = (("windows-x86_64/tensorflow_jni.dll",) if os.name == "nt" else
+                      ("linux-x86_64/libtensorflow_jni.so", "linux-x86_64/libtensorflow_framework.so.1"))
+# Windows starts no process whose command line is longer than 32,767 characters.
+MAX_CLASSPATH_CHARACTERS = 30_000
 
 
 class EngineUnavailable(RuntimeError):
@@ -86,15 +98,16 @@ def _sha(path: Path) -> str:
 
 
 # A process that keeps a bridge session (#317 A1) verifies the pinned runtime once, not for every field: the
-# check reads every plugin jar. Keyed by the runtime and the lock file, and only kept while a session is enabled.
-_verified_runtimes: dict[tuple[str, str], tuple[Path, Path, dict]] = {}
+# check reads every plugin jar. Keyed by the runtime, the lock file and the way the engine starts, and only kept while a
+# session is enabled.
+_verified_runtimes: dict[tuple[str, str, bool], tuple[Path, Path, dict]] = {}
 
 
 def runtime_info(executable: str) -> tuple[Path, Path, dict]:
     if not executable:
         raise EngineUnavailable("fiji_not_configured")
     if _session is not None:
-        key = (str(Path(executable).resolve()), _sha(_assets() / "runtime.lock.json"))
+        key = (str(Path(executable).resolve()), _sha(_assets() / "runtime.lock.json"), fast("engine-start"))
         if key not in _verified_runtimes:
             _verified_runtimes[key] = _verify_runtime(executable)
         return _verified_runtimes[key]
@@ -105,16 +118,18 @@ def _verify_runtime(executable: str) -> tuple[Path, Path, dict]:
     location = Path(executable).resolve()
     runtime = location if location.is_dir() else location.parent
     lock = json.loads((_assets() / "runtime.lock.json").read_text(encoding="utf-8"))
+    java_name = "java.exe" if os.name == "nt" else "java"
+    candidates = sorted((runtime / "java").glob("**/bin/" + java_name))
+    # Where a prepared engine is kept, _tensorflow_jar checks this JAR whenever it is read or on the class path.
+    unread = TENSORFLOW_JAR if candidates and _engine_place(runtime, candidates[0], _assets()) is not None else None
     for entry in lock["plugins"]:
         path = runtime / entry["path"]
-        if not path.is_file() or _sha(path) != entry["sha256"]:
+        if entry["path"] != unread and (not path.is_file() or _sha(path) != entry["sha256"]):
             raise EngineUnavailable("fiji_artifact_hash_mismatch")
     model = lock["model"]
     with zipfile.ZipFile(runtime / model["container"]) as jar:
         if hashlib.sha256(jar.read(model["member"])).hexdigest() != model["sha256"]:
             raise EngineUnavailable("fiji_model_hash_mismatch")
-    java_name = "java.exe" if os.name == "nt" else "java"
-    candidates = sorted((runtime / "java").glob("**/bin/" + java_name))
     if not candidates:
         raise EngineUnavailable("fiji_bundled_jdk_unavailable")
     return runtime, candidates[0], lock
@@ -124,6 +139,19 @@ def _classpath(runtime: Path, compiled: Path) -> str:
     # TF1.15 protobuf generated classes require the 3.x compatibility runtime.
     # Do not let the distribution's protobuf4 precede the pinned copy.
     return os.pathsep.join(map(str, [compiled, runtime / "jars/protobuf-java-3.25.8.jar", runtime / "jars/*", runtime / "plugins/*"]))
+
+
+def _listed_classpath(runtime: Path, compiled: Path, assets: Path) -> str | None:
+    """The class path of a prepared engine: the JARs the bridge reads classes from (classpath.lock.json), not the more
+    than six hundred of the distribution. None, for the whole distribution, when one of them is missing or the list is
+    too long for a command line."""
+    try:
+        listed = json.loads((assets / "classpath.lock.json").read_text(encoding="utf-8"))["jars"]
+    except FileNotFoundError:
+        return None
+    jars = [runtime / name for name in listed]
+    classpath = os.pathsep.join(map(str, [compiled, *jars]))
+    return classpath if len(classpath) <= MAX_CLASSPATH_CHARACTERS and all(map(Path.is_file, jars)) else None
 
 
 def _run(command: list[str], directory: Path, timeout: int, env: dict) -> None:
@@ -197,6 +225,16 @@ def configure_bridge_cache(directory: Path | None) -> None:
     _bridge_cache = directory
 
 
+def _bridge_identity(runtime: Path, java: Path, assets: Path) -> str:
+    """Names what is made from this runtime lock, these bridge sources, this Fiji and this Java executable."""
+    identity = hashlib.sha256()
+    for path in (assets / "runtime.lock.json", assets / "CytellectPreferences.java", assets / "CytellectEngine.java"):
+        identity.update(_sha(path).encode("ascii"))
+    identity.update(str(runtime).encode("utf-8"))
+    identity.update(str(java).encode("utf-8"))
+    return identity.hexdigest()[:24]
+
+
 def _compiled_bridge(runtime: Path, java: Path, assets: Path, output: Path, env: dict) -> Path:
     """The compiled bridge for this runtime, Java and bridge source.
 
@@ -208,12 +246,7 @@ def _compiled_bridge(runtime: Path, java: Path, assets: Path, output: Path, env:
         compiled = output / "classes"
         compile_fiji_bridge(runtime, java, assets, compiled, env)
         return compiled
-    identity = hashlib.sha256()
-    for path in (assets / "runtime.lock.json", assets / "CytellectPreferences.java", assets / "CytellectEngine.java"):
-        identity.update(_sha(path).encode("ascii"))
-    identity.update(str(runtime).encode("utf-8"))
-    identity.update(str(java).encode("utf-8"))
-    compiled = _bridge_cache / f"bridge-{identity.hexdigest()[:24]}"
+    compiled = _bridge_cache / f"bridge-{_bridge_identity(runtime, java, assets)}"
     if (compiled / "CytellectEngine.class").is_file():
         return compiled
     _bridge_cache.mkdir(parents=True, exist_ok=True)
@@ -231,18 +264,175 @@ def _compiled_bridge(runtime: Path, java: Path, assets: Path, output: Path, env:
     return compiled
 
 
+def _tensorflow_jar(runtime: Path, assets: Path) -> Path:
+    """The pinned JAR of TensorFlow's library, checked now."""
+    lock = json.loads((assets / "runtime.lock.json").read_text(encoding="utf-8"))
+    pinned = {entry["path"]: entry["sha256"] for entry in lock["plugins"]}
+    container = runtime / TENSORFLOW_JAR
+    if not container.is_file() or _sha(container) != pinned.get(TENSORFLOW_JAR):
+        raise EngineUnavailable("fiji_artifact_hash_mismatch")
+    return container
+
+
+def prepare_engine(runtime: Path, java: Path, assets: Path, target: Path, env: dict) -> None:
+    """Make a prepared engine in the new directory `target`: classes/, natives/ and prepared.json, the SHA-256 of each.
+
+    The recorded hash of the library is that of the bytes in its JAR, so a copy that was not written completely fails its
+    first check.
+    """
+    container = _tensorflow_jar(runtime, assets)
+    (target / "natives").mkdir(parents=True)
+    compile_fiji_bridge(runtime, java, assets, target / "classes", env)
+    files = {path.relative_to(target).as_posix(): _sha(path)
+             for path in sorted((target / "classes").rglob("*")) if path.is_file()}
+    with zipfile.ZipFile(container) as jar:
+        for member in TENSORFLOW_LIBRARY:
+            name, digest = "natives/" + member.rpartition("/")[2], hashlib.sha256()
+            with jar.open("org/tensorflow/native/" + member) as source, (target / name).open("xb") as copy:
+                while chunk := source.read(1024 * 1024):
+                    copy.write(chunk)
+                    digest.update(chunk)
+            files[name] = digest.hexdigest()
+    (target / "prepared.json").write_text(
+        json.dumps({"schema": PREPARED_SCHEMA, "files": files}, indent=2) + "\n", encoding="utf-8")
+
+
+def _intact(engine: Path) -> bool:
+    """Whether a prepared engine holds exactly the files its record names, unchanged, and the ones a start needs."""
+    needed = {"classes/CytellectEngine.class", *("natives/" + member.rpartition("/")[2] for member in TENSORFLOW_LIBRARY)}
+    try:
+        record = json.loads((engine / "prepared.json").read_text(encoding="utf-8"))
+        files = record["files"]
+        present = {path.relative_to(engine).as_posix() for path in engine.rglob("*") if path.is_file()}
+        return (record["schema"] == PREPARED_SCHEMA and needed <= files.keys()
+                and present == files.keys() | {"prepared.json"}
+                and all(_sha(engine / name) == digest for name, digest in files.items()))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _engine_place(runtime: Path, java: Path, assets: Path) -> Path | None:
+    """Where the prepared engine of this runtime is, or will be: the one an image ships in its Fiji directory, or one in
+    the worker's cache. Never made in the Fiji directory of an installed edition, whose setup compares every file there
+    (scripts/fiji_setup.py, verify_existing_runtime). None keeps the earlier way: without the switch, in the Store
+    package, which ships its own parts, and in a process without a cache, such as the installation check."""
+    if not fast("engine-start") or (runtime.parent / "store-package.json").is_file():
+        return None
+    name = f"engine-{_bridge_identity(runtime, java, assets)}"
+    shipped = runtime / SHIPPED_ENGINES / name
+    if shipped.is_dir():
+        return shipped
+    return None if _bridge_cache is None else _bridge_cache / name
+
+
+def _prepared_engine(runtime: Path, java: Path, assets: Path, place: Path, env: dict) -> bool:
+    """Whether the prepared engine of `place` is there and intact. One in the worker's cache is made, or made again, when
+    it is not. It only saves time, so a failure to do so stops no detection (`_prepared_launch`). One that an image ships
+    is never made here, and a changed file stops the start."""
+    cached = place.parent == _bridge_cache
+    if cached:
+        _tidy_cache(place)
+    if _intact(place):
+        return True
+    if not cached:
+        raise EngineUnavailable("fiji_artifact_hash_mismatch")
+    try:
+        _make_engine(runtime, java, assets, place, env)
+    except (OSError, EngineUnavailable):
+        return False
+    return _intact(place)
+
+
+def _make_engine(runtime: Path, java: Path, assets: Path, place: Path, env: dict) -> None:
+    """Prepare an engine under another name and rename it when it is complete: one whose preparation was interrupted is
+    never used, and of two that were prepared at once the first stays. An OSError when that is not possible within ten
+    seconds: on Windows a virus scanner can hold the new files open, and the JVM of another worker the present ones."""
+    staging = place.parent / f".prepare-{uuid.uuid4().hex[:12]}"
+    try:
+        prepare_engine(runtime, java, assets, staging / "engine", env)
+        deadline, attempts = time.monotonic() + 10, 0
+        while True:
+            try:
+                if not place.exists():
+                    (staging / "engine").rename(place)
+                    break
+                # One process at a time, so that none moves away the engine that another has just put there.
+                with (place.parent / ".lock").open("a+") as handle, _lock(handle):
+                    if not _intact(place):
+                        place.rename(staging / "replaced")
+                        (staging / "engine").rename(place)
+                break
+            except OSError:
+                attempts, remaining = attempts + 1, deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(0.25 * attempts, 1, remaining))
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _tidy_cache(place: Path) -> None:
+    """Before each start of a JVM from this engine: renew its time, and remove what no worker uses any more. That is an
+    engine of another version from which none was started for a day, far longer than a JVM runs, and a preparation
+    interrupted over an hour ago. Each can hold 190 MB."""
+    with suppress(OSError):
+        os.utime(place)
+    with suppress(OSError):
+        for path in place.parent.iterdir():
+            with suppress(OSError):
+                hours = (time.time() - path.stat().st_mtime) / 3600
+                if (hours > 24 and path != place and re.fullmatch("engine-[0-9a-f]{24}", path.name)
+                        or hours > 1 and path.name.startswith(".prepare-")):
+                    shutil.rmtree(path, ignore_errors=True)
+
+
+def _prepared_launch(runtime: Path, java: Path, assets: Path, place: Path, output: Path,
+                     env: dict) -> tuple[Path, list[str]]:
+    """The bridge's classes and the arguments of a new JVM where a prepared engine is kept.
+
+    Without that engine it starts the earlier way, from a bridge compiled into this output and the whole distribution, so
+    that a detection always goes on. TensorFlow's JAR is checked whenever it is on the class path.
+    """
+    if _session is not None:
+        _session.close()  # on Windows the JVM that ends now holds open the library that may have to be replaced
+    if not _prepared_engine(runtime, java, assets, place, env):
+        _tensorflow_jar(runtime, assets)
+        compile_fiji_bridge(runtime, java, assets, output / "classes", env)
+        return output / "classes", []
+    compiled = place / "classes"
+    native_args = ["-Djava.library.path=" + str(place / "natives"), "-XX:+UseSerialGC"]
+    if _session is not None and _session.short:
+        native_args.append("-XX:TieredStopAtLevel=1")
+    if (classpath := _listed_classpath(runtime, compiled, assets)) is not None:
+        native_args += ["-cp", classpath]
+    else:
+        _tensorflow_jar(runtime, assets)
+    return compiled, native_args
+
+
+# Where a prepared engine is kept: its place, and how the last JVM was started (_prepared_launch). A session's later
+# requests have the same launch for as long as that JVM serves them.
+_launched: tuple[Path, Path, list[str]] | None = None
+
+
 def _bridge_launch(runtime: Path, java: Path, output: Path) -> tuple[Path, Path, dict, list[str]]:
+    global _launched
     packaged = (runtime.parent / "store-package.json").is_file()
     assets = _assets()
     env = pinned_java_environment(os.environ.copy())
     env.update({"CUDA_VISIBLE_DEVICES": "-1", "TF_CPP_MIN_LOG_LEVEL": "3", "OMP_NUM_THREADS": "1"})
-    native_args = []
+    native_args: list[str] = []
     if packaged:
         compiled = runtime / "cytellect-classes"
         natives = runtime / "cytellect-natives"
         if not (natives / "tensorflow_jni.dll").is_file() or not (compiled / "CytellectEngine.class").is_file():
             raise EngineUnavailable("fiji_package_incomplete")
         native_args = ["-Djava.library.path=" + str(natives), "-Dcytellect.packaged=true"]
+    elif (place := _engine_place(runtime, java, assets)) is not None:
+        if (_launched is None or _launched[0] != place
+                or _session is None or not _session.started_from(_launched[1])):
+            _launched = (place, *_prepared_launch(runtime, java, assets, place, output, env))
+        _, compiled, native_args = _launched
     else:
         compiled = _compiled_bridge(runtime, java, assets, output, env)
     return assets, compiled, env, native_args
@@ -255,7 +445,8 @@ def _java_command(runtime: Path, java: Path, compiled: Path, scratch: Path, nati
         "-Djava.io.tmpdir=" + str(scratch), "-Duser.home=" + str(scratch),
         "-Dimagej.tensorflow.models.dir=" + str(scratch / "models"),
         "-Dimagej.dir=" + str(runtime), "-Dscijava.log.level=error",
-        *native_args, "-Xmx2g", "-cp", _classpath(runtime, compiled), "CytellectEngine",
+        *native_args, "-Xmx2g", *([] if "-cp" in native_args else ["-cp", _classpath(runtime, compiled)]),
+        "CytellectEngine",
     ]
 
 
@@ -266,10 +457,17 @@ def _execute_bridge(output: Path, runtime: Path, java: Path, scratch_root: Path 
     timeout = policy.execution_seconds if policy is not None else 1800
     if _session is not None and policy is None:
         _session.run(output / "request.json", (runtime, java, compiled, env, native_args), timeout)
-        return assets
-    with _private_java_scratch(output, scratch_root) as scratch:
-        _run([*_java_command(runtime, java, compiled, scratch, native_args), str(output / "request.json")],
-             output, timeout, env)
+    else:
+        with _private_java_scratch(output, scratch_root) as scratch:
+            _run([*_java_command(runtime, java, compiled, scratch, native_args), str(output / "request.json")],
+                 output, timeout, env)
+    if "-cp" not in native_args and _engine_place(runtime, java, assets) is not None:
+        # The record says when a prepared engine, or only its list of JARs, could not be used.
+        result = output / "engine-result.json"
+        info = json.loads(result.read_text(encoding="utf-8"))
+        info.update({"class_path": "whole-distribution"} if native_args else
+                    {"class_path": "whole-distribution", "prepared_engine": "not-used"})
+        result.write_text(json.dumps(info), encoding="utf-8")
     return assets
 
 
@@ -283,12 +481,15 @@ class BridgeSession:
     is an owned temporary directory under `scratch_root`, released when the JVM ends. A JVM unused for
     `idle_seconds` (five minutes: a researcher's next run in the same sitting starts warm) or after `max_requests`
     requests is ended, which returns its memory and bounds what a long session can accumulate. Used by one thread.
+    A `short` session starts a prepared engine with the JVM's quick compiler only: the first field comes sooner and
+    each later one takes longer, so that after a few large fields in a row the total is higher.
     """
 
-    def __init__(self, scratch_root: Path, *, idle_seconds: float = 300, max_requests: int = 100):
+    def __init__(self, scratch_root: Path, *, idle_seconds: float = 300, max_requests: int = 100, short: bool = False):
         self.scratch_root = scratch_root
         self.idle_seconds = idle_seconds
         self.max_requests = max_requests
+        self.short = short
         self._process: subprocess.Popen[str] | None = None
         self._answers: queue.Queue[str | None] | None = None
         self._stack: ExitStack | None = None
@@ -299,6 +500,11 @@ class BridgeSession:
     @property
     def running(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    def started_from(self, compiled: Path) -> bool:
+        """Whether the next request runs in the present JVM, and that JVM was started from these classes."""
+        return (self.running and self._requests < self.max_requests and self._key is not None
+                and self._key[2] == str(compiled))
 
     def _start(self, runtime: Path, java: Path, compiled: Path, env: dict, native_args: list[str]) -> None:
         stack = ExitStack()
@@ -397,11 +603,11 @@ def warm_up(executable: str, scratch_root: Path) -> bool:
     """Start this process's bridge session ahead of a run: the JVM, its ImageJ context and the StarDist model (#317,
     requirement SP-10). Returns whether the engine answered.
 
-    One ordinary nuclear-only detection runs on the bundled public installation-check image through the same path as
-    a real request (`runtime_info`, `_bridge_launch`, `BridgeSession.run`), so the JVM is keyed and timed as the next
-    real request expects and is not restarted for it. Its output goes to an owned temporary directory under
-    `scratch_root` and is discarded: no researcher image is read and nothing is saved. Without a bridge session (a
-    one-shot JVM would end at once) or without a usable Fiji, it does nothing.
+    One ordinary nuclear-only detection runs on the bundled public installation-check image (with a prepared engine, on
+    a corner of it) through the same path as a real request (`runtime_info`, `_bridge_launch`, `BridgeSession.run`), so
+    the JVM is keyed and timed as the next real request expects and is not restarted for it. Its output goes to an
+    owned temporary directory under `scratch_root` and is discarded: no researcher image is read and nothing is saved.
+    Without a bridge session (a one-shot JVM would end at once) or without a usable Fiji, it does nothing.
     """
     if _session is None or not executable:
         return False
@@ -409,6 +615,8 @@ def warm_up(executable: str, scratch_root: Path) -> bool:
 
     try:
         image = tifffile.imread(FIXTURE)
+        if fast("engine-start"):
+            image = image[:320, :320]  # enough to start every part of the engine
         with owned_temporary_directory(prefix="warm-", directory=scratch_root) as temporary:
             detect_nuclei(image, NuclearDetectorSpec(), temporary / "engine", executable, scratch_root=temporary)
     except (EngineUnavailable, NativeCheckFailure, ScratchCapacityExceeded, OSError, ValueError):
