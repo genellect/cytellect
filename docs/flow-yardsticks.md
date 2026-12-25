@@ -5,7 +5,7 @@
 | 項目 | 内容 |
 |---|---|
 | 測った日 | 2026-12-25 |
-| 製品 | 9025f37f3（製品のコードは b5fed67f2 と同じ） |
+| 製品 | 9025f37f3（製品のコードは b5fed67f2 と同じ）。そのあと main に入った F1、F10、F11 の製品では、未測定 |
 | 判定 | 独立したレビューの指摘に沿って判定を直し、残っていた操作の記録から、判定し直した。画面は動かし直していない |
 | 実験 | 20 通り、ファイル 680 個。一覧と正解は [experiments.json](../fixtures/public/flow/experiments.json)。画像そのものは、リポジトリに入れない |
 | 画像 | 公開の実画像だけ。1 つの公開の画像の一部（切り出し）を、顕微鏡や研究者が残す形で書き出した |
@@ -207,6 +207,7 @@ node --test "apps/web/scripts/flow-*.test.mjs"
 | `apps/web/scripts/flow-names.mjs` | 群、回、色の名前を比べる |
 | `apps/web/scripts/flow-shape.mjs` | 画面の側が返すものの形 |
 | `apps/web/scripts/flow-screen.mjs` | いまの画面について知っていることの全部。**画面を変えたら、ここだけを直す** |
-| `apps/web/scripts/flow-yardsticks.test.mjs` | 判定の試験。正しいことを全部する製品と、1 つずつ誤る製品（作りもの）を、20 通りで試す |
+| `apps/web/scripts/flow-yardsticks.test.mjs` | 判定と研究者の役の試験。正しいことを全部する製品と、1 つずつ誤る製品（作りもの）を、20 通りで試す |
+| `apps/web/scripts/flow-screen.test.mjs`、`apps/web/src/components/workspace/review/intake-yardsticks.test.ts` | いまの画面の側の試験。製品が書く文と、製品が描く一覧を、読めるか。製品がこれを変えると失敗するので、`flow-screen.mjs` を合わせる |
 
 実験を足す時は、製品の結果を見る前に、ファイル、正解、測りたいものを一覧に書く。製品に通る形を選ばない。通らなかった実験を、外さない。

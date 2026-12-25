@@ -44,11 +44,24 @@ export function lineOf(text) {
   for (const [about, words] of LINES) {const hit = text.match(words);if (hit) return {text, about, count: Number(hit.slice(1).find(Boolean) ?? NaN) || null, fields: null};}
   return {text, about: "unknown", count: null, fields: null};
 }
-/** 「a.tif、b.tif ほか 2 件：2D 以外の画像」 of 「登録していない画像」: one entry for each file, without a name where it is only counted. This
- * screen has one picture of every file. */
-export function refusedIn(line) {
-  const [, names, more, why] = line.match(/^(.*?)(?: ほか (\d+) 件)?：([^：]*)$/) ?? [null, "名前の記録なし", 0, line];
-  return [...names === "名前の記録なし" ? [null] : names.split("、"), ...Array(Number(more ?? 0)).fill(null)].map(name => ({name, picture: null, why}));
+/** The rows of 「取り込みの一覧」, and the files that gave no image, under their reasons: 「このままでは使えないファイル」 of the chosen ones, 「登録していない画像」
+ * and 「確認する画像」 of those that were added. Files are also found while their reason is folded. It runs in the page, and sees nothing of
+ * this file. */
+export function listIn(root) {
+  const texts = node => [...node.childNodes].map(child => child.textContent.trim()).filter(Boolean);
+  const reasons = [...root.querySelectorAll("section[aria-labelledby] > ul > li > details")].flatMap(group => {
+    const why = group.querySelector("summary strong").textContent.replace(/：\d+ 件$/, "");
+    return [...group.querySelectorAll("ul > li > span:first-child")].map(file => ({names: texts(file)[0], why}));
+  });
+  const doubtful = [...root.querySelectorAll("[aria-label='確認する画像'] > li > span:first-child")].map(line => {
+    const names = line.querySelector("strong").textContent;return {names, why: line.textContent.slice(names.length + 1)};
+  });
+  return {rows: [...root.querySelectorAll("[aria-label='取り込みの一覧'] tbody tr")].map(row => ({name: texts(row.querySelector("th"))[0], state: texts(row.children[3]).join("：")})), refused: [...reasons, ...doubtful]};
+}
+/** 「a.tif、b.tif、c.tif ほか 2 件」: one entry for each file, without a name where it is only counted. This screen has one picture of every file. */
+export function refusedIn({names, why}) {
+  const [, listed, more] = names.match(/^(.*?)(?: ほか (\d+) 件)?$/);
+  return [.../^名(?:前|称)の記録なし$/.test(listed) ? [null] : listed.split("、"), ...Array(Number(more ?? 0)).fill(null)].map(name => ({name, picture: null, why}));
 }
 /** What the figure stands on, from the result of its job. The API's ledger keeps a run and an image that were left out, marked by their
  * status: neither is in the figure. `tables`: the measured regions of every image; `images`: as fields() gives them. */
@@ -113,14 +126,13 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
     /** What the screen shows now, in the order a researcher meets it. */
     async look() {
       await settle();
-      // 「登録していない画像」 lists them with their reasons; once it is closed, the last line of the page says how many.
-      const listed = (await main.locator("li").filter({has: page.getByRole("button", {name: "記録から削除"})}).allInnerTexts()).flatMap(text => refusedIn(text.split("\n")[0]));
-      const left = listed.length ? listed : Array(Number((await main.innerText()).match(/読み取れない：(\d+) 件/)?.[1] ?? 0)).fill({name: null, picture: null, why: "読み取れない"});
+      const {rows, refused} = await main.evaluate(listIn), named = refused.flatMap(refusedIn);
       if (await seen(list) && await seen(list.getByRole("button", {name: "追加", exact: true}))) {
-        const all = await list.locator("tbody tr").evaluateAll(rows => rows.map(row => ({name: row.querySelector("th")?.innerText.split("\n")[0].trim() ?? "", picture: null, why: row.children[3]?.innerText.replace(/\n+/g, "：").trim() ?? ""})));
-        const refused = all.filter(({why}) => !/^(追加待ち|要確認)/.test(why));
-        return {now: "list", rows: all.filter(row => !refused.includes(row)), left: refused};
+        const open = rows.filter(({state}) => /^(追加待ち|要確認)/.test(state));
+        return {now: "list", rows: open.map(({name}) => ({name})), left: [...named, ...rows.filter(row => !open.includes(row)).map(({name, state}) => ({name, picture: null, why: state}))]};
       }
+      // Once the list is closed, the last line of the page only says how many there are.
+      const left = named.length ? named : Array(Number((await main.innerText()).match(/読み取れない：(\d+) 件/)?.[1] ?? 0)).fill({name: null, picture: null, why: "読み取れない"});
       if (await seen(pictures)) return {now: "nuclear", left};
       if (await at("統計")) {await figure.waitFor({timeout: 8_000}).catch(() => {});await settle();}  // It draws one by itself.
       if (await current()) return {now: "figure", left};
@@ -130,7 +142,7 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
 
     async add() {await act("press", "追加", () => list.getByRole("button", {name: "追加", exact: true}).click());await list.getByRole("button", {name: "追加", exact: true}).waitFor({state: "hidden", timeout: Math.max(1_000, Math.min(until - Date.now(), 3_600_000))});},
     /** Takes an image that is no field of its own (an overlay of the colours) off the list. */
-    leaveOut: (name, nth) => act("press", `× ${name}`, () => list.getByRole("button", {name: `${name} を一覧から外す`, exact: true}).nth(nth).click()),
+    leaveOut: (name, nth) => act("press", `× ${name}`, () => list.getByRole("table").getByRole("button", {name: `${name} を一覧から外す`, exact: true}).nth(nth).click()),
     /** 「核が写っている画像を選ぶ」. Null: none of them shows nuclei. */
     nuclear: name => act("press", `核の画像 ${name ?? "なし"}`, () => pictures.getByRole("button").filter({hasText: name ?? "核の画像はない"}).last().click()),
     /** Goes on with the outlines on the image; where nothing leads on, to the statistics. */
