@@ -1992,6 +1992,8 @@ export interface components {
             additional_exclusion: boolean;
             /** Bright Threshold */
             bright_threshold: number | null;
+            /** Value Step */
+            value_step?: number | null;
             /** Excluded Pixel Count */
             excluded_pixel_count: number;
             /** Eligible Tile Count */
@@ -2444,7 +2446,7 @@ export interface components {
              * Dtype
              * @enum {string}
              */
-            dtype: "uint8" | "uint16";
+            dtype: "uint8" | "uint16" | "int8" | "int16" | "int32" | "uint32" | "int64" | "uint64" | "float16" | "float32" | "float64";
             /** Pixel Sha256 */
             pixel_sha256: string;
             /** Background Mask Sha256 */
@@ -2457,6 +2459,8 @@ export interface components {
             background_median: number;
             /** Storage Maximum */
             storage_maximum: number;
+            /** Missing Pixels */
+            missing_pixels?: number | null;
         };
         /** ChannelProvenanceV2 */
         ChannelProvenanceV2: {
@@ -2466,14 +2470,13 @@ export interface components {
              * Dtype
              * @enum {string}
              */
-            dtype: "uint8" | "uint16";
+            dtype: "uint8" | "uint16" | "int8" | "int16" | "int32" | "uint32" | "int64" | "uint64" | "float16" | "float32" | "float64";
             /** Pixel Sha256 */
             pixel_sha256: string;
-            /**
-             * Storage Maximum
-             * @enum {integer}
-             */
-            storage_maximum: 255 | 65535;
+            /** Storage Maximum */
+            storage_maximum: number;
+            /** Missing Pixels */
+            missing_pixels?: number | null;
             background: components["schemas"]["AreaBackgroundProvenance"];
         };
         /** ChannelProvenanceV3 */
@@ -2484,14 +2487,13 @@ export interface components {
              * Dtype
              * @enum {string}
              */
-            dtype: "uint8" | "uint16";
+            dtype: "uint8" | "uint16" | "int8" | "int16" | "int32" | "uint32" | "int64" | "uint64" | "float16" | "float32" | "float64";
             /** Pixel Sha256 */
             pixel_sha256: string;
-            /**
-             * Storage Maximum
-             * @enum {integer}
-             */
-            storage_maximum: 255 | 65535;
+            /** Storage Maximum */
+            storage_maximum: number;
+            /** Missing Pixels */
+            missing_pixels?: number | null;
             background: components["schemas"]["RawBackgroundProvenance"];
         };
         /** ChannelProvenanceV4 */
@@ -2502,14 +2504,13 @@ export interface components {
              * Dtype
              * @enum {string}
              */
-            dtype: "uint8" | "uint16";
+            dtype: "uint8" | "uint16" | "int8" | "int16" | "int32" | "uint32" | "int64" | "uint64" | "float16" | "float32" | "float64";
             /** Pixel Sha256 */
             pixel_sha256: string;
-            /**
-             * Storage Maximum
-             * @enum {integer}
-             */
-            storage_maximum: 255 | 65535;
+            /** Storage Maximum */
+            storage_maximum: number;
+            /** Missing Pixels */
+            missing_pixels?: number | null;
             background: components["schemas"]["AutomaticBackgroundProvenance"];
         };
         /** ChannelSpec */
@@ -2526,7 +2527,7 @@ export interface components {
              */
             identity_confirmed: true;
             /** Acquisition Saturation Value */
-            acquisition_saturation_value?: number | null;
+            acquisition_saturation_value?: (number) | null;
             /**
              * Acquisition Saturation Confirmed
              * @default false
@@ -4789,7 +4790,7 @@ export interface components {
             /** Stain */
             stain?: string | null;
             /** Acquisition Saturation Value */
-            acquisition_saturation_value?: number | null;
+            acquisition_saturation_value?: (number) | null;
             /**
              * Acquisition Saturation Confirmed
              * @default false
@@ -4870,7 +4871,7 @@ export interface components {
              * Dtype
              * @enum {string}
              */
-            dtype: "uint8" | "uint16";
+            dtype: "uint8" | "uint16" | "int8" | "int16" | "int32" | "uint32" | "int64" | "uint64" | "float16" | "float32" | "float64";
             /** Pixel Sha256 */
             pixel_sha256: string;
             array_file: components["schemas"]["RegionStoredFile"];
@@ -4908,6 +4909,8 @@ export interface components {
             raw_missing_reason: string | null;
             /** Corrected Missing Reason */
             corrected_missing_reason: string | null;
+            /** Missing Pixels */
+            missing_pixels?: number | null;
         };
         /** PartitionSource */
         PartitionSource: {
@@ -6078,17 +6081,21 @@ export interface components {
             /** Area Missing Reason */
             area_missing_reason: "calibration_unknown" | null;
             /** Mean */
-            mean: number;
+            mean: number | null;
             /** Median */
-            median: number;
+            median: number | null;
             /** Integrated */
-            integrated: number;
+            integrated: number | null;
             /** Mean Corrected */
-            mean_corrected: number;
+            mean_corrected: number | null;
             /** Median Corrected */
-            median_corrected: number;
+            median_corrected: number | null;
             /** Integrated Corrected */
-            integrated_corrected: number;
+            integrated_corrected: number | null;
+            /** Intensity Missing Reason */
+            intensity_missing_reason?: "no_pixel_with_a_number" | null;
+            /** Missing Pixels */
+            missing_pixels?: number | null;
             /** Storage Limit Fraction */
             storage_limit_fraction: number;
             /** Acquisition Saturation Fraction */
@@ -6173,11 +6180,11 @@ export interface components {
             /** Area Missing Reason */
             area_missing_reason: "calibration_unknown" | null;
             /** Mean */
-            mean: number;
+            mean: number | null;
             /** Median */
-            median: number;
+            median: number | null;
             /** Integrated */
-            integrated: number;
+            integrated: number | null;
             /** Mean Corrected */
             mean_corrected: null;
             /** Median Corrected */
@@ -6185,7 +6192,7 @@ export interface components {
             /** Integrated Corrected */
             integrated_corrected: null;
             /** Intensity Missing Reason */
-            intensity_missing_reason?: null;
+            intensity_missing_reason?: "no_pixel_with_a_number" | null;
             /** Storage Limit Fraction */
             storage_limit_fraction: number;
             /** Storage Limit Missing Reason */
@@ -6196,6 +6203,8 @@ export interface components {
             acquisition_saturation_missing_reason: "acquisition_limit_unknown" | null;
             /** Touches Border */
             touches_border: boolean;
+            /** Missing Pixels */
+            missing_pixels?: number | null;
             /**
              * Correction Missing Reason
              * @default background_not_established
@@ -6224,11 +6233,11 @@ export interface components {
             /** Area Missing Reason */
             area_missing_reason: "calibration_unknown" | null;
             /** Mean */
-            mean: number;
+            mean: number | null;
             /** Median */
-            median: number;
+            median: number | null;
             /** Integrated */
-            integrated: number;
+            integrated: number | null;
             /** Mean Corrected */
             mean_corrected: number | null;
             /** Median Corrected */
@@ -6236,7 +6245,7 @@ export interface components {
             /** Integrated Corrected */
             integrated_corrected: number | null;
             /** Intensity Missing Reason */
-            intensity_missing_reason?: null;
+            intensity_missing_reason?: "no_pixel_with_a_number" | null;
             /** Storage Limit Fraction */
             storage_limit_fraction: number;
             /** Storage Limit Missing Reason */
@@ -6247,8 +6256,10 @@ export interface components {
             acquisition_saturation_missing_reason: "acquisition_limit_unknown" | null;
             /** Touches Border */
             touches_border: boolean;
+            /** Missing Pixels */
+            missing_pixels?: number | null;
             /** Correction Missing Reason */
-            correction_missing_reason: ("automatic_background_insufficient_tiles" | "automatic_background_insufficient_coverage") | null;
+            correction_missing_reason: ("automatic_background_insufficient_tiles" | "automatic_background_insufficient_coverage") | "no_pixel_with_a_number" | null;
         };
         /** RegionMeasurementTable */
         RegionMeasurementTable: {
@@ -7140,10 +7151,10 @@ export interface components {
             nuclear_role_source: "recorded_stain" | "user_selected_role";
             /**
              * Detection Scale
-             * @default nuclear-size/1.2.0
-             * @constant
+             * @default nuclear-size/1.3.0
+             * @enum {string}
              */
-            detection_scale: "nuclear-size/1.2.0";
+            detection_scale: "nuclear-size/1.2.0" | "nuclear-size/1.3.0";
             /** Nucleus Diameter Px */
             nucleus_diameter_px?: number | null;
             detector?: components["schemas"]["NuclearDetectorSpec"];
@@ -7718,6 +7729,8 @@ export interface components {
             display_white_value: number;
             /** Constant Plane */
             constant_plane: boolean;
+            /** Pixels Per Picture Pixel */
+            pixels_per_picture_pixel?: number | null;
         };
         /**
          * RegionPreviewDisplayMetadata

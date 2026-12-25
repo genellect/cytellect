@@ -6,6 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, RootModel
 PREVIEW_DISPLAY_HEADER = "X-Cytellect-Preview-Display"
 
 
+def _without_default(schema: dict[str, Any]) -> None:
+    """A field that is left out has no default: the generated types then have it as optional."""
+    schema.pop("default", None)
+
+
 class PreviewPlaneDisplay(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -21,7 +26,8 @@ class PreviewPlaneDisplay(BaseModel):
     display_white_value: FiniteFloat
     constant_plane: bool
     # The picture of a plane beyond 4,096 px: every pixel is the mean of a square of so many pixels a side.
-    pixels_per_picture_pixel: int | None = Field(default=None, ge=2, exclude_if=lambda value: value is None)
+    pixels_per_picture_pixel: int | None = Field(default=None, ge=2, exclude_if=lambda value: value is None,
+                                                 json_schema_extra=_without_default)
 
 
 class PreviewDisplayMetadata(BaseModel):

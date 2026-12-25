@@ -68,7 +68,7 @@ class PartitionRegionMeasurement(RegionModel):
     corrected_integrated: FiniteFloat | None
     raw_missing_reason: Reason | None
     corrected_missing_reason: Reason | None
-    missing_pixels: MissingPixels = 0
+    missing_pixels: MissingPixels = None
 
 
 class PartitionRatioMeasurement(RegionModel):

@@ -52,7 +52,7 @@ class RuntimeSettingsDraft(RegionModel):
     nucleolarSigma: Annotated[FiniteFloat, Field(ge=0, le=20)] | None = None
     nucleolarRim: Annotated[int, Field(ge=0, le=100)] | None = None
     nucleolarMinimumArea: Annotated[int, Field(ge=1, le=100000)] | None = None
-    nucleolarMaximumArea: Annotated[int, Field(ge=1, le=16777216)] | None = None
+    nucleolarMaximumArea: Annotated[int, Field(ge=1)] | None = None
     background: Literal["raw", "automatic", "confirmed_roi"] = "raw"
 
     @model_validator(mode="after")

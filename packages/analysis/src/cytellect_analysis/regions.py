@@ -110,13 +110,9 @@ def _absent(value) -> bool:
     return value is None
 
 
-def _none(value) -> bool:
-    return value == 0
-
-
 # Pixels that hold no number in a channel (NaN, infinite). They are left out of its values; the record names them only
 # where there are any.
-MissingPixels = Annotated[int, Field(ge=0, exclude_if=_none)]
+MissingPixels = Annotated[int | None, Field(ge=1, exclude_if=_absent)]
 NO_NUMBERS: Final = "no_pixel_with_a_number"
 
 
@@ -205,7 +201,7 @@ class ChannelProvenance(RegionModel):
     background_pixel_count: int
     background_median: float
     storage_maximum: int | float
-    missing_pixels: MissingPixels = 0
+    missing_pixels: MissingPixels = None
 
 
 class RegionMeasurementRow(RegionModel):
@@ -225,7 +221,7 @@ class RegionMeasurementRow(RegionModel):
     median_corrected: float | None
     integrated_corrected: float | None
     intensity_missing_reason: Literal["no_pixel_with_a_number"] | None = Field(default=None, exclude_if=_absent)
-    missing_pixels: MissingPixels = 0
+    missing_pixels: MissingPixels = None
     storage_limit_fraction: float
     acquisition_saturation_fraction: float | None
     acquisition_saturation_missing_reason: Literal["acquisition_limit_unknown"] | None
@@ -312,7 +308,7 @@ def measure_regions(
         background_pixel_count=int(background_masks[channel.channel_id].sum()),
         background_median=float(np.median(numbers(channels[channel.channel_id][background_masks[channel.channel_id]]))),
         storage_maximum=largest_value(channels[channel.channel_id].dtype),
-        missing_pixels=missing_pixels(channels[channel.channel_id]),
+        missing_pixels=missing_pixels(channels[channel.channel_id]) or None,
     ) for channel in specification.channels)
     by_channel = {record.channel.channel_id: record for record in provenance}
     rows = []
@@ -340,7 +336,7 @@ def measure_regions(
                 area_px=area_px, area_um2=area_um2,
                 area_missing_reason="calibration_unknown" if calibration is None else None,
                 **region_values(channels[channel.channel_id][box], mask, origin.background_median),
-                intensity_missing_reason=NO_NUMBERS if missing == area_px else None, missing_pixels=missing,
+                intensity_missing_reason=NO_NUMBERS if missing == area_px else None, missing_pixels=missing or None,
                 storage_limit_fraction=limit_fraction(pixels, origin.storage_maximum),
                 acquisition_saturation_fraction=limit_fraction(pixels, saturation) if saturation is not None else None,
                 acquisition_saturation_missing_reason="acquisition_limit_unknown" if saturation is None else None,

@@ -80,7 +80,7 @@ class ChannelProvenanceV2(RegionModel):
     dtype: SampleType
     pixel_sha256: Digest64
     storage_maximum: int | FiniteFloat
-    missing_pixels: MissingPixels = 0
+    missing_pixels: MissingPixels = None
     background: AreaBackgroundProvenance
 
     @model_validator(mode="after")
@@ -195,7 +195,7 @@ class RegionMeasurementRowV3(RegionMeasurementRowV2):
     mean: FiniteFloat | None  # type: ignore[assignment]
     median: FiniteFloat | None  # type: ignore[assignment]
     integrated: FiniteFloat | None  # type: ignore[assignment]
-    missing_pixels: MissingPixels = 0
+    missing_pixels: MissingPixels = None
     intensity_missing_reason: Literal["no_pixel_with_a_number"] | None = None  # type: ignore[assignment]
     correction_missing_reason: Literal["background_not_established"] = "background_not_established"  # type: ignore[assignment]
     storage_limit_fraction: Annotated[FiniteFloat, Field(ge=0, le=1)]  # type: ignore[assignment]
@@ -208,7 +208,7 @@ class RegionMeasurementRowV3(RegionMeasurementRowV2):
         values = (self.mean, self.median, self.integrated)
         if any((value is None) != (self.intensity_missing_reason is not None) for value in values):
             raise ValueError("region_raw_intensity_inconsistent")
-        measured = self.area_px - self.missing_pixels
+        measured = self.area_px - (self.missing_pixels or 0)
         if measured < 0 or (measured == 0) != (self.mean is None):
             raise ValueError("region_raw_intensity_inconsistent")
         if (self.mean is not None and self.integrated is not None
@@ -348,7 +348,7 @@ class RegionMeasurementTableV4(RegionMeasurementTableV3):
                 if row.mean_corrected is not None or row.correction_missing_reason != reason:
                     raise ValueError("region_corrected_intensity_inconsistent")
                 continue
-            b, measured = background.background_median, row.area_px - row.missing_pixels
+            b, measured = background.background_median, row.area_px - (row.missing_pixels or 0)
             assert row.mean_corrected is not None and row.integrated_corrected is not None
             assert row.median_corrected is not None and row.median is not None and row.integrated is not None
             scale = max(1.0, abs(row.integrated), measured * abs(b))
@@ -418,7 +418,7 @@ def measure_regions_area(channels: dict[str, np.ndarray], labels: np.ndarray,
         channel=channel, dtype=channels[channel.channel_id].dtype.name,  # type: ignore[arg-type]
         pixel_sha256=plane_hash(channels[channel.channel_id]),
         storage_maximum=largest_value(channels[channel.channel_id].dtype),
-        missing_pixels=missing_pixels(channels[channel.channel_id]),
+        missing_pixels=missing_pixels(channels[channel.channel_id]) or None,
         background=AreaBackgroundProvenance(),
     ) for channel in specification.channels)
     border_ids = set(np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1])).tolist())
@@ -480,7 +480,7 @@ def measure_regions_versioned(channels: dict[str, np.ndarray], labels: np.ndarra
             missing = row.area_px - len(numbers(pixels))
             values = region_values(plane[box], mask, 0)
             rows.append(RegionMeasurementRowV3(**{**row.model_dump(),
-                **{key: values[key] for key in ("mean", "median", "integrated")}, "missing_pixels": missing,
+                **{key: values[key] for key in ("mean", "median", "integrated")}, "missing_pixels": missing or None,
                 "intensity_missing_reason": NO_NUMBERS if missing == row.area_px else None,
                 "storage_limit_fraction": limit_fraction(pixels, largest_value(plane.dtype)),
                 "storage_limit_missing_reason": None,
