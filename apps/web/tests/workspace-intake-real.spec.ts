@@ -28,8 +28,8 @@ async function files() {
   // One file with both colours, as Fiji saves a composite.
   const both = (field:string) => written([`${field}-actin.tif`, `${field}-dna.tif`], "tifffile.imwrite(out,np.stack(images),imagej=True,metadata={'axes':'CYX'})"), field = both("a9"), other = both("f9620");
   return {a9: tiff("BBBC007-a9.tif", field), f9620: tiff("BBBC007-f9620.tif", other), copy: tiff("BBBC007-a9 のコピー.tif", field), cut: tiff("BBBC007-e3.tif", other.subarray(0, 32)), whole: tiff("BBBC007-e3.tif", written(["a9-dna.tif"], "tifffile.imwrite(out,images[0][:200])")),
-    // One file for each colour, under the names of the Issue (#284).
-    colours: [tiff("BBBC007-a9-C01.tif", a9dna), tiff("BBBC007-a9-C02.tif", a9actin), tiff("BBBC007-f9620-C01.tif", f9620dna), tiff("BBBC007-f9620-C02.tif", f9620actin)],
+    // One file for each colour, with the channel as the name says it. (C01 and C02 could as well be two wells: docs/web.md.)
+    colours: [tiff("BBBC007-a9_ch01.tif", a9dna), tiff("BBBC007-a9_ch02.tif", a9actin), tiff("BBBC007-f9620_ch01.tif", f9620dna), tiff("BBBC007-f9620_ch02.tif", f9620actin)],
     // Nine plain squares with the numbers 1 to 9.
     regions: tiff("a9 の輪郭.tif", written(["a9-dna.tif"], "numbers=np.zeros(images[0].shape[:2],np.int32)", "for n in range(9): numbers[20+40*(n//3):40+40*(n//3),20+40*(n%3):40+40*(n%3)]=n+1", "tifffile.imwrite(out,numbers)")),
     // Three planes along Z, each the public image.
@@ -100,7 +100,7 @@ test.describe("real files against the real API", () => {
     const fields = await read<Array<{display_name:string;image_info:{channels:Array<{channel_id:string}>;reading:{sources:Array<{path:string}>}}}>>(page, "region-fields");
     const joined = Object.fromEntries(fields.map(field => [field.display_name, [field.image_info.channels.map(channel => channel.channel_id).sort().join(), field.image_info.reading.sources.length]]));
     expect(Object.values(joined)).toHaveLength(4);
-    expect(joined).toMatchObject({"BBBC007-a9": ["c01,c02", 2], "BBBC007-f9620": ["c01,c02", 2]});
+    expect(joined).toMatchObject({"BBBC007-a9": ["ch01,ch02", 2], "BBBC007-f9620": ["ch01,ch02", 2]});
     expect(Object.values(joined).filter(([ids]) => ids === "c01,c03,c04,c05")).toHaveLength(2);
     // Every colour holds the values of its own file.
     const values = JSON.parse(execFileSync(python!, ["-B", "-c", ["import json,os,sys,numpy as np", "from pathlib import Path", "from cytellect_api.db import Store,fields", "root=Path(os.environ['CYTELLECT_TEST_DATA_DIR'])",

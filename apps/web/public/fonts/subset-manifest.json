@@ -1225,6 +1225,6 @@
     "services/showcase/datasets/zenodo-6643470-oxaliplatin.json",
     "services/showcase/datasets/zenodo-6643470.json"
   ],
-  "sources_sha256": "f07c653a01fe098e3b463384290ee6b3511e27d6fee1ac49b1c381e19e3d54fc",
+  "sources_sha256": "d02bbfb2b9061bc656e9800fd11c72a81a871c3698f38123d90316d365e518b3",
   "output_sha256": "79ae6f35ac0525963161e41ebf4d90b160aa9327d9420312291c6fa60201a87e"
 }

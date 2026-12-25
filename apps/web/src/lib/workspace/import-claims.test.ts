@@ -23,7 +23,7 @@ describe("the windows of one browser", () => {
     one.leave("i1");await settled();expect(await other.others()).toEqual(new Set());expect(await other.take("i1")).toBe(true);
   });
   it("go on without a word where the browser has no locks, or cannot tell", async () => {
-    const none = browserClaims(undefined);expect(await none.take("i1")).toBe(true);none.leave("i1");expect(await none.others()).toEqual(new Set());
+    const none = browserClaims(null);expect(await none.take("i1")).toBe(true);none.leave("i1");expect(await none.others()).toEqual(new Set());
     const broken = browserClaims({request: async () => {throw new Error("InvalidStateError");}, query: async () => {throw new Error("InvalidStateError");}} as unknown as LockManager);
     expect(await broken.take("i1")).toBe(true);expect(await broken.others()).toEqual(new Set());
   });
