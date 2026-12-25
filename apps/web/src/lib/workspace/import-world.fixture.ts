@@ -29,7 +29,7 @@ export interface Window {number: number; imports: ReturnType<typeof createImport
   /** The images that the screen has read: after each word that they are others now. */
   seen: Set<string>}
 
-export function createWorld({pieceBytes = 4}: {pieceBytes?: number} = {}) {
+export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: number; plan?: (paths: readonly string[]) => ImportPlan} = {}) {
   const services = new Map<string, ReturnType<typeof createImportService<string>>>(), log: string[] = [], windows: Window[] = [];
   /** Each workspace has its own; most tests need the one of "w". */
   const serviceOf = (workspace: string) => {if (!services.has(workspace)) services.set(workspace, createImportService<string>({find, pieceBytes, copies: true}));return services.get(workspace)!;}, service = serviceOf("w");
@@ -102,7 +102,7 @@ export function createWorld({pieceBytes = 4}: {pieceBytes?: number} = {}) {
       });
       const wait = (ms: number) => new Promise<void>(go => {timers.push({at: now + ms, window: number, go});});
       const made: Window = {number, open: true, seen: new Set(service.fields().map(({id}) => id)), state: () => made.imports.getSnapshot(),
-        imports: createImports({workspace: async () => workspace(), onFields: () => {made.seen = new Set(service.fields().map(({id}) => id));}, plan: planByName, send, wait, claims})};
+        imports: createImports({workspace: async () => workspace(), onFields: () => {made.seen = new Set(service.fields().map(({id}) => id));}, plan, send, wait, claims})};
       windows.push(made);
       return made;
     },

@@ -2,14 +2,18 @@
  * The sending of images (imports.ts) in random orders: files finish, fail or cannot be opened, the connection ends, requests and
  * answers get lost, the researcher stops, goes on, changes the reading, closes the window or opens another one. Whatever happens, this
  * must be true at the end: nothing runs any more, the screen shows what the service has, and every file is an image or is named with
- * a reason. IMPORT_ORDERS=<count> tries more of them, IMPORT_ORDER=<number> a single one with all that happens in it.
+ * a reason. And at any time: an image whose files had all come stays as it is until it is read in another way, whatever else is
+ * chosen; only a file that its import is given can make a larger one of it. IMPORT_ORDERS=<count> tries more of them, IMPORT_ORDER=<number> a single one with all that happens in it.
  */
 import {expect, it} from "vitest";
+import {planOf} from "./import-plan";
 import {createWorld, type Window, type World} from "./import-world.fixture";
 import type {ImportItem} from "./imports";
 
 const random = (seed: number) => () => {seed = seed + 0x6d2b79f5 | 0;let t = Math.imul(seed ^ seed >>> 15, 1 | seed);t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;return ((t ^ t >>> 14) >>> 0) / 4294967296;};
 const RESTS = ["waiting", "stopped", "done"];
+/** How the two colours of an image are called. Read together, some of them mean other things than each alone. */
+const PAIRS = [["_c1", "_c2"], ["-ch1", "-ch2"], ["_DAPI", "_GFP"], ["_DAPI", "_KRAS"]];
 
 /** What must be true once nothing is left to happen. */
 function check(world: World, window: Window) {
@@ -48,8 +52,23 @@ function checkContent(world: World, chosen: Map<string, string>) {
 }
 
 async function play(seed: number, tell: (world: World) => void) {
-  const next = random(seed), one = <T,>(all: readonly T[]) => all[Math.floor(next() * all.length)], chance = (share: number) => next() < share, world = createWorld();
+  const next = random(seed), one = <T,>(all: readonly T[]) => all[Math.floor(next() * all.length)], chance = (share: number) => next() < share, world = createWorld({plan: planOf});
   tell(world);
+  /** The images whose files had all come, by their ids, the forms that were read in another way since, and the imports that were given
+   * files. */
+  const whole = new Map<string, {import: string; key: string; name: string; files: number[]}>(), readAnew = new Set<string>(), given = new Set<string>();
+  const stays = () => {
+    const {service} = world, fields = service.fields(), there = new Set(fields.map(({id}) => id));
+    for (const {id, import: own, key, name, form, files} of fields) if (readAnew.has(form)) whole.delete(id);else if (files.length === Number(/ of (\d+) colours$/.exec(form)?.[1] ?? 1)) whole.set(id, {import: own, key, name, files});
+    for (const [id, {import: own, key, name, files}] of whole) {
+      if (there.has(id)) continue;
+      whole.delete(id);
+      // One that was used only because the researcher asked for it leaves when that is taken back.
+      if (service.imports().find(stored => stored.id === own)?.found.aside.some(({set}) => set === key)) continue;
+      const larger = given.has(own) && fields.some(field => field.import === own && field.files.length > files.length && files.every(number => field.files.includes(number)));
+      expect([name, larger]).toEqual([name, true]);
+    }
+  };
   // In every other order there is one window alone. It has to be right by itself, and not only after it has asked for everything anew.
   const alone = chance(0.5), halted = new Set<string>(), stoppedOnce = new Set<string>(), goesOn = (key: string) => {halted.delete(key);};
   const kinds = ["image", "image", "image", "stack", "text", "label", "broken"], chosen = new Map<string, string>(), sets: Array<Array<[string, string, number]>> = [], errors: unknown[] = [];
@@ -59,9 +78,12 @@ async function play(seed: number, tell: (world: World) => void) {
   const open = async () => {const window = world.window();asks(window.imports.open("w", window.seen));await world.settle();return window;};
   const files = (set: Array<[string, string, number]>) => set.map(([path, content, modified]) => {chosen.set(`${path} ${modified}`, content);return world.file(path, content, modified);});
   let count = 0;
-  const set = () => Array.from({length: 1 + Math.floor(next() * 6)}, (_, at): [string, string, number] => {
-    const name = chance(0.4) ? `A0${1 + Math.floor(at / 2)}_c${1 + at % 2}.tif` : `${one(["a", "b", "c", "d"])}${at}.tif`;
-    return [name, `${one(kinds)} ${"x".repeat(Math.floor(next() * 12))}${chance(0.8) ? ++count : 0}`, sets.length + 1];});
+  const set = () => {
+    const pair = one(PAIRS);
+    return Array.from({length: 1 + Math.floor(next() * 6)}, (_, at): [string, string, number] => {
+      const name = chance(0.5) ? `A0${1 + Math.floor(at / 2)}${pair[at % 2]}.tif` : `${one(["a", "b", "c", "d"])}${at}.tif`;
+      return [name, `${one(kinds)} ${"x".repeat(Math.floor(next() * 12))}${chance(0.8) ? ++count : 0}`, sets.length + 1];});
+  };
   await open();
   const windows = () => world.windows.filter(window => window.open), item = (window: Window, of: (item: ImportItem) => boolean = () => true) => one(window.state().items.filter(of));
   const acts: Array<[number, () => void | Promise<unknown>]> = [
@@ -69,13 +91,15 @@ async function play(seed: number, tell: (world: World) => void) {
     [2, () => {if (sets.length) {const own = one(sets);world.log.push(`chooses again ${own.map(([path]) => path).join(", ")}`);asks(one(windows()).imports.add(files(own), goesOn));}}],
     [2, () => {const window = one(windows());world.log.push("stops");for (const {key, stage} of window.state().items) if (stage === "sending" || stage === "reading") {halted.add(key);stoppedOnce.add(key);}asks(window.imports.cancel());}],
     [2, () => {const window = one(windows()), own = item(window, ({stage}) => RESTS.includes(stage));if (own) {world.log.push(`goes on with ${own.view?.id}`);goesOn(own.key);asks(window.imports.resume(own.key));}}],
-    [1, () => {const window = one(windows()), own = item(window);if (own && sets.length) {world.log.push(`completes ${own.view?.id}`);goesOn(own.key);asks(window.imports.complete(own.key, files(one(sets))));}}],
+    [1, () => {const window = one(windows()), own = item(window);if (own && sets.length) {world.log.push(`completes ${own.view?.id}`);goesOn(own.key);if (own.view) given.add(own.view.id);asks(window.imports.complete(own.key, files(one(sets))));}}],
     [2, () => {const window = one(windows()), own = item(window, ({view}) => !!view?.aside.length);if (own) {world.log.push(`uses ${own.view!.id}`);const was = halted.has(own.key), work = window.imports.use(own.key, own.view!.aside.filter(() => chance(0.5)).map(({id}) => id));
       // (What a stopped reading does not have any more is refused, and leaves the import as it was.)
       goesOn(own.key);work.catch(() => {if (was) halted.add(own.key);});asks(work);}}],
     [2, () => {const window = one(windows()), field = one(window.state().views.flatMap(({fields}) => fields)), stored = field && world.service.fields().find(({id}) => id === field.field_id);
       if (!stored) return;
       const before = JSON.parse(stored.way)[1], plane = {heights: {mode: "plane" as const, first: Math.floor(next() * 3), last: null}};
+      for (const {id, form} of world.service.fields()) if (form === field.form) whole.delete(id);
+      readAnew.add(field.form);
       world.log.push(`reads ${field.field_id} in another way`);for (const {key, view} of window.state().items) if (view?.fields.some(({form}) => form === field.form)) goesOn(key);asks(window.imports.read({field_id: field.field_id, scope: "form", reading: chance(0.3) ? null : plane}, before));}],
     [1, () => {const window = one(windows()), own = item(window, ({view, stage}) => !view?.fields.length && stage !== "sending" && stage !== "reading");if (own) {world.log.push(`gives up ${own.view?.id}`);asks(window.imports.forget(own.key));}}],
     [1, async () => {if (!alone && windows().length < 2) {world.log.push("opens another window");await open();}}],
@@ -92,6 +116,7 @@ async function play(seed: number, tell: (world: World) => void) {
     else if (kind < 0.8 && world.pending().length) await world.happen(one(world.pending()));
     else if (kind < 0.92) await world.work();
     else await world.pass();
+    stays();
   }
   if (alone) {
     // The connection is back, and the files that could not be sent still cannot be.
@@ -111,7 +136,7 @@ async function play(seed: number, tell: (world: World) => void) {
   // The computer is well again, and every window hears that the service answers.
   world.log.push("all is well again");
   world.offline = false;world.faults.clear();world.unreadable.clear();
-  const calm = async () => {expect(await world.rest()).toBe(true);for (const window of windows()) asks(window.imports.refresh());expect(await world.rest()).toBe(true);};
+  const calm = async () => {stays();expect(await world.rest()).toBe(true);stays();for (const window of windows()) asks(window.imports.refresh());expect(await world.rest()).toBe(true);};
   for (const window of windows()) asks(window.imports.reconnected());
   await calm();
   for (const window of windows()) check(world, window);
@@ -129,7 +154,7 @@ async function play(seed: number, tell: (world: World) => void) {
     world.log.push(`chooses once more ${own.map(([path]) => path).join(", ")}`);asks(window.imports.add(files(own)));await calm();
     expect(lacking(own)).toBeLessThan(left);
   }
-  world.log.push("the end");
+  world.log.push("the end");stays();
   for (const own of windows()) check(world, own);
   checkContent(world, chosen);
   expect(window.state().items.filter(({stage}) => stage !== "done").map(({key, stage}) => [key, stage])).toEqual([]);
