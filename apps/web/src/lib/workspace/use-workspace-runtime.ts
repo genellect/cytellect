@@ -443,7 +443,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   function shownCandidate(field:string,target:ReviewTarget){
     const value=candidate(field,target);if(value||target!=="nuclei"||!state.busy)return value;
     const earlier=candidateStore.get(field)?.nuclei;if(!earlier)return undefined;
-    try{return sameRuntimeRecipe(earlier.recipe,runtimeRecipe("nuclei",nuclearChannel(field),state.settings,currentTargets.get(field)??{},state.processing))?earlier:undefined;}catch{return undefined;}
+    // Detected again, the field would keep the way in which these nuclei were sized: an analysis keeps its own (A18).
+    try{return sameRuntimeRecipe(earlier.recipe,runtimeRecipe("nuclei",nuclearChannel(field),state.settings,{nuclei:earlier,...currentTargets.get(field)},state.processing))?earlier:undefined;}catch{return undefined;}
   }
   /** Whether a field's candidates are being replaced: a run is about to start over them, or it finished the field and its
    * results are still being read. The field keeps saying 検出候補 meanwhile, never 未測定. */

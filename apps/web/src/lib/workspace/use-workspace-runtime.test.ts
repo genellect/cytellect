@@ -1249,6 +1249,15 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     runtime.setSettings(value=>({...value,nuclearProbability:.8}));void runtime.preview("f2","nuclei").catch(()=>undefined);
     expect(runtime.shownCandidate("f2","nuclei")).toBeUndefined();
   });
+  it.each([["another nucleolar setting",{nucleolarSigma:2},"rev-f2"],["another nuclear setting",{nuclearProbability:.8},undefined]] as const)(
+    "keeps nuclei that an analysis sized in its earlier way on screen under %s as those of the present way (requirement A18)",async(_name,change,shown)=>{
+    // The server detects the images of an analysis as those it holds; the client's own recipe names the present way.
+    const {runtime,adapter}=three(recipe=>[step({...recipe,version:"1.7.0",detection_scale:"nuclear-size/1.1.0"},"f2")]);
+    await runtime.load("w");await runtime.preview("f2","nuclei");
+    (adapter as unknown as {startWorkspaceRun:()=>Promise<unknown>}).startWorkspaceRun=()=>new Promise(()=>{});
+    runtime.setSettings(value=>({...value,...change}));void runtime.preview("f2","nuclei").catch(()=>undefined);
+    expect(runtime.shownCandidate("f2","nuclei")?.revision).toBe(shown);
+  });
   it("measures only the fields it is given and never adopts the candidates of the others",async()=>{
     const {runtime,startWorkspaceRun,acceptWorkspaceRun}=three(recipe=>[step(recipe,"f1"),step(recipe,"f2")]);
     await runtime.load("w");await runtime.preview("f2","nuclei");

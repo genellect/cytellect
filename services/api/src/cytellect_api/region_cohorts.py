@@ -2,6 +2,7 @@
 import hashlib
 import json
 import time
+from collections import Counter
 from copy import deepcopy
 from typing import Annotated, Literal
 
@@ -115,6 +116,7 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             raise HTTPException(409, "cohort_all_workspace_fields_required")
         snapshot, pins, source_records, backgrounds = {}, {}, {}, {}
         exclusions: list[dict] = []
+        recipes: dict[str, dict] = {}
         recipe = policy = meanings = None
         for source in sorted(body.sources, key=lambda item: item.field_id):
             saved = revision(source.revision_id, who)
@@ -128,6 +130,7 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             if recipe is not None and (comparable_region_recipe(config["recipe"]) != comparable_region_recipe(recipe) or config.get("measurement") != policy):
                 raise HTTPException(409, "cohort_recipe_mismatch")
             recipe, policy = config["recipe"], config.get("measurement")
+            recipes[fid] = config["recipe"]
             current_meanings = channel_meanings(config, fid)
             if meanings is not None and current_meanings != meanings:
                 raise HTTPException(409, "cohort_channel_identity_mismatch")
@@ -167,6 +170,13 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             exclusions.extend(item for item in config.get("exclusions", []) if item["field_id"] == fid)
             if fid in config.get("backgrounds", {}):
                 backgrounds[fid] = deepcopy(config["backgrounds"][fid])
+        # An analysis keeps one way of sizing its nuclei (workspace_runs.nuclear_scale_of). A set that holds several all the
+        # same is recorded with the recipe of the way that most of its fields have, and names the way of every field.
+        ways = {fid: value["detection_scale"] for fid, value in recipes.items() if value.get("detection_scale")}
+        counts = Counter(ways.values())
+        if len(counts) > 1:
+            common = max(counts, key=lambda way: (counts[way], way))
+            recipe = next(recipes[fid] for fid in ways if ways[fid] == common)
         if recipe and recipe.get("nucleus_diameter_px") is not None:
             recipe = {**recipe, "nucleus_diameter_px": None}  # Given for a field; its provenance keeps it.
         request = RegionAnalysisRequest.model_validate({"field_ids": sorted(ids), "recipe": recipe, "measurement": policy,
@@ -174,6 +184,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         config = {**region_request_config(request), "analysis_kind": "region-2d",
                   "field_snapshot": snapshot, "cohort_sources": pins,
                   "cohort_version": "1.0.0" if policy == {"version": "1.1.0", "mode": "raw_intensity"} else "1.1.0"}
+        if len(counts) > 1:
+            config["nuclear_scales"] = ways
         if adoption:
             config["workspace_selection"] = adoption
         if body.compartment_missing is not None:

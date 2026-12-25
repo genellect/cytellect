@@ -175,30 +175,85 @@ def _cellpose_initial(detector, *, nucleolar=False) -> str:
             + json.dumps(detector.model_dump(mode="json"), sort_keys=True) + ".")
 
 
+SCALE_RECIPES = {"nuclear-size/1.0.0": "1.7.0", "nuclear-size/1.1.0": "1.7.0", "nuclear-size/1.2.0": "1.9.0"}
+SIZE_ORIGINS = {"given": "given", "components": "estimated from the connected foreground",
+                "parts": "estimated from the separated parts"}
+COPY_REASONS = {"finest": "on the finest copy", "coarser": "on a three times coarser copy"}
+KEPT_REASONS = {"only_detection": "the only detection", "explains_most": "it explains most",
+                "explains_as_much": "it explains about as much as the best one, with fewer or better resolved nuclei",
+                "nearest_to_the_given": "its nuclei are nearest to the given diameter"}
+
+
 def _sized_methods(protocol):
-    return (f"Detection scale: {protocol}. Per field, the typical nucleus diameter was estimated from the nuclear channel "
-            "(block mean to a <=1024 px grid; foreground above the Otsu threshold after subtraction of a grey opening and "
-            "brighter than its surroundings; touching nuclei separated by a watershed on the distance map; area-weighted "
-            "median size) or given, and the detection copy was reduced so that this diameter is about "
-            f"{TARGET_DIAMETER_PX} px; small images are not enlarged. The nuclei found were checked by the share of the "
-            "image's structure that they explain, by their size and by their width relative to the field. Where they did "
-            "not pass, detection was repeated on the finest copy and on a three times coarser one (three detections at "
-            "most), and the detection that explained the image best was kept. StarDist segments nuclei of the size range "
-            "of its training data (Schmidt et al. 2018). Label edges are coarser by the reduction factor and can be "
-            "corrected; measurements retain original pixels.")
+    return (f"Detection scale: {protocol}. The typical nucleus diameter of a field was given, or estimated from the nuclear "
+            "channel in two ways. Connected foreground, the estimate of nuclear-size/1.1.0: block mean to a <=512 px grid, "
+            "Gaussian sigma 2 grid px, subtraction of the large-scale background by a grey opening with a square of a "
+            "quarter of the grid's long side, Otsu threshold, hole filling, area-weighted median component. Separated "
+            "parts: <=1024 px grid, Gaussian sigma 1 grid px, the same subtraction and threshold, only pixels brighter than "
+            "the mean of the window of a tenth of the long side around them, hole filling, touching parts divided by a "
+            "watershed on the smoothed distance map, area-weighted median part. Where the two differed by a factor of no "
+            "more than 1.6, the first was used; otherwise nuclei were detected at both sizes. The detection copy was reduced "
+            f"so that the diameter is about {TARGET_DIAMETER_PX} px; small images are not enlarged. The nuclei found were "
+            "judged by the share of the image's structure that they explain, on the <=1024 px grid: 1 minus the squared "
+            "differences from a model (the mean brightness of every nucleus, and between them a background smoothed with a "
+            "Gaussian of twice their typical diameter) divided by the squared differences from that background without "
+            "nuclei. Brightness beyond 1.5 times that of the usual nucleus above the background did not count, so that a few "
+            "bright spots do not decide. Where the nuclei explained less than 0.65, were typically wider than a quarter of "
+            "the field's long side, or were narrower than 0.6 of the diameter looked for, detection was repeated on the "
+            "finest copy or on one three times coarser, three detections at most. The one that explained most was kept, each "
+            "judged against the backgrounds that belong to all of them; of those that explained at least 0.9 as much as the "
+            "best and had no more than 1.5 times the fewest nuclei, the one with nuclei nearest to "
+            f"{TARGET_DIAMETER_PX} px on its copy. With a given diameter, the detection whose nuclei are nearest to it was "
+            "kept. Nuclei that explained no more than an uneven background would were discarded. StarDist segments nuclei of "
+            "the size range of its training data (Schmidt et al. 2018). Label edges are coarser by the reduction factor and "
+            "can be corrected; measurements retain original pixels.")
+
+
+def _mixed_ways(scales):
+    """A set whose nuclei were sized in different ways: which way every field has."""
+    fields_of: dict[str, list[str]] = {}
+    for fid, scale in sorted(scales.items()):
+        fields_of.setdefault(scale.get("protocol") or "not recorded", []).append(fid)
+    return ("The nuclei of this set were sized in different ways: "
+            + "; ".join(f"{way}{f' (nuclear recipe {SCALE_RECIPES[way]})' if way in SCALE_RECIPES else ''}: "
+                        f"field{'s' if len(fids) > 1 else ''} {', '.join(fids)}" for way, fids in sorted(fields_of.items()))
+            + ". The number and the area of the nuclei found can differ between these ways, and with them the values of "
+            "groups that hold different shares of each.")
 
 
 def _sized_field(fid, scale):
+    """What was done for one field to find the size of its nuclei: every estimate, every detection, and why one was kept."""
+    begin = f"Field {fid} detection scale {scale['protocol']}: "
+    if "looks" not in scale:  # nuclear-size/1.0.0 and 1.1.0: one estimate, one detection
+        side = scale.get("detection_max_side_px")
+        copy = "detection on the image as it is" if side is None else f"long side of the detection copy at most {side} px"
+        if scale.get("diameter_px") is None:
+            return begin + f"no nucleus diameter could be estimated ({scale.get('missing_reason') or 'not recorded'}); {copy}."
+        return begin + f"nucleus diameter used {scale['diameter_px']:.1f} px (estimated from the connected foreground); {copy}."
     looks, kept = scale["looks"], scale["looks"][scale["kept"]]
     if scale.get("diameter_px") is None:
         size = "no nuclei found"
     else:
-        origin = ("typical size of the nuclei found" if kept["looked_for_diameter_px"] is None
-                  else "given" if scale["diameter_source"] == "given" else "estimated from the image")
+        origin = SIZE_ORIGINS.get(kept.get("reason"), "typical size of the nuclei found")
         size = f"nucleus diameter used {scale['diameter_px']:.1f} px ({origin})"
-    return (f"Field {fid} detection scale {scale['protocol']}: {size}; long side of the detection copy "
-            f"{kept['detection_long_side_px']} px; {len(looks)} detection{'s' if len(looks) > 1 else ''}, "
-            f"number {scale['kept'] + 1} kept.")
+    estimates = ", ".join(f"{name} {scale[key]:.1f} px" if scale.get(key) else f"{name} none" for key, name in
+                          (("component_diameter_px", "connected foreground"), ("separated_diameter_px", "separated parts"))
+                          if key in scale)
+    given = f"Given diameter: {scale['diameters_px'][0]:.1f} px" if scale["diameter_source"] == "given" else None
+    lines = [begin + size, *filter(None, [given or estimates and f"Estimates: {estimates}"])]
+    for number, look in enumerate(looks, start=1):
+        wanted = (f"for {look['looked_for_diameter_px']:.1f} px" if look["looked_for_diameter_px"] is not None
+                  else COPY_REASONS.get(look.get("reason"), "at another size"))
+        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}, typical diameter {look['typical_diameter_px']:.1f} px, "
+                 f"explaining {look['explained_share']:.2f}" if look["nuclei"] else "no objects")
+        lines.append(f"Detection {number} {wanted}, copy with a long side of {look['detection_long_side_px']} px: {found}")
+    because = scale.get("kept_because")
+    if because == "nothing_explained":
+        lines.append("What was found explains no more than an uneven background and was discarded"
+                     if any(look["nuclei"] for look in looks) else "No nuclei is the result")
+    else:
+        lines.append(f"Detection {scale['kept'] + 1} was kept" + (f": {KEPT_REASONS[because]}" if because in KEPT_REASONS else ""))
+    return ". ".join(lines) + "."
 
 
 def region_methods(config, report, provenance):
@@ -261,10 +316,18 @@ def region_methods(config, report, provenance):
     if isinstance(request.recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):
         lines = [line.replace("a confirmed nuclear-stain channel", "the adopted nuclear-role channel") for line in lines]
         lines.append(f"Nuclear role evidence: {request.recipe.nuclear_role_source}; adoption does not certify segmentation quality.")
+    # How the size of the detection copy was chosen. Every field says so itself: a set can hold fields that were sized
+    # in different ways, each of which belongs to a version of the recipe.
+    scales = {fid: (provenance.get("fields", {}).get(fid, {}).get("detector") or {}).get("detection_scale") or {}
+              for fid in request.field_ids}
+    protocols = {scale["protocol"] for scale in scales.values() if scale.get("protocol")}
+    if not protocols and isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
+        protocols = {request.recipe.detection_scale}
     if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):
         detector = request.recipe.detector
+        versions = " and ".join(sorted({SCALE_RECIPES.get(protocol, request.recipe.version) for protocol in protocols})) or request.recipe.version
         lines.extend([
-            (f"Nuclear recipe {request.recipe.version}; defining channel {request.recipe.defining_channel_id}."
+            (f"Nuclear recipe {versions}; defining channel {request.recipe.defining_channel_id}."
              if isinstance(request.recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)) else
              f"Nuclear recipe {request.recipe.version}; confirmed defining channel {request.recipe.defining_channel_id}."),
             f"Detection normalization percentiles {detector.percentile_low:g}–{detector.percentile_high:g}; "
@@ -276,12 +339,8 @@ def region_methods(config, report, provenance):
         lines.append(f"Requested detection maximum side: {request.recipe.detection_max_side_px} px; "
                      "no upscaling. Runtime capacity can reduce detection further. "
                      "The actual transform is recorded per field; measurements retain original pixels.")
-    # Fields of one cohort can differ in how the size of their detection copy was chosen; each says so itself.
-    scales = {fid: (provenance.get("fields", {}).get(fid, {}).get("detector") or {}).get("detection_scale") or {}
-              for fid in request.field_ids}
-    protocols = {scale["protocol"] for scale in scales.values() if scale.get("protocol")}
-    if not protocols and isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
-        protocols = {request.recipe.detection_scale}
+    if len(protocols) > 1:
+        lines.append(_mixed_ways(scales))
     for protocol in sorted(protocols):
         if protocol == "nuclear-size/1.2.0":
             lines.append(_sized_methods(protocol))
@@ -325,7 +384,7 @@ def region_methods(config, report, provenance):
                     "Labels are restored by nearest-neighbour pixel-centre mapping to original coordinates. "
                     "Measurement uses the original-resolution measurement planes. "
                     "Reduced detection resolution may change segmentation and requires inspection.")
-            if scales[fid].get("looks"):
+            if scales[fid]:
                 lines.append(_sized_field(fid, scales[fid]))
             lines.append(f"Field {fid} detector origin: revision {event.get('origin_revision_id')}; "
                          f"executed in this attempt: {event.get('executed_this_attempt')}; "

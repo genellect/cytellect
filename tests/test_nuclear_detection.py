@@ -1,7 +1,8 @@
 """Nuclei at the size at which they explain the image (nuclear-size/1.2.0): the search, the recipe, the worker, Fiji.
 
-The search is tested on registered public images with the outlines drawn for them (BBBC039) in place of the detector: what
-a wrong detection copy gives (a clump, pieces, nothing) is made from those outlines. Real detections need Fiji."""
+The search is tested on registered public images, with two stand-ins for the detector: the outlines drawn for an image
+(BBBC039), from which what a wrong detection copy gives (a clump, pieces, nothing) is made; and what Fiji/StarDist found in
+six small crops on the copies that the search asks for (fixtures/public/nuclear-size). Detections of today need Fiji."""
 import json
 import math
 import os
@@ -10,11 +11,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
-from cytellect_analysis.engine import nuclear_detection_shape
+from cytellect_analysis import nuclear_detection
+from cytellect_analysis.engine import EngineUnavailable, nuclear_detection_shape
 from cytellect_analysis.nuclear_detection import (
     EXPLAINED_WELL,
     MAXIMUM_LOOKS,
+    MINIMUM_SHORT_SIDE,
     PROTOCOL,
+    _Structure,
     detect_sized_nuclei,
     estimate_nuclear_size,
     explained_share,
@@ -25,7 +29,7 @@ from cytellect_analysis.nuclear_scale import (
     estimate_nuclear_diameter,
 )
 from cytellect_analysis.region_contracts import NuclearDetectorSpec, RegionAnalysisRequest, SizedNuclearRecipe
-from cytellect_analysis.region_exports import region_methods
+from cytellect_analysis.region_exports import _sized_field, _sized_methods, region_methods
 from cytellect_api.storage import read_json
 from cytellect_worker import regions
 from skimage.segmentation import expand_labels
@@ -37,6 +41,7 @@ from test_region_worker import execute
 
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
 FIELDS = benchmark.verify()["images"]
+CROPS = PUBLIC / "nuclear-size"
 
 
 def field(number=0):
@@ -74,6 +79,38 @@ class Detector:
         return self.answers[number], {"answer": number}
 
 
+class Recorded:
+    """What Fiji/StarDist found in a small public crop on each copy, given back for the copy that is asked for."""
+    def __init__(self, name):
+        self.image = tifffile.imread(CROPS / f"{name}.tif")
+        with np.load(CROPS / "detections.npz") as saved:
+            found = {key.partition("/")[2]: saved[key].astype(np.uint32) for key in saved.files if key.startswith(f"{name}/")}
+        self.drawn = found.pop("drawn", None)
+        self.found, self.asked = {int(side): labels for side, labels in found.items()}, []
+
+    def on(self, side):
+        copy = max(nuclear_detection_shape(self.image.shape, detection_max_side=side))
+        nearest = min(self.found, key=lambda known: abs(known - copy))
+        assert abs(nearest - copy) <= 0.03 * copy, f"no detection was recorded on a copy of {copy} px"
+        return self.found[nearest]
+
+    def __call__(self, side, number):
+        self.asked.append(side)
+        return self.on(side), {}
+
+    def of_one_estimate(self):
+        """The result of nuclear-size/1.1.0."""
+        return self.on(automatic_detection_max_side(self.image.shape, estimate_nuclear_diameter(self.image)["diameter_px"]))
+
+
+def matched(drawn, found):
+    """Drawn nuclei that one found nucleus covers, with more than half of their union in common."""
+    pairs, pixels = np.unique(drawn.astype(np.int64) * (int(found.max()) + 1) + found, return_counts=True)
+    a, b = np.divmod(pairs, int(found.max()) + 1)
+    union = np.bincount(drawn.ravel())[a] + np.bincount(found.ravel())[b] - pixels
+    return int(((a > 0) & (b > 0) & (pixels > 0.5 * union)).sum())
+
+
 def without_nuclei(side=256):
     """The darkest window of the public images in which no nucleus was drawn: background and noise, no fragments."""
     windows = [image[y:y + side, x:x + side] for image, drawn in map(field, range(len(FIELDS)))
@@ -102,6 +139,7 @@ def test_drawn_nuclei_explain_the_image_and_are_kept_without_a_second_detection(
     assert labels is drawn and engine == {"answer": 0} and record["protocol"] == PROTOCOL
     assert record["looks"][0]["explained_share"] >= EXPLAINED_WELL and record["kept"] == 0
     assert record["looks"][0]["looked_for_diameter_px"] == record["diameter_px"] and record["diameter_source"] == "image"
+    assert (record["looks"][0]["reason"], record["kept_because"]) == ("components", "only_detection")
     # A field that the estimate of 1.1.0 sized well gets the detection copy it had before.
     before = estimate_nuclear_diameter(image)["diameter_px"]
     assert record["component_diameter_px"] == before and record["diameters_px"] == [before]
@@ -148,9 +186,13 @@ def test_when_the_two_estimates_part_both_sizes_are_looked_at(monkeypatch, right
     labels, _, record = detect_sized_nuclei(image, detector)
     assert labels is drawn and record["kept"] == right and record["diameter_px"] == sizes[right]
     assert detector.sides == [nuclear_side(image, size) for size in sizes]
-    # Three times apart or more, the larger one is a clump, or the field: it is not looked at.
-    sizes[1] = 3.1 * sizes[0]
-    assert estimate_nuclear_size(image)["diameters_px"] == sizes[:1]
+    assert record["kept_because"] == "explains_most"
+    assert [look["reason"] for look in record["looks"]] == ["parts", "components"]
+    # However far apart they are, neither is thrown away; when they agree, that of 1.1.0 is used.
+    sizes[1] = 9 * sizes[0]
+    assert estimate_nuclear_size(image)["diameters_px"] == sizes
+    sizes[1] = 1.5 * sizes[0]
+    assert estimate_nuclear_size(image)["diameters_px"] == sizes[1:]
 
 
 def test_nuclei_found_in_pieces_are_looked_at_again_on_a_coarser_copy():
@@ -163,13 +205,133 @@ def test_nuclei_found_in_pieces_are_looked_at_again_on_a_coarser_copy():
     assert second["detection_long_side_px"] == round(first["detection_long_side_px"] / 3)
 
 
+def around(labels, share):
+    """The square window in which the nucleus nearest to the middle of the field is so wide, as part of the side."""
+    middle = [length / 2 for length in labels.shape]
+    number = min(range(1, int(labels.max()) + 1), key=lambda n: math.dist(
+        [np.mean(place) for place in np.nonzero(labels == n)] or middle, middle) if (labels == n).any() else math.inf)
+    places = np.nonzero(labels == number)
+    side = min(round(2 * math.sqrt(len(places[0]) / math.pi) / share), *labels.shape)
+    start = [min(max(0, round(float(np.mean(place)) - side / 2)), length - side)
+             for place, length in zip(places, labels.shape, strict=True)]
+    return tuple(slice(begin, begin + side) for begin in start), number
+
+
+@pytest.mark.parametrize("share", [0.3, 0.5, 0.8])
+@pytest.mark.parametrize("number", range(len(FIELDS)))
+def test_a_nucleus_that_fills_much_of_the_field_stays_one(number, share):
+    """As at high magnification, with the detector as it is there: on a fine copy it finds the texture of a wide nucleus."""
+    whole, drawn = field(number)
+    window, _ = around(drawn, share)
+    factor = math.ceil(600 / (window[0].stop - window[0].start))
+    image = enlarged(np.ascontiguousarray(whole[window]), factor)
+    nuclei = np.unique(drawn[window], return_inverse=True)[1].reshape(whole[window].shape).astype(np.uint32)
+    nuclei = enlarged(nuclei, factor)
+    width = share * max(image.shape)
+
+    def detector(side, _):
+        on_the_copy = width * max(nuclear_detection_shape(image.shape, detection_max_side=side)) / max(image.shape)
+        return (nuclei if on_the_copy < 90 else in_pieces(nuclei, round(width / 5), round(width / 40))), {}
+    labels, _, record = detect_sized_nuclei(image, detector)
+    assert labels is nuclei, record
+    # The measure holds for them, too: right outlines explain the image well however wide the nuclei are.
+    assert explained_share(image, nuclei, width) >= EXPLAINED_WELL
+
+
+def test_wide_nuclei_that_the_detector_cut_on_its_own_copy_are_found_whole():
+    """HaCaT cells and a cryosection (public, with drawn outlines) in which nuclei fill a third to a half of the field."""
+    for name in ("wide-nucleus", "wide-nuclei"):
+        crop = Recorded(name)
+        labels, _, record = detect_sized_nuclei(crop.image, crop)
+        assert count(labels) == record["looks"][record["kept"]]["nuclei"] < record["looks"][0]["nuclei"]
+        assert matched(crop.drawn, labels) == count(labels) >= matched(crop.drawn, crop.of_one_estimate())
+
+
+@pytest.mark.parametrize("name,nuclei,by_eye", [("chromocentres-48h", 20, 21), ("chromocentres-24h", 17, 19)])
+def test_the_bright_spots_of_a_nucleus_do_not_pass_for_nuclei(name, nuclei, by_eye):
+    """Mouse nuclei with chromocentres, among condensed bodies of dying cells: on a fine copy the spots are found, 131 and
+    86 of them, and hold more of the brightness differences than the nuclei."""
+    crop = Recorded(name)
+    labels, _, record = detect_sized_nuclei(crop.image, crop)
+    assert count(labels) == nuclei and abs(nuclei - by_eye) <= 2
+    assert max(look["nuclei"] for look in record["looks"]) > 4 * by_eye
+
+
+def test_the_limit_on_brightness_does_not_cut_into_usual_nuclei():
+    for image, drawn in map(field, range(len(FIELDS))):
+        structure = _Structure(image)
+        inside = structure.grid[drawn[structure.places] > 0]
+        assert np.median(inside) < structure.grid.max()
+        # Nor where a window holds hardly any nucleus, and what stands out is mostly noise.
+    crop = Recorded("one-small-nucleus")
+    labels, _, record = detect_sized_nuclei(crop.image, crop)
+    assert count(labels) == matched(crop.drawn, labels) == 1 and record["kept_because"] == "explains_most"
+
+
+def test_a_clump_does_not_win_by_the_glow_around_it():
+    """An organoid (public): as one object it takes the glow of the tissue for itself. Judged against the background that
+    goes with its nuclei as well, it explains far less than they do."""
+    crop = Recorded("organoid")
+    labels, _, record = detect_sized_nuclei(crop.image, crop)
+    assert count(crop.of_one_estimate()) == 1 and count(labels) == 88
+    # Nuclei there touch, and lie in a glow: only what is brighter than its surroundings measures them.
+    assert record["separated_diameter_px"] == pytest.approx(typical_diameter(labels), rel=0.3)
+
+
+def halves(labels):
+    """Every nucleus cut in two along the row of its middle."""
+    rows = np.arange(labels.shape[0])[:, None]
+    middle = np.array([0.0, *(float(np.mean(np.nonzero(labels == n)[0])) if (labels == n).any() else 0.0
+                              for n in range(1, int(labels.max()) + 1))])
+    return np.where(labels > 0, 2 * labels - (rows < middle[labels]), 0).astype(np.uint32)
+
+
+def test_of_detections_that_explain_equally_much_the_one_with_whole_nuclei_in_the_right_size_is_kept(monkeypatch):
+    image, drawn = (enlarged(array, 3) for array in field())
+    typical = typical_diameter(drawn)
+
+    def kept(sizes, *answers):
+        monkeypatch.setattr("cytellect_analysis.nuclear_detection._separated_diameter", lambda image: sizes[0])
+        monkeypatch.setattr("cytellect_analysis.nuclear_detection.estimate_nuclear_diameter",
+                            lambda image, protocol: {"diameter_px": sizes[1]})
+        # Nuclei much smaller than they were looked for ask for one more detection, which finds nothing here.
+        _, _, record = detect_sized_nuclei(image, Detector(*answers, np.zeros_like(drawn)))
+        return record["kept"], record["kept_because"], [look["explained_share"] for look in record["looks"]]
+    # The same nuclei twice: that of the copy on which they are nearest to the size that the detector finds best.
+    assert kept([typical, 2.4 * typical], drawn, drawn.copy())[0] == 0
+    assert kept([typical / 2.4, typical], drawn, drawn.copy())[0] == 1
+    # Halves of nuclei explain as much as nuclei, and here lie nearer to that size; but there are twice as many.
+    number, because, shares = kept([typical, 2.4 * typical], halves(drawn), drawn)
+    assert number == 1 and shares[0] >= shares[1] and because == "explains_as_much"
+    # A detection that misses every fifth nucleus does not explain as much, though its copy has the better size.
+    number, because, shares = kept([typical, 2.4 * typical], np.where(drawn % 5, drawn, 0).astype(np.uint32), drawn)
+    assert number == 1 and shares[0] < shares[1] and because == "explains_most"
+
+
 def test_a_field_without_nuclei_has_none():
     """A coarse copy shows the noise as one object, and that object explains nothing."""
     empty = without_nuclei()
     nothing, everything = np.zeros(empty.shape, np.uint32), np.ones(empty.shape, np.uint32)
     for answers in ((everything, nothing, everything), (nothing, everything, everything), (nothing, nothing, nothing)):
         labels, _, record = detect_sized_nuclei(empty, Detector(*answers))
-        assert count(labels) == 0 and record["diameter_px"] is None
+        assert count(labels) == 0 and record["diameter_px"] is None and record["kept_because"] == "nothing_explained"
+    # A given diameter does not make a nucleus of the field either.
+    for given in (34, 120, 300):
+        for answers in ((everything, everything), (nothing, everything), (nothing, nothing)):
+            labels, _, record = detect_sized_nuclei(empty, Detector(*answers), diameter_px=given)
+            assert count(labels) == 0 and record["diameter_px"] is None and record["diameter_source"] == "given"
+
+
+def test_no_copy_is_asked_for_on_which_there_is_nothing_to_see():
+    """Strips of a public field, 3 to 40 px high: with a lower side of 1 px the detector fails, and the field with it."""
+    image, _ = field()
+    for height in (3, 16, 40):
+        strip = np.ascontiguousarray(image[100:100 + height])
+        detector = Detector(*[np.zeros(strip.shape, np.uint32)] * MAXIMUM_LOOKS)
+        detect_sized_nuclei(strip, detector)
+        detect_sized_nuclei(strip, given := Detector(*[np.zeros(strip.shape, np.uint32)] * MAXIMUM_LOOKS), diameter_px=600)
+        for side in [*detector.sides, *given.sides]:
+            assert min(nuclear_detection_shape(strip.shape, detection_max_side=side)) >= min(height, MINIMUM_SHORT_SIDE)
 
 
 def test_at_most_three_detections_and_none_of_the_same_size():
@@ -255,6 +417,85 @@ def test_worker_records_how_the_size_was_found_and_reuses_the_nuclei(tmp_path, m
     assert refused["field_failures"] == [{"field_id": "f1", "reason": "region_parent_detector_provenance_invalid"}]
 
 
+def field_line(scale):
+    """What the Methods text says about one field."""
+    return _sized_field("f1", scale)
+
+
+def test_methods_say_for_every_field_which_estimate_was_used_how_often_was_detected_and_why_one_was_kept():
+    crop = Recorded("chromocentres-24h")
+    _, _, record = detect_sized_nuclei(crop.image, crop)
+    first, second, third = record["looks"]
+    line = field_line(record)
+    assert line.startswith(f"Field f1 detection scale {PROTOCOL}: nucleus diameter used {third['typical_diameter_px']:.1f} px "
+                           "(typical size of the nuclei found). ")
+    assert (f"Estimates: connected foreground {record['component_diameter_px']:.1f} px, "
+            f"separated parts {record['separated_diameter_px']:.1f} px. ") in line
+    assert (f"Detection 1 for {record['separated_diameter_px']:.1f} px, copy with a long side of 512 px: 86 objects, "
+            f"typical diameter {first['typical_diameter_px']:.1f} px, explaining {first['explained_share']:.2f}. ") in line
+    assert f"Detection 2 for {record['component_diameter_px']:.1f} px, " in line and f"{second['nuclei']} objects" in line
+    assert "Detection 3 on a three times coarser copy, " in line
+    assert line.endswith("Detection 3 was kept: it explains about as much as the best one, with fewer or better resolved nuclei.")
+    # One detection, the detection that explains most, and no nuclei at all.
+    image, drawn = field()
+    _, _, record = detect_sized_nuclei(image, Detector(drawn))
+    line = field_line(record)
+    assert f"nucleus diameter used {record['diameter_px']:.1f} px (estimated from the connected foreground). " in line
+    assert line.endswith("Detection 1 was kept: the only detection.") and "Detection 2" not in line
+    crop = Recorded("wide-nucleus")
+    line = field_line(detect_sized_nuclei(crop.image, crop)[2])
+    assert line.endswith("Detection 2 was kept: it explains most.")
+    empty = without_nuclei()
+    nothing, everything = np.zeros(empty.shape, np.uint32), np.ones(empty.shape, np.uint32)
+    line = field_line(detect_sized_nuclei(empty, Detector(everything, nothing, everything))[2])
+    assert line.startswith(f"Field f1 detection scale {PROTOCOL}: no nuclei found. ") and line.endswith(
+        "What was found explains no more than an uneven background and was discarded.")
+    assert field_line(detect_sized_nuclei(empty, Detector(nothing, nothing, nothing))[2]).endswith("No nuclei is the result.")
+    # The earlier ways: one estimate, one detection.
+    record = {**estimate_nuclear_diameter(image), "detection_max_side_px": 300}
+    assert field_line(record) == (f"Field f1 detection scale nuclear-size/1.1.0: nucleus diameter used "
+                                  f"{record['diameter_px']:.1f} px (estimated from the connected foreground); "
+                                  "long side of the detection copy at most 300 px.")
+    record = {**estimate_nuclear_diameter(np.full((64, 64), 7, np.uint16)), "detection_max_side_px": None}
+    assert field_line(record) == ("Field f1 detection scale nuclear-size/1.1.0: no nucleus diameter could be estimated "
+                                  "(uniform_image); detection on the image as it is.")
+
+
+def test_the_methods_text_gives_the_numbers_that_the_search_uses():
+    text = _sized_methods(PROTOCOL)
+    for words in (f"<={nuclear_detection.GRID_SIDE} px grid", f"factor of no more than {nuclear_detection.AGREEMENT}",
+                  f"diameter is about {TARGET_DIAMETER_PX} px", f"beyond {nuclear_detection.GLARE} times that of the usual nucleus",
+                  f"explained less than {nuclear_detection.EXPLAINED_WELL}",
+                  f"narrower than {nuclear_detection.SMALLER_THAN_EXPECTED} of the diameter looked for",
+                  f"at least {nuclear_detection.EXPLAINED_EQUALLY} as much as the best",
+                  f"no more than {nuclear_detection.SAME_NUMBER} times the fewest nuclei"):
+        assert words in text, words
+    assert (nuclear_detection.SURROUNDINGS, nuclear_detection.WIDE, nuclear_detection.COARSER, MAXIMUM_LOOKS) == (0.1, 0.25, 3, 3)
+    assert ("a tenth of the long side" in text and "wider than a quarter of the field's long side" in text
+            and "one three times coarser, three detections at most" in text)
+
+
+def test_a_later_detection_that_fails_fails_the_field_with_its_reason(tmp_path, monkeypatch):
+    """Half a search is no result: the field is not measured on what the first detection found."""
+    store, settings, config = nuclear_fields(tmp_path)
+    config["recipe"] = recipe().model_dump(mode="json")
+    calls = []
+
+    def detector(image, *args, **kwargs):
+        calls.append(kwargs["detection_max_side"])
+        if len(calls) > 1:
+            raise EngineUnavailable("fiji_timeout")
+        return np.zeros(image.shape, np.uint32), {}
+    monkeypatch.setattr(regions, "detect_nuclei", detector)
+    monkeypatch.setattr("cytellect_analysis.nuclear_detection.estimate_nuclear_size", lambda image: {
+        "component_diameter_px": 900.0, "separated_diameter_px": 5.0, "diameters_px": [5.0, 900.0]})
+    monkeypatch.setattr("cytellect_analysis.nuclear_detection.MINIMUM_DETECTION_SIDE", 4)
+    monkeypatch.setattr("cytellect_analysis.nuclear_detection.MINIMUM_SHORT_SIDE", 4)
+    report = execute(store, settings, config)
+    assert len(calls) == 2 and report["field_failures"] == [{"field_id": "f1", "reason": "fiji_timeout"}]
+    assert "f1" not in report["field_tables"]
+
+
 def test_a_field_without_nuclei_is_measured_as_none(tmp_path, monkeypatch):
     store, settings, config = nuclear_fields(tmp_path)
     config["recipe"] = recipe().model_dump(mode="json")
@@ -265,26 +506,86 @@ def test_a_field_without_nuclei_is_measured_as_none(tmp_path, monkeypatch):
     assert "Field f1 detection scale nuclear-size/1.2.0: no nuclei found" in region_methods(config, report, provenance)
 
 
-def test_fields_sized_in_different_ways_are_compared_together(tmp_path, monkeypatch):
-    """New images of a workspace that has nuclei of 1.1.0, and a field whose diameter was given, join one comparison."""
-    auto = {"version": "1.7.0", "detection_scale": "nuclear-size/1.1.0"}
-    given = {"version": "1.9.0", "detection_scale": PROTOCOL, "nucleus_diameter_px": 7.0}
-    client, app, settings, wid, body, _ = setup_cohort(tmp_path, nuclear=True, monkeypatch=monkeypatch, recipes=[auto, given])
+EARLIER = {"version": "1.7.0", "detection_scale": "nuclear-size/1.1.0"}
+GIVEN = {"version": "1.9.0", "detection_scale": PROTOCOL, "nucleus_diameter_px": 7.0}
+
+
+def two_fields(tmp_path, monkeypatch, *recipes):
+    """Two saved fields with one nucleus each: a bright square, where the stand-in for the detector finds one."""
+    pixels = np.full((12, 12), 10, np.uint16)
+    pixels[4:6, 4:6] = 200
+    return setup_cohort(tmp_path, nuclear=True, monkeypatch=monkeypatch, recipes=recipes, pixels=pixels)
+
+
+def region_set(client, app, settings, wid, body):
+    """A comparison set made of the saved fields, its report, record and Methods text."""
     queued = client.post(f"/v1/workspaces/{wid}/region-cohorts", json=body, headers=HEADERS)
     assert queued.status_code == 202, queued.text
     report = finish_analysis(app, settings)
-    assert report["field_failures"] == [] and report["recipe"].get("nucleus_diameter_px") is None
     saved = app.state.store.one(regions.revisions, id=queued.json()["revision_id"])
     provenance = read_json(app.state.store.safe_path(saved["result_dir"], "provenance.json"))
-    methods = region_methods(saved["config"], report, provenance)
+    return saved, report, provenance, region_methods(saved["config"], report, provenance)
+
+
+@pytest.mark.parametrize("recipes", [(EARLIER, GIVEN), (GIVEN, EARLIER)])
+def test_a_set_of_nuclei_that_were_sized_in_different_ways_says_so_for_every_field(tmp_path, monkeypatch, recipes):
+    """An analysis keeps one way (test_workspace_runs.py), so such a set arises only by requests that name another. It is
+    compared all the same, a field whose diameter was given included, and nothing is hidden (requirement A18)."""
+    client, app, settings, wid, body, _ = two_fields(tmp_path, monkeypatch, *recipes)
+    saved, report, provenance, methods = region_set(client, app, settings, wid, body)
+    assert report["field_failures"] == [] and report["recipe"].get("nucleus_diameter_px") is None
+    ways = {source["field_id"]: recipe["detection_scale"] for source, recipe in zip(body["sources"], recipes, strict=True)}
+    assert saved["config"]["nuclear_scales"] == provenance["nuclear_scales"] == ways
+    # The recipe of the set does not depend on the names of the fields, which are drawn by chance.
+    assert (report["recipe"]["version"], report["recipe"]["detection_scale"]) == ("1.9.0", PROTOCOL)
     assert "Detection scale: nuclear-size/1.1.0." in methods and f"Detection scale: {PROTOCOL}." in methods
-    assert "nucleus diameter used 7.0 px (given)" in methods
+    old, new = (next(fid for fid, way in ways.items() if way == wanted) for wanted in ("nuclear-size/1.1.0", PROTOCOL))
+    assert "Nuclear recipe 1.7.0 and 1.9.0; defining channel ch1." in methods
+    assert ("The nuclei of this set were sized in different ways: nuclear-size/1.1.0 (nuclear recipe 1.7.0): "
+            f"field {old}; {PROTOCOL} (nuclear recipe 1.9.0): field {new}.") in methods
+    assert f"Field {old} detection scale nuclear-size/1.1.0: " in methods
+    assert f"Field {new} detection scale {PROTOCOL}: nucleus diameter used 7.0 px (given). Given diameter: 7.0 px." in methods
+    # Measured again, by either way to ask for it, every field keeps its nuclei, and the set its record.
+    request = {"field_ids": sorted(ways), "recipe": saved["config"]["recipe"], "backgrounds": {},
+               "measurement": saved["config"]["measurement"], "reuse_revision": saved["id"]}
+    again = client.post(f"/v1/workspaces/{wid}/region-analyses", json=request, headers=HEADERS)
+    assert again.status_code == 202, again.text
+    repeated = finish_analysis(app, settings)
+    assert repeated["field_failures"] == [] and set(repeated["field_tables"]) == set(ways)
+    assert app.state.store.one(regions.revisions, id=again.json()["revision_id"])["config"]["nuclear_scales"] == ways
+
+
+def test_a_set_of_one_way_names_it_once_and_keeps_its_record(tmp_path, monkeypatch):
+    client, app, settings, wid, body, _ = two_fields(tmp_path, monkeypatch, GIVEN, GIVEN)
+    saved, _, provenance, methods = region_set(client, app, settings, wid, body)
+    assert "nuclear_scales" not in saved["config"] and "nuclear_scales" not in provenance
+    assert "sized in different ways" not in methods and "Nuclear recipe 1.9.0; defining channel ch1." in methods
+
+
+def test_nuclei_of_other_detector_settings_are_still_refused(tmp_path, monkeypatch):
+    other = {**EARLIER, "detector": {**NuclearDetectorSpec().model_dump(mode="json"), "probability": 0.7}}
+    client, _, _, wid, body, _ = two_fields(tmp_path, monkeypatch, EARLIER, other)
+    refused = client.post(f"/v1/workspaces/{wid}/region-cohorts", json=body, headers=HEADERS)
+    assert (refused.status_code, refused.json()["detail"]) == (409, "cohort_recipe_mismatch")
 
 
 # --- the real detector ---
 
+@pytest.fixture(scope="module")
+def running_engine(tmp_path_factory):
+    """One JVM and one compiled bridge for all of them, as the worker keeps them."""
+    from cytellect_analysis.engine import close_bridge_session, configure_bridge_cache, enable_bridge_session
+
+    folder = tmp_path_factory.mktemp("engine")
+    configure_bridge_cache(folder / "cache")
+    enable_bridge_session(folder)
+    yield folder
+    close_bridge_session()
+    configure_bridge_cache(None)
+
+
 @pytest.fixture
-def fiji(tmp_path):
+def fiji(tmp_path, running_engine):
     executable = os.environ.get("CYTELLECT_FIJI_EXECUTABLE")
     if not executable:
         pytest.skip("Real Fiji runtime not configured; this check has NOT passed")
@@ -292,7 +593,8 @@ def fiji(tmp_path):
 
     def find(image, name="field", **given):
         return detect_sized_nuclei(image, lambda side, number: detect_nuclei(
-            image, NuclearDetectorSpec(), tmp_path / f"{name}-{number}", executable, detection_max_side=side), **given)
+            image, NuclearDetectorSpec(), tmp_path / f"{name}-{number}", executable, scratch_root=running_engine,
+            detection_max_side=side), **given)
     return find
 
 
@@ -330,3 +632,15 @@ def test_real_detections_of_a_field_without_nuclei_and_of_one_under_a_bright_bac
     labels, _, _ = fiji(image, "background")
     areas = np.bincount(labels.ravel())[1:]
     assert count(labels) >= 5 and areas.max() < 0.05 * image.size
+
+
+@pytest.mark.fiji
+@pytest.mark.parametrize("name", ["chromocentres-48h", "chromocentres-24h", "organoid", "wide-nucleus", "wide-nuclei", "one-small-nucleus"])
+def test_real_detections_of_the_small_crops_end_as_the_recorded_ones(fiji, name):
+    """What the fast tests take from fixtures/public/nuclear-size/detections.npz is what the detector finds today."""
+    crop = Recorded(name)
+    expected, _, recorded = detect_sized_nuclei(crop.image, crop)
+    labels, _, record = fiji(crop.image, name)
+    assert [look["detection_long_side_px"] for look in record["looks"]] == [look["detection_long_side_px"] for look in recorded["looks"]]
+    assert record["kept"] == recorded["kept"] and count(labels) == pytest.approx(count(expected), rel=0.05)
+    assert matched(expected, labels) >= 0.95 * count(expected)

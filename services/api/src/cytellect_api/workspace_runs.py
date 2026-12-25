@@ -148,6 +148,30 @@ def adopted_for(conn, wid, fid, selection):
     return result
 
 
+def nuclear_scale_of(conn, wid):
+    """How the nuclei that this analysis holds were sized (`detection_scale`); None while it holds none.
+
+    Images added to an analysis are detected as those it holds, so what one figure compares was found in one way, and
+    a newer way is used from the next analysis on (requirement A18). Where several were used all the same, it is the
+    one of most fields; of equals, the one used last. Comparison sets only repeat the nuclei of their fields."""
+    config = revisions.c.config
+    way = config["recipe"]["detection_scale"].as_string()
+    fields_of: dict[str, set] = {}
+    last: dict[str, float] = {}
+    for scale, field_ids, created in conn.execute(
+        select(way, config["field_ids"], revisions.c.created)
+        .where(
+            revisions.c.workspace_id == wid,
+            revisions.c.state.in_(["queued", "running", "succeeded"]),
+            way.is_not(None),
+            config["cohort_sources"].as_string().is_(None),
+        )
+    ):
+        fields_of.setdefault(scale, set()).update(field_ids or [])
+        last[scale] = max(created, last.get(scale, created))
+    return max(fields_of, key=lambda scale: (len(fields_of[scale]), last[scale]), default=None)
+
+
 def same_recipe(a, b):
     # Defaults are normalized by the same scientific request model before comparing.
     from cytellect_analysis.region_contracts import RegionAnalysisRequest
@@ -197,6 +221,7 @@ def advance_workspace_runs(store, settings):
             .all()
         )
         queued: dict[str, int] = {}
+        scales: dict[str, str | None] = {}
         for record in active:
             for value in record["steps"]:
                 if value["state"] == "queued":
@@ -286,13 +311,15 @@ def advance_workspace_runs(store, settings):
                         specification["backgrounds"] = {}
                         specification["confirmed_channel_ids"] = []
                         step["background_pending"] = True
+                    if wid not in scales:
+                        scales[wid] = nuclear_scale_of(conn, wid) or settings.nuclear_scale
                     request = build_run_request(
                         specification,
                         step["target"],
                         step["field_id"],
                         parents,
                         step_assignments(run["assignments_snapshot"], step),
-                        settings.nuclear_scale,
+                        scales[wid],
                     )
                     existing = parents.get(step["target"])
                     def reusable_recipe(candidate):

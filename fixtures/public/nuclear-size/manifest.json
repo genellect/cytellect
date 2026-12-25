@@ -356,6 +356,433 @@
     }
    ]
   },
+  "s-biad1495": {
+   "role": "development",
+   "added": "For the repair after the independent review (round 3)",
+   "title": "Immunofluorescence staining images of mouse neuronal precursors with nuclear YAP",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1495",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Confocal",
+   "what": "Mouse neuronal precursors with and without Nup133, DAPI, stacks: chromocentres, and condensed bodies of dying cells; no outlines",
+   "images": "24 fields of four groups: maximum of planes 8, 10, 12, 14 and 16 (of 25, counted from 0) of the first channel, window of 384 x 512 px at y 320, x 256",
+   "by_eye": "Nuclei counted on shuffled sheets without names and outlines before any result was opened (2026-12-25): the count, the least and the most that would be accepted, and condensed bodies, which are not counted as nuclei. The method was changed because of these images afterwards.",
+   "files": [
+    {
+     "name": "YAP/Nup133KO/NP_24h/Rep3/NPKO133_B10_24h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_24h/Rep3/NPKO133_B10_24h_YAP-594_001.tif",
+     "bytes": 109786024,
+     "pixels_sha256": "4d342f88858fb531f7b1cbbeeeae6489ad265f03d943a88526dab32ea1fa0318",
+     "by_eye": {
+      "nuclei": 14,
+      "least": 13,
+      "most": 16,
+      "condensed": 0
+     }
+    },
+    {
+     "name": "YAP/Nup133KO/NP_24h/Rep3/NPKO133_B10_24h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_24h/Rep3/NPKO133_B10_24h_YAP-594_002.tif",
+     "bytes": 109786024,
+     "pixels_sha256": "2eb29159707e9f21416f8365e5ee2a2953af811b17792e9637ddf3f3c2a884ef",
+     "by_eye": {
+      "nuclei": 11,
+      "least": 11,
+      "most": 12,
+      "condensed": 0
+     }
+    },
+    {
+     "name": "YAP/Nup133KO/NP_48h/Rep3/NPKO133_B10_48h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_48h/Rep3/NPKO133_B10_48h_YAP-594_001.tif",
+     "bytes": 109790690,
+     "pixels_sha256": "08603ec2804c054ef4c2ddd3e11653c7cac387a7b0a01a12888e73ed49737d2d",
+     "by_eye": {
+      "nuclei": 15,
+      "least": 15,
+      "most": 16,
+      "condensed": 1
+     }
+    },
+    {
+     "name": "YAP/Nup133KO/NP_48h/Rep3/NPKO133_B10_48h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_48h/Rep3/NPKO133_B10_48h_YAP-594_002.tif",
+     "bytes": 109790690,
+     "pixels_sha256": "21d4d70da527ef83e07c765ae606c988692d054459e0ae019616fca9c80b6ce4",
+     "by_eye": {
+      "nuclei": 11,
+      "least": 11,
+      "most": 12,
+      "condensed": 0
+     }
+    },
+    {
+     "name": "YAP/Nup133KO/NP_24h/Rep1/NPKO133_B8_24h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_24h/Rep1/NPKO133_B8_24h_YAP-594_001.tif",
+     "bytes": 109610054,
+     "pixels_sha256": "63296ee39bcadb382b3625c90a61667049a36af68c26fafbbcf6c3cb77ad1cd3",
+     "by_eye": {
+      "nuclei": 24,
+      "least": 23,
+      "most": 25,
+      "condensed": 0
+     }
+    },
+    {
+     "name": "YAP/Nup133KO/NP_24h/Rep1/NPKO133_B8_24h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_24h/Rep1/NPKO133_B8_24h_YAP-594_002.tif",
+     "bytes": 109610054,
+     "pixels_sha256": "2164676ed7256e51fc55559703b32e9d905b1946fd282e56b9e52e5bb9ffb96b",
+     "by_eye": {
+      "nuclei": 19,
+      "least": 18,
+      "most": 20,
+      "condensed": 4
+     }
+    },
+    {
+     "name": "YAP/Nup133KO/NP_48h/Rep1/NPKO133_B8_48h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_48h/Rep1/NPKO133_B8_48h_YAP-594_001.tif",
+     "bytes": 109613812,
+     "pixels_sha256": "a20faa917d242c1ad98376612e1f1f14c7dc3973b3d75502a72436422a98166f",
+     "by_eye": {
+      "nuclei": 7,
+      "least": 7,
+      "most": 9,
+      "condensed": 5
+     }
+    },
+    {
+     "name": "YAP/Nup133KO/NP_48h/Rep1/NPKO133_B8_48h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_48h/Rep1/NPKO133_B8_48h_YAP-594_002.tif",
+     "bytes": 109613812,
+     "pixels_sha256": "38e46dbd27d706c00c857d3a87ed14ea8c20cb4de7c81420d938750c6c37564a",
+     "by_eye": {
+      "nuclei": 21,
+      "least": 19,
+      "most": 23,
+      "condensed": 3
+     }
+    },
+    {
+     "name": "YAP/Nup133KO/NP_24h/Rep2/NPKO133_B9_24h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_24h/Rep2/NPKO133_B9_24h_YAP-594_001.tif",
+     "bytes": 109614624,
+     "pixels_sha256": "bd95ea3bbc93a9677aaabed9f16c68ee3621abd8434c25feec47ee84858c5b6c",
+     "by_eye": {
+      "nuclei": 12,
+      "least": 11,
+      "most": 13,
+      "condensed": 1
+     }
+    },
+    {
+     "name": "YAP/Nup133KO/NP_24h/Rep2/NPKO133_B9_24h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_24h/Rep2/NPKO133_B9_24h_YAP-594_002.tif",
+     "bytes": 109614624,
+     "pixels_sha256": "7b4da1bfff6c76ee26c18f56d745e48a4e65a63dd9695c63ea1531bfd12e25a5",
+     "by_eye": {
+      "nuclei": 9,
+      "least": 8,
+      "most": 10,
+      "condensed": 5
+     },
+     "still_wrong": "23 objects: small fragments of dying cells are counted, and two large dim nuclei are found only as pieces and spots"
+    },
+    {
+     "name": "YAP/Nup133KO/NP_48h/Rep2/NPKO133_B9_48h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_48h/Rep2/NPKO133_B9_48h_YAP-594_001.tif",
+     "bytes": 109614194,
+     "pixels_sha256": "671d3f247527182c2d2926e66fa470f78e4a00fdb51f5cb6882d073069bc19f6",
+     "by_eye": {
+      "nuclei": 4,
+      "least": 4,
+      "most": 4,
+      "condensed": 1
+     }
+    },
+    {
+     "name": "YAP/Nup133KO/NP_48h/Rep2/NPKO133_B9_48h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/Nup133KO/NP_48h/Rep2/NPKO133_B9_48h_YAP-594_002.tif",
+     "bytes": 109614194,
+     "pixels_sha256": "166ddd8d6d5eb09be47b5ee6653c28ed9fd1f1be7edc65dee0b06441c0b3af9f",
+     "by_eye": {
+      "nuclei": 15,
+      "least": 14,
+      "most": 16,
+      "condensed": 4
+     }
+    },
+    {
+     "name": "YAP/WT/NP_24h/Rep3/NPWT_B10_24h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_24h/Rep3/NPWT_B10_24h_YAP-594_001.tif",
+     "bytes": 109691812,
+     "pixels_sha256": "93eb02007832a842214a20c1a1d28f339c62e542d8c010e53ff202186026c3ec",
+     "by_eye": {
+      "nuclei": 21,
+      "least": 21,
+      "most": 21,
+      "condensed": 2
+     }
+    },
+    {
+     "name": "YAP/WT/NP_24h/Rep3/NPWT_B10_24h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_24h/Rep3/NPWT_B10_24h_YAP-594_002.tif",
+     "bytes": 109691812,
+     "pixels_sha256": "2efa56cede83472a2fd8e79b73f7896f88bb7ffd3dc996faa349a18d19065c23",
+     "by_eye": {
+      "nuclei": 21,
+      "least": 20,
+      "most": 21,
+      "condensed": 0
+     }
+    },
+    {
+     "name": "YAP/WT/NP_48h/Rep3/NPWT_B10_48h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_48h/Rep3/NPWT_B10_48h_YAP-594_001.tif",
+     "bytes": 109692248,
+     "pixels_sha256": "b20efbb7ccc5054e2bd4fa360e25ea34f3512b03209e9894514236e22baad145",
+     "by_eye": {
+      "nuclei": 15,
+      "least": 14,
+      "most": 16,
+      "condensed": 2
+     },
+     "still_wrong": "28 objects: the nucleus at the right edge is cut into pieces, two others are found only as spots, and dim fragments are counted"
+    },
+    {
+     "name": "YAP/WT/NP_48h/Rep3/NPWT_B10_48h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_48h/Rep3/NPWT_B10_48h_YAP-594_002.tif",
+     "bytes": 109692248,
+     "pixels_sha256": "f196b6845c02b034d0957db57c2ed8e4720606434f90838cc6c4e07d28b7f097",
+     "by_eye": {
+      "nuclei": 19,
+      "least": 18,
+      "most": 20,
+      "condensed": 1
+     }
+    },
+    {
+     "name": "YAP/WT/NP_24h/Rep1/NPWT_B8_24h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_24h/Rep1/NPWT_B8_24h_YAP-594_001.tif",
+     "bytes": 109514708,
+     "pixels_sha256": "46da5d6dda62ea2352e734a37d298303d7884690fb7464e0026e59e741719623",
+     "by_eye": {
+      "nuclei": 8,
+      "least": 8,
+      "most": 8,
+      "condensed": 1
+     }
+    },
+    {
+     "name": "YAP/WT/NP_24h/Rep1/NPWT_B8_24h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_24h/Rep1/NPWT_B8_24h_YAP-594_002.tif",
+     "bytes": 109514708,
+     "pixels_sha256": "9e2e84d4c191fdb8ed030831eca45907daa8110608f29cab50d49e26dfdb926e",
+     "by_eye": {
+      "nuclei": 10,
+      "least": 10,
+      "most": 10,
+      "condensed": 2
+     }
+    },
+    {
+     "name": "YAP/WT/NP_48h/Rep1/NPWT_B8_48h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_48h/Rep1/NPWT_B8_48h_YAP-594_001.tif",
+     "bytes": 109518716,
+     "pixels_sha256": "bd247b1e4b1bd3b6f0edffa2440f4e091a9642bf26771aab8fdb1358c4ae5820",
+     "by_eye": {
+      "nuclei": 26,
+      "least": 25,
+      "most": 28,
+      "condensed": 2
+     }
+    },
+    {
+     "name": "YAP/WT/NP_48h/Rep1/NPWT_B8_48h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_48h/Rep1/NPWT_B8_48h_YAP-594_002.tif",
+     "bytes": 109518716,
+     "pixels_sha256": "1b220bf4cf09bcd48ce63421a74ee57a19d7d25c4a694f238f4f7ea84e661fa0",
+     "by_eye": {
+      "nuclei": 16,
+      "least": 15,
+      "most": 18,
+      "condensed": 1
+     }
+    },
+    {
+     "name": "YAP/WT/NP_24h/Rep2/NPWT_B9_24h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_24h/Rep2/NPWT_B9_24h_YAP-594_001.tif",
+     "bytes": 109518692,
+     "pixels_sha256": "8f9f859634957ecc474672aa9b2f185e90ddf47515c231d478b018cad470bade",
+     "by_eye": {
+      "nuclei": 13,
+      "least": 12,
+      "most": 14,
+      "condensed": 1
+     }
+    },
+    {
+     "name": "YAP/WT/NP_24h/Rep2/NPWT_B9_24h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_24h/Rep2/NPWT_B9_24h_YAP-594_002.tif",
+     "bytes": 109518692,
+     "pixels_sha256": "26eea3ba3d7fe6855af598bdb2eb78696395e5b7a528fcc132be4be2351202f8",
+     "by_eye": {
+      "nuclei": 9,
+      "least": 9,
+      "most": 9,
+      "condensed": 1
+     }
+    },
+    {
+     "name": "YAP/WT/NP_48h/Rep2/NPWT_B9_48h_YAP-594_001.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_48h/Rep2/NPWT_B9_48h_YAP-594_001.tif",
+     "bytes": 109519134,
+     "pixels_sha256": "3d2ed75bf5ffa4725ce1bb8add28e1c5313022ab9e30eec8b7bbfebe2d5957fa",
+     "by_eye": {
+      "nuclei": 19,
+      "least": 19,
+      "most": 19,
+      "condensed": 0
+     }
+    },
+    {
+     "name": "YAP/WT/NP_48h/Rep2/NPWT_B9_48h_YAP-594_002.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/495/S-BIAD1495/Files/YAP/WT/NP_48h/Rep2/NPWT_B9_48h_YAP-594_002.tif",
+     "bytes": 109519134,
+     "pixels_sha256": "05f718d0e6c84e5bfa4e0e75ddc71dc7ef0dcf67e406cf494d67cd3c83ab9142",
+     "by_eye": {
+      "nuclei": 19,
+      "least": 18,
+      "most": 21,
+      "condensed": 3
+     }
+    }
+   ]
+  },
+  "zenodo-23112402": {
+   "role": "development",
+   "added": "For the repair after the independent review (round 3)",
+   "title": "Confocal microscopy images of human adipose-derived mesenchymal stem cells exposed to palmitate: mitochondrial membrane potential (JC-1), mitochondrial superoxide (mtSOX Deep Red), mitochondrial network (MitoBright LT Green) and mitophagy (Mitophagy Dye)",
+   "page": "https://zenodo.org/records/23112402",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Department of Translational Multi-Omics Technologies, Institute of Biology and Immunology of Reproduction \"Acad. Kiril Bratanov\", Bulgarian Academy of Sciences, Sofia, Bulgaria",
+   "what": "Human mesenchymal stem cells, DAPI, deconvolved; no outlines",
+   "images": "Windows drawn in them; compared with the detection of the whole image, looked at beforehand",
+   "files": [
+    {
+     "name": "Fig2a_NT__AdMSCs-NT-JC1_2026-01-21_JC1_14.36.19_deconvolved_F2_MIP_blue.tif",
+     "pixels_sha256": "f67ed94a6931783d9fcc5e537dd93054e5546a379ccc90cd8dc1d1be44d06350"
+    },
+    {
+     "name": "Fig2d_500uM__AdMSCs-500uMSP-JC1_2026-01-21_JC1_14.50.03_deconvolved_F2_MIP_blue.tif",
+     "pixels_sha256": "7d3a05243a2649c1def2ab8bf74735896d784f45eaa33555fd11564e21951d33"
+    },
+    {
+     "name": "Fig4b_CCCP__AdMSCs-CCCP-MitoBright_2026-01-21_Mitobright_13.54.40_deconvolved_F1_MIP_blue.tif",
+     "pixels_sha256": "637d166dc1db23895ca5f61f6ed2c81c444ccbb6a5f65a619d450a36e59dbfd6"
+    },
+    {
+     "name": "Fig4c_250uM__AdMSCs-250uM-MitoBright_2026-01-21_Mitobright_13.59.23_deconvolved_F2_MIP_blue.tif",
+     "pixels_sha256": "60266254c67a976e03b79347f432081710459b6de2114672cf02093a54b56148"
+    }
+   ]
+  },
+  "zenodo-13443221": {
+   "role": "development",
+   "added": "For the repair after the independent review (round 3)",
+   "title": "StarDist_TumorCell_nuclei",
+   "page": "https://zenodo.org/records/13443221",
+   "licence": "CC-BY-4.0",
+   "laboratory": "University of Turku",
+   "what": "Tumour cells on endothelium, DAPI",
+   "images": "Windows drawn in them; compared with the detection of the whole image, looked at beforehand",
+   "files": [
+    {
+     "name": "Stardist_TCs_nuclei_DAPI_Training_data_Training_sources__1__230727_HUVECs_Mia_mSC_CD44.sld_-_Capture_1_-_Position_1__32_-1.tif",
+     "pixels_sha256": "861e20b2e896a6e3319c1d942b56e32ac4e25d81d674d029c66534ff0128e061"
+    },
+    {
+     "name": "Stardist_TCs_nuclei_DAPI_Training_data_Training_sources__1__230727_HUVECs_Mia_mSC_ICAM1.sld_-_Capture_1_-_Position_1__32_-1.tif",
+     "pixels_sha256": "582de3d6a4b9dc673f887dc039ba187d60452f6fc9ac5adfc6c93a1f46f13cd9"
+    }
+   ]
+  },
+  "zenodo-22017268": {
+   "role": "development",
+   "added": "For the repair after the independent review (round 3)",
+   "title": "Original immunofluorescence images and quantification data supporting PI3K-Akt pathway analysis in microplastic-exposed DSS colitis",
+   "page": "https://zenodo.org/records/22017268",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Lu, Lisha, Yang, Yuanming, He, Shunyong",
+   "what": "Sections of colon (colitis model), DAPI",
+   "images": "Windows drawn in them; compared with the detection of the whole image, looked at beforehand",
+   "files": [
+    {
+     "name": "Zenodo_Immunofluorescence_Dataset_v1.0.0_01_Main_Figure_9_Figure_9A_pAKT_01_Control_Fig09A_01_Control_bioRep02_01_DAPI.tiff",
+     "pixels_sha256": "36574cc35b8213b98f571f5bf0bafbb0037e282a77108db7c55bcab6940d7fff"
+    },
+    {
+     "name": "escence_Dataset_v1.0.0_02_Supplementary_Figure_8_Supplementary_Figure_8D_pPI3K_03_Colitis_plus_MPs_SupFig08D_03_Colitis_plus_MPs_bioRep03_01_DAPI.tiff",
+     "pixels_sha256": "2704a9a46ecab10fe288183a15f324bfc388d79ae070822c6e57116559d8a71a"
+    }
+   ]
+  },
+  "zenodo-17587777": {
+   "role": "development",
+   "added": "For the repair after the independent review (round 3)",
+   "title": "Immunofluorescence Images of iPSC-Derived Human Colonic Organoids (HCOs) Infected with Ebola and Marburg Viruses (Figure 3 Dataset)",
+   "page": "https://zenodo.org/records/17587777",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Boston University",
+   "what": "Human colonic organoids, the blue of a colour merge",
+   "images": "Windows drawn in them; compared with the detection of the whole image, looked at beforehand",
+   "files": [
+    {
+     "name": "Figure3_HCO_EBOV_Infected_Day1_Rep1a.tif",
+     "pixels_sha256": "d1d52ec9e43874924bce4e0e9d65e9f7c91961e0c51b86a6c07583dcc7925b7f"
+    },
+    {
+     "name": "Figure3_HCO_MARV_Infected_Day1_Rep2a.tif",
+     "pixels_sha256": "72874abe7e45696cddc67e29306cee4ca537e76193d80bbb553a4d9c3220c7c0"
+    }
+   ]
+  },
+  "zenodo-1304211": {
+   "role": "development",
+   "added": "For the repair after the independent review (round 3)",
+   "title": "DAPI stained nuclei more or less clustered",
+   "page": "https://zenodo.org/records/1304211",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Institut de Recherche en Infectiologie de Montpellier",
+   "what": "Nuclei, single and clustered, DAPI",
+   "images": "Windows drawn in them; compared with the detection of the whole image, looked at beforehand",
+   "files": [
+    {
+     "name": "2018-06-20-contr_le-ech8-02_w2DAPI.TIF",
+     "pixels_sha256": "558318e15fb3101810988b4a7666e320878a9530f3e25ba88ad5440aa3132ec9"
+    },
+    {
+     "name": "2018-06-20-lines-echL7-02_w2DAPI.TIF",
+     "pixels_sha256": "a91d88d054d75dbeaa62964e58fe4caf8346d65c8b3d10e83d90929fe37dab5a"
+    }
+   ]
+  },
+  "zenodo-3232478": {
+   "role": "development",
+   "added": "For the repair after the independent review (round 3)",
+   "title": "DAPI and Phase Contrast Images Dataset",
+   "page": "https://zenodo.org/records/3232478",
+   "licence": "PDDL-1.0",
+   "laboratory": "EPFL - SV - PTECH - BIOP",
+   "what": "Cultured cells, DAPI",
+   "images": "Windows drawn in them; compared with the detection of the whole image, looked at beforehand",
+   "files": [
+    {
+     "name": "target_013.tif",
+     "pixels_sha256": "76075803884d74c1061375f833fd8ed76ed28d58ab75418a17e72acd81957b4d"
+    }
+   ]
+  },
   "aitslab": {
    "role": "evaluation",
    "round": 1,
@@ -408,7 +835,8 @@
      "bytes": 285956212,
      "sha256": "94c416ca5ef5ea4dbd00dfc07d2e01c40cdf9a351d1421240090bdd782e56964"
     }
-   ]
+   ],
+   "later": "Evaluated in the round named here; windows of it then served the development of the repair (round 3)"
   },
   "weizmann": {
    "role": "evaluation",
@@ -799,7 +1227,8 @@
      "outlines_sha256": "d0bdce8a88c3dff1a1a4e4b38d0c1cf7d3f197c9ddfa218e179c98f84f13f7ef",
      "pixels_sha256": "cb2d91d0d2e75c856ed55af7a9e231db1a16721b04bb2ca0305dd05982eba8ba"
     }
-   ]
+   ],
+   "later": "Evaluated in the round named here; windows of it then served the development of the repair (round 3)"
   },
   "s-biad1410": {
    "role": "evaluation",
@@ -975,7 +1404,8 @@
      "bytes": 1354491,
      "pixels_sha256": "ddf61db0110ee48ff5fc736b647d44ba2fb9be5b1f98f1454a6b65a1582d3b15"
     }
-   ]
+   ],
+   "later": "Evaluated in the round named here; windows of it then served the development of the repair (round 3)"
   },
   "idr0160": {
    "role": "evaluation",
@@ -1047,7 +1477,8 @@
      "page": 25,
      "pixels_sha256": "77a9fde4a2e6796529f6c923ab4d8d3ea857d77bb485ccfeff40bf9444f89075"
     }
-   ]
+   ],
+   "later": "Evaluated in the round named here; windows of it then served the development of the repair (round 3)"
   },
   "cellcyclenet-60x": {
    "role": "evaluation",
@@ -1117,7 +1548,8 @@
      "page": 105,
      "pixels_sha256": "fc4d5bdca9b6c7659923ed339327499ce090b0effe9811130f6cf4326d78e7cd"
     }
-   ]
+   ],
+   "later": "Evaluated in the round named here; windows of it then served the development of the repair (round 3)"
   },
   "mouse-liver": {
    "role": "evaluation",
@@ -1283,5 +1715,70 @@
    ]
   }
  },
- "rounds": "Round 1 was run once, with the method of commit 66298efa2, and led to a change of the method. Round 2 holds images that no version had been run on, listed before it was run: two new sources, the sources without outlines of the first drawing, and the slides of the mouse tissues (cellbindb) that round 1 had left out."
+ "rounds": "Round 1 was run once, with the method of commit 66298efa2, and led to a change of the method. Round 2 holds images that no version had been run on, listed before it was run: two new sources, the sources without outlines of the first drawing, and the slides of the mouse tissues (cellbindb) that round 1 had left out. An independent review (2026-12-25) then found that wide nuclei were cut into pieces, and the method was repaired on the development images of round 3.",
+ "test_crops": {
+  "what": "Small crops for the tests (tests/test_nuclear_detection.py), pixel values unchanged. detections.npz: what Fiji/StarDist found in each on the copies that the search asks for (key: crop/long side of the copy), and the published outlines (crop/drawn).",
+  "detections_sha256": "6b85a98829e9fb759df555401f03946327bec6d7ad8629645b0050bd9de96cf4",
+  "chromocentres-48h.tif": {
+   "source": "s-biad1495",
+   "file": "YAP/Nup133KO/NP_48h/Rep1/NPKO133_B8_48h_YAP-594_002.tif",
+   "sha256": "7f0831f84ac6b2883f7cee3f46dcc33f5f224ec4e9ca1042bed16a2f5fc636ee",
+   "pixels_sha256": "38e46dbd27d706c00c857d3a87ed14ea8c20cb4de7c81420d938750c6c37564a"
+  },
+  "chromocentres-24h.tif": {
+   "source": "s-biad1495",
+   "file": "YAP/Nup133KO/NP_24h/Rep1/NPKO133_B8_24h_YAP-594_002.tif",
+   "sha256": "0358b55f1f2348897914f240e452f08d23d1173ce3dd9aa741f0af1809379ef0",
+   "pixels_sha256": "2164676ed7256e51fc55559703b32e9d905b1946fd282e56b9e52e5bb9ffb96b"
+  },
+  "organoid.tif": {
+   "source": "zenodo-17587777",
+   "file": "Figure3_HCO_MARV_Infected_Day1_Rep2a.tif",
+   "channel": "blue",
+   "window": [
+    105,
+    1049,
+    512,
+    512
+   ],
+   "sha256": "065733f47fb9a17fc6b8820759d651324af1c445846be2df76beaa84b02d9153",
+   "pixels_sha256": "eb6019cdee829a1bd70b77baa19007d7dd158a0410043c2a870809872025fe9d"
+  },
+  "wide-nucleus.tif": {
+   "source": "s-bsst265",
+   "file": "dataset.zip, rawimages/normal_16.tif",
+   "window": [
+    623,
+    264,
+    296,
+    296
+   ],
+   "sha256": "175e5320d5a8cf33e9859bb386e7ce09cd5085d9a6bbd6830d4566d1a8f9bcfe",
+   "pixels_sha256": "e9be4be83fda687d42a765c0ff3e5d2ad203bf609a2dcffe448b4390e97083ba"
+  },
+  "wide-nuclei.tif": {
+   "source": "s-bsst265",
+   "file": "dataset.zip, rawimages/otherspecimen_5.tif",
+   "window": [
+    219,
+    272,
+    490,
+    490
+   ],
+   "sha256": "3a02865618c36bd4f0e1c0d8f9529ccfff54e8f87aa7c7c9bd8326fbd823fde4",
+   "pixels_sha256": "2bad0a52eb3087604873a904e251f1669eab23958aa9abd518bac0662a175cc2"
+  },
+  "one-small-nucleus.tif": {
+   "source": "s-bsst265",
+   "file": "dataset.zip, rawimages/otherspecimen_4.tif",
+   "window": [
+    212,
+    434,
+    178,
+    178
+   ],
+   "sha256": "600ddcc8b4c29b84516585436744759de6534fdf8e8387caed269827b087c471",
+   "pixels_sha256": "a8ae5f1061010ed846d5d68bf12a4845dcfa46135f8d23e7af3b9b97ac436381"
+  }
+ }
 }

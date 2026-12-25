@@ -25,7 +25,6 @@ from cytellect_analysis.masks import (
     polygon_mask,
     validate_label_array,
 )
-from cytellect_analysis.nuclear_detection import PROTOCOLS as NUCLEAR_SCALE_PROTOCOLS
 from cytellect_analysis.nuclear_detection import detect_sized_nuclei
 from cytellect_analysis.nuclear_scale import automatic_detection_max_side, estimate_nuclear_diameter
 from cytellect_analysis.plan_adoption import validate_revision_plan
@@ -439,10 +438,9 @@ def run_region_analysis(store, settings, job, output):
                             and detector.get("detection_max_side_px") != request.recipe.detection_max_side_px):
                         raise ValueError("region_parent_detector_provenance_invalid")
                     if isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
-                        # Fields of a cohort keep the way in which the size of their own detection copy was chosen.
-                        allowed = (NUCLEAR_SCALE_PROTOCOLS if config.get("cohort_sources")
-                                   else (request.recipe.detection_scale,))
-                        if (detector.get("detection_scale") or {}).get("protocol") not in allowed:
+                        # That of the recipe; a set of nuclei that were sized in different ways names that of every field.
+                        way = (config.get("nuclear_scales") or {}).get(fid, request.recipe.detection_scale)
+                        if (detector.get("detection_scale") or {}).get("protocol") != way:
                             raise ValueError("region_parent_detector_provenance_invalid")
                     detector["executed_this_attempt"] = False
                     provenance_fields[fid]["detector"] = detector
@@ -623,6 +621,7 @@ def run_region_analysis(store, settings, job, output):
         "measurement_protocol": protocol, "detector_executed": detector_executed,
         "detector_attempted": detector_attempted,
         **({"cohort_sources": cohort, "cohort_version": config["cohort_version"]} if cohort is not None else {}),
+        **({"nuclear_scales": config["nuclear_scales"]} if config.get("nuclear_scales") else {}),
         **policy,
     })
     return output
