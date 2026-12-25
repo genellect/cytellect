@@ -1418,6 +1418,27 @@ def test_the_storages_in_one_folder_are_measured_at_one_commit(bucket, settings,
     assert not held
 
 
+def test_cloud_run_is_told_the_commit_of_the_other_storage_runs(bucket, settings, tmp_path):
+    """It starts with an empty folder, and sends as much as the other places before `decide` could refuse its commit."""
+    held, address = bucket()
+    settings.setattr(tool, "signer", lambda: address)
+    settings.setenv("CYTELLECT_APP_ORIGIN", "https://app.example.com/")
+    settings.setenv("CLOUD_RUN_JOB", "measure")
+    job, own = storage("cloud-run", tmp_path), tool.commit() or "a" * 40
+    settings.setattr(tool, "commit", lambda: own)
+    with pytest.raises(SystemExit, match="name their commit with --beside"):
+        tool.main(job)
+    with pytest.raises(SystemExit, match=f"this is commit {own[:8]}, and the runs beside it are of bbbbbbbb"):
+        tool.main([*job, "--beside", "b" * 40])
+    for unusable in ("", f"{own}\n{'b' * 40}", own[:8]):  # no record, records of two commits, a short name
+        with pytest.raises(SystemExit):
+            tool.main([*job, "--beside", unusable])
+    assert not held and not (tmp_path / "out/storage.jsonl").exists()
+    for right in ("none", own):
+        assert tool.main([*storage("cloud-run", tmp_path / right), "--beside", right]) == 0
+    assert [key.split("/")[0] for key in held] == []
+
+
 def moved(address):
     objects = {"provider": "tigris", "alone": [f"incoming/{n}" for n in range(50)],
                "together": [f"incoming/{n}" for n in range(50, 50 + 5 * tool.AT_ONCE)]}

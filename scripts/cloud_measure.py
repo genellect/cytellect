@@ -483,8 +483,11 @@ def begin(args, kind: str, runs: Sequence[str] = (), place: str = "container") -
     return limits, work, Log(kind, folder, runs or RUNS[kind], version or "changed")
 
 
-def one_commit(log: Log) -> None:
-    """For the kinds whose commands are compared with each other: `decide` refuses two commits, after both were paid for."""
+def one_commit(log: Log, beside: str | None = None) -> None:
+    """For the kinds whose commands are compared with each other: `decide` refuses two commits, after both were paid for.
+    ``beside`` is the commit of the runs in a folder that this place cannot read."""
+    if beside not in (None, "none", log.version):
+        raise SystemExit(f"this is commit {log.version[:8]}, and the runs beside it are of {beside[:8]}. Nothing was started")
     if any(line.get("version") != log.version for line in log.before):
         raise SystemExit(f"{log.path.name} in the output folder has runs of another commit: give another folder")
 
@@ -1053,12 +1056,15 @@ def storage_command(args) -> int:
     if (args.place == "cloud-run") != in_cloud_run():
         raise SystemExit("--from has to name the place this command runs in; only `container` is started from elsewhere. "
                          "Nothing was started")
+    if args.place == "cloud-run" and args.beside is None:
+        raise SystemExit("Cloud Run cannot read the records of the other places: name their commit with --beside, or `none`. "
+                         "Nothing was started")
     origin = setting("CYTELLECT_APP_ORIGIN", "https://", "the address of the test environment's screen, which W20-1 makes").rstrip("/")
     address = signer()
     speeds = [run for run in RUNS["storage"] if run.startswith(f"{args.provider}/{args.place}/")]
     checks = [f"{args.provider}/features/{name}" for name in FEATURES] if args.place == "pc" else []
     limits, work, log = begin(args, "storage", [*checks, *speeds], args.place)
-    one_commit(log)
+    one_commit(log, args.beside)
     provider = Provider() if args.place == "container" else None
     if checks:
         lacking = []
@@ -1688,6 +1694,12 @@ def price(text: str) -> tuple[str, Decimal]:
     return gpu, Decimal(value)
 
 
+def one_or_none(text: str) -> str:
+    if text != "none" and not re.fullmatch("[0-9a-f]{40}", text):
+        raise argparse.ArgumentTypeError("give the 40 characters of one commit, or `none`")
+    return text
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1718,6 +1730,8 @@ def main(argv: list[str] | None = None) -> int:
     storage = measuring("storage", storage_command, "writing and reading objects")
     storage.add_argument("--from", dest="place", choices=PLACES, required=True)
     storage.add_argument("--provider", choices=PROVIDERS, required=True)
+    storage.add_argument("--beside", type=one_or_none, metavar="COMMIT", help=(
+        "the commit of the storage runs of the other places, or `none`; needed in Cloud Run, which cannot read them"))
     decide = commands.add_parser("decide", help="the settings, from complete records only")
     decide.add_argument("folder", type=Path)
     decide.add_argument("--price", type=price, action="append", default=[], metavar="TYPE=PRICE", help=(
