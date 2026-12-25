@@ -70,8 +70,8 @@ test.describe("real files against the real API", () => {
     await page.getByRole("button", {name:"取込 3件", exact:true}).click();
     await expect(row(page, "BBBC007-e3.tif")).toContainText("途中で切れているファイル");await expect(row(page, "BBBC007-e3.tif")).toContainText("もう一度コピーして選ぶ");
     await expect(row(page, "BBBC007-a9 のコピー.tif")).toContainText("「BBBC007-a9」と同じ中身");await expect(row(page, "a9 の輪郭.tif")).toContainText("領域の番号が入った画像");
-    // A text is no image: it is named, and not counted.
-    await expect(row(page, "読み方.txt")).toContainText("画像ではなかったもの");
+    // A text is no image: it is named for the one who looks for it, and not counted.
+    await list(page).getByText("画像ではないファイル 1 個", {exact:true}).click();await expect(row(page, "読み方.txt")).toContainText("画像ではなかったもの");
     // A whole file of the same name comes with the next choice. What was broken of the first one stays named: it could be another day's.
     await page.getByTestId("file-input").setInputFiles(input.whole);
     await expect(cards(page)).toHaveCount(3, {timeout:120000});
