@@ -25,6 +25,7 @@ from starlette.staticfiles import StaticFiles
 from .config import Settings, configure_private_tmp
 from .db import digest, recorded_retention_mode, sessions, workspaces
 from .local_release import installed_source_revision as verify_source_revision
+from .principal import session_owner
 from .process_owner import Identity, process_alive, redirector_owner
 from .views import LocalSetupView, PreviousStopView, SessionView
 
@@ -166,9 +167,7 @@ def create_local_app(settings: Settings, web_dir: Path, port: int, *, store_vers
     store = app.state.store
 
     def local_session(request: Request):
-        token = request.cookies.get(settings.cookie_name)
-        current = store.one(sessions, digest=digest(token)) if token else None
-        if not (current and current["owner"] == owner and not current["revoked"] and current["expires"] > time.time()):
+        if session_owner(store, settings, request) != owner:
             raise HTTPException(401, "session_required")
 
     @app.middleware("http")
@@ -222,9 +221,7 @@ def create_local_app(settings: Settings, web_dir: Path, port: int, *, store_vers
         # The workspace's opening check: the same answer as GET /v1/session, but 200 with
         # authenticated false instead of a 401, so a first visit or a relaunch (which revokes
         # the cookie) logs no browser error. A GET never mints a session.
-        token = request.cookies.get(settings.cookie_name)
-        current = store.one(sessions, digest=digest(token)) if token else None
-        authenticated = bool(current and not current["revoked"] and current["expires"] > time.time())
+        authenticated = session_owner(store, settings, request) is not None
         return {"authenticated": authenticated, "mode": "local", **settings.retention_policy, "demo": settings.demo}
 
     @app.post("/v1/local/session", response_model=SessionView)
@@ -234,14 +231,11 @@ def create_local_app(settings: Settings, web_dir: Path, port: int, *, store_vers
         # this cookie. Local processes/other accounts on this PC are trusted.
         if request.headers.get("sec-fetch-site") not in (None, "same-origin"):
             return JSONResponse({"detail": "local_origin_required"}, status_code=403)
-        now = time.time()
-        existing = request.cookies.get(settings.cookie_name)
-        current = store.one(sessions, digest=digest(existing)) if existing else None
-        if not (current and current["owner"] == owner and not current["revoked"] and current["expires"] > now):
+        if session_owner(store, settings, request) != owner:
             token = secrets.token_urlsafe(32)
             with store.transaction() as conn:
                 conn.execute(sessions.insert().values(digest=digest(token), owner=owner,
-                                                     expires=now + 7 * 86400, revoked=False))
+                                                     expires=time.time() + 7 * 86400, revoked=False))
             response.set_cookie(settings.cookie_name, token, httponly=True, secure=False,
                                 samesite="strict", max_age=7 * 86400, path="/")
         return {"authenticated": True, "mode": "local", **settings.retention_policy, "demo": settings.demo}
