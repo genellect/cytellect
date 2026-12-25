@@ -159,6 +159,18 @@ def test_a_plane_that_is_missing_is_named_and_left_out():
         put_together(lambda z: (_ for _ in ()).throw(MemoryError()), range(2))
 
 
+def test_a_section_that_stands_upright_is_one_picture_and_no_sum(root):
+    rows = numbers(12, 1, 30)
+    tifffile.imwrite(root / "xz.ome.tif", rows, ome=True, photometric="minisblack", metadata={
+        "axes": "ZYX", "PhysicalSizeX": 0.2, "PhysicalSizeXUnit": "um", "PhysicalSizeY": 0.2, "PhysicalSizeYUnit": "um", "PhysicalSizeZ": 0.5, "PhysicalSizeZUnit": "um"})
+    read = Import(root)
+    info = read.info()
+    assert np.array_equal(read.array("c1"), rows[:, 0]) and info.reading.heights is None and info.reading.upright and not info.outline_arrays
+    assert (info.calibration.pixel_size_x_um, info.calibration.pixel_size_y_um) == (pytest.approx(0.2), pytest.approx(0.5))
+    reading = info.reading.model_dump()
+    assert "立てて撮った断面：縦が Z" in reading_lines(reading) and "whose rows are heights" in methods_sentence(reading) and axis_note(reading) is None
+
+
 def test_of_a_film_the_first_moment_is_used_until_another_is_chosen(root):
     film = numbers(4, 2, 20, 20)
     tifffile.imwrite(root / "film.tif", film, imagej=True, metadata={"axes": "TCYX", "finterval": 30.0})

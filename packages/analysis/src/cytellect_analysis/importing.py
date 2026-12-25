@@ -179,7 +179,7 @@ class Reading:
                         files.leave()
                         self.say({**Report(one, record).told(0), "alone": True})
                         for index, part in enumerate(taken_apart(one, record["alone"])):
-                            insort(queue, ((*turn, index), part), key=first_of)
+                            insort(queue, ((2, *turn[1:], index) if part.own else (*turn, index), part), key=first_of)
                         continue
                     if turn[0] == 0 and turn[1] and "pictures" in record:
                         # Added later, it takes its files first. Whether its pictures are used is seen after those that were there.
@@ -385,14 +385,20 @@ class Reading:
     def _look_at_file(self, one: Together, files: OpenFiles, record: dict[str, Any]) -> None:
         first = one.files[0]
         try:
-            opened = files.open(first)
-            if opened.absent and (more := self._elsewhere(first, map(last_of, opened.absent))):
+            opened = files.gathered(first, (), {}, "own") if one.own else files.open(first)
+            if opened.absent and not one.own and (more := self._elsewhere(first, map(last_of, opened.absent))):
                 opened = files.gathered(first, opened.files, more)
         except NoPicture as problem:
-            if not (more := self._elsewhere(first, map(last_of, problem.absent))):
+            if one.own or not (more := self._elsewhere(first, map(last_of, problem.absent))):
                 raise
             opened = files.gathered(first, (), more)
         taken = files.named_by(first, opened)
+        held = {file.id for picture in opened.pictures for name in picture.files if (file := files.places.get(Path(name).resolve()))}
+        if held and first.id not in held and opened.library == "tifffile" and not one.index and not one.own:
+            # A copy by another name of a file of the set, whose record speaks of that one. A TIFF has planes of its own: it is read by
+            # itself, when all others were.
+            record["alone"], record["around"] = "own", self._around(one)
+            return
         elsewhere = self._of_others(one, (file.id for file in taken))
         if elsewhere:  # a second record of the same files, or a copy of one of them by another name: it has what no other set has
             try:
@@ -401,8 +407,9 @@ class Reading:
                 raise NoPicture(why="not_an_image") from None
             taken = files.named_by(first, opened)
         record["files"] = list(dict.fromkeys([*record["files"], *(file.id for file in taken)]))
-        record["absent"] = [beside_of(name) for name in opened.absent]
-        if one.index or len(taken) > 1 or opened.library == "oirfile" or re.search("_MMStack|NDTiff", first.name):
+        # What lies there and belongs to another set is not missed.
+        record["absent"] = [name for name in map(beside_of, opened.absent) if not (one.own or elsewhere) or f"{first.home}/{name}".lstrip("/") not in self.all]
+        if one.own or elsewhere or one.index or len(taken) > 1 or opened.library == "oirfile" or re.search("_MMStack|NDTiff", first.name):
             record["around"] = self._around(one)
         # A picture is the files that hold it, with its number in each of them.
         own, turns = list[list[tuple[File, int]]](), Counter[str]()
@@ -414,7 +421,7 @@ class Reading:
         record["whole"] = sorted({file.id for file in taken} - turns.keys())
         found, left = positions(opened.pictures)
         of = sum(not other.beside for other in opened.pictures)
-        absent = sorted({*map(last_of, opened.absent)} - {self.all[mark].name for mark in elsewhere})
+        absent = sorted(map(last_of, record["absent"]))
         told = absent if opened.format not in AMONG_PLACES else [name for name in absent if RECORD.search(name)]
 
         def seen(position: Position, several: bool) -> dict[str, Any]:
@@ -840,7 +847,7 @@ class Reading:
             "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1],
                         "step_um": picture.z_step_um or step_between(source.stands)} if count > 1 else None,
             "times": {"count": times, "used": moment, "step_s": picture.time_step_s, "used_s": when(picture, moment)} if times > 1 else None,
-            "axis": view.axis, "exported": exported, "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines,
+            "axis": view.axis, "exported": exported, "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines, "upright": picture.upright,
             "not_read": written.lost, "cut_off": opened.cut, **facts_of(seen, bool(written.lost))}
         pixel = {"pixel_size_x_um": size[0], "pixel_size_y_um": size[1]} if size else None
         return RegionImageInfo.model_validate({
@@ -954,7 +961,9 @@ def marks_of(plan: PlannedField) -> tuple[str, ...]:
 def taken_apart(one: Together, why: str) -> list[Together]:
     """The files of a set that are no field together: each for itself ("each", or "apart" when they do not fit), or, when they show
     several places ("places"), those of one word together with all their heights and times. The word that was taken for a colour
-    stays when it names a stain. One that only counts ("c1") has counted the places."""
+    stays when it names a stain. One that only counts ("c1") has counted the places. ``own``: the file without those it names."""
+    if why == "own":
+        return [replace(one, own=True)]
     if why != "places" or one.plan is None:
         return [alone(one, index, why == "apart") for index in range(len(one.files))]
     words = dict[str | None, list[int]]()

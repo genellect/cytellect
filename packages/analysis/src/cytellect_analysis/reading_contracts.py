@@ -109,6 +109,8 @@ class FieldReading(RegionModel):
     inverted: bool = Field(default=False, exclude_if=_empty)
     # The rows are not places but moments: one line, scanned again and again.
     lines_over_time: bool = Field(default=False, exclude_if=_empty)
+    # The rows are heights: a section that stands upright (XZ). Its pixels have the size along X and that of the step along Z.
+    upright: bool = Field(default=False, exclude_if=_empty)
     cut_off: bool = Field(default=False, exclude_if=_empty)  # the file ends before all of its planes do
     not_read: list[PlanesNotRead] = Field(default_factory=list, exclude_if=_empty)
     # Files that were not chosen, by the names that this one gives them, and that hold planes of the field or the rest of its

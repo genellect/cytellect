@@ -3762,6 +3762,11 @@ export interface components {
              */
             lines_over_time: boolean;
             /**
+             * Upright
+             * @default false
+             */
+            upright: boolean;
+            /**
              * Cut Off
              * @default false
              */

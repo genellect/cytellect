@@ -79,12 +79,13 @@ class Together:
     said: PlannedFile | None = None  # what the plan says of one file that is read for itself
     apart: list[str] = field(default_factory=list)  # the names of files that it was to be one field with, and does not fit
     how: str | None = None  # what the pixels said where the names of the files can be read in two ways (FieldReading.how)
+    own: bool = False  # read without the others that the file names: it holds none of the planes that it speaks of
 
     @cached_property
     def key(self) -> str:
         """Names the set, however its files are read and whatever else is chosen."""
         marks = [file.id for file in self.files] if self.plan is not None else [self.files[0].id]
-        return digest_of("\n".join(marks))
+        return digest_of("\n".join([*marks, *(["own"] if self.own else [])]))
 
     @cached_property
     def words(self) -> str:

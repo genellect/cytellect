@@ -10660,6 +10660,11 @@
             "title": "Lines Over Time",
             "default": false
           },
+          "upright": {
+            "type": "boolean",
+            "title": "Upright",
+            "default": false
+          },
           "cut_off": {
             "type": "boolean",
             "title": "Cut Off",

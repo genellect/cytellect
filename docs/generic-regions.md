@@ -274,6 +274,7 @@ could lead out of that folder, or where a system does not take them. Then
 | Red, green and blue | Three colours. One, where the three say the same at every pixel ([how that is decided](methods.md#planes-of-an-imported-field-field-reading100)) | Three, or their largest value as one |
 | Planes of which the file does not say what they are | Up to four are colours. Of more, the one in the middle, and none are put together | Colours, heights or times |
 | One line, scanned again and again | A picture whose rows are the times | |
+| A section that stands upright (XZ) | A picture whose rows are the heights. Nothing is summed | |
 | Planes that are missing or damaged | The others. Those planes are named and never filled in | |
 
 A field is saved as arrays (`channel-<id>.npy`, and `outline-<id>.npy` where outlines come from another plane) and as an

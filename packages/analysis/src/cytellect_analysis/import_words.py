@@ -72,6 +72,8 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
                      else f"時刻 {times['count']} のうち、{times['used'] + 1} 番目")
     if reading.get("lines_over_time"):
         lines.append("1 本の線を繰り返し走査した記録：縦が時刻")
+    if reading.get("upright"):
+        lines.append("立てて撮った断面：縦が Z")
     colours = reading.get("colours") or []
     if reading.get("axis") == "not_recorded" and not heights and len(colours) > 1:
         lines.append(f"並びの記録がない {len(colours)} 枚を、{len(colours)} つの色として")
@@ -125,7 +127,8 @@ def methods_lines(readings: Sequence[Mapping[str, Any] | None]) -> list[str]:
             planes = heights and ("all" if heights["mode"] == "projection" and (heights["first"], heights["last"]) == (0, heights["count"] - 1)
                                   else (heights["mode"], *(() if heights["mode"] == "middle" else (heights["first"], heights["last"]))))
             ways.setdefault((reading["format"], reading["reader"], reading.get("reader_version"), planes, times and times["used"], reading.get("exported"),
-                             reading.get("lines_over_time"), _by_position(reading), _without_a_name(reading), reading.get("how") == "one_place"), []).append(reading)
+                             reading.get("lines_over_time"), reading.get("upright"), _by_position(reading), _without_a_name(reading),
+                             reading.get("how") == "one_place"), []).append(reading)
     return [f"{len(alike)} of {len(readings)} images: {methods_sentence(*alike)}" for alike in ways.values()]
 
 
@@ -157,6 +160,8 @@ def methods_sentence(first: Mapping[str, Any], *others: Mapping[str, Any]) -> st
         said.append(exported[first["exported"]] + ("; these are values as they were saved for display" if first["format"] in FOR_A_SCREEN else ""))
     if first.get("lines_over_time"):
         said.append("the rows are successive scans of one line")
+    if first.get("upright"):
+        said.append("the image is a section along Z, whose rows are heights")
     if _by_position(first):
         said.append("its channels are matched to those of the other images by their order, because the file names none")
     if _without_a_name(first):

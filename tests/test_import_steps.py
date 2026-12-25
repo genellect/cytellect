@@ -274,7 +274,27 @@ def test_a_copy_of_a_file_of_a_set_does_not_take_the_others(bench, tmp_path, nam
     before = [row["id"] for row in rows(bench)]
     view = added(bench, view, [copy]) if later else again(bench, view)
     assert [row["id"] for row in rows(bench)] == before and [len(row["image_info"]["channels"]) for row in rows(bench)] == [2, 2]
-    assert [one["why"] for one in view["aside"]] == ["copy"] and not view["without_picture"]
+    assert [(one["path"], one["why"], one["of"]) for one in view["aside"]] == [(name, "copy", rows(bench)[0]["display_name"])] and not view["without_picture"]
+
+
+def test_the_other_files_of_a_set_may_have_been_chosen_without_their_folder(bench, tmp_path):
+    names = {"f_C0.ome.tif": (0, 0), "f_C1.ome.tif": (0, 1)}
+    ome_set(tmp_path, names, 1, ["DAPI", "GFP"])
+    first, second = ((tmp_path / name).read_bytes() for name in names)
+    view = chosen(bench, [("Day 1/f_C0.ome.tif", first), ("f_C1.ome.tif", second)])
+    assert [[one["channel_id"] for one in row["image_info"]["channels"]] for row in rows(bench)] == [["dapi", "gfp"]] and not view["aside"]
+
+
+def test_a_file_that_was_renamed_and_changed_is_an_image_of_its_own(bench, tmp_path):
+    """Its record still speaks of the file that it was made from, and nobody has its planes but itself."""
+    files = {f"s_p{p}_C{c}.ome.tif": (p, c) for p in range(2) for c in range(2)}
+    ome_set(tmp_path, files, 2, ["DAPI", "GFP"])
+    with tifffile.TiffFile(tmp_path / "s_p0_C0.ome.tif") as file:
+        plane, record = file.pages[0].asarray() // 2, file.ome_metadata
+    tifffile.imwrite(tmp_path / "darker.ome.tif", plane, description=record, metadata=None)
+    view = chosen(bench, [(name, (tmp_path / name).read_bytes()) for name in ("darker.ome.tif", *files)])
+    assert [len(row["image_info"]["channels"]) for row in rows(bench)] == [2, 2, 1] and not view["aside"] and not view["without_picture"]
+    assert rows(bench)[2]["display_name"] == "darker" and pixels(bench, rows(bench)[2]) == (plane.tobytes(),)
 
 
 def test_a_second_record_of_a_plate_gives_only_what_the_first_one_does_not_have(bench):
