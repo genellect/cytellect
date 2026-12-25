@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from contextlib import suppress
 from copy import deepcopy
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from cytellect_analysis.cellpose_engine import detect_cellpose
 from cytellect_analysis.compartment_engine import detect_compartments, nucleoplasm_from_adopted_nucleoli
 from cytellect_analysis.compartment_review import comparable_region_recipe
 from cytellect_analysis.compartment_summary import compartment_regions, compartment_summary
-from cytellect_analysis.engine import LARGE_LABELS, ONE_RUN_FIELD_SIDE, detect_nuclei, needs_tiles
+from cytellect_analysis.engine import ONE_RUN_FIELD_SIDE, detect_nuclei, needs_tiles
 from cytellect_analysis.field_bands import in_bands, label_areas, let_go, save_plane
 from cytellect_analysis.images import sha256
 from cytellect_analysis.masks import (
@@ -125,6 +126,15 @@ def _file_record(path: Path) -> dict:
     return {"sha256": sha256(path), "bytes": path.stat().st_size}
 
 
+def _drop_planes(folder: Path) -> None:
+    """Remove the planes that a detector worked on for a large field: each is as large as the image. What it says about the
+    outlines stays, and so do the labels that a model itself gave."""
+    for path in folder.rglob("*"):
+        if path.suffix in (".npy", ".tif") and not path.name.startswith("cellpose-") and path.is_file():
+            with suppress(OSError):  # Windows keeps a file that is still open
+                path.unlink()
+
+
 def _initial_labels(folder: Path, image_info: RegionImageInfo, source: str) -> np.ndarray:
     if source == "manual":
         if image_info.labels_array is not None:
@@ -231,24 +241,24 @@ def _adopted_nucleoli(store, recipe, workspace_id, fid, image_info, folder: Path
 
 def _sized_nuclei(image, recipe, destination, executable, scratch_root):
     """The detections of one field, one after another in the running engine; the folder of the kept one stays."""
-    looks: dict[int, Path] = {}
+    looks: list[Path] = []
 
     def detect(part, side, number):
-        looks[number] = destination / "engine" / str(number + 1)
+        looks.append(destination / "engine" / str(number + 1))
         return detect_nuclei(part, recipe.detector, looks[number], executable, scratch_root=scratch_root,
                              detection_max_side=side, in_tiles=needs_tiles(part.shape, side))
 
     if max(image.shape) > ONE_RUN_FIELD_SIDE:
         labels, engine_info, scale = detect_sized_field(
             image, detect, diameter_px=recipe.nucleus_diameter_px, protocol=recipe.detection_scale)
-        kept = max(looks)  # the windows come first, the field last
+        kept = looks[-1]  # the windows come first, the field last
     else:
         labels, engine_info, scale = detect_sized_nuclei(
             image, lambda side, number: detect(image, side, number), diameter_px=recipe.nucleus_diameter_px,
             protocol=recipe.detection_scale)
-        kept = scale["kept"]
-    for number, folder in looks.items():
-        if number != kept:
+        kept = looks[scale["kept"]]
+    for folder in looks:
+        if folder != kept:
             shutil.rmtree(folder, ignore_errors=True)
     return labels, engine_info, scale
 
@@ -457,12 +467,13 @@ def run_region_analysis(store, settings, job, output):
                     detection_started = True
                     detector_attempted = True
                     # A detector takes 8 or 16 bits. It sees any other plane as a 16-bit copy; the measurement never does.
-                    needed = [channel.channel_id]
+                    looked_at = {channel.channel_id}
                     if isinstance(request.recipe, RegionCompartmentRecipe):
-                        needed.append(request.recipe.nuclear_channel_id)
-                    for cid in needed:
+                        looked_at = ({channel.channel_id, request.recipe.nuclear_channel_id}
+                                     if request.recipe.nucleolar_revision_id is None else set())
+                    for cid in sorted(looked_at):
                         seen[cid] = detector_copy(channels[cid], scratch / f"seen-{cid}.npy")
-                    image, line = seen[channel.channel_id]
+                    image, line = seen.get(channel.channel_id, (channels[channel.channel_id], None))
                     if (isinstance(request.recipe, RegionCompartmentRecipe)
                             and request.recipe.nucleolar_revision_id is not None):
                         assert source_nuclei is not None
@@ -487,7 +498,8 @@ def run_region_analysis(store, settings, job, output):
                                 if image_info.calibration is not None else None}
                                if getattr(request.recipe.detector, "protocol_version", None) == "2.2.0" else {}),
                         )
-                        labels = masks[request.recipe.compartment]
+                        labels = masks.pop(request.recipe.compartment)
+                        masks.clear()  # of a large field: closes the file of the other one
                     elif isinstance(request.recipe, RegionCellposeRecipe):
                         labels, engine_info = detect_cellpose(image, request.recipe.detector, destination / "engine")
                         if source_nuclei is not None:
@@ -563,9 +575,8 @@ def run_region_analysis(store, settings, job, output):
             save_plane(label_path, labels, np.uint32)
             seen.clear()
             if in_bands(labels.shape):
-                labels = np.load(label_path, mmap_mode="r", allow_pickle=False)  # the detector's own file goes
-                for file in (destination / "engine").rglob(LARGE_LABELS):
-                    file.unlink()
+                labels = np.load(label_path, mmap_mode="r", allow_pickle=False)  # the detector's own files go
+                _drop_planes(destination / "engine")
                 let_go(labels, *channels.values())
             # Geometry survives background/measurement errors for recovery and review.
             field_masks[fid] = {
@@ -626,6 +637,8 @@ def run_region_analysis(store, settings, job, output):
             seen = {}
             source_nuclei = background_exclusion = summary_inputs = None  # closes the files that are to go
             shutil.rmtree(scratch, ignore_errors=True)
+            with suppress(OSError):
+                scratch.parent.rmdir()  # empty again, unless a file of it is still open
     protocol = measurement_protocol(request.measurement)
     policy = {"measurement": request.measurement.model_dump(mode="json")} if request.measurement is not None else {}
     report = {

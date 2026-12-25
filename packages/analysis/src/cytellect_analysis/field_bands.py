@@ -37,9 +37,9 @@ def let_go(*arrays: np.ndarray) -> None:
     for array in arrays:
         view: Any = array
         while view is not None:  # a view of the array has the file through its base
-            memory = getattr(view, "_mmap", None)
-            if memory is not None and hasattr(memory, "madvise"):
-                memory.madvise(mmap.MADV_DONTNEED)
+            memory, advice = getattr(view, "_mmap", None), getattr(mmap, "MADV_DONTNEED", None)
+            if memory is not None and advice is not None and hasattr(memory, "madvise"):
+                memory.madvise(advice)
                 break
             view = getattr(view, "base", None)
 

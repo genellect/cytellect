@@ -66,8 +66,8 @@ WIDE_SHARE = 0.8  # ... if smaller objects explain at least this part of what it
 SAME_SIZE = 1.35  # a copy within this ratio of one already looked at is not looked at again
 SAME_NUMBER = 1.5  # up to this ratio, two results count the same nuclei
 
-# 1.3.0, set on 114 crops of 32 development images, some of them binned: nuclei of 4.5 to 22 px, copies enlarged up to four
-# times. F1 at IoU 0.5 rose from 0.65 to 0.83 below 22 px; from 15 px on it hardly changed (docs/public-nuclear-size-validation.md).
+# 1.3.0, set on crops of development images, some of them binned: nuclei of 4.5 to 33 px, copies enlarged up to four times.
+# Below 22 px this rule raised F1 at IoU 0.5 from 0.61 to 0.80 (docs/public-nuclear-size-validation.md).
 SMALL_DIAMETER_PX = 15  # nuclei narrower than this in the finest copy of one run ask for a larger one ...
 ENLARGED_DIAMETER_PX = 20  # ... in which they have the least width that StarDist finds well ...
 LARGEST_ENLARGEMENT = 3  # ... at nine times the work at most: four times found hardly more
