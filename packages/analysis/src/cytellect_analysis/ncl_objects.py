@@ -13,7 +13,7 @@ from scipy import ndimage as ndi
 from skimage.measure import regionprops
 from skimage.morphology import closing, disk, opening, remove_small_holes
 
-from .masks import validate_label_array
+from .masks import region_boxes, validate_label_array
 from .pixel_values import Brightness, extremes, is_plane
 from .regions import RegionModel
 
@@ -80,19 +80,20 @@ def detect_ncl_objects(signal, parameters: NclObjectDetector, *, nuclei=None, va
     smooth = ndi.gaussian_filter(raw, p.smoothing_sigma_px)
     contrast = np.maximum(smooth - opening(smooth, disk(p.background_radius_px)), 0)
     coarse = ndi.gaussian_filter(contrast, p.coarse_sigma_px)
-    scopes = [0] if nuclei is None else [int(v) for v in np.unique(nuclei) if v]
+    # Each nucleus is looked at inside its bounding box: the same pixels in the same order, without the whole field for each.
+    scopes = {0: (slice(0, signal.shape[0]), slice(0, signal.shape[1]))} if nuclei is None else region_boxes(nuclei)
     accepted, diagnostics, states = [], {}, {}
     structure = np.ones((3, 3), bool)
-    for parent in scopes:
-        inside = valid if nuclei is None else valid & (nuclei == parent)
-        core = (contrast >= p.core_contrast) & (coarse >= p.core_coarse_contrast) & inside
+    for parent, box in scopes.items():
+        inside = valid[box] if nuclei is None else valid[box] & (nuclei[box] == parent)
+        core = (contrast[box] >= p.core_contrast) & (coarse[box] >= p.core_coarse_contrast) & inside
         core = ndi.binary_opening(core, structure=disk(1))
         cores, _ = ndi.label(core, structure)
         candidates, rejected, seeds = [], [], 0
         for obj in regionprops(cores):
             if obj.area < p.minimum_core_area_px:
                 continue
-            coords = obj.coords
+            coords = obj.coords + (box[0].start, box[1].start)
             sy, sx = coords[np.argmax(coarse[tuple(coords.T)])]
             seeds += 1
             radius = p.local_crop_radius_px
@@ -100,7 +101,9 @@ def detect_ncl_objects(signal, parameters: NclObjectDetector, *, nuclei=None, va
             x0, x1 = max(0, sx-radius), min(signal.shape[1], sx+radius+1)
             yy, xx = np.mgrid[y0:y1, x0:x1]
             dist = np.sqrt((yy-sy)**2 + (xx-sx)**2)
-            patch, scope = smooth[y0:y1, x0:x1], inside[y0:y1, x0:x1]
+            patch, scope = smooth[y0:y1, x0:x1], valid[y0:y1, x0:x1]
+            if nuclei is not None:
+                scope = scope & (nuclei[y0:y1, x0:x1] == parent)
             annulus = (dist >= p.background_inner_radius_px) & (dist <= p.background_outer_radius_px) & (patch > p.background_signal_floor) & scope
             if annulus.sum() < p.minimum_background_pixels:
                 rejected.append("insufficient_local_background")

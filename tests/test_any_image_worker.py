@@ -9,12 +9,13 @@ import tifffile
 from cytellect_analysis import engine, field_bands, nuclear_parts
 from cytellect_analysis.compartment_engine import detect_compartments
 from cytellect_analysis.masks import apply_compartment_edit, apply_label_edit
-from cytellect_analysis.ncl_objects import NclObjectDetector
+from cytellect_analysis.ncl_objects import NclObjectDetector, detect_ncl_objects
 from cytellect_analysis.nuclear_parts import detect_by_parts, needs_parts
 from cytellect_analysis.nuclear_parts import nuclear_parts as parts_of
 from cytellect_analysis.nucleolar_detector_v2 import NucleolarDetectorV22
 from cytellect_analysis.region_contracts import RegionSignalRecipe
 from cytellect_analysis.region_exports import region_methods, replay_region_bundle
+from cytellect_analysis.region_windows import region_windows
 from cytellect_analysis.regions import plane_hash
 from cytellect_analysis.signal_engine import SignalDetectorSpec
 from cytellect_api.db import fields, revisions
@@ -157,6 +158,8 @@ def test_parts_hold_whole_nuclei_and_give_back_their_numbers(tmp_path, monkeypat
     assert sorted(numbers) == [int(value) for value in np.unique(nuclei) if value]
 
     def detect(part, folder):
+        # A detector that reads the whole part for every nucleus would take hours for a dense field.
+        assert all(rows.stop - rows.start == 24 and columns.stop - columns.start == 30 for rows, columns in region_windows(part.nuclei).values())
         found = np.where((np.indices(part.nuclei.shape).sum(axis=0) % 7 == 0), part.nuclei, 0)
         ids = [int(value) for value in np.unique(found) if value]
         return found, {"engine": "same", "noise": float(len(part.ids)), "nucleolar_states": dict.fromkeys(range(1, len(part.ids) + 1), "candidate"),
@@ -192,6 +195,22 @@ def test_nucleoli_of_a_field_in_parts_are_those_of_the_whole_field(tmp_path, mon
     np.testing.assert_array_equal(parted["nucleoplasm"], np.where(whole["nucleoplasm"], whole["nucleoplasm"].astype(np.int64) + 2 ** 31, 0))
     assert second["nucleolar_states"] == {parent + 2 ** 31: state for parent, state in first["nucleolar_states"].items()}
     assert len(second["parts"]) > 2 and second["nuclear_count"] == first["nuclear_count"]
+
+
+def test_ncl_objects_of_a_nucleus_do_not_depend_on_the_others():
+    """Each nucleus is looked at inside its box: with its neighbours, at the border of the image and with any number."""
+    plane = tifffile.imread(PUBLIC / "nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif")[:400, :300]
+    nuclei = np.where((np.indices(plane.shape) % 100 < 97).all(axis=0), np.indices(plane.shape)[0] // 100 * 3 + np.indices(plane.shape)[1] // 100 + 70_000, 0).astype(np.uint32)
+    detector = NclObjectDetector(minimum_peak_ratio=1.02, minimum_circularity=0.2, minimum_solidity=0.5)
+    together, info = detect_ncl_objects(plane, detector, nuclei=nuclei)
+    assert len(info["objects"]) >= 5 and len(set(info["parent_ids"].values())) > 3
+    alone = np.zeros_like(together)
+    for nucleus in info["nucleolar_states"]:
+        found, own = detect_ncl_objects(plane, detector, nuclei=np.where(nuclei == nucleus, nuclei, 0))
+        assert own["nucleolar_thresholds"][nucleus] == info["nucleolar_thresholds"][nucleus]
+        alone[found > 0] = 1
+        assert set(np.unique(nuclei[found > 0]).tolist()) <= {nucleus}
+    np.testing.assert_array_equal(alone > 0, together > 0)
 
 
 def test_edits_of_a_large_field_are_written_to_disk(tmp_path, monkeypatch):
