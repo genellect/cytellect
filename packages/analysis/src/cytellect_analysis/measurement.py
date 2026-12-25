@@ -20,6 +20,11 @@ def region_values(raw, mask, background, legacy=False):
     if not len(pixels):
         return {k: None for k in ("mean", "median", "integrated", "mean_corrected", "median_corrected", "integrated_corrected")}
     values = pixels.astype(np.float64)
+    if pixels.dtype not in (np.uint8, np.uint16) and not legacy:
+        # Large values of both signs: what the subtraction of every pixel would round is not in the sum of the values.
+        middle, whole, average = float(np.median(values)), total(pixels), mean(pixels)
+        return {"mean": average, "median": middle, "integrated": whole, "mean_corrected": average - background,
+                "median_corrected": middle - background, "integrated_corrected": whole - len(pixels) * background}
     corrected = values - background
     if legacy:
         corrected = np.maximum(corrected, 0)

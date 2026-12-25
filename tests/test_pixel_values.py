@@ -94,6 +94,18 @@ def test_sums_do_not_lose_whole_numbers():
     assert total(counts) == 4_294_967_295 * 100_000 and mean(counts) == 4_294_967_295
 
 
+def test_large_values_of_both_signs_have_consistent_values():
+    """Their mean is close to 0: the table checks the corrected mean against mean - background."""
+    random = np.random.default_rng(8)
+    plane = np.rint(random.normal(0, 1e12, (128, 128)))
+    plane[64:] = random.normal(3, 1, (64, 128))
+    labels = np.zeros(plane.shape, np.uint32)
+    labels[:40, :100] = 5
+    for protocol in ("1.0.0", "3.0.0", "4.0.0"):
+        row = measured(protocol, {"a": plane}, labels).rows[0]
+        assert row.integrated == pytest.approx(row.mean * 4000, rel=1e-12)
+
+
 @pytest.mark.parametrize("protocol", ["1.0.0", "3.0.0", "4.0.0"])
 def test_pixels_without_a_number_are_left_out_and_counted(protocol):
     values = np.array([[np.nan, 6, 2, np.inf], [4, 8, 1, np.nan], [1, np.nan, 1, 1]], np.float32)

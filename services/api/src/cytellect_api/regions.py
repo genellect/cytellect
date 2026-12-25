@@ -184,7 +184,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         except ValidationError:
             raise HTTPException(422, "invalid_region_field_specification") from None
         channel_files = [ch0, ch1, ch2, ch3]
-        if any((file is not None) != (i < len(spec.channels)) for i, file in enumerate(channel_files)):
+        if (len(spec.channels) > len(channel_files)
+                or any((file is not None) != (i < len(spec.channels)) for i, file in enumerate(channel_files))):
             raise HTTPException(422, "region_channel_file_count_mismatch")
         fid = uid()
         folder = store.safe_path("workspaces", wid, "fields", fid)
