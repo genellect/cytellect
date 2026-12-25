@@ -385,8 +385,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // still starting is sent once its run exists.
   let detectionStart:Promise<void>|null=null,detectionStarted:()=>void=()=>undefined;
   const BUSY="現在の処理が終わるまでお待ちください。",RUN_STOPPED="処理を中止しました。採用済みの領域は保持されています。";
+  // The measure on screen is saved behind the researcher's work: no operation is shown, no button closes, and what they
+  // start meanwhile begins once it is written. Both write the same settings, so they never run side by side.
+  let savingMeasure:Promise<void>|null=null;
   async function exclusive<T>(operation:string,task:()=>Promise<T>){
     const detects=operation===BACKGROUND_DETECTION;
+    while(savingMeasure)await savingMeasure;
     if(detectionRunning&&!detects){
       const before=stops;publish({waiting:operation});
       // A message sent meanwhile is answered first: what it was asked about does not change under it.
@@ -403,6 +407,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   /** Sends to the AI beside the detection after registration, never beside another operation or another message. */
   async function ask<T>(task:()=>Promise<T>){
+    while(savingMeasure)await savingMeasure;
     if(asking||state.busy&&!detectionRunning)throw new Error(BUSY);
     publish({busy:true,error:"",...(detectionRunning?{}:{operation:ASKING})});
     const answer=task();asking=answer;
@@ -415,8 +420,19 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   function saveDeferredRequest(){
     // An action that waits for the detection goes first; it saves this when it ends.
     if(!requestDeferred||state.busy||state.waiting)return;requestDeferred=false;
-    if(requestedChoice===undefined||!state.data?.workspaceId||sameRequest(requestedChoice,specification.spec?.requested_metric))return;
-    void exclusive("表示する指標を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);}).catch(()=>undefined);
+    void saveMeasure();
+  }
+  function saveMeasure():Promise<void>{
+    const id=state.data?.workspaceId,here=()=>!!id&&state.data?.workspaceId===id;
+    return savingMeasure??=(async()=>{
+      try{
+        // Another measure chosen while this one is written is written after it.
+        while(here()&&requestedChoice!==undefined&&!sameRequest(requestedChoice,specification.spec?.requested_metric)){
+          await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);
+        }
+      }catch(error){if(here())publish({error:message(error)});}
+      finally{savingMeasure=null;}
+    })();
   }
   async function checkCurrent(){const id=workspace();if(!await adapter.isSelectionCurrent(id))throw new Error("別の画面で採用状態が変わりました。再読み込みしてください。");if((await adapter.getChannelAssignments(id)).version!==state.assignments.version)throw new Error("染色設定が変更されています。再読み込みしてください。");}
   function currentSpecification(target:ReviewTarget){
@@ -428,8 +444,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   async function persistSpecification(target:ReviewTarget){
     const spec=currentSpecification(target);
     if(!specificationDirty&&fingerprint(specification.spec)===fingerprint(spec))return;
-    const choice=requestedChoice;
-    specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;
+    const choice=requestedChoice,id=workspace(),saved=await writeSpecification(id,{version:specification.version,spec});
+    // A new workspace opened meanwhile keeps its own settings.
+    if(state.data?.workspaceId!==id)return;
+    specification=saved;specificationDirty=false;
     if(requestedChoice===choice)requestedChoice=undefined;
   }
   function adopted(field:string,target:ReviewTarget,result:SavedResult,recipe:Recipe){const targets={...currentTargets.get(field)};if(target==="nuclei"){delete targets.nucleoli;delete targets.nucleoplasm;}if(target==="nucleoli")delete targets.nucleoplasm;targets[target]={result,recipe};currentTargets.set(field,targets);}
@@ -949,11 +967,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       // Another workspace: the answers held for the previous one are neither applied nor continued here.
       if(id!==state.data?.workspaceId){answers.clear();lastApplicable=null;requestedChoice=undefined;}
       publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",...(id!==state.data?.workspaceId?{assignmentSuggestions:[]}:{})});
+      while(savingMeasure)await savingMeasure;
       // What is shown first loads first: a two-group design opens side by side on the first run's field
       // of each group (V-01), both together; any other design on its first field. The others follow.
       try{const opening=await openingFields(id);await refresh(id,true,opening?undefined:1,opening);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
       try{
-        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();if(await placeAfterRestart())await refresh(workspace());await recoverRun();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,loading:false,operation:""});}},
+        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();if(await placeAfterRestart())await refresh(workspace());await recoverRun();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,loading:false,operation:""});saveDeferredRequest();}},
     reload(){return exclusive("保存結果を再読み込み中",reloadSaved);},
     /** The local service answers again (#284 W9): re-read the rows and fields. A row whose upload reached the API shows as
      * registered (the API joins it by the row's ID), a row still "pending" keeps its names, and recorded targets are placed.
@@ -1099,9 +1118,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     requestMetric(request:RequestedMetric|null){
       if(sameRequest(request,runtime.requestedMetric()))return Promise.resolve();
       requestedChoice=request;publish({});
-      if(!state.data?.workspaceId)return Promise.resolve();
       if(state.busy){requestDeferred=true;return Promise.resolve();}
-      return exclusive("表示する指標を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);}).catch(()=>undefined);
+      return saveMeasure();
     },
     /** Declares the primary measure (#257 RP-04), or removes the declaration with null; the server records the time. */
     savePrimaryOutcome(primary:PrimaryOutcome|null){return exclusive("主要指標を保存中",async()=>{await checkCurrent();const spec:Record<string,unknown>={...currentSpecification(specification.spec?.target??state.activeTarget)};if(primary)spec.primary_outcome=primary;else delete spec.primary_outcome;specification=await writeSpecification(workspace(),{version:specification.version,spec:spec as typeof specification.spec});specificationDirty=false;publish({});});},

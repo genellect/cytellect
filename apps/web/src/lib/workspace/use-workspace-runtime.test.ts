@@ -816,6 +816,38 @@ describe("functional workspace runtime",()=>{
     await runtime.requestMetric({...request});expect(writeSpecification).toHaveBeenCalledTimes(writes);
     await runtime.reload();expect(runtime.requestedMetric()).toEqual(request);
   });
+  it("never refuses what the researcher does while the chosen measure is saved by itself",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture();await runtime.load("w");
+    const area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null},mean={...area,metric:"mean",channel_id:"c4"};
+    // Every save of the settings starts from the version the last one wrote, and takes a while.
+    let version=0,writing=0,release:()=>void=()=>undefined;const write=writeSpecification.getMockImplementation()!;
+    writeSpecification.mockImplementation(async(id,value)=>{
+      expect(++writing).toBe(1);expect(value.version).toBe(version);
+      await new Promise<void>(resolve=>{release=resolve;});writing--;const saved=await write(id,value);version=saved.version;return saved;
+    });
+    const measure=runtime.requestMetric(area);await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalledTimes(1));
+    // No operation is shown and nothing on screen closes; the edit and a second choice wait for the write by themselves.
+    expect(runtime.getSnapshot()).toMatchObject({busy:false,operation:"",error:""});
+    const edited=runtime.editMask("f1","nuclei","corrected","add",[[1,1],[4,1],[4,4]]);void runtime.requestMetric(mean);
+    await new Promise(resolve=>setTimeout(resolve,5));expect(adapter.editMask).not.toHaveBeenCalled();
+    release();await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalledTimes(2));release();
+    await measure;await edited;
+    expect(adapter.editMask).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
+    expect(runtime.specification().spec?.requested_metric).toEqual(mean);
+  });
+  it("saves a measure that was chosen while the workspace was opening",async()=>{
+    const {runtime,writeSpecification}=fixture(),area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null};
+    const opening=runtime.load("w");await runtime.requestMetric(area);expect(writeSpecification).not.toHaveBeenCalled();
+    await opening;await vi.waitFor(()=>expect(runtime.specification().spec?.requested_metric).toEqual(area));
+  });
+  it("a new workspace opened while the measure is saved keeps nothing of the one before",async()=>{
+    const {runtime,writeSpecification}=fixture();await runtime.load("w");
+    let release:()=>void=()=>undefined;const write=writeSpecification.getMockImplementation()!;
+    writeSpecification.mockImplementation(async(id,value)=>{await new Promise<void>(resolve=>{release=resolve;});return write(id,value);});
+    const saved=runtime.requestMetric({version:"1.0.0",metric:"area_px",region_set_id:"nuclei",channel_id:null});
+    await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalledTimes(1));runtime.newWorkspace();release();await saved;
+    expect(runtime.specification()).toEqual({version:0,spec:null});expect(runtime.requestedMetric()).toBeNull();expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
+  });
   it("shows the measure an applied proposal asks for (#317 B6)",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");
     const original=await adapter.draft();
