@@ -94,6 +94,9 @@ def test_scanned_images_are_compared_by_what_their_light_depends_on():
         ("gain", [600, 738]), ("light_power", [25, 50])]
     # Half a percent more voltage is three percent more signal. What a microscope writes for the 650 V that were set is not.
     assert found(scan(voltage=650), scan(voltage=653.5))["state"] == "different" and found(scan(voltage=650.006), scan(voltage=649.986))["state"] == "same"
+    # Whether an image was scanned was not recorded before: what was the same setting then is the same when it is replayed.
+    earlier = [{"channels": {"c1": {"exposure_ms": None, "gain": gain, "binning": None, "detector": None}}} for gain in (650, 653.5)]
+    assert found(*earlier)["differences"] == []
     camera = {**scan(), "channels": {"c1": {"exposure_ms": 100, "gain": 738, "scanned": False}}}
     assert ("scanned", [False, True]) in [(row["item"], [value["value"] for value in row["values"]]) for row in found(scan(), camera)["differences"]]
 

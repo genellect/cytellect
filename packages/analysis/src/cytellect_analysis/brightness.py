@@ -155,7 +155,7 @@ def _alike(first: ImageSettings, second: ImageSettings) -> bool:
         a, b = getattr(first, name), getattr(second, name)
         if name == "exposure_ms" and first.scanned and second.scanned or a == b:
             continue
-        if a is None or b is None or len(_ways({"a": a, "b": b}, tolerance_of(name))) > 1:
+        if a is None or b is None or len(_ways({"a": a, "b": b}, tolerance_of(name, bool(first.scanned)))) > 1:
             return False
     return True
 
@@ -191,7 +191,8 @@ def _left(images: Sequence[BrightnessImage], *, above: bool, exposure: bool, ste
         if step:
             values["step_um"] = dict(steps)
         values["depth_um"] = {image.field_id: own * (image.settings.planes - 1) for image in stacks if (own := steps[image.field_id]) is not None}
-    found = [(name, _ways(own, DEPTH_TOLERANCE if name == "depth_um" else tolerance_of(name))) for name, own in values.items()]
+    scanned = any(image.settings.scanned for image in images)
+    found = [(name, _ways(own, DEPTH_TOLERANCE if name == "depth_um" else tolerance_of(name, scanned))) for name, own in values.items()]
     return [SettingLeft(item=name, values=[SettingValue(value=value, field_ids=sorted(members)) for value, members in ways]) for name, ways in found if len(ways) > 1]
 
 

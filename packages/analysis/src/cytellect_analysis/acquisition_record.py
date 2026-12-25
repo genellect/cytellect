@@ -22,8 +22,8 @@ from .regions import Id, RegionModel
 VERSION: Literal["acquisition-record/1.0.0"] = "acquisition-record/1.0.0"
 # Settings written by a camera vary in their last digits (999.99 ms for 1 s): values within 1 % are the same setting.
 SETTING_TOLERANCE = 0.01
-# The signal of a photomultiplier grows with about the seventh power of its voltage, and files write the voltage exactly.
-GAIN_TOLERANCE = 0.001
+# The gain of a scanned image is a voltage: the signal grows with about its seventh power, and files write it exactly.
+VOLTAGE_TOLERANCE = 0.001
 PIXEL_SIZE_TOLERANCE = 0.001
 IMAGED_AREA_TOLERANCE = 0.05
 
@@ -180,9 +180,10 @@ def record_from_ome(root, channel_ids: list[str]) -> AcquisitionRecord:
         channels={cid: ChannelAcquisition.model_validate(value) for cid, value in channels.items()})
 
 
-def tolerance_of(item: str) -> float:
-    """How far two recorded numbers of this setting may lie apart, by their share, and still be the same setting."""
-    return GAIN_TOLERANCE if item == "gain" else SETTING_TOLERANCE
+def tolerance_of(item: str, scanned: bool) -> float:
+    """How far two recorded numbers of this setting may lie apart, by their share, and still be the same setting. ``scanned``:
+    whether one of their images is, which records before 2026-12-25 never say."""
+    return VOLTAGE_TOLERANCE if item == "gain" and scanned else SETTING_TOLERANCE
 
 
 def record_of(image_info: Mapping[str, Any]) -> dict[str, Any]:
@@ -229,7 +230,8 @@ def compare_settings(infos: Mapping[str, Mapping[str, Any]], channel_ids: Iterab
     for name, channel, values in items:
         known = {fid: value for fid, value in values.items() if value is not None}
         anything = anything or bool(known)
-        groups = _groups(known, tolerance_of(name))
+        scanned = any(((record.get("channels") or {}).get(channel) or {}).get("scanned") for record in records.values())
+        groups = _groups(known, tolerance_of(name, scanned))
         if len(groups) > 1:
             differences.append({"item": name, "channel_id": channel,
                                 "values": [{"value": value, "field_ids": sorted(members)} for value, members in groups]})

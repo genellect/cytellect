@@ -950,7 +950,7 @@ The fields it uses are compared:
 
 | State | Meaning | Result |
 |---|---|---|
-| `same` | Every field records the exposure, or of a scanned image the gain or the power of the laser, and nothing that is recorded differs. Numbers within 1% are the same (cameras write 999.992 ms for 1 s), for the gain within 0.1%: the signal of a photomultiplier grows with about the seventh power of its voltage | As requested |
+| `same` | Every field records the exposure, or of a scanned image the gain or the power of the laser, and nothing that is recorded differs. Numbers within 1% are the same (cameras write 999.992 ms for 1 s), for the gain of a scanned image within 0.1%: it is a voltage, and the signal grows with about its seventh power | As requested |
 | `different` | A recorded setting differs | Intensity: the test is withheld and the item, its values and fields are named |
 | `partial`, `absent` | Some or all fields lack a record | As requested, with the missing record named |
 
