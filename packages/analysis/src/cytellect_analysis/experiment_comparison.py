@@ -16,7 +16,8 @@ sentences are read from its answer.
    3 or more   no                       one-way analysis of variance; contrasts with the residual of all groups
    3 or more   yes                      the same with the experiments as blocks (randomised block design)
 
-4. A group has a P value from three experiments, or from two when this is asked for. Asking adds P values and changes none.
+4. A group has a P value from three experiments, or from two when this is asked for. Asking adds P values and changes none
+   (apart from the adjustment for their number).
 5. The means belong to the differences: groups compared within experiments stand as far apart as the comparison found, also
    where an experiment lacks a group. A group without a test stands where its experiments put it (``_figure``).
 
@@ -198,19 +199,21 @@ class _Choice:
         return self.refused.get(frozenset((a, b)))
 
     def joined(self, core: Sequence[str]) -> Compared | None:
-        """The comparison that holds these groups and all others that were taken like them and like each other; None where
-        these have too few values or were mostly taken differently themselves."""
+        """The comparison that holds these groups and all others that were taken like them; of two others that were taken
+        differently from each other neither takes part. None where these have too few values or were mostly taken
+        differently themselves. The answer is the same when only the groups that take part are asked for."""
         others = [group for group in self.several if group not in core]
         while True:
             found = self.shaped([*core, *others])
             if found is None:
                 return None
-            unlike = self.unlike(found.within)
-            close = [group for group in others if group in found.groups and unlike[group].keys().isdisjoint(core)]
+            # A group without a place in this comparison stays: without the ones left out here it can have one.
+            unlike, placed = self.unlike(found.within), [group for group in others if group in found.groups]
+            close = [group for group in placed if unlike[group].keys().isdisjoint(core)]
             close = [group for group in close if unlike[group].keys().isdisjoint(close)]
-            if close == others:
+            if close == placed:
                 break
-            others = close
+            others = [group for group in others if group not in placed or group in close]
         # Groups for which the others leave no place are compared alone, if this is done in the same way.
         for own in (found, self.shaped(core)):
             if own is not None and own.within == found.within and set(own.groups).issuperset(core) and not self.refuses(core, own.within):
@@ -381,8 +384,9 @@ class _Body:
     means: dict[str, float]
     units: dict[str, list[Unit]]
     within: bool
-    # Whether it has as many values as a P value needs. Where comparisons contradict each other, those with fewer give way.
-    firm: bool = True
+    # Where comparisons contradict each other the higher ones give way: 0 for a wanted difference of groups with three values
+    # or more, 1 for one with two, 2 for all groups of a model or a test together, 3 for a difference in one experiment.
+    turn: int = 0
 
 
 def _same(a: float, b: float, largest: float) -> bool:
@@ -420,7 +424,9 @@ def _merged(parts: Sequence[_Body], of: Mapping[str, list[Unit]], largest: float
     means = dict(reversed(found))
     own = {group: [unit for unit in of[group] if unit in used[group]] for group in means}
     if not all(_same(value, means[group], largest) for group, value in found):
-        places = _apart([part for part in parts if not part.firm], _apart([part for part in parts if part.firm], {}))
+        places: dict[str, tuple[str, float]] = {}
+        for turn in sorted({part.turn for part in parts}):
+            places = _apart([part for part in parts if part.turn == turn], places)
         most = max(map(len, own.values()))
         level = mean([_mean_of(own[group]) - places[group][1] for group in means if len(own[group]) == most])
         means = {group: level + places[group][1] for group in means}
@@ -506,8 +512,12 @@ class _Tests:
     def _model(self, own: Compared) -> AdditiveModel:
         if own not in self._models:
             self._models[own] = AdditiveModel(own.units, own.groups, blocks=own.within)
-            self.parts.append(_Body(dict(self._models[own].means), {group: own.of(group) for group in own.groups}, own.within))
+            self.parts.append(_Body(dict(self._models[own].means), {group: own.of(group) for group in own.groups}, own.within, 2))
         return self._models[own]
+
+    def _place(self, own: Compared, a: str, b: str, first: Sequence[Unit], second: Sequence[Unit], means: Mapping[str, float]) -> None:
+        """Keeps how far apart a wanted difference was found."""
+        self.parts.append(_Body({a: means[a], b: means[b]}, {a: list(first), b: list(second)}, own.within, {1: 3, 2: 1}.get(min(len(first), len(second)), 0)))
 
     def _enough(self, size: int, found: bool) -> str | None:
         """Why a test of groups with ``size`` values has no P value, or None; ``found``: whether it has one from two."""
@@ -526,6 +536,7 @@ class _Tests:
             return
         if self.method == "automatic" and len(own.groups) > 2:
             model, first, second = self._model(own), own.of(a), own.of(b)
+            self._place(own, a, b, first, second, model.means)
             test = "block-anova-t" if own.within else "anova-t"
             row = None if model.flat else {
                 **model.contrast(a, b), "n_a": len(first), "n_b": len(second),
@@ -536,7 +547,7 @@ class _Tests:
             first, second = _both(own, a, b)
             test = ({"rank": ("mann-whitney-u", "wilcoxon")}.get(self.method) or ("welch-t", "paired-t"))[own.within]
             if first and second:
-                self.parts.append(_Body({a: _mean_of(first), b: _mean_of(second)}, {a: first, b: second}, own.within, min(len(first), len(second)) >= UNITS_FOR_P))
+                self._place(own, a, b, first, second, {a: _mean_of(first), b: _mean_of(second)})
             row = _pair(first, second, test) if min(len(first), len(second)) > 1 else None
             if row is not None:
                 row["method_settings"].update(selection=_settings()["selection"] if self.method == "automatic" else "chosen by the researcher")
@@ -587,8 +598,7 @@ class _Tests:
                 if str(error) not in NO_SPREAD:
                     raise
         if test not in ("anova", "block-anova") and size:
-            # Beside tests of pairs this only gives a place to the groups that have none of these.
-            self.parts.append(_Body({group: _mean_of(of) for group, of in values.items()}, values, own.within, firm=not self.parts))
+            self.parts.append(_Body({group: _mean_of(of) for group, of in values.items()}, values, own.within, 2))
         self.whole_state = self._enough(size, found is not None)
         if self.whole_state is None and found is not None:
             self.whole, self.whole_test = {**found, "conditions": core}, test

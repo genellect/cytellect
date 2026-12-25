@@ -392,7 +392,8 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
     spec, rows = canonical["spec"], canonical["unit_summary"]
     plot, association = spec["plot"], canonical["analysis_kind"] == "region-association"
     order = plot["group_order"] or spec["conditions"]
-    style = figure_settings(plot)
+    # A comparison 3.0.0 is drawn whatever was asked for: the limits of a journal's preset stop no figure.
+    style = figure_settings({**plot, "preset": "custom"} if over_units(canonical) else plot)
     glyphs: list[dict[str, Any]] = []
     graphical_summary: list[dict[str, Any]] = []
     ja = plot["language"] == "ja"

@@ -887,6 +887,75 @@ def test_the_test_of_some_groups_over_the_residual_of_all():
         assert found["omnibus"]["p_value"] == pytest.approx(stats.f.sf(statistic, 2, full.df_resid)) and [row["group_a"] for row in found["comparisons"]] == ["A", "C"]
 
 
+def beside(rows):
+    """Units of groups given by the experiments that hold them; None is an experiment of its own."""
+    return [Unit(group, f"{group}{index}", 100.0 + 13 * index + 7 * len(rows) + (index * 5 + order * 3) % 11, block)
+            for order, (group, blocks) in enumerate(rows.items()) for index, block in enumerate(blocks)]
+
+
+def test_a_group_has_its_place_whatever_was_left_out_before():
+    """With B all would be compared within the experiments, where D shares too few. B is not compared with A; without it the
+    groups are independent, and D counts for the spread like every group with two values."""
+    rows = {"DMSO": ["1", "2"], "A": ["2", "3"], "B": ["0", "1", "2", None], "C": ["0", "1", "3"], "D": [None, "1"], "E": ["1", "2", "3"]}
+    found = compare_units(beside(rows), list(rows), contrasts=[("A", "DMSO")], least=2, verdict=lambda a, b, within: "settings_differ" if within and {a, b} == {"A", "B"} else None)
+    row, = found["comparisons"]
+    assert row["test"] == "anova-t" and row["method_settings"]["residual_groups"] == ["DMSO", "A", "C", "D", "E"]
+
+
+@pytest.mark.parametrize("method", ["automatic", "separate-variance", "rank"])
+def test_every_wanted_difference_is_drawn_as_it_was_tested(method):
+    """B and C were taken differently from each other, so each difference from the control has a model of its own, and what one of
+    these says about A is not what the test of A found."""
+    rows = {"DMSO": "1234567", "A": "123456", "B": "234567", "C": "134567"}
+    units = [Unit(group, f"{group}{block}", 50.0 * int(block) + 10 * order + (int(block) * (order + 2) ** 2) % 13, block) for order, (group, blocks) in enumerate(rows.items()) for block in blocks]
+    found = compare_units(units, list(rows), contrasts=[(group, "DMSO") for group in "ABC"], method=method, verdict=lambda a, b, within: "settings_differ" if {a, b} == {"B", "C"} else None)
+    assert len(found["comparisons"]) == 3 and found["omnibus"] is None
+    for row in found["comparisons"]:
+        own = [found["shown"][row[key]].mean for key in ("group_a", "group_b")]
+        assert [row["mean_a"], row["mean_b"]] == own and (method == "rank" or row["estimate"] == pytest.approx(own[0] - own[1]))
+
+
+def test_a_test_of_all_groups_does_not_move_the_differences():
+    """B and D are compared with the control in the two experiments that hold it. The test of the four groups with three values
+    takes these as independent, over all their experiments, and says something else about their distances."""
+    rows = {"DMSO": {"0": 100, "1": 150}, "A": {"0": 120, "1": 160, "2": 210}, "B": {"0": 130, "1": 171, "2": 222}, "C": {"1": 140, "2": 205, None: 260}, "D": {"0": 90, "1": 155, "2": 190}}
+    units, wanted = [Unit(group, f"{group}{block}", float(value), block) for group, own in rows.items() for block, value in own.items()], [("B", "DMSO"), ("D", "DMSO")]
+    two, three = (compare_units(units, list(rows), contrasts=wanted, method="separate-variance", least=least,
+                                verdict=lambda a, b, within: "settings_differ" if {a, b} in ({"DMSO", "A"}, {"DMSO", "C"}) else None) for least in (2, 3))
+    assert two["omnibus_test"] == "welch-anova" and [row["test"] for row in two["comparisons"]] == ["paired-t", "paired-t"]
+    assert [row["estimate"] for row in two["comparisons"]] == pytest.approx([row["mean_a"] - row["mean_b"] for row in two["comparisons"]])
+    assert three["comparisons"] == [] and three["shown"] == two["shown"]
+
+
+def test_in_random_experiments_pairs_taken_differently_never_meet(monkeypatch):
+    """Any two groups can have been taken differently, within the experiments or over all of them: no two such groups are in one
+    test, the tested groups alone give the same P value, and every difference from the control is drawn as it was tested."""
+    monkeypatch.setattr(gc, "collect", lambda *_: 0)
+    rng, tested, models = np.random.default_rng(8), 0, set()
+    for _ in range(200):
+        names, count = ["DMSO", *"ABCDE"][:int(rng.integers(3, 7))], int(rng.integers(2, 7))
+        apart = {(frozenset(pair), within): rng.random() < .15 for pair in itertools.combinations(names, 2) for within in (True, False)}
+        units = [Unit(name, f"{name}{index}", float(10 + index * 3 + rng.normal()), f"run {index}" if rng.random() > .1 else None) for name in names for index in range(count) if rng.random() > .2]
+        if not units:
+            continue
+
+        def verdict(a, b, within, apart=apart):
+            return "settings_differ" if apart[frozenset((a, b)), within] else None
+
+        method = str(rng.choice(["automatic", "automatic", "separate-variance"]))
+        found = compare_units(units, names, contrasts=[(name, "DMSO") for name in names[1:]], least=2, method=method, verdict=verdict)
+        for row in found["comparisons"]:
+            own = row["method_settings"].get("residual_groups", [row["group_a"], row["group_b"]])
+            within = row["test"] in ("paired-t", "block-anova-t")
+            assert not any(verdict(a, b, within) for a, b in itertools.combinations(own, 2)) and row["estimate"] == pytest.approx(row["mean_a"] - row["mean_b"])
+            if method == "automatic":
+                alone, = compare_units([unit for unit in units if unit.group in own], [name for name in names if name in own], contrasts=[(row["group_a"], "DMSO")], least=2, verdict=verdict)["comparisons"]
+                assert (alone["test"], alone["p_value"]) == (row["test"], row["p_value"])
+            models.add(row["test"])
+            tested += 1
+    assert tested > 200 and models == {"paired-t", "welch-t", "anova-t", "block-anova-t"}
+
+
 def test_in_random_experiments_one_decision_is_behind_everything(monkeypatch):
     """Groups 2 to 6, experiments 1 to 6 with gaps, groups taken in two ways: every P value is that of its groups alone, asking
     from two adds P values and changes none, and the means shown stand as far apart as the tests say."""
