@@ -282,11 +282,9 @@ def analyze_experiment_comparison(report, config, request, observed):
     counts = {group: sum(unit.group == group for unit in (found["units"] if group in found["groups"] else units)) for group in groups}
     p_value = {"shown": shown, "reason": None if shown else before["reason"] or next(iter(withheld.values()), found["reason"]),
                "from_two": request.p_from > 2 and len(more["comparisons"]) + bool(more["omnibus"]) > len(found["comparisons"]) + bool(found["omnibus"])}
-    lines = _lines(found, p_value, counts, request, units, tested, unit_ledger)
+    lines = _lines(found, p_value, counts, request, units, tested, images, unit_ledger)
     if any(row["reason"] == "calibration_unknown" for row in missing):
         notes.append({"code": "without_pixel_size", "fields": len({row["field_id"] for row in missing if row["reason"] == "calibration_unknown"})})
-    if unknown := sum(row["status"] == "experiment_unknown" for row in images):
-        notes.append({"code": "images_without_unit", "fields": unknown})
     metric, paired, words = request.selection.metric, found["kind"] == "paired", UNIT_WORDS[request.unit]
     amount = metric_scale(metric) == "ratio" or metric.endswith("_corrected")
     values = {group: [unit.value for unit in units if unit.group == group and (not shown or group not in found["groups"] or (group, unit.unit) in tested)]
@@ -345,7 +343,7 @@ def analyze_experiment_comparison(report, config, request, observed):
         "p_value": p_value, "notes": [*lines, *notes]}).model_dump(mode="json")
 
 
-def _lines(found, p_value, counts, request, units, tested, unit_ledger) -> list[dict[str, Any]]:
+def _lines(found, p_value, counts, request, units, tested, images, unit_ledger) -> list[dict[str, Any]]:
     """The lines about n and the test: why there is no p value, what was not tested, and which experiments say nothing."""
     lines: list[dict[str, Any]] = []
     lacking, reason = found["left_out"], p_value["reason"]
@@ -366,6 +364,8 @@ def _lines(found, p_value, counts, request, units, tested, unit_ledger) -> list[
     if p_value["shown"] and (aside := [unit for unit in units if unit.group in found["groups"] and (unit.group, unit.unit) not in tested]):
         lines.append({"code": "units_not_compared", "units": sorted({unit.unit for unit in aside}),
                       "conditions": sorted({unit.group for unit in aside}, key=request.conditions.index)})
+    if unknown := sum(row["status"] == "experiment_unknown" for row in images):
+        lines.append({"code": "images_without_unit", "fields": unknown})
     if empty := [row for row in unit_ledger if row["status"] == "no_values"]:
         lines.append({"code": "units_without_value", "units": sorted({row["experimental_unit"] for row in empty}),
                       "conditions": sorted({row["condition"] for row in empty}, key=request.conditions.index)})
