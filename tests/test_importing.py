@@ -521,7 +521,7 @@ def test_the_process_reads_one_import_and_ends(root):
     write_colours(root, ["a.tif"])
     for name in ("out", "scratch"):
         (root.parent / name).mkdir()
-    job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size}], "out": str(root.parent / "out"),
+    job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size, "mark": "a.tif"}], "out": str(root.parent / "out"),
            "scratch": str(root.parent / "scratch"), "within": str(root), "plan": None, "use": [], "forms": {}, "single": {}, "known": [], "done": {}, "settled": {},
            "copies": {}, "asides": {}, "skip": [], "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
     out = io.StringIO()

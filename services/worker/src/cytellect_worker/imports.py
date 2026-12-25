@@ -140,7 +140,7 @@ class Pass:
         for file in self.record["files"]:
             place = folder.joinpath(*file["place"].split("/"))
             whole = not file["bytes"] or place.is_file() and place.stat().st_size == file["bytes"]
-            (files if whole else waiting).append({"path": file["path"], "place": str(place), "bytes": file["bytes"]})
+            (files if whole else waiting).append({"path": file["path"], "place": str(place), "bytes": file["bytes"], "mark": file["place"]})
         self.outside = [{"why": "not_received", "path": one["path"]} for one in waiting]
         choices, found = self.record["choices"], self.record["found"]
         copies, asides = dict[str, tuple[str, str]](), dict[str, list[str]]()

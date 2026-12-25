@@ -225,6 +225,15 @@ def test_what_was_set_aside_can_be_used_and_taken_back(bench):
     assert [(one["why"], one["of"]) for one in other["aside"]] == [("copy", "a")] and not other["fields"]
 
 
+def test_two_images_that_were_chosen_by_one_path_are_two_fields(bench):
+    """The folder DMSO of day 1 and that of day 2, each chosen by itself."""
+    first, second = tiff(16, 16), tiff(16, 16)
+    view = bench.read(bench.choose([("DMSO/1.tif", first[0]), ("DMSO/1.tif", second[0])])["id"])
+    assert view["progress"]["fields"] == 2 and not view["aside"]
+    planes = [bench.array(row, "channel-c1.npy") for row in bench.client.get(f"/v1/workspaces/{bench.wid}/region-fields").json()]
+    assert np.array_equal(planes[0], first[1]) and np.array_equal(planes[1], second[1])
+
+
 def test_colours_keep_their_ids_over_the_imports_of_a_workspace(bench):
     def chosen(rep, *stains):
         plan = {"fields": [{"name": rep, "files": [{"path": f"{rep}_{stain}.tif", "colour": stain, "stain": stain} for stain in stains]}]}

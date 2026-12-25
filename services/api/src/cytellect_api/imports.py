@@ -27,7 +27,7 @@ from .db import fields, imports, jobs, replaced_fields, uid, workspaces
 PIECE_BYTES = 64 * 1024**2
 # Left free on the disk: for what is read from the files and for the database, which records what happened.
 RESERVE_BYTES = 2 * 1024**3
-WRITTEN_AT_ONCE = 1024**2
+WRITTEN_AT_ONCE = 8 * 1024**2  # bytes: each writing waits for a thread, and on a busy computer longer than for the disk
 
 
 class ImportFile(BaseModel):

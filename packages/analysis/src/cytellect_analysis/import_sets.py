@@ -44,6 +44,7 @@ class File:
     path: str  # as it was chosen, with its folders. In a ZIP: "images.zip/day 1/a.tif"
     place: Path  # where it lies
     bytes: int
+    mark: str = ""  # what tells it from all others of the import: two may have been chosen by the same path
     index: bool = False  # it names the others of its set
 
     @property
@@ -67,8 +68,8 @@ class Together:
     @property
     def key(self) -> str:
         """Names the set, however its files are read and whatever else is chosen."""
-        paths = [file.path for file in self.files] if self.plan is not None else [self.files[0].path]
-        return hashlib.sha256("\n".join(paths).encode("utf-8", "surrogatepass")).hexdigest()[:12]
+        marks = [file.mark or file.path for file in self.files] if self.plan is not None else [self.files[0].mark or self.files[0].path]
+        return hashlib.sha256("\n".join(marks).encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 @dataclass
@@ -173,7 +174,7 @@ def _unpacked(archive: File, scratch: Path, room: Callable[[int], bool], looked:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with opened.open(entry) as source, target.open("wb") as out:
                     shutil.copyfileobj(source, out, 1024 * 1024)
-                found.append(File(f"{archive.path}/{name}", target, entry.file_size))
+                found.append(File(f"{archive.path}/{name}", target, entry.file_size, f"{archive.mark or archive.path}/{place}"))
             return found
     except NotImplementedError:  # a way to pack that this Python does not know: Windows uses one for more than 2 GB
         looked.none(archive.path, "archive", form=".zip")
@@ -229,12 +230,12 @@ def arranged(files: Sequence[File], plan: ImportPlan | None = None) -> list[Toge
         """The next file of this path that no planned field has yet."""
         return next((number for number in by_path.get(path, ()) if number not in taken), None)
 
-    overlays, lower = {path for one in (plan.fields if plan else ()) for path in one.overlays}, [file.path.casefold() for file in files]
+    overlays, lower = {path for one in (plan.fields if plan else ()) for path in one.overlays}, [file.place.as_posix().casefold() for file in files]
     for number, file in enumerate(files):
         if not file.index:
             continue
         pattern = FOLDERS.get(file.place.suffix.lower())
-        inside = f"{file.folder}/{pattern.format(name=file.name, stem=file.name.rpartition('.')[0])}/".lstrip("/").casefold() if pattern else None
+        inside = f"{(file.place.parent / pattern.format(name=file.place.name, stem=file.place.stem)).as_posix()}/".casefold() if pattern else None
         beside = [other for other, path in enumerate(lower) if inside and path.startswith(inside)]
         taken |= {number, *beside}
         sets.append((-1, Together([file, *(files[other] for other in beside)], index=True)))

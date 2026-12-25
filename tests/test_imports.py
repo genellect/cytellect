@@ -162,12 +162,20 @@ def test_names_from_outside_never_leave_the_folder_and_never_meet():
         parts = place.split("/")
         assert parts == [part for part in parts if part not in ("", ".", "..")] and len(place) <= LONGEST
         assert not any(set(part) & set('<>:"|?*\\') or part != part.rstrip(". ") or part.split(".")[0].lower() in ("con", "nul") for part in parts)
-    assert found[2] == "a.tif" and found[12] == "名前/データ.lif"
+    assert found[2] == "a.tif" and found[12] == "~2/名前/データ.lif"  # after A.TIF, which not every disk keeps apart from a.tif
     # What is there keeps its place, and a set keeps the names that its files know each other by, however long its folders are.
-    assert places(["a.tif"], taken=["a.tif"]) == ["a (2).tif"]
+    assert places(["a.tif"], taken=["a.tif"]) == ["~2/a.tif"] and places(["a.tif", "b.tif"], taken=["a.tif", "~2/a.tif"]) == ["~3/a.tif", "~3/b.tif"]
+    assert places(["b.tif"], taken=["a.tif", "~2/a.tif"]) == ["~2/b.tif"]
     deep = "/".join(["experiment " + "x" * 60] * 3)
     first, second = places([f"{deep}/Image1.oif", f"{deep}/Image1.oif.files/s_C001.tif"])
     assert second == f"{first}.files/s_C001.tif" and len(second) <= LONGEST
+
+
+def test_folders_of_one_name_keep_their_sets_apart():
+    """Day 1 and day 2, each with a folder DMSO that was chosen by itself, and in the second one more height."""
+    day = ["DMSO/Image1.oif", "DMSO/Image1.oif.files/s_C001.tif"]
+    found = places([*day, *day, "DMSO/Image1.oif.files/s_C002.tif", "DMSO/Image2.oif"])
+    assert found == [*day, *(f"~2/{path}" for path in day), "~2/DMSO/Image1.oif.files/s_C002.tif", "~2/DMSO/Image2.oif"]
 
 
 def test_every_answer_has_words():

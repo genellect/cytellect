@@ -687,7 +687,7 @@ def main(source: TextIO | None = None, target: TextIO | None = None) -> None:
     for info in job["known"]:
         known.add_field(info)
     try:
-        Reading(job["import_id"], [File(one["path"], Path(one["place"]), one["bytes"]) for one in job["files"]], Path(job["out"]), Path(job["scratch"]), say,
+        Reading(job["import_id"], [File(one["path"], Path(one["place"]), one["bytes"], one["mark"]) for one in job["files"]], Path(job["out"]), Path(job["scratch"]), say,
                 ImportPlan.model_validate(job["plan"] or {}), frozenset(job["use"]), job["forms"], job["single"], known, job["done"], job["settled"],
                 {mark: (key, name) for mark, (key, name) in job["copies"].items()}, job["asides"], frozenset(job["skip"]), Path(job["within"]), job["keep_free"]).run()
     except OSError as problem:

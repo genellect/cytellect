@@ -24,6 +24,7 @@ from .reading_contracts import HeightsChoice, ReadingChoice
 # behind the sample, "pH3" a stain.
 TRANSMITTED = re.compile(r"(?<![a-z0-9])(?:td\d?|tl\d?|bf|dic|dpc|esid|nomarski|hoffman)(?![a-z])|t[ -]?pmt|bright[ -]?field|tr?ansmi(?:tted|ssion)"
                          r"|^trans\.?$|phase[ -]?contrast|^phase$", re.I)
+LOOKED_AT = 4_000_000  # pixels
 REPEATED = frozenset("APVILH")  # axes that take the same place again: angles, phases, views, illuminations, exposures
 SHADES = {(1, 0, 0): "Red", (0, 1, 0): "Green", (0, 0, 1): "Blue", (1, 1, 0): "Yellow", (1, 0, 1): "Magenta", (0, 1, 1): "Cyan"}
 
@@ -80,6 +81,8 @@ def hue_of(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> tuple[str, i
     planes = (red, green, blue)
     if np.array_equal(red, green) and np.array_equal(green, blue):
         return "equal", 1, "", False
+    step = max(1, math.isqrt(red.size // LOOKED_AT))  # of a slide every n-th pixel is enough to see its colours
+    red, green, blue = planes = red[::step, ::step], green[::step, ::step], blue[::step, ::step]
     grey, most = np.minimum(np.minimum(red, green), blue), np.maximum(np.maximum(red, green), blue)
     top = 255.0 if red.dtype == np.uint8 else float(most.max(initial=0)) or 1.0
     # Of what is not black 99 % is grey: a grey picture that was saved as a JPEG, or that somebody drew coloured lines on.
