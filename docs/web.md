@@ -139,7 +139,7 @@ the list first.
 Each file is judged by `POST /v1/intake/inspect` (one at a time; nothing is stored; the Web service judges it
 [in the browser](#web-service-build)) and listed with its thumbnail and role: images grouped into the fields they
 will make with their channels (追加待ち, 読み込み中 while judged), a mask candidate with the fields of its size
-(寸法の一致) and a copy with what it copies (同一内容, 別の撮影として追加). Above them, the files that cannot be used as
+(寸法の一致; three of them and the number of the others) and a copy with what it copies (同一内容, 別の撮影として追加). Above them, the files that cannot be used as
 they are stand by reason, one line each (「Z スタック・タイムラプス：4 件」) with what to do next, a limit with its
 value, and the names with the file's own numbers and the cell it goes to (差し替え, for every image that can be used once it is saved in another way): unreadable files (読み取れない) and files that are not a TIFF
 (対象外), which the file picker offers too, so that a maker's format is answered and not hidden. 「画像の保存のしかた」
@@ -155,9 +155,8 @@ group: a stain chosen without a cell joins the cell its field was chosen in, and
 cells are two fields. An OME-TIFF with its own metadata is a field of its own, and the stains of a copy kept as a
 separate acquisition stay one field. A 32-bit float or signed 16-bit
 image is 読み取れない (「8/16-bit 以外の画像」), not a mask candidate, and counts as a missing image. 追加 registers
-the fields (W1) and records the unreadable files as rows with stage `inspect` (at the record's limit of 100 rows the
-rest gets no row, and is listed with its own reason; an image that could be read is then listed as beyond the record's limit or,
-without a row that can be removed, as beyond the workspace's); with a field registered the image
+the fields (W1) and records the unreadable files as rows with stage `inspect`; a full disk ends the addition, and the
+images not registered yet stay in the list ([I07](requirements.md#limits-that-stay-i07)); with a field registered the image
 shows next and what was not added waits behind 取込 n件 (the chosen files and the saved rows), so nothing that was
 read stands behind a clean-up. The line beside 取込 counts the whole 追加 (「登録：3 視野 · 読み取れない：2 件」),
 however many fields and cells it covered. The fields just registered then have their nuclei detected as candidates (requirement U03, 2026-12-21): right away on their nuclear stain, which a stain name the file records settles; without one, once the researcher picks the image that shows nuclei. The image shows their outlines and the per-nucleus table as each field finishes, and adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines are measured again. No table takes the image's place while a field has no result. 閉じる hides the list and keeps the chosen files. 追加して AI に質問 then opens the AI
@@ -186,9 +185,9 @@ waiting, not detecting. The header counts the finished steps of each stage and n
 runs); a run of one stage is said in words: 「核を検出中 · 3/18 視野 · 5 秒」, 「核を再測定中 · 0/18 視野」. Fields are named
 here, in the list, in the panes and in 実験 by the part of the name that differs between them; the title keeps the whole
 name, as saved results and exports do. Nothing is estimated. While the run goes
-on (read every 0.5 s), the result of each step that finished is read once, the fields on screen first and four at a time,
-and its candidate outlines and values show at once (A2); a field's result is one request (`region-result`, A4), and
-neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
+on (read every 0.5 s, only the steps that changed since the last read), each finished field shows its count, and the
+candidate outlines and values of the fields on screen at once (A2, [what the screen reads](#what-the-screen-reads)); a
+field's result is one request (`region-result`, A4), and neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
 (「接続：確認中」) and never starts the same run again. When one field fails, the same run without it is requested
 again (its finished steps are reused, not recomputed) and the fields that succeeded are adopted; the failed field keeps
 「失敗」, its reason and 「再試行」. A nuclear detection asked for while no chosen field has a nuclear
@@ -206,6 +205,24 @@ refuses it as `region_comparison_saturated_signal`): pairs with such a group are
 comparison, and an association, which analyses every group, is withheld, each with its reason.
 With a GFP nucleus filter the analysed nuclei are known only to the API, which then decides.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
+
+## What the screen reads
+
+An experiment can hold a thousand images (requirement I07), so the screen reads the images, outlines and values that are
+on it, and for all others their counts (2026-12-25, F6 of the [cloud migration plan](drafts/cloud-migration/units-images.md#f6-枚数色の数容量の上限を見直す)).
+Nothing about it shows, except that an image can appear a moment after its card.
+
+| What | Read |
+|---|---|
+| The fields, their design and their stains | Whole, when the workspace opens and after a change |
+| Each field's adopted results | Their counts, stains and conditions (`GET /v1/workspaces/{id}/adopted-results`), without outlines or values |
+| The image, outlines and values of a field | When it is on the screen (one field, or the two side by side), and again when it comes back after 120 others |
+| The image and outlines of a card in the list | When the card scrolls into view, four at a time |
+| A run | The steps that changed since the last read (`?since=`), a finished one with its counts (`&results=true`) |
+| A comparison | Its estimates, tests, counts and conditions (`GET /v1/jobs/{id}/result?observations=false`). The value of every nucleus is read when 図の元データ is opened, 1,000 rows at a time (`GET /v1/jobs/{id}/observations`) |
+| A figure of more than 10,000 marks | The saved SVG, whose small marks the screen shows as a picture (`figure-marks.ts`): as elements, the nuclei of a thousand fields are more than a browser holds. A click still opens the nucleus under it, and the files saved are the vector figures |
+
+The public demo replays recorded answers and keeps the requests it was recorded with (`recorded()` in `api-adapter.ts`).
 
 ## Data boundary
 

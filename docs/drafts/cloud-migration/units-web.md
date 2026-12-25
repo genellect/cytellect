@@ -720,13 +720,13 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 受け付けの順番：
 1. 解析の持ち主を確かめる。
 2. 形を確かめる。`specification` は、いまの `RegionFieldInput`。スロットは、`channels` なら `ch0` から順にチャンネルの数だけと、任意の `labels`。`ome` なら `ome` だけ（違えば 422 `region_channel_file_count_mismatch`）。`sha256` は 16 進 64 文字、`bytes` は 1 以上。合計が 256 MiB を超えたら 413 `field_upload_limit`。
-3. 1 つの取引で：同じ `client_upload_id` の画像か受け付けがあり、中身（種類、条件、ファイルの大きさとハッシュ値）が同じならそれを返す。違えば 409 `region_upload_id_conflict`。期限が切れたか取り消した受け付けは、中身が違っても同じ行を使い直し、`id`、`field_id`、期限、中身を新しくする（差し替えた画像は同じ `client_upload_id` で送られてくるため。前に送ったファイルには頼らない）。新しい時は上限を見る。数は「画像 + 期限内の受け付け」が `max_fields` 以上、量は「`workspaces.bytes` + 期限内の受け付けの合計 + 今回」が `max_upload_bytes` を超えたら、413 `workspace_limit`。種類の違う解析なら 409 `workflow_kind_mismatch`。`id` と `field_id` をここで決めて、行を足す。
+3. 1 つの取引で：同じ `client_upload_id` の画像か受け付けがあり、中身（種類、条件、ファイルの大きさとハッシュ値）が同じならそれを返す。違えば 409 `region_upload_id_conflict`。期限が切れたか取り消した受け付けは、中身が違っても同じ行を使い直し、`id`、`field_id`、期限、中身を新しくする（差し替えた画像は同じ `client_upload_id` で送られてくるため。前に送ったファイルには頼らない）。新しい時は上限を見る。画像の数に上限はない（[F6](units-images.md#f6-枚数色の数容量の上限を見直す)）。量は「`workspaces.bytes` + 期限内の受け付けの合計 + 今回」が、置いた時の `max_upload_bytes` を超えたら、413 `workspace_limit`。種類の違う解析なら 409 `workflow_kind_mismatch`。`id` と `field_id` をここで決めて、行を足す。
 4. 取引の外で、住所を作る（K5-1 の `incoming_key` と `Objects.url`）。名前は `incoming/<研究室>/<受付>/<スロット>.tif`、期限は 15 分（[契約 §5.3](contracts.md#53-一時的な住所)）。受け付けの期限は 24 時間で、延ばさない（K16-2 が、48 時間を過ぎた `incoming/` を消すため）。
 
 - `sent` は、保管先に問い合わせ、大きさが申告と同じなら真。問い合わせは同時に 8 件まで。
 - 取り消しは、行を `expired` にし、`incoming/` の自分のファイルを消す。消せなくても成功にする（残りは K16-2 が消す）。
 - 期限の過ぎた受け付けは、10 分ごとの `tick` が、`dispatch` の前の取引で `expired` にする。答えに `uploads_expired`（数）を足す。`tick` が遅れても、上限の計算と `complete` は、いつも `expires` と今の時刻を比べる。
-- 上限の確認は、関数 `check_room(conn, workspace, files, bytes)` の 1 か所に置く。研究室の容量（413 `lab_storage_full`）は、W07-1 がここに足す。その時も、期限内の受け付けの分を足して比べる。
+- 上限の確認は、`api/capacity.py` の `check_room(settings, workspace, added)`（F6 で作った）の 1 か所に置く。研究室の容量（413 `lab_storage_full`）は、W07-1 がここに足す。その時も、期限内の受け付けの分を足して比べる。
 - 依頼と答えの型（`UploadRequest`、`UploadView`、`UploadList`）を `register_contract_schemas` に入れ、`local` で作る OpenAPI にも型だけを出す。
 
 **手順** 1. 移行 `0019_uploads`。2. 受け付けと上限。3. 続きの確認、取り消し、`tick`。4. 型を作り直し（`python3 scripts/dev.py contracts`）、分離の表に 3 行足す。
