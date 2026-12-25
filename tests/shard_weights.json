@@ -117,7 +117,7 @@
  "tests/test_public_bbbc039.py": 0.1,
  "tests/test_public_ncl_reference.py": 0.0,
  "tests/test_public_proposal_oracle.py": 1.0,
- "tests/test_public_uploads.py": 0.5,
+ "tests/test_uploads_are_not_listed.py": 0.5,
  "tests/test_publication_figures.py": 45.0,
  "tests/test_region_api.py": 23.5,
  "tests/test_region_area_api.py": 32.9,

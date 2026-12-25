@@ -21,7 +21,6 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from .db import uid
-from .public_uploads import require_registered
 from .region_inputs import RegionReadError, read_label_tiff, read_region_channel
 from .region_ome import read_region_ome_channels
 from .upload_guard import INTAKE_ROUTE
@@ -156,7 +155,6 @@ def register_intake_routes(api, store, settings, owner):
                         raise HTTPException(413, "field_upload_limit")
                     stream.write(chunk)
             digest = await run_in_threadpool(sha256, path)
-            require_registered(settings.upload_allowlist, digest)
             found = await run_in_threadpool(inspect_region_file, path, kind)
             thumbnail = found.pop("thumbnail", None)
             return IntakeInspection(kind=kind, sha256=digest, bytes=total, shape=found.pop("shape", None),
