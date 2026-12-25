@@ -219,11 +219,12 @@ These rules hold in every step after the files were chosen. The code has one pla
 2. **Reading again gives what reading anew would give.** Whatever was added, chosen, taken back, stopped and started again
    before, the images, the pictures set aside and the files without a picture are those of one fresh import of the same files
    with the same choices. Nothing is there twice. The same image chosen twice, or registered before in another way, is named
-   and not counted (I12). Three things keep their history, because the work of the researcher hangs on them: the IDs of the
-   colours, the order of the images, and which of several pictures that show the same is in use. Among files that are read
-   together a rule decides that: the joined picture and not its tiles, the stack and not its projection. A picture that is
-   added later and shows what is there already is set aside; when the researcher uses it, those that it shows are set aside
-   in the same step.
+   and not counted (I12). Four things keep their history, because the work of the researcher hangs on them: the IDs of the
+   colours, the order of the images, what the pixels decided about [names that can be read in two
+   ways](#names-that-can-be-read-in-two-ways), and which of several pictures that show the same is in use. Among files that
+   are read together a rule decides that: the joined picture and not its tiles, the stack and not its projection. A picture
+   that is added later and shows what is there already is set aside; when the researcher uses it, those that it shows are set
+   aside in the same step.
 3. **What the researcher decided belongs to a picture** and moves only to the same picture. A picture is the files that hold
    it, and its number among the pictures of each of them: never another one of the same file. Where several become one, that
    one gets what was decided for all of them; where one becomes several, each of them gets it
@@ -235,8 +236,8 @@ These rules hold in every step after the files were chosen. The code has one pla
    image says so. A word that ends in a number is a name, and no detector: CD8, SMC3.
 6. **A picture is set aside for another one by its whole name and not by the beginning of it, and only when the other one
    holds what it holds.** "well 10" is no tile of "well 1".
-7. **A colour picture loses nothing by itself.** It is one colour only when red, green and blue say the same thing for every
-   pixel that carries something; else it is three.
+7. **A colour picture loses nothing by itself.** It is one colour only when red, green and blue say the same at every pixel,
+   the dark ones too; else it is three.
 8. **Nothing in an import ends the worker or an analysis.** A step of an analysis that waits for an image that was replaced
    goes on with the one in its place, or says that there is none.
 9. **The routes above stay as they are.** What an import doubts, such as the pixel size of exactly 1 µm that Bio-Formats
@@ -250,10 +251,14 @@ could lead out of that folder, or where a system does not take them. Then
 
 1. **Files that belong together are read together.** A ZIP is read like a folder, entry by entry. A file that names the
    others of its set (`.oif`, `.vsi`, `.nd`, `.HTD`, `Index.idx.xml`, `*.companion.ome` and others) is opened first, and what
-   it uses is not opened again. The folder that such a file needs may be chosen by itself, before or after it. Files that
+   it uses is not opened again. Where two files name the same others, as an image of a set and its renamed copy do, the first
+   one has them, unless the other one names all of its files and more. The folder that such a file needs may be chosen by
+   itself, before or after it. Files that
    hold one colour, height or time each are joined by the plan, which the browser makes from their names; one of them that
-   has another size in pixels is a field of its own, because it would have to be stretched. In a LIF, pictures of one colour
-   each that were taken at the same place are one field.
+   has another size in pixels is a field of its own, because it would have to be stretched. Where the names can be read in two
+   ways, as the colours of one place or as several places (`WT_c1` and `WT_c2`, `sure: false` in the plan), the pixels decide
+   ([below](#names-that-can-be-read-in-two-ways)). In a LIF, pictures of one colour each that were taken at the same place are
+   one field.
 2. **Every place that was imaged is one field.** A picture that only shows another one once more is set aside with a line
    that says so: the tiles of a joined picture, an overlay of single colours, a projection, a snapshot, a reduced copy, a
    copy with the same bytes. So are the numbers of regions and the label of a slide. The researcher can use it all the same.
@@ -269,6 +274,7 @@ could lead out of that folder, or where a system does not take them. Then
 | Red, green and blue | Three colours. One, where the three say the same at every pixel ([how that is decided](methods.md#planes-of-an-imported-field-field-reading100)) | Three, or their largest value as one |
 | Planes of which the file does not say what they are | Up to four are colours. Of more, the one in the middle, and none are put together | Colours, heights or times |
 | One line, scanned again and again | A picture whose rows are the times | |
+| A section that stands upright (XZ) | A picture whose rows are the heights. Nothing is summed | |
 | Planes that are missing or damaged | The others. Those planes are named and never filled in | |
 
 A field is saved as arrays (`channel-<id>.npy`, and `outline-<id>.npy` where outlines come from another plane) and as an
@@ -280,6 +286,23 @@ and in time, what the file does not say and what could not be read. A field that
 record, and its saved bytes are the same as before. `reading_lines` and `axis_note` of a listed field say the same in words
 for the screen and for the axis of a figure; exports and the Methods say it in English
 ([`import_words.py`](../packages/analysis/src/cytellect_analysis/import_words.py)).
+
+### Names that can be read in two ways
+
+`WT_c1.tif` and `WT_c2.tif` are two stains of one field, or two coverslips. The plan says `sure: false` for such files, and the
+import compares their pixels ([`same_place.py`](../packages/analysis/src/cytellect_analysis/same_place.py),
+[how often that is right](validation.md#one-place-or-several)): two stains of one place agree in their pattern when the pictures
+lie exactly on each other, and at no other shift.
+
+- It is decided once for all fields of the plan whose files differ by the same words, by up to 12 of them, spread over all.
+  Compared is one plane of each colour, of a stack the one in the middle. A file that was compared is not opened a second time.
+- **One place:** one field, as the plan says. **Several places:** the files of each word are a field of their own, with all
+  their heights and times. A word that names a stain stays its colour (`GFP_1`, `RFP_1`); one that only counts (`c1`) counted
+  the places and names no colour. When nothing can be compared, the files stay apart: a field in two parts is seen at once, two
+  samples in one field are not.
+- The reading says that the pixels decided (`how`: `one_place` or `several_places`), on the screen and, for one place, in the
+  Methods. A plan with `sure: true` decides otherwise.
+- Files that come later are decided by all that is there then. What stands already stays as it is.
 
 ### One stain, one channel ID
 

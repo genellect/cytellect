@@ -64,3 +64,4 @@ def test_large_pictures_are_compared_on_small_copies():
     plane = np.arange(1000 * 700, dtype=np.uint32).reshape(1000, 700)
     copy = reduced(plane)
     assert max(copy.shape) <= LONGEST and copy.shape == (250, 175) and copy[0, 0] == plane[:4, :4].mean()
+    assert np.array_equal(reduced(copy), copy)  # the import keeps only these, and the answer is the same

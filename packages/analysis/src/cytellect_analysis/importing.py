@@ -60,7 +60,14 @@ from .open_images import (
     open_images,
     plausible_size,
 )
-from .reading_contracts import FieldReading, ImportPlan, PlannedFile, ReadingChoice
+from .reading_contracts import (
+    FieldReading,
+    ImportPlan,
+    PlannedField,
+    PlannedFile,
+    ReadingChoice,
+)
+from .same_place import one_place, reduced
 
 NUCLEAR = {"dapi": "DAPI", "hoechst": "Hoechst", "draq5": "DRAQ5", "draq7": "DRAQ7"}
 RECORD = re.compile(r"\.(?:ome|xml)$|metadata\.txt$", re.I)  # files that hold no planes, but what the others show
@@ -68,11 +75,14 @@ AMONG_PLACES = frozenset({"TIFF", "OME-TIFF", "Tagged Image File Format"})  # in
 LOSSY = frozenset({"JPEG", "WEBP"})
 OPEN_AT_ONCE = 16  # files
 PACKED_ABOVE = 32 * 1024**2  # bytes of pixels
+COMPARED = 12  # fields, where the names can be read in two ways
+WAITING_FILES, WAITING_BYTES = 48, 256 * 1024**2  # that stay open until it is their turn, and what these hold in memory
 # Reasons that may have gone when an import is started again: files were added, or the computer has more to give.
 MAY_CHANGE = frozenset({"companions_missing", "part_of_another", "failed", "memory", "time", "disk_full", "reader_missing"})
 VERSION = 1  # of what is kept of a look at a set
 
 type Shown = tuple[str, str | None, list[str], int]  # why a picture is set aside, for whom by name and by key, and for how many
+type Held = tuple[AbstractContextManager[ImageFile], ImageFile]  # an open file, and what closes it
 
 
 @dataclass
@@ -127,6 +137,9 @@ class Reading:
     _files_of: dict[str, set[str]] = field(default_factory=dict)  # and the files of each set
     pictures: list[tuple[str, Seen]] = field(default_factory=list)  # all that were seen, each with its set
     made: dict[str, list[tuple[str, Seen]]] = field(default_factory=dict)  # those that are fields, by the folder of their files
+    _open: dict[tuple[str, ...], list[Together]] = field(default_factory=dict)  # sets whose names can be read in two ways, by the words
+    _decided: dict[tuple[str, ...], bool] = field(default_factory=dict)  # whether they show one place
+    ready: dict[Path, Held] = field(default_factory=dict)  # files that were opened before their turn
     _said: float = field(default_factory=time.monotonic)
     _busy: tuple[str, str | None] = ("", None)
 
@@ -143,6 +156,9 @@ class Reading:
         self.say({"read": len(self.files) - len(self._ahead), "without": [self._without(one, one["path"]) for one in looked.without]})
         queue = [(self._turn(one, number), one) for number, one in enumerate(
             arranged(looked.files, self.plan, [*self.coming, *(one["path"] for one in looked.without)]))]
+        for _, one in queue:
+            if one.plan is not None and not one.plan.sure:
+                self._open.setdefault(marks_of(one.plan), []).append(one)
         queue.sort(key=first_of)
         waiting = dict[str, dict[str, Any]]()
         while queue:
@@ -158,10 +174,12 @@ class Reading:
                 with OpenFiles(self) as files:
                     record = waiting.pop(one.key, None) or self._still(one) or self._look(one, files)
                     self._take(one, record)
-                    if apart := record.get("alone"):
+                    one.how = one.how or record.get("how")
+                    if record.get("alone"):
+                        files.leave()
                         self.say({**Report(one, record).told(0), "alone": True})
-                        for index in range(len(one.files)):
-                            insort(queue, ((*turn, index), alone(one, index, apart == "apart")), key=first_of)
+                        for index, part in enumerate(taken_apart(one, record["alone"])):
+                            insort(queue, ((2, *turn[1:], index) if part.own else (*turn, index), part), key=first_of)
                         continue
                     if turn[0] == 0 and turn[1] and "pictures" in record:
                         # Added later, it takes its files first. Whether its pictures are used is seen after those that were there.
@@ -177,6 +195,8 @@ class Reading:
                 fault = self._failure(problem, one.files[0])
                 report = Report(one, self._nothing(one), without=[self._without(fault, fault["path"])])
             self.say(report.told(self._count([*(self.all[mark] for mark in report.record["files"]), *one.files])))
+        for manager, _ in self.ready.values():
+            manager.__exit__(None, None, None)
         self._tell_newer()
         self.say({"end": True})
 
@@ -265,6 +285,10 @@ class Reading:
             return None
         if any(self._there(one, name) for name in record["absent"]) or self.again and any(entry["why"] in MAY_CHANGE for entry in record["none"]):
             return None
+        if one.plan is not None and one.plan.sure and "how" in record:  # somebody has said since what the names left open
+            if record["how"] == "several_places":
+                return None
+            record = {name: value for name, value in record.items() if name != "how"}
         tried = {key: {way: entry for way, entry in ways.items() if not self.again or entry["why"] not in MAY_CHANGE} for key, ways in record["tried"].items()}
         return {**record, "tried": tried, "regions": [*record["regions"]]}
 
@@ -361,14 +385,20 @@ class Reading:
     def _look_at_file(self, one: Together, files: OpenFiles, record: dict[str, Any]) -> None:
         first = one.files[0]
         try:
-            opened = files.open(first)
-            if opened.absent and (more := self._elsewhere(first, map(last_of, opened.absent))):
+            opened = files.gathered(first, (), {}, "own") if one.own else files.open(first)
+            if opened.absent and not one.own and (more := self._elsewhere(first, map(last_of, opened.absent))):
                 opened = files.gathered(first, opened.files, more)
         except NoPicture as problem:
-            if not (more := self._elsewhere(first, map(last_of, problem.absent))):
+            if one.own or not (more := self._elsewhere(first, map(last_of, problem.absent))):
                 raise
             opened = files.gathered(first, (), more)
         taken = files.named_by(first, opened)
+        held = {file.id for picture in opened.pictures for name in picture.files if (file := files.places.get(Path(name).resolve()))}
+        if held and first.id not in held and opened.library == "tifffile" and not one.index and not one.own:
+            # A copy by another name of a file of the set, whose record speaks of that one. A TIFF has planes of its own: it is read by
+            # itself, when all others were.
+            record["alone"], record["around"] = "own", self._around(one)
+            return
         elsewhere = self._of_others(one, (file.id for file in taken))
         if elsewhere:  # a second record of the same files, or a copy of one of them by another name: it has what no other set has
             try:
@@ -377,8 +407,9 @@ class Reading:
                 raise NoPicture(why="not_an_image") from None
             taken = files.named_by(first, opened)
         record["files"] = list(dict.fromkeys([*record["files"], *(file.id for file in taken)]))
-        record["absent"] = [beside_of(name) for name in opened.absent]
-        if one.index or len(taken) > 1 or opened.library == "oirfile" or re.search("_MMStack|NDTiff", first.name):
+        # What lies there and belongs to another set is not missed.
+        record["absent"] = [name for name in map(beside_of, opened.absent) if not (one.own or elsewhere) or f"{first.home}/{name}".lstrip("/") not in self.all]
+        if one.own or elsewhere or one.index or len(taken) > 1 or opened.library == "oirfile" or re.search("_MMStack|NDTiff", first.name):
             record["around"] = self._around(one)
         # A picture is the files that hold it, with its number in each of them.
         own, turns = list[list[tuple[File, int]]](), Counter[str]()
@@ -390,7 +421,7 @@ class Reading:
         record["whole"] = sorted({file.id for file in taken} - turns.keys())
         found, left = positions(opened.pictures)
         of = sum(not other.beside for other in opened.pictures)
-        absent = sorted({*map(last_of, opened.absent)} - {self.all[mark].name for mark in elsewhere})
+        absent = sorted(map(last_of, record["absent"]))
         told = absent if opened.format not in AMONG_PLACES else [name for name in absent if RECORD.search(name)]
 
         def seen(position: Position, several: bool) -> dict[str, Any]:
@@ -447,11 +478,49 @@ class Reading:
         else:
             inside = {(picture.sizes["Z"], picture.sizes["T"]) for _, picture in parts.values()}
             if len(by_place) == len(plans) and len(inside) < 2 and not len(heights) * len(times) > 1 < max((z * t for z, t in inside), default=1):
-                record["pictures"] = self._fields_of_plan(one, plans, files, parts, by_place, words, heights, times)
+                if one.plan is not None and not one.plan.sure and len(words) > 1:
+                    files.leave()  # they are compared with the others
+                    record["how"] = "one_place" if self._show_one_place(marks_of(one.plan)) else "several_places"
+                if record.get("how") == "several_places":
+                    record["alone"] = "places"
+                else:
+                    record["pictures"] = self._fields_of_plan(one, plans, files, parts, by_place, words, heights, times)
                 return
             record["alone"] = "apart" if len(inside) > 1 else "each"
             return
         record["alone"] = "each"
+
+    def _show_one_place(self, marks: tuple[str, ...]) -> bool:
+        """Whether files whose names can be read in two ways are colours of one place. It is decided once for all names that differ
+        by the same words, by the pixels of some of them, spread over all: whoever wrote them meant the same everywhere."""
+        if marks not in self._decided:
+            there = [one for one in self._open[marks] if not any(file.id in self.later or file.id in self.lost for file in one.files)]
+            chosen = [there[number * len(there) // COMPARED] for number in range(COMPARED)] if len(there) > COMPARED else there
+            self._decided[marks] = one_place([pictures for one in chosen if len(pictures := self._to_compare(one)) > 1])
+        return self._decided[marks]
+
+    def _to_compare(self, one: Together) -> list[np.ndarray]:
+        """A small copy of one plane of each colour: of a stack the one in the middle, of a film the first moment."""
+        found, parts = list[np.ndarray](), dict[str | None, list[tuple[int, int, File]]]()
+        for said, file in zip(one.plan.files if one.plan else (), one.files, strict=True):
+            parts.setdefault(said.colour, []).append((said.t or 0, said.z or 0, file))
+        with OpenFiles(self) as files:
+            for members in parts.values():
+                first = min(t for t, _, _ in members)
+                heights = sorted(((z, file) for t, z, file in members if t == first), key=lambda pair: pair[0])
+                try:
+                    part = files.only_picture(heights[len(heights) // 2][1])
+                    if part is not None and part[1].sizes["C"] == part[1].samples:  # else the names say no colours
+                        opened, picture = part
+                        planes = [reduced(opened.plane(picture, c=c, z=picture.sizes["Z"] // 2)) for c in range(picture.samples)]
+                        found.append(np.maximum.reduce(planes))
+                except MemoryError:
+                    raise
+                except Exception:  # a broken one: that is said when it has its turn
+                    continue
+            if one.key not in self.seen:
+                files.leave()
+        return found
 
     def _fields_of_plan(self, one: Together, plans: Sequence[PlannedFile], files: OpenFiles, parts: Mapping[tuple[str | None, int], tuple[ImageFile, Picture]],
                         by_place: Mapping[tuple[str | None, int, int], File], words: Sequence[str | None], heights: Sequence[int], times: Sequence[int]) -> list[dict[str, Any]]:
@@ -528,7 +597,7 @@ class Reading:
 
     def _heard(self, one: Together, saved_: Mapping[str, Any]) -> Seen:
         seen = Seen.of_kept(saved_)
-        seen.round = round_of(one)
+        seen.round, seen.how = round_of(one), one.how
         self.pictures.append((one.key, seen))
         return seen
 
@@ -778,7 +847,7 @@ class Reading:
             "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1],
                         "step_um": picture.z_step_um or step_between(source.stands)} if count > 1 else None,
             "times": {"count": times, "used": moment, "step_s": picture.time_step_s, "used_s": when(picture, moment)} if times > 1 else None,
-            "axis": view.axis, "exported": exported, "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines,
+            "axis": view.axis, "exported": exported, "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines, "upright": picture.upright,
             "not_read": written.lost, "cut_off": opened.cut, **facts_of(seen, bool(written.lost))}
         pixel = {"pixel_size_x_um": size[0], "pixel_size_y_um": size[1]} if size else None
         return RegionImageInfo.model_validate({
@@ -808,7 +877,7 @@ class OpenFiles:
 
     def __init__(self, reading: Reading):
         self._reading = reading
-        self._held: dict[Path, tuple[AbstractContextManager[ImageFile], ImageFile]] = {}
+        self._held: dict[Path, Held] = {}
         self.places = reading._places
         self.sources: dict[str, Source] = {}  # of the pictures that were seen, by their keys
 
@@ -819,9 +888,19 @@ class OpenFiles:
         if file.place not in self._held:
             while len(self._held) >= OPEN_AT_ONCE:
                 self._close(next(iter(self._held)))
-            manager = self._reading.open(file, within)
-            self._held[file.place] = manager, manager.__enter__()
+            ready = self._reading.ready.pop(file.place, None)
+            if ready is None:
+                manager = self._reading.open(file, within)
+                ready = manager, manager.__enter__()
+            self._held[file.place] = ready
         return self._held[file.place][1]
+
+    def leave(self) -> None:
+        """Leave the files open for the sets that they come to next, as far as there is room: each keeps the plane that it read last."""
+        ready = self._reading.ready
+        for place in list(self._held):
+            if len(ready) < WAITING_FILES and sum(largest_plane(opened) for _, opened in (*ready.values(), self._held[place])) <= WAITING_BYTES:
+                ready[place] = self._held.pop(place)
 
     def only_picture(self, file: File) -> tuple[ImageFile, Picture] | None:
         """The one picture of a file, or None when it holds several places."""
@@ -874,6 +953,32 @@ def alone(one: Together, index: int, apart: bool = False) -> Together:
     return Together([one.files[index]], said=said, apart=[file.name for file in one.files if file is not one.files[index]] if apart else [])
 
 
+def marks_of(plan: PlannedField) -> tuple[str, ...]:
+    """The words by which the names of its files differ, as far as they may be colours."""
+    return tuple(sorted({(said.colour or "").casefold() for said in plan.files}))
+
+
+def taken_apart(one: Together, why: str) -> list[Together]:
+    """The files of a set that are no field together: each for itself ("each", or "apart" when they do not fit), or, when they show
+    several places ("places"), those of one word together with all their heights and times. The word that was taken for a colour
+    stays when it names a stain. One that only counts ("c1") has counted the places. ``own``: the file without those it names."""
+    if why == "own":
+        return [replace(one, own=True)]
+    if why != "places" or one.plan is None:
+        return [alone(one, index, why == "apart") for index in range(len(one.files))]
+    words = dict[str | None, list[int]]()
+    for index, said in enumerate(one.plan.files):
+        words.setdefault(said.colour, []).append(index)
+    found = list[Together]()
+    colours = together([Colour(word, one.plan.files[members[0]].stain) for word, members in words.items()])
+    for colour, members in zip(colours, words.values(), strict=True):
+        plans = [one.plan.files[index].model_copy(update={} if colour.stain else {"colour": None, "stain": None}) for index in members]
+        files = [one.files[index] for index in members]
+        found.append(Together(files, plan=PlannedField(files=plans), how="several_places") if len(files) > 1 else
+                     Together(files, said=plans[0] if colour.stain else None, how="several_places"))
+    return found
+
+
 def key_of(file: File, number: int) -> str:
     """Names a picture by the first file that holds it, and its number there."""
     return f"{digest_of(file.id)}-{number}"
@@ -888,7 +993,8 @@ def facts_of(seen: Seen, lacks: bool) -> dict[str, Any]:
     ``lacks``: whether it misses planes. Then every file that is not there may be the one that holds them; else, of a set whose
     files hold other places, only the record of all of them is missed."""
     lists = {"same_place": seen.same_place, "other_size": seen.other_size, "absent": seen.absent if lacks else seen.told}
-    return {"position": seen.picture, "number": seen.number, "of": seen.of, **{name: [one[-300:] for one in found] for name, found in lists.items() if found}}
+    return {"position": seen.picture, "number": seen.number, "of": seen.of, **{name: [one[-300:] for one in found] for name, found in lists.items() if found},
+            **({"how": seen.how} if seen.how else {})}
 
 
 def aside_of(pictures: Sequence[Seen], why: str, of: str | None, instead: Sequence[str], count: int) -> dict[str, Any]:
@@ -1036,6 +1142,11 @@ def saved(path: Path, plane: np.ndarray) -> dict[str, Any]:
 
 def plane_of(opened: ImageFile, picture: Picture, c: int, z: int, t: int) -> np.ndarray:
     return opened.plane(picture, c=c, z=z, t=t)
+
+
+def largest_plane(opened: ImageFile) -> int:
+    """Its bytes."""
+    return max((one.sizes["Y"] * one.sizes["X"] * one.samples * one.dtype.itemsize for one in opened.pictures), default=0)
 
 
 def with_gaps(numbers: list[int]) -> list[int]:

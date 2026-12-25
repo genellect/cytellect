@@ -1,12 +1,24 @@
 """Any file that a researcher brings: the pictures inside, what the file records about each, and their planes.
 
 Nothing is judged here. What a file begins with, never its name, says which reader is tried first. When one cannot read it, the
-next is tried, and only when none of them can is there no picture in the file. A plane keeps the values of the file, whatever
-their type. What a file does not record is None: no stain, size or setting is guessed. A file may name others; only those that
-lie beside it are opened (``within``), and the names of the rest are told (``absent``).
+next is tried, and only when none of them can is there no picture in the file. What a file does not record is None: no stain,
+size or setting is guessed. Whatever the format, five rules hold, and each has its place:
+
+1. That something is missing is said when it is proven (``_proven``; ``region`` in CytellectImages.java): bytes that a pixel needs
+   are not there, or cannot be unpacked. What a file says of its own length, an end mark or any other number, is only a reason to
+   look. What is whole is read. A plane that is not is named (``MissingPlane``), and never filled in.
+2. A name in a record means one file (``_Chosen``): the one whose path ends most like it, among those whose own mark does not say
+   that they are another. When several fit, or none, the name is told as missing (``absent``). Only files below the folder
+   ``within`` are opened.
+3. An axis keeps its meaning (``_arranged``). Rows that are moments are times, rows that are heights belong to one picture that
+   stands upright (``upright``), and planes whose difference the file does not say are marked (``unnamed``).
+4. A plane keeps the values of the file, whatever their type (``_colours``). Red, green and blue are only made of what is no
+   measurement: luminance, inks, and numbers that are proven to be the names of colours.
+5. A number in a file counts as far as the file can bear it out (``_borne_out``): nothing here is counted further than that.
 """
 from __future__ import annotations
 
+import bisect
 import glob
 import io
 import itertools
@@ -15,11 +27,16 @@ import math
 import os
 import queue
 import re
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
+import unicodedata
+import zlib
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -28,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import tifffile
 
 from .pixel_size import plausible_size, tiff_pixel_size
 
@@ -60,9 +78,13 @@ class NotThisFormat(ValueError):
     """The file is not of the format that this reader is for."""
 
 
-class CutOff(ValueError):
-    """The file ends before its first plane does, as after a copy that stopped. No reader has the rest; the general one would
-    fill it with zeros."""
+class MissingPlane(ValueError):
+    """The file says that it has this plane, and does not hold it, or not all of it."""
+
+
+class CutOff(MissingPlane):
+    """The file ends before a plane does, as after a copy that stopped: bytes that its pixels need are not there. A reader that
+    says it when it opens a file found that so of all planes."""
 
 
 class Alone(ValueError):
@@ -115,6 +137,7 @@ class Picture:
     series: int = 0  # of the image of the file that it comes from. Pictures of one image differ in their turn alone:
     turn: Mapping[str, int] = field(default_factory=dict)  # its place along the axes that only repeat the image (FURTHER)
     made_from: str | None = None  # the picture of the file that it was computed from
+    upright: bool = False  # its rows are heights, one below the other: a section that stands upright, with the size of its pixels along X and Z
     samples: int = 1  # how many channels in a row are the red, green and blue of one colour: a colour camera behind each filter
     inverted: bool = False  # the file shows its large values as dark
     files: tuple[str, ...] = ()  # where a file names others: those that hold this picture, when it is known
@@ -161,6 +184,16 @@ def _lens(name: Any) -> tuple[float | None, float | None]:
     """The magnification and the aperture in the name of a lens: "Plan-Apochromat 63x/1.40 Oil DIC M27", "HCX PL APO CS 20.0x0.70 DRY"."""
     found = re.search(r"(\d+(?:[.,]\d+)?) ?x ?/? ?(\d[.,]\d+)", str(name or ""), re.I)
     return (_positive(found[1]), _positive(found[2])) if found else (None, None)
+
+
+def _times(name: Any) -> float | None:
+    """The magnification alone in the name of a lens: "Apo TIRF 100x Oil DIC N2"."""
+    found = re.search(r"(?<![\w.,])(\d+(?:[.,]\d+)?) ?x(?![a-z]{2}|\d)", str(name or ""), re.I)
+    return _positive(found[1]) if found else None
+
+
+# Light through the sample, as microscopes name it: "TD" is the detector behind the sample. "S-phase" is none.
+TRANSMITTED = re.compile(r"Bright ?field|\bDIC\b|^Phase$|\bPhase ?contrast|Transmitted|\b(?:TL|BF|TD\d?)\b", re.I | re.M)
 
 
 def _wavelength(value: Any, nm: float = 1.0) -> float | None:
@@ -213,6 +246,116 @@ def _first(record: Any, *names: str) -> Any:
     return next((value for name in names for value in _nodes(record, name) if value not in (None, "")), None)
 
 
+# --- What is missing (rule 1), and how far numbers are believed (rule 5) ---
+
+class _Ending(io.BufferedReader):
+    """An open file that does not say where it lies, so that no library looks for others beside it, and that knows when more was
+    wanted than it has (``short``). ``other``: bytes that it gives in place of its own, by their places. ``reach``: up to where
+    it gives zeros behind its end, for a library that would not even begin otherwise."""
+    MOST = 1 << 24  # bytes that it goes on with behind its end: whoever reads until a file ends has to come to an end
+
+    def __init__(self, path: Path | str, other: Mapping[int, bytes] | None = None):
+        super().__init__(io.FileIO(path))
+        self.size, self._other, self.short = Path(path).stat().st_size, dict(other or {}), False
+        self.reach = max([self.size, *(place + len(content) for place, content in self._other.items())])
+        self._follows, self._given = b"", 0
+
+    def fileno(self) -> int:
+        raise OSError("without_a_place")
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        at = self.tell()
+        wanted = max(self.size - at, 0) if size is None or size < 0 else size
+        there = max(min(wanted, self.reach - at), 0)
+        content = super().read(there).ljust(there, b"\0")
+        for place, other in self._other.items():
+            start, stop = max(place, at), min(place + len(other), at + there)
+            if start < stop:
+                content = content[:start - at] + other[start - place:stop - place] + content[stop - at:]
+        if wanted > there:
+            self.short = True
+            more = min(wanted - there, self.MOST - self._given) if self._follows else 0
+            self._given += more
+            content += (self._follows * (more // len(self._follows or b" ") + 1))[:more]
+        return content
+
+    def readinto(self, buffer: Any, /) -> int:
+        target = np.frombuffer(buffer, np.uint8)
+        if not self._other and len(target) <= self.size - self.tell():
+            return super().readinto(buffer)
+        content = self.read(len(target))
+        target[:len(content)] = np.frombuffer(content, np.uint8)
+        return len(content)
+
+    def whole(self, read: Callable[[], Any]) -> Any:
+        """What ``read`` takes out of the file, when all that it needs is there: ``CutOff`` when the file ends before that."""
+        self.short = False
+        try:
+            found = read()
+            if not self.short:
+                return found
+        except MemoryError:
+            raise
+        except Exception:
+            if not self.short:
+                raise
+
+        def look(follows: bytes) -> Any:
+            self._follows, self._given = follows, 0
+            try:
+                return read()
+            finally:
+                self._follows = b""
+        self.seek(max(self.size - 1, 0))
+        return _proven(look, super().read(1))
+
+
+def _proven(look: Callable[[bytes], Any], last: bytes) -> Any:
+    """What ``look`` finds in bytes whose end is not there. It gets others to go on with, and looks three times. Where it finds
+    the same each time, nothing that it needs is missing; where it does not, or can make nothing of them, the end is needed, and
+    nobody has it: ``CutOff``. ``last``: the last byte that is there."""
+    after = b"\0" if last == b"\xff" else b""  # in a JPEG only that may follow it, or the mark of the end
+    ways = (b"\xd9" * len(after) + b"\xff\xd9" * 2048, *(after + other * 4096 + b"\xff\xd9" for other in (b"\xaa", b"\x55")))
+    try:
+        found = [np.asarray(look(way)) for way in ways]
+    except MemoryError:
+        raise
+    except Exception:
+        raise CutOff("ends_before_this_plane") from None
+    if any(one.shape != found[0].shape or one.tobytes() != found[0].tobytes() for one in found[1:]):
+        raise CutOff("ends_before_this_plane")
+    return found[0]
+
+
+def _all_begun(content: bytes) -> bool:
+    """Whether all that belongs to a JPEG has at least begun. Its colours may lie one behind the other, or come in ever finer
+    steps, and whoever unpacks it shows what there is, without a word about the rest."""
+    coarse, at = dict[int, np.ndarray](), 2
+    with suppress(IndexError, KeyError, ValueError):  # it ends within one of its lists
+        while (at := content.find(b"\xff", at)) >= 0:
+            mark = content[at + 1]
+            if mark in (0, 1, 0xff) or 0xd0 <= mark <= 0xd7:  # pixels
+                at += 1 if mark == 0xff else 2
+                continue
+            if mark == 0xd9:
+                break
+            length = content[at + 2] << 8 | content[at + 3]
+            part, at = content[at + 4:at + 2 + length], at + 2 + length
+            if 0xc0 <= mark <= 0xcf and mark not in (0xc4, 0xc8, 0xcc):  # its size and its colours
+                coarse = {part[6 + 3 * index]: np.full(64, 99) for index in range(part[5])}
+            elif mark == 0xda and content[at] is not None:  # a scan, of some of the colours and some of their steps
+                first, last, step = part[2 * part[0] + 1:][:3]
+                for index in range(part[0]):
+                    coarse[part[1 + 2 * index]][first:last + 1] = step & 15
+    return bool(coarse) and not any(steps.any() for steps in coarse.values())
+
+
+def _borne_out(planes: int, held: int) -> bool:
+    """Whether a file may speak of so many planes. ``held``: how many it lists, or has room for. After a copy that stopped it may
+    speak of many more; a damaged number speaks of millions."""
+    return planes <= min(10_000 * max(held, 1), 10_000_000)
+
+
 @dataclass(frozen=True)
 class _Places:
     """Where the colours, heights and times of a picture lie along the axes of its file."""
@@ -227,12 +370,21 @@ class _Places:
 FURTHER = {"A": "angle", "P": "phase", "R": "position", "M": "tile", "V": "view", "I": "illumination", "L": "exposure", "B": "block", "H": "phase"}
 
 
-def _arranged(picture: Picture, sizes: Mapping[str, int], read: Read, *, colours: bool = False,
-              samples: Sequence[int] | None = None, lifetimes: str = "") -> list[Picture]:
+def _arranged(picture: Picture, sizes: Mapping[str, int], read: Read, held: int, *, places: Iterable[Mapping[str, int]] | None = None,
+              colours: bool = False, samples: Sequence[int] | None = None, lifetimes: str = "") -> list[Picture]:
     """The pictures of one series of a file, whatever axes it has. Wavelengths (E) and the samples of a pixel (S) are channels,
-    and of every further axis each place is a picture. ``colours``: the first three samples are red, green and blue.
+    and of every further axis each place is a picture. ``held``: how many planes the file lists, or has room for; ``places``:
+    those of the further axes of which it has one, when it is known. ``colours``: the first three samples are red, green and blue.
     ``samples``: those that are used, when one only says how much of the pixel shows."""
     sizes = {axis: int(length) for axis, length in sizes.items()}
+    further = [axis for axis, length in sizes.items() if length > 1 and axis not in "CEZTYXS" and axis not in lifetimes]
+    if not _borne_out(math.prod(length for axis, length in sizes.items() if axis not in ("YXS" if places is None else ["Y", "X", "S", *further])), held):
+        raise ValueError("more_planes_than_the_file_holds")
+    if sizes.get("Y", 1) == 1 < sizes.get("Z", 1) and not picture.unnamed:
+        # The rows of an upright section are heights of one picture, and no stack whose planes belong together.
+        read, sizes = partial(_upright, read, sizes["Z"]), {**sizes, "Y": sizes["Z"], "Z": 1}
+        across, down = (picture.pixel_size_um or (None,))[0], picture.z_step_um
+        picture = replace(picture, upright=True, height_um=None, pixel_size_um=plausible_size(across, down))
     used = tuple(range(sizes.get("S", 1)) if samples is None else samples)
     waves, own, channels = sizes.get("E", 1), sizes.get("C", 1), picture.channels
     if colours or len(channels) != own * waves * len(used):
@@ -249,17 +401,24 @@ def _arranged(picture: Picture, sizes: Mapping[str, int], read: Read, *, colours
     # A step belongs to a stack, and one of a millimetre or a picometre was never set.
     picture = replace(picture, z_step_um=picture.z_step_um if kept["Z"] > 1 and 1e-3 <= (picture.z_step_um or 0) < 1e3 else None,
                       time_step_s=picture.time_step_s if kept["T"] > 1 else None, height_um=picture.height_um if kept["Z"] == 1 else None)
-    further = [axis for axis, length in sizes.items() if length > 1 and axis not in "CEZTYXS" and axis not in lifetimes]
     whole = colours and len(used) == 3
+    # Of each picture the file holds at least one plane.
+    turns = itertools.islice(itertools.product(*(range(sizes[axis]) for axis in further)), max(held, 1)) if places is None else sorted(
+        {tuple(place.get(axis, 0) for axis in further) for place in places})
     found = []
-    for places in itertools.product(*(range(sizes[axis]) for axis in further)):
-        named = ", ".join(f"{FURTHER.get(axis, axis.lower())} {place + 1}" for axis, place in zip(further, places, strict=True))
+    for turn in turns:
+        named = ", ".join(f"{FURTHER.get(axis, axis.lower())} {place + 1}" for axis, place in zip(further, turn, strict=True))
         found.append(replace(
             picture, name=" ".join(filter(None, (picture.name, named and f"({named})"))), sizes={"C": len(channels), **kept}, channels=channels,
-            colours=whole and own * waves == 1, samples=3 if whole else 1, turn=dict(zip(further, places, strict=True)),
-            where=_Places(read, sizes, dict(zip(further, places, strict=True)), used if sizes.get("S", 1) > 1 else (),
+            colours=whole and own * waves == 1, samples=3 if whole else 1, turn=dict(zip(further, turn, strict=True)),
+            where=_Places(read, sizes, dict(zip(further, turn, strict=True)), used if sizes.get("S", 1) > 1 else (),
                           sizes.get(lifetimes, 0) if lifetimes else 0)))
     return found
+
+
+def _upright(read: Read, rows: int, at: dict[str, int]) -> np.ndarray:
+    """A section that stands upright, of a file that gives its rows one by one, as heights."""
+    return np.concatenate([read({**at, "Z": row}) for row in range(rows)])
 
 
 def _named(channel: Channel, colours: bool, wave: int | None, sample: int | None) -> Channel:
@@ -277,11 +436,11 @@ class ImageFile:
     library = ""  # that reads it
     pictures: list[Picture]
     files: tuple[str, ...] = ()  # the further files that were read with it
-    cut = False  # whether the file ends before all that belongs to it does, as after a copy that stopped
+    cut = False  # whether the file ends before one of its planes does, as after a copy that stopped. It may also turn out when that is read
     absent: tuple[str, ...] = ()  # files or folders that belong to it, by the names it gives them, and do not lie beside it
 
     _kept: tuple[Any, dict[str, int], Any] = NOTHING_READ  # the pixels that were read last: the colours of a pixel lie together
-    _begins = False  # whether a plane is only to be begun: its first tile is unpacked, and the rest has no pixels
+    _begins = False  # whether a plane is only to be begun: then its first piece is what is read of it
     LARGE = 64 * 1024 * 1024  # bytes of a plane
 
     @cached_property
@@ -298,8 +457,8 @@ class ImageFile:
             return self.library or None
 
     def plane(self, picture: Picture, *, c: int = 0, z: int = 0, t: int = 0) -> np.ndarray:
-        """One plane with the values of the file. It is not to be written to, and it may be the file itself, mapped: what is to
-        last longer than the file stays as it is has to be copied."""
+        """One plane with the values of the file, or ``MissingPlane``. It is not to be written to, and it may be the file itself,
+        mapped: what is to last longer than the file stays as it is has to be copied."""
         c, z, t = int(c), int(z), int(t)  # also when somebody counts with numpy
         for axis, index in zip("CZT", (c, z, t), strict=True):
             if not 0 <= index < picture.sizes[axis]:
@@ -311,25 +470,37 @@ class ImageFile:
         at = {axis: index for axis, index in at.items() if axis in places.sizes}
         plane: np.ndarray
         with self._lock:
-            if places.summed:
-                plane = np.add.reduce([np.asarray(places.read({**at, "H": index}), dtype=np.uint32) for index in range(places.summed)])
-            elif self._kept[0] is places.read and self._kept[1] == at:
-                plane = self._kept[2]
-            else:
-                plane = np.asarray(places.read(at))
-                self._kept = (places.read, at, plane)
+            try:
+                if places.summed:
+                    plane = np.add.reduce([np.asarray(places.read({**at, "H": index}), dtype=np.uint32) for index in range(places.summed)])
+                elif self._kept[0] is places.read and self._kept[1] == at:
+                    plane = self._kept[2]
+                else:
+                    plane = np.asarray(places.read(at))
+                    self._kept = (places.read, at, plane)
+            except CutOff:
+                self.cut = True
+                raise
+            except OutOfRoom:
+                raise
+            except MemoryError:
+                # A damaged number asks for more than any computer has. Then there is still room for the plane itself.
+                np.empty((3, picture.sizes["Y"], picture.sizes["X"], max(len(places.samples), 1)), picture.dtype)
+                raise MissingPlane("cannot_be_unpacked") from None
+            if self._begins:
+                return plane
         if places.samples and plane.ndim == 3 and places.sizes["S"] == plane.shape[-1]:
             plane = plane[..., places.samples[sample]]
         if plane.shape != (picture.sizes["Y"], picture.sizes["X"]):
             raise ValueError("plane_does_not_match_its_record")
         return plane.astype(np.uint8 if plane.dtype == bool else plane.dtype.newbyteorder("="), copy=False)
 
-    def opens(self, picture: Picture, *, c: int = 0, z: int = 0) -> bool:
+    def opens(self, picture: Picture, *, c: int = 0, z: int = 0, t: int = 0) -> bool:
         """Whether a plane comes out. One that is large is only begun: that of a slide would take more memory than there is."""
         with self._lock:
             self._begins = picture.sizes["Y"] * picture.sizes["X"] * max(len(picture.where.samples), 1) * picture.dtype.itemsize > self.LARGE
             try:
-                self.plane(picture, c=c, z=z)
+                self.plane(picture, c=c, z=z, t=t)
             finally:
                 self._kept = NOTHING_READ if self._begins else self._kept
                 self._begins = False
@@ -339,11 +510,6 @@ class ImageFile:
         raise NotImplementedError
 
 
-def _nothing(shape: Sequence[int], kind: np.dtype) -> np.ndarray:
-    """A plane of which only the beginning was unpacked: its form, without memory for its pixels."""
-    return np.broadcast_to(np.zeros((), kind), tuple(shape))
-
-
 LENGTHS_UM = {"µm": 1.0, "\u03bcm": 1.0, "um": 1.0, "nm": 1e-3, "pm": 1e-6, "\u212b": 1e-4, "\u00c5": 1e-4, "mm": 1e3, "cm": 1e4, "m": 1e6}
 TIMES_S = {"s": 1.0, "ms": 1e-3, "µs": 1e-6, "\u03bcs": 1e-6, "ns": 1e-9, "min": 60.0, "h": 3600.0, "d": 86400.0}
 # How people write them into the field that ImageJ has for it.
@@ -351,10 +517,17 @@ IMAGEJ_TIMES = {"sec": "s", "second": "s", "seconds": "s", "msec": "ms", "millis
                 "mins": "min", "minute": "min", "minutes": "min", "hr": "h", "hrs": "h", "hour": "h", "hours": "h", "day": "d", "days": "d"}
 
 
-def _measure(node: Any, name: str, units: Mapping[str, float], usual: str) -> float | None:
-    """A positive number of an OME record in the unit that is used here."""
-    factor = units.get(node.get(f"{name}Unit", usual))
-    return _positive(node.get(name), factor) if factor is not None else None
+def _measure(node: Any, name: str, units: Mapping[str, float], usual: str, *, any_sign: bool = False) -> float | None:
+    """A number of an OME record in the unit that is used here: a positive one, as sizes and times are, or any."""
+    factor, number = units.get(node.get(f"{name}Unit", usual)), _number(node.get(name))
+    return number * factor if factor is not None and number is not None and (any_sign or number > 0) else None
+
+
+def _between(depths: Sequence[float | None]) -> float | None:
+    """The distance of the heights at which the focus stood, when it is one for all of them."""
+    steps = [abs(after - before) for before, after in itertools.pairwise(depths) if before is not None and after is not None]
+    middle = sorted(steps)[len(steps) // 2] if steps and len(steps) == len(depths) - 1 else 0.0
+    return round(middle, 6) if middle > 0 and all(math.isclose(step, middle, rel_tol=0.1) for step in steps) else None
 
 
 def _placed(node: Any, name: str) -> float | None:
@@ -388,6 +561,11 @@ def _ome_records(root: Any) -> list[Picture]:
         exposures = {int(plane.get("TheC", 0)): _measure(plane, "ExposureTime", TIMES_S, "s") for plane in first if plane.get("TheT", "0") == "0"}
         delays = {int(plane.get("TheT", 0)): _delay(plane) for plane in first if plane.get("TheC", "0") == "0"}
         moments = tuple(delay for _, delay in sorted(delays.items()) if delay is not None)
+        # Some programs write one moment for all images, where none was recorded.
+        moments = moments if len(set(moments)) > 1 else ()
+        # Without a unit they are places of some frame, and nobody knows how far apart.
+        depths = {int(plane.get("TheZ", 0)): _measure(plane, "PositionZ", LENGTHS_UM, "", any_sign=True) for plane in planes
+                  if plane.get("TheC", "0") == plane.get("TheT", "0") == "0"}
         moment = next((node.text for name in ("AcquisitionDate", "CreationDate") for node in _inside(image, name)), None)
         stage = next((_pair(_placed(plane, "PositionX"), _placed(plane, "PositionY")) for plane in planes if plane.get("PositionX")), None)
         # The first schemas described the colours beside the pixels, in LogicalChannel.
@@ -397,9 +575,11 @@ def _ome_records(root: Any) -> list[Picture]:
         records.append(Picture(
             name=_text(image.get("Name")) or "", sizes={}, dtype=np.dtype("u1"), channels=channels, bits=int(_positive(pixels.get("SignificantBits")) or 0) or None,
             pixel_size_um=plausible_size(*(_measure(pixels, f"PhysicalSize{axis}", LENGTHS_UM, "µm") or old[axis] for axis in "XY")),
-            z_step_um=_measure(pixels, "PhysicalSizeZ", LENGTHS_UM, "µm"), place_um=stage, height_um=next((_placed(plane, "PositionZ") for plane in planes), None),
+            z_step_um=_measure(pixels, "PhysicalSizeZ", LENGTHS_UM, "µm") or _between([depth for _, depth in sorted(depths.items())]),
+            place_um=stage, height_um=next((_placed(plane, "PositionZ") for plane in planes), None),
             time_step_s=_measure(pixels, "TimeIncrement", TIMES_S, "s"), moments_s=moments,
-            magnification=(_positive(lens.get("NominalMagnification")) or _positive(lens.get("CalibratedMagnification"))) if lens is not None else None,
+            magnification=(_positive(lens.get("NominalMagnification")) or _positive(lens.get("CalibratedMagnification")) or _times(lens.get("Model")))
+            if lens is not None else None,
             numerical_aperture=_positive(lens.get("LensNA")) if lens is not None else None, acquired=_moment(moment)))
     return records
 
@@ -411,13 +591,13 @@ def _delay(plane: Any) -> float | None:
 
 
 def _ome_channel(node: Any, exposure_s: float | None) -> Channel:
-    light = " ".join(node.get(name) or "" for name in ("ContrastMethod", "AcquisitionMode", "IlluminationType", "Name"))
+    light = "\n".join(node.get(name) or "" for name in ("ContrastMethod", "AcquisitionMode", "IlluminationType", "Name"))
     detector = next(iter(_inside(node, "DetectorSettings")), None)
     laser = next((_number(one.get("Attenuation")) for one in _inside(node, "LightSourceSettings") if one.get("Attenuation")), None)
     excited, emitted = (_measure(node, f"{name}Wavelength", LENGTHS_UM, "nm") for name in ("Excitation", "Emission"))
     return Channel(
         name=_text(node.get("Name")), dye=_dye(node.get("Fluor")), excitation_nm=_wavelength(excited, 1e3), emission_nm=_wavelength(emitted, 1e3),
-        transmitted=bool(re.search(r"Bright ?field|\bDIC\b|Phase|Transmitted|\bTL\b|\bBF\b", light, re.I)),
+        transmitted=bool(TRANSMITTED.search(light)),
         exposure_ms=exposure_s * 1000 if exposure_s is not None else None,
         gain=_number(detector.get("Gain") or detector.get("Voltage")) if detector is not None else None,
         laser_percent=_positive(1 - laser, 100) if laser is not None and 0 <= laser < 1 else None)
@@ -428,9 +608,14 @@ class _Czi(ImageFile):
 
     def __init__(self, path: Path, folder: Path | None = None):
         from czifile import CziFile
-        self._file = CziFile(path)
-        self.cut = self._ends_early(path.stat().st_size)
-        document = self._file.metadata(asdict=True)
+        self._stream = _Ending(path)
+        self._file = CziFile(self._stream)
+        listed = self._list()
+        document: Any = None
+        with _tolerant():
+            document = self._file.metadata(asdict=True)
+        if document is None:  # the library would look for its settings again and again
+            vars(self._file).update(xml_element=None, metadata_segment=None)
         record = document.get("ImageDocument", {}).get("Metadata", {}) if isinstance(document, Mapping) else {}
         image = record.get("Information", {}).get("Image", {}) or {}
         # Each colour has its number and may share its name with another one. How it is shown stands apart, under the same number.
@@ -442,12 +627,12 @@ class _Czi(ImageFile):
         sides = {node.get("Id"): _positive(node.get("Value"), METRES_TO_UM) for node in _nodes(record.get("Scaling") or {}, "Distance") if isinstance(node, Mapping)}
         # The parts of a recording that was too large for one file: "x.czi", "x(1).czi", "x(2).czi".
         tiles = int(_positive(image.get("SizeM")) or 1)
-        parts = 0 if self.cut else tiles - len({entry.mosaic_index for entry in self._file.filtered_subblock_directory})
+        parts = min(tiles - len({entry.mosaic_index for entry in self._file.filtered_subblock_directory}), 99) if listed else 0
         self.absent = tuple(name for number in range(1, parts + 1) if not (path.parent / (name := f"{path.stem}({number}).czi")).is_file())
         self.pictures = []
         for series, (key, scene) in enumerate(self._file.scenes.items()):
             size, scale, objective, own = scene.mpp or (sides.get("X"), sides.get("Y")), scene.coord_scales, scene.objective or {}, channels
-            if self.cut and len(channels) > (count := scene.sizes.get("C", 1)):  # the record also names those that are lost
+            if not listed and len(channels) > (count := scene.sizes.get("C", 1)):  # the record also names those that are lost
                 start = min(dict(zip(entry.dims, entry.start, strict=False)).get("C", 0) for entry in scene.directory_entries)
                 own = channels[start:start + count]
             self.pictures += _arranged(Picture(
@@ -458,32 +643,46 @@ class _Czi(ImageFile):
                 time_step_s=step, moments_s=self._moments(scene),  # the library would give the step that was planned
                 magnification=_positive(objective.get("NominalMagnification")), numerical_aperture=_positive(objective.get("LensNA")),
                 acquired=_moment(image.get("AcquisitionDateAndTime")) or _moment(_first(record.get("Information", {}).get("Document"), "CreationDate")),
-            ), scene.sizes, self._reader(scene, tiles if self.cut and len(self._file.scenes) == 1 else 0),
+            ), scene.sizes, self._reader(scene, 0 if listed else tiles if len(self._file.scenes) == 1 else 1), len(scene.directory_entries),
                 # The last of four values of a pixel is how much of it shows.
                 colours=scene.sizes.get("S", 1) in (3, 4), samples=range(min(scene.sizes.get("S", 1), 3)))
 
-    def _ends_early(self, size: int) -> bool:
-        """Whether the file was cut off, as when a copy over the network stopped. What it still holds whole is listed again:
-        the library would fill the rest with zeros."""
+    def _list(self) -> bool:
+        """The list of the images, by the file. When the file ends before it, each image is found by its own head, which says
+        what it is of; whether that is all, nobody knows then."""
         from czifile import CziSegment
-        file, header, known = self._file, self._file.header, vars(self._file)
-        within = lambda place: place < size and (part := CziSegment(file, place)).data_offset + part.allocated_size <= size  # noqa: E731
-        lost = [name for name in ("directory", "metadata", "attachment_directory") if (place := getattr(header, f"{name}_position")) and not within(place)]
-        for name in lost:
-            setattr(header, f"{name}_position", 0)
-        if "metadata" in lost:
-            known.update(xml_element=None, metadata_segment=None)
-        if "attachment_directory" in lost:
+        file, known, size = self._file, vars(self._file), self._stream.size
+        header, listed = file.header, False
+        if header.directory_position:
+            with _tolerant():
+                listed = CziSegment(file, header.directory_position).sid == "ZISRAWDIRECTORY" and bool(file.subblock_directory)
+        if not listed:
+            found, place = [], 0
+            with _tolerant():  # the last part may break off anywhere
+                while place < size:
+                    segment = CziSegment(file, place)
+                    if segment.sid == "ZISRAWSUBBLOCK":
+                        found.append(entry := segment.data().directory_entry)  # type: ignore[attr-defined]
+                        entry.file_position = place
+                    place = segment.data_offset + segment.allocated_size
+            if not found:
+                raise CutOff("ends_before_its_first_plane") if header.directory_position >= size else NotThisFormat("no_images")
+            known.update(subblock_directory=tuple(found))
+        if header.attachment_directory_position >= size:
             known.update(attachment_directory=())
-        # The parts of the file follow each other: when the last one is whole, all of them are.
-        places = [entry.file_position for entry in file.subblock_directory] + [entry.file_position for entry in file.attachment_directory]
-        if not lost and within(max(places, default=0)):
-            return False
-        known.update({name: tuple(entry for entry in getattr(file, name) if within(entry.file_position)) for name in ("subblock_directory", "attachment_directory")})
-        known.pop("filtered_subblock_directory", None)
-        if not file.subblock_directory:
-            raise CutOff("ends_before_its_first_plane")
-        return True
+        # The image that lies last in the file: when that is whole, all of them are.
+        last = max(file.filtered_subblock_directory, key=lambda entry: entry.file_position)
+        self.cut = not listed and header.directory_position >= size or last.file_position + 48 > size
+        if not self.cut:
+            try:
+                part: Any = last.read_segment_data(file)
+                if part.data_offset + part.data_size + part.attachment_size > size:
+                    self._stream.whole(part.data)
+            except CutOff:
+                self.cut = True
+            except Exception:  # noqa: S110 (that it cannot be unpacked says nothing about the end)
+                pass
+        return listed
 
     @staticmethod
     def _places(image: Mapping[str, Any]) -> dict[int, tuple[float, float]]:
@@ -504,11 +703,15 @@ class _Czi(ImageFile):
             order = [place.get("Z", 0), place.get("C", 0), entry.mosaic_index]
             if place.get("T", 0) not in first or order < first[place.get("T", 0)][0]:
                 first[place.get("T", 0)] = order, entry
-        texts = [str(first[time][1].read_segment_data(self._file).metadata()) for time in sorted(first)]
-        taken = [found[1] for text in texts if (found := re.search(r"<AcquisitionTime>([^<]+)<", text))]
+        taken, stamps = list[float](), list[float]()
+        with _tolerant():  # the file may end before one of them
+            for time in sorted(first):
+                if found := re.search(r"<AcquisitionTime>([^<]+)<", str(first[time][1].read_segment_data(self._file).metadata())):
+                    taken.append(datetime.fromisoformat(found[1]).timestamp())
         if len(taken) == count > 1:
-            return tuple(datetime.fromisoformat(moment).timestamp() for moment in taken)
-        stamps = [float(stamp) for stamp in self._file.timestamps] if count > 1 and self._file.timestamps is not None else []
+            return tuple(taken)
+        with _tolerant():
+            stamps = [float(stamp) for stamp in self._file.timestamps] if count > 1 and self._file.timestamps is not None else []
         # They are seconds, or, from some programs, days since 1900: then the first one says some year from 2000 on.
         return tuple(stamps) if len(stamps) == count and not 36526 <= stamps[0] < 73050 else ()
 
@@ -528,27 +731,29 @@ class _Czi(ImageFile):
                        laser_percent=_positive(1 - kept, 100) if kept is not None else None)
 
     def _reader(self, scene: Any, tiles: int) -> Read:
+        """``tiles``: of how many the picture consists, when the file ends before the list of them: then those that are lost
+        would come out black."""
         first = dict(zip(scene.dims, scene.start, strict=True))  # a selection names the numbers of the file, not the place in the picture
-        # A plane of a file that was cut off may lack some of its tiles. They would come out black.
-        tiles = max(tiles, len({entry.mosaic_index for entry in scene.directory_entries})) if self.cut else 0
+        tiles, lost = max(tiles, len({entry.mosaic_index for entry in scene.directory_entries})) if tiles else 0, CutOff if tiles else MissingPlane
         # The library leaves out an axis of one place: the rows of a line that is scanned again and again.
         shape = (scene.sizes.get("Y", 1), scene.sizes.get("X", 1), *([scene.sizes["S"]] if "S" in scene.sizes else []))
 
-        def read(at: dict[str, int]) -> np.ndarray:
+        def unpacked(at: dict[str, int]) -> np.ndarray:
             try:
                 plane = scene(**{axis: first[axis] + index for axis, index in at.items() if axis in first})
-                if tiles and len({entry.mosaic_index for entry in plane.directory_entries}) < tiles:
+                entries = plane.directory_entries
+                if tiles and len({entry.mosaic_index for entry in entries}) < tiles:
+                    raise lost("missing_tiles")
+                parts = [entry.read_segment_data(self._file) for entry in (entries[:1] if self._begins else entries)]
+                if any(part.SID != "ZISRAWSUBBLOCK" for part in parts):  # the library would leave its place black
                     raise MissingPlane("missing_tiles")
-                if self._begins:
-                    plane.directory_entries[0].read_segment_data(self._file).data()
-                    return _nothing(shape, np.dtype(plane.dtype))
-                return plane.asarray().reshape(shape)
+                return parts[0].data() if self._begins else plane.asarray().reshape(shape)
             except ValueError as problem:
-                raise MissingPlane("missing_plane") if "no subblocks" in str(problem) else problem from None
-        return read
+                raise lost("missing_plane") if "no subblocks" in str(problem) else problem from None
+        return lambda at: self._stream.whole(partial(unpacked, at))
 
     def close(self) -> None:
-        self._file.close()
+        self._stream.close()
 
 
 class _Lif(ImageFile):
@@ -556,15 +761,22 @@ class _Lif(ImageFile):
 
     def __init__(self, path: Path, folder: Path | None = None):
         from liffile import LifFile, LifFileType, LifFlimImage
-        self._file = LifFile(path)
+        self._stream = _Ending(path)
+        self._file = LifFile(self._stream)
         if self._file.type != LifFileType.LIF:  # the others name further files, which are never opened
-            self._file.close()
             raise NotThisFormat
-        blocks, end = self._file.memory_blocks, path.stat().st_size
-        self.cut = any(block.offset + block.size > end for block in blocks.values()) or any(
-            node.get("MemoryBlockID") not in blocks for image in self._file.images for node in image.xml_element.findall("./Memory") if node.get("Size") != "0")
-        self.pictures, paths = [], {str(image.path) for image in self._file.images}
+        self.pictures, paths, blocks = [], {str(image.path) for image in self._file.images}, self._file.memory_blocks
+        reached = max((block.offset + block.size for block in blocks.values()), default=0)
         for series, image in enumerate(self._file.images):
+            # The pixels of an image lie unpacked in a block of their own. The blocks follow each other, each behind its name.
+            node = image.xml_element.find("./Memory")
+            said, block = (int(node.get("Size") or 0), blocks.get(name := node.get("MemoryBlockID", ""))) if node is not None else (0, None)
+            behind = block.offset + min(block.size, image.nbytes) if block is not None else reached + 17 + 2 * len(name) if said else 0
+            self.cut = self.cut or behind > self._stream.size
+            plane = math.prod(image.sizes.get(axis, 1) for axis in "YXS") * image.dtype.itemsize
+            held = max(1, (block.size if block is not None else said) // max(plane, 1))
+            if max(image.sizes.values()) > 10_000_000 or not _borne_out(math.prod(length for axis, length in image.sizes.items() if axis not in "YXSH"), held):
+                raise ValueError("more_planes_than_the_file_holds")  # before the library lists the place of each of them
             # The wavelengths of a lambda scan, of the light sent in or of the light seen.
             waves = {axis: "E" for axis in image.sizes if axis in "\u03bb\u039b"}
             sizes, coords, attrs = {waves.get(axis, axis): length for axis, length in image.sizes.items()}, image.coords, image.attrs
@@ -597,7 +809,8 @@ class _Lif(ImageFile):
                 magnification=_positive(_first(settings, "Magnification")) or magnification,
                 numerical_aperture=_positive(_first(settings, "NumericalAperture")) or _positive(stand.get("NumericalAperture")) or aperture,
                 acquired=_moment(next(iter(image.timestamps if image.timestamps is not None else ()), None)))
-            self.pictures += _arranged(picture, sizes, self._reader(image), colours=colours, lifetimes="H" if isinstance(image, LifFlimImage) else "")
+            self.pictures += _arranged(picture, sizes, self._reader(image, block is None and behind > self._stream.size), held,
+                                       colours=colours, lifetimes="H" if isinstance(image, LifFlimImage) else "")
 
     @staticmethod
     def _place(image: Any) -> tuple[float, float] | None:
@@ -641,20 +854,22 @@ class _Lif(ImageFile):
         places = np.asarray(places if places is not None else [], dtype=object)
         return _number(places[1] - places[0]) if len(places) > 1 and isinstance(places[0], (int, float)) else None
 
-    @staticmethod
-    def _reader(image: Any) -> Read:
+    def _reader(self, image: Any, ended: bool = False) -> Read:
+        """``ended``: its block of memory is not there, because the file ends before it."""
         if not hasattr(image, "frame"):  # the photons of a lifetime image one by one, in a way that only Leica may unpack
             return _lost
 
-        def read(at: dict[str, int]) -> np.ndarray:
+        def unpacked(at: dict[str, int]) -> np.ndarray:
             try:
                 return image.frame(**{axis: at["E" if axis in "\u03bb\u039b" else axis] for axis in image.sizes if axis not in "YXS"})
-            except (KeyError, ValueError) as problem:  # its block of memory is not in the file, or not all of it
-                raise MissingPlane("missing_plane") if "MemBlock" in str(problem) or "expected" in str(problem) else problem from None
-        return read
+            except (KeyError, ValueError) as problem:  # no such block, or a shorter one than the image needs
+                if "MemBlock" in str(problem) or "memory block" in str(problem):
+                    raise (CutOff if ended else MissingPlane)("missing_plane") from None
+                raise
+        return lambda at: self._stream.whole(partial(unpacked, at))
 
     def close(self) -> None:
-        self._file.close()
+        self._stream.close()
 
 
 def _lost(at: dict[str, int]) -> np.ndarray:
@@ -671,16 +886,49 @@ class _Oib(ImageFile):
         parts = sorted(one for one in own.rglob("*") if one.is_file()) if own else []
         if any(_beside(str(one.relative_to(path.parent)), path, folder or path.parent) is None for one in parts):
             raise ValueError("a_file_of_it_lies_elsewhere")
+        if not own:
+            with path.open("rb") as stream:
+                _following(stream, stream.read(512))
         self._file, self._last, self.pictures = OifFile(path), ("", np.empty(0)), []
         self.format, self.files = "OIF" if own else "OIB", tuple(map(str, parts))
+        self._stream: _Ending | None = None  # of the sectors
+        self._small = 0  # how long a plane at least is, when it is not known whether the sectors of the shorter ones are there
+        if not own:
+            self._by_sectors(path, _Ending(path))
+        planes = [name for series in self._file.series for name in series]
+        # Its planes are files of about one length. The one that lies last, or the shortest one, tells whether one breaks off.
+        for name in ([min(planes, key=self._length)] if own else reversed(planes) if _ends_short(path) else ()):
+            try:
+                self._read(name)
+            except CutOff:
+                self.cut = True
+                break
+            except Exception:  # noqa: S112 (that it cannot be unpacked says nothing about the end)
+                continue
         for number, series in enumerate(self._file.series):
             files = dict(zip(series.indices, series, strict=True))
             # The picture on which a line or a point was chosen lies beside the scan of it: "s_C001-R001.tif".
             beside = "reference" if len(self._file.series) > 1 and all(re.search(r"-R\d+\.tif$", name, re.I) for name in files.values()) else None
             self.pictures += self._series(path, series, files, number, beside)
 
+    def _by_sectors(self, path: Path, stream: _Ending) -> None:
+        """Lets the library read the sectors of an OIB through a file that knows its end: it would put those that are left
+        together as if none were missing. What is short lies in one stream, that of the small sectors."""
+        parts: Any = self._file.filesystem.com  # type: ignore[attr-defined]
+        parts._fh.close()
+        parts._fh = self._stream = stream
+        _ending(np.asarray(parts._minifat, dtype=np.uint32))
+
+        def small() -> bytes:
+            parts._ministream = b"".join(parts._sec_chain(parts._dirs[0].sector_start))[:parts._dirs[0].stream_size]
+            return parts._ministream
+        try:
+            stream.whole(small)
+        except CutOff:
+            self._small = parts.mini_stream_cutoff_size
+
     def _series(self, path: Path, series: Any, files: Mapping[Any, str], number: int, beside: str | None) -> list[Picture]:
-        main, first = self._file.mainfile, self._read(next(iter(files.values())))
+        main, first = self._file.mainfile, self._any(files.values())
         # What the rows are: of a line that is scanned again and again they are moments, and of an upright section heights.
         order = str(main.get("Axis Parameter Common", {}).get("AxisOrder") or "XY")
         rows = order[1] if beside is None and order[1:2] in ("T", "Z") and order[1] not in series.axes else "Y"
@@ -711,7 +959,22 @@ class _Oib(ImageFile):
             z_step_um=_positive(step["Z"].get("Interval"), 1e-3),
             time_step_s=_positive(step["T"].get("Interval"), 1e-3) or _positive(lasted, 1e-3 / (_positive(step["T"].get("MaxSize")) or 1)),
             magnification=_positive(lens.get("Magnification")), numerical_aperture=_positive(lens.get("ObjectiveLens NAValue")),
-            acquired=_moment(common.get("ImageCaputreDate"))), sizes, read)
+            acquired=_moment(common.get("ImageCaputreDate"))), sizes, read, len(files) * (1 if rows == "Y" else first.shape[0]))
+
+    def _any(self, names: Iterable[str]) -> np.ndarray:
+        """The first plane that is there: all of them have one form."""
+        problem: Exception = MissingPlane("missing_plane")
+        for name in names:
+            try:
+                return self._read(name)
+            except MissingPlane as one:
+                problem = one
+        raise problem
+
+    def _length(self, name: str) -> int:
+        with suppress(OSError), self._file.open_file(name) as stream:
+            return stream.seek(0, os.SEEK_END)
+        return 0
 
     def _settings(self, name: str) -> Mapping[str, Any]:
         """The settings of a plane, which lie in a text beside it: "s_C001.pty" beside "s_C001.tif"."""
@@ -728,16 +991,23 @@ class _Oib(ImageFile):
                        gain=_number(more.get("AnalogPMTVoltage")))
 
     def _read(self, name: str) -> np.ndarray:
-        import tifffile
+        def unpacked() -> np.ndarray:
+            with self._file.open_file(name) as stream:
+                size = stream.seek(0, os.SEEK_END)
+                stream.seek(0)
+                if size < max(self._small, 16):
+                    raise CutOff("ends_before_this_plane")
+                with tifffile.TiffFile(stream) as tif:
+                    if not tif.pages:
+                        raise CutOff("ends_before_this_plane")
+                    return _Plane(tif.pages.first, size).read()
         if self._last[0] != name:
-            with self._file.open_file(name) as stream, tifffile.TiffFile(stream) as tif:
-                if not _is_whole(tif.pages.first, tif.filehandle.size):
-                    raise MissingPlane("missing_plane")
-                self._last = name, tif.pages.first.asarray()
+            self._last = name, unpacked() if self._stream is None else self._stream.whole(unpacked)
         return self._last[1]
 
     def close(self) -> None:
-        self._file.close()
+        with suppress(AttributeError):
+            self._file.close()
 
 
 class _Oir(ImageFile):
@@ -748,8 +1018,13 @@ class _Oir(ImageFile):
         # A long recording goes on in "x_00001", "x_00002" and so on.
         further = [one.name for one in path.parent.iterdir() if re.fullmatch(re.escape(path.stem) + r"_\d{5}", one.name)]
         self.absent = tuple(sorted(name for name in further if _beside(name, path, folder or path.parent) is None))
-        self._file = OirFile(path, multifile=not self.absent)
+        listed = _oir_list(path)
+        self._stream, self._lost = _Ending(path, listed), bool(listed)
+        self._file = OirFile(self._stream, multifile=not self.absent)
         self._block: tuple[Any, np.ndarray] = (None, np.empty(0))  # the plane that was put together last
+        # The colours in the order of the settings. They lie in the same order in the file, when those are lost.
+        held = dict.fromkeys(key[3] for key in self._file._pixel_map)
+        self._guids = [*(channel.id for channel in self._file.channels if held.pop(channel.id, "") is None), *held]
         self.files = tuple(sorted(self._file.companion_files))
         scale, unit = self._file.coord_scales, self._file.coord_units
         size = [_positive(scale.get(axis)) if unit.get(axis) == "micrometer" else None for axis in "XYZ"]
@@ -757,14 +1032,25 @@ class _Oir(ImageFile):
         known = {channel.name: channel for channel in reversed(self._file.channels)}
         chosen, texts = [known.get(name) for name in names] if names else list(self._file.channels[:1]), self._texts(self._file.xml_metadata)
         dyes, (magnification, aperture) = self._dyes(texts), self._optics(texts)
+        if self._lost:  # its settings say how many planes there were to be, when they are not lost, too
+            spread = [length for _, length in self._file._axis_extents]
+            meant = [int(self._file._axis_info.get(name, {}).get("maxSize", 1)) for name in ("TIMELAPSE", "LAMBDA", "ZSTACK")]
+            self.cut = not self._file.channels or len(self._file._pixel_map) < math.prod(spread) * len(self._guids) or spread != meant and not self._file.is_linescan
         self.pictures = _arranged(Picture(
-            name=path.stem, sizes={}, dtype=np.dtype(self._file.dtype).newbyteorder("="),
+            name=path.stem, sizes={}, dtype=np.dtype(self._file.dtype).newbyteorder("="), unnamed="" if self._file.channels or len(self._guids) < 2 else "C",
             channels=tuple(replace(dyes.get(channel.id, Channel()), name=_text(channel.name), transmitted=str(channel.name).upper().startswith("TD"))
                            if channel else Channel() for channel in chosen),
             bits=self._file.bitspersample or None, pixel_size_um=_pair(size[0], size[1]), z_step_um=size[2],
             time_step_s=_positive(scale.get("T")) if unit.get("T") == "second" else None, acquired=_moment(self._file.datetime),
             magnification=magnification, numerical_aperture=aperture),
-            {"E" if axis == "L" else axis: length for axis, length in self._file.sizes.items()}, self._at, colours=self._file.sizes.get("S") == 3)
+            {"E" if axis == "L" else axis: length for axis, length in self._file.sizes.items()}, self._at,
+            len(self._file._pixel_map) * (self._file.sizes.get("T", 1) if self._file.is_linescan else 1), colours=self._file.sizes.get("S") == 3)
+        if self._lost and not self.cut:  # the blocks of the last plane lie last
+            with _tolerant():
+                try:
+                    self._joined({}, self._file.is_linescan, "", next(reversed(self._file._pixel_map)))
+                except CutOff:
+                    self.cut = True
 
     @classmethod
     def _texts(cls, record: Any) -> list[str]:
@@ -795,211 +1081,696 @@ class _Oir(ImageFile):
 
     def _at(self, at: dict[str, int]) -> np.ndarray:
         """One plane. The library itself gives all planes at once, and zeros for whatever the file does not hold."""
-        lines, colours = self._file.is_linescan, self._file._get_ordered_channel_guids()
+        lines, colours = self._file.is_linescan, self._guids
         planes = [self._joined(at, lines, colour) for colour in (colours if "S" in self._file.sizes else colours[at.get("C", 0):][:1])]
         plane = np.stack(planes, axis=-1) if len(planes) > 1 else planes[0]
         return plane[at.get("T", 0)][None] if lines else plane
 
-    def _joined(self, at: dict[str, int], lines: bool, colour: str) -> np.ndarray:
+    def _joined(self, at: dict[str, int], lines: bool, colour: str, key: Any = None) -> np.ndarray:
         """The blocks of one colour, put together. Of a line that is scanned again and again they hold all times."""
         file: Any = self._file
         (time, _), (wave, _), (height, _) = file._axis_extents
-        key = (time + (0 if lines else at.get("T", 0)), wave + at.get("E", 0), height + at.get("Z", 0), colour)
+        key = key or (time + (0 if lines else at.get("T", 0)), wave + at.get("E", 0), height + at.get("Z", 0), colour)
         if self._block[0] != key:
             kind, shape = np.dtype(file.dtype), (file.sizes["T" if lines else "Y"], file.sizes["X"])
-            pixels = b"".join(bytes(file._file_cache.read(file.companion_files[number - 1], place, length) if number else file._read_at(place, length))
-                              for number, place, length in file._pixel_map.get(key, ()))
-            if len(pixels) < math.prod(shape) * kind.itemsize:
-                raise MissingPlane("missing_plane")
-            self._block = key, np.frombuffer(pixels, dtype=kind, count=math.prod(shape)).reshape(shape)
+
+            def joined() -> np.ndarray:
+                parts = [bytes(file._file_cache.read(file.companion_files[number - 1], place, length) if number else file._read_at(place, length))
+                         for number, place, length in file._pixel_map.get(key, ())]
+                if any(len(part) < length for part, (_, _, length) in zip(parts, file._pixel_map.get(key, ()), strict=True)) or (
+                        sum(map(len, parts)) < math.prod(shape) * kind.itemsize):
+                    raise (CutOff if self._lost else MissingPlane)("missing_plane")
+                return np.frombuffer(b"".join(parts), dtype=kind, count=math.prod(shape)).reshape(shape)
+            self._block = key, self._stream.whole(joined)
         return self._block[1]
 
     def close(self) -> None:
-        self._file.close()
+        with suppress(AttributeError):
+            self._file.close()
+        self._stream.close()
 
 
-def _beside(name: str, path: Path, folder: Path, *, moved: bool = False) -> Path | None:
+def _oir_list(path: Path) -> dict[int, bytes]:
+    """What to tell the library when an OIR file ends before the list of its blocks: a list of those that are there, as it
+    would stand behind them (``_Ending``). Each block begins with its length, and the next one follows."""
+    size = path.stat().st_size
+    with path.open("rb") as stream:
+        head = stream.read(96)
+        if len(head) < 96 or struct.unpack_from("<Q", head, 32)[0] <= size:
+            return {}
+        blocks, place = list[int](), 96
+        while place + 8 <= size:
+            stream.seek(place)
+            behind, kind = struct.unpack("<II", stream.read(8))
+            if not behind or place + 8 + behind > size and kind != 4:  # of pixels it is known how many are missing
+                break
+            blocks.append(place)
+            place += 8 + behind
+    return {32: struct.pack("<QQ", size + 4 + 8 * len(blocks), size), size: b"\xff" * 4 + struct.pack(f"<{len(blocks)}Q", *blocks)}
+
+
+def _beside(name: str, path: Path, folder: Path) -> Path | None:
     """The file that ``path`` calls by this name. None when it is not there, or lies outside of ``folder``, also by way of a
-    link. That is said by the name alone, before the disk is asked: a name may be the address of another computer.
-    ``moved``: it may lie next to ``path``, whatever folder the name speaks of, as after a set was moved."""
-    folder, name = folder.resolve(), name.replace("\\", "/")
-    for tried in (name, name.rpartition("/")[2]) if moved else (name,):
-        place = Path(os.path.abspath(path.parent.resolve() / tried))
-        if place.is_relative_to(folder) and place.is_file() and place.resolve().is_relative_to(folder):
-            return place
-    return None
+    link. That is said by the name alone, before the disk is asked: a name may be the address of another computer."""
+    folder, place = folder.resolve(), Path(os.path.abspath(path.parent.resolve() / name.replace("\\", "/")))
+    return place if place.is_relative_to(folder) and place.is_file() and place.resolve().is_relative_to(folder) else None
 
 
-class _Alone(io.BufferedReader):
-    """An open file that does not say where it lies. tifffile opens further files only beside one whose place it knows."""
+# --- The files of a set (rule 2) ---
+
+def _parts(name: str) -> list[str]:
+    """A path by its parts, however the computer that wrote it writes paths, and without the letter of a drive."""
+    path = os.path.normpath(re.sub(r"^[A-Za-z]:", "", unicodedata.normalize("NFC", name).replace("\\", "/"))).replace("\\", "/")
+    return [part for part in path.split("/") if part not in ("", ".")]
+
+
+def _mark(text: Any) -> str:
+    """The mark of a file (UUID), as it can be compared."""
+    return str(text or "").strip().lower().removeprefix("urn:uuid:")
+
+
+Said = tuple[str, str]  # a file in a record: its name, and its mark, or nothing
+
+
+class _Chosen:
+    """The files below a folder, for the names in the record of one of them.
+
+    A set is copied as a whole: a file is where its name says, seen from the file with the record, or from where that had been
+    (``_moved``). Otherwise it is the one whose path ends most like the name, when that is a single one. Its own mark must not
+    be another one than the record has for it. One that shares no more than the last part of its name is only believed by its
+    mark, or when all files were put into one folder: the folders of several colours or places hold files of the same names. A
+    name for which that leaves several files or none means no file, and neither do two names that would mean the same one."""
+    MOST = 100_000  # files among which one is looked for: when there are more, nobody knows whether it is the only one
+
+    def __init__(self, path: Path, folder: Path):
+        self._path, self._folder, self._marks = path.resolve(), folder.resolve(), dict[Path, str]()
+        self._here, self._holds = _parts(self._path.parent.as_posix()), False
+        self._kept = False  # whether the folder of the file still has the name that the record gives it
+
+    @cached_property
+    def _by_name(self) -> dict[str, list[Path]]:
+        found, count = dict[str, list[Path]](), 0
+        for above, _, names in os.walk(self._folder):
+            count += len(names)
+            if count > self.MOST:
+                return {}
+            for name in names:
+                found.setdefault(unicodedata.normalize("NFC", name).casefold(), []).append(Path(above, name))
+        return found
+
+    def mark(self, place: Path) -> str:
+        """The mark that a file has for itself. Nothing when it has none."""
+        if place not in self._marks:
+            self._marks[place] = ""
+            with _tolerant():
+                self._marks[place] = _own_mark(place)
+        return self._marks[place]
+
+    def find(self, said: Iterable[Said], own: str | None = None) -> dict[Said, Path]:
+        """The files that a record means, by what it says of each. ``own``: the mark of the file with the record, when that has
+        pixels itself and may be one of them. None when it only holds the record."""
+        names, self._holds = list(dict.fromkeys(said)), own is not None
+        if own is not None:
+            self._marks[self._path] = own
+            if len({name for name, _ in names}) == 1 and all(not own or mark in ("", own) for _, mark in names):
+                return {one: self._path for one in names}  # it speaks of no other file, whatever it calls this one
+        shared = Counter(mark for _, mark in {(tuple(_parts(name)), mark) for name, mark in names})  # a mark of several files says nothing
+        marks = {one: one[1] if shared[one[1]] == 1 else "" for one in names}
+        moved, by_place = self._moved(marks), dict[Path, dict[Said, tuple[int, int, int]]]()
+        for one, mark in marks.items():
+            if best := self._best(one[0], mark, moved):
+                by_place.setdefault(best[1], {})[one] = best[0]
+        kept = dict[Said, Path]()
+        for place, ranks in by_place.items():
+            nearest = {tuple(_parts(name)) for (name, _), rank in ranks.items() if rank == max(ranks.values())}
+            if len(nearest) == 1:
+                kept |= {one: place for one in ranks if tuple(_parts(one[0])) in nearest}
+        return kept
+
+    def _moved(self, marks: Mapping[Said, str]) -> tuple[str, ...] | None:
+        """What the record calls the folder in which its file lies now: the one with which all of its names lead to files, each to
+        another one, or else most of them, when its path also ends most like that of the folder. None when that may be several."""
+        named, alike = {one: _parts(one[0]) for one in marks}, dict[tuple[str, ...], int]()
+        if self._holds:
+            own, here = self.mark(self._path), [*self._here, self._path.name]
+            mine = [parts for one, parts in named.items() if own and marks[one] == own] or [
+                parts for one, parts in named.items() if parts and parts[-1].casefold() == here[-1].casefold() and self._fits(self._path, marks[one])]
+            alike = {tuple(parts[:-1]): _ends_alike(parts, here, exactly=False) for parts in mine}
+            self._kept = max(alike.values(), default=0) > 1
+        else:  # the folder of the files, or one above them
+            above = os.path.commonprefix([parts[:-1] for one, parts in named.items() if _is_whole_path(one[0])])
+            alike = {tuple(above[:length]): 0 for length in range(len(above) + 1)}
+        if len(alike) * len(named) > self.MOST * 10:
+            return None
+        led = {folder: len({self._at(parts, folder, marks[one]) for one, parts in named.items()} - {None}) for folder in alike}
+        best = [folder for folder in led if led[folder] == len({*map(tuple, named.values())})] or [
+            folder for folder in led if led[folder] == max(led.values()) > 0 and alike[folder] == max(alike.values())]
+        return best[0] if len(best) == 1 else None
+
+    def _written(self, name: str) -> list[str]:
+        """Where a name leads as it is written: from the file with the record, unless it is a whole path."""
+        return _parts(name) if _is_whole_path(name) else _parts("/" + "/".join([*self._here, name.replace("\\", "/")]))
+
+    def _at(self, parts: Sequence[str], moved: Sequence[str], mark: str) -> Path | None:
+        """The file where a name leads from the folder that the record calls ``moved``."""
+        above = "/-" * 64  # a name may begin with the way up
+        way = os.path.relpath("/".join([above, *parts]), "/".join([above, *moved])).replace("\\", "/")
+        place = Path(self._path.anchor, *_parts("/" + "/".join([*self._here, way])))
+        return place if parts and self._fits(place, mark) else None
+
+    def _best(self, name: str, mark: str, moved: Sequence[str] | None) -> tuple[tuple[int, int, int], Path] | None:
+        """The file that one name means, and how much speaks for it: a mark that is the same, and how many parts of its path."""
+        parts = _parts(name)
+        if not parts:
+            return ((2, 0, 0), self._path) if self._holds and mark and mark == self.mark(self._path) else None
+        wanted = self._written(name)
+        for place, much in ((self._at(parts, moved, mark) if moved is not None else None, 2 << 20), (Path(self._path.anchor, *wanted), 1 << 20)):
+            if place is not None and self._fits(place, mark):
+                return (1 + bool(mark and self.mark(place) == mark), much, much), place
+        ranked = []
+        for place in self._by_name.get(parts[-1].casefold(), ()):
+            if self._fits(place, mark):
+                own = _parts(place.as_posix())
+                certain, alike, same = 2 if mark and self.mark(place) == mark else 1, _ends_alike(own, wanted, exactly=False), _ends_alike(own, wanted, exactly=True)
+                if certain == 2 or alike > 1 or place.parent == self._path.parent and not self._kept:
+                    ranked.append(((certain, alike, same), place))
+        most = max((rank for rank, _ in ranked), default=None)
+        best = [place for rank, place in ranked if rank == most]
+        if len(best) > 1 and most and most[0] == 2:  # copies of one file
+            best = [next((place for place in best if place.parent == self._path.parent), min(best))]
+        return (most, best[0]) if most and len(best) == 1 else None
+
+    def _fits(self, place: Path, mark: str) -> bool:
+        """Whether a file can be the one that has this mark in the record: it lies in the folder, and has no other mark itself."""
+        return place.is_relative_to(self._folder) and (self._holds or place != self._path) and place.is_file() and (
+            place.resolve().is_relative_to(self._folder)) and (not mark or self.mark(place) in ("", mark))
+
+
+def _is_whole_path(name: str) -> bool:
+    """Whether a name starts at a drive, or at the root of a computer."""
+    return bool(re.match(r"[A-Za-z]:|[/\\]", name))
+
+
+def _ends_alike(one: Sequence[str], other: Sequence[str], *, exactly: bool) -> int:
+    """How many of their last parts two paths share."""
+    pairs = zip(reversed(one), reversed(other), strict=False)
+    return sum(1 for _ in itertools.takewhile(lambda pair: pair[0] == pair[1] if exactly else pair[0].casefold() == pair[1].casefold(), pairs))
+
+
+# --- TIFF ---
+
+TIFFS = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
+# How many bytes a value of a TIFF has, by the number of its type.
+VALUES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4, 16: 8, 17: 8, 18: 8}
+# What a page has to say so that anybody can read its pixels, as far as it may lie outside of its list of tags: how many bits a
+# value has and what they mean, where the strips or tiles lie, and the tables that they share.
+NEEDED = (258, 273, 324, 339, 347)
+
+
+class _Skeleton:
+    """How a TIFF writes down where its parts lie."""
+
+    def __init__(self, stream: Any, path: Path):
+        self._stream, self.size = stream, path.stat().st_size
+        head = stream.read(16)
+        self._order: Any = "little" if head[:1] == b"I" else "big"
+        big = head[2:4] in (b"+\x00", b"\x00+")
+        self._counted, self._value, self._tag = (8, 8, struct.Struct("<HHQ8s" if head[:1] == b"I" else ">HHQ8s")) if big else (
+            2, 4, struct.Struct("<HHI4s" if head[:1] == b"I" else ">HHI4s"))
+        # Hamamatsu writes the places of the pages with eight bytes into a file of the smaller kind.
+        self.named = 8 if big or path.suffix.lower() == ".ndpi" else 4
+        self.start = 8 if big else 4  # where the place of the first page stands
+
+    def number(self, place: int, length: int) -> int | None:
+        """A number of the file, when all of it is there."""
+        self._stream.seek(place)
+        content = self._stream.read(length)
+        return int.from_bytes(content, self._order) if len(content) == length else None
+
+    def numbers(self, place: int, length: int, count: int) -> list[int]:
+        """The numbers of a tag, but for zeros, as far as they are there."""
+        self._stream.seek(place)
+        content, each = self._stream.read(min(length, self.size)), length // max(count, 1)
+        kind = {4: "u4", 8: "u8"}.get(each, "u1")
+        found = np.frombuffer(content[:len(content) // int(kind[1]) * int(kind[1])], kind if self._order == "little" else f">{kind}")
+        return found[found > 0].tolist()
+
+    def tags(self, page: int) -> tuple[dict[int, tuple[int, int, int]], int] | None:
+        """What a page says: of each tag where its values lie, how many bytes they have and how many there are. And where the
+        place of the next page stands. None when its list of tags is not all there."""
+        count = self.number(page, self._counted)
+        if count is None:
+            return None
+        if not 0 < count <= 4096:  # no page has so many; the library believes it neither
+            raise ValueError("no_page_at_the_place_of_one")
+        content = self._stream.read(count * self._tag.size)
+        if len(content) < count * self._tag.size:
+            return None
+        said, inside = {}, page + self._counted + self._tag.size - self._value
+        for index, (code, kind, values, place) in enumerate(self._tag.iter_unpack(content)):
+            length = VALUES.get(kind, 1) * values
+            said[code] = (inside + index * self._tag.size if length <= self._value else int.from_bytes(place, self._order), length, values)
+        return said, page + self._counted + len(content)
+
+
+class _Pages:
+    """The list of the pages of a TIFF, each of which names the place of the next one, as far as the file has it. ``broken``: it
+    goes on behind the end of the file; ``open``: right at its end, where some programs leave it. ``itself``: the last page names
+    itself; the library stops there, and the general reader does not. ``Endless`` when a page leads back to an earlier one,
+    which neither would notice."""
 
     def __init__(self, path: Path):
-        super().__init__(io.FileIO(path))
+        self.starts, self.broken, self.open, self.itself = list[int](), False, False, False
+        self.planes, self.uses = 1, tuple[int, ...]()  # of the first page: how many planes of MetaMorph lie in one piece behind it, and where its values lie
+        # What the library is told instead of a name that leads nowhere, so that its list ends there, too (``_Ending``).
+        self.other = dict[int, bytes]()
+        with path.open("rb") as stream:
+            form = _Skeleton(stream, path)
+            named, pages, nested = form.start, list[tuple[int, int, bool]](), set[int]()
+            seen = set[int]()
+            while following := form.number(named, form.named):
+                if pages and following == pages[-1][0]:
+                    self.itself = True
+                    break
+                if following in seen:
+                    raise Endless("pages_lead_back")
+                if following >= form.size:
+                    self.open, self.broken = following == form.size, following > form.size or not pages
+                    break
+                try:
+                    page = form.tags(following)
+                except ValueError:
+                    if not pages:
+                        raise
+                    break
+                if page is None:
+                    self.broken = True
+                    break
+                said, named = page
+                seen.add(following)
+                pages.append((following, named, all(place + length <= form.size for code in NEEDED if code in said for place, length, _ in [said[code]])))
+                if len(pages) == 1:
+                    self.planes, self.uses = said.get(33629, (0, 0, 1))[2], (following, *(place for place, _, _ in said.values()))
+                if 330 in said:  # pages within the page
+                    inner = form.numbers(*said[330])
+                    if len(set(inner)) < len(inner) or nested & set(inner):
+                        raise Endless("pages_lead_back")
+                    nested |= set(inner)
+            else:
+                self.broken = following is None
+        while pages and not pages[-1][2]:  # where its pixels lie stood behind them, and is lost with them
+            pages.pop()
+            self.broken = True
+        if not pages:
+            raise CutOff("ends_before_its_first_plane") if self.broken else ValueError("no_pages")
+        self.starts, self.size = [start for start, _, _ in pages], form.size
+        if self.broken or self.itself or following:
+            self.other = {pages[-1][1]: bytes(form.named)}
 
-    def fileno(self) -> int:
-        raise OSError("without_a_place")
 
-
-def _pages_end(path: Path) -> bool:
-    """Whether the list of the pages of a TIFF comes to an end. Some programs let the last page name itself: tifffile stops
-    there, and the general reader does not. ``Endless`` when it leads back to an earlier page, which neither would notice."""
+def _record_in(path: Path, most: int = 1 << 30) -> bytes:
+    """What a file says about itself: the text of the first page of a TIFF, or the file as it is. ``most``: bytes of it."""
     with path.open("rb") as stream:
-        head, size = stream.read(16), path.stat().st_size
-        order: Any = "little" if head[:1] == b"I" else "big"
-        number = lambda content: int.from_bytes(content, order)  # noqa: E731
-        big = head[2:4] in (b"+\x00", b"\x00+")
-        # Hamamatsu writes the places of the pages with eight bytes into a file of the smaller kind.
-        counted, tag, link = (8, 20, 8) if big else (2, 12, 8 if path.suffix.lower() == ".ndpi" else 4)
-        value = 8 if big else 4
-        following, page, seen, nested = number(head[8 if big else 4:][:link]), 0, set[int](), list[int]()
-        while 0 < following < size and following != page:  # one that names itself is the last one, for the libraries, too
-            if following in seen:
-                raise Endless("pages_lead_back")
-            seen.add(page := following)
-            stream.seek(page)
-            count = number(stream.read(counted))
-            tags = stream.read(min(count, 4096) * tag)
-            for at in range(0, len(tags) - tag + 1, tag):
-                if number(tags[at:at + 2]) == 330:  # pages within the page
-                    length = 8 if number(tags[at + 2:at + 4]) in (16, 18) else 4
-                    whole = number(tags[at + 4:at + 4 + value]) * length
-                    if whole > value:
-                        stream.seek(min(number(tags[at + 4 + value:at + tag]), size))
-                        inner = stream.read(min(whole, size))
-                        nested += [number(inner[start:start + length]) for start in range(0, len(inner) - length + 1, length)]
-                        if len(set(nested)) < len(nested):
-                            raise Endless("pages_lead_back")
-            stream.seek(min(page + counted + count * tag, size))
-            following = number(stream.read(link))
-        return not page or following != page
+        if stream.read(4) in TIFFS:
+            stream.seek(0)
+            form = _Skeleton(stream, path)
+            said = form.tags(form.number(form.start, form.named) or 0)
+            place, length, _ = said[0].get(270, (0, 0, 0)) if said else (0, 0, 0)
+            stream.seek(place)
+            return stream.read(min(length, most)).rstrip(b"\0")
+        stream.seek(0)
+        return stream.read(most)
+
+
+def _own_mark(path: Path) -> str:
+    """The mark that a file has for itself in its OME record."""
+    found = re.search(rb"<(?:\w+:)?OME\s[^>]*?\bUUID\s*=\s*[\"']([^\"']*)", _record_in(path, 1 << 16))
+    return _mark(found[1].decode("utf-8", "replace")) if found else ""
+
+
+class _Place:
+    """A file of a set, which is only open while it is read: a set may have thousands."""
+    mode = "rb"
+
+    def __init__(self, path: Path, other: Mapping[int, bytes]):
+        self.path, self._other = str(path), other
+
+    def open(self) -> _Ending:
+        return _Ending(self.path, self._other)
+
+
+class _Library(tifffile.TiffFile):  # type: ignore[misc]
+    """The library, which has the further files of a set as ``members``, and opens none by a name that it finds in a record."""
+    members: Mapping[str, tifffile.TiffFile] = {}
+
+    @property
+    def _files(self) -> dict[str | None, tifffile.TiffFile]:  # type: ignore[override]
+        return self._named
+
+    @_files.setter
+    def _files(self, named: dict[str | None, tifffile.TiffFile]) -> None:
+        self._named = dict(named)
+        self._named.update(self.members)
 
 
 class _Set:
-    """An OME record, and where the files of its set lie. ``text`` is the record as tifffile gets it: each image has its number
-    for a name, each file the place where it was found, and one that is not there or lies elsewhere a place where nothing is.
-    ``path``: the file with the record. ``holds``: whether it has pixels itself."""
+    """An OME record, and the files that it means. ``text`` is the record as tifffile gets it: each image has its number for a
+    name, and each file the mark under which ``members`` has it, "own" for the one that is opened. One that is not there has a
+    mark that nobody has. ``path``: the file with the record. ``opened``: how many pages it has, when it is the one that is opened."""
 
-    def __init__(self, root: Any, path: Path, folder: Path, *, holds: bool = True):
+    def __init__(self, root: Any, path: Path, folder: Path, opened: int | None = None):
         from xml.etree import ElementTree
+        self.path, self.members, self.broken = path.resolve(), dict[str, tifffile.TiffFile](), False
+        with path.open("rb") as stream:
+            holds = stream.read(4) in TIFFS  # and is no file of text beside those with the pixels
+        for data in [node for node in root.iter() if _kind(node) == "TiffData"] if holds and opened is None else ():
+            if not _inside(data, "UUID"):  # it means the file with the record, and not the one that is opened
+                ElementTree.SubElement(data, "UUID", FileName=path.name).text = root.get("UUID")
         named = [node for node in root.iter() if _kind(node) == "UUID"]
-        used, own = dict[str, set[str]](), (root.get("UUID") or "").strip()
-        for node in named:
-            used.setdefault((node.text or "").strip(), set()).add(node.get("FileName") or "")
-        names, places = {name for names in used.values() for name in names}, dict[str, Path | None]()
-        self.found, self.absent = set[str](), dict[str, None]()
-        for node in named:
-            name, mark = node.get("FileName") or "", (node.text or "").strip()
-            # A file keeps the name that it had when it was written. Its mark tells it, unless several names share that mark.
-            if holds and (name in ("", path.name) or own and mark == own and len(used[mark]) == 1 or not own and len(names) == 1):
+        said = [(node.get("FileName") or "", _mark(node.text)) for node in named]
+        meant = _Chosen(path, folder).find(said, _mark(root.get("UUID")) if holds else None)
+        absent, held = dict[str, None](), opened or 0
+        for place in dict.fromkeys(meant.values()):
+            if opened is None or place != self.path:
+                with _tolerant():
+                    held += self._open(place)
+        for node, one in zip(named, said, strict=True):
+            found = str(meant.get(one, ""))
+            if found in self.members:
+                node.text = node.attrib["FileName"] = found
+            elif found == str(self.path) and opened is not None:
                 node.text, node.attrib["FileName"] = "own", path.name
-                continue
-            if name not in places:
-                places[name] = self._place(name, path, folder)
-            if place := places[name]:
-                self.found.add(str(place))
-                node.text = node.attrib["FileName"] = str(place)
             else:
-                self.absent[name] = None
-                node.text, node.attrib["FileName"] = f"absent {name}", f"{path.name}/absent"
+                absent[one[0] or one[1]] = None
+                node.text = f"absent {one[0]}"
+        self.absent, images = tuple(absent), _ome_images(root)
         root.set("UUID", "own")
-        images = _ome_images(root)
+        most = max((math.prod(int(pixels.get(f"Size{axis}", 1)) for axis in "CZT") for _, pixels in images), default=0)
+        if not _borne_out(most, held):
+            raise ValueError("more_planes_than_the_file_holds")
+        self.own = 0  # how many planes it looks for in the file that is opened
+        for _, pixels in images:
+            for data in _inside(pixels, "TiffData"):
+                # How many planes lie there, when it says so. Of a file that is not there nobody can count them.
+                count = data.get("PlaneCount", data.get("NumPlanes", "1" if any((one.text or "").startswith("absent ") for one in _inside(data, "UUID")) else None))
+                if count is not None:
+                    data.set("PlaneCount", str(min(int(count), most)))
+                if opened is not None and all(one.text == "own" for one in _inside(data, "UUID")):
+                    self.own = max(self.own, int(data.get("IFD", 0)) + int(data.get("PlaneCount", 1)))
+        for node in list(root.iter()):  # an axis that lies within another one, with more places than can be, or none
+            for along in [one for one in node if _kind(one).startswith("ModuloAlong")]:
+                first, last, step = (_number(along.get(name, "1")) for name in ("Start", "End", "Step"))
+                if not 1 <= ((last or 0) - (first or 0)) / (step or 1) + 1 <= most if "Start" in along.attrib else not _inside(along, "Label"):
+                    node.remove(along)
         self.records = _ome_records(root)
         # The images of which at least one plane lies in a file that is there.
         self.present = [number for number, (_, pixels) in enumerate(images) if any(
-            all(mark.text in {"own", *self.found} for mark in _inside(data, "UUID")) for data in _inside(pixels, "TiffData") if holds or _inside(data, "UUID"))]
+            all(mark.text == "own" or mark.text in self.members for mark in _inside(data, "UUID")) for data in _inside(pixels, "TiffData") if holds or _inside(data, "UUID"))]
         for number, (image, _) in enumerate(images):
             image.set("Name", str(number))
         self.text = ElementTree.tostring(root, encoding="unicode")
 
-    @staticmethod
-    def _place(name: str, path: Path, folder: Path) -> Path | None:
-        """Where a file of the set lies. One whose list of pages leads back is as good as absent."""
-        place = _beside(name, path, folder, moved=True)
-        with suppress(Endless):
-            if place is not None:
-                _pages_end(place)
-            return place
-        return None
+    def _open(self, place: Path) -> int:
+        """Reads the list of the pages of another file. One whose list leads back, or that ends before its first page, is as good as absent."""
+        listed = _Pages(place)
+        member = tifffile.TiffFile(_Place(place, listed.other), name=str(place))  # type: ignore[arg-type]
+        try:
+            member.pages.cache = member.pages.useframes = True
+            member.pages.set_keyframe(0)
+            member.pages._load(None)
+        finally:
+            member.filehandle.close()
+        self.members[str(place)], self.broken = member, self.broken or listed.broken
+        return len(listed.starts)
+
+
+# What the pixels of a TIFF mean (PhotometricInterpretation), as far as it matters here.
+WHITE_IS_ZERO, RGB, TABLE, INKS, LUMINANCE = 0, 2, 3, 5, 6
+JPEG = (7, 34892, 33007, 6)  # ways to pack that turn luminance into red, green and blue by themselves; the last one is from before 1995
+JPEG2000_LUMINANCE = 33003  # a way of Aperio to pack luminance as it is, whatever the file says of its colours
+ZLIB, PACKBITS = (8, 32946), 32773
+
+
+class _Plane:
+    """The pixels of one page of a TIFF, by the strips or tiles in which they lie. ``size``: how long its file is."""
+
+    def __init__(self, page: Any, size: int, path: Path | None = None):
+        self._page, self._form, self._size, self._path = page, page.keyframe, size, path
+        form = self._form
+        if 0 in form.shaped or form._dtype is None:
+            raise ValueError("no_pixels")
+        _, depth, self._height, self._width, self._together = form.shaped
+        # Of luminance several pixels may share their colour: then a block of them has the light of each, and two values for all.
+        self._shared = (1, 1)
+        if form.photometric == LUMINANCE and form.compression not in tifffile.TIFF.IMAGE_COMPRESSIONS and self._together == 3:
+            self._shared = tuple(form.subsampling or ((1, 1) if form.compression == 1 and sum(page.databytecounts) >= form.nbytes else (2, 2)))
+        self._rows, self._columns = (form.tilelength * form.tiledepth, form.tilewidth) if form.is_tiled else (form.rowsperstrip, self._width)
+        self._longest = self._needs(self._rows)
+        # Whether its pixels lie there row by row, as they are.
+        self._plain = (form.compression == form.predictor == form.fillorder == 1 and form.sampleformat != 5 and form.bitspersample in (8, 16, 32, 64, 128)
+                       and self._shared == (1, 1) and (not form.is_tiled or depth == 1 and form.tilewidth == self._width and not self._height % form.tilelength))
+
+    def _needs(self, rows: int) -> int:
+        """How many bytes the pixels of so many rows of a strip or tile take when they are not packed."""
+        if self._shared != (1, 1):
+            across, down = self._shared
+            return math.ceil(rows / down) * math.ceil(self._columns / across) * (across * down + 2)
+        bits = self._form.bitspersample
+        return rows * math.ceil(self._columns * (sum(bits) if isinstance(bits, tuple) else bits * self._together) / 8)
+
+    def _need(self, index: int) -> int:
+        """The same for one of them: the last strip may be shorter than the others."""
+        strips = math.ceil(self._height / self._rows)
+        return self._longest if self._form.is_tiled else self._needs(min(self._rows, self._height - index % strips * self._rows))
+
+    @cached_property
+    def pieces(self) -> list[tuple[int, int]]:
+        """Where each strip or tile begins, and how many bytes its pixels need from there on. What is not packed is as long as its
+        pixels are, whatever the file says of its length. What is packed is as long as the file says; when that is nothing, it
+        reaches at most to what comes next. (0, 0) for one that was left out because there is nothing on it."""
+        form, places, lengths = self._form, list(self._page.dataoffsets), list(self._page.databytecounts)
+        count, packed = math.prod(form.chunked), form.compression != 1
+        if places and not packed and (len(places) == 1 < count or form.is_stk or form.is_lsm):  # they follow each other
+            if places[0] + form.nbytes > self._size:
+                raise CutOff("ends_before_this_plane")
+            needs = [self._need(index) for index in range(count)]
+            places, lengths = list(itertools.accumulate(needs[:-1], initial=places[0])) if places[0] else [0] * count, needs
+        if len(places) < count or not any(places[:count]):  # it does not say where they are
+            raise MissingPlane("missing_plane")
+        lengths += [0] * (count - len(lengths))
+        known, often, pieces = sorted({*places, self._page.offset, self._size}), Counter(places), []
+        for index in range(count):
+            place, length = places[index], lengths[index]
+            if not length and often[place] > 1:  # what is there belongs to another one
+                place = 0
+            if not place:
+                if length:
+                    raise MissingPlane("missing_tiles")
+            elif not packed:
+                length = length if form.is_tiled and 0 < length < self._longest else self._need(index)  # a tile at the edge may be shorter
+            elif not length:
+                following = known[min(bisect.bisect_right(known, place), len(known) - 1)]
+                length = min(max(following - place, 0), 2 * self._longest + (1 << 16))
+            pieces.append((place, length))
+        return pieces
+
+    @property
+    def ended(self) -> bool:
+        """Whether the file ends before all these pixels do. What is packed is unpacked to know that."""
+        places = self._page.dataoffsets
+        if len(places) > 1 and max(places) + max(self._longest, *self._page.databytecounts) <= self._size:
+            return False
+        try:
+            late = [index for index, (place, length) in enumerate(self.pieces) if place + length > self._size]
+            if late and self._form.compression == 1 or any(self.pieces[index][0] >= self._size for index in late):
+                return True
+            with self._stream() as stream:
+                for index in late:
+                    stream.seek(self.pieces[index][0])
+                    self._unpacked(stream.read(self.pieces[index][1]), index)
+        except CutOff:
+            return True
+        except MemoryError:
+            raise
+        except Exception:  # noqa: S110 (what cannot be unpacked is no sign that the file ends)
+            pass
+        return False
+
+    @contextmanager
+    def _stream(self) -> Iterator[Any]:
+        stream = self._page.parent.filehandle
+        closed = stream.closed  # that of another file of a set is only open while it is read
+        try:
+            stream.open()
+            yield stream
+        finally:
+            if closed:
+                stream.close()
+
+    def read(self, first: bool = False) -> np.ndarray:
+        """All pixels, or some to begin with (``first``). ``MissingPlane`` when one of them is not there or cannot be unpacked."""
+        form, pieces = self._form, self.pieces
+        late = any(place + length > self._size for place, length in pieces)
+        if late and form.compression == 1 or any(place >= self._size for place, _ in pieces):
+            raise CutOff("ends_before_this_plane")
+        with self._stream() as stream:
+            if self._plain and all(place + length == following for (place, length), (following, _) in itertools.pairwise(pieces)):
+                kind = np.dtype(form._dtype.char).newbyteorder(form.parent.byteorder)
+                if self._path is not None:
+                    return np.memmap(self._path, dtype=kind, mode="r", offset=pieces[0][0], shape=form.shape)
+                stream.seek(pieces[0][0])
+                return np.frombuffer(stream.read(form.nbytes), dtype=kind).reshape(form.shape)
+            if first:
+                index = next(index for index, (place, _) in enumerate(pieces) if place)
+                stream.seek(pieces[index][0])
+                return self._unpacked(stream.read(pieces[index][1]), index)[0]
+            if form.jpegheader is not None and not late:  # one JPEG with marks where each tile begins: as a whole it has no seams
+                return self._page.asarray()
+            plane = np.full(form.shaped, form.nodata, form._dtype)
+
+            def put(piece: tuple[bytes | None, int]) -> None:
+                data, index = piece
+                if data is not None:
+                    pixels, (sample, depth, row, column, _), (depths, rows, columns, _) = self._unpacked(data, index)
+                    target = plane[sample, depth:depth + depths, row:row + rows, column:column + columns]
+                    target[...] = pixels[:target.shape[0], :target.shape[1], :target.shape[2]]
+            asked = [place for place, _ in pieces], [length for _, length in pieces]
+            if form.maxworkers > 1:
+                with ThreadPoolExecutor(form.maxworkers) as pool:
+                    for some in stream.read_segments(*asked, flat=False):
+                        list(pool.map(put, some))
+            else:
+                for piece in stream.read_segments(*asked):
+                    put(piece)
+        return plane.reshape(form.shape)
+
+    def _unpacked(self, data: bytes, index: int) -> tuple[np.ndarray, Any, Any]:
+        """The pixels of a strip or tile, with the place where they belong, when they do not need what is not there of it."""
+        jpeg = self._form.compression in JPEG[:3] and self._form.jpegheader is None
+        ended = len(data) < self.pieces[index][1]
+        # Whoever unpacks a JPEG fills up what is missing without a word: one without its mark of the end is looked at more closely.
+        if not ended and not (jpeg and data.rstrip(b"\0\xff")[-2:] != b"\xff\xd9"):
+            return self._loosely(data, index)
+        try:
+            if jpeg and not _all_begun(data):
+                raise CutOff("ends_before_this_plane")
+            pixels = _proven(lambda follows: self._loosely(data + follows, index)[0], data[-1:])
+        except CutOff:
+            if ended:
+                raise
+            raise MissingPlane("cannot_be_unpacked") from None
+        return pixels, *self._decoded(None, index)[1:]
+
+    def _loosely(self, data: bytes, index: int) -> tuple[Any, Any, Any]:
+        """The same, when the library stumbles over what no pixel needs: zlib ends with a sum, and PackBits does not end at all."""
+        way = self._form.compression
+        try:
+            return self._decoded(data, index)
+        except MemoryError:
+            raise
+        except Exception:
+            if way in ZLIB and self._form.fillorder == 1:
+                data = zlib.compress(zlib.decompressobj().decompress(data, self._longest), 0)
+            elif way == PACKBITS and (length := _packed_length(data, self._need(index))) < len(data):
+                data = data[:length]
+            else:
+                raise
+            return self._decoded(data, index)
+
+    def _decoded(self, data: bytes | None, index: int) -> tuple[Any, Any, Any]:
+        form = self._form
+        if self._shared == (1, 1):
+            tables = {"jpegtables": self._page.jpegtables, "jpegheader": form.jpegheader} if form.compression in JPEG else {}
+            return form.decode(data, index, **tables, _fullsize=False)
+        row, column = divmod(index, math.ceil(self._width / self._columns))
+        rows, columns = self._rows if form.is_tiled else min(self._rows, self._height - row * self._rows), self._columns
+        where = (0, 0, row * self._rows, column * columns, 0), (1, rows, columns, 3)
+        if data is None:
+            return None, *where
+        across, down = self._shared
+        needed = self._needs(rows)
+        if form.compression != 1:
+            data = tifffile.TIFF.DECOMPRESSORS[form.compression](data, out=needed)
+        blocks = np.frombuffer(data, np.uint8, needed).reshape(math.ceil(rows / down), math.ceil(columns / across), -1)
+        light = blocks[..., :-2].reshape(*blocks.shape[:2], down, across).swapaxes(1, 2).reshape(blocks.shape[0] * down, -1)
+        return np.dstack([light, blocks[..., -2:].repeat(down, 0).repeat(across, 1)])[None, :rows, :columns], *where
+
+
+def _packed_length(data: bytes, needed: int) -> int:
+    """How much of something that is packed by PackBits makes so many bytes."""
+    at = made = 0
+    while made < needed and at < len(data):
+        head = data[at]
+        made, at = (made + head + 1, at + head + 2) if head < 128 else (made + 257 - head, at + 2) if head > 128 else (made, at + 1)
+    return at
 
 
 class _Tiff(ImageFile):
     """TIFF and all that is built on it: OME, ImageJ, MetaMorph, Micro-Manager, LSM, the slide scanners."""
     format, library = "TIFF", "tifffile"
+    _file: Any = None
     # What a slide scanner stores beside the slide, by the name that the library gives it.
     BESIDE = {"thumbnail": "thumbnail", "label": "label", "macro": "macro", "overview": "macro"}
     SCANNERS = ("svs", "ndpi", "scn", "bif", "philips", "qpi", "indica")
+    # Records that say how many planes there are. Without one the pages are all that anybody knows.
+    COUNTED = ("ome", "imagej", "shaped", "lsm", "stk", "mmstack", "ndtiff", "fluoview")
 
     def __init__(self, path: Path, folder: Path | None = None, known: _Set | None = None):
-        import tifffile
-        with path.open("rb") as stream:
-            head = stream.read(16)
-        order: Any = "little" if head[:1] == b"I" else "big"
-        self._path, self._size = path, path.stat().st_size
-        if int.from_bytes(head[8:] if head[2:4] in (b"+\x00", b"\x00+") else head[4:8], order) >= self._size:
-            raise CutOff("ends_before_its_first_plane")
+        self._path, self._size, self._list = path, path.stat().st_size, _Pages(path)
         self._set = known  # the OME record that tells what the pages are, also when it lies in another file
         self._told = dict[str, Any]()  # what the library is told about the file
-        self._stream = _Alone(path)
-        try:
-            self._file = tifffile.TiffFile(self._stream)
-            self.cut = self._ends_early()
-            self._leave_out()
-            if self.cut and (needed := self._needed()) > self._size:
-                # A stack in one piece has one page for all of its planes, and the library drops it when the file is too short.
-                # So it is told the length that the record speaks of. Which planes are there is seen when they are read.
-                self._told["size"] = needed
-            self._find_set(folder or path.parent)
-            if self._told or self.files:
-                self._open()
-            series = self._series()
-            if self.files:
-                used = {str(page.parent.filehandle.path) for one in series for page in one.pages if page is not None}
-                used |= {name for name in self.files if name.endswith(("NDTiff.index", ".ome", ".xml"))}
-                self.files = tuple(sorted(used - {str(self._path.resolve())}))
-            self.format = "LSM" if self._file.is_lsm else "OME-TIFF" if self._file.is_ome else "TIFF"
-            self.pictures = []
-            for index, (one, record) in enumerate(zip(series, self._records(series), strict=True)):
-                # The last page of the file may be a small one that was written early, as the thumbnails of an LSM file are.
-                self.cut = self.cut or (last := _page(one, len(one.pages) - 1)) is not None and not self._whole(last)
-                if any(_page(one, place) is not None for place in range(len(one.pages))):
-                    self.pictures += self._pictures(one, replace(record, series=index))
-        except BaseException:
-            self.close()
-            raise
+        self._end = self._size  # before which a stack in one piece has to end
+        self._last: tuple[Any, Any] = (None, None)  # the page that was read last, and its pixels
+        self._stream, self._by_place = _Ending(path, self._list.other), False
+        self._open()
+        self._find_set(folder or path.parent)
+        self._find_stack()
+        if self._told or self._set is not None or self._by_place:
+            self._open()
+        series = self._series()
+        if self.files:
+            used = {str(self._file_of(page)) for one in series for page in one.pages if page is not None}
+            self.files = tuple(sorted((used | {name for name in self.files if name in self._records_of_it}) - {str(path.resolve())}))
+        self.format = "LSM" if self._file.is_lsm else "OME-TIFF" if self._file.is_ome else "TIFF"
+        self.pictures = []
+        for index, (one, record) in enumerate(zip(series, self._records(series), strict=True)):
+            if 0 not in one.shape and any(_page(one, place) is not None for place in range(len(one.pages))):
+                found = self._pictures(one, replace(record, series=index))
+                self.pictures += found
+                self.cut = self.cut or not found[0].beside and self._ends_in(one)
 
     def _open(self) -> None:
-        """Opens the file again, as it is now known. By its place only with the files of its set: then the library opens them."""
-        import tifffile
-        self._file.close()
+        """Opens the file, as far as it is known. By its place only when the library has to look for the files of its set itself."""
+        if self._file is not None:
+            self._file.close()
         self._stream.seek(0)
-        self._file = tifffile.TiffFile(self._path if self.files else self._stream, **self._told)
-        self._leave_out()
-
-    def _leave_out(self) -> None:
-        """Takes away the page in which the file ends, when the list of its strips stood behind them. It has no pixels, and
-        for the library it does not go together with the others. (It does the same with a page whose tags are lost.)"""
-        pages = self._file.pages
-        if self.cut and len(pages) > 1 and not len(pages[len(pages) - 1].dataoffsets):
-            pages._offsets.pop()
-            pages._loaded.pop(len(pages), None)
+        try:
+            self._file = _Library(self._path if self._by_place else self._stream, **self._told)
+        except IndexError:  # an LSM file that ends before its second page
+            self._told["is_lsm"] = False
+            self._stream.seek(0)
+            self._file = _Library(self._stream, **self._told)
+        self._file.members = self._set.members if self._set is not None else {}
 
     def _find_set(self, folder: Path) -> None:
         """Where the other files of its set lie. None is opened before this is known of all of them."""
-        found, absent = set[str](), set[str]()
+        found, absent, self._records_of_it = set[str](), set[str](), set[str]()
         if self._file.is_ome and self._set is None:
             self._told["is_ome"] = False  # unless the record can be read
             with _tolerant():
                 from defusedxml import ElementTree
                 root = ElementTree.fromstring(str(self._file.ome_metadata))
                 # The files of a large set only name the one that has the record for all of them.
-                index = next((name for node in _inside(root, "BinaryOnly") if (name := node.get("MetadataFile"))), None)
-                place = _beside(index, self._path, folder, moved=True) if index else None
-                if place is not None and place != self._path.resolve():
-                    self._set, found = _Set(ElementTree.fromstring(place.read_bytes()), place, folder, holds=False), {str(place)}
-                else:
-                    self._set, absent = _Set(root, self._path, folder), {index} if index else set()
+                index = next(((node.get("MetadataFile"), _mark(node.get("UUID"))) for node in _inside(root, "BinaryOnly") if node.get("MetadataFile")), None)
+                place = _Chosen(self._path, folder).find([index]).get(index) if index else None
+                if place is not None:
+                    other = _Set(ElementTree.fromstring(_record_in(place)), place, folder)
+                    if str(self._path.resolve()) in other.members:  # and is no record of another set
+                        self._set, self._records_of_it = other, {str(place)}
+                if self._set is None:
+                    self._set, absent = _Set(root, self._path, folder, len(self._list.starts)), {index[0]} if index else set()
         if self._set is not None:
-            found, absent = found | self._set.found, absent | set(self._set.absent)
+            found, absent = self._records_of_it | {*self._set.members}, absent | {*self._set.absent}
             self._told |= {"is_ome": True, "omexml": self._set.text}
         if self._file.is_micromanager:
             others = {name: _beside(name, self._path, folder) for name in self._stack()}
@@ -1007,56 +1778,116 @@ class _Tiff(ImageFile):
             if None in others.values() or glob.has_magic(str(self._path.parent)):  # for the library a pattern of other folders
                 self._told |= {"is_mmstack": False, "is_ndtiff": False}
             else:
+                self._by_place = bool(others)
                 found |= {str(place) for place in others.values()}
+                self._records_of_it |= {name for name in found if Path(name).name == "NDTiff.index"}
         self.files, self.absent = tuple(sorted(found - {str(self._path.resolve())})), tuple(sorted(absent))
 
     def _stack(self) -> set[str]:
         """The files that the library may open for one of Micro-Manager by itself: all stacks that lie beside it, or those that
-        the list beside it names."""
-        import tifffile
-        index = self._path.with_name("NDTiff.index")
-        if (self._file.micromanager_metadata or {}).get("MajorVersion", 0) < 2:
-            return {one.name for one in self._path.parent.iterdir() if "_MMStack" in one.name}
+        the list beside it names. None when their numbers of planes are more than there can be: it makes a list for all of them."""
+        record, index = self._file.micromanager_metadata or {}, self._path.with_name("NDTiff.index")
+        if record.get("MajorVersion", 0) < 2:
+            names = {one.name for one in self._path.parent.iterdir() if "_MMStack" in one.name}
+            listed, said = np.asarray(record.get("IndexMap", np.zeros((1, 5)))), record.get("Summary") or {}
+            most = [max(int(listed[:, axis].max(initial=0)) + 1, int(said.get(name) or 1)) for axis, name in enumerate(("Channels", "Slices", "Frames", "Positions"))]
+            if not _borne_out(math.prod(most), len(listed) * max(len(names), 1)):
+                self._told["is_mmstack"] = False
+                return set()
+            return names
         if not index.is_file():
             return set()
-        return {index.name} | (set() if index.is_symlink() else {str(entry[1]) for entry in tifffile.read_ndtiff_index(index)})
+        if index.is_symlink():
+            return {index.name}
+        entries = list(tifffile.read_ndtiff_index(index))
+        places = [[value for value in entry[0].values()] for entry in entries]
+        spread = [len({*axis}) if any(isinstance(value, str) for value in axis) else max(axis) - min(axis) + 1 for axis in zip(*places, strict=False)]
+        if not _borne_out(math.prod(spread), len(entries)):
+            self._told["is_ndtiff"] = False
+            return set()
+        return {index.name, *(str(entry[1]) for entry in entries)}
+
+    def _find_stack(self) -> None:
+        """How the record of a stack fits the pages, where it only counts its planes. They may lie in one piece behind the first
+        page, as ImageJ, MetaMorph and tifffile write them, or each has a page. When the file ends before them the library drops
+        the stack, so it is told how long the file should be; which planes are there is seen when they are read. But when nothing
+        breaks off and there are fewer than the record says, it was only copied together with some of them (``_copied``), and
+        says nothing about these."""
+        page, self._copied = self._file.pages.first, False
+        start = page.dataoffsets[0] if page.is_final and page.dataoffsets else 0
+        if start:
+            self._end = min([self._size, *(place for place in (*self._list.uses, *self._list.starts) if place >= start + page.nbytes)])
+        if self._by_place:
+            return
+        pages, planes, named = len(self._list.starts), self._list.planes, self._file.is_imagej or self._file.is_shaped
+        with _tolerant():
+            if self._set is not None:
+                planes = self._set.own if pages == 1 else 1
+            elif self._file.is_imagej:
+                said = {name: int((self._file.imagej_metadata or {}).get(name, 1)) for name in ("frames", "slices", "channels")}
+                planes = math.prod(said.values()) // (said["channels"] if said["channels"] == page.samplesperpixel else 1)
+            elif self._file.is_shaped and pages == 1:
+                planes = math.prod(tifffile.tifffile.shaped_description_metadata(str(page.shaped_description))["shape"]) // math.prod(page.shape)
+        breaks = self._list.broken or self._list.open
+        # In one piece: then hardly anything follows a single plane when the record was only copied with it.
+        piece = self._set is None and start and self._end - start > page.nbytes + page.nbytes // page.imagelength and (pages == 1 or self._end == self._list.starts[1])
+        if planes <= pages or piece and start + planes * page.nbytes <= self._end:
+            return
+        if (breaks or piece) and _borne_out(planes, max(pages, (self._end - start) // page.nbytes if start else 1)):
+            if self._file.is_imagej and start and start + planes * page.nbytes > self._size:
+                self._told["size"] = self._stream.reach = start + planes * page.nbytes
+        else:
+            self._copied = pages == 1 or named
 
     def _series(self) -> Sequence[Any]:
+        """The pages by what the file says of them, as long as that fits."""
+        page = self._file.pages.first
+        if self._copied:
+            return self._file.series(kind="generic")
+        if self._list.planes > 1 and not (self._file.is_stk and 33629 in page.tags):  # its settings lay behind the pixels, and are lost
+            return [tifffile.TiffPageSeries([page], (self._list.planes, *page.shape), page.dtype, f"I{page.axes}", kind="stk")]
         with _tolerant():
             series = self._file.series
-            if sum(len(one.pages) for one in series) >= len(self._file.pages) or not self._file.is_shaped:
+            fits = sum(len(one.pages) for one in series) >= len(self._file.pages) or not self._file.is_shaped
+            if fits and all(_borne_out(self._planes(one), (self._end - start) // page.nbytes if (start := self._start(one)) is not None else len(one.pages)) for one in series):
                 return series
-        # The record does not fit the pages: the pages alone are read.
-        self._set, self._told = None, {"is_ome": False, "is_imagej": False, "is_shaped": False}
+        self._set, self.files, self._by_place = None, (), False
+        self._told = {f"is_{kind}": False for kind in ("ome", "imagej", "shaped", "lsm", "stk", "mmstack", "ndtiff", "fluoview")}
         self._open()
         return self._file.series
 
-    def _needed(self) -> int:
-        """How long the file has to be, by its record, when all planes of a stack lie in one piece behind the first page."""
-        page, planes = self._file.pages.first, 1
-        with _tolerant():
-            if self._file.is_imagej:
-                record = {name: int((self._file.imagej_metadata or {}).get(name, 1)) for name in ("frames", "slices", "channels")}
-                planes = math.prod(record.values()) // (record["channels"] if record["channels"] == page.samplesperpixel else 1)
-            elif self._file.is_stk:
-                planes = int((self._file.stk_metadata or {}).get("NumberPlanes", 1))
-        return page.dataoffsets[0] + planes * page.nbytes if page.is_final and planes > 1 and len(self._file.pages) == 1 else 0
+    @staticmethod
+    def _planes(series: Any) -> int:
+        return max(1, math.prod(series.shape) // max(1, math.prod(series.keyframe.shape)))
 
-    def _ends_early(self) -> bool:
-        """Whether the file was cut off, as when a copy over the network stopped: a page, or the list of them, lies behind its
-        end. The library would fill a plane with zeros."""
-        pages, stream = self._file.pages, self._file.filehandle
-        if not self._whole(pages.first) and self._set is None:
-            raise CutOff("ends_before_its_first_plane")
-        with _tolerant():
-            last = pages[len(pages) - 1]
-            stream.seek(pages.next_page_offset or 0)
-            following = int.from_bytes(stream.read(self._file.tiff.offsetsize), "little" if self._file.byteorder == "<" else "big")
-            return following >= self._size or not self._whole(last) or self._needed() > self._size
-        return True
+    def _start(self, series: Any) -> int | None:
+        """Where the planes of a series begin when they lie in one piece behind the only page that the library names for it."""
+        page = series.keyframe
+        return page.dataoffsets[0] if len(series._pages) == 1 < self._planes(series) and page.parent is self._file and page.is_final else None
 
-    def _whole(self, page: Any) -> bool:
-        return _is_whole(page, self._size if page.parent is self._file else page.parent.filehandle.size)
+    def _file_of(self, page: Any) -> Path:
+        return self._path.resolve() if page.parent is self._file else Path(page.parent.filehandle.path)
+
+    def _plane(self, page: Any) -> _Plane:
+        own = page.parent is self._file
+        return _Plane(page, self._size if own else page.parent.filehandle.size, self._path if own else self._file_of(page))
+
+    def _ends_in(self, series: Any) -> bool:
+        """Whether the file, or one of its set, ends before a plane of a series does. When the list of the pages breaks off and no
+        record says how many there are, nobody knows whether these are all."""
+        planes, start = self._planes(series), self._start(series)
+        if start is not None:
+            return self._end == self._size < start + planes * series.keyframe.nbytes
+        pages = [_page(series, place) for place in range(min(planes, len(series.pages) + 1))]
+        broken = self._list.broken or self._set is not None and self._set.broken
+        if broken and str(series.kind) not in self.COUNTED or (broken or self._list.open) and None in pages:
+            return True
+        return any(page is not None and self._ended(page) for page in pages)
+
+    def _ended(self, page: Any) -> bool:
+        with suppress(ValueError):
+            return self._plane(page).ended or page.is_virtual and not page.dataoffsets[0]
+        return False
 
     def _records(self, series: Sequence[Any]) -> list[Picture]:
         """What the file says about each series, but the sizes and types."""
@@ -1153,10 +1984,8 @@ class _Tiff(ImageFile):
             sizes["Q"] = math.prod(turns)
         if str(series.kind) == "stk" and "T" in sizes and self._places():
             axes, sizes = axes.replace("T", "R"), {"R" if axis == "T" else axis: length for axis, length in sizes.items()}
-        # A series that lies in the file in one piece: ImageJ writes the page of such a stack only once.
-        start = series.dataoffset if series.keyframe.parent is self._file else None
-        # How many of the last axes lie together, with Y and X among them.
-        inner = len(axes) - len(axes.rstrip("YXS")) if start is not None else series.keyframe.ndim
+        # How many of the last axes lie together in a page. A line that was scanned at several heights or times has no Y among them.
+        start, inner = self._start(series), series.keyframe.ndim
 
         def read(at: dict[str, int]) -> np.ndarray:
             turned = dict(zip(loose, np.unravel_index(at.get("Q", 0), turns), strict=True)) if loose else {}
@@ -1165,13 +1994,28 @@ class _Tiff(ImageFile):
             number = int(np.ravel_multi_index(outer, shape[:-inner])) if outer else 0
             if start is not None:
                 pixels = self._mapped(series, start, number, shape[-inner:])
+            elif (page := _page(series, number)) is None or page.is_virtual and not page.dataoffsets[0]:
+                # A list of Micro-Manager also names the planes behind the end of the file.
+                raise (CutOff if self.cut or page is not None else MissingPlane)("missing_plane")
+            elif self._last[0] is page:  # its rows are asked for one by one
+                pixels = self._last[1]
             else:
-                page = _page(series, number)
-                if page is None or not self._whole(page):
-                    raise MissingPlane("missing_plane")
-                pixels = self._unpacked(page)
+                pixels = self._plane(page).read(first=self._begins)
+                self._last = (None, None) if self._begins else (page, pixels)
+            if self._begins:
+                return pixels
             plane, names = pixels[tuple(place[-inner:])], axes[-inner:]
+            if "Y" not in names:
+                return plane[None]
             return np.moveaxis(plane, 0, -1) if plane.ndim == 3 and "S" in names and names.index("S") < names.index("Y") else plane
+
+        def look() -> np.ndarray:
+            """Pixels of the first plane, but not more than a few of a large one."""
+            self._begins = page.nbytes > self.LARGE
+            try:
+                return read({})
+            finally:
+                self._begins = False
 
         kind, page = str(series.kind).lower(), series.keyframe
         beside = (self.BESIDE.get(str(series.name).lower()) if kind in self.SCANNERS
@@ -1179,13 +2023,14 @@ class _Tiff(ImageFile):
         if kind in self.SCANNERS and record.pixel_size_um is None and series.mpp:
             record = replace(record, pixel_size_um=_pair(_positive(series.mpp[0]), _positive(series.mpp[1])))
         name = "" if kind == "ome" or series.name in (None, "", "Generic", "uniform") else _text(series.name) or ""
-        used = {str(one.parent.filehandle.path) for one in series.pages if one is not None} if self.files else set()
+        used = {str(self._file_of(one)) for one in series.pages if one is not None} if self.files else set()
         picture = replace(record, name=record.name or name, dtype=np.dtype(series.dtype), beside=beside, files=tuple(sorted(used)))
-        sizes["S"], samples, colours, shown = _colours(page, sizes.get("S", 1), read, self._file.is_imagej)
+        sizes["S"], samples, colours, shown = _colours(page, sizes.get("S", 1), read, None if self._file.is_imagej else look)
         picture = replace(picture, inverted=_shows_dark(page), dtype=np.dtype(np.uint8) if colours and page.photometric == TABLE else picture.dtype)
         written = (self._file.imagej_metadata or {}) if self._file.is_imagej else {}
         if picture.dtype == np.uint16 and [written.get(name) for name in ("cf", "c0", "c1")] == [0, -32768, 1]:
             shown, picture = partial(_signed, shown), replace(picture, dtype=np.dtype(np.int16))
+        held = len(series.pages) if start is None else self._planes(series)
         if loose and (axis := next((free for free in ("CZT" if sizes["Q"] < 5 else "ZTC") if free not in sizes), None)):
             sizes[axis], shown = sizes.pop("Q"), partial(_along, shown, axis)
             picture = replace(picture, unnamed=axis, channels=picture.channels if axis != "C" else ())
@@ -1197,22 +2042,9 @@ class _Tiff(ImageFile):
             single, found = {axis: length for axis, length in sizes.items() if axis != "R"}, list[Picture]()
             for turn, image in enumerate(self._set.present):
                 said = {name: value for name, value in vars(self._set.records[image]).items() if value and name != "dtype"}
-                found += _arranged(replace(picture, **{**said, "series": turn}), single, partial(_at_position, shown, turn), colours=colours, samples=samples)
+                found += _arranged(replace(picture, **{**said, "series": turn}), single, partial(_at_position, shown, turn), held, colours=colours, samples=samples)
             return found
-        return _arranged(picture, sizes, shown, colours=colours, samples=samples)
-
-    def _unpacked(self, page: Any) -> np.ndarray:
-        stream = page.parent.filehandle
-        closed = stream.closed  # that of another file of the set is only open while it is read
-        try:
-            stream.open()
-            if not self._begins:
-                return page.asarray()
-            next((tile for tile, *_ in page.segments(maxworkers=1, buffersize=1) if tile is not None), None)
-            return _nothing(page.shape, page.dtype)
-        finally:
-            if closed:
-                stream.close()
+        return _arranged(picture, sizes, shown, held, colours=colours, samples=samples)
 
     def _places(self) -> bool:
         """Whether the planes of a MetaMorph stack were taken at different places of the sample."""
@@ -1220,16 +2052,15 @@ class _Tiff(ImageFile):
         return stage.ndim == 2 and len(np.unique(np.round(stage), axis=0)) > max(1, len(stage) // 2)
 
     def _mapped(self, series: Any, start: int, number: int, shape: tuple[int, ...]) -> np.ndarray:
-        """The pixels of one plane of a series that lies in the file in one piece."""
+        """The pixels of one plane of a stack that lies in one piece."""
         kind = np.dtype(series.dtype).newbyteorder(self._file.byteorder)
         length = math.prod(shape) * kind.itemsize
-        if start + (number + 1) * length > self._size:
-            raise MissingPlane("missing_plane")
-        if self._begins:
-            return _nothing(shape, kind.newbyteorder("="))
+        if start + (number + 1) * length > self._end:
+            raise (CutOff if self._end == self._size else MissingPlane)("missing_plane")
         return np.memmap(self._path, dtype=kind, mode="r", offset=start + number * length, shape=shape)
 
     def close(self) -> None:
+        self._last = (None, None)  # it may be the file itself, mapped
         with suppress(AttributeError):
             self._file.close()
         self._stream.close()
@@ -1241,10 +2072,10 @@ class _Companion(_Tiff):
     def __init__(self, path: Path, folder: Path | None = None):
         from defusedxml import ElementTree
         folder = folder or path.parent
-        known = _Set(ElementTree.fromstring(path.read_bytes()), path, folder, holds=False)
-        if not known.found:
+        known = _Set(ElementTree.fromstring(path.read_bytes()), path, folder)
+        if not known.members:
             raise Alone(known.absent) if known.absent else NotThisFormat("pixels_in_the_text")
-        first = min(known.found)
+        first = min(known.members)
         super().__init__(Path(first), folder, known)
         self.files = tuple(sorted({first, *self.files} - {str(path.resolve())}))
 
@@ -1264,18 +2095,14 @@ def _along(read: Read, axis: str, at: dict[str, int]) -> np.ndarray:
     return read({**at, "Q": at.get(axis, 0)})
 
 
+def _as_times(read: Read, axis: str, at: dict[str, int]) -> np.ndarray:
+    """The same for a reader that calls them times."""
+    return read({**at, "T": at.get(axis, 0), axis: 0})
+
+
 def _signed(read: Read, at: dict[str, int]) -> np.ndarray:
     """Numbers with a sign, which ImageJ keeps as numbers without one and says so by an offset of 32,768."""
     return (read(at).astype(np.uint16) ^ 0x8000).view(np.int16)
-
-
-def _is_whole(page: Any, size: int) -> bool:
-    """Whether a TIFF of this size holds all pixels of a page. A tile of zeros may have been left out of it: then it has no place
-    and no size. When no tile has a place, the list of them was cut off; and a page that would need many thousands more than it
-    names has a damaged size. The library would count them all, whatever memory that takes."""
-    named = len(page.dataoffsets)
-    return 0 < named > math.prod(page.keyframe.chunked) - 10_000 and all(
-        offset + count <= size for offset, count in zip(page.dataoffsets, page.databytecounts, strict=False))
 
 
 def _page(series: Any, index: int) -> Any:
@@ -1286,33 +2113,48 @@ def _page(series: Any, index: int) -> Any:
         return None
 
 
-class MissingPlane(ValueError):
-    """The file says that it has this plane, and does not hold it."""
+# --- What the values of a pixel are (rule 4) ---
 
-
-# What the pixels of a TIFF mean (PhotometricInterpretation), as far as it matters here.
-WHITE_IS_ZERO, RGB, TABLE, INKS, LUMINANCE = 0, 2, 3, 5, 6
-JPEG = (6, 7, 34892, 33007)  # ways to pack that turn luminance into red, green and blue by themselves
 LIGHT = (0.299, 0.587, 0.114)  # how bright red, green and blue look
 
 
-def _colours(page: Any, count: int, read: Read, measured: bool) -> tuple[int, tuple[int, ...], bool, Read]:
+def _colours(page: Any, count: int, read: Read, look: Callable[[], np.ndarray] | None) -> tuple[int, tuple[int, ...], bool, Read]:
     """How a plane is read so that it holds what was measured, or the red, green and blue that are seen: the number of values
     of a pixel, those of them that are used, whether the first three are red, green and blue, and the way to read them.
-    ``measured``: the program that wrote the file measures the values, whatever table shows them."""
+    ``look``: gives some pixels. None when the program that wrote the file measures the values, whatever table shows them."""
     kind, extra = int(page.photometric), [int(one) for one in page.extrasamples]
     own = count - len(extra)
     used = tuple(index for index in range(count) if index < own or extra[index - own] not in (1, 2))  # 1 and 2: how much of the pixel shows
-    if kind == TABLE and count == 1 and page.colormap is not None:
+    if kind == TABLE and count == 1 and page.colormap is not None and look is not None:
         table = np.asarray(page.colormap).T
         table = (table // 257 if table.max() > 255 else table).astype(np.uint8)
-        if not measured and not _is_scale(table):
+        if _are_names(look, table):
             return 3, (0, 1, 2), True, lambda at: table[read(at)]
     if kind == INKS and own == 4:
         return 3, (0, 1, 2), True, lambda at: _printed(read(at))
-    if kind == LUMINANCE and page.compression not in JPEG:
-        raise ValueError("colours_as_luminance")  # the next reader turns them
+    if own == 3 and (page.compression == JPEG2000_LUMINANCE or kind == LUMINANCE and page.compression not in JPEG):
+        weights = tuple(_ratios(page, 529)) or LIGHT
+        reference = tuple(_ratios(page, 532)) or (0, 255, 128, 255, 128, 255)
+        return count, used, True, lambda at: _lit(read(at), weights, reference)
     return count, used, kind in (RGB, LUMINANCE) and own == 3, read
+
+
+def _ratios(page: Any, code: int) -> list[float]:
+    """The numbers of a tag that writes them as fractions."""
+    value = page.tags.valueof(code) or ()
+    return [above / below for above, below in itertools.batched(value, 2)] if len(value) % 2 == 0 and all(value[1::2]) else []
+
+
+def _lit(pixels: np.ndarray, weights: Sequence[float], reference: Sequence[float]) -> np.ndarray:
+    """The red, green and blue of pixels that are written as their luminance and two differences of colour. ``weights``: of the
+    three in the luminance; ``reference``: the numbers for black and white, and for no and full colour."""
+    seen = np.empty((*pixels.shape[:-1], 3), np.uint8)
+    for rows in np.ndindex(pixels.shape[:-2]):  # row by row, because of the large ones
+        light, blue, red = ((pixels[rows][:, index].astype(np.float64) - none) * span / ((full - none) or 1)
+                            for index, (none, full, span) in enumerate(zip(reference[::2], reference[1::2], (255, 127, 127), strict=True)))
+        red, blue = light + red * (2 - 2 * weights[0]), light + blue * (2 - 2 * weights[2])
+        seen[rows] = np.clip(np.rint(np.stack([red, (light - weights[0] * red - weights[2] * blue) / weights[1], blue], axis=-1)), 0, 255)
+    return seen
 
 
 def _shows_dark(page: Any) -> bool:
@@ -1330,10 +2172,40 @@ def _printed(inks: np.ndarray) -> np.ndarray:
     return ((light[..., :3] * light[..., 3:] + full // 2) // full).astype(inks.dtype)
 
 
+def _are_names(look: Callable[[], np.ndarray], table: np.ndarray) -> bool:
+    """Whether the numbers of a picture are the names of the colours in its table, as in a photograph that was saved with 256
+    colours of its own. Any other table only shows what was measured, however odd it is. The pixels prove it: most neighbours in
+    a picture are alike, so they are nearer to each other by what is real. How near two of them are is counted by how many
+    pixels of the picture lie between. In doubt the numbers stay what they are."""
+    size, numbers = len(table), np.zeros(0)
+    if _is_scale(table) or size > 256:
+        return False
+    with _tolerant():
+        numbers = np.squeeze(look())
+    if numbers.ndim != 2 or numbers.max() >= size:
+        return False
+    step = max(1, numbers.size // 2_000_000)
+    rows, columns, pairs = numbers[::step].astype(np.intp), numbers[:, ::step].astype(np.intp), np.zeros((size, size))
+    for one, other in ((rows[:, :-1], rows[:, 1:]), (columns[:-1], columns[1:])):
+        pairs += np.bincount((one * size + other).ravel(), minlength=size * size).reshape(size, size)
+    pairs += pairs.T
+    np.fill_diagonal(pairs, 0)
+    often, colours, names = np.bincount(rows.ravel(), minlength=size) / rows.size, table.astype(np.int64), np.arange(size)
+
+    def between(distance: np.ndarray) -> float:
+        """The share of the pixels that are nearer to a pixel than its neighbour is, over all neighbours that differ."""
+        found = 0.0
+        for number in np.flatnonzero(pairs.any(axis=1)):
+            _, place = np.unique(distance[number], return_inverse=True)
+            share = np.bincount(place, often)
+            found += float(pairs[number] @ (np.cumsum(share) - share / 2)[place])
+        return found
+    return between(np.abs(colours[:, None] - colours).sum(axis=-1)) < 0.95 * between(np.abs(names[:, None] - names))
+
+
 def _is_scale(table: np.ndarray) -> bool:
-    """Whether a colour table only shows the values as colours: from dark to bright or the other way round, or evenly from one
-    colour to the next, as those for heat and the rainbow. Then the values are what was measured; otherwise the table holds
-    the picture, as in a photograph with 256 colours of its own."""
+    """Whether a colour table goes from dark to bright or the other way round, or evenly from one colour to the next, as those for
+    heat and the rainbow."""
     colours = np.asarray(table, dtype=np.float64)[:, :3]
     if len(colours) < 2:
         return False
@@ -1344,49 +2216,89 @@ def _is_scale(table: np.ndarray) -> bool:
     return len(colours) > 16 and bool(np.abs(colours[1:-1] - (colours[:-2] + colours[2:]) / 2).sum(axis=1).mean() < 8)
 
 
+PNG, SCREEN = b"\x89PNG\r\n\x1a\n", (b"\xff\xd8\xff", b"GIF8", b"BM")
+JPEG2000 = (b"\x00\x00\x00\x0cjP  \r\n\x87\n", b"\xff\x4f\xff\x51")  # with boxes around it, and without
+
+
 class _Raster(ImageFile):
-    """PNG, JPEG and the other formats of pictures for a screen."""
+    """PNG, JPEG, JPEG 2000 and the other formats of pictures for a screen."""
     library = "pillow"
+    _image: Any = None
+    _mode: str | None = None  # the form in which every frame is read. None for the one that it has: the values
 
     def __init__(self, path: Path, folder: Path | None = None):
-        from PIL import Image, ImageOps
+        from PIL import Image
         Image.MAX_IMAGE_PIXELS = None  # its size is no reason to refuse a picture; the process that reads has its own limits
-        with path.open("rb") as stream:
-            head = stream.read(26)
-            stream.seek(max(0, path.stat().st_size - 4096))
-            if head.startswith(b"\x89PNG") and b"IEND" not in stream.read():
-                raise CutOff("ends_before_its_first_plane")
-        self._known: np.ndarray | None = None  # every frame, where Pillow does not give the values
-        if head.startswith(b"\x89PNG") and head[24] == 16 and head[25] in (2, 4, 6):  # it would keep 8 of the 16 bits
-            import imagecodecs
-            self._known = np.asarray(imagecodecs.png_decode(path.read_bytes()))[None]
         Image.init()
-        self._image = Image.open(path, formats=[one for one in Image.OPEN if one != "EPS"])  # for that it would start another program
-        self._turn = ImageOps.exif_transpose
-        self.format = str(self._image.format)
-        frames = int(getattr(self._image, "n_frames", 1)) if self._known is None else 1
-        self._mode = self._shown(path, frames)
-        try:
-            first = self._read({"T": 0})
-        except OSError as problem:
-            raise CutOff("ends_before_its_first_plane") if "truncated" in str(problem) else problem from None
+        with path.open("rb") as stream:
+            head = stream.read(4096)
+        # Every frame, where Pillow does not give the values: it keeps 8 bits of a colour, and spreads 12 over 16.
+        self._known: np.ndarray | None = None
+        if head.startswith(PNG) and head[24:26] in (b"\x10\x02", b"\x10\x04", b"\x10\x06"):
+            import imagecodecs
+            self.format, content = "PNG", path.read_bytes()
+            try:
+                self._known = np.asarray(imagecodecs.png_decode(content))[None]
+            except Exception:
+                self._known = np.asarray(imagecodecs.png_decode(_png_with_end(content)))[None]
+        elif head.startswith(JPEG2000) and b"colr\x01\0\0\0\0\0\x12" not in head:  # those of luminance Pillow turns into colours
+            import imagecodecs
+            self.format, self.library, content = "JPEG2000", "imagecodecs", path.read_bytes()
+            try:
+                self._known = np.asarray(imagecodecs.jpeg2k_decode(content))[None]
+            except Exception as problem:
+                raise CutOff("ends_before_its_first_plane") if content.rstrip(b"\0")[-2:] != b"\xff\xd9" else problem from None
+        elif numbers := re.match(rb"P([2356])" + rb"(?:\s|#[^\n]*\n)+(\d+)" * 3 + rb"\s", head):
+            self.format, self._known = "PPM", _portable(path.read_bytes(), numbers)[None]
+        if self._known is None:
+            try:
+                self._look(path)
+            except MemoryError:
+                raise
+            except Exception as problem:
+                self.close()
+                content = path.read_bytes()
+                if head.startswith(PNG):
+                    content = _png_with_end(content)
+                elif head.startswith(b"\xff\xd8\xff") and content.rstrip(b"\0")[-2:] != b"\xff\xd9":
+                    content = _jpeg_with_end(content)
+                else:
+                    raise CutOff("ends_before_its_first_plane") if "truncated" in str(problem) else problem from None
+                self._look(io.BytesIO(content))
+        frames = int(getattr(self._image, "n_frames", 1)) if self._known is None else len(self._known)
+        first = self._read({"T": 0})
         sizes = {"T": frames, "Y": first.shape[0], "X": first.shape[1], **({"S": first.shape[2]} if first.ndim == 3 else {})}
-        # The last of two or four values of a pixel is how much of it shows.
-        used = range({2: 1, 4: 3}.get(sizes.get("S", 1), sizes.get("S", 1)))
-        self.pictures = _arranged(Picture(name="", sizes={}, dtype=first.dtype, channels=()), sizes, self._read, colours=len(used) == 3, samples=used)
+        # The last of two or four values of a pixel is how much of it shows. JPEG 2000 says so when it is that, and not one more stain.
+        many = sizes.get("S", 1)
+        used = range(many - 1 if many in (2, 4) and (self.format != "JPEG2000" or b"cdef" in head) else many)
+        if frames > 1:  # the last one tells whether a film breaks off
+            with _tolerant():
+                try:
+                    self._read({"T": frames - 1})
+                except CutOff:
+                    self.cut = True
+        self.pictures = _arranged(Picture(name="", sizes={}, dtype=first.dtype, channels=()), sizes, self._read, frames, colours=len(used) == 3, samples=used)
 
-    def _shown(self, path: Path, frames: int) -> str | None:
-        """The form in which every frame is read. None for the one that it has: the values."""
+    def _look(self, source: Path | io.BytesIO) -> None:
+        """Opens the picture, and reads its first frame."""
+        from PIL import Image
+        self._image = Image.open(source, formats=[one for one in Image.OPEN if one != "EPS"])  # for that it would start another program
+        self.format, self._mode = str(self._image.format), None
+        self._mode = self._shown(source, int(getattr(self._image, "n_frames", 1)))
+        self._read({"T": 0})
+
+    def _shown(self, source: Path | io.BytesIO, frames: int) -> str | None:
+        """How the frames are read, see ``_mode``."""
         mode = self._image.mode
         if mode == "P":
             table = np.zeros((256, 3), dtype=np.uint8)
             given = np.asarray(self._image.getpalette("RGB") or [], dtype=np.uint8).reshape(-1, 3)
             table[:len(given)] = given
-            if not _is_scale(given):
+            if _are_names(lambda: np.asarray(self._image), given):
                 return "RGB"
             if frames > 1:  # of a film it gives the frames behind the first one only as they look
                 import imagecodecs
-                self._known = imagecodecs.gif_decode(path.read_bytes(), asrgb=False)
+                self._known = imagecodecs.gif_decode(source.read_bytes() if isinstance(source, Path) else source.getvalue(), asrgb=False)
                 for number, values in enumerate(self._known):
                     self._image.seek(number)
                     if not np.array_equal(table[values], np.asarray(self._image.convert("RGB"))):  # it only holds what has changed
@@ -1398,15 +2310,74 @@ class _Raster(ImageFile):
         return "L" if mode in ("L", "LA", "1") else "RGB"
 
     def _read(self, at: dict[str, int]) -> np.ndarray:
+        from PIL import ImageOps
         if self._known is not None:
             return self._known[at.get("T", 0)]
-        if at.get("T", 0) != self._image.tell():
-            self._image.seek(at.get("T", 0))
-        frame = self._image.convert(self._mode) if self._mode and self._image.mode != self._mode else self._image
-        return np.asarray(self._turn(frame) or frame)
+        try:
+            if at.get("T", 0) != self._image.tell():
+                self._image.seek(at.get("T", 0))
+            frame = self._image.convert(self._mode) if self._mode and self._image.mode != self._mode else self._image
+            return np.asarray(ImageOps.exif_transpose(frame) or frame)
+        except OSError as problem:
+            raise CutOff("ends_before_this_plane") if "truncated" in str(problem) else problem from None
 
     def close(self) -> None:
-        self._image.close()
+        if self._image is not None:
+            self._image.close()
+
+
+def _portable(content: bytes, head: re.Match[bytes]) -> np.ndarray:
+    """The numbers of a PGM or PPM. Whoever shows them spreads them over all that fits into a value."""
+    kind, (width, height, most) = int(head[1]), (int(head[index]) for index in (2, 3, 4))
+    shape, value = (height, width, 3) if kind in (3, 6) else (height, width), np.dtype(np.uint8 if most < 256 else ">u2")
+    needed = math.prod(shape)
+    if kind > 3:
+        numbers = np.frombuffer(content, value, min(needed, (len(content) - head.end()) // value.itemsize), head.end())
+    else:
+        numbers = np.array(re.sub(rb"#[^\n]*", b"", content[head.end():]).split()[:needed], dtype=np.uint32).astype(value)
+    if len(numbers) < needed:
+        raise CutOff("ends_before_its_first_plane")
+    return numbers.reshape(shape).astype(value.newbyteorder("="))
+
+
+def _png_with_end(content: bytes) -> bytes:
+    """A PNG whose pixels are there, but not all that stands behind them: sums, and a mark of its end. When some of its rows are
+    missing, whoever reads it says so."""
+    parts, rows, at, ends = [content[:8]], list[bytes](), 8, False
+    while at + 8 <= len(content) and not ends:
+        length, kind = struct.unpack_from(">I4s", content, at)
+        part, at, ends = content[at + 8:at + 8 + length], at + 12 + length, kind == b"IEND"
+        if kind == b"IDAT":
+            rows.append(part)
+        elif not rows and not ends:
+            parts.append(_chunk(kind, part))
+    if ends:
+        raise ValueError("damaged")
+    try:
+        parts += [_chunk(b"IDAT", zlib.compress(zlib.decompressobj().decompress(b"".join(rows)), 1)), _chunk(b"IEND", b"")]
+        from PIL import Image
+        with Image.open(io.BytesIO(b"".join(parts)), formats=["PNG"]) as image:
+            image.load()
+    except (OSError, SyntaxError, ValueError, zlib.error):
+        raise CutOff("ends_before_its_first_plane") from None
+    return b"".join(parts)
+
+
+def _chunk(kind: bytes, part: bytes) -> bytes:
+    return struct.pack(">I", len(part)) + kind + part + struct.pack(">I", zlib.crc32(kind + part))
+
+
+def _jpeg_with_end(content: bytes) -> bytes:
+    """A JPEG whose pixels are there, but not its mark of the end."""
+    from PIL import Image
+
+    def look(follows: bytes) -> np.ndarray:
+        with Image.open(io.BytesIO(content + follows), formats=["JPEG", "MPO"]) as image:
+            return np.asarray(image)
+    if not _all_begun(content):
+        raise CutOff("ends_before_its_first_plane")
+    _proven(look, content[-1:])
+    return content + (b"\xd9" if content.endswith(b"\xff") else b"") + b"\xff\xd9" * 2048
 
 
 class ReaderUnavailable(RuntimeError):
@@ -1463,7 +2434,8 @@ class _GeneralReader:
         return self._process.poll() is None
 
     def ask(self, **request: Any) -> dict[str, Any]:
-        """Its answer. Without one the next file gets a new reader."""
+        """Its answer: ``MissingPlane`` or ``CutOff`` for a plane that it has proven not to be there. Without an answer the next
+        question gets a new reader, and ``ReaderEnded`` says so."""
         line = ""
         try:
             assert self._process.stdin is not None
@@ -1477,24 +2449,35 @@ class _GeneralReader:
         except OSError:
             pass
         if not line:
+            with suppress(subprocess.TimeoutExpired):
+                self._process.wait(5)
+            killed = self._process.poll() == -9  # by the system, which does so when the memory of the computer ends
             self.close()
-            if not self._started:  # that is no fault of the file
+            if not self._started and not killed:  # that is no fault of the file
                 raise ReaderUnavailable("general_reader_does_not_start")
-            raise ValueError("general_reader_ended")
+            raise ReaderEnded(killed)
         answer = json.loads(line)
         if "error" in answer:
             if "OutOfMemoryError" in answer["error"]:
                 self.close()  # what is left of its memory is of no use
                 raise OutOfRoom("memory")
-            if answer["error"].startswith("EOFException") and "open" not in request:
-                raise MissingPlane("missing_plane")
             raise ValueError(str(answer["error"])[:300])
+        if answer.get("missing"):
+            raise CutOff("ends_before_this_plane") if answer["ended"] else MissingPlane("missing_plane")
         return answer
 
     def close(self) -> None:
         self._process.kill()
         self._process.wait()
         self._folder.cleanup()
+
+
+class ReaderEnded(ValueError):
+    """The general reader ended in the middle of a question, by itself or because somebody stopped it (``killed``)."""
+
+    def __init__(self, killed: bool):
+        super().__init__("general_reader_ended")
+        self.killed = killed
 
 
 _TURN = threading.RLock()  # whose question the general reader answers
@@ -1506,7 +2489,9 @@ def general_reader() -> _GeneralReader:
     """The general reader of this process, started when the first file needs it."""
     global _general
     with _TURN:
-        if _general is None or not _general.running:
+        if _general is not None and not _general.running:
+            close_general_reader()  # and what it had unpacked
+        if _general is None:
             _general = _GeneralReader()
         return _general
 
@@ -1532,12 +2517,17 @@ class _General(ImageFile):
             # Of a file that ends early the reader takes the planes that are left for others than they are, unless each part
             # says by itself which plane it is of, or the head how many there were to be.
             head = stream.read(98)
-            if short and not head.startswith((b"OLYMPUSRAWFORMAT", b"ZISRAWFILE", COMPOUND)) and head[96:] not in DELTAVISION:
+            if short and not head.startswith((b"OLYMPUSRAWFORMAT", b"ZISRAWFILE", COMPOUND, *TIFFS)) and head[96:] not in DELTAVISION:
                 raise CutOff("ends_before_the_place_that_it_names")
-        self._looped = not nikon or b"ImageMetadataLV!" in nikon
+        self._how = {"looped": not nikon or b"ImageMetadataLV!" in nikon}
+        if short:
+            self._how["cut"] = True
+        if head[:4] in TIFFS:  # it fills a strip or tile that is not there with zeros, and says nothing
+            self._how["doubted"] = True
         with _TURN:
             opened = self._said = self._open()
             text = (general_reader().scratch / "record.xml").read_text(encoding="utf-8")
+        # When the list of its contents is lost, nobody knows whether these are all.
         self.format, self.pictures, self.cut = opened["format"], [], opened["cut"] or short
         self.files = tuple(name for name in opened["files"] if Path(name) != path)
         self.absent = tuple(_as_named(name, path) for name in opened["refused"])
@@ -1545,13 +2535,9 @@ class _General(ImageFile):
         with _tolerant():
             from defusedxml import ElementTree
             records = _ome_records(ElementTree.fromstring(text))
-        try:
-            for series, one in enumerate(opened["pictures"]):
-                known = records[series] if len(records) == len(opened["pictures"]) else Picture(name="", sizes={}, dtype=np.dtype("u1"), channels=())
-                self.pictures += self._pictures(series, one, known, nikon)
-        except BaseException:
-            self.close()
-            raise
+        for series, one in enumerate(opened["pictures"]):
+            known = records[series] if len(records) == len(opened["pictures"]) else Picture(name="", sizes={}, dtype=np.dtype("u1"), channels=())
+            self.pictures += self._pictures(series, one, known, nikon)
 
     @property
     def version(self) -> str:
@@ -1572,17 +2558,27 @@ class _General(ImageFile):
         read = self._reader(series, (sizes["Y"], sizes["X"]), kind, order, folded)
         if nikon and (components := _nikon_settings(self._path, "uiComp")) not in ([], [sizes["C"] * len(order)]):
             # Behind four filters it has twelve values for a pixel, and the general reader takes them for four: stripes.
-            if components != [3 * sizes["C"]] or series or sizes["Z"] * sizes["T"] > 1:
+            if components != [3 * sizes["C"]]:
                 raise ValueError("colours_do_not_fit_the_file")
-            sizes["S"], read = 3, _nikon_frame(self._path)
+            sizes["S"], read = 3, _nikon_frames(self._path, partial(self._frame, series))
         # An Olympus file holds the picture on which a line was drawn beside the scan of that line.
         beside = "thumbnail" if one["thumbnail"] and series else "reference" if series and self.format == "Olympus FV1000" else None
         if beside is None and len(self._said["pictures"]) > 1:
             beside = next((what for what in ("label", "macro", "overview") if re.search(rf"\b{what}\b", known.name, re.I)), None)
-        return _arranged(replace(
+        picture = replace(
             known, dtype=kind.newbyteorder("="), channels=channels, bits=one["bits"], series=series, beside="macro" if beside == "overview" else beside,
-            files=tuple(self._said["files"][index] for index in one.get("files", ()))),
-            sizes, read, colours=sizes["S"] == 3, lifetimes="H" if sizes.get("H", 1) > 1 else "")
+            files=tuple(self._said["files"][index] for index in one.get("files", ())))
+        if self.format == "Tagged Image File Format" and sizes["T"] > 1 == sizes["C"] * sizes["Z"] and b"\nframes=" not in _record_in(self._path):
+            # It calls the pages of any TIFF times, when nothing in the file says what they are.
+            axis = "C" if sizes["T"] < 5 and sizes["S"] == 1 else "Z"
+            picture, sizes, read = replace(picture, unnamed=axis, channels=()), {**sizes, "T": 1, axis: sizes["T"]}, partial(_as_times, read, axis)
+        planes = math.prod(length for name, length in sizes.items() if name not in "YXS")
+        return _arranged(picture, sizes, read, planes, colours=sizes["S"] == 3, lifetimes="H" if sizes.get("H", 1) > 1 else "")
+
+    def _frame(self, series: int, at: Mapping[str, int]) -> int:
+        """Where a frame of a Nikon file begins."""
+        with _TURN:
+            return int(self._ask(place=True, series=series, z=at.get("Z", 0), t=at.get("T", 0))["place"])
 
     def _reader(self, series: int, shape: tuple[int, int], kind: np.dtype, order: Sequence[int], folded: Mapping[str, tuple[str, int]]) -> Read:
         def read(at: dict[str, int]) -> np.ndarray:
@@ -1595,27 +2591,41 @@ class _General(ImageFile):
 
     def _open(self) -> dict[str, Any]:
         """What the reader says about the file. The one that nobody asked for the longest time makes room for it."""
-        reader = general_reader()
-        while len(reader.held) >= self.HELD:
-            reader.ask(file=reader.held.pop(0), close=True)
-        said = reader.ask(file=self._number, open=str(self._path), folder=str(self._folder), looped=self._looped)
-        reader.held.append(self._number)
-        return said
+        def opened() -> dict[str, Any]:
+            reader = general_reader()
+            while len(reader.held) >= self.HELD:
+                reader.ask(file=reader.held.pop(0), close=True)
+            said = reader.ask(file=self._number, open=str(self._path), folder=str(self._folder), **self._how)
+            reader.held.append(self._number)
+            return said
+        return self._twice(opened)
 
     def _ask(self, **request: Any) -> dict[str, Any]:
         """An answer about this file. It is opened again when it had to make room, or when the reader has ended in between."""
-        if self._number not in general_reader().held and self._open()["pictures"] != self._said["pictures"]:
-            raise ValueError("the_file_has_changed")
-        held = general_reader().held
-        held.append(held.pop(held.index(self._number)))
-        return general_reader().ask(file=self._number, **request)
+        def asked() -> dict[str, Any]:
+            if self._number not in general_reader().held and self._open()["pictures"] != self._said["pictures"]:
+                raise ValueError("the_file_has_changed")
+            held = general_reader().held
+            held.append(held.pop(held.index(self._number)))
+            return general_reader().ask(file=self._number, **request)
+        return self._twice(asked)
+
+    @staticmethod
+    def _twice(ask: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """The answer of a new reader, when one ends in the middle of a question. When that ends, too, it is this file."""
+        with suppress(ReaderEnded):
+            return ask()
+        try:
+            return ask()
+        except ReaderEnded as problem:
+            raise OutOfRoom("memory") if problem.killed else problem from None
 
     def _plane(self, series: int, place: Mapping[str, int], shape: tuple[int, int], kind: np.dtype) -> np.ndarray:
-        asked = {"series": series, "c": place["C"], "z": place["Z"], "t": place["T"], **({"cut": True} if self.cut else {})}
+        asked = {"series": series, "c": place["C"], "z": place["Z"], "t": place["T"]}
         with _TURN:
             if self._begins:
                 self._ask(**asked)
-                return _nothing(shape, kind.newbyteorder("="))
+                return np.zeros((0, 0), kind.newbyteorder("="))
             self._ask(plane=True, **asked)
             target = general_reader().scratch / "plane.raw"
             try:
@@ -1638,7 +2648,7 @@ DELTAVISION = (b"\xa0\xc0", b"\xc0\xa0")  # behind the first 96 bytes
 
 def _ends_short(path: Path) -> bool:
     """Whether a file ends before the place where it says that it does, as after a copy that stopped. Each of these formats
-    has the list of its contents there, or says how long it is. One that says nothing sensible is left to its reader."""
+    has the list of its contents there, or says how long it is. That is a reason to look, and no proof that anything is missing."""
     size = path.stat().st_size
     with _tolerant(), path.open("rb") as stream:
         head = stream.read(512)
@@ -1649,6 +2659,8 @@ def _ends_short(path: Path) -> bool:
             return max(number(84), number(92), number(104)) >= size
         if head.startswith(b"OLYMPUSRAWFORMAT"):
             return number(32) > size
+        if head[:4] == b"\x70\0\0\0" and head[8:9] == b"\x2a":  # the list of what is in a LIF
+            return 8 + number(4, 4) > size
         if head.startswith(HDF5):
             wide = head[13 if head[8] < 2 else 9]
             return number({0: 24, 1: 28}.get(head[8], 12) + 2 * wide, wide) > size
@@ -1658,47 +2670,49 @@ def _ends_short(path: Path) -> bool:
             order = "<" if head[96] == 0xa0 else ">"
             width, height, planes, kind = np.frombuffer(head, f"{order}i4", 4)
             return 1024 + int(np.frombuffer(head, f"{order}i4", 1, 92)[0]) + math.prod(map(int, (width, height, planes))) * {0: 1, 2: 4, 3: 4, 4: 8}.get(int(kind), 2) > size
-        if head[:4] in TIFFS:  # what its first page says stands behind the pixels in many files, sometimes without its last zero
-            return _named_end(stream, head, size) > size + 1
+        if head[:4] in TIFFS:
+            return _Pages(path).broken
     return False
 
 
-# How many bytes a value of a TIFF has, by the number of its type.
-VALUES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4, 16: 8, 17: 8, 18: 8}
+def _following(stream: Any, head: bytes) -> tuple[int, np.ndarray]:
+    """How long a sector of an OLE file is, and which one follows each of them. ``Endless`` when some of them follow each other
+    in a ring: whoever reads those would not come to an end."""
+    free, sector = 0xFFFFFFFA, 1 << head[30]
 
-
-def _named_end(stream: Any, head: bytes, size: int) -> int:
-    """Where the last of the values ends that the first page of a TIFF names."""
-    order: Any = "little" if head[:1] == b"I" else "big"
-    number = lambda content: int.from_bytes(content, order)  # noqa: E731
-    big = head[2:4] in (b"+\x00", b"\x00+")
-    counted, tag, value = (8, 20, 8) if big else (2, 12, 4)
-    stream.seek(min(number(head[8:16] if big else head[4:8]), size))
-    entries = stream.read(min(number(stream.read(counted)), 4096) * tag)
-    ends = [0]
-    for at in range(0, len(entries) - tag + 1, tag):
-        length = VALUES.get(number(entries[at + 2:at + 4]), 0) * number(entries[at + 4:at + 4 + value])
-        ends.append(number(entries[at + 4 + value:at + tag]) + length if length > value else 0)
-    return max(ends)
+    def row(number: int) -> np.ndarray:
+        """What a sector of a table says. One that is not there names no other."""
+        stream.seek((number + 1) * sector)
+        part, entries = stream.read(sector), np.full(sector // 4, 0xFFFFFFFE, "<u4")
+        entries[:len(part) // 4] = np.frombuffer(part, "<u4", len(part) // 4)
+        return entries
+    named, following, seen = [np.frombuffer(head, "<u4", 109, 76)], int.from_bytes(head[68:72], "little"), set[int]()
+    while following < free:  # a long file has more tables than its head can name
+        if following in seen:
+            raise Endless("sectors_lead_back")
+        seen.add(following)
+        entries = row(following)
+        named, following = [*named, entries[:-1]], int(entries[-1])
+    tables = np.concatenate(named)
+    tables = tables[tables < free][:os.fstat(stream.fileno()).st_size // sector + 1]  # each of them is a sector itself
+    return sector, _ending(np.concatenate([row(int(table)) for table in tables] or [np.zeros(0, "<u4")]))
 
 
 def _last_sector(stream: Any, head: bytes) -> int:
-    """Where the last sector of an OLE file begins that is in use, by the tables that say what follows each of them."""
-    free, sector = 0xFFFFFFFA, 1 << head[30]
-    row = lambda number: np.frombuffer((part := stream.read(sector) if stream.seek((number + 1) * sector) else b"")[:len(part) // 4 * 4], "<u4")  # noqa: E731
-    named, following, seen = [np.frombuffer(head, "<u4", 109, 76)], int.from_bytes(head[68:72], "little"), set[int]()
-    while following < free and following not in seen and len(entries := row(following)):  # a long file has more tables than its head can name
-        seen.add(following)
-        named, following = [*named, entries[:-1]], int(entries[-1])
-    tables = np.concatenate(named)
-    tables = tables[tables < free]
-    last = int(tables.max(initial=0))
-    for place in range(len(tables) - 1, max(-1, len(tables) - 100), -1):
-        entries = row(int(tables[place]))
-        if len(used := np.flatnonzero((entries != 0xFFFFFFFF) & (entries != 0))):  # nothing follows, or nobody has written it
-            last = max(last, place * sector // 4 + int(used[-1]))
-            break
-    return (last + 1) * sector
+    """Where the last sector of an OLE file begins that is in use."""
+    sector, following = _following(stream, head)
+    used = np.flatnonzero((following != 0xFFFFFFFF) & (following != 0))  # nothing follows, or nobody has written it
+    return (int(used[-1]) + 1) * sector if len(used) else 0
+
+
+def _ending(following: np.ndarray) -> np.ndarray:
+    """What follows each sector, when all of them come to an end."""
+    ends = np.append(np.minimum(following.astype(np.int64), len(following)), len(following))
+    for _ in range(len(following).bit_length()):  # twice as far each time
+        ends = ends[ends]
+    if (ends != len(following)).any():
+        raise Endless("sectors_lead_back")
+    return following
 
 
 def _as_named(name: str, path: Path) -> str:
@@ -1741,18 +2755,21 @@ def _nikon_settings(path: Path, name: str, part: bytes = b"ImageAttributes") -> 
     return [int.from_bytes(one, "little") for one in found]
 
 
-def _nikon_frame(path: Path) -> Read:
-    """The planes of a Nikon file with one frame: blue, green and red of each colour lie together."""
+def _nikon_frames(path: Path, place: Callable[[Mapping[str, int]], int]) -> Read:
+    """The planes of a colour camera behind several filters: blue, green and red of each colour lie together. ``place``: tells
+    where a frame begins."""
     width, height, row, values = (next(iter(_nikon_settings(path, name)), 0) for name in ("uiWidth", "uiHeight", "uiWidthBytes", "uiComp"))
-    if [_nikon_settings(path, name) for name in ("eCompression", "uiBpcInMemory", "uiSequenceCount")] != [[2], [8], [1]]:
+    if [_nikon_settings(path, name) for name in ("eCompression", "uiBpcInMemory")] != [[2], [8]]:
         raise ValueError("colours_do_not_fit_the_file")
 
     def read(at: dict[str, int]) -> np.ndarray:
         with path.open("rb") as stream:
-            stream.seek(_nikon_parts(path)[b"ImageDataSeq|0!"])
-            frame = np.frombuffer(_nikon_part(stream), np.uint8, height * row, 8).reshape(height, row)  # after the time
+            stream.seek(place(at))
+            pixels = stream.read(height * row)
+        if len(pixels) < height * row:
+            raise CutOff("ends_before_this_plane")
         first = 3 * at["C"]
-        return frame[:, :width * values].reshape(height, width, values)[..., first:first + 3][..., ::-1]
+        return np.frombuffer(pixels, np.uint8).reshape(height, row)[:, :width * values].reshape(height, width, values)[..., first:first + 3][..., ::-1]
     return read
 
 
@@ -1774,16 +2791,22 @@ def _around(path: Path) -> Path:
     return path.parent
 
 
-TIFFS = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
-
-
 def _readers(path: Path) -> list[Callable[[Path, Path], ImageFile]]:
     """The readers to try, by what the file begins with. The general one is always among them, unless it would not come back."""
     with path.open("rb") as stream:
         head = stream.read(4096)
-    general = [_General] if head[:4] not in TIFFS or _pages_end(path) else []
+    general: list[Any] = [_General]
+    if head[:4] in TIFFS:
+        try:
+            general = [] if _Pages(path).itself else general
+        except Endless:
+            raise
+        except ValueError:  # its reader says so
+            pass
     if _folder_of(path) is not None:
-        return [_Oib, *general] if path.suffix.lower() == ".oif" else [*general]
+        return [_Oib, *general] if path.suffix.lower() == ".oif" else general
+    if head[:4] in TIFFS:
+        return [_Tiff, *general]
     if head.startswith(b"ZISRAWFILE"):
         return [_Czi, *general]
     if head[:4] == b"\x70\x00\x00\x00" and head[8:9] == b"\x2a":
@@ -1792,40 +2815,72 @@ def _readers(path: Path) -> list[Callable[[Path, Path], ImageFile]]:
         return [_Oib, *general]
     if head.startswith(b"OLYMPUSRAWFORMAT"):
         return [_Oir, *general]
-    if head[:4] in TIFFS:
-        return [_Tiff, *general]
     if b"<OME" in head or b":OME" in head:
         return [_Companion, *general]
-    if head.startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"BM")) or head[:4] == b"RIFF" and head[8:12] == b"WEBP" or re.match(rb"P[1-6]\s", head):
+    if head.startswith(PNG):  # the general one does not come back from one with damaged pixels
+        return [_Raster]
+    if head.startswith((*SCREEN, *JPEG2000)) or head[:4] == b"RIFF" and head[8:12] == b"WEBP" or re.match(rb"P[1-6]\s|\x0a[\x00\x02-\x05]\x01[\x01\x02\x04\x08]", head):
         return [_Raster, *general]
     return [*general, _Raster]
 
 
-def _holds_a_plane(file: ImageFile) -> bool:
-    """A file may open and still hold nothing: one plane has to come out."""
+def _opened(reader: Callable[..., ImageFile], path: Path, folder: Path) -> ImageFile:
+    """The file, opened by a reader. When it cannot, it holds the file no longer: on Windows nobody could replace it."""
+    if not isinstance(reader, type):
+        return reader(path, folder)
+    file: Any = object.__new__(reader)
+    try:
+        file.__init__(path, folder)
+    except BaseException:
+        with suppress(Exception):
+            file.close()
+        raise
+    return file
+
+
+def _needs_a_plane(file: ImageFile) -> None:
+    """A file may open and still hold nothing: one plane has to come out. Of a set that is there in part it may be any.
+    ``CutOff`` when the file ends before every one of them."""
+    ended, tried = True, 0
+    problem: Exception = ValueError("no_pictures")
     for picture in [one for one in file.pictures if not one.beside][:8] or file.pictures[:1]:
-        for c, z in itertools.product(range(min(picture.sizes["C"], 4)), dict.fromkeys((0, picture.sizes["Z"] // 2))):
-            with _tolerant():
-                return file.opens(picture, c=c, z=z)
-    return False
+        sizes = [picture.sizes[axis] for axis in "TZC"]
+        few = [dict.fromkeys((0, size // 2, *range(1, min(size, 4)), size - 1)) for size in sizes]
+        for t, z, c in itertools.chain(itertools.product(*few), itertools.product(*map(range, sizes))):
+            tried += 1
+            try:
+                file.opens(picture, c=c, z=z, t=t)
+                return
+            except MemoryError:
+                raise
+            except Exception as one:
+                problem, ended = one, ended and isinstance(one, CutOff)
+            if tried > 20_000 or not isinstance(problem, MissingPlane):  # as one plane cannot be unpacked, the others cannot either
+                break
+    raise CutOff("ends_before_its_first_plane") if ended and tried else ValueError(f"no plane could be read: {type(problem).__name__}: {problem}")
 
 
 def _better_named(path: Path, folder: Path, file: ImageFile) -> ImageFile:
     """The file as the general reader sees it, when only that one can say what differs between its planes. When it has not
     enough room for that, the planes are there all the same, and still nobody knows what they are."""
     first = file.pictures[0]
-    if not first.unnamed or isinstance(file, _General):
+    if not first.unnamed or file.cut or isinstance(file, _General):
         return file
     with _tolerant(), suppress(OutOfRoom):
-        other = _General(path, folder)
+        other = _opened(_General, path, folder)
         named = other.pictures[0]
         # What it does not know either, it calls times. Red, green and blue are no axis that somebody recorded.
         known = [axis for axis in "CZT" if named.sizes[axis] > (named.samples if axis == "C" else 1)]
-        if len(other.pictures) == len(file.pictures) and named.planes == first.planes and len(known) > 1 and _holds_a_plane(other):
-            other.absent = tuple(sorted({*file.absent, *other.absent}))
-            file.close()
-            return other
-        other.close()
+        try:
+            if len(other.pictures) != len(file.pictures) or named.planes != first.planes or len(known) < 2:
+                raise ValueError("it_does_not_know_either")
+            _needs_a_plane(other)
+        except BaseException:
+            other.close()
+            raise
+        other.absent = tuple(sorted({*file.absent, *other.absent}))
+        file.close()
+        return other
     return file
 
 
@@ -1846,38 +2901,38 @@ def open_images(path: Path, within: Path | None = None) -> Iterator[ImageFile]:
         readers = _readers(path)
     except Endless as problem:
         raise NoPicture({"Tiff": str(problem)}, why="damaged") from None
-    why, short = "damaged" if readers[:1] != [_General] or folder is not None else "unknown", _ends_short(path)
+    why, ended, absent = "damaged" if readers[:1] != [_General] or folder is not None else "unknown", False, tuple[str, ...]()
+    file: ImageFile | None = None
     for reader in readers:
         name = getattr(reader, "__name__", "").strip("_")
         try:
-            file = reader(path, within)
-        except MemoryError:
-            raise
-        except CutOff as problem:
-            raise NoPicture({**tried, name: str(problem)}, why="cut_off") from None
-        except Alone as problem:
-            raise NoPicture({**tried, name: str(problem)}, problem.absent, "companions_missing") from None
-        except Exception as problem:
+            file = _opened(reader, path, within)
+            if not all(Path(name).resolve().is_relative_to(within.resolve()) for name in file.files):  # what no reader may have done
+                raise ValueError("names files outside of the folder")
+            _needs_a_plane(file)
+            file = _better_named(path, within, file) if _General in readers else file
+            break
+        except BaseException as problem:
+            if file is not None:
+                ended = ended or file.cut
+                file.close()
+                file, why = None, "damaged"
+            if isinstance(problem, MemoryError) or not isinstance(problem, Exception):
+                raise
             tried[name] = f"{type(problem).__name__}: {problem}"[:200]
-            if isinstance(problem, ReaderUnavailable):
+            if isinstance(problem, CutOff):
+                ended = True
+                if reader is not _General:  # which only says so of files whose list of contents is lost: no other reader has what is not there
+                    break
+            elif isinstance(problem, Alone):
+                absent = problem.absent
+            elif isinstance(problem, ReaderUnavailable):
                 why = "reader_missing"
             elif why == "unknown" and not re.search("UnknownFormat|UnidentifiedImage", tried[name]):
                 why = "damaged"
-            continue
-        if not all(Path(name).resolve().is_relative_to(within.resolve()) for name in file.files):  # what no reader may have done
-            file.close()
-            tried[name] = "names files outside of the folder"
-            continue
-        if _holds_a_plane(file):
-            file = _better_named(path, within, file) if _General in readers else file
-            break
-        file.close()
-        tried[name], why = "no plane could be read", "damaged"
-        if file.cut:
-            raise NoPicture(tried, why="cut_off")
-    else:
-        raise NoPicture(tried, why="cut_off" if short and why == "damaged" else why)
-    file.cut = file.cut or short
+    if file is None:
+        # Only now, when nobody reads it, is it told why. That it ends early explains more than what a reader stumbled over.
+        raise NoPicture(tried, absent, "companions_missing" if absent else "cut_off" if ended or why == "damaged" and _ends_short(path) else why)
     try:
         yield file
     finally:

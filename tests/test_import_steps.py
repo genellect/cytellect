@@ -274,7 +274,27 @@ def test_a_copy_of_a_file_of_a_set_does_not_take_the_others(bench, tmp_path, nam
     before = [row["id"] for row in rows(bench)]
     view = added(bench, view, [copy]) if later else again(bench, view)
     assert [row["id"] for row in rows(bench)] == before and [len(row["image_info"]["channels"]) for row in rows(bench)] == [2, 2]
-    assert [one["why"] for one in view["aside"]] == ["copy"] and not view["without_picture"]
+    assert [(one["path"], one["why"], one["of"]) for one in view["aside"]] == [(name, "copy", rows(bench)[0]["display_name"])] and not view["without_picture"]
+
+
+def test_the_other_files_of_a_set_may_have_been_chosen_without_their_folder(bench, tmp_path):
+    names = {"f_C0.ome.tif": (0, 0), "f_C1.ome.tif": (0, 1)}
+    ome_set(tmp_path, names, 1, ["DAPI", "GFP"])
+    first, second = ((tmp_path / name).read_bytes() for name in names)
+    view = chosen(bench, [("Day 1/f_C0.ome.tif", first), ("f_C1.ome.tif", second)])
+    assert [[one["channel_id"] for one in row["image_info"]["channels"]] for row in rows(bench)] == [["dapi", "gfp"]] and not view["aside"]
+
+
+def test_a_file_that_was_renamed_and_changed_is_an_image_of_its_own(bench, tmp_path):
+    """Its record still speaks of the file that it was made from, and nobody has its planes but itself."""
+    files = {f"s_p{p}_C{c}.ome.tif": (p, c) for p in range(2) for c in range(2)}
+    ome_set(tmp_path, files, 2, ["DAPI", "GFP"])
+    with tifffile.TiffFile(tmp_path / "s_p0_C0.ome.tif") as file:
+        plane, record = file.pages[0].asarray() // 2, file.ome_metadata
+    tifffile.imwrite(tmp_path / "darker.ome.tif", plane, description=record, metadata=None)
+    view = chosen(bench, [(name, (tmp_path / name).read_bytes()) for name in ("darker.ome.tif", *files)])
+    assert [len(row["image_info"]["channels"]) for row in rows(bench)] == [2, 2, 1] and not view["aside"] and not view["without_picture"]
+    assert rows(bench)[2]["display_name"] == "darker" and pixels(bench, rows(bench)[2]) == (plane.tobytes(),)
 
 
 def test_a_second_record_of_a_plate_gives_only_what_the_first_one_does_not_have(bench):
@@ -458,6 +478,108 @@ def test_a_picture_is_only_set_aside_for_one_that_holds_what_it_holds(bench):
     plan = {"fields": [{"name": "1", "files": [{"path": f"both/1_CH{number}.tif", "colour": f"CH{number}"} for number in (1, 2)]}]}
     view = chosen(bench, [("both/1_CH1.tif", single.getvalue() + b"\0"), ("both/1_CH2.tif", other.getvalue()), ("both/1_Overlay.tif", out.getvalue() + b"\0")], plan=plan)
     assert [one["name"] for one in view["fields"]] == ["1"] and [(one["path"], one["why"]) for one in view["aside"]] == [("both/1_Overlay.tif", "overlay")]
+
+
+# --- names that can be read in two ways: the pixels decide ---
+
+PUBLIC = FORMATS.parent
+ONE, SEVERAL = (f"名前だけでは決まらないため、画素を比べて、{what}と判断した" for what in ("同じ場所の別の色", "別の場所の画像"))
+
+
+def two_stains(well):
+    """DNA and GFP of one place (BBBC013)."""
+    return [(PUBLIC / f"bbbc013/{well}-{stain}.tif").read_bytes() for stain in ("dapi", "gfp")]
+
+
+def one_stain(*numbers):
+    """Several places in one stain (BBBC039), without the record of the filter that the files hold."""
+    found, contents = sorted((PUBLIC / "bbbc039/image").glob("*.tif")), []
+    for number in numbers:
+        out = io.BytesIO()
+        tifffile.imwrite(out, tifffile.imread(found[number]), metadata=None)
+        contents.append(out.getvalue())
+    return contents
+
+
+def unsure(*fields_, sure=False):
+    """Files, and the plan that takes each group for one field: (its name, the words that differ, the contents)."""
+    files = [(f"{name}_{word}.tif", content) for name, words, contents in fields_ for word, content in zip(words, contents, strict=True)]
+    return files, {"fields": [{"name": name, "sure": sure, "files": [{"path": f"{name}_{word}.tif", "colour": word, **({} if word[0] == "c" else {"stain": word})} for word in words]}
+                              for name, words, _ in fields_]}
+
+
+def test_what_the_names_leave_open_is_decided_by_the_pixels(bench):
+    counted = ("c1", "c2")
+    files, plan = unsure(("WT", counted, two_stains("A01")), ("KO", counted, two_stains("A06")))
+    chosen(bench, files, plan=plan)
+    assert [(row["display_name"], [one["channel_id"] for one in row["image_info"]["channels"]], ONE in row["reading_lines"]) for row in rows(bench)] == [
+        ("WT", ["c1", "c2"], True), ("KO", ["c1", "c2"], True)]
+    # The same names on coverslips: every file is an image, and its number is none of a colour.
+    bench.wid = bench.client.post("/v1/workspaces", headers=HEADERS, json={"title": "two"}).json()["id"]
+    files, plan = unsure(("WT", counted, one_stain(0, 1)), ("KO", counted, one_stain(2, 3)))
+    view = chosen(bench, files, plan=plan)
+    assert [(row["display_name"], [one["channel_id"] for one in row["image_info"]["channels"]], SEVERAL in row["reading_lines"]) for row in rows(bench)] == [
+        (name, ["c1"], True) for name in ("WT_c1", "WT_c2", "KO_c1", "KO_c2")] and view["progress"]["read"] == 4
+    before = [row["id"] for row in rows(bench)]
+    view = again(bench, view)
+    assert [row["id"] for row in rows(bench)] == before
+    # The researcher knows it better, and can say so.
+    view = arranged(bench, view, plan=unsure(("WT", counted, one_stain(0, 1)), ("KO", counted, one_stain(2, 3)), sure=True)[1])
+    assert [(row["display_name"], len(row["image_info"]["channels"]), row["image_info"]["reading"].get("how")) for row in rows(bench)] == [("WT", 2, None), ("KO", 2, None)]
+
+
+def test_a_stain_in_the_name_stays_with_its_file(bench):
+    """GFP_1 and RFP_1 may be two cell lines."""
+    files, plan = unsure(("1", ("GFP", "RFP"), one_stain(0, 1)))
+    chosen(bench, files, plan=plan)
+    assert [(row["display_name"], row["image_info"]["channels"][0]["channel_id"], row["image_info"]["channels"][0]["stain"]) for row in rows(bench)] == [
+        ("1_GFP", "gfp", "GFP"), ("1_RFP", "rfp", "RFP")]
+
+
+def test_heights_stay_with_the_place_that_they_belong_to(bench):
+    planes = {(place, z): one_stain(place)[0] + bytes(z) for place in (0, 1) for z in (1, 2, 3)}
+    plan = {"fields": [{"name": "WT", "sure": False, "files": [{"path": f"WT_c{place + 1}_z{z}.tif", "colour": f"c{place + 1}", "z": z} for place, z in planes]}]}
+    view = chosen(bench, [(f"WT_c{place + 1}_z{z}.tif", content) for (place, z), content in planes.items()], plan=plan)
+    assert [(row["display_name"], row["image_info"]["reading"]["heights"]["count"], len(row["image_info"]["channels"])) for row in rows(bench)] == [("WT_c1", 3, 1), ("WT_c2", 3, 1)]
+    before = [row["id"] for row in rows(bench)]
+    again(bench, view)
+    assert [row["id"] for row in rows(bench)] == before
+
+
+def test_files_that_come_later_are_decided_by_all_and_change_nothing_that_is_there(bench):
+    counted = ("c1", "c2")
+    day1, plan1 = unsure(("WT", counted, one_stain(0, 1)))
+    view = chosen(bench, day1, plan=plan1)
+    before = {row["display_name"]: row["id"] for row in rows(bench)}
+    day2, plan2 = unsure(*((well, counted, two_stains(well)) for well in ("A01", "A06", "A12")))
+    arranged(bench, view, plan={"fields": plan1["fields"] + plan2["fields"]})
+    added(bench, view, day2)
+    assert [(row["display_name"], len(row["image_info"]["channels"])) for row in rows(bench)] == [("WT_c1", 1), ("WT_c2", 1), ("A01", 2), ("A06", 2), ("A12", 2)]
+    assert before.items() <= {row["display_name"]: row["id"] for row in rows(bench)}.items()
+
+
+def test_a_file_that_ends_the_process_or_is_broken_does_not_decide_for_the_others(bench):
+    pairs = {well: two_stains(well) for well in ("A01", "A06", "A12")}
+    files, plan = unsure(*((name, ("c1", "c2"), pair) for name, pair in zip(("cursed", "broken", "whole"), pairs.values(), strict=True)))
+    files[3] = (files[3][0], files[3][1][:300])  # the second colour of the second one
+    view = chosen(bench, files, plan=plan)
+    assert {row["display_name"]: (len(row["image_info"]["channels"]), row["image_info"]["reading"]["how"]) for row in rows(bench)} == {
+        "broken": (1, "one_place"), "whole": (2, "one_place")}
+    assert sorted((one["why"], one["files"]) for one in view["without_picture"]) == [("cut_off", ["broken_c2.tif"]), ("failed", ["cursed_c1.tif", "cursed_c2.tif"])]
+
+
+@pytest.mark.parametrize("contents", [[two_stains(well) for well in ("A01", "A06", "A12")], [one_stain(0, 1), one_stain(2, 3)]])
+def test_a_file_that_was_compared_is_not_opened_again(bench, monkeypatch, contents):
+    opened, whole = [], importing.open_images
+
+    def opens(path, within=None):
+        opened.append(path.name)
+        return whole(path, within)
+
+    monkeypatch.setattr(importing, "open_images", opens)
+    files, plan = unsure(*((f"n{number}", ("c1", "c2"), pair) for number, pair in enumerate(contents)))
+    chosen(bench, files, plan=plan)
+    assert len(rows(bench)) in (3, 4) and sorted(opened) == sorted(name for name, _ in files)
 
 
 # --- rule 3: what was decided belongs to a picture ---

@@ -10660,6 +10660,11 @@
             "title": "Lines Over Time",
             "default": false
           },
+          "upright": {
+            "type": "boolean",
+            "title": "Upright",
+            "default": false
+          },
           "cut_off": {
             "type": "boolean",
             "title": "Cut Off",
@@ -10698,6 +10703,21 @@
             },
             "type": "array",
             "title": "Other Size"
+          },
+          "how": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "one_place",
+                  "several_places"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "How"
           }
         },
         "additionalProperties": false,
@@ -15375,6 +15395,10 @@
             },
             "type": "array",
             "title": "Overlays"
+          },
+          "sure": {
+            "type": "boolean",
+            "title": "Sure"
           }
         },
         "additionalProperties": false,
