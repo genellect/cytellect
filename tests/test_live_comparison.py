@@ -63,6 +63,27 @@ def test_moving_an_image_changes_the_figure_at_once(experiment):
     assert fids[3] not in alone["images"] and len(alone["units"]) == 3
 
 
+def measured_anew(experiment, fids, mode, version):
+    """The same outlines measured in another way, as the workspace does after a detection."""
+    client, app, settings, wid, rid, _ = experiment
+    response = client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json={
+        "field_ids": list(fids), "recipe": app.state.store.one(revisions, id=rid)["config"]["recipe"], "backgrounds": {}, "measurement": {"version": version, "mode": mode}})
+    assert response.status_code == 202, response.text
+    process_one(app.state.store, settings)
+    return response.json()["revision_id"]
+
+
+def test_values_that_were_measured_as_they_are_or_above_an_automatic_background(experiment):
+    fids = experiment[-1]
+    raw = measured_anew(experiment, fids, "raw_intensity", "1.1.0")
+    mean = asked(selection={**SELECTION, "metric": "mean"})
+    answer = live(experiment, mean, places=images(raw, fids))
+    assert [row["value"] for row in answer["comparisons"][0]["units"]] == [12, 14, 15, 17] and answer["without_result"] == []
+    # One image measured in another way than the others is named, not mixed with them.
+    mixed = live(experiment, mean, places=[*images(raw, fids)[:3], *images(experiment[4], fids)[3:]])
+    assert mixed["without_result"] == [fids[3]] and len(mixed["comparisons"][0]["units"]) == 3
+
+
 def test_several_measures_in_one_answer(experiment):
     size, count, no_scale = (live(experiment, asked(), asked(selection={**SELECTION, "metric": "area_px", "channel_id": None}),
                                   asked(selection={**SELECTION, "metric": "area_um2", "channel_id": None}))["comparisons"])

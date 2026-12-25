@@ -89,7 +89,7 @@ class LiveComparison(RegionModel):
 class LiveComparisonAnswer(RegionModel):
     # One for each comparison asked for; an error code where its measure has no value in these results.
     comparisons: list[LiveComparison | str]
-    # Images whose result has no measurement (the detection failed).
+    # Images whose result has no measurement (the detection failed), or one made in another way than most of the others.
     without_result: list[str]
 
 
@@ -130,8 +130,8 @@ def register_live_comparison_routes(api, store, owner, workspace):
         if wanted - set(results):
             raise HTTPException(404, "revision_not_found")
         reports: dict[str, dict] = {}
-        tables, snapshot, exclusions, missing = {}, {}, [], []
-        recipe = policy = None
+        found: dict[str, tuple[LiveImage, dict, dict]] = {}
+        missing = []
         for image in sorted(images, key=lambda item: item.field_id):
             fid, result = image.field_id, results[image.revision_id]
             if not is_region(result) or fid not in result["config"].get("field_snapshot", {}) or fid not in registered:
@@ -141,28 +141,35 @@ def register_live_comparison_routes(api, store, owner, workspace):
                 continue
             if result["id"] not in reports:
                 reports[result["id"]] = read_json(store.files.get(result["result_dir"], "measurements.json"))
-            current = registered[fid]["image_info"]
-            report = recalibrated_report(reports[result["id"]], fid, current.get("calibration"))
-            table = report["field_tables"].get(fid)
-            if table is None:
+            report = recalibrated_report(reports[result["id"]], fid, registered[fid]["image_info"].get("calibration"))
+            if fid in report["field_tables"]:
+                found[fid] = image, result, report
+            else:
                 missing.append(fid)
+        if not found:
+            raise HTTPException(409, "analysis_not_ready")
+        # Only values that were measured in one way are compared: with the background subtracted, or as they are.
+        ways = {fid: report.get("protocol_version", "1.0.0") for fid, (_, _, report) in found.items()}
+        protocol = max(sorted(set(ways.values())), key=list(ways.values()).count)
+        missing += [fid for fid, way in ways.items() if way != protocol]
+        _, first, report = found[next(fid for fid, way in ways.items() if way == protocol)]
+        recipe, policy = first["config"]["recipe"], report.get("measurement")
+        tables, snapshot, exclusions = {}, {}, []
+        for fid, (image, result, report) in found.items():
+            if ways[fid] != protocol:
                 continue
-            if recipe is None:
-                recipe, policy = result["config"]["recipe"], result["config"].get("measurement")
+            table, current, original = report["field_tables"][fid], registered[fid]["image_info"], result["config"]["field_snapshot"][fid]
             tables[fid] = {**table, "analysis_revision_id": LIVE, "rows": [{**row, "analysis_revision_id": LIVE} for row in table["rows"]]}
-            original = result["config"]["field_snapshot"][fid]
             snapshot[fid] = {**original, "image_info": current_annotations(original["image_info"], current),
                              "metadata": {**(original.get("metadata") or {}), "condition": image.condition,
                                           "experimental_unit": image.experimental_unit, "pair": image.pair}}
             exclusions += [item for item in result["config"].get("exclusions", []) if item["field_id"] == fid]
-        if not tables:
-            raise HTTPException(409, "analysis_not_ready")
-        report = {"analysis_kind": "region-2d", "revision_id": LIVE, "recipe": recipe, "field_tables": tables, "field_failures": [],
-                  "excluded_failed_fields": [], "exclusions": exclusions, **({"measurement": policy} if policy is not None else {})}
+        joint = {"analysis_kind": "region-2d", "protocol_version": protocol, "revision_id": LIVE, "recipe": recipe, "field_tables": tables, "field_failures": [],
+                 "excluded_failed_fields": [], "exclusions": exclusions, **({"measurement": policy} if policy is not None else {})}
         # The shared code reads reviewed results only; here the researcher is looking at them.
         config = {"recipe": recipe, "field_ids": sorted(tables), "field_snapshot": snapshot, "exclusions": exclusions, "backgrounds": {},
                   "review_record": {"confirmed_at": time.time()}, **({"measurement": policy} if policy is not None else {})}
-        return report, config, missing
+        return joint, config, sorted(missing)
 
     @api.post("/v1/workspaces/{wid}/live-comparison", response_model=LiveComparisonAnswer)
     def compare(wid: str, body: LiveComparisonRequest, who: Owner):
