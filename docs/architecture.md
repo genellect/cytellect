@@ -36,6 +36,7 @@ The API and the worker read, save and delete files through `store.files` ([`file
 | `field()`, `field_has()`, `table()` | A file of a registered field or of an imported table. |
 | `folder()` | A result folder, for the analysis functions that take one, with the names of the files they read there. `statistics_files()` ([`saved_files.py`](../packages/analysis/src/cytellect_analysis/saved_files.py)) names those an export copies. |
 | `work()` | A place for files that are not a result, such as attempts, scratch, the engine cache and the saved previews. |
+| `free()` | How many bytes can still be written, or None where nobody can say, as in the Web service. |
 | `draft()` | The folder of an image or a table that is being registered, for one `with` block. What is not kept by its end is deleted. |
 | `publish_run()` | Puts the finished output of an attempt where results are kept, and returns the place to record (`result_dir`). |
 | `delete_workspace()` | Deletes the folders of a workspace. What is gone is skipped, so that it can be repeated. |

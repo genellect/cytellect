@@ -26,7 +26,7 @@ store = create_app(Settings(Path(sys.argv[1]))).state.store
 store.claim()
 store.rows(jobs)
 assert store.engine.dialect.name == "sqlite"
-print(*(name for name in sys.modules if name == "cytellect_api.cloud" or name.startswith(("cytellect_api.cloud.", "psycopg"))))
+print(*(name for name in sys.modules if name == "cytellect_api.cloud" or name.startswith(("cytellect_api.cloud.", "psycopg", "boto"))))
 """
 
 

@@ -171,6 +171,7 @@ class Files(Protocol):
     def field_has(self, wid: str, fid: str, name: str) -> bool: ...
     def table(self, wid: str, tid: str, name: str) -> Path: ...  # 数値の表のファイル
     def work(self, *parts: str) -> Path: ...                     # 公開しない作業場所
+    def free(self) -> int | None: ...                            # あと何バイト書けるか。答えられない時は None（cloud）
     def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
               received: Mapping[str, str] | None = None) -> ContextManager[Draft]: ...   # received は cloud だけ（送られた元画像の名前）
@@ -180,12 +181,15 @@ class Files(Protocol):
 class Draft:
     folder: Path                          # 書いてよいフォルダー
     def publish(self) -> dict | None: ... # DB の取引の前に 1 回。storage に入れる値。local は None
-    def keep(self) -> None: ...           # DB への記録が終わった後に呼ぶ。呼ばずに抜けると消える
+    def keep(self) -> None: ...           # DB への記録が終わった後に呼ぶ。呼ばずに抜けると消える（CommitUnanswered の時は残る）
 ```
 
 - 返すパスは読み取り専用として扱う。書き換えない。ないときは `FileNotFoundError`。置き場所につながらないだけのときは、ほかの `OSError` にする（「ない」と答えない）。読み直す側（`api/outcomes.py`）が、この 2 つを分けて扱うため。`has` も、`cloud` ではつながらない時に `False` を返さない。`local` の `has` は、いまの `Path.is_file` のまま（Python 3.14 では、つながらない時も `False`）。
 - 公開したファイルは上書きしない。直すときは、新しい試行の番号で別の場所に書く。
-- 登録の順番は、`draft` に書く、中身を確かめる、`publish()`、取引で行を足す、`keep()`。
+- 登録の順番は、`draft` に書く、中身を確かめる、`publish()`、取引で行を足す、`keep()`。`draft` を後の取引まで開いたまま持つ時は、その取引を `with held:` の中で行う（取引の失敗が `draft` に伝わるように）。
+- `draft` は、行が残ったか分からない時（`CommitUnanswered`。後の失敗が代わっていても）は、ファイルを消さない。登録の間に解析が消されていれば、何が失敗していても、答えは 404 `workspace_not_found`。
+- `work` は、その計算機だけのファイルの場所。`cloud` では、いつ消えてもよいものだけを置く。
+- 取り込み（R2）で選ばれたファイルは、`local` では `work("workspaces", <解析>, "imports", …)` に置き、解析と一緒に消す。`cloud` では、オブジェクトに置き（`imports.storage`）、`work` はこの場所を断る。
 - `local` の置き場所、名前、中身は、いまと同じにする（配布済みの PC 版のデータがそのまま読める）。
 - `cloud` は、必要な時に保管先から取り、ハッシュ値を確かめて手元に置く。登録した TIFF の配列（`channel-<id>.npy`、`labels.npy`）は保管せず、元の画像から作り直し、`image_info` のハッシュ値と一致することを確かめる。取り込みの面は、いつも保管する（[§5.1](#51-名前)）。
 - 保管したファイルが記録と違う時は `StoredFileDamaged`（`ValueError("stored_file_damaged")` の子）。`cloud` だけで起きる。

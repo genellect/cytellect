@@ -556,13 +556,16 @@ def test_the_settings_say_where_the_files_are(tmp_path, storage):
 
 
 def test_nothing_is_written_where_it_would_be_lost(web, tmp_path):
-    """The rest of the window follows with K5-2: a folder of the container ends with it."""
+    """The rest of the window follows with K5-2: a folder of the container ends with it. The files that a researcher chose for an
+    import are not given a place in the cache, which deletes those that were not used for the longest time."""
     before = sorted(tmp_path.rglob("*"))
     for ask in (lambda: web.files.draft("w", "fields", "f"), lambda: web.files.publish_run({}, tmp_path), lambda: web.files.delete_workspace("w", ()),
-                lambda: web.files.send("x", media_type="text/csv", filename="x")):
+                lambda: web.files.send("x", media_type="text/csv", filename="x"), lambda: web.files.work("workspaces", "w", "imports", "i", "files"),
+                lambda: web.files.work("workspaces", "w", "fields", "f"), lambda: web.files.work("workspaces")):
         with pytest.raises(NotImplementedError):
             ask()
     assert sorted(tmp_path.rglob("*")) == before
+    assert web.files.free() is None  # Nobody can say how much an object storage still takes.
 
 
 def test_the_api_shows_the_images_that_are_in_the_storage(pc, storage, tmp_path):

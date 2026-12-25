@@ -109,9 +109,18 @@ class CloudFiles:
         return self._file(self._place("workspaces", wid, "tables", tid, name), read(), read, name)
 
     def work(self, *parts: str) -> Path:
-        """A place for files that are not a result. The previews of images are files of the cache, and make room as the others."""
+        """A place for files that are not a result. The previews of images are files of the cache, and make room as the others.
+        Nothing else of a workspace may lie there, such as the files that were chosen for an import: it would be lost."""
         self._outside_a_transaction()
-        return self._local.work("cache", *parts) if parts[:1] == ("workspaces",) else self._local.work(*parts)
+        if parts[:1] != ("workspaces",):
+            return self._local.work(*parts)
+        if parts[4:5] != ("previews",):
+            raise NotImplementedError("cloud_files_work")
+        return self._local.work("cache", *parts)
+
+    def free(self) -> int | None:
+        """The storage has no end that it would tell. What a laboratory may keep is counted in the database."""
+        return None
 
     # What is written follows with K5-2. Until then nothing is left in a folder that ends with its container.
 
