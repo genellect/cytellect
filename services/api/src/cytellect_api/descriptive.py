@@ -10,10 +10,11 @@ from fastapi import Depends, HTTPException
 from .analysis_spec import require_preview_strata, require_source_strata
 from .channel_gates import require_gate_source
 from .regions import is_region, require_compartment_revision
+from .results import result_file
 from .storage import read_json
 
 
-def register_descriptive_routes(api, store, owner, revision, result_root, queue):
+def register_descriptive_routes(api, store, owner, revision, queue):
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/revisions/{rid}/descriptive-preview", status_code=202)
@@ -28,7 +29,7 @@ def register_descriptive_routes(api, store, owner, revision, result_root, queue)
             # Control designation and gating are reviewed research decisions, not automatic previews.
             prefix = "channel_gate" if getattr(body.selection, "channel_gate", None) is not None else "gfp_gate"
             raise HTTPException(422, f"{prefix}_preview_unsupported")
-        report = read_json(result_root(rev) / "measurements.json")
+        report = read_json(result_file(store, rev, "measurements.json"))
         if report["field_failures"]:
             raise HTTPException(409, "resolve_failed_fields")
         payload = body.model_dump(mode="json")
@@ -43,7 +44,7 @@ def register_descriptive_routes(api, store, owner, revision, result_root, queue)
         rev = revision(rid, who)
         if rev["state"] != "succeeded" or not rev["reviewed"]:
             raise HTTPException(409, "review_required")
-        report = read_json(result_root(rev) / "measurements.json")
+        report = read_json(result_file(store, rev, "measurements.json"))
         accepted = set((rev["review_record"] or {}).get("accepted_invalidated_fields", []))
         if report["field_failures"] or set(report.get("invalidated_nucleoli", [])) - accepted:
             raise HTTPException(409, "review_required")
@@ -63,7 +64,7 @@ def register_descriptive_routes(api, store, owner, revision, result_root, queue)
             require_compartment_revision(rev)
         if (body.selection.source == "compartment-summary" and body.selection.version == "1.1.0") or policy is not None:
             try:
-                assert_reviewed_compartments(config, report, read_json(result_root(rev) / "provenance.json"))
+                assert_reviewed_compartments(config, report, read_json(result_file(store, rev, "provenance.json")))
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from None
         if is_region(rev):

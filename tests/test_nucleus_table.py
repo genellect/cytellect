@@ -296,6 +296,17 @@ def test_api_reads_only_detected_nuclei_and_nucleoli_derived_from_them(tmp_path,
     assert invalid.status_code == 422 and invalid.json()["detail"] == "nucleus_table_nucleolar_source_invalid"
 
 
+def test_api_shows_nuclei_whose_nucleoli_file_is_missing_but_no_table_without_the_nuclei(tmp_path, monkeypatch):
+    client, store, _ = _api(tmp_path, monkeypatch, {"7": "candidate", "19": "candidate"})
+    store.safe_path("results", "nucleoli", "f1", "labels.npy").unlink()
+    alone = _get(client, nucleolar_revision_id="nucleoli")
+    assert alone.status_code == 200, alone.text
+    assert {row["nucleoli"]["reason"] for row in alone.json()["rows"]} == {"nucleolar_revision_unavailable"}
+    store.safe_path("results", "nuclear", "f1", "labels.npy").unlink()
+    without = _get(client)
+    assert without.status_code == 409 and without.json()["detail"] == "field_not_measured"
+
+
 def test_corrected_values_state_where_their_background_came_from():
     """A confirmed ROI, an unconfirmed automatic candidate and no background are told apart in the table and CSV."""
     from cytellect_analysis.nucleus_table import _channel_background

@@ -7,6 +7,7 @@ from fastapi import Depends, HTTPException
 
 from .analysis_spec import require_source_strata
 from .regions import is_region
+from .results import result_file
 from .storage import read_json
 
 
@@ -14,7 +15,7 @@ class RegionComparisonView(RegionComparisonResult):
     figure: dict[str, Any]
 
 
-def register_region_comparison_routes(api, store, owner, revision, result_root, queue, job_record):
+def register_region_comparison_routes(api, store, owner, revision, queue, job_record):
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/revisions/{rid}/region-comparisons", status_code=202)
@@ -26,7 +27,7 @@ def register_region_comparison_routes(api, store, owner, revision, result_root, 
             raise HTTPException(422, "region_analysis_required")
         if rev["state"] != "succeeded" or not rev["reviewed"]:
             raise HTTPException(409, "review_required")
-        report = read_json(result_root(rev) / "measurements.json")
+        report = read_json(result_file(store, rev, "measurements.json"))
         if report["field_failures"]:
             raise HTTPException(409, "review_required")
         config = {**rev["config"], "review_record": rev["review_record"] or {}}
@@ -54,7 +55,7 @@ def register_region_comparison_routes(api, store, owner, revision, result_root, 
                 or job["state"] != "succeeded" or not job["result_dir"]):
             raise HTTPException(404, "artifact_not_found")
         value = RegionComparisonView.model_validate_json(
-            store.safe_path(job["result_dir"], "result.json").read_text(encoding="utf-8"))
+            store.files.get(job["result_dir"], "result.json").read_text(encoding="utf-8"))
         if value.revision_id != job["revision_id"]:
             raise HTTPException(409, "region_comparison_source_review_mismatch")
         return value

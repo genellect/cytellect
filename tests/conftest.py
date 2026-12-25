@@ -24,9 +24,10 @@ def _without_developer_services(monkeypatch):
 
 
 # Every other writer waits for an open write transaction, so it touches the database only (docs/architecture.md, Database
-# access). A test fails when the code it runs opens, makes, moves or deletes a stored file meanwhile, or borrows a second
-# connection while one is open. Finds are kept and reported after the test: raised on the spot, they would be lost in an
-# endpoint's `except Exception`. Python's audit events of files, and how many of their arguments are paths:
+# access). A test fails when the code it runs asks for a stored file (Store.files, Store.safe_path) or opens, makes, moves
+# or deletes one meanwhile, or borrows a second connection while one is open. Finds are kept and reported after the test:
+# raised on the spot, they would be lost in an endpoint's `except Exception`. Python's audit events of files, and how many
+# of their arguments are paths:
 FILE_EVENTS = {"open": 1, "os.mkdir": 1, "os.remove": 1, "os.rename": 2, "os.rmdir": 1, "os.scandir": 1,
                "os.listdir": 1, "shutil.rmtree": 1, "shutil.copyfile": 2}
 _finds: list[str] = []
@@ -35,6 +36,7 @@ _finds: list[str] = []
 def _watch_transactions():
     """Installed once per pytest process; an audit hook cannot be taken back."""
     from cytellect_api import db
+    from cytellect_api.files import LocalFiles
     from sqlalchemy import event
     from sqlalchemy.pool import Pool
 
@@ -67,20 +69,27 @@ def _watch_transactions():
         if any(not open_.closed and open_.engine.pool is borrowed._pool for open_ in db._OPEN.get().values()):
             found("a second connection")
 
-    opened, safe_path = db.Store.__init__, db.Store.safe_path
+    opened = db.Store.__init__
 
     @functools.wraps(opened)
     def init(self, root, *args, **kwargs):
         folders[id(self)] = {os.path.join(spelled(value), "") for value in (root, os.path.realpath(root))}
         opened(self, root, *args, **kwargs)
 
-    @functools.wraps(safe_path)
-    def stored(self, *parts):
-        if self.writing():
-            found("Store.safe_path")
-        return safe_path(self, *parts)
+    def watched(what, method, store_of):
+        @functools.wraps(method)
+        def call(self, *args, **kwargs):
+            # What the window calls to answer has been found as the method that was asked.
+            if store_of(self).writing() and sys._getframe(1).f_globals["__name__"] != LocalFiles.__module__:
+                found(what)
+            return method(self, *args, **kwargs)
+        return call
 
-    db.Store.__init__, db.Store.safe_path = init, stored
+    db.Store.__init__ = init
+    db.Store.safe_path = watched("Store.safe_path", db.Store.safe_path, lambda store: store)
+    for name, method in list(vars(LocalFiles).items()):
+        if not name.startswith("_"):
+            setattr(LocalFiles, name, watched(f"Store.files.{name}", method, lambda files: files._store))
     event.listen(Pool, "checkout", connections)
     sys.addaudithook(files)
 

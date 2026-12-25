@@ -678,10 +678,11 @@ def representative_previews(store, wid: str, links: list[ProposalChannelLink], f
         return []
     previews = []
     for link in links[:6]:
-        path = store.safe_path("workspaces", wid, "fields", row["id"], f"channel-{link.channel_id}.npy")
-        if not path.is_file():
+        name = f"channel-{link.channel_id}.npy"
+        if not store.files.field_has(wid, row["id"], name):
             continue
-        pixels = _block_mean(np.load(path, allow_pickle=False, mmap_mode="r"), PREVIEW_SIDE)
+        pixels = _block_mean(np.load(store.files.field(wid, row["id"], name), allow_pickle=False, mmap_mode="r"),
+                             PREVIEW_SIDE)
         png, _display = render_preview_with_display({link.channel_id: pixels}, link.channel_id, *PREVIEW_PERCENTILES, 1,
                                                     field_id=row["id"], composite=False)
         image: Image.Image = Image.open(io.BytesIO(png))

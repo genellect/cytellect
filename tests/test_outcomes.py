@@ -20,6 +20,7 @@ from cytellect_analysis.region_contracts import RegionAnalysisRequest, RegionCom
 from cytellect_api import outcomes, workspace_runs
 from cytellect_api.app import create_app
 from cytellect_api.db import Store, jobs, migrations, revisions, schema_head, uid, workspaces
+from cytellect_api.files import LocalFiles
 from cytellect_api.mask_dependencies import can_rebind_compartment
 from cytellect_api.outcomes import analysis_outcome, ensure_outcomes, outcome_of
 from cytellect_api.region_enqueue import enqueue_region
@@ -51,8 +52,8 @@ def forget(store):
 
 
 def count_reads(monkeypatch, *failures):
-    """The reports the outcomes are read from; the first reads raise the given errors."""
-    reads, errors = [], list(failures)
+    """The reports the outcomes are read from, or asked for and not there; the first reads raise the given errors."""
+    reads, errors, get = [], list(failures), LocalFiles.get
 
     def read(path):
         reads.append(path)
@@ -60,7 +61,15 @@ def count_reads(monkeypatch, *failures):
             raise errors.pop(0)
         return read_json(path)
 
+    def ask(files, *parts):
+        try:
+            return get(files, *parts)
+        except FileNotFoundError:
+            reads.append(parts)
+            raise
+
     monkeypatch.setattr(outcomes, "read_json", read)
+    monkeypatch.setattr(LocalFiles, "get", ask)
     return reads
 
 

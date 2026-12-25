@@ -39,7 +39,7 @@ from cytellect_analysis.synthetic import synthetic_field
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import func, select, update
 
@@ -77,6 +77,7 @@ from .region_cohorts import register_region_cohort_routes
 from .region_comparisons import register_region_comparison_routes
 from .region_partitions import register_region_partition_routes
 from .regions import is_region, register_region_routes
+from .results import require_result, result_file
 from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
 from .views import FieldView, JobView, MasksView, RevisionView, SessionView, WorkspaceView
@@ -232,11 +233,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             raise HTTPException(404, "field_not_found")
         workspace(f["workspace_id"], who)
         return f
-
-    def result_root(rev):
-        if rev["state"] != "succeeded" or not rev["result_dir"]:
-            raise HTTPException(409, "analysis_not_ready")
-        return store.safe_path(rev["result_dir"])
 
     def public_revision(rev):
         return {
@@ -570,11 +566,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             or not 0.1 <= gain <= 10
         ):
             raise HTTPException(422, "invalid_display_settings")
-        folder = store.safe_path("workspaces", f["workspace_id"], "fields", fid)
         roles = f["image_info"].get("channel_roles", ["dapi", "ncl", "gfp"])
         if channel != "merge" and channel not in roles:
             raise HTTPException(422, "channel_not_acquired")
-        channels = {c: np.load(folder / f"{c}.npy", allow_pickle=False) for c in roles}
+        channels = {c: np.load(store.files.field(f["workspace_id"], fid, f"{c}.npy"), allow_pickle=False) for c in roles}
         png, display = render_preview_with_display(
             channels, channel, low, high, gain, field_id=fid, legacy=bool(f["image_info"].get("legacy", False)),
         )
@@ -599,7 +594,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             parent = legacy_revision(body.reuse_revision, who)
             if parent["workspace_id"] != wid:
                 raise HTTPException(404, "revision_not_found")
-            result_root(parent)
+            require_result(store, parent)
             if not set(parent["config"]["field_ids"]).issubset(selected_ids):
                 raise HTTPException(409, "batch_must_include_reused_fields")
             if Recipe.model_validate(parent["config"]["recipe"]) != body.recipe:
@@ -655,17 +650,17 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.get("/v1/revisions/{rid}/measurements")
     def measurements(rid: str, who: Owner):
         rev = revision(rid, who)
-        return read_json(result_root(rev) / "measurements.json")
+        return read_json(result_file(store, rev, "measurements.json"))
 
     @api.get("/v1/revisions/{rid}/fields/{fid}/masks", response_model=MasksView)
     def get_masks(rid: str, fid: str, who: Owner):
         rev = legacy_revision(rid, who)
         if fid not in rev["config"]["field_ids"]:
             raise HTTPException(404, "field_not_found")
-        path = result_root(rev) / fid / "masks.npz"
-        if not path.exists():
+        require_result(store, rev)
+        if not store.files.has(rev["result_dir"], fid, "masks.npz"):
             raise HTTPException(409, "field_failed")
-        with np.load(path, allow_pickle=False) as masks:
+        with np.load(result_file(store, rev, fid, "masks.npz"), allow_pickle=False) as masks:
             return {
                 "nuclei": contours(masks["nuclei"]),
                 "nucleoli": contours(masks["nucleoli"]),
@@ -675,7 +670,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.post("/v1/revisions/{rid}/edits", status_code=202)
     def edit(rid: str, body: MaskEdit, who: Owner):
         parent = legacy_revision(rid, who)
-        result_root(parent)
+        require_result(store, parent)
         if body.field_id not in parent["config"]["field_ids"]:
             raise HTTPException(404, "field_not_found")
         child = uid()
@@ -727,9 +722,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             raise HTTPException(409, "compartment_missing_policy_not_applicable")
         if field_id is not None and field_id not in rev["config"].get("field_ids", []):
             raise HTTPException(404, "field_not_found")
-        root = result_root(rev)
+        require_result(store, rev)
         try:
-            ledger = compartment_ledger(rev["config"], read_json(root / "measurements.json"), read_json(root / "provenance.json"),
+            ledger = compartment_ledger(rev["config"], read_json(result_file(store, rev, "measurements.json")),
+                                        read_json(result_file(store, rev, "provenance.json")),
                                         None if field_id is None else [field_id])
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
@@ -738,8 +734,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.post("/v1/revisions/{rid}/review")
     def review(rid: str, who: Owner, body: ReviewInput = ReviewInput()):
         rev = revision(rid, who)
-        root = result_root(rev)
-        report = read_json(root / "measurements.json")
+        report = read_json(result_file(store, rev, "measurements.json"))
         if report["field_failures"]:
             raise HTTPException(409, "resolve_or_explicitly_exclude_failed_fields")
         if not is_region(rev) and unresolved_nucleolar_failures(report, rev["config"]):
@@ -747,7 +742,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         missing_record = {}
         if rev["config"].get("recipe", {}).get("source") == "fiji_nuclear_compartment":
             from cytellect_analysis.compartment_review import assert_complete_compartments, compartment_ledger
-            provenance = read_json(result_root(rev) / "provenance.json")
+            provenance = read_json(result_file(store, rev, "provenance.json"))
             chosen = rev["config"].get("compartment_missing")
             try:
                 if body.compartment_missing is None:
@@ -794,7 +789,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         rev = legacy_revision(rid, who)
         if rev["state"] != "succeeded" or not rev["reviewed"]:
             raise HTTPException(409, "review_required")
-        if unresolved_nucleolar_failures(read_json(result_root(rev) / "measurements.json"), rev["config"]):
+        if unresolved_nucleolar_failures(read_json(result_file(store, rev, "measurements.json")), rev["config"]):
             raise HTTPException(409, "resolve_or_explicitly_exclude_failed_nucleoli")
         from .region_sensitivity import validate_region_revision
 
@@ -811,7 +806,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.post("/v1/revisions/{rid}/export", status_code=202)
     def export(rid: str, who: Owner, include_raw: bool = False):
         rev = revision(rid, who)
-        result_root(rev)
+        require_result(store, rev)
         with store.transaction() as c:
             jid = queue(c, rev["workspace_id"], rid, "export", {"include_raw": include_raw})
         return {"job_id": jid}
@@ -845,7 +840,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.post("/v1/revisions/{rid}/reconfigure", status_code=202)
     def reconfigure(rid: str, body: AnalysisRequest, who: Owner):
         parent = legacy_revision(rid, who)
-        result_root(parent)
+        require_result(store, parent)
         previous = Recipe.model_validate(parent["config"]["recipe"])
         detection_keys = {
             "probability",
@@ -892,7 +887,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.post("/v1/revisions/{rid}/resegment", status_code=202)
     def resegment(rid: str, body: ResegmentInput, who: Owner):
         parent = legacy_revision(rid, who)
-        result_root(parent)
+        require_result(store, parent)
         if not set(body.field_ids).issubset(parent["config"]["field_ids"]):
             raise HTTPException(422, "unknown_resegmentation_field")
         config = {k: v for k, v in parent["config"].items() if k not in {"edit", "resegment_fields"}}
@@ -1018,7 +1013,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             raise HTTPException(422, "numeric_tables_require_unit_value_analysis")
         from cytellect_analysis.numerical_csv import comparison_columns
 
-        data = read_json(store.safe_path("workspaces", table["workspace_id"], "tables", tid, "table.json"))
+        data = read_json(store.files.table(table["workspace_id"], tid, "table.json"))
         if any(not isinstance(row.get(key), str) or not row[key].strip()
                for row in data["rows"] for key in comparison_columns(body)):
             raise HTTPException(422, "numeric_csv_metadata_invalid")
@@ -1093,8 +1088,9 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         j = job_record(jid, who)
         if j["state"] != "succeeded" or not j["result_dir"]:
             raise HTTPException(409, "job_not_ready")
-        path = store.safe_path(j["result_dir"]) / "result.json"
-        return read_json(path) if path.exists() else {"files": ["analysis.zip"]}
+        if not store.files.has(j["result_dir"], "result.json"):
+            return {"files": ["analysis.zip"]}
+        return read_json(store.files.get(j["result_dir"], "result.json"))
 
     @api.get("/v1/jobs/{jid}/files/{name}")
     def job_file(jid: str, name: str, who: Owner):
@@ -1149,48 +1145,44 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         }
         if j["state"] != "succeeded" or not j["result_dir"]:
             raise HTTPException(404, "artifact_not_found")
-        root = store.safe_path(j["result_dir"])
+        files, saved = store.files, j["result_dir"]
         if name in ("figure.zip", "publication.zip"):
-            path = root / name
-            record_path = root / ("publication-archive.json" if name == "publication.zip" else "figure-archive.json")
-            if path.is_symlink() or not path.is_file() or not record_path.is_file():
+            record = "publication-archive.json" if name == "publication.zip" else "figure-archive.json"
+            if not files.has(saved, name) or not files.has(saved, record):
                 raise HTTPException(404, "artifact_not_found")
-            record = read_json(record_path)
-            if path.stat().st_size != record.get("bytes") or sha256(path) != record.get("sha256"):
+            recorded = read_json(files.get(saved, record))
+            if files.record(saved, name) != {"bytes": recorded.get("bytes"), "sha256": recorded.get("sha256")}:
                 raise HTTPException(404, "artifact_not_found")
-            return FileResponse(path, media_type="application/zip", filename=name)
-        index = root / "descriptive-output.json"
-        if name != "analysis.zip" and (index.exists() or "figure_policy" in (j.get("payload") or {})):
+            return files.send(saved, name, media_type="application/zip", filename=name)
+        if name != "analysis.zip" and (files.has(saved, "descriptive-output.json")
+                                       or "figure_policy" in (j.get("payload") or {})):
             from cytellect_analysis.descriptive_output import (
                 descriptive_output_file,
                 read_descriptive_output_index,
             )
 
             try:
-                artifact = descriptive_output_file(read_descriptive_output_index(index), name)
+                index = read_descriptive_output_index(files.get(saved, "descriptive-output.json"))
+                artifact = descriptive_output_file(index, name)
             except (ValueError, KeyError, TypeError, OSError, RecursionError):
                 raise HTTPException(404, "artifact_not_found") from None
-            path = root / name
-            if (path.is_symlink() or not path.is_file() or path.stat().st_size != artifact.bytes
-                    or sha256(path) != artifact.sha256):
+            if (not files.has(saved, name)
+                    or files.record(saved, name) != {"bytes": artifact.bytes, "sha256": artifact.sha256}):
                 raise HTTPException(404, "artifact_not_found")
             media = allowed.get(name) or {"svg": "image/svg+xml", "pdf": "application/pdf", "png": "image/png"}[name.rsplit(".", 1)[-1]]
-            return FileResponse(path, media_type=media, filename=name)
-        if name not in allowed:
+            return files.send(saved, name, media_type=media, filename=name)
+        if name not in allowed or not files.has(saved, name):
             raise HTTPException(404, "artifact_not_found")
-        path = root / name
-        if not path.is_file():
-            raise HTTPException(404, "artifact_not_found")
-        return FileResponse(path, media_type=allowed[name], filename=name)
+        return files.send(saved, name, media_type=allowed[name], filename=name)
 
     register_region_routes(api, store, settings, owner, workspace, revision,
-                           field_record, result_root, queue, touch, child_revision)
-    register_descriptive_routes(api, store, owner, revision, result_root, queue)
-    register_region_comparison_routes(api, store, owner, revision, result_root, queue, job_record)
-    register_nucleus_table_routes(api, store, owner, revision, result_root)
-    register_region_partition_routes(api, store, owner, revision, result_root, field_record)
-    register_channel_gate_routes(api, store, owner, workspace, revision, result_root)
-    register_common_statistics_routes(api, store, owner, revision, result_root, queue, job_record)
+                           field_record, queue, touch, child_revision)
+    register_descriptive_routes(api, store, owner, revision, queue)
+    register_region_comparison_routes(api, store, owner, revision, queue, job_record)
+    register_nucleus_table_routes(api, store, owner, revision)
+    register_region_partition_routes(api, store, owner, revision, field_record)
+    register_channel_gate_routes(api, store, owner, workspace, revision)
+    register_common_statistics_routes(api, store, owner, revision, queue, job_record)
     register_planning_routes(api, owner)
     register_proposal_routes(api, store, settings, owner, workspace, credentials=proposal_credentials)
     register_discussion_routes(api, store, settings, owner, job_record, credentials=proposal_credentials)
@@ -1201,7 +1193,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_field_link_routes(api, store, owner, workspace, touch)
     register_figure_render_routes(api, store, owner, job_record, queue)
     register_app_update_routes(api, settings, owner)
-    register_region_cohort_routes(api, store, owner, workspace, revision, result_root, queue)
+    register_region_cohort_routes(api, store, owner, workspace, revision, queue)
     register_intake_routes(api, store, settings, owner)
     register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult)
     return api

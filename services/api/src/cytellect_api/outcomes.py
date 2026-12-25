@@ -80,7 +80,7 @@ def _missing(store, workspace_ids, starting):
 def _read(store, result_dir, waits=READ_AGAIN_SECONDS) -> dict:
     for wait in (*waits, None):
         try:
-            return analysis_outcome(read_json(store.safe_path(result_dir, "measurements.json")))
+            return analysis_outcome(read_json(store.files.get(result_dir, "measurements.json")))
         except FileNotFoundError:
             break
         except OSError:
