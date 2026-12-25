@@ -14,9 +14,22 @@ const SAMPLES = [
 interface Props {
   disabled: boolean; onFiles: () => void; onFolder: () => void; onExperiment: () => void; onMeasured: () => void;
   /** How far the chosen files are, until the first image is there; empty when none are on their way. */
-  progress: string; onStop: () => void;
+  progress: string;
+  /** None while another window sends them. */
+  onStop?: () => void;
   /** Why the files that were chosen gave no image. */
   report: ReactNode;
+}
+
+/** A workspace that could not be read is not an empty one: the reason, and the one thing that can be done. */
+export function NotOpened({reason, disabled, onAgain}: {reason: string; disabled: boolean; onAgain: () => void}) {
+  return <section className={styles.start} aria-labelledby="not-opened-heading">
+    <div className={styles.startPanel} role="alert">
+      <h1 id="not-opened-heading">画像を読み込めませんでした</h1>
+      <p className={styles.reason}>{reason}</p>
+      <div className={styles.startActions}><button type="button" className={styles.primary} disabled={disabled} onClick={onAgain}>もう一度読み込む</button></div>
+    </div>
+  </section>;
 }
 
 /**
@@ -27,7 +40,7 @@ export function EmptyStart({disabled, onFiles, onFolder, onExperiment, onMeasure
   return <section className={styles.start} aria-labelledby="empty-start-heading">
     <div className={styles.startPanel}>
       <h1 id="empty-start-heading">画像を追加</h1>
-      {progress ? <div className={styles.startActions}><p className={styles.progress} role="status">{progress}</p><button type="button" aria-label="取り込みを中止" onClick={onStop}>中止</button></div>
+      {progress ? <div className={styles.startActions}><p className={styles.progress} role="status">{progress}</p>{onStop && <button type="button" aria-label="取り込みを中止" onClick={onStop}>中止</button>}</div>
         : <div className={styles.startActions}>
           <button type="button" className={styles.primary} disabled={disabled} onClick={onFiles}>画像を選択</button>
           <button type="button" disabled={disabled} onClick={onFolder}>フォルダーを選択</button>

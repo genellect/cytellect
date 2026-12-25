@@ -15,7 +15,7 @@ import type {ChannelAssignment,CompartmentSummaryFile,CompartmentSummaryRow,Meas
 import {AI_LIMIT_CODES,API_CONFIGURED,ApiError,CLOUD_MODE,errorCodeMessage,errorMessage,request} from "@/lib/api";
 import {afterAiRequest} from "@/lib/cloud-account";
 import {activateShowcase,closestExample,isShowcaseNotice,loadShowcaseExtras,type ProposalExample,type RecordedStatistic,type ShowcaseDataset,type ShowcaseScene} from "@/lib/showcase";
-import {droppedFiles} from "@/lib/workspace/dropped-files";
+import {droppedFiles,type Dropped} from "@/lib/workspace/dropped-files";
 import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
 import type {components} from "@/lib/generated";
 import type {Point} from "@/lib/types";
@@ -41,19 +41,20 @@ import {AssistantPanel,messageVersion} from "./AssistantPanel";
 import {CandidateAdoptionActions,type AdoptionAction} from "./CandidateAdoption";
 import {ImageFacts} from "./ImageFacts";
 import {NuclearPicker} from "./NuclearPicker";
-import {automaticSetup,placedByFolders,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
+import {automaticSetup,placedByFolders,rolesOf,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
 import type {AcquisitionOverview} from "@/lib/workspace/acquisition";
 import {Elapsed} from "./Elapsed";
 import {blockedSend,fitComposer,heldSend,opensWorkspace,sendsText} from "./composer";
 import {shortFieldNames} from "@/lib/workspace/field-names";
 import {enclosedRegions,enclosingOutline,outerRings} from "@/lib/workspace/context-pick";
-import {EmptyStart} from "./EmptyStart";
+import {EmptyStart,NotOpened} from "./EmptyStart";
 import {ImportReport,reported} from "../imports/ImportReport";
 import {underWay} from "@/lib/workspace/imports";
 import {planOf} from "@/lib/workspace/import-plan";
 import {useImports} from "@/lib/workspace/use-imports";
-import {savedPlaces,savePlaces,toPlace,withPlaced,type Places} from "@/lib/workspace/import-places";
-import {axisNote,type ReadingChoice} from "@/lib/flow/image-reading";
+import {putAway,savedTold,saveTold,type Told} from "@/lib/workspace/import-report";
+import {addedTo,savedPlaces,savePlaces,toPlace,unattended,withPlaced,type Places} from "@/lib/workspace/import-places";
+import {axisNote,choiceOf,type ReadingChoice} from "@/lib/flow/image-reading";
 import type {IntakeTarget} from "@/lib/workspace/api-adapter";
 import type {ReasonPlace} from "@/lib/workspace/assistant-reasons";
 import {ConnectionNotice,useLocalConnection} from "./ConnectionNotice";
@@ -155,7 +156,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // Whether the image leaves room for the table beside it (then the 測定値 button moves it below).
   const [sideRoom,setSideRoom]=useState(false);
   const [lastResultMode,setLastResultMode]=useState<"statistics"|"figure">("statistics");
-  // Every chosen file is sent as it is, whatever it is, and the images inside appear one by one
+  // Every chosen file that may hold a picture is sent as it is, and the images inside appear one by one
   // (docs/drafts/open-any-image/plan.md). Files of one colour each are one image where their names say so. What gave no image
   // is listed with its reason, and holds nothing up.
   const imports=useImports(r,{enabled:!demo,plan:planOf}),adding=imports.under!==null||r.arriving;
@@ -164,6 +165,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // The cell of the experiment that images were added to: they go there, before what their names say.
   const [places,setPlaces]=useState<Places>(savedPlaces);
   useEffect(()=>savePlaces(places),[places]);
+  // What of the 取込 list was put away.
+  const [told,setTold]=useState<Told>(savedTold);
   // A closed file dialog changes nothing; it is said so, not left silent (#284 input 6).
   const [cancelled,setCancelled]=useState(false);
   const [metric,setMetric]=useState("mean"),[range,setRange]=useState("selected"),[compare,setCompare]=useState(false),[picked,setPicked]=useState<string[]>([]),[picker,setPicker]=useState(false),[table,setTable]=useState(false);
@@ -274,17 +277,21 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // The first reading of the workspace has ended, with its data or with an error (a dismissed error does not undo it).
   const [opened,setOpened]=useState(false);
   if(!opened&&(data||r.error))setOpened(true);
+  // Without its data there is nothing to show of a workspace, and it must not look like an empty one.
+  const notOpened=!demo&&connected&&!data&&!r.loading&&!!r.error;
   // The 取込 list: files that gave no image, pictures that were set aside, and what an earlier version could not read.
-  const intakeCount=demo?0:reported(imports,r.unread);
+  const stains=new Map(fields.map(value=>[value.id,value.channels.flatMap(({stain})=>stain??[])]));
+  const {count:intakeCount,any:intakeAny}=demo?{count:0,any:false}:reported(imports,told,r.unread,stains);
   // The images that came since the page was opened; one that is read in another way is not counted again.
   const brought=imports.views.flatMap(view=>view.fields),came=brought.filter(one=>[one.field_id,...one.replaces??[]].every(id=>imports.arrived.includes(id))).length;
-  const underWayLine=underWay(imports),intakeLine=underWayLine||(cancelled?"選択：取り消し":came?`画像を ${came} 枚追加`:"");
+  const underWayLine=underWay(imports),elsewhereLine=imports.elsewhere?`ほかの画面で取り込み中：${imports.elsewhere.done} / ${imports.elsewhere.of}`:"",intakeLine=underWayLine||elsewhereLine||(cancelled?"選択：取り消し":came?`画像を ${came} 枚追加`:"");
   // Files that gave no image at all are explained at once, not only counted: in the start's own place, or beside the work.
   const starting=mode==="image"&&!field;
-  const tellNothingCame=useEffectEvent(()=>{const id=chosenLast.current;if(id===null)return;
-    if(!imports.error&&!imports.views.some(view=>view.id===id&&view.state!=="receiving"))return;
-    chosenLast.current=null;if(!starting&&(imports.error||!imports.views.find(view=>view.id===id)?.fields.length))dispatchPanel("open-imports");});
-  useEffect(()=>{if(!adding)tellNothingCame();},[adding,imports.error]);
+  const tellNothingCame=useEffectEvent(()=>{const key=chosenLast.current;if(key===null)return;
+    const item=key?imports.items.find(value=>value.key===key):imports.items.at(-1);
+    if(!item||item.stage==="stopping")return;
+    chosenLast.current=null;if(!starting&&(item.error||!item.view?.fields.length))dispatchPanel("open-imports");});
+  useEffect(()=>{if(!adding)tellNothingCame();},[adding,imports.items]);
   const [guide,setGuide]=useState(false);
   // The in-browser API downloads after the recorded view has painted (capable devices only).
   const loaded=!!data;
@@ -360,7 +367,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
       // The values come from one region set; they are checked on the structure they describe.
       const resolvedTarget=sourceStructure||sourceTarget,shown=shownStructure||(sourceStructure?resolvedTarget:metricStructure(metric,target));
       const sourceField=fields.find(value=>value.id===id);
-      if(!sourceField)throw new Error("図の元画像を確認できません。");
+      if(!sourceField)throw new Error(imports.views.some(view=>view.fields.some(one=>one.replaces?.includes(id)))?"この図のあとで、元の画像を別の読み方で読み直しました。計算し直すと、図の点から画像を開けます。":"図の元画像を確認できません。");
       if(sourceChannel&&!sourceField.channels.some(value=>value.id===sourceChannel))throw new Error("図の測定チャンネルと元画像が一致しません。");
       let saved:SavedResult|undefined,recipe:Recipe|undefined;
       if(revision){
@@ -566,20 +573,23 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // The 画像 and フォルダー buttons and a drop of files or folders add images the same way. A chosen list is read at once
   // (the input is cleared right after); a drop's files arrive once its folders are read.
   // ``target``: the cell of the experiment that they are added to.
-  function add(list:FileList|Promise<File[]>|null,target:IntakeTarget|null=null){
+  function add(list:FileList|Promise<Dropped>|null,target:IntakeTarget|null=null){
     setCancelled(false);
     if(demo){if(list)showcase.requestUpload("image");return;}
-    void (list instanceof Promise?list:Promise.resolve(list?Array.from(list):[])).then(async chosen=>{
-      if(!chosen.length)return;
+    void (list instanceof Promise?list:Promise.resolve({files:list?Array.from(list):[],unopened:[]})).then(async({files:chosen,unopened})=>{
+      if(!chosen.length&&!unopened.length)return;
       if(mode!=="image"&&mode!=="experiment")setMode("image");
       // The image on screen stays while others come.
       if(field)setSelected(field.id);
       chosenLast.current="";
-      await imports.add(chosen,id=>{chosenLast.current=id;if(target)setPlaces(previous=>({...previous,[id]:{target,placed:[]}}));});
+      await imports.add(chosen,key=>{chosenLast.current=key;if(!target)return;
+        const there=imports.getSnapshot().items.find(value=>value.key===key)?.view?.fields.map(value=>value.field_id)??[];
+        setPlaces(previous=>addedTo(previous,key,target,there));},unopened);
     });
   }
   /** Another way to read the image and all of its form. Their outlines are found again. */
-  const readAgain=(id:string,reading:ReadingChoice)=>void act(async()=>{setRegion(undefined);await imports.read({field_id:id,scope:"form",reading});});
+  const readAgain=(id:string,reading:ReadingChoice)=>void act(async()=>{setRegion(undefined);const how=fields.find(value=>value.id===id)?.read?.how;
+    await imports.read({field_id:id,scope:"form",reading},how?choiceOf(how):null);});
   // The demo classifies nuclei only by the stains its scene names (positive and negative must mean something).
   // A scene that names none (or could not be read) classifies by no stain, and its metrics leave positivity out.
   const sceneGate=demo?showcase.dataset?.gateChannels??[]:null;
@@ -765,9 +775,12 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const chosenOutcome=primaryOutcome(metric,target,nucleusPositivity(metric)?channelFilter?.channel_id??null:metricUsesChannel(metric)?actualChannel||null:null);
   const declaredNow=samePrimary(primary,{metric:chosenOutcome.metric,regionSet:chosenOutcome.region_set_id,channel:chosenOutcome.channel_id});
   const declare=()=>explained(async()=>{if(!r.workspaceId)await r.ensureWorkspace();await r.savePrimaryOutcome(declaredNow?null:chosenOutcome);}).catch(cause=>setLocalError(cause instanceof Error?cause.message:String(cause)));
-  const saveExperiment=(design:ExperimentDesign)=>explained(async()=>{if(!r.workspaceId)await r.ensureWorkspace();await r.saveExperiment(design);if(mode==="image"&&!fields.length)setMode("experiment");});
-  const addToExperiment=(target:AddTarget,chosen:File[],design:ExperimentDesign)=>explained(async()=>{if(JSON.stringify(design)!==JSON.stringify(arranged))await r.saveExperiment(design);
-    add(Promise.resolve(chosen),{group_id:target.groupId,run_id:target.runId,sample:target.sample});});
+  // The images that came for a cell and stood there when the researcher changed the experiment are placed by it, also one that it takes
+  // out: it does not come back.
+  const saveArranged=async(design:ExperimentDesign)=>{await r.saveExperiment(design);if(cells.length)setPlaces(previous=>withPlaced(previous,cells));};
+  const saveExperiment=(design:ExperimentDesign)=>explained(async()=>{if(!r.workspaceId)await r.ensureWorkspace();await saveArranged(design);if(mode==="image"&&!fields.length)setMode("experiment");});
+  const addToExperiment=(target:AddTarget,files:File[],design:ExperimentDesign)=>explained(async()=>{if(JSON.stringify(design)!==JSON.stringify(arranged))await saveArranged(design);
+    add(Promise.resolve({files,unopened:[]}),{group_id:target.groupId,run_id:target.runId,sample:target.sample});});
   // Each field's adopted nuclei (null: not measured) and whether it is measured, for n and the summary figure.
   // The names each field was added with (folder-relative from a folder or a drop), for the W6 suggestions.
   const addedNames=new Map<string,string[]>([...(r.adapter.selection()?.entries??[]).flatMap((entry):Array<[string,string[]]>=>entry.field_id&&entry.intake?[[entry.field_id,[...entry.intake.names]]]:[]),
@@ -794,10 +807,12 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // and groups of the folders and a control named as one. Each is shown with its source where it is changed (染色対応,
   // 実験, the panes' headers). Fields added in this session are also placed in a design that exists already.
   const [added,setAdded]=useState<string[]>([]);
-  const setupFields:SetupField[]=fields.map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],
+  // What another window brings is prepared by that one: two would save over each other.
+  const theirs=new Set(imports.items.flatMap(item=>item.theirs?item.view?.fields.map(value=>value.field_id)??[]:[]));
+  const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],
     nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",added:added.includes(value.id)}));
   const placedByFolder=!demo&&placedByFolders(experiment,setupFields);
-  const named=demo||r.loading||!data?.workspaceId?null:automaticSetup(setupFields,arranged),pendingSetup=named||cells.length?{nuclear:named?.nuclear??[],design:named?.design??(cells.length?arranged:null)}:null;
+  const named=demo||r.loading||!data?.workspaceId?null:automaticSetup(setupFields,arranged),pendingSetup=named||cells.length?{stains:named?.stains??[],design:named?.design??(cells.length?arranged:null)}:null;
   const setupKey=pendingSetup?JSON.stringify([data?.workspaceId,pendingSetup]):"";
   // One attempt per content: a setup that could not be saved is reported, and nothing waits for it any more.
   const [setupTried,setSetupTried]=useState("");
@@ -805,7 +820,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // Without a known stain name the researcher picks the image that shows nuclei; only its detection waits for it.
   const undecided=demo||r.loading?undefined:undecidedNuclei(setupFields)[0];
   const undecidedField=undecided&&fields.find(value=>value.id===undecided.fieldId);
-  const undecidedIds=undecidedField?fields.filter(value=>value.channels.map(ch=>ch.id).join()===undecidedField.channels.map(ch=>ch.id).join()).map(value=>value.id):[];
+  const undecidedIds=undecided?.fieldIds??[];
   // Nuclear detection after registration (requirements IN-05, owner decision 2026-12-21, plan C): the fields just
   // registered get nuclear candidates, so their outlines and each nucleus's values show without another action, as in
   // the public demo. It starts once the runtime is idle and the names are settled: saving a nuclear stain changes the
@@ -814,10 +829,12 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const [detectQueue,setDetectQueue]=useState<string[]>([]);
   function queueDetection(ids:string[]){if(!demo)setDetectQueue(previous=>[...new Set([...previous,...ids])]);}
   // Images that an import has brought: their nuclei are detected once all of them are there, in one run that one action adopts.
-  const taken=useRef(new Set<string>()),arrived=imports.arrived.filter(id=>fields.some(value=>value.id===id)).join("\n");
+  // So are those of an import that was read while no page was open.
+  const waited=demo?{all:[],arrange:[]}:unattended(imports.items,r.looked,experiment);
+  const taken=useRef(new Set<string>()),arrived=[...new Set([...imports.arrived,...waited.all.filter(id=>!r.hasAnalysis(id))])].filter(id=>fields.some(value=>value.id===id)).join("\n");
   const takeArrived=useEffectEvent((ids:string[])=>{const fresh=ids.filter(id=>!taken.current.has(id));if(!fresh.length)return;for(const id of fresh)taken.current.add(id);
     // One that was read in another way is where the one before it was, also when the researcher had taken that one out.
-    setAdded(previous=>[...previous,...fresh.filter(id=>!brought.some(one=>one.field_id===id&&one.replaces?.length))]);queueDetection(fresh);
+    setAdded(previous=>[...previous,...fresh.filter(id=>(imports.arrived.includes(id)||waited.arrange.includes(id))&&!brought.some(one=>one.field_id===id&&one.replaces?.length))]);queueDetection(fresh);
     // The image on screen stays, and the first one that came is the first one shown.
     const shown=fields.find(value=>!fresh.includes(value.id))?.id??fresh[0];setSelected(previous=>previous||shown);});
   useEffect(()=>{if(arrived)takeArrived(arrived.split("\n"));},[arrived]);
@@ -858,7 +875,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const settleHeld=useEffectEvent(()=>{if(!held)return;const same=held.text===instruction;
     if(!held.wait){if(!same||canSend&&!adding)setHeld(null);return;}
     // An adding that broke off left images out: a request over fewer of them is the researcher's to send, by sending again.
-    const next=heldSend({same,failed:!!r.error||!!localError||!!imports.error,available:aiAccess.available,adding,opening:isOpening(),free:canSend&&(!r.getSnapshot().busy||r.detecting)});
+    const next=heldSend({same,failed:!!r.error||!!localError||!!imports.error||imports.items.some(item=>item.failed.length>0),available:aiAccess.available,adding,opening:isOpening(),free:canSend&&(!r.getSnapshot().busy||r.detecting)});
     if(next==="keep")return;
     setHeld(next==="explain"?{text:held.text,...blockedSend({opening:false,editing,answering:!!sending})}:null);if(next==="send")void send();});
   useEffect(()=>{settleHeld();},[held,instruction,canSend,adding,setupWaits,researcherBusy,r.operation,r.busy,r.error,localError,imports.error,aiAccess.available]);
@@ -890,12 +907,14 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // unavailable a drop is refused (never opened by the browser in place of the workspace).
   const dropFiles={onDragOver:(event:DragEvent)=>{if(!event.dataTransfer.types.includes("Files"))return;event.preventDefault();event.dataTransfer.dropEffect=demo||!intakeDisabled?"copy":"none";},
     onDrop:(event:DragEvent)=>{if(!event.dataTransfer.types.includes("Files"))return;event.preventDefault();if(demo)showcase.requestUpload("image");else if(!intakeDisabled)add(droppedFiles(event.dataTransfer));}};
-  const report=intakeCount>0?<ImportReport state={imports} open unread={r.unread} onForgetUnread={()=>void act(()=>r.forgetUnread())} onForget={id=>void act(()=>imports.forget(id))}
-    onComplete={(id,chosen)=>void imports.complete(id,chosen)} onResume={id=>void imports.resume(id)} onUse={(id,pictures)=>void act(()=>imports.use(id,pictures))}/>:null;
+  // Images stay with all that was said of their files; an import without any is forgotten with what was sent.
+  function putListAway(){const next=putAway(imports.items,told,stains);setTold(next.told);saveTold(next.told);for(const key of next.forget)void act(()=>imports.forget(key));}
+  const report=intakeAny?<ImportReport state={imports} told={told} stains={stains} open unread={r.unread} onForgetUnread={()=>void act(()=>r.forgetUnread())} onForget={key=>void act(()=>imports.forget(key))} onPutAway={putListAway}
+    onComplete={(key,chosen)=>void imports.complete(key,chosen)} onResume={key=>void imports.resume(key)} onUse={(key,pictures)=>void act(()=>imports.use(key,pictures))}/>:null;
   // Stopped by the researcher: what did not come needs no explanation, and a request that waited for it stays unsent.
   function stopImports(){chosenLast.current=null;setHeld(null);void act(imports.cancel);}
   // The AI, and what came of the chosen files, lie beside every view; the settings belong to the image.
-  const filesBeside=files&&intakeCount>0&&!starting,beside=ai||filesBeside;
+  const filesBeside=files&&intakeAny&&!starting,beside=ai||filesBeside;
   return <main className={styles.workspace} data-mode={mode} data-panel={beside||(mode==="image"&&!!field&&panel)} data-ai={beside} {...dropFiles}>
     <header className={styles.header}><a className={styles.brand} href={demo||CLOUD_MODE?"/":"/workspace"}>cytellect</a>{demo&&<DemoBadge dataset={showcase.dataset} onGuide={()=>setGuide(true)}/>}{demo&&<SceneSwitcher scenes={showcase.scenes} scene={showcase.scene}/>}{demo&&showcase.scene&&<SceneIntroButton intro={intro} dataset={showcase.dataset}/>}<nav aria-label="作業の切替">{([["experiment","実験"],["image","画像"],["statistics","統計"],["figure","グラフ"]] as const).filter(([value])=>value!=="experiment"||!demo||!!experiment).map(([value,label])=><button key={value} disabled={editing} aria-current={mode===value?"page":undefined} data-lp-event={demo?`demo_${value}`:undefined} onClick={()=>changeMode(value)}>{label}</button>)}</nav><span className={styles.status} role="status" title={operationText||undefined}>{operationText}</span>{/* The line can stand still for seconds on dense or large fields (#317): the seconds since it last changed. A step that says its own seconds, and the AI panel's wait, are not counted twice. */}{!demo&&r.busy&&!!operationText&&!/\d ?秒/.test(operationText)&&r.operation!=="AIに送信中"&&<small className={styles.elapsed}><Elapsed key={operationText} after={3}/></small>}<CloudPhase running={r.busy&&!r.loading&&cellposeChosen}/>{demo&&<LiveStatus/>}{r.busy&&!r.loading&&<button className={styles.icon} aria-label="実行を中止" onClick={()=>r.stop()}><Icon name="stop"/></button>}{mode==="image"&&!!field&&<><select className={styles.range} aria-label="測定する視野" value={range} onChange={e=>setRange(e.target.value)}><option value="selected">選択視野</option><option value="all">全視野</option></select><button className={styles.primary} disabled={actionBusy||!field||field.kind==="reference"} onClick={()=>void measure()}>測定</button></>}<AccountIndicator/><button className={styles.settingsButton} aria-label="設定パネル" title="検出と測定の設定" aria-pressed={panel} onClick={showSettings}><Icon name="settings"/><span>設定</span></button>{demo&&<><button className={showcaseStyles.guideButton} aria-pressed={guide} data-lp-event="demo_guide" onClick={()=>guide?closeGuide():setGuide(true)}>使い方</button><a className={showcaseStyles.download} href={DOWNLOAD_HREF} data-lp-event="demo_download">ダウンロード</a></>}</header>
     <aside className={styles.sidebar} aria-label={mode==="image"||mode==="experiment"?"視野一覧":"解析対象"}><div className={styles.sideHeading}>{/* The demo keeps its registered example; a new workspace could not be filled without uploads. */}{!demo&&<button className={styles.icon} disabled={busy} title="新しいワークスペース" aria-label="新しいワークスペース" onClick={newWorkspace}><Icon name="plus"/></button>}{mode==="image"||mode==="experiment"?`視野 ${fields.length}`:targets[checkedTarget]}</div>{mode==="image"||mode==="experiment"?<><input className={styles.search} aria-label="視野を検索" placeholder="検索" value={search} onChange={e=>setSearch(e.target.value)}/><div className={styles.fieldList}>{fields.filter(value=>value.label.toLowerCase().includes(search.toLowerCase())).map(value=>{const ch=value.nuclearChannelId||value.channels[0]?.id;const current=r.currentResult(value.id,target),proposed=current?undefined:r.candidateResult(value.id,target);return <button className={styles.fieldCard} disabled={editing} aria-pressed={value.id===field?.id} data-shown={pairActive&&!!pairDisplay?.fields?.includes(value.id)} key={value.id} onClick={()=>openField(value.id)} title={value.label}>{value.previews[ch]&&<img src={value.previews[ch]} alt={value.label}/>}<span className={styles.fieldName}>{shortName(value).split(/(?<=_)/).map((part,index)=><Fragment key={index}>{index>0&&<wbr/>}{part}</Fragment>)}</span><small>{value.kind==="reference"?"補助画像":value.exclusionReason?"対象外":(proposed&&r.progressOf(value.id,target)==="候補を確認"?"":progressText(r.progressOf(value.id,target),r.stageOf(value.id)))||(current?`${targets[target]} ${new Set(current.masks.regions.map(region=>region.id)).size}`:proposed?<>{`${targets[target]} ${new Set(proposed.masks.regions.map(region=>region.id)).size}`}<wbr/>（候補）</>:waitingDetection(value.id)?"核の画像を選択":"未測定")}</small></button>;})}</div>{demo&&showcase.dataset&&<SideCredit dataset={showcase.dataset}/>}<div className={styles.addMenu}><button disabled={intakeDisabled} onClick={()=>chooseFiles()}><Icon name="plus"/>画像</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダー</button></div></>:<div className={styles.resultOptions}><SubjectMetricSelect metric={metric} target={target} calibrated={calibrated} offered={resultMetricOffered} onSubject={chooseSubject} onMetric={chooseMetric} declaration={demo?undefined:{declared:declaredNow,disabled:r.busy,onToggle:()=>void declare()}}/>{<NucleolarStressList stains={(field?.channels||data?.channels||[]).map(ch=>({id:ch.id,name:channelName(ch)}))} marker={r.settings.nucleolarDefinition.marker||null} unavailable={demo?"公開デモに記録のない組み合わせです":"このワークスペースでは、まだ選べません"} chosen={row=>rowVariants(row).includes(metric)&&metricStructure(metric,target)===row.subject&&(row.channel===null||row.channel===actualChannel)} offered={row=>!!themeVariant(row)} onChoose={row=>{const chosenVariant=themeVariant(row);if(!chosenVariant)return;chooseMetric(chosenVariant,row.subject,row.channel??channelFor(row.subject));if(row.channel)setChannel(row.channel);}}/>}{metricUsesChannel(metric)&&<label>染色<select value={resultChannel} onChange={e=>{setChannel(e.target.value);ask(metric,metricStructure(metric,target),e.target.value);}}>{(field?.channels||data?.channels)?.filter(ch=>resultChannelOffered(ch.id)).map(ch=><option value={ch.id} key={ch.id}>{channelLabel(ch,field?.channels||data?.channels||[])}</option>)}</select></label>}</div>}</aside>
@@ -903,16 +922,16 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     <div className={styles.body}>
       {demo&&showcase.scene&&<SceneIntro intro={intro} dataset={showcase.dataset}/>}
       <CloudNotices/>
-      <ConnectionNotice onReconnected={()=>{void act(()=>r.reconnected());for(const view of imports.views)if(imports.error&&["receiving","queued","reading"].includes(view.state))void imports.resume(view.id);}}/>
-      {(r.error||localError)&&connected&&(isShowcaseNotice(localError||r.error)?<div className={`${styles.error} ${showcaseStyles.notice}`} role="status">{localError||r.error}<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button></div>:<div className={styles.error} role="alert">{localError||r.error}{((localError||r.error)===NUCLEAR_STAIN_REQUIRED||(localError||r.error).includes(NUCLEAR_STAIN_MISSING))&&<button disabled={busy} onClick={()=>{r.dismissError();setLocalError("");showSettings();}}>設定</button>}{(localError||r.error)===aiStopped?<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button>:<button aria-label="保存状態を再読み込み" disabled={busy} onClick={()=>void act(()=>r.reload())}>再読み込み</button>}</div>)}
+      <ConnectionNotice onReconnected={()=>{void act(()=>r.reconnected());void imports.reconnected();}}/>
+      {(r.error||localError)&&connected&&!(notOpened&&mode==="image")&&(isShowcaseNotice(localError||r.error)?<div className={`${styles.error} ${showcaseStyles.notice}`} role="status">{localError||r.error}<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button></div>:<div className={styles.error} role="alert">{localError||r.error}{((localError||r.error)===NUCLEAR_STAIN_REQUIRED||(localError||r.error).includes(NUCLEAR_STAIN_MISSING))&&<button disabled={busy} onClick={()=>{r.dismissError();setLocalError("");showSettings();}}>設定</button>}{(localError||r.error)===aiStopped?<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button>:<button aria-label="保存状態を再読み込み" disabled={busy} onClick={()=>void act(()=>r.reload())}>再読み込み</button>}</div>)}
       {/* One instance for both views: the first save switches to the experiment view (E-01). */}
       <section hidden={!setupShown} className={styles.imageWork}>{setupShown&&setup}</section>
       <section hidden={mode!=="image"||setupShown} className={styles.imageWork}>
         {/* While a workspace is being read there is no field yet: the start (「画像を追加」) waits for the first answer
             (also in the prerendered page), so a workspace with fields never opens on it. */}
-        {!field&&!fields.length&&!r.error&&(demo||r.loading||!opened)?<div className={styles.start}><p role="status">読み込み中…</p></div>:!field&&!demo?<EmptyStart disabled={intakeDisabled} onFiles={()=>chooseFiles()} onFolder={()=>chooseFiles(true)} onExperiment={()=>changeMode("experiment")} onMeasured={()=>changeMode("statistics")} progress={underWayLine} onStop={stopImports} report={adding?null:report}/>:!field?<div className={styles.start}><h1>画像解析</h1><div className={styles.startActions}><button className={styles.primary} disabled={intakeDisabled} onClick={()=>chooseFiles()}>画像を追加</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダーを追加</button></div><button onClick={()=>changeMode("statistics")}>測定済みデータを使用</button></div>:undecided&&undecidedField?<NuclearPicker field={undecidedField} count={undecided.fields} total={fields.length} disabled={busy}
-          onChoose={channel=>void act(()=>saveStains(undecidedField.channels.map(ch=>({channel_id:ch.id,stain:ch.stain,role:ch.id===channel?"nuclear":ch.role==="unused"?"unused":"measure"})),undecidedField.id))}
-          onNone={()=>void act(()=>r.saveAssignments(undecidedField.channels.map(ch=>({channel_id:ch.id,stain:ch.stain,role:ch.role==="unused"?"unused":"measure"})),undecidedField.id))}/>:<>
+        {!field&&!fields.length&&!r.error&&(demo||r.loading||!opened)?<div className={styles.start}><p role="status">読み込み中…</p></div>:notOpened?<NotOpened reason={r.error} disabled={busy} onAgain={()=>void act(()=>r.reload())}/>:!field&&!demo?<EmptyStart disabled={intakeDisabled} onFiles={()=>chooseFiles()} onFolder={()=>chooseFiles(true)} onExperiment={()=>changeMode("experiment")} onMeasured={()=>changeMode("statistics")} progress={underWayLine||elsewhereLine} onStop={underWayLine?stopImports:undefined} report={adding?null:report}/>:!field?<div className={styles.start}><h1>画像解析</h1><div className={styles.startActions}><button className={styles.primary} disabled={intakeDisabled} onClick={()=>chooseFiles()}>画像を追加</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダーを追加</button></div><button onClick={()=>changeMode("statistics")}>測定済みデータを使用</button></div>:undecided&&undecidedField?<NuclearPicker field={undecidedField} count={undecided.fields} total={fields.length} disabled={busy}
+          onChoose={channel=>void act(()=>saveStains(rolesOf(undecided,channel),undecided.fieldId))}
+          onNone={()=>void act(()=>r.saveAssignments(rolesOf(undecided,""),undecided.fieldId))}/>:<>
           {/* What the image shows on the left (region, stain, colour mode), how it is laid out on the right (MV-08). */}
           <div className={styles.channelBar} role="toolbar" aria-label="画像の表示">
             <div className={styles.barGroup} role="group" aria-label="表示対象">{returnMode&&<button className={styles.icon} aria-label="元の結果へ戻る" disabled={editing} onClick={returnToResult}><Icon name="back"/></button>}{!pairActive&&<strong title={field.label}>{shortName(field)}</strong>}
@@ -982,7 +1001,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
         <section><h3>測定</h3><MetricSelect value={metric} onChange={id=>{setMetric(id);ask(id,target);}} calibrated={calibrated} offered={metricOffered}/><label>背景補正<select value={r.settings.background} disabled={busy} onChange={e=>setSetting("background",e.target.value as RuntimeSettings["background"])}><option value="raw">なし（原値）</option><option value="automatic">自動推定</option><option value="confirmed_roi">背景ROI</option></select></label>{r.settings.background==="confirmed_roi"&&field&&<ConnectedBackground fieldId={field.id} fieldLabel={field.label} channels={field.channels.map(ch=>({...ch,role:ch.role||undefined}))} backgrounds={backgrounds} confirmedChannelIds={storedSpec?.confirmed_channel_ids||[]} disabled={r.busy} drawing={!!backgroundDraw} onDraw={channels=>{setCompare(false);setBackgroundDraw({field:field.id,channels,id:crypto.randomUUID()});}} onRemove={async channels=>{const updated={...backgrounds,[field.id]:{...backgrounds[field.id]}};for(const ch of channels)delete updated[field.id][ch];await r.saveBackgrounds(updated,storedSpec?.confirmed_channel_ids||[]);}}/>}</section>
       </>}
     </div></aside>}
-    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(starting?cancelled&&!underWayLine:intakeCount>0||!!intakeLine)&&<div className={styles.intake} data-under-way={!!underWayLine}>{!starting&&intakeCount>0&&<button type="button" aria-expanded={filesBeside} onClick={()=>dispatchPanel("toggle-imports")}>取込 {intakeCount}件</button>}{intakeLine&&<p role="status">{intakeLine}</p>}{underWayLine&&<button type="button" aria-label="取り込みを中止" onClick={stopImports}>中止</button>}</div>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>{setHeld(null);setInstruction(e.target.value);}} onKeyDown={e=>{if(!sendsText(e))return;e.preventDefault();submit();}} rows={1}/>{held&&<p role="status" className={styles.heldNote}>{held.note}</p>}<button className={styles.send} aria-label="AIへ送信" disabled={!canSend} onClick={submit}><Icon name="send"/></button></footer>
+    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(starting?cancelled&&!underWayLine&&!elsewhereLine:intakeAny||!!intakeLine)&&<div className={styles.intake} data-under-way={!!underWayLine}>{!starting&&intakeAny&&<button type="button" aria-expanded={filesBeside} onClick={()=>dispatchPanel("toggle-imports")}>取込{intakeCount>0&&` ${intakeCount}件`}</button>}{intakeLine&&<p role="status">{intakeLine}</p>}{underWayLine&&<button type="button" aria-label="取り込みを中止" onClick={stopImports}>中止</button>}</div>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>{setHeld(null);setInstruction(e.target.value);}} onKeyDown={e=>{if(!sendsText(e))return;e.preventDefault();submit();}} rows={1}/>{held&&<p role="status" className={styles.heldNote}>{held.note}</p>}<button className={styles.send} aria-label="AIへ送信" disabled={!canSend} onClick={submit}><Icon name="send"/></button></footer>
     {demo&&<DemoGuide open={guide} onClose={closeGuide} onStep={guideStep} dataset={showcase.dataset}/>}
     <input hidden type="file" multiple ref={fileInput} data-testid="file-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/><input hidden type="file" multiple ref={folderInput} data-testid="folder-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/>
   </main>;

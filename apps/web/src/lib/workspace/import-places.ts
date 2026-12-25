@@ -4,9 +4,9 @@
  */
 import type {IntakeTarget} from "./api-adapter";
 import type {ExperimentDesign} from "./experiment-design";
-import type {ImportView} from "./imports";
+import type {ImportItem, ImportView} from "./imports";
 
-/** By import: its cell, and its images that were put there. */
+/** By import (`client_import_id`): its cell, and its images that were put there. */
 export type Places = Readonly<Record<string, {target: IntakeTarget; placed: readonly string[]}>>;
 export interface ToPlace {id: string; target: IntakeTarget; fields: string[]}
 
@@ -20,13 +20,21 @@ export function savePlaces(places: Places): void {
 }
 /** The images that came for a cell and are not in the experiment yet. `shown`: the images of the workspace. */
 export function toPlace(places: Places, views: readonly ImportView[], design: ExperimentDesign | null, shown: ReadonlySet<string>): ToPlace[] {
-  return views.flatMap(({id, fields}) => {
+  return views.flatMap(({client_import_id: id, fields}) => {
     const place = places[id];
     if (!place || !design?.groups.some(group => group.id === place.target.group_id) || !design.runs?.some(run => run.id === place.target.run_id)) return [];
     // An image that was read again is where the one before it was.
     const next = fields.filter(({field_id, replaces}) => shown.has(field_id) && !design.fields?.[field_id] && ![field_id, ...replaces ?? []].some(own => place.placed.includes(own)));
     return next.length ? [{id, target: place.target, fields: next.map(({field_id}) => field_id)}] : [];
   });
+}
+/** Images are added to a cell. Those that the import has already keep their places: it may be an earlier one that is completed. */
+export const addedTo = (places: Places, id: string, target: IntakeTarget, there: readonly string[]): Places => ({...places, [id]: {target, placed: [...new Set([...places[id]?.placed ?? [], ...there])]}});
+/** Images that were read while no page was open: no analysis has taken them up. `looked`: those that one has, null while that is not
+ * known. `arrange`: the ones of an import of which nothing stands in the experiment yet; what the researcher took out stays out. */
+export function unattended(items: ReadonlyArray<Pick<ImportItem, "view" | "theirs">>, looked: ReadonlySet<string> | null, design: ExperimentDesign | null): {all: string[]; arrange: string[]} {
+  const own = looked ? items.flatMap(({view, theirs}) => view && !theirs ? [view.fields.map(({field_id}) => field_id)] : []) : [], left = own.map(ids => ids.filter(id => !looked!.has(id)));
+  return {all: left.flat(), arrange: left.filter((_, at) => !own[at].some(id => design?.fields?.[id])).flat()};
 }
 export const withPlaced = (places: Places, done: readonly ToPlace[]): Places => ({...places, ...Object.fromEntries(done.flatMap(({id, fields}) =>
   places[id] ? [[id, {...places[id], placed: [...places[id].placed, ...fields]}]] : []))});
