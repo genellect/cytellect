@@ -159,7 +159,7 @@ def run_analysis(store, settings, job, output):
             destination = output / field_id
             destination.mkdir()
             nucleolar_states = {}
-            if field_id in reused:
+            if parent is not None and field_id in reused:
                 with np.load(store.files.get(parent["result_dir"], field_id, "masks.npz"), allow_pickle=False) as old:
                     nuclei, nucleoli, manual = old["nuclei"], old["nucleoli"], old["manual"]
                 engine_provenance[field_id] = {
