@@ -5,7 +5,7 @@ CI は、PR の待ちを短くすることを優先して組む。PR では Linu
 | 段階 | 実行するジョブ | 役割 |
 |---|---|---|
 | PR | 変更したファイルに関係する Linux のジョブ（統合試験を除く） | マージの条件。PR の head で成功してからマージする |
-| `main` | すべてのジョブ（Windows と統合試験を含む） | 配布の根拠。失敗したら次の PR より先に直す |
+| `main` | すべてのジョブ（Windows と統合試験を含む。PC 版にない `cloud-image` を除く） | 配布の根拠。失敗したら次の PR より先に直す |
 
 `main` の実行は、後のマージで取り消さない。実行ごとに別の concurrency group にするため、次のマージの実行が待っている実行を置き換えることもなく、複数の実行が並行して走る。こうして `main` のどのコミットにも完全な結果が残り、マージが続いても、CI が通った前のコミットを配布できる（[配布の条件](#配布の条件)）。PR と、`main` 以外のブランチでの手動実行は、同じ PR・ブランチの新しい実行が古い実行を取り消す。
 
@@ -26,11 +26,12 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 |---|---|---|
 | `python-tests` | Linux でのテスト一式。2 つのランナーに分けて並列に実行する | Python に関わる変更 |
 | `fast-path-tests` | 同じテスト一式を、まだ配布していない速い計算の道すじ（環境変数 `CYTELLECT_FAST_PATHS`、`cytellect_analysis/options.py`）を全部有効にして実行する。結果が変わらないことを確かめる | Python に関わる変更 |
-| `postgres-tests` | 同じテスト一式を、Web サービスの DB（PostgreSQL 17。ダイジェストで固定したイメージ）で実行する。SQLite のファイル、PC 版だけの動き、公開デモの試験は飛ばす（[PostgreSQL で試験する](../CONTRIBUTING.md#postgresql-で試験する)）。任意の依存 `cloud` を入れるのは、このジョブだけ。結果の記録は残さない（`python` が 1 回の実行にまとめるのは `python-tests` だけ） | Python に関わる変更 |
+| `postgres-tests` | 同じテスト一式を、Web サービスの DB（PostgreSQL 17。ダイジェストで固定したイメージ）で実行する。SQLite のファイル、PC 版だけの動き、公開デモの試験は飛ばす（[PostgreSQL で試験する](../CONTRIBUTING.md#postgresql-で試験する)）。任意の依存 `cloud` をランナーに入れるのは、このジョブだけ。結果の記録は残さない（`python` が 1 回の実行にまとめるのは `python-tests` だけ） | Python に関わる変更 |
+| `cloud-image` | Web サービスの 2 つのイメージ（[Dockerfile.python](../infra/Dockerfile.python) の `cloud-api` と `cloud-check`）を組み立て、Cloud Run と同じ条件で起動と停止を確かめ、中身を調べる：利用者、設定の名前、エンジンと開発の道具がないこと、ライセンスとソースの一覧、シークレット（`tests/test_cloud_image.py`） | Python に関わる変更。`main` への push では動かさない（PC 版にない部品の失敗で、PC 版の配布を止めないため） |
 | `python-checks` | lint と型、公開ツリーと文書、待機期間の例外の照合、依存の監査 | 常に（lint・型・依存の監査は Python に関わる変更のとき） |
 | `security-scans` | シークレット走査、悪性パッケージの照合 | 常に |
-| `python` | 上の 5 つがすべて成功したことと、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
-| `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界、Web サービス用の画面の書き出し、画像の確認がブラウザーと登録で同じこと | Web・API に関わる変更 |
+| `python` | 上の 6 つがすべて成功したこと（`main` への push では `cloud-image` を除く）と、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
+| `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界、Web サービス用の画面の書き出しと、その中にシークレットがないこと（`main` への push では調べない。`cloud-image` と同じ理由）、画像の確認がブラウザーと登録で同じこと | Web・API に関わる変更 |
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | `main` と手動実行だけ |
 | `windows-tests` → `python-windows-314` | Windows・Python 3.14 でのテスト一式を 4 つに分けて並列に実行し、1 回の完全な実行として照合する | `main` と手動実行だけ |
@@ -46,7 +47,7 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 
 ジョブは並行して走り、PR の待ちは最も長いジョブで決まる。Windows のテスト一式は 1 つのジョブで約 34 分かかっていたため、テストのモジュール単位で 4 つに分けた。分けた結果は `scripts/merge_test_shards.py` が、同じ収集のすべての分割がそろい、合わせて全テストになることを確かめてから 1 回の実行にまとめ、科学的な回帰試験のレシートを作る（[独立した確認](scientific-review.md)）。分け方は、モジュールごとの所要時間の記録（`tests/shard_weights.json`）で均す。記録にない新しいモジュールは、1 テストあたりの平均で見積もる。偏りが出たら、`scripts/merge_test_shards.py weights` で記録を作り直す。今の記録は、2026-11-20 に Linux の開発環境で 4 つの分割を同時に実行して測った（196 モジュール）。それまでの記録は 166 モジュール分で、Windows の分割のジョブの所要が 7〜18 分に偏っていた。
 
-Linux の `python-tests` は、同じ分割を 8 つにし、2 つのランナーで 4 つずつ並列に実行する（`scripts/run_test_shards.py --part`）。分割ごとに一時ディレクトリと作業データの場所を分け、`python` ジョブが同じ `merge` で 1 回の実行にまとめる。以前は 1 つの `python` ジョブが、テスト一式（約 11 分）のあとにシークレット走査（約 4 分）などを順に実行し、約 18 分かかっていた。ブランチ保護は、飛ばしたジョブや取り消したジョブを成功と見なすことがあるため、`python` は必ず実行し、上の 5 つの結果を確かめて成否を決める。`dev.py check python` は、同じスクリプトで CPU の数（最大 4）に分けて実行する。
+Linux の `python-tests` は、同じ分割を 8 つにし、2 つのランナーで 4 つずつ並列に実行する（`scripts/run_test_shards.py --part`）。分割ごとに一時ディレクトリと作業データの場所を分け、`python` ジョブが同じ `merge` で 1 回の実行にまとめる。以前は 1 つの `python` ジョブが、テスト一式（約 11 分）のあとにシークレット走査（約 4 分）などを順に実行し、約 18 分かかっていた。ブランチ保護は、飛ばしたジョブや取り消したジョブを成功と見なすことがあるため、`python` は必ず実行し、上の 6 つの結果を確かめて成否を決める。`dev.py check python` は、同じスクリプトで CPU の数（最大 4）に分けて実行する。
 
 ## ジョブの選び方
 
@@ -55,7 +56,7 @@ PR では、`scripts/ci_changes.py` が、`main` との差分のファイルか�
 - 文書だけの変更（`docs/**`、ルートの Markdown、PR・Issue のテンプレート、Claude Code のスキル（`.claude/skills` の Markdown）、`LICENSE`、`NOTICE`）では、重いジョブを実行しない。例外はクラウド移行の[契約](drafts/cloud-migration/contracts.md)で、`web` を実行する。画面の文を、契約の失敗のコードの表と照合する試験があるため。
 - LP だけの変更では `lp` だけを実行する。LP の素材（`apps/web/public/marketing`）は Windows 版にも含まれるため、そのときは `python` も実行する。
 - LP の部品かどうかは、名前ではなく読み込みの関係で決める。`apps/web/src` のファイルを読み込むのが LP のファイル（`PublicLanding.tsx` など）と、同じく LP だけが読み込むファイルだけなら、そのファイルも LP の変更にする。ほかの画面や Playwright の試験（`apps/web/tests`）が読み込むファイル、どこからも読み込まれないファイルは、Web の変更のまま。単体試験（`*.test.ts`）は `lp` でも実行するので、読み込み元に数えない。
-- UI の書体（`apps/web/public/fonts`）は `lp` だけを選ぶ。書体が UI の文字をすべて含むことの試験（`tests/test_web_font_subset.py`）と、Windows 版の配布物の境界の試験は、`python` のテスト一式を選ばない PR でも常に実行する。
+- UI の書体（`apps/web/public/fonts`）は `lp` だけを選ぶ。書体が UI の文字をすべて含むことの試験（`tests/test_web_font_subset.py`）、Windows 版の配布物の境界の試験、Web サービスの設定のファイルを手順書の鍵の表と照合する試験（`tests/test_cloud_release.py`）は、`python` のテスト一式を選ばない PR でも常に実行する。
 - 公開ファイルの登録簿（`fixtures/public/allowlist.json`）の変更は、変わった項目のパスが選ぶジョブを選ぶ。文書の画像の登録は何も選ばず、書体の登録は `lp` だけを選ぶ。それ以外の公開ファイル（公開デモの場面、サンプル、試験の画像など）は Python の試験も読むため、`python` も選ぶ。
 - シークレット走査と悪性パッケージの照合のツールの固定、確認済みの値（`scripts/security-tools.lock.json`）は、走査・照合とその試験がどの変更でも実行されるため、ほかのジョブを選ばない。
 - Windows の区分（`windows`）は、`main` と手動実行で動くジョブを選ぶ。PR では選んでも Windows のジョブを実行しない。`windows-msix`（`windows-msix.yml`）は、関連ファイルを変えた `main` への push で必ず実行する。
@@ -123,7 +124,7 @@ workflow が使うアクションは、すべてコミットの SHA で固定す
 
 修正版のない勧告のうち、オーナーが認めたものだけを、期限を付けて監査から外す。`scripts/audit_python.py` が `pip-audit` を実行する前に、台帳（`scripts/dependency-audit-exceptions.json`）の例外ごとに 3 つを確かめる：ロックファイルの版が、判断したときと同じ。期限を過ぎていない。勧告の機能の名前が、このリポジトリにも、ほかのインストール済みのパッケージの Python のファイルにも出てこない。1 つでも崩れると例外は効かず、監査は失敗する。ほかの勧告の判断は変わらない（[手順](../CONTRIBUTING.md#修正版のない勧告を一時的に外す)）。
 
-シークレット走査は、固定版の gitleaks を検証してから、検査するコミットから到達できる Git の全履歴と、追跡中のファイルを調べる。そのため CI は `fetch-depth: 0` で checkout し、保存するのは件数と規則 ID だけ。ほかのブランチのコミットは、そのブランチの PR の実行が調べる。PR の結果は、その PR のツリーにある確認済みの例外（`scripts/security-tools.lock.json`）だけで決まり、未マージの別ブランチの内容には左右されない。`main` は push のたびに全履歴を調べる。
+シークレット走査は、固定版の gitleaks を検証してから、検査するコミットから到達できる Git の全履歴と、追跡中のファイルを調べる。そのため CI は `fetch-depth: 0` で checkout し、保存するのは件数と規則 ID だけ。ほかのブランチのコミットは、そのブランチの PR の実行が調べる。PR の結果は、その PR のツリーにある確認済みの例外（`scripts/security-tools.lock.json`）だけで決まり、未マージの別ブランチの内容には左右されない。`main` は push のたびに全履歴を調べる。Web サービスの画面とイメージは、誰でも取れるファイルになるので、`--directory` で、組み立てた中身も同じ規則で調べる（`web` と `cloud-image`）。
 
 依存パッケージの記録は、Python パッケージのライセンスの根拠や、Web の直接依存のライセンス本文が欠けていると失敗する。この分類と表示の収集は根拠の確認であって、法的な適合性の判断ではない。範囲は [OSS の管理](oss.md) を参照する。依存の記録とシークレット走査の要約は 7 日で消える。生の検出結果、ログ、研究データを、成果物のアップロード対象に加えない。Windows のテストの分割は、テストの名前・結果・所要時間だけを 1 日だけ残す。
 

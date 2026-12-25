@@ -82,7 +82,7 @@ cytellect/
 │   ├── fiji/                         核の検出に使う Fiji プラグイン（Java）
 │   ├── cellpose/                     Cellpose-SAM の推論（runner.py）と GPU サーバー（server.py）
 │   └── python/                       Windows 版の Python ランタイムの固定
-├── infra/                            Dockerfile、Compose の構成、Modal の GPU サーバー
+├── infra/                            Dockerfile、Compose と Cloud Run の構成、Modal の GPU サーバー
 ├── packaging/windows/                Windows 版のインストーラー
 ├── scripts/                          開発・構築・検証のスクリプト（入口は dev.py）
 ├── tests/                            Python の試験（pytest）
@@ -183,6 +183,7 @@ Cytellect は、未発表の研究データという秘匿性の高い情報を�
 |---|---|---|
 | Fiji | GPL-3.0（Bio-Formats は GPL、MorphoLibJ は LGPL-3.0） | リポジトリと Windows 版の ZIP には含めない（導入時、Docker 版はイメージのビルド時に公式の配布元から取得する）。Windows 版のインストーラーは、公式の配布物をそのまま同梱する（Python と依存パッケージも同じ）。同梱物のライセンス本文はインストーラーとその受領記録に含め、GPL・LGPL などソースの提供が必要なものは、同梱した版ちょうどのソースを同じリリースの資産 `Cytellect-<版>-gpl-sources.zip` として添付する。ソースを取得できない 42 個は上流のソースの所在だけを記す（[第三者のソフトウェア](docs/oss.md#gpl-などの対応するソース)）。どちらも別プロセスとして実行する |
 | Cellpose の依存（fastremap、fill-voids） | LGPL-3.0 | 改変せずに利用する |
+| PostgreSQL のドライバー（psycopg） | LGPL-3.0 | 準備中の Web サービスの API だけが、改変せずに利用する。Windows 版と Docker 版には入れない |
 | 学習済みモデル（StarDist、Cellpose-SAM の `cpsam_v2`） | BSD-3-Clause（StarDist はモデルのリポジトリ、`cpsam_v2` はモデルカードで宣言） | 導入時に公式の配布元から取得し、SHA-256 を照合する |
 | 追加学習した重み | 公開しない（2026-12-20、オーナーの判断）。もとの `cpsam_v2` は BSD-3-Clause | 非公開のリポジトリで版を管理し、クラウドの GPU 用イメージに含めて使う。Cellpose の著作権表示と改変した旨を、重みと一緒に保持する |
 | 公開画像 | CC0-1.0（BBBC007、BBBC039、JUMP）、CC BY 3.0（BBBC013）、4DN の公開データ利用方針 | 出典を記録する。4DN の原画像は再配布しない |

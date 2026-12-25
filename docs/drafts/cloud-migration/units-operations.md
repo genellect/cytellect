@@ -75,7 +75,7 @@
 
 **注意**
 - 文書どうしの、もとからある食い違いは、オーナーの資料に一覧がある。この作業では直さない。オーナーの判断を受けて、W25-1 より前に、別の PR で直す。
-- `CLAUDE.md`、`docs/oss.md:126-144`、`docs/segmentation-models.ja.md:83-91` は、計画と矛盾しない。直さない。
+- `CLAUDE.md`、[docs/oss.md](../../oss.md#saas-で採用する手順) の SaaS の手順とモデルの記録、`docs/segmentation-models.ja.md:83-91` は、計画と矛盾しない。直さない。
 
 ### N2 画像の受け付け方と、確かめ方を見直す
 
@@ -148,31 +148,35 @@
 - `cytellect` コマンドは `api/cli.py:10-57`。`local` だけを、引数の解析より前に別のモジュールへ渡す（11〜14 行）。`serve` は、記録を残さない設定で uvicorn を動かす（55〜57 行）。
 
 **変えるもの**
-- `infra/Dockerfile.python`：新しい段 `cloud-api` と、それに開発用の依存と `tests/`、`fixtures/public/`、`scripts/cloud_measure.py` を足した段 `cloud-check`（本物の DB での試験と、東京からの測定に使う。K2-3、M1-1）。
+- `infra/Dockerfile.python`：新しい段 `cloud-api` と、それに試験が使う部品と `tests/`、`fixtures/public/`、`scripts/cloud_measure.py` を足した段 `cloud-check`（本物の DB での試験と、東京からの測定に使う。K2-3、M1-1）。
+- `scripts/image_notices.py`（新規）：イメージの中身の版、ライセンス、ソースの場所を、組み立ての中で書き出す。ライセンスの読み方は `scripts/corresponding_source.py` と共有する。
 - `api/cli.py`：`CYTELLECT_RUNTIME` が `cloud` の時だけ、ほかの何よりも先に `api/cloud/start.py` の `prepare()` を呼ぶ。`serve` に、`cloud` の時だけの引数を足す。
 - `api/cloud/start.py`（新規）：秘密の値の読み込み。W22 が、ここに記録の設定を足す。
 - `api/cloud/cli.py`（K2-2 が作る）：`check` を足す。
 - `infra/cloud/run/api.json`、`migrate.json`、`nightly.json`（新規）：Cloud Run のサービス 1 つとジョブ 2 つの設定。
 - `scripts/cloud_release.py`（新規）：`render`（設定のファイルに値を入れる）と `front`（入口の設定を、環境ごとの名前で書き出す）。ほかは W20-2 で足す。
 - `scripts/cloud_check.py`（新規）：`page` と `closed`。標準ライブラリだけを使う。
-- `services/proposal-worker/wrangler.staging.json`（新規）：検証用の中継サービスの設定。
+- `services/proposal-worker/wrangler.staging.json`（新規）：検証用の中継サービスの設定。値を入れて作る `wrangler.generated.json` は、Git が無視する。
 - `scripts/scan_secrets.py`：`--directory`（履歴の代わりに 1 つのフォルダーを調べる）。
-- `tests/test_cloud_cli.py`、`tests/test_cloud_release.py`、`tests/test_cloud_check.py`（新規）、`tests/test_scan_secrets.py`（1 件足す）。
+- `.github/workflows/ci.yml`：イメージを試すジョブ `cloud-image` と、画面のフォルダーの走査（`web`）。
+- `tests/test_cloud_cli.py`、`tests/test_cloud_release.py`、`tests/test_cloud_check.py`、`tests/test_cloud_image.py`、`tests/test_image_notices.py`（新規）。`tests/test_scan_secrets.py`、`tests/test_cloud_boundary.py`、`tests/test_release_workflow.py`、`services/proposal-worker/scripts/deployment.test.mjs` に足す。
 
 **仕様**
 
-イメージの段。`uv` の任意の依存 `cloud` は K2 が作る。
+イメージの段。PC 版の Docker の段（`base`、`api`、`worker`）は変えず、そこからも始めない。`base` には、組み立ての道具と、API が使わない図の書体があるため。任意の依存 `cloud` は K2-2 が作った。
 
-```dockerfile
-FROM base AS cloud-api
-USER root
-RUN uv sync --frozen --no-dev --no-editable --extra cloud
-ARG CYTELLECT_CODE_REVISION
-ENV CYTELLECT_CODE_REVISION=$CYTELLECT_CODE_REVISION CYTELLECT_RUNTIME=cloud CYTELLECT_DATA_DIR=/tmp/cytellect \
-    TMPDIR=/tmp/cytellect/tmp MPLCONFIGDIR=/tmp/cytellect/matplotlib
-USER 10001
-CMD ["cytellect", "serve", "--host", "0.0.0.0", "--port", "8080"]
-```
+| 段 | 中身 |
+|---|---|
+| `cloud-python` | 公式の Python のイメージ。digest で固定する（新しい版への替え方は [CONTRIBUTING](../../../CONTRIBUTING.md#web-サービスのイメージ)） |
+| `cloud-packages` | `uv sync --frozen --no-dev --no-editable --extra cloud` で `/opt/venv` を作り、モジュールを先にコンパイルする。`uv` とソースは、この段にだけある |
+| `cloud-api` | `/opt/venv` と、`/app` に `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.txt`、`runtime-entrypoint.py`。利用者 10001。設定は `CYTELLECT_RUNTIME=cloud`、`CYTELLECT_DATA_DIR=/tmp/cytellect`（`TMPDIR` と `MPLCONFIGDIR` もその中）、`CYTELLECT_CODE_REVISION`。版は `--build-arg CYTELLECT_CODE_REVISION=<40 桁>` で渡し、なければ組み立てが止まる。`cytellect serve --host 0.0.0.0 --port 8080` で動く |
+| `cloud-check` | `cloud-api` に、試験が読み込む pytest と httpx（版は `uv.lock`）、`tests/`、`fixtures/public/`、`scripts/cloud_measure.py` |
+
+- 大きさは、中身が約 0.8 GB、送る時に 248 MB（`cloud-check` は 256 MB）。CPU 1、1 GiB で、起動に使う計算は約 2.2 秒、メモリーは約 0.2 GB、停止は 1 秒以内（2026-12-25、開発の計算機。Cloud Run では測っていない）。`base` から始めると、`uv` のキャッシュまで残って約 1.4 GB、コンパイルしないと約 6.5 秒になる。
+- 同じコミットからは、いつ組み立てても同じファイルになる。ファイルの時刻もそろえると、digest まで同じになる（組み立て方は [W20-2](#w20-2-検証環境への自動の反映)）。時刻を書き残す所（`uv` の導入の記録、コンパイルしたファイル、利用者の行）は、書かないか、時刻によらない形にしてある。
+- 動かすファイルは、どれも利用者 10001 には書き換えられない。書くのは `/tmp` だけ。
+- 本番の DB の住所は、イメージの `/etc/ssl/certs/ca-certificates.crt` を指す（K7）。土台のイメージに入っている。
+- 公開するイメージなので、中身のそれぞれに、版、ライセンス、その版のソースの場所を `THIRD_PARTY_NOTICES.txt` に書く（[docs/oss.md](../../oss.md)）。`psycopg` は LGPL。ライセンスの本文がない部品と、ソースの提供が要るのに場所が分からない部品があれば、組み立てが止まる。
 
 コマンド。`cloud` の時は、どのコマンドも最初に `prepare()` を通る。順番は、記録の設定（W22 の後）、秘密の値の読み込み、K7 の必須の値の確認（`config.check_cloud_settings()`）。`cli.py` の `main()` の中で呼ぶ。`main()` は、足りない設定の名前だけを 1 行で出し、終了コード 2 で終わる（K7）。
 
@@ -180,12 +184,12 @@ CMD ["cytellect", "serve", "--host", "0.0.0.0", "--port", "8080"]
 |---|---|---|
 | `cytellect serve --host 0.0.0.0 --port 8080` | いまのコマンド、K7 | API を動かす。`cloud` の時だけ、`log_config=None`、`server_header=False`、`timeout_graceful_shutdown=8`（Cloud Run は停止の合図から 10 秒で切る）を足す |
 | `cytellect cloud migrate` | K2-2、K7 | 移行を 1 回当て、保存の決まりを記録する。最新なら何もしない |
-| `cytellect cloud check` | この作業 | 新しいイメージが、その環境の設定で動くかを確かめる。順番は、必須の値、DB の版と書き込み（取引の中で 1 行足して取り消す）、保管先（`incoming/` に 1 つ書き、読み、消す）、解析の台の関数があるか。解析は動かさない。落ちた所の名前を出し、終了コード 1 で終わる。保管先は K5-1、台は K12-3 が、1 つずつ足す。`--skip-workers` は、台の確認だけを飛ばす（台は API より後に置くので、初めて置く時と、関数を足す版では、まだないため） |
+| `cytellect cloud check` | この作業 | 新しいイメージが、その環境の設定で動くかを確かめる。順番は、必須の値、DB の版と保存の決まりと書き込み（取引の中で 1 行足して取り消す）、保管先（`incoming/` に 1 つ書き、読み、消す）、解析の台の関数があるか。解析は動かさない。すべて通れば `{"settings": "ok", "database": "ok"}` の形で出す。落ちたら、そこで止め、`cloud_check_failed: database: schema_outdated` のように所と理由だけを出し、終了コード 1 で終わる。保管先は K5-1、台（名前は `workers`）は K12-3 が、`CHECKS` に 1 つずつ足す。`--skip-workers` は、台の確認だけを飛ばす（台は API より後に置くので、初めて置く時と、関数を足す版では、まだないため） |
 | `nightly`、`flag`、`ledger`、`limits`、`replay-deletions`、`restore-…`、`verify` | K16-2、K20-1、K6-2、W07-1、K16-1、K19-2 | [手順書](runbooks.md#0-読み方)の表 |
 
-秘密の値は、1 つの環境変数 `CYTELLECT_SECRETS` に JSON で入れて渡す（`{"CYTELLECT_DATABASE_URL": "…"}`）。ジョブだけが使う値は `CYTELLECT_JOB_SECRETS`。`prepare()` が、中の名前を環境変数へ移し、元の 2 つを消す。別に設定した値があれば、そちらを使う。名前が `CYTELLECT_` か `MODAL_` で始まらないもの、文字列でない値は、`cloud_secrets_invalid` で起動を止める。値は出さない。1 つにまとめる理由は 2 つある。鍵の番号と鍵のように、組で替える値が食い違わない。保管する版の数が、無料の範囲（6 版）に収まる。
+秘密の値は、1 つの環境変数 `CYTELLECT_SECRETS` に JSON で入れて渡す（`{"CYTELLECT_DATABASE_URL": "…"}`）。ジョブだけが使う値は `CYTELLECT_JOB_SECRETS`。`prepare()` が、中の名前を環境変数へ移し、元の 2 つを消す。別に設定した値があれば、そちらを使う。JSON として読めないもの、名前が `CYTELLECT_` か `MODAL_` で始まらないもの、文字列でない値は、`cloud_secrets_invalid: CYTELLECT_SECRETS` で起動を止める（終了コード 2）。中の名前も値も出さない。1 つにまとめる理由は 2 つある。鍵の番号と鍵のように、組で替える値が食い違わない。保管する版の数が、無料の範囲（6 版）に収まる。
 
-必須の設定を足す作業は、K7 の一覧 `CLOUD_REQUIRED` と同じ PR で、値の置き場所も足す。公開してよい値は `infra/cloud/run/*.json`、秘密の値は `cloud_release.py` の一覧 `SECRETS` と、[手順書の鍵の表](runbooks.md#4-鍵の一覧と交換)。どちらにもない名前があれば、試験が落ちる。
+必須の設定を足す作業は、K7 の一覧 `CLOUD_REQUIRED` と同じ PR で、値の置き場所も足す。公開してよい値は `infra/cloud/run/*.json`、秘密の値は `cloud_release.py` の一覧 `SECRETS` と、[手順書の鍵の表](runbooks.md#4-鍵の一覧と交換)。どちらにもない名前、2 か所にある名前、コードが使わない名前があれば、試験（`tests/test_cloud_release.py`）が落ちる。
 
 Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON なら、試験のために依存を足さなくてよい）。`${名前}` には、`render` が環境変数 `CLOUD_名前` の値を入れる。足りない時は `cloud_release_value_missing: 名前` で止める。
 
@@ -201,14 +205,14 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 - 起動の確認に `/v1/ready` を使わない。DB が一時的に止まった時に、台が起動できなくなるため。
 - `cytellect-migrate` と `cytellect-nightly` にも、API と同じ必須の値（`CLOUD_REQUIRED` と、検証環境の `CYTELLECT_RETENTION_SECONDS`）を渡す。`cytellect cloud migrate` は `CYTELLECT_WORKSPACE_RETENTION_MODE` を DB に記録し、API と違う値なら、その API は DB に書けない（K7）。環境で違う値（保存の決まり、日数）は、`render` が環境の名前から入れる。
 - 秘密は `latest` の版を指す。前の版の API へ戻した時も、いまの鍵で動く。
-- `traffic` は `render` が書く。すでに動いている版があれば、すべての通信をその版に残す。最初の 1 回だけ、新しい版に向ける。
+- `traffic` は `render` が書く。いま通信を受けている版の名前を `CLOUD_SERVING` で渡し、すべての通信をその版に残す。最初の 1 回だけ `none` を渡し、新しい版に向ける。空なら止める（渡し忘れて、試していない版に向けないため）。
 - 統計と図を東京へ移す時（K22）に、メモリ 2 GiB、同時の数 10、`/work` の一時ディスク、`cytellect-tick` の時間切れ 600 秒に替える。
 
 検証用の中継サービス `cytellect-proposal-staging`。中身は `services/proposal-worker/scripts/prepare-disabled.mjs` の設定と同じ（AI と GPU の上限はすべて 0）で、違うのは、名前、Cloudflare の D1 の DB `cytellect-proposal-staging`、`workers_dev: false`、W05-1 から W05-3 が足す設定（`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN` など）と、`OWNER_EMAIL` と `MAIL_FROM`（GitHub のシークレット `RELAY_OWNER_EMAIL`、`RELAY_MAIL_FROM` から入れる。空だと、ログインが 503 になる）だけ。管理のページは使えないので、検証環境の研究室とメンバーは SQL で足す（W23 の `create-web-session.mjs` と同じ形）。AI を試すのは、オーナーの許可を得て上限を入れた時だけにし、API から届く住所も、その時だけ付ける。
 
-入口の設定。リポジトリにあるのは、検証環境の名前が入った `services/app-worker/wrangler.toml.example`（W03-1）だけ。`cloud_release.py front --environment <環境>` が、本番では 2 つの名前（入口と、つなぐ先の中継サービス）から `-staging` を外し、`wrangler.toml` に書く。名前が見つからなければ `cloud_release_front_example_changed` で止める。画面の住所はどのファイルにも書かず、最初の 1 回だけ `--domain` で渡す。
+入口の設定。リポジトリにあるのは、検証環境の名前が入った `services/app-worker/wrangler.toml.example`（W03-1）だけ。`cloud_release.py front --environment <環境>` が、本番では 2 つの名前（入口と、つなぐ先の中継サービス）から `-staging` を外し、`wrangler.toml` に書く。名前が見つからない時と、本番の設定にほかの `staging` の名前が残る時は、`cloud_release_front_example_changed` で止める。画面の住所はどのファイルにも書かず、最初の 1 回だけ `--domain` で渡す。
 
-`cloud_check.py` が確かめること。`page --origin <住所> [--commit <40 桁>] [--worker-version <入口の版>] [--tries 3] [--closed]`：最初の画面、その中のスクリプト 1 つ、`/version.json`、`/v1/ready`。`--commit` がある時だけ `/version.json` と比べる。API の版とは比べない（公開と切り戻しの間は、違うのが正しい）。`--closed` は、入口を閉じている間に使い、`/v1/ready` が 503 `busy_try_again` であることを確かめる。`closed --api <住所>`（TN-12）：API の住所を、トークンなし、でたらめなトークン、でたらめな身元の書類、定期処理の道、でたらめな票での台の窓口の 5 通りで直接呼び、401・403・404 のどれかだけが返る。どちらも 20 秒あけて `--tries` の回数（既定 3）まで試し、1 行の JSON（`ok`、`code`、`seconds`）を出す。住所は出さない。`User-Agent` は `Cytellect-check/1` にする（Python の既定の名前は、Cloudflare が 403 を返す）。
+`cloud_check.py` が確かめること。`page --origin <住所> [--commit <40 桁>] [--worker-version <入口の版>] [--tries 3] [--closed]`：最初の画面、その中のスクリプト 1 つ、`/version.json`、`/v1/ready`。`--commit` がある時だけ `/version.json` と比べる。API の版とは比べない（公開と切り戻しの間は、違うのが正しい）。`--worker-version` は `--commit` と一緒に使う。Cloudflare は、公開の中にない版の番号を無視して、ほかの版で答えるため。`--closed` は、入口を閉じている間に使い、`/v1/ready` が 503 `busy_try_again` であることを確かめる。`closed --api <住所>`（TN-12）：API の住所を、トークンなし、でたらめなトークン、でたらめな身元の書類、定期処理の道、でたらめな票での台の窓口の 5 通りで直接呼び、401・403・404 のどれかだけが返る。どちらも 20 秒あけて `--tries` の回数（既定 3）まで試し、1 行の JSON（`ok`、`code`、`seconds`）を出す。住所は出さない。`User-Agent` は `Cytellect-check/1` にする（Python の既定の名前は、Cloudflare が 403 を返す）。
 
 **手順**
 1. `start.py`、`check` と `tests/test_cloud_cli.py` を作り、`serve` を手元で動かす。
@@ -218,14 +222,14 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 5. [手順書](runbooks.md#1-検証環境を用意する)で環境を作り、手で 1 回置く（担当はオーナー）。
 
 **試験**（データは使わない）
-- `tests/test_cloud_cli.py`：壊れた JSON で止まり、値を出さない。`local` の時、`cytellect_api.cloud` を読み込まない。`cloud` の `serve` が応え、応答に `Server` のヘッダーがなく、停止の合図で終わる。`check` が、落ちた所の名前だけを出す。
-- `tests/test_cloud_release.py`：`CLOUD_REQUIRED` のすべての名前に、置き場所がある。入口の設定は、環境で 2 つの名前だけが違う。3 ファイルに値が入る。足りない値は名前だけを出す。表の数字（最大 3、同時 40、900 秒、1 GiB）を固定する。ファイルに、プロジェクト、メール、`run.app` の住所、32 桁の番号がない。
+- `tests/test_cloud_cli.py`：壊れた JSON で止まり、値を出さない。`cloud` の `serve` が応え、応答に `Server` のヘッダーがなく、終わらない依頼があっても、停止の合図で終わる。`check` が、落ちた所の名前だけを出し、DB に何も残さない。`local` の時に `cytellect_api.cloud` を読み込まないことは、`tests/test_cloud_boundary.py` が確かめる。
+- `tests/test_cloud_release.py`：コードが求める設定のそれぞれに、置き場所が 1 つだけあり、ほかの設定は渡さない。3 ファイルの値とイメージの設定で、K7 の確認が通る（両方の環境）。入口の設定は、環境で 2 つの名前だけが違う。足りない値は名前だけを出す。表の数字（最大 3、同時 40、900 秒、1 GiB）を固定する。ファイルに、プロジェクト、メール、`run.app` の住所、32 桁の番号がない。鍵は、手順書の表にある。
 - `tests/test_cloud_check.py`：手元の小さなサーバーで、版の違いと、開いた API を見つける。
-- CI の `fiji-browser` に、`cloud-api` の組み立てと、`docker run` で `/v1/health` が返ることを足す。
-- CO-07 の検査：書き出した画面のフォルダー、イメージの `/app`、`docker history` を `scan_secrets.py --directory` で調べ、0 件。イメージの環境変数に、[契約 §2](contracts.md#2-設定環境変数)の鍵の名前がない。
+- `tests/test_cloud_image.py`（Docker がある時だけ）：組み立てたイメージを、`api.json` の設定と大きさで、通信なし、読み取り専用で動かす。`/v1/health` が返り、停止の合図で終わる。解析のエンジン、開発の道具、書き換えられるファイルがない。一覧に、入っている部品がすべてある。CI の `cloud-image` が、PR と手動の実行で動かし、必須チェックの `python` がその結果を待つ。`main` への push では動かさない。PC 版は、`main` の `Verify` に失敗が 1 つもない時だけ配布されるので、PC 版にないイメージの失敗で止めないため。
+- CO-07 の検査：書き出した画面のフォルダー（CI の `web`）、イメージの `/app` と `cytellect_*`、`docker history`（`tests/test_cloud_image.py`）を `scan_secrets.py --directory` で調べ、0 件。イメージの環境変数に、[契約 §2](contracts.md#2-設定環境変数)の鍵の名前がない。走査の道具は、入れたパッケージのフォルダーを名前で飛ばすので、`--directory` は番号のフォルダーに移してから調べる。
 - TN-12：検証環境で `python3 scripts/cloud_check.py closed --api <API の住所>`。
 - RS-03（段階 2）：[手順書](runbooks.md)だけで、空のアカウントから作り直す。
-- コマンド：`uv run pytest tests/test_cloud_cli.py tests/test_cloud_release.py tests/test_cloud_check.py`
+- コマンド：`uv run pytest tests/test_cloud_cli.py tests/test_cloud_release.py tests/test_cloud_check.py tests/test_image_notices.py`。イメージの試験は [CONTRIBUTING](../../../CONTRIBUTING.md#web-サービスのイメージ)。
 
 **完了の条件** 検証環境で `page` と `closed` が通る。リポジトリ、イメージ、画面のファイルに、鍵とアカウントの名前がない。
 
@@ -255,7 +259,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 - `scripts/cloud_release.py`：`decide`、`serving`、`artifact` を足す。
 - `scripts/ci_changes.py`：`scripts/cloud_*` を `python`（`scripts/*` より前）、`infra/cloud/*` を `python`（`infra/*` より前）にする。`services/app-worker/*` は W03-1 が足す。
 - `.github/workflows/windows-msix.yml:13` の `services/**` の後に `'!services/app-worker/**'` を足す。
-- `services/proposal-worker/.gitignore` に `wrangler.generated.json`。`tests/test_cloud_place.py`（新規）、`tests/test_ci_changes.py`、`docs/ci.md`、`docs/proposal-service.md:3`、`SECURITY.md:157`、`SECURITY.en.md:157`（鍵の置き場所に、`main` に限定した環境を足す）。
+- `tests/test_cloud_place.py`（新規）、`tests/test_ci_changes.py`、`docs/ci.md`、`docs/proposal-service.md:3`、`SECURITY.md:157`、`SECURITY.en.md:157`（鍵の置き場所に、`main` に限定した環境を足す）。
 
 **仕様**
 
@@ -270,10 +274,10 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | `nothing` | 文書だけが変わった | 置かない |
 | `older` | いま置いてある版のほうが新しい | 置かない。CI の終わる順番は、マージの順番と違うことがある |
 
-組み立て。1 つのコミットで 1 回だけ。段 `cloud-api`、`cloud-check`（W20-1）、`cloud-worker`（K12-3）を、`ghcr.io/<所有者>/cytellect-cloud-api`、`-worker`、`-check` に、コミットの番号のタグで置く。どの段にも `--build-arg CYTELLECT_CODE_REVISION=<コミット>` を渡す。タグがあれば作り直さない。以後は digest だけを使う。画面は、`CYTELLECT_BUILD_ID=<コミット>` で `apps/web/scripts/build-cloud.mjs`（W02）を動かして書き出す。成果物 `cloud-<コミット>-api`、`-worker`、`-check`、`-screen` を残す（90 日）。イメージの 3 つは、名前と digest を 1 行書いたファイル（`api.txt` など）。置き終わった時の成果物 `cloud-<コミット>-<環境>` は、`placed.json`（`{"commit", "before", "images", "at"}`。`before` は 1 つ前の版）。`cloud-worker` には、Fiji の確かめた写しを `ci.yml` の `fiji-browser` と同じキャッシュから渡す。
+組み立て。1 つのコミットで 1 回だけ。段 `cloud-api`、`cloud-check`（W20-1）、`cloud-worker`（K12-3）を、`ghcr.io/<所有者>/cytellect-cloud-api`、`-worker`、`-check` に、コミットの番号のタグで置く。どの段にも `--build-arg CYTELLECT_CODE_REVISION=<コミット>` を渡す。同じコミットから同じ digest になるように、`--build-arg SOURCE_DATE_EPOCH=<コミットの時刻>`、`--provenance=false`、出力の `rewrite-timestamp=true` も付ける（W20-1 が、`docker build … --output type=oci,…` の 2 回の組み立てで確かめた。GHCR へ直接送る形では、まだ試していない）。タグがあれば作り直さない。以後は digest だけを使う。画面は、`CYTELLECT_BUILD_ID=<コミット>` で `apps/web/scripts/build-cloud.mjs`（W02）を動かして書き出す。成果物 `cloud-<コミット>-api`、`-worker`、`-check`、`-screen` を残す（90 日）。イメージの 3 つは、名前と digest を 1 行書いたファイル（`api.txt` など）。置き終わった時の成果物 `cloud-<コミット>-<環境>` は、`placed.json`（`{"commit", "before", "images", "at"}`。`before` は 1 つ前の版）。`cloud-worker` には、Fiji の確かめた写しを `ci.yml` の `fiji-browser` と同じキャッシュから渡す。
 - 成果物は、名前だけで選ばない。PR の実行も、同じ名前の成果物を残せるため。`cloud_release.py artifact` が、このリポジトリの `main` で動いた実行（`workflow_run` の `head_branch` が `main` で、`head_repository_id` と `repository_id` が同じ）の、期限の内で最も新しいものだけを選ぶ。イメージの名前と digest の形も確かめる。
 - `cytellect-cloud-api` と `cytellect-cloud-check` は公開のパッケージにする（オーナーが 1 回だけ設定する）。Cloud Run は、公開の GHCR のイメージを直接読める。
-- `cytellect-cloud-worker` は非公開のままにする。Fiji を含み、公開すると GPL の部品のソースを添える義務が生じる（`docs/oss.md:19`）。追加学習した重みは、どのイメージにも入れない。Modal には、その実行だけで使える `GITHUB_TOKEN`（`packages: read`）を渡し、長く使う鍵を増やさない。
+- `cytellect-cloud-worker` は非公開のままにする。Fiji を含み、公開すると GPL の部品のソースを添える義務が生じる（[docs/oss.md](../../oss.md#配布物ごとの構成)）。追加学習した重みは、どのイメージにも入れない。Modal には、その実行だけで使える `GITHUB_TOKEN`（`packages: read`）を渡し、長く使う鍵を増やさない。
 
 置く順番。`cloud-place.yml` が `cloud_place.sh` の部分を順に呼ぶ。
 
