@@ -29,7 +29,8 @@ updates are remeasured on current masks. Old statistics remain visibly labelled 
 
 Every chosen file is sent as it is ([plan](drafts/open-any-image/plan.md)): the browser judges, groups and refuses nothing, and
 its file picker hides no file. The files of one choice are one import (`lib/workspace/imports.ts`). They go in pieces, four files
-at once, and after a lost connection from where each stopped. The service finds the images inside
+at once, and after a lost connection from where each stopped. Files of one colour, height or time each go with a plan that says
+which of them are [one image](#which-files-are-one-field). The service finds the images inside
 ([imports](generic-regions.md#imports)), and each is shown as soon as it is read. The image on screen stays, a detection goes on
 beside it, and any other operation under way ends first. The line beside the input counts the files that are sent, then those that
 are read (「画像を読み取り中：12 / 40」), with 「中止」: images that came stay, and an import that gave none is forgotten. Files
@@ -49,7 +50,8 @@ also holds when the page is read again meanwhile, and an image that the research
 connection is shown by the connection notice, and the sending goes on once the service answers
 ([Packaged local browser workspace](#packaged-local-browser-workspace)).
 
-How an image was read stands below it, in the service's words (`reading_lines`: 「読み方：Z 14 枚：明るさは合計、輪郭は最大値」).
+A colour is called by its stain, else as its file calls it (AF647, Cy3), else by its number. How an image was read stands below
+the image, in the service's words (`reading_lines`: 「読み方：Z 14 枚：明るさは合計、輪郭は最大値」).
 「変える」 reads all images of the same form in another way: one plane, another time, colours as one or as three. Their outlines
 are found again. Where the values of a brightness depend on it, the name of the table and of the result says so (`axis_note`:
 「核の平均輝度（NPM1、Z 14 枚の合計）」). `GET /v1/region-fields/{id}/preview?plane=outline` gives the plane on which outlines are
@@ -182,10 +184,9 @@ Numeric CSV import handles already measured assays; no instrument-specific proce
 ### Which files are one field
 
 A field may lie in several files: one for each colour, plane or time. `planOf` (`import-plan.ts`) reads from the names of the
-chosen files which of them belong together. The plan is made for the import on the server, to be sent with the files
-([plan](drafts/open-any-image/plan.md), section 2.1); no screen uses it yet. It decides nothing about whether a file is used:
-every file is sent and opened, one that the plan does not name is read by itself, and the server takes a planned field apart
-when its files hold more than one colour or have another size.
+chosen files which of them belong together, and the plan goes to the server with them ([plan](drafts/open-any-image/plan.md),
+section 2.1). It decides nothing about whether a file is used: every file is sent and opened, one that the plan does not name is
+read by itself, and the server takes a planned field apart when its files hold more than one colour or have another size.
 
 Names written alike are laid over each other (`name-parts.ts`). The part that changes while the rest stays the same is the
 colour when it reads as one (`name-reading.ts`): a dye, a filter, a fluorescent protein or a kind of light, a number after a

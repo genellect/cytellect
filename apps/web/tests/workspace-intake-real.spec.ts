@@ -1,9 +1,9 @@
 import {expect, test, type Page} from "@playwright/test";
 import {execFileSync} from "node:child_process";
-import {mkdir, mkdtemp, rm, writeFile} from "node:fs/promises";
+import {createHash} from "node:crypto";
+import {mkdir, mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import path from "node:path";
-import {a9, composite} from "./composite";
 
 /**
  * What a researcher meets with real files and the real service: every chosen file is sent as it is, the images inside appear, and
@@ -18,16 +18,22 @@ type Payload = {name:string;mimeType:string;buffer:Buffer};
 interface Design {groups:Array<{id:string;label:string}>;control_group_id:string;runs:Array<{id:string;label:string}>;fields:Record<string, {group_id:string;run_id:string}>;independence_confirmed:boolean;run_preparation?:unknown}
 
 const tiff = (name:string, buffer:Buffer):Payload => ({name, mimeType:"image/tiff", buffer});
-/** Bytes that a line of Python writes; `sys.argv[1]` is the public DNA image of a9. */
-const written = (...lines:string[]) => execFileSync(python!, ["-B", "-c", ["import io,sys,numpy as np,tifffile", "image=tifffile.imread(sys.argv[1]);out=io.BytesIO()", ...lines, "sys.stdout.buffer.write(out.getvalue())"].join("\n"), path.join(inputs!, "a9-dna.tif")],
+/** Bytes that lines of Python write to `out`; `images` are registered public images. */
+const written = (images:readonly string[], ...lines:string[]) => execFileSync(python!, ["-B", "-c", ["import io,sys,numpy as np,tifffile", "images=[tifffile.imread(name) for name in sys.argv[1:]];out=io.BytesIO()", ...lines, "sys.stdout.buffer.write(out.getvalue())"].join("\n"), ...images.map(name => path.join(inputs!, name))],
   {env:process.env, stdio:["ignore", "pipe", "pipe"], maxBuffer:1024 ** 3});
 async function files() {
-  const field = (await a9(python!, inputs!)).file.buffer, other = composite(python!, ["f9620-actin.tif", "f9620-dna.tif"].map(name => path.join(inputs!, name)));
-  return {a9: tiff("BBBC007-a9.tif", field), f9620: tiff("BBBC007-f9620.tif", other), copy: tiff("BBBC007-a9 のコピー.tif", field), cut: tiff("BBBC007-e3.tif", other.subarray(0, 32)), whole: tiff("BBBC007-e3.tif", written("tifffile.imwrite(out,image[:200])")),
+  const manifest = JSON.parse(await readFile(path.join(inputs!, "manifest.json"), "utf8")) as {files:Record<string, string>};
+  const read = async (name:string) => {const bytes = await readFile(path.join(inputs!, name));expect(createHash("sha256").update(bytes).digest("hex")).toBe(manifest.files[name]);return bytes;};
+  const [a9dna, a9actin, f9620dna, f9620actin] = await Promise.all(["a9-dna.tif", "a9-actin.tif", "f9620-dna.tif", "f9620-actin.tif"].map(read));
+  // One file with both colours, as Fiji saves a composite.
+  const both = (field:string) => written([`${field}-actin.tif`, `${field}-dna.tif`], "tifffile.imwrite(out,np.stack(images),imagej=True,metadata={'axes':'CYX'})"), field = both("a9"), other = both("f9620");
+  return {a9: tiff("BBBC007-a9.tif", field), f9620: tiff("BBBC007-f9620.tif", other), copy: tiff("BBBC007-a9 のコピー.tif", field), cut: tiff("BBBC007-e3.tif", other.subarray(0, 32)), whole: tiff("BBBC007-e3.tif", written(["a9-dna.tif"], "tifffile.imwrite(out,images[0][:200])")),
+    // One file for each colour, under the names of the Issue (#284).
+    colours: [tiff("BBBC007-a9-C01.tif", a9dna), tiff("BBBC007-a9-C02.tif", a9actin), tiff("BBBC007-f9620-C01.tif", f9620dna), tiff("BBBC007-f9620-C02.tif", f9620actin)],
     // Nine plain squares with the numbers 1 to 9.
-    regions: tiff("a9 の輪郭.tif", written("numbers=np.zeros(image.shape[:2],np.int32)", "for n in range(9): numbers[20+40*(n//3):40+40*(n//3),20+40*(n%3):40+40*(n%3)]=n+1", "tifffile.imwrite(out,numbers)")),
+    regions: tiff("a9 の輪郭.tif", written(["a9-dna.tif"], "numbers=np.zeros(images[0].shape[:2],np.int32)", "for n in range(9): numbers[20+40*(n//3):40+40*(n//3),20+40*(n%3):40+40*(n%3)]=n+1", "tifffile.imwrite(out,numbers)")),
     // Three planes along Z, each the public image.
-    stack: tiff("a9 の Z.tif", written("tifffile.imwrite(out,np.stack([image]*3),imagej=True,metadata={'axes':'ZYX'})")),
+    stack: tiff("a9 の Z.tif", written(["a9-dna.tif"], "tifffile.imwrite(out,np.stack(images*3),imagej=True,metadata={'axes':'ZYX'})")),
     text: {name:"読み方.txt", mimeType:"text/plain", buffer:Buffer.from("BBBC007")}};
 }
 
@@ -74,6 +80,30 @@ test.describe("real files against the real API", () => {
     expect(fields.map(field => [field.display_name, field.image_info.channels.length]).sort()).toEqual([["BBBC007-a9", 2], ["BBBC007-e3", 1], ["BBBC007-f9620", 2]]);
     await page.reload();await expect(cards(page)).toHaveCount(3, {timeout:60000});
     await page.getByRole("button", {name:"取込 2件", exact:true}).click();await expect(row(page, "BBBC007-a9 のコピー.tif")).toBeVisible();
+  });
+
+  test("files of one colour each are one image where their names say so, whatever the order in which they are chosen", async ({page}) => {
+    const input = await files();await signIn(page);
+    await page.getByTestId("file-input").setInputFiles([input.colours[0], input.colours[1], input.colours[3], input.colours[2]]);
+    await expect(line(page)).toHaveText("画像を 2 枚追加", {timeout:120000});await expect(cards(page)).toHaveCount(2);
+    await expect(page.getByRole("button", {name:/^取込/})).toHaveCount(0);
+    // Eight plain planes under the names of a Yokogawa CellVoyager: two places in four colours, as in the JUMP acceptance. Each has a
+    // value of its own.
+    const planes = [1, 2].flatMap(site => ["A01Z01C01", "A02Z01C03", "A03Z01C04", "A04Z01C05"].map((name, at) =>
+      tiff(`CP-CC9-R1-01_A02_T0001F00${site}L01${name}.tif`, written([], `tifffile.imwrite(out,np.full((64,64),${100 * site + at},np.uint16))`))));
+    await page.getByTestId("file-input").setInputFiles(planes.reverse());
+    await expect(cards(page)).toHaveCount(4, {timeout:120000});
+    const fields = await read<Array<{display_name:string;image_info:{channels:Array<{channel_id:string}>;reading:{sources:Array<{path:string}>}}}>>(page, "region-fields");
+    const joined = Object.fromEntries(fields.map(field => [field.display_name, [field.image_info.channels.map(channel => channel.channel_id).sort().join(), field.image_info.reading.sources.length]]));
+    expect(Object.values(joined)).toHaveLength(4);
+    expect(joined).toMatchObject({"BBBC007-a9": ["c01,c02", 2], "BBBC007-f9620": ["c01,c02", 2]});
+    expect(Object.values(joined).filter(([ids]) => ids === "c01,c03,c04,c05")).toHaveLength(2);
+    // Every colour holds the values of its own file.
+    const values = JSON.parse(execFileSync(python!, ["-B", "-c", ["import json,os,sys,numpy as np", "from pathlib import Path", "from cytellect_api.db import Store,fields", "root=Path(os.environ['CYTELLECT_TEST_DATA_DIR'])",
+      "store=Store(root,workspace_retention_mode=('manual' if (root/'.manual-workspace-retention').exists() else 'ttl'));wid=sys.argv[1]",
+      "print(json.dumps([{c:int(np.load(store.safe_path('workspaces',wid,'fields',f['id'],name)).max()) for c,name in f['image_info']['channel_arrays'].items()} for f in store.rows(fields,workspace_id=wid) if len(f['image_info']['channels'])==4]))"].join("\n"),
+      workspaceId(page)], {encoding:"utf8", env:process.env, stdio:["ignore", "pipe", "pipe"]})) as Array<Record<string, number>>;
+    expect(values.sort((one, other) => one.c01 - other.c01)).toEqual([{c01:100, c03:101, c04:102, c05:103}, {c01:200, c03:201, c04:202, c05:203}]);
   });
 
   test("images added in a group's cell stay in that group with a broken file beside them, also after the page is read again", async ({page}) => {

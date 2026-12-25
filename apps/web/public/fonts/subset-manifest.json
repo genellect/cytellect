@@ -1178,6 +1178,7 @@
     "apps/web/src/lib/workspace/cellpose-settings.ts",
     "apps/web/src/lib/workspace/channel-assignments.ts",
     "apps/web/src/lib/workspace/channel-gate.ts",
+    "apps/web/src/lib/workspace/channel-words.ts",
     "apps/web/src/lib/workspace/color-by.ts",
     "apps/web/src/lib/workspace/comparison-adapter.ts",
     "apps/web/src/lib/workspace/compound-outlines.ts",
@@ -1190,10 +1191,15 @@
     "apps/web/src/lib/workspace/grouping.ts",
     "apps/web/src/lib/workspace/image-viewport.ts",
     "apps/web/src/lib/workspace/import-places.ts",
+    "apps/web/src/lib/workspace/import-plan.ts",
     "apps/web/src/lib/workspace/imports.ts",
     "apps/web/src/lib/workspace/intake-reasons.ts",
     "apps/web/src/lib/workspace/intake-record.ts",
     "apps/web/src/lib/workspace/metric-catalog.ts",
+    "apps/web/src/lib/workspace/name-axes.ts",
+    "apps/web/src/lib/workspace/name-parts.ts",
+    "apps/web/src/lib/workspace/name-patterns.fixture.ts",
+    "apps/web/src/lib/workspace/name-reading.ts",
     "apps/web/src/lib/workspace/nucleolar-definition.ts",
     "apps/web/src/lib/workspace/primary-outcome.ts",
     "apps/web/src/lib/workspace/proposal-mapping.ts",
@@ -1213,6 +1219,6 @@
     "services/showcase/datasets/zenodo-6643470-oxaliplatin.json",
     "services/showcase/datasets/zenodo-6643470.json"
   ],
-  "sources_sha256": "8cb88a63d11b4d3b87b9c78794ba82655c7942cfa79ab5c33194971e7ebf3e36",
+  "sources_sha256": "08732c0f0155949e5ffc607bcd5d4fe275c17c5c705c86dc3dee07522c689a08",
   "output_sha256": "25d86c4029c20bef6165216fbb1a0e4d9dc36932936cf9bb3b05a1e4c69abc69"
 }

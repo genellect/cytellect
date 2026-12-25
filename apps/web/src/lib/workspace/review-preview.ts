@@ -15,6 +15,10 @@ export interface ReviewChannel {
   /** Where `stain` came from: a saved assignment, or the registered channel's identity source. */
   stainSource?: StainSource | "assignment";
 }
+/** What a colour is called: by its stain, else as its file calls it (AF647, Cy3), else by its ID. */
+export const channelName = ({id, label, stain}: {id: string; label?: string; stain?: string | null}): string => stain || label || id;
+/** The same with the ID, where one of several is chosen. */
+export const channelChoice = (channel: Parameters<typeof channelName>[0]): string => {const name = channelName(channel);return name === channel.id ? name : `${name} · ${channel.id}`;};
 export interface ReviewField {
   id: string;
   label: string;
@@ -114,7 +118,8 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
       const link=links.entries.find(value=>value.field_id===input.id);
       const channels = input.image_info.channels.map(channel => {
         const assignment = assigned.get(channel.channel_id);
-        return {id: channel.channel_id, label: assignment ? assignment.stain || channel.channel_id : channel.label,
+        // Without a stain a channel is called as its file calls it (AF647, Cy3); a stain that was taken away is not named again.
+        return {id: channel.channel_id, label: assignment ? assignment.stain || (channel.stain ? channel.channel_id : channel.label) : channel.label,
           stain: assignment ? assignment.stain : channel.stain, role: assignment?.role ?? null,
           stainSource: assignment ? "assignment" as const : channel.identity_source};
       });

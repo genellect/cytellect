@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState,type ReactNode} from "react";
-import type {ReviewField,ReviewTarget} from "@/lib/workspace/review-preview";
+import {channelName,type ReviewField,type ReviewTarget} from "@/lib/workspace/review-preview";
 import {NUCLEOLUS_CONTEXT} from "@/lib/workspace/context-pick";
 import {progressText} from "@/lib/workspace/run-progress";
 import type {SavedResult} from "@/lib/workspace/api-adapter";
@@ -101,7 +101,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   const layersOf=(field:ReviewField,index:number)=>compositeLayers(field,overlay).map(layer=>{const slot=layerSlots[stains.indexOf(layer.channel)];return {...layer,src:slot?.urls[index]??layer.src};});
   const layerRanges=stains.map((id,position)=>{const slot=layerSlots[position];return slot&&slot.shared.status==="shared"&&!slot.failed&&!slot.own?{channel:id,black:(slot.range??slot.shared).black,white:(slot.range??slot.shared).white}:null;});
   const display:PairDisplay|null=!run?null:merged?{shared:stains.length<=4&&layerRanges.every(Boolean),composite:true,fields:shownFields,
-      stains:layerRanges.flatMap(value=>value?[{name:panes.flatMap(pane=>pane.field?.channels??[]).find(item=>item.id===value.channel)?.stain||value.channel,black:value.black,white:value.white}]:[])}
+      stains:layerRanges.flatMap(value=>value?[{name:channelName(panes.flatMap(pane=>pane.field?.channels??[]).find(item=>item.id===value.channel)??{id:value.channel}),black:value.black,white:value.white}]:[])}
     :shared.status==="shared"&&!failed&&!own?{shared:true,black:(range??shared).black,white:(range??shared).white,fields:shownFields}:{shared:false,fields:shownFields};
   const displayValue=JSON.stringify(display);
   // Both panes have the same size; the first one's body is measured for the shared layout.
@@ -140,7 +140,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       const rows=value?.rows.filter(row=>row.channel_id===channel)??[];
       const count=value?new Set(value.masks.regions.map(region=>region.id)).size:null;
       // What the nucleoli were detected from, beside their count (A02).
-      const basis=field&&value&&!saved&&target==="nucleoli"?nucleolarBasis(r.shownRecipe(field.id,target),id=>field.channels.find(ch=>ch.id===id)?.stain||id):"";
+      const basis=field&&value&&!saved&&target==="nucleoli"?nucleolarBasis(r.shownRecipe(field.id,target),id=>channelName(field.channels.find(ch=>ch.id===id)??{id})):"";
       const select=(n:number)=>{if(field)onSelect(field.id,channel,n);};
       // The table's rows and the dots are nuclei; the image's regions are too, except while it shows nucleoli (U19).
       const selectNucleus=requested?.selection&&field?(n:number)=>requested.selection!.select(field.id,n):select;

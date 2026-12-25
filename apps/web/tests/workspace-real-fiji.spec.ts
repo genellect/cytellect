@@ -1,8 +1,8 @@
 import {expect, test} from "@playwright/test";
 import {execFileSync} from "node:child_process";
-import {mkdir, writeFile} from "node:fs/promises";
+import {createHash} from "node:crypto";
+import {mkdir, readFile, writeFile} from "node:fs/promises";
 import path from "node:path";
-import {a9} from "./composite";
 import {openEmptyWorkspace} from "./workspace-session";
 
 /** Opt-in registered-public-image acceptance; no detection or measurement mocks. */
@@ -17,7 +17,10 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
   }
   test.skip(!inputs || !output || !python || !data || !api, "Requires explicitly configured isolated Fiji runtime and registered public inputs");
   await mkdir(output!, {recursive: true});
-  const chosen = await a9(python!, inputs!);
+  const manifest = JSON.parse(await readFile(path.join(inputs!, "manifest.json"), "utf8"));
+  const original = ["a9-actin.tif", "a9-dna.tif"];
+  const bytes = await Promise.all(original.map(name => readFile(path.join(inputs!, name))));
+  bytes.forEach((value, index) => expect(createHash("sha256").update(value).digest("hex")).toBe(manifest.files[original[index]]));
   const entry = await openEmptyWorkspace(page, "Registered BBBC007");
   const opened = new URL(entry, "http://localhost").searchParams.get("id"), firstRead = opened ? `/v1/workspaces/${opened}` : "/v1/workspaces";
   // Keep the first actual initial workspace read pending, without replacing its
@@ -44,7 +47,8 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
     releaseInitialization();
   }
   await expect(page.getByTestId("file-input")).toBeEnabled();
-  await page.getByTestId("file-input").setInputFiles(chosen.file);
+  await page.getByTestId("file-input").setInputFiles(bytes.map((buffer, index) => ({name: `a9_c${index + 1}.tif`, mimeType: "image/tiff", buffer})));
+  // Two files of one colour each are one image, as their names say.
   await expect(page.getByRole("status").filter({hasText: "画像を 1 枚追加"})).toBeVisible({timeout: 120000});
   // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
@@ -131,5 +135,5 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
     await writeFile(path.join(output!, name), body);
   }
   await page.screenshot({path: path.join(output!, "bbbc007-after.png"), fullPage: true});
-  await writeFile(path.join(output!, "receipt.json"), JSON.stringify({dataset: "BBBC007", input_sha256: chosen.sha256, workspace: field.workspace_id, initial_revision: initial.revision_id, corrected_revision: corrected.revision_id, reference, exported_bytes: sizes, scope: "actual Fiji and same-mask raw arithmetic/export acceptance; not detector accuracy or biological validation"}, null, 2));
+  await writeFile(path.join(output!, "receipt.json"), JSON.stringify({dataset: "BBBC007", input_sha256: original.map(name => manifest.files[name]), workspace: field.workspace_id, initial_revision: initial.revision_id, corrected_revision: corrected.revision_id, reference, exported_bytes: sizes, scope: "actual Fiji and same-mask raw arithmetic/export acceptance; not detector accuracy or biological validation"}, null, 2));
 });

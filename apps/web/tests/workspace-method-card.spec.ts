@@ -1,8 +1,8 @@
 import {expect, test} from "@playwright/test";
 import {execFileSync} from "node:child_process";
-import {mkdir} from "node:fs/promises";
+import {createHash} from "node:crypto";
+import {mkdir, readFile} from "node:fs/promises";
 import path from "node:path";
-import {a9} from "./composite";
 import type {WorkspaceRun,WorkspaceSelection} from "../src/lib/workspace/api-adapter";
 
 /** Registered real input checks execution/wiring, not biological accuracy of the candidates. */
@@ -12,7 +12,10 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   if(process.env.CYTELLECT_REQUIRE_REAL_FIJI==="1")for(const value of [inputs,output,python,data,api])expect(value).toBeTruthy();
   test.skip(!inputs||!output||!python||!data||!api,"Requires explicitly configured isolated Fiji runtime and registered public inputs");
   await mkdir(output!,{recursive:true});
-  const {file}=await a9(python!,inputs!);
+  const manifest=JSON.parse(await readFile(path.join(inputs!,"manifest.json"),"utf8"));
+  const original=["a9-actin.tif","a9-dna.tif"];
+  const bytes=await Promise.all(original.map(name=>readFile(path.join(inputs!,name))));
+  bytes.forEach((value,index)=>expect(createHash("sha256").update(value).digest("hex")).toBe(manifest.files[original[index]]));
   const token=execFileSync(python!,["-B","-c","import os;from pathlib import Path;from cytellect_api.db import Store;print(Store(Path(os.environ['CYTELLECT_TEST_DATA_DIR']),workspace_retention_mode=('manual' if (Path(os.environ['CYTELLECT_TEST_DATA_DIR'])/'.manual-workspace-retention').exists() else 'ttl')).invite(3600))"],{encoding:"utf8",env:process.env,stdio:["ignore","pipe","ignore"]}).trim();
   const redeemed=await page.request.post(`${api}/v1/invitations/redeem`,{headers:{Origin:process.env.CYTELLECT_WEB_URL!,"X-Cytellect-Request":"1"},data:{token}});
   expect(redeemed.ok()).toBeTruthy();
@@ -24,7 +27,7 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   let paidCalls=0;
   page.on("request",request=>{const p=new URL(request.url()).pathname;if(request.method()!=="POST")return;if(p.endsWith("/selection")||p.endsWith("/accept"))selectionWrites.push(p);if(p.endsWith("/runs"))runRequests.push(request.postDataJSON());if(p.endsWith("/proposal-drafts"))paidCalls++;});
   const created=page.waitForResponse(response=>new URL(response.url()).pathname==="/v1/workspaces"&&response.request().method()==="POST");
-  await page.getByTestId("file-input").setInputFiles(file);
+  await page.getByTestId("file-input").setInputFiles(bytes.map((buffer,index)=>({name:`a9_c${index+1}.tif`,mimeType:"image/tiff",buffer})));
   // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
