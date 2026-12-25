@@ -27,7 +27,8 @@ from .nucleolar_detector_v2 import (
     NucleolarDetectorV22,
     detect_nucleoli_v2,
 )
-from .regions import RegionModel, _array_hash
+from .pixel_values import Brightness, is_plane
+from .regions import RegionModel, _array_hash, plane_hash
 
 
 class NucleolarDetectorSpec(RegionModel):
@@ -43,7 +44,7 @@ class NucleolarDetectorV11(RegionModel):
     engine: Literal["fiji-nucleolar-compartments"] = "fiji-nucleolar-compartments"
     protocol_version: Literal["1.1.0"] = "1.1.0"
     threshold_method: Literal["otsu", "manual"] = "otsu"
-    threshold: FiniteFloat | None = None  # in values of the image
+    threshold: Annotated[FiniteFloat | None, Brightness.LEVEL] = None
     smoothing_sigma_px: Annotated[FiniteFloat, Field(ge=0, le=10)] = 0.0
     minimum_area_px: Annotated[int, Field(strict=True, ge=1, le=100000)] = 1
     maximum_area_px: Annotated[int, Field(strict=True, ge=1)] | None = None
@@ -181,11 +182,10 @@ def detect_compartments(
     validate_label_array(nuclei)
     if set(channels) != {"dapi", "ncl"}:
         raise ValueError("compartment_channels_required")
-    if any(not isinstance(image, np.ndarray) or image.shape != nuclei.shape
-           or image.dtype not in (np.uint8, np.uint16) for image in channels.values()):
+    if any(not is_plane(image) or image.shape != nuclei.shape
+           or image.dtype not in (np.uint8, np.uint16) and not isinstance(parameters, NclObjectDetector) for image in channels.values()):
         raise ValueError("compartment_source_shape_or_dtype_invalid")
-    source_hashes = {role: _array_hash(image, "|u1" if image.dtype.itemsize == 1 else "<u2")
-                     for role, image in channels.items()}
+    source_hashes = {role: plane_hash(image) for role, image in channels.items()}
     nuclear_hash = _array_hash(nuclei, "<u4")
     folder = output_dir if in_bands(nuclei.shape) else None
     in_parts = needs_parts(nuclei, max(label_areas(nuclei), default=0))
@@ -232,8 +232,7 @@ def detect_compartments(
         channels, recipe, output_dir, executable, nuclei=nuclei, scratch_root=scratch_root,
     )
     if (_array_hash(nuclei, "<u4") != nuclear_hash
-            or any(_array_hash(image, "|u1" if image.dtype.itemsize == 1 else "<u2") != source_hashes[role]
-                   for role, image in channels.items())):
+            or any(plane_hash(image) != source_hashes[role] for role, image in channels.items())):
         raise engine.EngineUnavailable("compartment_source_modified")
     if (returned_nuclei is not nuclei and not np.array_equal(returned_nuclei, nuclei)) or info.get("nuclei_reused") is not True:
         raise engine.EngineUnavailable("fiji_modified_preserved_nuclei")

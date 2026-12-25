@@ -15,6 +15,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from .field_bands import band_rows, let_go
+from .pixel_values import Brightness
 from .regions import RegionModel, _array_hash
 
 ONE_RUN_SIDE = 4096  # of an image that ImageJ is given as a whole
@@ -26,7 +27,7 @@ class SignalDetectorSpec(RegionModel):
     engine: Literal["fiji-positive-regions"] = "fiji-positive-regions"
     protocol_version: Literal["1.0.0"] = "1.0.0"
     threshold_method: Literal["otsu", "manual"]
-    threshold: FiniteFloat | None = None  # in values of the image
+    threshold: Annotated[FiniteFloat | None, Brightness.LEVEL] = None
     smoothing_sigma_px: Annotated[FiniteFloat, Field(ge=0, le=10)] = 0.0
     minimum_area_px: Annotated[int, Field(ge=1, le=100000)] = 1
     split_touching: bool = False

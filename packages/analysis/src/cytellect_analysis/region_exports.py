@@ -253,7 +253,8 @@ def _copies_field(fid, copies):
         + (f"; {record['pixels_without_a_number']} pixels without a number as step 0" if record["pixels_without_a_number"] else "")
         + (f"; {record['values_below_the_line'] + record['values_above_the_line']} values beyond the ends cut to them"
            if record["values_below_the_line"] + record["values_above_the_line"] else "")
-        + "). The measurement used the original values." for cid, record in sorted(copies.items()))
+        + "). The measurement used the original values." for cid, record in sorted(copies.items())
+    ) + " Thresholds and other brightnesses in the settings and records of the detector are values of the image, not steps."
 
 
 def _values_line(report):

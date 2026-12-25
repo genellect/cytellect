@@ -3,27 +3,37 @@
 A measurement is calculated from the values themselves, in 64-bit floats. A pixel that holds no number (NaN, or infinite) is
 left out of it and counted. The detectors take 8 or 16 bits: only the copy that they see is brought to 16 bits, on one
 straight line, and the line is recorded. A plane of 8 or 16 bits without a sign is its own copy.
+
+Brightnesses that a person gives to a detector or reads from its record are values of the image all the same
+(detector_units.py).
 """
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
+from enum import Enum
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal
 
 import numpy as np
-from pydantic import BaseModel
 
 from .field_bands import band_rows, let_go, scratch_plane
 
 SampleType = Literal["uint8", "uint16", "int8", "int16", "int32", "uint32", "int64", "uint64", "float16", "float32", "float64"]
 STEPS = 65535  # of a 16-bit copy
-# One stray value far away from all others (a division by almost nothing, a broken pixel) must not press the image into a
-# few steps: where the line would be a hundred times longer than all but these percentiles of the pixels need, it ends there.
+# A few stray values far away from all others (a division by almost nothing) must not press the image into a few steps. All but
+# the 0.01 % at each end lie within a range; the line goes on for at most STRAY times this range above it, where a small bright
+# object may lie, and ends at it below.
 CENTRAL = (0.01, 99.99)
 STRAY = 100
+FAR = 1000  # times a brightness that is compared with: what is brighter needs no steps of its own
 SAMPLE = 2048  # at most so many rows and columns are looked at for these percentiles
 
-Threshold = TypeVar("Threshold", bound=BaseModel)
+
+class Brightness(Enum):
+    """What a number measures that is given in values of the image. Written in the type of a setting: Annotated[..., LEVEL]."""
+    LEVEL = "a brightness"
+    DIFFERENCE = "a difference between two brightnesses"
 
 
 def is_plane(plane: Any) -> bool:
@@ -95,12 +105,13 @@ def whole(plane: np.ndarray) -> bool:
     return True
 
 
-def detector_line(plane: np.ndarray) -> dict[str, Any] | None:
+def detector_line(plane: np.ndarray, levels: Iterable[float] = ()) -> dict[str, Any] | None:
     """How the values become the steps 0 to 65,535 that a detector sees; None for a plane that it takes as it is.
 
     Whole numbers within 16 bits stay what they are: the same image saved in 16 and in 32 bits is the same to a detector.
     Other values are put on a line from zero, or from the smallest one if any is below zero, to the largest: without
-    negative values, the ratio of two of them stays that ratio.
+    negative values, the ratio of two of them stays that ratio. ``levels`` are brightnesses that the detector compares with: they
+    lie on the line with room above them, so that what is brighter in the image is so in the copy.
     """
     if plane.dtype in (np.uint8, np.uint16):
         return None
@@ -114,10 +125,15 @@ def detector_line(plane: np.ndarray) -> dict[str, Any] | None:
     black, white = min(0.0, lowest), highest
     step = [math.ceil(length / SAMPLE) for length in plane.shape]
     some = numbers(np.asarray(plane[::step[0], ::step[1]])).astype(np.float64)
-    if some.size:
-        low, high = (float(value) for value in np.percentile(some, CENTRAL))
-        if 0 < STRAY * (high - low) < white - black:
-            black, white = low, high
+    low, high = (float(value) for value in np.percentile(some, CENTRAL)) if some.size else (0.0, 0.0)
+    if (reach := STRAY * (high - low)) > 0:
+        white = min(white, high + reach)
+        if low - black > reach:
+            black = min(0.0, low)
+    for level in levels:
+        black = min(black, max(level, lowest))
+        if black < level < highest:
+            white = min(max(white, 2 * level - black), highest, black + FAR * (level - black))
     if not white > black:
         return {"rule": "one value", "value_of_step_0": black, "steps_per_unit": 1.0}
     return {"rule": "linear", "value_of_step_0": black, "steps_per_unit": STEPS / (white - black)}
@@ -128,22 +144,15 @@ def on_the_line(values: np.ndarray | float, line: dict[str, Any]) -> np.ndarray:
     return (np.asarray(values, dtype=np.float64) - line["value_of_step_0"]) * line["steps_per_unit"]
 
 
-def threshold_on_the_line(parameters: Threshold, line: dict[str, Any] | None) -> Threshold:
-    """A detector's settings for the copy: the threshold that was given in values of the image, in steps of the copy."""
-    if line is None or parameters.threshold is None:  # type: ignore[attr-defined]
-        return parameters
-    step = float(np.clip(on_the_line(parameters.threshold, line), 0, STEPS))  # type: ignore[attr-defined]
-    return parameters.model_copy(update={"threshold": step})
-
-
-def detector_copy(plane: np.ndarray, file: Path | None = None) -> tuple[np.ndarray, dict[str, Any] | None]:
+def detector_copy(plane: np.ndarray, file: Path | None = None,
+                  levels: Iterable[float] = ()) -> tuple[np.ndarray, dict[str, Any] | None]:
     """The plane that a detector is given, and the line on which it was made: None, and the plane itself, for 8 and 16 bits.
 
     A pixel without a number becomes 0, the darkest. The copy of a large field is written to ``file`` if there is one.
     """
     if not is_plane(plane):
         raise ValueError("region_source_shape_or_dtype_invalid")
-    line = detector_line(plane)
+    line = detector_line(plane, levels)
     if line is None:
         return plane, None
     copy = scratch_plane(plane.shape, np.uint16, file)

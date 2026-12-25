@@ -18,6 +18,7 @@ from cytellect_analysis.cellpose_engine import detect_cellpose
 from cytellect_analysis.compartment_engine import detect_compartments, nucleoplasm_from_adopted_nucleoli
 from cytellect_analysis.compartment_review import comparable_region_recipe
 from cytellect_analysis.compartment_summary import compartment_regions, compartment_summary
+from cytellect_analysis.detector_units import for_the_copy, levels, of_the_image, recorded, sees_the_image
 from cytellect_analysis.engine import ONE_RUN_FIELD_SIDE, detect_nuclei, needs_tiles, stop_kept_engine
 from cytellect_analysis.field_bands import in_bands, label_areas, let_go, save_plane
 from cytellect_analysis.images import sha256
@@ -32,7 +33,7 @@ from cytellect_analysis.masks import (
 from cytellect_analysis.nuclear_detection import PROTOCOLS as NUCLEAR_SCALE_PROTOCOLS
 from cytellect_analysis.nuclear_detection import detect_sized_field, detect_sized_nuclei
 from cytellect_analysis.nuclear_scale import automatic_detection_max_side, estimate_nuclear_diameter
-from cytellect_analysis.pixel_values import detector_copy, is_plane, threshold_on_the_line
+from cytellect_analysis.pixel_values import detector_copy, is_plane
 from cytellect_analysis.plan_adoption import validate_revision_plan
 from cytellect_analysis.region_contracts import (
     AdoptedNuclearRecipe,
@@ -494,12 +495,14 @@ def run_region_analysis(store, settings, job, output):
                     detection_started = True
                     detector_attempted = True
                     # A detector takes 8 or 16 bits. It sees any other plane as a 16-bit copy; the measurement never does.
+                    given = request.recipe.detector  # with its brightnesses in values of the image
                     looked_at = {channel.channel_id}
                     if isinstance(request.recipe, RegionCompartmentRecipe):
-                        looked_at = ({channel.channel_id, request.recipe.nuclear_channel_id}
-                                     if request.recipe.nucleolar_revision_id is None else set())
+                        looked_at = {channel.channel_id, request.recipe.nuclear_channel_id}
+                    if sees_the_image(given) or getattr(request.recipe, "nucleolar_revision_id", None) is not None:
+                        looked_at = set()
                     for cid in sorted(looked_at):
-                        seen[cid] = detector_copy(outlines[cid], scratch / f"seen-{cid}.npy")
+                        seen[cid] = detector_copy(outlines[cid], scratch / f"seen-{cid}.npy", levels(given) if cid == channel.channel_id else ())
                     image, line = seen.get(channel.channel_id, (outlines[channel.channel_id], None))
                     if (isinstance(request.recipe, RegionCompartmentRecipe)
                             and request.recipe.nucleolar_revision_id is not None):
@@ -513,11 +516,10 @@ def run_region_analysis(store, settings, job, output):
                         provenance_fields[fid]["nucleolar_source"] = nucleolar_identity
                     elif isinstance(request.recipe, RegionCompartmentRecipe):
                         assert source_nuclei is not None
-                        detector = request.recipe.detector
+                        stained = request.recipe.nuclear_channel_id
                         masks, engine_info = detect_compartments(
-                            channels={"dapi": seen[request.recipe.nuclear_channel_id][0], "ncl": image},
-                            nuclei=source_nuclei,
-                            parameters=threshold_on_the_line(detector, line) if hasattr(detector, "threshold") else detector,
+                            channels={"dapi": seen[stained][0] if stained in seen else outlines[stained], "ncl": image},
+                            nuclei=source_nuclei, parameters=for_the_copy(request.recipe.detector, line),
                             output_dir=destination / "engine", executable=settings.fiji_executable or "",
                             scratch_root=output.parent,
                             # Only marker protocol 2.2.0 reads the calibration (its physical minimum area).
@@ -535,7 +537,7 @@ def run_region_analysis(store, settings, job, output):
                             engine_info["nuclear_association_policy"] = "record_all_overlaps_no_forced_one_to_one"
                     elif isinstance(request.recipe, RegionSignalRecipe):
                         labels, engine_info = detect_positive_regions(
-                            image, threshold_on_the_line(request.recipe.detector, line), destination / "engine",
+                            image, for_the_copy(request.recipe.detector, line), destination / "engine",
                             settings.fiji_executable or "",
                             scratch_root=output.parent,
                         )
@@ -544,7 +546,7 @@ def run_region_analysis(store, settings, job, output):
                             image, request.recipe, destination, settings.fiji_executable or "", output.parent)
                     elif isinstance(request.recipe, AutoScaledNuclearRecipe):
                         # The detection copy is sized from this field's own nuclear pixels.
-                        scale_record = estimate_nuclear_diameter(image, request.recipe.detection_scale)
+                        scale_record = of_the_image(estimate_nuclear_diameter(image, request.recipe.detection_scale), recorded(given), line)
                         scale_record["detection_max_side_px"] = automatic_detection_max_side(
                             image.shape, scale_record["diameter_px"])
                         labels, engine_info = detect_nuclei(
@@ -565,6 +567,10 @@ def run_region_analysis(store, settings, job, output):
                     if list(labels.shape) != image_info.shape:
                         raise ValueError("fiji_invalid_output_labels")
                     detector_executed = True
+                    if line is not None:
+                        engine_info = of_the_image(engine_info, recorded(given), line)
+                        if "parameters" in engine_info:
+                            engine_info["parameters"] = given.model_dump(mode="json")
                     provenance_fields[fid]["detector"] = {
                         "protocol_version": "1.0.0", "origin_revision_id": revision["id"],
                         "defining_channel": channel.model_dump(mode="json"),
