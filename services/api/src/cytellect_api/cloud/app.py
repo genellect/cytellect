@@ -87,14 +87,11 @@ class HandsOver:
         await self.app(scope, receive, handed_over if scope["type"] == "http" else send)
 
     async def hand_over(self, path: str) -> None:
-        spawner = self.api.state.spawner
-        if spawner is None:
-            return
         # The steps of a run that has just begun are not queued yet. Whatever else was asked for is.
         begun = RUNS.fullmatch(path)
         for wait in (AGAIN_SECONDS, None):
             try:
-                await run_in_threadpool(dispatch, self.store, self.settings, spawner, [begun[1]] if begun else [])
+                await run_in_threadpool(dispatch, self.store, self.settings, self.api.state.spawner, [begun[1]] if begun else [])
                 return
             except Exception as error:
                 if wait is None:
@@ -164,7 +161,7 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
             raise HTTPException(503, refused)
         return {"status": "ready", "version": settings.code_revision, "schema": schema}
 
-    # What starts the containers (cloud/dispatch.py, Spawner). There are none yet: until K12-3 of the plan the jobs wait.
+    # What starts the containers (cloud/dispatch.py, Spawner). Nothing does yet: until K12-3 of the plan the jobs wait.
     api.state.spawner = None
     api.add_middleware(HandsOver, api=api, settings=settings, store=store)
     # The layer that is added last is the outermost: all others come before it.

@@ -5,7 +5,6 @@ import base64
 import json
 import threading
 import time
-from collections import Counter
 
 from cytellect_api.cloud import job_queue
 from cytellect_api.cloud.dispatch import dispatch
@@ -67,18 +66,17 @@ class Containers:
         self.store, self.settings, self.seconds = store, settings, seconds
         self.lock, self.threads = threading.Lock(), []
         self.asked, self.ended, self.refused, self.errors = [], [], [], []
-        self.running, self.most = Counter(), Counter()
 
     def spawn(self, pool, ticket):
         claims = read(ticket)
-        thread = threading.Thread(target=self._run, args=(pool, claims), daemon=True)
+        thread = threading.Thread(target=self._run, args=(claims,), daemon=True)
         with self.lock:
             self.asked.append((pool, claims))
             self.threads.append(thread)
         thread.start()
         return uid()
 
-    def _run(self, pool, claims):
+    def _run(self, claims):
         try:
             mine = claims["job"], claims["attempt"], claims["stage"]
             with self.store.transaction() as conn:
@@ -86,14 +84,9 @@ class Containers:
             if row is None:
                 self.refused.append(claims)
                 return
-            with self.lock:
-                self.running[pool] += 1
-                self.most[pool] = max(self.most[pool], self.running[pool])
             time.sleep(self.seconds)
             revision = self.store.one(revisions, id=row["revision_id"])
             outcome = {"version": 1, "measured": revision["config"]["field_ids"], "masks": {}, "failures": {}} if row["kind"] == "analysis" else None
-            with self.lock:
-                self.running[pool] -= 1
             with self.store.transaction() as conn:
                 ended = job_queue.finish(self.store, conn, *mine, result_dir=f"runs/{claims['attempt']}/output", error=None,
                                          outcome=outcome, seconds=self.seconds, now=self.store.now(conn))

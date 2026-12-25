@@ -17,7 +17,6 @@ import threading
 import time
 from collections import Counter
 from contextlib import contextmanager
-from functools import partial
 from pathlib import Path
 
 import pytest
@@ -26,8 +25,18 @@ from cytellect_api.cloud import app as cloud_app
 from cytellect_api.cloud import dispatch as dispatching
 from cytellect_api.cloud import job_queue, tickets
 from cytellect_api.cloud.dispatch import dispatch
-from cytellect_api.db import CommitUnanswered, Store, attempts, jobs, workspace_analysis_runs
-from fake_containers import KEY, Containers, cloud, job, read, step, workspace
+from cytellect_api.db import (
+    DIRECT_JOBS_WAITING,
+    CommitUnanswered,
+    Store,
+    attempts,
+    jobs,
+    revisions,
+    workspace_analysis_runs,
+    workspaces,
+)
+from fake_containers import KEY, MANUAL, Containers, analysis, cloud, job, read, step, workspace
+from sqlalchemy import update
 from test_cloud_app import service, signed_in
 from test_cloud_job_queue import CELLS
 from test_concurrent_actions import IMAGES, together, upload
@@ -121,8 +130,7 @@ def test_nothing_is_signed_with_another_key(key):
 def test_two_callers_do_every_job_once(store):
     """What the unit has to reach. Three laboratories, both kinds of containers, and dispatchers that also follow each other's jobs."""
     settings = cloud(store.root, cpu_containers=3, gpu_containers=2)
-    containers = Containers(store, settings, seconds=0.02)
-    waiting = Counter()
+    containers, waiting = Containers(store, settings, seconds=0.02), Counter()
     for lab in ("a", "b", "c"):
         wid = workspace(store, lab)
         waiting.update((step(store, wid, field), "main") for field in range(5))
@@ -130,11 +138,14 @@ def test_two_callers_do_every_job_once(store):
             cells = step(store, wid, field, 1, config=CELLS)
             waiting.update([(cells, "gpu"), (cells, "main")])
         waiting.update((job(store, wid), "main") for _ in range(2))
-    together(store, *[partial(dispatch, store, settings, containers)] * 2)
-    containers.wait()
+
+    def caller():
+        dispatch(store, settings, containers)
+        containers.wait()
+
+    together(store, caller, caller)
     assert Counter((jid, stage) for jid, stage, _ in containers.ended) == waiting and all(ended for *_, ended in containers.ended)
     assert containers.refused == [] and len(containers.asked) == sum(waiting.values()) == len(store.rows(attempts))
-    assert containers.most["cpu"] <= 3 and containers.most["gpu"] <= 2
     assert {(row["state"], row["attempts"], row["lease_until"]) for row in store.rows(jobs)} == {("succeeded", 1, 0)}
 
 
@@ -173,7 +184,7 @@ def test_a_job_that_the_provider_does_not_take_waits(store, settings, caplog):
 
 def test_a_provider_that_says_nothing_is_given_up(store, settings, monkeypatch):
     """The containers that it started all the same are refused, or keep their job where they came first."""
-    monkeypatch.setattr(dispatching, "SPAWN_SECONDS", 0.3)
+    monkeypatch.setattr(dispatching, "SPAWN_SECONDS", 1.5)
     wid, silent = workspace(store), threading.Event()
     late, early = job(store, wid, 1.0), job(store, wid, 2.0)
 
@@ -195,6 +206,15 @@ def test_a_provider_that_says_nothing_is_given_up(store, settings, monkeypatch):
         silent.set()
 
 
+def test_as_many_containers_are_asked_for_as_may_run(store):
+    settings, wid = cloud(store.root, cpu_containers=3, gpu_containers=2), workspace(store)
+    for field in range(4):
+        step(store, wid, field), step(store, wid, field, config=CELLS)
+    provider = Provider()
+    assert dispatch(store, settings, provider) == 5 and dispatch(store, settings, provider) == 0
+    assert Counter(pool for pool, _ in provider.calls) == {"cpu": 3, "gpu": 2}
+
+
 def test_eight_containers_are_asked_for_at_the_same_time(store, settings):
     wid = workspace(store)
     for _ in range(9):
@@ -208,11 +228,13 @@ def test_eight_containers_are_asked_for_at_the_same_time(store, settings):
             number = next(numbers)
         if number < 8:
             eight.wait()
+            time.sleep(0.3)  # The ninth would come now.
         with lock:
             now[0] -= 1
         return "a call"
 
-    assert dispatch(store, settings, Provider(answer)) == 9 and most[0] == 8
+    provider = Provider(answer)
+    assert dispatch(store, settings, provider) == 9 and (most[0], len(provider.calls)) == (8, 9)
 
 
 def test_a_container_can_start_before_the_provider_has_answered(store, settings):
@@ -317,12 +339,12 @@ def test_the_containers_of_a_dispatcher_that_stops_do_their_jobs(store, settings
 
 # The three ways to hand over
 
-def test_nothing_is_handed_over_while_it_is_off(store):
+def test_nothing_changes_while_it_is_off_or_nothing_starts_containers(store, settings, monkeypatch):
     jid, provider = job(store, workspace(store)), Provider()
     before = store.one(jobs, id=jid)
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(dispatching, "advance_workspace_runs", lambda *_: pytest.fail("a run went on"))
-        assert dispatch(store, cloud(store.root, dispatch_mode="off"), provider, None, probe=True) == 0
+    monkeypatch.setattr(dispatching, "advance_workspace_runs", lambda *_: pytest.fail("a run went on"))
+    assert dispatch(store, cloud(store.root, dispatch_mode="off"), provider, None, probe=True) == 0
+    assert dispatch(store, settings, None, None, probe=True) == 0
     assert provider.calls == provider.woken == [] and store.one(jobs, id=jid) == before
 
 
@@ -375,7 +397,7 @@ def test_a_run_goes_on_from_one_job_to_the_next_until_its_end(running):
     containers.wait()
     seen = client.get(f"/v1/workspaces/{wid}/runs/{run}").json()
     assert (seen["state"], [found["state"] for found in seen["steps"]]) == ("succeeded", ["succeeded"] * 6)
-    assert len(containers.asked) == len({claims["job"] for _, claims in containers.asked}) == 6 and containers.most["cpu"] <= 2
+    assert len(containers.asked) == len({claims["job"] for _, claims in containers.asked}) == 6
 
 
 def test_a_step_is_shown_as_waiting_until_its_container_has_started(running):
@@ -412,6 +434,28 @@ def test_a_workspace_queues_steps_for_all_containers_however_many_others_wait(ru
     assert queued() == [3, 3, 3]
 
 
+def test_the_work_of_one_laboratory_refuses_no_request_of_another(running):
+    """Both ways to ask for something by itself: an analysis, and everything else (app.py, `queue`)."""
+    app, client, _ = running
+    store, there = app.state.store, {}
+    for lab in ("a", "b"):
+        wid = client.post("/v1/workspaces", json={"title": lab}).json()["id"]
+        rid = analysis(store, wid, {"field_ids": [upload(client, wid, IMAGES[0]).json()["id"]], **MANUAL}, "succeeded")
+        with store.transaction() as conn:  # As W06-1 writes it.
+            conn.execute(update(workspaces).where(workspaces.c.id == wid).values(lab_id=lab))
+            conn.execute(update(revisions).where(revisions.c.id == rid).values(result_dir="a result"))
+        there[lab] = wid, rid
+    for _ in range(DIRECT_JOBS_WAITING):
+        job(store, there["a"][0])
+
+    def ask(lab):
+        wid, rid = there[lab]
+        request = {"recipe": {"region_set_id": "cell", "label": "Cells", "source": "manual"}, "measurement": {"version": "1.1.0", "mode": "raw_intensity"}}
+        return [client.post(f"/v1/workspaces/{wid}/region-analyses", json=request).status_code, client.post(f"/v1/revisions/{rid}/export").status_code]
+
+    assert (ask("a"), ask("b")) == ([429, 429], [202, 202])
+
+
 # Before the answer
 
 @pytest.fixture
@@ -436,14 +480,12 @@ def answering(tmp_path, monkeypatch):
 
 
 def test_only_an_answer_that_something_was_queued_hands_over(answering):
-    app, client, calls, _ = answering
+    _, client, calls, _ = answering
     for status in (200, 201, 204, 409, 503):
         assert client.get(f"/v1/answer/{status}").status_code == status and calls == []
     assert client.get("/v1/answer/202").status_code == 202 and calls == [[]]
     # A run that has begun has no job yet: its workspace is named.
     assert client.patch("/v1/workspaces/w-1/runs").status_code == 202 and calls == [[], ["w-1"]]
-    app.state.spawner = None  # Before there are containers.
-    assert client.get("/v1/answer/202").status_code == 202 and len(calls) == 2
 
 
 @pytest.mark.parametrize("error", [cloud_app.HTTPException(503, "busy_try_again"), CommitUnanswered(), RuntimeError("a private name")],

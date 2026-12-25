@@ -26,7 +26,7 @@ from cytellect_api.db import (
     workspaces,
 )
 from fake_containers import MANUAL, analysis, do, job, step, workspace
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from test_concurrent_actions import together
 
 PLACES = {"cpu": 9, "gpu": 4}
@@ -76,26 +76,21 @@ def test_54_jobs_are_handed_over_54_times(store, callers):
     """DB-02 of tests.md: many requests at the same moment, and then one more whenever a job ends."""
     wid = workspace(store, "lab")
     waiting = [job(store, wid, float(index)) for index in range(54)]
-    handed, running, most, lock, threads = [], set(), [0], threading.Lock(), []
+    done, in_use, threads = [], [], []  # Appended to by all threads.
 
     def work(one):
         begun = start(store, one)
-        with lock:
-            running.add(one.attempt)
-            most[0] = max(most[0], len(running))
         time.sleep(0.02)
-        with lock:
-            running.discard(one.attempt)
-        ended = finish(store, one)
-        with lock:
-            handed.append((one.job, begun is not None and ended))
+        done.append((one.job, begun is not None and finish(store, one)))
         hand_over()
 
     def hand_over():
-        for one in claim(store):
+        with store.transaction() as conn:
+            handed = job_queue.claim(conn, NOW, containers=PLACES)
+            in_use.append(conn.execute(select(func.count()).where(job_queue.HAS_CONTAINER)).scalar_one())
+        for one in handed:
             thread = threading.Thread(target=work, args=(one,), daemon=True)
-            with lock:
-                threads.append(thread)
+            threads.append(thread)
             thread.start()
 
     def request():
@@ -104,8 +99,8 @@ def test_54_jobs_are_handed_over_54_times(store, callers):
             thread.join(300)
 
     together(store, *[request] * callers)
-    assert Counter(jid for jid, _ in handed) == Counter(waiting) and all(ended for _, ended in handed)
-    assert most[0] <= PLACES["cpu"]
+    assert Counter(jid for jid, _ in done) == Counter(waiting) and all(ended for _, ended in done)
+    assert max(in_use) == PLACES["cpu"]
     assert {(found["state"], found["attempts"], found["lease_until"]) for found in store.rows(jobs)} == {("succeeded", 1, 0)}
     assert len(store.rows(attempts)) == len(store.rows(events)) == 54
 
@@ -392,7 +387,7 @@ def test_a_container_that_hangs_does_not_keep_its_job(store, fields, config, sec
     assert not do(store, job_queue.heartbeat, jid, one.attempt, NOW)  # Nobody has started.
     start(store, one)
     now, deadlines = NOW, []
-    while do(store, job_queue.heartbeat, jid, one.attempt, now):
+    while len(deadlines) < 50 and do(store, job_queue.heartbeat, jid, one.attempt, now):
         deadlines.append(row(store, jid, "lease_until"))
         now += 30
     end = NOW + seconds + 60
@@ -401,14 +396,17 @@ def test_a_container_that_hangs_does_not_keep_its_job(store, fields, config, sec
 
 
 def test_a_word_from_an_older_attempt_changes_nothing(store):
+    """Nor one for another job, or for another stage of the same."""
     jid = step(store, workspace(store, "lab"))
     old, = claim(store)
     start(store, old)
     new, = claim(store, NOW + 241)
-    before = row(store, jid)
-    assert not do(store, job_queue.heartbeat, jid, old.attempt, NOW + 242) and not finish(store, old, NOW + 242)
-    assert not finish(store, old, NOW + 242, error="worker_interrupted") and not finish(store, new, NOW + 242, stage="gpu")
     assert start(store, new, NOW + 242, stage="gpu") is None and start(store, new, NOW + 242, job_id="another") is None
+    assert start(store, new, NOW + 242) is not None
+    before = row(store, jid)
+    assert not do(store, job_queue.heartbeat, jid, old.attempt, NOW + 243) and start(store, old, NOW + 243) is None
+    assert not finish(store, old, NOW + 243) and not finish(store, old, NOW + 243, error="worker_interrupted")
+    assert not finish(store, new, NOW + 243, stage="gpu") and not finish(store, new, NOW + 243, job_id="another")
     assert row(store, jid) == before and store.rows(events) == []
 
 
@@ -442,6 +440,18 @@ def test_a_cancelled_job_keeps_its_container_until_that_one_answers(store):
     fifth = job(store, wid)
     cancel(store, fifth)
     assert [found.id for found in do(store, lambda conn: conn.execute(select(jobs.c.id).where(jobs.c.lease_until > 0)).all())] == [waiting[3]]
+
+
+@pytest.mark.parametrize("error", [None, "job_cancelled", "worker_interrupted", "storage_unavailable"])
+@pytest.mark.parametrize("config", [MANUAL, CELLS], ids=["cpu", "gpu"])
+def test_what_is_cancelled_stays_cancelled(store, config, error):
+    """Whatever its container says when it goes."""
+    jid = step(store, workspace(store, "lab"), config=config)
+    one, = claim(store)
+    start(store, one)
+    cancel(store, jid)
+    assert not finish(store, one, NOW + 1, error, {}) and claim(store, NOW + 2) == []
+    assert row(store, jid, "state", "lease_until", "result_dir", "attempts", "waiting") == ("cancelled", 0, None, 1, None)
 
 
 def test_a_cancelled_job_that_nobody_could_hand_over_uses_no_container(store):
@@ -495,6 +505,7 @@ def test_after_the_gpu_a_job_waits_for_a_cpu(store):
     wid = workspace(store, "lab")
     jid = step(store, wid, 3, 1, config=CELLS)
     one, = claim(store)
+    do(store, lambda conn: conn.execute(update(jobs).values(call_id="a call")))  # As the dispatcher does.
     start(store, one)
     assert finish(store, one)
     found = row(store, jid)

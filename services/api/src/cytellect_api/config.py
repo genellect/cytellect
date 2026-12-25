@@ -137,7 +137,7 @@ CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
     "CYTELLECT_CODE_REVISION": lambda value, _: re.fullmatch(r"[0-9a-f]{40}", value) is not None,
     "CYTELLECT_TICKET_KEY": lambda value, _: is_ticket_key(value),
 }
-# The same of those that have a value of their own where nobody sets one. Without a container for the GPU, nothing uses one.
+# The same of the settings that have a value (Settings) where nobody gives one: a misspelt one would leave every job waiting.
 CLOUD_OPTIONAL: dict[str, Callable[[str, str], bool]] = {
     "CYTELLECT_DISPATCH_MODE": lambda value, _: value in ("push", "pull", "off"),
     "CYTELLECT_CPU_CONTAINERS": lambda value, _: re.fullmatch(r"[1-9][0-9]{0,2}", value) is not None,

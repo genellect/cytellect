@@ -60,10 +60,11 @@ def asked[T](call: Callable[[], T]) -> T | None:
     return None
 
 
-def dispatch(store: Store, settings: Settings, spawner: Spawner, workspace_ids: Collection[str] | None = (), probe: bool = False) -> int:
+def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspace_ids: Collection[str] | None = (), probe: bool = False) -> int:
     """Lets the runs of these workspaces go on (None: all), then hands over as many waiting jobs as containers are free. How many.
-    `probe` tries one of the jobs, in each pool, that wait because containers or the storage could not be reached."""
-    if settings.dispatch_mode == "off":
+    `probe` tries one of the jobs, in each pool, that wait because containers or the storage could not be reached. Where nothing
+    starts containers, or it is switched off, everything waits as it is."""
+    if spawner is None or settings.dispatch_mode == "off":
         return 0
     if workspace_ids is None or workspace_ids:
         advance_workspace_runs(store, settings, workspace_ids)
