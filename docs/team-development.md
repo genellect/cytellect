@@ -20,8 +20,8 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
 2. **ブランチを作る。** 最新の `origin/main` から作る。名前は `<種類>/<内容>` とする（例: `fix/nucleolus-boundary`）。種類は `feat`、`fix`、`docs`、`test`、`chore`、`ci` のいずれかで、内容は英小文字とハイフンで短く書く。日付や非公開の研究対象は名前に入れない。`release/`、`feature/`、`review/` と、種類のない名前は使わない。エージェントのツールがブランチ名を自動で決める場合に限り、その接頭辞（`claude/`、`codex/`）のままでよい。
 3. **変更する。** 1 つの PR では 1 つの目的だけを扱う。仕様・テスト・文書は、コードと同じ PR で更新する。
 4. **PR を出す。** [PR テンプレート](../.github/pull_request_template.md)のすべての項目を書く。作業途中の共有には Draft PR を使う。
-5. **CI とレビューを通す。** 必須 CI がすべて成功し、必要なレビューを得るまでマージしない。PR の CI は、変更したファイルに関係する Linux の検査だけを実行する。Windows の試験と、Fiji・Cellpose の画像の統合試験は `main` への取り込み後に実行し、Windows 版の配布は、配布するコミットでこれらすべての成功を確認してから行う（[CI の構成](ci.md)）。`main` で失敗した場合は、次の配布より前に修正するか取り消す。
-6. **マージする。** オーナーが squash merge で `main` に取り込む。PR のタイトルがそのままコミットの件名になるため、変更の内容が分かるタイトルにする。`main` はルールセットで更新を制限しており、PR をマージできるのはバイパス権限を持つオーナーだけ。マージの前に、PR の head で必須 CI がすべて成功したことを確かめる。`main` を取り込むのは、競合したときだけにする（[CI の構成](ci.md)）。オーナーは CI の完了を待たずにエージェントへマージを指示でき、エージェントは CI が成功した時点でマージする。失敗したらマージせずに報告する（2026-12-23、オーナーの判断）。オーナーはマージ画面でルールのバイパスを選ぶか、`gh pr merge <番号> --squash --admin --match-head-commit <確かめた SHA>` を実行する。GraphQL を使えない Claude Code のクラウドセッションでは、同じ操作を REST で行う：`gh api -X PUT repos/genellect/cytellect/pulls/<番号>/merge -f merge_method=squash -f sha=<確かめた SHA>`。CI の結果は `gh api repos/genellect/cytellect/commits/<SHA>/check-runs` で確かめる。バイパスは必須 CI の条件も飛ばすため、成功を確かめずに実行しない。
+5. **CI とレビューを通す。** 必須 CI がすべて成功し、必要なレビューを得て、[マージの条件](#4-レビュー)を満たすまでマージしない。PR の CI は、変更したファイルに関係する Linux の検査だけを実行する。Windows の試験と、Fiji・Cellpose の画像の統合試験は `main` への取り込み後に実行し、Windows 版の配布は、配布するコミットでこれらすべての成功を確認してから行う（[CI の構成](ci.md)）。`main` で失敗した場合は、次の配布より前に修正するか取り消す。
+6. **マージする。** オーナーが squash merge で `main` に取り込む。PR のタイトルがそのままコミットの件名になるため、変更の内容が分かるタイトルにする。`main` はルールセットで更新を制限しており、PR をマージできるのはバイパス権限を持つオーナーだけ。マージの前に、PR の head で必須 CI がすべて成功したことを確かめる。`main` を取り込むのは、競合したときだけにする（[CI の構成](ci.md)）。オーナーは CI の完了を待たずにエージェントへマージを指示でき、エージェントは CI が成功し、[マージの条件](#4-レビュー)を満たした時点でマージする。満たさなければマージせずに報告する（2026-12-23、オーナーの判断）。オーナーはマージ画面でルールのバイパスを選ぶか、`gh pr merge <番号> --squash --admin --match-head-commit <確かめた SHA>` を実行する。GraphQL を使えない Claude Code のクラウドセッションでは、同じ操作を REST で行う：`gh api -X PUT repos/genellect/cytellect/pulls/<番号>/merge -f merge_method=squash -f sha=<確かめた SHA>`。CI の結果は `gh api repos/genellect/cytellect/commits/<SHA>/check-runs` で確かめる。バイパスは必須 CI の条件も飛ばすため、成功を確かめずに実行しない。
 
 ### 3. Git の運用
 
@@ -37,7 +37,7 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
 ### 4. レビュー
 
 - オーナー以外が作成した PR には、作成者とは別のメンバー 1 名以上の承認が要る。
-- オーナー自身の PR は、レビューを省略できる。PR と必須 CI は省略できない。
+- オーナー自身の PR は、人によるレビューを省略できる。PR、必須 CI、次のマージの条件は省略できない。
 - エージェントが作成した変更は、作業を依頼した人の変更として扱う。オーナーのアカウントで動くエージェントが他のメンバーの依頼で作成した変更にも、レビューが要る。
 - レビューで最も重視するのは次の 2 点である。
   1. 変更が目的に合い、合理的で、無関係な修正を含まないか
@@ -46,6 +46,22 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
   - 原因が証拠で特定され、個別の対症ではなく一般則や構造で対処しているか（[問題への対処](development-principles.md#問題への対処)）
   - 非公開データや認証情報が含まれていないか
   - 検証の結果が事実どおりに書かれ、未実施の項目が明示されているか
+
+**マージの条件。** 人によるレビューとは別に、AI によるレビューを行い、結果を PR の「レビュー」に書く（2026-12-25、オーナーの判断）。
+
+| 変更 | レビュー（Claude Code のスキル） | マージを止める指摘 |
+|---|---|---|
+| 文書と文言だけの PR を除く、すべての PR | コード（`/code-review high`） | important |
+| 認証・認可、アップロードの受け入れ、更新の署名、workflow の権限とシークレット | セキュリティ（`/security-review`） | High |
+| 画面（文言だけの変更を除く） | デザイン（`design:design-critique`） | Critical |
+| 画面（文言だけの変更を除く） | アクセシビリティ（`design:accessibility-review`） | Critical |
+
+- マージを止めるのは、その変更が生んだ指摘だけ。前からある問題は「残る課題」に書く。
+- 止める指摘が残る PR はマージしない。例外は、オーナーがその指摘を認めたときだけ。
+- セキュリティの Medium とアクセシビリティの Major は、直すか、残す理由を PR に 1 行で書く。それより軽い指摘への対応は任意。
+- 誤りの指摘は、再現かコードで示せれば数えない。重さを自分の判断で下げない。
+- 止める指摘を直したとき、または指摘が 5 件以上あったときは、直した差分だけを見直す。見直しは 2 回までで、まだ止める指摘が出るならオーナーに報告する。
+- 同じスキルを使えないツールでは、同じ観点と重さで見る。
 
 ### 5. AI エージェントの利用
 
@@ -109,8 +125,8 @@ These rules apply to everyone contributing to Cytellect. They define how we work
 2. **Create a branch** from the latest `origin/main`, named `<type>/<summary>` (for example `fix/nucleolus-boundary`). The type is one of `feat`, `fix`, `docs`, `test`, `chore` or `ci`, and the summary is short, in lowercase English words joined by hyphens. Do not put dates or unpublished research targets in the name. Do not use `release/`, `feature/`, `review/` or names without a type. Only when an agent tool chooses the branch name itself may its prefix (`claude/`, `codex/`) remain.
 3. **Make the change.** Keep each PR to one purpose. Update specifications, tests and documentation in the same PR as the code.
 4. **Open a PR** and fill in every section of the [PR template](../.github/pull_request_template.md) (Japanese). Use a draft PR to share work in progress.
-5. **Pass CI and review.** Do not merge until all required checks pass and the required review is complete. Pull-request CI runs only the Linux checks the changed files can affect. The Windows jobs and the Fiji and Cellpose-image integration jobs run after merge on `main`, and a Windows release proceeds only when all of them have passed on the commit it releases ([CI design](ci.md)). A failure on `main` is fixed or reverted before the next release.
-6. **Merge.** The owner squash-merges into `main`. The PR title becomes the commit subject, so make it describe the change. A ruleset restricts updates to `main`, so only the owner, who holds bypass permission, can merge PRs. Before merging, confirm that every required check passed on the PR head. Integrate `main` only to resolve a conflict ([CI design](ci.md)). The owner may tell an agent to merge before CI has finished: the agent merges once CI passes, and reports without merging if it fails (owner's decision, 2026-12-23). To merge, the owner selects the rule bypass on the merge screen or runs `gh pr merge <number> --squash --admin --match-head-commit <verified SHA>`. Claude Code cloud sessions cannot use GraphQL, so they do the same through REST: `gh api -X PUT repos/genellect/cytellect/pulls/<number>/merge -f merge_method=squash -f sha=<verified SHA>`, after checking `gh api repos/genellect/cytellect/commits/<SHA>/check-runs`. The bypass also skips the required-check condition, so never use it before confirming success.
+5. **Pass CI and review.** Do not merge until all required checks pass, the required review is complete and the [merge conditions](#4-review) are met. Pull-request CI runs only the Linux checks the changed files can affect. The Windows jobs and the Fiji and Cellpose-image integration jobs run after merge on `main`, and a Windows release proceeds only when all of them have passed on the commit it releases ([CI design](ci.md)). A failure on `main` is fixed or reverted before the next release.
+6. **Merge.** The owner squash-merges into `main`. The PR title becomes the commit subject, so make it describe the change. A ruleset restricts updates to `main`, so only the owner, who holds bypass permission, can merge PRs. Before merging, confirm that every required check passed on the PR head. Integrate `main` only to resolve a conflict ([CI design](ci.md)). The owner may tell an agent to merge before CI has finished: the agent merges once CI passes and the [merge conditions](#4-review) are met, and otherwise reports without merging (owner's decision, 2026-12-23). To merge, the owner selects the rule bypass on the merge screen or runs `gh pr merge <number> --squash --admin --match-head-commit <verified SHA>`. Claude Code cloud sessions cannot use GraphQL, so they do the same through REST: `gh api -X PUT repos/genellect/cytellect/pulls/<number>/merge -f merge_method=squash -f sha=<verified SHA>`, after checking `gh api repos/genellect/cytellect/commits/<SHA>/check-runs`. The bypass also skips the required-check condition, so never use it before confirming success.
 
 ### 3. Git
 
@@ -126,7 +142,7 @@ These rules apply to everyone contributing to Cytellect. They define how we work
 ### 4. Review
 
 - PRs authored by anyone other than the owner require approval from at least one member other than the author.
-- The owner's own PRs may omit review. They still require a PR and all required checks.
+- The owner's own PRs may omit human review. They still require a PR, all required checks and the merge conditions below.
 - A change made by an agent belongs to the person who requested it. An agent running under the owner's account on another member's behalf still requires review.
 - Review focuses first on two points:
   1. the change matches its purpose, is reasonable and contains no unrelated edits;
@@ -135,6 +151,22 @@ These rules apply to everyone contributing to Cytellect. They define how we work
   - causes are identified from evidence and fixed through general rules or structure rather than case-specific patches ([Development principles](development-principles.md#問題への対処), Japanese);
   - no private data or credentials are included;
   - validation results are reported accurately and unrun checks are stated.
+
+**Merge conditions.** Separately from human review, run the AI reviews below and record the results in the PR's review section (レビュー) (owner's decision, 2026-12-25).
+
+| Change | Review (Claude Code skill) | Findings that block the merge |
+|---|---|---|
+| Every PR except those that change only documents or wording | Code (`/code-review high`) | important |
+| Authentication and authorization, upload acceptance, update signing, workflow permissions and secrets | Security (`/security-review`) | High |
+| Screens, except wording-only changes | Design (`design:design-critique`) | Critical |
+| Screens, except wording-only changes | Accessibility (`design:accessibility-review`) | Critical |
+
+- Only findings the change itself introduced block the merge. List problems that predate it under remaining issues.
+- Do not merge a PR while a blocking finding remains. The only exception is a finding the owner accepts.
+- Fix a Medium security finding or a Major accessibility finding, or state in one line of the PR why it stays. Acting on lighter findings is optional.
+- A finding shown to be wrong by reproduction or by the code does not count. Do not lower a finding's severity on your own.
+- After fixing a blocking finding, or when a review returned five or more findings, review only the fixing diff again. Repeat at most twice; if blocking findings still appear, report to the owner.
+- Tools without these skills review from the same viewpoints with the same severities.
 
 ### 5. Working with AI agents
 
