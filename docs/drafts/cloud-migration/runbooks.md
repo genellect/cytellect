@@ -249,7 +249,9 @@ G. 最初の 1 回だけ、手で置く。
 
 **注意**
 - 無料で動かせる定期処理は、請求先ごとに 3 件まで。本番と合わせると 4 件になる。検証環境を使わない間は消す（`gcloud scheduler jobs delete`。止めただけの処理も、数に入る）。
-- 移行が `cloud_migrate_failed: the database records the retention mode …` で止まったら、つなぐ先（`CYTELLECT_DATABASE_DIRECT_URL`）か、環境の設定が、別の環境のもの。値を直してから、もう一度動かす。DB の記録は書き換えない（本番の解析が、30 日で消えるようになる）。
+- 移行が `cloud_migrate_failed: the database records the retention mode …` で止まったら、つなぐ先（`CYTELLECT_DATABASE_DIRECT_URL`）が、別の環境の DB。住所を直してから、もう一度動かす。
+  - つなぐ先が正しく、解析がまだ 1 件もない時（`SELECT count(*) FROM workspaces` が 0）は、前に別の環境の設定で移行した DB。`DELETE FROM retention_policy` で記録を消してから、もう一度動かす。
+  - 解析がある DB の記録は、消さず、書き換えない。`ttl` に替えると、作ってから 24 時間を過ぎた解析が、次の掃除で消える（本番の解析にも、この期限は書いてある。`manual` の間は使わない）。
 - 段階 2 からは、検証用の DB を消したら、変数 `CLOUD_STAGING_ENABLED` も消す。次に使う時は、DB を作り、`cytellect-api` と `cytellect-jobs` の値を新しい版で置き、変数を戻してから、`cloud-staging.yml` を手動で動かす。
 
 ## 2. 本番環境を用意する
@@ -721,6 +723,7 @@ D. 外部の会社が止まる
 |---|---|---|
 | Modal | 新しい解析が待つ。見る、直すは続く | 待つ。待っている解析は残り、戻れば続く。段階 4 からは、統計、図、書き出しは東京で続き（K22）、1 時間を超えたら `cloud flag workers_on_cloudrun true --reason=modal-down` で予備へ切り替える（K21） |
 | PlanetScale | `/v1/ready` が 503。画面は開くが、操作できない | 待つ。長引く時は「DB と画像を戻す」で別の会社に戻すかを、オーナーが決める |
+| DB への書き込み | `/v1/ready` が 503 `database_read_only`。見ることだけできる | DB の会社の画面で、空きの容量と、API がつなぐ台と役割を確かめる |
 | Cloudflare | 画面も開かない | 待つ。PC 版は動く。配布済みの PC 版のログインと AI も止まる |
 | Google Cloud | 操作できない。通知も届かない。GitHub の失敗のメールで気づく | 待つ |
 

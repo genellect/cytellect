@@ -88,6 +88,12 @@ def worker_concurrency(value: str, memory_mb: int) -> int:
     return count
 
 
+def is_origin(value: str) -> bool:
+    """The address of a site as a browser writes it in Origin: in small letters, and without the port 443, which https has anyway."""
+    found = re.fullmatch(r"https://(?:[a-z0-9-]+\.)*[a-z0-9-]+(?::([1-9][0-9]{0,4}))?", value)
+    return found is not None and (found[1] is None or (found[1] != "443" and int(found[1]) <= 65535))
+
+
 def is_cloud_database(address: str, environment: str) -> bool:
     """An address of PostgreSQL by which no connection goes without encryption (`sslmode`). In production the server proves its
     name as well, to the certificate authorities of the image."""
@@ -119,8 +125,7 @@ def is_key_set(value: str) -> bool:
 # The change that first uses a setting adds its line (docs/drafts/cloud-migration/contracts.md §2).
 CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
     "CYTELLECT_ENVIRONMENT": lambda value, _: value in ("staging", "production"),
-    # As a browser writes it in Origin.
-    "CYTELLECT_APP_ORIGIN": lambda value, _: re.fullmatch(r"https://[a-z0-9.-]+(:[0-9]+)?", value.rstrip("/")) is not None,
+    "CYTELLECT_APP_ORIGIN": lambda value, _: is_origin(value.rstrip("/")),
     "CYTELLECT_DATABASE_URL": is_cloud_database,
     "CYTELLECT_DATA_DIR": lambda value, _: not _inside_checkout(Path(value).resolve()),
     # In production an analysis stays until someone deletes it, in staging until 30 days after its last use (contracts.md §1.1).
@@ -130,22 +135,38 @@ CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
 }
 
 
-def check_cloud_settings() -> None:
-    """Refuses to start the Web service without a setting that it needs, or with one that does not fit. The error names the
-    setting and not its value, which can be an address or a key."""
+def require_settings(required: dict[str, Callable[[str, str], bool]]) -> None:
+    """Refuses to go on without one of these settings, or with one that does not fit. The error names the setting and not its
+    value, which can be an address or a key."""
     environment = os.environ.get("CYTELLECT_ENVIRONMENT", "")
-    required = CLOUD_REQUIRED
-    if environment == "staging":
-        required = {**required, "CYTELLECT_RETENTION_SECONDS": lambda value, _: value == str(30 * 86400)}
     for name, fits in required.items():
         value = os.environ.get(name, "")
         if not value:
             raise ValueError(f"cloud_setting_missing: {name}")
         if not fits(value, environment):
             raise ValueError(f"cloud_setting_invalid: {name}")
+
+
+def check_cloud_settings() -> None:
+    """Requires all that the Web service needs, in the environment that it runs in."""
+    required = CLOUD_REQUIRED
+    if os.environ.get("CYTELLECT_ENVIRONMENT") == "staging":
+        required = {**required, "CYTELLECT_RETENTION_SECONDS": lambda value, _: value == str(30 * 86400)}
+    require_settings(required)
     for name in ("CYTELLECT_DEMO", "CYTELLECT_DESKTOP_OWNER"):  # Of the versions that run on one computer.
         if os.environ.get(name, "").lower() == "true":
             raise ValueError(f"cloud_setting_invalid: {name}")
+
+
+def runtime_from_env() -> str:
+    """`cloud`, with all that the Web service needs, or `local`. The API and `cytellect cloud …` both ask here. Only the Web
+    service names an environment: where the runtime beside it is missing or misspelt, nothing starts."""
+    runtime = os.environ.get("CYTELLECT_RUNTIME", "")
+    if runtime == "cloud":
+        check_cloud_settings()
+    elif runtime not in ("", "local") or os.environ.get("CYTELLECT_ENVIRONMENT"):
+        raise ValueError(f"cloud_setting_{'invalid' if runtime else 'missing'}: CYTELLECT_RUNTIME")
+    return runtime or "local"
 
 
 @dataclass(frozen=True)
@@ -209,9 +230,7 @@ class Settings:
 
     @classmethod
     def from_env(cls):
-        runtime = os.environ.get("CYTELLECT_RUNTIME") or "local"
-        if runtime == "cloud":
-            check_cloud_settings()
+        runtime = runtime_from_env()
         configured = os.environ.get("CYTELLECT_DATA_DIR")
         if not configured:
             raise ValueError("CYTELLECT_DATA_DIR must explicitly name a private runtime volume")

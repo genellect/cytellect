@@ -296,13 +296,15 @@ def cookie_readers(source):
     tree = ast.parse(source)
     functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
     lines = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Attribute) and node.attr == "cookies"
-             or isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.lower() == "cookie"]
+             or isinstance(node, ast.Name) and node.id == "Cookie"
+             or isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and node.value.lower() in ("cookie", b"cookie")]
     return {min((found for found in functions if found.lineno <= line <= (found.end_lineno or 0)),
                 key=lambda found: (found.end_lineno or 0) - found.lineno).name for line in lines}
 
 
 def test_one_function_reads_who_asks_from_the_cookie():
     assert cookie_readers("def a(r):\n def b():\n  return r.cookies\n def c():\n  return r.headers['Cookie']\n return b") == {"b", "c"}
+    assert cookie_readers("def a(session=Cookie()):\n return session\ndef b(scope):\n return dict(scope['headers'])[b'cookie']") == {"a", "b"}
     package = ROOT / "services/api/src/cytellect_api"
     assert {".".join((*path.relative_to(package).with_suffix("").parts, name)) for path in package.rglob("*.py")
             for name in cookie_readers(path.read_text(encoding="utf-8"))} == set(READS_THE_COOKIE)

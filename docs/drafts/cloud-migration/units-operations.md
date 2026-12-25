@@ -199,7 +199,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | 秘密 | `cytellect-api` | `cytellect-api` と `cytellect-jobs` | 同左 |
 
 - 起動の確認に `/v1/ready` を使わない。DB が一時的に止まった時に、台が起動できなくなるため。
-- `cytellect-migrate` と `cytellect-nightly` にも、API と同じ必須の値（`CLOUD_REQUIRED` と、検証環境の `CYTELLECT_RETENTION_SECONDS`）を渡す。`cytellect cloud migrate` は `CYTELLECT_WORKSPACE_RETENTION_MODE` を DB に記録し、API と違う値なら、その API は DB に書けない（K7）。環境で違う値（保存の決まり、日数）は、`render` が環境の名前から入れる。
+- `cytellect-migrate` と `cytellect-nightly` にも、API と同じ必須の値（`CLOUD_REQUIRED` と、検証環境の `CYTELLECT_RETENTION_SECONDS`）を渡す。`cytellect cloud migrate` は `CYTELLECT_WORKSPACE_RETENTION_MODE` を DB に記録する。記録と違う値の API は、DB に書けない（K7）。環境で違う値（保存の決まり、日数）は、`render` が環境の名前から入れる。
 - 秘密は `latest` の版を指す。前の版の API へ戻した時も、いまの鍵で動く。
 - `traffic` は `render` が書く。すでに動いている版があれば、すべての通信をその版に残す。最初の 1 回だけ、新しい版に向ける。
 - 統計と図を東京へ移す時（K22）に、メモリ 2 GiB、同時の数 10、`/work` の一時ディスク、`cytellect-tick` の時間切れ 600 秒に替える。

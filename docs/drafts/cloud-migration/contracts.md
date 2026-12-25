@@ -36,7 +36,7 @@
 
 ## 2. 設定（環境変数）
 
-`cloud` のときに必須の値がなければ、起動を失敗させる（コード `cloud_setting_missing` と変数の名前だけを出し、値は出さない）。値のうち、金額、住所、アカウント、プロジェクトの名前は公開しない（[計画 §3](plan.md#3-公開しない値)）。
+`cloud` のときに必須の値がなければ、起動を失敗させる（コード `cloud_setting_missing` と変数の名前だけを出し、値は出さない）。`CYTELLECT_ENVIRONMENT` は Web サービスだけが持つ。これがあるのに `CYTELLECT_RUNTIME` が `cloud` でなければ、API も `cytellect cloud` のコマンドも始めない。値のうち、金額、住所、アカウント、プロジェクトの名前は公開しない（[計画 §3](plan.md#3-公開しない値)）。
 
 ### 2.1 API、解析の台、夜間の処理
 
@@ -45,7 +45,7 @@
 | `CYTELLECT_RUNTIME` | API、台 | `local` | 実行の形 |
 | `CYTELLECT_FAST_PATHS` | API、台 | 空 | 新しい計算の道すじ（§1）。クラウドは `measurement,engine-start,corrections` |
 | `CYTELLECT_ENVIRONMENT` | API、台、入口 | — | `staging` か `production`。オブジェクト、票、身元の書類の宛先に含める |
-| `CYTELLECT_APP_ORIGIN` | API | — | 既存。画面の住所（`https://` で始まる）。送り元の確認に使う |
+| `CYTELLECT_APP_ORIGIN` | API | — | 既存。画面の住所。ブラウザーが送る形で書く（`https://` で始まり、小文字で、`:443` を付けない）。送り元の確認に使う |
 | `CYTELLECT_CODE_REVISION` | API、台 | — | 既存。40 桁の Git のコミット。イメージを作る時に入れる。版（§10）に使う |
 | `CYTELLECT_DATABASE_URL` | API | — | `postgresql+psycopg://…`。取引ごとの中継（プーラー）の住所 |
 | `CYTELLECT_DATABASE_DIRECT_URL` | 移行、夜間の書き出し | — | 中継を通さない住所。API には渡さない |
@@ -91,7 +91,7 @@
 | `LAB_PROPOSAL_USD_MONTH`、`LAB_HOURLY_REQUESTS` | 中継サービス | 研究室ごとの AI の月の枠（値は別紙）と、1 時間の回数（空なら 240） |
 | `RUN_NOTICES`、`GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` | 中継サービス | 段階 4 から（W17、W29） |
 
-金額の枠、1 回の上限、通知先などの値は、環境の設定に置き、コードと公開文書に書かない。必須の一覧（`api/config.py` の `CLOUD_REQUIRED`）に足すのは、その値を初めて使う作業：`CYTELLECT_OBJECT_*` は K5-1、`CYTELLECT_TICKET_KEY` は K6-1、`CYTELLECT_BUDGET_USD` は K6-2、`CYTELLECT_MAINTENANCE_CALLERS` は K23、`MODAL_*` は K12-3、`CYTELLECT_LAB_LIMITS` は W07-1、ほかは K7。足す時は、同じ PR で、値の置き場所（`infra/cloud/run/*.json` か、手順書の鍵の表）も足す。
+金額の枠、1 回の上限、通知先などの値は、環境の設定に置き、コードと公開文書に書かない。必須の一覧（`api/config.py` の `CLOUD_REQUIRED`）に足すのは、その値を初めて使う作業：`CYTELLECT_OBJECT_*` は K5-1、`CYTELLECT_TICKET_KEY` は K6-1、`CYTELLECT_BUDGET_USD` は K6-2、`CYTELLECT_MAINTENANCE_CALLERS` は K23、`MODAL_*` は K12-3、`CYTELLECT_LAB_LIMITS` は W07-1、`CYTELLECT_IDENTITY_KEYS` は W06-1、ほかは K7。足す時は、同じ PR で、値の置き場所（`infra/cloud/run/*.json` か、手順書の鍵の表）も足す。
 
 ## 3. DB
 
@@ -127,7 +127,7 @@
 
 - 移行は 1 本の系列で、SQLite と PostgreSQL の両方で動かす。番号は、マージの時点で空いている次の番号を使う（下の番号は 2026-12-24 の `main` の続き）。
 - `local` は、いまのとおり `Store` の起動時に移行する。`cloud` は、公開の手順の中で `cytellect cloud migrate` を 1 回だけ動かし、API の起動時には移行しない。API は `/v1/ready` のたびに版を比べ、DB が古ければ 503 にする。
-- `cytellect cloud migrate` は、その環境の保存の決まり（`CYTELLECT_WORKSPACE_RETENTION_MODE`）も `retention_policy` に記録する。記録済みの決まりと違えば、何も変えずに失敗する。`manual` と記録した DB には、`ttl` の API は 1 行も書けない（誤った設定の API が、残すと決めた解析を消さないように）。
+- `cytellect cloud migrate` は、その環境の保存の決まり（`CYTELLECT_WORKSPACE_RETENTION_MODE`）も `retention_policy` に記録する。記録済みの決まりと違えば、何も変えずに失敗する。記録と違う決まりの API は、DB に 1 行も書けず、503 `service_read_only` を返す（残すと決めた解析を消さず、別の環境の DB に新しい解析を置かないように）。
 
 | 番号 | 作業 | 中身 |
 |---|---|---|

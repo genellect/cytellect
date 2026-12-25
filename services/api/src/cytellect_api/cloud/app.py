@@ -1,5 +1,6 @@
 """What the Web service changes in the API of create_app, which calls install() where the runtime is `cloud`."""
 
+import asyncio
 import functools
 import re
 from contextvars import ContextVar
@@ -13,6 +14,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..config import Settings
 from ..db import Store, retention_policy, schema_head, uid
+from . import postgres
 from .identity import IdentityLayer, load_keys
 
 # The number of the request that this code runs for, as the X-Request-Id of its answer names it. A line of the log takes it here.
@@ -26,6 +28,11 @@ REMOVED_ROUTES = (
     ("POST", "/v1/workspaces/{wid}/synthetic"),
     ("POST", "/v1/workspaces/{wid}/fields"),
 )
+
+# Those who ask /v1/ready wait for 10 seconds, the way to this container included. It answers within READY_SECONDS, whatever the
+# database does. A connection that is silent for ANSWER_SECONDS is given up, which leaves time to ask on a new one.
+READY_SECONDS = 5.0
+ANSWER_SECONDS = 3.0
 
 
 class Numbered:
@@ -65,29 +72,41 @@ def _remove(api: FastAPI, method: str, path: str) -> None:
         api.router.routes.remove(route)
 
 
+newest = functools.cache(schema_head)
+
+
+def readiness(settings: Settings, store: Store) -> tuple[str | None, str | None]:
+    """Why this version cannot work with its database now, or None, and the number of the schema that the database has."""
+    try:
+        with postgres.patience(ANSWER_SECONDS), store.read() as conn:
+            schema = (conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
+                      if inspect(conn).has_table("alembic_version") else None)
+            # A newer database has all that this version knows: it goes on when it is put back in place of a later one.
+            if schema is None or schema < newest():
+                return "schema_outdated", schema
+            # `cytellect cloud migrate` records the policy of the environment. Another one is no policy for this API.
+            if conn.execute(select(retention_policy.c.mode).where(retention_policy.c.id == 1)).scalar() \
+                    != settings.workspace_retention_mode:
+                return "retention_policy_missing", schema
+            if settings.database_url and not conn.exec_driver_sql(postgres.WRITABLE).scalar_one():
+                return "database_read_only", schema
+            return None, schema
+    except (HTTPException, SQLAlchemyError):
+        return "database_unreachable", None
+
+
 def install(api: FastAPI, settings: Settings, store: Store) -> None:
     """Makes the API of create_app that of the Web service."""
     for method, path in REMOVED_ROUTES:
         _remove(api, method, path)
-    newest = functools.cache(schema_head)
 
     @api.get("/v1/ready", include_in_schema=False)
-    def ready():
+    async def ready():
         """Whether this version can work with its database, asked each time. The containers are watched by /v1/health, which
         does not ask: they outlive a database that stops for a moment."""
-        refused = None
         try:
-            with store.read() as conn:
-                schema = (conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
-                          if inspect(conn).has_table("alembic_version") else None)
-                # A newer database has all that this version knows: it goes on when it is put back in place of a later one.
-                if schema is None or schema < newest():
-                    refused = "schema_outdated"
-                # `cytellect cloud migrate` records the policy of the environment. Another one is no policy for this API.
-                elif conn.execute(select(retention_policy.c.mode).where(retention_policy.c.id == 1)).scalar() \
-                        != settings.workspace_retention_mode:
-                    refused = "retention_policy_missing"
-        except (HTTPException, SQLAlchemyError):
+            refused, schema = await asyncio.wait_for(asyncio.to_thread(readiness, settings, store), READY_SECONDS)
+        except TimeoutError:
             refused = "database_unreachable"
         if refused:
             raise HTTPException(503, refused)
