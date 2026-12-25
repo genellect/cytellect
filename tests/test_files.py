@@ -1,5 +1,6 @@
 """The window to a Store's saved files (cytellect_api/files.py, results.py). The files hold synthetic (合成) bytes."""
 
+import errno
 import os
 import subprocess
 import sys
@@ -108,6 +109,24 @@ def test_has_is_false_for_a_link_and_a_folder(store):
     assert store.files.has("runs/a/output", "result.json")
     for name in ("link.json", "dangling.json", "f", "absent.json", "absent/result.json", "result.json/result.json"):
         assert not store.files.has("runs/a/output", name)
+
+
+@pytest.mark.parametrize("error", [errno.EACCES, errno.EBADF], ids=errno.errorcode.get)
+def test_a_file_on_a_drive_that_does_not_answer_is_not_called_missing(store, monkeypatch, error):
+    """The reader of a report waits and asks again, but not for one that is missing (outcomes.py). Path.is_file calls it
+    missing for the second error, and since Python 3.14 for any."""
+    ask = Path.stat
+
+    def stat(path, *, follow_symlinks=True):
+        if path.name == "result.json" and follow_symlinks:
+            raise OSError(error, "not now")
+        return ask(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    with pytest.raises(OSError, match="not now") as failed:
+        store.files.get("runs/a/output", "result.json")
+    assert failed.value.errno == error
+    assert not store.files.has("runs/a/output", "result.json")
 
 
 def test_record_is_the_size_and_hash(store):

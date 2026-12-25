@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
+from stat import S_ISREG
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
@@ -43,7 +44,8 @@ class LocalFiles:
 
     def get(self, *parts: str) -> Path:
         """The saved file: the place the database recorded and the names below it. FileNotFoundError when there is no file
-        (StoredLinkError for a link), ValueError for a name that could leave the data folder."""
+        (StoredLinkError for a link), ValueError for a name that could leave the data folder. Any other OSError says
+        nothing about the file: the drive cannot be asked now."""
         names = [Path(part) for part in parts]
         if not parts or not all(parts) or any(name.anchor or ".." in name.parts for name in names):
             raise ValueError("invalid_storage_path")
@@ -53,15 +55,20 @@ class LocalFiles:
                 raise StoredLinkError("stored_link")
             place = place.parent
         path = self._store.safe_path(*parts)
-        if not path.is_file():
+        try:
+            # Not Path.is_file: since Python 3.14 it is False for a drive that does not answer, too.
+            regular = S_ISREG(path.stat().st_mode)
+        except (FileNotFoundError, NotADirectoryError):
+            regular = False
+        if not regular:
             raise FileNotFoundError("stored_file_missing")
         return path
 
     def has(self, *parts: str) -> bool:
-        """Whether get() returns a file: not for a link or a folder."""
+        """Whether get() returns a file now: not for a link, a folder or a drive that does not answer."""
         try:
             self.get(*parts)
-        except FileNotFoundError:
+        except OSError:
             return False
         return True
 

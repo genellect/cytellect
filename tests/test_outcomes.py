@@ -3,6 +3,7 @@ the same as its report, and filled in for results of earlier versions. Images ar
 result of an earlier release is read."""
 
 import contextlib
+import errno
 import json
 import shutil
 import sqlite3
@@ -248,6 +249,22 @@ def test_a_report_in_use_for_a_moment_is_read_again(tmp_path, monkeypatch):
     reads = count_reads(monkeypatch, PermissionError("in use"), PermissionError("in use"))
     assert advance_workspace_runs(store, settings)
     assert view()["state"] == "succeeded" and len(reads) == 3 and len(waits) == 2
+    assert store.one(revisions, id=revision["id"])["outcome"] == analysis_outcome(report_of(store, revision))
+
+
+def test_a_report_on_a_drive_that_does_not_answer_for_a_moment_is_read_again(tmp_path, monkeypatch):
+    store, settings, view, revision = run_step_finished(tmp_path)
+    waits, ask = [], Path.stat
+
+    def stat(path, *, follow_symlinks=True):
+        if path.name == "measurements.json" and follow_symlinks and len(waits) < 2:
+            raise OSError(errno.EBADF, "not now")
+        return ask(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(outcomes.time, "sleep", waits.append)
+    monkeypatch.setattr(Path, "stat", stat)
+    assert advance_workspace_runs(store, settings)
+    assert view()["state"] == "succeeded" and len(waits) == 2
     assert store.one(revisions, id=revision["id"])["outcome"] == analysis_outcome(report_of(store, revision))
 
 
