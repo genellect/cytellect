@@ -230,7 +230,7 @@ def test_worker_records_how_the_size_was_found_and_reuses_the_nuclei(tmp_path, m
 
     def detector(image, parameters, destination, executable, scratch_root=None, *, detection_max_side=None):
         folders.append(destination)
-        destination.mkdir()
+        destination.mkdir(parents=True)
         return detected_labels(), {}
     monkeypatch.setattr(regions, "detect_nuclei", detector)
     report = execute(store, settings, config)
@@ -239,7 +239,8 @@ def test_worker_records_how_the_size_was_found_and_reuses_the_nuclei(tmp_path, m
     scale = provenance["fields"]["f1"]["detector"]["detection_scale"]
     assert scale["protocol"] == PROTOCOL and len(scale["looks"]) == len(folders)
     assert scale["diameter_source"] == ("image" if diameter is None else "given")
-    # Only the folder of the detection that was kept stays.
+    # What a detector leaves lies in the field's folder "engine", as ever; only that of the kept detection stays.
+    assert {folder.parent.name for folder in folders} == {"engine"}
     assert [folder.exists() for folder in folders] == [number == scale["kept"] for number in range(len(folders))]
     methods = region_methods(config, report, provenance)
     assert f"Detection scale: {PROTOCOL}." in methods

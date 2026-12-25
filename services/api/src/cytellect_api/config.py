@@ -104,6 +104,8 @@ class Settings:
     # Jobs the worker runs at once (#317 A1, requirement T05 as revised 2026-12-18). A hosted server keeps 1 until its
     # own acceptance; a researcher's own installation sets "auto" (automatic_worker_concurrency).
     worker_concurrency: int = 1
+    # How new runs choose the size of the nuclear detection copy; None is the present way (run_recipes.py).
+    nuclear_scale: str | None = None
     proposal_url: str = ""
     proposal_token: str = ""
     proposal_timeout_seconds: int = 300
@@ -117,8 +119,6 @@ class Settings:
     workspace_retention_mode: str = "ttl"
     # Digests of the registered public files a shared development environment accepts (public_uploads.py).
     upload_allowlist: frozenset[str] | None = None
-    # How new runs choose the size of the nuclear detection copy; None is the present way (run_recipes.py).
-    nuclear_scale: str | None = None
 
     def __post_init__(self):
         if self.workspace_retention_mode not in {"ttl", "manual"}:
@@ -163,6 +163,7 @@ class Settings:
             worker_memory_mb=int(os.environ.get("CYTELLECT_WORKER_MEMORY_MB", "4096")),
             worker_concurrency=worker_concurrency(os.environ.get("CYTELLECT_WORKER_CONCURRENCY", "1"),
                                                   int(os.environ.get("CYTELLECT_WORKER_MEMORY_MB", "4096"))),
+            nuclear_scale=os.environ.get("CYTELLECT_NUCLEAR_SCALE") or None,
             proposal_url=os.environ.get("CYTELLECT_PROPOSAL_URL", ""),
             proposal_token=_proposal_token_from_env(),
             proposal_timeout_seconds=int(os.environ.get("CYTELLECT_PROPOSAL_TIMEOUT_SECONDS", "300")),
@@ -171,7 +172,6 @@ class Settings:
             desktop_owner=os.environ.get("CYTELLECT_DESKTOP_OWNER", "false").lower() == "true",
             upload_allowlist=(load_allowlist(os.environ["CYTELLECT_UPLOAD_ALLOWLIST"])
                               if os.environ.get("CYTELLECT_UPLOAD_ALLOWLIST") else None),
-            nuclear_scale=os.environ.get("CYTELLECT_NUCLEAR_SCALE") or None,
         )
 
 

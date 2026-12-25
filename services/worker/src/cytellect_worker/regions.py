@@ -230,7 +230,7 @@ def _adopted_nucleoli(store, recipe, workspace_id, fid, image_info):
 def _sized_nuclei(image, recipe, destination, executable, scratch_root):
     """Up to three detections of one field, one after another in the running engine; the folder of the kept one stays."""
     def folder(number):
-        return destination / (f"engine-{number + 1}" if number else "engine")
+        return destination / "engine" / str(number + 1)
 
     def detect(side, number):
         return detect_nuclei(image, recipe.detector, folder(number), executable, scratch_root=scratch_root,
