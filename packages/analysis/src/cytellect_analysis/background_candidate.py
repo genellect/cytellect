@@ -46,6 +46,7 @@ from scipy import ndimage
 from .field_bands import band_rows, let_go
 from .options import fast
 from .pixel_values import detector_line, is_plane
+from .regions import _array_digest
 
 ALGORITHM = "cytellect-automatic-background"
 PROTOCOL_VERSION = "1.0.0"
@@ -318,21 +319,39 @@ class _Search:
             np.repeat(here, TILE_SIZE_PX, axis=0), TILE_SIZE_PX, axis=1)
         return found & ~self.excluded(rows)
 
+    def pixels(self) -> Iterator[np.ndarray]:
+        """The background pixels, band by band."""
+        for rows in self.bands:
+            yield self.image[rows][self.mask(rows)]
+            let_go(self.image)
+
     def median(self) -> float:
         """The median of the background pixels."""
-        def pixels() -> Iterator[np.ndarray]:
-            for rows in self.bands:
-                yield self.image[rows][self.mask(rows)]
-                let_go(self.image)
-
         if len(self.bands) == 1:
-            return pixel_median(next(pixels()))
+            return pixel_median(next(self.pixels()))
         if self.small:
             counts = np.zeros(2 ** (8 * self.image.dtype.itemsize), np.int64)
-            for part in pixels():
+            for part in self.pixels():
                 counts += np.bincount(part, minlength=counts.size)
             return _twice_median(counts) / 2
-        return _middle(lambda: (part.astype(np.float64) for part in pixels()))
+        return _middle(lambda: (part.astype(np.float64) for part in self.pixels()))
+
+    def spread(self, centre: float) -> float:
+        """The median distance of the background pixels from ``centre``."""
+        if len(self.bands) == 1:
+            return float(np.median(np.abs(next(self.pixels()).astype(np.float64) - centre)))
+        return _middle(lambda: (np.abs(part.astype(np.float64) - centre) for part in self.pixels()))
+
+    def identity(self) -> tuple[str, int]:
+        """The SHA-256 of the background mask, as a whole one is hashed, and its number of pixels."""
+        digest, count = _array_digest(self.image.shape, "|u1"), 0
+        for rows in self.bands:
+            mask = self.mask(rows)
+            if np.any(mask & self.regions[rows].astype(bool)):
+                raise ValueError("automatic_background_provenance_inconsistent")
+            digest.update(mask)
+            count += int(mask.sum())
+        return digest.hexdigest(), count
 
 
 def search_background(image: np.ndarray, regions: Regions, *, near: np.ndarray | None = None,

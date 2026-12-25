@@ -138,6 +138,16 @@ def contours(labels):
             result.append({"id": label, "points": points})
     return result
 
+def without_labels(labels, ids, file: Path | None = None):
+    """A new plane in which these labels are gone; that of a large field is written to ``file`` if there is one."""
+    layer = scratch_plane(labels.shape, np.uint32, file)
+    for rows in band_rows(labels.shape):
+        band = np.asarray(labels[rows])
+        layer[rows] = np.where(np.isin(band, list(ids)), 0, band)
+        let_go(labels, layer)
+    return layer
+
+
 def apply_label_edit(labels, operation, ids, polygon, *, allowed_mask=None, file: Path | None = None):
     """Edit one original-coordinate plane without assigning biological meaning.
 
@@ -153,15 +163,6 @@ def apply_label_edit(labels, operation, ids, polygon, *, allowed_mask=None, file
     last = max(available, default=0)
     if operation in ("add", "split") and last == np.iinfo(np.uint32).max:
         raise ValueError("label_id_exhausted")
-
-    def edited(changed=(), value=0):
-        """A copy of the plane in which these labels have another value."""
-        layer = scratch_plane(labels.shape, np.uint32, file)
-        for rows in band_rows(labels.shape):
-            band = np.asarray(labels[rows])
-            layer[rows] = np.where(np.isin(band, changed), value, band) if len(changed) else band
-            let_go(labels, layer)
-        return layer
 
     if operation in ("add", "replace"):
         window, selected = polygon_window(labels.shape, polygon)
@@ -181,17 +182,21 @@ def apply_label_edit(labels, operation, ids, polygon, *, allowed_mask=None, file
                 allowed = allowed_mask[window]
             if (selected & ~allowed).any():
                 raise ValueError("label_outside_allowed_mask")
-        layer = edited((target,))
+        layer = without_labels(labels, (target,), file)
         layer[window][selected] = target
         return layer
     if operation == "delete":
         if not ids:
             raise ValueError("select_labels")
-        return edited(ids)
+        return without_labels(labels, ids, file)
     if operation == "merge":
         if len(ids) < 2:
             raise ValueError("merge_requires_multiple_labels")
-        return edited(ids, min(ids))
+        layer = without_labels(labels, (), file)
+        for rows in band_rows(layer.shape):
+            layer[rows][np.isin(layer[rows], ids)] = min(ids)
+            let_go(layer)
+        return layer
     if operation == "split":
         if len(ids) != 1:
             raise ValueError("split_requires_one_label")
@@ -199,7 +204,7 @@ def apply_label_edit(labels, operation, ids, polygon, *, allowed_mask=None, file
         selected &= labels[window] == ids[0]
         if not 0 < np.count_nonzero(selected) < available[ids[0]]:
             raise ValueError("split_requires_partial_region")
-        layer = edited()
+        layer = without_labels(labels, (), file)
         layer[window][selected] = last + 1
         return layer
     raise ValueError("unsupported_label_operation")

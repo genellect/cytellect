@@ -25,7 +25,7 @@ from .group_comparison_contracts import CompartmentSummarySelectionV11
 SELECTION_VERSION = "1.0.0"
 LOG2 = "log2_nucleoplasm_over_nucleolus"
 GEOMETRY_KEYS = ("nucleus_area_px", "nucleolar_count", "nucleolar_area_px", "nucleoplasm_area_px")
-SUMMARY_REASONS = frozenset({"no_nucleolus", "no_nucleoplasm", "nonpositive_signal"})
+SUMMARY_REASONS = frozenset({"no_nucleolus", "no_nucleoplasm", "nonpositive_signal", "no_pixel_with_a_number"})
 ECCENTRICITY = "nucleolar_eccentricity"
 LARGEST = "largest_nucleolus_fraction"
 CIRCULARITY = "nucleolar_circularity"

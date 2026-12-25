@@ -536,17 +536,10 @@ def _measure_automatic_background(channels: dict[str, np.ndarray], labels: np.nd
         search, record = background_candidate.search_background(image, exclusion, near=near)
         mask_sha256 = count = median = None
         if search.selected is not None:
-            digest, count = _array_digest(labels.shape, "|u1"), 0
-            for band in bands:
-                mask = search.mask(band)
-                if np.any(mask & exclusion[band]):
-                    raise ValueError("automatic_background_provenance_inconsistent")
-                digest.update(mask)
-                count += int(mask.sum())
-                let_go(labels, image)
+            mask_sha256, count = search.identity()
             if not count:
                 raise ValueError("automatic_background_provenance_inconsistent")
-            mask_sha256, median = digest.hexdigest(), search.median()
+            median = search.median()
         medians[channel.channel_id] = median
         backgrounds[channel.channel_id] = AutomaticBackgroundProvenance(
             **{**record, "quadrants": tuple(record["quadrants"])}, status="not_established" if median is None else "established",

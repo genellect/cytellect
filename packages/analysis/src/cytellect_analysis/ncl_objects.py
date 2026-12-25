@@ -35,7 +35,7 @@ class NclObjectDetector(RegionModel):
     minimum_peak_ratio: FiniteFloat = Field(default=1.6, ge=1, le=100)
     boundary_fraction: FiniteFloat = Field(default=0.5, gt=0, lt=1)
     minimum_area_px: int = Field(default=28, ge=1, le=100000)
-    maximum_area_px: int | None = Field(default=800, ge=1, le=16777216)
+    maximum_area_px: int | None = Field(default=800, ge=1)
     minimum_solidity: FiniteFloat = Field(default=0.8, ge=0, le=1)
     minimum_circularity: FiniteFloat = Field(default=0.5, ge=0, le=1)
     hole_fill_max_px: int = Field(default=64, ge=0, le=100000)

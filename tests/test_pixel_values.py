@@ -219,7 +219,7 @@ def test_a_large_copy_is_a_file_and_the_same_copy(tmp_path, monkeypatch):
     plane = np.random.default_rng(7).normal(0, 3, (90, 70)).astype(np.float32)
     small, line = detector_copy(plane)
     monkeypatch.setattr(field_bands, "BAND_PIXELS", 700)
-    large, same = detector_copy(plane, tmp_path)
+    large, same = detector_copy(plane, tmp_path / "copy.npy")
     assert isinstance(large, np.memmap) and same == line
     np.testing.assert_array_equal(small, large)
     assert pixel_values.missing_pixels(plane) == 0

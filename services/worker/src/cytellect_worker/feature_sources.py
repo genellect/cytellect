@@ -30,7 +30,7 @@ def load_nuclear_features(store, rev, report, specs):
         path = store.safe_path(origin["result_dir"], fid, "labels.npy")
         if path.is_symlink() or not path.is_file():
             raise ValueError("nuclear_features_unavailable")
-        labels = np.load(path, allow_pickle=False)
+        labels = np.load(path, allow_pickle=False, mmap_mode="r")
         validate_label_array(labels)
         if list(labels.shape) != mask["shape"] or _array_hash(labels, "<u4") != mask["mask_sha256"]:
             raise ValueError("nuclear_features_mismatch")

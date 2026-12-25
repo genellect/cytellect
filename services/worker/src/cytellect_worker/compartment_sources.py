@@ -4,9 +4,12 @@ The current measurement's summary is preferred: background remeasurement keeps
 the mask but changes corrected summaries and dependency references. Historical
 raw-only children may fall back to the mask origin after verifying mask identity.
 """
+from collections import Counter
+
 import numpy as np
 from cytellect_analysis.compartment_observations import require_compartment_source
-from cytellect_analysis.masks import validate_label_array
+from cytellect_analysis.field_bands import label_areas
+from cytellect_analysis.masks import label_pairs, validate_label_array
 from cytellect_analysis.regions import _array_hash
 from cytellect_api.db import revisions
 from cytellect_api.storage import read_json
@@ -49,7 +52,7 @@ def load_compartment_summaries(store, rev, report):
         if canonical_path.is_symlink() or not canonical_path.is_file():
             raise ValueError("compartment_summary_unavailable")
         if canonical_path != labels_path:
-            canonical = np.load(canonical_path, allow_pickle=False)
+            canonical = np.load(canonical_path, allow_pickle=False, mmap_mode="r")
             validate_label_array(canonical)
             if list(canonical.shape) != mask["shape"] or _array_hash(canonical, "<u4") != mask["mask_sha256"]:
                 raise ValueError("compartment_summary_mask_mismatch")
@@ -83,10 +86,12 @@ def load_nucleolar_shapes(store, rev, report, summaries):
         nuclei, _, _ = _compartment_nuclei(store, recipe, rev["workspace_id"], fid, image_info)
         nucleoli, _, _ = _adopted_nucleoli(store, recipe, rev["workspace_id"], fid, image_info)
         rows = next(iter(summaries[fid]["channels"].values()))["rows"]
-        for row in rows:
-            nucleus = nuclei == row["nucleus_id"]
-            if (int(nucleus.sum()) != row["nucleus_area_px"]
-                    or int((nucleus & (nucleoli > 0)).sum()) != row["nucleolar_area_px"]):
-                raise ValueError("compartment_summary_shape_mismatch")
+        areas = label_areas(nuclei)
+        unions: Counter[int] = Counter()
+        for under in label_pairs(nucleoli, nuclei).values():
+            unions.update(under)
+        if any(areas.get(row["nucleus_id"], 0) != row["nucleus_area_px"]
+               or unions[row["nucleus_id"]] != row["nucleolar_area_px"] for row in rows):
+            raise ValueError("compartment_summary_shape_mismatch")
         shapes[fid] = nucleolar_eccentricity(nuclei, nucleoli)
     return shapes

@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 import numpy as np
+from pydantic import BaseModel
 
-from .field_bands import band_rows, let_go
+from .field_bands import band_rows, let_go, scratch_plane
 
 SampleType = Literal["uint8", "uint16", "int8", "int16", "int32", "uint32", "int64", "uint64", "float16", "float32", "float64"]
 STEPS = 65535  # of a 16-bit copy
@@ -21,6 +22,8 @@ STEPS = 65535  # of a 16-bit copy
 CENTRAL = (0.01, 99.99)
 STRAY = 100
 SAMPLE = 2048  # at most so many rows and columns are looked at for these percentiles
+
+Threshold = TypeVar("Threshold", bound=BaseModel)
 
 
 def is_plane(plane: Any) -> bool:
@@ -124,22 +127,27 @@ def on_the_line(values: np.ndarray | float, line: dict[str, Any]) -> np.ndarray:
     return (np.asarray(values, dtype=np.float64) - line["value_of_step_0"]) * line["steps_per_unit"]
 
 
-def detector_copy(plane: np.ndarray, folder: Path | None = None) -> tuple[np.ndarray, dict[str, Any] | None]:
+def threshold_on_the_line(parameters: Threshold, line: dict[str, Any] | None) -> Threshold:
+    """A detector's settings for the copy: the threshold that was given in values of the image, in steps of the copy."""
+    if line is None or parameters.threshold is None:  # type: ignore[attr-defined]
+        return parameters
+    step = float(np.clip(on_the_line(parameters.threshold, line), 0, STEPS))  # type: ignore[attr-defined]
+    return parameters.model_copy(update={"threshold": step})
+
+
+def detector_copy(plane: np.ndarray, file: Path | None = None) -> tuple[np.ndarray, dict[str, Any] | None]:
     """The plane that a detector is given, and the line on which it was made: None, and the plane itself, for 8 and 16 bits.
 
-    A pixel without a number becomes 0, the darkest. With ``folder`` a large copy is a file there, read through memory.
+    A pixel without a number becomes 0, the darkest. The copy of a large field is written to ``file`` if there is one.
     """
     if not is_plane(plane):
         raise ValueError("region_source_shape_or_dtype_invalid")
     line = detector_line(plane)
     if line is None:
         return plane, None
-    bands = list(band_rows(plane.shape))
-    file = folder / "detector-copy.npy" if folder is not None and len(bands) > 1 else None
-    copy: np.ndarray = (np.zeros(plane.shape, np.uint16) if file is None
-                        else np.lib.format.open_memmap(file, mode="w+", dtype=np.uint16, shape=plane.shape))
+    copy = scratch_plane(plane.shape, np.uint16, file)
     missing = below = above = 0
-    for rows in bands:
+    for rows in band_rows(plane.shape):
         values = np.asarray(plane[rows])
         held = np.isfinite(values)
         steps = np.rint(on_the_line(np.where(held, values, line["value_of_step_0"]), line))
@@ -148,8 +156,5 @@ def detector_copy(plane: np.ndarray, folder: Path | None = None) -> tuple[np.nda
         above += int(np.count_nonzero(held & (steps > STEPS)))
         copy[rows] = np.where(held, np.clip(steps, 0, STEPS), 0).astype(np.uint16)
         let_go(plane, copy)
-    if file is not None:
-        del copy  # written out and closed
-        copy = np.load(file, mmap_mode="r", allow_pickle=False)
     return copy, {**line, "source_dtype": plane.dtype.name, "copy_dtype": "uint16", "values_below_the_line": below,
                   "values_above_the_line": above, "pixels_without_a_number": missing}
