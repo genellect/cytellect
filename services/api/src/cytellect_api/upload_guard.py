@@ -20,6 +20,9 @@ INTAKE_ROUTE = "/v1/intake/inspect"
 INTAKE_PATH = re.compile(f"^{INTAKE_ROUTE}$")
 # The body of any other request is held in memory whole. The largest names every image of an experiment (requirement I07).
 BODY_LIMIT = 64 * 1024**2
+# The records (JSON objects) of such a body: a small one takes far more memory than its place in the body. An image has up to
+# six of them in one request.
+RECORD_LIMIT = 500_000
 # What a request without a session may send: an invitation.
 SIGNED_OUT_BODY_LIMIT = 64 * 1024
 
@@ -33,7 +36,7 @@ class UploadGuardMiddleware:
     """
     def __init__(self, app, store, settings, *, concurrency=2,
                  field_body_limit=257 * 1024**2, table_body_limit=8 * 1024**2 + 65536,
-                 idle_timeout_seconds=30, body_limit=BODY_LIMIT):
+                 idle_timeout_seconds=30, body_limit=BODY_LIMIT, record_limit=RECORD_LIMIT):
         self.app = app
         self.store = store
         self.settings = settings
@@ -41,6 +44,7 @@ class UploadGuardMiddleware:
         self.field_limit = field_body_limit
         self.table_limit = table_body_limit
         self.body_limit = body_limit
+        self.record_limit = record_limit
         self.idle_timeout = idle_timeout_seconds
         self.active = 0
         # Inspections (INTAKE_ROUTE) have their own slots: judging chosen files never refuses a registration.
@@ -53,17 +57,19 @@ class UploadGuardMiddleware:
 
     def counted(self, scope, receive):
         """`receive` of a request that is not an upload. FastAPI hands what it raises on as the answer."""
-        received, signed_in = 0, False
+        received, records, signed_in = 0, 0, False
 
         async def count():
-            nonlocal received, signed_in
+            nonlocal received, records, signed_in
             message = await receive()
-            received += len(message.get("body", b""))
+            body = message.get("body", b"")
+            received += len(body)
+            records += body.count(b"{")
             if received > SIGNED_OUT_BODY_LIMIT and not signed_in:
                 if not self.session(Request(scope), time.time()):
                     raise HTTPException(401, "session_required")
                 signed_in = True
-            if received > self.body_limit:
+            if received > self.body_limit or records > self.record_limit:
                 raise HTTPException(413, "request_body_limit")
             return message
 

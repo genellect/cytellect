@@ -8,7 +8,7 @@ from cytellect_api.analysis_spec import RequestedMetric
 from cytellect_api.app import create_app
 from cytellect_api.channel_assignments import effective_assignments, entries_of
 from cytellect_api.db import Store, jobs, revisions, workspace_analysis_runs
-from cytellect_api.workspace_runs import _earlier_steps, advance_workspace_runs
+from cytellect_api.workspace_runs import _earlier_steps, adoption, advance_workspace_runs
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import event
@@ -794,13 +794,24 @@ def test_earlier_runs_are_read_as_far_back_as_a_step_asks_and_as_its_field_goes(
         assert asked() == ["cancelled", "adopted", "first", "oldest"]
         assert [step["revision_id"] for step in finished("a", "nuclei")] == ["newest-a", "cancelled-a", "first-a", "oldest-a"]
         assert not list(finished("a", "nucleoli")) and asked() == []
-    # The next pass reads none of them again. Only so many are kept.
+    # The next pass reads none of them again.
     with store.read() as conn:
         assert len(list(_earlier_steps(conn, run)("a", "nuclei"))) == 4 and asked() == []
-        kept = {}
+        # More runs than are kept: a pass still reads each once for all fields, and the newest stay for the next one.
+        kept = {"of another workspace": ({}, {})}
         monkeypatch.setattr("cytellect_api.workspace_runs._earlier_runs", kept)
         monkeypatch.setattr("cytellect_api.workspace_runs.EARLIER_RUNS_KEPT", 2)
-        assert len(list(_earlier_steps(conn, run)("a", "nuclei"))) == 4 and list(kept) == ["first", "oldest"]
+        for reads in (["newest", "cancelled", "adopted", "first", "oldest"], ["adopted", "first", "oldest"]):
+            finished = _earlier_steps(conn, run)
+            assert [len(list(finished(fid, "nuclei"))) for fid in ("a", "b", "a", "c")] == [4, 3, 4, 0]
+            assert asked() == reads and list(kept) == ["newest", "cancelled"]
+
+
+def test_what_a_field_was_found_with_holds_every_adopted_result_and_the_exclusion():
+    plain = {"revision_id": "r", "target_revisions": {"nuclei": "n", "cell": "c"}, "exclusion_reason": None}
+    assert adoption(plain) == adoption({"target_revisions": {"cell": "c", "nuclei": "n"}, "revision_id": "r"})
+    assert len({adoption(row) for row in (plain, {**plain, "revision_id": "s"}, {**plain, "target_revisions": {"nuclei": "n"}},
+                                          {**plain, "target_revisions": {"nuclei": "m", "cell": "c"}}, {**plain, "exclusion_reason": "blurred"})}) == 5
 
 
 def test_the_entries_of_many_fields_are_those_of_each():
@@ -922,6 +933,26 @@ def test_an_image_that_arrives_leaves_the_candidates_of_the_others_adoptable(gro
     # The adoption of the others changes nothing for the new image either.
     growing.ask("POST", f"runs/{second}/accept")
     assert growing.adopted() == {2, 3, 4} and growing.detected == [2, 3, 4]
+
+
+def test_a_trial_on_one_image_does_not_come_back_after_the_run_of_all(growing):
+    """One image is tried, then all are run with the same conditions and adopted, and the stains of another one are corrected. The
+    run of all is no longer current, and the older trial must not take the place of what was adopted."""
+    growing.add(2)
+    trial = growing.start(2)
+    growing.finish()
+    assert growing.current()[1] == trial
+    growing.add(3)
+    every = growing.start(2, 3)
+    growing.finish()
+    growing.ask("POST", f"runs/{every}/accept")
+    assert growing.current()[1] == every
+    growing.name(3, dapi="Hoechst")
+    assert growing.current()[1] is None
+    # A run of the corrected image alone is the newest of its image; the trial still is not one of image 2.
+    again = growing.start(3)
+    growing.finish()
+    assert growing.current()[1] == again
 
 
 def test_a_run_goes_on_while_an_image_arrives(growing, monkeypatch):

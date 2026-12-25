@@ -277,6 +277,25 @@ def test_the_body_of_another_request_is_counted_while_it_is_read(method, signed_
     assert guard.active == 0
 
 
+@pytest.mark.parametrize("rows,expected", [(999, 200), (1_000, 413)])
+def test_the_records_of_another_request_are_counted_while_it_is_read(rows, expected):
+    """A body of small rows takes far more memory than its size: it ends before it is read as a whole."""
+    api = FastAPI()
+
+    @api.post("/v1/workspaces/workspace/selection")
+    def count(body: dict):
+        return len(body["entries"])
+
+    content = json.dumps({"entries": [{} for _ in range(rows)]}).encode()
+    chunks = [(content[start:start + 500], start + 500 < len(content)) for start in range(0, len(content), 500)]
+    guard = UploadGuardMiddleware(api, AuthStore(), settings(), record_limit=1_000)
+    scope = context(route="selection") | {"method": "POST"}
+    scope["headers"] = [(b"content-type", b"application/json"), *scope["headers"][1:]]
+    messages, _ = asyncio.run(invoke(guard, scope, chunks))
+    said = json.loads(b"".join(message.get("body", b"") for message in messages))
+    assert (status(messages), said) == (expected, rows if expected == 200 else {"detail": "request_body_limit"})
+
+
 def test_the_api_counts_the_bodies_of_its_requests(tmp_path):
     client, _, _ = authenticated(tmp_path)
     too_large = client.post("/v1/workspaces", headers=HEADERS, content=b" " * (BODY_LIMIT + 1))

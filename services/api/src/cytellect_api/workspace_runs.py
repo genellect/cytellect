@@ -3,6 +3,7 @@
 import hashlib
 import json
 import time
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from functools import cache
 from itertools import islice
@@ -346,9 +347,9 @@ def _take_finished(conn, waiting, record, left_queue) -> None:
         record(step, state=state, error=error, finished=time.time(), **({"started": attempt["created"]} if attempt else {}))
 
 
-def _earlier_run(conn, rid) -> tuple[dict[str, bytes], dict[tuple[str, str], dict]]:
+def _earlier_run(conn, rid, near: frozenset[str]) -> tuple[dict[str, bytes], dict[tuple[str, str], dict]]:
     """What a later run asks of a finished one: what it found adopted of each field (`adoption`, as a hash), and its finished
-    steps by field and region."""
+    steps by field and region. The runs of `near`, the newest, are kept for the next pass."""
     kept = _earlier_runs.get(rid)
     if kept is None:
         runs = workspace_analysis_runs.c
@@ -359,9 +360,12 @@ def _earlier_run(conn, rid) -> tuple[dict[str, bytes], dict[tuple[str, str], dic
                     "revision_id": step["revision_id"], "background_pending": bool(step.get("background_pending")),
                     "recipe": recipes.setdefault(json.dumps(step.get("recipe"), sort_keys=True), step.get("recipe"))}
                  for step in steps if step["state"] in ("succeeded", "reused")})
-        while len(_earlier_runs) >= EARLIER_RUNS_KEPT:
-            _earlier_runs.pop(next(iter(_earlier_runs)), None)
-        _earlier_runs[rid] = kept
+        if rid in near:
+            for other in [key for key in list(_earlier_runs) if key not in near]:
+                if len(_earlier_runs) < EARLIER_RUNS_KEPT:
+                    break
+                _earlier_runs.pop(other, None)
+            _earlier_runs[rid] = kept
     return kept
 
 
@@ -369,19 +373,38 @@ def _earlier_steps(conn, run) -> Callable[[str, str], Iterator[dict]]:
     """The finished steps of earlier runs, asked for by field and region, newest first: a preview of some fields can supply
     the same candidates to a later batch. A run counts for a field whose adopted results and exclusion it found as this one
     does. Whether a step fits is decided by the caller (`_start_step`), which asks for the next one only where it does not.
-    The runs are read as far back as is asked, one at a time: each holds the whole selection."""
+    The runs are read as far back as is asked, each once for all fields, because each holds the whole selection; of what was
+    read, only the steps that count stay."""
     runs, own = workspace_analysis_runs.c, rows_by_field(run["selection_snapshot"])
     earlier = conn.execute(select(runs.id).where(
         runs.workspace_id == run["workspace_id"], runs.state.in_(["succeeded", "failed", "cancelled"]), runs.id != run["id"],
     ).order_by(runs.created.desc(), runs.id)).scalars().all()
 
+    unread, near = iter(earlier), frozenset(earlier[:EARLIER_RUNS_KEPT])
+    adopted: dict[str, bytes] = {}
+    steps: defaultdict[tuple[str, str], list[dict]] = defaultdict(list)
+    # The fields that every run read so far names. A run names every field there is: one without a field was made before that
+    # field was added, as were those before it.
+    everywhere: set[str] | None = None
+
     def finished(fid, target):
-        for rid in earlier:
-            found, steps = _earlier_run(conn, rid)
-            if fid not in found:
-                return  # A run names every field there is: this one was made before the field was added, as those before it.
-            if (fid, target) in steps and found[fid] == adoption(own.get(fid, {})):
-                yield steps[fid, target]
+        nonlocal everywhere
+        place = 0
+        while True:
+            for step in steps[fid, target][place:]:
+                place += 1
+                yield step
+            rid = next(unread, None) if everywhere is None or fid in everywhere else None
+            if rid is None:
+                return
+            found, made = _earlier_run(conn, rid, near)
+            everywhere = set(found) if everywhere is None else everywhere & found.keys()
+            for (other, of), step in made.items():
+                if other in everywhere:
+                    if other not in adopted:
+                        adopted[other] = adoption(own.get(other, {}))
+                    if found[other] == adopted[other]:
+                        steps[other, of].append(step)
     return finished
 
 
@@ -509,11 +532,18 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
         with store.read() as conn:
             current, assignments = analysis_spec_at(conn, wid), assignments_at(conn, wid)
             runs = workspace_analysis_runs.c
+            newer: set[str] = set()
             for row in conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot)
                                     .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)):
                 if row.spec_version != current["version"] and not same_detection_spec(current["spec"], row.spec_snapshot):
                     continue
                 found = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()
+                fields_of_run = {step["field_id"] for step in found["steps"]}
+                # Of an image that a newer run of this specification has, an older one has nothing to give, whatever became
+                # of the newer one: its result may be the adopted one.
+                if newer & fields_of_run:
+                    continue
+                newer |= fields_of_run
                 if same_for_fields(found, None, assignments) is None:
                     view = run_view(found, conn)
                     # An adopted run's results are the fields' own (`adopted-results`).
