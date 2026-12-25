@@ -51,11 +51,13 @@ import {shortFieldNames} from "@/lib/workspace/field-names";
 import {enclosedRegions,enclosingOutline,outerRings} from "@/lib/workspace/context-pick";
 import {EmptyStart} from "./EmptyStart";
 import {IntakeList} from "./IntakeList";
+import {ImageSavingGuide} from "./ImageSavingGuide";
 import {additions,createIntakeList,listedFields} from "@/lib/workspace/intake-list";
 import type {IntakeTarget} from "@/lib/workspace/api-adapter";
 import type {ReasonPlace} from "@/lib/workspace/assistant-reasons";
 import {ConnectionNotice,useLocalConnection} from "./ConnectionNotice";
 import {outcomeLine} from "@/lib/workspace/intake-record";
+import {SELECTABLE} from "@/lib/workspace/intake-reasons";
 import {PairStage,pairDisplayText,pairRuns,type Historical,type PairDisplay} from "./PairStage";
 import {followingLine,progressText} from "@/lib/workspace/run-progress";
 import {fieldsIn,orderedFields,withRunPreparation,type ExperimentDesign} from "@/lib/workspace/experiment-design";
@@ -163,7 +165,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     // Development builds count what a choice delivered (Issue input 6, step 2): counts only, never names or paths.
     diagnose:process.env.NODE_ENV==="development"?counts=>console.debug("intake",counts):undefined}));
   const intakeItems=useSyncExternalStore(intakeList.subscribe,intakeList.getSnapshot,intakeList.getSnapshot).items;
-  const [intakeShown,setIntakeShown]=useState(false);
+  const [intakeShown,setIntakeShown]=useState(false),[savingGuide,setSavingGuide]=useState(false);
   // Each workspace keeps its own list; a new workspace's list moves to the ID it receives at the first addition.
   const listWorkspace=useRef<string|null|undefined>(undefined);
   // While a saved workspace is still loading there is no ID yet: the list waits, so the names kept for that workspace
@@ -910,9 +912,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const intakeSaved=r.intakeRows.length+(r.intake?r.intake.held.length+r.intake.duplicates.length+r.intake.skipped.length+r.intake.rejected.filter(item=>!item.entry).length:0)>0;
   const intakeView=<IntakeList items={intakeItems} registered={r.registeredFacts().fields} busy={busy} targetLabel={targetLabel}
     onAdd={addListed} onMore={()=>chooseFiles()} onUndoLast={()=>intakeList.undoLast()} onRemove={ids=>intakeList.clear(ids)}
-    onReplace={(id,file)=>intakeList.replace(id,file)} onSeparate={id=>intakeList.keepSeparately(id)} onClose={()=>setIntakeShown(false)}
+    onReplace={(id,file)=>intakeList.replace(id,file)} onSeparate={id=>intakeList.keepSeparately(id)} onGuide={()=>setSavingGuide(true)} onClose={()=>setIntakeShown(false)}
     notes={intakeNotes?<ul className={styles.intakeSaved} aria-label="チャンネルの構成の違い">{r.importIssues.map((issue,index)=><li key={index}>{importIssueText(issue)}</li>)}</ul>:undefined}>
-    {intakeSaved&&<ul className={styles.intakeSaved} aria-label="登録できなかった画像の記録"><UnfinishedImports rows={r.intakeRows} outcome={r.intake} disabled={busy} onReplace={(entry,files)=>void act(()=>r.replaceImport(entry,files))} onCancel={entry=>void act(()=>r.cancelImport(entry))} onSeparate={id=>void act(()=>r.addSeparately(id))} onChoose={()=>chooseFiles()}/></ul>}
+    {intakeSaved&&<UnfinishedImports rows={r.intakeRows} outcome={r.intake} disabled={busy} onReplace={(entry,files)=>void act(()=>r.replaceImport(entry,files))} onCancel={entry=>void act(()=>r.cancelImport(entry))} onSeparate={id=>void act(()=>r.addSeparately(id))} onChoose={()=>chooseFiles()} onGuide={()=>setSavingGuide(true)}/>}
   </IntakeList>;
   // The nucleus table step shows one field's nuclei (the table lists one field's nuclei) with its table open.
   // The view the visitor had before the guide's nucleus-table step, restored when the guide leaves that step or closes.
@@ -947,7 +949,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
       <section hidden={mode!=="image"||setupShown} className={styles.imageWork}>
         {/* While a workspace is being read there is no field yet: the start (「画像を追加」) waits for the first answer
             (also in the prerendered page), so a workspace with fields never opens on it. */}
-        {!demo&&intakeShown&&(intakeItems.length>0||intakeSaved||intakeNotes)?intakeView:!field&&!fields.length&&!r.error&&(demo||r.loading||!opened)?<div className={styles.start}><p role="status">読み込み中…</p></div>:!field&&!demo?<EmptyStart disabled={intakeDisabled} onFiles={()=>chooseFiles()} onFolder={()=>chooseFiles(true)} onExperiment={()=>changeMode("experiment")} onMeasured={()=>changeMode("statistics")}/>:!field?<div className={styles.start}><h1>画像解析</h1><div className={styles.startActions}><button className={styles.primary} disabled={intakeDisabled} onClick={()=>chooseFiles()}>画像を追加</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダーを追加</button></div><p>TIFF・OME-TIFF</p><button onClick={()=>changeMode("statistics")}>測定済みデータを使用</button></div>:undecided&&undecidedField?<NuclearPicker field={undecidedField} count={undecided.fields} total={fields.length} disabled={busy}
+        {!demo&&intakeShown&&(intakeItems.length>0||intakeSaved||intakeNotes)?intakeView:!field&&!fields.length&&!r.error&&(demo||r.loading||!opened)?<div className={styles.start}><p role="status">読み込み中…</p></div>:!field&&!demo?<EmptyStart onGuide={()=>setSavingGuide(true)} disabled={intakeDisabled} onFiles={()=>chooseFiles()} onFolder={()=>chooseFiles(true)} onExperiment={()=>changeMode("experiment")} onMeasured={()=>changeMode("statistics")}/>:!field?<div className={styles.start}><h1>画像解析</h1><div className={styles.startActions}><button className={styles.primary} disabled={intakeDisabled} onClick={()=>chooseFiles()}>画像を追加</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダーを追加</button></div><p>TIFF・OME-TIFF</p><button onClick={()=>changeMode("statistics")}>測定済みデータを使用</button></div>:undecided&&undecidedField?<NuclearPicker field={undecidedField} count={undecided.fields} total={fields.length} disabled={busy}
           onChoose={channel=>void act(()=>saveStains(undecidedField.channels.map(ch=>({channel_id:ch.id,stain:ch.stain,role:ch.id===channel?"nuclear":ch.role==="unused"?"unused":"measure"})),undecidedField.id))}
           onNone={()=>void act(()=>r.saveAssignments(undecidedField.channels.map(ch=>({channel_id:ch.id,stain:ch.stain,role:ch.role==="unused"?"unused":"measure"})),undecidedField.id))}/>:<>
           {/* What the image shows on the left (region, stain, colour mode), how it is laid out on the right (MV-08). */}
@@ -1021,7 +1023,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     </div></aside>}
     <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(intakeCount>0||r.importIssues.length>0)&&<button type="button" className={styles.importIssues} aria-expanded={intakeShown} onClick={()=>{setIntakeShown(!intakeShown);if(mode!=="image"&&mode!=="experiment")setMode("image");}}>{intakeCount>0?`取込 ${intakeCount}件`:"取込"}</button>}{intakeLine&&<p role="status" className={styles.intakeResult}>{intakeLine}</p>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>{setHeld(null);setInstruction(e.target.value);}} onKeyDown={e=>{if(!sendsText(e))return;e.preventDefault();submit();}} rows={1}/>{held&&<p role="status" className={styles.heldNote}>{held.note}</p>}<button className={styles.send} aria-label="AIへ送信" disabled={!canSend} onClick={submit}><Icon name="send"/></button></footer>
     {demo&&<DemoGuide open={guide} onClose={closeGuide} onStep={guideStep} dataset={showcase.dataset}/>}
-    <input hidden type="file" multiple accept=".tif,.tiff" ref={fileInput} data-testid="file-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/><input hidden type="file" multiple ref={folderInput} data-testid="folder-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/>
+    {savingGuide&&<ImageSavingGuide onClose={()=>setSavingGuide(false)}/>}
+    <input hidden type="file" multiple accept={SELECTABLE} ref={fileInput} data-testid="file-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/><input hidden type="file" multiple ref={folderInput} data-testid="folder-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/>
   </main>;
 }
 

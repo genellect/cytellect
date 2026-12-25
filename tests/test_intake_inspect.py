@@ -106,12 +106,13 @@ def test_input_five_four_public_images_and_one_synthetic_32_bit_label(tmp_path):
         content = (BBBC013 / f"{name}.tif").read_bytes()
         assert item | {"thumbnail_png": None} == {
             "kind": "native", "role": "image", "code": None, "sha256": hashlib.sha256(content).hexdigest(),
-            "bytes": len(content), "shape": [640, 640], "dtype": "uint8", "channel_names": None, "thumbnail_png": None}
+            "bytes": len(content), "found": None, "shape": [640, 640], "dtype": "uint8", "channel_names": None,
+            "thumbnail_png": None}
         thumbnail = Image.open(io.BytesIO(base64.b64decode(item["thumbnail_png"])))
         assert thumbnail.format == "PNG" and max(thumbnail.size) <= 256 and thumbnail.mode == "L"
     assert label | {"thumbnail_png": None, "sha256": None, "bytes": None} == {
         "kind": "native", "role": "label", "code": "region_image_bit_depth_unsupported", "sha256": None, "bytes": None,
-        "shape": [640, 640], "dtype": "uint32", "channel_names": None, "thumbnail_png": None}
+        "found": None, "shape": [640, 640], "dtype": "uint32", "channel_names": None, "thumbnail_png": None}
     mask = np.asarray(Image.open(io.BytesIO(base64.b64decode(label["thumbnail_png"]))))
     assert set(np.unique(mask)) == {0, 255}
 
@@ -130,9 +131,10 @@ def test_truncated_public_file_and_other_types_are_named_by_registration_codes(t
     floating = tiff_bytes(tifffile.imread(io.BytesIO(image)).astype(np.float32))
     assert judged(inspect(client, floating)) | {"sha256": None, "bytes": None} == {
         "kind": "native", "role": "unreadable", "code": "region_image_bit_depth_unsupported", "sha256": None,
-        "bytes": None, "shape": None, "dtype": None, "channel_names": None, "thumbnail_png": None}
+        "bytes": None, "found": None, "shape": None, "dtype": None, "channel_names": None, "thumbnail_png": None}
     stack = tifffile.imread(io.BytesIO(DAPI))
-    assert judged(inspect(client, tiff_bytes(np.stack([stack, stack]))))["code"] == "region_image_not_grayscale"
+    pages = judged(inspect(client, tiff_bytes(np.stack([stack, stack]))))
+    assert (pages["code"], pages["found"]) == ("region_image_pages_unnamed", {"pages": 2})
 
 
 def test_8_and_16_bit_masks_are_images_because_use_is_not_inferred_from_content(tmp_path, bbbc039):
@@ -154,7 +156,7 @@ def test_the_three_routings_read_as_registration_would(tmp_path):
     ome = ome_from_public()
     found = judged(inspect(client, ome, "ome"))
     assert found | {"thumbnail_png": None, "sha256": None, "bytes": None} == {
-        "kind": "ome", "role": "image", "code": None, "sha256": None, "bytes": None, "shape": [640, 640],
+        "kind": "ome", "role": "image", "code": None, "sha256": None, "bytes": None, "found": None, "shape": [640, 640],
         "dtype": "uint8", "channel_names": ["DAPI", "GFP"], "thumbnail_png": None}
     assert found["thumbnail_png"]
     assert judged(inspect(client, ome_from_public(names=("", "")), "ome"))["channel_names"] == [None, None]

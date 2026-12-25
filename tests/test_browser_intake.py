@@ -1,7 +1,7 @@
 """The browser's judgement of a chosen TIFF (apps/web/src/lib/workspace/tiff-header.ts) against registration's own.
 
-Both judge the same files. Role, reason code, shape and channel names are the same, and the thumbnails differ by at most
-1 per pixel. A change of the readers behind `inspect_region_file`, or of the tifffile library, that the browser does not
+Both judge the same files. Role, reason code with its numbers, shape and channel names are the same, and the thumbnails
+differ by at most 1 per pixel. A change of the readers behind `inspect_region_file`, or of the tifffile library, that the browser does not
 follow fails here. Files that the browser leaves to registration are named in each test (`left`): such a file waits in the
 list as an image without a size or picture, and is never refused.
 
@@ -35,8 +35,9 @@ PUBLIC = sorted([*(ROOT / "fixtures/public").rglob("*.tif"),
                  *(ROOT / "packages/analysis/src/cytellect_analysis/assets/install-check").glob("*.tif")])
 KINDS = ("native", "display-rgb", "ome")
 IMAGE, OME = "unsupported_or_invalid_region_image", "unsupported_or_invalid_region_ome"
-BIT_DEPTH, NOT_2D, NOT_GRAY, CHANNELS, PIXELS = (f"region_image_{name}" for name in (
-    "bit_depth_unsupported", "not_2d", "not_grayscale", "multichannel_requires_ome", "pixel_limit"))
+BIT_DEPTH, NOT_2D, NOT_GRAY, CHANNELS, PAGES, IMAGES, MANY_CHANNELS, SIDE, ELSEWHERE = (f"region_image_{name}" for name in (
+    "bit_depth_unsupported", "not_2d", "not_grayscale", "multichannel_requires_ome", "pages_unnamed", "several_images",
+    "channel_limit", "side_limit", "in_other_files"))
 JUDGE = """
 import {openAsBlob, readFileSync} from "node:fs";
 import {createRequire} from "node:module";
@@ -104,7 +105,7 @@ def pixels(png):
     return np.asarray(image).astype(int)
 
 
-LEFT = {"role": "image", "code": None, "shape": None, "channel_names": None, "thumbnail_png": None}
+LEFT = {"role": "image", "code": None, "found": None, "shape": None, "channel_names": None, "thumbnail_png": None}
 
 
 def compared(answers, thumbnails=True, left=()):
@@ -112,7 +113,7 @@ def compared(answers, thumbnails=True, left=()):
     it leaves to registration, these and no others."""
     different = {}
     for name, (registration, browser) in answers.items():
-        expected = {key: registration.get(key) for key in ("role", "code", "shape", "channel_names")}
+        expected = {key: registration.get(key) for key in ("role", "code", "found", "shape", "channel_names")}
         found = {key: browser[key] for key in expected}
         mine, theirs = browser["thumbnail_png"], registration.get("thumbnail")
         if name in left:
@@ -387,7 +388,7 @@ def test_a_last_page_that_is_cut_off(judge):
     left = {f"tifffile {rows} without the last {cut}" for rows in (90, 30) for cut in (5, 100, 130)}
     answers = judge(files)
     assert compared(answers, left=left) == {}
-    assert codes(answers) >= {IMAGE, NOT_2D, NOT_GRAY}
+    assert codes(answers) >= {IMAGE, NOT_2D, PAGES}
 
 
 def test_several_pages(judge):
@@ -442,7 +443,8 @@ def test_sizes_and_headers(judge):
               for head in (b"II\x2b\0\x08\0\0\0", b"II\x2b\0\x04\0\0\0", b"II\x2b\0\x08\0\x01\0")}
     answers = judge(files)
     assert compared(answers) == {}
-    assert codes(answers) == {None, IMAGE, PIXELS, BIT_DEPTH}
+    assert codes(answers) == {None, IMAGE, SIDE, PAGES, BIT_DEPTH}
+    assert answers["3 x 4097 u1"][0]["found"] == {"width": 4097, "height": 3}
     assert {name for name, role in roles(answers).items() if role == "image" and " x " in name} == {"3 x 4096 u1", "4096 x 2 u2"}
 
 
@@ -484,9 +486,11 @@ def test_dimensions_named_in_the_description(judge):
     left["imagej in the second description"] = two.replace(struct.pack("<HH", 271, 2), struct.pack("<HH", 270, 2))
     answers = judge(files | left)
     assert compared(answers, left=left) == {}
-    assert codes(answers) == {None, IMAGE, NOT_2D, NOT_GRAY, CHANNELS, BIT_DEPTH}
+    assert codes(answers) == {None, IMAGE, NOT_2D, PAGES, CHANNELS, BIT_DEPTH}
+    assert answers["imagej (2, 5, 90, 70) TCYX"][0]["found"] == {"z": 1, "t": 2}
+    assert answers["tifffile (2, 5, 90, 70) None None"][0]["found"] == {"pages": 10}
     # A first dimension of length 1 stays when it has no name, and registration refuses it.
-    assert answers["tifffile (1, 90, 70) None None"][1]["code"] == NOT_GRAY
+    assert answers["tifffile (1, 90, 70) None None"][1]["code"] == IMAGE
     assert answers["tifffile (1, 90, 70) ZYX None"][1]["role"] == "image"
 
 
@@ -537,6 +541,8 @@ def descriptions(count):
         "planes of a file without a name": described(count, records=each(count, f"<UUID>{ID}</UUID>")),
         "an empty name": described(count, records=each(count, "<UUID/>"), root=' UUID=""'),
         "a part of another file": described(count, before='<BinaryOnly MetadataFile="a.companion.ome"/>'),
+        "described in another file": f'{DECLARATION}<OME xmlns="{SCHEMA}"><BinaryOnly MetadataFile="a.companion.ome"/></OME>'.encode(),
+        "the schema of 2008": described(count, Type=None, PixelType="uint16"),
         # What only the library reads.
         "times": described(count, records="<TiffData/>" + delay.format(0)),
         "an odd time": described(count, records="<TiffData/>" + delay.format("x")),
@@ -571,9 +577,10 @@ def test_ome_descriptions(judge):
             f"{count} and a page more": ome(plain, *pages(), Page()), f"{count} strips": ome(plain, *pages(rows=30)),
             f"{count} lzw": ome(plain, *pages(strips=lzw, tags={259: short(5)})),
             f"{count} differences": ome(plain, *pages(tags={317: short(2)})),
-            f"{count} loop": ome(plain, *pages()[1:], Page(link=0)),
             f"{count} cut": ome(plain, *pages(tags={279: long(13000)}))[:-60],
             f"{count} big": ome(plain, *pages(data=WORDS.astype(">u2")), order=">", big=True)}
+        if count <= 2:  # Too many channels the browser refuses before it follows the pages, which registration does first.
+            files[f"{count} loop"] = ome(plain, *pages()[1:], Page(link=0))
     for records in ('<TiffData IFD="1" FirstC="0"/><TiffData IFD="0" FirstC="1"/>', '<TiffData IFD="0" PlaneCount="2"/>',
                     '<TiffData IFD="0" PlaneCount="3"/>', '<TiffData IFD="0"/><TiffData IFD="0" FirstC="1"/>',
                     '<TiffData IFD="0"/>', '<TiffData IFD="0" FirstZ="1" PlaneCount="2"/>', '<TiffData IFD="x"/>',
@@ -592,7 +599,10 @@ def test_ome_descriptions(judge):
     assert compared(judge(files), left=left("ome")) == {}
     answers = judge(every_kind(files))
     assert compared(answers, left={f"{name} as {kind}" for kind in KINDS for name in left(kind)}) == {}
-    assert codes(answers) == {None, IMAGE, OME, NOT_2D, BIT_DEPTH, NOT_GRAY, CHANNELS}
+    assert codes(answers) == {None, IMAGE, OME, NOT_2D, BIT_DEPTH, NOT_GRAY, CHANNELS, PAGES, IMAGES, MANY_CHANNELS, SIDE, ELSEWHERE}
+    assert roles(answers)["2 described in another file as ome"] == roles(answers)["2 the schema of 2008 as ome"] == "unreadable"
+    assert answers["2 two images as ome"][0]["found"] == {"images": 2}
+    assert answers["5 plain as ome"][0]["found"] == {"channels": 5}
     readable = {name for name in descriptions(2) if roles(answers)[f"2 {name} as ome"] == "image"}
     assert readable >= {"plain", "own planes", "another encoding", "a schema that is no address"}
 

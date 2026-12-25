@@ -55,7 +55,6 @@ SAFE_ERRORS = frozenset(
         "no_valid_selected_measurements",
         "numeric_csv_requires_utf8",
         "invalid_selection_flags",
-        "pixel_limit",
         "gfp_required_for_exploratory_model",
         "no_measurements",
         "comparison_family_mismatch",

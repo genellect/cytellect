@@ -15,7 +15,6 @@ from PIL import Image
 from .display_contracts import PreviewDisplayMetadata, PreviewPlaneDisplay
 
 MAX_SIDE = 4096
-MAX_PIXELS = MAX_SIDE * MAX_SIDE
 # Far beyond what is written for one field: the pages of a file with those nested in them, their tags, and the bytes of the
 # values that the library loads with each page.
 MAX_PAGES, MAX_TAGS, MAX_VALUES = 10_000, 1_000_000, 16 * 1024 * 1024
@@ -26,6 +25,14 @@ SUB_PAGES, IMAGEJ_METADATA = 330, 50839
 LOADED = tifffile.TIFF.TAG_LOAD | tifffile.TIFF.TAG_ATTRIBUTES.keys()
 VALUE_FORMS = {1: "B", 2: "B", 3: "H", 4: "I", 5: "2I", 6: "b", 7: "B", 8: "h", 9: "i", 10: "2i", 11: "f", 12: "d", 13: "I", 16: "Q",
                17: "q", 18: "Q"}
+
+
+class ImageRefused(ValueError):
+    """A sound file of a kind that is not read, with the numbers of the file its cause is about (`z=21`)."""
+
+    def __init__(self, cause: str, **found: int):
+        super().__init__(cause)
+        self.found = found
 
 
 def _check_pages(path: Path) -> None:
@@ -128,19 +135,28 @@ def _validate_ome_planes(tif, root, *, max_channels=3):
     """
     images = [node for node in root if node.tag.rsplit("}", 1)[-1] == "Image"]
     pixels = [node for image in images for node in image if node.tag.rsplit("}", 1)[-1] == "Pixels"]
-    if len(images) != 1 or len(pixels) != 1:
-        raise ValueError("single_series_required")
+    if len(images) > 1:
+        raise ImageRefused("single_series_required", images=len(images))
+    if not images and any(node.tag.rsplit("}", 1)[-1] == "BinaryOnly" for node in root):
+        raise ValueError("external_ome_files_unsupported")  # Its description is in a companion file.
+    if len(pixels) != 1:
+        raise ValueError("invalid_ome_metadata")
     pixel = pixels[0]
     try:
         dims = {axis: int(pixel.attrib[f"Size{axis}"]) for axis in "XYZTC"}
     except (KeyError, ValueError) as exc:
         raise ValueError("invalid_ome_metadata") from exc
-    if dims["Z"] != 1 or dims["T"] != 1:
-        raise ValueError("only_2d_supported")
-    if (not 1 <= dims["C"] <= max_channels or not 1 <= dims["X"] <= MAX_SIDE
-            or not 1 <= dims["Y"] <= MAX_SIDE):
+    if min(dims.values()) < 1:
         raise ValueError("invalid_dimensions")
-    if pixel.attrib.get("Type") not in ("uint8", "uint16"):
+    if dims["Z"] > 1 or dims["T"] > 1:
+        raise ImageRefused("only_2d_supported", z=dims["Z"], t=dims["T"])
+    if dims["C"] > max_channels:
+        raise ImageRefused("channel_limit", channels=dims["C"])
+    if max(dims["X"], dims["Y"]) > MAX_SIDE:
+        raise ImageRefused("side_limit", width=dims["X"], height=dims["Y"])
+    if "Type" not in pixel.attrib:
+        raise ValueError("invalid_ome_metadata")
+    if pixel.attrib["Type"] not in ("uint8", "uint16"):
         raise ValueError("uint8_or_uint16_required")
     order = pixel.attrib.get("DimensionOrder", "")
     if not order.startswith("XY") or set(order) != set("XYZTC") or len(order) != 5:
@@ -149,8 +165,10 @@ def _validate_ome_planes(tif, root, *, max_channels=3):
     channels = [node for node in children if node.tag.rsplit("}", 1)[-1] == "Channel"]
     records = [node for node in children if node.tag.rsplit("}", 1)[-1] == "TiffData"]
     try:
-        if len(channels) != dims["C"] or any(int(c.attrib.get("SamplesPerPixel", "1")) != 1 for c in channels):
+        if any(int(c.attrib.get("SamplesPerPixel", "1")) != 1 for c in channels):
             raise ValueError("grayscale_axes_required")
+        if len(channels) != dims["C"]:
+            raise ValueError("ome_channel_count_mismatch")
         if not records or len(tif.pages) != dims["C"]:
             raise ValueError("ome_plane_coverage_invalid")
         mapping: dict[int, int] = {}
@@ -211,27 +229,36 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
             # the user-supplied FileName, establishes this self reference.
             # _multifile=False still prohibits resolving another filesystem path.
             ome_mapping = _validate_ome_planes(tif, root, max_channels=max_channels)
-        if len(tif.series) != 1:
-            raise ValueError("single_series_required")
+        if len(tif.series) > 1:
+            raise ImageRefused("single_series_required", images=len(tif.series))
+        if not tif.series:
+            raise ValueError("image_required")
         series = tif.series[0]
         shape, axes = series.shape, series.axes
         if series.dtype not in (np.dtype("uint8"), np.dtype("uint16")):
             raise ValueError("uint8_or_uint16_required")
-        if len(axes) != len(shape) or len(set(axes)) != len(axes) or any(n < 1 for n in shape):
+        if len(axes) != len(shape) or any(n < 1 for n in shape):
             raise ValueError("invalid_dimensions")
+        pages = math.prod(length for axis, length in zip(axes, shape, strict=True) if axis not in "TCZYXS")
+        if pages > 1:
+            raise ImageRefused("pages_without_a_meaning", pages=pages)
         dims = dict(zip(axes, shape, strict=True))
         if any(dims.get(axis, 1) != 1 for axis in "ZT"):
-            raise ValueError("only_2d_supported")
-        if "Y" not in dims or "X" not in dims or max(dims["Y"], dims["X"]) > MAX_SIDE:
+            raise ImageRefused("only_2d_supported", z=dims.get("Z", 1), t=dims.get("T", 1))
+        if len(dims) != len(axes) or "Y" not in dims or "X" not in dims:
             raise ValueError("invalid_dimensions")
-        if dims["Y"] * dims["X"] > MAX_PIXELS or math.prod(shape) > MAX_PIXELS * (4 if legacy else max_channels):
-            raise ValueError("pixel_limit")
+        if max(dims["Y"], dims["X"]) > MAX_SIDE:
+            raise ImageRefused("side_limit", width=dims["X"], height=dims["Y"])
         if legacy and axes in ("YXS", "SYX") and dims["S"] in (3, 4) and series.dtype == np.uint8:
             if channel_indices is not None:
                 raise ValueError("rgb_channel_mapping_unsupported")
             return np.take(read_pixels(series), [0, 1, 2], axis=axes.index("S")).max(axis=axes.index("S"))
-        if any(axis not in "TCZYX" for axis in axes):
+        if "S" in dims:
             raise ValueError("grayscale_axes_required")
+        if any(axis not in "TCZYX" for axis in axes):
+            raise ValueError("invalid_dimensions")
+        if channel_indices is None and dims.get("C", 1) > 1:
+            raise ImageRefused("explicit_channels_required", channels=dims["C"])
         if channel_indices is not None:
             count = dims.get("C", 0)
             if (not tif.is_ome or count not in range(2, max_channels + 1) or
@@ -239,8 +266,6 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
                     any(type(i) is not int for i in channel_indices) or
                     sorted(channel_indices) != list(range(count))):
                 raise ValueError("explicit_two_or_three_channel_ome_mapping_required")
-        elif dims.get("C", 1) != 1:
-            raise ValueError("explicit_channels_required")
         if "".join(axis for axis in axes if axis not in "TCZ") != "YX":
             raise ValueError("yx_required")
         if tif.is_ome:

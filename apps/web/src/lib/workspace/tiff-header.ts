@@ -11,22 +11,27 @@
  * records, shows there, not here. And a file whose answer needs more than this reader knows (a maker's own format, an
  * odd value type) is not judged: it is passed on as an image without a size, which waits in the list for 「追加」.
  */
-import type {Inspection, IntakeKind} from "./intake-list";
+import type {Found, Inspection, IntakeKind} from "./intake-list";
 
 // The reason codes of registration (services/api/src/cytellect_api/region_inputs.py).
 const IMAGE = "unsupported_or_invalid_region_image", OME = "unsupported_or_invalid_region_ome",
   BIT_DEPTH = "region_image_bit_depth_unsupported", NOT_2D = "region_image_not_2d", NOT_GRAY = "region_image_not_grayscale",
-  CHANNELS = "region_image_multichannel_requires_ome", PIXELS = "region_image_pixel_limit";
+  CHANNELS = "region_image_multichannel_requires_ome", PAGES = "region_image_pages_unnamed",
+  IMAGES = "region_image_several_images", MANY_CHANNELS = "region_image_channel_limit", SIDE = "region_image_side_limit",
+  ELSEWHERE = "region_image_in_other_files";
 const MAX_SIDE = 4096, THUMBNAIL_SIDE = 256;
 // What the header of one file may make this reader do: directories to read, bytes of one text and of all values together.
 // A file beyond these limits is not judged here.
 const MAX_PAGES = 10_000, MAX_TILES = 65_536, MAX_TEXT = 2 * 1024 * 1024, MAX_VALUES = 16 * 1024 * 1024;
 
-/** Registration refuses the file, with this reason code. */
-class Refused extends Error {}
+/** Registration refuses the file, with this reason code and the file's numbers it is about. */
+class Refused extends Error {
+  readonly found: Found | null;
+  constructor(code: string, found: Found | null = null) {super(code);this.found = found;}
+}
 /** This reader cannot tell what registration would say of the file, because of what is named. */
 class NotJudged extends Error {}
-const refuse = (code = IMAGE): never => {throw new Refused(code);};
+const refuse = (code = IMAGE, found?: Found): never => {throw new Refused(code, found);};
 const notJudged = (what: string): never => {throw new NotJudged(what);};
 
 const product = (values: readonly number[]) => values.reduce((all, value) => all * value, 1);
@@ -499,23 +504,28 @@ async function omePlanes(tiff: Tiff, text: string, most: number): Promise<OmePla
   const uuid = root.getAttribute("UUID"), own = strip(uuid ?? "");
   for (const reference of Array.from(document.getElementsByTagNameNS("*", "UUID"))) {
     const id = strip(textOf(reference) ?? "");
-    if ((id || reference.getAttribute("FileName")) && (!own || id !== own)) refuse();
+    if ((id || reference.getAttribute("FileName")) && (!own || id !== own)) refuse(ELSEWHERE);
   }
   const images = children(root, "Image"), pixels = images.flatMap(image => children(image, "Pixels"));
-  if (images.length !== 1 || pixels.length !== 1) refuse();
+  if (images.length > 1) refuse(IMAGES, {images: images.length});
+  if (!images.length && children(root, "BinaryOnly").length) refuse(ELSEWHERE);
+  if (pixels.length !== 1) refuse();
   const [pixel] = pixels, size = (axis: string) => whole(pixel.getAttribute(`Size${axis}`) ?? "");
   const [width, height, z, t, c] = [..."XYZTC"].map(size);
   const type = pixel.getAttribute("Type") ?? "", order = pixel.getAttribute("DimensionOrder") ?? "";
-  if (z !== 1 || t !== 1) refuse(NOT_2D);
-  if (c < 1 || c > most || width < 1 || width > MAX_SIDE || height < 1 || height > MAX_SIDE) refuse();
+  if (Math.min(width, height, z, t, c) < 1) refuse();
+  if (z > 1 || t > 1) refuse(NOT_2D, {z, t});
+  if (c > most) refuse(MANY_CHANNELS, {channels: c});
+  if (Math.max(width, height) > MAX_SIDE) refuse(SIDE, {width, height});
+  if (!pixel.hasAttribute("Type")) refuse();
   if (type !== "uint8" && type !== "uint16") {
     const page = (await tiff.page(0))!;
     throw new BitDepth({pages: [page], shape: page.shape, axes: page.axes}, true);
   }
   if (!order.startsWith("XY") || order.length !== 5 || new Set(order).size !== 5 || !/^[XYZTC]+$/.test(order)) refuse();
   const channels = children(pixel, "Channel"), records = children(pixel, "TiffData"), pages = await tiff.count();
-  if (channels.length !== c || channels.some(channel => whole(channel.getAttribute("SamplesPerPixel") ?? "1") !== 1)) refuse(NOT_GRAY);
-  if (!records.length || pages !== c) refuse();
+  if (channels.some(channel => whole(channel.getAttribute("SamplesPerPixel") ?? "1") !== 1)) refuse(NOT_GRAY);
+  if (channels.length !== c || !records.length || pages !== c) refuse();
   const planes = new Map<number, number>();
   if (children(root, "BinaryOnly").length) throw new NotJudged("a part of another file");
   for (const record of records) {
@@ -574,14 +584,17 @@ async function readImage(tiff: Tiff, rgb: boolean, channels: boolean): Promise<{
   const image = await imageOf(tiff, ome);
   const {pages, shape, axes} = image, layout = ome ? first! : pages[0], size = (axis: string) => axes.includes(axis) ? shape[axes.indexOf(axis)] : 1;
   if (layout.type !== "uint8" && layout.type !== "uint16") throw new BitDepth(image, ome !== null);
-  if (axes.length !== shape.length || new Set(axes).size !== axes.length || shape.some(length => !(length >= 1))) refuse();
-  if (size("Z") !== 1 || size("T") !== 1) refuse(NOT_2D);
-  if (!axes.includes("Y") || !axes.includes("X") || Math.max(size("Y"), size("X")) > MAX_SIDE) refuse();
-  if (product(shape) > MAX_SIDE * MAX_SIDE * (rgb ? 4 : most)) refuse(PIXELS);
+  if (axes.length !== shape.length || shape.some(length => !(length >= 1))) refuse();
+  const unnamed = product(shape.filter((_, index) => !"TCZYXS".includes(axes[index])));
+  if (unnamed > 1) refuse(PAGES, {pages: unnamed});
+  if (size("Z") !== 1 || size("T") !== 1) refuse(NOT_2D, {z: size("Z"), t: size("T")});
+  if (new Set(axes).size !== axes.length || !axes.includes("Y") || !axes.includes("X")) refuse();
+  if (Math.max(size("Y"), size("X")) > MAX_SIDE) refuse(SIDE, {width: size("X"), height: size("Y")});
   const colors = rgb && (axes === "YXS" || axes === "SYX") && (size("S") === 3 || size("S") === 4) && layout.type === "uint8";
   if (!colors) {
-    if (/[^TCZYX]/.test(axes)) refuse(NOT_GRAY);
-    if (size("C") !== 1 && !channels) refuse(CHANNELS);
+    if (axes.includes("S")) refuse(NOT_GRAY);
+    if (/[^TCZYX]/.test(axes)) refuse();
+    if (!channels && size("C") > 1) refuse(CHANNELS, {channels: size("C")});
     if (axes.replace(/[TCZ]/g, "") !== "YX") refuse();
   }
   for (const page of pages) await checkPixels(tiff, page, layout, pages.length === 1);
@@ -647,12 +660,12 @@ async function checkPixels(tiff: Tiff, page: Page, layout: Page, alone: boolean)
 
 /** Registration's judgement of one file, in the form of `POST /v1/intake/inspect`. An image without a shape: not judged. */
 export async function inspectInBrowser(file: Blob, kind: IntakeKind): Promise<Inspection> {
-  const none = {shape: null, channel_names: null, thumbnail_png: null};
+  const none = {found: null, shape: null, channel_names: null, thumbnail_png: null};
   try {
     const tiff = await Tiff.open(file);
     try {
       const {plane, shape, names} = await readImage(tiff, kind === "display-rgb", kind === "ome");
-      return {role: "image", code: null, shape, channel_names: kind === "ome" ? names : null, thumbnail_png: await thumbnail(tiff, plane, false)};
+      return {...none, role: "image", code: null, shape, channel_names: kind === "ome" ? names : null, thumbnail_png: await thumbnail(tiff, plane, false)};
     } catch (error) {
       if (kind === "ome" || !(error instanceof BitDepth)) throw error;
       const {image: {pages: [page], shape, axes}, ome} = error;
@@ -664,7 +677,7 @@ export async function inspectInBrowser(file: Blob, kind: IntakeKind): Promise<In
   } catch (error) {
     if (error instanceof NotJudged) return {...none, role: "image", code: null};
     if (!(error instanceof Refused)) throw error;
-    return {...none, role: "unreadable", code: kind === "ome" ? OME : error.message};
+    return {...none, role: "unreadable", code: kind === "ome" && error.message === IMAGE ? OME : error.message, found: error.found};
   }
 }
 
