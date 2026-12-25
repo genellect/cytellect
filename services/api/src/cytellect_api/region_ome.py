@@ -6,6 +6,7 @@ from typing import Annotated
 
 import numpy as np
 from cytellect_analysis.images import open_tiff, read_tiff, sha256
+from cytellect_analysis.pixel_size import recorded_pixel_size
 from cytellect_analysis.recalibration import same_size
 from cytellect_analysis.region_contracts import DISPLAY_NAME, RegionFieldInput, RegionImageInfo
 from defusedxml import ElementTree
@@ -15,7 +16,7 @@ from sqlalchemy import func, select, update
 
 from .acquisition import file_calibration, ome_record, register_acquisition_routes
 from .db import fields, uid, workspaces
-from .region_inputs import GENERIC_OME_CODE, RegionReadError
+from .region_inputs import GENERIC_OME_CODE, RegionReadError, refusal
 
 
 def read_region_ome(path):
@@ -26,51 +27,15 @@ def read_region_ome(path):
         root = ElementTree.fromstring(xml)
         images = [node for node in root if node.tag.rsplit("}", 1)[-1] == "Image"]
         pixels = [node for image in images for node in image if node.tag.rsplit("}", 1)[-1] == "Pixels"]
-        if len(images) != 1 or len(pixels) != 1:
-            raise ValueError("single_series_required")
-        count = int(pixels[0].attrib["SizeC"])
-        if not 1 <= count <= 4:
-            raise ValueError("one_to_four_channels_required")
-        channels = [node for node in pixels[0] if node.tag.rsplit("}", 1)[-1] == "Channel"]
-        if len(channels) != count:
-            raise ValueError("ome_channel_count_mismatch")
+        channels = [node for node in (pixels[0] if pixels else ()) if node.tag.rsplit("}", 1)[-1] == "Channel"]
         names = [node.attrib.get("Name", "").strip() or None for node in channels]
-    # The existing decoder verifies Z/T, dimensions, datatype, external UUIDs,
-    # IFD coverage and byte ranges before allocating/decoding image planes.
-    stack = read_tiff(path, channel_indices=list(range(count)) if count > 1 else None, max_channels=4)
+        count = len(channels)
+    # The existing decoder verifies the one image, Z/T, dimensions, datatype, external UUIDs, that every channel is
+    # described, IFD coverage and byte ranges before allocating/decoding image planes.
+    stack = read_tiff(path, channel_indices=list(range(count)) if 1 < count <= 4 else None, max_channels=4)
     if count == 1:
         stack = stack[None, ...]
     return stack, names
-
-
-_UNITS_UM = {"µm": 1.0, "um": 1.0, "\u03bcm": 1.0, "micron": 1.0, "nm": 1e-3, "mm": 1e3}
-
-
-def ome_pixel_size(path):
-    """The pixel size an OME file records (PhysicalSizeX/Y in µm, nm or mm; OME's default unit is µm), or None when
-    either is missing, not positive or in another unit."""
-    try:
-        with open_tiff(path) as tif:
-            xml = tif.ome_metadata
-        if not xml or len(xml) > 4 * 1024 * 1024:
-            return None
-        root = ElementTree.fromstring(xml)
-        pixels = [node for image in root if image.tag.rsplit("}", 1)[-1] == "Image"
-                  for node in image if node.tag.rsplit("}", 1)[-1] == "Pixels"]
-        if len(pixels) != 1:
-            return None
-        values = []
-        for axis in ("X", "Y"):
-            raw, unit = pixels[0].attrib.get(f"PhysicalSize{axis}"), pixels[0].attrib.get(f"PhysicalSize{axis}Unit", "µm")
-            if raw is None or unit not in _UNITS_UM:
-                return None
-            value = float(raw) * _UNITS_UM[unit]
-            if not (value > 0 and value < 1e6):
-                return None
-            values.append(value)
-        return {"pixel_size_x_um": values[0], "pixel_size_y_um": values[1], "source": "ome_metadata"}
-    except Exception:
-        return None
 
 
 class CalibrationEntry(BaseModel):
@@ -98,8 +63,8 @@ def read_region_ome_channels(path):
     try:
         stack, names = read_region_ome(path)
         RegionFieldInput.model_validate({"version": "1.1.0", "channels": ome_channels(names)})
-    except Exception:
-        raise RegionReadError(GENERIC_OME_CODE) from None
+    except Exception as exc:
+        raise refusal(exc, GENERIC_OME_CODE) from None
     return stack, names
 
 
@@ -194,7 +159,7 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 output = folder / f"channel-{channel.channel_id}.npy"
                 np.save(output, stack[index], allow_pickle=False)
                 arrays[channel.channel_id] = {"sha256": sha256(output), "bytes": output.stat().st_size}
-            pixel_size = ome_pixel_size(path)
+            pixel_size = recorded_pixel_size(path)
             info = RegionImageInfo.model_validate({"shape": list(stack.shape[1:]), "channels": spec.channels,
                 "inputs": inputs, "channel_arrays": arrays, "labels_array": None,
                 "calibration": file_calibration(pixel_size), "calibration_proposal": pixel_size, "input_mode": "native",
