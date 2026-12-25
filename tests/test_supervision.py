@@ -9,7 +9,8 @@ import pytest
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, jobs, revisions, uid, workspaces
 from cytellect_worker.child import lease_is_live
-from cytellect_worker.supervision import execute
+from cytellect_worker.supervision import execute, time_limit
+from sqlalchemy import update
 
 
 def ended(pid):
@@ -213,3 +214,14 @@ def test_generic_child_failure_is_reported_as_analysis_failed_not_supervision_fa
     monkeypatch.setattr(subprocess, "Popen", launch)
     assert execute(store, settings, job)
     assert store.one(jobs, id=job["id"])["error"] == "analysis_failed"
+
+
+def test_a_job_with_more_pixels_has_more_time(tmp_path):
+    store, settings, job = queued(tmp_path)
+    assert time_limit(store, settings, job) == settings.job_timeout_seconds == 3600
+    for fields, shape, times in ((24, [2048, 2048], 1.0066), (1, [10_000, 10_000], 1), (1, [23_168, 21_024], 4.87), (3, None, 1)):
+        info = {} if shape is None else {"shape": shape}
+        config = {"field_snapshot": {f"f{number}": {"image_info": info} for number in range(fields)}}
+        with store.transaction() as conn:
+            conn.execute(update(revisions).where(revisions.c.id == job["revision_id"]).values(config=config))
+        assert time_limit(store, settings, job) == pytest.approx(3600 * times, rel=1e-3)
