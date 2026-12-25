@@ -280,22 +280,37 @@ def test_windows_jobs_run_after_merge_and_not_on_a_pull_request():
     assert "    branches: [main]\n" in triggers
 
 
+def test_the_suite_runs_on_postgresql_as_it_does_on_sqlite():
+    """The same halves, condition and command, on a pinned image, and no receipt the python job would count a second time."""
+    sqlite, postgres = job(CI, "python-tests"), job(CI, "postgres-tests")
+    command = r'run: (uv run python scripts/run_test_shards\.py .*) --shard-output'
+    assert re.findall(command, postgres) == re.findall(command, sqlite) and len(re.findall(command, sqlite)) == 1
+    assert condition("postgres-tests") == condition("python-tests") and "        part: [0, 1]\n" in postgres
+    assert re.search(r"        image: postgres:17-bookworm@sha256:[0-9a-f]{64} ", postgres)
+    assert "CYTELLECT_TEST_DATABASE_URL: postgresql+psycopg://" in postgres and "upload-artifact" not in postgres
+    # Every other job, those of the Windows version among them, runs without what only the Web service uses.
+    assert CI.count("--extra cloud") == postgres.count("--extra cloud") == 1
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash on a Linux runner")
 @pytest.mark.parametrize(("selected", "results", "passes"), [
-    ("true", "success success success success", True),
-    ("false", "success success success skipped", True),
-    ("true", "success success success skipped", False),
-    ("true", "success success success failure", False),
-    ("false", "success failure success skipped", False),
-    ("false", "success success cancelled skipped", False),
-    ("", "failure skipped success skipped", False),
+    ("true", "success success success success success", True),
+    ("false", "success success success skipped skipped", True),
+    ("true", "success success success skipped skipped", False),
+    ("true", "success success success failure success", False),
+    ("true", "success success success success failure", False),
+    ("true", "success success success success skipped", False),
+    ("false", "success failure success skipped skipped", False),
+    ("false", "success success cancelled skipped skipped", False),
+    ("", "failure skipped success skipped skipped", False),
 ])
 def test_the_python_check_passes_only_when_every_part_passed(selected, results, passes):
     """The branch protection reads a skipped job as passed, so the python job must always run and decide."""
     text = job(CI, "python")
     assert condition("python").strip() == "if: always()"
-    assert "    needs: [changes, python-tests, python-checks, security-scans]\n" in text
-    assert re.findall(r"needs\.([\w-]+)\.result", text) == ["changes", "python-checks", "security-scans", "python-tests"]
+    assert "    needs: [changes, python-tests, postgres-tests, python-checks, security-scans]\n" in text
+    assert re.findall(r"needs\.([\w-]+)\.result", text) == [
+        "changes", "python-checks", "security-scans", "python-tests", "postgres-tests"]
     script = text.split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
     ended = subprocess.run(["bash", "-e", "-c", script], env={**os.environ, "SELECTED": selected, "RESULTS": results},
                            capture_output=True, text=True)
