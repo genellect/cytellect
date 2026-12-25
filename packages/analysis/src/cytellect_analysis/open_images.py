@@ -96,7 +96,7 @@ class Alone(ValueError):
 
 
 class Endless(ValueError):
-    """The list of the pages leads back to where it was. No reader comes to an end of it, and the general one fills its memory."""
+    """The parts of a file follow each other in a ring: whoever reads them does not come to an end."""
 
 
 @dataclass(frozen=True)
@@ -1300,6 +1300,7 @@ class _Skeleton:
         # Hamamatsu writes the places of the pages with eight bytes into a file of the smaller kind.
         self.named = 8 if big or path.suffix.lower() == ".ndpi" else 4
         self.start = 8 if big else 4  # where the place of the first page stands
+        self.entries = dict[int, int]()  # where each tag of the page stands that was read last
 
     def number(self, place: int, length: int) -> int | None:
         """A number of the file, when all of it is there."""
@@ -1326,21 +1327,21 @@ class _Skeleton:
         content = self._stream.read(count * self._tag.size)
         if len(content) < count * self._tag.size:
             return None
-        said, inside = {}, page + self._counted + self._tag.size - self._value
-        for index, (code, kind, values, place) in enumerate(self._tag.iter_unpack(content)):
-            length = VALUES.get(kind, 1) * values
-            said[code] = (inside + index * self._tag.size if length <= self._value else int.from_bytes(place, self._order), length, values)
-        return said, page + self._counted + len(content)
+        said, self.entries, entry = {}, {}, page + self._counted
+        for code, kind, values, place in self._tag.iter_unpack(content):
+            length, self.entries[code] = VALUES.get(kind, 1) * values, entry
+            entry += self._tag.size
+            said[code] = (entry - self._value if length <= self._value else int.from_bytes(place, self._order), length, values)
+        return said, entry
 
 
 class _Pages:
     """The list of the pages of a TIFF, each of which names the place of the next one, as far as the file has it. ``broken``: it
-    goes on behind the end of the file; ``open``: right at its end, where some programs leave it. ``itself``: the last page names
-    itself; the library stops there, and the general reader does not. ``Endless`` when a page leads back to an earlier one,
-    which neither would notice."""
+    goes on behind the end of the file; ``open``: right at its end, where some programs leave it. ``back``: it leads back to a
+    page that it had already, as when the last one names itself. It ends there, and the general reader does not notice."""
 
     def __init__(self, path: Path):
-        self.starts, self.broken, self.open, self.itself = list[int](), False, False, False
+        self.starts, self.broken, self.open, self.back = list[int](), False, False, False
         self.planes, self.uses = 1, tuple[int, ...]()  # of the first page: how many planes of MetaMorph lie in one piece behind it, and where its values lie
         # What the library is told instead of a name that leads nowhere, so that its list ends there, too (``_Ending``).
         self.other = dict[int, bytes]()
@@ -1349,11 +1350,9 @@ class _Pages:
             named, pages, nested = form.start, list[tuple[int, int, bool]](), set[int]()
             seen = set[int]()
             while following := form.number(named, form.named):
-                if pages and following == pages[-1][0]:
-                    self.itself = True
-                    break
                 if following in seen:
-                    raise Endless("pages_lead_back")
+                    self.back = True
+                    break
                 if following >= form.size:
                     self.open, self.broken = following == form.size, following > form.size or not pages
                     break
@@ -1373,8 +1372,8 @@ class _Pages:
                     self.planes, self.uses = said.get(33629, (0, 0, 1))[2], (following, *(place for place, _, _ in said.values()))
                 if 330 in said:  # pages within the page
                     inner = form.numbers(*said[330])
-                    if len(set(inner)) < len(inner) or nested & set(inner):
-                        raise Endless("pages_lead_back")
+                    if len(set(inner)) < len(inner) or nested & set(inner):  # and they are always the same
+                        self.back, self.other[form.entries[330]] = True, b"\xff\xff"  # a tag that nobody knows
                     nested |= set(inner)
             else:
                 self.broken = following is None
@@ -1384,8 +1383,8 @@ class _Pages:
         if not pages:
             raise CutOff("ends_before_its_first_plane") if self.broken else ValueError("no_pages")
         self.starts, self.size = [start for start, _, _ in pages], form.size
-        if self.broken or self.itself or following:
-            self.other = {pages[-1][1]: bytes(form.named)}
+        if self.broken or following:
+            self.other[pages[-1][1]] = bytes(form.named)
 
 
 def _record_in(path: Path, most: int = 1 << 30) -> bytes:
@@ -1491,7 +1490,7 @@ class _Set:
         self.text = ElementTree.tostring(root, encoding="unicode")
 
     def _open(self, place: Path) -> int:
-        """Reads the list of the pages of another file. One whose list leads back, or that ends before its first page, is as good as absent."""
+        """Reads the list of the pages of another file. One that ends before its first page is as good as absent."""
         listed = _Pages(place)
         member = tifffile.TiffFile(_Place(place, listed.other), name=str(place))  # type: ignore[arg-type]
         try:
@@ -2176,7 +2175,8 @@ def _are_names(look: Callable[[], np.ndarray], table: np.ndarray) -> bool:
     """Whether the numbers of a picture are the names of the colours in its table, as in a photograph that was saved with 256
     colours of its own. Any other table only shows what was measured, however odd it is. The pixels prove it: most neighbours in
     a picture are alike, so they are nearer to each other by what is real. How near two of them are is counted by how many
-    pixels of the picture lie between. In doubt the numbers stay what they are."""
+    pixels of the picture lie between. In doubt the numbers stay what they are: with real measured pictures and any table the
+    colours came to 0.9 of the numbers at least, and with 40 of 45 photographs to less than 0.8."""
     size, numbers = len(table), np.zeros(0)
     if _is_scale(table) or size > 256:
         return False
@@ -2200,7 +2200,7 @@ def _are_names(look: Callable[[], np.ndarray], table: np.ndarray) -> bool:
             share = np.bincount(place, often)
             found += float(pairs[number] @ (np.cumsum(share) - share / 2)[place])
         return found
-    return between(np.abs(colours[:, None] - colours).sum(axis=-1)) < 0.95 * between(np.abs(names[:, None] - names))
+    return between(np.abs(colours[:, None] - colours).sum(axis=-1)) < 0.8 * between(np.abs(names[:, None] - names))
 
 
 def _is_scale(table: np.ndarray) -> bool:
@@ -2797,12 +2797,8 @@ def _readers(path: Path) -> list[Callable[[Path, Path], ImageFile]]:
         head = stream.read(4096)
     general: list[Any] = [_General]
     if head[:4] in TIFFS:
-        try:
-            general = [] if _Pages(path).itself else general
-        except Endless:
-            raise
-        except ValueError:  # its reader says so
-            pass
+        with suppress(ValueError):  # what is wrong with it its reader says
+            general = [] if _Pages(path).back else general
     if _folder_of(path) is not None:
         return [_Oib, *general] if path.suffix.lower() == ".oif" else general
     if head[:4] in TIFFS:
@@ -2897,10 +2893,7 @@ def open_images(path: Path, within: Path | None = None) -> Iterator[ImageFile]:
         raise NoPicture(absent=(folder.name,), why="companions_missing")
     if not path.stat().st_size:
         raise NoPicture(why="empty")
-    try:
-        readers = _readers(path)
-    except Endless as problem:
-        raise NoPicture({"Tiff": str(problem)}, why="damaged") from None
+    readers = _readers(path)
     why, ended, absent = "damaged" if readers[:1] != [_General] or folder is not None else "unknown", False, tuple[str, ...]()
     file: ImageFile | None = None
     for reader in readers:

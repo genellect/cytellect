@@ -828,29 +828,24 @@ def test_a_stack_of_imagej_that_breaks_off_gives_its_whole_planes(tmp_path, form
 
 
 @needs_fiji
-def test_a_list_of_pages_without_an_end_is_not_followed(general, tmp_path):
+def test_a_list_of_pages_that_leads_back_has_come_to_its_end(general, tmp_path):
+    """To the first page, to one in the middle, or to the last one itself, as some programs write it: every page is there."""
+    planes = numbers(3, 8, 8)
     with tifffile.TiffWriter(tmp_path / "pages.tif") as out:
-        for plane in numbers(3, 8, 8):
+        for plane in planes:
             out.write(plane, contiguous=False, metadata=None)
     content = bytearray((tmp_path / "pages.tif").read_bytes())
     with tifffile.TiffFile(tmp_path / "pages.tif") as tif:
         starts, last = [page.offset for page in tif.pages], tif.pages.next_page_offset
-    for back in (0, 1):  # to the first page, or to one in the middle
+    for back in (0, 1, 2):
         content[last:last + 4] = struct.pack("<I", starts[back])
         (tmp_path / "ring.tif").write_bytes(content)
-        with pytest.raises(NoPicture) as said, open_images(tmp_path / "ring.tif"):
-            pass
-        assert said.value.why == "damaged"
+        with open_images(tmp_path / "ring.tif") as file:
+            assert not file.cut and np.array_equal(every_plane(file, file.pictures[0]).reshape(planes.shape), planes)
     # Thousands of pages within the first one, and all of them the same.
     (tmp_path / "nested.tif").write_bytes(tiff([[*page(), (330, 4, 50_000, 64)]], [None], PIXELS + struct.pack("<50000I", *[8] * 50_000)))
-    with pytest.raises(NoPicture) as said, open_images(tmp_path / "nested.tif"):
-        pass
-    assert said.value.why == "damaged"
-    # A last page that names itself, as some programs write it, is no ring for anybody.
-    content[last:last + 4] = struct.pack("<I", starts[2])
-    (tmp_path / "itself.tif").write_bytes(content)
-    with open_images(tmp_path / "itself.tif") as file:
-        assert file.pictures[0].planes == 3
+    with open_images(tmp_path / "nested.tif") as file:
+        assert file.pictures[0].planes == 1 and len(file.pictures) == 1
 
 
 @pytest.mark.parametrize("form", ["tiles", "one piece"])
