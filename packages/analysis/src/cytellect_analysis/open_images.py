@@ -774,8 +774,9 @@ class _Alone(io.BufferedReader):
         raise OSError("without_a_place")
 
 
-def _check_pages(path: Path) -> None:
-    """Whether the list of the pages of a TIFF comes to an end. No library would notice that it leads back."""
+def _pages_end(path: Path) -> bool:
+    """Whether the list of the pages of a TIFF comes to an end. Some programs let the last page name itself: tifffile stops
+    there, and the general reader does not. ``Endless`` when it leads back to an earlier page, which neither would notice."""
     with path.open("rb") as stream:
         head, size = stream.read(16), path.stat().st_size
         order: Any = "little" if head[:1] == b"I" else "big"
@@ -804,6 +805,7 @@ def _check_pages(path: Path) -> None:
                             raise Endless("pages_lead_back")
             stream.seek(page + counted + count * tag)
             following = number(stream.read(link))
+        return not page or following != page
 
 
 class _Set:
@@ -826,7 +828,7 @@ class _Set:
                 node.text, node.attrib["FileName"] = "own", path.name
                 continue
             if name not in places:
-                places[name] = _beside(name, path, folder, moved=True)
+                places[name] = self._place(name, path, folder)
             if place := places[name]:
                 self.found.add(str(place))
                 node.text = node.attrib["FileName"] = str(place)
@@ -842,6 +844,16 @@ class _Set:
         for number, (image, _) in enumerate(images):
             image.set("Name", str(number))
         self.text = ElementTree.tostring(root, encoding="unicode")
+
+    @staticmethod
+    def _place(name: str, path: Path, folder: Path) -> Path | None:
+        """Where a file of the set lies. One whose list of pages leads back is as good as absent."""
+        place = _beside(name, path, folder, moved=True)
+        with suppress(Endless):
+            if place is not None:
+                _pages_end(place)
+            return place
+        return None
 
 
 class _Tiff(ImageFile):
@@ -859,7 +871,6 @@ class _Tiff(ImageFile):
         self._path, self._size = path, path.stat().st_size
         if int.from_bytes(head[8:] if head[2:4] in (b"+\x00", b"\x00+") else head[4:8], order) >= self._size:
             raise CutOff("ends_before_its_first_plane")
-        _check_pages(path)
         self._set: _Set | None = None
         self._told = dict[str, Any]()  # what the library is told about the file
         self._stream = _Alone(path)
@@ -1086,14 +1097,16 @@ class _Tiff(ImageFile):
         used = {str(one.parent.filehandle.path) for one in series.pages if one is not None} if self.files else set()
         picture = replace(record, name=record.name or name, dtype=np.dtype(series.dtype), beside=beside, files=tuple(sorted(used)))
         sizes["S"], samples, colours, shown = _colours(page, sizes.get("S", 1), read, self._file.is_imagej)
-        picture = replace(picture, inverted=page.photometric == WHITE_IS_ZERO, dtype=np.dtype(np.uint8) if colours and page.photometric == TABLE else picture.dtype)
+        picture = replace(picture, inverted=_shows_dark(page), dtype=np.dtype(np.uint8) if colours and page.photometric == TABLE else picture.dtype)
+        written = (self._file.imagej_metadata or {}) if self._file.is_imagej else {}
+        if picture.dtype == np.uint16 and [written.get(name) for name in ("cf", "c0", "c1")] == [0, -32768, 1]:
+            shown, picture = partial(_signed, shown), replace(picture, dtype=np.dtype(np.int16))
         if loose and (axis := next((free for free in ("CZT" if sizes["Q"] < 5 else "ZTC") if free not in sizes), None)):
             sizes[axis], shown = sizes.pop("Q"), partial(_along, shown, axis)
             picture = replace(picture, unnamed=axis, channels=picture.channels if axis != "C" else ())
         elif kind == "imagej" and sizes.get("Z", 1) > 1:
             # ImageJ calls the planes of any stack slices, also the times of a film. A stack of heights has a distance.
-            known = self._file.imagej_metadata or {}
-            picture = replace(picture, unnamed="" if "spacing" in known or known.get("hyperstack") else "Z")
+            picture = replace(picture, unnamed="" if "spacing" in written or written.get("hyperstack") else "Z")
         if kind == "mmstack" and self._set is not None and len(self._set.present) == sizes.get("R", 1):
             # Each position of the stack is an image of the OME record, which says more about it than the summary.
             single, found = {axis: length for axis, length in sizes.items() if axis != "R"}, list[Picture]()
@@ -1146,6 +1159,11 @@ def _along(read: Read, axis: str, at: dict[str, int]) -> np.ndarray:
     return read({**at, "Q": at.get(axis, 0)})
 
 
+def _signed(read: Read, at: dict[str, int]) -> np.ndarray:
+    """Numbers with a sign, which ImageJ keeps as numbers without one and says so by an offset of 32,768."""
+    return (read(at).astype(np.uint16) ^ 0x8000).view(np.int16)
+
+
 def _page(series: Any, index: int) -> Any:
     """A page of a series, or None where the file does not have it, or ends before it."""
     try:
@@ -1161,6 +1179,7 @@ class MissingPlane(ValueError):
 # What the pixels of a TIFF mean (PhotometricInterpretation), as far as it matters here.
 WHITE_IS_ZERO, RGB, TABLE, INKS, LUMINANCE = 0, 2, 3, 5, 6
 JPEG = (6, 7, 34892, 33007)  # ways to pack that turn luminance into red, green and blue by themselves
+LIGHT = (0.299, 0.587, 0.114)  # how bright red, green and blue look
 
 
 def _colours(page: Any, count: int, read: Read, measured: bool) -> tuple[int, tuple[int, ...], bool, Read]:
@@ -1182,6 +1201,14 @@ def _colours(page: Any, count: int, read: Read, measured: bool) -> tuple[int, tu
     return count, used, kind in (RGB, LUMINANCE) and own == 3, read
 
 
+def _shows_dark(page: Any) -> bool:
+    """Whether the file shows its large values as dark: by what it says of all its pixels, or by a table that runs so."""
+    if int(page.photometric) != TABLE or page.colormap is None:
+        return int(page.photometric) == WHITE_IS_ZERO
+    light = np.asarray(page.colormap, dtype=np.float64).T @ LIGHT
+    return bool((np.diff(light) <= 0).mean() >= 0.95 and light[-1] < light[0])
+
+
 def _printed(inks: np.ndarray) -> np.ndarray:
     """The red, green and blue that cyan, magenta, yellow and black show on paper, as Pillow turns them."""
     full = np.iinfo(inks.dtype).max
@@ -1196,7 +1223,7 @@ def _is_scale(table: np.ndarray) -> bool:
     colours = np.asarray(table, dtype=np.float64)[:, :3]
     if len(colours) < 2:
         return False
-    light = colours @ (0.299, 0.587, 0.114)
+    light = colours @ LIGHT
     steps = np.diff(light)
     if max((steps >= -1e-6).mean(), (steps <= 1e-6).mean()) >= 0.95 and light[-1] != light[0]:
         return True
@@ -1548,25 +1575,29 @@ def _around(path: Path) -> Path:
     return path.parent
 
 
+TIFFS = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
+
+
 def _readers(path: Path) -> list[Callable[[Path, Path], ImageFile]]:
-    """The readers to try, by what the file begins with. The general one is always among them."""
-    if _folder_of(path) is not None:
-        return [_Oib, _General] if path.suffix.lower() == ".oif" else [_General]
+    """The readers to try, by what the file begins with. The general one is always among them, unless it would not come back."""
     with path.open("rb") as stream:
         head = stream.read(32)
+    general = [_General] if head[:4] not in TIFFS or _pages_end(path) else []
+    if _folder_of(path) is not None:
+        return [_Oib, *general] if path.suffix.lower() == ".oif" else [*general]
     if head.startswith(b"ZISRAWFILE"):
-        return [_Czi, _General]
+        return [_Czi, *general]
     if head[:4] == b"\x70\x00\x00\x00" and head[8:9] == b"\x2a":
-        return [_Lif, _General]
+        return [_Lif, *general]
     if head.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
-        return [_Oib, _General]
+        return [_Oib, *general]
     if head.startswith(b"OLYMPUSRAWFORMAT"):
-        return [_Oir, _General]
-    if head[:4] in (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+"):
-        return [_Tiff, _General]
+        return [_Oir, *general]
+    if head[:4] in TIFFS:
+        return [_Tiff, *general]
     if head.startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"BM")) or head[:4] == b"RIFF" and head[8:12] == b"WEBP" or re.match(rb"P[1-6]\s", head):
-        return [_Raster, _General]
-    return [_General, _Raster]
+        return [_Raster, *general]
+    return [*general, _Raster]
 
 
 def _holds_a_plane(file: ImageFile) -> bool:
@@ -1609,8 +1640,11 @@ def open_images(path: Path, within: Path | None = None) -> Iterator[ImageFile]:
         raise NoPicture(absent=(folder.name,), why="companions_missing")
     if not path.stat().st_size:
         raise NoPicture(why="empty")
-    readers = _readers(path)
-    why = "damaged" if readers[0] is not _General or folder is not None else "unknown"
+    try:
+        readers = _readers(path)
+    except Endless as problem:
+        raise NoPicture({"Tiff": str(problem)}, why="damaged") from None
+    why = "damaged" if readers[:1] != [_General] or folder is not None else "unknown"
     for reader in readers:
         name = getattr(reader, "__name__", "").strip("_")
         try:
@@ -1619,8 +1653,6 @@ def open_images(path: Path, within: Path | None = None) -> Iterator[ImageFile]:
             raise
         except CutOff as problem:
             raise NoPicture({**tried, name: str(problem)}, why="cut_off") from None
-        except Endless as problem:
-            raise NoPicture({**tried, name: str(problem)}, why="damaged") from None
         except Exception as problem:
             tried[name] = f"{type(problem).__name__}: {problem}"[:200]
             if isinstance(problem, ReaderUnavailable):
@@ -1633,7 +1665,7 @@ def open_images(path: Path, within: Path | None = None) -> Iterator[ImageFile]:
             tried[name] = "names files outside of the folder"
             continue
         if _holds_a_plane(file):
-            file = _better_named(path, within, file)
+            file = _better_named(path, within, file) if _General in readers else file
             break
         file.close()
         tried[name], why = "no plane could be read", "damaged"
