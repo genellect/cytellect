@@ -1,0 +1,524 @@
+{
+ "schema": "cytellect-public-nuclear-size/1",
+ "report": "docs/public-nuclear-size-validation.md",
+ "script": "scripts/validate_nuclear_size_public.py",
+ "seed": 20261225,
+ "originals": "Downloaded outside the checkout; never committed.",
+ "split_rule": "By source: laboratory, instrument and specimen. No source serves both roles.",
+ "model_overlap": "StarDist's Versatile (fluorescent nuclei) model was trained on images of the 2018 Data Science Bowl, which overlap BBBC039. No independent performance is claimed on BBBC039 and BBBC006.",
+ "sources": {
+  "s-bsst265": {
+   "role": "development",
+   "title": "An annotated fluorescence image dataset for training nuclear segmentation methods (Kromp et al. 2020)",
+   "page": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265",
+   "licence": "CC0-1.0",
+   "laboratory": "CCRI Vienna; Zeiss Axioplan II, LSM 780, Leica SP8X; 10x to 63x",
+   "what": "Tumour cryosections, touch imprints, cytospins and HaCaT cells; drawn outlines",
+   "images": "All 79, and 26 windows of them with one to three nuclei or none",
+   "files": [
+    {
+     "name": "dataset.zip",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BSST/265/S-BSST265/Files/dataset.zip",
+     "bytes": 76325475,
+     "sha256": "8285987ed4d57c46a46a55a33c1c085875ea41f429b59cde31d249741aa07ad1"
+    }
+   ]
+  },
+  "bbbc039": {
+   "role": "development",
+   "title": "BBBC039v1 (Caicedo et al. 2018)",
+   "page": "https://bbbc.broadinstitute.org/BBBC039",
+   "licence": "CC0-1.0",
+   "laboratory": "Broad Institute; ImageXpress Micro, 20x",
+   "what": "U2OS, Hoechst; drawn outlines",
+   "images": "25 drawn, and the five of fixtures/public/bbbc039",
+   "files": [
+    {
+     "name": "images.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC039/images.zip",
+     "bytes": 77915748,
+     "sha256": "6f30a5d4fe38c928ded972704f085975f8dc0d65d9aa366df00e5a9d449fddd7"
+    },
+    {
+     "name": "masks.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC039/masks.zip",
+     "bytes": 2753811,
+     "sha256": "f9e6043d8ca56344a4886f96a700d804d6ee982f31e2b2cd3194af2a053c2710"
+    }
+   ]
+  },
+  "bbbc006": {
+   "role": "development",
+   "title": "BBBC006v1 (Ljosa et al. 2012)",
+   "page": "https://bbbc.broadinstitute.org/BBBC006",
+   "licence": "CC0-1.0",
+   "laboratory": "Broad Institute; ImageXpress Micro, 20x",
+   "what": "U2OS, Hoechst, a series through focus; outlines of the focused plane",
+   "images": "Four sites drawn, planes 0, 8, 16 (focused), 24 and 33",
+   "files": [
+    {
+     "name": "BBBC006_v1_labels.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_labels.zip",
+     "bytes": 10099211,
+     "sha256": "2d3ec4e5a3ec0bb94820c9bcd6f102821862f526df2552ff9065a75b1c5e33ac"
+    },
+    {
+     "name": "BBBC006_v1_images_z_00.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_00.zip"
+    },
+    {
+     "name": "BBBC006_v1_images_z_08.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_08.zip"
+    },
+    {
+     "name": "BBBC006_v1_images_z_16.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_16.zip"
+    },
+    {
+     "name": "BBBC006_v1_images_z_24.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_24.zip"
+    },
+    {
+     "name": "BBBC006_v1_images_z_33.zip",
+     "url": "https://data.broadinstitute.org/bbbc/BBBC006/BBBC006_v1_images_z_33.zip"
+    }
+   ]
+  },
+  "ds6b": {
+   "role": "development",
+   "title": "DS6b_5EU_TimeCourse_RawData (Schmidt, Rohatgi, Brandman 2022)",
+   "page": "https://zenodo.org/records/6643490",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Stanford University; Olympus IX83, 40x/1.4",
+   "what": "U2OS, NucBlue; no outlines",
+   "images": "30 of the tuning fields drawn for development; all 360 for the comparison with nuclear-size/1.1.0",
+   "registered": "fixtures/public/nucleolar-shape/manifest.json",
+   "files": []
+  },
+  "cellbindb-10x": {
+   "role": "development",
+   "title": "CellBinDB, the human images of 10x Genomics (Shi et al. 2024)",
+   "page": "https://zenodo.org/records/15370205",
+   "licence": "CC0-1.0",
+   "laboratory": "10x Genomics",
+   "what": "FFPE skin melanoma and prostate, DAPI; drawn outlines",
+   "images": "Ten of each tissue drawn",
+   "files": [
+    {
+     "name": "CellBinDB.zip",
+     "url": "https://zenodo.org/api/records/15370205/files/CellBinDB.zip/content",
+     "bytes": 285956212,
+     "sha256": "94c416ca5ef5ea4dbd00dfc07d2e01c40cdf9a351d1421240090bdd782e56964"
+    }
+   ]
+  },
+  "s-biad3621": {
+   "role": "development",
+   "title": "Presynaptic Changes in Mouse Rod Photoreceptors During Early Retinitis Pigmentosa",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD3621",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Leica THUNDER slide scanner",
+   "what": "Mouse retina, DAPI; no outlines",
+   "images": "Three windows of 1536 px",
+   "files": [
+    {
+     "name": "b4.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/621/S-BIAD3621/Files/SYT1_BioImage/DAPI/b4.tif",
+     "bytes": 55454551,
+     "sha256": "31278b8fac9c2b7582955a52be7ae92b769a192d2263dfd0cae4d2176918e922"
+    }
+   ]
+  },
+  "s-biad2997": {
+   "role": "development",
+   "title": "Targeted Cellular Micropharmacies Deliver Therapeutic Agents to the Brain",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD2997",
+   "licence": "CC0-1.0",
+   "laboratory": "Leica Stellaris",
+   "what": "Mouse hippocampus, the blue of a colour merge; no outlines",
+   "images": "Three",
+   "files": [
+    {
+     "name": "Mouse_1_hippocampus.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/997/S-BIAD2997/Files/Fig%204F/Mouse%201%20hippocampus.ome.tif",
+     "bytes": 1606828,
+     "sha256": "6240db442fe7e15e96a51a8880f2eb0dd3b0ea736e9ccf39efbd2c1228edae0a"
+    },
+    {
+     "name": "Mouse_2_hippocampus.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/997/S-BIAD2997/Files/Fig%204F/Mouse%202%20hippocampus.ome.tif",
+     "bytes": 1463110,
+     "sha256": "94fcc24842b65c7bd876add72e8732f5fb3f8f38b4cf285f0f7b31893e1ce3b5"
+    },
+    {
+     "name": "Mouse_1_zoom.ome.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/997/S-BIAD2997/Files/Fig%204F/Mouse%201%20zoom.ome.tif",
+     "bytes": 2267723,
+     "sha256": "cb929326a4a3bd75765cb12b2a7215144b51c63357cebaafc2673b0e4bb0ad73"
+    }
+   ]
+  },
+  "survey": {
+   "role": "development",
+   "title": "The survey of 85 public images (2026-12-25)",
+   "page": "fixtures/public/variety/catalog.json",
+   "licence": "Per image in that list",
+   "laboratory": "Nine collections",
+   "what": "Nuclear planes of cultures, tissue, an embryo, H&E, mixed colours, an empty field, SIM and STED; no outlines",
+   "images": "The nuclear planes of A01 A02 A05 A13 A14 B01 B02 B06 B07 G01 G02 G04 G06 H01 H02 H03 I01 to I09 I11 I17 R01 X1 X3 Z02 Z05 Z06 Z08 Z11",
+   "files": []
+  },
+  "aitslab": {
+   "role": "evaluation",
+   "title": "An annotated high-content fluorescence microscopy dataset with Hoechst 33342-stained nuclei (Arvidsson et al. 2022)",
+   "page": "https://zenodo.org/records/6657260",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Lund University; Thermo Fisher CX7, 20x",
+   "what": "U2OS after RNA interference; drawn outlines",
+   "images": "The ten of the published test split",
+   "files": [
+    {
+     "name": "test_nuclei.zip",
+     "url": "https://zenodo.org/api/records/6657260/files/test_nuclei.zip/content",
+     "bytes": 23405677,
+     "sha256": "377dc719c4eaf9bfa30273f7e3a4042d98dbbfc4a1c4af2a467879237bff592f"
+    }
+   ]
+  },
+  "turku": {
+   "role": "evaluation",
+   "title": "StarDist training dataset for MDA-MB-231 and BT20 cells (Al-Akhrass et al. 2021)",
+   "page": "https://zenodo.org/records/4811213",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Turku Bioscience; Nikon, 20x, living cells",
+   "what": "SiR-DNA; drawn outlines",
+   "images": "Ten of 46 drawn",
+   "files": [
+    {
+     "name": "training_dataset.zip",
+     "url": "https://zenodo.org/api/records/4811213/files/Training%20dataset.zip/content",
+     "bytes": 44797298,
+     "sha256": "9b17419affea5c76c509893a82d128ab86784f242124496283186bfb2fa17aaf"
+    }
+   ]
+  },
+  "cellbindb": {
+   "role": "evaluation",
+   "title": "CellBinDB, the mouse images (Shi et al. 2024)",
+   "page": "https://zenodo.org/records/15370205",
+   "licence": "CC0-1.0",
+   "laboratory": "BGI; STOmics Go Optical, 10x and 20x",
+   "what": "Sections of more than 20 mouse tissues, ssDNA dye, DAPI and multiplex immunofluorescence; drawn outlines",
+   "images": "Neighbouring crops put back together, one field per slide: 16 slides of ssDNA drawn, 12 of DAPI, 5 of mIF",
+   "files": [
+    {
+     "name": "CellBinDB.zip",
+     "url": "https://zenodo.org/api/records/15370205/files/CellBinDB.zip/content",
+     "bytes": 285956212,
+     "sha256": "94c416ca5ef5ea4dbd00dfc07d2e01c40cdf9a351d1421240090bdd782e56964"
+    }
+   ]
+  },
+  "weizmann": {
+   "role": "evaluation",
+   "title": "Breast Cancer Nuclei images for DL Training (Golani, Mohan, Geiger 2024)",
+   "page": "https://zenodo.org/records/11235393",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Weizmann Institute; Pannoramic SCAN 150, 20x",
+   "what": "Human FFPE breast cancer; corrected outlines",
+   "images": "Eight of 80 training crops drawn, and the four test regions",
+   "files": [
+    {
+     "name": "train_v2.zip",
+     "url": "https://zenodo.org/api/records/11235393/files/train_v2.zip/content",
+     "bytes": 3505690,
+     "sha256": "93228f2d389cc957ef4b4dcfd4cfccaf30dbec9d52c6b603bb796d0b13e7a510"
+    },
+    {
+     "name": "test_regions.zip",
+     "url": "https://zenodo.org/api/records/11235393/files/test_regions.zip/content",
+     "bytes": 662058,
+     "sha256": "a663e88bc366e5acd2a6afec9da61408fe4cebeca5d99c57eb95f56f6bd3b80b"
+    }
+   ]
+  },
+  "ratbrain": {
+   "role": "evaluation",
+   "title": "3D Nuclei annotations and StarDist 3D models (rat brain) (Guiet et al. 2022)",
+   "page": "https://zenodo.org/records/6645978",
+   "licence": "CC-BY-4.0",
+   "laboratory": "EPFL; confocal",
+   "what": "Rat brain; drawn outlines",
+   "images": "Planes 15, 31 and 46 of the 512 px volume",
+   "files": [
+    {
+     "name": "annotations_BIOP.zip",
+     "url": "https://zenodo.org/api/records/6645978/files/annotations_BIOP.zip/content",
+     "bytes": 33532854,
+     "sha256": "97c79306b13ebcad937a053253307b78d1512930bd0870062ac7a3766ae483d4"
+    }
+   ]
+  },
+  "zebrafish": {
+   "role": "evaluation",
+   "title": "3D Nuclei Segmentation of Zebrafish Embryos Using NISNet3D (Li et al. 2023)",
+   "page": "https://zenodo.org/records/7671626",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Purdue University",
+   "what": "Zebrafish embryo; drawn outlines",
+   "images": "Planes 30, 61 and 92 of embryo 3, four crops put back together",
+   "files": [
+    {
+     "name": "Embryo3.zip",
+     "url": "https://zenodo.org/api/records/7671626/files/Embryo3.zip/content",
+     "bytes": 105108297,
+     "sha256": "f578b6367f8aff6e65fe338966a24adb528e46bec3a84a11b068da2b521ea586"
+    }
+   ]
+  },
+  "celegans": {
+   "role": "evaluation",
+   "title": "3D nuclei instance segmentation dataset of C. elegans (Long et al. 2009, 2022)",
+   "page": "https://zenodo.org/records/5942575",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Leica confocal, 63x",
+   "what": "Whole L1 larvae, DAPI; drawn outlines",
+   "images": "The middle plane of four of 28 volumes drawn",
+   "files": [
+    {
+     "name": "c_elegans_nuclei.zip",
+     "url": "https://zenodo.org/api/records/5942575/files/c_elegans_nuclei.zip/content",
+     "bytes": 84403531,
+     "sha256": "1def07491cdad89e381cbe4437ef03da3af8f78d127e8152cd9b32bdab152c4e"
+    }
+   ]
+  },
+  "rpe1": {
+   "role": "evaluation",
+   "title": "Image-based identification and isolation of micronucleated cells (DiPeso et al. 2025)",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1990",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Fred Hutchinson Cancer Center; Leica DMi8, living cells",
+   "what": "RPE1, H2B-emiRFP703; no outlines",
+   "drawn_from": 461,
+   "files": [
+    {
+     "name": "200v801_A02_s2200_w1.TIF",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-02-17_MN0-1_200-800/tiffs/200v801_A02_s2200_w1.TIF"
+    },
+    {
+     "name": "MN_200ms_A01_s5_w1.TIF",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-03-18_MN0-1_200-800/tiffs/MN_200ms_A01_s5_w1.TIF"
+    },
+    {
+     "name": "800-200_A01_s16_w1.TIF",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-04-14_MN0-1_800-200/tiffs/800-200_A01_s16_w1.TIF"
+    },
+    {
+     "name": "post_s2121_w1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-07-01_Neg_BAY/tiffs/post_s2121_w1.tif"
+    },
+    {
+     "name": "post_s2125_w1.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/990/S-BIAD1990/Files/Figure%201-5/2022-07-01_Neg_BAY/tiffs/post_s2125_w1.tif"
+    }
+   ]
+  },
+  "idr0160": {
+   "role": "evaluation",
+   "title": "idr0160-lippincott-pyroptosis",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0160",
+   "licence": "CC0-1.0",
+   "laboratory": "University of Colorado; Opera Phenix",
+   "what": "Blood cells with inducers of cell death, DNA channel; no outlines",
+   "images": "Wells and fields drawn from the plate's regular file names",
+   "files": [
+    {
+     "name": "r05c10f07p02-ch1sk1fk1fl1.tiff",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r05c10f07p02-ch1sk1fk1fl1.tiff"
+    },
+    {
+     "name": "r05c16f01p02-ch1sk1fk1fl1.tiff",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r05c16f01p02-ch1sk1fk1fl1.tiff"
+    },
+    {
+     "name": "r11c07f08p02-ch1sk1fk1fl1.tiff",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r11c07f08p02-ch1sk1fk1fl1.tiff"
+    },
+    {
+     "name": "r13c13f08p02-ch1sk1fk1fl1.tiff",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0160-lippincott-pyroptosis/Images/r13c13f08p02-ch1sk1fk1fl1.tiff"
+    }
+   ]
+  },
+  "idr0123": {
+   "role": "evaluation",
+   "title": "idr0123-mota-mifish",
+   "page": "https://idr.openmicroscopy.org/search/?query=Name:idr0123",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Karolinska Institutet; 60x or 100x",
+   "what": "DNA FISH, DAPI, stacks; no outlines",
+   "images": "The middle plane",
+   "drawn_from": 41,
+   "files": [
+    {
+     "name": "dapi_005.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211026-ftp/Dataset6_iFISH%20chr2%20spotting%20Replicate%201/dapi_005.tif"
+    },
+    {
+     "name": "dapi_007.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211028-ftp/uncorrected_images/Dataset3/dapi_007.tif"
+    },
+    {
+     "name": "dapi_003.tif",
+     "url": "https://ftp.ebi.ac.uk/pub/databases/IDR/idr0123-mota-mifish/20211028-ftp/uncorrected_images/Dataset4/dapi_003.tif"
+    }
+   ]
+  },
+  "cellcyclenet-60x": {
+   "role": "evaluation",
+   "title": "Predicting cell cycle stage from 3D single-cell nuclear stained images (Li et al. 2025)",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1752",
+   "licence": "CC-BY-4.0",
+   "laboratory": "University of Washington; Nikon Ti2 with CSU-W1 SoRa, 60x",
+   "what": "Mouse fibroblasts, stacks; no complete outlines",
+   "images": "The middle plane",
+   "drawn_from": 594,
+   "files": [
+    {
+     "name": "tile_x2_y15.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_x2_y15.tif"
+    },
+    {
+     "name": "tile_x3_y20.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_x3_y20.tif"
+    },
+    {
+     "name": "tile_x5_y4.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_x5_y4.tif"
+    }
+   ]
+  },
+  "cellcyclenet-40x": {
+   "role": "evaluation",
+   "title": "Predicting cell cycle stage from 3D single-cell nuclear stained images (Li et al. 2025)",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1752",
+   "licence": "CC-BY-4.0",
+   "laboratory": "University of Washington; Keyence BZ-X800, 40x",
+   "what": "Mouse fibroblasts, stacks; no complete outlines",
+   "images": "The middle plane",
+   "drawn_from": 90,
+   "files": [
+    {
+     "name": "tile_28.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_28.tif"
+    },
+    {
+     "name": "tile_35.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_35.tif"
+    },
+    {
+     "name": "tile_41.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/752/S-BIAD1752/Files/tile_41.tif"
+    }
+   ]
+  },
+  "mouse-liver": {
+   "role": "evaluation",
+   "title": "Microscopy images of ANX A5 in cholestasis",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD2787",
+   "licence": "CC0-1.0",
+   "laboratory": "Leica confocal",
+   "what": "Mouse liver sections, the blue of a colour merge with TUNEL; no outlines",
+   "drawn_from": 16,
+   "files": [
+    {
+     "name": "Sham in Leu-rich.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/787/S-BIAD2787/Files/Microscopy%20Images/Figure%205%20microscopy/Figure%205G/TUNEL/Sham%20in%20Leu-rich.tif"
+    },
+    {
+     "name": "BDL in sgBcat2.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/787/S-BIAD2787/Files/Microscopy%20Images/Figure%207%20microscopy/Figure%207F/TUNEL/BDL%20in%20sgBcat2.tif"
+    },
+    {
+     "name": "BDL in siCtrl.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/787/S-BIAD2787/Files/Microscopy%20Images/Figure%207%20microscopy/Figure%207F/TUNEL/BDL%20in%20siCtrl.tif"
+    }
+   ]
+  },
+  "mouse-muscle": {
+   "role": "evaluation",
+   "title": "Spatial transcriptomic profiling of quadriceps muscles",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD3664",
+   "licence": "CC0-1.0",
+   "laboratory": "Slide scanner, 0.43 um/px",
+   "what": "Mouse quadriceps, DAPI; no outlines",
+   "images": "The 2048 px window in the middle",
+   "drawn_from": 4,
+   "files": [
+    {
+     "name": "Sample_24L008226_V13F27_405_Scene02.ome.tiff",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/664/S-BIAD3664/Files/Sample_24L008226_V13F27_405_Scene02.ome.tiff"
+    },
+    {
+     "name": "Sample_24L008227_V13F27_405_Scene03.ome.tiff",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/664/S-BIAD3664/Files/Sample_24L008227_V13F27_405_Scene03.ome.tiff"
+    }
+   ]
+  },
+  "mouse-tumour": {
+   "role": "evaluation",
+   "title": "Immunofluorescence staining for MHC I, GLUT1, CD8 and DAPI in the CT26 mouse model",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1349",
+   "licence": "CC0-1.0",
+   "laboratory": "Slide scanner",
+   "what": "Mouse CT26 tumours, DAPI; no outlines",
+   "images": "The 2048 px window in the middle",
+   "drawn_from": 4,
+   "files": [
+    {
+     "name": "my_submission_Fig_1F_data_CT26 PPV 01 GLUT1 CD8.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_1F_data_CT26%20PPV%2001%20GLUT1%20CD8.tif"
+    },
+    {
+     "name": "my_submission_Fig_1F_data_CT26 Saline 01 GLUT1 CD8.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_1F_data_CT26%20Saline%2001%20GLUT1%20CD8.tif"
+    },
+    {
+     "name": "my_submission_Fig_2H_data_CT26 PPV 01 GLUT1 MHC I.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/349/S-BIAD1349/Files/my_submission_Fig_2H_data_CT26%20PPV%2001%20GLUT1%20MHC%20I.tif"
+    }
+   ]
+  },
+  "mouse-pancreas": {
+   "role": "evaluation",
+   "title": "Whole slide images of pancreatic cross-sections of NOD mice",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1184",
+   "licence": "CC0-1.0",
+   "laboratory": "Slide scanner",
+   "what": "Mouse pancreas, DAPI; no outlines",
+   "images": "The 2048 px window in the middle",
+   "drawn_from": 11,
+   "files": [
+    {
+     "name": "Mouse 52970.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/184/S-BIAD1184/Files/Whole_Slide_Images_1/Mouse%2052970.tif"
+    }
+   ]
+  },
+  "squid-retina": {
+   "role": "evaluation",
+   "title": "DAPI stained Gonatus onyx retina (Howard et al. 2023)",
+   "page": "https://zenodo.org/records/7988827",
+   "licence": "CC-BY-4.0",
+   "laboratory": "Auckland University of Technology",
+   "what": "Squid retina, DAPI; no outlines",
+   "files": [
+    {
+     "name": "DAPI stained Gonatus onyx retina.tif",
+     "url": "https://zenodo.org/api/records/7988827/files/DAPI%20stained%20Gonatus%20onyx%20retina.tif/content"
+    }
+   ]
+  }
+ }
+}
