@@ -26,7 +26,7 @@ def run_region_comparison(store, job, output):
         design = saved_experiment(conn, rev["workspace_id"])
     refuse_legacy_comparison(design)
     check_source_strata(design, rev["config"])
-    report = read_json(store.safe_path(rev["result_dir"], "measurements.json"))
+    report = read_json(store.files.get(rev["result_dir"], "measurements.json"))
     if report["field_failures"]:
         raise ValueError("review_required")
     config = {**rev["config"], "review_record": rev["review_record"] or {}}

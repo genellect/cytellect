@@ -35,6 +35,10 @@ dependencies = [
   "cryptography>=50,<51",
 ]
 
+[project.optional-dependencies]
+# The Web service's API alone installs these (uv sync --extra cloud); the Windows and Docker versions never do.
+cloud = ["psycopg[binary]>=3.2,<4"]
+
 [project.scripts]
 cytellect = "cytellect_api.cli:main"
 cytellect-worker = "cytellect_worker.main:main"
@@ -58,7 +62,8 @@ exclude = ["services/showcase/src/cytellect_showcase/*.mjs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["fiji: requires the locked Fiji runtime"]
+markers = ["fiji: requires the locked Fiji runtime",
+           "sqlite_only: of the SQLite file, the PC version or the public demo; skipped where the tests run on PostgreSQL"]
 
 [tool.ruff]
 line-length = 110

@@ -25,7 +25,7 @@ class PreviewPlaneDisplay(BaseModel):
     display_black_value: FiniteFloat
     display_white_value: FiniteFloat
     constant_plane: bool
-    # The picture of a plane beyond 4,096 px: every pixel is the mean of a square of so many pixels a side.
+    # Of a plane beyond 4,096 px, whose pictures are all smaller: every pixel is the mean of a square of so many pixels a side.
     pixels_per_picture_pixel: int | None = Field(default=None, ge=2, exclude_if=lambda value: value is None,
                                                  json_schema_extra=_without_default)
 
@@ -91,7 +91,8 @@ REGION_PREVIEW_PNG_RESPONSE: dict[int | str, dict[str, Any]] = {
         "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}},
         "headers": {
             PREVIEW_DISPLAY_HEADER: {
-                "description": "Exact PNG display transform, including unscaled original RGB display codes.",
+                "description": "Exact PNG display transform, including unscaled original RGB display codes. "
+                               "The pixels of a smaller picture are means of the pixels that this transform gives (docs/display.md).",
                 "content": {"application/json": {"schema": {
                     "$ref": "#/components/schemas/RegionPreviewDisplayMetadata",
                 }}},

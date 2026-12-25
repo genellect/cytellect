@@ -78,7 +78,7 @@ def current_report(store, rev, report, field_id):
     from, keeps the size it holds."""
     if rev["config"].get("cohort_sources"):
         return report
-    row = store.one(fields, id=field_id)
+    row = store.field(field_id)
     if row is None:
         return report
     return recalibrated_report(report, field_id, row["image_info"].get("calibration"))

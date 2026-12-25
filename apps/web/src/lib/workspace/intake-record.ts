@@ -2,6 +2,7 @@
  * technical missing data. Every count comes from the saved rows or the addition's own outcome; nothing is estimated. */
 import type {SelectionEntry} from "./api-adapter";
 import type {ExperimentDesign} from "./experiment-design";
+import {refusalReason} from "./intake-reasons";
 import {isMaskRow, MASK_CANDIDATE_CODE, type IntakeOutcome} from "./use-workspace-runtime";
 
 /** Names shown in one line: at most three, then the remainder as a count. */
@@ -10,30 +11,11 @@ export function namesText(names:readonly string[]):string {
   return `${names.slice(0, 3).join("、")}${names.length > 3 ? ` ほか ${names.length - 3} 件` : ""}`;
 }
 
-/** Why an image did not become a field, as a short status value (UC-02). Every code the region readers and
- * the upload return has one; an unknown code is shown as a refusal with its code. */
-const REASONS:Record<string,string> = {
-  unsupported_or_invalid_region_image: "不正または未対応の TIFF",
-  region_image_not_2d: "2D 以外の画像",
-  region_image_not_grayscale: "グレースケール以外の画像",
-  region_image_multichannel_requires_ome: "複数チャンネルの TIFF · OME メタデータなし",
-  region_image_pixel_limit: "画素数の上限を超過",
-  region_channel_dimensions_mismatch: "チャンネル間の寸法の不一致",
-  region_image_bit_depth_unsupported: "マスクの候補 · 32-bit 整数ラベル",
-  field_upload_limit: "1 視野の上限 256 MiB を超過",
-  workspace_limit: "作業の容量または視野数の上限を超過",
-  field_channel_limit: "チャンネル数の上限 4 を超過",
-  field_input_modes_mixed: "グレースケールと RGB 表示画像の混在",
-  ledger_full: "取り込みの記録が上限 100 件",
-  file_unreadable: "ファイルの読み取り不可 · 選択後の移動または削除",
-  region_upload_id_conflict: "登録済みの内容と不一致",
-};
-/** `mask: false` names an image the judgement before adding found unreadable for its sample type (32-bit float,
- * signed 16-bit): registration answers the mask candidate's code for it, but it is an image, not a label. */
+/** Why an image did not become a field, as a short status value (UC-02). `mask: false` names an image the judgement before
+ * adding found unreadable for its sample type (32-bit float, signed 16-bit): registration answers the mask candidate's
+ * code for it, but it is an image, not a label. */
 export function intakeReason(code:string|null, mask = true):string {
-  if (!code) return "登録未完了";
-  if (code === MASK_CANDIDATE_CODE && !mask) return "8/16-bit 以外の画像";
-  return REASONS[code] ?? `登録不可 · ${code}`;
+  return code === MASK_CANDIDATE_CODE && mask ? "マスクの候補 · 32-bit 整数ラベル" : refusalReason(code);
 }
 
 /** One status line for the last addition (UC-02), so a choice never ends without a visible result (#284 W1 change 11). */

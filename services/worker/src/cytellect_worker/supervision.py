@@ -220,7 +220,7 @@ class AnalysisSession:
         if self.process is None:
             self.start()
         assert self.process is not None and self.process.stdin is not None and self._answers is not None
-        runs = store.safe_path("runs")
+        runs = store.files.work("runs")
         runs.mkdir(parents=True, exist_ok=True)
         configuration = asdict(settings)
         configuration["data_dir"] = str(settings.data_dir)
@@ -297,7 +297,7 @@ def time_limit(store, settings, job) -> float:
 
 def execute(store, settings, job, session=None):
     # Every attempt owns a distinct directory; a stale attempt cannot delete a successor.
-    attempt = store.safe_path("runs", job["lease"])
+    attempt = store.files.work("runs", job["lease"])
     descriptor = attempt / "request.json"
     process = None
     observed = {}

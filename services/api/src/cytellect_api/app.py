@@ -41,6 +41,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import DataError
 
 from .analysis_spec import register_analysis_spec_routes
 from .app_update import register_app_update_routes
@@ -50,12 +51,15 @@ from .common_statistics import register_common_statistics_routes
 from .config import Settings, configure_private_tmp
 from .db import (
     DIRECT_JOBS_WAITING,
+    CommitUnanswered,
     Store,
     digest,
     direct_jobs_waiting,
+    field_snapshot,
     fields,
     invitations,
     jobs,
+    next_position,
     revisions,
     sessions,
     tables,
@@ -66,6 +70,7 @@ from .descriptive import register_descriptive_routes
 from .discussions import register_discussion_routes
 from .field_links import register_field_link_routes
 from .figure_render import register_figure_render_routes
+from .imports import register_import_routes
 from .intake import register_intake_routes
 from .nucleus_tables import register_nucleus_table_routes
 from .openapi import register_contract_schemas
@@ -114,7 +119,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     settings = settings or Settings.from_env()
     options.enabled()  # A misspelt name stops the start, not the first analysis.
     configure_private_tmp(settings)
-    store = Store(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
+    store = Store.open(settings)
     api = FastAPI(title="Cytellect private API", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
     api.state.store, api.state.settings = store, settings
     if settings.desktop_owner:
@@ -146,6 +151,13 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 )
         try:
             response = await call_next(request)
+        # These two come from another middleware (upload_guard.py); an endpoint's are answered before they get here.
+        except HTTPException as error:
+            response = JSONResponse({"detail": error.detail}, status_code=error.status_code)
+        except DataError:
+            response = JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
+        except CommitUnanswered:
+            response = JSONResponse({"detail": "busy_try_again"}, status_code=503)
         except Exception:
             # Never send exception details or request payloads to public logs.
             response = JSONResponse({"detail": "internal_error"}, status_code=500)
@@ -161,6 +173,16 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.exception_handler(RequestValidationError)
     async def invalid_request(_request, _error):
         return JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
+
+    @api.exception_handler(DataError)
+    async def unusable_text(_request, _error):
+        """A text that the database cannot hold, such as one with a NUL character (PostgreSQL)."""
+        return JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
+
+    @api.exception_handler(CommitUnanswered)
+    async def unanswered(_request, _error):
+        """Sent again, a request with a key of its own finds what the first one saved."""
+        return JSONResponse({"detail": "busy_try_again"}, status_code=503)
 
     @api.exception_handler(ValueError)
     async def invalid_input(_request, _error):
@@ -226,7 +248,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return jid
 
     def field_record(fid, who):
-        f = store.one(fields, id=fid)
+        f = store.field(fid)
         if not f:
             raise HTTPException(404, "field_not_found")
         workspace(f["workspace_id"], who)
@@ -459,12 +481,16 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     raise HTTPException(413, "workspace_limit")
                 c.execute(
                     fields.insert().values(
-                        id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=False
+                        id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=False,
+                        position=next_position(c, wid),
                     )
                 )
                 c.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
                 touch(c, wid)
-            return dict(store.one(fields, id=fid))
+                saved = dict(c.execute(select(fields).where(fields.c.id == fid)).mappings().one())
+            return saved
+        except CommitUnanswered:
+            raise
         except HTTPException:
             shutil.rmtree(folder)
             raise
@@ -532,13 +558,16 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     raise HTTPException(413, "field_limit")
                 if current["bytes"] + generated_bytes > settings.max_upload_bytes:
                     raise HTTPException(413, "workspace_limit")
-                for row in rows:
-                    c.execute(fields.insert().values(**row))
+                first = next_position(c, wid)
+                for index, row in enumerate(rows):
+                    c.execute(fields.insert().values(**row, position=first + index))
                 c.execute(
                     update(workspaces)
                     .where(workspaces.c.id == wid)
                     .values(bytes=current["bytes"] + generated_bytes)
                 )
+        except CommitUnanswered:
+            raise
         except Exception:
             for folder in created_folders:
                 if folder.exists():
@@ -611,7 +640,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         rid = uid()
         config = body.model_dump()
         config["field_ids"] = [f["id"] for f in selected]
-        config["field_snapshot"] = {f["id"]: dict(f) for f in selected}
+        config["field_snapshot"] = {f["id"]: field_snapshot(f) for f in selected}
         if parent is not None and "plan_resolution" not in body.model_fields_set:
             inherit_plan_resolution(config, parent["config"])
         bind_revision_plan(config, selected_workspace["analysis_plan"],
@@ -941,7 +970,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         payload = original["payload"]
         with store.transaction() as conn:
             current = conn.execute(select(jobs).where(jobs.c.id == jid)).mappings().one()
-            if current["lease_until"] and current["lease_until"] > time.time():
+            if current["lease_until"] and current["lease_until"] > store.now(conn):
                 raise HTTPException(409, "worker_still_stopping")
             if original["kind"] == "analysis":
                 rev = (
@@ -1008,6 +1037,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     .where(workspaces.c.id == wid)
                     .values(bytes=current["bytes"] + len(content))
                 )
+        except CommitUnanswered:
+            raise
         except Exception:
             if folder.exists():
                 shutil.rmtree(folder)
@@ -1212,5 +1243,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_app_update_routes(api, settings, owner)
     register_region_cohort_routes(api, store, owner, workspace, revision, queue)
     register_intake_routes(api, store, settings, owner)
+    register_import_routes(api, store, settings, owner, workspace, touch)
     register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult)
     return api

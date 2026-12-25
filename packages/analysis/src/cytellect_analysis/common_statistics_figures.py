@@ -32,6 +32,7 @@ from .figures import (
     series_color,
 )
 from .gfp_selection import recorded_gate_lines
+from .import_words import methods_lines
 from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
 from .nuclear_features import is_feature
 from .nuclear_features import methods_lines as feature_methods_lines
@@ -214,6 +215,7 @@ def common_statistics_methods(result):
                          (f" multiplied by {pixel_area_words(source)}." if source["metric"] == "area_um2" else "."))
         else:
             lines.append(f"{axis} uses raw original-pixel intensity measurements.")
+        lines.extend(f"{axis}, {line}" for line in methods_lines([(field.get("image_info") or {}).get("reading") for field in source["source_fields"]]))
         lines.extend(recorded_gate_lines(source.get("selection")))
         lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
                      f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")

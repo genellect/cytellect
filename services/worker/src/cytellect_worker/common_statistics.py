@@ -11,7 +11,7 @@ from cytellect_analysis.common_statistics_contracts import (
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_api.db import revisions
 from cytellect_api.storage import read_json, write_json
-from cytellect_api.workspace_selection import selection_at
+from cytellect_api.workspace_selection import same_selection, selection_at
 from pydantic import TypeAdapter
 
 
@@ -37,7 +37,7 @@ def run_common_statistics(store, job, output):
         raise ValueError("review_required")
     if rev["config"].get("workspace_selection"):
         with store.read() as conn:
-            if selection_at(conn, job["workspace_id"]) != rev["config"]["workspace_selection"]:
+            if not same_selection(selection_at(conn, job["workspace_id"]), rev["config"]["workspace_selection"]):
                 raise ValueError("workspace_selection_changed")
     from cytellect_analysis.experiment_strata import check_source_strata
     from cytellect_api.analysis_spec import saved_experiment
@@ -45,13 +45,13 @@ def run_common_statistics(store, job, output):
     # One declared stratum per comparison, under the design saved now (experiment design 1.1.0).
     with store.read() as conn:
         check_source_strata(saved_experiment(conn, rev["workspace_id"]), rev["config"])
-    report = read_json(store.safe_path(rev["result_dir"], "measurements.json"))
+    report = read_json(store.files.get(rev["result_dir"], "measurements.json"))
     if report["field_failures"]:
         raise ValueError("review_required")
     config = {**rev["config"], "review_record": rev["review_record"] or {}}
     if rev["config"].get("recipe", {}).get("source") == "fiji_nuclear_compartment":
         from cytellect_analysis.compartment_review import assert_reviewed_compartments
-        assert_reviewed_compartments(config, report, read_json(store.safe_path(rev["result_dir"], "provenance.json")))
+        assert_reviewed_compartments(config, report, read_json(store.files.get(rev["result_dir"], "provenance.json")))
     payload = dict(job["payload"])
     accepted = payload.pop("_source_review", {})
     # The workspace asks for the figure it shows first (SP-08); the other formats are drawn when the figure is saved.

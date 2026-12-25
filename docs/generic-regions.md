@@ -273,9 +273,15 @@ code for the same bytes; a test sends each sample to both. The answer gives:
 
 - `role`: `image` when registration would accept the file as a one-file field;
   `label` for a 32-bit integer image, which registration refuses in a channel slot
-  with `region_image_bit_depth_unsupported`; otherwise `unreadable`. An 8- or
+  with `region_image_bit_depth_unsupported`; otherwise `unreadable`, also for an image of
+  other numbers (32-bit float, signed 16-bit: `region_image_sample_type_unsupported`). An 8- or
   16-bit mask is an `image`: the role is never inferred from pixel content.
-- `code`: registration's reason code for a label or unreadable file.
+- `code`: registration's reason code for a label or unreadable file. A sound file of a kind
+  that is not read has a code of its own, the same for a plain TIFF and an OME-TIFF: a stack in Z
+  or time, pages whose meaning the file does not say, several images, channels without names,
+  more than four channels, colour, a side above 4,096 px, or parts in other files.
+- `found`: the file's own numbers that reason is about (`z` and `t`, `pages`, `images`,
+  `channels`, `width` and `height`), else null.
 - `shape` and `dtype` of the decoded image (the stored shape of a label image),
   the OME channel names in order (`null` where unnamed), the SHA-256 and size of
   the bytes sent, which registration records as the field's inputs.
@@ -284,6 +290,16 @@ code for the same bytes; a test sends each sample to both. The answer gives:
   with the preview's default display, minimum to maximum and gain 1; a label image
   shows its labelled pixels in white when registration's label reader accepts it.
   The answer has no other display metadata and is not a measurement input.
+
+For each code the screen has a reason and one next step (`intake-reasons.ts`; its test reads the codes from the API's
+source). 「画像の保存のしかた」 shows one way to save such an image, in Fiji: Bio-Formats Importer, Image ▸ Duplicate… for
+one plane, Bio-Formats Exporter as `.ome.tif`. It was tried on 2026-12-25 with Fiji `20260929-1417` (Bio-Formats 8.5.0):
+
+| File, as the microscope or its owner saved it | Result |
+|---|---|
+| [OIB, Z 6, 2 channels](https://zenodo.org/records/7080902), [LIF, 4 channels](https://zenodo.org/records/7509202), [ND2, 2 channels](https://zenodo.org/records/15374754), [TIFF, 52 planes](https://www.ebi.ac.uk/biostudies/studies/S-BIAD1410), [TIFF, Z 16, 3 channels](https://gitlab.com/scikit-image/data) | Accepted as one field. Every pixel equals the plane that Bio-Formats reads from the original. Channel names are kept where the file has them |
+| [CZI](https://www.ebi.ac.uk/biostudies/studies/S-BIAD3172), [LSM](https://zenodo.org/records/5731600), [OIR](https://zenodo.org/records/20758452), [VSI](https://zenodo.org/records/17590655), [IMS](https://zenodo.org/records/14675120) | Opened and saved. LSM, OIR, VSI and IMS accepted (the CZI was only saved); pixels not compared |
+| [CZI whose channels record 8 and 16 bits](https://zenodo.org/records/15490555) | The exporter stops with an error. Split Channels and Save As ▸ Tiff… work, and both files are accepted |
 
 It judges only what one file shows: readability, type and shape. Channel shape
 agreement within a field, the four-channel limit and the workspace's field and

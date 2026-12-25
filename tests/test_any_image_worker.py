@@ -20,6 +20,7 @@ from cytellect_api.db import fields, revisions
 from cytellect_api.storage import read_json
 from cytellect_worker import regions
 from sqlalchemy import update
+from test_importing import Import
 from test_region_nuclear_worker import detected_labels, nuclear_fields
 from test_region_worker import _record, execute
 
@@ -208,17 +209,23 @@ def test_edits_of_a_large_field_are_written_to_disk(tmp_path, monkeypatch):
         apply_label_edit(nuclei, "split", [1], [[0, 0], [150, 0], [150, 120], [0, 120]])
 
 
-def test_the_export_of_an_image_of_any_type_replays_from_the_measured_planes(tmp_path, monkeypatch):
+def test_an_imported_image_of_any_type_is_exported_and_replayed(tmp_path, monkeypatch):
+    """Six colours of 32-bit floats, some of them negative and one no number, read from a file by the import."""
     store, settings, config = nuclear_fields(tmp_path)
     random = np.random.default_rng(4)
-    planes = {"dna": random.normal(0, 1, (300, 200)).astype(np.float32), **{f"c{n}": random.integers(-9, 9, (300, 200), np.int32) for n in range(5)}}
-    planes["dna"][7, 7] = np.nan
-    with_planes(store, config, planes)
+    planes = np.concatenate([random.normal(0, 1, (1, 300, 200)), random.integers(-9, 9, (5, 300, 200))]).astype(np.float32)
+    planes[0, 7, 7] = np.nan
+    (tmp_path / "chosen").mkdir()
+    tifffile.imwrite(tmp_path / "chosen/film.tif", planes, imagej=True, metadata={"axes": "CYX"})
+    read = Import(tmp_path / "chosen")
+    field, = read.fields.values()
+    folder = store.safe_path("workspaces", "w", "fields", "f1")
+    for path in (read.folder / "out" / field["folder"]).iterdir():
+        shutil.copyfile(path, folder / path.name)
+    config["field_snapshot"]["f1"]["image_info"] = field["image_info"]
     config["recipe"] = {"id": "region-2d", "version": "1.0.0", "source": "manual", "region_set_id": "cells", "label": "Cells",
                         "defining_channel_id": None}
-    config.pop("backgrounds")
-    config["measurement"] = {"version": "1.2.0", "mode": "automatic_background"}
-    config = {**config, "backgrounds": {}}
+    config = {**config, "measurement": {"version": "1.2.0", "mode": "automatic_background"}, "backgrounds": {}}
     first = analysed(store, settings, config, "drawn")
     assert first["field_failures"] == []
     config["reuse_revision"] = "drawn"
@@ -228,9 +235,8 @@ def test_the_export_of_an_image_of_any_type_replays_from_the_measured_planes(tmp
     assert report["field_failures"] == [] and len(report["field_tables"]["f1"]["rows"]) == 6
     output = store.safe_path("export-attempt")
     regions.run_region_export(store, {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": True}}, output)
-    raw = output / "bundle/raw/f1"
-    assert sorted(path.name for path in raw.iterdir()) == [*(f"channel-c{n}.npy" for n in range(5)), "channel-dna.npy", "ome.tif"]
-    assert "channel-<id>.npy" in (output / "bundle/REPLAY.md").read_text()
+    assert [path.name for path in (output / "bundle/raw/f1").iterdir()] == ["ome.tif"]
+    assert {row["missing_pixels"] for row in report["field_tables"]["f1"]["rows"] if "missing_pixels" in row} == {1}
     result = replay_region_bundle(output / "bundle", output / "bundle/raw", tmp_path / "replay")
     assert result["matched_saved_measurements"] and result["measured_fields_replayed"] == ["f1"]
     monkeypatch.setattr(field_bands, "BAND_PIXELS", 200 * 41)  # as a large field is written: band by band
@@ -240,6 +246,6 @@ def test_the_export_of_an_image_of_any_type_replays_from_the_measured_planes(tmp
                                   tifffile.imread(output / "bundle/masks/f1/labels.tif"))
     assert (in_bands / "bundle/regions.csv").read_bytes() == (output / "bundle/regions.csv").read_bytes()
     changed = shutil.copytree(output / "bundle/raw", tmp_path / "originals")
-    (changed / "f1/channel-c0.npy").write_bytes(b"other")
+    tifffile.imwrite(changed / "f1/ome.tif", planes + 1)
     with pytest.raises(ValueError, match="region_replay_input_mismatch"):
         replay_region_bundle(output / "bundle", changed, tmp_path / "again")

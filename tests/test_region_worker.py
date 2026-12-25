@@ -4,12 +4,17 @@ from __future__ import annotations
 import copy
 import json
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis.images import sha256
-from cytellect_analysis.region_contracts import RegionFieldMetadata, RegionImageInfo, RegionReport
+from cytellect_analysis.region_contracts import (
+    RegionFieldMetadata,
+    RegionImageInfo,
+    region_report_from_json,
+)
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, fields, revisions, workspaces
 from cytellect_api.storage import read_json
@@ -79,7 +84,7 @@ def execute(store, settings, config, rid="r1"):
         conn.execute(update(revisions).where(revisions.c.id == rid).values(
             state="succeeded", result_dir=str(output.relative_to(store.root))))
     report = read_json(output / "measurements.json")
-    assert RegionReport.model_validate_json(json.dumps(report)).model_dump(mode="json") == report
+    assert region_report_from_json(json.dumps(report)).model_dump(mode="json") == report
     return report
 
 
@@ -192,6 +197,56 @@ def test_changed_source_bytes_are_rejected_without_leaking_paths(tmp_path, name)
     report = execute(store, settings, config)
     assert report["field_failures"] == [{"field_id": "f1", "reason": "region_input_file_hash_mismatch"}]
     assert report["field_tables"] == {} and report["field_masks"] == {}
+
+
+def lose(path, how="missing"):
+    """Take a saved file away. A link left in its place ("link") is not followed."""
+    kept = path.rename(path.with_name(f"{path.name}.kept"))
+    if how == "link":
+        path.symlink_to(kept)
+
+
+@pytest.mark.parametrize("how,reason", [("missing", "region_input_file_missing"), ("link", "region_input_file_missing"),
+                                       ("longer", "region_input_file_size_mismatch")])
+@pytest.mark.parametrize("name", ["channel-actin.npy", "ch0.tif", "labels.npy"])
+def test_a_lost_or_longer_source_file_is_the_failure_of_its_field(tmp_path, name, how, reason):
+    store, settings, config = setup_fields(tmp_path, count=2)
+    source = store.files.field("w", "f1", name)
+    if how == "longer":
+        source.write_bytes(source.read_bytes() + b" ")
+    else:
+        lose(source, how)
+    report = execute(store, settings, config)
+    assert report["field_failures"] == [{"field_id": "f1", "reason": reason}]
+    assert report["field_outcomes"] == {"f1": "failed", "f2": "measured"}
+
+
+@pytest.mark.parametrize("how", ["missing", "link"])
+def test_a_lost_parent_outline_is_not_drawn_anew(tmp_path, how):
+    store, settings, config = setup_fields(tmp_path)
+    execute(store, settings, config)
+    lose(store.files.get("results/r1", "f1", "labels.npy"), how)
+    report = execute(store, settings, {**config, "reuse_revision": "r1"}, "r2")
+    assert report["field_failures"] == [{"field_id": "f1", "reason": "region_input_file_missing"}]
+    assert report["field_masks"] == {}
+
+
+@pytest.mark.parametrize("answer,reason", [(False, "region_input_file_missing"),
+                                          (PermissionError("not now"), "region_field_analysis_failed")])
+def test_a_drive_that_does_not_answer_gives_the_code_path_is_file_gives(tmp_path, monkeypatch, answer, reason):
+    """It says no for some errors, since Python 3.14 for all of them, and raises the others."""
+    store, settings, config = setup_fields(tmp_path)
+    ask = Path.is_file
+
+    def is_file(path, **options):
+        if path.name != "channel-actin.npy":
+            return ask(path, **options)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    assert execute(store, settings, config)["field_failures"] == [{"field_id": "f1", "reason": reason}]
 
 
 def test_stale_mask_revision_is_visible_failure_and_parent_mask_is_unchanged(tmp_path):

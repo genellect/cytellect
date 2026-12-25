@@ -3,6 +3,7 @@ import copy
 import json
 
 import numpy as np
+import pytest
 from cytellect_api.app import create_app
 from cytellect_api.db import Store, fields, revisions, schema_head, workspace_channel_assignments
 from cytellect_worker.main import cleanup
@@ -87,6 +88,7 @@ def test_additional_import_uses_corrected_identity_and_retention_removes_assignm
     assert app.state.store.one(workspace_channel_assignments, workspace_id=wid) is None
 
 
+@pytest.mark.sqlite_only
 def test_upgrade_from_previous_schema(tmp_path):
     older_database(tmp_path, "0004")
     upgraded = Store(tmp_path)

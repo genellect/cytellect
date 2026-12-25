@@ -1,6 +1,7 @@
 import {isShowcaseNoticeCode, showcaseActive, showcaseNotices, showcaseTransport} from "./showcase";
 import {reportConnection} from "./local-connection";
 import {cloudMessage} from "./cloud-messages";
+import {refusalMessage} from "./workspace/intake-reasons";
 export const LOCAL_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "local";
 /** The Web service: a static export whose address also answers /v1 (docs/web.md). None of the PC edition's own routes exist there. */
 export const CLOUD_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "cloud";
@@ -247,7 +248,6 @@ export const messages:Record<string,string> = {
 
  statistical_methods_template_invalid:"保存されたMethodsの版を確認できません。解析版と出力条件を確認してください。",
  statistical_methods_source_invalid:"Methodsに必要な保存情報が一致しません。元の測定値と解析版を確認してください。",
- region_upload_id_conflict:"同じ登録操作の内容が変わっています。登録済みの視野を確認し、変更した画像は新しい登録として追加してください。",
  planning_legacy_requires_review:"以前の計画形式のため、読み込めません。解析設定で作成し直してください。",
  planning_snapshot_mismatch:"計画の保存内容が一致しません。計画を読み込み直して確認してください。",
  planning_candidate_unavailable:"この条件に対応する解析候補がありません。計画を見直してください。",
@@ -312,18 +312,6 @@ export const messages:Record<string,string> = {
  stale_region_mask:"領域の版が更新されています。最新の領域を確認してから修正してください。",
  batch_reuse_requires_unchanged_recipe:"代表視野の条件が変更されています。変更を反映した解析版を確認してから一括解析してください。",
  region_workspace_channel_identity_mismatch:"この作業の標識名・染色・チャンネルIDと一致しません。異なるチャンネル構成は新しい作業で登録してください。",
- unsupported_or_invalid_region_image:"2D・8/16-bitグレースケールTIFFと、同じ寸法のラベル画像を確認してください。",
- region_image_bit_depth_unsupported:"8-bit または 16-bit の画像ではありません。32-bit の整数ラベル画像は、測る画像ではなく領域のマスクです。",
- region_image_not_2d:"Z スタックまたは時系列の画像です。2D の画像を選んでください。",
- region_image_not_grayscale:"グレースケール画像ではありません。1 チャンネルのグレースケール画像を選んでください。",
- region_image_multichannel_requires_ome:"複数チャンネルの画像は、チャンネル名を記録した OME-TIFF で登録してください。",
- region_channel_dimensions_mismatch:"同じ視野のチャンネルで、画像の寸法が異なります。",
- region_image_pixel_limit:"画像の画素数が上限を超えています。",
- region_labels_single_plane_required:"ラベル画像は 1 枚の 2D 画像にしてください。",
- region_labels_shape_or_type_mismatch:"ラベル画像は、測る画像と同じ寸法の整数ラベルにしてください。",
- region_labels_incomplete:"ラベル画像を最後まで読み込めませんでした。",
- invalid_region_field_specification:"チャンネルの対応、標識名、画素サイズの入力を確認してください。",
- region_channel_file_count_mismatch:"登録したチャンネル数と選択した画像の数を一致させてください。",
  region_labels_required:"ラベル画像を使う解析には、同じ寸法の整数ラベルTIFFが必要です。",
  manual_region_source_requires_no_imported_labels:"ラベル画像が登録されています。領域の入力方法をラベル画像に変更してください。",
  confirm_background_for_every_channel:"各視野の各チャンネルで背景ROIを描いて確認してください。",
@@ -442,27 +430,25 @@ export const messages:Record<string,string> = {
  confirm_background_for_every_field:"すべての視野で背景ROIを描いて確認してください。",
  demo_accepts_synthetic_only:"この環境では実画像の解析を実行できません。",
  unsupported_or_invalid_image:"画像の軸・bit深度・サイズ・チャンネルの対応を確認してください。",
+ // Also of tables and analyses; the image list has a reason and a next step of its own for these two.
+ workspace_limit:"作業の容量または視野数の上限を超えています。",
+ invalid_region_field_specification:"チャンネルの対応、標識名、画素サイズの入力を確認してください。",
  workspace_selection_changed:"別のタブで採用状態が更新されました。再読み込みして比較対象を確認してください。",
  workspace_selection_incomplete:"比較には、各視野の測定結果の採用、または理由を付けた対象外の指定が必要です。",
- // Why an image did not become a field, decided before it is sent (#284). The API's own codes are listed above.
- field_channel_limit:"1 視野のチャンネル数の上限は 4 です。",
- field_input_modes_mixed:"1 視野の画像には、同じ形式（グレースケールまたは RGB 表示画像）が必要です。",
- ledger_full:"取り込みの記録の上限は 100 件です。",
  workspace_selection_required:"視野の採用状態を確認できません。再読み込みしてください。",
  stale_revision:"別の解析版が採用されています。最新の版へ戻って修正してください。",
  review_required:"品質確認を完了してから統計を実行してください。",
  nucleolar_resegmentation_required:"核の修正後、核小体候補を再検出して確認してください。",
  resolve_or_explicitly_exclude_failed_fields:"失敗した視野を解決するか、理由付きで除外してください。",
  origin_or_csrf_invalid:"UIとAPIの接続元設定が一致しません。管理者に確認してください。",
- field_upload_limit:"1視野のアップロード上限を超えています。",
- workspace_limit:"作業の容量または視野数の上限を超えています。",
  invalid_analysis_input:"入力内容を処理できません。入力内容と領域の重なりを確認してください。",
  workspace_not_found:"作業の保存期限が切れたか、アクセス権がありません。",
  fiji_not_configured:LOCAL_MODE?"検出に使う Fiji が見つかりません。インストーラーをもう一度開いてください。研究データは保たれます。":"Fiji解析環境が見つかりません。解析環境のセットアップを確認してください。",
 };
 const providerHttpMessage = (code:string) => /^proposal_provider_http_[45]\d{2}$/.test(code) ? `AI のモデル提供元が HTTP ${code.slice(-3)} を返しました。管理者がサービス設定と接続状態を確認してください。` : undefined;
-/** The text of a known code. `date`: when a limit lifts, which only the Web service's texts name. */
-const knownMessage = (code:string, date?:string) => cloudMessage(code, date) || messages[code] || providerHttpMessage(code);
+/** The text of a known code. `date`: when a limit lifts, which only the Web service's texts name. Why an image cannot be
+ * used, and what to do next, is in one table with what the list of chosen images shows. */
+const knownMessage = (code:string, date?:string) => cloudMessage(code, date) || messages[code] || refusalMessage(code) || providerHttpMessage(code);
 export const errorCodeMessage = (code:string):string => knownMessage(code) || code;
 /** Japanese date of a reset or request, in the PC's time zone unless one is given (tests). */
 export function formatDate(value: string | number | null | undefined, timeZone?: string, withTime = false): string {

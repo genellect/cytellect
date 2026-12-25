@@ -39,6 +39,11 @@
   "jars/commons-math3-3.6.1.jar",
   "jars/perf4j-0.9.16.jar",
   "jars/gson-2.14.0.jar",
-  "jars/minio-5.0.2.jar"
+  "jars/minio-5.0.2.jar",
+  "jars/commons-io-2.20.0.jar",
+  "jars/aircompressor-2.0.3.jar",
+  "jars/scifio-jai-imageio-1.1.1.jar",
+  "jars/metakit-5.3.10.jar",
+  "jars/snakeyaml-2.5.jar"
  ]
 }

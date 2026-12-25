@@ -26,7 +26,7 @@ from .db import (
 from .mask_dependencies import can_rebind_compartment
 from .outcomes import ensure_outcomes
 from .region_enqueue import enqueue_region
-from .workspace_selection import revision_target, selection_at, update_target_adoption
+from .workspace_selection import revision_target, same_selection, selection_at, update_target_adoption
 
 Target = Literal["nuclei", "nucleoli", "nucleoplasm", "cell"]
 DONE = {"succeeded", "reused", "failed", "blocked"}
@@ -598,7 +598,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             if assignments_at(conn, wid) != run["assignments_snapshot"]:
                 raise HTTPException(409, "channel_assignments_changed")
             current = selection_at(conn, wid)
-            if current != run["selection_snapshot"]:
+            if not same_selection(current, run["selection_snapshot"]):
                 raise HTTPException(409, "workspace_selection_changed")
             entries = deepcopy(current["entries"])
             for step in run["steps"]:

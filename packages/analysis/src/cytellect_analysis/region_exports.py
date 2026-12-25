@@ -16,7 +16,8 @@ from .background_candidate import Occupied, occupied_sha256
 from .exports import environment
 from .exports_csv import write_csv
 from .field_bands import band_rows, in_bands, let_go, save_plane
-from .images import MAX_SIDE, read_tiff, sha256
+from .images import read_tiff, sha256
+from .import_words import FOR_A_SCREEN, methods_sentence, summed
 from .masks import polygon_mask, validate_label_array
 from .nuclear_detection import (
     ENLARGED_DIAMETER_PX,
@@ -371,6 +372,8 @@ def region_methods(config, report, provenance):
         labels = "; ".join(f"{channel.channel_id}: {channel.label} (stain: {channel.stain or 'not recorded'})"
                            for channel in info.channels)
         lines.append(f"Field {fid}: {labels}.")
+        if info.reading is not None:
+            lines.append(f"Field {fid}: {methods_sentence(info.reading.model_dump())}")
         event = provenance.get("fields", {}).get(fid, {}).get("detector")
         if event and event.get("copies_seen_by_the_detector"):
             lines.append(_copies_field(fid, event["copies_seen_by_the_detector"]))
@@ -402,6 +405,11 @@ def region_methods(config, report, provenance):
                          f"model SHA-256: {engine.get('model_sha256', 'unavailable')}.")
         elif nuclear:
             lines.append(f"Field {fid}: no successful detector origin is recorded; inspect the retained failure ledger.")
+    infos = [config["field_snapshot"][fid]["image_info"] for fid in request.field_ids]
+    if any(info.get("reading") for info in infos):
+        lines = [re.sub(r"^Measurement uses (?=.*unchanged native)", "Measurement uses, where a field does not say otherwise, ", line) for line in lines]
+        lines.append("Imported fields are measured and replayed from `<field_id>/ome.tif`, which holds the planes taken from the chosen files; these are "
+                     "named in revision.json with their SHA-256 and stay unchanged in the workspace.")
     lines.extend(["", f"Unresolved failed fields: {len(report.get('field_failures', []))}; "
                   f"explicitly excluded failed fields: {len(report.get('excluded_failed_fields', []))}.",
                   "Failures, absent regions, exclusions and missing calibration/saturation are retained in measurements.json. "
@@ -420,6 +428,15 @@ def region_methods(config, report, provenance):
     return "\n".join(lines + planning_methods(config))
 
 
+def _intensity_source(info):
+    reading = info.get("reading") or {}
+    if info.get("input_mode") == "display-rgb":
+        return "display_code_max_rgb"
+    if reading.get("exported") and reading["format"] in FOR_A_SCREEN:
+        return "display_code_rgb"
+    return "sum_of_z_planes" if summed(info) else "acquired_grayscale"
+
+
 def _long_rows(report, config):
     exclusions = {(item["field_id"], item.get("region_id")): item["reason"] for item in report["exclusions"]}
     rows = []
@@ -432,9 +449,7 @@ def _long_rows(report, config):
             rows.append({**row, "region_label": table["region_set"]["label"],
                          "channel_label": channel["label"], "stain": channel["stain"],
                          "input_mode": config["field_snapshot"][fid]["image_info"].get("input_mode", "native"),
-                         "intensity_source": ("display_code_max_rgb" if
-                             config["field_snapshot"][fid]["image_info"].get("input_mode") == "display-rgb"
-                             else "acquired_grayscale"),
+                         "intensity_source": _intensity_source(config["field_snapshot"][fid]["image_info"]),
                          **metadata, "excluded": bool(reason), "exclusion_reason": reason})
     return rows
 
@@ -641,13 +656,8 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
         raw_files = list(raw_files)
         expected = {f"{fid}/{slot}.tif": record for fid, snapshot in config["field_snapshot"].items()
                     for slot, record in snapshot["image_info"]["inputs"].items()}
-        # The planes that were measured, for a field that the files alone do not give back (``needs_planes``).
-        planes = {f"{fid}/channel-{cid}.npy": record for fid, snapshot in config["field_snapshot"].items()
-                  for cid, record in snapshot["image_info"]["channel_arrays"].items()}
-        given = [name for name, _ in raw_files]
-        if len(given) != len(set(given)) or not set(expected) <= set(given) <= set(expected) | set(planes):
+        if len(raw_files) != len(expected) or {name for name, _ in raw_files} != set(expected):
             raise ValueError("region_raw_inputs_incomplete")
-        expected |= planes
         for name, source in raw_files:
             target = _safe_path(content, f"raw/{name}")
             source = Path(source)
@@ -687,10 +697,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
         "fields remain diagnostic and are not reassessed. Descriptive or experimental-unit figures are regenerated "
         "from the recorded selector, design and source metadata. A zero exit status confirms regenerated "
         "measurements and statistical values equal the saved values. "
-        "It does not confirm biological annotation correctness. Keep input and output directories private.\n"
-        + ("\nFor some fields the measured planes, `<field_id>/channel-<id>.npy`, take the place of the original files: they "
-           "are bound to the measurement by their hash, and originals of any format are read back from them.\n"
-           if any("/channel-" in entry["path"] for entry in raw_manifest) else ""), encoding="utf-8")
+        "It does not confirm biological annotation correctness. Keep input and output directories private.\n", encoding="utf-8")
     members = sorted(path for path in content.rglob("*") if path.is_file())
     _json(content / "manifest.json", {
         "format": DEPENDENT_FORMAT if dependencies else bundle_format(request.measurement),
@@ -720,30 +727,16 @@ def _write_label_tiff(path: Path, labels: np.ndarray) -> None:
         let_go(labels, target)
 
 
-def needs_planes(info: RegionImageInfo, planes: list[np.ndarray]) -> bool:
-    """Whether the replay needs the measured planes themselves: the TIFF reader takes the files of a field of 8 or 16 bits
-    and up to 4,096 px a side, one file for each colour or one OME-TIFF."""
-    slots = set(info.inputs) - {"labels"}
-    return (max(info.shape) > MAX_SIDE or any(plane.dtype not in (np.uint8, np.uint16) for plane in planes)
-            or slots not in ({f"ch{index}" for index in range(len(info.channels))}, {"ome"})
-            or "ome" in slots and len(info.channels) > 4)
-
-
 def _original_planes(raw_dir: Path, fid: str, info: RegionImageInfo) -> dict[str, np.ndarray]:
-    """The planes of a field: those that were measured, if they are there, else read again from its files."""
-    def checked(name: str, record) -> Path:
-        path = _safe_path(raw_dir, f"{fid}/{name}")
-        if not path.is_file() or path.stat().st_size != record.bytes or sha256(path) != record.sha256:
+    """The planes of a field, read again from its files: one for each colour, or the OME-TIFF that holds them all."""
+    paths = {}
+    for slot, source in info.inputs.items():
+        paths[slot] = path = _safe_path(raw_dir, f"{fid}/{slot}.tif")
+        if not path.is_file() or path.stat().st_size != source.bytes or sha256(path) != source.sha256:
             raise ValueError("region_replay_input_mismatch")
-        return path
-
-    planes = all(_safe_path(raw_dir, f"{fid}/channel-{cid}.npy").is_file() for cid in info.channel_arrays)
-    # An original that is there is checked, also when the planes make it unnecessary.
-    paths = {slot: checked(f"{slot}.tif", source) for slot, source in info.inputs.items()
-             if not planes or _safe_path(raw_dir, f"{fid}/{slot}.tif").is_file()}
-    if planes:
-        return {channel.channel_id: np.load(checked(f"channel-{channel.channel_id}.npy", info.channel_arrays[channel.channel_id]),
-                                            mmap_mode="r", allow_pickle=False) for channel in info.channels}
+    if info.reading is not None:  # the import's own copy: a page for each colour, of any type and size
+        with tifffile.TiffFile(paths["ome"]) as tif:
+            return {channel.channel_id: page.asarray() for channel, page in zip(info.channels, tif.pages, strict=True)}
     if "ome" in paths:
         count = len(info.channels)
         stack = (read_tiff(paths["ome"], channel_indices=tuple(range(count)), max_channels=4) if count > 1

@@ -5,7 +5,7 @@ import shutil
 from typing import Annotated
 
 import numpy as np
-from cytellect_analysis.images import open_tiff, read_tiff, sha256
+from cytellect_analysis.images import channel_names, open_tiff, read_tiff, sha256
 from cytellect_analysis.pixel_size import recorded_pixel_size
 from cytellect_analysis.recalibration import same_size
 from cytellect_analysis.region_contracts import DISPLAY_NAME, RegionFieldInput, RegionImageInfo
@@ -15,8 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select, update
 
 from .acquisition import file_calibration, ome_record, register_acquisition_routes
-from .db import fields, uid, workspaces
-from .region_inputs import GENERIC_OME_CODE, RegionReadError
+from .db import CommitUnanswered, fields, next_position, uid, workspaces
+from .region_inputs import GENERIC_OME_CODE, RegionReadError, refusal
 
 
 def read_region_ome(path):
@@ -27,21 +27,12 @@ def read_region_ome(path):
         root = ElementTree.fromstring(xml)
         images = [node for node in root if node.tag.rsplit("}", 1)[-1] == "Image"]
         pixels = [node for image in images for node in image if node.tag.rsplit("}", 1)[-1] == "Pixels"]
-        if len(images) != 1 or len(pixels) != 1:
-            raise ValueError("single_series_required")
-        count = int(pixels[0].attrib["SizeC"])
-        if not 1 <= count <= 4:
-            raise ValueError("one_to_four_channels_required")
-        channels = [node for node in pixels[0] if node.tag.rsplit("}", 1)[-1] == "Channel"]
-        if len(channels) != count:
-            raise ValueError("ome_channel_count_mismatch")
-        names = [node.attrib.get("Name", "").strip() or None for node in channels]
-    # The existing decoder verifies Z/T, dimensions, datatype, external UUIDs,
-    # IFD coverage and byte ranges before allocating/decoding image planes.
-    stack = read_tiff(path, channel_indices=list(range(count)) if count > 1 else None, max_channels=4)
-    if count == 1:
+    # The existing decoder verifies the one image, Z/T, dimensions, datatype, external UUIDs, IFD coverage and byte
+    # ranges before allocating/decoding image planes.
+    stack = read_tiff(path, every_channel=True, max_channels=4)
+    if stack.ndim == 2:
         stack = stack[None, ...]
-    return stack, names
+    return stack, channel_names(images[0], pixels[0], len(stack))
 
 
 class CalibrationEntry(BaseModel):
@@ -69,8 +60,8 @@ def read_region_ome_channels(path):
     try:
         stack, names = read_region_ome(path)
         RegionFieldInput.model_validate({"version": "1.1.0", "channels": ome_channels(names)})
-    except Exception:
-        raise RegionReadError(GENERIC_OME_CODE) from None
+    except Exception as exc:
+        raise refusal(exc, GENERIC_OME_CODE) from None
     return stack, names
 
 
@@ -183,11 +174,14 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                     raise HTTPException(409, "workflow_kind_mismatch")
                 conn.execute(fields.insert().values(id=fid, workspace_id=wid, metadata=spec.metadata.model_dump(mode="json"),
                     image_info=info.model_dump(mode="json"), synthetic=False, client_upload_id=client_upload_id,
-                    upload_fingerprint=fingerprint, display_name=spec.display_name))
+                    upload_fingerprint=fingerprint, display_name=spec.display_name, position=next_position(conn, wid)))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=record["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             keep = True
             return result
+        except CommitUnanswered:
+            keep = True
+            raise
         except HTTPException:
             raise
         except RegionReadError as exc:

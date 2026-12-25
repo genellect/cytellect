@@ -52,6 +52,17 @@ def test_a_file_record_is_read_as_written_and_nothing_is_filled_in():
     assert empty == AcquisitionRecord(channels={"c1": {}})
 
 
+def test_settings_that_are_not_described_for_each_channel_are_nobodys():
+    """OME lets channels go undescribed: the one that is described need not be the first."""
+    text, lines = OME.format(exposure="1000", unit="ms", date="2021-12-01"), OME.split("\n")
+    first, second = lines[4].removeprefix('<Pixels SizeC="2">'), lines[5]
+    one = record_from_ome(ElementTree.fromstring(text.replace(first, "")), ["c1", "c2"])
+    more = record_from_ome(ElementTree.fromstring(text.replace(second, second * 2)), ["c1", "c2"])
+    for record in (one, more):
+        assert {name: (channel.binning, channel.detector) for name, channel in record.channels.items()} == {"c1": (None, None), "c2": (None, None)}
+        assert (record.channels["c1"].exposure_ms, record.channels["c2"].exposure_ms) == (1000, 5.007)  # Each names its channel.
+
+
 def infos(*exposures, date="2021-12-01"):
     return {f"f{index}": {"acquisition": None if value is None else read(value, date=date).model_dump(mode="json")}
             for index, value in enumerate(exposures)}

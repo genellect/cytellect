@@ -231,6 +231,7 @@ def test_saved_proposal_axes_cannot_change_region(additional):
         AnalysisSpecWrite.model_validate({"version": 1, "spec": body})
 
 
+@pytest.mark.sqlite_only
 def test_an_older_app_does_not_open_a_database_of_a_newer_schema(tmp_path):
     """#284 W2 adds migration 0013; a version that does not know a revision refuses to start and changes nothing."""
     import sqlite3
