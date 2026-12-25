@@ -56,6 +56,17 @@
    "licence": "CC BY 4.0",
    "citation": "Hyun-Sook Park; Eirini Papanastasi; Gabriela Blanchard et al. (2021). Dataset of \"ARP-T1 is a ciliogenesis protein associated with a novel ciliopathy in inherited basal cell cancer, Bazex-Dupré-Christol Syndrome\". Zenodo. https://doi.org/10.5281/zenodo.4633301",
    "shows": "Cells with septin 2, ARP-T1 and DAPI (Figure 3d)"
+  },
+  {
+   "file": "chchd10.czi",
+   "original_name": "IF_HAP1_CHCHD10_176 (2567-1-AP).czi",
+   "bytes": 631680,
+   "sha256": "6124cdbba6174dd878398587a035dadbf79a872c3cefe2f305ec0889bbcdf3fc",
+   "url": "https://zenodo.org/api/records/7779321/files/IF_HAP1_CHCHD10_176%20%282567-1-AP%29.czi/content",
+   "page": "https://zenodo.org/records/7779321",
+   "licence": "CC BY 4.0",
+   "citation": "Laflamme, Carl (2023). Dataset for the CHCHD10 antibody screening study. Zenodo. https://doi.org/10.5281/zenodo.7779321",
+   "shows": "HAP1 cells with an antibody against CHCHD10 (mitochondria) and DAPI"
   }
  ]
 }

@@ -1845,5 +1845,10 @@
     "sha256": "b0ae270e16610fe73f8bf7843004066d5a02f61cf95606bac6c854674b5f3577",
     "source": "https://zenodo.org/records/4633301",
     "license": "CC-BY-4.0"
+  },
+  "fixtures/public/formats/chchd10.czi": {
+    "sha256": "6124cdbba6174dd878398587a035dadbf79a872c3cefe2f305ec0889bbcdf3fc",
+    "source": "https://zenodo.org/records/7779321",
+    "license": "CC-BY-4.0"
   }
 }
