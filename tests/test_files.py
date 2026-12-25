@@ -240,7 +240,7 @@ def test_delete_workspace_can_be_repeated(store, monkeypatch):
 
     def in_use(path, **where):
         if os.path.basename(path) == "result.json":
-            raise PermissionError("in use")
+            raise PermissionError(errno.EACCES, "in use")
         remove(path, **where)
 
     with monkeypatch.context() as patch:
