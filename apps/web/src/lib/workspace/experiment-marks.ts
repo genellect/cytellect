@@ -32,7 +32,7 @@ const fold = (text: string) => text.normalize("NFKC").toLowerCase();
 
 /* Words that count something: Rep 1, mouse12, slide 3. */
 const RUN = /^(?:(?:bio(?:l|logical)?)?rep(?:s|eats?|licates?|lica|l)?|exp(?:t|eriments?)?|runs?|trials?|\u5b9f\u9a13|\u53cd\u5fa9)$/;
-/** A repeat of the measurement alone is no run. */
+/** A repeat of the measurement alone is no run (techrep2, technical replicate 2). */
 const TECHNICAL = /^tech(?:nical)?(?:rep(?:s|eats?|licates?|l)?)?$/;
 const ANIMAL = /^(?:mouse|mice|rats?|animals?|rabbits?|hamsters?|pigs?|dogs?|monkeys?|macaques?|sheep|fish(?:es)?|zebrafish|larva[e]?|embryos?|fl(?:y|ies)|worms?|pups?|donors?|patients?|subjects?|participants?|individuals?|cases?|persons?|\u30de\u30a6\u30b9|\u30e9\u30c3\u30c8|\u500b\u4f53|\u60a3\u8005|\u30c9\u30ca\u30fc|\u75c7\u4f8b|\u80da|\u52d5\u7269)$/;
 const IMAGE = /^(?:im|images?|img|pic(?:ture)?s?|photos?|snap(?:shot)?s?|capture|acquisition|series|scene|fo?vs?|fld|fields?|views?|pos(?:ition)?s?|sites?|spots?|rois?|regions?|areas?|sections?|slices?|slides?|coverslips?|cs|wells?|dish(?:es)?|chambers?|lanes?|tiles?|z?stacks?|z|t|tp|f|xy|frames?|cells?|nucle(?:us|i)|file|copy|part|\u8996\u91ce|\u753b\u50cf|\u5199\u771f|\u5207\u7247|\u7d30\u80de|\u30b9\u30e9\u30a4\u30c9|\u30a6\u30a7\u30eb)$/;
@@ -130,8 +130,8 @@ const LONG = ["control", "untreated", "vehicle"];
 /** A word as it is compared: a control that is misspelt is one all the same. */
 const spelt = (text: string) => {const word = fold(text).replace(/[\s_.-]+/g, "");return word.length > 5 ? LONG.find(own => nearly(word, own)) ?? word : word;};
 
-/** A label cut into words, so that a control is found in MYO10WT as well. */
-export const wordsOf = (label: string) => tokens(label.replace(/wild[ _-]?type/gi, "wildtype").replace(/(?<=\p{Ll})(?=\p{Lu})/gu, " ")).filter(({kind}) => kind !== "between").map(({text}) => text).join(" ");
+/** A label cut into words, so that a control is found in MYO10WT as well, and where it is misspelt. */
+export const wordsOf = (label: string) => tokens(label.replace(/wild[ _-]?type/gi, "wildtype").replace(/(?<=\p{Ll})(?=\p{Lu})/gu, " ")).filter(({kind}) => kind !== "between").map(({text}) => LONG.includes(spelt(text)) ? spelt(text) : text).join(" ");
 export const isControl = (text: string) => controlGroup([text]) !== null || controlGroup([wordsOf(text)]) !== null;
 
 const digits = (token: Token | undefined) => token?.kind === "number", wordy = (token: Token | undefined) => token?.kind === "word" || token?.kind === "known";
@@ -231,7 +231,7 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     if (letter && ANIMAL.test(fold(letter[1]))) {add("animal", start(index), end(index), {name: family(letter[1]), value: letter[2].charCodeAt(0) - 64, key: fold(letter[2])});return index + 1;}
     const at = next(index), space = gap(index, at), ending = onto(index + 1) || digits(cut[at]) ? ENDING.exec(whole) : null, split = start(index) + (ending ? ending[1].length : 0), own = ending ? ending[2] : whole;
     if (space === null || !/^[ _\-.#=:(]{0,2}$/.test(space) || named.has(fold(own))) return null;
-    const says = counts(own), before = ending ? ending[1] : index > 1 ? word(index - 2) : "", fish = /^fish$/i.test(own) && (own === "FISH" || HYBRIDISED.test(fold(before)));
+    const before = ending ? ending[1] : index > 1 ? word(index - 2) : "", says = TECHNICAL.test(fold(before)) && counts(own) === "run" ? "image" : counts(own), fish = /^fish$/i.test(own) && (own === "FISH" || HYBRIDISED.test(fold(before)));
     if (!says || fish || says === "animal" && (/^anti$/i.test(before) || digits(cut[at]) && DYES.has(number(at)))) return null;
     const unit = digits(cut[at]) && onto(at + 1) ? word(at + 1) : "";
     // The number of `mouse 12w` and `exp 200ms` belongs to its unit, and `T_1` is the first of the treated: a single letter

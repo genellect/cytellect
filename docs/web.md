@@ -196,6 +196,27 @@ way, and 「元に戻す」 beside the count takes back the last of these. Only 
 files of two cells are never joined. What was shown is kept for this tab beside the names and goes with the last file of
 the list. Registration receives the fields and channels as the list shows them; files added later never change them.
 
+The groups, the independent runs or animals and the control are read from the folders and names of the fields chosen
+together (`experiment-reading.ts`, called `readExperiment`; no screen and no saved design uses it yet). Every name is cut
+into what it says alone (`experiment-marks.ts`: a run, an animal, a date, a dose or a time, the count of an image, a
+word), and the names are laid over each other folder by folder (`experiment-columns.ts`). What can mean only one thing is
+used:
+
+- Words, doses and times that differ are groups, called as they are written, the control first and amounts by their size.
+  Those that vary beside the groups (cell lines, genotypes, days) are a further difference and are never put together
+  with the first.
+- A run is what the names call one (`Rep1`, `Exp3`, 「1 回目」), a day on which several groups were taken, or a numbered
+  folder that holds the same groups as the next. An animal is what the names call one (`mouse12`, `donor2`, 「3 匹目」); it
+  holds several groups only where they are written inside it, and the same number in two groups is two animals.
+- A number at the end of a name counts images. Right and left are two groups of one animal only where nothing else gives
+  groups.
+
+What can mean several things (`#1`, `P3`, `C1`, `n2`, four digits, a number between words) is not used. It is returned as
+unread, with what every field has there, and at most one reading of it is offered with what it would do. A field whose
+name has nothing in common with the others has no group and does not change how they are read; neither does the order of
+the files. The reading can be wrong (names of public studies that are misread stand in `experiment-reading.test.ts` as
+they are), so what a researcher sets by hand has to go before it.
+
 The field list is ordered by group (the control first), run and name, comparing the numbers in names as numbers;
 fields without a run and group follow by name ([#317](https://github.com/genellect/cytellect/issues/317) B10). The order
 in which files were chosen or registered does not decide it.

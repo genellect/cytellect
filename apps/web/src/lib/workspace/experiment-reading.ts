@@ -20,7 +20,7 @@ import {isControl, wordsOf, type Mark} from "./experiment-marks";
 export interface NamedField {id: string; key: string; paths: readonly string[]}
 /** Where something was read: the folder or the part of the name, as it is written. */
 export interface Source {place: "folder" | "name"; text: string}
-/** A run or an animal. Its id stays the same when images are added. */
+/** A run or an animal. Its id stays the same when images are added, as long as they do not change the name of its group. */
 export interface Unit {id: string; label: string; source: Source}
 export interface FieldReading {
   /** Places in `groups` and `second`; null where the names do not say it. */
