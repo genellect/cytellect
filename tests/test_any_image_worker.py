@@ -81,7 +81,7 @@ def test_a_float_image_of_many_colours_is_measured_as_it_is_and_detected_on_a_co
     assert first["missing_pixels"] == 1 and first["mean"] == pytest.approx(sum(inside) / 3, rel=1e-15)
     assert len(rows) == 18 and rows[19, "c1"]["mean"] == -3 and rows[19, "c8"]["integrated"] == 16
     methods = region_methods(config, report, provenance)
-    assert "8/16-bit integers and float32, int32" in methods and "1 pixels that hold no number" in methods
+    assert "every channel (float32, int32), summed" in methods and "1 pixels that hold no number" in methods
     assert "the detector saw channel dna (float32) as a 16-bit copy" in methods
     # Saved nuclei are bound to the plane itself, so that a later revision takes them as they are.
     repeated = execute(store, settings, {**config, "reuse_revision": "r1"}, "r2")

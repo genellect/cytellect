@@ -49,8 +49,8 @@ def _unload(memory: mmap.mmap) -> None:
         # Of pages that are not locked the call says so, and takes them out of the working set.
         pages = np.frombuffer(memory, np.uint8)
         ctypes.windll.kernel32.VirtualUnlock(ctypes.c_void_p(pages.ctypes.data), ctypes.c_size_t(pages.nbytes))
-    else:
-        memory.madvise(mmap.MADV_DONTNEED)
+    elif (advice := getattr(mmap, "MADV_DONTNEED", None)) is not None:  # not in the public demo's browser
+        memory.madvise(advice)
 
 
 def label_areas(labels: np.ndarray) -> dict[int, int]:
