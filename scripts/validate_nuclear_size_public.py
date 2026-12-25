@@ -119,7 +119,7 @@ def mosaics(data: Path, wanted, generator, opened=frozenset()) -> list[tuple[str
 
 
 def separate(drawn: np.ndarray) -> np.ndarray:
-    """Outlines whose numbers only tell neighbours apart, or say no more than "nucleus": one number for every piece."""
+    """Every piece as a nucleus of its own: in these studies a number mostly only tells neighbours apart."""
     from skimage.measure import label
 
     return label(drawn.astype(np.int64), connectivity=1)
@@ -201,16 +201,16 @@ class Remote(io.RawIOBase):
 
     def ask(self, start: int, stop: int) -> tuple[bytes, str]:
         request = urllib.request.Request(self.url, headers={"Range": f"bytes={start}-{stop - 1}"})
-        for attempt in range(8):
+        for attempt in range(20):
             try:
                 with urllib.request.urlopen(request, timeout=120) as answer:
                     data = answer.read()
                     if answer.status == 206 and len(data) == stop - start:
                         return data, answer.headers["Content-Range"]
             except (OSError, http.client.HTTPException):
-                if attempt == 7:
+                if attempt == 19:
                     raise
-            time.sleep(attempt + 1)
+            time.sleep(min(attempt + 1, 10))
         raise OSError(f"no part of {self.url}")
 
     def readable(self) -> bool:
