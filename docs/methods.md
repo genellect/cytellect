@@ -798,7 +798,8 @@ What a comparison 3.0.0 makes of it (`field_metadata`, `comparison_of`), the sam
   group (`All images`) in which the runs or animals are counted all the same.
 - **experimental unit** = the run or the animal. Animals that have the same name in different groups are different animals and
   carry the name of the group as well (the first of several, with the number of the others: `1 · WT +1`), and that of the level
-  where they are numbered anew in every level too (`1 · HeLa · Drug`).
+  where they are numbered anew in every level too (`1 · HeLa · Drug`). A name that would exceed 190 characters with its level
+  gets a number instead.
 - **pair**: a run always matches its groups. An animal does only when it holds several of them (two sides, before and after).
 - **contrasts**, unless the researcher chooses them: every group against the control; with a further difference, within each
   level. Two groups without a control are compared with each other in their order.

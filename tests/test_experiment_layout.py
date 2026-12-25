@@ -1,5 +1,8 @@
 """Experiment design 2.0.0: groups and experiments as they were read and corrected, and what the comparison makes of them."""
+import random
+
 import pytest
+from cytellect_analysis.common_statistics import analyze_region_comparison
 from cytellect_analysis.experiment_design import field_metadata, parse_design
 from cytellect_analysis.experiment_layout import ComparedGroup, ExperimentLayout, comparison_of
 from cytellect_analysis.experiment_layout import field_metadata as metadata_of
@@ -10,6 +13,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from test_api_worker import HEADERS, authenticated
 from test_live_comparison import images, layout, measure, same
+from test_region_comparison import comparison_fixture, comparison_request
 from test_region_comparison_api import reviewed_units
 
 
@@ -84,6 +88,27 @@ def test_animals_of_one_number_have_names_that_can_be_read():
     second = {"label": "Cells", "levels": named("HeLa", "A549")}
     anew = design([(0, 0, 0), (1, 1, 0), (0, 2, 1), (1, 3, 1), (1, 4, 1)], units=("1",) * 5, unit="animal", second=second)
     assert [own for _, own, _ in read(anew)] == ["1 · HeLa · DMSO", "1 · HeLa · Drug", "1 · A549 · DMSO", "1 · A549 · Drug", "1 · A549 · Drug (2)"]
+    # A run of one line that holds both groups, and lines alone.
+    both = design([(0, 0, 0), (1, 0, 0), (0, 1, 1), (1, 1, 1)], units=("Rep1", "Rep1"), second=second)
+    assert [own for _, own, _ in read(both)] == ["Rep1 · HeLa · DMSO +1"] * 2 + ["Rep1 · A549 · DMSO +1"] * 2
+    assert [own for _, own, _ in read(design([(None, 0, 0), (None, 1, 1)], units=("1", "1"), unit="animal", second=second))] == ["1 · HeLa", "1 · A549"]
+
+
+def test_every_design_that_can_be_saved_has_names_for_its_animals():
+    """However long the names are, and however often one is given: each animal has its own, which the records can hold."""
+    long = design([(0, 0, 0), (0, 1, 1)], groups=("G" * 80, "Drug"), units=("m" * 60, "m" * 60), unit="animal", second={"levels": named("L" * 80, "K" * 80)})
+    assert [own for _, own, _ in read(long)] == [f"{'m' * 60} · {'G' * 80}", f"{'m' * 60} · {'G' * 80} (2)"]
+    chance = random.Random(417)
+
+    def label():
+        return chance.choice("ab") * chance.choice((1, 40, 79, 80))
+
+    for _ in range(400):
+        groups, levels = ([f"{index}{label()}"[:80] for index in range(3)] for _ in range(2))
+        units = [chance.choice((label(), "1", "1 · 0a", "1 (2)")) for _ in range(8)]
+        fields = [(chance.randrange(3), chance.randrange(8), chance.randrange(3)) for _ in range(12)]
+        places = read(design(fields, groups=groups, units=units, unit="animal", second={"levels": named(*levels)}))
+        assert len({own for _, own, _ in places}) == len({unit for _, unit, _ in fields})
 
 
 def test_as_many_runs_of_one_name_as_a_design_holds():
@@ -119,6 +144,28 @@ def test_a_further_difference_is_never_averaged_over():
     # A level without the control group has nothing to be compared with, unless it holds just two groups.
     partly = design([(0, 0, 0), (1, 0, 0), (1, 0, 1), (2, 0, 1)], groups=("DMSO", "low", "high"), second=second, control_group_id="i0")
     assert comparison_of(partly)["contrasts"] == [["HeLa · low", "HeLa · DMSO"], ["A549 · high", "A549 · low"]]
+
+
+def test_a_second_cell_line_takes_nothing_from_the_comparison_of_the_first():
+    """Every line has runs of its own, numbered anew, which hold the control and the drug. The drug adds about 19 in each of them,
+    and they differ much more: each line is compared within its runs, whatever else the design holds."""
+    values = {(0, 0): (100, 160, 230), (1, 0): (118, 181, 247), (0, 1): (90, 150, 240), (1, 1): (110, 168, 262)}  # by group and line
+
+    def compared(lines):
+        places = [(group, 3 * line + run, line) for group, line in values if line in lines for run in range(3)]
+        saved = design(places, units=("Rep1", "Rep2", "Rep3") * 2, second={"label": "Cells", "levels": named("HeLa", "A549")}, control_group_id="i0")
+        report, config = comparison_fixture(tuple((f"f{index}", [values[group, line][unit % 3]]) for index, (group, unit, line) in enumerate(places)))
+        for fid, own in field_metadata(saved).items():
+            config["field_snapshot"][f"{fid}0"]["metadata"] = own.model_dump(mode="json")
+        selection = comparison_request().model_dump(mode="json")["selection"]
+        return analyze_region_comparison(report, config, {"mode": "region-experimental-unit", "version": "3.0.0", "selection": selection, **comparison_of(saved)})
+
+    both, alone = compared((0, 1)), compared((0,))
+    assert [row["test"] for row in both["comparisons"]] == ["block-anova-t"] * 2 and [row["test"] for row in alone["comparisons"]] == ["paired-t"]
+    assert both["comparisons"][0]["estimate"] == pytest.approx(alone["comparisons"][0]["estimate"])
+    assert max(row["p_holm"] for row in both["comparisons"]) < alone["comparisons"][0]["p_value"] < .05
+    # Nothing is missing: whether the four groups are all equal is no question of this design.
+    assert (both["omnibus"], both["notes"], both["p_value"]["shown"]) == (None, [], True)
 
 
 def test_the_figure_holds_the_groups_that_have_images_in_the_order_of_the_design():
