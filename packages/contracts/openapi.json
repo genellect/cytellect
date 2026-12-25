@@ -7656,7 +7656,7 @@
           "percent_change"
         ],
         "title": "ComparedChange",
-        "description": "What changes from group b to group a, whether or not it is tested: the means over their experiments or animals."
+        "description": "What changes from group b to group a, whether or not it is tested: the means that the figure shows."
       },
       "ComparedDesign": {
         "properties": {
@@ -7941,11 +7941,14 @@
               "units_not_compared",
               "units_without_value",
               "images_without_unit",
+              "storage_differs",
               "settings_differ",
               "settings_differ_in_units",
-              "storage_differs",
-              "days_differ",
+              "settings_differ_in_part",
               "pixel_sizes_differ",
+              "pixel_sizes_differ_in_part",
+              "days_differ",
+              "not_recorded",
               "without_pixel_size"
             ],
             "title": "Code"
@@ -7993,7 +7996,7 @@
           "code"
         ],
         "title": "ComparisonNote",
-        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``conditions`` of ``settings_differ`` and ``pixel_sizes_differ``: the groups that were mostly taken in another way than\nthe one they are compared with, and so have no test; none where only a part of the images differs."
+        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than\nthe control, or than most other groups, and no p value compares them with these. ``settings_differ_in_units`` (within the\n``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a part differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false)."
       },
       "CompartmentMissingConfirmation": {
         "properties": {

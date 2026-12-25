@@ -8,7 +8,14 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
-from .experiment_comparison_text import acquisition_sentences, headline, over_units, unit_value_words, words
+from .experiment_comparison_text import (
+    acquisition_sentences,
+    headline,
+    numbers,
+    over_units,
+    unit_value_words,
+    words,
+)
 from .experiment_comparison_text import left_out as cut_by_edge
 from .figure_annotations import _grouped
 from .publication_figure import axis_title
@@ -199,10 +206,10 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     spec = canonical["spec"]
     description = drawn.description
     title = _outcome_title(canonical)
-    counts = {row["condition"]: row for row in canonical.get("counts") or []}
+    pooled = over_units(canonical)
+    counts = {row["condition"]: row for row in (numbers(canonical) if pooled else canonical.get("counts") or [])}
     nouns = description.get("observations", "observations")
     paired = description.get("paired")
-    pooled = over_units(canonical)
     unit_word = words(canonical)[1] if pooled else "runs" if paired else "experimental units"
     lines = [_opening(title, str(canonical.get("metric", "")).endswith("_corrected"))]
     lines.extend(panels or [])
@@ -215,7 +222,8 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     parts.append(f"large symbols show the value of each {unit_word[:-1]} ({value})")
     if paired:
         parts.append(f"lines join the same {unit_word[:-1]}")
-    summarised = "run values" if description.get("run_level") else nouns
+    values = f"the values of the {unit_word}" if pooled else "run values"
+    summarised = values if description.get("run_level") else nouns
     shape = description.get("shape") or ("violin" if description.get("density") else None)
     if shape == "box":
         parts.append(f"boxes show the median and interquartile range of {summarised}, whiskers the most extreme values "
@@ -223,7 +231,7 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     elif shape == "violin":
         parts.append(f"grey outlines show the distribution of {summarised}")
     elif shape == "histogram":
-        parts.append("grey bars show a histogram of run values")
+        parts.append(f"grey bars show a histogram of {values}")
     if shape and not description.get("shape_in_every_group", True):
         # A box or an outline needs at least three values (an outline, values that differ); a histogram, a value.
         parts[-1] += " (where a group has enough values to summarise)"

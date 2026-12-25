@@ -170,6 +170,13 @@ def compare_settings(infos: Mapping[str, Mapping[str, Any]], channel_ids: Iterab
             "recorded_field_ids": sorted(complete) if channels else [], "differences": differences}
 
 
+def records_setting(info: Mapping[str, Any], channel_id: str) -> bool:
+    """Whether the file records any setting of the objective or of this channel."""
+    record = record_of(info)
+    channel = (record.get("channels") or {}).get(channel_id) or {}
+    return any(value is not None for value in [*(record.get(name) for name in FIELD_ITEMS), *(channel.get(name) for name in CHANNEL_ITEMS)])
+
+
 def pixel_sizes(infos: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     """``same``, ``different``, ``partial`` (some fields have none) or ``absent``, with the sizes in µm."""
     known = {fid: (value["pixel_size_x_um"], value["pixel_size_y_um"]) for fid, info in infos.items()

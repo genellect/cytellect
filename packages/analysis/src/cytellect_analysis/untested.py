@@ -15,7 +15,8 @@ EXPLORATORY = "channel_gate_exploratory_threshold_without_negative_control"
 RECORDS = {"acquisition_settings_differ": "the image files record different acquisition settings",
             "acquisition_dates_disjoint": "the compared groups were imaged on different days",
             "acquisition_pair_dates_differ": "the groups of a run were imaged on different days",
-            "acquisition_pixel_sizes_differ": "the pixel size differs between images"}
+            "acquisition_pixel_sizes_differ": "the pixel size differs between images",
+            "acquisition_storage_differs": "the images are stored with different numbers of bits"}
 
 
 def untested_table_reason(result: dict[str, Any]) -> str:

@@ -2744,7 +2744,7 @@ export interface components {
         };
         /**
          * ComparedChange
-         * @description What changes from group b to group a, whether or not it is tested: the means over their experiments or animals.
+         * @description What changes from group b to group a, whether or not it is tested: the means that the figure shows.
          */
         ComparedChange: {
             /** Group A */
@@ -2867,15 +2867,19 @@ export interface components {
          * ComparisonNote
          * @description One line beside the figure. The screen writes the words; the facts are here.
          *
-         *     ``conditions`` of ``settings_differ`` and ``pixel_sizes_differ``: the groups that were mostly taken in another way than
-         *     the one they are compared with, and so have no test; none where only a part of the images differs.
+         *     ``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than
+         *     the control, or than most other groups, and no p value compares them with these. ``settings_differ_in_units`` (within the
+         *     ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a part differs, and they are compared.
+         *     ``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.
+         *     ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
+         *     them (``compared`` of their unit is false).
          */
         ComparisonNote: {
             /**
              * Code
              * @enum {string}
              */
-            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "settings_differ" | "settings_differ_in_units" | "storage_differs" | "days_differ" | "pixel_sizes_differ" | "without_pixel_size";
+            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "storage_differs" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
             /** Conditions */
             conditions?: string[];
             /** Units */
