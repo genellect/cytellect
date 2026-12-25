@@ -61,7 +61,8 @@ every value. The region's row and the channel's provenance count such pixels (`m
 none); the area still counts them, and an integral is mean × the pixels with a number. A region without any number has no
 intensity, with the reason `no_pixel_with_a_number`. `storage_maximum` is the largest number of the type, and the
 acquisition limit may be any positive number. The automatic background (protocol 4.0.0) uses the values as they are; its
-floor of one storage unit is, for fractions, one step of the 16-bit copy described next, and is recorded (`value_step`).
+floor of one storage unit is, for fractions and for numbers beyond 16 bits, one step of the 16-bit copy described next, and is
+recorded (`value_step`).
 
 **What a detector sees.** StarDist, ImageJ, Cellpose and the nucleolar detectors take 8 or 16 bits. A plane of another type
 is copied for them, once per field and channel, on one straight line (`pixel_values.py`): whole numbers that fit into 16
@@ -71,7 +72,8 @@ is negative, to the largest one, in 65,535 steps. Where a few stray values would
 beyond it are cut to its ends. A pixel without a number is 0. The line, and how many pixels were cut or had no number, are in
 the provenance of the detection (`copies_seen_by_the_detector`) and in the exported Methods. A manual threshold is given in
 the values of the image and carried onto the line. The hash that binds saved outlines to their image is that of the plane
-itself. The measurement never uses the copy.
+itself. The measurement never uses the copy. Of a stack along Z an import measures the sum of the planes, and the detectors see
+their largest values ([design](drafts/open-any-image/plan.md)): copy, threshold and hash are then those of that plane.
 
 **Large fields.** Planes and outlines are read from their files in bands of rows and inside the bounding box of a region, so
 that memory follows the band and the region, not the field; the results are those of the field in one piece. Detection in
@@ -178,7 +180,7 @@ recalculates or alters the measured values.
 
 ## Generic display-RGB input transform 1.0.0
 
-Generic region inputs may explicitly select `input_mode=display-rgb`. Each uint8 RGB/RGBA TIFF becomes one measurement plane by `max(R,G,B)`; alpha is ignored. The original resolution and original files are retained. Unlike the historical NCL compatibility recipe, this input transform does not resize, clip corrected values, or apply a legacy epsilon. This is a display-code measurement, not recovery of acquired raw fluorescence: an acquisition LUT, gamma or clipping cannot be inverted. The input mode is retained in immutable field snapshots and replay, Methods records the transform, and measurement CSV identifies `intensity_source=display_code_max_rgb`. Native remains the default and continues to reject RGB. Measurement contracts accept any number of explicitly mapped planes, the upload endpoints up to four until the import replaces them; no plane or duplicate is silently discarded. The nuclear detector still requires an adopted or confirmed defining role, and does not infer stain identity from RGB colour.
+Generic region inputs may explicitly select `input_mode=display-rgb`. Each uint8 RGB/RGBA TIFF becomes one measurement plane by `max(R,G,B)`; alpha is ignored. The original resolution and original files are retained. Unlike the historical NCL compatibility recipe, this input transform does not resize, clip corrected values, or apply a legacy epsilon. This is a display-code measurement, not recovery of acquired raw fluorescence: an acquisition LUT, gamma or clipping cannot be inverted. The input mode is retained in immutable field snapshots and replay, Methods records the transform, and measurement CSV identifies `intensity_source=display_code_max_rgb`. Native remains the default and continues to reject RGB. Measurement contracts accept any number of explicitly mapped planes, the former upload routes up to four; no plane or duplicate is silently discarded. The nuclear detector still requires an adopted or confirmed defining role, and does not infer stain identity from RGB colour.
 
 Display-RGB input transform 1.0.0 and native acquired grayscale intensities are different measurement sources. Generic descriptive/comparison preparation rejects pooling these sources for intensity outcomes, even when channel labels and stains match. Area outcomes may combine them because canonical mask areas retain their pixel/calibration definitions. Statistical Methods explicitly identify display-RGB values as max(R,G,B) display codes; they are not acquired raw fluorescence. This admission guard does not change the underlying measured numbers.
 

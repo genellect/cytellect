@@ -257,11 +257,13 @@ def _copies_field(fid, copies):
 def _values_line(report):
     """What the measured values are; only for the 8 and 16 bits without a sign that were always taken as before."""
     records = [entry for table in report["field_tables"].values() for entry in table["channel_provenance"]]
-    types = sorted({entry["dtype"] for entry in records} - {"uint8", "uint16"})
+    kinds = {entry["dtype"] for entry in records}
+    types = sorted(kinds - {"uint8", "uint16"})
     missing = sum(entry.get("missing_pixels", 0) for entry in records)
     if not types:
         return "Measurement uses unchanged native 8/16-bit grayscale values. Display LUTs are not measurements."
-    return ("Measurement uses the unchanged native values of every channel (8/16-bit integers and " + ", ".join(types)
+    return ("Measurement uses the unchanged native values of every channel ("
+            + ", ".join([*(["8/16-bit integers"] if kinds - set(types) else []), *types])
             + "), summed in 64-bit floats. Display LUTs are not measurements."
             + (f" {missing} pixels that hold no number (NaN or infinite) were left out of every value and are counted per "
                "region (missing_pixels)." if missing else ""))
