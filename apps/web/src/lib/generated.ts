@@ -2193,6 +2193,13 @@ export interface components {
             /** Reason */
             reason: ("automatic_background_insufficient_tiles" | "automatic_background_insufficient_coverage") | null;
         };
+        /** AxisTick */
+        AxisTick: {
+            /** Value */
+            value: number;
+            /** At */
+            at: number;
+        };
         /** Background */
         Background: {
             /** Polygon */
@@ -2278,6 +2285,47 @@ export interface components {
             ch3?: string | null;
             /** Labels */
             labels?: string | null;
+        };
+        /**
+         * BrightnessAxis
+         * @description The common axis of the histograms: ``edges`` are the brightnesses at the ends of its bins, which are drawn equally wide.
+         */
+        BrightnessAxis: {
+            /** Edges */
+            edges: number[];
+            /** Ticks */
+            ticks: components["schemas"]["AxisTick"][];
+        };
+        /** BrightnessDecision */
+        BrightnessDecision: {
+            /**
+             * Version
+             * @default brightness/1.0.0
+             * @constant
+             */
+            version: "brightness/1.0.0";
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "above_background" | "as_recorded";
+            /** Without Background */
+            without_background: string[];
+            /** Exposures */
+            exposures: components["schemas"]["ExposureTaken"][];
+            /** Exposure Ms */
+            exposure_ms: number | null;
+            /** Exported */
+            exported: string[];
+            stacks: components["schemas"]["StacksTaken"] | null;
+            /** Images */
+            images: {
+                [key: string]: components["schemas"]["ImageBrightness"];
+            };
+            /** Settings Left */
+            settings_left: components["schemas"]["SettingLeft"][];
+            /** Comparable */
+            comparable: boolean;
         };
         /**
          * Calibration2D
@@ -3086,13 +3134,17 @@ export interface components {
          *     ``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.
          *     ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
          *     them (``compared`` of their unit is false).
+         *     ``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and
+         *     negative ones, and ``limit_from`` says where their limit is from. ``exported_pictures``: so many ``fields`` are pictures
+         *     made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
+         *     exposure than the others; what the brightness does about it is in ``BrightnessDecision``.
          */
         ComparisonNote: {
             /**
              * Code
              * @enum {string}
              */
-            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "storage_differs" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
+            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "one_population" | "storage_differs" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "exported_pictures" | "exposure_differs" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
             /** Conditions */
             conditions?: string[];
             /** Units */
@@ -3101,6 +3153,8 @@ export interface components {
             needed?: number | null;
             /** Fields */
             fields?: number | null;
+            /** Limit From */
+            limit_from?: ("other_units" | "control" | "negatives") | null;
         };
         /**
          * CompartmentMissingConfirmation
@@ -3758,8 +3812,11 @@ export interface components {
             estimates?: components["schemas"]["ComparisonEstimates"] | null;
             compartment_missing?: components["schemas"]["CompartmentMissingSummary"] | null;
             stratum?: components["schemas"]["StratumRecord"] | null;
+            brightness?: components["schemas"]["BrightnessDecision"] | null;
+            positive?: components["schemas"]["PositiveDecision"] | null;
             /** Changes */
             changes: components["schemas"]["ComparedChange"][];
+            without_other_settings?: components["schemas"]["WithoutOtherSettings"] | null;
             p_value: components["schemas"]["PValueState"];
             /** Notes */
             notes: components["schemas"]["ComparisonNote"][];
@@ -3918,6 +3975,13 @@ export interface components {
              */
             keep: "positive" | "negative";
         };
+        /** ExposureTaken */
+        ExposureTaken: {
+            /** Exposure Ms */
+            exposure_ms: number;
+            /** Field Ids */
+            field_ids: string[];
+        };
         /** FieldAssignment */
         FieldAssignment: {
             /** Group Id */
@@ -4041,7 +4105,8 @@ export interface components {
          *
          *     Positivity reuses the recorded nucleus gates (negative-control gfp-gate/2.0.0
          *     or exploratory gfp-gate/3.0.0) with keep="positive"; the gate channel is the
-         *     channel that is judged, whatever its stain.
+         *     channel that is judged, whatever its stain. In a comparison 3.0.0 the limits can
+         *     follow from the brightness of the compared nuclei (positive-nuclei/1.0.0).
          */
         FieldSummarySelection: {
             /**
@@ -4063,7 +4128,7 @@ export interface components {
              */
             metric: "nucleus_count" | "nucleus_density_per_mm2" | "positive_count" | "positive_fraction";
             /** Positivity */
-            positivity?: components["schemas"]["GfpGateFilter"] | components["schemas"]["ExploratoryGfpGateFilter"] | components["schemas"]["ChannelGateFilter"] | null;
+            positivity?: components["schemas"]["GfpGateFilter"] | components["schemas"]["ExploratoryGfpGateFilter"] | components["schemas"]["ChannelGateFilter"] | components["schemas"]["PositiveNucleiFilter"] | null;
         };
         /** FieldView */
         FieldView: {
@@ -4348,6 +4413,18 @@ export interface components {
             last: number;
             /** Step Um */
             step_um?: number | null;
+        };
+        /**
+         * ImageBrightness
+         * @description What becomes of the measured values of one image: (value - background) * factor.
+         */
+        ImageBrightness: {
+            /** Background */
+            background: number | null;
+            /** Background From */
+            background_from: ("image" | "unit") | null;
+            /** Factor */
+            factor: number;
         };
         /** ImageInfo */
         ImageInfo: {
@@ -4706,6 +4783,21 @@ export interface components {
             metric: "ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release";
         };
         /**
+         * LiveBrightness
+         * @description How the brightness was compared, in short; what is said beside the figure stands in ``notes``.
+         */
+        LiveBrightness: {
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "above_background" | "as_recorded";
+            /** Without Background */
+            without_background: string[];
+            /** Exposure Ms */
+            exposure_ms: number | null;
+        };
+        /**
          * LiveChange
          * @description What changes from b to a, whether or not it is tested.
          */
@@ -4749,6 +4841,9 @@ export interface components {
             p_value: components["schemas"]["PValueState"];
             /** Notes */
             notes: components["schemas"]["ComparisonNote"][];
+            brightness: components["schemas"]["LiveBrightness"] | null;
+            without_other_settings: components["schemas"]["WithoutOtherSettings"] | null;
+            positive: components["schemas"]["LivePositive"] | null;
         };
         /** LiveComparisonAnswer */
         LiveComparisonAnswer: {
@@ -4879,6 +4974,19 @@ export interface components {
              */
             p_from: 2 | 3;
         };
+        /**
+         * LiveNuclei
+         * @description Every nucleus that was judged, column by column: its image by its place in ``images``, its number there, and whether
+         *     it is positive. Only the last changes with the slider.
+         */
+        LiveNuclei: {
+            /** Image */
+            image: number[];
+            /** Region */
+            region: number[];
+            /** Positive */
+            positive: boolean[];
+        };
         /** LiveOmnibus */
         LiveOmnibus: {
             /** Method */
@@ -4900,6 +5008,40 @@ export interface components {
             /** Value */
             value: number[];
         };
+        /** LivePositive */
+        LivePositive: {
+            /** Shift */
+            shift: number;
+            axis: components["schemas"]["BrightnessAxis"];
+            /** Units */
+            units: components["schemas"]["LivePositiveUnit"][];
+            nuclei: components["schemas"]["LiveNuclei"];
+        };
+        /**
+         * LivePositiveUnit
+         * @description The limit of one experiment (or animal), and the histogram of all its nuclei on the common axis.
+         */
+        LivePositiveUnit: {
+            /** Unit */
+            unit: string;
+            /** Nuclei */
+            nuclei: number;
+            /** Positive */
+            positive: number;
+            /** Limit */
+            limit: number;
+            /** Limit At */
+            limit_at: number;
+            /** Counts */
+            counts: number[];
+            /** Divided */
+            divided: boolean;
+            /**
+             * Found From
+             * @enum {string}
+             */
+            found_from: "own" | "other_units" | "all_units" | "control" | "negatives";
+        };
         /** LiveUnit */
         LiveUnit: {
             /** Condition */
@@ -4916,6 +5058,8 @@ export interface components {
             images: number;
             /** Tested */
             tested: boolean;
+            /** Other Settings */
+            other_settings: boolean;
         };
         /** MaskEdit */
         MaskEdit: {
@@ -6240,6 +6384,70 @@ export interface components {
             y_tick_step?: number | null;
             /** Point Size */
             point_size?: number | null;
+        };
+        /** PositiveDecision */
+        PositiveDecision: {
+            /**
+             * Version
+             * @default positive-nuclei/1.0.0
+             * @constant
+             */
+            version: "positive-nuclei/1.0.0";
+            /** Shift */
+            shift: number;
+            /** One Limit */
+            one_limit: boolean;
+            /** Units */
+            units: components["schemas"]["PositiveUnit"][];
+            axis: components["schemas"]["BrightnessAxis"];
+        };
+        /**
+         * PositiveNucleiFilter
+         * @description The nuclei that are brighter in a colour than the limit of their experiment. The limits follow from all nuclei that are
+         *     compared, so only a comparison 3.0.0 can ask for them.
+         */
+        PositiveNucleiFilter: {
+            /**
+             * Gate Protocol
+             * @constant
+             */
+            gate_protocol: "positive-nuclei/1.0.0";
+            /** Channel Id */
+            channel_id: string;
+            /**
+             * Shift
+             * @default 0
+             */
+            shift: number;
+        };
+        /**
+         * PositiveUnit
+         * @description The limit of one experiment or animal, and its histogram on the axis that all of them share.
+         */
+        PositiveUnit: {
+            /** Unit */
+            unit: string;
+            /** Nuclei */
+            nuclei: number;
+            /** Positive */
+            positive: number;
+            /** Limit */
+            limit: number;
+            /** Found */
+            found: number;
+            /** Zero */
+            zero: number;
+            /**
+             * Found From
+             * @enum {string}
+             */
+            found_from: "own" | "other_units" | "all_units" | "control" | "negatives";
+            /** Divided */
+            divided: boolean;
+            /** Counts */
+            counts: number[];
+            /** Limit At */
+            limit_at: number;
         };
         /**
          * PrimaryOutcome
@@ -8257,6 +8465,26 @@ export interface components {
             used: boolean;
         };
         /**
+         * SettingLeft
+         * @description A recorded setting that differs between the images and that the brightness is not corrected for.
+         */
+        SettingLeft: {
+            /**
+             * Item
+             * @enum {string}
+             */
+            item: "exposure_ms" | "gain" | "binning" | "detector" | "light_power" | "pinhole_um" | "scanned" | "objective_na" | "objective_magnification" | "storage" | "exported" | "stack" | "planes" | "step_um" | "depth_um";
+            /** Values */
+            values: components["schemas"]["SettingValue"][];
+        };
+        /** SettingValue */
+        SettingValue: {
+            /** Value */
+            value: number | boolean | string;
+            /** Field Ids */
+            field_ids: string[];
+        };
+        /**
          * ShownSummary
          * @description The summary the workspace shows above this result (its heading and points, RS-02, RS-03).
          */
@@ -8347,6 +8575,18 @@ export interface components {
             /** Nucleus Diameter Px */
             nucleus_diameter_px?: number | null;
             detector?: components["schemas"]["NuclearDetectorSpec"];
+        };
+        /**
+         * StacksTaken
+         * @description The stacks among the images: the numbers of their planes and the distances of these, where they are known.
+         */
+        StacksTaken: {
+            /** Planes */
+            planes: number[];
+            /** Step Um */
+            step_um: number[];
+            /** Per Um */
+            per_um: boolean;
         };
         /** StatisticsDraft */
         StatisticsDraft: {
@@ -8672,6 +8912,18 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * WithoutOtherSettings
+         * @description What the wanted differences would be without the ``units`` whose groups were taken with other settings, or that were
+         *     themselves taken in another way than most (``other_settings`` of a unit: drawn hollow). A difference that they leave no
+         *     value for is absent.
+         */
+        WithoutOtherSettings: {
+            /** Units */
+            units: string[];
+            /** Changes */
+            changes: components["schemas"]["ComparedChange"][];
         };
         /**
          * WithoutPicture

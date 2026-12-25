@@ -16,8 +16,8 @@ moves the limits of all experiments together: it multiplies every limit, counted
 whatever the staining or the exposure of a day was, and any limit can be reached.
 
 Rule 3 takes the only population for the negative one. Where nearly every nucleus is positive in every experiment, that is
-wrong, and nothing in the values tells it: the result says that the nuclei do not divide (``one_population``), and a control
-without the first antibody, or the shift, sets it right.
+wrong, and nothing in the values tells it: the result says that the nuclei do not divide (``divided``), and a control without
+the first antibody, or the shift, sets it right.
 
 Values are those of the comparison (brightness.py). Every number that the screen draws and that a saved figure needs is in the
 result; ``is_positive`` classifies by the limits that are written there and calculates none. Definitions, and the images that
@@ -29,15 +29,12 @@ import math
 import statistics
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Literal
 
 import numpy as np
-from pydantic import Field, FiniteFloat
 from scipy import ndimage, stats
 
-from .regions import RegionModel
+from .positive_nuclei_contracts import AxisTick, BrightnessAxis, PositiveDecision, PositiveUnit, Source
 
-VERSION: Literal["positive-nuclei/1.0.0"] = "positive-nuclei/1.0.0"
 # Nuclei of one kind differ in brightness by about a half: the width, on the scale of the logarithm, that their distribution
 # is smoothed with (times 1.06 / n^(1/5), Scott's rule). The middle of one kind is looked for with twice that width: its top is
 # flat, and would else be found anywhere on it.
@@ -58,65 +55,6 @@ BINS = 60
 DIGITS = 4
 
 Values = np.ndarray
-Source = Literal["own", "other_units", "all_units", "control", "negatives"]
-
-
-class PositiveUnit(RegionModel):
-    """The limit of one experiment or animal, and its histogram on the axis that all of them share."""
-    unit: str
-    nuclei: int
-    positive: int
-    # A nucleus is positive when it is brighter than ``limit`` = zero + (found - zero) * 2^shift.
-    limit: FiniteFloat
-    found: FiniteFloat
-    zero: FiniteFloat
-    # "own": between its two populations. "other_units": that of the units that divide. "all_units": between the populations
-    # that the nuclei of all units make together. "control": the upper end of the control without the first antibody.
-    # "negatives": the upper end of the negative nuclei.
-    found_from: Source
-    # Whether its nuclei make two populations.
-    divided: bool
-    # How many nuclei lie in every bin of the axis, and where on it the limit stands, counted in bins from its left end. A
-    # limit that was moved beyond all nuclei stands at the end.
-    counts: list[int]
-    limit_at: FiniteFloat
-
-
-class AxisTick(RegionModel):
-    value: FiniteFloat
-    at: FiniteFloat
-
-
-class BrightnessAxis(RegionModel):
-    """The common axis of the histograms: ``edges`` are the brightnesses at the ends of its bins, which are drawn equally wide."""
-    edges: Annotated[list[FiniteFloat], Field(min_length=2)]
-    ticks: list[AxisTick]
-
-
-class PositiveNote(RegionModel):
-    """One thing to be said about the limits; the words are written where it is shown.
-
-    "one_population": the nuclei of ``units`` do not divide, and where their limit is from. "limit_found": how the limit of
-    ``units`` was found. "all_positive": all nuclei of ``units`` lie together above the limit. "one_limit_for_all": the groups
-    never share an experiment, so all of them have one limit. "limit_moved": by how much, ``times``."""
-    code: Literal["one_population", "all_positive", "limit_found", "one_limit_for_all", "limit_moved"]
-    units: list[str] = Field(default_factory=list)
-    # Whether this is so in every experiment.
-    every: bool = False
-    found_from: Source | None = None
-    times: FiniteFloat | None = None
-
-
-# The codes that may stand beside the figure. The legend and the Methods say all of them.
-BESIDE = ("one_population",)
-
-
-class PositiveDecision(RegionModel):
-    version: Literal["positive-nuclei/1.0.0"] = VERSION
-    shift: FiniteFloat
-    units: Annotated[list[PositiveUnit], Field(min_length=1)]
-    axis: BrightnessAxis
-    notes: list[PositiveNote]
 
 
 @dataclass(frozen=True)
@@ -272,7 +210,7 @@ def decide_positive(values: Mapping[str, Mapping[str, Sequence[float] | Values]]
     units = [PositiveUnit(unit=unit, nuclei=own.size, positive=int((own > limits[unit]).sum()), limit=limits[unit], found=found[unit][0], zero=zeros[unit],
                           found_from=found[unit][1], divided=seen[unit].limit is not None, counts=np.histogram(own, axis.edges)[0].tolist(),
                           limit_at=place(limits[unit])) for unit, own in nuclei.items()]
-    return PositiveDecision(shift=shift, units=units, axis=axis, notes=_notes(units, {unit: own.middle for unit, own in seen.items()}, together, shift))
+    return PositiveDecision(shift=shift, one_limit=together, units=units, axis=axis)
 
 
 def _written(value: float, zero: float) -> float:
@@ -298,25 +236,6 @@ def _axis(nuclei: Mapping[str, Values], limits: Sequence[float]) -> tuple[Bright
     powers = [sign * 10.0 ** power for sign in (-1, 1) for power in range(-6, 13)]
     shown = sorted(value for value in (0.0, *powers) if edges[0] <= value <= edges[-1] and (value == 0 or abs(value) >= scale / 3))
     return BrightnessAxis(edges=edges, ticks=[AxisTick(value=value, at=place(value)) for value in shown]), place
-
-
-def _notes(units: Sequence[PositiveUnit], middles: Mapping[str, float], together: bool, shift: float) -> list[PositiveNote]:
-    notes: list[PositiveNote] = []
-
-    def note(code: Literal["one_population", "all_positive", "limit_found", "one_limit_for_all"], those: list[str], source: Source | None = None) -> None:
-        if those:
-            notes.append(PositiveNote(code=code, units=those, every=len(those) == len(units), found_from=source))
-
-    sources = list(dict.fromkeys(own.found_from for own in units))
-    for source in sources:
-        note("one_population", [own.unit for own in units if not own.divided and own.found_from == source != "all_units"], source)
-    note("all_positive", [own.unit for own in units if not own.divided and middles[own.unit] > own.found])
-    for source in sources:
-        note("limit_found", [own.unit for own in units if own.found_from == source], source)
-    note("one_limit_for_all", [own.unit for own in units] if together else [])
-    if shift:
-        notes.append(PositiveNote(code="limit_moved", every=True, times=2 ** shift))
-    return notes
 
 
 def is_positive(brightness: float, unit: str, decision: PositiveDecision) -> bool:

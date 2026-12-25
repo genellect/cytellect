@@ -792,7 +792,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
 | [Background level](#background-level-200-2026-12-25-no-measurement-uses-it-yet) | `cytellect-background-level` 2.0.0 | Calculated by `background_level.py`; no measurement uses it yet | Measurement protocol 4.0.0 and its background 1.0.0 unchanged |
 | [How brightness is decided](#how-brightness-is-decided-100-2026-12-25-no-comparison-uses-it-yet) | `brightness/1.0.0` | Decided by `brightness.py`; no comparison uses it yet | Comparison 3.0.0 unchanged |
-| [Positive nuclei](#positive-nuclei-100-2026-12-25-no-analysis-uses-it-yet) | `positive-nuclei/1.0.0` | Decided by `positive_nuclei.py`; no analysis uses it yet | GFP and channel gates unchanged |
+| [Positive nuclei](#positive-nuclei-100-2026-12-25-no-analysis-uses-it-yet) | `positive-nuclei/1.0.0` | Decided by `positive_nuclei.py`; a comparison 3.0.0 accepts it as a `positivity` (`gate_protocol`, `channel_id`, `shift`) and does not calculate it yet | GFP and channel gates unchanged; other requests refuse it (`positive_nuclei_comparison_3_required`) |
 | Region comparison 1.0.0, common statistics 2.0.0, statistics 1.2.3, figure policies | unchanged | Implemented | Replayed with their original definitions |
 
 ### Descriptive observation-source extension
@@ -1455,14 +1455,8 @@ reads no pixel. The compared brightness of a region is `(measured − background
   a stack beside a single plane, count as taken in another way.
 - **Settings that nothing makes up for** (gain, binning, detector, light power, pinhole, objective, scanned or not, number
   format, exported or not) are listed (`settings_left`); `comparable` says that there are none. Numbers within 1% are the
-  same setting, and what a file does not record is not known to differ.
-- **Groups taken with other settings.** An experiment in which two compared groups were not taken wholly alike is named
-  (`units`: drawn hollow, offered to be left out, never left out by itself). When less than half of two groups was taken
-  alike in every experiment that holds both, or over all animals that hold one group each, their difference has no P value
-  (`withheld`), as in [group comparison 3.0.0](#group-comparison-300-2026-12-25).
-
-The answer holds codes with numbers and no sentences. `BESIDE` names those that stand beside the figure, in their order:
-`settings_differ`, `settings_differ_in_units`, `exported_pictures`, `exposure_differs`. The legend and the Methods say all.
+  same setting, and what a file does not record is not known to differ. What they mean for two groups is decided in
+  [group comparison 3.0.0](#group-comparison-300-2026-12-25).
 
 A background taken from the other images of the experiment was tried by leaving out each image in turn: nine of ten lie
 within about 4% of the brightest nuclei of their own level in S-BIAD1013 (three colours), S-BIAD1493 and Zenodo 14228726. In
@@ -1509,7 +1503,6 @@ limit from all nuclei together when a brightness means the same in all.
 the darkest hundredth of the nuclei when there is none. The same number means the same whatever the staining or the exposure of
 a day was, and every limit can be reached. The result holds the version, the shift, the limit before and after it with where it
 is from, and for every experiment a histogram on one common axis; saved limits classify again without any calculation.
-`one_population` stands beside the figure; the legend and the Methods say all codes.
 
 **How it was chosen.** On EdU, pRb and p21 of S-BIAD1013 (37 wells drawn at random, five plates, 22,851 nuclei) and c-Fos of
 Zenodo 14228726 (three experiments, 3,942 nuclei). How populations are found was fixed before the other studies were opened and

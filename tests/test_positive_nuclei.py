@@ -6,13 +6,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from cytellect_analysis.positive_nuclei import (
-    BINS,
-    PositiveDecision,
-    decide_positive,
-    is_positive,
-    populations,
-)
+from cytellect_analysis.positive_nuclei import BINS, decide_positive, is_positive, populations
+from cytellect_analysis.positive_nuclei_contracts import PositiveDecision
 from skimage.filters import threshold_otsu
 
 PUBLIC = json.loads((Path(__file__).resolve().parents[1] / "fixtures/public/positive-nuclei/nuclei.json").read_text(encoding="utf-8"))["markers"]
@@ -40,8 +35,9 @@ def shares(found):
     return {own.unit: own.positive / own.nuclei for own in found.units}
 
 
-def said(found):
-    return [(note.code, note.found_from, note.units) for note in found.notes]
+def sources(found):
+    """Where the limit of every experiment is from, and whether its nuclei divide."""
+    return {own.unit: (own.found_from, own.divided) for own in found.units}
 
 
 def only(marker, positive):
@@ -76,7 +72,7 @@ def test_what_it_does_not_reach_stays_known():
     assert .2 < np.mean([not positive for positive, kind in seen if kind == "P"]) < .5 and not any(positive for positive, kind in seen if kind == "N")
     for marker in ("c-Fos", "Pax6"):
         found = decided(runs(marker))
-        assert found.notes[0].code == "one_population" and found.notes[0].every and {own.found_from for own in found.units} == {"negatives"}
+        assert set(sources(found).values()) == {("negatives", False)}
     assert max(shares(found).values()) == 0
     # The one number reaches every limit: here three quarters of the nuclei and more, as they were seen.
     assert min(shares(decided(runs("Pax6"), shift=-2.5)).values()) > .75
@@ -134,7 +130,7 @@ def test_the_place_between_two_populations_calculated_again():
 
 def test_every_run_has_the_same_limit_for_all_of_its_groups_and_its_own():
     found = decided(runs("EdU", *PLATES))
-    assert said(found) == [("limit_found", "own", list(PLATES))] and found.notes[0].every
+    assert sources(found) == dict.fromkeys(PLATES, ("own", True)) and not found.one_limit
     for name, own in runs("EdU", *PLATES).items():
         alone = populations(np.concatenate(list(own.values())))
         assert limits(found)[name] == pytest.approx(alone.limit, rel=1e-3)
@@ -157,8 +153,7 @@ def test_a_run_that_does_not_divide_takes_the_limit_of_the_others():
     for own, share in ((all_positive, 1), (all_negative, 0)):
         found = decided(own)
         assert limits(found)["plate 887"] == pytest.approx(between, rel=1e-3) and shares(found)["plate 887"] == share
-        assert ("one_population", "other_units", ["plate 887"]) in said(found)
-        assert (("all_positive", None, ["plate 887"]) in said(found)) == bool(share)
+        assert sources(found)["plate 887"] == ("other_units", False)
     # Where a brightness means another thing in every run, the limit lies as far above the negative nuclei as in the others.
     brighter = {**values, "plate 887": {"CDK4/6 Inhibitor Control": only("EdU", False)[:60] * 300}}
     assert shares(decided(brighter, comparable=False))["plate 887"] < .05 and shares(decided(brighter))["plate 887"] == 1
@@ -169,8 +164,7 @@ def test_thirty_nuclei_a_run_show_two_populations_together():
     few = {name: {"a": rng.choice(only("EdU", True), 28), "b": rng.choice(only("EdU", False), 2)} for name in PLATES}
     assert all(populations(np.concatenate(list(own.values()))).limit is None for own in few.values())
     found = decided(few)
-    assert set(shares(found).values()) == {28 / 30} and ("limit_found", "all_units", list(PLATES)) in said(found)
-    assert not any(note.code == "one_population" for note in found.notes)
+    assert set(shares(found).values()) == {28 / 30} and set(sources(found).values()) == {("all_units", False)}
     # Two days that differ tenfold are no two populations: each keeps the end of its own negative nuclei.
     days = {"1": {"a": nuclei("c-Fos", "run 1")}, "2": {"a": nuclei("c-Fos", "run 2") * 10}}
     assert populations(np.concatenate([own["a"] for own in days.values()])).limit is not None
@@ -179,14 +173,14 @@ def test_thirty_nuclei_a_run_show_two_populations_together():
 
 def test_animals_of_one_group_each_have_one_limit():
     found = decided(runs("EBOV NP"))
-    assert len(set(limits(found).values())) == 1 and ("one_limit_for_all", None, [own.unit for own in found.units]) in said(found)
+    assert len(set(limits(found).values())) == 1 and found.one_limit
     assert len(set(limits(decided(runs("EBOV NP"), above_background=False, shift=-1.0)).values())) == 1
     assert shares(found)["Mock Day1 Rep1"] < .06 and shares(found)["Infected Day1 Rep3"] > .25
     apart = {f"{name} {group}": {group: own} for name in PLATES for group, own in runs("EdU", name)[name].items() if group in ("Blank Control", "CDK4/6 Inhibitor Control")}
     found = decided(apart)
-    assert {(own.found_from, own.divided) for own in found.units} == {("all_units", True)} and len(set(limits(found).values())) == 1
+    assert set(sources(found).values()) == {("all_units", True)} and len(set(limits(found).values())) == 1
     # Taken with other settings, one limit for all would compare the settings.
-    assert len(set(limits(decided(apart, comparable=False)).values())) > 1
+    assert not decided(apart, comparable=False).one_limit and len(set(limits(decided(apart, comparable=False)).values())) > 1
 
 
 def test_a_control_without_the_first_antibody_is_the_least_limit_and_is_not_counted():
@@ -211,7 +205,6 @@ def test_one_number_moves_every_limit_by_the_same_factor():
         for one, other in zip(still.units, moved.units, strict=True):
             assert other.limit == pytest.approx(one.zero + (one.found - one.zero) * 2 ** shift, rel=1e-3)
             assert other.limit / one.limit == pytest.approx(2 ** shift, rel=.02) and other.found == one.found
-        assert moved.notes[-1].model_dump(exclude_defaults=True) == {"code": "limit_moved", "every": True, "times": 2 ** shift}
         assert moved.axis == still.axis and [own.counts for own in moved.units] == [own.counts for own in still.units]
     far = decided(values, comparable=False, shift=30.0)
     assert {own.limit_at for own in far.units} == {BINS} and {own.positive for own in far.units} == {0}

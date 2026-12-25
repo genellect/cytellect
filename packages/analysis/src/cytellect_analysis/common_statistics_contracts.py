@@ -13,10 +13,17 @@ from pydantic import (
     model_validator,
 )
 
+from .brightness import BrightnessDecision
 from .contracts import PlotSpec
-from .descriptive_contracts import CompartmentMissingSummary, RegionSelection, _omit_default
+from .descriptive_contracts import (
+    CompartmentMissingSummary,
+    RegionSelection,
+    _omit_default,
+    positive_nuclei_of,
+)
 from .experiment_strata import StratumRecord
 from .group_comparison_contracts import ComparisonEstimates, ComparisonSelection
+from .positive_nuclei_contracts import PositiveDecision
 from .region_comparison_contracts import (
     AcquisitionRecords,
     AcquisitionReview,
@@ -98,6 +105,8 @@ class RegionComparisonRequestV2(RegionComparisonRequest):
         if (self.version == "2.1.0") != (self.acquisition_review.basis == "file-records"):
             raise ValueError("explicit_confirmation_required")
         recorded_request(self, self.test != "none")
+        if positive_nuclei_of(self.selection) is not None:
+            raise ValueError("positive_nuclei_comparison_3_required")
         if self.estimates is not None and (len(self.conditions) != 2 or len(self.comparison_family.contrasts) != 1):
             raise ValueError("comparison_estimates_single_contrast_required")
         if self.test == "none":
@@ -214,14 +223,19 @@ class ComparisonNote(RegionModel):
     ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a part differs, and they are compared.
     ``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.
     ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
-    them (``compared`` of their unit is false)."""
+    them (``compared`` of their unit is false).
+    ``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and
+    negative ones, and ``limit_from`` says where their limit is from. ``exported_pictures``: so many ``fields`` are pictures
+    made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
+    exposure than the others; what the brightness does about it is in ``BrightnessDecision``."""
     code: Literal["one_unit", "units_needed", "groups_not_tested", "no_variation", "units_not_compared", "units_without_value", "images_without_unit",
-                  "storage_differs", "settings_differ", "settings_differ_in_units", "settings_differ_in_part", "pixel_sizes_differ", "pixel_sizes_differ_in_part",
-                  "days_differ", "not_recorded", "without_pixel_size"]
+                  "one_population", "storage_differs", "settings_differ", "settings_differ_in_units", "settings_differ_in_part", "exported_pictures",
+                  "exposure_differs", "pixel_sizes_differ", "pixel_sizes_differ_in_part", "days_differ", "not_recorded", "without_pixel_size"]
     conditions: list[str] = Field(default_factory=list)
     units: list[str] = Field(default_factory=list)
     needed: int | None = None
     fields: int | None = None
+    limit_from: Literal["other_units", "control", "negatives"] | None = None
 
 
 class ComparedChange(RegionModel):
@@ -234,10 +248,24 @@ class ComparedChange(RegionModel):
     percent_change: FiniteFloat | None
 
 
+class WithoutOtherSettings(RegionModel):
+    """What the wanted differences would be without the ``units`` whose groups were taken with other settings, or that were
+    themselves taken in another way than most (``other_settings`` of a unit: drawn hollow). A difference that they leave no
+    value for is absent."""
+    units: list[str]
+    changes: list[ComparedChange]
+
+
 class RegionComparisonResultV3(RegionComparisonResultV2):
     region_comparison_version: Literal["3.0.0"] = "3.0.0"  # type: ignore[assignment]
     spec: RegionComparisonRequestV3  # type: ignore[assignment]
+    # How the brightness was compared; None for a measure that reads no stain. The ledger of the observations keeps the
+    # measured value (``measured``) beside the compared one (``value``).
+    brightness: BrightnessDecision | None = None
+    # The limits of the positive nuclei, when these follow from the brightness of all nuclei (positive-nuclei/1.0.0).
+    positive: PositiveDecision | None = None
     changes: list[ComparedChange]
+    without_other_settings: WithoutOtherSettings | None = None
     p_value: PValueState
     # In the order in which they matter; the screen shows the first two.
     notes: list[ComparisonNote]

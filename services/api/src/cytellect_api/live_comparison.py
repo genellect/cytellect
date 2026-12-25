@@ -13,6 +13,7 @@ from cytellect_analysis.common_statistics_contracts import (
     ComparisonSelection,
     PValueState,
     RegionComparisonRequestV3,
+    WithoutOtherSettings,
 )
 from cytellect_analysis.experiment_layout import (
     ComparedGroup,
@@ -22,6 +23,7 @@ from cytellect_analysis.experiment_layout import (
 )
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_analysis.nuclear_features import is_feature
+from cytellect_analysis.positive_nuclei_contracts import BrightnessAxis, Source
 from cytellect_analysis.recalibration import recalibrated_report
 from cytellect_analysis.region_metadata import current_annotations
 from cytellect_analysis.regions import Id, RegionModel
@@ -89,6 +91,9 @@ class LiveUnit(RegionModel):
     images: int
     # Whether the test compares this value; without a test all are alike.
     tested: bool
+    # Its experiment holds groups that were taken with other settings, or the animal was taken in another way than most:
+    # drawn hollow, and offered to be left out (``without_other_settings``).
+    other_settings: bool
 
 
 class LiveCount(RegionModel):
@@ -140,6 +145,46 @@ class LiveLeftOut(RegionModel):
     needed: int
 
 
+class LiveBrightness(RegionModel):
+    """How the brightness was compared, in short; what is said beside the figure stands in ``notes``."""
+    # Of all images alike: a background that is missing in one of them (``without_background``) is subtracted from none.
+    basis: Literal["above_background", "as_recorded"]
+    without_background: list[str]
+    # The exposure that the values were brought to; None when it is the same in all images, or could not be made up for.
+    exposure_ms: float | None
+
+
+class LivePositiveUnit(RegionModel):
+    """The limit of one experiment (or animal), and the histogram of all its nuclei on the common axis."""
+    # As in ``LiveUnit.unit``.
+    unit: str
+    nuclei: int
+    positive: int
+    limit: float
+    # Where the limit stands on the axis, in bins from its left end.
+    limit_at: float
+    # How many nuclei lie in every bin of the axis.
+    counts: list[int]
+    # Whether its nuclei make two populations, and where the limit is from.
+    divided: bool
+    found_from: Source
+
+
+class LiveNuclei(RegionModel):
+    """Every nucleus that was judged, column by column: its image by its place in ``images``, its number there, and whether
+    it is positive. Only the last changes with the slider."""
+    image: list[int]
+    region: list[int]
+    positive: list[bool]
+
+
+class LivePositive(RegionModel):
+    shift: float
+    axis: BrightnessAxis
+    units: list[LivePositiveUnit]
+    nuclei: LiveNuclei
+
+
 class LiveComparison(RegionModel):
     # As the calculation filled it in: the design it found and the test it used. Sent to the statistics job, it keeps this figure.
     spec: RegionComparisonRequestV3
@@ -158,6 +203,12 @@ class LiveComparison(RegionModel):
     saturated_fields: int
     p_value: PValueState
     notes: list[ComparisonNote]
+    # None for a measure that reads no stain.
+    brightness: LiveBrightness | None
+    # What the differences would be without the experiments that are drawn hollow; None when there are none.
+    without_other_settings: WithoutOtherSettings | None
+    # The positive nuclei with their limits (positive-nuclei/1.0.0); None for another measure.
+    positive: LivePositive | None
 
 
 class LiveComparisonAnswer(RegionModel):
@@ -181,7 +232,7 @@ def _answer(value: dict[str, Any]) -> LiveComparison:
     rows = [row for row in value["plot_data"] if (row["condition"], row["experimental_unit"]) in unit]
     return LiveComparison.model_validate({
         "spec": value["spec"], "measured_in": value["unit"], "images": images,
-        "units": [{**_part(LiveUnit, row), "unit": row["experimental_unit"]} for row in value["unit_summary"]],
+        "units": [{**_part(LiveUnit, row), "unit": row["experimental_unit"], "other_settings": row.get("other_settings", False)} for row in value["unit_summary"]],
         "points": {"unit": [unit[row["condition"], row["experimental_unit"]] for row in rows], "image": [place[row["field_id"]] for row in rows],
                    "region": [row["region_id"] for row in rows], "value": [row["value"] for row in rows]},
         "means": [_part(LiveMean, row) for row in value["means"]], "counts": [_part(LiveCount, row) for row in value["counts"]],
@@ -190,7 +241,7 @@ def _answer(value: dict[str, Any]) -> LiveComparison:
         "omnibus": _part(LiveOmnibus, value["omnibus"]) if value["omnibus"] else None,
         "left_out": [_part(LiveLeftOut, row) for row in value["method_settings"]["left_out"]],
         **{name: value["selection"].get(name, 0) for name in ("saturated_observations", "saturated_fields")},
-        "p_value": value["p_value"], "notes": value["notes"]})
+        "p_value": value["p_value"], "notes": value["notes"], "brightness": None, "without_other_settings": value["without_other_settings"], "positive": None})
 
 
 def supported(selection) -> bool:

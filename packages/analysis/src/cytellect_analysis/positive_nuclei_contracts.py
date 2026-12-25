@@ -1,0 +1,68 @@
+"""Positive nuclei by the brightness inside the nucleus (positive-nuclei/1.0.0): what is asked for, and what was decided.
+
+The rule is in positive_nuclei.py; definitions: docs/methods.md, "Positive nuclei 1.0.0".
+"""
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import Field, FiniteFloat
+
+from .contracts import StrictModel
+from .regions import Id, RegionModel
+
+VERSION: Literal["positive-nuclei/1.0.0"] = "positive-nuclei/1.0.0"
+Source = Literal["own", "other_units", "all_units", "control", "negatives"]
+# How far the slider goes: a limit 1,000 times lower or higher than the one that was found.
+Shift = Annotated[FiniteFloat, Field(ge=-10, le=10)]
+
+
+class PositiveNucleiFilter(StrictModel):
+    """The nuclei that are brighter in a colour than the limit of their experiment. The limits follow from all nuclei that are
+    compared, so only a comparison 3.0.0 can ask for them."""
+    gate_protocol: Literal["positive-nuclei/1.0.0"]
+    channel_id: Id
+    # What the slider says: every limit is multiplied by 2 to the power of this, counted from the background. 0 is where the
+    # rule puts the limits.
+    shift: Shift = 0.0
+
+
+class PositiveUnit(RegionModel):
+    """The limit of one experiment or animal, and its histogram on the axis that all of them share."""
+    unit: str
+    nuclei: int
+    positive: int
+    # A nucleus is positive when it is brighter than ``limit`` = zero + (found - zero) * 2^shift.
+    limit: FiniteFloat
+    found: FiniteFloat
+    zero: FiniteFloat
+    # "own": between its two populations. "other_units": that of the units that divide. "all_units": between the populations
+    # that the nuclei of all units make together. "control": the upper end of the control without the first antibody.
+    # "negatives": the upper end of the negative nuclei.
+    found_from: Source
+    # Whether its nuclei make two populations.
+    divided: bool
+    # How many nuclei lie in every bin of the axis, and where on it the limit stands, counted in bins from its left end. A
+    # limit that was moved beyond all nuclei stands at the end.
+    counts: list[int]
+    limit_at: FiniteFloat
+
+
+class AxisTick(RegionModel):
+    value: FiniteFloat
+    at: FiniteFloat
+
+
+class BrightnessAxis(RegionModel):
+    """The common axis of the histograms: ``edges`` are the brightnesses at the ends of its bins, which are drawn equally wide."""
+    edges: Annotated[list[FiniteFloat], Field(min_length=2)]
+    ticks: list[AxisTick]
+
+
+class PositiveDecision(RegionModel):
+    version: Literal["positive-nuclei/1.0.0"] = VERSION
+    shift: FiniteFloat
+    # One limit for all: no experiment or animal holds several of the groups, so only one limit compares them.
+    one_limit: bool
+    units: Annotated[list[PositiveUnit], Field(min_length=1)]
+    axis: BrightnessAxis
