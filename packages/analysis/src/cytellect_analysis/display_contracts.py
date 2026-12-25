@@ -83,7 +83,8 @@ REGION_PREVIEW_PNG_RESPONSE: dict[int | str, dict[str, Any]] = {
         "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}},
         "headers": {
             PREVIEW_DISPLAY_HEADER: {
-                "description": "Exact PNG display transform, including unscaled original RGB display codes.",
+                "description": "Exact PNG display transform, including unscaled original RGB display codes. "
+                               "The pixels of a smaller picture are means of the pixels that it gives (docs/display.md).",
                 "content": {"application/json": {"schema": {
                     "$ref": "#/components/schemas/RegionPreviewDisplayMetadata",
                 }}},

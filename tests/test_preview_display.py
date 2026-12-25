@@ -1,6 +1,7 @@
 """Display receipts correspond to exact pixels, never authoritative measurements."""
 import io
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -14,6 +15,8 @@ from PIL import Image
 from test_api_optional_channels import metadata
 from test_api_worker import HEADERS, authenticated
 from test_region_api import tiff_bytes
+
+PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public/bbbc013"
 
 
 def pixels(png):
@@ -47,6 +50,16 @@ def test_the_table_draws_the_picture_of_calculating_every_pixel(dtype, low, high
     assert (display.planes[0].percentile_low_value, display.planes[0].percentile_high_value) == (black, white)
     expected = (np.clip((values.astype(float) - black) / max(white - black, 1) * gain, 0, 1) * 255).astype(np.uint8)
     np.testing.assert_array_equal(np.asarray(Image.open(io.BytesIO(png))), expected)
+
+
+@pytest.mark.parametrize("name", ["A01-dapi", "A01-gfp", "A06-dapi", "A06-gfp", "A12-dapi", "A12-gfp"])
+def test_the_table_draws_the_same_picture_of_real_images(name):
+    values = tifffile.imread(PUBLIC / f"{name}.tif")
+    for percents, gain in (((0, 100), 1), ((.1, 99.9), 2)):
+        black, white = np.percentile(values, percents)
+        shown = (np.clip((values.astype(float) - black) / max(white - black, 1) * gain, 0, 1) * 255).astype(np.uint8)
+        png, _ = render_preview_with_display({"x": values}, "x", *percents, gain)
+        np.testing.assert_array_equal(np.asarray(Image.open(io.BytesIO(png))), shown)
 
 
 def test_a_smaller_picture_is_the_mean_of_squares():
