@@ -263,6 +263,7 @@ def test_a_pc_starts_as_before_whatever_the_other_settings_say(tmp_path, monkeyp
 # images, refuse with the same words and calculate alike; an answer that asked for the environment could differ.
 READS_THE_ENVIRONMENT = {
     "services/api/src/cytellect_api/config.py": "checks the settings that the service needs",
+    "services/api/src/cytellect_api/cloud/dispatch.py": "a ticket of one environment opens nothing in the other",
 }
 
 
