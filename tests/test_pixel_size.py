@@ -1,5 +1,5 @@
 """The pixel size that a TIFF file records (pixel_size.py). What is checked is how a header is read; the pixels are the
-smallest arrays that make a file (synthetic). The real files of the makers are named in docs/varied-images.md."""
+smallest arrays that make a file (synthetic). The values of 103 real public files were compared with Bio-Formats (#411)."""
 import json
 import struct
 from types import SimpleNamespace
@@ -22,11 +22,20 @@ def imagej(path, unit="micron", resolution=(6153846, 1000000), more="", **option
     return path
 
 
-@pytest.mark.parametrize(("unit", "scale"), [("micron", 1), ("um", 1), ("\\u00B5m", 1), ("microns", 1), ("nm", 1e-3), ("mm", 1e3)])
-def test_the_unit_of_imagej_says_what_the_resolution_means(tmp_path, unit, scale):
-    size = recorded_pixel_size(imagej(tmp_path / "a.tif", unit, (6153846, 1000000) if scale <= 1 else (6153846, 1000)))
+@pytest.mark.parametrize(("unit", "units"), [("micron", 10**6), ("um", 10**6), ("\\u00B5m", 10**6), ("microns", 10**6), ("nm", 10**9), ("mm", 10**3)])
+def test_the_unit_of_imagej_says_what_the_resolution_means(tmp_path, unit, units):
+    size = recorded_pixel_size(imagej(tmp_path / "a.tif", unit, (6153846, units)))
     assert size["source"] == "imagej_metadata"
-    assert size["pixel_size_x_um"] == size["pixel_size_y_um"] == pytest.approx(scale / 6.153846 / (1000 if scale > 1 else 1))
+    assert size["pixel_size_x_um"] == size["pixel_size_y_um"] == pytest.approx(.1625)
+
+
+@pytest.mark.parametrize("unit", ["um", "micron", "\\u00B5m"])
+def test_pixels_per_centimetre_beside_the_unit_um_are_read_as_imagej_reads_them(tmp_path, unit):
+    """As ImageJ2 (SCIFIO) writes 0.325 µm; taken for pixels per µm it would be 10,000 times too small."""
+    size = recorded_pixel_size(imagej(tmp_path / "a.tif", unit, (307692307, 10000), resolutionunit=3))
+    assert size["pixel_size_x_um"] == size["pixel_size_y_um"] == pytest.approx(.325)
+    # The tag names a centimetre and the numbers count per µm: no reading gives a microscope's size.
+    assert recorded_pixel_size(imagej(tmp_path / "b.tif", unit, (6153846, 1000000), resolutionunit=3)) is None
 
 
 def test_a_resolution_that_is_no_pixel_size_is_none(tmp_path):
@@ -35,6 +44,9 @@ def test_a_resolution_that_is_no_pixel_size_is_none(tmp_path):
     tifffile.imwrite(files["no resolution"], PIXELS, metadata=None)
     files |= {
         "inches": imagej(tmp_path / "inch.tif", "inch", (72, 1), resolutionunit=2), "pixels": imagej(tmp_path / "pixel.tif", "pixel"),
+        "300 dpi that ImageJ saved again": imagej(tmp_path / "cm.tif", "cm", (11811, 100), resolutionunit=3),
+        "per inch beside um": imagej(tmp_path / "um-inch.tif", "um", (6153846, 1000000), resolutionunit=2),
+        "smaller than an atom": imagej(tmp_path / "tiny.tif", resolution=(4000000000, 1)),
         "no unit": imagej(tmp_path / "no-unit.tif", ""), "two units": imagej(tmp_path / "two.tif", more="yunit=sec\n"),
         "a scale that was never set": imagej(tmp_path / "mm.tif", "mm", (1, 1)), "nothing": imagej(tmp_path / "zero.tif", resolution=(0, 1)),
         "no number": imagej(tmp_path / "nan.tif", resolution=(7, 13)), "no image": tmp_path / "text.tif", "no file": tmp_path / "absent.tif"}
@@ -65,7 +77,7 @@ def test_metamorph_and_metaxpress_record_it_in_their_own_way(tmp_path):
         tifffile.imwrite(tmp_path / name, PIXELS, description=text, software="MetaSeries", resolution=(72, 72), resolutionunit=2, metadata=None)
         return recorded_pixel_size(tmp_path / name)
     assert series("on.tif") == {"pixel_size_x_um": .65, "pixel_size_y_um": .65, "source": "metamorph_metadata"}
-    assert series("off.tif", state="off") is None and series("pixel.tif", unit="pixel") is None
+    assert series("off.tif", state="off") is None and series("false.tif", state="false") is None and series("pixel.tif", unit="pixel") is None
 
     def stack(**record):
         found = {"SpatialCalibration": 1, "XCalibration": .645, "YCalibration": .645, "CalibrationUnits": "um", **record}

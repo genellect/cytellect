@@ -17,11 +17,12 @@ from .acquisition_record import PIXEL_SIZE_TOLERANCE
 from .images import open_tiff
 
 MAX_TEXT = 4 * 1024 * 1024
-# A larger value of these programs is a scale that was never set, not a microscope's.
-MAX_UM = 100.0
+# A value outside of these is a scale that was never set, or one in another unit, not a light microscope's.
+MIN_UM, MAX_UM = 1e-3, 100.0
 # ImageJ writes µ as an escape in its own text.
 UNITS_UM = {"µm": 1.0, "\u03bcm": 1.0, "\\u00b5m": 1.0, "um": 1.0, "micron": 1.0, "microns": 1.0, "micrometer": 1.0,
-            "nm": 1e-3, "mm": 1e3, "cm": 1e4}
+            "nm": 1e-3, "mm": 1e3}
+CENTIMETRE = 3  # ResolutionUnit of TIFF
 
 
 def _size(x: tuple, y: tuple, source: str, most: float = MAX_UM) -> dict | None:
@@ -29,7 +30,7 @@ def _size(x: tuple, y: tuple, source: str, most: float = MAX_UM) -> dict | None:
     if any(str(unit).strip().lower() not in UNITS_UM for _, unit in (x, y)):
         return None
     sizes = [float(value) * UNITS_UM[str(unit).strip().lower()] for value, unit in (x, y)]
-    if not all(math.isfinite(value) and 0 < value < most for value in sizes):
+    if not all(math.isfinite(value) and MIN_UM <= value < most for value in sizes):
         return None
     return {"pixel_size_x_um": sizes[0], "pixel_size_y_um": sizes[1], "source": source}
 
@@ -49,14 +50,24 @@ def _ome(xml: str) -> dict | None:
 
 def _imagej(tif: tifffile.TiffFile) -> dict | None:
     record, tags = tif.imagej_metadata or {}, tif.pages.first.tags
+    per = int(tags["ResolutionUnit"].value) if "ResolutionUnit" in tags else 1
+    units = [str(unit).strip().lower() for unit in (record["unit"], record.get("yunit", record["unit"]))]
+    scale = 1.0
+    if per == CENTIMETRE and all(UNITS_UM.get(unit) == 1 for unit in units):
+        scale = 1e4  # ImageJ2 names the unit µm and counts the pixels per centimetre; ImageJ reads this so, too.
+    elif per != 1:
+        return None  # The resolution of a print: ImageJ itself then names the unit cm or inch.
     x, y = (tags[name].value for name in ("XResolution", "YResolution"))  # pixels per unit, as a fraction
-    return _size((x[1] / x[0], record["unit"]), (y[1] / y[0], record.get("yunit", record["unit"])), "imagej_metadata")
+    return _size((scale * x[1] / x[0], units[0]), (scale * y[1] / y[0], units[1]), "imagej_metadata")
 
 
 def _metamorph(tif: tifffile.TiffFile) -> dict | None:
     if tif.is_metaseries:
-        plane = (tif.metaseries_metadata or {})["PlaneInfo"]
-        if not plane["spatial-calibration-state"]:
+        text = str(tif.pages.first.description)
+        if len(text) > MAX_TEXT:
+            return None
+        plane = {node.get("id"): node.get("value") for node in ElementTree.fromstring(text).iterfind("PlaneInfo/prop")}
+        if plane["spatial-calibration-state"] != "on":
             return None
         unit = plane["spatial-calibration-units"]
         return _size((plane["spatial-calibration-x"], unit), (plane["spatial-calibration-y"], unit), "metamorph_metadata")
