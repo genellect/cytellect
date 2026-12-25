@@ -119,6 +119,7 @@ SAFE_ERRORS = frozenset(
         "comparison_group_missing",
         "fiji_bundled_jdk_unavailable",
         "uint8_or_uint16_required",
+        "label_image_type",
         "paired_option_requires_experimental_unit_mode",
         "fiji_model_hash_mismatch",
         "missing_experimental_metadata",

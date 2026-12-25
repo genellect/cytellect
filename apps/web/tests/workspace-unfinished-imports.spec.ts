@@ -145,6 +145,15 @@ test("images added in a group's cell go to that group, though another image of t
   // The cell's run and group go with the files into the same list; 追加 registers them there.
   const list=page.getByRole("region",{name:"取り込みの一覧"});
   await expect(list.getByRole("row").filter({hasText:"BBBC007-a9"}).first()).toContainText(`追加先：${control.label}`);
+  // An image that cannot be used shows its cell too, and keeps it when a maker's file is chosen in its place: saved in another
+  // way that image still goes there.
+  const refused=(name:string)=>list.getByRole("listitem").filter({hasText:name}).last();
+  await expect(refused("test-truncated-DRAQ.tif")).toContainText(`追加先：${control.label}`);
+  for(const [name,file] of [["test-truncated-DRAQ.tif",tiff("DRAQ.nd2","nd2")],["DRAQ.nd2",tiff("test-truncated-DRAQ.tif","BAD")]] as const){
+    await refused(name).getByRole("button",{name:`${name} を差し替え`,exact:true}).click();
+    await list.getByTestId("intake-replace-input").setInputFiles(file);
+    await expect(refused(file.name)).toContainText(`追加先：${control.label}`);
+  }
   await list.getByRole("button",{name:"追加",exact:true}).click();
   await expect(page.getByRole("status").filter({hasText:"登録：2 視野 · 読み取れない：1 件"})).toBeVisible();
   await expect.poll(()=>Object.keys(design().fields??{}).sort()).toEqual(["field-1","field-2"]);

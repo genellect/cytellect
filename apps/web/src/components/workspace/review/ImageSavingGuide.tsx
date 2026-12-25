@@ -4,8 +4,7 @@ import styles from "./intake.module.css";
 
 /**
  * How to save an image that cannot be used as it is: one way for every reason, in Fiji. Tried on real files of the makers
- * and on stacks: the saved file is accepted, keeps the channel names and has the pixels of the original
- * (docs/generic-regions.md). The names of menus are those of the ImageJ User Guide, the Bio-Formats documentation and,
+ * and on stacks (docs/generic-regions.md). The names of menus are those of the ImageJ User Guide, the Bio-Formats documentation and,
  * for the makers' programs, their own manuals; a program whose manual was not found is not named.
  */
 export function ImageSavingGuide({onClose}: {onClose: () => void}) {
@@ -14,7 +13,7 @@ export function ImageSavingGuide({onClose}: {onClose: () => void}) {
   // The dialog closes itself, by the button or Esc, while it is still on the page: that returns the focus to its opener.
   return <dialog ref={dialog} className={styles.guide} aria-labelledby="image-saving-guide" onClose={onClose}>
     <h2 id="image-saving-guide">画像の保存のしかた</h2>
-    <p>Fiji で OME-TIFF に保存します。画素の値とチャンネル名は、そのまま残ります。</p>
+    <p>Fiji で OME-TIFF に保存します。</p>
     <ol>
       <li><strong>撮影した時のファイルを開く</strong>
         <kbd>Plugins ▸ Bio-Formats ▸ Bio-Formats Importer</kbd>

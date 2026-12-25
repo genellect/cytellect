@@ -2,7 +2,7 @@ import {readFileSync} from "node:fs";
 import path from "node:path";
 import {describe, expect, it} from "vitest";
 import {errorCodeMessage} from "../api";
-import {REFUSALS, refusalMessage, refusalReason, refusedGroups, SELECTABLE} from "./intake-reasons";
+import {EARLIER_CODES, REFUSALS, refusalMessage, refusalReason, refusedGroups, SELECTABLE} from "./intake-reasons";
 
 const root = path.resolve(__dirname, "../../../../..");
 const source = (name: string) => readFileSync(path.join(root, name), "utf8");
@@ -31,13 +31,16 @@ describe("why an image cannot be used, and what to do next", () => {
   it("has a reason and a next step for every code, and no code that nothing gives", () => {
     const given = codes();
     expect(given.length).toBeGreaterThan(20);
-    // Rows saved by earlier versions keep this code.
-    expect(Object.keys(REFUSALS).sort()).toEqual([...given, "region_image_pixel_limit"].sort());
+    expect(Object.keys(REFUSALS).sort()).toEqual([...given, ...EARLIER_CODES].sort());
     for (const [code, {reason, next, limit}] of Object.entries(REFUSALS)) {
       expect(reason, code).toMatch(/^[^。]{3,30}$/);
       expect(next, code).toMatch(/^[^。]{5,40}。$/);
-      if (/limit|full/.test(code)) expect(limit, code).toMatch(/^上限：/);
-      expect(errorCodeMessage(code), code).toBe(refusalMessage(code));
+      // The service sets the limits of a workspace: the page does not know their values.
+      if (/limit|full/.test(code)) expect(limit ?? "", code).toMatch(code === "workspace_limit" ? /^$/ : /^上限：/);
+      // Tables and analyses, and the older form for one field, answer these two codes as well.
+      const shared = ["workspace_limit", "invalid_region_field_specification"].includes(code);
+      expect(errorCodeMessage(code) === refusalMessage(code), code).toBe(!shared);
+      if (shared) expect(errorCodeMessage(code), code).not.toMatch(/画像/);
     }
   });
   it("names the limits that are in force", () => {
@@ -45,8 +48,6 @@ describe("why an image cannot be used, and what to do next", () => {
     expect(REFUSALS.region_image_side_limit.limit).toBe(`上限：${side.toLocaleString("ja-JP")} × ${side.toLocaleString("ja-JP")} 画素`);
     expect(api("intake")).toContain("FILE_LIMIT = 256 * 1024**2");
     expect(REFUSALS.field_upload_limit.limit).toBe("上限：1 視野 256 MiB");
-    expect(api("config")).toMatch(/max_upload_bytes: int = 2 \* 1024\*\*3\n\s+max_fields: int = 100\n/);
-    expect(REFUSALS.workspace_limit.limit).toBe("上限：100 視野、合計 2 GiB");
     expect(source("apps/web/src/lib/workspace/use-workspace-runtime.ts")).toContain("LEDGER_LIMIT=100;");
     expect(REFUSALS.ledger_full.limit).toBe("上限：100 件");
   });
@@ -60,9 +61,9 @@ describe("why an image cannot be used, and what to do next", () => {
     expect(groups[1]).toMatchObject({limit: "上限：4,096 × 4,096 画素", files: [{value: "7,200 × 5,400 画素"}]});
   });
   it("says of a file that is not a TIFF what it is, by its name", () => {
-    const files = ["実験/a.ND2", "b.czi", "c.jpeg", "読み方.txt", "名前だけ"].map(name => ({id: name, name}));
+    const files = ["実験/a.ND2", "b.czi", "section.svs", "c.jpeg", "読み方.txt", "名前だけ"].map(name => ({id: name, name}));
     expect(refusedGroups(files).map(group => [group.reason, group.files.map(({file}) => file.name), group.save])).toEqual([
-      ["顕微鏡の会社の形式", ["実験/a.ND2", "b.czi"], true], ["PNG・JPEG などの画像", ["c.jpeg"], true], ["画像ではないファイル", ["読み方.txt", "名前だけ"], false]]);
+      ["顕微鏡の会社の形式", ["実験/a.ND2", "b.czi", "section.svs"], true], ["PNG・JPEG などの画像", ["c.jpeg"], true], ["画像ではないファイル", ["読み方.txt", "名前だけ"], false]]);
     // The picker shows them too: a file that cannot be chosen is not explained.
     expect(SELECTABLE.split(",")).toEqual(expect.arrayContaining([".tif", ".tiff", ".nd2", ".czi", ".lif", ".oir", ".png"]));
   });

@@ -430,6 +430,9 @@ export const messages:Record<string,string> = {
  confirm_background_for_every_field:"すべての視野で背景ROIを描いて確認してください。",
  demo_accepts_synthetic_only:"この環境では実画像の解析を実行できません。",
  unsupported_or_invalid_image:"画像の軸・bit深度・サイズ・チャンネルの対応を確認してください。",
+ // Also of tables and analyses; the image list has a reason and a next step of its own for these two.
+ workspace_limit:"作業の容量または視野数の上限を超えています。",
+ invalid_region_field_specification:"チャンネルの対応、標識名、画素サイズの入力を確認してください。",
  workspace_selection_changed:"別のタブで採用状態が更新されました。再読み込みして比較対象を確認してください。",
  workspace_selection_incomplete:"比較には、各視野の測定結果の採用、または理由を付けた対象外の指定が必要です。",
  workspace_selection_required:"視野の採用状態を確認できません。再読み込みしてください。",

@@ -140,8 +140,8 @@ describe("the judgement of a chosen TIFF in the browser", () => {
     }
     expect(answers).toEqual({
       "a huge image": "region_image_side_limit", "huge tiles": "left to registration", "tiles of one pixel": "left to registration",
-      "a huge strip": "image", "a huge strip of a BigTIFF": "left to registration", "many samples": "region_image_not_grayscale", "a far strip": REFUSED.code,
-      "4096 tags": REFUSED.code, "65535 tags": REFUSED.code, "many values": "region_image_bit_depth_unsupported",
+      "a huge strip": "image", "a huge strip of a BigTIFF": "left to registration", "many samples": "region_image_colour", "a far strip": REFUSED.code,
+      "4096 tags": REFUSED.code, "65535 tags": REFUSED.code, "many values": "region_image_sample_type_unsupported",
     });
   });
 

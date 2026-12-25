@@ -15,7 +15,8 @@ import type {Found, Inspection, IntakeKind} from "./intake-list";
 
 // The reason codes of registration (services/api/src/cytellect_api/region_inputs.py).
 const IMAGE = "unsupported_or_invalid_region_image", OME = "unsupported_or_invalid_region_ome",
-  BIT_DEPTH = "region_image_bit_depth_unsupported", NOT_2D = "region_image_not_2d", NOT_GRAY = "region_image_not_grayscale",
+  LABELS = "region_image_bit_depth_unsupported", SAMPLE_TYPE = "region_image_sample_type_unsupported",
+  NOT_2D = "region_image_not_2d", COLOUR = "region_image_colour",
   CHANNELS = "region_image_multichannel_requires_ome", PAGES = "region_image_pages_unnamed",
   IMAGES = "region_image_several_images", MANY_CHANNELS = "region_image_channel_limit", SIDE = "region_image_side_limit",
   ELSEWHERE = "region_image_in_other_files";
@@ -520,11 +521,11 @@ async function omePlanes(tiff: Tiff, text: string, most: number): Promise<OmePla
   if (!pixel.hasAttribute("Type")) refuse();
   if (type !== "uint8" && type !== "uint16") {
     const page = (await tiff.page(0))!;
-    throw new BitDepth({pages: [page], shape: page.shape, axes: page.axes}, true);
+    throw new SampleType({pages: [page], shape: page.shape, axes: page.axes}, true);
   }
   if (!order.startsWith("XY") || order.length !== 5 || new Set(order).size !== 5 || !/^[XYZTC]+$/.test(order)) refuse();
   const channels = children(pixel, "Channel"), records = children(pixel, "TiffData"), pages = await tiff.count();
-  if (channels.some(channel => whole(channel.getAttribute("SamplesPerPixel") ?? "1") !== 1)) refuse(NOT_GRAY);
+  if (channels.some(channel => whole(channel.getAttribute("SamplesPerPixel") ?? "1") !== 1)) refuse(COLOUR);
   if (channels.length !== c || !records.length || pages !== c) refuse();
   const planes = new Map<number, number>();
   if (children(root, "BinaryOnly").length) throw new NotJudged("a part of another file");
@@ -583,8 +584,9 @@ async function readImage(tiff: Tiff, rgb: boolean, channels: boolean): Promise<{
   const ome = isOme(text) ? await omePlanes(tiff, text, most) : null;
   const image = await imageOf(tiff, ome);
   const {pages, shape, axes} = image, layout = ome ? first! : pages[0], size = (axis: string) => axes.includes(axis) ? shape[axes.indexOf(axis)] : 1;
-  if (layout.type !== "uint8" && layout.type !== "uint16") throw new BitDepth(image, ome !== null);
-  if (axes.length !== shape.length || shape.some(length => !(length >= 1))) refuse();
+  if (layout.type !== "uint8" && layout.type !== "uint16") throw new SampleType(image, ome !== null);
+  const named = [...axes].filter(axis => "TCZYXS".includes(axis));
+  if (axes.length !== shape.length || shape.some(length => !(Number.isInteger(length) && length >= 1)) || new Set(named).size !== named.length) refuse();
   const unnamed = product(shape.filter((_, index) => !"TCZYXS".includes(axes[index])));
   if (unnamed > 1) refuse(PAGES, {pages: unnamed});
   if (size("Z") !== 1 || size("T") !== 1) refuse(NOT_2D, {z: size("Z"), t: size("T")});
@@ -592,7 +594,7 @@ async function readImage(tiff: Tiff, rgb: boolean, channels: boolean): Promise<{
   if (Math.max(size("Y"), size("X")) > MAX_SIDE) refuse(SIDE, {width: size("X"), height: size("Y")});
   const colors = rgb && (axes === "YXS" || axes === "SYX") && (size("S") === 3 || size("S") === 4) && layout.type === "uint8";
   if (!colors) {
-    if (axes.includes("S")) refuse(NOT_GRAY);
+    if (axes.includes("S")) refuse(COLOUR);
     if (/[^TCZYX]/.test(axes)) refuse();
     if (!channels && size("C") > 1) refuse(CHANNELS, {channels: size("C")});
     if (axes.replace(/[TCZ]/g, "") !== "YX") refuse();
@@ -603,11 +605,10 @@ async function readImage(tiff: Tiff, rgb: boolean, channels: boolean): Promise<{
   if (channels && names.some(name => name !== null && ([...name].length > 120 || /[\0-\x1f]/.test(name)))) refuse();
   return {plane: {page: pages[0], layout, rgb: colors}, shape: [size("Y"), size("X")], names};
 }
-/** Refused for its bit depth, with the image it holds: 32-bit integers are offered as a mask. */
-class BitDepth extends Refused {
+/** Refused for the type of its numbers, with the image it holds: 32-bit integers, except in an OME file, are offered as a mask. */
+class SampleType extends Refused {
   readonly image: Series;
-  readonly ome: boolean;
-  constructor(image: Series, ome: boolean) {super(BIT_DEPTH);this.image = image;this.ome = ome;}
+  constructor(image: Series, ome: boolean) {super(!ome && /^u?int32$/.test(image.pages[0].type) ? LABELS : SAMPLE_TYPE);this.image = image;}
 }
 
 // Compressions the library opens; those of whole pictures (JPEG and later) ignore a predictor.
@@ -667,10 +668,8 @@ export async function inspectInBrowser(file: Blob, kind: IntakeKind): Promise<In
       const {plane, shape, names} = await readImage(tiff, kind === "display-rgb", kind === "ome");
       return {...none, role: "image", code: null, shape, channel_names: kind === "ome" ? names : null, thumbnail_png: await thumbnail(tiff, plane, false)};
     } catch (error) {
-      if (kind === "ome" || !(error instanceof BitDepth)) throw error;
-      const {image: {pages: [page], shape, axes}, ome} = error;
-      if (page.type !== "uint32" && page.type !== "int32") throw error;
-      if (ome) throw new NotJudged("an OME label image");
+      if (!(error instanceof SampleType) || error.message !== LABELS) throw error;
+      const {pages: [page], shape, axes} = error.image;
       const shown = page.type === "uint32" && axes === "YX" && page.samples === 1 && Math.max(...shape) <= MAX_SIDE;
       return {...none, role: "label", code: error.message, shape, thumbnail_png: shown ? await labelThumbnail(tiff, page) : null};
     }

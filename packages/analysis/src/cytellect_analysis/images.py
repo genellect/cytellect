@@ -235,9 +235,13 @@ def read_tiff(path: Path, *, legacy=False, channel_indices=None, max_channels=3)
             raise ValueError("image_required")
         series = tif.series[0]
         shape, axes = series.shape, series.axes
+        if series.dtype in (np.dtype("uint32"), np.dtype("int32")):
+            raise ValueError("label_image_type")  # what label images are saved as
         if series.dtype not in (np.dtype("uint8"), np.dtype("uint16")):
             raise ValueError("uint8_or_uint16_required")
-        if len(axes) != len(shape) or any(n < 1 for n in shape):
+        named = [axis for axis in axes if axis in "TCZYXS"]
+        # A description made by another program can hold any numbers, also fractions, and name an axis twice.
+        if len(axes) != len(shape) or any(n != int(n) or n < 1 for n in shape) or len(set(named)) != len(named):
             raise ValueError("invalid_dimensions")
         pages = math.prod(length for axis, length in zip(axes, shape, strict=True) if axis not in "TCZYXS")
         if pages > 1:

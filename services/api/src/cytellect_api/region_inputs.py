@@ -10,11 +10,12 @@ GENERIC_OME_CODE = "unsupported_or_invalid_region_ome"
 # Reader causes a researcher can act on, by the slot being read; other causes keep the generic code. The browser has a
 # reason and a next step for each code (apps/web/src/lib/workspace/intake-reasons.ts, whose test reads this file).
 REGION_IMAGE_ERRORS = {
-    "uint8_or_uint16_required": "region_image_bit_depth_unsupported",
+    "label_image_type": "region_image_bit_depth_unsupported",  # offered as a mask, and never counted as a missing image
+    "uint8_or_uint16_required": "region_image_sample_type_unsupported",
     "only_2d_supported": "region_image_not_2d",
     "pages_without_a_meaning": "region_image_pages_unnamed",
     "single_series_required": "region_image_several_images",
-    "grayscale_axes_required": "region_image_not_grayscale",
+    "grayscale_axes_required": "region_image_colour",
     "explicit_channels_required": "region_image_multichannel_requires_ome",
     "channel_limit": "region_image_channel_limit",
     "channel_dimensions_mismatch": "region_channel_dimensions_mismatch",

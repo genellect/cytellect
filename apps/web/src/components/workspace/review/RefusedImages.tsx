@@ -5,8 +5,8 @@ import styles from "./intake.module.css";
 interface Props<File extends RefusedFile> {
   title: string;
   files: readonly File[];
-  /** The buttons of one file. */
-  actions: (file: File) => ReactNode;
+  /** The buttons of one file. `save`: saved in another way it can be used. */
+  actions: (file: File, save: boolean) => ReactNode;
   /** Opens 「画像の保存のしかた」. */
   onGuide: () => void;
 }
@@ -23,7 +23,7 @@ export function RefusedImages<File extends RefusedFile>({title, files, actions, 
       <details open={group.files.length <= SHOWN && groups.length <= REASONS}>
         <summary><strong>{group.reason}：{group.files.length} 件</strong>{group.limit && <small>{group.limit}</small>}<span>{group.next}</span></summary>
         <ul>{group.files.map(({file, value}) => <li key={file.id}>
-          <span>{file.name}{value && <small>{value}</small>}</span><span className={styles.rowActions}>{actions(file)}</span></li>)}</ul>
+          <span>{file.name}{value && <small>{value}</small>}{file.place && <small>{file.place}</small>}</span><span className={styles.rowActions}>{actions(file, group.save)}</span></li>)}</ul>
       </details>
     </li>)}</ul>
   </section>;

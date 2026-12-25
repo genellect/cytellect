@@ -650,9 +650,12 @@ describe("functional workspace runtime",()=>{
     broken=true;const refused=await runtime.importFiles([new File([new Uint8Array([8])],"x_c1.tif")]);
     await runtime.cancelImport(refused.rejected[0].entry!);
     expect(runtime.getSnapshot().intakeRows).toEqual([]);
+    // A hundred fields and no row to remove: the images go to a new workspace. With a row that can go, it is the record.
     ledger.fill(100);broken=false;
     const full=await runtime.importFiles([new File([new Uint8Array([6])],"y_c1.tif")]);
-    expect(full.rejected).toEqual([{entry:null,names:["y_c1.tif"],code:"ledger_full"}]);expect(full.registered).toEqual([]);
+    expect(full.rejected).toEqual([{entry:null,names:["y_c1.tif"],code:"workspace_limit"}]);expect(full.registered).toEqual([]);
+    ledger.fill(99);await adapter.registerImport("w","left",{names:["z_c1.tif"],state:"pending"});
+    expect((await runtime.importFiles([new File([new Uint8Array([7])],"y_c1.tif")])).rejected).toEqual([{entry:null,names:["y_c1.tif"],code:"ledger_full"}]);
     expect((await runtime.importFiles([])).empty).toBe("nothing");
     const text=await runtime.importFiles([new File(["notes"],"readme.txt")]);
     expect(text).toMatchObject({empty:"no_images",skipped:[{name:"readme.txt"}]});

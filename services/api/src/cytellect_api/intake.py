@@ -27,7 +27,7 @@ from .upload_guard import INTAKE_ROUTE
 
 FILE_LIMIT = 256 * 1024**2
 THUMBNAIL_SIDE = 256
-# Registration refuses label images in a channel slot with this code; only 32-bit integers are named labels.
+# Registration refuses 32-bit integers in a channel slot with this code: label images.
 LABEL_CODE = "region_image_bit_depth_unsupported"
 IntakeKind = Literal["native", "display-rgb", "ome"]
 
@@ -102,10 +102,9 @@ def inspect_region_file(path, kind):
     try:
         pixels = read_region_channel(path, kind)
     except RegionReadError as exc:
-        header = _label_header(path) if exc.code == LABEL_CODE else None
         # Use is never inferred from content: 8- and 16-bit masks are images, and only the 32-bit integer
         # images that registration refuses are offered as labels.
-        if header is not None and header[0].kind in "iu" and header[0].itemsize == 4:
+        if exc.code == LABEL_CODE and (header := _label_header(path)):
             dtype, shape = header
             return {"role": "label", "code": exc.code, "shape": list(shape), "dtype": dtype.name,
                     "thumbnail": _label_thumbnail(path, shape) if len(shape) == 2 else None}

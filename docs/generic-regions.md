@@ -272,7 +272,8 @@ code for the same bytes; a test sends each sample to both. The answer gives:
 
 - `role`: `image` when registration would accept the file as a one-file field;
   `label` for a 32-bit integer image, which registration refuses in a channel slot
-  with `region_image_bit_depth_unsupported`; otherwise `unreadable`. An 8- or
+  with `region_image_bit_depth_unsupported`; otherwise `unreadable`, also for an image of
+  other numbers (32-bit float, signed 16-bit: `region_image_sample_type_unsupported`). An 8- or
   16-bit mask is an `image`: the role is never inferred from pixel content.
 - `code`: registration's reason code for a label or unreadable file. A sound file of a kind
   that is not read has a code of its own, the same for a plain TIFF and an OME-TIFF: a stack in Z

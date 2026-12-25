@@ -35,9 +35,9 @@ PUBLIC = sorted([*(ROOT / "fixtures/public").rglob("*.tif"),
                  *(ROOT / "packages/analysis/src/cytellect_analysis/assets/install-check").glob("*.tif")])
 KINDS = ("native", "display-rgb", "ome")
 IMAGE, OME = "unsupported_or_invalid_region_image", "unsupported_or_invalid_region_ome"
-BIT_DEPTH, NOT_2D, NOT_GRAY, CHANNELS, PAGES, IMAGES, MANY_CHANNELS, SIDE, ELSEWHERE = (f"region_image_{name}" for name in (
-    "bit_depth_unsupported", "not_2d", "not_grayscale", "multichannel_requires_ome", "pages_unnamed", "several_images",
-    "channel_limit", "side_limit", "in_other_files"))
+LABELS, SAMPLE_TYPE, NOT_2D, COLOUR, CHANNELS, PAGES, IMAGES, MANY_CHANNELS, SIDE, ELSEWHERE = (f"region_image_{name}" for name in (
+    "bit_depth_unsupported", "sample_type_unsupported", "not_2d", "colour", "multichannel_requires_ome", "pages_unnamed",
+    "several_images", "channel_limit", "side_limit", "in_other_files"))
 JUDGE = """
 import {openAsBlob, readFileSync} from "node:fs";
 import {createRequire} from "node:module";
@@ -443,7 +443,7 @@ def test_sizes_and_headers(judge):
               for head in (b"II\x2b\0\x08\0\0\0", b"II\x2b\0\x04\0\0\0", b"II\x2b\0\x08\0\x01\0")}
     answers = judge(files)
     assert compared(answers) == {}
-    assert codes(answers) == {None, IMAGE, SIDE, PAGES, BIT_DEPTH}
+    assert codes(answers) == {None, IMAGE, SIDE, PAGES, LABELS, SAMPLE_TYPE}
     assert answers["3 x 4097 u1"][0]["found"] == {"width": 4097, "height": 3}
     assert {name for name, role in roles(answers).items() if role == "image" and " x " in name} == {"3 x 4096 u1", "4096 x 2 u2"}
 
@@ -471,7 +471,8 @@ def test_dimensions_named_in_the_description(judge):
     for text, fits in {
             '{"shape": [90, 70]}': (1,), '{"shape": [90, 70], "axes": "ZY"}': (1,), "shape=(90, 70)": (1,), "shape=(1, 90, 70)": (1,),
             '{"shape": [3, 90, 70], "truncated": true}': (), '{"shape": [90, 71]}': (), '{"shape": [45, 140]}': (),
-            '{"shape": [2, 90, 70]}': (), '{"shape": [0, 70]}': (), '{"shape": [90, 70': (), '{"a": {"shape": [1]}}': (),
+            '{"shape": [2, 90, 70]}': (), '{"shape": [0, 70]}': (), '{"shape": [2.5, 90, 70]}': (), '{"shape": [2.0, 90, 70]}': (),
+            '{"shape": [3, 1, 90, 70], "axes": "ZZYX"}': (3,), '{"shape": [3, 1, 90, 70], "axes": "ZCYX"}': (3,), '{"shape": [90, 70': (), '{"a": {"shape": [1]}}': (),
             "ImageJ=1.53t\nunit=um\nmin=0.0": every, "ImageJ=1\nimages=3\nslices=3": (3, 9),
             "ImageJ=1\nimages=2\nframes=2\norder=zct": (3, 9), "ImageJ=1\nimages=2\nchannels=2": (3, 9),
             "SCIFIO=1\nslices=2": (3, 9), "ImageJ=1\nslices=many": every, "ImageJ=1\nslices=0x2": every,
@@ -486,7 +487,7 @@ def test_dimensions_named_in_the_description(judge):
     left["imagej in the second description"] = two.replace(struct.pack("<HH", 271, 2), struct.pack("<HH", 270, 2))
     answers = judge(files | left)
     assert compared(answers, left=left) == {}
-    assert codes(answers) == {None, IMAGE, NOT_2D, PAGES, CHANNELS, BIT_DEPTH}
+    assert codes(answers) == {None, IMAGE, NOT_2D, PAGES, CHANNELS, LABELS}
     assert answers["imagej (2, 5, 90, 70) TCYX"][0]["found"] == {"z": 1, "t": 2}
     assert answers["tifffile (2, 5, 90, 70) None None"][0]["found"] == {"pages": 10}
     # A first dimension of length 1 stays when it has no name, and registration refuses it.
@@ -529,7 +530,7 @@ def descriptions(count):
         "one channel more": described(count, SizeC=count + 1), "wider": described(count, SizeX=71),
         "4097": described(count, SizeX=4097), "spaces in numbers": described(count, SizeX=" 70 "),
         "8 bits": described(count, Type="uint8"), "16 signed bits": described(count, Type="int16"),
-        "fractions": described(count, Type="float"), "order ZCT": described(count, DimensionOrder="XYZCT"),
+        "fractions": described(count, Type="float"), "whole 32 bits": described(count, Type="uint32"), "order ZCT": described(count, DimensionOrder="XYZCT"),
         "order YX": described(count, DimensionOrder="YXCZT"), "order twice": described(count, DimensionOrder="XYCCT"),
         "three samples": described(count, samples=3), "odd samples": described(count, samples="x"),
         # Which planes are its own.
@@ -599,7 +600,10 @@ def test_ome_descriptions(judge):
     assert compared(judge(files), left=left("ome")) == {}
     answers = judge(every_kind(files))
     assert compared(answers, left={f"{name} as {kind}" for kind in KINDS for name in left(kind)}) == {}
-    assert codes(answers) == {None, IMAGE, OME, NOT_2D, BIT_DEPTH, NOT_GRAY, CHANNELS, PAGES, IMAGES, MANY_CHANNELS, SIDE, ELSEWHERE}
+    assert codes(answers) == {None, IMAGE, OME, NOT_2D, SAMPLE_TYPE, COLOUR, CHANNELS, PAGES, IMAGES, MANY_CHANNELS, SIDE, ELSEWHERE}
+    # An OME file of other numbers is an image that is missing, never a mask, whichever way it is sent.
+    assert {(answers[f"1 {name} as {kind}"][0]["role"], answers[f"1 {name} as {kind}"][0]["code"])
+            for name in ("fractions", "whole 32 bits", "16 signed bits") for kind in KINDS} == {("unreadable", SAMPLE_TYPE)}
     assert roles(answers)["2 described in another file as ome"] == roles(answers)["2 the schema of 2008 as ome"] == "unreadable"
     assert answers["2 two images as ome"][0]["found"] == {"images": 2}
     assert answers["5 plain as ome"][0]["found"] == {"channels": 5}
@@ -610,7 +614,6 @@ def test_ome_descriptions(judge):
 def test_a_file_the_browser_cannot_tell_is_left_to_registration(judge):
     """It stays in the list as an image without a size or picture, and registration's own check decides: no refusal."""
     lzma, jpeg = imagecodecs.lzma_encode(WORDS.tobytes()), imagecodecs.jpeg8_encode(BYTES)
-    labels = [Page(WORDS.astype("u4")), Page(WORDS.astype("u4"))]
     files = {
         "a maker's tag": tiff(Page(tags={34735: short(1, 1, 0, 0)})), "a maker's text": tiff(Page(tags={305: (2, b"SI.LSM\0")})),
         "a second maker's tag": tiff(Page(tags={33445: long(2)})), "a width with a fraction": tiff(Page(tags={256: (11, [70.0])})),
@@ -618,14 +621,13 @@ def test_a_file_the_browser_cannot_tell_is_left_to_registration(judge):
         "a document type": (ome(described(1, head=DECLARATION + "<!DOCTYPE OME>"), Page()), "native"),
         "another version of XML": (ome(described(1, head='<?xml version="2.0"?>'), Page()), "ome"),
         "a long text": tiff(Page(tags={270: (2, b"x" * (2 * 1024**2 + 1))})),
-        "labels in an ome file": (ome(described(2, Type="uint32"), *labels), "native"),
         "a fax without sizes": (ome(described(1), Page(strips=[bytes(99)], tags={259: short(3), 279: None})), "native"),
         "other data cut short": tiff(Page(strips=[lzma], tags={259: long(34925), 279: long(len(lzma) + 5000)})),
         "a picture without a size": tiff(Page(BYTES, strips=[jpeg], tags={256: None, 257: None, 259: short(7)}))}
     answers = judge(files)
     left = {"role": "image", "code": None, "shape": None, "channel_names": None, "thumbnail_png": None}
     assert {name: {key: browser[key] for key in left} for name, (_, browser) in answers.items()} == dict.fromkeys(files, left)
-    assert set(roles(answers).values()) == {"image", "label", "unreadable"}
+    assert set(roles(answers).values()) == {"image", "unreadable"}
 
 
 def test_planes_and_tiles_that_are_no_image_are_refused_by_registration(judge):

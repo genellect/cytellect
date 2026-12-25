@@ -56,8 +56,8 @@ export function IntakeList({items, registered, busy, targetLabel, onAdd, onMore,
         <button type="button" onClick={onClose}>閉じる</button>
       </div>
     </header>
-    {refused.length > 0 && <RefusedImages title="このままでは使えないファイル" files={refused.map(item => ({...item, code: item.state === "対象外" ? undefined : item.code}))} onGuide={onGuide} actions={item => <>
-      {item.state === "読み取れない" && <button type="button" aria-label={`${item.name} を差し替え`} onClick={() => choose(item.id)}>差し替え</button>}
+    {refused.length > 0 && <RefusedImages title="このままでは使えないファイル" files={refused.map(item => ({...item, code: item.state === "対象外" ? undefined : item.code, place: item.target ? targetLabel(item.target) : undefined}))} onGuide={onGuide} actions={(item, save) => <>
+      {(save || item.state === "読み取れない") && <button type="button" aria-label={`${item.name} を差し替え`} onClick={() => choose(item.id)}>差し替え</button>}
       <button type="button" className={styles.remove} aria-label={`${item.name} を一覧から外す`} onClick={() => onRemove([item.id])}>×</button></>}/>}
     {fields.length + others.length > 0 && <table className={styles.table}>
       <thead><tr><th scope="col"><span className={styles.hidden}>縮小画像</span></th><th scope="col">名前</th><th scope="col">チャンネル</th><th scope="col">状態</th><th scope="col"><span className={styles.hidden}>操作</span></th></tr></thead>
