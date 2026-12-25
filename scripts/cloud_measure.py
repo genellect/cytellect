@@ -269,13 +269,11 @@ class Log:
         self.before: list[dict] = []  # what other commands have recorded there
         try:
             self.before = [json.loads(line) for line in lines]
-            again, versions = {line["run"] for line in self.before} & set(runs), {line["version"] for line in self.before}
+            again = {line["run"] for line in self.before} & set(runs)
         except (ValueError, KeyError, TypeError):
-            again, versions = {"a line of something else"}, set()
+            again = {"a line of something else"}
         if again:
             raise SystemExit(f"{self.path.name} in the output folder already has these runs: give another folder")
-        if versions - {version}:  # `decide` refuses the two together, after both were paid for
-            raise SystemExit(f"{self.path.name} in the output folder has runs of another commit: give another folder")
         folder.mkdir(parents=True, exist_ok=True)
 
     def add(self, run: str, parts: dict[str, float], code: str | None = None, cpu: str = "", at: str | None = None,
@@ -709,6 +707,9 @@ def gpu_command(args) -> int:
     runs = [run for run in RUNS["gpu"] if run.startswith(f"{args.gpu}/")]
     rows = [runs[:1]] if args.once else [runs[:1], runs[1:2], runs[2:]]
     limits, work, log = begin(args, "gpu", [run for row in rows for run in row], args.gpu)
+    if any(line.get("version") != log.version for line in log.before):
+        # The types are compared with each other, and `decide` refuses two commits: after both were paid for.
+        raise SystemExit("gpu.jsonl in the output folder has runs of another commit: give another folder")
     cache = outside(args.cache, "--cache")
     import baseline
     import numpy as np

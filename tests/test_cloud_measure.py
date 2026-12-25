@@ -1060,14 +1060,19 @@ def test_the_types_of_gpu_in_one_folder_look_in_the_same_nuclei(fake, settings, 
     assert tool.main(again) == 0 and len(provider.handed) == 6 and len(records(tmp_path, "gpu")) == 12
 
 
-def test_a_folder_holds_the_runs_of_one_commit(fake, settings, tmp_path):
-    """`decide` refuses two together, after both were paid for."""
+def test_the_types_of_gpu_in_one_folder_are_of_one_commit(fake, settings, tmp_path):
+    """`decide` refuses two together, after both were paid for. Other commands do not ask: what a container and what Cloud Run
+    measure of the network is in one file and decided apart (test_one_rule_never_compares_two_commits)."""
     provider = fake()
     assert tool.main(command("gpu", tmp_path, 4_290)) == 0
     settings.setattr(tool, "commit", lambda: "f" * 40)
     with pytest.raises(SystemExit, match="another commit: give another folder"):
         tool.main([option if option != "A10" else "L4" for option in command("gpu", tmp_path, 4_290)])
     assert len(provider.handed) == 3
+    lines = [{**json.loads((tmp_path / "out/gpu.jsonl").read_text("utf-8").splitlines()[0]), "kind": "network",
+              "run": "database/1", "version": COMMIT}]
+    (tmp_path / "out/network.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    assert tool.Log("network", tmp_path / "out", ["api/1"], "f" * 40).before == lines
 
 
 def test_the_first_try_of_a_gpu_is_one_run(fake, tmp_path):
