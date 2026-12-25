@@ -127,12 +127,22 @@ def read_pixels(series: tifffile.TiffPageSeries) -> np.ndarray:
     return series.asarray(out=None if whole else np.zeros(series.shape, series.dtype))
 
 
-def described_channels(image, pixel) -> list[dict]:
+def described_channels(image, pixel) -> list:
     """The channels an OME file describes: in Pixels, or beside it as LogicalChannel, as was done until 2009. They need
     not be as many as SizeC, which alone says how many there are: OME lets channels go undescribed."""
-    def attributes(parent, name):
-        return [node.attrib for node in parent if node.tag.rsplit("}", 1)[-1] == name]
-    return attributes(pixel, "Channel") or attributes(image, "LogicalChannel")
+    def named(parent, name):
+        return [node for node in parent if node.tag.rsplit("}", 1)[-1] == name]
+    return named(pixel, "Channel") or named(image, "LogicalChannel")
+
+
+def channel_names(image, pixel, count: int) -> list[str | None]:
+    """The names of the `count` channels, in the order of the planes. Where the descriptions are not one for each channel, or
+    state another order of their own (ChannelComponent, until 2009), a name could stand at the wrong image: none is given."""
+    channels = described_channels(image, pixel)
+    places = [part.get("Index") for channel in channels for part in channel if part.tag.rsplit("}", 1)[-1] == "ChannelComponent"]
+    if len(channels) != count or places and places != [str(index) for index in range(count)]:
+        return [None] * count
+    return [channel.get("Name", "").strip() or None for channel in channels]
 
 
 def _validate_ome_planes(tif, root, *, max_channels=3):
@@ -184,7 +194,7 @@ def _validate_ome_planes(tif, root, *, max_channels=3):
                 raise ValueError("ome_plane_coverage_invalid")
             first = int(attrs.get("FirstC", "0"))
             ifd = int(attrs.get("IFD", "0"))
-            count = int(attrs.get("PlaneCount", "1" if "IFD" in attrs else str(len(tif.pages))))
+            count = int(attrs.get("PlaneCount", attrs.get("NumPlanes", "1" if "IFD" in attrs else str(len(tif.pages)))))  # NumPlanes: until 2009.
             if first < 0 or ifd < 0 or count < 1 or first + count > dims["C"] or ifd + count > len(tif.pages):
                 raise ValueError("ome_plane_coverage_invalid")
             for offset in range(count):

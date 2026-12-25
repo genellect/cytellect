@@ -533,10 +533,9 @@ async function omePlanes(tiff: Tiff, text: string, most: number): Promise<OmePla
   if (children(root, "BinaryOnly").length) throw new NotJudged("a part of another file");
   for (const record of records) {
     const number = (name: string, missing: number) => record.hasAttribute(name) ? whole(record.getAttribute(name)!) : missing;
-    const first = number("FirstC", 0), ifd = number("IFD", 0), count = number("PlaneCount", record.hasAttribute("IFD") ? 1 : pages);
+    // NumPlanes: the name of PlaneCount until 2009.
+    const first = number("FirstC", 0), ifd = number("IFD", 0), count = number("PlaneCount", number("NumPlanes", record.hasAttribute("IFD") ? 1 : pages));
     if (number("FirstZ", 0) || number("FirstT", 0) || first < 0 || ifd < 0 || count < 1 || first + count > c || ifd + count > pages) refuse();
-    // An older name of PlaneCount, which only the library's own mapping reads.
-    if (!record.hasAttribute("PlaneCount") && number("NumPlanes", count) !== count) throw new NotJudged("NumPlanes");
     for (let index = 0; index < count; index++) {
       if (planes.has(first + index) || [...planes.values()].includes(ifd + index)) refuse();
       planes.set(first + index, ifd + index);
@@ -556,8 +555,10 @@ async function omePlanes(tiff: Tiff, text: string, most: number): Promise<OmePla
     if (page.axes !== "YX" || page.height !== height || page.width !== width || page.type !== type || page.samples !== 1) refuse();
     if (!await tiff.complete(page)) refuse();
   }
-  // Names that are not one for each channel could name the wrong one.
-  const names = channels.length === c ? channels.map(channel => strip(channel.getAttribute("Name") ?? "") || null) : Array.from({length: c}, () => null);
+  // Names that are not one for each channel, or that state another order, could stand at the wrong image.
+  const places = channels.flatMap(channel => children(channel, "ChannelComponent").map(part => part.getAttribute("Index")));
+  const inOrder = !places.length || places.length === c && places.every((place, index) => place === String(index));
+  const names = channels.length === c && inOrder ? channels.map(channel => strip(channel.getAttribute("Name") ?? "") || null) : Array.from({length: c}, () => null);
   return {names, width, height, type,
     planes: Array.from({length: c}, (_, index) => planes.get(index)!)};
 }

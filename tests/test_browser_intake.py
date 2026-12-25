@@ -511,9 +511,10 @@ def described(count, *, records="<TiffData/>", names=(), head=DECLARATION, schem
             f'<Pixels ID="Pixels:0" {sizes}>{channels}{records}</Pixels></Image>{after}</OME>').encode()
 
 
-def beside(count):
-    """The channels as they were described until 2009, beside the pixels."""
-    return "".join(f'<LogicalChannel ID="LogicalChannel:{index}" Name="Dye {index}" SamplesPerPixel="1"/>' for index in range(count))
+def beside(count, places=None):
+    """The channels as they were described until 2009, beside the pixels, with the `places` they may state of their own."""
+    return "".join(f'<LogicalChannel ID="LogicalChannel:{index}" Name="Dye {index}" SamplesPerPixel="1">'
+                   + (f'<ChannelComponent Index="{places[index]}" Pixels="Pixels:0"/>' if places else "") + "</LogicalChannel>" for index in range(count))
 
 
 def each(count, inside):
@@ -553,6 +554,8 @@ def descriptions(count):
         "no type": described(count, Type=None), "an empty type": described(count, Type="", PixelType="uint16"),
         "signed in 2008": described(count, Type=None, PixelType="int16"), "both types": described(count, PixelType="float"),
         "the schema of 2008": described(count, Type=None, PixelType="uint16", channels="", inside=beside(count)),
+        "places of 2008": described(count, channels="", inside=beside(count, range(count))),
+        "places in another order": described(count, channels="", inside=beside(count, range(count - 1, -1, -1))),
         "one channel beside less": described(count, channels="", inside=beside(count - 1)),
         "one channel beside more": described(count, channels="", inside=beside(count + 1)),
         "channels beside and inside": described(count, names=["DAPI"], inside=beside(count)),
@@ -599,7 +602,9 @@ def test_ome_descriptions(judge):
     for records in ('<TiffData IFD="1" FirstC="0"/><TiffData IFD="0" FirstC="1"/>', '<TiffData IFD="0" PlaneCount="2"/>',
                     '<TiffData IFD="0" PlaneCount="3"/>', '<TiffData IFD="0"/><TiffData IFD="0" FirstC="1"/>',
                     '<TiffData IFD="0"/>', '<TiffData IFD="0" FirstZ="1" PlaneCount="2"/>', '<TiffData IFD="x"/>',
-                    '<TiffData IFD="-1" PlaneCount="2"/>', '<TiffData PlaneCount="0"/>', '<TiffData NumPlanes="2"/>'):
+                    '<TiffData IFD="-1" PlaneCount="2"/>', '<TiffData PlaneCount="0"/>', '<TiffData NumPlanes="2"/>', '<TiffData IFD="0" NumPlanes="2"/>',
+                    '<TiffData IFD="0" NumPlanes="3"/>', '<TiffData IFD="0" NumPlanes="1" PlaneCount="2"/>', '<TiffData IFD="0" NumPlanes="x" PlaneCount="2"/>',
+                    '<TiffData IFD="1" FirstC="0" NumPlanes="1"/><TiffData IFD="0" FirstC="1" NumPlanes="1"/>'):
         files[records] = ome(described(2, records=records), Page(), Page(WORDS[::-1]))
     # Registration takes channel names of up to 120 characters without control characters.
     files |= {f"a name of {len(name)} {name[:4]!r}": ome(described(2, names=[name, "GFP"]), Page(), Page())
@@ -622,11 +627,12 @@ def test_ome_descriptions(judge):
     # Files of 2008 are read with the names that stand beside the pixels; without any, the channels have none.
     # Descriptions that are not one for each channel name none.
     names = {name: answers[f"2 {name} as ome"][0]["channel_names"] for name in (
-        "the schema of 2008", "no channels", "one channel beside less", "one channel beside more", "one channel of two", "channels beside and inside")}
+        "the schema of 2008", "places of 2008", "places in another order", "no channels", "one channel beside less", "one channel beside more", "one channel of two", "channels beside and inside")}
     none = [None, None]
-    assert names == {"the schema of 2008": ["Dye 0", "Dye 1"], "no channels": none, "one channel beside less": none, "one channel beside more": none,
+    assert names == {"the schema of 2008": ["Dye 0", "Dye 1"], "places of 2008": ["Dye 0", "Dye 1"], "places in another order": none, "no channels": none, "one channel beside less": none, "one channel beside more": none,
                      "one channel of two": none, "channels beside and inside": ["DAPI", None]}
     assert answers["2 colours of 2008 as ome"][0]["code"] == COLOUR
+    assert {answers[f'<TiffData IFD="0" {name}="2"/> as ome'][0]["code"] for name in ("NumPlanes", "PlaneCount")} == {None}
     assert answers["2 two images as ome"][0]["found"] == {"images": 2}
     assert answers["5 plain as ome"][0]["found"] == {"channels": 5}
     readable = {name for name in descriptions(2) if roles(answers)[f"2 {name} as ome"] == "image"}
