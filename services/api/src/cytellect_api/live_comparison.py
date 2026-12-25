@@ -35,6 +35,7 @@ from .regions import is_region
 from .storage import read_json
 
 LIVE = "live"
+UNSUPPORTED = "live_comparison_unsupported"
 # While no image has a group, all of them are shown together and none is compared.
 UNGROUPED = "All images"
 
@@ -259,8 +260,6 @@ def register_live_comparison_routes(api, store, owner, workspace):
         from cytellect_analysis.common_statistics import SAFE_ERROR_CODES, analyze_region_comparison
 
         workspace(wid, who)
-        if not all(supported(measure.selection) for measure in body.measures):
-            raise HTTPException(422, "live_comparison_unsupported")
         read_missing_records(store, wid)
         places = {fid: own.model_dump(mode="json") for fid, own in field_metadata(body.experiment).items()}
         compared = body.experiment.compared()
@@ -271,6 +270,9 @@ def register_live_comparison_routes(api, store, owner, workspace):
         report, config, missing = joined(wid, body.images, places)
         answers: list[LiveComparison | str] = []
         for measure in body.measures:
+            if not supported(measure.selection):
+                answers.append(UNSUPPORTED)  # The others have their figures all the same.
+                continue
             comparison = RegionComparisonRequestV3(mode="region-experimental-unit", version="3.0.0", selection=measure.selection,
                                                    method=measure.method, p_from=measure.p_from, **request)
             try:

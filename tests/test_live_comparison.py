@@ -173,8 +173,9 @@ def test_only_the_owners_results_are_read(experiment):
 
 
 def test_a_measure_that_needs_the_outlines_is_left_to_the_statistics_job(experiment):
-    assert live(experiment, measure(selection={**SELECTION, "region_set_id": "nuclei", "metric": "circularity", "channel_id": None}),
-                status=422)["detail"] == "live_comparison_unsupported"
+    outlines = measure(selection={**SELECTION, "region_set_id": "nuclei", "metric": "circularity", "channel_id": None})
+    found = live(experiment, measure(), outlines, measure())["comparisons"]
+    assert found[1] == "live_comparison_unsupported" and found[0] == found[2] == live(experiment)["comparisons"][0]
 
 
 def test_an_image_whose_detection_failed_is_named(experiment):
