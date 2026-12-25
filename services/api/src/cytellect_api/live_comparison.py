@@ -2,8 +2,9 @@
 
 The figure follows every correction, so it cannot wait for a job of the worker. This route takes the experiment as the
 screen has it, also before it is saved, reads the saved measurements of the results it is given, and lets the shared
-implementation calculate (region comparison 3.0.0): the values and the tests are the ones a saved comparison has. Nothing
-is stored and nothing is changed; a figure that is kept is made by the statistics job, from an immutable set of results.
+implementation calculate (region comparison 3.0.0): the values and the tests are the ones a saved comparison has. No result
+is stored or changed; a figure that is kept is made by the statistics job, from an immutable set of results, and names the
+design that it was shown with (``experiment_sha256``).
 """
 import hashlib
 import json
@@ -21,6 +22,7 @@ from cytellect_analysis.common_statistics_contracts import (
     RegionComparisonRequestV3,
     WithoutOtherSettings,
 )
+from cytellect_analysis.compartment_review import comparable_region_recipe
 from cytellect_analysis.descriptive_contracts import positive_nuclei_of
 from cytellect_analysis.experiment_layout import (
     ComparedGroup,
@@ -28,6 +30,7 @@ from cytellect_analysis.experiment_layout import (
     comparison_of,
     field_metadata,
 )
+from cytellect_analysis.experiment_strata import design_sha256
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_analysis.nuclear_features import is_feature
 from cytellect_analysis.positive_nuclei_contracts import BrightnessAxis, Source
@@ -44,8 +47,9 @@ from .regions import is_region
 from .storage import read_json
 
 LIVE = "live"
-# While no image has a group, all of them are shown together and none is compared.
-UNGROUPED = "All images"
+UNSUPPORTED = "live_comparison_unsupported"
+# Nucleoli and nucleoplasm: a nucleus in which none was found has no value, and the researcher has to see which these are.
+INSIDE_NUCLEI = "fiji_nuclear_compartment"
 
 
 class LiveImage(RegionModel):
@@ -220,12 +224,16 @@ class LiveComparison(RegionModel):
 
 
 class LiveComparisonAnswer(RegionModel):
-    # In the order of the figure; empty while no image has a group.
+    # The design that this answers. A kept figure names it, so that it cannot be made of a design that changed meanwhile.
+    experiment_sha256: str
+    # In the order of the figure; one without a group while no image has one.
     groups: list[LiveGroup]
     # One for each measure asked for; an error code where it has no value in these results.
     comparisons: list[LiveComparison | str]
-    # Images whose result has no measurement (the detection failed), or one made in another way than most of the others.
+    # Images without values: the detection failed, or its files are gone.
     without_result: list[str]
+    # Images that were detected with other settings, or measured in another way, than most: they are not in the figure.
+    measured_otherwise: list[str]
 
 
 def _part(model: type[RegionModel], row: dict[str, Any]) -> dict[str, Any]:
@@ -260,6 +268,13 @@ def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
         "p_value": value["p_value"], "notes": value["notes"], "without_other_settings": value["without_other_settings"],
         "brightness": _part(LiveBrightness, value["brightness"]) if value["brightness"] else None,
         "positive": None if judged is None else _positive(judged, nuclei, place)})
+
+
+def way_of(result: dict[str, Any], report: dict[str, Any]) -> str:
+    """How the outlines and the values of an image came about: the settings of the detection, and what was subtracted. A saved
+    set of results (region_cohorts.py) holds images of one way only, so a figure of several could not be kept."""
+    return json.dumps([report.get("protocol_version", "1.0.0"), result["config"].get("measurement"), comparable_region_recipe(result["config"]["recipe"])],
+                      sort_keys=True)
 
 
 def supported(selection) -> bool:
@@ -322,7 +337,10 @@ def register_live_comparison_routes(api, store, owner, workspace):
                 missing.append(fid)
                 continue
             if result["id"] not in reports:
-                reports[result["id"]] = read_json(store.files.get(result["result_dir"], "measurements.json"))
+                try:
+                    reports[result["id"]] = read_json(store.files.get(result["result_dir"], "measurements.json"))
+                except (OSError, ValueError):
+                    reports[result["id"]] = {"field_tables": {}}  # its file is gone or broken: an image without a result
             report = recalibrated_report(reports[result["id"]], fid, registered[fid]["image_info"].get("calibration"))
             if fid in report["field_tables"]:
                 found[fid] = image, result, report
@@ -330,12 +348,12 @@ def register_live_comparison_routes(api, store, owner, workspace):
                 missing.append(fid)
         if not found:
             raise HTTPException(409, "analysis_not_ready")
-        # Only values that were measured in one way are compared: what is known of the background depends on it.
-        ways = {fid: (report.get("protocol_version", "1.0.0"), (report.get("measurement") or {}).get("version", "")) for fid, (_, _, report) in found.items()}
+        # Only values that came about in one way are compared, as in a saved set of results.
+        ways = {fid: way_of(result, report) for fid, (_, result, report) in found.items()}
         usual = max(sorted(set(ways.values())), key=list(ways.values()).count)
-        missing += [fid for fid, way in ways.items() if way != usual]
+        otherwise = [fid for fid, way in ways.items() if way != usual]
         _, first, report = found[next(fid for fid, way in ways.items() if way == usual)]
-        recipe, protocol, policy = first["config"]["recipe"], usual[0], report.get("measurement")
+        recipe, protocol, policy = first["config"]["recipe"], report.get("protocol_version", "1.0.0"), report.get("measurement")
         tables, snapshot, exclusions = {}, {}, []
         for fid, (image, result, report) in found.items():
             if ways[fid] != usual:
@@ -350,7 +368,7 @@ def register_live_comparison_routes(api, store, owner, workspace):
         # The shared code reads reviewed results only; here the researcher is looking at them.
         config = {"recipe": recipe, "field_ids": sorted(tables), "field_snapshot": snapshot, "exclusions": exclusions, "backgrounds": {},
                   "review_record": {"confirmed_at": time.time()}, **({"measurement": policy} if policy is not None else {})}
-        return joint, config, sorted(missing)
+        return joint, config, sorted(missing), sorted(otherwise)
 
     @api.post("/v1/workspaces/{wid}/live-comparison", response_model=LiveComparisonAnswer)
     def compare(wid: str, body: LiveComparisonRequest, who: Owner):
@@ -358,39 +376,40 @@ def register_live_comparison_routes(api, store, owner, workspace):
         from cytellect_analysis.experiment_comparison_result import compare_source, judge_source
 
         workspace(wid, who)
-        if not all(supported(measure.selection) for measure in body.measures):
-            raise HTTPException(422, "live_comparison_unsupported")
         read_missing_records(store, wid)
-        places = {fid: own.model_dump(mode="json") for fid, own in field_metadata(body.experiment).items()}
-        compared = body.experiment.compared()
+        places = {fid: own.model_dump(mode="json") for fid, own in field_metadata(body.experiment, [image.field_id for image in body.images]).items()}
         request = comparison_of(body.experiment, body.contrasts)
-        if not compared:
-            places = {image.field_id: {**places.get(image.field_id, {}), "condition": UNGROUPED} for image in body.images}
-            request = {**request, "conditions": [UNGROUPED], "contrasts": None}
         results, registered = saved(wid, body.images)
+        # Nucleoli and nucleoplasm are results of their own; a figure is of one kind of outlines.
+        inside = any((results[image.revision_id]["config"].get("recipe") or {}).get("source") == INSIDE_NUCLEI for image in body.images)
         tables = cache(lambda: joined(body.images, places, results, registered))
         answers: list[LiveComparison | str] = []
-        missing: list[str] | None = None
+        left: tuple[list[str], list[str]] | None = None  # the images without values, and those measured in another way
         for measure in body.measures:
+            if not supported(measure.selection) or inside:
+                answers.append(UNSUPPORTED)  # The others have their figures all the same.
+                continue
             comparison = RegionComparisonRequestV3(mode="region-experimental-unit", version="3.0.0", selection=measure.selection,
                                                    method=measure.method, p_from=measure.p_from, **request)
             def read(comparison=comparison):
-                report, config, missing = tables()
-                return comparison_source(report, config, comparison), missing
+                report, config, *left = tables()
+                return comparison_source(report, config, comparison), tuple(left)
             try:
                 if positive_nuclei_of(measure.selection) is not None:
                     key = [wid, measure.selection.model_dump(mode="json", exclude={"positivity": {"shift"}}), comparison.conditions, places,
                            [(image.field_id, image.revision_id, results[image.revision_id]["state"], registered.get(image.field_id, {}).get("image_info"))
                             for image in body.images]]
-                    source, missing = kept.get(hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest(), read)
+                    source, left = kept.get(hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest(), read)
                     judged = judge_source(source, comparison)
                 else:
-                    (source, missing), judged = read(), None
+                    (source, left), judged = read(), None
                 answers.append(_answer(compare_source(source, comparison, judged=judged, nuclei=False), judged, source.nuclei))
             except ValueError as error:
                 code = str(error)
                 if code not in SAFE_ERROR_CODES:
                     raise
                 answers.append(code)
-        groups = [LiveGroup(**own.model_dump(), condition=body.experiment.name_of(own)) for own in compared]
-        return LiveComparisonAnswer(groups=groups, comparisons=answers, without_result=tables()[2] if missing is None else missing)
+        groups = [LiveGroup(**own.model_dump(), condition=body.experiment.name_of(own)) for own in body.experiment.compared()]
+        without, otherwise = tables()[2:] if left is None else left
+        return LiveComparisonAnswer(experiment_sha256=design_sha256(body.experiment), groups=groups, comparisons=answers, without_result=without,
+                                    measured_otherwise=otherwise)

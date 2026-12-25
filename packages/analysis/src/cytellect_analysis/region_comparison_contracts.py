@@ -8,7 +8,8 @@ from .descriptive_contracts import NUCLEAR_SHAPE_METRICS, RegionSelection
 from .regions import Id, RegionModel
 
 Text = Annotated[str, Field(min_length=1, max_length=200)]
-Condition = Annotated[str, Field(min_length=1, max_length=80)]
+# A group of a design 2.0.0 is called by its level and its own name, each with up to 80 characters.
+Condition = Annotated[str, Field(min_length=1, max_length=200)]
 
 
 class ComparisonDesign(RegionModel):

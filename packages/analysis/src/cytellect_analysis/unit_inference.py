@@ -71,6 +71,8 @@ def holm(p_values):
 
 
 def apply_holm(comparisons, family_id):
+    if not comparisons:
+        return comparisons  # an empty family (a descriptive comparison) has nothing to adjust
     for row, p in zip(comparisons, holm([row["p_value"] for row in comparisons]), strict=True):
         row["p_holm"] = float(p)
         row["correction_family"] = family_id
