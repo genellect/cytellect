@@ -20,7 +20,13 @@ from cytellect_analysis.gfp_gate import (
     control_thresholds,
     exploratory_thresholds,
 )
-from cytellect_analysis.images import open_tiff, read_pixels, render_preview_with_display, sha256
+from cytellect_analysis.images import (
+    REDUCED_SIDES,
+    open_tiff,
+    read_pixels,
+    render_preview_with_display,
+    sha256,
+)
 from cytellect_analysis.import_words import axis_note, reading_lines
 from cytellect_analysis.masks import contours
 from cytellect_analysis.pixel_size import field_pixel_size
@@ -43,7 +49,7 @@ from pydantic import BaseModel, Field, FiniteFloat, ValidationError, computed_fi
 from sqlalchemy import func, select, update
 
 from .acquisition import current_report, file_calibration, read_missing_records
-from .db import fields, uid, workspaces
+from .db import CommitUnanswered, fields, next_position, uid, workspaces
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
 from .region_enqueue import enqueue_region, validate_region_request
@@ -309,11 +315,14 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                              metadata=spec.metadata.model_dump(mode="json"),
                              image_info=info.model_dump(mode="json"), synthetic=False,
                              client_upload_id=spec.client_upload_id, upload_fingerprint=fingerprint,
-                             display_name=spec.display_name))
+                             display_name=spec.display_name, position=next_position(conn, wid)))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             keep_folder = True
             return result
+        except CommitUnanswered:
+            keep_folder = True
+            raise
         except HTTPException:
             raise
         except RegionReadError as exc:
@@ -331,7 +340,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
 
     @api.get("/v1/region-fields/{fid}/preview", response_class=Response, responses=REGION_PREVIEW_PNG_RESPONSE)
     def preview(fid: str, channel_id: str, who: Owner, low: float = 0, high: float = 100, gain: float = 1,
-                plane: Literal["measured", "outline"] = "measured"):
+                size: Literal["full", "reduced", "small"] = "full", plane: Literal["measured", "outline"] = "measured"):
         """A colour of a field. `plane=outline` shows the plane that outlines are detected on (the largest value of a stack);
         it is the measured one where there is no other."""
         f = field_record(fid, who)
@@ -381,7 +390,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         # images rendered each plane again. The key holds the plane's identity, the display settings and the
         # renderer's version; the folder goes with the field when the workspace is deleted.
         key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, *(["outline"] if shown == "outline" else []), channel_id, low, high, gain, path.stat().st_size,
-                                         path.stat().st_mtime_ns]).encode("ascii")).hexdigest()[:32]
+                                         path.stat().st_mtime_ns, *([size] if size != "full" else [])]).encode("ascii")).hexdigest()[:32]
         cache = store.files.work("workspaces", f["workspace_id"], "fields", fid, "previews")
         png_path, display_path = cache / f"{key}.png", cache / f"{key}.json"
         if png_path.is_file() and display_path.is_file():
@@ -389,7 +398,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         else:
             pixels = np.load(path, allow_pickle=False)
             png, display = render_preview_with_display(
-                {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False,
+                {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False, side=REDUCED_SIDES.get(size),
             )
             header = json.dumps(display.model_dump(), ensure_ascii=True, separators=(",", ":"))
             cache.mkdir(exist_ok=True)

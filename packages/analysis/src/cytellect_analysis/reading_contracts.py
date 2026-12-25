@@ -53,7 +53,8 @@ class HeightsRead(RegionModel):
 class TimesRead(RegionModel):
     count: Count
     used: Number
-    step_s: Annotated[FiniteFloat, Field(gt=0)] | None = None
+    step_s: Annotated[FiniteFloat, Field(gt=0)] | None = None  # None also when it changes, as after a pause
+    used_s: FiniteFloat | None = None  # from the first time point to the one that is used
 
 
 class ColourRead(RegionModel):
@@ -104,11 +105,14 @@ class FieldReading(RegionModel):
     # A colour picture on a bright ground (DAB, H&E, a photograph): its values do not say how much stain there is, so only
     # number and area mean something.
     bright_ground: bool = Field(default=False, exclude_if=_empty)
+    # The file shows its large values as dark. Here they are bright, and the values are those of the file.
+    inverted: bool = Field(default=False, exclude_if=_empty)
     # The rows are not places but moments: one line, scanned again and again.
     lines_over_time: bool = Field(default=False, exclude_if=_empty)
     cut_off: bool = Field(default=False, exclude_if=_empty)  # the file ends before all of its planes do
     not_read: list[PlanesNotRead] = Field(default_factory=list, exclude_if=_empty)
-    # Files of the same set, by the names that this one gives them, that were not chosen.
+    # Files that were not chosen, by the names that this one gives them, and that hold planes of the field or the rest of its
+    # recording. Of a set whose files hold other places each, only what this field lacks.
     absent: list[Text] = Field(default_factory=list, exclude_if=_empty)
     # Other fields of the same file that show the same place: the same cells would be counted twice.
     same_place: list[Text] = Field(default_factory=list, exclude_if=_empty)

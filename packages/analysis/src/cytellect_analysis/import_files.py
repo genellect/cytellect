@@ -35,11 +35,21 @@ def _joined(pieces: Sequence[str], short: int) -> str:
 
 def places(paths: Sequence[str], taken: Sequence[str] = ()) -> list[str]:
     """For each chosen file its place below the folder of the import: its own names, so that a file of a microscope finds
-    the others of its set, and never a way out of that folder. No two files get one place, nor one that is ``taken``."""
-    split = []
+    the others of its set, and never a way out of that folder. No two files get one place, nor one that is ``taken``.
+
+    Two folders may have one name ("DMSO" of two days). Where a path comes again, another folder begins, and all that follows
+    goes into a tree of its own: so the files of a set stay together."""
+    split, tree, there = [], 1, {place.casefold() for place in taken}
+    while any(place.startswith(f"~{tree + 1}/") for place in there):
+        tree += 1
+    here = {place.removeprefix(f"~{tree}/") for place in there if place.startswith(f"~{tree}/") or tree == 1}
     for number, path in enumerate(paths):
-        pieces = [piece for part in re.split(r"[/\\]+", unicodedata.normalize("NFC", path)) if (piece := _piece(part))]
-        split.append(pieces or [f"file-{number + 1}"])
+        pieces = [piece for part in re.split(r"[/\\]+", unicodedata.normalize("NFC", path)) if (piece := _piece(part))] or [f"file-{number + 1}"]
+        name = "/".join(pieces).casefold()
+        if name in here:
+            tree, here = tree + 1, set()
+        here.add(name)
+        split.append(pieces if tree == 1 else [f"~{tree}", *pieces])
     # Long folders are shortened for all files alike, or for none.
     short = next((count for count in range(max((len(pieces) for pieces in split), default=1)) if all(len(_joined(pieces, count)) <= LONGEST for pieces in split)),
                  max((len(pieces) for pieces in split), default=1))

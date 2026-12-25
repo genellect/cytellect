@@ -20,14 +20,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select, update
 from starlette.concurrency import run_in_threadpool
 
-from .db import fields, imports, jobs, replaced_fields, uid, workspaces
+from .db import FIELD_ORDER, CommitUnanswered, fields, imports, jobs, replaced_fields, uid, workspaces
 
 # The most that one request carries of a file. A larger file is sent in several, one after the other: a connection that
 # breaks then costs little, and every way to the server lets it pass.
 PIECE_BYTES = 64 * 1024**2
-# Left free on the disk: for what is read from the files and for the database, which records what happened.
-RESERVE_BYTES = 2 * 1024**3
-WRITTEN_AT_ONCE = 1024**2
+# Left free on the disk, for the database, which records what happened, and for the system.
+RESERVE_BYTES = 512 * 1024**2
+WRITTEN_AT_ONCE = 8 * 1024**2  # bytes: each writing waits for a thread, and on a busy computer longer than for the disk
 
 
 class ImportFile(BaseModel):
@@ -192,13 +192,15 @@ def import_view(conn, record, fields_from: int = 0) -> dict[str, Any]:
     """An import as the API answers it. ``record`` needs no list of files."""
     iid = record["id"]
     job = conn.execute(select(jobs.c.id, jobs.c.state, jobs.c.error).where(jobs.c.revision_id == iid, jobs.c.kind == "import")
-                       .order_by(jobs.c.created.desc())).first()
+                       .order_by(jobs.c.created.desc(), jobs.c.id)).first()
     states: dict[str, ImportState] = {"queued": "queued", "running": "reading", "succeeded": "done", "failed": "failed", "cancelled": "cancelled"}
     reading = fields.c.image_info["reading"]
     live = conn.execute(select(fields.c.id, fields.c.display_name, reading["form"].as_string().label("form"),
-                               reading["sources"][0]["path"].as_string().label("path")).where(fields.c.import_id == iid)).all()
+                               reading["sources"][0]["path"].as_string().label("path"))
+                        .where(fields.c.import_id == iid).order_by(*FIELD_ORDER)).all()
     after = {row.id: row.replaced_by for row in conn.execute(
-        select(replaced_fields.c.id, replaced_fields.c.replaced_by).where(replaced_fields.c.import_id == iid))}
+        select(replaced_fields.c.id, replaced_fields.c.replaced_by).where(replaced_fields.c.import_id == iid)
+        .order_by(replaced_fields.c.position, replaced_fields.c.id))}
     replaces: dict[str | None, list[str]] = {}
     for old, new in after.items():
         while new in after:
@@ -298,6 +300,9 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 result = import_view(conn, light(conn, wid, iid))
             keep = True
             return result
+        except CommitUnanswered:
+            keep = True
+            raise
         finally:
             if not keep:
                 shutil.rmtree(folder)
@@ -438,7 +443,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         workspace(wid, who)
         with store.transaction() as conn:
             touch(conn, wid)
-            rows = conn.execute(select(fields).where(fields.c.workspace_id == wid)).mappings().all()
+            rows = conn.execute(select(fields).where(fields.c.workspace_id == wid).order_by(*FIELD_ORDER)).mappings().all()
             forms = {row["id"]: row["image_info"]["reading"]["form"] for row in rows if row["import_id"] is not None}
             if body.field_id not in {row["id"] for row in rows}:
                 raise HTTPException(404, "field_not_found")
@@ -471,7 +476,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             record = light(conn, wid, iid)
             if conn.execute(select(fields.c.id).where(fields.c.import_id == iid)).first() is not None:
                 raise HTTPException(409, "import_has_fields")
-            if conn.execute(select(jobs.c.id).where(jobs.c.revision_id == iid, jobs.c.lease_until > time.time())).first() is not None:
+            if conn.execute(select(jobs.c.id).where(jobs.c.revision_id == iid, jobs.c.lease_until > store.now(conn))).first() is not None:
                 raise HTTPException(409, "import_is_being_read")
             conn.execute(update(jobs).where(jobs.c.revision_id == iid, jobs.c.state == "queued").values(state="cancelled"))
             conn.execute(delete(imports).where(imports.c.id == iid))

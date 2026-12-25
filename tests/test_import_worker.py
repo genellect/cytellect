@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis.region_contracts import RegionImageInfo
-from cytellect_api import imports as routes
 from cytellect_api.db import (
     fields,
     imports,
@@ -25,9 +24,15 @@ from cytellect_worker import imports as worker
 from cytellect_worker.main import process_one
 from sqlalchemy import select, update
 from test_api_worker import HEADERS
+from test_importing import ome_set
 from test_imports import CLIENT_ID, FORMATS, announce, lab, send  # noqa: F401 (lab is a fixture)
 
 RNG = np.random.default_rng(20261225)
+
+
+@pytest.fixture(autouse=True)
+def without_the_general_reader(monkeypatch):
+    monkeypatch.delenv("CYTELLECT_FIJI_EXECUTABLE", raising=False)
 
 
 def tiff(*shape, **more):
@@ -81,7 +86,7 @@ class Lab:
 
 @pytest.fixture
 def bench(lab, monkeypatch):  # noqa: F811
-    monkeypatch.delenv("CYTELLECT_FIJI_EXECUTABLE", raising=False)
+    monkeypatch.setattr(worker, "RESERVE_BYTES", 0)
     return Lab(*lab)
 
 
@@ -127,6 +132,34 @@ def test_a_folder_that_belongs_to_a_file_is_added_and_the_rest_is_not_read_again
     view = bench.read(view["id"])
     # The folder is there now. What it holds is no recording of the microscope; the general reader, which would say so, is not here.
     assert [one["why"] for one in view["without_picture"]] == ["reader_missing"] and bench.fields()["a"]["id"] == before and "late" in bench.fields()
+
+
+def test_the_other_places_of_a_set_can_follow(bench, tmp_path):
+    """Each file of the set names all of them. The first was chosen alone; the second is added to the same import."""
+    planes = ome_set(tmp_path, {"s_p0.ome.tif": (0, 0), "s_p1.ome.tif": (1, 0)}, 2, ["DAPI"])
+    contents = [(tmp_path / f"s_p{number}.ome.tif").read_bytes() for number in range(2)]
+    view = bench.read(bench.choose([("s_p0.ome.tif", contents[0])])["id"])
+    first, = bench.fields().values()
+    assert not first["reading_lines"] and not view["without_picture"]
+    answer = bench.client.post(f"/v1/workspaces/{bench.wid}/imports/{view['id']}/files", headers=HEADERS, json={
+        "files": [{"path": "s_p1.ome.tif", "bytes": len(contents[1])}]}).json()
+    send(bench.client, bench.wid, view["id"], answer[0]["number"], contents[1])
+    bench.start(view["id"])
+    assert bench.read(view["id"])["progress"]["read"] == 2
+    rows = list(bench.fields().values())
+    assert [row["id"] for row in rows][0] == first["id"] and len(rows) == 2
+    assert np.array_equal(bench.array(rows[1], "channel-dapi.npy"), planes[1, 0])
+
+
+def test_the_files_of_a_set_in_a_zip_find_each_other(bench, tmp_path):
+    ome_set(tmp_path, {"f_C0.ome.tif": (0, 0), "f_C1.ome.tif": (0, 1)}, 1, ["DAPI", "GFP"])
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as out:
+        for name in ("f_C0.ome.tif", "f_C1.ome.tif"):
+            out.write(tmp_path / name, f"day 1/{name}")
+    view = bench.read(bench.choose([("images.zip", packed.getvalue())])["id"])
+    field, = bench.fields().values()
+    assert [channel["channel_id"] for channel in field["image_info"]["channels"]] == ["dapi", "gfp"] and not view["without_picture"]
 
 
 def test_another_way_to_read_takes_the_place_of_the_fields_and_keeps_what_was_said_about_them(bench):
@@ -182,6 +215,7 @@ def test_another_way_to_read_takes_the_place_of_the_fields_and_keeps_what_was_sa
     assert bench.change({"field_id": new["one"]["id"], "scope": "field", "reading": {"heights": {"first": 0, "last": 1}}}).status_code == 202
     bench.read(view["id"])
     now = bench.fields()
+    assert list(now) == ["one", "two", "flat", "late"]  # each stands where the one stood that it took the place of
     assert {name: now[name]["axis_note"] for name in now} == {"one": "Z 2 枚の合計", "two": "Z の 3 枚目", "flat": None, "late": "Z の 3 枚目"}
     assert len(bench.change({"field_id": now["two"]["id"], "reading": None}).json()) == 2
     bench.read(view["id"])
@@ -192,20 +226,20 @@ def test_another_way_to_read_takes_the_place_of_the_fields_and_keeps_what_was_sa
 
 def test_files_that_are_put_together_later_leave_one_field(bench):
     one, two = tiff(20, 20), tiff(20, 20)
-    view = bench.read(bench.choose([("a_1.tif", one[0]), ("a_2.tif", two[0])])["id"])
+    view = bench.read(bench.choose([("a_1.tif", one[0]), ("a_2.tif", two[0]), ("b.tif", tiff(20, 20)[0])])["id"])
     before = bench.fields()
-    assert set(before) == {"a_1", "a_2"}
+    assert list(before) == ["a_1", "a_2", "b"]
     path = f"/v1/workspaces/{bench.wid}/imports/{view['id']}/arrangement"
     plan = {"fields": [{"name": "a", "files": [{"path": "a_1.tif", "colour": "DAPI", "stain": "DAPI"}, {"path": "a_2.tif", "colour": "GFP"}]}]}
     assert bench.client.put(path, headers=HEADERS, json={"plan": plan}).json()["state"] == "queued"
     view = bench.read(view["id"])
     after = bench.fields()
-    assert list(after) == ["a"] and [channel["label"] for channel in after["a"]["image_info"]["channels"]] == ["DAPI", "GFP"]
-    assert set(view["fields"][0]["replaces"]) == {row["id"] for row in before.values()}
+    assert list(after) == ["a", "b"] and [channel["label"] for channel in after["a"]["image_info"]["channels"]] == ["DAPI", "GFP"]
+    assert set(view["fields"][0]["replaces"]) == {before[name]["id"] for name in ("a_1", "a_2")}
     # And apart again.
     bench.client.put(path, headers=HEADERS, json={"plan": {"fields": []}})
     view = bench.read(view["id"])
-    assert set(bench.fields()) == {"a_1", "a_2"} and view["progress"]["fields"] == 2
+    assert list(bench.fields()) == ["a_1", "a_2", "b"] and view["progress"]["fields"] == 3
 
 
 def test_what_was_set_aside_can_be_used_and_taken_back(bench):
@@ -223,6 +257,15 @@ def test_what_was_set_aside_can_be_used_and_taken_back(bench):
     # The same bytes in another import are the same image, too.
     other = bench.read(bench.choose([("again.tif", content)])["id"])
     assert [(one["why"], one["of"]) for one in other["aside"]] == [("copy", "a")] and not other["fields"]
+
+
+def test_two_images_that_were_chosen_by_one_path_are_two_fields(bench):
+    """The folder DMSO of day 1 and that of day 2, each chosen by itself."""
+    first, second = tiff(16, 16), tiff(16, 16)
+    view = bench.read(bench.choose([("DMSO/1.tif", first[0]), ("DMSO/1.tif", second[0])])["id"])
+    assert view["progress"]["fields"] == 2 and not view["aside"]
+    planes = [bench.array(row, "channel-c1.npy") for row in bench.client.get(f"/v1/workspaces/{bench.wid}/region-fields").json()]
+    assert np.array_equal(planes[0], first[1]) and np.array_equal(planes[1], second[1])
 
 
 def test_colours_keep_their_ids_over_the_imports_of_a_workspace(bench):
@@ -278,6 +321,7 @@ def test_the_disk_is_the_only_end_and_what_was_read_stays(bench, monkeypatch):
     view = bench.choose([("a.tif", tiff(16, 16)[0])])
     free = worker.shutil.disk_usage(bench.store.root)
     with monkeypatch.context() as short:
+        short.setattr(worker, "RESERVE_BYTES", 5000)
         short.setattr(worker.shutil, "disk_usage", lambda _path: free._replace(free=1000))
         view = bench.read(view["id"])
     assert (view["state"], view["problem"]) == ("failed", {
@@ -393,4 +437,3 @@ def test_a_workspace_that_is_deleted_ends_its_import(bench):
 
     cleanup(bench.store)
     assert not bench.store.rows(imports) and not bench.store.rows(jobs) and not (bench.store.root / "workspaces" / bench.wid).exists() and view
-    assert routes.RESERVE_BYTES

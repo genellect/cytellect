@@ -3752,6 +3752,11 @@ export interface components {
              */
             bright_ground: boolean;
             /**
+             * Inverted
+             * @default false
+             */
+            inverted: boolean;
+            /**
              * Lines Over Time
              * @default false
              */
@@ -4272,6 +4277,13 @@ export interface components {
              * @description Registration's reason code for a label or unreadable file; null for an image
              */
             code: string | null;
+            /**
+             * Found
+             * @description The file's own numbers a refusal is about: width and height, z and t, channels, pages or images
+             */
+            found: {
+                [key: string]: number;
+            } | null;
             /** Sha256 */
             sha256: string;
             /** Bytes */
@@ -7952,6 +7964,8 @@ export interface components {
             used: number;
             /** Step S */
             step_s?: number | null;
+            /** Used S */
+            used_s?: number | null;
         };
         /** ValidatedDiscussion */
         ValidatedDiscussion: {
@@ -9926,6 +9940,7 @@ export interface operations {
                 low?: number;
                 high?: number;
                 gain?: number;
+                size?: "full" | "reduced" | "small";
                 plane?: "measured" | "outline";
             };
             header?: never;
@@ -9939,7 +9954,7 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
-                    /** @description Exact PNG display transform, including unscaled original RGB display codes. */
+                    /** @description Exact PNG display transform, including unscaled original RGB display codes. The pixels of a smaller picture are means of the pixels that this transform gives (docs/display.md). */
                     "X-Cytellect-Preview-Display"?: {
                         "application/json": components["schemas"]["RegionPreviewDisplayMetadata"];
                     };

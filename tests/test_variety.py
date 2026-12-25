@@ -33,6 +33,8 @@ def test_the_list_is_complete_and_varied():
     (lambda images: images[0]["files"][0].update(name="../a.tif"), "Z01: ../a.tif"),
     (lambda images: images[0].update(id=".."), "..: not the name of a folder"),
     (lambda images: images[0].update(seen=None), "when its answer was decided"),
+    (lambda images: images[0].update(draw={"seed": "7", "drawn": "2026-12-25"}), "the draw it comes from"),
+    (lambda images: images[0].update(draw=None), "the draw it comes from"),
     (lambda images: images[0]["kinds"].update(target="ほかの何か"), "unknown kind ほかの何か"),
     (lambda images: [images.remove(image) for image in list(images) if "ピンぼけ" in image["kinds"]["look"]], "ピンぼけ has no image and no reason"),
     (lambda images: [images.remove(image) for image in list(images) if image["source"] not in ("IDR", "Zenodo")], "IDR: "),
@@ -43,12 +45,20 @@ def test_what_makes_a_list_wrong_is_said(change, problem):
     assert any(problem in line for line in variety.problems(catalog))
 
 
-def test_a_drawn_image_is_listed_with_its_answer_before_the_product_sees_it():
-    catalog = copy.deepcopy(CATALOG)
-    sources = [image["source"] for image in catalog["images"]]
-    rare = min(catalog["images"], key=lambda image: sources.count(image["source"]))
-    catalog["images"].append({**rare, "id": "D01", "seen": False})
-    assert variety.problems(catalog) == []
+def test_whole_draws_join_the_list_one_after_the_other():
+    """At each of the five stages, 30 images are listed with their answers before the product sees them."""
+    like = CATALOG["images"][0]
+    for seed in range(20):
+        catalog, studies = {**CATALOG, "images": list(CATALOG["images"])}, set()
+        for stage in range(5):
+            drawn = variety.draw(SOURCES, catalog, 30, seed=100 * seed + stage)
+            studies |= {entry["study"] for entry in drawn}
+            catalog["images"] += [{**like, "id": f"D{stage}-{index}", "source": entry["collection"], "page": entry["page"], "licence": entry["licence"],
+                                   "seen": False, "draw": {"seed": 100 * seed + stage, "drawn": "2026-12-25"},
+                                   "files": [{"name": "a.tif", "url": entry["url"], "bytes": entry["bytes"], "sha256": "0" * 64}]}
+                                  for index, entry in enumerate(drawn)]
+            assert variety.problems(catalog) == []
+        assert len(studies) == 150
 
 
 @pytest.fixture
@@ -136,6 +146,14 @@ def test_a_host_that_sends_whole_files_only_and_one_that_breaks_off(host, tmp_pa
     assert asked.count("/cut/a.tif") == 2
 
 
+def test_a_host_that_does_not_answer_is_asked_four_times(tmp_path, monkeypatch):
+    waited = []
+    monkeypatch.setattr(variety.time, "sleep", waited.append)
+    with pytest.raises(OSError):
+        variety.take(listed("a.tif", "http://127.0.0.1:1/a.tif", b"x"), tmp_path / "a.tif")
+    assert waited == [2, 8, 20]
+
+
 def test_no_file_is_written_outside_the_output_folder(tmp_path):
     kinds = {"target": "核", "mode": "共焦点", "file": "TIFF", "look": []}
     for name, file in (("..", "a.tif"), ("/tmp/x", "a.tif"), ("P1", "../a.tif"), ("P1", "a\\b.tif"), ("P1", "..")):
@@ -168,26 +186,13 @@ def test_the_draw_can_be_repeated_and_takes_no_image_that_was_looked_at():
     pages, urls = {image["page"] for image in CATALOG["images"]}, {file["url"] for image in CATALOG["images"] for file in image["files"]}
     assert not {entry["page"] for entry in drawn} & pages and not {entry["url"] for entry in drawn} & urls
     assert len({entry["study"] for entry in drawn}) == 30
-    counts = [sum(entry["collection"] == name for entry in drawn) for name in SOURCES["collections"]]
-    assert max(counts) <= 30 * variety.SHARE_OF_DRAW
     with pytest.raises(SystemExit, match="to draw from"):
         variety.draw(SOURCES, CATALOG, 5000, seed=7)
 
 
-def test_there_is_enough_for_a_draw_at_each_of_the_five_stages():
-    """The drawn images join the list, so that the next draw takes others."""
-    for seed in range(20):
-        catalog, studies = {"images": list(CATALOG["images"])}, set()
-        for stage in range(5):
-            drawn = variety.draw(SOURCES, catalog, 30, seed=100 * seed + stage)
-            studies |= {entry["study"] for entry in drawn}
-            catalog["images"] += [{"page": entry["page"], "files": [{"url": entry["url"]}]} for entry in drawn]
-        assert len(studies) == 150
-
-
 def test_what_is_drawn_from_can_be_fetched_and_is_named():
     for name, part in SOURCES["collections"].items():
-        assert len(part["studies"]) >= 20, name
+        assert part["studies"], name
         for study in part["studies"]:
             assert study["licence"] in variety.LICENCES, study["id"]
             assert study["page"].startswith("https://") and study["base"].startswith("https://") and study["files"], study["id"]

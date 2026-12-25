@@ -62,7 +62,8 @@ class Import:
     def done(self) -> dict:
         """The fields as they are saved, for another reading."""
         return {"done": {field["key"]: field for field in self.fields.values()},
-                "settled": {event["set"]: len(event["fields"]) for event in self.events if "fields" in event}}
+                "settled": {event["set"]: len(event["fields"]) for event in self.events if "fields" in event},
+                "absent": {event["set"]: event["absent"] for event in self.events if event.get("absent")}}
 
 
 @pytest.fixture
@@ -465,14 +466,48 @@ def test_a_field_that_is_read_in_another_way_keeps_its_colours(root):
     assert [channel.channel_id for channel in again.info("2").channels] == ids
 
 
-def test_a_file_that_belongs_to_one_that_is_there_makes_that_one_read_again(root):
-    """The rest of a recording that was too large for one file, chosen later."""
-    write_colours(root, ["x.tif"])
+def ome_set(folder, files, positions, colours):
+    """OME files that name each other: ``files`` says for each of them which position and colour it holds. Its planes, by both."""
+    planes, folder = {place: numbers(20, 30) for place in files.values()}, Path(folder)
+    marks = {place: (name, number) for number, (name, place) in enumerate(files.items())}
+    images = "".join(
+        f'<Image ID="Image:{position}" Name="Pos{position}"><Pixels ID="Pixels:{position}" DimensionOrder="XYCZT" Type="uint16" SizeX="30" SizeY="20" '
+        f'SizeC="{len(colours)}" SizeZ="1" SizeT="1">' + "".join(f'<Channel ID="Channel:{position}:{index}" SamplesPerPixel="1" Name="{colour}"/>'
+                                                               for index, colour in enumerate(colours))
+        + "".join('<TiffData IFD="0" FirstC="{0}" FirstZ="0" FirstT="0" PlaneCount="1"><UUID FileName="{1}">urn:uuid:{2}</UUID></TiffData>'.format(index, *marks[position, index])
+                  for index in range(len(colours))) + "</Pixels></Image>" for position in range(positions))
+    for number, (name, place) in enumerate(files.items()):
+        record = f'<?xml version="1.0"?><OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06" UUID="urn:uuid:{number}">{images}</OME>'
+        tifffile.imwrite(folder / name, planes[place], description=record, metadata=None)
+    return planes
+
+
+def test_one_position_of_a_set_lacks_nothing_and_the_others_can_follow(root):
+    planes = ome_set(root, {"s_p0.ome.tif": (0, 0), "s_p1.ome.tif": (1, 0)}, 2, ["DAPI"])
+    (root / "s_p1.ome.tif").rename(root.parent / "later.tif")
     first = Import(root)
-    first.fields["x"]["image_info"]["reading"]["absent"] = ["x(1).tif"]
-    assert not Import(root, **first.done).fields
-    write_colours(root, ["x(1).tif"])
-    assert sorted(Import(root, **first.done).fields) == ["x", "x(1)"]
+    assert np.array_equal(first.array("dapi"), planes[0, 0]) and list(first.fields) == ["s_p0"]
+    assert not first.info().reading.absent and not reading_lines(first.info().reading.model_dump())
+    assert not Import(root, **first.done).fields  # nothing new was chosen
+    (root.parent / "later.tif").rename(root / "s_p1.ome.tif")
+    again = Import(root, **first.done)
+    assert np.array_equal(again.array("dapi"), planes[1, 0]) and len(again.fields) == 1
+    assert [len(event["fields"]) for event in again.events if "fields" in event] == [2]
+
+
+def test_a_colour_whose_file_is_missing_is_named_and_can_follow(root):
+    files = {"f_C0.ome.tif": (0, 0), "f_C1.ome.tif": (0, 1), "f_C2.ome.tif": (0, 2)}
+    planes = ome_set(root, files, 1, ["DAPI", "GFP", "Cy5"])
+    plan = {"fields": [planned("f", *((name, {"colour": f"C{index}"}) for index, name in enumerate(files)))]}
+    whole = Import(root, plan)  # that the names speak of three colours, too, changes nothing
+    assert len(whole.fields) == 1 and all(np.array_equal(whole.array(name), planes[0, index]) for index, name in enumerate(("dapi", "gfp", "cy5")))
+    (root / "f_C1.ome.tif").rename(root.parent / "later.tif")
+    first = Import(root)
+    assert [channel.channel_id for channel in first.info().channels] == ["dapi", "cy5"] and np.array_equal(first.array("cy5"), planes[0, 2])
+    assert reading_lines(first.info().reading.model_dump()) == ["ファイルから読めなかった面：GFP", "一緒に選ばれていないファイル：「f_C1.ome.tif」"]
+    (root.parent / "later.tif").rename(root / "f_C1.ome.tif")
+    again = Import(root, **first.done)
+    assert np.array_equal(again.array("gfp"), planes[0, 1]) and [field["key"] for field in again.fields.values()] == [field["key"] for field in first.fields.values()]
 
 
 # --- real files ---
@@ -495,6 +530,21 @@ def test_the_methods_say_how_a_field_was_read(root):
     sentence = methods_sentence(Import(root, forms={"TIFF C1 Z T": {"heights": {"first": 1, "last": 3}, "time": 2}}).info().reading.model_dump())
     assert sentence == (f"read with tifffile {tifffile.__version__} (TIFF); the values are the sum of Z planes 2-4 of 5, 0.5 um apart, pixel by pixel and "
                         "without scaling, and outlines were detected on the largest value of the same planes; time point 3 of 3 (60 s) was used.")
+
+
+def test_a_set_of_a_microscope_may_come_in_a_zip(root):
+    """An image of Olympus with its folder, packed on the computer of the microscope."""
+    import oiffile
+    oiffile.oib2oif(FORMATS / "spleen.oib", root.parent, verbose=0)
+    with zipfile.ZipFile(root / "day 1.zip", "w") as out:
+        for path in sorted(root.parent.rglob("*")):
+            if path.is_file() and path.suffix in (".oif", ".tif", ".pty", ".lut", ".roi", ".bmp"):
+                out.write(path, path.relative_to(root.parent))
+    shutil.copyfile(FORMATS / "spleen.oib", root / "same.oib")
+    read = Import(root)
+    assert len(read.fields) == 2 and not read.without
+    packed, plain = (next(name for name in read.fields if (name == "same") is same) for same in (False, True))
+    assert read.info(packed).reading.format == "OIF" and np.array_equal(read.array("dapi", packed), read.array("dapi", plain))
 
 
 # --- names, and the process ---
@@ -521,9 +571,9 @@ def test_the_process_reads_one_import_and_ends(root):
     write_colours(root, ["a.tif"])
     for name in ("out", "scratch"):
         (root.parent / name).mkdir()
-    job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size}], "out": str(root.parent / "out"),
+    job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size, "mark": "a.tif"}], "out": str(root.parent / "out"),
            "scratch": str(root.parent / "scratch"), "within": str(root), "plan": None, "use": [], "forms": {}, "single": {}, "known": [], "done": {}, "settled": {},
-           "copies": {}, "asides": {}, "skip": [], "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
+           "copies": {}, "asides": {}, "absent": {}, "skip": [], "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
     out = io.StringIO()
     main(io.StringIO(json.dumps(job) + "\n"), out)
     events = [json.loads(line) for line in out.getvalue().splitlines()]

@@ -20,6 +20,8 @@ from cytellect_worker.region_export_sources import collect_dependencies
 from sqlalchemy import select, update
 from test_api_worker import HEADERS, authenticated
 
+pytestmark = pytest.mark.sqlite_only  # The database file of the public demo.
+
 
 @pytest.fixture(scope="module")
 def public_store(tmp_path_factory):

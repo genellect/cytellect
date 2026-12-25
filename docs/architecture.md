@@ -8,16 +8,19 @@ The worker persists attempts under short internal IDs, renews a lease, enforces 
 
 ## Database access
 
-The API and the worker reach the database only through `Store` ([`db.py`](../services/api/src/cytellect_api/db.py)), which alone opens connections.
+The API and the worker reach the database only through `Store` ([`db.py`](../services/api/src/cytellect_api/db.py)), which alone opens connections. `Store.open(settings)` uses the SQLite file in the data folder, or PostgreSQL where the settings hold the address of a database ([below](#sqlite-and-postgresql)).
 
 | Call | Use |
 |---|---|
 | `store.transaction()` | The write transaction. Every other writer waits for it, so it is short and touches the database only: no stored file, network request, new thread or second transaction (`nested_store_transaction`). What a write depends on is read inside it. |
 | `store.read()` | Several reads of one state of the database, without the write lock. |
 | `store.one()`, `store.rows()` | One read. |
+| `store.now(conn)` | The time that leases are given and compared with. |
 
 Inside a transaction or a `read()`, every read of the same `Store` uses the connection that is already open. A second one could wait for connections whose holders wait for this transaction. Files are written before the transaction that records them opens, and deleted again when it refuses.
 
+- **Order.** A database returns the rows of a read in any order unless the read names one: PostgreSQL moves a row that is written, and a new index can change the order in SQLite as well. `store.rows()` returns images as they were registered (`fields.position`, which each registration sets with `next_position()`) and other rows as they were made (`row_order()`). Every other read of several rows names its order. `tests/test_row_order.py` finds the reads that do not, and lists the ones that need none with the reason.
+- **Copies of an image's row.** A revision's configuration, its export and the key of a saved AI answer hold the columns that `field_snapshot()` returns and no others. A column added to `fields` therefore changes no saved value, and a question that was asked before is not charged again.
 - **Results.** A run's next step asks which fields an analysis measured, which outlines they have and why a field failed. These facts are copied from the report, `measurements.json`, to `revisions.outcome`, once and together with the success of the analysis ([`outcomes.py`](../services/api/src/cytellect_api/outcomes.py)). Results saved before migration 0015 get theirs before the first run after the update: their reports are read once. A report that could not be read then is looked at again whenever a run starts.
 - **Deletion.** The worker removes a deleted or expired workspace in three parts (`purge_workspace`): a transaction that closes it and reads which folders belong to it, the deletion of these folders, and a transaction that removes its rows and empties its title. A purge that stops in between keeps the title, and the next cleanup starts it again. A request that was already under way can leave a folder or a row after the purge; about once a minute, cleanup looks for these and purges the workspace again.
 
@@ -25,23 +28,39 @@ Inside a transaction or a `read()`, every read of the same `Store` uses the conn
 
 ## Stored files
 
-The API reads saved files through `store.files` ([`files.py`](../services/api/src/cytellect_api/files.py)), by the place the database recorded and the file's name, so that the Web service can keep them in object storage.
+The API and the worker read saved files through `store.files` ([`files.py`](../services/api/src/cytellect_api/files.py)), by the place the database recorded and the file's name, so that the Web service can keep them in object storage.
 
 | Call | Use |
 |---|---|
 | `get()`, `has()`, `record()`, `send()` | A file of a saved result: its path to read, whether it is there, its size and SHA-256, or an answer that sends it. For a revision, `result_file()` ([`results.py`](../services/api/src/cytellect_api/results.py)) refuses an analysis that has not succeeded first. |
 | `field()`, `field_has()`, `table()` | A file of a registered field or of an imported table. |
-| `folder()` | A result folder, for the analysis functions that take one. |
+| `folder()` | A result folder, for the analysis functions that take one, with the names of the files they read there. `statistics_files()` ([`saved_files.py`](../packages/analysis/src/cytellect_analysis/saved_files.py)) names those an export copies. |
 | `work()` | A place for files that are not a result, such as attempts, scratch, the engine cache and the saved previews. |
 
-A saved file is only read; a change is a new result elsewhere. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`). Registration and deletion in the API, and the worker, still build paths with `store.safe_path()` until K4-2 and K4-3 of the [cloud migration plan](drafts/cloud-migration/plan.md) move them.
+A saved file is only read; a change is a new result elsewhere. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`). Registration, the place recorded for a finished result and deletion still use `store.safe_path()` and `store.relative_path()` until K4-3 of the [cloud migration plan](drafts/cloud-migration/plan.md) moves them.
+
+## SQLite and PostgreSQL
+
+The tables, the migrations and the code above are the same for both. The PC and Docker versions and the public demo use SQLite. The Web service sets `CYTELLECT_DATABASE_URL`; only then is [`cloud/postgres.py`](../services/api/src/cytellect_api/cloud/postgres.py) imported, and only the extra `cloud` (`uv sync --extra cloud`) installs the driver, psycopg.
+
+| | SQLite | PostgreSQL |
+|---|---|---|
+| One writer at a time | `BEGIN IMMEDIATE`, which waits up to 30 seconds | One advisory lock for the whole service, which waits up to 10 seconds |
+| No connection or no lock in time | 500 `internal_error` | 503 `busy_try_again`. An answer of the AI that has arrived is saved again until its lease ends |
+| The connection ends before COMMIT is answered | Does not happen | `CommitUnanswered`, also 503. The rows may be saved, so the files written for them stay |
+| `store.read()` | A transaction | A read-only transaction at REPEATABLE READ |
+| Time of leases | This computer's | The database's, since several machines share it |
+| Migrations | When a `Store` opens | `cytellect cloud migrate`, once per release. A `Store` asks the database nothing when it opens, so the API starts while the database is stopped |
+| Retention policy | In the database and in a marker file beside it | In the database |
+
+`Store.on_lock_wait` is told how long each write transaction waited for the lock. The tests run on both databases ([CONTRIBUTING](../CONTRIBUTING.md#postgresql-で試験する)).
 
 ## Replacement boundaries
 
 | Boundary | Current implementation | Replacement |
 |---|---|---|
 | Identity | Invite exchange and hashed sessions; owner ID | Web service: laboratory accounts through the relay service (W05, W06) |
-| Database | SQLAlchemy Store and Alembic schema, local SQLite WAL | Web service: the same tables on PostgreSQL (K2) |
+| Database | SQLAlchemy Store and Alembic schema, local SQLite WAL | Web service: the same Store on PostgreSQL ([above](#sqlite-and-postgresql)) |
 | Artifacts | `store.files` over the private data folder ([stored files](#stored-files)) | Web service: private object storage behind the same calls (K4, K5) |
 | Jobs | Store leases + supervised worker | Web service: the same leases, taken by containers that start on demand (K6, K12) |
 | Image engine | `engine.detect` and fixed recipe contracts | Separately validated detector recipe |

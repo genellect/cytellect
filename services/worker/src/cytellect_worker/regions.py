@@ -6,7 +6,9 @@ This worker independently validates snapshots and source files before measuring.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +49,7 @@ from cytellect_analysis.region_metadata import channel_pixel_identity, image_con
 from cytellect_analysis.region_policy import measurement_protocol
 from cytellect_analysis.region_windows import region_windows
 from cytellect_analysis.regions import _array_hash
+from cytellect_analysis.saved_files import statistics_files
 from cytellect_analysis.signal_engine import detect_positive_regions
 from cytellect_api.db import jobs, revisions
 from cytellect_api.mask_dependencies import can_rebind_compartment
@@ -97,9 +100,15 @@ REGION_FIELD_ERRORS = {
 }
 
 
-def _verify_file(path: Path, record: RegionStoredFile) -> None:
-    if not path.is_file():
+def _stored(has: Callable[..., bool], find: Callable[..., Path], *parts: str) -> Path:
+    """The path of a saved file that a measurement reads, or region_input_file_missing. `has` decides, as Path.is_file
+    did, so that a drive that does not answer still gives the code it gave."""
+    if not has(*parts):
         raise ValueError("region_input_file_missing")
+    return find(*parts)
+
+
+def _verify_file(path: Path, record: RegionStoredFile) -> None:
     if path.stat().st_size != record.bytes:
         raise ValueError("region_input_file_size_mismatch")
     if sha256(path) != record.sha256:
@@ -118,14 +127,14 @@ def _file_record(path: Path) -> dict:
     return {"sha256": sha256(path), "bytes": path.stat().st_size}
 
 
-def _initial_labels(folder: Path, image_info: RegionImageInfo, source: str) -> np.ndarray:
+def _initial_labels(original_file: Callable[[str], Path], image_info: RegionImageInfo, source: str) -> np.ndarray:
     if source == "manual":
         if image_info.labels_array is not None:
             raise ValueError("region_manual_source_has_imported_labels")
         return np.zeros(image_info.shape, dtype=np.uint32)
     if image_info.labels_array is None:
         raise ValueError("region_imported_labels_required")
-    labels = _load_array(folder / "labels.npy", image_info.labels_array)
+    labels = _load_array(original_file("labels.npy"), image_info.labels_array)
     validate_label_array(labels)
     if list(labels.shape) != image_info.shape:
         raise ValueError("region_source_shape_or_dtype_invalid")
@@ -143,13 +152,13 @@ def _compartment_nuclei(store, recipe, workspace_id, fid, image_info):
     if (original is None or image_content(RegionImageInfo.model_validate(original["image_info"]).model_dump(mode="json"))
             != image_content(image_info.model_dump(mode="json"))):
         raise ValueError("compartment_source_image_mismatch")
-    report = read_json(store.safe_path(source["result_dir"], "measurements.json"))
+    report = read_json(store.files.get(source["result_dir"], "measurements.json"))
     validate_region_report_policy(region_report_from_json(json.dumps(report)), source["config"])
     mask = report.get("field_masks", {}).get(fid)
     if (not mask or fid not in report.get("field_tables", {}) or mask["source"] != "stardist_nuclear"
             or mask["shape"] != image_info.shape):
         raise ValueError("compartment_nuclear_source_invalid")
-    labels = _load_array(store.safe_path(source["result_dir"], fid, "labels.npy"),
+    labels = _load_array(_stored(store.files.has, store.files.get, source["result_dir"], fid, "labels.npy"),
                          RegionStoredFile.model_validate(mask["file"]))
     validate_label_array(labels)
     if list(labels.shape) != image_info.shape or _array_hash(labels, "<u4") != mask["mask_sha256"]:
@@ -202,12 +211,12 @@ def _adopted_nucleoli(store, recipe, workspace_id, fid, image_info):
             or source_recipe.get("nuclear_channel_id") != recipe.nuclear_channel_id
             or source_recipe.get("defining_channel_id") != recipe.defining_channel_id):
         raise ValueError("compartment_nucleolar_source_invalid")
-    report = read_json(store.safe_path(source["result_dir"], "measurements.json"))
+    report = read_json(store.files.get(source["result_dir"], "measurements.json"))
     validate_region_report_policy(region_report_from_json(json.dumps(report)), source["config"])
     mask = report.get("field_masks", {}).get(fid)
     if not mask or mask["shape"] != image_info.shape:
         raise ValueError("compartment_nucleolar_source_invalid")
-    labels = _load_array(store.safe_path(source["result_dir"], fid, "labels.npy"),
+    labels = _load_array(_stored(store.files.has, store.files.get, source["result_dir"], fid, "labels.npy"),
                          RegionStoredFile.model_validate(mask["file"]))
     validate_label_array(labels)
     if _array_hash(labels, "<u4") != mask["mask_sha256"]:
@@ -215,7 +224,7 @@ def _adopted_nucleoli(store, recipe, workspace_id, fid, image_info):
     exclusions = [item for item in report["exclusions"] if item["field_id"] == fid]
     labels = labels.copy()
     labels[np.isin(labels, [item["region_id"] for item in exclusions if item["region_id"] is not None])] = 0
-    provenance = read_json(store.safe_path(source["result_dir"], "provenance.json"))
+    provenance = read_json(store.files.get(source["result_dir"], "provenance.json"))
     engine = provenance.get("fields", {}).get(fid, {}).get("detector", {}).get("engine", {})
     return labels, engine.get("nucleolar_states", {}), {
         "revision_id": source["id"], "mask_revision_id": mask["mask_revision_id"],
@@ -260,9 +269,9 @@ def run_region_analysis(store, settings, job, output):
         )
         validate_region_reuse(parent, config, request.recipe.model_dump(mode="json"),
                               verified_dependency_rebind=dependency_rebind)
-        previous_report = read_json(store.safe_path(parent["result_dir"], "measurements.json"))
+        previous_report = read_json(store.files.get(parent["result_dir"], "measurements.json"))
         validate_region_report_policy(region_report_from_json(json.dumps(previous_report)), parent["config"])
-        previous_provenance = read_json(store.safe_path(parent["result_dir"], "provenance.json"))
+        previous_provenance = read_json(store.files.get(parent["result_dir"], "provenance.json"))
     elif edit:
         raise ValueError("region_edit_requires_parent")
     cohort = config.get("cohort_sources") if not config.get("reuse_revision") else None
@@ -289,12 +298,12 @@ def run_region_analysis(store, settings, job, output):
                         or parent["config"].get("measurement") != config.get("measurement")
                         or parent["config"].get("backgrounds", {}).get(fid) != config.get("backgrounds", {}).get(fid)):
                     raise ValueError("cohort_source_invalid")
-                root = store.safe_path(parent["result_dir"])
-                if (sha256(root / "measurements.json") != pin["report_sha256"]
-                        or sha256(root / "provenance.json") != pin["provenance_sha256"]):
+                saved = partial(store.files.get, parent["result_dir"])
+                if (sha256(saved("measurements.json")) != pin["report_sha256"]
+                        or sha256(saved("provenance.json")) != pin["provenance_sha256"]):
                     raise ValueError("cohort_source_changed")
-                previous_report = read_json(root / "measurements.json")
-                previous_provenance = read_json(root / "provenance.json")
+                previous_report = read_json(saved("measurements.json"))
+                previous_provenance = read_json(saved("provenance.json"))
                 validate_region_report_policy(region_report_from_json(json.dumps(previous_report)), parent["config"])
                 original = parent["config"].get("field_snapshot", {}).get(fid)
                 supplied = config["field_snapshot"][fid]
@@ -318,15 +327,15 @@ def run_region_analysis(store, settings, job, output):
             image_info = RegionImageInfo.model_validate(snapshot["image_info"])
             validate_nuclear_role_evidence(request.recipe, image_info)
             RegionFieldMetadata.model_validate(snapshot["metadata"])
-            folder = store.safe_path("workspaces", revision["workspace_id"], "fields", fid)
+            original_file = partial(_stored, store.files.field_has, store.files.field, revision["workspace_id"], fid)
             for slot, record in image_info.inputs.items():
-                _verify_file(folder / f"{slot}.tif", record)
-            channels = {channel.channel_id: _load_array(folder / f"channel-{channel.channel_id}.npy",
+                _verify_file(original_file(f"{slot}.tif"), record)
+            channels = {channel.channel_id: _load_array(original_file(f"channel-{channel.channel_id}.npy"),
                                                          image_info.channel_arrays[channel.channel_id])
                         for channel in image_info.channels}
             # Outlines are detected on the plane that shows them best: of a stack whose sum is measured, its largest values.
             # Everything below that finds or checks outlines takes `outlines`, and everything that measures takes `channels`.
-            outlines = {**channels, **{name: _load_array(folder / f"outline-{name}.npy", record)
+            outlines = {**channels, **{name: _load_array(original_file(f"outline-{name}.npy"), record)
                                        for name, record in image_info.outline_arrays.items()}}
             if any(list(array.shape) != image_info.shape or array.dtype not in (np.uint8, np.uint16)
                    for array in (*channels.values(), *outlines.values())):
@@ -377,7 +386,7 @@ def run_region_analysis(store, settings, job, output):
             destination.mkdir()
             if old_mask is not None:
                 assert parent is not None
-                labels = _load_array(store.safe_path(parent["result_dir"], fid, "labels.npy"),
+                labels = _load_array(_stored(store.files.has, store.files.get, parent["result_dir"], fid, "labels.npy"),
                                      RegionStoredFile.model_validate(old_mask["file"]))
                 validate_label_array(labels)
                 if (list(labels.shape) != image_info.shape or old_mask["shape"] != image_info.shape
@@ -501,7 +510,7 @@ def run_region_analysis(store, settings, job, output):
                     if isinstance(request.recipe, RegionSignalRecipe) and engine_info.get("status") == "indeterminate":
                         raise ValueError("signal_threshold_indeterminate")
                 else:
-                    labels = _initial_labels(folder, image_info, request.recipe.source)
+                    labels = _initial_labels(original_file, image_info, request.recipe.source)
                 history.append({"revision_id": revision["id"], "operation": "initialize",
                                 "source": request.recipe.source})
             if edit and edit.field_id == fid:
@@ -607,27 +616,28 @@ def run_region_export(store, job, output):
     config = revision["config"]
     if config.get("analysis_kind") != "region-2d" or revision["state"] != "succeeded":
         raise ValueError("region_revision_kind_mismatch")
-    root = store.safe_path(revision["result_dir"])
-    report = read_json(root / "measurements.json")
+    from .feature_sources import load_nuclear_features
+    from .region_export_sources import bundle_file, collect_dependencies
+
+    files = store.files
+    report = read_json(files.get(revision["result_dir"], "measurements.json"))
     raw = []
     include_raw = bool(job["payload"].get("include_raw", False))
     if include_raw:
         for fid, snapshot in config["field_snapshot"].items():
             for slot in snapshot["image_info"]["inputs"]:
-                raw.append((f"{fid}/{slot}.tif", store.safe_path("workspaces", revision["workspace_id"],
-                                                                "fields", fid, f"{slot}.tif")))
-    from .feature_sources import load_nuclear_features
-    from .region_export_sources import collect_dependencies
-
+                raw.append((f"{fid}/{slot}.tif", bundle_file(files.field, output, revision["workspace_id"], fid, f"{slot}.tif")))
     records = store.rows(jobs, revision_id=revision["id"], kind="statistics", state="succeeded")
-    provenance = read_json(root / "provenance.json")
+    provenance = read_json(files.get(revision["result_dir"], "provenance.json"))
     dependencies = collect_dependencies(store, revision, report, provenance)
-    statistics = [read_json(store.safe_path(record["result_dir"], "result.json")) for record in records]
-    statistics_roots = [(index, store.safe_path(record["result_dir"])) for index, record in enumerate(records)]
+    statistics = [read_json(files.get(record["result_dir"], "result.json")) for record in records]
+    statistics_roots = [(index, files.folder(record["result_dir"], statistics_files(result, config["field_ids"])))
+                        for index, (record, result) in enumerate(zip(records, statistics, strict=True))]
     build_region_bundle(
         output, report=report, config={**config, "review_record": revision["review_record"] or {}},
         provenance=provenance,
-        mask_files={fid: store.safe_path(root, fid, "labels.npy") for fid in report["field_masks"]},
+        mask_files={fid: bundle_file(files.get, output, revision["result_dir"], fid, "labels.npy")
+                    for fid in report["field_masks"]},
         raw_files=raw, statistics_results=statistics, statistics_roots=statistics_roots, include_raw=include_raw,
         dependencies=dependencies,
         features=load_nuclear_features(store, revision, report, [result.get("spec") for result in statistics]),

@@ -506,6 +506,7 @@ def test_nucleoli_move_to_other_nuclei_only_when_these_are_the_same(tmp_path, mo
             assert not can_rebind_compartment(store, recipe, {**recipe, "nuclear_revision_id": others[-1]}, wid, [fid])
 
 
+@pytest.mark.sqlite_only
 def test_every_earlier_database_is_upgraded_in_place_and_keeps_its_results(tmp_path):
     versions = sorted(script.revision for script in ScriptDirectory.from_config(migrations()).walk_revisions())
     assert versions[0] == "0001" and versions[-1] == schema_head()
@@ -523,6 +524,7 @@ def test_every_earlier_database_is_upgraded_in_place_and_keeps_its_results(tmp_p
             store.engine.dispose()
 
 
+@pytest.mark.sqlite_only
 def test_a_run_under_way_continues_after_the_update(tmp_path, monkeypatch):
     """The program was updated after the nuclei of a run had finished and while the worker held nothing: the run takes the
     finished step from its report, goes on with the next ones and can be adopted."""
@@ -568,6 +570,7 @@ def test_a_run_under_way_continues_after_the_update(tmp_path, monkeypatch):
     assert browser.post(f"{path}/{run['id']}/accept", headers=HEADERS).status_code == 200
 
 
+@pytest.mark.sqlite_only
 def test_results_of_an_earlier_release_get_the_outcomes_of_their_reports(tmp_path):
     """The public demo's workspaces, saved by an earlier release from registered public images."""
     with zipfile.ZipFile(SEED) as seed:

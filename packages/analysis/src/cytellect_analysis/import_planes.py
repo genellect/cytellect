@@ -17,13 +17,14 @@ import numpy as np
 
 from .colour_identity import Colour, KnownColours, stain_of
 from .import_sets import STITCHED
-from .open_images import RED_GREEN_BLUE, Channel, ImageFile, Picture, storable
+from .open_images import RED_GREEN_BLUE, Channel, Picture, storable
 from .reading_contracts import HeightsChoice, ReadingChoice
 
 # Light through the sample, as microscopes and researchers name it. A stain in the same name counts more: "TD" is the detector
 # behind the sample, "pH3" a stain.
 TRANSMITTED = re.compile(r"(?<![a-z0-9])(?:td\d?|tl\d?|bf|dic|dpc|esid|nomarski|hoffman)(?![a-z])|t[ -]?pmt|bright[ -]?field|tr?ansmi(?:tted|ssion)"
                          r"|^trans\.?$|phase[ -]?contrast|^phase$", re.I)
+LOOKED_AT = 4_000_000  # pixels
 REPEATED = frozenset("APVILH")  # axes that take the same place again: angles, phases, views, illuminations, exposures
 SHADES = {(1, 0, 0): "Red", (0, 1, 0): "Green", (0, 0, 1): "Blue", (1, 1, 0): "Yellow", (1, 0, 1): "Magenta", (0, 1, 1): "Cyan"}
 
@@ -80,6 +81,8 @@ def hue_of(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> tuple[str, i
     planes = (red, green, blue)
     if np.array_equal(red, green) and np.array_equal(green, blue):
         return "equal", 1, "", False
+    step = max(1, math.isqrt(red.size // LOOKED_AT))  # of a slide every n-th pixel is enough to see its colours
+    red, green, blue = planes = red[::step, ::step], green[::step, ::step], blue[::step, ::step]
     grey, most = np.minimum(np.minimum(red, green), blue), np.maximum(np.maximum(red, green), blue)
     top = 255.0 if red.dtype == np.uint8 else float(most.max(initial=0)) or 1.0
     # Of what is not black 99 % is grey: a grey picture that was saved as a JPEG, or that somebody drew coloured lines on.
@@ -125,11 +128,8 @@ class View:
     lines: bool = False  # its rows are moments
 
 
-def viewed(file: ImageFile, picture: Picture, choice: ReadingChoice) -> View:
+def viewed(plane: Callable[[int, int, int], np.ndarray], picture: Picture, choice: ReadingChoice) -> View:
     """A picture as it is read: what its planes are when the file does not say it, and the scan of a line as rows."""
-    def plane(c: int, z: int, t: int) -> np.ndarray:
-        return file.plane(picture, c=c, z=z, t=t)
-
     given = picture.unnamed
     view = View(dict(picture.sizes), picture.channels, plane, picture.samples, "not_recorded" if given else "recorded", given == "Z")
     wanted = {"colours": "C", "heights": "Z", "times": "T"}.get(choice.axis or "")

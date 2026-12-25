@@ -3,8 +3,8 @@
 from alembic import op
 from sqlalchemy import JSON, Boolean, Column, Float, Integer, String
 
-revision = "0016"
-down_revision = "0015"
+revision = "0017"
+down_revision = "0016"
 branch_labels = None
 depends_on = None
 
@@ -41,6 +41,7 @@ def upgrade():
         Column("client_upload_id", String),
         Column("upload_fingerprint", String),
         Column("display_name", String),
+        Column("position", Integer),
         Column("import_id", String),
         Column("import_key", String),
         Column("replaced_by", String),

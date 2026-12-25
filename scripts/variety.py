@@ -31,8 +31,7 @@ FOLDER = ROOT / "fixtures/public/variety"
 ANSWERS = {"automatic", "outline", "part", "aside"}
 LICENCES = {"CC0", "CC BY 3.0", "CC BY 4.0", "CC BY-SA 4.0", "パブリックドメイン"}
 AXES = ("target", "mode", "file", "look")
-SHARE = 5  # Of the list, one source has a fifth at most.
-SHARE_OF_DRAW = .4  # Of a draw, one collection has two fifths at most: the small ones are used up first.
+SHARE = 5  # Of the images chosen by hand, one source has a fifth at most.
 STEP = 8 * 1024 * 1024
 BROKEN = (OSError, EOFError, http.client.HTTPException, zlib.error, zipfile.BadZipFile)
 
@@ -47,7 +46,7 @@ def plain(name: str) -> bool:
 
 
 def problems(catalog: dict) -> list[str]:
-    """What is wrong with the list: its form, its kinds, and the share of one source."""
+    """What is wrong with the list: its form, its kinds, and the share of one source among the images chosen by hand."""
     images, found = catalog["images"], []
     for name, count in collections.Counter(image["id"] for image in images).items():
         if count > 1:
@@ -63,6 +62,9 @@ def problems(catalog: dict) -> list[str]:
         # A drawn image is listed with its answer before the product sees it: `seen` is false until then.
         if not isinstance(image["seen"], bool) or not re.fullmatch(r"\d{4}-\d\d-\d\d", image["decided"]):
             found.append(f"{name}: when its answer was decided")
+        lot = image.get("draw", {"seed": 0, "drawn": image["decided"]})
+        if not (isinstance(lot, dict) and isinstance(lot.get("seed"), int) and re.fullmatch(r"\d{4}-\d\d-\d\d", str(lot.get("drawn")))):
+            found.append(f"{name}: the draw it comes from")
         for file in image["files"]:
             if not (re.fullmatch(r"[0-9a-f]{64}", file["sha256"]) and file["bytes"] > 0 and file["url"].startswith("https://")
                     and plain(file["name"])):
@@ -76,9 +78,10 @@ def problems(catalog: dict) -> list[str]:
         for kind, missing in catalog["kinds"][axis].items():
             if (kind in held) == bool(missing):  # `missing` says why no image of the kind was found.
                 found.append(f"{axis}: {kind} {'is said to be missing' if missing else 'has no image and no reason'}")
-    for source, count in collections.Counter(image["source"] for image in images).items():
-        if count * SHARE > len(images):
-            found.append(f"{source}: {count} of {len(images)} images")
+    chosen = [image["source"] for image in images if "draw" not in image]
+    for source, count in collections.Counter(chosen).items():
+        if count * SHARE > len(chosen):
+            found.append(f"{source}: {count} of {len(chosen)} images chosen by hand")
     return found
 
 
@@ -142,7 +145,7 @@ def take(file: dict, target: Path) -> None:
         try:
             return once(file, target)
         except BROKEN as error:
-            if wait is None or isinstance(error, urllib.error.HTTPError):
+            if wait is None or isinstance(error, urllib.error.URLError):  # `ask` has asked again already
                 raise
             time.sleep(wait)
 
@@ -198,26 +201,19 @@ def fetch(catalog: dict, output: Path, ids=(), kinds=()) -> int:
 
 def draw(sources: dict, catalog: dict, count: int, seed: int) -> list[dict]:
     """Files that nobody has looked at, by lot: the study first, then the file, so that a study with many files does not
-    fill the draw. One file per study, and two fifths of the draw from one collection. The studies of the list are left out, so
-    that the next draw takes others once the drawn ones are listed."""
+    fill the draw. One file per study, whichever collection keeps it: a collection is a place, not a laboratory. The studies of
+    the list are left out, so that the next draw takes others once the drawn ones are listed."""
     seen = {image["page"] for image in catalog["images"]} | {file["url"] for image in catalog["images"] for file in image["files"]}
     studies = [(name, study) for name, part in sorted(sources["collections"].items()) for study in part["studies"]
                if study["page"] not in seen and not any(url.startswith(study["base"]) for url in seen)]
+    if len(studies) < count:
+        raise SystemExit(f"Only {len(studies)} studies to draw from")
     lot = random.Random(seed)
-    lot.shuffle(studies)
     drawn: list[dict] = []
-    taken: collections.Counter = collections.Counter()
-    for name, study in studies:
-        if len(drawn) == count:
-            break
-        if taken[name] >= count * SHARE_OF_DRAW:
-            continue
+    for name, study in lot.sample(studies, count):
         path, size, *member = lot.choice(study["files"])
-        taken[name] += 1
         drawn.append({"collection": name, "study": study["id"], "licence": study["licence"], "page": study["page"], "url": study["base"] + path,
                       **({"member": member[0]} if member else {}), "bytes": size})
-    if len(drawn) < count:
-        raise SystemExit(f"Only {len(drawn)} studies to draw from")
     return drawn
 
 

@@ -7,7 +7,7 @@ from fastapi import Depends, HTTPException
 from pydantic import Field, model_validator
 from sqlalchemy import select
 
-from .db import fields, revisions, workspace_selections, workspaces
+from .db import FIELD_ORDER, fields, revisions, workspace_selections, workspaces
 
 Target = Literal["nuclei", "gfp", "ncl", "nucleoli", "nucleoplasm", "cell"]
 
@@ -141,7 +141,7 @@ def selection_at(conn, wid):
     saved = conn.execute(select(workspace_selections).where(workspace_selections.c.workspace_id == wid)).mappings().first()
     if saved:
         entries = [dict(entry) for entry in saved["entries"]]
-        registered = conn.execute(select(fields).where(fields.c.workspace_id == wid)).mappings().all()
+        registered = conn.execute(select(fields).where(fields.c.workspace_id == wid).order_by(*FIELD_ORDER)).mappings().all()
         for row in registered:
             if any(entry["field_id"] == row["id"] for entry in entries):
                 continue
@@ -160,7 +160,7 @@ def selection_at(conn, wid):
     rows = conn.execute(select(revisions).where(revisions.c.workspace_id == wid,
         revisions.c.state == "succeeded").order_by(revisions.c.created.desc())).mappings().all()
     entries = []
-    for fid in conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid)).scalars():
+    for fid in conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid).order_by(*FIELD_ORDER)).scalars():
         choices = [row for row in rows if row["config"].get("field_ids") == [fid] and not row["config"].get("cohort_sources")]
         chosen = next((row for row in choices if row["id"] == active), choices[0] if len(choices) == 1 else None)
         entries.append({"id": fid, "field_id": fid, "revision_id": chosen["id"] if chosen else None, "exclusion_reason": None})

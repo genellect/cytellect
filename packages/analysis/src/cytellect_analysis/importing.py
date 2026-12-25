@@ -20,7 +20,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
-from functools import cache
+from functools import cached_property, partial
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -65,7 +66,6 @@ from .open_images import (
 from .reading_contracts import FieldReading, ImportPlan, PlannedFile, ReadingChoice
 
 NUCLEAR = {"dapi": "DAPI", "hoechst": "Hoechst", "draq5": "DRAQ5", "draq7": "DRAQ7"}
-PACKAGES = {"_Czi": "czifile", "_Lif": "liffile", "_Oib": "oiffile", "_Oir": "oirfile", "_Tiff": "tifffile", "_Raster": "Pillow"}
 OPEN_AT_ONCE = 16  # files of one planned field
 PACKED_ABOVE = 32 * 1024**2  # bytes of pixels
 
@@ -84,14 +84,14 @@ class Draft:
     of: int = 1  # pictures in the file
     words: Sequence[PlannedFile | None] = ()  # what the name of the file of each view says
     other_size: Sequence[str] = ()
+    stands: dict[int, float] = field(default_factory=dict)  # where the focus stood, for each height that has a file of its own
 
 
 @dataclass
 class Made:
     """A field that is there, as far as another picture may only show it once more."""
     name: str
-    folder: str
-    stems: list[str]
+    stems: set[str]  # the names of its files
     shape: tuple[int, ...]
     size: tuple[float, float] | None
     colours: int
@@ -117,12 +117,13 @@ class Reading:
     settled: Mapping[str, int] = field(default_factory=dict)
     copies: dict[str, tuple[str, str]] = field(default_factory=dict)  # by the hash of its files: the key and the name of a field
     asides: Mapping[str, Sequence[str]] = field(default_factory=dict)  # the ids of what was set aside before, by its set
+    absent: Mapping[str, Sequence[str]] = field(default_factory=dict)  # what the files of a set named, and was not there
     skip: frozenset[str] = frozenset()  # sets that are read another time, with more memory
     within: Path | None = None
     keep_free: int = 0  # bytes on the disk
     strict: bool = False  # for the tests: a fault of this code ends the reading
     hashes: dict[Path, str] = field(default_factory=dict)
-    made: list[Made] = field(default_factory=list)
+    made: dict[str, list[Made]] = field(default_factory=dict)  # by the folder of their files
     _said: float = field(default_factory=time.monotonic)
 
     # --- all files ---
@@ -135,9 +136,8 @@ class Reading:
         waiting = arranged(looked.files, self.plan)
         places = {file.place.resolve(): file for file in looked.files}
         for one in waiting:  # what is there counts as much as what comes
-            for key, kept in self.done.items():
-                if key.rpartition("-")[0] == one.key:
-                    self._remember(one, kept)
+            for kept in self._there.get(one.key, {}).values():
+                self._remember(one, kept)
         waiting.sort(key=lambda one: 0 if one.index else 1 if not one.late and STITCHED.search(name_of(one)) else 2 if not one.late else 3)
         used = set[Path]()
 
@@ -162,8 +162,9 @@ class Reading:
             report: dict[str, Any] = {"set": one.key, "fields": [], "aside": [], "without": [], "read": 0}
             try:
                 if len(one.files) == 1 or one.index:
-                    with open_images(one.files[0].place, self.within) as opened:
+                    with self.open(one.files[0]) as opened:
                         taken = {Path(name).resolve() for name in opened.files}
+                        report["absent"] = list(opened.absent)
                         self._file(one, opened, places, report)
                     used |= taken
                     report["read"] = count([file for place in taken if (file := places.get(place))])
@@ -189,6 +190,23 @@ class Reading:
             self.say(report)
         self.say({"end": True})
 
+    def open(self, file: File) -> AbstractContextManager[ImageFile]:
+        """What a file names is only looked for among the files of this import: beside it, or in the ZIP that it came in."""
+        return open_images(file.place, self.scratch if file.place.is_relative_to(self.scratch) else self.within)
+
+    @cached_property
+    def _there(self) -> dict[str, dict[str, Mapping[str, Any]]]:
+        """The fields that are there, by their sets."""
+        found = dict[str, dict[str, Mapping[str, Any]]]()
+        for key, kept in self.done.items():
+            found.setdefault(key.rpartition("-")[0], {})[key] = kept
+        return found
+
+    @cached_property
+    def _names(self) -> set[str]:
+        """The names of all files that were chosen, and of the folders above them."""
+        return {part for file in self.files for part in file.path.split("/")}
+
     def room(self, needed: int) -> bool:
         return shutil.disk_usage(self.scratch).free - needed > self.keep_free
 
@@ -203,20 +221,22 @@ class Reading:
 
     def _settled(self, one: Together) -> bool:
         """Whether a set was read, in the way in which it is wanted now, with all that belongs to it."""
-        fields = {key: kept for key, kept in self.done.items() if key.rpartition("-")[0] == one.key}
+        fields = self._there.get(one.key, {})
         if self.settled.get(one.key) != len(fields) or any(kept["way"] != way_of(self._choice(key, kept["form"])) for key, kept in fields.items()):
             return False
         if any((name in self.use) != (name in fields) for name in self.asides.get(one.key, ())):
             return False
-        chosen = {part for file in self.files for part in file.path.split("/")}
-        return not any(set(kept["image_info"]["reading"].get("absent", ())) & chosen for kept in fields.values())
+        return not any(re.split(r"[/\\]", name.rstrip("/\\"))[-1] in self._names for name in self.absent.get(one.key, ()))
 
     def _remember(self, one: Together, kept: Mapping[str, Any]) -> None:
         info = kept["image_info"]
         size, heights = info.get("calibration_proposal"), info["reading"].get("heights")
-        self.made.append(Made(kept["name"], one.files[0].folder, [stem(file.name) for file in one.files], tuple(info["shape"]),
-                              (size["pixel_size_x_um"], size["pixel_size_y_um"]) if size else None, len(info["channels"]),
-                              heights["count"] if heights else 1, bool(STITCHED.search(name_of(one)))))
+        self._made(one, Made(kept["name"], {stem(file.name) for file in one.files}, tuple(info["shape"]),
+                             (size["pixel_size_x_um"], size["pixel_size_y_um"]) if size else None, len(info["channels"]),
+                             heights["count"] if heights else 1, bool(STITCHED.search(name_of(one)))))
+
+    def _made(self, one: Together, made: Made) -> None:
+        self.made.setdefault(one.files[0].folder, []).append(made)
 
     # --- one file, with the others that it names ---
 
@@ -234,7 +254,8 @@ class Reading:
             others = [file for name in picture.files or opened.files if (file := places.get(Path(name).resolve())) and file is not first]
             self._field(one, Draft(
                 key, form, choice, field_name(one, picture if len(found) > 1 else None), position, opened,
-                [viewed(opened, member, settings) for member in position.pictures], [first, *sorted(others, key=lambda file: file.path)],
+                [viewed(partial(plane_of, opened, member), member, settings) for member in position.pictures],
+                [first, *sorted(others, key=lambda file: file.path)],
                 sum(not other.beside for other in opened.pictures), (one.plan.files[0] if one.plan else None,)), report)
 
     # --- files that are one field by their names ---
@@ -246,11 +267,12 @@ class Reading:
         said = list(zip(one.plan.files, one.files, strict=True))
         words = in_turn(list(dict.fromkeys(plan.colour for plan, _ in said)))
         heights, times = (sorted({getattr(plan, axis) or 0 for plan, _ in said}) for axis in "zt")
+        heights = with_gaps(heights)
         by_place = {(plan.colour, plan.z or 0, plan.t or 0): file for plan, file in said}
         if len(by_place) < len(said):
             return False
         lead = {word: next((plan, file) for plan, file in said if plan.colour == word) for word in words}
-        with OpenFiles(self.within) as files:
+        with OpenFiles(self.open) as files:
             parts = {word: files.only_picture(file) for word, (_, file) in lead.items()}
             pictures = {word: part[1] for word, part in parts.items() if part}
             inside = {word: (picture.sizes["Z"], picture.sizes["T"]) for word, picture in pictures.items()}
@@ -275,17 +297,18 @@ class Reading:
         form = form_of(opened.format, list(pictures.values()), len(heights), len(times))
         choice = self._choice(key, form)
         settings = ReadingChoice.model_validate(choice)
-        views = []
+        views, stands = [], dict[int, float]()
         for word, picture in pictures.items():
             def plane(c: int, z: int, t: int, word: str | None = word) -> np.ndarray:
-                file = by_place.get((word, heights[z], times[t]) if not whole else (word, heights[0], times[0]))
+                file = by_place.get((word, heights[0 if whole else z], times[0 if whole else t]))
                 part = files.only_picture(file) if file else None
                 if part is None:
                     raise MissingPlane("missing_file")
-                return part[0].plane(part[1], c=c, **({"z": z, "t": t} if whole else {}))
+                if not whole and part[1].height_um is not None:
+                    stands[z] = part[1].height_um
+                return part[0].plane(part[1], c=c, z=z if whole else 0, t=t if whole else 0)
 
-            view = viewed(files.open(lead[word][1]), picture, settings)
-            views.append(replace(view, plane=plane) if whole and view.axis == "recorded" and not view.lines else view if whole else View(
+            views.append(viewed(plane, picture, settings) if whole else View(
                 {**picture.sizes, "Z": len(heights), "T": len(times)}, picture.channels, plane, picture.samples))
         moment = times[min(settings.time or 0, len(times) - 1)]
         sources = [file for (word, _, t), file in by_place.items() if word in pictures and t == moment]
@@ -293,7 +316,7 @@ class Reading:
         if len(pictures) < len(lead) and number != "0":
             name = named(stem(sources[0].name))
         self._field(one, Draft(key, form, choice, name, Position(list(pictures.values()), 0), opened, views, sources,
-                               words=[lead[word][0] for word in pictures], other_size=other_size), report)
+                               words=[lead[word][0] for word in pictures], other_size=other_size, stands=stands), report)
 
     # --- one field ---
 
@@ -345,8 +368,8 @@ class Reading:
             report["without"].append({"why": "cut_off" if draft.opened.cut else "damaged", "path": f"{first.path} / {place}" if place else first.path})
             return
         info = self._image_info(draft, written, folder, view, moment, mode, heights, exported, bright)
-        self.made.append(Made(draft.name, first.folder, [stem(file.name) for file in one.files], tuple(info["shape"]), picture.pixel_size_um,
-                              view.sizes["C"], view.sizes["Z"], bool(STITCHED.search(name_of(one)))))
+        self._made(one, Made(draft.name, {stem(file.name) for file in one.files}, tuple(info["shape"]), picture.pixel_size_um,
+                             view.sizes["C"], view.sizes["Z"], bool(STITCHED.search(name_of(one)))))
         report["fields"].append(draft.key)
         self.say({"field": {"key": draft.key, "way": way_of(draft.choice), "form": draft.form, "name": draft.name, "folder": folder.name, "image_info": info}})
 
@@ -366,29 +389,38 @@ class Reading:
         reduced or projected here."""
         if one.index:
             return None
-        file, own, shape = one.files[0], name_of(one), (view.sizes["Y"], view.sizes["X"])
-        near = [made for made in self.made if made.folder == file.folder and stem(file.name) not in made.stems]
-        planned = {stem(said.path) for plan in self.plan.fields if file.path in plan.overlays for said in plan.files}
+        file, own, shape, single = one.files[0], name_of(one), (view.sizes["Y"], view.sizes["X"]), len(one.files) == 1
+        planned = self._overlays.get(file.path, set()) if single and view.samples == 3 else set[str]()
+        overlaid, reduced, projected = (single and bool(word.search(own)) for word in (OVERLAID, REDUCED, PROJECTED))
+        near = [made for made in self.made.get(file.folder, ()) if made.stitched or planned or overlaid or reduced or projected]
+        near = [made for made in near if stem(file.name) not in made.stems]
 
         def begins(made: Made, word: re.Pattern[str]) -> bool:
             start = base(own, word)
-            return any(plain(name).startswith(start) for name in made.stems) if start else len(near) == 1
+            return any(plain(name).startswith(start) for name in made.stems) if start else len(self.made[file.folder]) == 1
 
         for made in near:
             same_scale = made.size is None or picture.pixel_size_um is None or all(
                 math.isclose(a, b, rel_tol=0.01) for a, b in zip(made.size, picture.pixel_size_um, strict=True))
-            if (made.stitched and plain(own).startswith(base(made.stems[0], STITCHED)) and math.prod(shape) < math.prod(made.shape) and same_scale
-                    and sum(other.sizes["C"] for other in [view]) == made.colours):
+            if (made.stitched and any(plain(own).startswith(base(name, STITCHED)) for name in made.stems) and math.prod(shape) < math.prod(made.shape)
+                    and same_scale and view.sizes["C"] == made.colours):
                 return "tiles", made.name
-            if len(one.files) > 1:
-                continue
-            if view.samples == 3 and shape == made.shape and (planned & set(made.stems) or OVERLAID.search(own) and begins(made, OVERLAID)):
+            if view.samples == 3 and shape == made.shape and (planned & made.stems or overlaid and begins(made, OVERLAID)):
                 return "overlay", made.name
-            if REDUCED.search(own) and shape[0] < made.shape[0] and shape[1] < made.shape[1] and begins(made, REDUCED):
+            if reduced and shape[0] < made.shape[0] and shape[1] < made.shape[1] and begins(made, REDUCED):
                 return "reduced", made.name
-            if PROJECTED.search(own) and made.heights > 1 and shape == made.shape and PROJECTED.sub("", own) in made.stems:
+            if projected and made.heights > 1 and shape == made.shape and PROJECTED.sub("", own) in made.stems:
                 return "projection", made.name
         return None
+
+    @cached_property
+    def _overlays(self) -> dict[str, set[str]]:
+        """Pictures that the plan calls overlays, and the names of the files whose colours they show."""
+        found = dict[str, set[str]]()
+        for plan in self.plan.fields:
+            for path in plan.overlays:
+                found.setdefault(path, set()).update(stem(said.path) for said in plan.files)
+        return found
 
     def _hash(self, file: File) -> str:
         if file.place not in self.hashes:
@@ -449,6 +481,8 @@ class Reading:
 
         opened, picture = draft.opened, draft.position.pictures[0]
         size = None if view.lines or not picture.pixel_size_um else plausible_size(*picture.pixel_size_um)
+        # The files of an OME set hold other places, too, which this field does not lack. Elsewhere they are parts of one recording.
+        absent = opened.absent if written.lost or not opened.format.endswith("TIFF") else ()
         ids, path = list(written.arrays), folder / "ome.tif"
         document = write_copy(path, [folder / f"channel-{name}.npy" for name in ids], replace(
             picture, name=draft.name, sizes={"C": len(ids), "Z": 1, "T": 1, "Y": written.shape[0], "X": written.shape[1]}, dtype=written.kind,
@@ -457,12 +491,14 @@ class Reading:
         place = picture.place_um if picture.place_um and any(picture.place_um) else None
         reading = {
             "import_id": self.import_id, "sources": [{"path": file.path, "sha256": self._hash(file), "bytes": file.bytes} for file in draft.sources],
-            "format": opened.format or "不明", "reader": PACKAGES.get(type(opened).__name__, "Bio-Formats"), "reader_version": version_of(opened),
+            "format": opened.format or "不明", **reader_of(opened),
             "position": position_of(picture, first) if draft.of > 1 else None, "number": draft.position.number, "of": draft.of,
             "place_um": [float(value) for value in place] if place else None, "form": draft.form, "colours": written.colours,
-            "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1], "step_um": picture.z_step_um} if count > 1 else None,
-            "times": {"count": times, "used": moment, "step_s": picture.time_step_s} if times > 1 else None, "axis": view.axis, "exported": exported,
-            "bright_ground": bright, "lines_over_time": view.lines, "not_read": written.lost, "absent": [name[-300:] for name in opened.absent],
+            "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1],
+                        "step_um": picture.z_step_um or step_between(draft.stands)} if count > 1 else None,
+            "times": {"count": times, "used": moment, "step_s": picture.time_step_s, "used_s": when(picture, moment)} if times > 1 else None,
+            "axis": view.axis, "exported": exported, "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines,
+            "not_read": written.lost, "absent": [name[-300:] for name in absent],
             "same_place": [name for other in draft.position.same_place if (name := position_of(other, first))],
             "other_size": [name[-300:] for name in draft.other_size], "cut_off": opened.cut}
         pixel = {"pixel_size_x_um": size[0], "pixel_size_y_um": size[1]} if size else None
@@ -489,27 +525,22 @@ class Written:
 
 
 class OpenFiles:
-    """The files of a planned field, opened when they are needed: a film of a stack may have thousands, and the general reader
-    holds one at a time."""
+    """The files of a planned field, opened when they are needed: a film of a stack may have thousands."""
 
-    def __init__(self, within: Path | None):
-        self._within = within
+    def __init__(self, opening: Callable[[File], AbstractContextManager[ImageFile]]):
+        self._opening = opening
         self._held: dict[Path, tuple[AbstractContextManager[ImageFile], ImageFile]] = {}
 
     def __enter__(self) -> OpenFiles:
         return self
 
     def open(self, file: File) -> ImageFile:
-        held = self._held.get(file.place)
-        if held is not None and isinstance(held[1], readers._General) and held[1]._reader.opened is not held[1]:
-            self._close(file.place)
-            held = None
-        if held is None:
+        if file.place not in self._held:
             while len(self._held) >= OPEN_AT_ONCE:
                 self._close(next(iter(self._held)))
-            manager = open_images(file.place, self._within)
-            held = self._held[file.place] = manager, manager.__enter__()
-        return held[1]
+            manager = self._opening(file)
+            self._held[file.place] = manager, manager.__enter__()
+        return self._held[file.place][1]
 
     def only_picture(self, file: File) -> tuple[ImageFile, Picture] | None:
         """The one picture of a file, or None when it holds several places."""
@@ -649,19 +680,41 @@ def saved(path: Path, plane: np.ndarray) -> dict[str, Any]:
     return recorded(path)
 
 
-def version_of(opened: ImageFile) -> str | None:
-    """The version of the library that read the file."""
-    package = PACKAGES.get(type(opened).__name__)
-    return _installed(package) if package else getattr(opened, "version", None)
+def plane_of(opened: ImageFile, picture: Picture, c: int, z: int, t: int) -> np.ndarray:
+    return opened.plane(picture, c=c, z=z, t=t)
 
 
-@cache
-def _installed(package: str) -> str | None:
-    from importlib.metadata import PackageNotFoundError, version
-    try:
-        return version(package)
-    except PackageNotFoundError:
-        return None
+def with_gaps(numbers: list[int]) -> list[int]:
+    """The heights that the names of files count, with those that are missing between them: 1, 2 and 4 are four, 0, 2 and 4 three."""
+    step = min((after - before for before, after in pairwise(numbers)), default=1)
+    whole = list(range(numbers[0], numbers[-1] + 1, step))
+    return whole if set(numbers) <= set(whole) and len(whole) < 2 * len(numbers) else numbers
+
+
+def step_between(stands: Mapping[int, float]) -> float | None:
+    """The step of a stack whose planes lie in files of their own, by where the focus stood for each of them."""
+    steps = [abs(there - here) / (after - before) for (before, here), (after, there) in pairwise(sorted(stands.items()))]
+    middle = sorted(steps)[len(steps) // 2] if steps else 0.0
+    return round(middle, 6) if middle > 0 and all(math.isclose(step, middle, rel_tol=0.1) for step in steps) else None
+
+
+def when(picture: Picture, moment: int) -> float | None:
+    """Seconds from the first time point to this one, also when they do not follow each other evenly."""
+    if picture.moments_s:
+        return picture.moments_s[moment]
+    return picture.time_step_s and round(moment * picture.time_step_s, 6)
+
+
+def reader_of(opened: ImageFile) -> dict[str, Any]:
+    """The library that read the file, and its version."""
+    said = _versions.get(opened.library) or opened.version or "Bio-Formats"
+    if opened.library:  # to ask the system for it takes longer than to read a small file
+        _versions[opened.library] = said
+    name, _, version = said.rpartition(" ")
+    return {"reader": name or version, "reader_version": version if name else None}
+
+
+_versions = dict[str, str]()
 
 
 # --- the process ----------------------------------------------------------------------------------------------------------
@@ -687,9 +740,10 @@ def main(source: TextIO | None = None, target: TextIO | None = None) -> None:
     for info in job["known"]:
         known.add_field(info)
     try:
-        Reading(job["import_id"], [File(one["path"], Path(one["place"]), one["bytes"]) for one in job["files"]], Path(job["out"]), Path(job["scratch"]), say,
+        Reading(job["import_id"], [File(one["path"], Path(one["place"]), one["bytes"], one["mark"]) for one in job["files"]], Path(job["out"]), Path(job["scratch"]), say,
                 ImportPlan.model_validate(job["plan"] or {}), frozenset(job["use"]), job["forms"], job["single"], known, job["done"], job["settled"],
-                {mark: (key, name) for mark, (key, name) in job["copies"].items()}, job["asides"], frozenset(job["skip"]), Path(job["within"]), job["keep_free"]).run()
+                {mark: (key, name) for mark, (key, name) in job["copies"].items()}, job["asides"], job["absent"], frozenset(job["skip"]), Path(job["within"]),
+                job["keep_free"]).run()
     except OSError as problem:
         if problem.errno not in (errno.ENOSPC, errno.EDQUOT):
             raise

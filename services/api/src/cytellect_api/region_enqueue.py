@@ -116,7 +116,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     workspace_record = store.one(workspaces, id=wid)
     if not store.workspace_is_live(workspace_record):
         raise HTTPException(404, "workspace_not_found")
-    selected = [field_snapshot(f) for f in store.rows(fields, workspace_id=wid) if f["image_info"].get("kind") == "region-2d"]
+    selected = [dict(f) for f in store.rows(fields, workspace_id=wid) if f["image_info"].get("kind") == "region-2d"]
     if body.field_ids is not None:
         if set(body.field_ids) - {f["id"] for f in selected}:
             raise HTTPException(422, "unknown_region_field")
@@ -196,7 +196,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     validate_region_request(store, body, selected, reused_masks)
     rid = uid()
     config = {**region_request_config(body), "analysis_kind": "region-2d",
-              "field_ids": [f["id"] for f in selected], "field_snapshot": {f["id"]: f for f in selected}}
+              "field_ids": [f["id"] for f in selected], "field_snapshot": {f["id"]: field_snapshot(f) for f in selected}}
     if assignment_snapshot["version"]:
         config["channel_assignments"] = assignment_snapshot
     if annotation_updates:

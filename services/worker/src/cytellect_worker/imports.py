@@ -22,7 +22,18 @@ from typing import Any
 import psutil
 from cytellect_analysis.importing import mark_of
 from cytellect_analysis.region_contracts import RegionFieldMetadata
-from cytellect_api.db import attempts, fields, imports, jobs, replaced_fields, uid, workspaces
+from cytellect_api.db import (
+    FIELD_ORDER,
+    CommitUnanswered,
+    attempts,
+    fields,
+    imports,
+    jobs,
+    next_position,
+    replaced_fields,
+    uid,
+    workspaces,
+)
 from cytellect_api.imports import RESERVE_BYTES, import_folder, picture_key
 from cytellect_api.replacement import carry_over
 from sqlalchemy import delete, select, update
@@ -126,10 +137,14 @@ class Pass:
     def __post_init__(self):
         with self.store.read() as conn:
             self.record = dict(conn.execute(select(imports).where(imports.c.id == self.job["revision_id"])).mappings().one())
-            self.rows = [dict(row) for row in conn.execute(select(fields).where(fields.c.workspace_id == self.record["workspace_id"])).mappings()]
+            self.rows = self._rows(conn)
             self.forms = conn.execute(select(workspaces.c.readings).where(workspaces.c.id == self.record["workspace_id"])).scalar_one() or {}
         self.own = {picture_key(row): row for row in self.rows if row["import_id"] == self.record["id"]}
         self.progress = {**{key: self.record["progress"][key] for key in ("files", "bytes")}, "read": 0}
+
+    def _rows(self, conn) -> list[dict[str, Any]]:
+        """The fields of the workspace in their order. The colours of the first ones name those of the others."""
+        return [dict(row) for row in conn.execute(select(fields).where(fields.c.workspace_id == self.record["workspace_id"]).order_by(*FIELD_ORDER)).mappings()]
 
     # --- the request ---
 
@@ -140,7 +155,7 @@ class Pass:
         for file in self.record["files"]:
             place = folder.joinpath(*file["place"].split("/"))
             whole = not file["bytes"] or place.is_file() and place.stat().st_size == file["bytes"]
-            (files if whole else waiting).append({"path": file["path"], "place": str(place), "bytes": file["bytes"]})
+            (files if whole else waiting).append({"path": file["path"], "place": str(place), "bytes": file["bytes"], "mark": file["place"]})
         self.outside = [{"why": "not_received", "path": one["path"]} for one in waiting]
         choices, found = self.record["choices"], self.record["found"]
         copies, asides = dict[str, tuple[str, str]](), dict[str, list[str]]()
@@ -156,7 +171,8 @@ class Pass:
             "single": choices.get("fields", {}), "known": list({json.dumps(one): one for row in self.rows if (one := brief(row["image_info"]))}.values()),
             "done": {key: {"way": row["import_key"].partition(":")[0], "form": row["image_info"]["reading"]["form"], "name": row["display_name"],
                            "image_info": {**row["image_info"], "reading": {**row["image_info"]["reading"], "sources": []}}} for key, row in self.own.items()},
-            "settled": {key: count for key, count in found.get("sets", {}).items() if key not in again}, "asides": asides, "skip": sorted(skip), "copies": copies, "within": str(folder), "out": str(self.attempt / "output"),
+            "settled": {key: count for key, count in found.get("sets", {}).items() if key not in again}, "asides": asides,
+            "absent": found.get("absent", {}), "skip": sorted(skip), "copies": copies, "within": str(folder), "out": str(self.attempt / "output"),
             "scratch": str(self.attempt / "scratch"), "keep_free": RESERVE_BYTES, "room": {"heap_mb": limits.heap_mb, "seconds": limits.silence_s}}
 
     # --- the reading ---
@@ -185,7 +201,7 @@ class Pass:
     def _remember_what_is_there(self) -> None:
         """Fields that were read before the process was stopped are not read again."""
         with self.store.read() as conn:
-            self.rows = [dict(row) for row in conn.execute(select(fields).where(fields.c.workspace_id == self.record["workspace_id"])).mappings()]
+            self.rows = self._rows(conn)
         self.own = {picture_key(row): row for row in self.rows if row["import_id"] == self.record["id"]}
         self.record["found"] = self._found()
 
@@ -241,16 +257,18 @@ class Pass:
         elif event.get("part"):
             self.sets.pop(key, None)
         else:
-            self.sets[key] = {name: event[name] for name in ("fields", "aside", "without")}
+            self.sets[key] = {name: event.get(name, []) for name in ("fields", "aside", "without", "absent")}
 
     def _before(self, key: str) -> dict[str, Any]:
         """What an earlier reading said of a set that needs no other."""
         found = self.record["found"]
         return {"fields": [name for name in self.own if name.rpartition("-")[0] == key],
-                **{kind: [one for one in found.get(kind, []) if one.get("set") == key] for kind in ("aside", "without")}}
+                **{kind: [one for one in found.get(kind, []) if one.get("set") == key] for kind in ("aside", "without")},
+                "absent": found.get("absent", {}).get(key, [])}
 
     def _found(self) -> dict[str, Any]:
         return {"sets": {key: len(one["fields"]) for key, one in self.sets.items()},
+                "absent": {key: one["absent"] for key, one in self.sets.items() if one["absent"]},
                 "aside": [{**item, "set": key} for key, one in self.sets.items() for item in one["aside"]],
                 "without": [*({**item, "set": key} for key, one in self.sets.items() for item in one["without"]),
                             *({**one, "set": key} for key, one in self.given_up.items()), *self.outside]}
@@ -270,7 +288,7 @@ class Pass:
     def _leased(self, conn) -> None:
         """Nothing is written for a job that another worker has, or that nobody wants any more."""
         job = conn.execute(select(jobs.c.id).where(jobs.c.id == self.job["id"], jobs.c.lease == self.job["lease"], jobs.c.state == "running",
-                                                   jobs.c.lease_until > time.time())).first()
+                                                   jobs.c.lease_until > self.store.now(conn))).first()
         if job is None or not self.store.workspace_is_live(
                 conn.execute(select(workspaces).where(workspaces.c.id == self.record["workspace_id"])).mappings().first()):
             raise GivenBack
@@ -293,9 +311,12 @@ class Pass:
         try:
             with self.store.transaction() as conn:
                 self._leased(conn)
-                conn.execute(fields.insert().values(**self._row(found, fid)))
+                conn.execute(fields.insert().values(**self._row(found, fid), position=next_position(conn, self.record["workspace_id"])))
                 conn.execute(update(imports).where(imports.c.id == self.record["id"]).values(progress=self.progress))
             keep = True
+        except CommitUnanswered:
+            keep = True
+            raise
         finally:
             if not keep:
                 shutil.rmtree(target, ignore_errors=True)
@@ -315,9 +336,10 @@ class Pass:
         iid, there = self.record["id"], {key for one in self.sets.values() for key in one["fields"]}
         with self.store.transaction() as conn:
             self._leased(conn)
+            before = self._rows(conn) if self.held else []
             for found in self.held.values():
                 conn.execute(fields.insert().values(**self._row(found, found["id"])))
-            live = [dict(row) for row in conn.execute(select(fields).where(fields.c.import_id == iid)).mappings()]
+            live = [dict(row) for row in conn.execute(select(fields).where(fields.c.import_id == iid).order_by(*FIELD_ORDER)).mappings()]
             new = {found["id"] for found in self.held.values()}
             kept = [row for row in live if row["id"] in new or picture_key(row) not in self.held and (
                 picture_key(row) in there or picture_key(row).rpartition("-")[0] in self.given_up)]
@@ -328,6 +350,9 @@ class Pass:
             if gone:
                 conn.execute(delete(fields).where(fields.c.id.in_(list(after))))
                 carry_over(conn, self.record["workspace_id"], after, {row["id"]: row for row in gone})
+            if self.held:
+                for position, fid in enumerate(in_place(before, {row["id"]: row for row in gone}, [row for row in kept if row["id"] in new])):
+                    conn.execute(update(fields).where(fields.c.id == fid, fields.c.position.is_distinct_from(position)).values(position=position))
             self.progress.pop("now", None)
             conn.execute(update(imports).where(imports.c.id == iid).values(found=self._found(), progress=self.progress))
             self.held = {}
@@ -357,6 +382,23 @@ def successor(row, candidates) -> str | None:
     shared = {one["id"]: len(sources & {source["path"] for source in one["image_info"]["reading"]["sources"]}) for one in candidates}
     best = max(shared, key=lambda fid: shared[fid], default=None)
     return best if best is not None and shared[best] else None
+
+
+def in_place(before, gone, new) -> list[str]:
+    """The order of the images of a workspace after another reading: a new field stands where that one stood which was made of the
+    same picture, or of the same files."""
+    order, waiting = [], list(new)
+    keys = {picture_key(row) for row in gone.values()}
+    for row in before:
+        if row["id"] not in gone:
+            order.append(row["id"])
+            continue
+        files = {one["path"] for one in row["image_info"]["reading"]["sources"]}
+        here = [one for one in waiting if picture_key(one) == picture_key(row)] or [
+            one for one in waiting if picture_key(one) not in keys and files & {source["path"] for source in one["image_info"]["reading"]["sources"]}]
+        order += [one["id"] for one in here]
+        waiting = [one for one in waiting if one not in here]
+    return [*order, *(one["id"] for one in waiting)]
 
 
 def run_import(store, settings, job, ends: Callable[[], bool] = lambda: False, reader: Reader | None = None) -> None:

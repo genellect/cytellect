@@ -20,12 +20,12 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/NotoSansJPVariable.woff2": {
-    "sha256": "a98ace4330e10a1019b6691595c9e42e26b8c9f4cddf019ac7d57fdd9088f110",
+    "sha256": "2f36376aa657622eafc675de5f5c9d83e976802eb99651b5780b301d4d4b311b",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "903f6f3859a573129c96a888393191da529cd83cb22c1527bcb437f53a008477",
+    "sha256": "ac2d5daaf9e55932a4185769fd7646d0c91bcecc8b18220e8e05b16d26d10396",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
@@ -1839,6 +1839,11 @@
   "fixtures/public/formats/septin.lsm": {
     "sha256": "b0ae270e16610fe73f8bf7843004066d5a02f61cf95606bac6c854674b5f3577",
     "source": "https://zenodo.org/records/4633301",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/formats/chchd10.czi": {
+    "sha256": "6124cdbba6174dd878398587a035dadbf79a872c3cefe2f305ec0889bbcdf3fc",
+    "source": "https://zenodo.org/records/7779321",
     "license": "CC-BY-4.0"
   }
 }
