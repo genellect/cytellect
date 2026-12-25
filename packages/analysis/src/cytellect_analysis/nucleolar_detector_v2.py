@@ -49,6 +49,7 @@ from skimage.measure import regionprops
 from skimage.restoration import rolling_ball
 
 from .masks import validate_label_array
+from .region_windows import Window, grown, inside, region_windows
 from .regions import RegionModel
 
 PROTOCOL = "2.0.0"
@@ -145,6 +146,31 @@ def effective_smoothing_sigma(parameters: AnyNucleolarDetectorV2) -> float:
     return float(parameters.smoothing_sigma_px)
 
 
+def _detection_signals(plane: np.ndarray, windows: dict[int, Window],
+                       parameters: AnyNucleolarDetectorV2) -> dict[int, np.ndarray]:
+    """The smoothed copy that candidates are read from, a marker without its background, in the window of every nucleus.
+
+    A pixel of the copy depends only on the pixels within ``reach`` of it, so the filters read each window grown by that
+    much. When the grown windows add up to the image or more, as for crowded nuclei, the filters read the image once.
+    """
+    radius = parameters.background_radius_px if parameters.source == "marker" else 0
+    sigma = effective_smoothing_sigma(parameters)
+    reach = radius + int(4.0 * sigma + 0.5)  # the ball, and SciPy's Gaussian, which ends at 4 sigma
+
+    def filtered(pixels: np.ndarray) -> np.ndarray:
+        copy = pixels.astype(np.float64)
+        if radius:
+            copy = copy - rolling_ball(copy, radius=radius)
+        return ndi.gaussian_filter(copy, sigma, mode="nearest")
+
+    around = {parent: grown(window, reach, plane.shape) for parent, window in windows.items()}
+    if sum(plane[outer].size for outer in around.values()) >= plane.size:
+        whole = filtered(plane)
+        return {parent: whole[window] for parent, window in windows.items()}
+    return {parent: filtered(plane[around[parent]])[inside(window, around[parent])]
+            for parent, window in windows.items()}
+
+
 def _components(mask: np.ndarray) -> tuple[np.ndarray, int]:
     labels, count = ndi.label(mask, structure=np.ones((3, 3), bool))
     return labels, int(count)
@@ -169,15 +195,10 @@ def detect_nucleoli_v2(nuclear: np.ndarray, marker: np.ndarray | None, nuclei: n
         raise ValueError("compartment_source_shape_or_dtype_invalid")
     if parameters.source == "marker" and marker is None:
         raise ValueError("nucleolar_marker_channel_required")
-    if parameters.source == "dapi_poor":
-        detection = nuclear.astype(np.float64)
-        if parameters.smoothing_sigma_px > 0:
-            detection = ndi.gaussian_filter(detection, parameters.smoothing_sigma_px, mode="nearest")
-    else:
-        assert marker is not None
-        raw = marker.astype(np.float64)
-        detection = raw - rolling_ball(raw, radius=parameters.background_radius_px)
-        detection = ndi.gaussian_filter(detection, effective_smoothing_sigma(parameters), mode="nearest")
+    windows = region_windows(nuclei)
+    plane = nuclear if parameters.source == "dapi_poor" else marker
+    assert plane is not None
+    signals = _detection_signals(plane, windows, parameters)
     if contrast:
         assert marker is not None
         contrast_plane, noise = marker_noise(marker, nuclei)
@@ -186,10 +207,10 @@ def detect_nucleoli_v2(nuclear: np.ndarray, marker: np.ndarray | None, nuclei: n
     thresholds: dict[int, dict] = {}
     next_id = 1
     structure = np.ones((3, 3), bool)
-    for parent in (int(value) for value in np.unique(nuclei) if value):
-        inside = nuclei == parent
-        interior: np.ndarray = ndi.binary_erosion(inside, structure, iterations=parameters.rim_exclusion_px) \
-            if parameters.rim_exclusion_px else inside
+    for parent, window in windows.items():
+        nucleus, detection = nuclei[window] == parent, signals[parent]
+        interior: np.ndarray = ndi.binary_erosion(nucleus, structure, iterations=parameters.rim_exclusion_px) \
+            if parameters.rim_exclusion_px else nucleus
         values = detection[interior]
         if values.size == 0 or float(values.max()) == float(values.min()):
             states[parent] = "indeterminate"
@@ -197,7 +218,7 @@ def detect_nucleoli_v2(nuclear: np.ndarray, marker: np.ndarray | None, nuclei: n
             continue
         record: dict = {}
         if contrast:
-            parent_values = contrast_plane[inside]
+            parent_values = contrast_plane[window][nucleus]
             signal = float(np.percentile(parent_values, CONTRAST_SIGNAL_PERCENTILE)
                            - np.percentile(parent_values, CONTRAST_BACKGROUND_PERCENTILE))
             record = {"marker_signal": signal, "marker_noise": noise, "marker_contrast_snr": signal / noise}
@@ -227,7 +248,7 @@ def detect_nucleoli_v2(nuclear: np.ndarray, marker: np.ndarray | None, nuclei: n
                 continue
             if region.solidity < parameters.minimum_solidity:
                 continue
-            out[labels == region.label] = next_id
+            out[window][labels == region.label] = next_id
             next_id += 1
             kept += 1
         states[parent] = "candidate" if kept else "no_candidate"

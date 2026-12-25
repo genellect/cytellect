@@ -2,7 +2,12 @@
 import json
 
 import numpy as np
-from cytellect_analysis.region_contracts import RegionCompartmentRecipe, region_report_from_json
+import pytest
+from cytellect_analysis.region_contracts import (
+    RegionCellposeRecipe,
+    RegionCompartmentRecipe,
+    region_report_from_json,
+)
 from cytellect_api.db import revisions
 from cytellect_api.storage import read_json
 from cytellect_worker import regions
@@ -58,6 +63,23 @@ def test_modified_nuclear_mask_fails_hash_check(tmp_path, monkeypatch):
     np.save(store.safe_path("results", "nuclear", "f1", "labels.npy"), np.zeros((8,8), dtype=np.uint32))
     report = execute(store, settings, compartment_config(config), "child")
     assert report["field_tables"] == {} and report["field_failures"]
+
+
+@pytest.mark.parametrize("paths", [",", "measurement"])
+def test_cells_record_their_overlap_with_every_nucleus(paths, tmp_path, monkeypatch):
+    monkeypatch.setenv("CYTELLECT_FAST_PATHS", paths)
+    store, settings, config = nuclear_fields(tmp_path)
+    install_detector(monkeypatch)
+    execute(store, settings, config, "nuclear")
+    cells = np.zeros((8, 8), np.uint32)
+    cells[1:5, 1:4], cells[2:6, 4:5], cells[7, 7] = 3, 8, 9
+    monkeypatch.setattr(regions, "detect_cellpose", lambda image, detector, output_dir: (cells, {"engine": "test-fixture"}))
+    recipe = RegionCellposeRecipe(defining_channel_id="actin", nuclear_revision_id="nuclear", nuclear_channel_id="dna")
+    report = execute(store, settings, {**config, "recipe": recipe.model_dump(mode="json")}, "cells")
+    assert report["field_failures"] == []
+    engine = read_json(store.safe_path("results", "cells", "provenance.json"))["fields"]["f1"]["detector"]["engine"]
+    # Nucleus 7 covers rows and columns 2-3, nucleus 19 rows and columns 4-5; 0 is outside every cell.
+    assert engine["nuclear_cell_overlap_pixels"] == {"7": {"3": 4}, "19": {"0": 2, "8": 2}}
 
 
 def test_nucleoplasm_from_adopted_nucleoli_skips_the_detector_and_saves_the_ratio_summary(tmp_path, monkeypatch):
