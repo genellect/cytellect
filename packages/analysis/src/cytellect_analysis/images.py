@@ -139,8 +139,8 @@ def channel_names(image, pixel, count: int) -> list[str | None]:
     """The names of the `count` channels, in the order of the planes. Where the descriptions are not one for each channel, or
     state another order of their own (ChannelComponent, until 2009), a name could stand at the wrong image: none is given."""
     channels = described_channels(image, pixel)
-    places = [part.get("Index") for channel in channels for part in channel if part.tag.rsplit("}", 1)[-1] == "ChannelComponent"]
-    if len(channels) != count or places and places != [str(index) for index in range(count)]:
+    places = [[part.get("Index") for part in channel if part.tag.rsplit("}", 1)[-1] == "ChannelComponent"] for channel in channels]
+    if len(channels) != count or any(places) and places != [[str(index)] for index in range(count)]:
         return [None] * count
     return [channel.get("Name", "").strip() or None for channel in channels]
 

@@ -556,8 +556,8 @@ async function omePlanes(tiff: Tiff, text: string, most: number): Promise<OmePla
     if (!await tiff.complete(page)) refuse();
   }
   // Names that are not one for each channel, or that state another order, could stand at the wrong image.
-  const places = channels.flatMap(channel => children(channel, "ChannelComponent").map(part => part.getAttribute("Index")));
-  const inOrder = !places.length || places.length === c && places.every((place, index) => place === String(index));
+  const places = channels.map(channel => children(channel, "ChannelComponent").map(part => part.getAttribute("Index")));
+  const inOrder = !places.some(own => own.length) || places.every((own, index) => own.length === 1 && own[0] === String(index));
   const names = channels.length === c && inOrder ? channels.map(channel => strip(channel.getAttribute("Name") ?? "") || null) : Array.from({length: c}, () => null);
   return {names, width, height, type,
     planes: Array.from({length: c}, (_, index) => planes.get(index)!)};
