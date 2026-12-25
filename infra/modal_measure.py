@@ -132,24 +132,29 @@ class Cpu:
     @modal.enter()
     def start(self) -> None:
         self.calls = 0
+        self.launch(ANALYSIS["CYTELLECT_DATA_DIR"])
+
+    def launch(self, data: str) -> None:
+        """Starts the analysis process, with a folder of its own: a process that ended can have left jobs in the last."""
         self.boot: dict | None = None
         self.lines: queue.Queue[str | None] = queue.Queue()
         self.process: subprocess.Popen[str] | None = None
         try:
             self.process = subprocess.Popen(
                 ["/opt/venv/bin/python", "/app/scripts/cloud_measure.py", "inside", repr(LOADED)],
-                env={**ANALYSIS, "CYTELLECT_CODE_REVISION": os.environ.get("CYTELLECT_CODE_REVISION", "")},
+                env={**ANALYSIS, "CYTELLECT_DATA_DIR": data,
+                     "CYTELLECT_CODE_REVISION": os.environ.get("CYTELLECT_CODE_REVISION", "")},
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
                 bufsize=1, cwd=WORK, user=10001, group=10001)
-            threading.Thread(target=self.read, args=(self.process,), daemon=True).start()
+            threading.Thread(target=self.read, args=(self.process, self.lines), daemon=True).start()
         except Exception:
             self.lines.put(None)
 
-    def read(self, process: subprocess.Popen[str]) -> None:
+    def read(self, process: subprocess.Popen[str], lines: queue.Queue[str | None]) -> None:
         assert process.stdout is not None
         for line in process.stdout:
-            self.lines.put(line)
-        self.lines.put(None)
+            lines.put(line)
+        lines.put(None)
 
     def answer(self, until: float) -> dict:
         """The next line of the analysis process. One that is late is stopped, so that it uses no more time."""
@@ -160,6 +165,7 @@ class Cpu:
             return {"code": "time_limit"}
         if line is None:
             self.lines.put(None)
+            self.end()
             return {"code": "analysis_process_ended"}
         return json.loads(line)
 
@@ -172,6 +178,9 @@ class Cpu:
             # The provider can deliver a call again after its container ended. Nobody waits for this one any more.
             return {"code": "call_expired"}
         try:
+            if self.calls > 1 and (self.process is None or self.process.poll() is not None):
+                # It ended with the call before. This container is the idle one, so it gets the next calls, too.
+                self.launch(f"{ANALYSIS['CYTELLECT_DATA_DIR']}-{self.calls}")
             self.boot = self.boot or self.answer(until)
             if request is None or self.boot.get("code"):
                 return {**self.boot, "loaded": LOADED, "calls": self.calls}

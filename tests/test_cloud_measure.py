@@ -483,6 +483,13 @@ def test_cold_starts_are_made_one_by_one_and_recorded(fake, tmp_path, capsys):
     assert provider.ended == 1 and provider.cancelled == []
 
 
+def test_a_call_stays_valid_while_its_input_is_on_its_way(settings):
+    limits, provider = tool.Limits(), Fake(awake)
+    settings.setattr(tool, "SLOWEST_UPLOAD", 1_000)
+    tool.Calls(provider, tool.Meter(10_000), limits, limits.work("cpu")).make({"fields": b"x" * 100_000})
+    assert 3 * 100 + 200 < provider.handed[0].expires - time.time() < 3 * 101 + 210  # three inputs share the line
+
+
 def test_a_warm_container_is_no_cold_start(fake, tmp_path):
     provider = fake(lambda call: {**awake(call), "calls": 2 if call.number == 5 else 1})
     assert tool.main(command("start", tmp_path, 35_000)) == 1
@@ -879,6 +886,7 @@ def test_the_job_in_cloud_run_needs_only_the_tool_and_the_settings_of_the_api(no
 @pytest.fixture
 def bucket(server, monkeypatch):
     """A storage with the rules of contracts.md §5 (or without those named), and small objects."""
+    monkeypatch.setattr(tool, "SAME_OBJECT_SECONDS", 0)
     monkeypatch.setattr(tool, "PUT_BYTES", 5_000)
     monkeypatch.setattr(tool, "READ_BYTES", {"get-5mb": 1_000, "get-0.1mb": 100})
 
@@ -918,6 +926,46 @@ def test_a_missing_feature_of_the_storage_is_found(without, bucket):
     found = {item["run"]: item["code"] for item in tool.features("tigris", address, "https://app.example.com")}
     assert found == {f"tigris/features/{name}": "not_supported" if name in without else None for name in tool.FEATURES}
     assert all(key.startswith("labs/") for key in held)  # what may not be deleted for 14 days
+
+
+@pytest.mark.parametrize("locked", [True, False])
+def test_a_lock_that_keeps_versions_keeps_the_object(locked, server):
+    """The Object Lock of Tigris: a DELETE hides the object, and only the one that names the version is refused. Versions
+    without a lock are no protection. One object is written to at most once a second, as R2 asks."""
+    held, hidden, writes = {}, set(), {}
+
+    def answer(handler):
+        url = urllib.parse.urlsplit(handler.path)
+        key, version = url.path, urllib.parse.parse_qs(url.query).get("versionId")
+        if handler.command == "OPTIONS":
+            allowed = handler.headers["Origin"] == "https://app.example.com"
+            return 200, {"Access-Control-Allow-Origin": handler.headers["Origin"]} if allowed else {}, b""
+        if handler.command == "PUT" and handler.headers["If-None-Match"] != "*":
+            return 403, {}, b""
+        if handler.command in ("PUT", "DELETE") and not version:
+            before, writes[key] = writes.get(key, 0.0), time.monotonic()
+            if writes[key] - before < 1:
+                return 429, {}, b""
+        if handler.command == "PUT":
+            if key in held:
+                return 412, {}, b""
+            held[key] = handler.data
+            return 200, {"x-amz-version-id": "v1"}, b""
+        if handler.command == "DELETE":
+            if version and locked:
+                return 403, {}, b""
+            if version:
+                held.pop(key)
+            hidden.add(key)
+            return 204, {}, b""
+        return (200, {}, held[key]) if key in held and (version or key not in hidden) else (404, {}, b"")
+
+    origin = server(answer)
+    found = {item["run"]: item["code"] for item in tool.features(
+        "tigris", lambda method, key, version="": f"{origin}/{key}" + (f"?versionId={version}" if version else ""),
+        "https://app.example.com")}
+    assert found == {f"tigris/features/{name}": None if locked or name != "kept-14-days" else "not_supported"
+                     for name in tool.FEATURES}
 
 
 @pytest.mark.parametrize("number", range(3, 9))
@@ -962,6 +1010,77 @@ def test_storage_is_measured_from_here_and_cleaned_up(bucket, settings, tmp_path
                                                    if run.startswith(("tigris/features/", "tigris/pc/"))]
     assert all(record["ok"] for record in found) and found[-1]["parts"].keys() == {"first_byte", "all"}
     assert [key.split("/")[0] for key in held] == ["labs"]
+
+
+def moved(address):
+    objects = {"provider": "tigris", "alone": [f"incoming/{n}" for n in range(50)],
+               "together": [f"incoming/{n}" for n in range(50, 50 + 5 * tool.AT_ONCE)]}
+    return list(tool.transfers("pc", objects, address, time.monotonic() + 60))
+
+
+@pytest.mark.parametrize("number, run", [(7, "put-25mb/7"), (55, "put-25mb-18-at-once/1")])
+def test_a_failed_write_is_one_failure_and_not_that_of_a_read_too(number, run, bucket, settings):
+    held, address = bucket()
+    real, asked, lock = tool.Wire.ask, iter(range(1, 1000)), threading.Lock()
+
+    def ask(wire, method, *arguments, **options):
+        with lock:
+            refused = next(asked) == number
+        return {"status": 503, "headers": {}, "bytes": 0, "first_byte": 0.0, "all": 0.0} if refused else real(
+            wire, method, *arguments, **options)
+
+    settings.setattr(tool.Wire, "ask", ask)
+    found = moved(address)
+    assert len(found) == 155 and [item["run"] for item in found if item["code"]] == [f"tigris/pc/{run}"]
+
+
+def test_a_connection_the_storage_closed_meanwhile_is_no_failure(bucket, settings):
+    held, address = bucket()
+    real, used = tool.Wire.ask, {}
+
+    def ask(wire, method, *arguments, **options):
+        used.setdefault(id(wire), (wire, set()))[1].add(method)
+        return real(wire, method, *arguments, **options)
+
+    settings.setattr(tool.Wire, "ask", ask)
+    assert all(item["code"] is None for item in moved(address))
+    assert all(len(methods) == 1 for _, methods in used.values())  # none waits while 18 others are at work
+
+
+def test_nothing_is_read_where_nothing_was_written(server):
+    origin = server(lambda handler: (503, {}, b""))
+    found = moved(lambda method, key: f"{origin}/{key}")
+    assert {item["run"].split("/")[2] for item in found} == {"put-25mb", "put-25mb-18-at-once"}
+
+
+def test_the_time_limit_of_a_connection_is_not_that_of_a_whole_file(server, settings):
+    """A slow line that never stops: every part is sent within the limit, and all of them together are not."""
+    settings.setattr(tool, "SENT_AT_ONCE", 1_000)
+    origin = server(lambda handler: (200, {}, str(len(handler.data)).encode()))
+    wire = tool.Wire(origin)
+    wire.connection.connect()
+    wire.connection.sock.settimeout(0.3)
+    send, sizes = wire.connection.send, []
+
+    def slowly(data):
+        sizes.append(len(data))
+        time.sleep(0.05)
+        send(data)
+
+    settings.setattr(wire.connection, "send", slowly)
+    got = wire.ask("PUT", origin + "/x", b"x" * 10_500)
+    assert got["status"] == 200 and got["bytes"] == len("10500") and got["all"] > 0.3
+    assert sizes[1:] == [1_000] * 10 + [500]
+
+
+def test_an_address_names_the_bucket_in_its_host(monkeypatch):
+    pytest.importorskip("boto3")
+    for name, value in {"ENDPOINT": "https://storage.example.com", "BUCKET": "bucket", "ACCESS_KEY_ID": "a",
+                        "SECRET_ACCESS_KEY": "b"}.items():
+        monkeypatch.setenv(f"CYTELLECT_OBJECT_{name}", value)
+    address = tool.signer()
+    assert urllib.parse.urlsplit(address("PUT", "incoming/a")).hostname == "bucket.storage.example.com"
+    assert "versionId=v1" in address("GET", "labs/a", "v1") and "versionId" not in address("GET", "labs/a")
 
 
 def test_a_storage_that_lacks_a_feature_is_not_timed(bucket, settings, tmp_path, capsys):
@@ -1203,6 +1322,24 @@ def test_a_container_never_raises(program, code, container):
     one = container(program)
     assert one.run(time.time() + 60)["code"] == code
     assert one.run(time.time() + 60, {"set": "actd", "fields": []})["code"]
+
+
+def test_a_container_whose_analysis_ended_starts_it_again(container, app, monkeypatch, tmp_path):
+    """It is the idle container, so the next calls reach it: they must not fail in its place."""
+    one = container(f"""
+import json, sys
+print({BOOT!r}, flush=True)
+sys.stdin.readline()
+if not list(__import__("pathlib").Path({str(tmp_path)!r}).glob("images-2")):
+    raise SystemExit(1)
+print(json.dumps({{"parts": {{}}}}), flush=True)
+""")
+    folders, launch = [], one.launch
+    monkeypatch.setattr(one, "launch", lambda data: (folders.append(data), launch(data)))
+    request = {"set": "actd", "fields": []}
+    assert one.run(time.time() + 60, request)["code"] == "analysis_process_ended"
+    assert one.run(time.time() + 60, request) == {"parts": {}, "fast_paths": "", "cpu": "Intel test"}
+    assert folders == ["/work/data-2"]  # what the first left in its folder is no work of the second
 
 
 def test_an_analysis_that_hangs_is_stopped_before_the_providers_limit(container, app, monkeypatch):
