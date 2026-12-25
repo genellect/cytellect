@@ -52,6 +52,11 @@ def test_a_refused_export_gives_its_reason_although_its_archive_is_held(tmp_path
     held.add("analysis.zip")
     with pytest.raises(ValueError, match="region_raw_inputs_incomplete"):
         build_region_bundle(tmp_path / "export", **inputs, include_raw=True)
+    assert [path.name for path in (tmp_path / "export").iterdir()] == ["analysis.zip"]
+    held.clear()
+    with pytest.raises(ValueError, match="region_raw_inputs_incomplete"):
+        build_region_bundle(tmp_path / "another", **inputs, include_raw=True)
+    assert not (tmp_path / "another").exists()
 
 
 def test_a_drawing_keeps_its_own_file_where_the_earlier_one_cannot_take_its_place(tmp_path, monkeypatch):

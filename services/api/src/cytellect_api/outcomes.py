@@ -24,6 +24,7 @@ _filling = threading.Lock()
 # The outcomes `outcome_with_fields` has read from reports, by revision: those of a thousand fields with three regions each.
 COUNTED_KEPT = 3000
 _counted: dict[str, dict] = {}
+_keeping = threading.Lock()
 
 
 def analysis_outcome(report) -> dict:
@@ -84,9 +85,10 @@ def outcome_with_fields(store, revision) -> dict:
     if counted is None:
         counted = _read(store, revision["result_dir"])
         if not counted.get("unreadable"):
-            while len(_counted) >= COUNTED_KEPT:
-                _counted.pop(next(iter(_counted)), None)
-            _counted[revision["id"]] = counted
+            with _keeping:
+                while len(_counted) >= COUNTED_KEPT:
+                    del _counted[next(iter(_counted))]
+                _counted[revision["id"]] = counted
     return counted
 
 

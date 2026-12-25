@@ -499,10 +499,11 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
                          dependencies=dependencies, features=features)
     except BaseException:
         # A refused export leaves nothing that could be taken for one, unless another program holds it.
-        with suppress(OSError):
-            for path in (archive_path, destination / "methods.md"):
-                path.unlink(missing_ok=True)
-            if created:
+        for path in (archive_path, destination / "methods.md"):
+            with suppress(OSError):
+                path.unlink()
+        if created:
+            with suppress(OSError):
                 destination.rmdir()
         raise
     return archive_path

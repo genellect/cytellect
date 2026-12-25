@@ -510,7 +510,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             current, assignments = analysis_spec_at(conn, wid), assignments_at(conn, wid)
             runs = workspace_analysis_runs.c
             for row in conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot)
-                                    .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)).all():
+                                    .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)):
                 if row.spec_version != current["version"] and not same_detection_spec(current["spec"], row.spec_snapshot):
                     continue
                 found = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()
