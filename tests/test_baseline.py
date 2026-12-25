@@ -415,8 +415,11 @@ def test_a_gpus_detections_are_added_and_kept_when_the_other_sets_are_recorded_a
     allowed = baseline.read_json(tmp_path / "public/allowlist.json")
     entry = allowed["fixtures/public/baseline/outlines.npz"]
     assert allowed["other"] and entry["sha256"] == baseline.digest((tmp_path / "public/baseline/outlines.npz").read_bytes())
-    assert "4dnucleome.org" in entry["source"] and "4DN public-data use policy" in entry["license"]
-    assert "BBBC013" in entry["source"] and "zenodo.org/records/6643470" in entry["source"]
+    sources, licenses = (entry[about].split(" ; ") for about in ("source", "license"))
+    ncl = baseline.read_json(baseline.PUBLIC / "nucleolar/manifest.json")
+    for item in (ncl, *(item for name in (one, "bbbc013", "large") for item in baseline.published(name))):
+        assert item["source"] in sources and item["license"] in licenses
+    assert len(sources) == 4
 
     record, manifest = packed(released(tmp_path / "v2", "b" * 40))
     assert manifest["release"]["commit"] == manifest["recorded"] == "b" * 40 and manifest["cellpose"]["release"]["commit"] == "1" * 40
