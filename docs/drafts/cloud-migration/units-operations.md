@@ -189,7 +189,7 @@
 
 秘密の値は、1 つの環境変数 `CYTELLECT_SECRETS` に JSON で入れて渡す（`{"CYTELLECT_DATABASE_URL": "…"}`）。ジョブだけが使う値は `CYTELLECT_JOB_SECRETS`。`prepare()` が、中の名前を環境変数へ移し、元の 2 つを消す。別に設定した値があれば、そちらを使う。JSON として読めないもの、名前が `CYTELLECT_` か `MODAL_` で始まらないもの、文字列でない値は、`cloud_secrets_invalid: CYTELLECT_SECRETS` で起動を止める（終了コード 2）。中の名前も値も出さない。1 つにまとめる理由は 2 つある。鍵の番号と鍵のように、組で替える値が食い違わない。保管する版の数が、無料の範囲（6 版）に収まる。
 
-必須の設定を足す作業は、K7 の一覧 `CLOUD_REQUIRED` と同じ PR で、値の置き場所も足す。公開してよい値は `infra/cloud/run/*.json`、秘密の値は `cloud_release.py` の一覧 `SECRETS` と、[手順書の鍵の表](runbooks.md#4-鍵の一覧と交換)。どちらにもない名前、2 か所にある名前、コードが使わない名前があれば、試験（`tests/test_cloud_release.py`）が落ちる。
+必須の設定を足す作業は、K7 の一覧 `CLOUD_REQUIRED` と同じ PR で、値の置き場所も足す。公開してよい値は `infra/cloud/run/*.json`、秘密の値は `cloud_release.py` の一覧 `SECRETS` と、[手順書の鍵の表](runbooks.md#4-鍵の一覧と交換)。どちらにもない名前、2 か所にある名前、コードが使わない名前があれば、試験（`tests/test_cloud_release.py`）が落ちる。W06-1 が必須にする `CYTELLECT_IDENTITY_KEYS` は、ここで先に `cytellect-api` に置いてある。
 
 Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON なら、試験のために依存を足さなくてよい）。`${名前}` には、`render` が環境変数 `CLOUD_名前` の値を入れる。足りない時は `cloud_release_value_missing: 名前` で止める。
 
