@@ -13,7 +13,7 @@ import tifffile
 
 from .exports_csv import write_csv
 from .plan_adoption import planning_methods, validate_revision_plan
-from .roi import export_roi_zip
+from .roi import write_rois
 
 ENVIRONMENT_PACKAGES = ("cytellect", "numpy", "scipy", "pandas", "statsmodels", "matplotlib",
                         "scikit-image", "tifffile", "roifile", "pydantic")
@@ -226,7 +226,7 @@ def build_export_bundle(destination: Path, *, report, config, provenance, field_
         np.savez_compressed(folder / "labels.npz", **masks)
         for layer, labels in masks.items():
             tifffile.imwrite(folder / f"{layer}.tif", np.asarray(labels, dtype=np.uint32), metadata={"axes": "YX"})
-            export_roi_zip(labels, folder / f"{layer}-rois.zip")
+            write_rois(labels, folder / f"{layer}-rois.zip")
     raw_manifest = []
     if include_raw:
         raw_files = list(raw_files)

@@ -36,7 +36,7 @@ from .region_contracts import (
 )
 from .region_measurement_v2 import measure_regions_versioned
 from .regions import _array_hash
-from .roi import export_roi_zip
+from .roi import write_rois
 
 FORMAT = "cytellect-region-reproducibility/1"
 METHODS_VERSION = "1.1.0"
@@ -560,7 +560,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
         folder.mkdir(parents=True)
         shutil.copyfile(source, folder / "labels.npy")
         tifffile.imwrite(folder / "labels.tif", np.asarray(labels, dtype=np.uint32), metadata={"axes": "YX"})
-        export_roi_zip(labels, folder / "regions-rois.zip")
+        write_rois(labels, folder / "regions-rois.zip")
         # Failed fields may have invalid background geometry; its original input
         # is retained in config, without falsely exporting a confirmed raster.
         if fid in report["field_tables"] and request.measurement is None:
