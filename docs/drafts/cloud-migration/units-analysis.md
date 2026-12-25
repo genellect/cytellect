@@ -778,13 +778,15 @@ arrivalRuns({save, run, show}): {add(field: string): void; stop(): void; done():
 
 **目的** 解析を開いた時に、小さい画像をすぐ見せる。50 Mbps の回線で、縮小画像は 1 秒以内、原寸は 2.5 秒以内（PF-06）。
 
+**先に済んだ部分（K14-1）** クラウドの保管先を待たずに、仕様 1 の描き方、仕様 2 の縮小（`reduced_picture`）、仕様 4 のうち `preview` の `size` を作った。`size` には `reduced`（長い辺が 1024 以下）のほかに、`small`（256 以下）を足した。多くの画像を、群と実験回に分けて並べる画面のため。`small` も、画像全体の百分位で明るさを決める。登録の時に作ること、一覧の窓口、いまの画面の切り替えは、段階 4 で行う。
+
 **いまの動き**
-- `GET /v1/region-fields/{fid}/preview`（`api/regions.py:315`）は、縮小しない。画像の全画素を 8 ビットの PNG にして返す。公開の 2304 × 2304 画素の視野で、3 染色の合計が 6.4 MB、作るのに 1 染色 0.15 から 0.3 秒。
+- `GET /v1/region-fields/{fid}/preview`（`api/regions.py:315`）は、`size` を付けなければ、縮小しない。画像の全画素を 8 ビットの PNG にして返す。公開の 2304 × 2304 画素の視野で、3 染色の合計が 6.4 MB、作るのに 1 染色 0.15 から 0.3 秒。
 - 画面は、開いた時に、全部の視野の全部の染色を読む（`web/lib/workspace/review-preview.ts:143-154`）。
 - 書き出しの ZIP を保管先から直接渡す形は、K5-2 の `GET /v1/jobs/{jid}/files/{name}/link` で済んでいる。ここでは作らない。
 
 **変えるもの**
-- `analysis/images.py`：表を使う描き方と、`reduced_preview`。変更 `tests/test_preview_display.py`。
+- `analysis/images.py`：表を使う描き方と、`reduced_picture`（K14-1 で済み）。変更 `tests/test_preview_display.py`。
 - `api/regions.py` の `preview`、新規 `api/previews.py`、`api/registration.py`（W13-1）、`api/cloud/objects.py` の `field_key`、`api/cloud/files.py` の `draft`、`api/cloud/originals.py`、`api/cloud/backup.py`、`api/cloud/sweep.py`、`tests/test_cloud_outputs.py`、`tests/test_cloud_uploads.py`、`api/views.py`、`tests/route_access_cases.py`。
 - `web/lib/workspace/review-preview.ts`、`web/components/workspace/review/ReviewImageCanvas.tsx`。新規 `tests/test_previews.py`。
 
@@ -806,10 +808,10 @@ arrivalRuns({save, run, show}): {add(field: string): void; stop(): void; done():
 5. 画面。一覧、染色の選択、2 つ並べる画面は、縮小画像を使う。大きく見せる画像は、縮小画像を先に出し、原寸（`size=full`）が届いたら替える。拡大していなくても替える。縮小画像は、幅 `size[1] × reduction`、高さ `size[0] × reduction` に広げて描く。輪郭の座標は、原寸のまま。`display` の確かめ方は、いまと同じ。
 6. 原寸は保管しない。1 視野で最大 6.4 MB 増え、1 枚 20 MB の基準（CO-08）を超えるため。API が作り、手元の控えに置く。縮小画像は、2304 × 2304 画素の 3 染色で 0.46 MB。
 
-**手順** (1) 描き方を替え、いまの PNG と比べる試験。(2) `reduced_preview` と `size`。(3) 登録の時の作成。(4) 一覧の窓口。(5) 画面。
+**手順** (1) 描き方を替え、いまの PNG と比べる試験（済み）。(2) `reduced_picture` と `size`（済み）。(3) 登録の時の作成。(4) 一覧の窓口。(5) 画面。
 
 **試験**
-- `tests/test_preview_display.py::test_the_table_draws_the_same_png`：登録済みの公開画像と、8 ビット、同じ値だけの画像、`gain` の両端。
+- `tests/test_preview_display.py` の `test_the_table_draws_the_picture_of_calculating_every_pixel` と `test_the_table_draws_the_same_picture_of_real_images`（済み）：7 通りの画素の型と、登録済みの公開画像（8 ビットと 16 ビット）。
 - `tests/test_previews.py`：縮小した画像の大きさと、端の区画の平均。別の研究室には 404、期限の後は 403（`fake_s3`）。縮小画像のない古い視野でも開ける。`url` が 404 の時に、`size=reduced` で開き直す。圧縮が終わった後の `tick` が仕事を作らない。夜間の処理が `backed_up` を書く。W13-3 の試験「1 バイトも書かない」は、「縮小画像のほかは書かない」に替える。
 - PF-06：`apps/web/cloud-tests/` に、回線を 50 Mbps にした Chromium で、縮小画像と原寸の時間を 10 回ずつ測る試験を足す。検証環境で動かす。
 - 命令：`uv run pytest tests/test_preview_display.py tests/test_previews.py`

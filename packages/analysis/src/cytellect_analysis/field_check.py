@@ -57,14 +57,15 @@ def render_field_check(canonical: dict[str, Any], order: list[str], output: Path
     """Write ``fields.svg``/``.pdf``/``.png`` (``formats``: the SVG alone for the screen's first drawing); None when the
     comparison has no field to show."""
     from .common_statistics_figures import _write_svg_font_stack
-    from .publication_figure import _full_title, _scale, axis_title, bind_fonts, natural_order
+    from .publication_figure import _full_title, _scale, axis_title, bind_fonts, natural_order, run_names
 
     placed = columns(canonical, order)
     if not placed:
         return None
     paired = canonical["spec"]["design"]["kind"] == "paired"
     runs = natural_order({column["run"] for column in placed}) if paired else []
-    colours = run_colors(runs, series_colors) if paired else {}
+    # The colours of the comparison figure: there an experiment that holds a single group is grey.
+    colours = run_colors(run_names(canonical) if over_units(canonical) else runs, series_colors) if paired else {}
     x, positions, previous = 0.0, [], None
     for column in placed:
         if previous is not None and previous["group"] != column["group"]:

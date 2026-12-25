@@ -142,6 +142,7 @@ def test_exploratory_gfp_intent_saved_without_control_fields(tmp_path, method, t
     assert response.json()["spec"]["selection"]["gfp"] == gate
 
 
+@pytest.mark.sqlite_only
 def test_migration_creates_empty_spec_table(tmp_path):
     older_database(tmp_path, "0005")
     migrated = Store(tmp_path)

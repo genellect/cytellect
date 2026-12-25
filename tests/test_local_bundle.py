@@ -214,7 +214,8 @@ def package_inputs(root, fault=None):
     project = {"name": "cytellect", "version": "0.1.0", "requires-python": ">=3.12,<3.15,!=3.13.*"}
     (root / "pyproject.toml").write_text(
         '[project]\n' + "\n".join(f'{key} = "{value}"' for key, value in project.items())
-        + '\ndependencies = ["NumPy>=2.2,<3", "public_example>=1,<2; python_version >= \'3.12\'"]\n')
+        + '\ndependencies = ["NumPy>=2.2,<3", "public_example>=1,<2; python_version >= \'3.12\'"]\n'
+        + '[project.optional-dependencies]\nserver = ["public_driver[fast]>=3,<4", "public_client>=1; python_version >= \'3.12\'"]\n')
     (root / "uv.lock").write_bytes(b"fixed public fixture lock; never resolved\n")
     files = {}
     for prefix, package in zip(bundle.SOURCE_TREES, ("cytellect_analysis", "cytellect_api", "cytellect_worker")):
@@ -232,15 +233,21 @@ def package_inputs(root, fault=None):
     elif fault == "extra_payload":
         files["outside.pth"] = b"# unreviewed path\n"
     support = ">=3.14" if fault == "support" else "!=3.13.*,<3.15,>=3.12"
-    dependencies = ["numpy<3,>=2.2", 'public-example<2,>=1; python_version >= "3.12"']
+    # A wheel names an optional dependency with the extra that asks for it.
+    dependencies = ["numpy<3,>=2.2", 'public-example<2,>=1; python_version >= "3.12"', "public-driver[fast]<4,>=3; extra == 'server'",
+                    'public-client>=1; python_version >= "3.12" and extra == "server"']
     if fault == "dependency_changed":
         dependencies[0] = "numpy>=2.1,<3"
     elif fault == "dependency_missing":
-        dependencies.pop()
+        dependencies.pop(1)
     elif fault == "dependency_extra":
         dependencies.append("unreviewed-math>=1")
     elif fault == "dependency_marker":
         dependencies[1] = 'public-example<2,>=1; python_version >= "3.14"'
+    elif fault == "optional_for_all":
+        dependencies[2] = "public-driver[fast]<4,>=3"
+    elif fault == "optional_missing":
+        dependencies.pop()
     elif fault == "dependency_invalid":
         dependencies[0] = "not a valid requirement >="
     files["cytellect-0.1.0.dist-info/METADATA"] = (
@@ -291,7 +298,7 @@ def test_public_install_check_assets_must_match_checkout_bytes(tmp_path, monkeyp
 
 @pytest.mark.parametrize("fault", ["modified", "missing", "extra_code", "extra_payload", "support",
                                  "dependency_changed", "dependency_missing", "dependency_extra",
-                                 "dependency_marker", "dependency_invalid"])
+                                 "dependency_marker", "dependency_invalid", "optional_for_all", "optional_missing"])
 def test_normal_wheel_rejects_source_or_metadata_drift(tmp_path, fault):
     wheel, requirements = package_inputs(tmp_path, fault)
     with pytest.raises(ValueError, match="bundle_project_wheel_"):
@@ -362,6 +369,23 @@ def test_the_export_keeps_the_project_cooldown_that_no_config_would_drop():
                                                   "--exclude-newer-package", "pillow=2027-01-05T00:00:00Z"]
     assert bundle.cooldown_options(b'[project]\nname = "x"\n') == []
     assert bundle.cooldown_options((Path(__file__).resolve().parents[1] / "pyproject.toml").read_bytes()) == ["--exclude-newer", "3 days"]
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="uv is not installed")
+def test_the_pc_and_docker_versions_do_not_install_what_only_the_web_service_uses():
+    root = Path(__file__).resolve().parents[1]
+
+    def exported(*extra):
+        """As the workflows that build the Windows versions ask for it (ci.yml, local-release.yml, windows-*.yml)."""
+        command = ["uv", "export", "--locked", "--no-dev", "--no-emit-project", "--no-header", "--offline", *extra]
+        lines = subprocess.run(command, cwd=root, capture_output=True, text=True, check=True).stdout.splitlines()
+        return {line.split("==")[0] for line in lines if "==" in line}
+
+    assert exported("--extra", "cloud") - exported() == {"psycopg", "psycopg-binary"}
+    stages = {stage.split("\n", 1)[0].split(" AS ")[-1]: stage for stage in
+              (root / "infra/Dockerfile.python").read_text(encoding="utf-8").split("\nFROM ")}
+    assert "uv sync --frozen --no-dev" in stages["base"]
+    assert not [name for name in ("base", "api", "worker") if "--extra" in stages[name]]
 
 
 @pytest.mark.parametrize("version", [b"uv 0.12.3\n", b"uv 0.12.2-extra\n"])
