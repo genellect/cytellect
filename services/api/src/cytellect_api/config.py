@@ -117,6 +117,8 @@ class Settings:
     workspace_retention_mode: str = "ttl"
     # Digests of the registered public files a shared development environment accepts (public_uploads.py).
     upload_allowlist: frozenset[str] | None = None
+    # How new runs choose the size of the nuclear detection copy; None is the present way (run_recipes.py).
+    nuclear_scale: str | None = None
 
     def __post_init__(self):
         if self.workspace_retention_mode not in {"ttl", "manual"}:
@@ -126,6 +128,8 @@ class Settings:
         if (self.workspace_retention_mode == "manual"
                 and urlsplit(self.app_origin).hostname not in {"127.0.0.1", "localhost", "::1"}):
             raise ValueError("workspace_retention_manual_requires_loopback")
+        if self.nuclear_scale not in {None, "nuclear-size/1.1.0", "nuclear-size/1.2.0"}:
+            raise ValueError("nuclear_scale_protocol_invalid")
 
     @property
     def retention_policy(self):
@@ -167,6 +171,7 @@ class Settings:
             desktop_owner=os.environ.get("CYTELLECT_DESKTOP_OWNER", "false").lower() == "true",
             upload_allowlist=(load_allowlist(os.environ["CYTELLECT_UPLOAD_ALLOWLIST"])
                               if os.environ.get("CYTELLECT_UPLOAD_ALLOWLIST") else None),
+            nuclear_scale=os.environ.get("CYTELLECT_NUCLEAR_SCALE") or None,
         )
 
 

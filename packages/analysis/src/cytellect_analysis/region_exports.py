@@ -29,6 +29,7 @@ from .region_contracts import (
     RegionNuclearRecipe,
     RegionSignalRecipe,
     ScaledNuclearRecipe,
+    SizedNuclearRecipe,
     region_report_from_json,
     scientific_specification,
     validate_region_report_policy,
@@ -174,12 +175,38 @@ def _cellpose_initial(detector, *, nucleolar=False) -> str:
             + json.dumps(detector.model_dump(mode="json"), sort_keys=True) + ".")
 
 
+def _sized_methods(protocol):
+    return (f"Detection scale: {protocol}. Per field, the typical nucleus diameter was estimated from the nuclear channel "
+            "(block mean to a <=1024 px grid; foreground above the Otsu threshold after subtraction of a grey opening and "
+            "brighter than its surroundings; touching nuclei separated by a watershed on the distance map; area-weighted "
+            "median size) or given, and the detection copy was reduced so that this diameter is about "
+            f"{TARGET_DIAMETER_PX} px; small images are not enlarged. The nuclei found were checked by the share of the "
+            "image's structure that they explain, by their size and by their width relative to the field. Where they did "
+            "not pass, detection was repeated on the finest copy and on a three times coarser one (three detections at "
+            "most), and the detection that explained the image best was kept. StarDist segments nuclei of the size range "
+            "of its training data (Schmidt et al. 2018). Label edges are coarser by the reduction factor and can be "
+            "corrected; measurements retain original pixels.")
+
+
+def _sized_field(fid, scale):
+    looks, kept = scale["looks"], scale["looks"][scale["kept"]]
+    if scale.get("diameter_px") is None:
+        size = "no nuclei found"
+    else:
+        origin = ("given" if scale["diameter_source"] == "given" else "estimated from the image")
+        size = (f"nucleus diameter used {scale['diameter_px']:.1f} px "
+                f"({origin if scale['diameter_px'] == scale['looked_for_diameter_px'] else 'typical size of the nuclei found'})")
+    return (f"Field {fid} detection scale {scale['protocol']}: {size}; long side of the detection copy "
+            f"{kept['detection_long_side_px']} px; {len(looks)} detection{'s' if len(looks) > 1 else ''}, "
+            f"number {scale['kept'] + 1} kept.")
+
+
 def region_methods(config, report, provenance):
     request = _request(config)
     validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
     area_only = request.measurement is not None and request.measurement.mode == "area_only"
     raw_only = request.measurement is not None and request.measurement.mode == "raw_intensity"
-    nuclear = isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe))
+    nuclear = isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe))
     initial = ("Initial masks: a confirmed nuclear-stain channel was submitted to the fixed offline Fiji/StarDist 2D "
                "Versatile (fluorescent nuclei) model. This model defines nuclei, not whole cells or nucleoli."
                if nuclear else f"Initial masks: {request.recipe.source}; no automatic detector was executed in this recipe.")
@@ -231,14 +258,14 @@ def region_methods(config, report, provenance):
                      "These intensities are display-code values (0–255), not acquired raw fluorescence. "
                      "Acquisition LUTs, clipping and gamma cannot be reversed. Original TIFFs and input mode are retained for replay.")
         lines.append("Display-RGB fields: " + ", ".join(display_fields) + ".")
-    if isinstance(request.recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe)):
+    if isinstance(request.recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):
         lines = [line.replace("a confirmed nuclear-stain channel", "the adopted nuclear-role channel") for line in lines]
         lines.append(f"Nuclear role evidence: {request.recipe.nuclear_role_source}; adoption does not certify segmentation quality.")
-    if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe)):
+    if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):
         detector = request.recipe.detector
         lines.extend([
             (f"Nuclear recipe {request.recipe.version}; defining channel {request.recipe.defining_channel_id}."
-             if isinstance(request.recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe)) else
+             if isinstance(request.recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)) else
              f"Nuclear recipe {request.recipe.version}; confirmed defining channel {request.recipe.defining_channel_id}."),
             f"Detection normalization percentiles {detector.percentile_low:g}–{detector.percentile_high:g}; "
             f"probability threshold {detector.probability:g}; NMS threshold {detector.nms:g}.",
@@ -249,9 +276,18 @@ def region_methods(config, report, provenance):
         lines.append(f"Requested detection maximum side: {request.recipe.detection_max_side_px} px; "
                      "no upscaling. Runtime capacity can reduce detection further. "
                      "The actual transform is recorded per field; measurements retain original pixels.")
-    if isinstance(request.recipe, AutoScaledNuclearRecipe):
-        flattened = request.recipe.detection_scale != "nuclear-size/1.0.0"
-        lines.append(f"Detection scale: {request.recipe.detection_scale}. Per field, the typical nucleus diameter was "
+    # Fields of one cohort can differ in how the size of their detection copy was chosen; each says so itself.
+    scales = {fid: (provenance.get("fields", {}).get(fid, {}).get("detector") or {}).get("detection_scale") or {}
+              for fid in request.field_ids}
+    protocols = {scale["protocol"] for scale in scales.values() if scale.get("protocol")}
+    if not protocols and isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
+        protocols = {request.recipe.detection_scale}
+    for protocol in sorted(protocols):
+        if protocol == "nuclear-size/1.2.0":
+            lines.append(_sized_methods(protocol))
+            continue
+        flattened = protocol != "nuclear-size/1.0.0"
+        lines.append(f"Detection scale: {protocol}. Per field, the typical nucleus diameter was "
                      "estimated from the nuclear channel (block mean to a <=512 px grid, Gaussian sigma 2 grid px, "
                      + ("subtraction of the large-scale background by a grey opening with a square of a quarter of the "
                         "grid's long side, " if flattened else "")
@@ -289,6 +325,8 @@ def region_methods(config, report, provenance):
                     "Labels are restored by nearest-neighbour pixel-centre mapping to original coordinates. "
                     "Measurement uses the original-resolution measurement planes. "
                     "Reduced detection resolution may change segmentation and requires inspection.")
+            if scales[fid].get("looks"):
+                lines.append(_sized_field(fid, scales[fid]))
             lines.append(f"Field {fid} detector origin: revision {event.get('origin_revision_id')}; "
                          f"executed in this attempt: {event.get('executed_this_attempt')}; "
                          f"source pixels SHA-256: {event.get('input_sha256')}; "
@@ -426,7 +464,7 @@ def _recompute_statistics(report, config, result, dependencies=None, provenance=
 
         with_compartment_missing(calculated, config)
     if result.get("source_review") == "automatic_unreviewed":
-        if config.get("recipe", {}).get("version") not in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.7.0") or result["spec"].get("mode") != "descriptive":
+        if config.get("recipe", {}).get("version") not in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.7.0", "1.9.0") or result["spec"].get("mode") != "descriptive":
             raise ValueError("region_export_statistics_unrecognized_fields")
         calculated["source_review"] = "automatic_unreviewed"
     if "mask_corrections" in result:
