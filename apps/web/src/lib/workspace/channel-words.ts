@@ -95,7 +95,7 @@ export const isProcessing = (text: string) => PROCESSING.test(plain(text));
 
 /** Words that mean a control group (also for the runs and groups that folder names give, automatic-setup.ts). */
 export const CONTROL_WORDS: ReadonlySet<string> = new Set(["untreated", "dmso", "vehicle", "control", "ctrl", "ctl", "cont", "wt", "wildtype", "mock", "sicontrol", "sictrl", "sinc",
-  "shcontrol", "shctrl", "scramble", "scrambled", "solvent", "対照", "対照群", "未処理", "無処理", "溶媒", "野生\u578b", "コントロール"]);
+  "shcontrol", "shctrl", "scramble", "scrambled", "scr", "siscr", "shscr", "sicon", "sham", "saline", "uninfected", "unstimulated", "solvent", "対照", "対照群", "未処理", "無処理", "溶媒", "野生\u578b", "コントロール"]);
 /** Words of a control of the staining or the experiment: beside a stain they say what was done, not another colour. */
 const STAIN_CONTROLS = /^(?:unstained|nostain|secondary|2nd|noprimary|isotype|igg|negative|neg|positive|pos|only|alone|single|un?treated|treated|ko|het|hom|vehicle)$/;
 export const isControl = (text: string) => CONTROL_WORDS.has(text.normalize("NFKC").toLowerCase()) || STAIN_CONTROLS.test(plain(text));

@@ -139,8 +139,10 @@ interface Way {names: number[]; rows: Token[][]; columns: Column[]; own: number}
 
 /** Lays names over each other. Names cut into the same kinds of stretches lie over each other at once. The others follow
  * from the most alike to the least, and names that fit nowhere start a layout of their own. */
-export function layouts(names: readonly string[]): Layout[] {
-  const shapes = new Map<string, number[]>(), cut = names.map(tokens);
+export const layouts = (names: readonly string[]): Layout[] => overlaid(names.map(tokens));
+/** The same for names that are cut already. */
+export function overlaid(cut: ReadonlyArray<Token[]>): Layout[] {
+  const shapes = new Map<string, number[]>();
   cut.forEach((row, index) => {const shape = row.map(token => token.kind[0]).join(""), members = shapes.get(shape);if (members) members.push(index);else shapes.set(shape, [index]);});
   const ways: Way[] = [...shapes.values()].sort((a, b) => b.length - a.length).map(members => {
     const rows = cutLongNumbers(members.map(index => cut[index])), columns = describe(rows);
