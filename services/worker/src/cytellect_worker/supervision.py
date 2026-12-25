@@ -3,6 +3,7 @@
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import psutil
+from cytellect_api.capacity import DATABASE_BYTES, disk_is_full
 from cytellect_api.db import attempts, jobs
 from cytellect_api.outcomes import attempt_outcome
 from cytellect_api.storage import read_json, write_json
@@ -280,6 +282,10 @@ class AnalysisSession:
         return _stop_attempt_processes(process, self.observed)
 
 
+class _DiskFull(Exception):
+    """The disk has only the database's part left (`capacity.DATABASE_BYTES`): the job ends as `disk_full`."""
+
+
 def execute(store, settings, job, session=None):
     # Every attempt owns a distinct directory; a stale attempt cannot delete a successor.
     attempt = store.safe_path("runs", job["lease"])
@@ -297,6 +303,8 @@ def execute(store, settings, job, session=None):
             conn.execute(attempts.insert().values(
                 id=job["lease"], workspace_id=job["workspace_id"], job_id=job["id"], created=time.time()
             ))
+        if disk_is_full(store, DATABASE_BYTES):
+            raise _DiskFull
         attempt.mkdir(parents=True, exist_ok=False)
         configuration = asdict(settings)
         configuration["data_dir"] = str(settings.data_dir)
@@ -330,6 +338,9 @@ def execute(store, settings, job, session=None):
             if now - heartbeat >= 1:
                 if not store.heartbeat(job):
                     error = "job_cancelled_or_lease_lost"
+                    break
+                if disk_is_full(store, DATABASE_BYTES):
+                    error = "disk_full"
                     break
                 heartbeat = now
             if now - started > settings.job_timeout_seconds:
@@ -366,6 +377,8 @@ def execute(store, settings, job, session=None):
             if not error:
                 relative = store.relative_path(output)
                 outcome = attempt_outcome(job, output)
+    except _DiskFull:
+        error = "disk_full"
     except Exception:
         # DB/OS messages may contain private paths or submitted metadata.
         error = "worker_process_start_failed" if process is None else "worker_supervision_failed"
@@ -397,6 +410,9 @@ def execute(store, settings, job, session=None):
                 descriptor.unlink(missing_ok=True)
             except OSError:
                 pass  # Still private; workspace expiry cleanup removes the attempt.
+            if stopped and error == "disk_full":
+                # What the job had written is what the disk lacks now; nothing refers to it.
+                shutil.rmtree(attempt / "output", ignore_errors=True)
             if stopped:
                 try:
                     with store.transaction() as conn:

@@ -40,10 +40,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from .analysis_spec import register_analysis_spec_routes
 from .app_update import register_app_update_routes
+from .capacity import check_room, ended_by_full_disk, require_disk
 from .channel_assignments import register_channel_assignment_routes
 from .channel_gates import register_channel_gate_routes
 from .common_statistics import register_common_statistics_routes
@@ -65,8 +66,10 @@ from .db import (
 from .descriptive import register_descriptive_routes
 from .discussions import register_discussion_routes
 from .field_links import register_field_link_routes
+from .field_results import register_field_result_routes
 from .figure_render import register_figure_render_routes
 from .intake import register_intake_routes
+from .job_results import register_job_result_routes
 from .nucleus_tables import register_nucleus_table_routes
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution, register_planning_routes
@@ -74,7 +77,7 @@ from .proposals import register_proposal_routes
 from .region_cohorts import register_region_cohort_routes
 from .region_comparisons import register_region_comparison_routes
 from .region_partitions import register_region_partition_routes
-from .regions import is_region, register_region_routes
+from .regions import holds_other_workflow, is_region, register_region_routes
 from .results import require_result, result_file
 from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
@@ -444,19 +447,14 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 "channel_roles": list(channels),
                 "channel_dtypes": {role: str(array.dtype) for role, array in channels.items()},
             }
+            require_disk(store)
             with store.transaction() as c:
                 w = c.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
-                count = c.execute(
-                    select(func.count()).select_from(fields).where(fields.c.workspace_id == wid)
-                ).scalar_one()
                 if not store.workspace_is_live(w):
                     raise HTTPException(404, "workspace_not_found")
-                if any(is_region(existing) for existing in c.execute(
-                    select(fields).where(fields.c.workspace_id == wid)
-                ).mappings()):
+                if holds_other_workflow(c, wid, region=False):
                     raise HTTPException(409, "workflow_kind_mismatch")
-                if count >= settings.max_fields or w["bytes"] + total > settings.max_upload_bytes:
-                    raise HTTPException(413, "workspace_limit")
+                check_room(settings, w, total)
                 c.execute(
                     fields.insert().values(
                         id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=False
@@ -468,8 +466,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         except HTTPException:
             shutil.rmtree(folder)
             raise
-        except Exception:
+        except Exception as exc:
             shutil.rmtree(folder)
+            if ended_by_full_disk(store, exc):
+                raise HTTPException(413, "disk_full") from None
             raise HTTPException(422, "unsupported_or_invalid_image") from None
         finally:
             for file in uploads.values():
@@ -518,20 +518,13 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     "channel_roles": ["dapi", "ncl", "gfp"],
                 }
                 rows.append(dict(id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=True))
+            require_disk(store)
             with store.transaction() as c:
                 current = c.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
                 touch(c, wid)
-                count = c.execute(
-                    select(func.count()).select_from(fields).where(fields.c.workspace_id == wid)
-                ).scalar_one()
-                if any(is_region(existing) for existing in c.execute(
-                    select(fields).where(fields.c.workspace_id == wid)
-                ).mappings()):
+                if holds_other_workflow(c, wid, region=False):
                     raise HTTPException(409, "workflow_kind_mismatch")
-                if count + 6 > settings.max_fields:
-                    raise HTTPException(413, "field_limit")
-                if current["bytes"] + generated_bytes > settings.max_upload_bytes:
-                    raise HTTPException(413, "workspace_limit")
+                check_room(settings, current, generated_bytes)
                 for row in rows:
                     c.execute(fields.insert().values(**row))
                 c.execute(
@@ -992,8 +985,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             with store.transaction() as conn:
                 touch(conn, wid)
                 current = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
-                if current["bytes"] + len(content) > settings.max_upload_bytes:
-                    raise HTTPException(413, "workspace_limit")
+                check_room(settings, current, len(content))
                 conn.execute(
                     tables.insert().values(
                         id=tid,
@@ -1064,7 +1056,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {**{k: r[k] for k in ("id", "revision_id", "kind", "state", "created", "error", "attempts")},
                 "analysis_mode": r["payload"].get("mode") if r["kind"] in ("statistics", "table-statistics") else None,
                 "analysis_version": r["payload"].get("version") if r["kind"] in ("statistics", "table-statistics") else None,
-                "calculated_at": calculated_at(r, lookup)}
+                "calculated_at": calculated_at(r, lookup),
+                "source_job_id": r["payload"].get("source_job_id") if r["kind"] == "figure-render" else None}
 
     @api.get("/v1/workspaces/{wid}/jobs", response_model=list[JobView])
     def list_jobs(wid: str, who: Owner):
@@ -1100,14 +1093,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 )
         return {"cancelled": bool(result.rowcount)}
 
-    @api.get("/v1/jobs/{jid}/result")
-    def job_result(jid: str, who: Owner):
-        j = job_record(jid, who)
-        if j["state"] != "succeeded" or not j["result_dir"]:
-            raise HTTPException(409, "job_not_ready")
-        if not store.files.has(j["result_dir"], "result.json"):
-            return {"files": ["analysis.zip"]}
-        return read_json(store.files.get(j["result_dir"], "result.json"))
+    register_job_result_routes(api, store, owner, job_record)
 
     @api.get("/v1/jobs/{jid}/files/{name}")
     def job_file(jid: str, name: str, who: Owner):
@@ -1208,6 +1194,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_analysis_spec_routes(api, store, owner, workspace, touch)
     register_workspace_run_routes(api, store, owner, workspace, touch)
     register_field_link_routes(api, store, owner, workspace, touch)
+    register_field_result_routes(api, store, owner, workspace)
     register_figure_render_routes(api, store, owner, job_record, queue)
     register_app_update_routes(api, settings, owner)
     register_region_cohort_routes(api, store, owner, workspace, revision, queue)

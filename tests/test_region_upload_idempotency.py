@@ -78,7 +78,7 @@ def test_client_upload_id_must_be_canonical_uuid(key):
 
 def test_retry_after_response_loss_ignores_filename_and_normalizes_defaults(tmp_path):
     spec, images = upload_input()
-    client, store, wid = setup_upload(tmp_path, max_fields=1, max_upload_bytes=sum(map(len, images.values())))
+    client, store, wid = setup_upload(tmp_path, max_upload_bytes=sum(map(len, images.values())))
     first = upload(client, wid, spec, images)
     assert first.status_code == 201, first.text
     normalized = RegionFieldInput.model_validate_json(json.dumps(spec)).model_dump(mode="json")
@@ -96,7 +96,7 @@ def test_retry_after_response_loss_ignores_filename_and_normalizes_defaults(tmp_
                                         ensure_ascii=False, allow_nan=False).encode()).hexdigest()
     assert saved["upload_fingerprint"] == expected
     # A new key is a new field even for identical bytes (never silently merged);
-    # here it exceeds the one-field limit instead of reusing the first field.
+    # here it exceeds the size of the workspace instead of reusing the first field.
     new_spec = {**spec, "client_upload_id": str(uuid4())}
     separate = upload(client, wid, new_spec, images)
     assert separate.status_code == 413 and separate.json()["detail"] == "workspace_limit"
@@ -106,8 +106,8 @@ def test_retry_after_response_loss_ignores_filename_and_normalizes_defaults(tmp_
 @pytest.mark.parametrize("change", ["metadata", "channel", "stain", "calibration", "pixels",
                                    "labels", "missing-labels", "invalid-image"])
 def test_key_collision_is_fixed_conflict_and_preserves_original(tmp_path, change):
-    client, store, wid = setup_upload(tmp_path, max_fields=1)
     spec, images = upload_input()
+    client, store, wid = setup_upload(tmp_path, max_upload_bytes=sum(map(len, images.values())))
     first = upload(client, wid, spec, images)
     assert first.status_code == 201, first.text
     changed_spec, changed_images = deepcopy(spec), dict(images)
@@ -134,8 +134,8 @@ def test_key_collision_is_fixed_conflict_and_preserves_original(tmp_path, change
 
 @pytest.mark.parametrize("different", [False, True])
 def test_simultaneous_requests_commit_one_field_and_one_quota_charge(tmp_path, monkeypatch, different):
-    client, store, wid = setup_upload(tmp_path, max_fields=1)
     spec, images = upload_input()
+    client, store, wid = setup_upload(tmp_path, max_upload_bytes=sum(map(len, images.values())))
     second_spec = deepcopy(spec)
     if different:
         second_spec["metadata"]["condition"] = "other"
@@ -277,7 +277,7 @@ def test_generic_retry_guard_keeps_stream_cap_and_closes_spools_even_at_quota(mo
 
     store = AuthStore()
     configuration = settings()
-    store.workspace["bytes"] = configuration.max_upload_bytes
+    configuration.max_upload_bytes = store.workspace["bytes"] = 2**31
     guard = UploadGuardMiddleware(parse, store, configuration, field_body_limit=1000)
     prefix = b'--BOUNDARY\r\nContent-Disposition: form-data; name="ch0"; filename="fixture.tif"\r\n\r\n'
     messages, reads = asyncio.run(invoke(guard, context(route="region-fields"),
@@ -360,8 +360,8 @@ def test_new_key_same_images_but_changed_metadata_is_a_distinct_field(tmp_path):
 def test_different_client_keys_with_identical_uploads_are_separate_fields(tmp_path, monkeypatch):
     # Owner policy 2026-10-06: identical bytes under different client keys are
     # kept as two fields; the browser warns and the researcher decides.
-    client, store, wid = setup_upload(tmp_path, max_fields=2)
     spec, images = upload_input()
+    client, store, wid = setup_upload(tmp_path, max_upload_bytes=2 * sum(map(len, images.values())))
     second_spec = {**spec, "client_upload_id": str(uuid4())}
     first = upload(client, wid, spec, images)
     second = upload(client, wid, second_spec, images)
@@ -380,7 +380,7 @@ def test_detector_role_evidence_change_does_not_duplicate_field_or_rewrite_prove
     spec["version"] = "1.1.0"
     del spec["channels"][0]["identity_confirmed"]
     spec["channels"][0]["identity_source"] = "filename"
-    client, store, wid = setup_upload(tmp_path, max_fields=1)
+    client, store, wid = setup_upload(tmp_path, max_upload_bytes=sum(map(len, images.values())))
     first = upload(client, wid, spec, images)
     assert first.status_code == 201, first.text
     changed = deepcopy(spec)

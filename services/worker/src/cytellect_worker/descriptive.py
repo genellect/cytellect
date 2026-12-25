@@ -11,6 +11,7 @@ from cytellect_analysis.images import sha256
 from cytellect_analysis.review import unresolved_nucleolar_failures
 from cytellect_analysis.statistical_methods import CURRENT_METHODS_TEMPLATE
 from cytellect_api.db import revisions
+from cytellect_api.observations import write_result
 from cytellect_api.storage import read_json, write_json
 
 
@@ -109,7 +110,7 @@ def run_descriptive(store, job, output):
     else:
         with_compartment_missing(result, config)
     result["figure"] = render_descriptive_output(result, output, methods_template=CURRENT_METHODS_TEMPLATE)
-    write_json(output / "result.json", result)
+    write_result(output, result)
     if result["figure"].get("status", "ready") == "ready":
         files = result["figure"]["source_files"]
         if not files or any(Path(name).name != name or (output / name).is_symlink()

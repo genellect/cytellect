@@ -532,8 +532,32 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Job Result */
+        /**
+         * Job Result
+         * @description The saved result. `observations=false`: without the rows of single regions (`observations` of the answer says
+         *     how many there are; `/observations` returns them).
+         */
         get: operations["job_result_v1_jobs__jid__result_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/jobs/{jid}/observations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Job Observations
+         * @description The rows a saved figure is drawn from, all or those of one run (`RUN_KEYS`).
+         */
+        get: operations["job_observations_v1_jobs__jid__observations_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1253,6 +1277,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/runs/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current Run
+         * @description The newest run that answers the saved specification and stains as they are now (`spec_current` of the list),
+         *     with the results of its finished steps; null when there is none.
+         */
+        get: operations["current_run_v1_workspaces__wid__runs_current_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/runs": {
         parameters: {
             query?: never;
@@ -1278,7 +1323,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Run */
+        /**
+         * Get Run
+         * @description `since`: the `sequence` the caller has read the run to; only the steps that changed after it are returned.
+         *     `results`: with what each finished step measured, without its regions.
+         */
         get: operations["get_run_v1_workspaces__wid__runs__run_id__get"];
         put?: never;
         post?: never;
@@ -1349,6 +1398,26 @@ export interface paths {
         get?: never;
         /** Save Link */
         put: operations["save_link_v1_workspaces__wid__field_links__fid__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/adopted-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Adopted Results
+         * @description The results the workspace's fields use (every region of every field), without their regions.
+         */
+        get: operations["adopted_results_v1_workspaces__wid__adopted_results_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3516,6 +3585,66 @@ export interface components {
             pixel_size_um?: number | null;
         };
         /**
+         * FieldResult
+         * @description The result a finished analysis holds for one field. `failure`: why it has none; its counts are then 0.
+         */
+        FieldResult: {
+            /** Field Id */
+            field_id: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Recipe */
+            recipe: {
+                [key: string]: unknown;
+            };
+            /** Measurement */
+            measurement: {
+                [key: string]: unknown;
+            } | null;
+            /** Protocol Version */
+            protocol_version: string;
+            /** Exclusions */
+            exclusions: {
+                [key: string]: unknown;
+            }[];
+            /** Backgrounds */
+            backgrounds: {
+                [key: string]: unknown;
+            };
+            /** Confirmed Channel Ids */
+            confirmed_channel_ids: string[];
+            /** Mask Revision Id */
+            mask_revision_id: string | null;
+            /**
+             * Regions
+             * @description The outlined regions, excluded ones included
+             */
+            regions: number;
+            /**
+             * Channels
+             * @description The channels measured
+             */
+            channels: string[];
+            /**
+             * Saturated
+             * @description The channels with a saturated pixel in a region that is not excluded
+             */
+            saturated: string[];
+            /** Channel Provenance */
+            channel_provenance: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Stains
+             * @description Each channel's stain as the analysis recorded it
+             */
+            stains: {
+                [key: string]: string | null;
+            };
+            /** Failure */
+            failure: string | null;
+        };
+        /**
          * FieldSummarySelection
          * @description One observation per field: nucleus counts and positivity among adopted nuclei.
          *
@@ -3900,6 +4029,8 @@ export interface components {
             analysis_version?: string | null;
             /** Calculated At */
             calculated_at?: number | null;
+            /** Source Job Id */
+            source_job_id?: string | null;
         };
         /** LegacyParameters */
         LegacyParameters: {
@@ -4783,6 +4914,21 @@ export interface components {
              * @constant
              */
             metric: "value";
+        };
+        /**
+         * ObservationRows
+         * @description Observations of a saved result, in its order.
+         */
+        ObservationRows: {
+            /**
+             * Total
+             * @description The rows that match, of which `rows` are a part
+             */
+            total: number;
+            /** Rows */
+            rows: {
+                [key: string]: unknown;
+            }[];
         };
         /**
          * ObservedChannelSpec
@@ -9030,7 +9176,9 @@ export interface operations {
     };
     job_result_v1_jobs__jid__result_get: {
         parameters: {
-            query?: never;
+            query?: {
+                observations?: boolean;
+            };
             header?: never;
             path: {
                 jid: string;
@@ -9046,6 +9194,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    job_observations_v1_jobs__jid__observations_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                condition?: string | null;
+                sample?: string | null;
+                experimental_unit?: string | null;
+            };
+            header?: never;
+            path: {
+                jid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservationRows"];
                 };
             };
             /** @description Validation Error */
@@ -10517,6 +10702,37 @@ export interface operations {
             };
         };
     };
+    current_run_v1_workspaces__wid__runs_current_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_runs_v1_workspaces__wid__runs_get: {
         parameters: {
             query?: never;
@@ -10585,7 +10801,10 @@ export interface operations {
     };
     get_run_v1_workspaces__wid__runs__run_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                since?: number | null;
+                results?: boolean;
+            };
             header?: never;
             path: {
                 wid: string;
@@ -10733,6 +10952,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adopted_results_v1_workspaces__wid__adopted_results_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldResult"][];
                 };
             };
             /** @description Validation Error */

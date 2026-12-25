@@ -24,7 +24,7 @@ from sqlalchemy import select, update
 from .acquisition import read_missing_records
 from .analysis_spec import saved_experiment
 from .channel_assignments import apply_channel_assignments, effective_assignments
-from .db import fields, jobs, revisions, uid, workspace_selections, workspaces
+from .db import fields, jobs, revisions, rows_by_id, uid, workspace_selections, workspaces
 from .regions import is_region
 from .results import require_result, result_file
 from .storage import read_json
@@ -37,8 +37,8 @@ class CohortSource(RegionModel):
 
 
 class RegionCohortRequest(RegionModel):
-    sources: Annotated[list[CohortSource], Field(min_length=1, max_length=100)]
-    metadata: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1, max_length=100)]
+    sources: Annotated[list[CohortSource], Field(min_length=1)]
+    metadata: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1)]
     expected_active_revision_id: Id | None
     workspace_selection: WorkspaceSelection | None = None
     # Unresolved-nucleoli policy (Q-05): nuclei without an established nucleolus stay as missing;
@@ -116,9 +116,11 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         snapshot, pins, source_records, backgrounds = {}, {}, {}, {}
         exclusions: list[dict] = []
         recipe = policy = meanings = None
+        with store.read() as conn:
+            known = rows_by_id(conn, revisions, [source.revision_id for source in body.sources])
         for source in sorted(body.sources, key=lambda item: item.field_id):
-            saved = revision(source.revision_id, who)
-            if saved["workspace_id"] != wid or not is_region(saved):
+            saved = known.get(source.revision_id)
+            if not saved or saved["workspace_id"] != wid or not is_region(saved):
                 raise HTTPException(404, "revision_not_found")
             require_result(store, saved)
             config = saved["config"]
@@ -189,10 +191,11 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             elif conn.execute(select(workspace_selections.c.workspace_id).where(workspace_selections.c.workspace_id == wid)).first():
                 raise HTTPException(409, "workspace_selection_required")
             # Same request after response loss can recover its queued/completed job.
-            existing = conn.execute(select(revisions).where(revisions.c.workspace_id == wid,
+            existing = conn.execute(select(revisions.c.id, revisions.c.config).where(revisions.c.workspace_id == wid,
+                revisions.c.config["cohort_request_sha256"].as_string() == fingerprint,
                 revisions.c.state.in_(["queued", "running", "succeeded"]))).mappings().all()
             for item in existing:
-                if (item["config"].get("cohort_request_sha256") == fingerprint and not item["config"].get("reuse_revision")
+                if (not item["config"].get("reuse_revision")
                         and live["active_revision"] in (body.expected_active_revision_id, item["id"])):
                     job = conn.execute(select(jobs).where(jobs.c.revision_id == item["id"], jobs.c.kind == "analysis")).mappings().first()
                     if job:
@@ -207,8 +210,9 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             if stratum is not None and (current is None or design_sha256(current) != stratum["design_sha256"]):
                 raise HTTPException(409, "cohort_stratum_design_changed")
             # Recheck immutable source identity under the same write lock as enqueue.
+            unchanged = rows_by_id(conn, revisions, source_records)
             for sid, expected in source_records.items():
-                current = conn.execute(select(revisions).where(revisions.c.id == sid)).mappings().first()
+                current = unchanged.get(sid)
                 if (not current or current["workspace_id"] != wid or current["state"] != "succeeded"
                         or current["result_dir"] != expected["result_dir"] or current["config"] != expected["config"]):
                     raise HTTPException(409, "cohort_source_changed")

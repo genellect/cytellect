@@ -39,7 +39,7 @@ from test_region_cohorts import finish_analysis
 from test_workspace_runs import complete, setup
 
 SEED = Path(__file__).resolve().parents[1] / "apps/web/public/showcase/seed.zip"
-UNREADABLE = {"version": 1, "measured": [], "masks": {}, "failures": {}, "unreadable": True}
+UNREADABLE = {"version": 2, "measured": [], "masks": {}, "failures": {}, "fields": {}, "unreadable": True}
 
 
 def report_of(store, revision):
@@ -75,13 +75,16 @@ def count_reads(monkeypatch, *failures):
 
 
 def test_an_outcome_repeats_what_was_measured_the_outlines_and_the_first_reasons():
-    report = {"field_tables": {"b": {"rows": [1]}, "a": {"rows": []}},
+    report = {"field_tables": {"b": {"rows": [{"region_id": 1, "channel_id": "actin"}]}, "a": {"rows": []}},
               "field_masks": {"b": {"mask_sha256": "1", "file": {"bytes": 1}}, "a": {}, "failed": {"mask_sha256": "2"}},
               "field_failures": [{"field_id": "failed", "reason": "first"}, {"field_id": "failed", "reason": "second"}],
               "exclusions": [{"field_id": "a", "region_id": None, "reason": "out of focus"}]}
     assert analysis_outcome(report) == {
-        "version": 1, "measured": ["b", "a"], "masks": report["field_masks"], "failures": {"failed": "first"}}
-    assert analysis_outcome({}) == {"version": 1, "measured": [], "masks": {}, "failures": {}}
+        "version": 2, "measured": ["b", "a"], "masks": report["field_masks"], "failures": {"failed": "first"},
+        # Without its rows: the counts the screen shows (tests/test_many_fields.py has the saturated and the excluded).
+        "fields": {"b": {"regions": 1, "channels": ["actin"], "saturated": [], "provenance": []},
+                   "a": {"regions": 0, "channels": [], "saturated": [], "provenance": []}}}
+    assert analysis_outcome({}) == {"version": 2, "measured": [], "masks": {}, "failures": {}, "fields": {}}
 
 
 def queued(store, kind="analysis"):

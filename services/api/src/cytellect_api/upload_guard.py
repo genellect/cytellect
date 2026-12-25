@@ -9,7 +9,8 @@ from starlette.formparsers import MultiPartException
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .db import digest, fields, sessions, workspaces
+from .capacity import disk_is_full
+from .db import digest, sessions, workspaces
 
 # Matched as the router matches its paths, so that every path that reaches an upload passes here first.
 UPLOAD_ROUTE = re.compile(r"^/v1/workspaces/([^/]+)/(fields|region-fields|region-fields/ome|tables)$")
@@ -73,19 +74,20 @@ class UploadGuardMiddleware:
                 await reject(403, "demo_uploads_disabled")
                 return
             # Generic uploads carry their retry key inside the multipart JSON. A
-            # full workspace must still reach its atomic key/fingerprint lookup;
+            # full workspace or disk must still reach its atomic key/fingerprint lookup;
             # otherwise a lost success response cannot be recovered at quota.
             retryable = kind in ("region-fields", "region-fields/ome")
-            if not retryable and kind != "tables" and len(self.store.rows(fields, workspace_id=wid)) >= self.settings.max_fields:
-                await reject(413, "workspace_limit")
-                return
-            remaining = self.settings.max_upload_bytes - workspace["bytes"]
-            if not retryable and remaining <= 0:
-                await reject(413, "workspace_limit")
-                return
-            limit = self.field_limit if retryable else min(
-                self.table_limit if kind == "tables" else self.field_limit, remaining + 1024**2,
-            )
+            limit = self.table_limit if kind == "tables" else self.field_limit
+            if not retryable:
+                if self.settings.max_upload_bytes is not None:
+                    remaining = self.settings.max_upload_bytes - workspace["bytes"]
+                    if remaining <= 0:
+                        await reject(413, "workspace_limit")
+                        return
+                    limit = min(limit, remaining + 1024**2)
+                if disk_is_full(self.store):
+                    await reject(413, "disk_full")
+                    return
         if not request.headers.get("content-type", "").lower().startswith("multipart/form-data;"):
             await reject(415, "multipart_required")
             return

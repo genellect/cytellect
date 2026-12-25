@@ -2,6 +2,7 @@
 import time
 from contextlib import nullcontext
 from copy import deepcopy
+from dataclasses import dataclass
 
 from cytellect_analysis.engine import nuclear_detection_shape
 from cytellect_analysis.masks import polygon_mask
@@ -19,11 +20,12 @@ from sqlalchemy import select, update
 from .channel_assignments import (
     apply_channel_assignments,
     assignments_at,
+    assignments_of,
     effective_assignments,
     validate_assigned_roles,
     with_nuclear,
 )
-from .db import DIRECT_JOBS_WAITING, direct_jobs_waiting, fields, jobs, revisions, uid, workspaces
+from .db import DIRECT_JOBS_WAITING, direct_jobs_waiting, fields, jobs, revisions, rows_by_id, uid, workspaces
 from .mask_dependencies import can_rebind_compartment
 from .outcomes import outcome_of
 from .planning import bind_revision_plan, inherit_plan_resolution
@@ -103,17 +105,39 @@ def validate_region_request(store, body, selected, reused_masks=()):
         for bg in backgrounds.values():
             polygon_mask(info.shape, bg.polygon)
 
-def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_step=None, proposed_nuclear=None):
-    workspace_record = store.one(workspaces, id=wid)
+
+@dataclass(frozen=True)
+class RunContext:
+    """What the steps of a run have in common, read once for all that are queued in one transaction."""
+    workspace: dict
+    assignments: dict
+    fields: dict[str, dict]
+
+
+def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_step=None, proposed_nuclear=None, context=None):
+    """Queue one analysis. `context`: read in the transaction of `conn`, whose lock keeps it as it is."""
+    workspace_record = context.workspace if context else store.one(workspaces, id=wid)
     if not store.workspace_is_live(workspace_record):
         raise HTTPException(404, "workspace_not_found")
-    selected = [dict(f) for f in store.rows(fields, workspace_id=wid) if f["image_info"].get("kind") == "region-2d"]
-    if body.field_ids is not None:
-        if set(body.field_ids) - {f["id"] for f in selected}:
-            raise HTTPException(422, "unknown_region_field")
-        selected = [f for f in selected if f["id"] in body.field_ids]
-    with store.read() as read_conn:
-        assignment_snapshot = assignments_at(read_conn, wid)
+    if context:
+        rows = [context.fields[fid] for fid in body.field_ids]
+    elif body.field_ids is None:
+        rows = store.rows(fields, workspace_id=wid)
+    else:
+        wanted = set(body.field_ids)
+        with store.read() as read_conn:
+            # In the order of registration, as all fields of a workspace are.
+            order = [fid for fid in read_conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid)).scalars() if fid in wanted]
+            found = rows_by_id(read_conn, fields, order)
+        rows = [found[fid] for fid in order]
+    selected = [dict(f) for f in rows if f["image_info"].get("kind") == "region-2d"]
+    if body.field_ids is not None and set(body.field_ids) - {f["id"] for f in selected}:
+        raise HTTPException(422, "unknown_region_field")
+    if context:
+        assignment_snapshot = context.assignments
+    else:
+        with store.read() as read_conn:
+            assignment_snapshot = assignments_at(read_conn, wid)
     for field in selected:
         # A candidate on a proposed stain (IN-05) is judged with it; what is saved stays the researcher's assignments.
         validate_assigned_roles(body.recipe, with_nuclear(effective_assignments(assignment_snapshot, field["id"]), proposed_nuclear))
@@ -189,7 +213,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     config = {**region_request_config(body), "analysis_kind": "region-2d",
               "field_ids": [f["id"] for f in selected], "field_snapshot": {f["id"]: f for f in selected}}
     if assignment_snapshot["version"]:
-        config["channel_assignments"] = assignment_snapshot
+        config["channel_assignments"] = assignments_of(assignment_snapshot, config["field_ids"])
     if annotation_updates:
         assert parent is not None
         config["channel_annotation_edit"] = {"version": "1.0.0", "source_revision_id": parent["id"],
@@ -202,9 +226,9 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     bind_revision_plan(config, workspace_record.get("analysis_plan"),
                        parent_config=parent["config"] if parent is not None else None)
     with (store.transaction() if conn is None else nullcontext(conn)) as conn:
-        if assignments_at(conn, wid) != assignment_snapshot:
+        if context is None and assignments_at(conn, wid) != assignment_snapshot:
             raise HTTPException(409, "channel_assignments_changed")
-        w = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
+        w = context.workspace if context else conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
         if activate and parent is not None and w["active_revision"] != parent["id"]:
             raise HTTPException(409, "stale_revision")
         jid = enqueue_region_job(conn, settings, wid, rid, run_step)

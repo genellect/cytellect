@@ -6,6 +6,7 @@ from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_api.db import jobs, revisions
 from cytellect_api.storage import read_json, write_json
 from cytellect_worker import regions
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_region_area_worker import execute_versioned
 from test_region_compartment_worker import compartment_config
@@ -50,7 +51,7 @@ def test_automatic_background_bundle_replays_original_pixels_and_parent_masks(tm
                 result_dir=store.relative_path(stat_root)))
     output = store.safe_path("export")
     regions.run_region_export(store, {"revision_id": "measured", "workspace_id": "w", "payload": {"include_raw": True}}, output)
-    bundle = output / "bundle"
+    bundle = unpacked(output)
     assert read_json(bundle / "manifest.json")["format"] == "cytellect-region-reproducibility/4"
     verified = replay_region_bundle(bundle, bundle / "raw", tmp_path / "replay")
     assert verified["matched_saved_measurements"]

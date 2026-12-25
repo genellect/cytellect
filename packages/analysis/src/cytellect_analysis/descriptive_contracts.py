@@ -56,7 +56,7 @@ class GfpGateFilter(StrictModel):
     gate_protocol: Literal["gfp-gate/2.0.0"]
     gfp_channel_id: Id
     percentile: Annotated[float, Field(strict=True, ge=50, lt=100, allow_inf_nan=False)] = 99.0
-    control_field_ids: Annotated[list[Id], Field(min_length=1, max_length=100)]
+    control_field_ids: Annotated[list[Id], Field(min_length=1)]
     keep: Literal["positive", "negative"]
 
     @model_validator(mode="after")

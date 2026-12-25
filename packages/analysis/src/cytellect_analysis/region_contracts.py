@@ -91,7 +91,7 @@ class RegionFieldMetadata(RegionModel):
 
 class RegionMetadataEdit(RegionModel):
     version: Literal["1.0.0"] = "1.0.0"
-    fields: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1, max_length=100)]
+    fields: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1)]
 
 
 class RegionMetadataChange(RegionMetadataEdit):
@@ -371,14 +371,14 @@ class RegionExclusion(RegionModel):
 
 
 class RegionAnalysisRequest(RegionModel):
-    field_ids: Annotated[list[Id], Field(min_length=1, max_length=100)] | None = None
+    field_ids: Annotated[list[Id], Field(min_length=1)] | None = None
     reuse_revision: Id | None = None
     plan_resolution: PlanResolution | None = None
     measurement: MeasurementPolicy | None = None
     recipe: RegionRecipeType
     backgrounds: dict[Id, dict[Id, RegionBackground]] = Field(default_factory=dict)
     confirmed_channel_ids: Annotated[list[Id], Field(max_length=6)] = Field(default_factory=list)
-    exclusions: Annotated[list[RegionExclusion], Field(max_length=10000)] = Field(default_factory=list)
+    exclusions: list[RegionExclusion] = Field(default_factory=list)
 
     @field_validator("recipe", mode="before")
     @classmethod

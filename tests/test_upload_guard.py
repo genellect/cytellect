@@ -1,8 +1,10 @@
 import asyncio
+import json
 import time
 from types import SimpleNamespace
 
 import pytest
+from cytellect_api.capacity import RESERVE_BYTES
 from cytellect_api.db import digest
 from cytellect_api.upload_guard import UploadGuardMiddleware
 from starlette.requests import Request
@@ -14,6 +16,8 @@ class AuthStore:
         self.token = "fixture-session-token"
         self.session = {"owner": "owner", "expires": time.time() + 100, "revoked": False}
         self.workspace = {"owner": "owner", "expires": time.time() + 100, "deleted": False, "bytes": 0}
+        self.free = 100 * 1024**3
+        self.files = SimpleNamespace(free=lambda: self.free)
 
     def one(self, table, **filters):
         if table.name == "sessions":
@@ -38,7 +42,7 @@ def context(auth=True, extra=(), route="fields"):
 
 
 def settings():
-    return SimpleNamespace(cookie_name="session", demo=False, max_fields=100, max_upload_bytes=2**31)
+    return SimpleNamespace(cookie_name="session", demo=False, max_upload_bytes=None)
 
 
 async def invoke(app, scope, chunks=()):
@@ -114,6 +118,31 @@ def test_intake_inspection_has_no_workspace_quota():
     scope = context(extra=[(b"content-length", b"4")]) | {"path": "/v1/intake/inspect"}
     messages, _ = asyncio.run(invoke(UploadGuardMiddleware(accept, store, configured), scope, [(b"body", False)]))
     assert status(messages) == 200
+
+
+@pytest.mark.parametrize("full", ["disk", "workspace"])
+@pytest.mark.parametrize("route", ["fields", "tables", "region-fields", "region-fields/ome"])
+def test_no_room_is_told_before_the_body_unless_it_may_be_an_upload_sent_again(route, full):
+    async def accept(scope, receive, send):
+        await JSONResponse({"ok": True})(scope, receive, send)
+
+    store, configured = AuthStore(), settings()
+    if full == "disk":
+        store.free = RESERVE_BYTES - 1
+    else:
+        configured.max_upload_bytes = store.workspace["bytes"] = 1000
+    messages, reads = asyncio.run(invoke(UploadGuardMiddleware(accept, store, configured), context(route=route)))
+    # A field of the generic workflow may already be registered, its answer lost: registration itself looks, and answers.
+    if route.startswith("region-fields"):
+        assert status(messages) == 200
+    else:
+        body = b"".join(message.get("body", b"") for message in messages)
+        assert (status(messages), json.loads(body)["detail"], reads) == (413, "disk_full" if full == "disk" else "workspace_limit", 0)
+    # The last byte of the reserve is still room, and so is a place that cannot say how much it holds.
+    configured.max_upload_bytes = None
+    for free in (RESERVE_BYTES, None):
+        store.free = free
+        assert status(asyncio.run(invoke(UploadGuardMiddleware(accept, store, configured), context(route=route)))[0]) == 200
 
 
 @pytest.mark.parametrize("false_small_length", [False, True])

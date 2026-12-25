@@ -36,11 +36,13 @@ from cytellect_analysis.region_contracts import (
 )
 from cytellect_analysis.region_metadata import region_metadata_child_config
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi.responses import JSONResponse
 from PIL import Image
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError, model_validator
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from .acquisition import current_report, read_missing_records
+from .capacity import check_room, ended_by_full_disk, require_disk
 from .db import fields, uid, workspaces
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
@@ -70,6 +72,13 @@ class RegionFieldView(BaseModel):
 def is_region(value):
     return value.get("config", value.get("image_info", {})).get("analysis_kind",
            value.get("image_info", {}).get("kind")) == "region-2d"
+
+
+def holds_other_workflow(conn, wid, *, region: bool) -> bool:
+    """Whether the workspace already holds images of the other workflow (generic regions, or the nuclear recipes)."""
+    generic = fields.c.image_info["kind"].as_string() == "region-2d"
+    other = fields.c.image_info["kind"].as_string().is_distinct_from("region-2d") if region else generic
+    return conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid, other).limit(1)).first() is not None
 
 
 def require_compartment_revision(rev):
@@ -117,7 +126,7 @@ class GfpGateField(BaseModel):
 class GfpGateRequest(BaseModel):
     gfp_channel_id: Annotated[str, Field(min_length=1, max_length=100)]
     percentile: Annotated[float, Field(ge=50, lt=100)] = 99.0
-    fields: Annotated[list[GfpGateField], Field(min_length=1, max_length=100)]
+    fields: Annotated[list[GfpGateField], Field(min_length=1)]
     method: Literal["negative_control", "manual", "batch_otsu"] = "negative_control"
     threshold: FiniteFloat | None = None
     values: Literal["raw", "corrected"] = "raw"
@@ -146,7 +155,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                            field_record, queue, touch, child_revision):
     Owner = Annotated[str, Depends(owner)]
     register_contract_schemas(api, RegionPreviewDisplayMetadata)
-    register_region_ome_routes(api, store, settings, owner, workspace, touch, RegionFieldView, is_region)
+    register_region_ome_routes(api, store, settings, owner, workspace, touch, RegionFieldView, is_region, holds_other_workflow)
 
     def region_revision(rid, who):
         rev = revision(rid, who)
@@ -204,10 +213,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             # It must not duplicate unchanged images or rewrite saved provenance.
             requested_channels = [{key: value for key, value in channel.model_dump(mode="json").items()
                                    if key != "identity_source"} for channel in spec.channels]
-            for candidate in conn.execute(select(fields).where(fields.c.workspace_id == wid).order_by(fields.c.id)).mappings():
+            same_name = fields.c.display_name.is_not_distinct_from(spec.display_name)
+            for candidate in conn.execute(select(fields).where(
+                    fields.c.workspace_id == wid, same_name).order_by(fields.c.id)).mappings():
                 info = candidate["image_info"]
                 if (not is_region(candidate) or info.get("inputs") != inputs
-                        or candidate["display_name"] != spec.display_name
                         or info.get("input_mode", "native") != spec.input_mode
                         or info.get("calibration") != (spec.calibration.model_dump(mode="json") if spec.calibration else None)
                         or candidate["metadata"] != spec.metadata.model_dump(mode="json")):
@@ -246,6 +256,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                     existing = existing_upload(conn)
                     if existing is not None:
                         return existing
+            require_disk(store)
             shape = None
             arrays = {}
             for i, channel in enumerate(spec.channels):
@@ -269,6 +280,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             info = RegionImageInfo.model_validate({"shape": list(shape), "channels": spec.channels,
                                    "inputs": inputs, "channel_arrays": arrays, "labels_array": label_info,
                                    "calibration": spec.calibration, "input_mode": spec.input_mode})
+            require_disk(store)
             with store.transaction() as conn:
                 touch(conn, wid)
                 # Decode outside the write lock, then recheck within the same
@@ -277,13 +289,9 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 if existing is not None:
                     return existing
                 w = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
-                count = conn.execute(select(func.count()).select_from(fields).where(fields.c.workspace_id == wid)).scalar_one()
-                if count >= settings.max_fields or w["bytes"] + total > settings.max_upload_bytes:
-                    raise HTTPException(413, "workspace_limit")
-                existing_rows = conn.execute(select(fields).where(fields.c.workspace_id == wid)).mappings().all()
-                for existing in existing_rows:
-                    if not is_region(existing):
-                        raise HTTPException(409, "workflow_kind_mismatch")
+                check_room(settings, w, total)
+                if holds_other_workflow(conn, wid, region=True):
+                    raise HTTPException(409, "workflow_kind_mismatch")
                 # Channel IDs are local acquisition slots. Newly imported fields retain
                 # their own metadata and receive no existing role assignment implicitly.
                 conn.execute(fields.insert().values(id=fid, workspace_id=wid,
@@ -302,7 +310,9 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         except ValueError as exc:
             # Only known reader causes are named; never the exception text, which can carry paths or bytes.
             raise HTTPException(422, reading.get(str(exc), GENERIC_IMAGE_CODE)) from None
-        except Exception:
+        except Exception as exc:
+            if ended_by_full_disk(store, exc):
+                raise HTTPException(413, "disk_full") from None
             raise HTTPException(422, GENERIC_IMAGE_CODE) from None
         finally:
             if not keep_folder:
@@ -493,10 +503,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             masks = {"regions": contours(np.load(result_file(store, rev, field_id, "labels.npy"), allow_pickle=False)),
                      "metadata": report.get("field_masks", {}).get(field_id)}
         config = rev["config"]
-        return {"report": json.loads(typed.model_dump_json()), "masks": masks,
-                "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
-                           "backgrounds": config.get("backgrounds", {}),
-                           "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}}
+        # Plain JSON already: FastAPI's own walk over every row and outline takes longer than all of the above.
+        return JSONResponse({"report": json.loads(typed.model_dump_json()), "masks": masks,
+                             "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
+                                        "backgrounds": config.get("backgrounds", {}),
+                                        "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}})
 
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
     def edit(rid: str, body: RegionMaskEdit, who: Owner):

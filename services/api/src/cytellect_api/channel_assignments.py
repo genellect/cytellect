@@ -25,7 +25,7 @@ class ChannelAssignment(RegionModel):
 
 class ChannelAssignmentGroup(RegionModel):
     id: Id
-    field_ids: list[Id] = Field(max_length=100)
+    field_ids: list[Id]
     channel_ids: list[Id] = Field(max_length=6)
     assignments: list[ChannelAssignment] = Field(max_length=6)
 
@@ -33,8 +33,8 @@ class ChannelAssignmentGroup(RegionModel):
 class ChannelAssignments(RegionModel):
     version: int = Field(ge=0)
     assignments: list[ChannelAssignment] = Field(max_length=6)
-    global_field_ids: list[Id] = Field(default_factory=list, max_length=100)
-    groups: list[ChannelAssignmentGroup] = Field(default_factory=list, max_length=100)
+    global_field_ids: list[Id] = Field(default_factory=list)
+    groups: list[ChannelAssignmentGroup] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def unique(self):
@@ -48,7 +48,7 @@ class ChannelAssignments(RegionModel):
 class ChannelAssignmentsWrite(RegionModel):
     version: int = Field(ge=0)
     assignments: list[ChannelAssignment] = Field(max_length=6)
-    field_ids: list[Id] | None = Field(default=None, max_length=100)
+    field_ids: list[Id] | None = None
 
     @model_validator(mode="after")
     def unique(self):
@@ -62,6 +62,15 @@ def assignments_at(conn, wid):
     row = conn.execute(select(workspace_channel_assignments).where(
         workspace_channel_assignments.c.workspace_id == wid)).mappings().first()
     return {"version": row["version"], "assignments": row["assignments"], "global_field_ids": row["global_field_ids"], "groups": row["groups"]} if row else {"version": 0, "assignments": [], "global_field_ids": [], "groups": []}
+
+
+def assignments_of(snapshot, field_ids):
+    """The snapshot as far as it is about these fields, whose assignments it gives as the whole one does. An analysis
+    keeps this part: a workspace has one analysis per field and region, and each would repeat every other field."""
+    own = set(field_ids)
+    groups = [{**group, "field_ids": [fid for fid in group["field_ids"] if fid in own]} for group in snapshot["groups"]]
+    return {**snapshot, "global_field_ids": [fid for fid in snapshot["global_field_ids"] if fid in own],
+            "groups": [group for group in groups if group["field_ids"]]}
 
 
 def effective_assignments(snapshot, field_id):
