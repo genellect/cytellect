@@ -101,7 +101,7 @@ test.describe("real files against the real API", () => {
     // Every colour holds the values of its own file.
     const values = JSON.parse(execFileSync(python!, ["-B", "-c", ["import json,os,sys,numpy as np", "from pathlib import Path", "from cytellect_api.db import Store,fields", "root=Path(os.environ['CYTELLECT_TEST_DATA_DIR'])",
       "store=Store(root,workspace_retention_mode=('manual' if (root/'.manual-workspace-retention').exists() else 'ttl'));wid=sys.argv[1]",
-      "print(json.dumps([{c:int(np.load(store.safe_path('workspaces',wid,'fields',f['id'],name)).max()) for c,name in f['image_info']['channel_arrays'].items()} for f in store.rows(fields,workspace_id=wid) if len(f['image_info']['channels'])==4]))"].join("\n"),
+      "print(json.dumps([{c:int(np.load(store.safe_path('workspaces',wid,'fields',f['id'],f'channel-{c}.npy')).max()) for c in f['image_info']['channel_arrays']} for f in store.rows(fields,workspace_id=wid) if len(f['image_info']['channels'])==4]))"].join("\n"),
       workspaceId(page)], {encoding:"utf8", env:process.env, stdio:["ignore", "pipe", "pipe"]})) as Array<Record<string, number>>;
     expect(values.sort((one, other) => one.c01 - other.c01)).toEqual([{c01:100, c03:101, c04:102, c05:103}, {c01:200, c03:201, c04:202, c05:203}]);
   });
