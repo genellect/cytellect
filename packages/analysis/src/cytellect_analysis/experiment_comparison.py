@@ -75,7 +75,7 @@ class Compared:
     units: tuple[Unit, ...]
     # Within the experiments that hold these groups, or as independent.
     within: bool
-    # The groups, with all others that were taken exactly like them: together they say how much values spread.
+    # The groups, with all others that were taken exactly like them (``_Choice.tested``): together they say how much values spread.
     spread: tuple[str, ...]
     # Why the groups are not compared: too few experiments, or the respect in which they were mostly taken differently.
     why: str | None = None
@@ -191,8 +191,8 @@ class _Choice:
         self.units, self.groups, self.taken = units, groups, taken
         self.of = {group: [unit for unit in units if unit.group == group] for group in groups}
         self.several = [group for group in groups if len(self.of[group]) > 1]
+        self._kinds = {group: taken.kinds(own) for group, own in self.of.items() if own}
         self._found: dict[frozenset[str], Compared] = {}
-        self._same: dict[frozenset[str], bool] = {}
         self._shapes: dict[frozenset[str], Compared | None] = {}
 
     def compared(self, *names: str) -> Compared:
@@ -200,6 +200,24 @@ class _Choice:
         if key not in self._found:
             self._found[key] = self._decided([group for group in self.groups if group in key])
         return self._found[key]
+
+    def tested(self, *names: str) -> Compared:
+        """The same record with all other groups that say with these how much values spread."""
+        own = self.compared(*names)
+        if own.why is not None or not own.within or self._alike(names):
+            return own
+        mixtures: dict[str | None, list[tuple[int, ...]]] = defaultdict(list)
+        for unit in own.units:
+            mixtures[unit.block].append(self.taken.mixture(unit))
+        near = {}
+        for group in self.several:
+            units = [unit for unit in self.of[group] if unit.block in mixtures]
+            if group not in own.groups and len(units) > 1 and all(
+                    not a or not b or a == b for unit in units for other in mixtures[unit.block] for a, b in zip(self.taken.mixture(unit), other, strict=True)):
+                near[group] = units
+        spread = {*own.groups, *self._agreeing(near, True)}
+        return replace(own, units=tuple(unit for unit in self.units if unit.group in spread and unit.block in mixtures),
+                       spread=tuple(group for group in self.groups if group in spread))
 
     def _decided(self, core: list[str]) -> Compared:
         own = [unit for group in core for unit in self.of[group]]
@@ -222,7 +240,7 @@ class _Choice:
         # From three experiments first: what is compared with two when this is asked for changes no P value that was there.
         for enough in (UNITS_FOR_P, 2):
             if len(inside) >= enough * len(core):
-                return self._inside(core, inside)
+                return replace(described, why=self._why_not(described))
             if refused is None and not kept and min(len(self.of[group]) for group in core) >= enough:
                 apart = Compared(tuple(core), tuple(own), False, tuple(core))
                 if (why := self._why_not(apart)) is None:
@@ -232,20 +250,24 @@ class _Choice:
 
     def _alike(self, names: Iterable[str]) -> bool:
         """Whether nothing that matters differs among all images of these groups."""
-        key = frozenset(names)
-        if key not in self._same:
-            self._same[key] = self.taken.same([unit for group in self.groups if group in key for unit in self.of[group]])
-        return self._same[key]
+        return all(len(set[Any]().union(*own)) < 2 for own in zip(*(self._kinds[group] for group in names), strict=True))
+
+    def _agreeing(self, others: Mapping[str, Sequence[Unit]], within: bool) -> list[str]:
+        """Those of these groups that were taken like every other of them, in each experiment or in all images. What is not
+        recorded agrees with each of two that differ from each other: of these neither stays."""
+        found = [(group, (unit.block if within else None, way), kind) for group, own in others.items() for unit in own for way, kind in enumerate(self.taken.mixture(unit)) if kind]
+        kinds: dict[Any, set[int]] = defaultdict(set)
+        for _, place, kind in found:
+            kinds[place].add(kind)
+        odd = {group for group, place, _ in found if len(kinds[place]) > 1}
+        return [group for group in others if group not in odd]
 
     def _why_not(self, own: Compared) -> str | None:
         return next((why for a, b in combinations(own.groups, 2) if (why := self.taken.why_not(own.of(a), own.of(b), own.within)) is not None), None)
 
     def _by_shape(self, core: Sequence[str], own: Sequence[Unit], inside: Sequence[Unit]) -> Compared:
         """Groups that were all taken alike, together with all others that were taken in the same way."""
-        near = [group for group in self.several if group not in core and self._alike([*core, group])]
-        if not self._alike([*core, *near]):
-            # What is not recorded agrees with each of two that differ from each other: neither takes part.
-            near = [group for group in near if all(self._alike([group, other]) for other in near)]
+        near = self._agreeing({group: self.of[group] for group in self.several if group not in core and self._alike([*core, group])}, False)
         first = self._shaped([*core, *near])
         # Groups for which the others leave no place are compared alone, if this is done in the same way.
         for found in (first, self._shaped(core)):
@@ -259,19 +281,6 @@ class _Choice:
         if key not in self._shapes:
             self._shapes[key] = shape([unit for unit in self.units if unit.group in key], [group for group in self.groups if group in key])
         return self._shapes[key]
-
-    def _inside(self, core: Sequence[str], inside: Sequence[Unit]) -> Compared:
-        """The comparison within the experiments that hold all of these groups, whatever differs between the experiments."""
-        found = Compared(tuple(core), tuple(inside), True, tuple(core))
-        if (why := self._why_not(found)) is not None:
-            return replace(found, why=why)
-        place = {(unit.group, unit.block): unit for unit in inside}
-        experiments = {unit.block for unit in inside}
-        held = {group: own for group in self.several if group not in core and len(own := [unit for unit in self.of[group] if unit.block in experiments]) > 1}
-        near = {group: own for group, own in held.items() if all(self.taken.like(unit, place[other, unit.block]) for unit in own for other in core)}
-        others = [group for group, own in near.items() if all(self.taken.like(a, b) for more in near.values() for a in own for b in more if a.block == b.block)]
-        spread = [group for group in self.groups if group in core or group in others]
-        return replace(found, units=tuple(unit for unit in self.units if unit.group in spread and unit.block in experiments), spread=tuple(spread))
 
 
 # ---- The arithmetic of one comparison ----
@@ -459,7 +468,7 @@ class _Tests:
 
     def difference(self, a: str, b: str) -> None:
         """The wanted difference a − b: its test, or why it has none."""
-        own = self.choice.compared(a, b)
+        own = self.choice.tested(a, b)
         self.compared.append(own)
         model, row, test = self._model(own), None, ""
         first, second = (own.of(a), own.of(b)) if model is not None else own.both(a, b)
@@ -494,7 +503,7 @@ class _Tests:
         """One test of all groups with three values or more; where fewer than three groups have as many, of those with two."""
         core = [group for group in self.choice.several if len(self.choice.of[group]) >= UNITS_FOR_P]
         core = core if len(core) > 2 else self.choice.several
-        own = self.choice.compared(*core) if len(core) > 2 else None
+        own = self.choice.tested(*core) if len(core) > 2 else None
         if own is None or own.why is not None:
             self.whole_state = own.why if own is not None else TOO_FEW
             return

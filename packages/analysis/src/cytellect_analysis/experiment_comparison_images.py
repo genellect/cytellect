@@ -50,6 +50,8 @@ class Taken:
         # A way in which no two images differ says nothing.
         self.ways = {code: [way for way in own if len(set(way.values())) > 1] for code, own in (ways or {}).items()}
         self._shares: dict[tuple[str, str, str], list[dict[Any, Fraction]]] = {}
+        self._mixtures: dict[tuple[str, str], tuple[int, ...]] = {}
+        self._numbers: dict[frozenset[Any], int] = {frozenset(): 0}
 
     def _of(self, code: str, unit: Unit) -> list[dict[Any, Fraction]]:
         """What part of the images of a value was taken in each way, for all ways of a respect."""
@@ -69,14 +71,22 @@ class Taken:
             found.append(dict(whole))
         return found
 
-    def same(self, units: Collection[Unit], respects: Iterable[str] = MATTERS) -> bool:
-        """Whether nothing that matters differs among all images of these values."""
-        return all(len({value for part in own for value in part}) < 2
-                   for code in respects if self.ways.get(code) for own in zip(*(self._of(code, unit) for unit in units), strict=True))
+    def kinds(self, units: Collection[Unit], respects: Iterable[str] = MATTERS) -> list[set[Any]]:
+        """In each way in which images can differ, what occurs among the images of these values. Nothing that matters differs
+        where none of these sets has two members."""
+        return [{value for part in own for value in part} for code in respects if self.ways.get(code)
+                for own in zip(*(self._of(code, unit) for unit in units), strict=True)]
 
-    def like(self, one: Unit, other: Unit) -> bool:
-        """Whether two values were taken exactly alike, as far as this is known: also with the same mixture."""
-        return all(not a or not b or a == b for code in MATTERS for a, b in zip(self._of(code, one), self._of(code, other), strict=True))
+    def same(self, units: Collection[Unit], respects: Iterable[str] = MATTERS) -> bool:
+        return all(len(own) < 2 for own in self.kinds(units, respects))
+
+    def mixture(self, unit: Unit) -> tuple[int, ...]:
+        """How the images of one value were taken, as a number for every way that matters: the same number for values that were
+        taken exactly alike, also with the same mixture, and 0 where nothing is recorded, which agrees with all."""
+        key = unit.group, unit.unit
+        if key not in self._mixtures:
+            self._mixtures[key] = tuple(self._numbers.setdefault(frozenset(part.items()), len(self._numbers)) for code in MATTERS for part in self._of(code, unit))
+        return self._mixtures[key]
 
     def alike(self, code: str, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> dict[str, Fraction]:
         """The part of two groups that was taken alike, in the way in which it is smallest: for each experiment (``within``:
