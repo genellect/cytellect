@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {appAlerts} from "./app-alerts";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
@@ -40,6 +41,7 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     estimates:{protocol:"comparison-estimates/1.0.0",direction:"treatment_minus_control",control:"対照",treatment:"処理",design:"independent",test:"welch-t",metric,scale:"difference",n_control:3,n_treatment:3,n_pairs:null,
       difference:interval(10),ratio:interval(1.1),groups:[{condition:"対照",n:3,mean:100,sd:5,ci_low:90,ci_high:110,unavailable_reason:null},{condition:"処理",n:3,mean:110,sd:5,ci_low:100,ci_high:120,unavailable_reason:null}],runs:[]}}});
   const saved=options.saved?[comparison("saved-area","area_px",null,2),comparison("saved-mean","mean","c2",3)]:[];
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
@@ -459,6 +461,8 @@ test("a request held while only copies of registered images are added is sent: n
   // The list may already say that they are copies and offer nothing to add; the request then goes at once.
   await expect(list.getByRole("status").first()).toContainText("受け取り：2");
   await expect(list.getByText("読み込み中")).toHaveCount(0);
+  // 追加 waits until the first addition and its detection have ended.
+  await expect.poll(async()=>await add.isEnabled()||await list.getByText("同一内容").count()>0).toBe(true);
   if(await add.isEnabled())await add.click();
   await box.press("Enter");
   await expect.poll(()=>proposals.length).toBe(1);await page.waitForTimeout(800);expect(proposals).toEqual(["核小体の面積を比べたい"]);

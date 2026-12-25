@@ -2,7 +2,7 @@ import {comparisonRequest, comparisonSelection, FIELD_SUMMARY_METRICS, type Comp
 import {metricUsesChannel} from "../../../lib/workspace/metric-catalog";
 import {defaultFigureEdits} from "../../../lib/figure-controls";
 import type {AssociationRequest} from "../../../lib/common-statistics";
-import type {MeasurementRow} from "../../../lib/workspace/api-adapter";
+import {isSaturated} from "../../../lib/workspace/result-regions";
 import type {ChannelGateFilter} from "../../../lib/workspace/channel-gate";
 
 export type ResultOperation = "distribution" | "comparison" | "association";
@@ -82,14 +82,12 @@ export function associationAxes(metric: string, channel: string|null, xChannel: 
 /** The API refuses brightness when an analysed region holds saturated or storage-limit pixels in that
  * channel (region_comparison_saturated_signal). The groups whose adopted regions do; a comparison
  * analyses only the groups of its pairs, an association every group. */
-export function saturatedGroups(sources: Array<{field: string; result?: {rows: MeasurementRow[]; exclusions?: Array<{region_id: number | null}>}}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null) {
+export function saturatedGroups(sources: Array<{field: string; result?: Parameters<typeof isSaturated>[0]}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null) {
   const groups = new Set<string>();
   if (!channel || !metricUsesChannel(metric)) return groups;
   for (const source of sources) {
     const group = fields[source.field]?.condition?.trim();
-    const excluded = new Set((source.result?.exclusions ?? []).map(item => item.region_id));
-    if (group && (source.result?.rows ?? []).some(row => row.channel_id === channel && !excluded.has(row.region_id)
-      && ((row.storage_limit_fraction ?? 0) > 0 || (row.acquisition_saturation_fraction ?? 0) > 0))) groups.add(group);
+    if (group && source.result && isSaturated(source.result, channel)) groups.add(group);
   }
   return groups;
 }

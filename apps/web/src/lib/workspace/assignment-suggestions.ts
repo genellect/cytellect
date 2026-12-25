@@ -4,7 +4,7 @@
  *     (Rep1/未処理/… → run Rep1, group 未処理). With one folder: group = that folder, run = the design's only run.
  *  2. A design with one run and one group (1 画面): that run and group.
  *  Otherwise no suggestion: the row asks for its own choice. */
-import {addRun, assignFields, labelProblem, renameGroup, updateRun, type ExperimentDesign} from "./experiment-design";
+import {addRun, assignEach, labelProblem, renameGroup, updateRun, type ExperimentDesign, type FieldPlace} from "./experiment-design";
 
 export interface FieldPaths {id: string; label: string; paths: string[]}
 /** `source`: fixed rules (folders, a one-screen design) or an AI answer (#284 W7). Absent means the rules. */
@@ -102,14 +102,14 @@ export function applySuggestions(design: ExperimentDesign, suggestions: readonly
   const runLabels = [...new Set(placeable.map(value => value.runLabel))], onlyRun = next.runs?.length === 1 ? next.runs[0] : null;
   if (runLabels.length && onlyRun && !runLabels.some(label => same(onlyRun.label, label)) && !Object.values(next.fields ?? {}).some(value => value.run_id === onlyRun.id))
     next = updateRun(next, onlyRun.id, {label: runLabels[0]});
-  const left: string[] = [];
+  const left: string[] = [], places: Array<[string, FieldPlace]> = [];
   for (const suggestion of suggestions) {
     const group = next.groups.find(value => same(value.label, suggestion.groupLabel));
     if (!group) {left.push(suggestion.fieldId);continue;}
     let run = (next.runs ?? []).find(value => same(value.label, suggestion.runLabel));
     if (!run) {next = addRun(next, {label: suggestion.runLabel});run = (next.runs ?? []).find(value => same(value.label, suggestion.runLabel));}
     if (!run) {left.push(suggestion.fieldId);continue;}
-    next = assignFields(next, [suggestion.fieldId], {run_id: run.id, group_id: group.id});
+    places.push([suggestion.fieldId, {run_id: run.id, group_id: group.id}]);
   }
-  return {design: next, left};
+  return {design: places.length ? assignEach(next, places) : next, left};
 }

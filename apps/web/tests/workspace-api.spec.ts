@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
@@ -15,6 +16,7 @@ async function savedWorkspace(context:BrowserContext,page:Page,failed=false,expe
   const recipe={id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:"c1",nuclear_role_source:"recorded_stain"};
   const revision=(id:string,fid:string,state="succeeded")=>({id,state,created:1,config:{recipe,field_ids:[fid],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}});
   const revisions=()=>[...fieldIds.map((id,index)=>revision(index<2?`r${index+1}`:`bad${index}`,id,index<2?"succeeded":"failed")),...(edited?[revision("edited","f1")]:[])];
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
 
@@ -42,7 +44,7 @@ async function savedWorkspace(context:BrowserContext,page:Page,failed=false,expe
     if(path.endsWith("/region-edits")){expect(body.operation).toBe("delete");expect(body.expected_mask_revision_id).toBe("mask-r1");expect(body.ids).toEqual([1]);edited=true;return json({job_id:"editjob",revision_id:"edited"},202);}
     if(path.endsWith("/region-cohorts")){cohort=body;return json({job_id:"cohortjob",revision_id:"cohort"},202);}
     if(path.endsWith("/review"))return json({});
-    if(path.endsWith("/common-statistics")){if(method==="POST"){statistics=body;return json({job_id:"stats"},202);}return json({revision_id:"cohort",source_kind:"region-2d",analysis_kind:"region-comparison",region_comparison_version:"2.0.0",spec:statistics,comparisons:[],counts:[],warnings:[],source_fields:[],figure:{source_files:[]}});}
+    if(path.endsWith("/common-statistics")||path==="/v1/jobs/stats/result"){if(method==="POST"){statistics=body;return json({job_id:"stats"},202);}return json({revision_id:"cohort",source_kind:"region-2d",analysis_kind:"region-comparison",region_comparison_version:"2.0.0",spec:statistics,comparisons:[],counts:[],warnings:[],source_fields:[],figure:{source_files:[]}});}
     // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
     const measured=(path:string)=>{const rid=path.split("/")[3],fid=rid==="r2"?"f2":"f1",ids=rid==="edited"?[2]:[1,2];return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:ids.map(region_id=>({region_id,channel_id:"c1",area_px:region_id*10,area_um2:null,mean:30,median:29,integrated:300}))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:(rid==="edited"?[2]:[1,2]).map(id=>({id,points:id===1?[[3,3],[12,3],[12,12],[3,12]]:[[18,18],[28,18],[28,28],[18,28]]})),metadata:{mask_revision_id:`mask-${rid}`}};};
     if(path.endsWith("/region-result")){const base=path.replace(/\/region-result$/,""),rid=base.split("/")[3],config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined=revisions().find(value=>value.id===rid)?.config;
@@ -75,7 +77,7 @@ test("saved structure edits preserve revision history and guard stale tabs",asyn
   await expect(page.getByRole("button",{name:"領域 1",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"やり直す",exact:true}).click();
   await expect.poll(()=>fixture.selection().entries[0].target_revisions?.nuclei).toBe("edited");
-  const other=await context.newPage();await other.goto("/workspace?id=w");
+  const other=await context.newPage();await lightReads(other);await other.goto("/workspace?id=w");
   await expect(other.getByRole("button",{name:"領域 1",exact:true})).toHaveCount(0);
   await expect(other.getByRole("button",{name:"領域 2",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"元に戻す",exact:true}).click();

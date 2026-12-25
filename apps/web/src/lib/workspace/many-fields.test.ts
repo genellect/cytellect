@@ -1,0 +1,137 @@
+/** A workspace of as many fields as an experiment has (requirement I07): what is read, and when. The API is a small one
+ * in memory that answers by path; its regions are one made-up triangle for each field. */
+import {beforeEach, describe, expect, it, vi} from "vitest";
+const api = vi.hoisted(() => ({request: vi.fn(), post: vi.fn(), preview: vi.fn()}));
+vi.mock("../api", async original => ({...await original<typeof import("../api")>(), API_CONFIGURED: true, request: api.request, post: api.post, fetchPrivateResponse: api.preview}));
+import {createApiAdapter, type SelectionEntry, type WorkspaceRun} from "./api-adapter";
+import {applySuggestions, suggestAssignments} from "./assignment-suggestions";
+import {emptyDesign} from "./experiment-design";
+import {shortFieldNames} from "./field-names";
+import {createWorkspaceRuntime, defaultRuntimeSettings, runtimeRecipe} from "./use-workspace-runtime";
+
+const FIELDS = 300, ids = Array.from({length: FIELDS}, (_, index) => `f${String(index).padStart(3, "0")}`);
+const recipe = runtimeRecipe("nuclei", {token: "c1", stain: "DAPI", role: "nuclear", evidence: "user"}, defaultRuntimeSettings(), {}, null);
+const channel = {channel_id: "c1", label: "DAPI", stain: "DAPI"};
+const summaryOf = (field: string, revision: string) => ({field_id: field, revision_id: revision, recipe, measurement: {version: "1.1.0", mode: "raw_intensity"}, protocol_version: "3.0.0", exclusions: [], backgrounds: {}, confirmed_channel_ids: [],
+  mask_revision_id: revision, regions: ids.indexOf(field) + 1, channels: ["c1"], saturated: [], channel_provenance: [], stains: {c1: "DAPI"}, failure: null});
+type Step = WorkspaceRun["steps"][number];
+/** The API of one workspace. `adopted`: its fields have results; `run`: the steps a run finishes at each reading. */
+function server({adopted = false, perReading = 90} = {}) {
+  const selection = {version: 1, entries: ids.map((id): SelectionEntry => ({id, field_id: id, revision_id: adopted ? `r-${id}` : null, exclusion_reason: null, ...(adopted ? {target_revisions: {nuclei: `r-${id}`}} : {})}))};
+  let run: (WorkspaceRun & {sequence: number}) | null = null, changed = new Map<string, number>(), reading = 0;
+  const answers = (path: string): unknown => {
+    const {pathname, searchParams} = new URL(path, "http://api");
+    if (pathname === "/v1/session") return {authenticated: true};
+    if (pathname === "/v1/workspaces/w") return {id: "w", title: "many"};
+    if (pathname === "/v1/workspaces/w/region-fields") return ids.map(id => ({id, workspace_id: "w", display_name: `${id}.tif`, metadata: {}, image_info: {shape: [10, 10], channels: [channel], inputs: {}}}));
+    if (pathname === "/v1/workspaces/w/selection") return selection;
+    if (pathname === "/v1/workspaces/w/adopted-results") return adopted ? ids.map(id => summaryOf(id, `r-${id}`)) : [];
+    if (pathname === "/v1/workspaces/w/channel-assignments") return {version: 1, assignments: [{channel_id: "c1", stain: "DAPI", role: "nuclear"}]};
+    if (pathname === "/v1/workspaces/w/field-links") return {version: 0, entries: []};
+    if (pathname === "/v1/workspaces/w/analysis-spec") return {version: 1, spec: null};
+    if (pathname === "/v1/workspaces/w/messages") return [];
+    if (pathname === "/v1/workspaces/w/runs/current") return null;
+    if (pathname === "/v1/workspaces/w/runs/run") {
+      const since = searchParams.get("since"), next = run!.steps.filter(step => step.state === "pending").slice(0, perReading);reading++;
+      for (const step of next) {Object.assign(step, {state: "succeeded", revision_id: `c-${step.field_id}`, recipe, result: summaryOf(step.field_id, `c-${step.field_id}`)});changed.set(step.field_id, reading);}
+      run!.sequence = reading;run!.state = run!.steps.some(step => step.state === "pending") ? "running" : "succeeded";
+      return {...run, steps: run!.steps.filter(step => since === null || (changed.get(step.field_id) ?? 0) > Number(since))};
+    }
+    const result = /^\/v1\/revisions\/([^/]+)\/region-result$/.exec(pathname);
+    if (result) {const field = searchParams.get("field_id")!;return {report: {revision_id: result[1], protocol_version: "3.0.0", field_tables: {[field]: {rows: [{region_id: 1, channel_id: "c1", area_px: 3, area_um2: null, mean: 1, median: 1, integrated: 3}]}}, field_failures: [], exclusions: []},
+      masks: {regions: [{id: 1, points: [[1, 1], [3, 1], [3, 3]]}], metadata: {mask_revision_id: result[1]}}, config: {recipe, measurement: {version: "1.1.0", mode: "raw_intensity"}, backgrounds: {}, confirmed_channel_ids: []}};}
+    throw new Error(`not in this API: ${path}`);
+  };
+  api.request.mockImplementation(async (path: string, options?: RequestInit) => options?.method === "PUT" ? {version: 2, spec: (JSON.parse(String(options.body)) as {spec: unknown}).spec} : structuredClone(answers(path)));
+  api.post.mockImplementation(async (path: string, body: {field_ids: string[]}) => {
+    if (path !== "/v1/workspaces/w/runs") throw new Error(`not in this API: ${path}`);
+    changed = new Map();reading = 0;
+    run = {id: "run", workspace_id: "w", spec_version: 2, target: "nuclei", state: "queued", created: 1, updated: 1, sequence: 0, steps: body.field_ids.map((field_id): Step => ({field_id, target: "nuclei", state: "pending", revision_id: null, job_id: null, recipe: null, error: null}))};
+    return structuredClone(run);
+  });
+}
+const asked = (part: string) => api.request.mock.calls.map(([path]) => String(path)).filter(path => path.includes(part));
+const images = () => api.preview.mock.calls.map(([path]) => /region-fields\/([^/]+)/.exec(String(path))![1]);
+const revoked = vi.fn();
+let made = 0;
+beforeEach(() => {
+  vi.clearAllMocks();made = 0;
+  vi.stubGlobal("URL", Object.assign(URL, {createObjectURL: () => `blob:${made++}`, revokeObjectURL: revoked}));
+  api.preview.mockImplementation(async () => new Response(new Blob(["png"]), {status: 200}));
+});
+const open = async () => {const runtime = createWorkspaceRuntime({adapter: createApiAdapter({wait: async () => {}})});await runtime.load("w");return runtime;};
+/** Lets what was started in the background finish. */
+const settled = () => vi.waitFor(async () => {const count = api.request.mock.calls.length + api.preview.mock.calls.length;await new Promise(resolve => setTimeout(resolve, 5));expect(api.request.mock.calls.length + api.preview.mock.calls.length).toBe(count);});
+
+describe("a workspace of 300 fields (I07)", () => {
+  it("opens with every field and its count, and reads the image and the regions of the one it shows", async () => {
+    server({adopted: true});const runtime = await open();await settled();
+    expect(runtime.getSnapshot().data!.fields).toHaveLength(FIELDS);
+    expect(images()).toEqual(["f000"]);expect(asked("/region-result")).toEqual(["/v1/revisions/r-f000/region-result?field_id=f000"]);
+    expect(runtime.currentResult("f000", "nuclei")!.masks.regions).toHaveLength(1);
+    expect(runtime.currentResult("f299", "nuclei")).toMatchObject({revision: "r-f299", rows: [], summary: {regions: 300}});
+    // The requests of an opening do not grow with the fields, and no list of all jobs or analyses is read.
+    expect(asked("/v1/").length).toBeLessThan(20);expect(asked("/jobs")).toEqual([]);expect(asked("/revisions").filter(path => !path.includes("region-result"))).toEqual([]);
+  });
+  it("reads a field when it comes on the screen, once", async () => {
+    server({adopted: true});const runtime = await open();
+    runtime.showFields(["f200"]);await settled();
+    expect(images()).toEqual(["f000", "f200"]);
+    expect(runtime.currentResult("f200", "nuclei")).toMatchObject({rows: [{region_id: 1}], masks: {regions: [{id: 1}]}});
+    expect(runtime.currentResult("f200", "nuclei")!.summary).toBeUndefined();
+    runtime.showFields(["f000"]);runtime.showFields(["f200"]);await settled();
+    expect(asked("/region-result")).toHaveLength(2);expect(images()).toHaveLength(2);
+  });
+  it("reads the images of the cards in view alone, a few at a time, and of none that was scrolled past", async () => {
+    server({adopted: true});const runtime = await open();let under = 0, most = 0;
+    const gate: Array<() => void> = [];
+    api.preview.mockImplementation(async () => {most = Math.max(most, ++under);await new Promise<void>(resolve => gate.push(resolve));under--;return new Response(new Blob(["png"]), {status: 200});});
+    api.preview.mockClear();runtime.showCards(ids.slice(10, 22));runtime.showCards(ids.slice(250, 256));
+    await vi.waitFor(() => {gate.splice(0).forEach(done => done());expect(images()).toEqual(expect.arrayContaining(ids.slice(250, 256)));expect(under).toBe(0);});
+    expect(most).toBeLessThanOrEqual(4);
+    // The four that were being read when the list was scrolled, and those in view now.
+    expect(images().sort()).toEqual([...ids.slice(10, 14), ...ids.slice(250, 256)]);
+    expect(asked("/region-result")).toHaveLength(1);
+  });
+  it("gives back the images and regions of the fields seen longest ago", async () => {
+    server({adopted: true});const runtime = await open();
+    for (const id of ids.slice(0, 200)) {runtime.showFields([id]);await settled();}
+    const held = runtime.getSnapshot().data!.fields.filter(field => Object.keys(field.previews).length);
+    expect(held.length).toBeLessThanOrEqual(121);expect(revoked.mock.calls.length).toBe(200 - held.length);
+    expect(runtime.currentResult("f000", "nuclei")).toMatchObject({rows: [], summary: {regions: 1, channels: ["c1"], saturated: []}});
+    runtime.showFields(["f000"]);await settled();
+    expect(runtime.currentResult("f000", "nuclei")!.masks.regions).toHaveLength(1);
+  });
+  it("follows a run by what changed, and holds every field's candidates without reading their regions", async () => {
+    server();const runtime = await open();runtime.showFields(["f005"]);await settled();api.request.mockClear();
+    await runtime.detectNuclei(ids);await settled();
+    expect(asked("/runs/run")).toEqual(["?results=true", "?results=true&since=1", "?results=true&since=2", "?results=true&since=3"].map(query => `/v1/workspaces/w/runs/run${query}`));
+    // The field on screen is read with its regions; of the others the run said how many nuclei they have.
+    expect(asked("/region-result")).toEqual(["/v1/revisions/c-f005/region-result?field_id=f005"]);
+    expect(runtime.candidateResult("f299", "nuclei")).toMatchObject({revision: "c-f299", summary: {regions: 300}});
+    expect(runtime.adoption("nuclei")).toMatchObject({state: "ready", blocking: []});expect(runtime.adoption("nuclei")!.fields).toHaveLength(FIELDS);
+    // One that comes on the screen later is read then.
+    runtime.showFields(["f299"]);await settled();
+    expect(runtime.candidateResult("f299", "nuclei")!.masks.regions).toHaveLength(1);
+  });
+});
+
+describe("the names and the design of a thousand fields", () => {
+  const folders = Array.from({length: 1000}, (_, index) => ({id: `f${index}`, label: `plate_${String(index).padStart(4, "0")}_Hoechst.tif`, paths: [`plate/Rep${index % 3 + 1}/${index % 2 ? "ActD" : "DMSO"}/plate_${index}.tif`]}));
+  it("shortens each name to the part that differs, compared once for all fields", () => {
+    const names = shortFieldNames(folders);
+    expect(names.size).toBe(1000);expect([names.get("f0"), names.get("f999")]).toEqual(["視野 0000", "視野 0999"]);
+    // Every name is taken apart once: the parts are not compared again for each field.
+    const replace = vi.spyOn(String.prototype, "replace");
+    shortFieldNames(folders);const calls = replace.mock.calls.length;replace.mockRestore();
+    expect(calls).toBeLessThan(1000 * 12);
+  });
+  it("places every field in the run and group of its folders, in one new design", () => {
+    const design = emptyDesign("pair"), {design: placed, left} = applySuggestions(design, suggestAssignments(design, folders), "DMSO");
+    expect(left).toEqual([]);expect(Object.keys(placed.fields!)).toEqual(folders.map(field => field.id));
+    const label = (list: ReadonlyArray<{id: string; label: string}>, id: string) => list.find(value => value.id === id)!.label;
+    expect(folders.every((field, index) => {const at = placed.fields![field.id];
+      return label(placed.runs!, at.run_id) === `Rep${index % 3 + 1}` && label(placed.groups, at.group_id) === (index % 2 ? "ActD" : "DMSO");})).toBe(true);
+    expect(design.fields).toEqual({});
+  });
+});

@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
@@ -27,6 +28,7 @@ async function workspace(context:BrowserContext,page:Page,{declaredAt,calculated
   const result=(job:string)=>({source_kind:"region-2d",analysis_kind:"descriptive",revision_id:"r1",metric:"area_px",unit:"pixel²",
     ...(job==="figure-1"?{source_job_id:"stats-1"}:{}),spec:{mode:"descriptive",selection:{source:"region",region_set_id:"nuclei",channel_id:null,metric:"area_px"},plot:{}},
     source_fields:[{field_id:"f1",region_set:{region_set_id:"nuclei"}}],warnings:[],plot_data:[],field_summary:[],figure:{source_files:["figure.svg"]}});
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
     const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();

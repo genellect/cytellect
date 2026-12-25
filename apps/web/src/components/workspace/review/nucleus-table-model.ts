@@ -20,10 +20,16 @@ const reasons:Record<string,string>={
 };
 export const reasonText=(reason:string|null|undefined)=>reason?reasons[reason]??reason:"";
 const missing=(reason?:string|null):Cell=>({text:"—",title:reasonText(reason)||"値なし"});
+/** One format for each number of decimals: making it is what takes the time in a table of hundreds of nuclei. */
+const formats=new Map<number,Intl.NumberFormat>();
+function decimals(value:number,digits:number){
+  let format=formats.get(digits);if(!format)formats.set(digits,format=new Intl.NumberFormat("ja-JP",{maximumFractionDigits:digits,minimumFractionDigits:digits}));
+  return format.format(value);
+}
 const number=(value:number|null|undefined,digits:number,reason?:string|null):Cell=>
-  value===null||value===undefined?missing(reason):{text:value.toLocaleString("ja-JP",{maximumFractionDigits:digits,minimumFractionDigits:digits})};
+  value===null||value===undefined?missing(reason):{text:decimals(value,digits)};
 const percent=(value:number|null|undefined,reason?:string|null):Cell=>
-  value===null||value===undefined?missing(reason):{text:`${(value*100).toLocaleString("ja-JP",{maximumFractionDigits:1,minimumFractionDigits:1})}%`};
+  value===null||value===undefined?missing(reason):{text:`${decimals(value*100,1)}%`};
 
 /** Everything the served table depends on: the field, both revisions, the field's exclusion on the
  * workspace's selection screen and whether the revisions are adopted. Excluding or restoring a field, or adopting
