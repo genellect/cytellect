@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from .colour_identity import Colour, KnownColours, stain_of
-from .import_sets import STITCHED
+from .import_seen import JOINED, MADE_OF, in_words
 from .open_images import RED_GREEN_BLUE, Channel, Picture, storable
 from .reading_contracts import HeightsChoice, ReadingChoice
 
@@ -24,7 +24,7 @@ from .reading_contracts import HeightsChoice, ReadingChoice
 # behind the sample, "pH3" a stain.
 TRANSMITTED = re.compile(r"(?<![a-z0-9])(?:td\d?|tl\d?|bf|dic|dpc|esid|nomarski|hoffman)(?![a-z])|t[ -]?pmt|bright[ -]?field|tr?ansmi(?:tted|ssion)"
                          r"|^trans\.?$|phase[ -]?contrast|^phase$", re.I)
-LOOKED_AT = 4_000_000  # pixels
+LOOKED_AT, COUNTED_AT = 4_000_000, 1_000_000  # pixels
 REPEATED = frozenset("APVILH")  # axes that take the same place again: angles, phases, views, illuminations, exposures
 SHADES = {(1, 0, 0): "Red", (0, 1, 0): "Green", (0, 0, 1): "Blue", (1, 1, 0): "Yellow", (1, 0, 1): "Magenta", (0, 1, 1): "Cyan"}
 
@@ -77,31 +77,86 @@ def put_together(read: Callable[[int], np.ndarray], heights: Sequence[int]) -> P
     return Planes(None if total is None else total.astype(type_of_sum(kind, len(heights))), largest, missing)
 
 
-def hue_of(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> tuple[str, int, str, bool]:
+# Of a picture that was packed as a JPEG, single pixels go astray where it is bright. Their mean over 7 x 7 pixels stays below
+# this part of the largest value, and a few steps; a second stain does not (docs/methods.md).
+SPREAD, ASTRAY, STEPS = 7, 0.025, 3.0
+ROWS = 1024  # looked at in one piece
+
+
+def _follows(plane: np.ndarray, lead: np.ndarray, share: float, limit: float, lossy: bool) -> bool:
+    """Whether a plane says at every pixel what another one says: its values are ``share`` times those."""
+    margin, kind = SPREAD if lossy else 0, np.dtype(np.float32 if lead.dtype.itemsize < 4 else np.float64)
+    for start in range(0, len(plane), ROWS):
+        rows = slice(max(start - margin, 0), start + ROWS + margin)
+        beyond = plane[rows].astype(kind) - lead[rows].astype(kind) * kind.type(share)
+        if lossy:
+            from scipy.ndimage import uniform_filter
+            beyond = uniform_filter(beyond, SPREAD)
+        if not float(np.abs(beyond).max(initial=0)) <= limit:  # also when one is no number
+            return False
+    return True
+
+
+def _share(plane: np.ndarray, lead: np.ndarray) -> float:
+    """How much of another plane a plane has, all pixels together."""
+    whole, part = 0.0, 0.0
+    for start in range(0, len(plane), ROWS):
+        rows = np.asarray(lead[start:start + ROWS], np.float64)
+        whole, part = whole + float((rows * rows).sum()), part + float((rows * plane[start:start + ROWS]).sum())
+    return part / whole if whole else 0.0
+
+
+def _limit(lead: np.ndarray, summed: int, lossy: bool) -> float:
+    """How far a value may be from what it should be: it was rounded, as that of the other plane was."""
+    if lead.dtype.kind == "f":
+        return 1e-4 * float(np.nanmax(np.abs(lead), initial=0))
+    return STEPS + ASTRAY * float(lead.max(initial=0)) if lossy else 1.5 * summed
+
+
+def hue_of(red: np.ndarray, green: np.ndarray, blue: np.ndarray, summed: int = 1, lossy: bool = False) -> tuple[str, int, str, bool]:
     """What the red, green and blue of a picture are: "equal", "one_hue" or "three"; the plane that holds the values of one
-    hue, the name of that, and whether the ground is bright, as with DAB or H&E."""
+    hue, the name of that, and whether the ground is bright, as with DAB or H&E.
+
+    They are one colour only when they say the same at every pixel: then each plane is the brightest one times a number, but for the
+    rounding of ``summed`` planes, or, in a JPEG (``lossy``), for the few pixels that its way to pack leaves astray. A stain that is
+    weak or sparse in one plane alone is so never lost: such a picture is three colours."""
     planes = (red, green, blue)
     if np.array_equal(red, green) and np.array_equal(green, blue):
         return "equal", 1, "", False
-    step = max(1, math.isqrt(red.size // LOOKED_AT))  # of a slide every n-th pixel is enough to see its colours
-    red, green, blue = planes = red[::step, ::step], green[::step, ::step], blue[::step, ::step]
-    grey, most = np.minimum(np.minimum(red, green), blue), np.maximum(np.maximum(red, green), blue)
-    top = 255.0 if red.dtype == np.uint8 else float(most.max(initial=0)) or 1.0
-    # Of what is not black 99 % is grey: a grey picture that was saved as a JPEG, or that somebody drew coloured lines on.
-    shown = most > 12 / 255 * top
-    if not shown.any() or float(np.mean((most - grey)[shown] <= 2 / 255 * top)) >= 0.99:
-        return "equal", 1, "", False
-    if float(np.median(grey[::4, ::4])) > 0.2 * top:
-        return "three", 0, "", True
-    # Only what is coloured counts, not a white scale bar. 97 % of it has to point one way.
-    colour = np.stack([(plane - grey).ravel().astype(np.float32) for plane in planes])
-    colour = colour[:, colour.max(axis=0) > 12 / 255 * top]
-    length, mean = np.sqrt((colour ** 2).sum(axis=0)), colour.sum(axis=1)
-    along = float(np.sqrt((mean ** 2).sum()))
-    if not length.size or float(length[mean @ colour >= 0.9 * along * length].sum()) < 0.97 * float(length.sum()):
-        return "three", 0, "", False
-    r, g, b = (int(part > 0.5 * mean.max()) for part in mean)
-    return "one_hue", int(mean.argmax()), SHADES.get((r, g, b), RED_GREEN_BLUE[int(mean.argmax())]), False
+    step = max(1, math.isqrt(red.size // LOOKED_AT))
+    few = [plane[::step, ::step] for plane in planes]
+    lead = max(range(3), key=lambda part: float(few[part].sum(dtype=np.float64)))
+    limit = _limit(planes[lead], summed, lossy)
+    shares = [1.0 if part == lead else _share(few[part], few[lead]) for part in range(3)]
+    others = [part for part in range(3) if part != lead]
+    if all(lossy or _follows(few[part], few[lead], shares[part], limit, lossy) for part in others) and all(
+            _follows(planes[part], planes[lead], shares[part], limit, lossy) for part in others):
+        r, g, b = (int(share > 0.5) for share in shares)
+        return "one_hue", lead, "" if r == g == b else SHADES[r, g, b], False
+    top = 255.0 if red.dtype == np.uint8 else float(max(plane.max(initial=0) for plane in few)) or 1.0
+    grey = np.minimum(np.minimum(few[0], few[1]), few[2])
+    return "three", 0, "", float(np.median(grey[::4, ::4])) > 0.2 * top
+
+
+def colours_in(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> int:
+    """How many colours a picture lays over each other. A scale bar and a text in white are none, and what is seen where two of
+    them lie on each other is no third one."""
+    step = max(1, math.isqrt(red.size // COUNTED_AT))
+    values = np.stack([plane[::step, ::step].ravel().astype(np.float32) for plane in (red, green, blue)])
+    top = 255.0 if red.dtype == np.uint8 else float(values.max(initial=0)) or 1.0
+    values = values[:, values.max(axis=0) - values.min(axis=0) > 8 / 255 * top] / top
+    few, found = max(20, red.size // step**2 // 10_000), list[np.ndarray]()
+
+    def new(plane: np.ndarray, *known: np.ndarray) -> bool:
+        return all(int((np.abs(plane - one) > 0.1).sum()) >= few for one in known)
+
+    for plane in sorted(values, key=lambda one: float(one.sum()), reverse=True):
+        shares = [one * (float(one @ plane) / max(float(one @ one), 1e-9)) for one in found]
+        both = [np.minimum(found[0] + found[1], 1), np.maximum(*found)] if len(found) == 2 else []
+        between = [np.maximum(found[0] - found[1], 0), np.maximum(found[1] - found[0], 0)] if len(found) == 2 else []
+        if new(plane, np.zeros_like(plane), *shares, *both, *between):
+            found.append(plane)
+    return max(1, len(found))
 
 
 def holds_regions(plane: np.ndarray) -> bool:
@@ -181,7 +236,20 @@ def _held(planes: Planes) -> Callable[[], Planes]:
     return lambda: planes
 
 
-def colours_of(view: View, time: int, heights: Sequence[int], exported: str | None) -> tuple[list[Taken], str | None, bool]:
+def _hue(three: Sequence[Planes], count: int, lossy: bool) -> tuple[str, int, str, bool]:
+    """What red, green and blue are, by their largest values along Z and by the sums of them: a colour that only one plane has does
+    not hide behind the others."""
+    if any(one.values is None or one.outline is None or one.missing for one in three):
+        return "three", 0, "", False
+    red, green, blue = three
+    kind = hue_of(red.outline, green.outline, blue.outline, 1, lossy)  # type: ignore[arg-type]
+    if kind[0] == "three" or count == 1:
+        return kind
+    summed = hue_of(red.values, green.values, blue.values, count, lossy)  # type: ignore[arg-type]
+    return kind if summed[:3] == kind[:3] else ("three", 0, "", summed[3])
+
+
+def colours_of(view: View, time: int, heights: Sequence[int], exported: str | None, lossy: bool = False) -> tuple[list[Taken], str | None, bool]:
     """The colours of a picture. Of red, green and blue it is looked at first whether they hold the values of one: that is said,
     and whether the ground is bright."""
     def reading(c: int) -> Callable[[], Planes]:
@@ -193,7 +261,7 @@ def colours_of(view: View, time: int, heights: Sequence[int], exported: str | No
         found = [Taken(channel, index, reading(index)) for index, channel in enumerate(view.channels)]
         if len(names) == 3 and not any(names):  # the same grey picture three times, saved by a program that knows only colours
             three = [colour.read() for colour in found]
-            if all(one.outline is not None for one in three) and hue_of(*(one.outline for one in three))[0] == "equal":  # type: ignore[arg-type]
+            if _hue(three, len(heights), lossy)[0] == "equal":
                 return [Taken(Channel(), 1, _held(three[1]))], "equal", False
             found = [Taken(colour.said, colour.number, _held(planes)) for colour, planes in zip(found, three, strict=True)]
         return found, None, False
@@ -209,9 +277,8 @@ def colours_of(view: View, time: int, heights: Sequence[int], exported: str | No
             kinds.append("largest")
             continue
         three = [reading(first + part)() for part in range(3)]
-        kind, index, shade, light = "three", 0, "", False
-        if exported != "three" and all(one.outline is not None for one in three):
-            kind, index, shade, light = hue_of(*(one.outline for one in three))  # type: ignore[arg-type]
+        kind, index, shade, light = _hue(three, len(heights), lossy)
+        kind = "three" if exported == "three" else kind
         lights.append(light)
         kinds.append(kind)
         if kind == "three":
@@ -239,8 +306,7 @@ class Position:
 class Left:
     """Pictures that were set aside for one reason."""
     why: str
-    pictures: list[Picture]
-    number: int
+    positions: list[Position]  # each a field of its own, for whoever wants them
     of: str | None = None
 
 
@@ -272,20 +338,14 @@ def _other_colour(one: Picture, other: Picture) -> bool:
     return known.relation(said_of(other.channels[0]), next(iter(known.said))) == "different"
 
 
-def positions(pictures: Sequence[Picture], wanted: Callable[[int], bool] = lambda _number: False) -> tuple[list[Position], list[Left]]:
-    """The places that were imaged, from all that a file holds, and what only shows them once more. ``wanted`` says of the first
-    number of what is set aside that the researcher uses it all the same: then it is among both."""
+def positions(pictures: Sequence[Picture]) -> tuple[list[Position], list[Left]]:
+    """The places that were imaged, from all that a file holds, and what only shows them once more."""
     left: list[Left] = []
     rest = dict(enumerate(pictures))
-    kept: dict[int, Picture] = {}
 
     def aside(why: str, members: Iterable[int], of: str | None = None) -> None:
-        chosen = {number: rest.pop(number) for number in list(members) if number in rest}
-        if chosen:
-            first_ = next(iter(chosen))
-            left.append(Left(why, list(chosen.values()), first_, of or None))
-            if wanted(first_):
-                kept.update(chosen)
+        if chosen := [Position([rest.pop(number)], number) for number in list(members) if number in rest]:
+            left.append(Left(why, chosen, of or None))
 
     main = [number for number, one in rest.items() if not one.beside]
     if not main:  # a file with nothing but such pictures: its largest one
@@ -317,26 +377,36 @@ def positions(pictures: Sequence[Picture], wanted: Callable[[int], bool] = lambd
     for members in again.values():
         aside("repeats", members, _plain(rest[members[0]]))
 
-    # A picture that was joined from tiles (LAS X, ZEN) begins with their name; so does a projection or a view of the screen.
+    # A picture that was joined from tiles (LAS X, ZEN) has their name before the word for that; so does a projection or a view of
+    # the screen. It is the whole name that counts: "TileScan 1" is no tile of "TileScan 10_Merged".
+    called = {number: in_words(_plain(one)) for number, one in rest.items()}
+    by_name: dict[tuple[str, ...], list[int]] = {}
+    for number, words in called.items():
+        by_name.setdefault(words, []).append(number)
+
+    def named_after(number: int, word: re.Pattern[str]) -> list[int]:
+        """Of whom a picture has the name, with such a word behind it."""
+        words = called[number]
+        return [other for end in range(1, len(words)) if word.fullmatch(words[end]) for other in by_name.get(words[:end], ()) if other in rest]
+
     for number, joined in list(rest.items()):
-        if number in rest and STITCHED.search(joined.name):
-            aside("tiles", [other for other, tile in rest.items() if other != number and joined.name.startswith(_plain(tile))
-                            and STITCHED.search(joined.name.removeprefix(_plain(tile))) and tile.sizes["C"] == joined.sizes["C"]
-                            and tile.sizes["Z"] == joined.sizes["Z"] and _alike(tile, joined, 0.01)
+        if number in rest:
+            aside("tiles", [other for other in named_after(number, JOINED) if (tile := rest[other]).sizes["C"] == joined.sizes["C"]
+                            and tile.sizes["Z"] == joined.sizes["Z"] and tile.sizes["T"] == joined.sizes["T"] and _alike(tile, joined, 0.01)
                             and tile.sizes["X"] * tile.sizes["Y"] < joined.sizes["X"] * joined.sizes["Y"]], joined.name)
     for number, one in list(rest.items()):
-        if number in rest and re.search(r"max|proj|mip|sum|average|snapshot", one.name, re.I):
-            whole = [other for other_number, other in rest.items() if other_number != number and one.name.startswith(other.name) and one.name != other.name]
-            if stack := next((other for other in whole if other.sizes["Z"] > 1 == one.sizes["Z"] and _alike(one, other)), None):
-                aside("projection", [number], stack.name)
-            elif one.colours and re.search(r"snapshot", one.name, re.I) and len(rest) > 1:
-                aside("snapshot", [number], whole[0].name if whole else None)
+        whole = [rest[other] for other in named_after(number, MADE_OF)]
+        if stack := next((other for other in whole if other.sizes["Z"] > 1 == one.sizes["Z"] and other.sizes["C"] >= one.sizes["C"] and _alike(one, other)
+                          and all(other.sizes[axis] == one.sizes[axis] for axis in "YX")), None):
+            aside("projection", [number], stack.name)
+        elif one.colours and "snapshot" in called[number] and len(rest) > 1:
+            aside("snapshot", [number], whole[0].name if whole else None)
 
     found: list[Position] = []
     single: dict[Any, list[Position]] = {}  # of one colour each, by the place that they show
-    for number, one in sorted({**rest, **kept}.items()):
+    for number, one in sorted(rest.items()):
         place = _place(one)
-        where = (round(place[0]), round(place[1]), *one.sizes.items()) if place and one.sizes["C"] == 1 and number in rest else None
+        where = (round(place[0]), round(place[1]), *one.sizes.items()) if place and one.sizes["C"] == 1 else None
         partner = next((position for position in single.get(where, ()) if all(_alike(one, other) and _other_colour(one, other) for other in position.pictures)),
                        None) if where else None
         if partner is not None:
@@ -345,20 +415,24 @@ def positions(pictures: Sequence[Picture], wanted: Callable[[int], bool] = lambd
         found.append(Position([one], number))
         if where:
             single.setdefault(where, []).append(found[-1])
-    _same_places(found)
+    _same_places(found, [*found, *(position for group in left for position in group.positions)])
     return found, left
 
 
-def _same_places(found: Sequence[Position]) -> None:
+def _same_places(found: Sequence[Position], all_: Sequence[Position]) -> None:
     """Which of the fields show the same cells, by where the stage stood: closer than a quarter of the smaller one's width."""
     known = [(position, place) for position in found if (place := _place(position.pictures[0]))]
-    if len(known) < 2:
-        return
     places = np.array([place for _, place in known])
-    widths = np.array([one.sizes["X"] * one.pixel_size_um[0] if (one := position.pictures[0]).pixel_size_um else 0 for position, _ in known])
-    for index, (position, place) in enumerate(known):
-        near = np.hypot(*(places - place).T) <= np.maximum(1.0, 0.25 * np.minimum(widths, widths[index]))
-        position.same_place = [known[other][0].pictures[0] for other in np.flatnonzero(near) if other != index]
+
+    def width(position: Position) -> float:
+        one = position.pictures[0]
+        return one.sizes["X"] * one.pixel_size_um[0] if one.pixel_size_um else 0.0
+
+    widths = np.array([width(position) for position, _ in known])
+    for position in all_ if known else ():
+        if place := _place(position.pictures[0]):
+            near = np.hypot(*(places - place).T) <= np.maximum(1.0, 0.25 * np.minimum(widths, width(position)))
+            position.same_place = [other.pictures[0] for other in (known[index][0] for index in np.flatnonzero(near)) if other is not position]
 
 
 def form_of(kind: str, pictures: Sequence[Picture], heights: int = 1, times: int = 1) -> str:
