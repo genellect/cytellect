@@ -1,22 +1,30 @@
 """The window to a Store's saved files (cytellect_api/files.py, results.py). The files hold synthetic (合成) bytes."""
 
 import errno
+import json
 import os
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
+import numpy as np
 import pytest
 from cytellect_analysis.images import sha256
-from cytellect_api.db import Store, fields, jobs, revisions
-from cytellect_api.files import StoredLinkError
+from cytellect_api.db import CommitUnanswered, Store, fields, jobs, revisions, tables, workspaces
+from cytellect_api.files import Draft, StoredLinkError
 from cytellect_api.results import require_result, result_file
 from cytellect_api.storage import write_json
+from cytellect_worker.main import cleanup
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import update
+from test_api_optional_channels import metadata, tif_bytes
 from test_api_worker import HEADERS, authenticated
-from test_region_api import region_request
+from test_csv import content
+from test_region_api import make_field, region_request
+from test_region_ome import ome_bytes
+from test_region_ome import upload as upload_ome
 
 SAVED = ("runs/a/output/result.json", "runs/a/output/f/labels.npy", "workspaces/w/fields/f/ch0.tif",
          "workspaces/w/tables/t/table.json")
@@ -171,6 +179,113 @@ def test_send_answers_with_the_file_and_its_name(store):
         store.files.send("runs/a/output", "absent.json", media_type="application/json", filename="absent.json")
 
 
+@pytest.mark.parametrize("kind", ["fields", "tables"])
+@pytest.mark.parametrize("end", [None, HTTPException(422, "refused"), OSError(errno.ENOSPC, "no space left"), KeyboardInterrupt()],
+                         ids=["found-its-row", "refused", "fault", "stopped"])
+def test_a_draft_without_keep_leaves_nothing(store, kind, end):
+    with pytest.raises(type(end)) if end else nullcontext(), store.files.draft("w", kind, "new") as draft:
+        assert draft.folder == store.root / "workspaces/w" / kind / "new"
+        (draft.folder / "inner").mkdir()
+        (draft.folder / "inner" / "ch0.tif").write_bytes(b"pixels")
+        assert draft.publish() is None
+        if end:
+            raise end
+    assert not draft.folder.exists()
+    assert store.files.field_has("w", "f", "ch0.tif") and store.files.table("w", "t", "table.json")
+
+
+def test_a_kept_draft_stays(store):
+    with store.files.draft("w", "fields", "new") as draft:
+        (draft.folder / "ch0.tif").write_bytes(b"pixels")
+        draft.keep()
+    # What fails once the row is saved does not take the files of the row away.
+    with pytest.raises(RuntimeError), store.files.draft("w", "tables", "new") as draft:
+        (draft.folder / "table.json").write_bytes(b"{}")
+        draft.keep()
+        raise RuntimeError
+    assert store.files.field("w", "new", "ch0.tif").read_bytes() == b"pixels"
+    assert store.files.table("w", "new", "table.json").read_bytes() == b"{}"
+
+
+def test_a_draft_stays_when_nobody_knows_whether_its_row_was_saved(store):
+    with pytest.raises(CommitUnanswered), store.files.draft("w", "fields", "new") as draft:
+        (draft.folder / "ch0.tif").write_bytes(b"pixels")
+        raise CommitUnanswered
+    assert store.files.field("w", "new", "ch0.tif").read_bytes() == b"pixels"
+
+
+def test_a_draft_takes_no_place_that_is_taken(store):
+    with pytest.raises(FileExistsError), store.files.draft("w", "fields", "f"):
+        pass
+    assert store.files.field_has("w", "f", "ch0.tif")
+
+
+@pytest.mark.parametrize("name", ["", ".", "..", "f/..", "f/inner", "f/", "{absolute}", *(["f\\inner", "C:f"] if os.name == "nt" else [])])
+def test_only_a_folder_of_its_own_is_made_or_deleted(store, name):
+    """An empty number would be the folder of every image, or of every workspace."""
+    name = name.format(absolute=store.root / "runs")
+    for ask in (lambda: store.files.draft("w", "fields", name).__enter__(), lambda: store.files.draft(name, "fields", "new").__enter__(),
+                lambda: store.files.delete_workspace(name, ()), lambda: store.files.delete_workspace("unknown", (name,))):
+        with pytest.raises(ValueError, match="^invalid_storage_path$"):
+            ask()
+    assert all(store.files.has(place) for place in SAVED)
+
+
+def test_delete_workspace_can_be_repeated(store, monkeypatch):
+    """Windows deletes no file that another program has open: the deletion stops there, and is not called done."""
+    for place in ("workspaces/other/fields/f/ch0.tif", "runs/b/output/result.json"):
+        (store.root / place).parent.mkdir(parents=True)
+        (store.root / place).write_text(place, encoding="utf-8")
+    remove = os.unlink
+
+    def in_use(path, **where):
+        if os.path.basename(path) == "result.json":
+            raise PermissionError("in use")
+        remove(path, **where)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "unlink", in_use)
+        with pytest.raises(PermissionError, match="in use"):
+            store.files.delete_workspace("w", ["a"])
+    assert not (store.root / "workspaces/w").exists() and store.files.has("runs/a/output/result.json")
+    assert store.files.delete_workspace("w", ["never", "a"]) == 1
+    assert store.files.delete_workspace("w", ["never", "a"]) == 0
+    assert store.files.has("workspaces/other/fields/f/ch0.tif") and store.files.has("runs/b/output/result.json")
+
+
+def test_only_results_folders_of_the_old_layout_are_deleted(store):
+    """`result_dir` as the versions so far have recorded it: below `results` or `artifacts` first, then in the attempt."""
+    kept = ["runs/b/output", "workspaces/other", "results/three", "artifacts/three", "elsewhere/one"]
+    for place in (*kept, "results/one", "artifacts/two"):
+        (store.root / place).mkdir(parents=True)
+        (store.root / place / "result.json").write_text(place, encoding="utf-8")
+    recorded = ["results/one", "artifacts/two", "runs/a/output", "results/gone", *kept[:2], kept[-1], "results", "artifacts", ".",
+                "results/one/../../workspaces/other"]
+    assert store.files.delete_workspace("w", ["a"], recorded) == 4
+    assert not any((store.root / place).exists() for place in ("results/one", "artifacts/two", "runs/a", "workspaces/w"))
+    assert all(store.files.has(place, "result.json") for place in kept)
+    with pytest.raises(ValueError, match="^invalid_storage_path$"):
+        store.files.delete_workspace("other", ["b"], ["../outside"])
+    assert all(store.files.has(place, "result.json") for place in kept)
+
+
+def test_a_folder_on_a_drive_that_does_not_answer_is_not_called_deleted(store, monkeypatch):
+    """The rows would go, and nothing would find the files again. Path.exists says no since Python 3.14."""
+    ask = Path.stat
+
+    def stat(path, *, follow_symlinks=True):
+        if path.name == "a" and follow_symlinks:
+            raise PermissionError(errno.EACCES, "not now")
+        return ask(path, follow_symlinks=follow_symlinks)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", stat)
+        patch.setattr(Path, "exists", lambda path, **_: False)
+        with pytest.raises(PermissionError, match="not now"):
+            store.files.delete_workspace("w", ["a"])
+    assert store.files.delete_workspace("w", ["a"]) == 1  # The images went before the attempt was asked about.
+
+
 def test_a_result_is_read_once_its_analysis_has_succeeded(store):
     succeeded = {"state": "succeeded", "result_dir": "runs/a/output"}
     assert result_file(store, succeeded, "f", "labels.npy") == store.files.get("runs/a/output", "f", "labels.npy")
@@ -281,3 +396,71 @@ def test_a_missing_file_keeps_the_code_the_screen_explains(api):
     }
     assert answers(client, wids, {case: body for case, (body, *_) in cases.items()}) == {
         case: (status, answer) for case, (_, status, answer) in cases.items()}
+
+
+def older_image(client, wid):
+    return client.post(f"/v1/workspaces/{wid}/fields", headers=HEADERS, data={"metadata": json.dumps(metadata())}, files={
+        role: (f"{role}.tif", tif_bytes(np.full((16, 16), value, np.uint16)), "image/tiff") for role, value in (("dapi", 10), ("gfp", 20))})
+
+
+# Every way to register: how it is sent, the table of its rows, and the files of each row.
+REGISTRATIONS = {
+    "stains": (make_field, fields, ["ch0.tif", "channel-actin.npy", "labels.npy", "labels.tif"]),
+    "ome": (lambda client, wid: upload_ome(client, wid, OME), fields, ["channel-c1.npy", "channel-c2.npy", "ome.tif"]),
+    "older": (older_image, fields, ["dapi.npy", "dapi.tif", "gfp.npy", "gfp.tif"]),
+    "samples": (lambda client, wid: client.post(f"/v1/workspaces/{wid}/synthetic", headers=HEADERS), fields,
+                ["dapi.npy", "dapi.tif", "gfp.npy", "gfp.tif", "ncl.npy", "ncl.tif", "synthetic-truth.npz"]),
+    "table": (lambda client, wid: client.post(f"/v1/workspaces/{wid}/tables", headers=HEADERS, files={
+        "file": ("table.csv", content(), "text/csv")}), tables, ["input.csv", "table.json"]),
+}
+OME = ome_bytes()
+
+
+@pytest.mark.parametrize("kind", REGISTRATIONS)
+def test_a_registration_publishes_whole_files_before_its_row_and_keeps_them_after(tmp_path, monkeypatch, kind):
+    """The Web service puts them elsewhere in publish(). That neither happens inside a transaction is watched in every test
+    (conftest.py)."""
+    client, app, _ = authenticated(tmp_path)
+    store, (send, table, names) = app.state.store, REGISTRATIONS[kind]
+    wid, steps = client.post("/v1/workspaces", json={"title": "drafts"}, headers=HEADERS).json()["id"], []
+
+    def noted(name):
+        step = getattr(Draft, name)
+
+        def call(draft):
+            files = {path.name: path.read_bytes() for path in draft.folder.iterdir()}
+            steps.append((name, draft.folder.name, files, store.one(table, id=draft.folder.name) is not None))
+            return step(draft)
+        monkeypatch.setattr(Draft, name, call)
+
+    noted("publish")
+    noted("keep")
+    assert send(client, wid).status_code == 201
+    rows = [row["id"] for row in store.rows(table, workspace_id=wid)]
+    assert rows and [(name, item, there) for name, item, _, there in steps] == [
+        *(("publish", item, False) for item in rows), *(("keep", item, True) for item in rows)]
+    folders = store.root / "workspaces" / wid / table.name.removeprefix("numerical_")
+    for _, item, files, _ in steps:
+        assert sorted(files) == names and files == {path.name: path.read_bytes() for path in (folders / item).iterdir()}
+    if kind == "ome":  # Sent again with its key, it is the image that is there: nothing is published or kept.
+        steps.clear()
+        assert [send(client, wid).json()["id"]] == rows and steps == [] and [path.name for path in folders.iterdir()] == rows
+
+
+@pytest.mark.parametrize("kind", REGISTRATIONS)
+def test_what_is_sent_into_a_workspace_that_is_deleted_meanwhile_is_told_so(tmp_path, monkeypatch, kind):
+    """In another tab, and its folder is gone by the time the row is to be added."""
+    client, app, _ = authenticated(tmp_path)
+    store, (send, table, _) = app.state.store, REGISTRATIONS[kind]
+    wid = client.post("/v1/workspaces", json={"title": "drafts"}, headers=HEADERS).json()["id"]
+
+    def deleted_first(_draft):
+        with store.transaction() as conn:
+            conn.execute(update(workspaces).where(workspaces.c.id == wid).values(deleted=True))
+        cleanup(store)
+        assert not (store.root / "workspaces" / wid).exists()
+
+    monkeypatch.setattr(Draft, "publish", deleted_first)
+    answer = send(client, wid)
+    assert (answer.status_code, answer.json()["detail"]) == (404, "workspace_not_found")
+    assert store.rows(table) == [] and not (store.root / "workspaces" / wid).exists()

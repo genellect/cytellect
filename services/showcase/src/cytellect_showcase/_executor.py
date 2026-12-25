@@ -69,7 +69,7 @@ def run_job(store, settings, job) -> bool:
         if error is None and not output.is_dir():
             error = "worker_process_failed"
         if error is None:
-            relative = store.relative_path(output)
+            relative = store.files.publish_run(job, output)
             outcome = attempt_outcome(job, output)
     except Exception:
         error = "worker_supervision_failed"

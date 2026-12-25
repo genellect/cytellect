@@ -123,7 +123,7 @@ def remove_stale_intake(store, now: float | None = None) -> int:
     The copy belongs to no workspace, so neither deleting a workspace nor retention would remove it. Called
     when the API starts and by the worker's cleanup; folders in use (younger than an hour) are left.
     """
-    root = store.safe_path("tmp")
+    root = store.files.work("tmp")
     if not root.is_dir():
         return 0
     limit = (time.time() if now is None else now) - STALE_INTAKE_SECONDS
@@ -145,7 +145,7 @@ def register_intake_routes(api, store, settings, owner):
     @api.post(INTAKE_ROUTE, response_model=IntakeInspection)
     async def inspect_intake(_owner: Owner, file: UploadFile = File(...), kind: IntakeKind = Form(...)):
         # A fixed name in a fresh private folder: the client's file name never becomes a path.
-        folder = store.safe_path("tmp", f"intake-{uid()}")
+        folder = store.files.work("tmp", f"intake-{uid()}")
         try:
             folder.mkdir(parents=True, mode=0o700)
             path = folder / "upload.tif"
