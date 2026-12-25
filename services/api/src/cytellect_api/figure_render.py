@@ -12,7 +12,7 @@ from cytellect_analysis.figures import figure_settings
 from fastapi import Depends, HTTPException
 from pydantic import Field, ValidationError
 
-from .db import jobs
+from .db import jobs, row_order
 from .storage import read_json
 
 
@@ -75,7 +75,7 @@ def register_figure_render_routes(api, store, owner, job_record, queue):
         with store.transaction() as conn:
             from sqlalchemy import select
             previous = conn.execute(select(jobs).where(jobs.c.workspace_id == figure["workspace_id"],
-                jobs.c.kind == "publication-package")).mappings().all()
+                jobs.c.kind == "publication-package").order_by(*row_order(jobs))).mappings().all()
             for item in previous:
                 if item["payload"].get("request_id") == body.request_id:
                     if item["payload"] != payload:
@@ -105,7 +105,7 @@ def register_figure_render_routes(api, store, owner, job_record, queue):
             from sqlalchemy import select
             previous = conn.execute(select(jobs).where(
                 jobs.c.workspace_id == source["workspace_id"], jobs.c.kind == "figure-render"
-            )).mappings().all()
+            ).order_by(*row_order(jobs))).mappings().all()
             for item in previous:
                 if item["payload"].get("request_id") == body.request_id:
                     if item["payload"] != payload:

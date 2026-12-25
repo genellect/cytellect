@@ -1,12 +1,13 @@
 """Display receipts correspond to exact pixels, never authoritative measurements."""
 import io
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis.display_contracts import PREVIEW_DISPLAY_HEADER, PreviewDisplayMetadata
-from cytellect_analysis.images import read_tiff, render_preview, render_preview_with_display
+from cytellect_analysis.images import read_tiff, reduced_picture, render_preview, render_preview_with_display
 from cytellect_api.db import workspaces
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
@@ -14,6 +15,8 @@ from PIL import Image
 from test_api_optional_channels import metadata
 from test_api_worker import HEADERS, authenticated
 from test_region_api import tiff_bytes
+
+PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
 
 
 def pixels(png):
@@ -35,6 +38,37 @@ def test_exact_16_bit_render_and_effective_range_do_not_modify_input(gain):
     np.testing.assert_array_equal(pixels(png), np.repeat(expected[..., None], 3, axis=2))
     np.testing.assert_array_equal(original, preserved)
     assert render_preview({"signal": original}, "signal", 20, 80, gain) == png
+
+
+@pytest.mark.parametrize("dtype,low,high", [(np.uint8, 0, 255), (np.uint16, 90, 4095), (np.uint16, 0, 65535), (np.int16, -300, 900), (np.uint32, 70_000, 75_000),
+                                            (np.uint32, 0, 5_000_000), (np.int32, -2_000_000, 9)])
+@pytest.mark.parametrize("percents,gain", [((0, 100), 1), ((.1, 99.9), 1), ((1, 99), 2.5), ((37.3, 62.9), .3)])
+def test_the_table_draws_the_picture_of_calculating_every_pixel(dtype, low, high, percents, gain):
+    values = np.random.default_rng(7).integers(low, high, (41, 37), dtype=dtype, endpoint=True)
+    png, display = render_preview_with_display({"x": values}, "x", *percents, gain)
+    black, white = np.percentile(values, percents)
+    assert (display.planes[0].percentile_low_value, display.planes[0].percentile_high_value) == (black, white)
+    expected = (np.clip((values.astype(float) - black) / max(white - black, 1) * gain, 0, 1) * 255).astype(np.uint8)
+    np.testing.assert_array_equal(np.asarray(Image.open(io.BytesIO(png))), expected)
+
+
+@pytest.mark.parametrize("path", [*sorted(PUBLIC.glob("bbbc013/*.tif")), *sorted(PUBLIC.glob("nuclear-scale/*.tif")), *sorted(PUBLIC.glob("bbbc039/image/*.tif"))[:2]],
+                         ids=lambda path: path.name)
+def test_the_table_draws_the_same_picture_of_real_images(path):
+    values = tifffile.imread(path)
+    for percents, gain in (((0, 100), 1), ((.1, 99.9), 2)):
+        black, white = np.percentile(values, percents)
+        shown = (np.clip((values.astype(float) - black) / max(white - black, 1) * gain, 0, 1) * 255).astype(np.uint8)
+        png, _ = render_preview_with_display({"x": values}, "x", *percents, gain)
+        np.testing.assert_array_equal(np.asarray(Image.open(io.BytesIO(png))), shown)
+
+
+def test_a_smaller_picture_is_the_mean_of_squares():
+    picture = np.array([[0, 1, 10, 20, 7], [1, 1, 30, 40, 8], [5, 6, 255, 255, 9]], np.uint8)
+    # By two: 3/4 of a unit rounds up, 25 stays, and at the edge only the pixels that exist count (7.5 → 8, 5.5 → 6).
+    np.testing.assert_array_equal(reduced_picture(picture, 3), [[1, 25, 8], [6, 255, 9]])
+    assert reduced_picture(picture, 5) is picture
+    assert reduced_picture(np.zeros((2304, 1500), np.uint8), 1024).shape == (768, 500)
 
 
 @pytest.mark.parametrize("value", [0, 4095])
@@ -118,6 +152,10 @@ def test_generic_named_merge_is_a_real_plane_and_preview_preserves_reviewed_meas
     assert display.planes[0].display_white_value == 2100 and pixels(response.content).max() == 255
     assert before == {suffix: client.get(f"/v1/revisions/{rid}{suffix}").json() for suffix in before}
     assert app.state.store.one(workspaces, id=wid)["expires"] == expires
+    # An image that is small already is the same in every size; another size is not known.
+    for size in ("full", "reduced", "small"):
+        assert client.get(f"/v1/region-fields/{fid}/preview?channel_id=merge&gain=2&size={size}").content == response.content
+    assert client.get(f"/v1/region-fields/{fid}/preview?channel_id=merge&size=tiny").status_code == 422
     second = TestClient(app)
     second.post("/v1/invitations/redeem", headers=HEADERS, json={"token": app.state.store.invite()})
     denied = second.get(f"/v1/region-fields/{fid}/preview?channel_id=merge")
@@ -142,3 +180,22 @@ def test_native_header_actual_plane_dtypes_and_openapi(tmp_path):
         contract = document["paths"][path]["get"]["responses"]["200"]
         assert list(contract["content"]) == ["image/png"]
         assert contract["headers"][PREVIEW_DISPLAY_HEADER]["content"]["application/json"]["schema"]["$ref"].endswith("PreviewDisplayMetadata")
+
+
+def test_a_small_picture_has_the_brightness_of_the_whole_image(tmp_path):
+    client, *_ = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "small"}).json()["id"]
+    image = np.zeros((900, 1300), np.uint16)
+    image[0, 0], image[600:, :] = 60_000, 30_000  # one bright pixel sets the white of every size
+    fid = client.post(f"/v1/workspaces/{wid}/region-fields", headers=HEADERS,
+        data={"specification": json.dumps({"channels": [{"channel_id": "signal", "label": "signal", "identity_confirmed": True}]})},
+        files={"ch0": ("image.tif", tiff_bytes(image))}).json()["id"]
+    shown = {}
+    for size in ("full", "reduced", "small", "small"):  # the second time from the saved picture
+        response = client.get(f"/v1/region-fields/{fid}/preview?channel_id=signal&size={size}")
+        display = PreviewDisplayMetadata.model_validate_json(response.headers[PREVIEW_DISPLAY_HEADER])
+        assert (display.planes[0].display_black_value, display.planes[0].display_white_value) == (0, 60_000)
+        picture = np.asarray(Image.open(io.BytesIO(response.content)))
+        assert shown.setdefault(size, picture.tolist()) == picture.tolist()
+        assert picture[-1, -1] == 127
+    assert {size: (len(picture), len(picture[0])) for size, picture in shown.items()} == {"full": (900, 1300), "reduced": (450, 650), "small": (150, 217)}

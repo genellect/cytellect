@@ -234,6 +234,7 @@
     8943,
     9649,
     9655,
+    9656,
     9679,
     10003,
     12288,
@@ -457,6 +458,7 @@
     21029,
     21033,
     21046,
+    21051,
     21063,
     21066,
     21069,
@@ -1090,6 +1092,7 @@
     "apps/web/src/components/workspace/review/ExperimentSetup.tsx",
     "apps/web/src/components/workspace/review/GeneratedContentReportLink.tsx",
     "apps/web/src/components/workspace/review/ImageFacts.tsx",
+    "apps/web/src/components/workspace/review/ImageSavingGuide.tsx",
     "apps/web/src/components/workspace/review/IntakeList.tsx",
     "apps/web/src/components/workspace/review/MeasurementTable.tsx",
     "apps/web/src/components/workspace/review/MetricSelect.tsx",
@@ -1097,6 +1100,7 @@
     "apps/web/src/components/workspace/review/NucleolarStressList.tsx",
     "apps/web/src/components/workspace/review/NucleusTable.tsx",
     "apps/web/src/components/workspace/review/PairStage.tsx",
+    "apps/web/src/components/workspace/review/RefusedImages.tsx",
     "apps/web/src/components/workspace/review/RequestedStrip.tsx",
     "apps/web/src/components/workspace/review/ReviewImageCanvas.tsx",
     "apps/web/src/components/workspace/review/RunChoice.tsx",
@@ -1188,6 +1192,7 @@
     "apps/web/src/lib/workspace/grouping.ts",
     "apps/web/src/lib/workspace/image-viewport.ts",
     "apps/web/src/lib/workspace/intake-list.ts",
+    "apps/web/src/lib/workspace/intake-reasons.ts",
     "apps/web/src/lib/workspace/intake-record.ts",
     "apps/web/src/lib/workspace/metric-catalog.ts",
     "apps/web/src/lib/workspace/model.ts",
@@ -1203,6 +1208,7 @@
     "apps/web/src/lib/workspace/route-identity.ts",
     "apps/web/src/lib/workspace/run-progress.ts",
     "apps/web/src/lib/workspace/target-results.ts",
+    "apps/web/src/lib/workspace/tiff-header.ts",
     "apps/web/src/lib/workspace/tiff-intake.ts",
     "apps/web/src/lib/workspace/use-workspace-runtime.ts",
     "services/showcase/datasets/cpg0016-jump-source13-plk1.json",
@@ -1211,6 +1217,6 @@
     "services/showcase/datasets/zenodo-6643470-oxaliplatin.json",
     "services/showcase/datasets/zenodo-6643470.json"
   ],
-  "sources_sha256": "353cb7ce177939826de253afe5b64bd2699a6f174fbe4c94102fa174529e49ef",
-  "output_sha256": "a98ace4330e10a1019b6691595c9e42e26b8c9f4cddf019ac7d57fdd9088f110"
+  "sources_sha256": "df4dcb0f7e829d11ac5f2ba52387fb83fcbb07234841980e173e8ae088c1d2f3",
+  "output_sha256": "2f36376aa657622eafc675de5f5c9d83e976802eb99651b5780b301d4d4b311b"
 }

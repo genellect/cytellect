@@ -10,12 +10,14 @@ import {tiffHasOmeMetadata, tiffInputMode} from "./tiff-intake";
 
 /** The registration route of a file, and what the API's judgement returns (W4, `POST /v1/intake/inspect`). */
 export type IntakeKind = "native" | "display-rgb" | "ome";
-export interface Inspection {role: "image" | "label" | "unreadable"; code?: string | null; shape?: number[] | null; channel_names?: Array<string | null> | null; thumbnail_png?: string | null}
+export interface Inspection {role: "image" | "label" | "unreadable"; code?: string | null; found?: Found | null; shape?: number[] | null; channel_names?: Array<string | null> | null; thumbnail_png?: string | null}
+/** The file's own numbers a refusal is about: `width` and `height`, `z` and `t`, `channels`, `pages` or `images`. */
+export type Found = {[name: string]: number};
 export type ItemState = "読み込み中" | "追加待ち" | "マスクの候補" | "対象外" | "読み取れない" | "同一内容" | "再選択";
 export interface IntakeItem {
   id: string; name: string; file: File | null; size: number; state: ItemState;
-  /** Registration's reason code when the file is unreadable or a label image. */
-  code: string | null;
+  /** Registration's reason code when the file is unreadable or a label image, and the file's numbers it is about. */
+  code: string | null; found: Found | null;
   shape: number[] | null; thumbnail: string | null; channelNames: string[]; sha256: string | null;
   /** The name of the file or field with the same bytes (同一内容). */
   sameAs: string | null;
@@ -96,7 +98,7 @@ export function createIntakeList(dependencies: IntakeDependencies) {
       if (same && !item.separate) {update(item.id, {sha256: digest, state: "同一内容", sameAs: same, ome: kind === "ome"}); return;}
       hashes.set(item.id, digest);read();
       const found = await dependencies.inspect(file, kind);
-      update(item.id, {sha256: digest, ome: kind === "ome", code: found.code ?? null, shape: found.shape ?? null, channelNames: (found.channel_names ?? []).map((name, index) => name?.trim() || `c${index + 1}`),
+      update(item.id, {sha256: digest, ome: kind === "ome", code: found.code ?? null, found: found.found ?? null, shape: found.shape ?? null, channelNames: (found.channel_names ?? []).map((name, index) => name?.trim() || `c${index + 1}`),
         thumbnail: found.thumbnail_png ? `data:image/png;base64,${found.thumbnail_png}` : null,
         state: found.role === "image" ? "追加待ち" : found.role === "label" ? "マスクの候補" : "読み取れない"});
     } catch (error) {
@@ -166,7 +168,7 @@ export function createIntakeList(dependencies: IntakeDependencies) {
         if (name !== chosen) keepIntakePath(file, name);
         const item = {...blank(crypto.randomUUID(), name, selection), file, size: file.size, target: target ?? row?.target ?? null};
         if (!isSupportedImage(name)) return {...item, state: "対象外" as const};
-        if (file.size > LIMIT) return {...item, state: "読み取れない" as const, code: "field_upload_limit"};
+        if (file.size > LIMIT) return {...item, state: "読み取れない" as const, code: "field_upload_limit", found: {bytes: file.size}};
         return item;
       });
       dependencies.diagnose?.({received: list.length, relative_paths: list.filter(file => (file.webkitRelativePath || intakePath(file)).includes("/")).length,
@@ -186,7 +188,7 @@ export function createIntakeList(dependencies: IntakeDependencies) {
       const chosen = intakePath(file), kept = old.state === "再選択" && !chosen.includes("/") && old.name.split("/").at(-1) === chosen;
       if (kept) keepIntakePath(file, old.name);
       const name = kept ? old.name : chosen, item = {...blank(id, name, old.selection), file, size: file.size, target: old.target};
-      const next = !isSupportedImage(name) ? {...item, state: "対象外" as const} : file.size > LIMIT ? {...item, state: "読み取れない" as const, code: "field_upload_limit"} : item;
+      const next = !isSupportedImage(name) ? {...item, state: "対象外" as const} : file.size > LIMIT ? {...item, state: "読み取れない" as const, code: "field_upload_limit", found: {bytes: file.size}} : item;
       publish(state.items.map(value => value.id === id ? next : value));
       if (next.state === "読み込み中") {queue.push(next);pump();}
     },
@@ -209,7 +211,7 @@ function keptName(value: unknown): Array<{name: string; target: IntakeTarget | n
 }
 
 function blank(id: string, name: string, selection: number): IntakeItem {
-  return {id, name, file: null, size: 0, state: "読み込み中", code: null, shape: null, thumbnail: null, channelNames: [], sha256: null, sameAs: null, separate: false, selection, target: null, ome: false};
+  return {id, name, file: null, size: 0, state: "読み込み中", code: null, found: null, shape: null, thumbnail: null, channelNames: [], sha256: null, sameAs: null, separate: false, selection, target: null, ome: false};
 }
 
 const added = (item: IntakeItem): AddedFile => ({path: item.name, size: item.size, ...(item.sha256 ? {sha256: item.sha256} : {})});

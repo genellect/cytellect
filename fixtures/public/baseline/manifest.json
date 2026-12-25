@@ -66,6 +66,18 @@
   "os": "Linux x86_64"
  },
  "recorded": "2026-12-24T07:09:00Z",
+ "changed": [
+  {
+   "date": "2026-12-25",
+   "set": "bbbc039",
+   "columns": [
+    "area_missing_reason",
+    "area_um2"
+   ],
+   "values": 429,
+   "why": "The pixel size that these MetaMorph files record is read (0.645 um); the release knew none"
+  }
+ ],
  "recipes": {
   "actd": {
    "measurement": {
@@ -1314,7 +1326,7 @@
  },
  "files": {
   "outlines.npz": "0f8b2b2a15002d27cb6e6aff7f3c9972cf17c5e69aae611995c675817359aaae",
-  "values.json.gz": "1914df042d36b317da5bf84710291c9822738996ad52f617656517a56a5a89bb",
+  "values.json.gz": "01743cfd4965c0512d57565371263893de3f79ae164f9094dbfe260950490203",
   "results.json.gz": "d3bc4ac537216853a359b820f0f54762b16a8fa2eca3b58cbaa668fe338fef84"
  }
 }
