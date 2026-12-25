@@ -27,29 +27,45 @@ immutable revisions. Undo/Redo selects earlier/later revisions through the API.
 Nucleus edits require nucleolar resegmentation/review. Exclusions and background/gating
 updates are remeasured on current masks. Old statistics remain visibly labelled old.
 
-Every chosen file is sent as it is ([plan](drafts/open-any-image/plan.md)): the browser judges, groups and refuses nothing, and
-its file picker hides no file. The files of one choice are one import (`lib/workspace/imports.ts`). They go in pieces, four files
-at once, and after a lost connection from where each stopped. Files of one colour, height or time each go with a plan that says
+Chosen files are sent as they are ([plan](drafts/open-any-image/plan.md)): the browser judges, groups and refuses no image, and
+its file picker hides no file. Only what is surely none by the ending of its name stays on the computer (documents, presentations,
+spreadsheets, programs; `lib/workspace/not-images.ts`); texts, tables of values, XML and the like can belong to an image and are
+sent. The files of one choice are one import (`lib/workspace/imports.ts`). They go in pieces, four files at once, and after a lost
+connection from where each stopped. A file that cannot be sent, because the browser cannot open it or the service cannot store it,
+stays behind with its reason, and the others are read. Files of one colour, height or time each go with a plan that says
 which of them are [one image](#which-files-are-one-field); it covers the files of one choice, so colours that are chosen one
 after the other stay images of their own. The service finds the images inside
 ([imports](generic-regions.md#imports)), and each is shown as soon as it is read. The image on screen stays, a detection goes on
-beside it, and any other operation under way ends first. The line beside the input counts the files that are sent, then those that
-are read (「画像を読み取り中：12 / 40」), with 「中止」: images that came stay, and an import that gave none is forgotten. Files
-chosen meanwhile are an import of their own. A new workspace is called like the chosen folder.
+beside it, and any other operation under way ends first. The line beside the input counts the files that are sent (from 200 MB on
+also their share), then those that are read (「画像を読み取り中：12 / 40」), with 「中止」: images that came stay, an import that gave
+none is forgotten, and a change of how images are read is taken back at the service as well. Files chosen meanwhile are an import
+of their own. A new workspace is called like the chosen folder.
+
+Each import has one state, which `imports.ts` alone changes, and what the service says of it wins over what the page believed.
+Another window shows what this one sends (「ほかの画面で取り込み中：3 / 12」) and offers nothing that would end it: windows of one
+browser tell each other by a Web Lock, and another computer is known by what arrives. A page that is opened again follows
+what the service still reads, asks for files that did not arrive whole, and looks for the nuclei of images that came while no page
+was open.
+
+An image that comes later changes nothing for those that are there. Stains are saved for the images that they are chosen for;
+settings, undo and candidates that wait to be used go only when the stains of their own image change. For a new image the names in
+its own file come first, and what was chosen for the images before it is taken only for a colour that has no name.
 
 What gave no image holds nothing up. 「取込 n件」 opens a column beside the image, the experiment or the result and closes it
-again (`components/workspace/imports/ImportReport.tsx`). It says in the service's words why files gave no image and what helps,
-which pictures were set aside, with 「この画像も使う」, and which import stopped halfway, with 「続ける」. Files that are no images,
-such as notes in the folder, are named only when nothing else came of the choice, and a file that was chosen again is told of only
-by its later import. When a choice gave no image at all, the column opens by itself, in an empty workspace the start says it, and
-「画像が出なかった取り込みを消す」 takes the choice back with its files. What an earlier version could not read is listed there by
-name, and 「記録を消す」 forgets it. The researcher is never asked for a reason. A comparison that was saved with such rows still
-counts them in its n breakdown, by group and reason.
+again (`components/workspace/imports/ImportReport.tsx`). A line belongs to files of one import, so an image of the same name that
+comes later does not take it away, and no file is counted twice. It says why files gave no image and what helps, in the service's
+words where the service has looked at them, which pictures were set aside, with 「この画像も使う」, and which import stopped halfway,
+with 「続ける」. Files that are no images, and images that lack a stain which others of their import have, are named without being
+counted. When a choice gave no image at all, the column opens by itself, and in an empty workspace the start says it.
+「この一覧を消す」 puts the list away, also for the next time, and forgets an import that gave no image with its files. What an
+earlier version could not read is listed there by name, and 「記録を消す」 forgets it. The researcher is never asked for a reason. A
+comparison that was saved with such rows still counts them in its n breakdown, by group and reason.
 
 Images that are added from a group's cell go to that group and run as they come. The tab keeps the cell of the import, so this
-also holds when the page is read again meanwhile, and an image that the researcher takes out stays out. In the local build a lost
-connection is shown by the connection notice, and the sending goes on once the service answers
-([Packaged local browser workspace](#packaged-local-browser-workspace)).
+also holds when the page is read again meanwhile. An image that the researcher takes out stays out, also while others are still
+on their way. In the local build a lost connection is shown by the connection notice, and the sending goes on once the service
+answers ([Packaged local browser workspace](#packaged-local-browser-workspace)). A workspace that cannot be read is not shown as
+an empty one: the image view says why, with 「もう一度読み込む」.
 
 A colour is called by its stain, else as its file calls it (AF647, Cy3), else by its number. How an image was read stands below
 the image, in the service's words (`reading_lines`: 「読み方：Z 14 枚：明るさは合計、輪郭は最大値」).
@@ -175,11 +191,11 @@ initially selected because synthetic controls and treatments share pair IDs. Con
 the experimental units explicitly. Matplotlib figures and source CSVs are downloaded
 through authenticated API requests. Export ZIPs exclude originals unless opted in.
 The panel offers only analyses the API accepts: an association needs two different region
-measurements (per-nucleus nucleolar summaries cannot be an axis), and brightness of a group whose
-adopted regions hold saturated or storage-limit pixels in that channel is not analysed (the API
-refuses it as `region_comparison_saturated_signal`): pairs with such a group are not offered for a
-comparison, and an association, which analyses every group, is withheld, each with its reason.
-With a GFP nucleus filter the analysed nuclei are known only to the API, which then decides.
+measurements (per-nucleus nucleolar summaries cannot be an axis). Regions whose brightness was cut off at the
+highest value that the image or the detector can hold do not hold a comparison back: their number and share are said by
+group beside the choice (「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」), and 「不明」 where the file does not say
+where that value lies. With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
+The public demo shows the distribution of a stain whose comparison it has not recorded.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
 
 ### Which files are one field
@@ -295,7 +311,7 @@ review route `/workspace-review` (the workspace without its session gate) redire
   (production describes it; a test runs only on 計算), never showing another condition's
   result (genellect/cytellect#257 D-1), and グラフ follows the same choice both ways (a saved figure chosen
   there sets the side panel; SR-04); a design of two or more groups is compared (分布 is offered only
-  to a design without a comparison, or when every pair holds saturated pixels), an analysis the measure
+  to a design without a comparison), an analysis the measure
   or design cannot have is changed with its reason in one line under 解析 (SR-04), and a comparison
   opens 視野ごとの分布 (the fields behind it, group → run → field) as a check inside the result
   (owner decisions 15 and 19, 2026-11-21); a measure is named the same way on the side panel, the saved
@@ -495,9 +511,8 @@ accepted it; a 401 is answered before the route runs, so its single repeat
 writes nothing twice. Session routes, an explicit `DELETE /v1/session` and a
 page that has not used a session yet (it starts from 「解析を開始」) are never
 renewed. When the service answers again, the runtime's `reconnected` reads the
-rows and fields again: a row whose upload reached the API shows as registered,
-a `pending` row keeps its names for 「差し替え」 under the same row ID, and
-recorded targets are placed. A new workspace with nothing saved yet has nothing
+rows and fields again, and an import that broke off goes on from what the service
+has of each file. A new workspace with nothing saved yet has nothing
 to re-read and is never replaced by the workspace that was open before it. The notice also shows the previous launcher run's
 abnormal stop from `GET /v1/local/previous-stop`
 (「前回の停止：計算処理の停止 · 11月23日 18:28」; codes in
