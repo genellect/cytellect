@@ -129,7 +129,7 @@ class Reading:
     # --- all files ---
 
     def run(self) -> None:
-        looked = look(self.files, self.scratch, self.room)
+        looked = look(self.files, self.scratch, self.room, self._alive)
         # Of the chosen files (a ZIP is one) those that are still to be opened.
         ahead = {file.place for file in self.files} & {file.place for file in looked.files}
         self.say({"read": len(self.files) - len(ahead), "without": looked.without})
@@ -211,7 +211,7 @@ class Reading:
         return shutil.disk_usage(self.scratch).free - needed > self.keep_free
 
     def _alive(self) -> None:
-        """Said while planes are read, so that a long stack is not taken for a file that hangs."""
+        """Said while much is read, so that a long stack or a large file is not taken for one that hangs."""
         if time.monotonic() - self._said > 1:
             self._said = time.monotonic()
             self.say({"alive": True})
@@ -424,8 +424,12 @@ class Reading:
 
     def _hash(self, file: File) -> str:
         if file.place not in self.hashes:
+            found = hashlib.sha256()
             with file.place.open("rb") as stream:
-                self.hashes[file.place] = hashlib.file_digest(stream, "sha256").hexdigest()
+                while piece := stream.read(8 * 1024**2):
+                    found.update(piece)
+                    self._alive()
+            self.hashes[file.place] = found.hexdigest()
         return self.hashes[file.place]
 
     # --- what is written ---

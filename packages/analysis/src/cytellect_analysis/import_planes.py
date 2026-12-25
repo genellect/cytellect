@@ -39,15 +39,14 @@ class Planes:
     missing: list[int]
 
 
-def smallest(total: np.ndarray, kind: np.dtype) -> np.ndarray:
-    """A sum in the smallest type that holds it, and none smaller than that of its planes. Whole numbers stay exact."""
-    if total.dtype.kind == "f":
-        return total.astype(kind)
-    low, high = int(total.min(initial=0)), int(total.max(initial=0))
-    for one in (np.uint8, np.uint16, np.uint32) if kind.kind == "u" else (np.int8, np.int16, np.int32):
-        if np.iinfo(one).min <= low and high <= np.iinfo(one).max and np.dtype(one).itemsize >= kind.itemsize:
-            return total.astype(one)
-    return total.astype(np.float64)
+def type_of_sum(kind: np.dtype, count: int) -> np.dtype:
+    """The type of the sum of so many planes. It follows from their type and their number and never from the values: values of
+    two types are not tested against each other, so all sums of an experiment have to have one. Whole numbers stay exact."""
+    if kind.kind == "f":
+        return kind
+    low, high = (count * limit for limit in (np.iinfo(kind).min, np.iinfo(kind).max))
+    wider = (np.uint16, np.uint32) if kind.kind == "u" else (np.int16, np.int32)
+    return np.dtype(next((one for one in wider if np.iinfo(one).min <= low and high <= np.iinfo(one).max), np.float64))
 
 
 def put_together(read: Callable[[int], np.ndarray], heights: Sequence[int]) -> Planes:
@@ -69,10 +68,13 @@ def put_together(read: Callable[[int], np.ndarray], heights: Sequence[int]) -> P
         if largest is None:
             kind, largest = plane.dtype, plane.copy()
             total = plane.astype(np.float64 if kind.kind == "f" else np.int64 if kind.kind == "i" else np.uint64)
-        else:
-            np.fmax(largest, plane, out=largest)  # a pixel that is no number does not hide the others
-            total += plane
-    return Planes(None if total is None else smallest(total, kind), largest, missing)
+            continue
+        if plane.dtype != kind:  # of whole numbers with eight bytes, each plane has the type that holds it
+            kind = np.result_type(kind, plane.dtype)
+            largest, total = largest.astype(kind), total.astype(np.float64)
+        np.fmax(largest, plane, out=largest)  # a pixel that is no number does not hide the others
+        total += plane
+    return Planes(None if total is None else total.astype(type_of_sum(kind, len(heights))), largest, missing)
 
 
 def hue_of(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> tuple[str, int, str, bool]:

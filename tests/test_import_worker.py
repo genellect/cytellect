@@ -242,6 +242,17 @@ def test_files_that_are_put_together_later_leave_one_field(bench):
     assert list(bench.fields()) == ["a_1", "a_2", "b"] and view["progress"]["fields"] == 3
 
 
+def test_new_fields_stand_where_those_stood_that_were_made_of_the_same_files():
+    def row(name, key, *files):
+        return {"id": name, "import_key": f"usual:{key}", "image_info": {"reading": {"sources": [{"path": path} for path in files]}}}
+
+    before = [row("1", "a-0", "a"), row("2", "b-0", "b1", "b2"), row("3", "c-0", "c"), row("4", "c-1", "c")]
+    gone = {name: old for old in before if (name := old["id"]) in "234"}
+    # The second is taken apart, the two pictures of a file are read in another way, and one is new. They came in this order.
+    came = [row("9", "x-0", "b2"), row("8", "y-0", "b1"), row("7", "c-1", "c"), row("6", "c-0", "c"), row("5", "d-0", "d")]
+    assert worker.in_place(before, gone, came) == ["1", "9", "8", "6", "7", "5"]
+
+
 def test_what_was_set_aside_can_be_used_and_taken_back(bench):
     content, _ = tiff(20, 20)
     view = bench.read(bench.choose([("a.tif", content), ("copy of a.tif", content)])["id"])

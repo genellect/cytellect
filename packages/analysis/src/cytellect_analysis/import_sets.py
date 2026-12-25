@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import re
-import shutil
 import zipfile
+from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePath, PurePosixPath
@@ -123,14 +123,15 @@ def nature(file: File) -> str:
     return "nothing" if _is_text(head) and not ENDING.search(file.name) else "picture"
 
 
-def look(chosen: Iterable[File], scratch: Path, room: Callable[[int], bool]) -> Looked:
+def look(chosen: Iterable[File], scratch: Path, room: Callable[[int], bool], alive: Callable[[], None] = lambda: None) -> Looked:
     """The files that may hold a picture, those in ZIPs among them, and those that hold none. ``scratch``: where a ZIP is
-    unpacked; ``room`` says whether so many bytes more may be written there."""
+    unpacked; ``room`` says whether so many bytes more may be written there; ``alive`` is called again and again meanwhile."""
     looked = Looked()
-    waiting = [(file, 0) for file in chosen]
+    waiting = deque((file, 0) for file in chosen)
     folders = set[str]()
     while waiting:
-        file, depth = waiting.pop(0)
+        file, depth = waiting.popleft()
+        alive()
         if SYSTEM.search(file.path):
             looked.overlooked += 1
         elif found := ZARR.match(file.path):
@@ -142,7 +143,7 @@ def look(chosen: Iterable[File], scratch: Path, room: Callable[[int], bool]) -> 
         else:
             kind = nature(file)
             if kind == "zip" and depth < NESTED:
-                waiting[:0] = [(one, depth + 1) for one in _unpacked(file, scratch, room, looked)]
+                waiting.extendleft((one, depth + 1) for one in reversed(_unpacked(file, scratch, room, looked, alive)))
             elif kind.startswith(".") or kind == "zip":
                 looked.none(file.path, "archive", form=kind if kind.startswith(".") else ".zip")
             elif kind == "nothing":
@@ -161,7 +162,7 @@ def folder_of[Place: PurePath](path: Place) -> Place | None:
     return path.parent / pattern.format(name=path.name, stem=path.stem) if pattern else None
 
 
-def _unpacked(archive: File, scratch: Path, room: Callable[[int], bool], looked: Looked) -> list[File]:
+def _unpacked(archive: File, scratch: Path, room: Callable[[int], bool], looked: Looked, alive: Callable[[], None]) -> list[File]:
     """The files of a ZIP. An Office document is one, too, and so are the outlines of ImageJ: they are named as a whole."""
     try:
         with zipfile.ZipFile(archive.place) as opened:
@@ -182,7 +183,9 @@ def _unpacked(archive: File, scratch: Path, room: Callable[[int], bool], looked:
                 target = folder.joinpath(*place.split("/"))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with opened.open(entry) as source, target.open("wb") as out:
-                    shutil.copyfileobj(source, out, 1024 * 1024)
+                    while piece := source.read(8 * 1024**2):
+                        out.write(piece)
+                        alive()
                 found.append(File(f"{archive.path}/{name}", target, entry.file_size, f"{archive.mark or archive.path}/{place}"))
             return found
     except NotImplementedError:  # a way to pack that this Python does not know: Windows uses one for more than 2 GB
