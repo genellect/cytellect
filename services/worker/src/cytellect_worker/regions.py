@@ -69,8 +69,9 @@ from .leftovers import drop_planes
 from .provenance import software_identity
 from .report_files import checked_outlines, write_report, write_table
 
-# Rows of a table (regions x colours) beside which the JVM of the detections, two gigabytes, may stay in memory.
-ROWS_BESIDE_THE_ENGINE = 200_000
+# Rows of a table (regions x colours) beside which the JVM of the detections, two gigabytes, may stay in memory; and what a row
+# needs while the table of its field is made and written.
+ROWS_BESIDE_THE_ENGINE, ROW_BYTES = 200_000, 2_100
 REGION_FIELD_ERRORS = {
     "cellpose_adapter_missing", "cellpose_runtime_missing", "cellpose_model_missing",
     "cellpose_adapter_integrity_failed", "cellpose_model_integrity_failed", "cellpose_input_invalid",
@@ -106,7 +107,7 @@ REGION_FIELD_ERRORS = {
     "fiji_temporary_path_invalid", "fiji_temporary_path_too_long",
     "region_area_only_backgrounds_forbidden", "region_measurement_protocol_mismatch",
     "region_automatic_background_roi_conflict", "region_background_exclusion_invalid",
-    "region_metric_not_measured", "signal_threshold_indeterminate",
+    "region_metric_not_measured", "region_rows_exceed_memory", "signal_threshold_indeterminate",
     "compartment_nuclear_source_invalid", "compartment_source_image_mismatch",
     "compartment_nuclear_mask_mismatch", "compartment_nuclear_source_excluded",
     "nuclear_recorded_stain_required", "unknown_defining_channel",
@@ -143,6 +144,18 @@ def _file_record(path: Path) -> dict:
 
 def _has_large_field(config: dict) -> bool:
     return any(in_bands(snapshot["image_info"]["shape"]) for snapshot in config["field_snapshot"].values())
+
+
+def _make_room(labels: np.ndarray, colours: int, settings) -> None:
+    """For a table with very many rows the engine ends. One that would still end the job at its limit of memory is not made: the
+    outlines of the field stay, and the other fields are measured."""
+    if int(labels.max()) * colours <= ROWS_BESIDE_THE_ENGINE:
+        return
+    import psutil  # the public demo has none, and no such field
+
+    stop_kept_engine()
+    if psutil.Process().memory_info().rss + len(label_areas(labels)) * colours * ROW_BYTES > settings.worker_memory_mb * 1024 ** 2:
+        raise ValueError("region_rows_exceed_memory")
 
 
 def _initial_labels(original_file: Callable[[str], Path], image_info: RegionImageInfo, source: str) -> np.ndarray:
@@ -620,8 +633,7 @@ def run_region_analysis(store, settings, job, output):
                 recipe=request.recipe, image_info=image_info,
                 measurement=request.measurement,
             )
-            if int(labels.max()) * len(channels) > ROWS_BESIDE_THE_ENGINE:
-                stop_kept_engine()
+            _make_room(labels, len(channels), settings)
             automatic = request.measurement is not None and request.measurement.mode == "automatic_background"
             intensities = request.measurement is None or request.measurement.mode != "area_only"
             table = measure_regions_versioned(channels, labels, background_masks, specification,

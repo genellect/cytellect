@@ -2,8 +2,10 @@
 import copy
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
+import psutil
 import pytest
 import tifffile
 from cytellect_analysis import engine, field_bands, nuclear_parts
@@ -138,6 +140,20 @@ def test_a_field_of_many_bands_gives_the_files_of_the_field_in_one_piece(tmp_pat
         assert (root / "f1/engine" / engine.LARGE_LABELS).exists() == (pixels is None)
         assert not store.safe_path("results", "scratch", "f1").exists()
     assert saved[0] == saved[1] == saved[2]
+
+
+def test_a_table_beyond_the_memory_costs_only_itself(tmp_path, monkeypatch):
+    """The job would end at its limit, and with it the outlines and the other fields."""
+    store, settings, config = nuclear_fields(tmp_path)
+    monkeypatch.setattr(regions, "detect_nuclei", lambda *args, **more: (detected_labels(), {}))
+    monkeypatch.setattr(regions, "ROWS_BESIDE_THE_ENGINE", 1)
+    # Two nuclei in two colours: four rows, for which this leaves room, or not.
+    for rid, rows, failures in (("fits", 5, []), ("not", 3, [{"field_id": "f1", "reason": "region_rows_exceed_memory"}])):
+        monkeypatch.setattr(regions, "ROW_BYTES", settings.worker_memory_mb * 1024 ** 2 // rows)
+        monkeypatch.setattr(psutil.Process, "memory_info", lambda process: SimpleNamespace(rss=0))
+        report = execute(store, settings, config, rid)
+        assert report["field_failures"] == failures and list(report["field_masks"]) == ["f1"]
+        assert store.safe_path("results", rid, "f1", "labels.npy").exists()
 
 
 def test_a_detection_that_fails_leaves_no_planes(tmp_path, monkeypatch):
