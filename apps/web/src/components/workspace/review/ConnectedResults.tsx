@@ -17,7 +17,7 @@ import type {ReviewTarget} from "@/lib/workspace/review-preview";
 import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity} from "@/lib/workspace/metric-catalog";
 import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
 import {requestedMetric,type RequestedMetric} from "@/lib/workspace/requested-metric";
-import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,saturatedGroups,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
+import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,saturatedGroups,emptyMetadata,pageSize,restoredMetric,savedResultJobs,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
 import styles from "./connected-results.module.css";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {AutomaticBackground} from "./AutomaticBackground";
@@ -240,11 +240,11 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const includeRaw=!!saved&&rawExport?.revision===saved.revision&&rawExport.included;
   const lock=useRef(false),renderCache=useRef(new Map<string,{job:string;figure:ResultPayload["figure"]}>()),renderIds=useRef(new Map<string,string>());
   useEffect(()=>{if(!workspace)return;let live=true;void request<Job[]>(`/v1/workspaces/${workspace}/jobs`).then(async jobs=>{
-    // Newest first, one entry per result: a result redrawn many times does not push the others out, and is read once.
-    const completed=jobs.filter(job=>job.state==="succeeded"&&(job.kind==="statistics"||job.kind==="figure-render")).sort((a,b)=>b.created-a.created)
-      .filter((job,index,all)=>!job.source_job_id||all.findIndex(other=>other.source_job_id===job.source_job_id)===index)
-      .filter((job,_,all)=>job.kind==="figure-render"||!all.some(other=>other.source_job_id===job.id)).slice(0,200);
-    const load=async(job:Job):Promise<Saved|null>=>{try{const result=await request<ResultPayload>(resultPath(job.id));if(result.source_kind!=="region-2d"||!result.figure)return null;const entry:Saved={job:result.source_job_id||job.id,revision:result.revision_id,result,identity:"history",requestIdentity:"history",plot:{...checkedPlot(183,100,7,"","","",""),...result.spec?.plot} as RenderPlot,figureJob:job.id,figure:result.figure,operation:result.analysis_kind==="region-comparison"?"comparison":result.analysis_kind==="region-association"?"association":"distribution",sources:resultSources(result).map(field=>({field:field.field_id,label:field.field_id})),historical:true,target:savedRegion(result),created:job.created,calculated:job.calculated_at??null};return entry;}catch{return null;}};
+    // One entry per result: a result redrawn many times does not push the others out, and is read once.
+    const completed=savedResultJobs(jobs).slice(0,200);
+    const read=async(job:Job):Promise<Saved|null>=>{const result=await request<ResultPayload>(resultPath(job.id));if(!result.source_kind||!result.figure)throw new Error("result_unreadable");if(result.source_kind!=="region-2d")return null;const entry:Saved={job:result.source_job_id||job.id,revision:result.revision_id,result,identity:"history",requestIdentity:"history",plot:{...checkedPlot(183,100,7,"","","",""),...result.spec?.plot} as RenderPlot,figureJob:job.id,figure:result.figure,operation:result.analysis_kind==="region-comparison"?"comparison":result.analysis_kind==="region-association"?"association":"distribution",sources:resultSources(result).map(field=>({field:field.field_id,label:field.field_id})),historical:true,target:savedRegion(result),created:job.created,calculated:job.calculated_at??null};return entry;};
+    // A drawing that cannot be read does not hide its result: whether a declaration came first is judged by its time.
+    const load=async(shown:Job[]):Promise<Saved|null>=>{for(const job of shown)try{return await read(job);}catch{/* the drawing before it, or the statistics */}return null;};
     const records:Saved[]=[];
     for(let start=0;start<completed.length&&records.length<40&&live;start+=20){
       for(const entry of await Promise.all(completed.slice(start,start+20).map(load)))if(entry&&records.length<40&&!records.some(value=>value.job===entry.job))records.push(entry);
