@@ -56,7 +56,7 @@
 
 | 場所 | 中身 | 直す作業 |
 |---|---|---|
-| `docs/requirements.md:141-142`、`docs/security.md:94`、`:153`、`:161-164`、`docs/web.md:205` | loopback でない住所では、消すまで残す設定を断る（`api/config.py:126-128`） | `config.py` を変える作業（K7 か K16） |
+| `docs/requirements.md:141-142`、`docs/security.md:94`、`:153`、`:161-164`、`docs/web.md:205` | loopback でない住所では、消すまで残す設定を断る（`api/config.py:126-128`） | `config.py` を変える作業（K7） |
 | `docs/security.md:13`、`docs/web.md:199-204` | 画像はブラウザーから API へ直接送る | W13、W14 |
 | `docs/security.md:43` | 推論サーバーの作り | K12（Web アプリの台の節を足す） |
 | `docs/proposal-service.md:3`、`docs/ci.md:25-40`、`docs/security.md:72`、`SECURITY.md:157` と `SECURITY.en.md:157` | 中継サービスは CI から反映しない。Cloudflare の鍵は管理者の環境だけに置く | W20-2 |
@@ -174,7 +174,7 @@ USER 10001
 CMD ["cytellect", "serve", "--host", "0.0.0.0", "--port", "8080"]
 ```
 
-コマンド。`cloud` の時は、どのコマンドも最初に `prepare()` を通る。順番は、記録の設定（W22 の後）、秘密の値の読み込み、K7 の必須の値の確認。
+コマンド。`cloud` の時は、どのコマンドも最初に `prepare()` を通る。順番は、記録の設定（W22 の後）、秘密の値の読み込み、K7 の必須の値の確認（`config.check_cloud_settings()`）。`cli.py` の `main()` の中で呼ぶ。`main()` は、足りない設定の名前だけを 1 行で出し、終了コード 2 で終わる（K7）。
 
 | コマンド | 作る作業 | すること |
 |---|---|---|

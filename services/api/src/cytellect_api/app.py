@@ -138,7 +138,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     @api.middleware("http")
     async def security(request: Request, call_next):
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        # The Web service's own callers prove who they are by a ticket or an ID token. Their routes read no cookie, which is
+        # what a page of another site could misuse.
+        internal = settings.runtime == "cloud" and request.scope["path"].startswith("/v1/internal/")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not internal:
             if (
                 request.headers.get("origin") != settings.app_origin
                 or request.headers.get("x-cytellect-request") != "1"
@@ -1243,4 +1246,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_region_cohort_routes(api, store, owner, workspace, revision, queue)
     register_intake_routes(api, store, settings, owner)
     register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult)
+    if settings.runtime == "cloud":
+        from .cloud.app import install
+
+        install(api, settings, store)
     return api
