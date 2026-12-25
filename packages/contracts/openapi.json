@@ -7668,6 +7668,48 @@
         ],
         "title": "CommonComparisonView"
       },
+      "ComparedChange": {
+        "properties": {
+          "group_a": {
+            "type": "string",
+            "title": "Group A"
+          },
+          "group_b": {
+            "type": "string",
+            "title": "Group B"
+          },
+          "mean_a": {
+            "type": "number",
+            "title": "Mean A"
+          },
+          "mean_b": {
+            "type": "number",
+            "title": "Mean B"
+          },
+          "percent_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent Change"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group_a",
+          "group_b",
+          "mean_a",
+          "mean_b",
+          "percent_change"
+        ],
+        "title": "ComparedChange",
+        "description": "What changes from group b to group a, whether or not it is tested: the means over their experiments or animals."
+      },
       "ComparedDesign": {
         "properties": {
           "kind": {
@@ -7982,6 +8024,7 @@
               "settings_differ_in_units",
               "pixel_sizes_differ",
               "without_pixel_size",
+              "images_without_unit",
               "groups_not_tested",
               "no_variation"
             ],
@@ -9786,6 +9829,13 @@
               }
             ]
           },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ComparedChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          },
           "p_value": {
             "$ref": "#/components/schemas/PValueState"
           },
@@ -9832,6 +9882,7 @@
           "warnings",
           "omnibus",
           "method_settings",
+          "changes",
           "p_value",
           "notes",
           "figure"
@@ -11689,6 +11740,48 @@
         "title": "LegacySelection",
         "type": "object"
       },
+      "LiveChange": {
+        "properties": {
+          "group_a": {
+            "type": "string",
+            "title": "Group A"
+          },
+          "group_b": {
+            "type": "string",
+            "title": "Group B"
+          },
+          "mean_a": {
+            "type": "number",
+            "title": "Mean A"
+          },
+          "mean_b": {
+            "type": "number",
+            "title": "Mean B"
+          },
+          "percent_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent Change"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group_a",
+          "group_b",
+          "mean_a",
+          "mean_b",
+          "percent_change"
+        ],
+        "title": "LiveChange",
+        "description": "What changes from b to a, whether or not it is tested."
+      },
       "LiveComparison": {
         "properties": {
           "spec": {
@@ -11728,6 +11821,13 @@
             },
             "type": "array",
             "title": "Counts"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/LiveChange"
+            },
+            "type": "array",
+            "title": "Changes"
           },
           "comparisons": {
             "items": {
@@ -11782,6 +11882,7 @@
           "points",
           "means",
           "counts",
+          "changes",
           "comparisons",
           "omnibus",
           "left_out",
@@ -11938,6 +12039,17 @@
             "type": "number",
             "title": "Mean B"
           },
+          "percent_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent Change"
+          },
           "n_a": {
             "type": "integer",
             "title": "N A"
@@ -11979,17 +12091,6 @@
             ],
             "title": "Ci High"
           },
-          "percent_change": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Percent Change"
-          },
           "p_value": {
             "type": "number",
             "title": "P Value"
@@ -12006,12 +12107,12 @@
           "group_b",
           "mean_a",
           "mean_b",
+          "percent_change",
           "n_a",
           "n_b",
           "estimate",
           "ci_low",
           "ci_high",
-          "percent_change",
           "p_value",
           "p_holm"
         ],
@@ -12115,40 +12216,16 @@
           "mean": {
             "type": "number",
             "title": "Mean"
-          },
-          "ci_low": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ci Low"
-          },
-          "ci_high": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ci High"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "condition",
-          "mean",
-          "ci_low",
-          "ci_high"
+          "mean"
         ],
         "title": "LiveMean",
-        "description": "The mean over the units of a group, with its 95% confidence interval where there is one."
+        "description": "The mean over the units of a group."
       },
       "LiveMeasure": {
         "properties": {

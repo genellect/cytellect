@@ -51,19 +51,21 @@ def _ledgers(snapshot, observations, report, request, sources, control_fields, g
            if row.get("touches_border")} if metric in CUT_BY_EDGE else set()
     summaries = {source["field_id"]: source["field_summary"] for source in sources if "field_summary" in source}
     controls, images = set(control_fields or ()), {}
+    named = {own.get("condition") for field in snapshot.values() if (own := field.get("metadata") or {}).get("experimental_unit")}
     units: dict[tuple[str, str], dict[str, Any]] = {}
     for fid, field in sorted(snapshot.items()):
         own = field.get("metadata") or {}
         group = own.get("condition")
-        # Images that nothing divides into experiments are one experiment.
-        unit: str = own.get("experimental_unit") or "1"
+        # Images that nothing divides into experiments are one experiment. One that is not known beside others that are
+        # would only be guessed to be a further experiment: its image is not used.
+        unit: str = own.get("experimental_unit") or ("" if group in named else "1")
         image = {"field_id": fid, "condition": group, "sample": own.get("sample"), "experimental_unit": unit, "pair": own.get("pair"),
                  "acquisition_date": own.get("acquisition_date"), "in_scope": group in request.conditions,
                  "explicitly_excluded": fid in excluded, "exclusion_reason": excluded.get(fid)}
         if control_fields is not None:
             image[f"{gate_kind}_negative_control"] = fid in controls
         images[fid] = image
-        if not image["in_scope"] or fid in controls:
+        if not image["in_scope"] or fid in controls or not unit:
             continue
         record = units.setdefault((str(group), unit), {"condition": group, "experimental_unit": unit, "pair": own.get("pair"),
                                                   "field_ids": [], "excluded_fields": [], "selected_observations": 0})
@@ -81,6 +83,8 @@ def _ledgers(snapshot, observations, report, request, sources, control_fields, g
             state = f"{gate_kind}_negative_control"
         elif not image["in_scope"]:
             state = "out_of_scope"
+        elif not image["experimental_unit"]:
+            state = "experiment_unknown"
         elif row["excluded"]:
             state = "excluded"
         elif control_fields is not None and row["gate_selected"] is not True:
@@ -105,8 +109,8 @@ def _ledgers(snapshot, observations, report, request, sources, control_fields, g
         own = by_image[fid]
         image.update(input_observations=sum(own.values()), selected_observations=own["selected"], excluded_observations=own["excluded"],
                      missing_observations=own["missing"], cut_observations=own["cut_by_image_edge"],
-                     status=("negative_control" if fid in controls else "out_of_scope" if not image["in_scope"] else "excluded"
-                             if image["explicitly_excluded"] else "no_regions" if not own else "selected" if own["selected"] else "no_selected_values"))
+                     status=("negative_control" if fid in controls else "out_of_scope" if not image["in_scope"] else "experiment_unknown"
+                             if not image["experimental_unit"] else "excluded" if image["explicitly_excluded"] else "no_regions" if not own else "selected" if own["selected"] else "no_selected_values"))
     for record in units.values():
         record["status"] = ("selected" if record["selected_observations"] else "excluded"
                             if set(record["field_ids"]) == set(record["excluded_fields"]) else "no_values")
@@ -232,10 +236,12 @@ def analyze_experiment_comparison(report, config, request, observed):
     p_value, lines = _p_value(found, request, counts, blocker)
     if any(row["reason"] == "calibration_unknown" for row in missing):
         notes.append({"code": "without_pixel_size", "fields": len({row["field_id"] for row in missing if row["reason"] == "calibration_unknown"})})
+    if unknown := sum(row["status"] == "experiment_unknown" for row in images):
+        notes.append({"code": "images_without_unit", "fields": unknown})
     metric, paired, words = request.selection.metric, found["kind"] == "paired", UNIT_WORDS[request.unit]
     amount = metric_scale(metric) == "ratio" or metric.endswith("_corrected")
-    comparisons = [{**row, "percent_change": 100 * row["mean_a"] / row["mean_b"] - 100 if amount and row["mean_a"] > 0 and row["mean_b"] > 0 else None}
-                   for row in found["comparisons"]]
+    comparisons = [{**row, "percent_change": _percent_change(row["mean_a"], row["mean_b"], amount)} for row in found["comparisons"]]
+    means = {group: unit_mean(units, group) for group in request.conditions if counts[group]}
     estimates = None
     if len(request.conditions) == 2 and all(counts.values()):
         control = request.control or request.conditions[0]
@@ -273,15 +279,16 @@ def analyze_experiment_comparison(report, config, request, observed):
         "counts": [{"condition": group, "observations": sum(row["condition"] == group for row in selected),
                     "input_fields": sum(row["condition"] == group for row in images),
                     "selected_fields": len({row["field_id"] for row in selected if row["condition"] == group}),
-                    "samples": len({row.get("sample") for row in selected if row["condition"] == group}),
+                    "samples": len({row["sample"] for row in selected if row["condition"] == group and row.get("sample")}) or None,
                     "input_units": sum(own == group for own, _ in states), "experimental_units": counts[group],
                     "explicitly_excluded_units": sum(own == group and state == "excluded" for (own, _), state in states.items()),
                     "cut_observations": sum(row["cut_observations"] for row in images if row["condition"] == group),
                     "complete_pairs": len(found["full_blocks"]) if paired else None} for group in request.conditions],
         "selection": selection, "missingness": missing, "excluded_failed_fields": failed, "acquisition": acquisition,
+        "changes": [{"group_a": a, "group_b": b, "mean_a": means[a], "mean_b": means[b], "percent_change": _percent_change(means[a], means[b], amount)}
+                    for a, b in _wanted(request) if a in means and b in means],
         "comparisons": comparisons, "omnibus": {**found["omnibus"], "conditions": found["groups"]} if found["omnibus"] else None,
-        "means": [{"condition": group, "mean": unit_mean(units, group), "ci_low": None, "ci_high": None, "interval": "not requested"}
-                  for group in request.conditions if counts[group]],
+        "means": [{"condition": group, "mean": mean, "ci_low": None, "ci_high": None, "interval": "not requested"} for group, mean in means.items()],
         "method_settings": {"test": found["test"], "omnibus": found["omnibus_test"], "correction": "Holm", "family_id": FAMILY,
                             "family_size": len(pairs), "aggregation": AGGREGATION, "method": request.method, "p_from": request.p_from,
                             "left_out": found["left_out"]},
@@ -289,6 +296,19 @@ def analyze_experiment_comparison(report, config, request, observed):
         "compartment_missing": None if unresolved is None else CompartmentMissingSummary.model_validate(unresolved).model_dump(mode="json"),
         "stratum": config.get("stratum"), "warnings": gate_warnings(gate) if gate is not None else [],
         "p_value": p_value, "notes": [*lines, *notes]}).model_dump(mode="json")
+
+
+def _wanted(request) -> list[tuple[str, str]]:
+    """The differences [a, b] that the figure is about, whether or not there are enough experiments to test them."""
+    if request.contrasts is not None:
+        return [(a, b) for a, b in request.contrasts]
+    if request.control is not None:
+        return [(group, request.control) for group in request.conditions if group != request.control]
+    return [(request.conditions[1], request.conditions[0])] if len(request.conditions) == 2 else []
+
+
+def _percent_change(a: float, b: float, amount: bool) -> float | None:
+    return 100 * a / b - 100 if amount and a > 0 and b > 0 else None
 
 
 def unit_mean(units: list[Unit], group: str) -> float:

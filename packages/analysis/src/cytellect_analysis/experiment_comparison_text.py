@@ -53,6 +53,14 @@ def _percent(value: float) -> str:
     return signed(value, 0 if abs(value) >= 10 else 1) + "%"
 
 
+def change(result: dict[str, Any], row: dict[str, Any]) -> str:
+    """What changes from the second group to the first, without any test (the units as in ``effect``)."""
+    if row["percent_change"] is not None:
+        return _percent(row["percent_change"])
+    points = result["metric"].endswith("_fraction")
+    return _amount((row["mean_a"] - row["mean_b"]) * (100 if points else 1)) + (" percentage points" if points else "")
+
+
 def effect(result: dict[str, Any], row: dict[str, Any]) -> tuple[str | None, str | None]:
     """The difference of a tested pair on the figure and in the legend: as a percentage of the second group's mean where
     the values are amounts, in percentage points for a proportion, else in the unit of the values."""
@@ -90,6 +98,8 @@ def test_annotations(result: dict[str, Any], order: list[str], mode: str):
         # The change within each experiment, where there are at least two to compare.
         if result.get("estimates") and result["p_value"]["reason"] != "one_unit":
             notes.brackets = comparison_annotations({**result, "region_comparison_version": "2.0.0"}, order, mode).brackets
+        # As many as the brackets of a tested figure; the others are in the tables.
+        notes.legend.extend(f"{row['group_a']} versus {row['group_b']}: difference of the means {change(result, row)}" for row in result["changes"][:3])
         notes.legend.append(f"No P value is given because {why_untested(result)}.")
         return notes
     adjusted = len(rows) > 1
@@ -121,7 +131,9 @@ def test_annotations(result: dict[str, Any], order: list[str], mode: str):
 def left_out(result: dict[str, Any], nouns: str) -> list[str]:
     """What the figure does not show, beside missing values and excluded experiments."""
     cut = result["selection"].get("cut_by_image_edge", 0)
-    return [f"{cut:,} {nouns} cut by the edge of an image"] if cut else []
+    unknown = sum(row["status"] == "experiment_unknown" for row in result["source_field_ledger"])
+    return ([f"{cut:,} {nouns} cut by the edge of an image"] if cut else []) + (
+        [f"{unknown} image{'' if unknown == 1 else 's'} whose {words(result)[0]} is not known"] if unknown else [])
 
 
 def acquisition_sentences(result: dict[str, Any]) -> list[str]:

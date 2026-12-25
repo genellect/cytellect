@@ -99,26 +99,29 @@ class LiveCount(RegionModel):
 
 
 class LiveMean(RegionModel):
-    """The mean over the units of a group, with its 95% confidence interval where there is one."""
+    """The mean over the units of a group."""
     condition: str
     mean: float
-    ci_low: float | None
-    ci_high: float | None
 
 
-class LiveDifference(RegionModel):
-    """The difference a − b with its test."""
+class LiveChange(RegionModel):
+    """What changes from b to a, whether or not it is tested."""
     group_a: str
     group_b: str
     mean_a: float
     mean_b: float
+    # Where the values are amounts; a proportion changes by points, a logarithm by a difference.
+    percent_change: float | None
+
+
+class LiveDifference(LiveChange):
+    """The difference a − b with its test."""
     n_a: int
     n_b: int
     # Tests of ranks have no interval.
     estimate: float | None
     ci_low: float | None
     ci_high: float | None
-    percent_change: float | None
     p_value: float
     p_holm: float
 
@@ -145,6 +148,7 @@ class LiveComparison(RegionModel):
     points: LivePoints
     means: list[LiveMean]
     counts: list[LiveCount]
+    changes: list[LiveChange]
     comparisons: list[LiveDifference]
     omnibus: LiveOmnibus | None
     left_out: list[LiveLeftOut]
@@ -179,6 +183,7 @@ def _answer(value: dict[str, Any]) -> LiveComparison:
         "points": {"unit": [unit[row["condition"], row["experimental_unit"]] for row in rows], "image": [place[row["field_id"]] for row in rows],
                    "region": [row["region_id"] for row in rows], "value": [row["value"] for row in rows]},
         "means": [_part(LiveMean, row) for row in value["means"]], "counts": [_part(LiveCount, row) for row in value["counts"]],
+        "changes": [_part(LiveChange, row) for row in value["changes"]],
         "comparisons": [_part(LiveDifference, row) for row in value["comparisons"]],
         "omnibus": _part(LiveOmnibus, value["omnibus"]) if value["omnibus"] else None,
         "left_out": [_part(LiveLeftOut, row) for row in value["method_settings"]["left_out"]],

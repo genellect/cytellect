@@ -217,12 +217,26 @@ def test_images_that_nothing_divides_are_one_experiment():
     assert [row["value"] for row in result["unit_summary"]] == [pytest.approx(6), pytest.approx(2)]
 
 
+def test_an_image_whose_experiment_is_not_known_never_becomes_a_further_experiment(tmp_path):
+    report, config, asked = measured({"DMSO": [1, 2, 3.5], "drug": [4, 5, 9, 90]}, shared=False, control="DMSO",
+                                     plot={"kind": "superplot", "presentation": {"version": "1.0.0"}})
+    config["field_snapshot"]["drug3"]["metadata"].update(experimental_unit=None)
+    result = analyze_region_comparison(report, config, asked)
+    assert [row["experimental_units"] for row in result["counts"]] == [3, 3] and result["means"][1]["mean"] == pytest.approx(6)
+    assert [(note["code"], note["fields"]) for note in result["notes"]] == [("images_without_unit", 1)]
+    assert {row["field_id"]: row["status"] for row in result["source_field_ledger"]}["drug3"] == "experiment_unknown"
+    render_common_statistics(result, tmp_path, formats=("svg",))
+    assert "1 image whose experiment is not known" in (tmp_path / "figure-legend.md").read_text(encoding="utf-8")
+
+
 def test_two_experiments_say_what_is_missing_and_answer_when_asked():
     report, config, asked = measured({"DMSO": [1, 2], "drug": [4, 6]}, control="DMSO")
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"] == {"shown": False, "reason": "units_needed", "from_two": True}
     assert result["notes"][0] == {"code": "units_needed", "conditions": ["DMSO", "drug"], "units": [], "needed": 1, "fields": None}
     assert len(result["unit_summary"]) == 4 and result["comparisons"] == []
+    # The change is told without a test as well.
+    assert result["changes"] == [{"group_a": "drug", "group_b": "DMSO", "mean_a": 5, "mean_b": 1.5, "percent_change": pytest.approx(700 / 3)}]
     now = analyze_region_comparison(report, config, {**asked, "p_from": 2})
     assert now["p_value"]["shown"] and now["comparisons"][0]["method"] == "paired t-test"
 
@@ -318,3 +332,4 @@ def test_a_figure_without_a_p_value_says_why(tmp_path, values, shown):
     render_common_statistics(result, tmp_path, formats=("svg",))
     legend, methods = ((tmp_path / name).read_text(encoding="utf-8") for name in ("figure-legend.md", "methods.md"))
     assert shown in legend and shown in methods and "increased" not in legend
+    assert ("drug versus DMSO: difference of the means +" in legend) == ("drug" in values)
