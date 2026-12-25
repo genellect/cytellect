@@ -28,6 +28,7 @@ from cytellect_analysis.experiment_comparison_images import SETTINGS, Taken
 from cytellect_analysis.figure_images import representative_fields
 from pydantic import ValidationError
 from scipy import stats
+from statsmodels.stats.multitest import multipletests
 from test_compartment_observations import compartment_fixture
 from test_region_comparison import comparison_fixture, comparison_request
 
@@ -1077,6 +1078,9 @@ def test_in_random_experiments_one_decision_is_behind_everything(monkeypatch):
             three, two = (compare_units(units, names, least=least, method=method, **asked) for least in (3, 2))
             rows = {(row["group_a"], row["group_b"]): row for row in two["comparisons"]}
             assert all(rows[row["group_a"], row["group_b"]]["p_value"] == row["p_value"] for row in three["comparisons"])
+            for found in (three, two):
+                raw = [row["p_value"] for row in found["comparisons"]]
+                assert not raw or [row["p_holm"] for row in found["comparisons"]] == pytest.approx(multipletests(raw, method="holm")[1])
             assert (three["shown"], three["changes"], three["taken"]) == (two["shown"], two["changes"], two["taken"])
             assert three["from_two"] == (len(rows) + bool(two["omnibus"]) > len(three["comparisons"]) + bool(three["omnibus"]))
             assert all(own.mean == pytest.approx(np.mean([unit.value for unit in own.units])) for own in two["shown"].values())
