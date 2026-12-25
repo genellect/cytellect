@@ -629,6 +629,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
 | [Background level](#background-level-200-2026-12-25-no-measurement-uses-it-yet) | `cytellect-background-level` 2.0.0 | Calculated by `background_level.py`; no measurement uses it yet | Measurement protocol 4.0.0 and its background 1.0.0 unchanged |
+| [How brightness is decided](#how-brightness-is-decided-100-2026-12-25-no-comparison-uses-it-yet) | `brightness/1.0.0` | Decided by `brightness.py`; no comparison uses it yet | Comparison 3.0.0 unchanged |
 | Region comparison 1.0.0, common statistics 2.0.0, statistics 1.2.3, figure policies | unchanged | Implemented | Replayed with their original definitions |
 
 ### Descriptive observation-source extension
@@ -1227,6 +1228,42 @@ Holm-adjusted P value is below 0.05):
 
 The common spread has a price: when one group is spread much wider than the others, a difference that is not there is found
 in 6 to 9 of 100 studies instead of 5. `separate-variance` avoids this.
+
+### How brightness is decided 1.0.0 (2026-12-25; no comparison uses it yet)
+
+`brightness/1.0.0` (`brightness.py`; [design](drafts/researcher-flow/plan.md) §4) decides for one colour, from the background
+found in every compared image and from the settings that the files record, how the measured values become comparable. It
+reads no pixel. The compared brightness of a region is `(measured − background) × factor`, for a sum over a region
+`(sum − pixels × background) × factor`.
+
+- **All images above their background, or none.** An image without a level of its own gets the middle one of the images of the
+  same experiment that were taken with the same settings. When one is still missing, all values stay as recorded
+  (`basis: "as_recorded"`), because a mixture would compare a corrected with an uncorrected image.
+- **Exposure.** When the exposures of a camera differ, what lies above the background is multiplied by the usual exposure
+  divided by that of the image. The usual one is that of most images. It is never done without a background, for exported
+  pictures, or when an exposure is not known; then the exposure is a setting that differs. A file that lacks its exposure
+  gets that of its experiment when all others there agree.
+- **A scanning microscope has no exposure** (`scanned`). It writes the time of the whole image, and the light of a pixel does
+  not grow with it. In Zenodo 7950222 (Nikon A1, ND2) the files of one experiment say 3 s for one group, whose colours were
+  scanned one after the other, and 1 s for the others; the nuclear stain is equally bright in both (median 0.8 to 1.1
+  thousand and 0.4 to 1.1 thousand above the background). Dividing would make a threefold difference that is not there.
+- **Stacks.** With a background the brightness is the sum of the planes times their distance, so it does not depend on how
+  finely the depth was cut; without one it is the mean of the planes. Stacks that show a depth differing by more than 25%, and
+  a stack beside a single plane, count as taken in another way.
+- **Settings that nothing makes up for** (gain, binning, detector, light power, pinhole, objective, scanned or not, number
+  format, exported or not) are listed (`settings_left`); `comparable` says that there are none. Numbers within 1% are the
+  same setting, and what a file does not record is not known to differ.
+- **Groups taken with other settings.** An experiment in which two compared groups were not taken wholly alike is named
+  (`units`: drawn hollow, offered to be left out, never left out by itself). When less than half of two groups was taken
+  alike in every experiment that holds both, or over all animals that hold one group each, their difference has no P value
+  (`withheld`), as in [group comparison 3.0.0](#group-comparison-300-2026-12-25).
+
+The answer holds codes with numbers and no sentences. `BESIDE` names those that stand beside the figure, in their order:
+`settings_differ`, `settings_differ_in_units`, `exported_pictures`, `exposure_differs`. The legend and the Methods say all.
+
+A background taken from the other images of the experiment was tried by leaving out each image in turn: nine of ten lie
+within about 4% of the brightest nuclei of their own level in S-BIAD1013 (three colours), S-BIAD1493 and Zenodo 14228726. In
+Zenodo 7950222, whose detector voltage and pinhole differ within the experiments, it is 19% for one colour.
 
 ### Unresolved-nucleoli policy 1.0.0 (2026-10-26)
 
