@@ -229,5 +229,8 @@ export function judged(experiment, record) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.stdout.write(JSON.stringify(JSON.parse(readFileSync(0, "utf8")).map(({experiment, record}) => judged(experiment, record))));
+  // A record that cannot be judged, as one of a file that is no longer in the list, does not take the others with it.
+  process.stdout.write(JSON.stringify(JSON.parse(readFileSync(0, "utf8")).map(({experiment, record}) => {
+    try {return judged(experiment, record);} catch (error) {return judged(experiment, {...record, events: record.events.filter(event => event.op), broken: String(error)});}
+  })));
 }

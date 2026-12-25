@@ -2,8 +2,10 @@
  * of the twenty experiments; then it makes one error at a time, those of the review of 2026-12-25 among them, and the judge has to name
  * exactly this one. The researcher works on a made-up screen. Neither a screen nor an image is needed. */
 import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
 import {readFileSync} from "node:fs";
 import test from "node:test";
+import {fileURLToPath} from "node:url";
 import {judged} from "./flow-judge.mjs";
 import {coloursIn, colourNames, groupNames, meant, unitNames, words} from "./flow-names.mjs";
 import {research} from "./flow-researcher.mjs";
@@ -318,6 +320,15 @@ test("what was not measured to the end is not a verdict", () => {
   const hangs = judged(experiment, {...record, events: record.events.slice(0, 2), stopped: "hangs", says: "いつまでも終わらない"});
   assert.deepEqual([hangs.figure, hangs.stopped, hangs.operations], [null, "hangs", 1]);
   assert.throws(() => judged(experiment, {...record, events: [{op: "look", what: "見る"}]}), /not an operation/);
+});
+
+test("the program that scripts/flow_yardsticks.py asks judges every record by itself", () => {
+  const record = shown => ({id: "F09", seconds: 1, events: [{op: "choose", what: "画像"}, shown]}), right = shownOf(BY.F09), elsewhere = structuredClone(right);
+  for (const image of elsewhere.fields) image.files = ["another list.tif"];
+  const input = JSON.stringify([right, elsewhere, right].map(shown => ({experiment: BY.F09, record: record(shown)})));
+  const said = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("flow-judge.mjs", import.meta.url))], {input}));
+  assert.deepEqual(said.map(({figure, operations}) => [figure, operations]), [["wanted", 1], ["unmeasured", 1], ["wanted", 1]]);
+  assert.match(said[1].says, /TypeError/);
 });
 
 // ---- names ----
