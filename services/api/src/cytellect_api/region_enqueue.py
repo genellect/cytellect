@@ -42,9 +42,8 @@ def enqueue_region_job(conn, settings, wid, rid, run_step=None):
     """Queue an analysis job. A direct request is refused while ten other direct jobs wait (`direct_jobs_waiting`); a
     step of a workspace run is not refused and does not count (#317 A1): the cap would otherwise order a run by stage
     instead of by field, and refuse the researcher's own requests while a run is under way. `advance_workspace_runs`
-    bounds queued run steps per workspace and in all (RUN_STEPS_PER_WORKSPACE, RUN_STEPS_IN_ALL). `run_step` records
-    the step's position for the claim order."""
-    if run_step is None and direct_jobs_waiting(conn) >= DIRECT_JOBS_WAITING:
+    bounds the queued run steps (`run_step_limits`). `run_step` records the step's position for the claim order."""
+    if run_step is None and direct_jobs_waiting(conn, wid) >= DIRECT_JOBS_WAITING:
         raise HTTPException(429, "queue_full")
     jid = uid()
     payload = {"run_step": run_step} if run_step is not None else {}

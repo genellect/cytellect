@@ -231,7 +231,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     def queue(conn, wid, rid, kind, payload):
         # The steps of a workspace run are bounded on their own and do not hold statistics or figures back (#317 A1).
-        if direct_jobs_waiting(conn) >= DIRECT_JOBS_WAITING:
+        if direct_jobs_waiting(conn, wid) >= DIRECT_JOBS_WAITING:
             raise HTTPException(429, "queue_full")
         jid = uid()
         conn.execute(
