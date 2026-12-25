@@ -558,7 +558,7 @@ reasons in this table stop it before it touches anything.
 | `file_too_large_<name>`, `too_many_files_<number>` | Over Cloudflare's limits for one version of a Worker: 25 MiB a file, 20,000 files |
 | `export_unfinished`, `part_name_unsupported_<name>` | `out/` is not the result of a finished build, or has a file name that the next release would refuse in the list |
 | `object_origin_invalid`, `live_address_invalid` | An address is not `https://` and a host |
-| `dist_is_another_folder` | `dist` holds something other than screens (no `index.html`), or is the export itself, a folder in it or one above it |
+| `dist_is_another_folder` | `dist` holds something other than screens (no `index.html`), or is the export itself, a folder in it or one above it. Or the export is in `dist.partial`, where the command works |
 | `arguments_invalid` | An option is missing, has no value or does not exist |
 
 Screens of the Web service link to each other with a plain `<a>`, not `next/link`. A page that stays open while a new

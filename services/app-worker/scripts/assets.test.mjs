@@ -245,6 +245,16 @@ describe("the folder", () => {
     expect(read(root)).toEqual(before);
   });
 
+  it.each(["dist.partial", "dist.partial/out"])("is not made from its own unfinished folder: %s", async (folder) => {
+    exported({ "a.js": "a" });
+    const given = join(root, folder);
+    mkdirSync(dirname(given), { recursive: true });
+    renameSync(out, given);
+    const before = read(root);
+    await expect(make({ out: given })).rejects.toThrow(new Error("dist_is_another_folder"));
+    expect(read(root)).toEqual(before);
+  });
+
   it("can stand beside an export whose name begins the same", async () => {
     exported({ "a.js": "a" });
     expect(await make({ dist: `${out}-dist` })).toMatchObject({ files: 6 });

@@ -86,7 +86,8 @@ export async function makeAssets({
   get = fetch, pause = (time) => new Promise((done) => { setTimeout(done, time); }),
 }) {
   const source = resolve(out), whole = resolve(dist), unfinished = `${whole}.partial`;
-  if ((source + sep).startsWith(whole + sep) || (whole + sep).startsWith(source + sep)
+  const within = (folder, other) => (folder + sep).startsWith(other + sep);
+  if (within(source, whole) || within(whole, source) || within(source, unfinished)
     || (existsSync(whole) && !existsSync(join(whole, "index.html")))) throw new Error("dist_is_another_folder");
   // What is in `dist` can be released, so at every moment it is whole or not there. That of an earlier run goes first.
   rmSync(unfinished, { recursive: true, force: true });
