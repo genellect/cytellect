@@ -1,0 +1,607 @@
+"""The window to saved files answers alike whether they lie in a folder of a PC or in object storage (cytellect_api/files.py and
+cloud/files.py), and what only the second does: it fetches a file once, keeps it for a while, and notices when it is another one.
+
+The images are registered public ones (BBBC013). The field of an import holds sums and largest values of their planes; the results
+hold synthetic (合成) bytes. The storage is one on this computer (fake_s3.py)."""
+
+import io
+import json
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import pytest
+import tifffile
+from cytellect_api.app import create_app
+from cytellect_api.cloud import files as window
+from cytellect_api.cloud.files import CloudFiles, connect_files
+from cytellect_api.cloud.objects import AnswerBroken, StorageError, field_key, run_key
+from cytellect_api.config import Settings
+from cytellect_api.db import Store, attempts, fields, next_position, tables, uid, workspaces
+from cytellect_api.files import LocalFiles, StoredFileDamaged
+from fake_s3 import FakeS3
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
+from test_api_worker import HEADERS, authenticated
+from test_csv import content
+from test_intake_inspect import DAPI, GFP, ome_from_public
+from test_region_api import tiff_bytes
+from web_service import moved
+
+PLANES = [tifffile.imread(io.BytesIO(image)) for image in (DAPI, GFP)]
+# The ids of the colours of an import are made of what its file says.
+TUBULIN, DNA = "alexa488-tubulin", "dapi"
+
+
+class Workspace:
+    """One of a PC, with an image of two files, one with outlines, an OME-TIFF, the field of an import, a table and a result."""
+
+    def __init__(self, folder):
+        client, app, _ = authenticated(folder)
+        client.headers.update(HEADERS)
+        self.client, self.store = client, app.state.store
+        self.wid = self.send("/v1/workspaces", json={"title": "images"})["id"]
+        colours = [{"channel_id": name, "label": name, "identity_confirmed": True} for name in ("dna", "reporter")]
+        labels = np.zeros((640, 640), np.uint32)
+        labels[100:200, 100:220], labels[300:420, 350:500] = 1, 700
+        self.images = {
+            "two files": self.register(colours, ch0=DAPI, ch1=GFP), "with outlines": self.register(colours[:1], ch0=DAPI, labels=tiff_bytes(labels)),
+            "ome": self.send(f"/v1/workspaces/{self.wid}/region-fields/ome", files={"ome": ("image.ome.tif", ome_from_public(), "image/tiff")})["id"],
+            "import": self.imported()}
+        self.table = self.send(f"/v1/workspaces/{self.wid}/tables", files={"file": ("table.csv", content(), "text/csv")})["table_id"]
+        self.attempt = uid()
+        output = self.store.root / "runs" / self.attempt / "output"
+        self.results = {"result.json": b'{"kept": 1.5}', "f/labels.npy": bytes(range(200)) * 40, "analysis.zip": b"PK" + bytes(3000)}
+        for name, data in self.results.items():
+            (output / name).parent.mkdir(parents=True, exist_ok=True)
+            (output / name).write_bytes(data)
+        with self.store.transaction() as conn:
+            conn.execute(attempts.insert().values(id=self.attempt, workspace_id=self.wid, job_id="j", created=1.0))
+
+    def send(self, route, **request):
+        answer = self.client.post(route, **request)
+        assert answer.is_success, answer.text
+        return answer.json()
+
+    def register(self, colours, **files):
+        return self.send(f"/v1/workspaces/{self.wid}/region-fields", data={"specification": json.dumps({"channels": colours, "metadata": {}})},
+                         files={slot: (f"{slot}.tif", image, "image/tiff") for slot, image in files.items()})["id"]
+
+    def imported(self):
+        """As pull request 418 leaves a stack: the sums of its planes, the largest values where outlines are detected, and an OME-TIFF."""
+        fid = uid()
+        folder = self.store.root / "workspaces" / self.wid / "fields" / fid
+        folder.mkdir(parents=True)
+        sums = {TUBULIN: PLANES[0].astype(np.uint32) * 700 + PLANES[1], DNA: PLANES[1].astype(np.uint32) * 1000}
+        for name, plane in sums.items():
+            np.save(folder / f"channel-{name}.npy", plane, allow_pickle=False)
+        np.save(folder / f"outline-{DNA}.npy", np.maximum(*PLANES), allow_pickle=False)
+        tifffile.imwrite(folder / "ome.tif", np.stack(list(sums.values())), photometric="minisblack")
+
+        def record(name):
+            return self.store.files.record("workspaces", self.wid, "fields", fid, name)
+
+        info = {"kind": "region-2d", "shape": [640, 640], "channels": [{"channel_id": TUBULIN}, {"channel_id": DNA}], "reading": {"form": "CZI C2 Z"},
+                "inputs": {"ome": record("ome.tif")}, "channel_arrays": {name: record(f"channel-{name}.npy") for name in (DNA, TUBULIN)},
+                "outline_arrays": {DNA: record(f"outline-{DNA}.npy")}}
+        with self.store.transaction() as conn:
+            conn.execute(fields.insert().values(id=fid, workspace_id=self.wid, metadata={}, image_info=info, position=next_position(conn, self.wid)))
+        return fid
+
+
+@pytest.fixture(scope="module")
+def pc(tmp_path_factory):
+    return Workspace(tmp_path_factory.mktemp("pc"))
+
+
+@pytest.fixture
+def storage():
+    pytest.importorskip("boto3")
+    with FakeS3() as fake:
+        yield fake
+
+
+@pytest.fixture
+def web(pc, storage, tmp_path):
+    """The workspace of the PC as the Web service has it. Nothing of it lies in its folder."""
+    store = moved(pc.store, tmp_path / "service", storage)
+    storage.asked.clear()
+    return store
+
+
+@pytest.fixture(params=["a PC", "the Web service"])
+def place(request, pc):
+    """The window, and what is recorded of the place of the result."""
+    if request.param == "a PC":
+        return pc.store.files, f"runs/{pc.attempt}/output"
+    store = request.getfixturevalue("web")
+    lab = store.one(workspaces, id=pc.wid)["lab_id"]
+    return store.files, f"labs/{lab}/{pc.wid}/runs/{pc.attempt}"
+
+
+def on_the_pc(pc, *names):
+    return (pc.store.root.joinpath("workspaces", pc.wid, *names)).read_bytes()
+
+
+# Alike on a PC and in the Web service
+
+@pytest.mark.parametrize("image", ["two files", "with outlines", "ome", "import"])
+def test_every_file_of_an_image_is_there_to_the_byte(pc, place, image):
+    files, fid = place[0], pc.images[image]
+    names = sorted(path.name for path in (pc.store.root / "workspaces" / pc.wid / "fields" / fid).iterdir())
+    assert len(names) == {"two files": 4, "with outlines": 4, "ome": 3, "import": 4}[image]
+    for name in names:
+        assert files.field_has(pc.wid, fid, name), name
+        assert files.field(pc.wid, fid, name).read_bytes() == on_the_pc(pc, "fields", fid, name), name
+
+
+def test_the_files_of_a_table_and_of_a_result_are_there_to_the_byte(pc, place):
+    files, result_dir = place
+    for name in ("input.csv", "table.json"):
+        assert files.table(pc.wid, pc.table, name).read_bytes() == on_the_pc(pc, "tables", pc.table, name)
+    for name, data in pc.results.items():
+        for parts in ((name,), tuple(name.split("/"))):
+            assert files.has(result_dir, *parts) and files.get(result_dir, *parts).read_bytes() == data
+            assert files.record(result_dir, *parts) == pc.store.files.record(f"runs/{pc.attempt}/output", name)
+
+
+def test_what_is_not_there_is_not_found(pc, place):
+    files, result_dir = place
+    first, stranger = pc.images["two files"], uid()
+    for name in ("channel-other.npy", "labels.npy", "ch2.tif", "ome.tif", "previews", "outline-dna.npy"):
+        assert not files.field_has(pc.wid, first, name)
+        with pytest.raises(FileNotFoundError):
+            files.field(pc.wid, first, name)
+    for wid, item in ((stranger, first), (pc.wid, stranger)):
+        assert not files.field_has(wid, item, "ch0.tif")
+        with pytest.raises(FileNotFoundError):
+            files.field(wid, item, "ch0.tif")
+        with pytest.raises(FileNotFoundError):
+            files.table(wid, item, "table.json")
+    for parts in ((result_dir, "absent.json"), (result_dir, "f"), (result_dir.replace(pc.attempt, stranger), "result.json"),
+                  (result_dir.replace(pc.wid, stranger).replace("/output", "/other"), "result.json")):
+        assert not files.has(*parts)
+        for ask in (files.get, files.record):
+            with pytest.raises(FileNotFoundError):
+                ask(*parts)
+
+
+def test_a_name_that_leads_elsewhere_is_refused(pc, place):
+    files, result_dir = place
+    first = pc.images["two files"]
+    for name in ("..", "../ch0.tif", "../../../../outside.json", "", str(pc.store.root / "cytellect.sqlite"), "f/../result.json"):
+        for ask in (lambda: files.get(result_dir, name), lambda: files.has(result_dir, name), lambda: files.record(result_dir, name),
+                    lambda: files.field(pc.wid, first, name), lambda: files.field_has(pc.wid, first, name), lambda: files.table(pc.wid, pc.table, name),
+                    lambda: files.field(name, first, "ch0.tif"), lambda: files.field(pc.wid, name, "ch0.tif")):
+            with pytest.raises(ValueError, match="^invalid_storage_path$"):
+                ask()
+    for wrong in ("", "..", "../outside"):
+        for ask in (lambda: files.get(wrong, "result.json"), lambda: files.has(wrong, "result.json"), files.get, files.has):
+            with pytest.raises(ValueError, match="^invalid_storage_path$"):
+                ask()
+        with pytest.raises(ValueError, match="^invalid_storage_path$"):
+            files.work(*wrong.split("/"), "outside") if wrong else files.folder("../outside", ())
+
+
+def test_a_folder_has_the_files_that_were_named_and_are_there(pc, place):
+    files, result_dir = place
+    folder = files.folder(result_dir, ("result.json", "f/labels.npy", "absent.json"))
+    assert (folder / "result.json").read_bytes() == pc.results["result.json"]
+    assert (folder / "f/labels.npy").read_bytes() == pc.results["f/labels.npy"]
+    assert not (folder / "absent.json").exists() and folder == files.folder(result_dir, ())
+
+
+def test_a_work_place_need_not_exist(place):
+    files, _ = place
+    for parts in (("tmp", "x"), ("workspaces", "w", "fields", "f", "previews")):
+        assert not files.work(*parts).exists() and files.work(*parts).parts[-len(parts):] == parts
+
+
+# In the Web service alone
+
+def got(storage):
+    """The names of the files that the storage was asked for, without their numbers."""
+    return [key.rpartition("/")[2] for method, key in storage.asked if method == "GET"]
+
+
+def test_a_file_is_fetched_once_and_no_question_asks_the_storage(pc, web, storage):
+    files, fid = web.files, pc.images["two files"]
+    assert files.field_has(pc.wid, fid, "ch0.tif") and files.field_has(pc.wid, fid, "channel-dna.npy") and not storage.asked
+    first = files.field(pc.wid, fid, "ch0.tif")
+    assert files.field(pc.wid, fid, "ch0.tif") == first and got(storage) == ["ch0.tif.cyz"]
+    assert first == web.root / "cache/workspaces" / pc.wid / "fields" / fid / "ch0.tif"
+    # The one file of several colours is fetched for the first of them alone, and not for an array that is there without it.
+    for name in ("channel-c1.npy", "channel-c2.npy"):
+        files.field(pc.wid, pc.images["ome"], name)
+    (web.root / "cache/workspaces" / pc.wid / "fields" / pc.images["ome"] / "ome.tif").unlink()
+    files.field(pc.wid, pc.images["ome"], "channel-c1.npy")
+    assert got(storage) == ["ch0.tif.cyz", "ome.tif.cyz"]
+
+
+def test_of_an_import_only_the_plane_is_fetched_that_is_asked_for(pc, web, storage):
+    """Its OME-TIFF holds all colours, however many and however large they are."""
+    files, fid = web.files, pc.images["import"]
+    files.field(pc.wid, fid, f"channel-{DNA}.npy")
+    files.field(pc.wid, fid, f"outline-{DNA}.npy")
+    assert got(storage) == ["array1.npy.cyz", "outline1.npy.cyz"]
+    # It is never made again from the OME-TIFF: where it is not recorded, it is missing.
+    with web.transaction() as conn:
+        [kept] = conn.execute(select(fields.c.storage).where(fields.c.id == fid)).scalars()
+        conn.execute(update(fields).where(fields.c.id == fid).values(storage={"ome.tif": kept["ome.tif"]}))
+    assert not files.field_has(pc.wid, fid, f"channel-{TUBULIN}.npy")
+    with pytest.raises(FileNotFoundError):
+        files.field(pc.wid, fid, f"channel-{TUBULIN}.npy")
+    assert not [key for key in storage.objects if TUBULIN in key or DNA in key]
+
+
+def test_an_image_without_its_original_has_no_arrays(pc, web, storage):
+    """No question is answered with yes that ends with a missing file."""
+    files, fid = web.files, pc.images["two files"]
+    second = web.one(fields, id=fid)["storage"]["ch1.tif"]
+    for kept in (None, {}, {"ch1.tif": second}):
+        with web.transaction() as conn:
+            conn.execute(update(fields).where(fields.c.id == fid).values(storage=kept))
+        for name in ("ch0.tif", "channel-dna.npy"):
+            assert not files.field_has(pc.wid, fid, name)
+            with pytest.raises(FileNotFoundError, match="^stored_file_missing$"):
+                files.field(pc.wid, fid, name)
+    assert files.field_has(pc.wid, fid, "channel-reporter.npy") and not storage.asked
+
+
+def test_an_array_that_is_kept_as_well_is_not_made_again(pc, web, storage, monkeypatch):
+    """Of an original that was packed as a JPEG, another version of the reader may make other pixels (K5-3)."""
+    fid, lab = pc.images["two files"], web.one(workspaces, id=pc.wid)["lab_id"]
+    monkeypatch.setattr(window, "rebuild_array", None)
+    array = on_the_pc(pc, "fields", fid, "channel-dna.npy")
+    key, record = field_key(lab, pc.wid, fid, uid(), "array0.npy"), web.one(fields, id=fid)["image_info"]["channel_arrays"]["dna"]
+    web.files._objects.put(key, array)
+    with web.transaction() as conn:
+        kept = conn.execute(select(fields.c.storage).where(fields.c.id == fid)).scalar_one()
+        conn.execute(update(fields).where(fields.c.id == fid).values(
+            storage={**kept, "channel-dna.npy": {"key": key, "codec": "none", **record, "stored_bytes": len(array)}}))
+    assert web.files.field(pc.wid, fid, "channel-dna.npy").read_bytes() == array and got(storage) == ["array0.npy.cyz"]
+
+
+def test_what_came_damaged_is_fetched_once_more_and_then_refused(pc, web, storage):
+    files, fid = web.files, pc.images["two files"]
+    [key] = [key for key in storage.objects if fid in key and key.endswith("ch0.tif.cyz")]
+    whole, asked = storage.objects[key].data, []
+
+    def damaged(times):
+        def change(method, name):
+            if method == "GET" and name == key:
+                asked.append(name)
+                storage.objects[key].data = whole[:5000] + b"\0" + whole[5001:] if len(asked) <= times else whole
+        asked.clear()
+        storage.hold = change
+
+    damaged(2)
+    for name in ("ch0.tif", "channel-dna.npy"):
+        with pytest.raises(StoredFileDamaged, match="^stored_file_damaged$"):
+            files.field(pc.wid, fid, name)
+        assert len(asked) == 2 and not [path for path in (web.root / "cache").rglob("*") if path.is_file()]
+        asked.clear()
+    damaged(1)
+    assert files.field(pc.wid, fid, "ch0.tif").read_bytes() == DAPI and len(asked) == 2
+
+
+def test_an_answer_that_breaks_off_is_asked_for_once_more(pc, web, storage):
+    files, fid = web.files, pc.images["two files"]
+    storage.cut = 1
+    assert files.field(pc.wid, fid, "ch0.tif").read_bytes() == DAPI
+    storage.cut = 2
+    with pytest.raises(AnswerBroken):
+        files.field(pc.wid, fid, "ch1.tif")
+    assert not (web.root / "cache/workspaces" / pc.wid / "fields" / fid / "ch1.tif.partial").exists()
+    assert files.field(pc.wid, fid, "ch1.tif").read_bytes() == GFP
+
+
+def test_a_storage_that_does_not_answer_is_not_called_empty(pc, web, storage, monkeypatch):
+    """The reader of a report waits and asks again, but not for one that is missing (outcomes.py)."""
+    monkeypatch.setattr("botocore.endpoint.time", type("Time", (), {"sleep": staticmethod(lambda seconds: None)}))
+    files, fid = web.files, pc.images["two files"]
+    storage.failing = 1000
+    with pytest.raises(OSError, match="^SlowDown$") as failed:
+        files.field(pc.wid, fid, "channel-dna.npy")
+    assert isinstance(failed.value, StorageError) and storage.failing == 997  # Three tries, and no second round.
+    assert files.field_has(pc.wid, fid, "channel-dna.npy")
+    storage.failing = 0
+    assert files.field(pc.wid, fid, "channel-dna.npy").read_bytes() == on_the_pc(pc, "fields", fid, "channel-dna.npy")
+
+
+def test_an_original_that_was_packed_meanwhile_is_found_at_its_new_place(pc, web, storage):
+    """The job that packs it changes the row, and then deletes the first object (K5-3)."""
+    files, fid = web.files, pc.images["two files"]
+    kept = web.one(fields, id=fid)["storage"]
+    first, second = kept["ch0.tif"]["key"], kept["ch0.tif"]["key"].replace("ch0.tif", "ch5.tif")
+
+    def packed(method, name):
+        if name == first and first in storage.objects:
+            storage.objects[second] = storage.objects.pop(first)
+            with web.transaction() as conn:
+                conn.execute(update(fields).where(fields.c.id == fid).values(storage={**kept, "ch0.tif": {**kept["ch0.tif"], "key": second}}))
+
+    storage.hold = packed
+    assert files.field(pc.wid, fid, "channel-dna.npy").read_bytes() == on_the_pc(pc, "fields", fid, "channel-dna.npy")
+    assert files.field(pc.wid, fid, "ch0.tif").read_bytes() == DAPI
+    # One that is gone, with a row that says nothing else, is missing. It is not asked for again and again.
+    storage.hold = lambda method, name: None
+    storage.objects.pop(kept["ch1.tif"]["key"])
+    storage.asked.clear()
+    with pytest.raises(FileNotFoundError, match="^stored_file_missing$"):
+        files.field(pc.wid, fid, "ch1.tif")
+    assert len(storage.asked) == 1
+
+
+def test_an_object_of_another_laboratory_is_not_opened(pc, web, storage):
+    files, fid, lab, told = web.files, pc.images["two files"], web.one(workspaces, id=pc.wid)["lab_id"], []
+    files.on_lab_mismatch = lambda workspace, laboratory: told.append((workspace, laboratory))
+    kept, stranger = web.one(fields, id=fid)["storage"], uid()
+    others = [field_key(stranger, pc.wid, fid, uid(), "ch0.tif"), field_key(lab, stranger, fid, uid(), "ch0.tif"), "ledger/deletions/x", ""]
+    for key in others:
+        with web.transaction() as conn:
+            conn.execute(update(fields).where(fields.c.id == fid).values(storage={**kept, "ch0.tif": {**kept["ch0.tif"], "key": key}}))
+        for ask in (lambda: files.field(pc.wid, fid, "ch0.tif"), lambda: files.field_has(pc.wid, fid, "ch0.tif"), lambda: files.field(pc.wid, fid, "channel-dna.npy")):
+            with pytest.raises(StoredFileDamaged, match="^lab_mismatch$"):
+                ask()
+    # The place of a result names its laboratory as well.
+    result = f"labs/{stranger}/{pc.wid}/runs/{pc.attempt}"
+    for ask in (lambda: files.get(result, "result.json"), lambda: files.has(result, "result.json"), lambda: files.folder(result, ("result.json",))):
+        with pytest.raises(StoredFileDamaged, match="^lab_mismatch$"):
+            ask()
+    with web.transaction() as conn:
+        conn.execute(update(workspaces).values(lab_id=None))
+    with pytest.raises(StoredFileDamaged, match="^lab_mismatch$"):
+        files.table(pc.wid, pc.table, "table.json")
+    assert told == [(pc.wid, lab)] * (3 * len(others) + 3) + [(pc.wid, None)] and not storage.asked
+
+
+def test_no_file_is_asked_for_inside_a_write_transaction(pc, web, storage):
+    files, result_dir = web.files, f"labs/{web.one(workspaces, id=pc.wid)['lab_id']}/{pc.wid}/runs/{pc.attempt}"
+    fid = pc.images["two files"]
+    with web.transaction():
+        for ask in (lambda: files.get(result_dir, "result.json"), lambda: files.has(result_dir, "result.json"), lambda: files.record(result_dir, "result.json"),
+                    lambda: files.folder(result_dir, ()), lambda: files.field(pc.wid, fid, "ch0.tif"), lambda: files.field_has(pc.wid, fid, "ch0.tif"),
+                    lambda: files.table(pc.wid, pc.table, "table.json"), lambda: files.work("tmp"), lambda: files.work("workspaces", pc.wid)):
+            with pytest.raises(RuntimeError, match="^stored_file_inside_transaction$"):
+                ask()
+    with web.read():  # Several reads of one state may ask for a file between them.
+        assert files.field(pc.wid, fid, "ch0.tif").read_bytes() == DAPI
+    assert len(storage.asked) == 1
+
+
+# The cache
+
+def used(path, seconds_ago):
+    os.utime(path, (time.time() - seconds_ago, path.stat().st_mtime))
+
+
+def there(store):
+    return sorted(path.name for path in (store.root / "cache").rglob("*") if path.is_file())
+
+
+def test_the_files_that_were_not_used_for_the_longest_time_make_room(pc, web):
+    files, size = web.files, len(DAPI)
+    files._cache_bytes = 3 * size + 1000
+    first, second, third, last = [(pc.images["two files"], "ch0.tif"), (pc.images["two files"], "ch1.tif"), (pc.images["with outlines"], "ch0.tif"),
+                                  (pc.images["import"], f"outline-{DNA}.npy")]
+    paths = {one: files.field(pc.wid, *one) for one in (first, second, third)}
+    for one, seconds in ((first, 3000), (second, 2000), (third, 1000)):
+        used(paths[one], seconds)
+    files.field(pc.wid, *first)  # In use again.
+    files.field(pc.wid, *last)
+    assert [paths[one].exists() for one in (first, second, third)] == [True, False, True]
+    assert files.field(pc.wid, *second).read_bytes() == GFP and not paths[third].exists()
+
+
+def test_a_file_that_is_in_use_stays_even_when_there_is_no_room(pc, web):
+    files, fid = web.files, pc.images["two files"]
+    files._cache_bytes = 1
+    paths = [files.field(pc.wid, fid, name) for name in ("ch0.tif", "ch1.tif")]
+    assert there(web) == ["ch0.tif", "ch1.tif"]
+    used(paths[0], 59)
+    used(paths[1], 61)
+    files.table(pc.wid, pc.table, "table.json")
+    assert there(web) == ["ch0.tif", "table.json"]
+    # A program that has a file open can go on reading it.
+    with paths[0].open("rb") as file:
+        used(paths[0], 100)
+        files.table(pc.wid, pc.table, "input.csv")
+        assert not paths[0].exists() and file.read() == DAPI
+
+
+def test_previews_make_room_as_the_other_files_and_are_found_again(pc, web):
+    files, fid = web.files, pc.images["two files"]
+    folder = files.work("workspaces", pc.wid, "fields", fid, "previews")
+    folder.mkdir(parents=True)
+    for name, seconds in (("old.png", 5000), ("new.png", 0)):
+        (folder / name).write_bytes(bytes(1000))
+        os.utime(folder / name, (time.time() - seconds, time.time() - seconds))
+    path = files.field(pc.wid, fid, "ch0.tif")
+    first = path.stat()
+    files._cache_bytes = len(DAPI) + len(GFP) + 1500
+    files.field(pc.wid, fid, "ch1.tif")
+    assert there(web) == ["ch0.tif", "ch1.tif", "new.png"]
+    # The API finds a preview by the size and the time of its image: they stay when the image is fetched again (regions.py).
+    path.unlink()
+    again = files.field(pc.wid, fid, "ch0.tif").stat()
+    assert (again.st_size, again.st_mtime_ns) == (first.st_size, first.st_mtime_ns)
+
+
+def test_what_a_stopped_process_left_is_deleted(pc, web):
+    files, fid = web.files, pc.images["two files"]
+    path = files.field(pc.wid, fid, "ch0.tif")
+    left = path.with_name("ch1.tif.partial")
+    left.write_bytes(bytes(1000))
+    used(path, 100)
+    os.utime(left, (0, 0))
+    files._cache_bytes = 1
+    files.field(pc.wid, fid, "ch1.tif")
+    assert there(web) == ["ch1.tif"]
+
+
+def test_a_file_that_comes_slowly_is_not_taken_for_an_old_one(pc, web, monkeypatch):
+    """A container may stand still for minutes between two requests."""
+    files, restore = web.files, window.restore
+    files._cache_bytes = 1
+
+    def slow(pieces, record, target):
+        restore(pieces, record, target)
+        if target.name == "ch0.tif.partial":
+            os.utime(target, (time.time() - 100, time.time() - 100))
+            files.table(pc.wid, pc.table, "table.json")  # Another file needs room meanwhile.
+
+    monkeypatch.setattr(window, "restore", slow)
+    assert files.field(pc.wid, pc.images["two files"], "ch0.tif").read_bytes() == DAPI
+
+
+def test_eight_who_ask_at_once_get_one_answer(pc, web, storage):
+    files, fid = web.files, pc.images["two files"]
+    begin = threading.Barrier(8)
+
+    def ask(_number):
+        begin.wait(30)
+        return files.field(pc.wid, fid, "channel-dna.npy").read_bytes()
+
+    with ThreadPoolExecutor(8) as threads:
+        assert set(threads.map(ask, range(8))) == {on_the_pc(pc, "fields", fid, "channel-dna.npy")}
+    assert got(storage) == ["ch0.tif.cyz"]
+
+
+def test_eight_files_come_at_the_same_time(pc, web, storage):
+    """And a fault of one of them is told to all who asked for that one, and to nobody else."""
+    files, names = web.files, [(pc.images["two files"], "ch0.tif"), (pc.images["two files"], "ch1.tif"), (pc.images["with outlines"], "ch0.tif"),
+                               (pc.images["with outlines"], "labels.tif"), (pc.images["ome"], "ome.tif"), (pc.images["import"], "ome.tif"),
+                               (pc.images["import"], f"channel-{DNA}.npy"), (pc.images["import"], f"outline-{DNA}.npy")]
+    together = threading.Barrier(8)
+    storage.hold = lambda method, key: together.wait(30)  # None is answered before all have been asked for.
+    with ThreadPoolExecutor(8) as threads:
+        found = list(threads.map(lambda one: files.field(pc.wid, *one).read_bytes(), names))
+    assert found == [on_the_pc(pc, "fields", fid, name) for fid, name in names]
+
+    storage.hold = lambda method, key: time.sleep(0.3)
+    for path in (web.root / "cache").rglob("ch0.tif"):
+        path.unlink()
+    storage.objects.pop(web.one(fields, id=names[0][0])["storage"]["ch0.tif"]["key"])
+
+    def ask(one):
+        try:
+            return files.field(pc.wid, *one).read_bytes()
+        except FileNotFoundError:
+            return None
+
+    with ThreadPoolExecutor(8) as threads:
+        assert list(threads.map(ask, [names[0]] * 4 + [names[2]] * 4)) == [None] * 4 + [DAPI] * 4
+
+
+def test_only_so_much_comes_at_the_same_time_and_a_large_file_has_its_turn(pc, web, storage, monkeypatch):
+    """What comes takes memory. A file that is larger than all that may come at once comes alone."""
+    files, two, size = web.files, pc.images["two files"], len(DAPI)
+    monkeypatch.setattr(window, "AT_ONCE", 2 * size + 1000)
+    small = [(two, "ch0.tif"), (two, "ch1.tif"), (pc.images["with outlines"], "ch0.tif")]
+    large = [(pc.images["import"], "ome.tif"), (pc.images["import"], f"channel-{DNA}.npy")]
+    coming, most, order, gate = [], [], [], threading.Lock()
+
+    def begun(method, key):
+        with gate:
+            coming.append(key)
+            order.append(key.rpartition("/")[2])
+            most.append(sorted(name.rpartition("/")[2] for name in coming))
+        time.sleep(0.2)
+        with gate:
+            coming.remove(key)
+
+    storage.hold = begun
+    with ThreadPoolExecutor(5) as threads:
+        waiting = []
+        for one in (small[0], small[1], large[0], small[2], large[1]):
+            waiting.append(threads.submit(files.field, pc.wid, *one))
+            time.sleep(0.03)
+        assert all(done.result(30).is_file() for done in waiting)
+    assert order[2:] == ["ome.tif.cyz", "ch0.tif.cyz", "array1.npy.cyz"]  # In the order in which they were asked for.
+    assert max(most, key=len) == ["ch0.tif.cyz", "ch1.tif.cyz"] and ["ome.tif.cyz"] in most and ["array1.npy.cyz"] in most
+
+
+def test_an_array_that_waits_long_for_its_turn_still_finds_its_original(pc, web, storage, monkeypatch):
+    files, fid, held = web.files, pc.images["two files"], threading.Event()
+    files._cache_bytes = 1
+    room = files._room
+
+    def slow(size):
+        if size > len(DAPI) + 100 and not held.is_set():  # The first file that comes now is the array: it waits behind others.
+            held.set()
+            for path in (web.root / "cache").rglob("ch0.tif"):
+                used(path, 1000)
+            files.table(pc.wid, pc.table, "table.json")
+        return room(size)
+
+    array = pc.store.one(fields, id=fid)["image_info"]["channel_arrays"]["dna"]["bytes"]
+    assert array != len(DAPI)
+    monkeypatch.setattr(files, "_room", lambda size: slow(size + 200 if size == array else size))
+    assert files.field(pc.wid, fid, "channel-dna.npy").read_bytes() == on_the_pc(pc, "fields", fid, "channel-dna.npy")
+    assert held.is_set() and not files._stay
+
+
+# How the service gets there
+
+def test_the_settings_say_where_the_files_are(tmp_path, storage):
+    store = Store(tmp_path)
+    for settings, kind in ((Settings(tmp_path), LocalFiles), (Settings(tmp_path, file_cache_bytes=5, **storage.settings), CloudFiles)):
+        connect_files(store, settings)
+        assert type(store.files) is kind
+    assert store.files._cache_bytes == 5
+
+
+def test_nothing_is_written_where_it_would_be_lost(web, tmp_path):
+    """The rest of the window follows with K5-2: a folder of the container ends with it."""
+    before = sorted(tmp_path.rglob("*"))
+    for ask in (lambda: web.files.draft("w", "fields", "f"), lambda: web.files.publish_run({}, tmp_path), lambda: web.files.delete_workspace("w", ()),
+                lambda: web.files.send("x", media_type="text/csv", filename="x")):
+        with pytest.raises(NotImplementedError):
+            ask()
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_the_api_shows_the_images_that_are_in_the_storage(pc, storage, tmp_path):
+    """The same pictures as on a PC. What is wrong with the storage is not said to be wrong with the request."""
+    moved(pc.store, tmp_path / "service", storage).engine.dispose()
+    app = create_app(Settings(tmp_path / "service", app_origin="https://app.example", runtime="cloud", environment="staging", code_revision="0" * 40, **storage.settings))
+    assert isinstance(app.state.store.files, CloudFiles)
+    client = TestClient(app, base_url="https://app.example", cookies={app.state.settings.cookie_name: pc.client.cookies["cytellect_dev"]})
+
+    def picture(who, image, colour):
+        return who.get(f"/v1/region-fields/{pc.images[image]}/preview", params={"channel_id": colour})
+
+    for image, colour in (("two files", "reporter"), ("ome", "c2")):
+        assert picture(client, image, colour).status_code == 200
+        assert picture(client, image, colour).content == picture(pc.client, image, colour).content
+    asked = len(storage.asked)
+    [key] = [key for key in storage.objects if pc.images["with outlines"] in key and "ch0.tif" in key]
+    storage.failing = 3
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("botocore.endpoint.time", type("Time", (), {"sleep": staticmethod(lambda seconds: None)}))
+        busy = picture(client, "with outlines", "dna")
+    assert (busy.status_code, busy.json()) == (503, {"detail": "busy_try_again"}) and len(storage.asked) == asked
+    storage.objects[key].data = storage.objects[key].data[:-1]
+    damaged = picture(client, "with outlines", "dna")
+    assert (damaged.status_code, damaged.json()) == (500, {"detail": "stored_file_damaged"})
+
+
+def test_the_helper_has_moved_every_table(pc, web):
+    """As a check of the tests above: the rows are those of the PC, but for the places of the files."""
+    for table in (workspaces, fields, tables, attempts):
+        ours, theirs = web.rows(table), pc.store.rows(table)
+        assert len(ours) == len(theirs) > 0
+        for mine, other in zip(ours, theirs, strict=True):
+            assert {name for name in mine if mine[name] != other[name]} <= {"storage", "outputs", "lab_id"}
+    kept = [entry for row in web.rows(fields) for entry in row["storage"].values()]
+    assert len(kept) == 2 + 2 + 1 + 4 and all(entry["codec"] == "cyz" and entry["stored_bytes"] < entry["bytes"] for entry in kept)
+    assert run_key(web.one(workspaces, id=pc.wid)["lab_id"], pc.wid, pc.attempt, 0) in storage_names(web)
+    assert not [path for path in Path(web.root).rglob("*") if path.is_file() and not path.name.startswith("cytellect.sqlite")]
+
+
+def storage_names(store):
+    return [entry["key"] for row in store.rows(attempts) for entry in row["outputs"].values()]

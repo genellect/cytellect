@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import pytest
 from cytellect_api.cloud import objects as window
 from cytellect_api.cloud.objects import (
+    AnswerBroken,
     ObjectExists,
     StorageError,
     belongs,
@@ -251,7 +252,7 @@ def test_a_fault_that_stays_ends_after_three_tries_and_is_not_called_missing(sto
 def test_an_answer_that_breaks_off_is_no_object(storage, objects):
     objects.put(incoming_key(LAB, ITEM, 0), bytes(3_000_000))
     storage.cut = 1
-    with pytest.raises(StorageError, match="^[A-Za-z]+$"):
+    with pytest.raises(AnswerBroken, match="^[A-Za-z]+$"):
         objects.get(incoming_key(LAB, ITEM, 0))
     assert objects.get(incoming_key(LAB, ITEM, 0)) == bytes(3_000_000)
 

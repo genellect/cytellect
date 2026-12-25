@@ -6,6 +6,7 @@ import re
 from contextvars import ContextVar
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy import inspect, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -14,7 +15,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..config import Settings
 from ..db import Store, retention_policy, schema_head, uid
+from ..files import StoredFileDamaged
 from . import postgres
+from .files import connect_files
+from .objects import StorageError
 
 # The number of the request that this code runs for, as the X-Request-Id of its answer names it. A line of the log takes it here.
 REQUEST_ID: ContextVar[str | None] = ContextVar("cytellect_request_id", default=None)
@@ -75,7 +79,18 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
     """Makes the API of create_app that of the Web service."""
     for method, path in REMOVED_ROUTES:
         _remove(api, method, path)
+    connect_files(store, settings)
     newest = functools.cache(schema_head)
+
+    @api.exception_handler(StorageError)
+    async def storage_unavailable(_request, _error):
+        """The storage of the files does not answer now: as when the database is busy."""
+        return JSONResponse({"detail": "busy_try_again"}, status_code=503)
+
+    @api.exception_handler(StoredFileDamaged)
+    async def damaged(_request, _error):
+        """Nothing that was sent is wrong, as the answer to other values that do not fit would say."""
+        return JSONResponse({"detail": "stored_file_damaged"}, status_code=500)
 
     def look() -> tuple[str | None, str | None]:
         """Why this version cannot work with its database, or None, and the version of the schema."""

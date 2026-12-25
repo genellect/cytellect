@@ -46,7 +46,7 @@ A saved file is only read; a change is a new result elsewhere. A link or a Windo
 
 ## SQLite and PostgreSQL
 
-The tables, the migrations and the code above are the same for both. The PC and Docker versions and the public demo use SQLite. The Web service sets `CYTELLECT_DATABASE_URL`; only then is [`cloud/postgres.py`](../services/api/src/cytellect_api/cloud/postgres.py) imported, and only the extra `cloud` (`uv sync --extra cloud`) installs the driver, psycopg.
+The tables, the migrations and the code above are the same for both. The PC and Docker versions and the public demo use SQLite. The Web service sets `CYTELLECT_DATABASE_URL`; only then is [`cloud/postgres.py`](../services/api/src/cytellect_api/cloud/postgres.py) imported, and only the extra `cloud` (`uv sync --extra cloud`) installs the driver, psycopg, and boto3 for the [object storage](#the-api-of-the-web-service).
 
 | | SQLite | PostgreSQL |
 |---|---|---|
@@ -68,6 +68,11 @@ The Web service, which is in preparation, runs the same `create_app` with `CYTEL
 - **Environment.** `CYTELLECT_ENVIRONMENT` is `staging` or `production`. The two may differ only in what the [contract](drafts/cloud-migration/contracts.md#11-検証環境と本番の違い) (Japanese) lists, so `tests/test_cloud_app.py` lists the places that read it.
 - **Routes.** `REMOVED_ROUTES` are those that the Web service does without: the redemption of an invitation, the end of a session, and the two that add images to the earlier workflow. The API does not start when one of them is not found, since it would stay under another name.
 - **`GET /v1/ready`** says, without a sign-in, whether this version can work with its database now: 200 with the versions of the code and of the schema, or 503 with `database_unreachable`, `schema_outdated`, `retention_policy_missing` or `database_read_only`. It writes nothing to find that out, and answers within 5 seconds when the database does not. A newer schema is ready, so that an earlier version can be put back. `/v1/health` does not ask the database: containers outlive one that stops for a moment.
+- **Files.** With `CYTELLECT_OBJECT_ENDPOINT`, `connect_files()` puts `CloudFiles` ([`cloud/files.py`](../services/api/src/cytellect_api/cloud/files.py)) in the place of the [window to stored files](#stored-files). It has the same calls; those that write follow with K5-2.
+  - The files lie in an S3-compatible storage ([`cloud/objects.py`](../services/api/src/cytellect_api/cloud/objects.py)), packed without loss ([`cloud/compression.py`](../services/api/src/cytellect_api/cloud/compression.py)). The row says which object is which file (`storage`, `outputs`). The name of an object has only fixed words and numbers, never the name of a file, a stain or a condition.
+  - A file is fetched when it is asked for, compared with the SHA-256 in its row, and kept below `cache/` in the data folder. When these files take more than `CYTELLECT_FILE_CACHE_BYTES`, those that were not used for the longest time are deleted.
+  - The arrays of an image that was registered from TIFF files are not kept. They are made again from the TIFF, and refused when they are not the same to the byte. The planes of an import are kept ([`stored_arrays.py`](../services/api/src/cytellect_api/stored_arrays.py)).
+  - A storage that does not answer is 503 `busy_try_again`, a file that is not the recorded one 500 `stored_file_damaged`.
 - **Every answer** names the request (`X-Request-Id`, as the entry sent it or a new number) and the Git commit of the code (`X-Cytellect-Version`). `REQUEST_ID` holds the number for the log.
 - **Below `/v1/internal/`** the origin is not checked. A ticket or an ID token says who asks there, and no route reads a cookie.
 

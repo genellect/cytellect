@@ -792,7 +792,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 **注意**
 - Cloud Run の一時的な場所はメモリーの上にあり、1 GiB に含まれる。K5-2 の後に、手元の控え（256 MiB）を満たした状態で、もう一度測る。最大が 900 MiB を超えたら、`CYTELLECT_FILE_CACHE_BYTES` を半分にする。それでも超えたら、枠の 256 MiB を 128 MiB にする。
 - 古い 3 つの窓口を外すと、W14-2 が入るまで、Web サービスの画面から画像を足せない。W13-3 と W14-2 は続けてマージする。
-- K16-2 の `incoming/` の掃除（48 時間）は、`fields.storage` が指す名前を除く。圧縮（K5-3）が遅れた時に、登録した画像を消さないため。
+- K16-2 の `incoming/` の掃除（48 時間）は、`fields.storage`（取り込みでは `replaced_fields.storage` と `imports.storage` も）が指す名前を除く。圧縮（K5-3）が遅れた時に、登録した画像を消さないため。
 
 ### W14-1 画像の確認をブラウザーで行う
 

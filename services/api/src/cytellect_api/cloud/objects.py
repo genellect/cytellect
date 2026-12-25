@@ -9,7 +9,7 @@ written over.
 import contextlib
 import re
 import secrets
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -91,8 +91,12 @@ class StorageError(OSError):
     and nothing of its address."""
 
 
+class AnswerBroken(StorageError):
+    """The answer ended, or stopped to come, in the middle of an object. Asked for once more it may come whole."""
+
+
 @contextlib.contextmanager
-def _asked() -> Iterator[None]:
+def _asked(broken: type[StorageError] = StorageError) -> Iterator[None]:
     """Around a request: what this module's callers know instead of the errors of the library, whose text holds the address."""
     from botocore.exceptions import BotoCoreError, ClientError
 
@@ -106,7 +110,7 @@ def _asked() -> Iterator[None]:
             raise FileNotFoundError("stored_file_missing") from None
         raise StorageError(code if re.fullmatch(r"[A-Za-z0-9]{1,64}", code) else "unknown") from None
     except BotoCoreError as error:
-        raise StorageError(type(error).__name__) from None
+        raise broken(type(error).__name__) from None
 
 
 class Objects:
@@ -136,11 +140,12 @@ class Objects:
         with (data.open("rb") if isinstance(data, Path) else contextlib.nullcontext(data)) as body, _asked():
             self._client.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=content_type, IfNoneMatch="*", **more)
 
-    def stream(self, key: str) -> Iterator[bytes]:
+    def stream(self, key: str) -> Generator[bytes, None, None]:
         """An object in pieces of 1 MiB, asked for when the first is taken. FileNotFoundError where there is none."""
         with _asked():
-            with contextlib.closing(self._client.get_object(Bucket=self._bucket, Key=key)["Body"]) as body:
-                yield from body.iter_chunks(PIECE)
+            body = self._client.get_object(Bucket=self._bucket, Key=key)["Body"]
+        with contextlib.closing(body), _asked(broken=AnswerBroken):
+            yield from body.iter_chunks(PIECE)
 
     def get(self, key: str) -> bytes:
         return b"".join(self.stream(key))
