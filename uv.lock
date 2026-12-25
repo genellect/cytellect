@@ -421,11 +421,15 @@ source = { editable = "." }
 dependencies = [
     { name = "alembic" },
     { name = "cryptography" },
+    { name = "czifile" },
     { name = "defusedxml" },
     { name = "fastapi" },
     { name = "imagecodecs" },
+    { name = "liffile" },
     { name = "matplotlib" },
     { name = "numpy" },
+    { name = "oiffile" },
+    { name = "oirfile" },
     { name = "pandas" },
     { name = "pillow" },
     { name = "psutil" },
@@ -461,11 +465,15 @@ dev = [
 requires-dist = [
     { name = "alembic", specifier = ">=1.15,<2" },
     { name = "cryptography", specifier = ">=50,<51" },
+    { name = "czifile", specifier = ">=2026.6,<2026.11.12" },
     { name = "defusedxml", specifier = ">=0.7,<1" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "imagecodecs", specifier = ">=2026.1" },
+    { name = "liffile", specifier = ">=2026.7" },
     { name = "matplotlib", specifier = ">=3.10,<4" },
     { name = "numpy", specifier = ">=2.2,<3" },
+    { name = "oiffile", specifier = ">=2026.2,<2026.10" },
+    { name = "oirfile", specifier = ">=2026.9" },
     { name = "pandas", specifier = ">=2.2,<3" },
     { name = "pillow", specifier = ">=11,<14" },
     { name = "psutil", specifier = ">=7,<8" },
@@ -495,6 +503,19 @@ dev = [
     { name = "pip-audit", specifier = ">=2.9,<3" },
     { name = "pytest", specifier = ">=8,<10" },
     { name = "ruff", specifier = ">=0.12,<1" },
+]
+
+[[package]]
+name = "czifile"
+version = "2026.11.8"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "imagecodecs" },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b5/84/14704f0e6496282a08b87d37ba473b005bdddd756bbfd3f7a7f35e93b9f0/czifile-2026.11.8.tar.gz", hash = "sha256:d9bbdf4726488f7e8f702df7456f7ad80dcdbee3067ed766be62fdca5bcb10e4", size = 114192, upload-time = "2026-11-08T18:25:15.369Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b7/ca/a3082c4ef67905f9a8968003f610ac6575bf5a11ce0a9d41817e250b2537/czifile-2026.11.8-py3-none-any.whl", hash = "sha256:d58cb1e83174061e1c5841db4f0c76e27a01e8fdebbdc7c74853f8758e006aab", size = 70791, upload-time = "2026-11-08T18:25:14.121Z" },
 ]
 
 [[package]]
@@ -874,6 +895,18 @@ wheels = [
 ]
 
 [[package]]
+name = "liffile"
+version = "2026.12.12"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d2/d7/d37e02303cc84f7f25096101695ded2cea973d36cdb5fcb129ea746866f1/liffile-2026.12.12.tar.gz", hash = "sha256:1100808b03071da994a1bba4eaa527ffcefb50ad64c26b80e7fd6152750e8b19", size = 65076, upload-time = "2026-12-13T04:50:10.804Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/56/ef/edb3b2d58dd0ac86de08d7e5539f69c07ca31c76521e5ca00888d9f20d71/liffile-2026.12.12-py3-none-any.whl", hash = "sha256:5fc02fdfb8b6a9aed732fc79d1e53298d13382b8decb0e8c2b7176671c3044ef", size = 42559, upload-time = "2026-12-13T04:50:09.631Z" },
+]
+
+[[package]]
 name = "mako"
 version = "1.4.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1189,6 +1222,31 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/25/39/3453afb7119d0449ef11c886874120ff180e2c337760e0e2d88f70f1a945/numpy-2.5.3-cp314-cp314t-win32.whl", hash = "sha256:4c8a6d2ebce6305fd82fbefca827775437147052a976ee7c94b36a0c1b52ac6c", size = 6335421, upload-time = "2026-09-06T16:26:28.175Z" },
     { url = "https://files.pythonhosted.org/packages/99/01/22815d2b19a1a746b1d45205cffebb3fe511a18acb75fba6c88491fc9894/numpy-2.5.3-cp314-cp314t-win_amd64.whl", hash = "sha256:9a37475425b431b4d060f23b4f52cd2f3aef6bc7c654bd760adf0040eec9d435", size = 12896420, upload-time = "2026-09-06T16:26:31.265Z" },
     { url = "https://files.pythonhosted.org/packages/fa/ee/a7cbba67eeaff038dc29ca8b98a88396c8b0cc9c89d4924f4a27a5c9150b/numpy-2.5.3-cp314-cp314t-win_arm64.whl", hash = "sha256:2d8240cb4c16fd831074aa2b2cf9fc54664d826341d61c372245b96a74a49a9a", size = 10857177, upload-time = "2026-09-06T16:26:34.167Z" },
+]
+
+[[package]]
+name = "oiffile"
+version = "2026.2.8"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "tifffile" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/53/d5/b5690dc1900410774870749622eeddbd5c1db1a6f8e33cb16348c9bc8c3a/oiffile-2026.2.8.tar.gz", hash = "sha256:89c008104fd41a83513e3f8971783b04cc1d6b22290740650b6e1eef51b1c8e2", size = 168566, upload-time = "2026-02-09T04:42:29.033Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bb/db/a62b6f6ef79fdde21059737546ed8f801aef70a009bd90e85115abc80b7a/oiffile-2026.2.8-py3-none-any.whl", hash = "sha256:39cda0c7e15a75fbc847b1e0315f7cda9137cfa3e2f1a036bca17f59a3e3a1bf", size = 15006, upload-time = "2026-02-09T04:42:27.383Z" },
+]
+
+[[package]]
+name = "oirfile"
+version = "2026.12.16"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/fa/5c/9ee9b7153b30634014d99b824844f116e4fa1b94aedfca24d15f840716bf/oirfile-2026.12.16.tar.gz", hash = "sha256:e796312feb136f64f74487c971ee93e921526165de48ad8c58223e30aff0c6f1", size = 47572, upload-time = "2026-12-15T19:50:02.198Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ca/23/2ecfac837d30c657b815f8e34011e303de8d599bb2490e6ccf82aad07a81/oirfile-2026.12.16-py3-none-any.whl", hash = "sha256:85e6c64a470a87d988c84c0f6fdafdc9322102b56cfca8f9cac35a66038fa557", size = 37393, upload-time = "2026-12-15T19:50:01.089Z" },
 ]
 
 [[package]]
