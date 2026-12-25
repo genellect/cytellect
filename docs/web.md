@@ -217,7 +217,7 @@ Nothing about it shows, except that an image can appear a moment after its card.
 | The fields, their design and their stains | Whole, when the workspace opens and after a change |
 | Each field's adopted results | Their counts, stains and conditions (`GET /v1/workspaces/{id}/adopted-results`), without outlines or values |
 | The image, outlines and values of a field | When it is on the screen (one field, or the two side by side), and again when it comes back after 120 others |
-| The image and outlines of a card in the list | When the card scrolls into view, four at a time |
+| The image of a card in a list | A small one (`size=small`), when the card scrolls into view, four at a time |
 | A run | The steps that changed since the last read (`?since=`), a finished one with its counts (`&results=true`) |
 | A comparison | Its estimates, tests, counts and conditions (`GET /v1/jobs/{id}/result?observations=false`). The value of every nucleus is read when 図の元データ is opened, 1,000 rows at a time (`GET /v1/jobs/{id}/observations`) |
 | A figure of more than 10,000 marks | The saved SVG, whose small marks the screen shows as a picture (`figure-marks.ts`): as elements, the nuclei of a thousand fields are more than a browser holds. A click still opens the nucleus under it, and the files saved are the vector figures |

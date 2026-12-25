@@ -7,6 +7,7 @@ import {createApiAdapter, type SelectionEntry, type WorkspaceRun} from "./api-ad
 import {applySuggestions, suggestAssignments} from "./assignment-suggestions";
 import {emptyDesign} from "./experiment-design";
 import {shortFieldNames} from "./field-names";
+import {PREVIEW_FAILED, listImage} from "./review-preview";
 import {createWorkspaceRuntime, defaultRuntimeSettings, runtimeRecipe} from "./use-workspace-runtime";
 
 const FIELDS = 300, ids = Array.from({length: FIELDS}, (_, index) => `f${String(index).padStart(3, "0")}`);
@@ -92,6 +93,33 @@ describe("a workspace of 300 fields (I07)", () => {
     // The four that were being read when the list was scrolled, and those in view now.
     expect(images().sort()).toEqual([...ids.slice(10, 14), ...ids.slice(250, 256)]);
     expect(asked("/region-result")).toHaveLength(1);
+  });
+  it("shows a card's small image, and reads the whole one when its field is opened", async () => {
+    server({adopted: true});const runtime = await open();await settled();api.preview.mockClear();
+    const field = (id: string) => runtime.getSnapshot().data!.fields.find(value => value.id === id)!;
+    runtime.showCards(["f000", "f010"]);await settled();
+    // The field on screen is not read a second time.
+    expect(api.preview.mock.calls).toEqual([["/v1/region-fields/f010/preview?channel_id=c1&gain=1&size=small"]]);
+    const small = listImage(field("f010"), "c1")!;
+    expect(small).toMatch(/^blob:/);expect(field("f010").previews).toEqual({});expect(listImage(field("f000"), "c1")).toBe(field("f000").previews.c1);
+    runtime.showFields(["f010"]);await settled();
+    expect(api.preview.mock.calls.at(-1)).toEqual(["/v1/region-fields/f010/preview?channel_id=c1&gain=1"]);
+    // The list goes on with the image it has.
+    expect(field("f010").previews.c1).not.toBe(small);expect(listImage(field("f010"), "c1")).toBe(small);
+    // Read again after another change, the workspace keeps both.
+    await runtime.load("w");await settled();
+    expect(listImage(field("f010"), "c1")).toBe(small);expect(api.preview).toHaveBeenCalledTimes(2);expect(revoked).not.toHaveBeenCalled();
+    for (const id of ids.slice(100, 240)) runtime.showFields([id]);
+    runtime.showCards([]);await settled();
+    expect(revoked).toHaveBeenCalledWith(small);expect(field("f010").listImages).toBeUndefined();
+  });
+  it("says that a card's image could not be read, and reads it when the card comes back", async () => {
+    server({adopted: true});const runtime = await open();await settled();
+    api.preview.mockRejectedValueOnce(new Error("private details"));runtime.showCards(["f010"]);await settled();
+    const field = () => runtime.getSnapshot().data!.fields.find(value => value.id === "f010")!;
+    expect(field()).toMatchObject({error: PREVIEW_FAILED, previews: {}});
+    runtime.showCards([]);runtime.showCards(["f010"]);await settled();
+    expect(listImage(field(), "c1")).toMatch(/^blob:/);
   });
   it("gives back the images and regions of the fields seen longest ago", async () => {
     server({adopted: true});const runtime = await open();

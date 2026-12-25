@@ -4,7 +4,7 @@ import {effectiveChannelAssignments} from "./channel-assignments";
 import {ApiError, fetchPrivateResponse, post, request} from "../api";
 import {PREVIEW_DISPLAY_HEADER, readPreviewDisplay, type DisplayReceipt} from "../preview-display";
 import type {Workspace} from "../types";
-import {createApiAdapter, type ChannelAssignments, type FieldLinks, type ImportedField, type Recipe, type SavedResult, type SavedWorkspace, type StainSource} from "./api-adapter";
+import {createApiAdapter, recorded, type ChannelAssignments, type FieldLinks, type ImportedField, type Recipe, type SavedResult, type SavedWorkspace, type StainSource} from "./api-adapter";
 import {orderedFields, type ExperimentDesign} from "./experiment-design";
 import {summarised} from "./result-regions";
 
@@ -35,6 +35,8 @@ export interface ReviewField {
   channels: ReviewChannel[];
   previews: Record<string, string>;
   previewDisplay?: Record<string, DisplayReceipt>;
+  /** Small images of its channels, for the lists of fields (`listImage`). */
+  listImages?: Record<string, string>;
   results: Partial<Record<ReviewTarget, SavedResult>>;
   error?: string;
   exclusionReason?: string;
@@ -69,10 +71,12 @@ async function ensureSession() {
   }
 }
 
+/** The URLs of the images a field holds. */
+export const heldImages = (field: Pick<ReviewField, "previews" | "listImages">) => [...Object.values(field.previews), ...Object.values(field.listImages ?? {})];
 /** Revokes the preview URLs of `data`, except those `kept` still shows (previews reused by a reload). */
 export function releaseReviewPreview(data: ReviewData, kept?: ReviewData | null) {
-  const shown = new Set(kept?.fields.flatMap(field => Object.values(field.previews)) ?? []);
-  for (const url of new Set(data.fields.flatMap(field => Object.values(field.previews)))) if (!shown.has(url)) URL.revokeObjectURL(url);
+  const shown = new Set(kept?.fields.flatMap(heldImages) ?? []);
+  for (const url of new Set(data.fields.flatMap(heldImages))) if (!shown.has(url)) URL.revokeObjectURL(url);
 }
 
 /** The newest workspace that is neither deleted nor expired, or undefined when there is none. */
@@ -118,6 +122,14 @@ export async function readPreviews(field: Pick<ReviewField, "id" | "channels" | 
 }
 export const hasPreview = (field: Pick<ReviewField, "previews" | "previewDisplay">, channel: string) => !!field.previews[channel] && field.previewDisplay?.[channel] !== undefined;
 export const PREVIEW_FAILED = "画像プレビューを読み込めません。";
+/** A field's image in a list: its small one, else the one it is open with. */
+export const listImage = (field: Pick<ReviewField, "previews" | "listImages">, channel: string | undefined) =>
+  channel === undefined ? undefined : field.listImages?.[channel] ?? field.previews[channel];
+/** Reads the small image of a channel; the recorded demo has the whole one alone. */
+export async function readListImage(field: string, channel: string): Promise<string> {
+  const response = await fetchPrivateResponse(`/v1/region-fields/${encodeURIComponent(field)}/preview?channel_id=${encodeURIComponent(channel)}&gain=1${recorded() ? "" : "&size=small"}`);
+  return URL.createObjectURL(await response.blob());
+}
 
 /** Reads a saved workspace. Every field is listed at once with what is known of its results; the images and the regions
  * are read here only for the fields on screen (`shown`; else `fieldIds`, else the first field), and for the others when
@@ -176,6 +188,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
       });
       // The images already shown are kept, whichever field they are of.
       for (const {id} of previous ? field.channels : []) if (hasPreview(previous!, id)) {field.previews[id] = previous!.previews[id]; field.previewDisplay![id] = previous!.previewDisplay![id];}
+      if (previous?.listImages) field.listImages = previous.listImages;
       const previews = onScreen(field.id) ? readPreviews(field) : Promise.resolve(true);
       data.fields.push(field);
       await Promise.all(results);

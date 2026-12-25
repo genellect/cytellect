@@ -4,7 +4,7 @@ vi.mock("../showcase", () => ({showcaseActive: () => calls.demo}));
 vi.mock("../api", () => ({API: "http://localhost:8000", CLOUD_MODE: false, get API_CONFIGURED() {return !calls.demo;}, request: calls.request, post: calls.post,
   fetchBlob: vi.fn(), fetchPrivateResponse: calls.preview, errorCodeMessage: (value: string) => value,
   ApiError: class extends Error {constructor(public code: string, public status: number) {super(code);}}}));
-import {loadReviewPreview, releaseReviewPreview} from "./review-preview";
+import {loadReviewPreview, readListImage, releaseReviewPreview} from "./review-preview";
 
 const nuclear = {id: "region-2d", version: "1.7.0", source: "stardist_nuclear", defining_channel_id: "c4", region_set_id: "nuclei", label: "Nuclei"};
 const revisions = [
@@ -66,6 +66,10 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
     expect(calls.preview).toHaveBeenCalledTimes(1);
     expect(calls.preview.mock.calls[0][0]).toContain("/f2/preview");
     expect(calls.request.mock.calls.some(([path])=>String(path).includes("/n1/region-"))).toBe(false);
+  });
+  it("asks for the small image of a list, which the recording does not have", async () => {
+    expect(await readListImage("f 1", "c4")).toBe("blob:test-preview");
+    expect(calls.preview.mock.calls).toEqual([[`/v1/region-fields/f%201/preview?channel_id=c4&gain=1${demo ? "" : "&size=small"}`]]);
   });
   it("loads newest live workspace and only adopted biological masks without inferring a cell or c4 stain", async () => {
     const data = await loadReviewPreview();

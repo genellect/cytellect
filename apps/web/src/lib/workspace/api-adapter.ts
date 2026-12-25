@@ -172,7 +172,7 @@ function withChanges(run: WorkspaceRun | undefined, read: WorkspaceRun): Workspa
   return {...read, steps: run.steps.map(step => changed.get(key(step)) ?? step)};
 }
 /** The public demo answers a request by its path, as it was recorded: it keeps the reads of its recording. */
-const recorded = () => !API_CONFIGURED && showcaseActive();
+export const recorded = () => !API_CONFIGURED && showcaseActive();
 /** Where a statistics result is read. Its observations, one row for every nucleus, are read when they are opened. */
 export const resultPath = (job: string) => `/v1/jobs/${job}/result${recorded() ? "" : "?observations=false"}`;
 /** A job by its ID, undefined when there is none: the list of a workspace holds a job for every field. */

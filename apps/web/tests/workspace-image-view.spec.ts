@@ -314,6 +314,8 @@ test("a drop of image files adds them as the 画像 button does",async({page,con
   await page.goto("/workspace?id=w");
   const cards=page.locator("[class*=fieldCard]");
   await expect(cards).toHaveCount(2);
+  // A drop is refused until the workspace is read, as the button is until then.
+  await expect(page.getByRole("complementary",{name:"視野一覧"}).getByRole("button",{name:"画像",exact:true})).toBeEnabled();
   const transfer=await page.evaluateHandle(()=>{const value=new DataTransfer();// Two channels have different bytes: a file with the same bytes as another is a copy, not a field (#284 control A).
     ["A03_c1.tif","A03_c2.tif"].forEach((name,index)=>value.items.add(new File([new Uint8Array([1,2,3+index])],name,{type:"image/tiff"})));return value;});
   const main=page.locator("main");

@@ -13,7 +13,7 @@ import {groupFiles, isSupportedImage, type AddedFile, type ChannelDefinition, ty
 import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type NucleolarDefinition} from "./nucleolar-definition";
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
-import {PREVIEW_FAILED, hasPreview, loadReviewPreview, newestWorkspaceId, readPreviews, releaseReviewPreview, reviewField, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
+import {PREVIEW_FAILED, hasPreview, heldImages, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, reviewField, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
 import {isPartial, regionCount, summarised, withoutRegions} from "./result-regions";
 import {validTargetResults, type TargetResult} from "./target-results";
 import {tiffInputMode,tiffHasOmeMetadata} from "./tiff-intake";
@@ -604,17 +604,19 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const now=new Set(ids);seen=[...seen.filter(id=>!now.has(id)&&!!fieldOf(id)),...ids];
     const left=new Set(seen.slice(0,Math.max(0,seen.length-FIELDS_KEPT)).filter(id=>!displayed.has(id)&&!cards.has(id)));if(!left.size)return;
     seen=seen.filter(id=>!left.has(id));for(const id of left)changeResults(id,withoutRegions);
-    const urls=[...left].flatMap(id=>Object.values(fieldOf(id)?.previews??{}));
-    changeFields(left,field=>({...field,previews:{},previewDisplay:{},results:Object.fromEntries(Object.entries(field.results).map(([target,result])=>[target,result&&withoutRegions(result)]))}));
+    const urls=[...left].flatMap(id=>{const field=fieldOf(id);return field?heldImages(field):[];});
+    changeFields(left,field=>({...field,previews:{},previewDisplay:{},listImages:undefined,results:Object.fromEntries(Object.entries(field.results).map(([target,result])=>[target,result&&withoutRegions(result)]))}));
     for(const url of urls)URL.revokeObjectURL(url);
   }
-  /** Reads a field's images (all, or the card's own) and, for the screen, the regions of its results. */
-  async function readField(id:string,whole:boolean){
-    const field=fieldOf(id),key=`${id}\u0000${whole}`,revisions=whole?partialOf(id):[],wanted=field?whole?field.channels.map(channel=>channel.id):[cardChannel(field)??""]:[];
-    if(!field||reading.has(key)||unread.has(key)||!revisions.length&&wanted.every(channel=>!channel||hasPreview(field,channel)))return;
+  /** What could not be read of a field, added to what it says already. */
+  const withError=(field:ReviewField,error:string)=>error&&!field.error?.includes(error)?{error:[field.error,error].filter(Boolean).join(" ")}:{};
+  /** Reads the images of a field on screen and the regions of its results. */
+  async function readField(id:string){
+    const field=fieldOf(id),key=`${id}\u0000screen`,revisions=partialOf(id);
+    if(!field||reading.has(key)||unread.has(key)||!revisions.length&&field.channels.every(channel=>hasPreview(field,channel.id)))return;
     reading.add(key);const images={id,channels:field.channels,previews:{...field.previews},previewDisplay:{...field.previewDisplay}},kept=new Set(Object.values(field.previews));
     const results=new Map<string,SavedResult>();let error="";
-    const [complete]=await Promise.all([readPreviews(images,wanted),...revisions.map(async value=>{try{results.set(value.result.revision,await resultOf(value.result.revision,id,value.recipe));}catch{error="採用した領域または測定値を読み込めません。";}})]);
+    const [complete]=await Promise.all([readPreviews(images),...revisions.map(async value=>{try{results.set(value.result.revision,await resultOf(value.result.revision,id,value.recipe));}catch{error="採用した領域または測定値を読み込めません。";}})]);
     reading.delete(key);if(!complete)error=PREVIEW_FAILED;if(error)unread.add(key);
     const now=fieldOf(id);
     if(closed||!now){for(const url of Object.values(images.previews))if(!kept.has(url))URL.revokeObjectURL(url);return;}
@@ -623,17 +625,24 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const previews={...images.previews},previewDisplay={...images.previewDisplay};
     for(const channel of Object.keys(previews))if(hasPreview(now,channel)&&now.previews[channel]!==previews[channel]){if(!kept.has(previews[channel]))URL.revokeObjectURL(previews[channel]);previews[channel]=now.previews[channel];previewDisplay[channel]=now.previewDisplay![channel];}
       else if(!hasPreview(now,channel)&&kept.has(previews[channel])){delete previews[channel];delete previewDisplay[channel];}
-    changeFields(new Set([id]),value=>({...value,previews,previewDisplay,results:Object.fromEntries(Object.entries(value.results).map(([target,result])=>[target,result&&full(result)])),
-      ...(error&&!value.error?.includes(error)?{error:[value.error,error].filter(Boolean).join(" ")}:{})}));
+    changeFields(new Set([id]),value=>({...value,previews,previewDisplay,results:Object.fromEntries(Object.entries(value.results).map(([target,result])=>[target,result&&full(result)])),...withError(value,error)}));
   }
   /** Reads what the fields on screen lack. */
-  function readShown(){for(const id of displayed)void readField(id,true).then(()=>{if(displayed.has(id)&&partialOf(id).length)void readField(id,true);});}
+  function readShown(){for(const id of displayed)void readField(id).then(()=>{if(displayed.has(id)&&partialOf(id).length)void readField(id);});}
   let cardsRead=0;
+  /** Reads the small image of a card. */
+  async function readCard(id:string,channel:string){
+    const key=`${id}\u0000card`;reading.add(key);let url="";
+    try{url=await readListImage(id,channel);}catch{unread.add(key);}
+    reading.delete(key);const now=fieldOf(id);
+    if(url&&(closed||!now||now.listImages?.[channel])){URL.revokeObjectURL(url);return;}
+    if(!closed&&now)changeFields(new Set([id]),value=>url?{...value,listImages:{...value.listImages,[channel]:url}}:{...value,...withError(value,PREVIEW_FAILED)});
+  }
   /** Reads the images of the cards in view, a few at a time; a card that left the view before its turn is passed over. */
   function readCards(){
     for(const id of cards){if(cardsRead>=CARDS_AT_ONCE)return;
-      const field=fieldOf(id),channel=field&&cardChannel(field);if(!field||!channel||hasPreview(field,channel)||reading.has(`${id}\u0000false`)||unread.has(`${id}\u0000false`))continue;
-      cardsRead++;void readField(id,false).finally(()=>{cardsRead--;readCards();});}
+      const field=fieldOf(id),channel=field&&cardChannel(field);if(!field||!channel||listImage(field,channel)||reading.has(`${id}\u0000card`)||unread.has(`${id}\u0000card`))continue;
+      cardsRead++;void readCard(id,channel).finally(()=>{cardsRead--;readCards();});}
   }
   type RunStep=WorkspaceRun["steps"][number];
   const childTargets:Partial<Record<ReviewTarget,ReviewTarget[]>>={nuclei:["nucleoli","nucleoplasm"],nucleoli:["nucleoplasm"]};
@@ -893,7 +902,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     for(const value of arrived.splice(0)){
       const place=places.get(value.id)??fields.length,known=fields[place],field=reviewField(value,place,state.assignments);field.label=names.get(value.id)||field.label;
       for(const channel of field.channels)if(!channels.some(item=>item.id===channel.id))channels.push(channel);
-      fields[place]=known?{...field,previews:known.previews,previewDisplay:known.previewDisplay}:field;places.set(value.id,place);
+      fields[place]=known?{...field,previews:known.previews,previewDisplay:known.previewDisplay,listImages:known.listImages}:field;places.set(value.id,place);
     }
     publish({data:{...state.data,fields,channels},operation:`${uploaded.size} 視野を登録済み`});
   }
@@ -1302,9 +1311,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** What a field of the followed run is doing (「核小体を検出中」), in the words of the header (#317 A3). */
     stageOf(field:string):string|undefined{return state.stages[field];},
     /** The fields on screen: a run reads their results first (#317 A2), and their images and regions are read now. */
-    showFields(ids:readonly string[]){for(const id of ids)if(!displayed.has(id))unread.delete(`${id}\u0000true`);displayed=new Set(ids);keepSeen(ids);readShown();},
+    showFields(ids:readonly string[]){for(const id of ids)if(!displayed.has(id))unread.delete(`${id}\u0000screen`);displayed=new Set(ids);keepSeen(ids);readShown();},
     /** The cards in view in a list of fields: their images are read now. */
-    showCards(ids:readonly string[]){for(const id of ids)if(!cards.has(id))unread.delete(`${id}\u0000false`);cards=new Set(ids);keepSeen(ids.filter(id=>!displayed.has(id)));readCards();},
+    showCards(ids:readonly string[]){for(const id of ids)if(!cards.has(id))unread.delete(`${id}\u0000card`);cards=new Set(ids);keepSeen(ids.filter(id=>!displayed.has(id)));readCards();},
     /** Shows 準備中 on fields whose preview or measurement is about to be requested (#284 W8). */
     markPreparing(ids:string[]){if(!state.busy)publish({progress:progressOf(ids,"準備中")});},
     /** Removes 準備中 that no request followed (a preview that did not start, or one that ran without a server run). */
