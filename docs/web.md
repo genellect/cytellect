@@ -523,7 +523,43 @@ public site (`showcase`, `marketing`, `lp-metrics.*`) and stops at a name on nei
 `page.cloud.tsx` and put its folder in that list; for a new folder in `public/`, put it in one of the two lists.
 
 The entry Worker (`services/app-worker`, not deployed yet) puts these files and `/v1` on one address: it checks the
-sign-in at the relay and passes the requests on to the API.
+sign-in at the relay and passes the requests on to the API. A release places its folder `dist`, made of a finished `out/`
+by this command:
+
+```sh
+pnpm --filter @cytellect/app-worker assets --out "$PWD/apps/web/out" --dist dist \
+  --object-origin https://objects.example.com --live https://app.example.com
+```
+
+`--object-origin` is the address of the object store, `--live` that of the screens: `https://` and a host, nothing else.
+The command prints neither, but pnpm prints the command line. A release whose log is public therefore runs
+`node scripts/assets.mjs` in `services/app-worker` instead. The command adds two things to the export:
+
+- `_headers`, because a static export carries none: the security headers of `next.config.ts`, with the object store in
+  `connect-src`, where the browser sends images directly. No file is marked `immutable`. Cloudflare puts these headers on
+  a 404 too, and one from the seconds in which a release spreads would stay in a browser for a year.
+- The scripts and styles (`/_next/static/`) of earlier versions, for 14 days (UTC) after the release that no longer uses
+  them. A page opened before that release can still load what it has not needed yet, such as the reader of chosen images.
+  They are fetched from the live version, whose `/_next/static/kept.json` lists every file with its SHA-256 and, for those
+  of earlier versions, the last day. The command writes this list anew for the next release.
+
+It prints how many files the folder has. `"first":true` means that nothing of an earlier version is in it: the live address
+has no such list (a 404), so nothing has been released there yet. The command asks for each file up to three times. Any
+other failure stops it, so that a release never drops a file in use unnoticed. When the live version cannot be read, or is
+not to be trusted, `--live none` takes nothing over from it. A page that is open then has to be loaded again.
+
+`dist` exists only when it is complete. A run that stops leaves none, and removes that of an earlier run. Only the last two
+reasons in this table stop it before it touches anything.
+
+| Message | Reason |
+|---|---|
+| `previous_list_unavailable_<status or cause>`, `previous_list_invalid` | The list of the live version does not come, or is none |
+| `previous_file_unavailable_<status or cause>_<name>`, `previous_file_changed_<name>` | A file of an earlier version does not come, or is not the one in the list |
+| `file_too_large_<name>`, `too_many_files_<number>` | Over Cloudflare's limits for one version of a Worker: 25 MiB a file, 20,000 files |
+| `export_unfinished`, `part_name_unsupported_<name>` | `out/` is not the result of a finished build, or has a file name that the next release would refuse in the list |
+| `object_origin_invalid`, `live_address_invalid` | An address is not `https://` and a host |
+| `dist_is_another_folder` | `dist` holds something other than screens (no `index.html`), or is the export itself, a folder in it or one above it |
+| `arguments_invalid` | An option is missing, has no value or does not exist |
 
 Screens of the Web service link to each other with a plain `<a>`, not `next/link`. A page that stays open while a new
-version is placed then loads the next screen whole, and does not look for the parts of its own version.
+version is placed then loads the next screen whole, and needs files of its own version only for what it shows.

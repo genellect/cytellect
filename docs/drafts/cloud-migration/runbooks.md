@@ -451,8 +451,8 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 
 **手順**
 1. 戻す先を決める。前の版は、実行の Summary か、成果物の `before` にある。
-2. `gh workflow run cloud-return.yml -f environment=production -f commit=<前のコミット>`。画面と入口、解析の台、API の順に戻る。
-3. GitHub が使えない時は、手元で同じことをする。本番の鍵を持つ端末だけで行える。W20-2 の表の値を、環境変数に入れてから動かす。成果物は GitHub にあるので、本番に置くたびに、置いた版と 1 つ前の版を、手元の、checkout の外のフォルダーに `fetch` しておく。`containers` には、GitHub の名前と、パッケージを読むだけの短い期限のトークンを `REGISTRY_USERNAME` と `REGISTRY_PASSWORD` に入れる。
+2. `gh workflow run cloud-return.yml -f environment=production -f commit=<前のコミット>`。画面と入口、解析の台、API の順に戻る。いまの版の部品を読めずに止まったら（`previous_list_…`、`previous_file_…`）、`-f live=none` を足して、もう一度動かす。開いたままの画面は、読み直しが要る。
+3. GitHub が使えない時は、手元で同じことをする。本番の鍵を持つ端末だけで行える。W20-2 の表の値を、環境変数に入れてから動かす。成果物は GitHub にあるので、本番に置くたびに、置いた版と 1 つ前の版を、手元の、checkout の外のフォルダーに `fetch` しておく。`containers` には、GitHub の名前と、パッケージを読むだけの短い期限のトークンを `REGISTRY_USERNAME` と `REGISTRY_PASSWORD` に入れる。上の `live=none` は、`CLOUD_LIVE=none` で渡す。
 
    ```sh
    scripts/cloud_place.sh fetch "$COMMIT" && scripts/cloud_place.sh back "$COMMIT"
@@ -691,7 +691,7 @@ A. ほかの研究室のデータが見える（疑いも含む）
 2. 5〜15 分：残す。`gcloud logging read '(jsonPayload.event="cross_lab_refused" OR jsonPayload.event="lab_mismatch" OR jsonPayload.event="request")' --freshness=7d --format=json > "$W/records.json"`。Cloudflare の画面で、入口の版の一覧も残す。
 3. 15〜30 分：範囲を調べる。どの版から、どの窓口で、どの研究室の、どの解析が、誰に見えたか。番号だけで書く。1 つ前の版で起きなければ「切り戻す」。
 4. オーナーが、該当する研究室へ知らせる。分かっていること、分かっていないこと、次に知らせる時刻を書く。
-5. 直した版で TN-01、TN-03、TN-04 が通るまで、開けない。閉じている間は、変数 `CLOUD_PRODUCTION_RETURN` を `false` にし、`cloud_place.sh` の `fetch`、`database`、`api`、`containers` を手で動かす。入口も直す時は、`cloud_check.py page --closed` で確かめて `front` を置く。
+5. 直した版で TN-01、TN-03、TN-04 が通るまで、開けない。閉じている間は、変数 `CLOUD_PRODUCTION_RETURN` を `false` にし、`cloud_place.sh` の `fetch`、`database`、`api`、`containers` を手で動かす。入口も直す時は、`cloud_check.py page --closed` で確かめて `front` を置く。置いてある画面のファイルを信用できない時は、`CLOUD_LIVE=none` を付け、前の版の部品を引き継がない。
 
 B. データが失われた、壊れた
 1. 0〜5 分：夜間の処理を止め（`gcloud scheduler jobs pause cytellect-nightly --location="$REGION"`）、`cloud flag read_only true --reason=data-loss`。

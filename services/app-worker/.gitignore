@@ -1,4 +1,5 @@
 wrangler.toml
 dist/
+dist.partial/
 .wrangler/
 .dev.vars
