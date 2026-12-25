@@ -359,3 +359,30 @@ def test_worker_saved_summary_is_located_bound_and_described(tmp_path, monkeypat
         load_compartment_summaries(store, store.one(revisions, id="plasm-child"), report)
     with pytest.raises(ValueError, match="compartment_summary_source_required"):
         load_compartment_summaries(store, store.one(revisions, id="nucleoli"), report)
+
+
+@pytest.mark.parametrize("how", ["missing", "link"])
+@pytest.mark.parametrize("lost,background,found", [
+    ("child/f1/compartment-summary.json", "raw", True), ("child/f1/compartment-summary.json", "automatic", False),
+    ("child/f1/labels.npy", "raw", False), ("plasm/f1/labels.npy", "raw", False)])
+def test_a_lost_summary_is_taken_from_the_outline_it_was_made_with_only_for_raw_values(
+        tmp_path, monkeypatch, lost, background, found, how):
+    """A measurement with a background of its own has corrected values that no earlier summary holds."""
+    from cytellect_api.db import revisions
+    from cytellect_worker.compartment_sources import load_compartment_summaries
+    from test_region_compartment_worker import compartments
+    from test_region_worker import execute, lose
+
+    store, settings, plasm = compartments(tmp_path, monkeypatch)
+    execute(store, settings, plasm, "plasm")
+    report = execute(store, settings, {**plasm, "reuse_revision": "plasm"}, "child")
+    child = dict(store.one(revisions, id="child"))
+    if background == "automatic":
+        child["config"] = {**child["config"], "measurement": {"version": "1.2.0", "mode": "automatic_background"}}
+    saved = load_compartment_summaries(store, child, report)
+    lose(store.root / "results" / lost, how)
+    if found:
+        assert load_compartment_summaries(store, child, report) == saved
+    else:
+        with pytest.raises(ValueError, match="^compartment_summary_unavailable$"):
+            load_compartment_summaries(store, child, report)
