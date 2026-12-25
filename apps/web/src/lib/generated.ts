@@ -7669,7 +7669,8 @@ export interface components {
         };
         /**
          * SetAside
-         * @description A picture that was found and is not a field, because another one shows the same, or because it is none to measure.
+         * @description A picture that was found and is not a field, because another one shows the same, or because it is none to measure. `instead`: it
+         *     was added later and shows what others show that were there before; they leave when it is used.
          */
         SetAside: {
             /** Id */
@@ -7685,7 +7686,7 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "regions" | "overview" | "reduced" | "tiles" | "overlay" | "snapshot" | "projection" | "computed" | "repeats" | "reference" | "copy";
+            why: "regions" | "overview" | "reduced" | "tiles" | "overlay" | "snapshot" | "projection" | "computed" | "repeats" | "reference" | "copy" | "instead";
             /**
              * Reason
              * @description In words, for the screen
@@ -7693,6 +7694,7 @@ export interface components {
             reason: string;
             /**
              * Count
+             * @description Pictures of the file that are set aside for this reason; for `instead`, how many would leave
              * @default 1
              */
             count: number;
@@ -8152,6 +8154,12 @@ export interface components {
              * @description Names of the files or folders that belong to them and were not chosen
              */
             needs?: string[];
+            /**
+             * Kept
+             * @description An image of them is there all the same: from an earlier reading, or read in another way than the one that was chosen
+             * @default false
+             */
+            kept: boolean;
         };
         /** WorkspaceCalibration */
         WorkspaceCalibration: {

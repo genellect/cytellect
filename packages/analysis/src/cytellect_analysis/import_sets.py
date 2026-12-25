@@ -7,17 +7,20 @@ little. Whether a picture is in a file is said by the readers alone.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
+import json
 import re
 import zipfile
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path, PurePath, PurePosixPath
+from functools import cached_property
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .import_files import places
-from .reading_contracts import ImportPlan, PlannedField
+from .import_files import folder_of, places
+from .reading_contracts import ImportPlan, PlannedField, PlannedFile
 
 # What a system puts into every folder by itself.
 SYSTEM = re.compile(r"(?:^|/)(?:__MACOSX/.*|\.DS_Store|Thumbs\.db|desktop\.ini|\._[^/]*)$", re.I)
@@ -25,8 +28,6 @@ SYSTEM = re.compile(r"(?:^|/)(?:__MACOSX/.*|\.DS_Store|Thumbs\.db|desktop\.ini|\
 INDEX = re.compile(r"\.(?:oif|vsi|nd|htd|xdce|wpi|mlf|mea|lei|xlef|ics|mvd2|afi|ndpis|hed|nhdr|mrxs|companion\.ome|ome)$"
                    r"|(?:^|/)(?:index(?:\.idx|\.ref)?|measurementindex\.columbusidx|experiment_descriptor|measurementresult)\.xml$"
                    r"|(?:^|/)[^/]*metadata\.txt$", re.I)
-# What lies beside such a file belongs to it, whether it names it or not.
-FOLDERS = {".oif": "{name}.files", ".vsi": "_{stem}_", ".mrxs": "{stem}"}
 ZARR = re.compile(r"^(.*?\.zarr)/", re.I)
 DOCUMENTS = (b"%PDF", b"{\\rtf", b"MZ", b"SQLite format 3", b"\x7fELF")
 OLD_OFFICE = frozenset({".doc", ".xls", ".ppt", ".msi", ".db", ".msg", ".pzf", ".vsd", ".pub"})
@@ -46,6 +47,11 @@ class File:
     bytes: int
     mark: str = ""  # what tells it from all others of the import: two may have been chosen by the same path
     index: bool = False  # it names the others of its set
+    round: int = 0  # 1 and more for what was added after a reading: what was there before keeps its place
+
+    @property
+    def id(self) -> str:
+        return self.mark or self.path
 
     @property
     def name(self) -> str:
@@ -55,32 +61,51 @@ class File:
     def folder(self) -> str:
         return self.path.rpartition("/")[0]
 
+    @property
+    def home(self) -> str:
+        """The folder in which it lies. Two folders may have been chosen by one name."""
+        return self.id.rpartition("/")[0]
+
 
 @dataclass
 class Together:
     """Files that are read together. The first is the one that is opened; in a planned field each holds a part."""
     files: list[File]
-    plan: PlannedField | None = None
+    plan: PlannedField | None = None  # with one entry for each of the files
     index: bool = False
     # Read after the others, because it may only show what one of them holds.
     late: bool = False
+    lost: list[PlannedFile] = field(default_factory=list)  # files of the plan that hold nothing to read
+    said: PlannedFile | None = None  # what the plan says of one file that is read for itself
+    apart: list[str] = field(default_factory=list)  # the names of files that it was to be one field with, and does not fit
 
-    @property
+    @cached_property
     def key(self) -> str:
         """Names the set, however its files are read and whatever else is chosen."""
-        marks = [file.mark or file.path for file in self.files] if self.plan is not None else [self.files[0].mark or self.files[0].path]
-        return hashlib.sha256("\n".join(marks).encode("utf-8", "surrogatepass")).hexdigest()[:12]
+        marks = [file.id for file in self.files] if self.plan is not None else [self.files[0].id]
+        return digest_of("\n".join(marks))
+
+    @cached_property
+    def words(self) -> str:
+        """What the plan says of the files, in one word: read by other names, a picture is another one."""
+        said = [one.model_dump(mode="json", exclude_none=True) for one in (*(self.plan.files if self.plan else ()), *self.lost, *filter(None, [self.said]))]
+        return digest_of(json.dumps([self.plan and self.plan.name, said, self.apart], sort_keys=True)) if said else ""
+
+
+def digest_of(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 @dataclass
 class Looked:
     """What was chosen, looked at from the outside."""
-    files: list[File] = field(default_factory=list)
+    files: list[File] = field(default_factory=list)  # that may hold a picture
+    all: list[File] = field(default_factory=list)  # and every other one that lies there: a reader may ask for it
     without: list[dict[str, Any]] = field(default_factory=list)  # files that hold no picture, each with its reason
     overlooked: int = 0  # files of the system, of which nothing is said
 
-    def none(self, path: str, why: str, **more: Any) -> None:
-        self.without.append({"why": why, "path": path, **more})
+    def none(self, file: File, why: str, path: str | None = None, **more: Any) -> None:
+        self.without.append({"why": why, "path": path or file.path, "mark": file.id, **more})
 
 
 def _head(place: Path, length: int = 4096) -> bytes:
@@ -123,9 +148,11 @@ def nature(file: File) -> str:
     return "nothing" if _is_text(head) and not ENDING.search(file.name) else "picture"
 
 
-def look(chosen: Iterable[File], scratch: Path, room: Callable[[int], bool], alive: Callable[[], None] = lambda: None) -> Looked:
+def look(chosen: Iterable[File], scratch: Path, room: Callable[[int], bool], alive: Callable[[], None] = lambda: None,
+         skipped: Callable[[File], str | None] = lambda _file: None) -> Looked:
     """The files that may hold a picture, those in ZIPs among them, and those that hold none. ``scratch``: where a ZIP is
-    unpacked; ``room`` says whether so many bytes more may be written there; ``alive`` is called again and again meanwhile."""
+    unpacked; ``room`` says whether so many bytes more may be written there; ``alive`` is called again and again meanwhile.
+    ``skipped`` is told of each ZIP and each entry before it is unpacked, and says why it is not: "" when it waits."""
     looked = Looked()
     waiting = deque((file, 0) for file in chosen)
     folders = set[str]()
@@ -134,70 +161,101 @@ def look(chosen: Iterable[File], scratch: Path, room: Callable[[int], bool], ali
         alive()
         if SYSTEM.search(file.path):
             looked.overlooked += 1
-        elif found := ZARR.match(file.path):
+            continue
+        if found := ZARR.match(file.path):
             if found[1] not in folders:
                 folders.add(found[1])
-                looked.none(found[1], "format_not_read_yet", form=".zarr")
-        elif not file.bytes:
-            looked.none(file.path, "empty")
-        else:
+                looked.none(file, "format_not_read_yet", found[1], form=".zarr")
+            continue
+        if not file.bytes:
+            looked.none(file, "empty")
+            continue
+        if not file.place.exists() and skipped(file) == "":  # an entry of a ZIP that waits, as all that is read with it does
+            looked.all.append(file)
+            looked.files.append(file)
+            continue
+        try:
             kind = nature(file)
-            if kind == "zip" and depth < NESTED:
-                waiting.extendleft((one, depth + 1) for one in reversed(_unpacked(file, scratch, room, looked, alive)))
-            elif kind.startswith(".") or kind == "zip":
-                looked.none(file.path, "archive", form=kind if kind.startswith(".") else ".zip")
-            elif kind == "nothing":
-                looked.none(file.path, "not_an_image")
+        except OSError:  # taken away or held by a program that looks for viruses, or on a broken disk
+            looked.none(file, "damaged", bytes=file.bytes)
+            continue
+        looked.all.append(file)
+        if kind == "zip" and depth < NESTED:
+            if (why := skipped(file)) is None:
+                waiting.extendleft((one, depth + 1) for one in reversed(_unpacked(file, scratch, room, looked, alive, skipped)))
+            elif why:
+                looked.none(file, why)
             else:
-                looked.files.append(replace(file, index=kind == "index"))
+                looked.files.append(file)
+        elif kind.startswith(".") or kind == "zip":
+            looked.none(file, "archive", form=kind if kind.startswith(".") else ".zip")
+        elif kind == "nothing":
+            looked.none(file, "not_an_image")
+        else:
+            looked.files.append(replace(file, index=kind == "index"))
     # The settings that a microscope writes into the folder of an image are a part of it, and nothing to tell.
-    homes = tuple(f"{folder.as_posix()}/" for file in looked.files if (folder := folder_of(PurePosixPath(file.path))))
-    looked.without = [one for one in looked.without if one["why"] != "not_an_image" or not one["path"].startswith(homes)]
+    homes = [folder for file in looked.files if (folder := folder_of(PurePosixPath(file.path)))]
+    beside, alone = tuple(f"{folder.as_posix()}/" for folder in homes), tuple(f"{folder.name}/" for folder in homes)
+    looked.without = [one for one in looked.without if one["why"] != "not_an_image" or not one["path"].startswith((*beside, *alone))]
     return looked
 
 
-def folder_of[Place: PurePath](path: Place) -> Place | None:
-    """The folder whose files belong to this one, whether it names them or not."""
-    pattern = FOLDERS.get(path.suffix.lower())
-    return path.parent / pattern.format(name=path.name, stem=path.stem) if pattern else None
-
-
-def _unpacked(archive: File, scratch: Path, room: Callable[[int], bool], looked: Looked, alive: Callable[[], None]) -> list[File]:
-    """The files of a ZIP. An Office document is one, too, and so are the outlines of ImageJ: they are named as a whole."""
+def _unpacked(archive: File, scratch: Path, room: Callable[[int], bool], looked: Looked, alive: Callable[[], None],
+              skipped: Callable[[File], str | None]) -> list[File]:
+    """The files of a ZIP. An Office document is one, too, and so are the outlines of ImageJ: they are named as a whole. An entry
+    that is damaged or has a password is named by itself, and the others are read."""
     try:
-        with zipfile.ZipFile(archive.place) as opened:
-            entries = [entry for entry in opened.infolist() if not entry.is_dir()]
-            names = [_entry_name(entry) for entry in entries]
-            if "[Content_Types].xml" in names or names and all(name.lower().endswith(".roi") for name in names):
-                looked.none(archive.path, "not_an_image")
-                return []
-            if any(entry.flag_bits & 1 for entry in entries):
-                looked.none(archive.path, "password")
-                return []
-            if not room(sum(entry.file_size for entry in entries)):
-                looked.none(archive.path, "disk_full")
-                return []
-            folder = scratch / f"zip-{hashlib.sha256(archive.path.encode('utf-8', 'surrogatepass')).hexdigest()[:8]}"
-            found = []
-            for entry, name, place in zip(entries, names, places(names), strict=True):
-                target = folder.joinpath(*place.split("/"))
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with opened.open(entry) as source, target.open("wb") as out:
-                    while piece := source.read(8 * 1024**2):
-                        out.write(piece)
-                        alive()
-                found.append(File(f"{archive.path}/{name}", target, entry.file_size, f"{archive.mark or archive.path}/{place}"))
-            return found
-    except NotImplementedError:  # a way to pack that this Python does not know: Windows uses one for more than 2 GB
-        looked.none(archive.path, "archive", form=".zip")
-    except (zipfile.BadZipFile, EOFError, ValueError, OSError) as problem:
-        if isinstance(problem, OSError):
-            raise
+        opened = zipfile.ZipFile(archive.place)
+        entries = [entry for entry in opened.infolist() if not entry.is_dir()]
+        names = [_entry_name(entry) for entry in entries]
+    except MemoryError:
+        raise
+    except Exception:  # its list is broken in one way or another
         with archive.place.open("rb") as stream:
             stream.seek(max(0, archive.bytes - 70_000))
             whole = b"PK\x05\x06" in stream.read()
-        looked.none(archive.path, "damaged" if whole else "cut_off", bytes=archive.bytes)
-    return []
+        looked.none(archive, "damaged" if whole else "cut_off", bytes=archive.bytes)
+        return []
+    found = list[File]()
+    with opened:
+        if "[Content_Types].xml" in names or names and all(name.lower().endswith(".roi") for name in names):
+            looked.none(archive, "not_an_image")
+            return []
+        locked = [bool(entry.flag_bits & 1) for entry in entries]
+        if locked and all(locked):
+            looked.none(archive, "password")
+            return []
+        if not room(sum(entry.file_size for entry in entries)):
+            looked.none(archive, "disk_full")
+            return []
+        folder = scratch / f"zip-{digest_of(archive.id)}"
+        for entry, name, place, closed in zip(entries, names, places(names), locked, strict=True):
+            file = File(f"{archive.path}/{name}", folder.joinpath(*place.split("/")), entry.file_size, f"{archive.id}/{place}", round=archive.round)
+            if closed or (why := skipped(file)):
+                looked.none(file, "password" if closed else str(why))
+                continue
+            if why == "":
+                found.append(file)
+                continue
+            file.place.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with opened.open(entry) as source, file.place.open("wb") as out:
+                    while piece := source.read(8 * 1024**2):
+                        out.write(piece)
+                        alive()
+            except NotImplementedError:  # a way to pack that this Python does not know: Windows uses one for more than 2 GB
+                looked.none(file, "archive", form=".zip")
+            except MemoryError:
+                raise
+            except Exception as problem:
+                if isinstance(problem, OSError) and problem.errno in (errno.ENOSPC, errno.EDQUOT):
+                    raise
+                looked.none(file, "damaged", bytes=entry.compress_size)
+            else:
+                found.append(file)
+                continue
+            file.place.unlink(missing_ok=True)
+    return found
 
 
 def _entry_name(entry: zipfile.ZipInfo) -> str:
@@ -226,14 +284,10 @@ def stem(name: str) -> str:
     return ENDING.sub("", name) or name
 
 
-def base(name: str, word: re.Pattern[str]) -> str:
-    """What is left of a name without the word that says what the picture shows, to be compared."""
-    return re.sub(r"[\W_]+", "", word.sub("", stem(name))).casefold()
-
-
-def arranged(files: Sequence[File], plan: ImportPlan | None = None) -> list[Together]:
-    """The files that are read together, in the order in which they are read."""
-    sets, taken = [], set[int]()
+def arranged(files: Sequence[File], plan: ImportPlan | None = None, lost: Sequence[str] = ()) -> list[Together]:
+    """The files that are read together, in the order in which they were chosen, a set at its first file. ``lost``: paths of
+    files that were chosen and hold nothing to read."""
+    sets, taken, gone = [], set[int](), set(lost)
     by_path: dict[str, list[int]] = {}
     for number, file in enumerate(files):
         by_path.setdefault(file.path, []).append(number)
@@ -251,15 +305,21 @@ def arranged(files: Sequence[File], plan: ImportPlan | None = None) -> list[Toge
         taken |= {number, *beside}
         sets.append((-1, Together([file, *(files[other] for other in beside)], index=True)))
     for one in plan.fields if plan else ():
-        found = [(said, place) for said in one.files if (place := member(said.path)) is not None]
+        found, missing = [], []
+        for said in one.files:
+            place = member(said.path)
+            if place is not None:
+                taken.add(place)
+                found.append((said, place))
+            elif said.path in gone:
+                missing.append(said)
         if found:
-            taken |= {place for _, place in found}
             kept = one.model_copy(update={"files": [said for said, _ in found]})
-            sets.append((min(place for _, place in found), Together([files[place] for _, place in found], plan=kept)))
+            sets.append((min(place for _, place in found), Together([files[place] for _, place in found], plan=kept, lost=missing)))
     for number, file in enumerate(files):
         if number not in taken:
             late = file.path in overlays or bool(OVERLAID.search(stem(file.name)) or REDUCED.search(stem(file.name)) or PROJECTED.search(file.name))
-            sets.append((number + (len(files) if late else 0), Together([file], late=late)))
+            sets.append((number, Together([file], late=late)))
     return [one for _, one in sorted(sets, key=lambda pair: pair[0])]
 
 

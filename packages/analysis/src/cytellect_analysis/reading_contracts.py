@@ -68,8 +68,8 @@ class ColourRead(RegionModel):
     # Light through the sample (bright field, DIC): a picture to look at, not a stain to measure.
     transmitted: bool = Field(default=False, exclude_if=_empty)
     # How it was recognised as the colour of this id in the fields that were there before. ``new``: the first of its kind.
-    # ``number``: both files only count their colours ("CH1"). ``position``: one of the two says nothing, and both hold
-    # as many colours: that they are the same is taken from their order.
+    # ``number``: both files only count their colours ("CH1"). ``position``: neither of the two names it, and both hold as many
+    # colours: that they are the same is taken from their order. Of one colour alone it says that nobody names it, here and there.
     matched: Literal["new", "name", "wavelength", "number", "position"] = "new"
 
 
@@ -116,7 +116,8 @@ class FieldReading(RegionModel):
     absent: list[Text] = Field(default_factory=list, exclude_if=_empty)
     # Other fields of the same file that show the same place: the same cells would be counted twice.
     same_place: list[Text] = Field(default_factory=list, exclude_if=_empty)
-    # Files that the plan put into one field with this one and that have another size in pixels: fields of their own.
+    # Files that the plan put into one field with this one and that have another size in pixels, or another number of planes: fields
+    # of their own.
     other_size: list[Text] = Field(default_factory=list, exclude_if=_empty)
 
 

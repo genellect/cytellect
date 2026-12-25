@@ -87,8 +87,10 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
     if behind:
         told = [name for name in behind if name and name.casefold() not in ("gray", "grey", "white")]
         lines.append(f"透過光：{'、'.join(told)}" if told else "透過光の画像を含む")
-    if len(colours) > 1 and any(one.get("matched") == "position" for one in colours):
+    if _by_position(reading):
         lines.append("色の名前の記録がないため、ほかの画像と、色の並びの順でそろえた")
+    elif _without_a_name(reading):
+        lines.append("色の名前の記録がない画像：名前の記録がないほかの 1 色の画像と、同じ色として扱う")
     elif any(one.get("matched") == "number" for one in colours):
         lines.append("染色の名前の記録がないため、ほかの画像と、色の番号でそろえた")
     if reading.get("cut_off"):
@@ -101,7 +103,7 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
     if reading.get("same_place"):
         lines.append(f"同じ場所を撮った画像：{_some(reading['same_place'])}")
     if reading.get("other_size"):
-        lines.append(f"縦横の画素数が違うため、別の視野にした画像：{_some(reading['other_size'])}")
+        lines.append(f"縦横の画素数か、重ねた枚数が違うため、別の視野にした画像：{_some(reading['other_size'])}")
     return lines
 
 
@@ -121,7 +123,7 @@ def methods_lines(readings: Sequence[Mapping[str, Any] | None]) -> list[str]:
             planes = heights and ("all" if heights["mode"] == "projection" and (heights["first"], heights["last"]) == (0, heights["count"] - 1)
                                   else (heights["mode"], *(() if heights["mode"] == "middle" else (heights["first"], heights["last"]))))
             ways.setdefault((reading["format"], reading["reader"], reading.get("reader_version"), planes, times and times["used"], reading.get("exported"),
-                             reading.get("lines_over_time"), _by_position(reading)), []).append(reading)
+                             reading.get("lines_over_time"), _by_position(reading), _without_a_name(reading)), []).append(reading)
     return [f"{len(alike)} of {len(readings)} images: {methods_sentence(*alike)}" for alike in ways.values()]
 
 
@@ -155,6 +157,8 @@ def methods_sentence(first: Mapping[str, Any], *others: Mapping[str, Any]) -> st
         said.append("the rows are successive scans of one line")
     if _by_position(first):
         said.append("its channels are matched to those of the other images by their order, because the file names none")
+    if _without_a_name(first):
+        said.append("the file does not name its one channel, which is taken as the same in all images of one channel without a name")
     lacking = [one for one in alike if one.get("not_read") or one.get("cut_off")]
     if lacking and others:
         said.append(f"in {len(lacking)} of them planes that could not be read were left out")
@@ -166,7 +170,14 @@ def methods_sentence(first: Mapping[str, Any], *others: Mapping[str, Any]) -> st
 
 
 def _by_position(reading: Mapping[str, Any]) -> bool:
-    return len(reading["colours"]) > 1 and any(one.get("matched") == "position" for one in reading["colours"])
+    colours = reading.get("colours") or ()
+    return len(colours) > 1 and any(one.get("matched") == "position" for one in colours)
+
+
+def _without_a_name(reading: Mapping[str, Any]) -> bool:
+    """One colour of which nothing is recorded: there is no order that could tell it, either."""
+    colours: Sequence[Mapping[str, Any]] = reading.get("colours") or []
+    return len(colours) == 1 and not any(colours[0].get(what) for what in ("name", "dye", "excitation_nm", "emission_nm", "transmitted"))
 
 
 def _range(numbers: Sequence[float]) -> str:
@@ -182,6 +193,9 @@ def _some(names: Sequence[str], most: int = 3) -> str:
 def aside_reason(why: str, of: str | None = None, count: int = 1) -> str:
     """Why a picture was set aside. ``of``: the name of what is used instead, or of what it belongs to."""
     whose = f"「{of}」" if of else "ほかの画像"
+    if why == "instead":  # it was added later and shows what these already show
+        return (f"先に入れた{whose}と同じところの画像。こちらを使うと、{whose}は外れる" if count == 1
+                else f"先に入れた{whose}など {count} 枚と同じところの画像。こちらを使うと、その {count} 枚は外れる")
     return {
         "regions": "領域の番号が入った画像。測る画像ではなく、輪郭の絵",
         "overview": "スライド全体やラベルの写真",
@@ -202,8 +216,14 @@ EXPORT = "顕微鏡のソフトか Fiji で、TIFF か OME-TIFF に書き出し�
 
 
 def no_picture_words(why: str, *, names: Sequence[str] = (), needs: Sequence[str] = (), form: str | None = None,
-                     size: int | None = None) -> tuple[str, str | None]:
-    """Why files gave no picture, and what to do next. ``needs``: what belongs to them and was not chosen."""
+                     size: int | None = None, kept: bool = False, chosen: bool = False) -> tuple[str, str | None]:
+    """Why files gave no picture, and what to do next. ``needs``: what belongs to them and was not chosen. ``kept``: an image of
+    them is there all the same; ``chosen``: because only the way to read that was chosen for it failed."""
+    if kept and chosen and why in ("failed", "damaged", "cut_off"):
+        return "選んだ読み方では読めず、ほかの読み方で読んだ画像", "読み方を選び直す。"
+    if kept:
+        reason, next_ = no_picture_words(why, names=names, needs=needs, form=form, size=size)
+        return f"{reason}。{'ほかの読み方で' if chosen else '前に'}読んだ画像は、そのまま使える", next_
     which = _some(names)
     if why == "not_an_image":
         return "画像ではないファイル", None

@@ -1,26 +1,24 @@
 """Runs the import of a workspace: the reading of its files in a process of its own (cytellect_analysis.importing), the limits of
-that process, and what becomes of the fields that it finds (docs/generic-regions.md, "Imports").
+that process, and what becomes of the images that are there (docs/generic-regions.md, "Imports").
 
-A file may be broken in any way. The process that opens it can end, hang or take all memory, and only the files that were open
-then are concerned: they are read once more, with more memory and time, after all others. That they needed too much is said of
-the computer, never of the files.
+A file may be broken in any way. The process that opens it can end, hang or take all memory, and only what it had open then is
+concerned: it is read once more, with more memory and time, after all others. That it needed too much is said of the computer,
+never of the file.
 """
 import json
 import os
 import queue
-import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import psutil
-from cytellect_analysis.importing import mark_of
 from cytellect_analysis.region_contracts import RegionFieldMetadata
 from cytellect_api.db import (
     FIELD_ORDER,
@@ -31,23 +29,26 @@ from cytellect_api.db import (
     jobs,
     next_position,
     replaced_fields,
+    revisions,
     uid,
     workspaces,
 )
-from cytellect_api.imports import RESERVE_BYTES, import_folder, picture_key
-from cytellect_api.replacement import carry_over, inherited
+from cytellect_api.imports import RESERVE_BYTES, import_folder, moved, picture_key
+from cytellect_api.replacement import Moves, carry_over, inherited
 from sqlalchemy import delete, select, update
 
 from .supervision import _stop_attempt_processes, interpreter_flags
 
-# A process that opens files of others gets no key, no address of a service or a database, and of our own settings only those
-# that the general reader needs.
-SECRETS = re.compile(r"TOKEN|SECRET|PASS|KEY|CREDENTIAL|PROXY|DATABASE|DSN|AUTH|COOKIE|_UR[LI]$|^(?:PG|AWS|GOOGLE|AZURE)", re.I)
-NEEDED = frozenset({"CYTELLECT_ENGINE_ASSETS", "CYTELLECT_FIJI_EXECUTABLE"})
-PROGRESS_SECONDS, FOUND_SECONDS = 0.5, 2.0  # how often the database hears of the progress, and of the longer lists
+# What a process that opens files of others gets of the environment: what a program needs to start, and of our own settings those
+# of the general reader. No key, no address of a service or a database is among them.
+GIVEN = frozenset("""PATH HOME USER LOGNAME SHELL LANG LANGUAGE LC_ALL LC_CTYPE LC_NUMERIC TZ TMPDIR TEMP TMP LD_LIBRARY_PATH DYLD_LIBRARY_PATH
+    DYLD_FALLBACK_LIBRARY_PATH SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA PROGRAMDATA
+    PROGRAMFILES NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE OS PYTHONPATH PYTHONHOME PYTHONUTF8 PYTHONIOENCODING PYTHONDONTWRITEBYTECODE VIRTUAL_ENV
+    JAVA_HOME OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS NUMEXPR_NUM_THREADS CYTELLECT_ENGINE_ASSETS CYTELLECT_FIJI_EXECUTABLE""".split())
+MAY_BE_ABSENT = frozenset({"same_place", "other_size", "absent"})  # of what a record says of the files around its picture (facts_of)
+PROGRESS_SECONDS, FOUND_SECONDS, SEEN_SECONDS = 0.5, 2.0, 15.0  # how often the database hears of the progress, and of the longer lists
 START_SECONDS = 300.0  # for the process to load its libraries: on a busy computer that takes longer than any file
-# Reasons that may have gone when an import is started again: the files were added, or the computer has more to give.
-MAY_CHANGE = frozenset({"companions_missing", "part_of_another", "failed", "memory", "time", "disk_full", "reader_missing"})
+type Part = tuple[str, int]  # a file, and the number of the picture in it
 
 
 class DiskFull(Exception):
@@ -78,8 +79,7 @@ class Limits:
 
 def given(environment: Mapping[str, str]) -> dict[str, str]:
     """What the reading process gets of the environment."""
-    return {name: value for name, value in environment.items()
-            if name in NEEDED or not name.upper().startswith("CYTELLECT_") and not SECRETS.search(name)}
+    return {name: value for name, value in environment.items() if name.upper() in GIVEN}
 
 
 class Reader:
@@ -92,7 +92,7 @@ class Reader:
             environment["CYTELLECT_FIJI_EXECUTABLE"] = str(settings.fiji_executable)
         self.process = subprocess.Popen(
             [sys.executable, *interpreter_flags(), *self.PROGRAM], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, encoding="utf-8", env=environment,
+            stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env=environment,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0, start_new_session=sys.platform != "win32")
         self.said: queue.Queue[str | None] = queue.Queue()
         self._observed: dict[int, psutil.Process] = {}
@@ -135,91 +135,96 @@ class Pass:
     attempt: Path
     ends: Callable[[], bool]
     record: dict[str, Any] = field(init=False)
-    rows: list[Any] = field(init=False)  # of the workspace, before
+    rows: list[dict[str, Any]] = field(init=False)  # of the workspace
+    forms: dict[str, Any] = field(init=False)
     progress: dict[str, Any] = field(init=False)
-    sets: dict[str, dict[str, Any]] = field(default_factory=dict)  # what each set gave: fields, aside, without
+    sets: dict[str, dict[str, Any]] = field(default_factory=dict)  # what became of each set of files
     outside: list[dict[str, Any]] = field(default_factory=list)  # files that belong to no set
-    held: dict[str, dict[str, Any]] = field(default_factory=dict)  # fields that take the place of others, by their keys
-    given_up: dict[str, dict[str, Any]] = field(default_factory=dict)  # sets that needed more than there is
-    _said: tuple[float, float] = (0.0, 0.0)
+    new: dict[str, str] = field(default_factory=dict)  # the images that this reading made, by their pictures
+    held: dict[str, dict[str, Any]] = field(default_factory=dict)  # those of them that take the place of others: they come at the end
+    _said: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     def __post_init__(self):
         with self.store.read() as conn:
             self.record = dict(conn.execute(select(imports).where(imports.c.id == self.job["revision_id"])).mappings().one())
             self.rows = self._rows(conn)
-            self.forms = conn.execute(select(workspaces.c.readings).where(workspaces.c.id == self.record["workspace_id"])).scalar_one() or {}
-        self.own = {picture_key(row): row for row in self.rows if row["import_id"] == self.record["id"]}
+            self.forms = self._forms(conn)
         self.progress = {**{key: self.record["progress"][key] for key in ("files", "bytes")}, "read": 0}
 
     def _rows(self, conn) -> list[dict[str, Any]]:
-        """The fields of the workspace in their order. The colours of the first ones name those of the others."""
+        """The images of the workspace in their order. The colours of the first ones name those of the others."""
         return [dict(row) for row in conn.execute(select(fields).where(fields.c.workspace_id == self.record["workspace_id"]).order_by(*FIELD_ORDER)).mappings()]
+
+    def _forms(self, conn) -> dict[str, Any]:
+        return conn.execute(select(workspaces.c.readings).where(workspaces.c.id == self.record["workspace_id"])).scalar_one() or {}
+
+    def _own(self) -> list[dict[str, Any]]:
+        return [row for row in self.rows if row["import_id"] == self.record["id"]]
 
     # --- the request ---
 
-    def request(self, limits: Limits, skip: set[str]) -> dict[str, Any]:
+    def request(self, limits: Limits, later: Iterable[str], lost: Mapping[str, str], again: bool) -> dict[str, Any]:
         """What the reading needs to know. Only files that have arrived whole are read."""
         folder = import_folder(self.store, self.record["workspace_id"], self.record["id"], "files")
-        files, waiting = list[dict[str, Any]](), list[dict[str, Any]]()
+        files, coming = list[dict[str, Any]](), list[str]()
         for file in self.record["files"]:
             place = folder.joinpath(*file["place"].split("/"))
-            whole = not file["bytes"] or place.is_file() and place.stat().st_size == file["bytes"]
-            (files if whole else waiting).append({"path": file["path"], "place": str(place), "bytes": file["bytes"], "mark": file["place"]})
-        self.outside = [{"why": "not_received", "path": one["path"]} for one in waiting]
-        choices, found = self.record["choices"], self.record["found"]
-        copies, asides = dict[str, tuple[str, str]](), dict[str, list[str]]()
-        again = {one.get("set") for one in found.get("without", []) if one["why"] in MAY_CHANGE}
-        for one in found.get("aside", []):
-            asides.setdefault(one["set"], []).append(one["id"])
-        for row in self.rows:
-            if reading := row["image_info"].get("reading"):
-                name = picture_key(row) if row["import_id"] == self.record["id"] else row["id"]
-                copies.setdefault(mark_of([one["sha256"] for one in reading["sources"]], reading["number"]), (name, row["display_name"] or ""))
+            if file["bytes"] and not place.is_file():
+                coming.append(file["path"])
+            else:
+                files.append({"path": file["path"], "place": str(place), "bytes": file["bytes"], "mark": file["place"], "round": file.get("round", 0)})
+        self.outside, choices = [{"why": "not_received", "path": path} for path in coming], self.record["choices"]
         return {
             "import_id": self.record["id"], "files": files, "plan": self.record["plan"], "use": choices.get("use", []), "forms": self.forms,
             "single": choices.get("fields", {}), "known": list({json.dumps(one): one for row in self.rows if (one := brief(row["image_info"]))}.values()),
-            "done": {key: {"way": row["import_key"].partition(":")[0], "form": row["image_info"]["reading"]["form"], "name": row["display_name"],
-                           "image_info": {**row["image_info"], "reading": {**row["image_info"]["reading"], "sources": []}}} for key, row in self.own.items()},
-            "settled": {key: count for key, count in found.get("sets", {}).items() if key not in again}, "asides": asides,
-            "absent": found.get("absent", {}), "skip": sorted(skip), "copies": copies, "within": str(folder), "out": str(self.attempt / "output"),
-            "scratch": str(self.attempt / "scratch"), "keep_free": RESERVE_BYTES, "room": {"heap_mb": limits.heap_mb, "seconds": limits.silence_s}}
+            "rows": [told_of(row) for row in self._own()],
+            "others": [{"name": row["display_name"] or "", "content": content_of(row)} for row in self.rows if row["import_id"] != self.record["id"]],
+            "seen": {key: one["record"] for key, one in self.record["seen"].items()}, "again": again, "coming": coming, "later": sorted(later), "lost": lost,
+            "within": str(folder), "out": str(self.attempt / "output"), "scratch": str(self.attempt / "scratch"), "keep_free": RESERVE_BYTES,
+            "room": {"heap_mb": limits.heap_mb, "seconds": limits.silence_s}}
 
     # --- the reading ---
 
     def run(self, reader: Reader | None) -> None:
-        later, wide = set[str](), False
+        """Read all files. What ended the process is left for later, and then tried with more; what needs more than there is is lost
+        for this time, and the others are read without it."""
+        later, lost, wide, again = set[str](), dict[str, str](), False, True
         while True:
             for name in ("output", "scratch"):
                 shutil.rmtree(self.attempt / name, ignore_errors=True)
                 (self.attempt / name).mkdir(parents=True)
             limits = Limits.wide(self.settings) if wide else Limits.usual(self.settings)
-            stopped = self._read(reader or Reader(self.settings), limits, later | set(self.given_up))
-            reader = None
-            if stopped is None and not later:
-                return
+            stopped = self._read(reader or Reader(self.settings), limits, later, lost, again)
+            reader, again = None, False
+            waited = set[str]()
             if stopped is None:
-                later, wide = set(), True  # the others are read: now those that need more
-            elif wide or not stopped[0]:
-                if not stopped[0]:
-                    raise RuntimeError("import_stopped_before_its_files")
-                self.given_up[stopped[0]] = {"why": stopped[2], "path": stopped[1]}
+                if not later:
+                    return
+                waited, later, wide = later, set(), True  # the others are read: now those that need more
             else:
-                later.add(stopped[0])
-            self._remember_what_is_there()
+                at, why = stopped
+                if not at or at in later or at in lost:
+                    raise RuntimeError("import_stopped_by_no_file")
+                if wide:
+                    lost[at] = why
+                else:
+                    later.add(at)
+            with self.store.read() as conn:  # images that were read before the process ended are not read again
+                self.rows = self._rows(conn)
+            self.record["seen"] = {key: one for key, one in self._seen().items() if waited.isdisjoint(addresses(one["record"]))}
 
-    def _remember_what_is_there(self) -> None:
-        """Fields that were read before the process was stopped are not read again."""
-        with self.store.read() as conn:
-            self.rows = self._rows(conn)
-        self.own = {picture_key(row): row for row in self.rows if row["import_id"] == self.record["id"]}
-        self.record["found"] = self._found()
+    def _read(self, reader: Reader, limits: Limits, later: Iterable[str], lost: Mapping[str, str], again: bool) -> tuple[str, str] | None:
+        """Read what is not there. None at the end; else what the process had open when it had to be stopped, and why."""
+        self.progress["read"], self.sets = 0, {}
+        now: dict[str, Any] = {}
+        begun, heard, beat, looked = False, time.monotonic(), 0.0, 0.0
 
-    def _read(self, reader: Reader, limits: Limits, skip: set[str]) -> tuple[str, str, str] | None:
-        """Read what is not there. None at the end; else the set at which the process had to be stopped, its file, and why."""
-        self.progress["read"] = 0
-        now, path, begun, heard, beat, looked = "", "", False, time.monotonic(), 0.0, 0.0
+        def stopped(why: str) -> tuple[str, str]:
+            # A picture whose planes lie in many files takes its memory as a whole; one file of them may break or hold the process.
+            return str((now.get("of") if why == "memory" else None) or now.get("at") or ""), why
+
         try:
-            reader.ask(self.request(limits, skip))
+            reader.ask(self.request(limits, later, lost, again))
             while True:
                 if time.monotonic() - beat >= 1:
                     beat = time.monotonic()
@@ -228,24 +233,29 @@ class Pass:
                 if time.monotonic() - looked >= 0.25:
                     looked = time.monotonic()
                     if reader.memory_mb() > limits.memory_mb:
-                        return now, path, "memory"
+                        return stopped("memory")
                 try:
                     line = reader.said.get(timeout=0.25)
                 except queue.Empty:
                     if time.monotonic() - heard > (limits.silence_s if begun else START_SECONDS):
-                        return now, path, "time"
+                        return stopped("time")
                     continue
                 heard, begun = time.monotonic(), True
                 if line is None:
-                    return now, path, "failed"
-                event = json.loads(line)
+                    return stopped("failed")
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue  # no word of ours
+                if not isinstance(event, dict):
+                    continue
                 if "now" in event:
-                    now, path = event["set"], event["now"]
-                    self.progress["now"] = path.rpartition("/")[2]
+                    now = event
+                    self.progress["now"] = event["now"].rpartition("/")[2]
                 elif "field" in event:
                     self._field(event["field"])
                 elif "stopped" in event:
-                    return event["set"], path, event["stopped"]
+                    return stopped(event["stopped"])
                 elif "disk_full" in event:
                     raise DiskFull
                 elif "end" in event:
@@ -258,41 +268,40 @@ class Pass:
 
     def _heard(self, event: dict[str, Any]) -> None:
         self.progress["read"] += event.get("read", 0)
-        key = event.get("set")
-        if key is None:
+        if (key := event.get("set")) is None:
             self.outside += event.get("without", [])
-        elif event.get("still"):
-            self.sets.setdefault(key, self._before(key))
-        elif event.get("part"):
+        elif event.get("gone"):
             self.sets.pop(key, None)
+        elif "more" in event:
+            self.sets[key]["aside"].append(event["more"])
         else:
-            self.sets[key] = {name: event.get(name, []) for name in ("fields", "aside", "without", "absent")}
+            self.sets[key] = event
 
-    def _before(self, key: str) -> dict[str, Any]:
-        """What an earlier reading said of a set that needs no other."""
-        found = self.record["found"]
-        return {"fields": [name for name in self.own if name.rpartition("-")[0] == key],
-                **{kind: [one for one in found.get(kind, []) if one.get("set") == key] for kind in ("aside", "without")},
-                "absent": found.get("absent", {}).get(key, [])}
+    def _seen(self) -> dict[str, Any]:
+        """What was seen in the sets of files: in this reading, and before in those whose files it did not come to, or did not find."""
+        now = {mark for one in self.sets.values() for mark in one["record"]["files"]}
+        before = {key: one for key, one in self.record["seen"].items() if key not in self.sets and now.isdisjoint(one["record"]["files"])}
+        return {**{key: {name: one[name] for name in ("record", "aside", "without")} for key, one in self.sets.items()}, **before}
 
     def _found(self) -> dict[str, Any]:
-        return {"sets": {key: len(one["fields"]) for key, one in self.sets.items()},
-                "absent": {key: one["absent"] for key, one in self.sets.items() if one["absent"]},
-                "aside": [{**item, "set": key} for key, one in self.sets.items() for item in one["aside"]],
-                "without": [*({**item, "set": key} for key, one in self.sets.items() for item in one["without"]),
-                            *({**one, "set": key} for key, one in self.given_up.items()), *self.outside]}
+        """The same for the screen."""
+        seen = self._seen().values()
+        return {**self.record["found"], "aside": [entry for one in seen for entry in one["aside"]],
+                "without": [*(entry for one in seen for entry in one["without"]), *self.outside]}
 
     def _save(self) -> None:
-        now, (progress, found) = time.monotonic(), self._said
+        now, (progress, found, seen) = time.monotonic(), self._said
         if now - progress < PROGRESS_SECONDS:
             return
         values: dict[str, Any] = {"progress": self.progress}
         if now - found >= FOUND_SECONDS:
             values["found"], found = self._found(), now
+        if now - seen >= SEEN_SECONDS:
+            values["seen"], seen = self._seen(), now
         with self.store.transaction() as conn:
             self._leased(conn)
             conn.execute(update(imports).where(imports.c.id == self.record["id"]).values(**values))
-        self._said = now, found
+        self._said = now, found, seen
 
     def _leased(self, conn) -> None:
         """Nothing is written for a job that another worker has, or that nobody wants any more."""
@@ -302,27 +311,29 @@ class Pass:
                 conn.execute(select(workspaces).where(workspaces.c.id == self.record["workspace_id"])).mappings().first()):
             raise GivenBack
 
-    # --- its fields ---
+    # --- its images ---
 
     def _field(self, found: dict[str, Any]) -> None:
-        """Take a field over: at once, or at the end when it takes the place of others."""
+        """Take an image over: at once, or at the end when another one is there that is made of the same files."""
         fid = uid()
-        target = self.store.safe_path("workspaces", self.record["workspace_id"], "fields", fid)
+        target = self._folder(fid)
         target.parent.mkdir(parents=True, exist_ok=True)
-        (self.attempt / "output" / found["folder"]).rename(target)
-        sources = {one["path"] for one in found["image_info"]["reading"]["sources"]}
-        if found["key"] in self.own or any(sources & {one["path"] for one in row["image_info"]["reading"]["sources"]} for row in self.own.values()
-                                           if picture_key(row).rpartition("-")[0] != found["key"].rpartition("-")[0]):
-            self._forget(self.held.pop(found["key"], None))
+        moved(self.attempt / "output" / found["folder"], target)
+        self._forget(self.held.pop(found["key"], None))
+        self.new[found["key"]] = fid
+        parts = {(mark, number) for mark, number in found["made_of"]["parts"]}
+        if any(not parts.isdisjoint(parts_of(row)) for row in self._own()):
             self.held[found["key"]] = {**found, "id": fid}
             return
         keep = False
         try:
             with self.store.transaction() as conn:
                 self._leased(conn)
-                conn.execute(fields.insert().values(**self._row(found, fid), position=next_position(conn, self.record["workspace_id"])))
+                row = {**self._row(found, fid), "position": next_position(conn, self.record["workspace_id"])}
+                conn.execute(fields.insert().values(**row))
                 conn.execute(update(imports).where(imports.c.id == self.record["id"]).values(progress=self.progress))
             keep = True
+            self.rows.append(row)
         except CommitUnanswered:
             keep = True
             raise
@@ -330,56 +341,162 @@ class Pass:
             if not keep:
                 shutil.rmtree(target, ignore_errors=True)
 
+    def _folder(self, fid: str) -> Path:
+        return self.store.safe_path("workspaces", self.record["workspace_id"], "fields", fid)
+
     def _row(self, found: dict[str, Any], fid: str) -> dict[str, Any]:
         return {"id": fid, "workspace_id": self.record["workspace_id"], "metadata": RegionFieldMetadata().model_dump(mode="json"),
-                "image_info": found["image_info"], "synthetic": False, "client_upload_id": None, "upload_fingerprint": None,
-                "display_name": found["name"], "import_id": self.record["id"], "import_key": f"{found['way']}:{found['key']}"}
+                "image_info": found["image_info"], "synthetic": False, "client_upload_id": None, "upload_fingerprint": None, "display_name": found["name"],
+                "import_id": self.record["id"], "import_key": f"{found['way']}:{found['key']}", "made_of": found["made_of"]}
 
     def _forget(self, held: dict[str, Any] | None) -> None:
         if held is not None:
-            shutil.rmtree(self.store.safe_path("workspaces", self.record["workspace_id"], "fields", held["id"]), ignore_errors=True)
+            shutil.rmtree(self._folder(held["id"]), ignore_errors=True)
 
     def finish(self) -> bool:
-        """The new fields take the place of the old ones, and the job ends, in one transaction. False when more was asked for
+        """The new images take the place of the old ones, and the job ends, in one transaction. False when more was asked for
         meanwhile: then the import is read once more, and these are the old ones."""
-        iid, there = self.record["id"], {key for one in self.sets.values() for key in one["fields"]}
-        came = [self._row(found, found["id"]) for found in self.held.values()]
+        iid, wid = self.record["id"], self.record["workspace_id"]
         with self.store.transaction() as conn:
             self._leased(conn)
             before = self._rows(conn)
-            kept = [*(row for row in before if row["import_id"] == iid and picture_key(row) not in self.held and (
-                picture_key(row) in there or picture_key(row).rpartition("-")[0] in self.given_up)), *came]
-            stays = {row["id"] for row in kept}
-            gone = {row["id"]: row for row in before if row["import_id"] == iid and row["id"] not in stays}
-            after = successors(gone, kept)
-            places = {fid: position for position, fid in enumerate(in_place(before, gone, came))}
-            rows = {row["id"]: row for row in kept}
-            for fid, name in after.items():
-                if name is not None:
-                    rows[name] = {**rows[name], **inherited(gone[fid], rows[name])}
-            if came:
-                conn.execute(fields.insert(), [{**rows[row["id"]], "position": places[row["id"]]} for row in came])
-            if gone:
-                conn.execute(replaced_fields.insert(), [{**row, "replaced_by": after[fid]} for fid, row in gone.items()])
-                conn.execute(delete(fields).where(fields.c.id.in_(list(gone))))
-                carry_over(conn, self.record["workspace_id"], after, {**gone, **rows})
-            for row in before:  # what was there: a condition that it takes over, and its place among the images
-                values = {name: rows[row["id"]][name] for name in ("metadata", "image_info") if row["id"] in rows and rows[row["id"]][name] != row[name]}
-                if came and row["id"] in places and places[row["id"]] != row["position"]:
-                    values["position"] = places[row["id"]]
-                if values:
-                    conn.execute(update(fields).where(fields.c.id == row["id"]).values(**values))
+            there = {row["id"]: row for row in before if row["import_id"] == iid}
+            change = Change.of(there, {found["key"]: self._row(found, found["id"]) for found in self.held.values()}, self.sets, self.new)
+            rows = {row["id"]: row for row in (*before, *change.came)}
+            for name, old in change.moves.made_of.items():
+                rows[name] = {**rows[name], **inherited([rows[one] for one in old], rows[name])}
+            for name, facts in change.facts.items():
+                info = rows[name]["image_info"]
+                kept = {what: value for what, value in info["reading"].items() if what not in MAY_BE_ABSENT}
+                rows[name] = {**rows[name], "display_name": facts["name"], "image_info": {**info, "reading": {**kept, **facts["reading"]}}}
+            order = {fid: place for place, fid in enumerate(change.order([row["id"] for row in before]))}
+            if change.came:
+                conn.execute(fields.insert(), [{**rows[row["id"]], "position": order[row["id"]]} for row in change.came])
+            if change.gone:
+                conn.execute(replaced_fields.insert(), [{**row, "replaced_by": change.instead.get(fid)} for fid, row in change.gone.items()])
+                conn.execute(delete(fields).where(fields.c.id.in_(list(change.gone))))
+                carry_over(conn, wid, change.moves, rows)
+            for row in before if change.came or change.gone or change.facts else ():
+                fid = row["id"]
+                values = {name: rows[fid][name] for name in ("metadata", "image_info", "display_name") if rows[fid][name] != row[name]}
+                if (change.came or change.gone) and fid in order and order[fid] != row["position"]:
+                    values["position"] = order[fid]
+                if values and fid not in change.gone:
+                    conn.execute(update(fields).where(fields.c.id == fid).values(**values))
             self.progress.pop("now", None)
-            conn.execute(update(imports).where(imports.c.id == iid).values(found=self._found(), progress=self.progress))
-            self.held = {}
-            if conn.execute(select(imports.c.revised).where(imports.c.id == iid)).scalar_one() != self.record["revised"]:
-                return False
-            conn.execute(update(jobs).where(jobs.c.id == self.job["id"]).values(state="succeeded", error=None, lease_until=0))
-            return True
+            now = conn.execute(select(imports.c.revised, imports.c.choices).where(imports.c.id == iid)).one()
+            single = change.choices(now.choices.get("fields", {}))
+            found = {**self._found(), "round": max((file.get("round", 0) for file in self.record["files"]), default=0)}
+            conn.execute(update(imports).where(imports.c.id == iid).values(found=found, seen=self._seen(), progress=self.progress,
+                                                                           choices={**now.choices, "fields": single} if single else {
+                                                                               name: value for name, value in now.choices.items() if name != "fields"}))
+            done = now.revised == self.record["revised"] and self._forms(conn) == self.forms
+            if done:
+                conn.execute(update(jobs).where(jobs.c.id == self.job["id"]).values(state="succeeded", error=None, lease_until=0))
+            named = set[str]()
+            for used in conn.execute(select(revisions.c.config["field_ids"]).where(revisions.c.workspace_id == wid)).scalars() if change.gone else ():
+                named |= set(used or ())
+        came = {row["id"] for row in change.came}
+        for held in self.held.values():
+            if held["id"] not in came:
+                self._forget(held)
+        self.held = {}
+        for fid in change.gone.keys() - named:  # nothing was measured on it: only results still need the pixels of an old image
+            shutil.rmtree(self._folder(fid), ignore_errors=True)
+        return done
 
     def discard(self) -> None:
         for found in self.held.values():
             self._forget(found)
+
+
+@dataclass
+class Change:
+    """What becomes of the images of an import after a reading. An old one leaves only when all that it is made of is shown by others
+    or was set aside. Else it stays as it was, and a new one that would show a part of it once more does not come."""
+    came: list[dict[str, Any]]  # new images that take the place of others
+    gone: dict[str, dict[str, Any]]
+    moves: Moves
+    instead: dict[str, str | None]  # for each that is gone, the one that is shown for it now
+    facts: dict[str, dict[str, Any]]  # the name of each that is there, and what its record says of the files around it
+    keys: dict[str, str]
+
+    @classmethod
+    def of(cls, there: Mapping[str, dict[str, Any]], held: Mapping[str, dict[str, Any]], sets: Mapping[str, Mapping[str, Any]], new: Mapping[str, str]) -> "Change":
+        """``there``: the images of the import by their ids; ``held``: new ones by their pictures; ``sets``: what became of each set
+        of files; ``new``: all images that this reading made, by their pictures."""
+        used = {one["key"]: (one["row"] or new.get(one["key"], ""), one) for told in sets.values() for one in told["fields"]}
+        aside = [entry for told in sets.values() for entry in told["aside"]]
+        put_aside = {part for entry in aside for part in as_parts(entry["parts"])}
+        # Files that were read with a set, where no reader says for which of its pictures.
+        whole = {mark for told in sets.values() if told["fields"] for mark in told["record"].get("whole", ())}
+        stays = {fid for fid, _ in used.values()}
+        came = [row for row in held.values() if row["id"] in stays]
+        while True:
+            shown = put_aside | {part for fid, one in used.values() if fid in there or any(row["id"] == fid for row in came) for part in as_parts(one["parts"])}
+            stuck = [row for fid, row in there.items() if fid not in stays and any(part not in shown and part[0] not in whole for part in parts_of(row))]
+            lost = {part for row in stuck for part in parts_of(row)}
+            kept = [row for row in came if lost.isdisjoint(parts_of(row))]
+            if len(kept) == len(came):
+                break
+            came = kept
+        stuck_ids, fresh = {row["id"] for row in stuck}, set(new.values())
+        gone = {fid: row for fid, row in there.items() if fid not in stays and fid not in stuck_ids}
+        newcomers = [*(row for fid, row in there.items() if fid in stays and fid in fresh), *came]
+        heirs, instead = dict[str, list[str]](), dict[str, str | None]()
+        for fid, row in gone.items():
+            parts = parts_of(row)
+            others = [used[key][0] for entry in aside if not parts.isdisjoint(as_parts(entry["parts"])) for key in entry["instead"] if key in used]
+            heirs[fid] = ([one["id"] for one in newcomers if not parts.isdisjoint(parts_of(one))]
+                          or list(dict.fromkeys(other for other in others if any(one["id"] == other for one in newcomers))))
+            instead[fid] = next(iter([*heirs[fid], *others]), None)
+        now = {**there, **{row["id"]: row for row in came}}
+        return cls(came, gone, Moves(heirs), instead, {fid: {"name": one["name"], "reading": one["facts"]} for fid, one in used.values() if fid in now},
+                   {fid: picture_key(row) for fid, row in now.items()})
+
+    def order(self, before: Iterable[str]) -> list[str]:
+        """The images of the workspace in their order: a new one stands where the first of those stood whose place it takes."""
+        waiting, found = set(self.moves.made_of), list[str]()
+        for fid in before:
+            here = [new for new in self.moves.heirs.get(fid, ()) if new in waiting] if fid in self.gone else [] if fid in self.moves.made_of else [fid]
+            waiting.difference_update(here)
+            found += here
+        return [*found, *(row["id"] for row in self.came if row["id"] not in found)]
+
+    def choices(self, single: Mapping[str, Any]) -> dict[str, Any]:
+        """What was chosen for one image alone, by the pictures that there are now."""
+        moved = self.moves.decided({fid: single.get(self.keys[fid]) for fid in self.gone})
+        gone = {self.keys[fid] for fid, new in self.moves.heirs.items() if new}
+        return {**{key: choice for key, choice in single.items() if key not in gone}, **{self.keys[fid]: choice for fid, choice in moved.items() if choice is not None}}
+
+
+def addresses(record: Mapping[str, Any]) -> list[str]:
+    """What a set of files is named by when the process ends while it is read: its files and its pictures."""
+    pictures = [*record.get("pictures", ()), *(one for group in record.get("left", ()) for one in group["pictures"])]
+    return [*record["files"], *(one["key"] for one in pictures)]
+
+
+def as_parts(saved: Iterable[Iterable[Any]]) -> set[Part]:
+    return {(mark, number) for mark, number in saved}
+
+
+def parts_of(row: Mapping[str, Any]) -> set[Part]:
+    """What an image is: the files that hold it, each with the number of its picture there."""
+    return as_parts((row["made_of"] or {}).get("parts", ()))
+
+
+def content_of(row: Mapping[str, Any]) -> list[Part]:
+    """The files of an image by what is in them (the beginnings of their hashes), however it came into the workspace."""
+    if row["made_of"]:
+        return row["made_of"]["content"]
+    return [(one["sha256"][:16], 0) for one in (row["image_info"].get("inputs") or {}).values() if one.get("sha256")]
+
+
+def told_of(row: Mapping[str, Any]) -> dict[str, Any]:
+    """An image that is there, as the reading needs to know it."""
+    reading = row["image_info"]["reading"]
+    return {"id": row["id"], "key": picture_key(row), "way": row["import_key"].partition(":")[0], "made_of": row["made_of"], "lacks": bool(reading.get("not_read")),
+            "colours": [[one["number"], one["channel_id"], one.get("matched", "new")] for one in reading["colours"]]}
 
 
 def brief(info) -> dict[str, Any] | None:
@@ -387,42 +504,6 @@ def brief(info) -> dict[str, Any] | None:
     if info.get("kind") != "region-2d":
         return None
     return {"channels": info["channels"], "reading": {"colours": (info.get("reading") or {}).get("colours", [])}}
-
-
-def made_of(row) -> set[str]:
-    return {one["path"] for one in row["image_info"]["reading"]["sources"]}
-
-
-def successors(gone, kept) -> dict[str, str | None]:
-    """The field that takes the place of each old one: the same picture, or the one that is made of the most of its files."""
-    same, files = {picture_key(row): row["id"] for row in kept}, {row["id"]: made_of(row) for row in kept}
-    after: dict[str, str | None] = {}
-    for fid, row in gone.items():
-        after[fid] = same.get(picture_key(row))
-        if after[fid] is None:
-            mine = made_of(row)
-            best = max(files, key=lambda name: len(mine & files[name]), default=None)
-            after[fid] = best if best is not None and mine & files[best] else None
-    return after
-
-
-def in_place(before, gone, came) -> list[str]:
-    """The order of the images of a workspace after another reading: a new field stands where that one stood which was made of the
-    same picture, or of the same files."""
-    keys, order = {picture_key(row) for row in gone.values()}, list[str]()
-    waiting = {row["id"]: row for row in came}
-    same = {picture_key(row): row["id"] for row in came}
-    others = {fid: made_of(row) for fid, row in waiting.items() if picture_key(row) not in keys}
-    for row in before:
-        if row["id"] not in gone:
-            order.append(row["id"])
-            continue
-        own = same.get(picture_key(row))
-        here = [own] if own is not None and own in waiting else [fid for fid, files in others.items() if fid in waiting and files & made_of(row)]
-        order += here
-        for fid in here:
-            del waiting[fid]
-    return [*order, *waiting]
 
 
 def run_import(store, settings, job, ends: Callable[[], bool] = lambda: False, reader: Reader | None = None) -> None:
@@ -462,19 +543,37 @@ def run_import(store, settings, job, ends: Callable[[], bool] = lambda: False, r
 
 
 def import_loop(store, settings, stopped, poll_seconds=0.1) -> None:
-    """Read the imports one after the other, beside the analyses, until the worker ends."""
-    reader = None
+    """Read the imports one after the other, beside the analyses, until the worker ends. What fails here, such as a process that
+    cannot be started now or a database that cannot be written, costs no analysis: it is tried again a little later, and a job that
+    was taken goes on when its lease has run out."""
+    reader, wait = None, 0.0
     try:
         while not stopped.is_set():
-            if reader is None or reader.process.poll() is not None:
-                reader = Reader(settings)  # ahead: a researcher waits for the first picture
-            job = store.claim_import()
-            if job is None:
-                stopped.wait(poll_seconds)
-                continue
-            ready, reader = reader, None
-            run_import(store, settings, job, stopped.is_set, ready)
+            try:
+                if reader is None or reader.process.poll() is not None:
+                    reader = Reader(settings)  # ahead: a researcher waits for the first picture
+                job = store.claim_import()
+                if job is not None:
+                    ready, reader = reader, None
+                    run_import(store, settings, job, stopped.is_set, ready)
+                elif wait == 0:
+                    stopped.wait(poll_seconds)
+                wait = 0.0
+            except Exception as problem:
+                wait = min(30.0, max(1.0, 2 * wait))
+                print(f"import_loop_failed: {type(problem).__name__}", file=sys.stderr, flush=True)  # its message may hold names of files
+                stopped.wait(wait)
     finally:
         if reader is not None:
             reader.stop()
 
+
+def forget_attempts(store) -> None:
+    """Delete what a worker left that was killed while it read an import: the files that it had unpacked."""
+    left = {path.name for path in store.safe_path("runs").iterdir() if path.is_dir()}
+    with store.read() as conn:
+        now = store.now(conn)
+        live = (jobs.c.lease == attempts.c.id) & (jobs.c.lease_until > now)
+        ended = conn.execute(select(attempts.c.id).join(jobs, jobs.c.id == attempts.c.job_id).where(jobs.c.kind == "import", ~live)).scalars().all()
+    for name in left.intersection(ended):
+        shutil.rmtree(store.safe_path("runs", name), ignore_errors=True)

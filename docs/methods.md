@@ -266,15 +266,20 @@ counted from 0) is measured, and none are put together: nobody knows that they a
 **In time.** The first time point is measured, or the one that was chosen. Its number, and its time from the first one where
 the file records it, are saved.
 
-**Red, green and blue.** Of a picture in these three, at most 4 million evenly spaced pixels are looked at. A pixel counts as
-shown when its largest value is above 12/255 of the range (255, or the largest value of a picture with more bits).
+**Red, green and blue.** A picture in these three is one colour only when the three say the same at every pixel. Every pixel is
+looked at, the dark ones too. Lead is the plane with the largest sum, and s the share of it that another plane has over all
+pixels, Σ lead·plane / Σ lead².
 
-- *Equal*: in at least 99 % of the shown pixels the three differ by at most 2/255 of the range. One colour is measured.
-- *Bright ground*: the median of the smallest of the three is above 0.2 of the range, as with DAB, H&E or a photograph. Three
-  colours; the field is marked, because there a larger value means less stain, and only number and area mean something.
-- *One hue*: with the smallest of the three taken off, at least 97 % of the colour points in one direction (cosine 0.9 or
-  more to the mean). The plane that holds most of it is measured.
-- Everything else is three colours.
+- *Equal*: the three hold the same values. One of them is measured.
+- *One hue*: every value of each other plane is s times that of the lead, but for the rounding: at most 1.5, for each plane of a
+  sum. The lead is measured. So a second stain counts from a difference of 2 of 255 on, also in a single pixel, and a dark
+  picture is measured where its light is.
+- In a JPEG or WebP single pixels go astray, and packing them has mixed the three. There the mean difference over 7 × 7 pixels
+  has to stay within 3 + 0.025 × the largest value of the lead. On real two-colour overlays, saved as JPEG with quality 90, a
+  second stain that was cut to a patch of 14 × 14 pixels is seen from 12 of 255 on. A picture of one stain with a scale bar or
+  a text in another colour, or packed more tightly, becomes three colours: nothing is lost, and one click makes it one.
+- Everything else is three colours. Where the median of the smallest of the three is above 0.2 of the range, as with DAB, H&E
+  or a photograph, the field is marked: there a larger value means less stain, and only number and area mean something.
 
 Values of a TIFF, PNG or JPEG of this kind are those after the picture was adjusted for the eye. The axis of a figure, the
 Methods and the table of an export (`intensity_source=display_code_rgb`; `sum_of_z_planes` for a sum) say so.

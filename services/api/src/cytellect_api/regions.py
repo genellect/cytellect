@@ -395,6 +395,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
         shown = "outline" if plane == "outline" and channel_id in info.outline_arrays else "channel"
+        if not store.files.field_has(f["workspace_id"], fid, f"{shown}-{channel_id}.npy"):
+            raise HTTPException(404, "field_not_found")  # read in another way since, and no result was made with it
         path = store.files.field(f["workspace_id"], fid, f"{shown}-{channel_id}.npy")
         # Rendered previews are kept next to the field's own planes (#317 A7): reopening a workspace with large
         # images rendered each plane again. The key holds the plane's identity, the display settings and the

@@ -743,8 +743,8 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
     fields run at once and other jobs go first. An idle slot may start an engine ahead of a run (`warm_ahead`) or,
     after one, replace a child without an engine that is bound to another workspace with a fresh one
     (`refresh_idle`). A
-    slot's unexpected error stops every slot: the caller re-raises it, as the single loop did. Returns the threads and
-    the list that receives an error.
+    slot's unexpected error stops every slot: the caller re-raises it, as the single loop did. What fails while an import is
+    read ends neither (imports.py). Returns the threads and the list that receives an error.
     """
     import threading
 
@@ -872,6 +872,11 @@ def cleanup(store):
             for descriptor in store.safe_path("runs").glob(".warm-*.json"):
                 if descriptor.stat().st_mtime < now - 5 * WARM_AHEAD_SECONDS:
                     descriptor.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+        from .imports import forget_attempts
+        try:
+            forget_attempts(store)
         except (OSError, ValueError):
             pass
         # Inspection copies of a process that stopped mid-inspection belong to no workspace (#284 W4).

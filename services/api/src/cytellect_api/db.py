@@ -139,9 +139,11 @@ fields = Table(
     Column("display_name", String),
     # The place among the workspace's images, in the order they were registered (next_position).
     Column("position", Integer),
-    # The import that made it (imports.py), and how it was read and which picture it is there.
+    # The import that made it (imports.py), how it was read and the name of its picture there, and what that is made of: the files
+    # that hold it, with its number in each of them (importing.py).
     Column("import_id", String, index=True),
     Column("import_key", String),
+    Column("made_of", JSON),
     Index("uq_fields_workspace_client_upload_id", "workspace_id", "client_upload_id", unique=True),
 )
 # Fields that others took the place of when their files were read in another way. In a table of their own, so that no list
@@ -171,6 +173,8 @@ imports = Table(
     Column("revised", Integer, default=0, nullable=False),
     Column("progress", JSON, nullable=False),
     Column("found", JSON, nullable=False),
+    # What was seen in each set of its files, so that they are not opened again to decide about them.
+    Column("seen", JSON, nullable=False),
     Index("uq_imports_client_id", "workspace_id", "client_import_id", unique=True),
 )
 revisions = Table(
