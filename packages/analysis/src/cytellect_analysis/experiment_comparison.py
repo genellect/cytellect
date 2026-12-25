@@ -455,7 +455,7 @@ class _Tests:
         """The model of a comparison whose spread is that of three groups or more."""
         if self.method != "automatic" or own.why is not None or len(own.spread) < 3:
             return None
-        key = own.within, own.units  # the same values can be compared in both ways
+        key = own.within, own.units
         if key not in self._models:
             self._models[key] = AdditiveModel(own.units, own.spread, blocks=own.within)
         return self._models[key]

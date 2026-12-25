@@ -349,15 +349,14 @@ def _ways(result: dict[str, Any]) -> dict[str, str]:
 
 
 def _residuals(result: dict[str, Any]) -> list[str]:
-    """Whose spread a common residual holds, where these are not just the groups with a P value, or where there are several."""
-    found: dict[tuple[bool, tuple[str, ...]], list[str]] = defaultdict(list)
+    """Whose spread a common residual holds, where these are not just the groups with a P value."""
+    found: dict[tuple[str, ...], list[str]] = defaultdict(list)
     for name, row in [*((f"{row['group_a']} versus {row['group_b']}", row) for row in result["comparisons"]), *([("all groups together", result["omnibus"])] if result["omnibus"] else [])]:
         if "residual_groups" in row["method_settings"]:
-            found[row["method_settings"]["blocks"] is not None, tuple(row["method_settings"]["residual_groups"])].append(name)
+            found[tuple(row["method_settings"]["residual_groups"])].append(name)
     if len(found) == 1:
-        return [f"The residual is that of {_listed(groups)}" for _, groups in found if list(groups) != _tested_groups(result)]
-    how = {True: f" within the {words(result)[1]}", False: ", all values as independent"} if len({within for within, _ in found}) > 1 else {}
-    return [f"The residual of {_listed(names)} is that of {_listed(groups)}{how.get(within, '')}" for (within, groups), names in found.items()]
+        return [f"The residual is that of {_listed(groups)}" for groups in found if list(groups) != _tested_groups(result)]
+    return [f"The residual of {_listed(names)} is that of {_listed(groups)}" for groups, names in found.items()]
 
 
 def _tests(result: dict[str, Any]) -> str:
