@@ -2,7 +2,7 @@
 
 The search is tested on registered public images, with two stand-ins for the detector: the outlines drawn for an image
 (BBBC039), from which what a wrong detection copy gives (a clump, pieces, nothing) is made; and what Fiji/StarDist found in
-nine small crops on the copies that the search asks for (fixtures/public/nuclear-size). Detections of today need Fiji."""
+thirteen small images on the copies that the search asks for (fixtures/public/nuclear-size). Detections of today need Fiji."""
 import json
 import math
 import os
@@ -247,6 +247,17 @@ def test_wide_nuclei_that_the_detector_cut_on_its_own_copy_are_found_whole():
         assert matched(crop.drawn, labels) == count(labels) >= matched(crop.drawn, crop.of_one_estimate())
 
 
+def test_wide_nuclei_that_touch_are_looked_at_again_though_what_was_found_explains_the_image():
+    """Neuroblastoma cells (public, with drawn outlines): on the copy of the estimate two nuclei are one, and halves of
+    others are missing. That explains the image well all the same; only their width asks for the finest copy."""
+    crop = Recorded("touching-wide-nuclei")
+    labels, _, record = detect_sized_nuclei(crop.image, crop)
+    first, second = record["looks"]
+    assert first["explained_share"] >= EXPLAINED_WELL and first["nuclei"] == count(crop.of_one_estimate()) == 5
+    assert second["reason"] == "finest" and crop.asked[1] is None
+    assert count(labels) == matched(crop.drawn, labels) == 8
+
+
 @pytest.mark.parametrize("name,nuclei,by_eye", [("chromocentres-48h", 20, 21), ("chromocentres-24h", 17, 19)])
 def test_the_bright_spots_of_a_nucleus_do_not_pass_for_nuclei(name, nuclei, by_eye):
     """Mouse nuclei with chromocentres, among condensed bodies of dying cells: on a fine copy the spots are found, 131 and
@@ -275,9 +286,30 @@ def test_a_noisy_plane_keeps_its_nuclei_and_an_empty_one_has_none():
         labels, _, record = detect_sized_nuclei(crop.image, crop)
         assert count(labels) == nuclei and np.array_equal(labels, crop.of_one_estimate())
     assert record["looks"][0]["nuclei"] == 0  # on the finest copy of plane 10 the detector sees nothing at all
-    crop = Recorded("empty-plane-6")
+    for name in ("empty-plane-6", "empty-plane-3"):  # of the second one the finest copy shows an object, too
+        crop = Recorded(name)
+        labels, _, record = detect_sized_nuclei(crop.image, crop)
+        assert count(crop.of_one_estimate()) == 1 and count(labels) == 0 and record["kept_because"] == "nothing_explained"
+    assert record["looks"][0]["nuclei"] == 1
+
+
+def test_a_nucleus_nearly_as_wide_as_the_field_is_not_taken_for_an_uneven_background():
+    """Two thirds of the field (public, with drawn outlines): a background that varies within the field can take its
+    place, but it explains far more than it leaves open."""
+    crop = Recorded("very-wide-nucleus")
     labels, _, record = detect_sized_nuclei(crop.image, crop)
-    assert count(crop.of_one_estimate()) == 1 and count(labels) == 0 and record["kept_because"] == "nothing_explained"
+    assert count(labels) == matched(crop.drawn, labels) == 1
+    assert record["looks"][record["kept"]]["typical_diameter_px"] > 0.6 * max(crop.image.shape)
+
+
+def test_an_embryo_is_not_one_nucleus_however_well_its_outline_explains_the_image():
+    """A fruit fly embryo on a dark field (public, 289 nuclei drawn), found as one object on two copies. Against a stiff
+    background it explains more than its nuclei do, and nothing against theirs: a detection has to hold against every one."""
+    crop = Recorded("embryo")
+    labels, _, record = detect_sized_nuclei(crop.image, crop)
+    assert [look["nuclei"] for look in record["looks"]] == [1, 1, 324] and count(crop.of_one_estimate()) == 1
+    assert explained_share(crop.image, crop.of_one_estimate(), record["component_diameter_px"]) > 0.8
+    assert record["kept"] == 2 and matched(crop.drawn, labels) >= 0.95 * count(crop.drawn)
 
 
 def test_a_clump_does_not_win_by_the_glow_around_it():
@@ -485,6 +517,7 @@ def test_the_methods_text_gives_the_numbers_that_the_search_uses():
     assert (nuclear_detection.SURROUNDINGS, nuclear_detection.WIDE, nuclear_detection.COARSER, MAXIMUM_LOOKS) == (0.1, 0.25, 3, 3)
     assert ("a tenth of the long side" in text and "wider than a quarter of the field's long side" in text
             and "one three times coarser, three detections at most" in text)
+    assert nuclear_detection.EXPLAINED_MOSTLY == 0.5 and "less than half on their own terms" in text
 
 
 def test_a_later_detection_that_fails_fails_the_field_with_its_reason(tmp_path, monkeypatch):
@@ -648,7 +681,8 @@ def test_real_detections_of_a_field_without_nuclei_and_of_one_under_a_bright_bac
 
 @pytest.mark.fiji
 @pytest.mark.parametrize("name", ["chromocentres-48h", "chromocentres-24h", "organoid", "wide-nucleus", "wide-nuclei",
-                                  "one-small-nucleus", "noisy-plane-12", "noisy-plane-10", "empty-plane-6"])
+                                  "touching-wide-nuclei", "very-wide-nucleus", "one-small-nucleus", "embryo",
+                                  "noisy-plane-12", "noisy-plane-10", "empty-plane-6", "empty-plane-3"])
 def test_real_detections_of_the_small_crops_end_as_the_recorded_ones(fiji, name):
     """What the fast tests take from fixtures/public/nuclear-size/detections.npz is what the detector finds today."""
     crop = Recorded(name)

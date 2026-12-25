@@ -2288,7 +2288,7 @@
  "rounds": "Round 1 was run once, with the method of commit 66298efa2, and led to a change of the method. Round 2 holds images that no version had been run on, listed before it was run: two new sources, the sources without outlines of the first drawing, and the slides of the mouse tissues (cellbindb) that round 1 had left out. An independent review (2026-12-25) then found that wide nuclei were cut into pieces, and the method was repaired on the development images of round 3. Round 3 holds images of sources that no version had been run on. Sources and images were drawn by name; the copy whose detection serves as the reference was chosen by eye; all of it was written here before any method was run (method: commit d41f7f469). After that run one rule was changed because of a noisy plane that the review had named (what counts where the finest copy shows nothing); run again, none of the 207 results changed. Of the sources drawn for it, four were left out before that: two of laboratories that had served the development (10617532, 17586449), one whose outlines do not divide nuclei that touch (13306714), and of 20721416 the phase-contrast image.",
  "test_crops": {
   "what": "Small crops for the tests (tests/test_nuclear_detection.py), pixel values unchanged. detections.npz: what Fiji/StarDist found in each on the copies that the search asks for (key: crop/long side of the copy), and the published outlines (crop/drawn).",
-  "detections_sha256": "c22a753a795278a5418ffc522a82261059d2dc07c4b683a6895cf04296205ec1",
+  "detections_sha256": "9e25d8f7750a2314ebe1674641f7a1b424f7f47afc098a19df28a8bccace8896",
   "chromocentres-48h.tif": {
    "source": "s-biad1495",
    "file": "YAP/Nup133KO/NP_48h/Rep1/NPKO133_B8_48h_YAP-594_002.tif",
@@ -2350,6 +2350,18 @@
    "sha256": "600ddcc8b4c29b84516585436744759de6534fdf8e8387caed269827b087c471",
    "pixels_sha256": "a8ae5f1061010ed846d5d68bf12a4845dcfa46135f8d23e7af3b9b97ac436381"
   },
+  "touching-wide-nuclei.tif": {
+   "source": "s-bsst265",
+   "file": "dataset.zip, rawimages/Neuroblastoma_8.tif",
+   "window": [
+    384,
+    226,
+    386,
+    386
+   ],
+   "sha256": "1804cec3561532dbeb0132c02cea42aebbb698aac7977d0c283d22eed784540f",
+   "pixels_sha256": "1e3610ffe48f9bfc6272efb9e5917c460d79a46ec08af9fd9d4a4ecd6e2899d6"
+  },
   "noisy-plane-12.tif": {
    "source": "survey",
    "file": "G01 (cells3d.tif) of fixtures/public/variety/catalog.json",
@@ -2373,6 +2385,32 @@
    "plane": 6,
    "sha256": "d5a3e8359a261b016dca511718fae6b887ba3340b84aaebf31dca5cd27c0af42",
    "pixels_sha256": "7df4c7e4db71b66fce34c2a8c6128affed5c851536937a870423c84e1a4bd5ff"
+  },
+  "empty-plane-3.tif": {
+   "source": "survey",
+   "file": "G01 (cells3d.tif) of fixtures/public/variety/catalog.json",
+   "channel": "nuclei",
+   "plane": 3,
+   "sha256": "e0c9aa65dbc39fa44477e950c0cb809fd9f903c039e9322dc31ca1cbe7e673bb",
+   "pixels_sha256": "aebfc5bb7d9aaa7a1cbeaf8bbd8ca3fed32b36803e2914ba89c0db79f0c9eeb5"
+  },
+  "embryo.tif": {
+   "source": "bbbc038",
+   "file": "stage1_train.zip, 20b20ab049372d184c705acebe7af026d3580f5fd5a72ed796e3622e1685af2f (whole image, the first of three equal channels)",
+   "sha256": "c9f25b5e39e65cc970aed513241430b7ceb3e260923046910e3885e1cf7dfecb",
+   "pixels_sha256": "ea877a6018df6dd9ca1fb6ca8c45608dfa622d3fd2fd44b55d4eb1f6bccbc477"
+  },
+  "very-wide-nucleus.tif": {
+   "source": "s-bsst265",
+   "file": "dataset.zip, rawimages/Neuroblastoma_3.tif",
+   "window": [
+    498,
+    808,
+    133,
+    133
+   ],
+   "sha256": "2114139eb02d9d6089968e220c9507a2fb665f104dd92dda6921949cc635ea86",
+   "pixels_sha256": "2fadc23bb95c4c59d17dc7250f42824c2788dd3b594867764dc992ddddf693e8"
   }
  }
 }

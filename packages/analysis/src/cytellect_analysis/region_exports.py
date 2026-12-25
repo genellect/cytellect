@@ -201,10 +201,11 @@ def _sized_methods(protocol):
             "bright spots do not decide. Where the nuclei explained less than 0.65, were typically wider than a quarter of "
             "the field's long side, or were narrower than 0.6 of the diameter looked for, detection was repeated on the "
             "finest copy or on one three times coarser, three detections at most. The one that explained most was kept, each "
-            "judged against the backgrounds that belong to all of them; of those that explained at least 0.9 as much as the "
-            "best and had no more than 1.5 times the fewest nuclei, the one with nuclei nearest to "
-            f"{TARGET_DIAMETER_PX} px on its copy. With a given diameter, the detection whose nuclei are nearest to it was "
-            "kept. Nuclei that explained no more than an uneven background would were discarded. StarDist segments nuclei of "
+            "judged against the backgrounds that belong to all of them (root mean square of the unexplained parts); of those "
+            "that explained at least 0.9 as much as the best and had no more than 1.5 times the fewest nuclei, the one with "
+            f"nuclei nearest to {TARGET_DIAMETER_PX} px on its copy. With a given diameter, the detection whose nuclei are "
+            "nearest to it was kept. Nuclei that explained no more than an uneven background would, and less than half on "
+            "their own terms, were discarded. StarDist segments nuclei of "
             "the size range of its training data (Schmidt et al. 2018). Label edges are coarser by the reduction factor and "
             "can be corrected; measurements retain original pixels.")
 

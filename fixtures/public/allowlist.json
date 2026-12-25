@@ -1852,7 +1852,7 @@
     "license": "CC0-1.0"
   },
   "fixtures/public/nuclear-size/detections.npz": {
-    "sha256": "c22a753a795278a5418ffc522a82261059d2dc07c4b683a6895cf04296205ec1",
+    "sha256": "9e25d8f7750a2314ebe1674641f7a1b424f7f47afc098a19df28a8bccace8896",
     "source": "Outlines that Fiji/StarDist found in the adjacent crops, and those that S-BSST265 publishes; adjacent manifest.json (test_crops)",
     "license": "CC-BY-4.0"
   },
@@ -1869,6 +1869,26 @@
   "fixtures/public/nuclear-size/empty-plane-6.tif": {
     "sha256": "d5a3e8359a261b016dca511718fae6b887ba3340b84aaebf31dca5cd27c0af42",
     "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/touching-wide-nuclei.tif": {
+    "sha256": "1804cec3561532dbeb0132c02cea42aebbb698aac7977d0c283d22eed784540f",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/empty-plane-3.tif": {
+    "sha256": "e0c9aa65dbc39fa44477e950c0cb809fd9f903c039e9322dc31ca1cbe7e673bb",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/embryo.tif": {
+    "sha256": "c9f25b5e39e65cc970aed513241430b7ceb3e260923046910e3885e1cf7dfecb",
+    "source": "https://bbbc.broadinstitute.org/BBBC038 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/very-wide-nucleus.tif": {
+    "sha256": "2114139eb02d9d6089968e220c9507a2fb665f104dd92dda6921949cc635ea86",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
     "license": "CC0-1.0"
   }
 }

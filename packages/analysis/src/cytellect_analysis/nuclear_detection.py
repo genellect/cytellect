@@ -57,6 +57,7 @@ ABOVE_NOISE = 3  # standard deviations of the noise that a nucleus stands above 
 EXPLAINED_WELL = 0.65  # share of the image's structure that the nuclei found explain
 EXPLAINED_EQUALLY = 0.9  # two results explain the image equally well: at least this part of the better one
 NOTHING_EXPLAINED = 0.02
+EXPLAINED_MOSTLY = 0.5  # more than is left open
 UNEVEN = 1 / 8  # the background of a field without nuclei varies over no less than this part of its long side
 BACKGROUND_SHOWN = 2  # a background shows itself in a field that is this many times wider than it is smooth
 SMALLER_THAN_EXPECTED = 0.6  # diameter found / looked for: nuclei in pieces, or touching ones in the estimate
@@ -220,40 +221,40 @@ class _Look:
         return 1.0 - self.left_open(self.structure.smoothness(self.diameter)) if self.nuclei else 0.0
 
 
-def _shares(looks: list[_Look], others: tuple[float, ...] = ()) -> list[float]:
+def _shares(looks: list[_Look]) -> list[float]:
     """What every detection explains when each is judged on the terms of all.
 
     How smooth the background of an image is, is not known. The pieces of a wide nucleus explain its texture as long as the
     background may follow the nucleus around them; a clump, or a whole embryo, explains the image as long as the background
-    may not follow a glow. So every detection is judged against the backgrounds that go with the nuclei of each, and the
-    mean counts (of the logarithms of what is left open). A background as smooth as the field is wide, or smoother, hardly
-    shows itself in the field: it counts in proportion. ``others`` are further backgrounds (sigma on the grid).
+    may not follow a glow. So every detection is judged against the backgrounds that go with the nuclei of each. It has to
+    hold against all of them: the root mean square of what is left open counts, in which one good value does not hide a bad
+    one, as it would for an embryo, which against the background of its nuclei explains nothing. A background as smooth as
+    the field is wide, or smoother, hardly shows itself in the field: it counts in proportion.
     """
     looks_with = [look for look in looks if look.nuclei]
     if not looks_with:
         return [0.0] * len(looks)
     structure = looks_with[0].structure
-    terms = [*(structure.smoothness(look.diameter) for look in looks_with), *others]
+    terms = [structure.smoothness(look.diameter) for look in looks_with]
     weights = [min(1.0, max(structure.grid.shape) / (BACKGROUND_SHOWN * sigma)) for sigma in terms]
 
     def share(look: _Look) -> float:
-        logs = [weight * math.log(max(look.left_open(sigma), 1e-3)) for sigma, weight in zip(terms, weights, strict=True)]
-        return 1.0 - math.exp(sum(logs) / sum(weights))
+        squares = [weight * look.left_open(sigma) ** 2 for sigma, weight in zip(terms, weights, strict=True)]
+        return 1.0 - math.sqrt(sum(squares) / sum(weights))
 
     return [share(look) if look.nuclei else 0.0 for look in looks]
 
 
 def _is_nothing(look: _Look, looks: list[_Look]) -> bool:
     """Whether the nuclei found are none: what a coarse copy shows of an empty field explains no more than an uneven
-    background would, which varies as much as one can. Such a background alone decides where the detector sees nothing at
-    all on the finest copy; otherwise the nuclei's own terms count as well, since a nucleus as wide as the field is hard to
-    tell from an uneven background. In a noisy field a coarser copy can show nuclei that the finest one does not."""
-    if not look.nuclei:
+    background would, which varies as much as one can. A nucleus as wide as the field is hard to tell from such a
+    background: nuclei that explain more than they leave open, on their own terms, pass as well, unless the detector sees
+    nothing at all on the finest copy. In a noisy field a coarser copy can show nuclei that the finest one does not."""
+    if look.explained < NOTHING_EXPLAINED:
         return True
-    uneven = max(look.structure.grid.shape) * UNEVEN
-    if not max(looks, key=lambda other: other.copy).nuclei:
-        return 1.0 - look.left_open(uneven) < NOTHING_EXPLAINED
-    return _shares([look], (uneven,))[0] < NOTHING_EXPLAINED
+    if 1.0 - look.left_open(max(look.structure.grid.shape) * UNEVEN) >= NOTHING_EXPLAINED:
+        return False
+    return look.explained < EXPLAINED_MOSTLY or not max(looks, key=lambda other: other.copy).nuclei
 
 
 def _choose(looks: list[_Look], length: int) -> _Look:
