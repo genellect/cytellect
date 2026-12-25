@@ -19,18 +19,22 @@ from .images import open_tiff
 MAX_TEXT = 4 * 1024 * 1024
 # A value outside of these is a scale that was never set, or one in another unit, not a light microscope's.
 MIN_UM, MAX_UM = 1e-3, 100.0
+# Resolutions of screens and prints, in pixels per inch. Fiji turns them into a pixel size when it saves such a file as OME-TIFF.
+PRINT_DPI = (72, 96, 100, 150, 200, 300, 400, 600, 1200, 2400)
 # ImageJ writes µ as an escape in its own text.
 UNITS_UM = {"µm": 1.0, "\u03bcm": 1.0, "\\u00b5m": 1.0, "um": 1.0, "micron": 1.0, "microns": 1.0, "micrometer": 1.0,
             "nm": 1e-3, "mm": 1e3}
 CENTIMETRE = 3  # ResolutionUnit of TIFF
 
 
-def _size(x: tuple, y: tuple, source: str, most: float = MAX_UM) -> dict | None:
+def _size(x: tuple, y: tuple, source: str) -> dict | None:
     """Two pairs of a value and its unit."""
     if any(str(unit).strip().lower() not in UNITS_UM for _, unit in (x, y)):
         return None
     sizes = [float(value) * UNITS_UM[str(unit).strip().lower()] for value, unit in (x, y)]
-    if not all(math.isfinite(value) and MIN_UM <= value < most for value in sizes):
+    if not all(math.isfinite(value) and MIN_UM <= value < MAX_UM for value in sizes):
+        return None
+    if any(math.isclose(sizes[0] * dpi, 25400, rel_tol=1e-4) for dpi in PRINT_DPI):
         return None
     return {"pixel_size_x_um": sizes[0], "pixel_size_y_um": sizes[1], "source": source}
 
@@ -43,9 +47,9 @@ def _ome(xml: str) -> dict | None:
         return None
     image, record = pixels[0]
     if "PhysicalSizeX" not in record:  # the first schemas had it in the image, always in µm
-        return _size((image["PixelSizeX"], "µm"), (image["PixelSizeY"], "µm"), "ome_metadata", 1e6)
+        return _size((image["PixelSizeX"], "µm"), (image["PixelSizeY"], "µm"), "ome_metadata")
     x, y = ((record[f"PhysicalSize{axis}"], record.get(f"PhysicalSize{axis}Unit", "µm")) for axis in "XY")
-    return _size(x, y, "ome_metadata", 1e6)
+    return _size(x, y, "ome_metadata")
 
 
 def _imagej(tif: tifffile.TiffFile) -> dict | None:

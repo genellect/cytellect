@@ -67,6 +67,9 @@ def test_ome_records_it_with_the_pixels_and_at_first_with_the_image(tmp_path):
     assert ome("first.tif", image='PixelSizeX="0.6459" PixelSizeY="0.6459" PixelSizeZ="0"')["pixel_size_y_um"] == .6459
     assert ome("one.tif", pixels='PhysicalSizeX="0.2"') is None and ome("none.tif") is None
     assert ome("pixel.tif", pixels='PhysicalSizeX="1" PhysicalSizeXUnit="pixel" PhysicalSizeY="1"') is None
+    # A 72 and a 300 dpi file that Fiji saved as OME-TIFF; a size between them can be a slide scanner's or a macro lens's.
+    dpi = {size: ome("dpi.tif", pixels=f'PhysicalSizeX="{size}" PhysicalSizeY="{size}"') for size in (25400 / 72, 25400 / 300, "84.6666", 80)}
+    assert [size for size, found in dpi.items() if found] == [80]
 
 
 def test_metamorph_and_metaxpress_record_it_in_their_own_way(tmp_path):

@@ -671,7 +671,8 @@ a lamp or a detector can differ without being recorded.
 **Pixel size.** The size is read where the program that wrote the file says that it is one: OME (`PhysicalSizeX/Y`), ImageJ
 and Fiji (their unit with the resolution; pixels per centimetre where the TIFF says so, as ImageJ2 writes them), MetaMorph and
 MetaXpress (their own records). The resolution of a TIFF alone is not one: it is mostly the 72 dpi of a screen or the 300 dpi of
-a print. Neither is a value below 1 nm or above 100 µm. The images of one field, one per stain, have to agree within 0.1%; otherwise none is
+a print. Neither is a value below 1 nm, above 100 µm,
+or of exactly such a resolution (300 dpi is 84.67 µm), which Fiji writes when it saves such a file as OME-TIFF. The images of one field, one per stain, have to agree within 0.1%; otherwise none is
 used. A size the file records is used as it is (`calibration.source: "file"`), and can be entered or changed for
 one field or all (`source: "entered"`) before or after the measurement. An area in µm² is the saved pixel count times the
 pixel's area, so nothing is measured again: only the areas in µm² change. A saved result keeps the size it was calculated
