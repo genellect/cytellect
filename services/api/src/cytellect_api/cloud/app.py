@@ -71,16 +71,13 @@ def _remove(api: FastAPI, method: str, path: str) -> None:
         api.router.routes.remove(route)
 
 
-def install(api: FastAPI, settings: Settings, store: Store) -> None:
-    """Makes the API of create_app that of the Web service."""
-    for method, path in REMOVED_ROUTES:
-        _remove(api, method, path)
-    newest = functools.cache(schema_head)
+newest = functools.cache(schema_head)
 
-    def look() -> tuple[str | None, str | None]:
-        """Why this version cannot work with its database, or None, and the version of the schema."""
-        postgres.PATIENCE.set(ANSWER_SECONDS)
-        with store.read() as conn:
+
+def readiness(settings: Settings, store: Store) -> tuple[str | None, str | None]:
+    """Why this version cannot work with its database now, or None, and the number of the schema that the database has."""
+    try:
+        with postgres.patience(ANSWER_SECONDS), store.read() as conn:
             schema = (conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
                       if inspect(conn).has_table("alembic_version") else None)
             # A newer database has all that this version knows: it goes on when it is put back in place of a later one.
@@ -92,15 +89,23 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
                 return "retention_policy_missing", schema
             if settings.database_url and not conn.exec_driver_sql(postgres.WRITABLE).scalar_one():
                 return "database_read_only", schema
-        return None, schema
+            return None, schema
+    except (HTTPException, SQLAlchemyError):
+        return "database_unreachable", None
+
+
+def install(api: FastAPI, settings: Settings, store: Store) -> None:
+    """Makes the API of create_app that of the Web service."""
+    for method, path in REMOVED_ROUTES:
+        _remove(api, method, path)
 
     @api.get("/v1/ready", include_in_schema=False)
     async def ready():
         """Whether this version can work with its database, asked each time. The containers are watched by /v1/health, which
         does not ask: they outlive a database that stops for a moment."""
         try:
-            refused, schema = await asyncio.wait_for(asyncio.to_thread(look), READY_SECONDS)
-        except (TimeoutError, HTTPException, SQLAlchemyError):
+            refused, schema = await asyncio.wait_for(asyncio.to_thread(readiness, settings, store), READY_SECONDS)
+        except TimeoutError:
             refused = "database_unreachable"
         if refused:
             raise HTTPException(503, refused)

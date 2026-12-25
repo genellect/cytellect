@@ -399,7 +399,8 @@
    - `security` の、送り元と `X-Cytellect-Request` の確認を、`cloud` の時の `/v1/internal/` で始まる道だけ飛ばす（`local` の答えは変えない）。Cookie を使わず、票か ID トークンで確かめる窓口なので、偽の依頼を送らせる攻撃は成り立たない。
 4. `GET /v1/ready`：`store.read()` で `alembic_version` と `retention_policy` を読む。よければ 200 `{"status": "ready", "version": …, "schema": …}`。だめなら 503 で、`database_unreachable`、`schema_outdated`（DB の番号が `schema_head()` より小さいか、まだない）、`retention_policy_missing`（この環境の決まりが記録されていない。別の環境の DB につないだ時も）、`database_read_only`（書き込めない。DB が読み取り専用の設定か、複製の台か、役割に書き込みの権利がない。書かずに、DB に尋ねる）のどれか。`schema` は DB の番号。DB のほうが新しい時は 200（切り戻した前の版が動けるようにするため）。呼ばれるたびに読むので、移行が終われば、起動し直さなくても 200 になる。
    - 5 秒以内に答える（`READY_SECONDS`。監視は 10 秒で切る）。DB に尋ねるのは別のスレッドで、答えがなければ `database_unreachable`。
-   - 尋ねる間だけ、DB を待つ秒数（`postgres.PATIENCE`）を 3 秒にする。答えない接続は捨て、残りの時間でつなぎ直す。ほかの依頼の待ち方は変えない。
+   - 尋ねる間だけ、DB を待つ秒数を 3 秒にする（`postgres.patience()`）。答えない接続は捨て、残りの時間でつなぎ直す。ほかの依頼の待ち方は変えない。
+   - 中身は関数 `readiness(settings, store)` に置く（W20-1 の `cloud check` も、これを呼ぶ）。
 5. `/v1/health` は変えない。Cloud Run の起動の確認には `/v1/health`、公開の手順と監視には `/v1/ready` を使う。DB が短く止まっても、台が作り直されないようにするため。
 6. 起動の命令は `cytellect serve --host 0.0.0.0 --port 8080`。`CYTELLECT_DATA_DIR=/tmp/cytellect` は、Cloud Run ではメモリーの上にある。いまの `configure_private_tmp` をそのまま使い、置く量は `CYTELLECT_FILE_CACHE_BYTES`（K5-1）で抑える。
 7. `cytellect cloud migrate`。`CYTELLECT_WORKSPACE_RETENTION_MODE` の値を `retention_policy` に記録する。`cloud` の時は、API と同じ 2 の確認をすべて通し、ジョブだけが使う住所 `CYTELLECT_DATABASE_DIRECT_URL` にも、`CYTELLECT_DATABASE_URL` と同じ形を求める。`cloud` でない時（開発者の DB と試験）は、この住所があり、決まりが `ttl` か `manual` であればよい。合わなければ、DB に触らずに、2 と同じ文と終了コード 2 で終わる。記録済みの決まりと違えば、移行もせずに `cloud_migrate_failed: the database records the retention mode <記録>, CYTELLECT_WORKSPACE_RETENTION_MODE is <設定>` で終わる（終了コード 1）。
