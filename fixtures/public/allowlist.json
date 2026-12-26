@@ -1852,7 +1852,7 @@
     "license": "CC0-1.0"
   },
   "fixtures/public/nuclear-size/detections.npz": {
-    "sha256": "9e25d8f7750a2314ebe1674641f7a1b424f7f47afc098a19df28a8bccace8896",
+    "sha256": "8906f9ef43f30aed507dd814fb494405e96585ec41be1f2b6d306bd83facfa8c",
     "source": "Outlines that Fiji/StarDist found in the adjacent crops, and those that S-BSST265 publishes; adjacent manifest.json (test_crops)",
     "license": "CC-BY-4.0"
   },
@@ -1890,5 +1890,10 @@
     "sha256": "2114139eb02d9d6089968e220c9507a2fb665f104dd92dda6921949cc635ea86",
     "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
     "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/glow-without-nuclei.tif": {
+    "sha256": "273ac2346a0e665af7dd1b701b9d5b261022ff4cca29301f3e71de82d3afd5c7",
+    "source": "https://idr.openmicroscopy.org/search/?query=Name:idr0010 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
   }
 }

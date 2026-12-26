@@ -2,7 +2,7 @@
 
 The search is tested on registered public images, with two stand-ins for the detector: the outlines drawn for an image
 (BBBC039), from which what a wrong detection copy gives (a clump, pieces, nothing) is made; and what Fiji/StarDist found in
-thirteen small images on the copies that the search asks for (fixtures/public/nuclear-size). Detections of today need Fiji."""
+fourteen small images on the copies that the search asks for (fixtures/public/nuclear-size). Detections of today need Fiji."""
 import json
 import math
 import os
@@ -16,7 +16,6 @@ from cytellect_analysis.engine import EngineUnavailable, nuclear_detection_shape
 from cytellect_analysis.nuclear_detection import (
     EXPLAINED_WELL,
     MAXIMUM_LOOKS,
-    MINIMUM_SHORT_SIDE,
     PROTOCOL,
     _Structure,
     detect_sized_nuclei,
@@ -158,6 +157,10 @@ def test_the_share_that_nuclei_explain_falls_when_they_are_missing_merged_or_els
     assert explained_share(image, np.roll(drawn, (10, 10), (0, 1)), 20) < share - 0.2
     # Neither the brightness nor the contrast of an image changes it.
     assert explained_share(image // 2 + 1000, drawn, 20) == pytest.approx(share, abs=0.02)
+    # In a large field, which is judged on blocks of pixels, it is greatest where the nuclei are, not half a block beside.
+    image, drawn = (np.tile(array, (6, 6)) for array in (image, drawn))
+    share = explained_share(image, drawn, 20)
+    assert all(explained_share(image, np.roll(drawn, (shift, shift), (0, 1)), 20) < share for shift in (-2, 2))
 
 
 def test_touching_nuclei_found_as_one_are_looked_at_again_on_the_finest_copy():
@@ -266,6 +269,11 @@ def test_the_bright_spots_of_a_nucleus_do_not_pass_for_nuclei(name, nuclei, by_e
     labels, _, record = detect_sized_nuclei(crop.image, crop)
     assert count(labels) == nuclei and abs(nuclei - by_eye) <= 2
     assert max(look["nuclei"] for look in record["looks"]) > 4 * by_eye
+    # What counts ends at 1.5 times the brightness of a usual nucleus, and the spots do not set what is usual.
+    structure = _Structure(crop.image)
+    inside = labels[structure.places] > 0
+    background, usual = np.median(structure.grid[~inside]), np.median(structure.grid[inside])
+    assert 1.4 < (structure.grid.max() - background) / (usual - background) < 1.6
 
 
 def test_the_limit_on_brightness_does_not_cut_into_usual_nuclei():
@@ -291,6 +299,17 @@ def test_a_noisy_plane_keeps_its_nuclei_and_an_empty_one_has_none():
         labels, _, record = detect_sized_nuclei(crop.image, crop)
         assert count(crop.of_one_estimate()) == 1 and count(labels) == 0 and record["kept_because"] == "nothing_explained"
     assert record["looks"][0]["nuclei"] == 1
+
+
+def test_a_glow_that_only_a_coarse_copy_shows_is_no_nucleus():
+    """A stain without nuclei (public, DNA damage foci): on a coarse copy its glow passes for one object, which explains more
+    than it leaves open, as a nucleus as wide as the field does. The finest copy decides: a nucleus shows there, too."""
+    crop = Recorded("glow-without-nuclei")
+    labels, _, record = detect_sized_nuclei(crop.image, crop)
+    assert count(crop.of_one_estimate()) > 0 and count(labels) == 0 and record["kept_because"] == "nothing_explained"
+    glow = min(record["looks"], key=lambda look: look["detection_long_side_px"])
+    assert glow["nuclei"] == 1 and max(record["looks"], key=lambda look: look["detection_long_side_px"])["nuclei"] == 0
+    assert explained_share(crop.image, crop.on(glow["detection_max_side_px"]), glow["typical_diameter_px"]) > 0.5
 
 
 def test_a_nucleus_nearly_as_wide_as_the_field_is_not_taken_for_an_uneven_background():
@@ -375,7 +394,7 @@ def test_no_copy_is_asked_for_on_which_there_is_nothing_to_see():
         detect_sized_nuclei(strip, detector)
         detect_sized_nuclei(strip, given := Detector(*[np.zeros(strip.shape, np.uint32)] * MAXIMUM_LOOKS), diameter_px=600)
         for side in [*detector.sides, *given.sides]:
-            assert min(nuclear_detection_shape(strip.shape, detection_max_side=side)) >= min(height, MINIMUM_SHORT_SIDE)
+            assert min(nuclear_detection_shape(strip.shape, detection_max_side=side)) >= min(height, 16)
 
 
 def test_at_most_three_detections_and_none_of_the_same_size():
@@ -397,6 +416,9 @@ def test_a_given_diameter_takes_the_place_of_the_estimate():
     # Nuclei in pieces: once more on a coarser copy, and the detection nearest to the given size is kept.
     labels, _, record = detect_sized_nuclei(image, Detector(in_pieces(drawn, 20), drawn), diameter_px=typical)
     assert labels is drawn and record["kept"] == 1
+    # An object as large as the field explains nothing, and is no nucleus however near it comes to the given size.
+    labels, _, record = detect_sized_nuclei(image, Detector(drawn, np.ones_like(drawn)), diameter_px=8 * typical)
+    assert labels is drawn and record["kept"] == 0 and record["kept_because"] == "nearest_to_the_given"
     for invalid in (0, -3, math.inf, math.nan):
         with pytest.raises(ValueError, match="nuclear_scale_diameter_invalid"):
             detect_sized_nuclei(image, Detector(drawn), diameter_px=invalid)
@@ -682,7 +704,8 @@ def test_real_detections_of_a_field_without_nuclei_and_of_one_under_a_bright_bac
 @pytest.mark.fiji
 @pytest.mark.parametrize("name", ["chromocentres-48h", "chromocentres-24h", "organoid", "wide-nucleus", "wide-nuclei",
                                   "touching-wide-nuclei", "very-wide-nucleus", "one-small-nucleus", "embryo",
-                                  "noisy-plane-12", "noisy-plane-10", "empty-plane-6", "empty-plane-3"])
+                                  "noisy-plane-12", "noisy-plane-10", "empty-plane-6", "empty-plane-3",
+                                  "glow-without-nuclei"])
 def test_real_detections_of_the_small_crops_end_as_the_recorded_ones(fiji, name):
     """What the fast tests take from fixtures/public/nuclear-size/detections.npz is what the detector finds today."""
     crop = Recorded(name)
