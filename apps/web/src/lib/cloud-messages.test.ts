@@ -5,6 +5,7 @@ import {readFileSync} from "node:fs";
 import path from "node:path";
 import {act, createElement, type FunctionComponent} from "react";
 import {createRoot} from "react-dom/client";
+import {renderToStaticMarkup} from "react-dom/server";
 import {afterEach, beforeAll, describe, expect, it, vi} from "vitest";
 import type {AccountState} from "./cloud-account";
 import type {components} from "./generated";
@@ -19,15 +20,16 @@ async function load(mode: "cloud" | "local" | "web") {
   vi.stubEnv("NEXT_PUBLIC_CYTELLECT_WEB_MODE", mode);
   return {api: await import("./api"), own: await import("./cloud-messages"), ai: await import("@/components/workspace/AiSettings"),
     progress: await import("./workspace/run-progress"), edits: await import("./workspace/region-edit-refusal"),
-    reasons: await import("./workspace/assistant-reasons"), intake: await import("./workspace/intake-record")};
+    reasons: await import("./workspace/assistant-reasons"), intake: await import("./workspace/intake-record"),
+    adapter: await import("./workspace/api-adapter"), panels: await import("@/components/workspace/review/showcase-ui"), discussion: await import("@/components/workspace/review/DiscussionPanel")};
 }
 type Edition = Awaited<ReturnType<typeof load>>;
 let cloud: Edition, local: Edition, web: Edition;
 beforeAll(async () => {cloud = await load("cloud"); local = await load("local"); web = await load("web"); vi.unstubAllEnvs();});
 afterEach(() => vi.unstubAllGlobals());
 
-/** The PC edition's words, and what only the person who installs or runs Cytellect can do. */
-const PC_EDITION = /この ?PC|管理者|オーナー|Docker|Windows|招待|インストーラー|デスクトップ|端末|ローカル|API|Setup|セットアップ|導入|フォント環境|接続先|接続キー|接続状態|通信状態|右上の/;
+/** The PC edition's words, and what only the person who installs or runs Cytellect can do. Nobody bills a researcher of the Web service. */
+const PC_EDITION = /課金|この ?PC|管理者|オーナー|Docker|Windows|招待|インストーラー|デスクトップ|端末|ローカル|API|Setup|セットアップ|導入|フォント環境|接続先|接続キー|接続状態|通信状態|右上の/;
 
 /** The codes of contracts.md 8.3 with the sentence of each, without its notes about later units. */
 const contract = (() => {
@@ -77,6 +79,20 @@ describe("the Web service's texts for a failure", () => {
     expect(errorMessage(new ApiError("proposal_budget_reconciliation_required", 503))).toBe("AI（解析提案・考察）：点検中");
     expect(errorMessage(new ApiError("proposal_rate_limited", 429, [], {retry_after_seconds: 1260}))).toBe("AI への依頼が短い時間に続いています。21 分後にもう一度送ってください。");
   });
+  it("lead to the contact form wherever they ask for it", () => {
+    const form = 'href="https://yuto-matsui.com/contact/" target="_blank" rel="noopener noreferrer">お問い合わせ</a>', asking = new Set<string>();
+    for (const edition of [cloud, local, web]) for (const code of everyCode()) {
+      const text = edition.api.errorCodeMessage(code), shown = renderToStaticMarkup(createElement(edition.panels.ErrorText, {text})), asks = edition === cloud && text.includes("お問い合わせください");
+      if (asks) asking.add(text);
+      expect([code, shown.includes(form)]).toEqual([code, asks]);
+    }
+    expect(asking.size).toBe(5);
+  });
+  it("say of a step that is gone what helps here", async () => {
+    const gone = ({adapter}: Edition) => adapter.createApiAdapter({request: async <T,>() => [] as T}).resume("w", {id: "j", revision_id: "r"} as Parameters<ReturnType<typeof adapter.createApiAdapter>["resume"]>[1], "f");
+    await expect(gone(cloud)).rejects.toThrow("処理が見つかりません。画面を再読み込みしてください。");
+    for (const edition of [local, web]) await expect(gone(edition)).rejects.toThrow("処理が見つかりません。作業の保存期限を確認してください。");
+  });
   it("stay the Web service's own: the other editions hold none and show none", () => {
     const own = new Set(Object.values(cloud.own.CLOUD_MESSAGES).flatMap(text => [text, text.replace("{日付}", "来月 1 日"), text.replace("{日付}", "1月1日")]));
     for (const edition of [local, web]) {
@@ -120,6 +136,25 @@ describe("the Web service's texts for the AI", () => {
   }
   const status = (state: string, source: string) => () => new Response(JSON.stringify({state, source}), {status: 200});
 
+  it("of a discussion that did not come do not speak of a bill", async () => {
+    /** The panel after a request that the service refuses with `code`. */
+    const refused = async (edition: Edition, status: number, code: string) => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({state: "available", source: "operator"}), {status: 200})));
+      const host = document.createElement("div"), root = createRoot(host), Provider = edition.ai.AiProvider as FunctionComponent<{demo: boolean}>;
+      const adapter = {discussionHistory: async () => ({current: null, previous: null}), draftDiscussion: async () => {throw new edition.api.ApiError(code, status);}} as unknown as Parameters<typeof edition.discussion.DiscussionPanel>[0]["adapter"];
+      await act(async () => {root.render(createElement(Provider, {demo: false}, createElement(edition.discussion.DiscussionPanel, {adapter, job: "j", demo: false})));});
+      await act(async () => {[...host.querySelectorAll("button")].find(button => button.textContent === "考察を生成")!.click();});
+      const text = [...host.querySelectorAll('p[role="status"]')].at(-1)!.textContent;
+      act(() => root.unmount());
+      return text;
+    };
+    const cases: Array<[number, string, string, string]> = [
+      [502, "request_failed", "AI の出力を読み取れませんでした。再生成すると、今月の枠を使う場合があります。再生成", "AI の出力を読み取れませんでした。再生成すると再度課金される場合があります。再生成"],
+      [409, "proposal_explicit_retry_required", "前回の依頼が未完了です。再生成すると、今月の枠を使う場合があります。再生成", "前回の依頼が未完了です。再生成には課金される場合があります。再生成"],
+    ];
+    for (const [status, code, here, there] of cases) expect([code, await refused(cloud, status, code), await refused(local, status, code), await refused(web, status, code)]).toEqual([code, here, there, there]);
+    expect(await refused(cloud, 503, "proposal_service_misconfigured")).toBe("AI のサービスに問題があります。続く場合は、お問い合わせください。 お問い合わせ");
+  });
   it("offer no set-up and no check of the service", async () => {
     const available = await shown(cloud, status("available", "operator")), stopped = await shown(cloud, status("unconfigured", "none")), unread = await shown(cloud, () => new Response("{}", {status: 503}));
     expect(available).toMatchObject({line: "", buttons: []});
