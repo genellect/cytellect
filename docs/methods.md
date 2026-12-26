@@ -113,9 +113,12 @@ Policy `1.3.0/raw_intensity` (2026-12-25, Methods `1.5.0`) gives the same values
 the [level of the background](#background-level-200-2026-12-25) or the reason why there is none. It is subtracted from no
 value of the table: whether a background is subtracted is decided for all images of a figure together
 ([how brightness is decided](#how-brightness-is-decided-100-2026-12-25)). Every measured region and,
-for compartments and cells, every nucleus of the source revision is left out of the background. New analyses use 1.3.0. An
+for compartments and cells, every nucleus of the source revision is left out of the background. Policy `1.4.0/raw_intensity`
+(2026-12-26, Methods `1.6.0`) adds to every nucleus the mean and the number of pixels of
+[the ring around it](#the-ring-around-a-nucleus-100-2026-12-26), `ring_mean` and `ring_px`, and changes nothing else. New analyses that the server
+plans use 1.4.0; the screens of the PC name 1.3.0. An
 analysis that holds raw values keeps their version for the images that are added to it (`region_enqueue.raw_version_of`), so
-that one figure never mixes them. Tables of 1.1.0 stay as they are and replay to the same bytes.
+that one figure never mixes them. Tables of 1.1.0 and 1.3.0 stay as they are and replay to the same bytes.
 
 For each original-coordinate label and channel, mean and median use all original
 pixels that hold a number; integrated intensity is their sum. Storage-limit and recorded
@@ -224,6 +227,28 @@ illumination is uneven (Zenodo 7950222). Where cells cover a small image altoget
 to +43% in pieces of 128 px of the studies it was chosen on). In tissue without any gap nothing tells the background from
 the tissue, and the level says nothing about it. Pixels are not corrected for uneven illumination.
 
+
+## The ring around a nucleus 1.0.0 (2026-12-26)
+
+Most antibodies stain something else than the nucleus. `stain-ring/1.0.0` (`stain_ring.py`) measures the cell next to its
+nucleus without an outline of the cell. A pixel belongs to the ring of a nucleus when it
+
+- lies in no nucleus,
+- lies more than 0.5 µm and at most 3 µm from the outline of this nucleus (Euclidean distance between pixel centres), and
+- is nearer to it than to every other nucleus. A pixel that is as near to two belongs to neither.
+
+The ring begins half a pixel out where a pixel is wider than 1 µm, and is never thinner than one pixel. Without a recorded pixel
+size the middle nucleus of the image (by area) is taken to be 12 µm wide; the table records the lengths, the pixel size and where it is
+from. The mean is that of the pixels with a number, on unchanged values. A nucleus without any such pixel has no ring, which
+stops nothing. Only the region set `nuclei` has rings. A pixel size that is corrected later changes areas, not a measured ring.
+
+Published rings begin 0 to 3 µm from the nucleus and are 1 to 8 µm wide, for example 2.64 µm
+([10.1038/s41556-023-01266-x](https://doi.org/10.1038/s41556-023-01266-x)) or 2 to 10 µm
+([10.1016/j.cels.2018.05.011](https://doi.org/10.1016/j.cels.2018.05.011)). Wide ones leave the cell: with 10 µm, NF-κB of
+endothelial cells without TNF (S-BIAD1294) was called nuclear.
+
+The rings take 0.4 s of processor time for an image of 2,048 × 2,048 pixels with 500 nuclei and three channels, beside 0.8 s for the
+rest of its measurement. One detection of such an image took 105 s, with the start of Fiji and on a busy computer.
 
 ## Planes of an imported field (field-reading/1.0.0)
 
@@ -852,6 +877,8 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
 | Raw measurement with the [background level](#background-level-200-2026-12-25) | Policy 1.3.0 (`raw_intensity`), protocol 3.0.0; `cytellect-background-level` 2.0.0 | New analyses: the values of policy 1.1.0 with the level of every colour beside them (`background_level.py`) | Policy 1.1.0 unchanged and still accepted; an analysis that began with it keeps it. Measurement protocol 4.0.0 and its background 1.0.0 unchanged |
+| Raw measurement with [the ring around a nucleus](#the-ring-around-a-nucleus-100-2026-12-26) | Policy 1.4.0 (`raw_intensity`), protocol 3.0.0; `stain-ring/1.0.0` | New analyses that the server plans, region set `nuclei` | Policies 1.1.0 and 1.3.0 unchanged and still accepted; an analysis that began with one keeps it and has no rings |
+| [Positive nuclei by settings](#positive-nuclei-110-one-limit-for-images-that-were-taken-alike-2026-12-26), [the place of a stain](#the-place-of-a-stain-100-2026-12-26) | `positive-nuclei/1.1.0`, `stain-place/1.0.0` | The calculation (`positive_nuclei.py`, `stain_place.py`); no request can ask for them yet | Positive nuclei 1.0.0 unchanged |
 | [How brightness is decided](#how-brightness-is-decided-100-2026-12-25) | `brightness/1.0.0` | Every brightness of a comparison 3.0.0, and the brightness by which it judges nuclei (`experiment_comparison_brightness.py`) | Comparisons 1.0.0 and 2.x and descriptions show the values that were measured |
 | [Positive nuclei](#positive-nuclei-100-2026-12-25) | `positive-nuclei/1.0.0` | A `positivity` of `positive_fraction` and `positive_count` (`gate_protocol`, `channel_id`, `shift`) in a comparison 3.0.0 and its live answer (`experiment_comparison_positive.py`) | GFP and channel gates unchanged; other requests refuse it (`positive_nuclei_comparison_3_required`) |
 | Region comparison 1.0.0, common statistics 2.0.0, statistics 1.2.3, figure policies | unchanged | Implemented | Replayed with their original definitions |
@@ -1713,6 +1740,74 @@ and a spread from one side of the mode, are what automatic gates of flow cytomet
 ([OpenCyto](https://doi.org/10.1371/journal.pcbi.1003806), [flowDensity](https://doi.org/10.1093/bioinformatics/btu677)); a scale
 that is linear around zero is theirs, too ([logicle](https://doi.org/10.1002/cyto.a.20258)). Markers such as Ki67 are graded
 ([Miller 2018](https://doi.org/10.1016/j.celrep.2018.06.110)): a limit is a decision, and the histogram shows it.
+
+### Positive nuclei 1.1.0: one limit for images that were taken alike (2026-12-26)
+
+`positive-nuclei/1.1.0` (`decide_positive_alike`) is the rule of 1.0.0 without any change, applied separately to each class of
+images that were taken with the same settings. The classes (`brightness.taken_alike`) follow from the settings that
+[brightness 1.0.0](#how-brightness-is-decided-100-2026-12-25) leaves uncorrected: an exposure that was divided by parts nothing, and an image
+whose file does not record a setting goes to the largest class that it does not contradict. Within a class all experiments
+are judged together, as in 1.0.0 where a brightness means the same in all of them; nothing is taken from one class to another.
+Where all images were taken alike, the limits are those of 1.0.0. Saved figures keep 1.0.0. This version stands ready; no
+comparison asks for it yet.
+
+**Why.** In the E-cadherin study of Zenodo 7950222 the images of one staining were taken with six gains, four laser powers and four
+pinholes. One limit for all of them fits none. Percent positive (CRISPR / DMD / healthy) in two of its three stainings, 60 images; the
+third has not been looked at. The value is the mean over nucleus and ring:
+
+| | first staining | second staining |
+|---|---|---|
+| Counted by the authors | 12.9 / 0.1 / 15.1 | 9.8 / 0.1 / 4.4 |
+| 1.0.0, inside the nucleus | 2.2 / 0.4 / 1.2 | 17.6 / 3.9 / 1.6 |
+| 1.1.0, inside the nucleus | 17.6 / 1.8 / 4.9 | 6.3 / 1.0 / 4.8 |
+| **1.1.0, nucleus and ring** | 16.8 / 0.7 / 4.9 | 5.6 / 0.6 / 4.8 |
+
+**What it does not do.**
+
+- **Flat, dim cells are missed.** In this study the positive cells are flat, and their membrane lies 10 to 20 µm from the nucleus. The
+  authors saw the pattern of the membranes; this rule sees how bright a cell is next to its nucleus. It finds the bright cells of a
+  colony and misses the dim ones beside them. That DMD has almost none comes out; how many the others have does not (healthy, first
+  staining: 5% instead of 15%), nor which of the two has more. Single images agree badly with the counts (correlation 0.27 and 0.79).
+- **A group with settings of its own.** Where most nuclei of such a group are positive, they are taken for the negative ones and its
+  share shrinks. A brightness of other settings says nothing here, so nothing can repair that. The comparison does not test groups
+  that were taken differently in every experiment. It has to be given the classes: setting by setting two groups can look half
+  alike and share no class. Where the groups were taken alike in only one of several experiments it still tests them.
+
+### The place of a stain 1.0.0 (2026-12-26)
+
+`stain-place/1.0.0` (`stain_place.py`) decides once for a stain, from the nuclei of all compared images together and never by
+group, whether it is in the nucleus or in the cell around it.
+
+1. The nuclei that have the stain: the brighter of inside and ring lies above the limit of
+   [positive nuclei](#positive-nuclei-100-2026-12-25), and at least the brightest tenth, no fewer than 10.
+2. The ratio: the median of their insides over the median of their rings, above the background. 1.8 or more: in the nucleus.
+3. Between 1 and 2 the name of the stain goes before the pixels, where its place is known (E-cadherin, cPARP). Without a background or a ring
+   the name decides, and else the nucleus. One press of the researcher goes before everything.
+
+**Values.** A stain of the cell is measured as the mean over the nucleus and its ring together (`cell_mean`); without a ring, over
+the nucleus. For stains that move between the two (p65, YAP, FOXO), the ratio of a nucleus is `log2((inside − background) / (ring − background))`,
+and the value of an experiment the mean over its nuclei; a nucleus or ring that is not above the background has none.
+
+**On what it was tried.** The rule and its numbers were chosen on these images, so they do not prove it. The images kept back
+(`fixtures/public/stain-place/images.json`, part `last`) have not been measured yet.
+
+| | Ratio | Place |
+|---|---|---|
+| Human Protein Atlas: 10 nuclear proteins, one image each | 1.91 to 20.7 | nucleus, 10 of 10 |
+| 20 proteins of membrane, cytoplasm and organelles; microtubules in the same 30 images | 0.25 to 1.68; 0.14 to 1.21 | cell, 50 of 50 |
+| Zenodo 6643470, three nuclear stains; c-Fos (Zenodo 14228726) | 2.18, 2.63, 6.52; 2.75 | nucleus |
+| E-cadherin, vimentin (Zenodo 7950222) | 1.13, 0.85 | cell |
+| GLUT1, CD8 in tumours; Ebola virus and epithelial marker in organoids (Zenodo 17586960) | 1.07, 1.03; 0.97, 0.90 | cell |
+| cPARP (Zenodo 11237850): dead round cells are bright all over | 1.13 | cell by the pixels, nucleus by its name |
+
+The nuclear proteins of the atlas end at 1.91 and the others at 1.68: the gap is narrow, and an image with few cells can fall on the wrong
+side. The ratio of log2 follows the treatment: NF-κB −0.27 without TNF and 1.55 after 30 minutes; FKHR-EGFP −0.50, 0.41 and 2.02 in three
+wells of BBBC013; a kinase reporter (S-BIAD478) 0.37 and 0.53 after 40 minutes at the two doses and −0.08 without.
+
+**Why not the ring alone.** It holds few pixels, and the noise of a dark place makes positive cells. In organoids where about 560 specks
+had been outlined as nuclei, the ring alone called 27% of the cells without virus positive on the first day (nucleus and ring 6%; with virus 23%). The mean brightness of
+whole images gave the wrong order in the E-cadherin study, and the stained area in the organoids; neither is offered in its place.
+Of CD8 in tumours more cells are called positive (up to 8%) than one sees in the picture (about 1% in the part looked at).
 
 ### Unresolved-nucleoli policy 1.0.0 (2026-10-26)
 
