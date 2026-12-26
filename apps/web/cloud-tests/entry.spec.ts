@@ -9,12 +9,14 @@ const YAMADA = "yamada@example.ac.jp", SATO = "sato@example.ac.jp", SUZUKI = "su
 const read = (name: string) => ({ name, bytes: readFileSync(`../../fixtures/public/bbbc013/${name}`).toString("base64") });
 const IMAGES = ["A01-dapi.tif", "A01-gfp.tif"].map(read), TWO_FIELDS = [...IMAGES, ...["A12-dapi.tif", "A12-gfp.tif"].map(read)];
 
-/** From now on, whoever goes to Google in this browser comes back as `who`. */
+/** From now on, whoever goes to Google in this browser comes back as `who`. The way there is replaced once, before a second tab is there. */
+const coming = new WeakMap<BrowserContext, string>();
 async function googleIs(context: BrowserContext, who: string) {
-  await context.unroute("**/v1/auth/web/google/start**");
-  await context.route("**/v1/auth/web/google/start**", route => {
+  const first = !coming.has(context);
+  coming.set(context, who);
+  if (first) await context.route("**/v1/auth/web/google/start**", route => {
     const asked = new URL(route.request().url()), next = asked.searchParams.get("next")!;
-    return route.fulfill({ status: 302, headers: { location: `http://localhost:${Number(asked.port) + 2}/?${new URLSearchParams({ as: who, next })}` } });
+    return route.fulfill({ status: 302, headers: { location: `http://localhost:${Number(asked.port) + 2}/?${new URLSearchParams({ as: coming.get(context)!, next })}` } });
   });
 }
 const button = (page: Page) => page.getByRole("link", { name: "Google でログイン" });
@@ -24,6 +26,13 @@ async function enter(page: Page, who: string) {
   await page.bringToFront();
   await googleIs(page.context(), who);
   await button(page).click();
+}
+/** The tab of a sign-in beside a waiting screen has done its work and is gone. When it stays, the failure says what it shows. */
+async function closes(tab: Page) {
+  const answers: string[] = [];
+  tab.on("response", answer => { if (answer.url().includes("/auth/")) answers.push(`${answer.status()} ${new URL(answer.url()).pathname}`); });
+  const gone = await tab.waitForEvent("close").then(() => true, () => tab.isClosed());
+  if (!gone) throw new Error(`The tab stays open at ${tab.url()} with "${await tab.locator("body").innerText()}" after ${answers.join(", ")}`);
 }
 async function signIn(page: Page, who: string, path = "/") {
   await page.goto(`/login/?next=${encodeURIComponent(path)}`);
@@ -243,7 +252,7 @@ test("a session that ends keeps the chosen images; the sign-in beside them lets 
   const [tab] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: "ログイン", exact: true }).click()]);
   await expect(tab).toHaveURL(/\/login\/\?next=%2Flogin%2F%3Fdone$/);
   // It closes itself.
-  await Promise.all([tab.waitForEvent("close"), enter(tab, SATO)]);
+  await Promise.all([closes(tab), enter(tab, SATO)]);
   await expect(notice).toHaveCount(0);
   await page.getByRole("button", { name: "追加", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\/\?id=[\w-]+$/);
@@ -375,7 +384,7 @@ test("images dropped while the session is over are named, and an image that did 
   await expect(page.getByText("視野 0")).toHaveCount(0);
   const signInAgain = async () => {
     const [tab] = await Promise.all([context.waitForEvent("page"), line.click()]);
-    await Promise.all([tab.waitForEvent("close"), enter(tab, SUZUKI)]);
+    await Promise.all([closes(tab), enter(tab, SUZUKI)]);
     await page.bringToFront();
   };
   await signInAgain();
