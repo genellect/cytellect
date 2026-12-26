@@ -347,6 +347,89 @@ def test_an_olympus_file_that_ends_before_its_list_is_read_by_its_blocks(tmp_pat
         assert file.pictures[0].unnamed == "C" and np.array_equal(every_plane(file, file.pictures[0])[:, :, 0], planes)
 
 
+def olympus(path, planes, turned=False):
+    """An OIB of FV1000: an OLE file in which each plane, the settings and the text that names them are streams of sectors, the text
+    behind the others. ``turned``: a sector from the middle of the text lies at the end of the file. Else the lines with the names
+    lie far from each other, so that each sector that is lost takes one or none."""
+    colours, heights, rows, columns = planes.shape
+    names = [f"s_C00{c + 1}Z0{z + 1:02}.tif" for c in range(colours) for z in range(heights)]
+    space = "; " + "-" * 420 + "\r\n"
+    settings = ('[Version Info]\r\nFileVersion="2.1.2.3"\r\n[Axis Parameter Common]\r\nAxisOrder="XYCZ"\r\n' + "".join(
+        f'[Axis {index} Parameters Common]\r\nAxisCode="{code}"\r\nMaxSize={size}\r\n' for index, (code, size) in enumerate(
+            [("X", columns), ("Y", rows), ("C", colours), ("Z", heights), ("T", 0), ("A", 0), ("L", 0), ("P", 0)])) + "".join(
+        f'[Channel {index + 1} Parameters]\r\nCH Name="CHS{index + 1}"\r\nDyeName="{dye}"\r\n' for index, dye in enumerate(("DAPI", "EGFP", "Cy5")[:colours])) + space * 10)
+    text = "[OibSaveInfo]\r\nVersion=2.0.0.0\r\nName=COFAImages\r\nMainFileName=Stream00000\r\nStream00000=a.oif\r\nStorage00001=a.oif.files\r\n" + space * (6 if turned else 1) + "".join(
+        f"Stream{index + 1:05}=Storage00001/{name}\r\n{'' if turned else space}" for index, name in enumerate(names))
+    streams = [("Stream00000", settings.encode("utf-16"))]
+    for index, plane in enumerate(planes.reshape(-1, rows, columns)):
+        tifffile.imwrite(into := io.BytesIO(), plane, metadata=None)
+        streams.append((f"Stream{index + 1:05}", into.getvalue()))
+    streams.append(("OibInfo.txt", text.encode("utf-16")))
+    free, ends, side = 0xFFFFFFFF, 0xFFFFFFFE, 512
+    listed = -(-(len(streams) + 1) // 4)  # sectors of the list of the streams
+    body = listed + sum(-(-len(content) // side) for _, content in streams)
+    tables = next(count for count in range(1, 100) if (count + body) <= count * side // 4)  # that say what follows each sector
+    follows, sectors, starts = [0xFFFFFFFD] * tables + [*range(tables + 1, tables + listed), ends], [], []
+    for name, content in streams:
+        assert len(content) >= 4096, name
+        count, first = -(-len(content) // side), len(follows)
+        order = list(range(count))
+        if name == "OibInfo.txt" and turned:
+            middle = content.index(names[len(names) // 2].encode("utf-16-le")) // side
+            order[middle], order[-1] = order[-1], order[middle]
+        follows += [0] * count
+        for index in range(count):
+            follows[first + order[index]] = first + order[index + 1] if index + 1 < count else ends
+        sectors += [content[order.index(place) * side:(order.index(place) + 1) * side].ljust(side, b"\0") for place in range(count)]
+        starts.append(first + order[0])
+
+    def entry(name, kind, start, size, right=free, child=free):
+        written = name.encode("utf-16-le")
+        return struct.pack("<64sHBB3I16sIQQIQ", written, len(written) + 2, kind, 1, free, right, child, bytes(16), 0, 0, 0, start, size)
+    entries = entry("Root Entry", 5, ends, 0, child=1) + b"".join(
+        entry(name, 2, starts[index], len(content), right=index + 2 if index + 1 < len(streams) else free) for index, (name, content) in enumerate(streams))
+    head = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + struct.pack("<16sHHHHHHIIIIIIIIII", bytes(16), 0x3E, 3, 0xFFFE, 9, 6, 0, 0, 0, tables, tables, 0, 4096, ends, 0, ends, 0)
+    path.write_bytes(head + struct.pack("<109I", *range(tables), *[free] * (109 - tables)) + struct.pack(f"<{tables * side // 4}I", *follows, *[free] * (tables * side // 4 - len(follows)))
+                     + entries.ljust(listed * side, b"\0") + b"".join(sectors))
+
+
+@pytest.mark.parametrize("ending", ["taken away", "zeros"])
+@pytest.mark.parametrize("form", ["the end of the text", "a part in the middle"])
+def test_an_olympus_file_that_lost_some_names_says_how_many_planes_it_had(tmp_path, form, ending):
+    """The text that names its planes lies last. Those that it names are of their own colour and height, and the settings say how many
+    there are of each. When a part in its middle is lost, the begin of one line and the end of another are no name."""
+    turned = form == "a part in the middle"
+    planes = numbers(2, 12 if turned else 3, 50, 60)
+    olympus(tmp_path / "a.oib", planes, turned)
+    whole, many = (tmp_path / "a.oib").read_bytes(), planes.shape[0] * planes.shape[1]
+    with open_images(tmp_path / "a.oib") as file:
+        assert not file.cut and np.array_equal(every_plane(file, file.pictures[0])[:, :, 0], planes)
+    for sectors in (1,) if turned else (1, 2, 4, 6, 8):
+        lost = 512 * sectors
+        (tmp_path / "b.oib").write_bytes(whole[:-lost] + (bytes(lost) if ending == "zeros" else b""))
+        with open_images(tmp_path / "b.oib") as file:
+            picture, came = file.pictures[0], 0
+            assert len(file.pictures) == 1 and sizes(picture) == (2, planes.shape[1], 1, 50, 60) and [channel.dye for channel in picture.channels] == ["DAPI", "EGFP"]
+            for c, z in np.ndindex(*planes.shape[:2]):
+                try:
+                    assert np.array_equal(file.plane(picture, c=c, z=z), planes[c, z]), (sectors, c, z)
+                    came += 1
+                except CutOff:
+                    pass
+            assert 0 < came <= many and file.cut is (came < many), sectors
+    assert came < many
+
+
+def test_an_olympus_file_whose_small_sectors_follow_themselves_is_told_at_once(general, tmp_path):  # noqa: F811
+    """As when the table that says what follows them was never written."""
+    content = bytearray((FORMATS / "spleen.oib").read_bytes())
+    table = (1 + struct.unpack_from("<I", content, 60)[0]) * (1 << content[30])
+    content[table:table + 512] = bytes(512)
+    (tmp_path / "a.oib").write_bytes(content)
+    begun = time.monotonic()
+    assert refused(tmp_path / "a.oib") in ("damaged", "cut_off") and time.monotonic() - begun < 10
+
+
 def test_a_picture_of_which_some_tiles_are_lost_is_not_whole(tmp_path):
     """The library would leave their place black. Which tiles there are stands in a list at the end, and how many in the settings."""
     whole = rewritten(FORMATS / "chchd10.czi", tmp_path / "a.czi", ("<SizeC>2</SizeC>", "<SizeC>2</SizeC><SizeM>3</SizeM>"))
