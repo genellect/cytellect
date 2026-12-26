@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import example from "../../../fixtures/identity-statement.json";
 import type { Env as RelayEnv } from "../../proposal-worker/src/index";
+import { sha256 } from "../../proposal-worker/src/http";
 import { fakeGoogle, sqliteDatabase, type GoogleAccount } from "../../proposal-worker/src/test-support";
 import { WebSessions } from "../../proposal-worker/src/web-entrypoint";
 import { BODY_LIMIT, route, type SignIn } from "./route";
@@ -12,7 +13,7 @@ import { BODY_LIMIT, route, type SignIn } from "./route";
 // The runtime provides this module; it does not exist in Node.
 vi.mock("cloudflare:workers", () => ({ WorkerEntrypoint: class { constructor(readonly ctx: unknown, readonly env: unknown) {} } }));
 
-type Relay = Pick<WebSessions, "googleStart" | "googleFinish" | "me" | "logout" | "identity">;
+type Relay = Pick<WebSessions, "googleStart" | "googleFinish" | "me" | "logout" | "end" | "identity">;
 interface Sent extends Pick<RequestInit, "cache" | "redirect"> { url: string; method: string; headers: Headers; body: string | null }
 
 const APP = "https://app.example.org", API = "https://api.example.org", GOOGLE = "https://oauth2.googleapis.com/token";
@@ -24,9 +25,12 @@ const written = (value: string) => `${NAME}=${value}; Max-Age=34560000; Path=/; 
 const REMOVED = `${NAME}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict`;
 /** A sign-in under way, and the cookie that keeps it. */
 const AT_GOOGLE = "https://accounts.google.com/o/oauth2/v2/auth?state=s", ATTEMPT = { state: "s".repeat(43), nonce: "n".repeat(43), verifier: "v".repeat(43) };
-const attempt = (value: string, seconds = 600) => `__Host-cytellect-google=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=Lax`;
+const attempt = (value: string, seconds = 600, state = ATTEMPT.state) => `__Host-cytellect-google-${state}=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=Lax`;
 const base64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-const underWay = (next = "/") => `${ATTEMPT.state}.${ATTEMPT.nonce}.${ATTEMPT.verifier}.${base64(next)}`, FORGOTTEN = attempt("", 0);
+const underWay = (next = "/") => `${ATTEMPT.nonce}.${ATTEMPT.verifier}.${base64(next)}`, FORGOTTEN = attempt("", 0);
+/** The hash of the session, for the way back from Google, on which the session itself does not come along. */
+const HERE = "__Host-cytellect-here", LEFT = `${HERE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax`;
+const here = async (value: string) => `${HERE}=${await sha256(value)}; Max-Age=34560000; Path=/; Secure; HttpOnly; SameSite=Lax`;
 const BUSY = { status: 503, body: { detail: "busy_try_again" } };
 
 const pair = await crypto.subtle.generateKey(
@@ -71,6 +75,7 @@ async function entry({ api = () => Response.json({ ok: true }), google = (n) => 
     googleFinish: vi.fn<Relay["googleFinish"]>(relay.googleFinish ?? (async () => ({ session: A }))),
     me: vi.fn<Relay["me"]>(relay.me ?? (async () => ({ status: 200, body: { state: "allowed" } }))),
     logout: vi.fn<Relay["logout"]>(relay.logout ?? (async () => ({ status: 204, body: {} }))),
+    end: vi.fn<Relay["end"]>(relay.end ?? (async () => undefined)),
     identity: vi.fn<Relay["identity"]>(relay.identity ?? (async (value) => ({ statement: `statement of ${value}`, expires_at: in5Minutes() }))),
   };
   vi.resetModules();
@@ -80,9 +85,10 @@ async function entry({ api = () => Response.json({ ok: true }), google = (n) => 
     RELAY: answers, API_ORIGIN: API, GOOGLE_SERVICE_ACCOUNT_KEY: JSON.stringify(ACCOUNT), ...env,
   };
   const ctx = { waitUntil: (work: Promise<unknown>) => { kept.push(work); } };
-  /** The browser comes back from Google. In `query`, S stands for the attempt's own state. */
-  const back = (query = "?state=S&code=c", value: string | null = underWay(), session?: string) => ask(`/v1/auth/web/google/callback${query.replace("state=S", `state=${ATTEMPT.state}`)}`, {
-    headers: { "cf-connecting-ip": "198.51.100.7", cookie: [...(value === null ? [] : [`__Host-cytellect-google=${value}`]), ...(session ? [`${NAME}=${session}`] : [])].join("; ") } });
+  /** The browser comes back from Google. In `query`, S stands for the attempt's own state. `before`: the session it had; its
+   * cookie is `Strict` and stays at home, only the one with the hash comes along. */
+  const back = async (query = "?state=S&code=c", value: string | null = underWay(), before?: string) => ask(`/v1/auth/web/google/callback${query.replace("state=S", `state=${ATTEMPT.state}`)}`, {
+    headers: { "cf-connecting-ip": "198.51.100.7", cookie: [...(value === null ? [] : [`__Host-cytellect-google-${ATTEMPT.state}=${value}`]), ...(before ? [`${HERE}=${await sha256(before)}`] : [])].join("; ") } });
   const ask = (path: string, init: RequestInit = {}) =>
     worker.fetch(new Request(`${APP}${path}`, init), bindings as Parameters<typeof worker.fetch>[1], ctx);
   /** A request with a person's cookie, as the screens send it. */
@@ -476,24 +482,24 @@ describe("a key that cannot be used", () => {
 
 describe("the sign-in", () => {
   it("writes and removes the cookie by the relay's answer, and leaves it alone otherwise", async () => {
-    type Row = ["me" | "logout", { status: number; body: Record<string, unknown> } | "no answer", string | null];
+    type Row = ["me" | "logout", { status: number; body: Record<string, unknown> } | "no answer", string[]];
     const refusal = (status: number, detail: string, extra = {}) => ({ status, body: { detail, ...extra } });
     const rows: Row[] = [
       // It could arrive after the answer to a sign-in in another tab: it must not bring the previous session back.
-      ["me", { status: 200, body: { state: "allowed" } }, null],
-      ["me", refusal(401, "session_required"), null],
-      ["me", refusal(503, "account_cloud_unavailable"), null],
-      ["me", "no answer", null],
-      ["logout", { status: 204, body: {} }, REMOVED],
-      ["logout", refusal(503, "account_cloud_unavailable"), null],
-      ["logout", "no answer", null],
+      ["me", { status: 200, body: { state: "allowed" } }, []],
+      ["me", refusal(401, "session_required"), []],
+      ["me", refusal(503, "account_cloud_unavailable"), []],
+      ["me", "no answer", []],
+      ["logout", { status: 204, body: {} }, [REMOVED, LEFT]],
+      ["logout", refusal(503, "account_cloud_unavailable"), []],
+      ["logout", "no answer", []],
     ];
     for (const [name, answer, cookie] of rows) {
       const relay = { [name]: async () => { if (answer === "no answer") throw new Error("d1"); return answer; } };
       const t = await entry({ relay }), path = `/v1/auth/web/${name}`;
       const got = await (name === "me" ? t.as(A, path) : t.post(path, { email: "a@example.org", code: "123456" }, A));
       const expected = answer === "no answer" ? BUSY : { status: answer.status, body: answer.status === 204 ? null : answer.body };
-      expect([name, answer, got.headers.get("set-cookie"), got.headers.get("cache-control")]).toEqual([name, answer, cookie, "no-store"]);
+      expect([name, answer, got.headers.getSetCookie(), got.headers.get("cache-control")]).toEqual([name, answer, cookie, "no-store"]);
       // The value for the cookie is in no body.
       expect([name, answer, await read(got)]).toEqual([name, answer, expected]);
     }
@@ -501,8 +507,10 @@ describe("the sign-in", () => {
 
   it("sends the browser to Google, which keeps the attempt and the way back for ten minutes", async () => {
     const t = await entry();
-    for (const [asked, next] of [["", "/"], ["?next=%2Fworkspace%2F%3Fid%3D1%26a%3D%E6%A0%B8", "/workspace/?id=1&a=核"],
-      ...["https://evil.example", "//evil.example", "/\\evil.example", "/\t/evil.example", "/a b", "/login/", `/${"a".repeat(1000)}`].map((other) => [`?next=${encodeURIComponent(other)}`, "/"])]) {
+    for (const [asked, next] of [["", "/"], ["?next=%2Fworkspace%2F%3Fid%3D1%26a%3D%E6%A0%B8", "/workspace/?id=1&a=%E6%A0%B8"],
+      ["?next=%2Faccount%2F%3Fnext%3D%252Fworkspace%252F", "/account/?next=%2Fworkspace%2F"],
+      ...["https://evil.example", "https://evil.example/workspace/", "//evil.example", "//evil.example/workspace/", "/\\evil.example", "/\t/evil.example/workspace/", "/a b", "/login/", "/workspace/more", "/v1/auth/web/google/start",
+        "http://[", "javascript:alert(1)", `/workspace/?${"a".repeat(1000)}`].map((other) => [`?next=${encodeURIComponent(other)}`, "/"])]) {
       const answer = await t.ask(`/v1/auth/web/google/start${asked}`);
       expect([asked, answer.status, answer.headers.get("location"), answer.headers.getSetCookie()]).toEqual([asked, 302, AT_GOOGLE, [attempt(underWay(next))]]);
       expect(answer.headers.get("cache-control")).toBe("no-store");
@@ -514,26 +522,28 @@ describe("the sign-in", () => {
   });
 
   it("signs in the browser that began, with a page that leads on", async () => {
+    // The screens never ask for such a way back: the cookie is written here as nobody would.
     const t = await entry(), answer = await t.back("?state=S&code=4%2Fcode", underWay("/workspace/?a=\"><script>&b='"));
     expect(t.relay.googleFinish.mock.calls).toEqual([[{ code: "4/code", nonce: ATTEMPT.nonce, verifier: ATTEMPT.verifier }, { ip: "198.51.100.7" }]]);
-    expect([answer.status, answer.headers.getSetCookie()]).toEqual([200, [written(A), FORGOTTEN]]);
+    expect([answer.status, answer.headers.getSetCookie()]).toEqual([200, [written(A), await here(A), FORGOTTEN]]);
     const page = await answer.text();
     // The way back is text of the page, never a part of it.
-    expect(page).toContain('content="0;url=/workspace/?a=&#34;&#62;&#60;script&#62;&#38;b=&#39;"');
+    expect(page).toContain('content="0;url=/workspace/?a=%22%3E%3Cscript%3E&#38;b=%27"');
     expect(page).not.toContain("<script");
     expect([page.includes(A), page.includes("4/code"), answer.headers.get("referrer-policy"), answer.headers.get("cache-control")]).toEqual([false, false, "no-referrer", "no-store"]);
     expect(answer.headers.get("content-security-policy")).toContain("default-src 'none'");
   });
 
   it("signs nobody in for an address that this browser did not ask for", async () => {
-    const t = await entry(), EXPIRED = "/login/?next=%2Faccount%2F#failed=sign_in_expired", OTHER = "o".repeat(43);
-    for (const query of ["", "?code=c", `?state=${OTHER}&code=c`, "?state=&code=c"]) {
+    const t = await entry(), FAILED = "/login/?next=%2F#failed=sign_in_failed", OTHER = "o".repeat(43);
+    for (const query of ["", "?code=c", `?state=${OTHER}&code=c`, "?state=&code=c", "?state=(.*)&code=c"]) {
       const answer = await t.back(query, underWay("/account/"));
-      expect([query, answer.status, answer.headers.get("location"), answer.headers.getSetCookie()]).toEqual([query, 302, EXPIRED, [FORGOTTEN]]);
+      // The attempt that is under way in another tab stays.
+      expect([query, answer.status, answer.headers.get("location"), answer.headers.getSetCookie()]).toEqual([query, 302, FAILED, []]);
     }
     // Without the cookie, or with half of one.
-    for (const value of [null, "", ATTEMPT.state, `${ATTEMPT.state}.${ATTEMPT.nonce}`]) {
-      expect([value, (await t.back("?state=S&code=c", value)).headers.get("location")]).toEqual([value, "/login/?next=%2F#failed=sign_in_expired"]);
+    for (const value of [null, "", ATTEMPT.nonce, `${ATTEMPT.nonce}.${ATTEMPT.verifier}`]) {
+      expect([value, (await t.back("?state=S&code=c", value)).headers.get("location")]).toEqual([value, FAILED]);
     }
     expect(t.relay.googleFinish).not.toHaveBeenCalled();
   });
@@ -547,9 +557,9 @@ describe("the sign-in", () => {
       ["?state=S&code=c", async () => { throw new Error("d1"); }, "failed=account_cloud_unavailable"],
     ];
     for (const [query, googleFinish, reason] of reasons) {
-      const t = await entry({ relay: googleFinish ? { googleFinish } : {} }), answer = await t.back(query, underWay("/a?b"), B);
-      expect([query, answer.status, answer.headers.get("location"), answer.headers.getSetCookie()]).toEqual([query, 302, `/login/?next=%2Fa%3Fb#${reason}`, [FORGOTTEN]]);
-      expect([t.relay.googleFinish.mock.calls.length, t.relay.logout.mock.calls]).toEqual([googleFinish ? 1 : 0, []]);
+      const t = await entry({ relay: googleFinish ? { googleFinish } : {} }), answer = await t.back(query, underWay("/workspace/?id=b"), B);
+      expect([query, answer.status, answer.headers.get("location"), answer.headers.getSetCookie()]).toEqual([query, 302, `/login/?next=%2Fworkspace%2F%3Fid%3Db#${reason}`, [FORGOTTEN]]);
+      expect([t.relay.googleFinish.mock.calls.length, t.relay.end.mock.calls]).toEqual([googleFinish ? 1 : 0, []]);
     }
   });
 
@@ -558,15 +568,15 @@ describe("the sign-in", () => {
     await t.as(A, "/v1/session");
     expect((await t.back(undefined, undefined, A)).headers.getSetCookie()).toContain(written(B));
     await Promise.all(t.kept);
-    expect(t.relay.logout.mock.calls).toEqual([[A]]);
+    expect(t.relay.end.mock.calls).toEqual([[await sha256(A)]]);
     await t.as(A, "/v1/session");
     expect(t.relay.identity.mock.calls).toEqual([[A], [A]]);
     await t.back();
-    expect(t.relay.logout).toHaveBeenCalledTimes(1);
+    expect(t.relay.end).toHaveBeenCalledTimes(1);
     // The code is used up and the new session is there: the answer waits for nothing that may fail or take long.
     for (const trouble of [Promise.reject(new Error("d1")), new Promise<never>(() => undefined)]) {
       trouble.catch(() => undefined);
-      t.relay.logout.mockReturnValueOnce(trouble);
+      t.relay.end.mockReturnValueOnce(trouble);
       expect((await t.back(undefined, undefined, A)).headers.getSetCookie()).toContain(written(B));
     }
   });
@@ -576,7 +586,7 @@ describe("the sign-in", () => {
     const me = await t.ask("/v1/auth/web/me");
     expect([await read(me), me.headers.get("set-cookie")]).toEqual([{ status: 401, body: { detail: "session_required" } }, null]);
     const logout = await t.post("/v1/auth/web/logout", {});
-    expect([logout.status, logout.headers.get("set-cookie")]).toEqual([204, REMOVED]);
+    expect([logout.status, logout.headers.getSetCookie()]).toEqual([204, [REMOVED, LEFT]]);
     expect([t.relay.me.mock.calls, t.relay.logout.mock.calls]).toEqual([[], []]);
   });
 
@@ -770,7 +780,7 @@ describe("with the relay's own entrypoint", () => {
       WEB_ENVIRONMENT: "staging", IDENTITY_SIGNING_KEY: JSON.stringify({ kty, crv, kid: "test-1", x, d }),
     };
     const relay = new WebSessions({ waitUntil() {} }, settings);
-    const names = ["googleStart", "googleFinish", "me", "logout", "identity"] as const;
+    const names = ["googleStart", "googleFinish", "me", "logout", "end", "identity"] as const;
     const t = await entry({ relay: Object.fromEntries(names.map((name) => [name, relay[name].bind(relay)])) });
     const network = globalThis.fetch;
     // The entry asks the same address for the token of Cloud Run.
@@ -780,11 +790,15 @@ describe("with the relay's own entrypoint", () => {
     const signIn = async (account: GoogleAccount) => {
       const start = await t.ask("/v1/auth/web/google/start?next=%2Fworkspace%2F"), address = start.headers.get("location")!;
       const query = new URLSearchParams({ state: new URL(address).searchParams.get("state")!, code: google.choose(address, account), scope: "openid email" });
-      return t.ask(`/v1/auth/web/google/callback?${query}`, { headers: { cookie: start.headers.get("set-cookie")!.split(";")[0] } });
+      const answer = await t.ask(`/v1/auth/web/google/callback?${query}`, { headers: { cookie: [start.headers.get("set-cookie")!.split(";")[0], ...fromElsewhere].join("; ") } });
+      fromElsewhere = answer.headers.getSetCookie().filter((cookie) => cookie.startsWith(HERE)).map((cookie) => cookie.split(";")[0]);
+      return answer;
     };
+    /** What this browser also sends when another site leads here. */
+    let fromElsewhere: string[] = [];
 
     const refused = await signIn({ sub: "2", email: STRANGER });
-    expect([refused.headers.get("location"), refused.headers.getSetCookie()]).toEqual([`/login/?next=%2Fworkspace%2F#unknown=${encodeURIComponent(STRANGER)}`, [FORGOTTEN]]);
+    expect([refused.headers.get("location"), refused.headers.getSetCookie()]).toEqual([`/login/?next=%2Fworkspace%2F#unknown=${encodeURIComponent(STRANGER)}`, [expect.stringMatching(/^__Host-cytellect-google-[\w-]{43}=; Max-Age=0;/)]]);
     expect((await db.prepare("SELECT COUNT(*) AS n FROM users").bind().first<{ n: number }>())!.n).toBe(1);
 
     const answer = await signIn({ sub: "1", email: USER }), [written1] = answer.headers.getSetCookie(), [value] = /[\w-]{43}/.exec(written1)!;
@@ -804,8 +818,15 @@ describe("with the relay's own entrypoint", () => {
       expect((await t.as(value, "/v1/workspaces", { headers: { "x-cytellect-account": name } })).status).toBe(status);
     }
 
-    const logout = await t.post("/v1/auth/web/logout", {}, value);
-    expect([logout.status, logout.headers.get("set-cookie")]).toEqual([204, REMOVED]);
-    for (const path of ["/v1/workspaces", "/v1/auth/web/me"]) expect([path, (await t.as(value, path)).status]).toEqual([path, 401]);
+    // Another sign-in in the same browser ends the one before, also what the entry remembers of it.
+    const [again] = /[\w-]{43}/.exec((await signIn({ sub: "1", email: USER })).headers.getSetCookie()[0])!;
+    await Promise.all(t.kept);
+    for (const [session, status] of [[value, 401], [again, 200]] as const) {
+      for (const path of ["/v1/workspaces", "/v1/auth/web/me"]) expect([path, (await t.as(session, path)).status]).toEqual([path, status]);
+    }
+
+    const logout = await t.post("/v1/auth/web/logout", {}, again);
+    expect([logout.status, logout.headers.getSetCookie()]).toEqual([204, [REMOVED, LEFT]]);
+    for (const path of ["/v1/workspaces", "/v1/auth/web/me"]) expect([path, (await t.as(again, path)).status]).toEqual([path, 401]);
   });
 });

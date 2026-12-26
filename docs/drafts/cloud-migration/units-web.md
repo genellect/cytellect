@@ -315,7 +315,7 @@ CREATE TRIGGER settle_lab AFTER INSERT ON settlements WHEN NEW.lab_id IS NOT NUL
 END;
 ```
 
-`WebSessions`（`relay/web-entrypoint.ts`）は `WorkerEntrypoint` を継ぎ、次の 5 つだけを持つ（下の `code` と `verify` は、[W29](#w29-google-のログイン)で `googleStart` と `googleFinish` に替わった）。補助の関数は `#` で始まる名前にする（ふつうの `private` は、外の Worker から呼べてしまう）。
+`WebSessions`（`relay/web-entrypoint.ts`）は `WorkerEntrypoint` を継ぎ、次の 5 つだけを持つ（下の `code` と `verify` は、[W29](#w29-google-のログイン)で `googleStart` と `googleFinish` に替わり、`end` が加わった）。補助の関数は `#` で始まる名前にする（ふつうの `private` は、外の Worker から呼べてしまう）。
 
 | 関数 | 答え |
 |---|---|
@@ -1256,8 +1256,10 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **仕様**
 - 表 `user_identities (provider TEXT CHECK (provider = 'google'), subject TEXT, user_id TEXT REFERENCES users (id), created_at INTEGER, PRIMARY KEY (provider, subject), UNIQUE (provider, user_id))`。人を見分けるのは、Google の `sub` だけ。メールアドレスでは見分けない（[Google の説明](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)）。
-- 流れ：`GET /v1/auth/web/google/start?next=` が、`state`、`nonce`、PKCE（戻りの `code` を横取りされても使えなくするしくみ。S256）を作り、10 分の Cookie `__Host-cytellect-google`（`HttpOnly`、`SameSite=Lax`）に入れて、Google へ移す。求める範囲は `openid email` だけ。共用の PC で前の人のまま入らないように、いつもアカウントを選ばせる（`prompt=select_account`）。`GET /v1/auth/web/google/callback` は、`state` を比べ、`code` を中継サービスへ渡す。中継サービスが Google とトークンを交換し、署名（Google の公開鍵、RS256）、`iss`、`aud`、`exp`、`nonce` を確かめる。
+- 流れ：`GET /v1/auth/web/google/start?next=` が、`state`、`nonce`、PKCE（戻りの `code` を横取りされても使えなくするしくみ。S256）を作り、10 分の Cookie `__Host-cytellect-google-<state>`（`HttpOnly`、`SameSite=Lax`。2 つのタブで始めても、どちらも入れる）に入れて、Google へ移す。求める範囲は `openid email` だけ。共用の PC で前の人のまま入らないように、いつもアカウントを選ばせる（`prompt=select_account`）。`GET /v1/auth/web/google/callback` は、`state` を比べ、`code` を中継サービスへ渡す。中継サービスが Google とトークンを交換し、署名（Google の公開鍵、RS256）、`iss`、`aud`、`exp`、`nonce` を確かめる。
 - 戻りの答えは、転送ではなく、200 の小さなページで Cookie を書き、そのページから `next` へ移る。Google から続く転送では、`SameSite=Strict` の Cookie が次の依頼に付かないため。入れなかった時の戻り方は [W09-1](#w09-1-ログイン最初の画面アカウント)。
+- ログインすると、同じブラウザーの前のログイン状態を終わらせる（中継サービスの `end(hash)`）。Google からの戻りには `Strict` の Cookie が付かないため、ログイン状態のハッシュを、`Lax` の Cookie `__Host-cytellect-here` に置く。ハッシュでは、だれも入れない。やめた時と入れなかった時は、前のログイン状態を残す。
+- `next` は、画面の住所（`/workspace/` と `/account/`、その問い合わせ文字列）だけを受ける。ほかは `/` にする。
 
 | 場合 | すること |
 |---|---|
@@ -1266,7 +1268,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 | そのほか（登録がない、停止した人、研究室に入っていない人、Google が確かめていないアドレス） | `#unknown=<メールアドレス>` へ戻す。人を作らず、何も記録せず、だれにも知らせない |
 
 - 使えるのは、W05-1 と同じく、研究室に入っていて、停止していない人だけ。研究室と人は、オーナーが管理ページの「研究室」（[W05-2](#w05-2-オーナーの承認で研究室を作る)）で登録する。
-- 失敗のコード：`sign_in_expired`（`state` の違い、10 分の期限切れ）、`sign_in_cancelled`（Google でやめた。画面には出さない）、`sign_in_failed`（そのほか）、`account_rate_limited`、`account_cloud_unavailable`。
+- 失敗のコード：`sign_in_cancelled`（Google でやめた。画面には出さない）、`sign_in_failed`（`state` の違い、10 分の期限切れ、そのほか）、`account_rate_limited`、`account_cloud_unavailable`。
 - 鍵 `GOOGLE_LOGIN_CLIENT_ID` と `GOOGLE_LOGIN_CLIENT_SECRET` は、中継サービスの秘密に置く。なければ `#failed=account_cloud_unavailable` へ戻す。検証と本番で別のクライアントにする。Google の画面での登録は、オーナーが行う。
 
 **試験** `google-login.test.ts`（鍵の組を試験の中で作る）：表の 3 行。同じ人がメールアドレスを変えた後の Google で入っても、`users` は 1 行。`state` の違い、`nonce` の違い、期限切れ、別の `aud`、`email_verified` が偽を断る。`next` にほかの住所を入れても移らない。`cloud-tests/entry.spec.ts` を、Google の代わりの窓口で通す。

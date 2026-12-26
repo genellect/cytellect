@@ -587,10 +587,10 @@ describe("a service that is not ready", () => {
 });
 
 describe("what can be reached", () => {
-  it("offers five functions to a bound Worker and no helper", () => {
+  it("offers six functions to a bound Worker and no helper", () => {
     // Over a binding every method of the prototype can be called; instance fields and `#` names cannot.
     const offered = Object.getOwnPropertyDescriptors(main.WebSessions.prototype);
-    expect(Object.keys(offered).sort()).toEqual(["constructor", "googleFinish", "googleStart", "identity", "logout", "me"]);
+    expect(Object.keys(offered).sort()).toEqual(["constructor", "end", "googleFinish", "googleStart", "identity", "logout", "me"]);
     expect(Object.values(offered).every((item) => typeof item.value === "function")).toBe(true);
     // Straight from the runtime's class: no layer in between adds a name.
     expect(Object.getOwnPropertyNames(Object.getPrototypeOf(main.WebSessions.prototype))).toEqual(["constructor"]);

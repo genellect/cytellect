@@ -10,7 +10,7 @@ import { D1AuthStore } from "./auth-store";
 import { googleFinish, googleStart, type GoogleContext } from "./google-login";
 import type { Env } from "./index";
 import { configuredMailer } from "./mail";
-import { webIdentity, webLogout, webMe, type WebClient } from "./web-sessions";
+import { webEnd, webIdentity, webLogout, webMe, type WebClient } from "./web-sessions";
 
 export class WebSessions extends WorkerEntrypoint<Env> {
   /** Where the browser goes to sign in with Google, and what it keeps until it is back. */
@@ -30,6 +30,11 @@ export class WebSessions extends WorkerEntrypoint<Env> {
 
   logout(session: string) {
     return webLogout(this.#context(), session);
+  }
+
+  /** Ends the session with this hash: the one that a new sign-in in the same browser takes the place of. */
+  end(hash: string) {
+    return webEnd(this.#context(), hash);
   }
 
   /** The signed statement for the hosted API. */

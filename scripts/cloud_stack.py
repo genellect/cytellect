@@ -7,7 +7,7 @@ Opens http://localhost:8970: the screens and the entry (services/app-worker), th
 D1, and the API with the runtime `cloud` on SQLite. It needs no account and nothing beyond this computer. Every start begins
 with new keys and empty data in a temporary folder, which it removes at the end: two laboratories with the three people below.
 
-http://localhost:8972 stands in for Google: a page on which one chooses who to be, the exchange of the code, and the keys. All the
+http://127.0.0.1:8972 stands in for Google, on another site as the real one is: a page on which one chooses who to be, the exchange of the code, and the keys. All the
 rest of the sign-in is the real thing. The API is on 8971. With another --port, the two follow it.
 
 Not here yet: the object store (W14-2 of docs/drafts/cloud-migration/plan.md) and what runs the analyses (K12).
@@ -126,7 +126,7 @@ def configure(folder: Path, port: int) -> None:
         "WEB_ENVIRONMENT": "staging", "IDENTITY_SIGNING_KEY": (keys / "identity-private.json").read_text(),
         "OWNER_EMAIL": "owner@example.ac.jp", "ADMIN_SIGNING_KEY": secrets.token_hex(32), "WEB_APP_ORIGIN": f"http://localhost:{port}",
         "GOOGLE_LOGIN_CLIENT_ID": CLIENT["client_id"], "GOOGLE_LOGIN_CLIENT_SECRET": CLIENT["client_secret"],
-        "GOOGLE_LOGIN_STAND_IN": f"http://localhost:{port + 2}",
+        "GOOGLE_LOGIN_STAND_IN": f"http://127.0.0.1:{port + 2}",
     }
     (folder / "entry.json").write_text(json.dumps(entry))
     (folder / "relay.json").write_text(json.dumps(relay))
@@ -170,7 +170,7 @@ def main() -> None:
         with api.state.store.engine.begin() as conn:
             prepare_database(conn, "ttl")  # As a release does with `cytellect cloud migrate`; /v1/ready asks for it.
         server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port + 1, log_level="warning"))
-        stand_in = ThreadingHTTPServer(("localhost", port + 2), google(f"http://localhost:{port + 2}"))
+        stand_in = ThreadingHTTPServer(("127.0.0.1", port + 2), google(f"http://127.0.0.1:{port + 2}"))
         threading.Thread(target=stand_in.serve_forever, daemon=True).start()
         with (folder / "wrangler.log").open("w") as log:
             workers = subprocess.Popen([*wrangler, "dev", "--local", "-c", "entry.json", "-c", "relay.json", *state, "--ip", "localhost", "--port", str(port)],

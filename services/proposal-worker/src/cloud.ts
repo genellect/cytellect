@@ -53,7 +53,8 @@ export interface CloudContext {
   accessFetcher?: typeof fetch;
 }
 
-const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE;
+export const DAY = 24 * HOUR;
 export const AUTH = {
   codeTtl: 10 * MINUTE,
   codeResend: 60 * SECOND,

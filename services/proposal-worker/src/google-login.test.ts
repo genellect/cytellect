@@ -131,6 +131,26 @@ describe("a registered person", () => {
   });
 });
 
+it("leaves no old count of a client behind", async () => {
+  const t = await setup();
+  await t.register(GMAIL);
+  await t.signIn(PERSON);
+  expect(await t.count("rate_limits")).toBe(1);
+  vi.setSystemTime(START + 2 * DAY + 1);
+  await t.signIn(PERSON, {}, "203.0.113.9");
+  expect(await t.count("rate_limits")).toBe(1);
+});
+
+it("ends the session behind a hash, and no other", async () => {
+  const t = await setup();
+  await t.register(GMAIL);
+  const [first, second] = [await t.signIn(PERSON), await t.signIn(PERSON)] as { session: string }[];
+  for (const other of ["", first.session, `${await sha256(first.session)}0`, null as unknown as string]) await t.web.end(other);
+  expect(await t.count("web_sessions")).toBe(2);
+  await t.web.end(await sha256(first.session));
+  expect([(await t.web.me(first.session)).status, (await t.web.me(second.session)).status]).toEqual([401, 200]);
+});
+
 it("leaves nothing of someone who is not registered: no row, no mail, no log", async () => {
   const t = await setup({ RESEND_API_KEY: "re_test", MAIL_FROM: "noreply@mail.example.org" });
   const logs = (["log", "info", "warn", "error", "debug"] as const).map((name) => vi.spyOn(console, name));

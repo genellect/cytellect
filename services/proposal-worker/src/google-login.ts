@@ -4,12 +4,12 @@
  *
  * The entry Worker keeps `state`, `nonce` and the PKCE verifier in a cookie of the browser that began, and compares `state`
  * when Google sends it back; this file does the rest. Google's `sub` tells who somebody is. The address is used once, to find
- * the person whom the owner has registered under it, and only where Google itself answers for the address.
+ * the person whom the owner has registered under it, and only where Google had the account's owner prove it.
  *
  * Whoever is not registered leaves no trace here: no row, no mail, no log.
  */
 import { rs256Claims, type TokenRules } from "./access";
-import { AUTH, RATE, authConfig, ipBucket, limited, normalizeEmail, type CloudEnv } from "./cloud";
+import { AUTH, DAY, RATE, authConfig, ipBucket, limited, normalizeEmail, type CloudEnv } from "./cloud";
 import { base64url, sha256, token } from "./http";
 import type { WebClient, WebContext } from "./web-sessions";
 
@@ -81,6 +81,7 @@ export async function googleFinish(ctx: GoogleContext, input: { code: string; no
   const to = google(ctx.env), cfg = authConfig(ctx.env);
   if (!to || !cfg || !ctx.environment) return { failed: "account_cloud_unavailable" };
   if (await limited(ctx, cfg, RATE.googleIp, ipBucket(client.ip || "unknown"))) return { failed: "account_rate_limited" };
+  await ctx.auth.pruneRateLimits(ctx.now - 2 * DAY);
   let claims: Record<string, unknown> | null;
   try {
     const value = await exchange(to, input.code, input.verifier, ctx.googleFetcher);

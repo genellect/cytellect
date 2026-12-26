@@ -190,7 +190,8 @@ under **研究室** on `/admin` ([labs](proposal-service.md#labs)). At the first
 account is tied to the person with its address, if Google had them prove that address
 (`email_verified`; an account made with a university's address counts). From then on the account's number (`sub`)
 alone counts. Whoever is not registered is told so; nothing is recorded and nobody hears of it.
-When somebody's Google account is another one now, take them out of the lab and add them again. The approval for the cloud features plays no part, but a
+When somebody's Google account is another one now, take them out of the lab and add them again. A sign-in
+ends the session that the same browser had before. The approval for the cloud features plays no part, but a
 revoked person is refused there too. It is a named entrypoint that `src/worker.ts` exports
 beside the public handler: only a Worker of the same account with a Service Binding
 (`entrypoint = "WebSessions"`) can call it, and `/v1/auth/web/*` answers 404 on the public
@@ -328,6 +329,9 @@ call with a token starts a GPU container and counts as GPU time.
   at the time `0005` was deployed, not from the requests made since.
 - A version from before migration `0006` runs on a database with `0006` to `0008` and ignores what they
   added. It has no `WebSessions`, so the Web sign-in stops until a newer version is deployed.
+- A version from before migration `0008` does not know the ties to Google accounts: someone who is taken out of a lab while
+  it runs keeps theirs. They cannot sign in, but if they join a lab again, only that account opens it. To undo the tie, add
+  them and take them out once more with the newer version.
 - For actual model enablement, require the live public-case report, confirmed model
   access, production monthly budget, per-device allowance, current pricing, secret
   provisioning and reviewed nonzero configuration. Use a separately reviewed
