@@ -8,19 +8,20 @@ little. Whether a picture is in a file is said by the readers alone.
 from __future__ import annotations
 
 import errno
-import hashlib
 import json
 import re
+import time
 import zipfile
+from bisect import bisect_left
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .import_files import folder_of, places
-from .reading_contracts import ImportPlan, PlannedField, PlannedFile
+from .import_files import digest_of, folder_of, places
+from .reading_contracts import PlannedField, PlannedFile
 
 # What a system puts into every folder by itself.
 SYSTEM = re.compile(r"(?:^|/)(?:__MACOSX/.*|\.DS_Store|Thumbs\.db|desktop\.ini|\._[^/]*)$", re.I)
@@ -47,7 +48,9 @@ class File:
     bytes: int
     mark: str = ""  # what tells it from all others of the import: two may have been chosen by the same path
     index: bool = False  # it names the others of its set
-    round: int = 0  # 1 and more for what was added after a reading: what was there before keeps its place
+    number: int = -1  # of the chosen file, in the order in which they were announced. One in a ZIP has that of the ZIP
+    packed: bool = False  # it came in a ZIP
+    copy: int = 0  # how often it was chosen again, because it had given nothing
 
     @property
     def id(self) -> str:
@@ -80,6 +83,7 @@ class Together:
     apart: list[str] = field(default_factory=list)  # the names of files that it was to be one field with, and does not fit
     how: str | None = None  # what the pixels said where the names of the files can be read in two ways (FieldReading.how)
     own: bool = False  # read without the others that the file names: it holds none of the planes that it speaks of
+    completes: list[Together] = field(default_factory=list)  # the set of an image that is there, to which files were added
 
     @cached_property
     def key(self) -> str:
@@ -89,13 +93,47 @@ class Together:
 
     @cached_property
     def words(self) -> str:
-        """What the plan says of the files, in one word: read by other names, a picture is another one."""
-        said = [one.model_dump(mode="json", exclude_none=True) for one in (*(self.plan.files if self.plan else ()), *self.lost, *filter(None, [self.said]))]
-        return digest_of(json.dumps([self.plan and self.plan.name, said, self.apart], sort_keys=True)) if said else ""
+        """What the plan says of the files, in one word: read by other words, a picture is another one. Not by another name."""
+        said = [_words_of(one) for one in (*(self.plan.files if self.plan else ()), *self.lost, *filter(None, [self.said]))]
+        return digest_of(json.dumps([said, self.apart], sort_keys=True)) if any(said) else ""
+
+    def kept(self) -> dict[str, Any] | None:
+        """What an image has to know to be read again, whatever is planned for other files by then. None when its file says it all."""
+        if self.plan is None and self.said is None and not self.own and not self.how:
+            return None
+        said = self.plan.files if self.plan else [self.said] if self.said else []
+        return {"files": [file.id for file in self.files], "plan": self.plan is not None, "said": [_words_of(one) for one in said],
+                "lost": [{"path": one.path, **_words_of(one)} for one in self.lost], "apart": self.apart, "how": self.how, "own": self.own}
+
+    @classmethod
+    def of_kept(cls, saved: Mapping[str, Any], files: Mapping[str, File]) -> Together:
+        """``files``: those that are there, by their marks: one that gave nothing may have been taken out."""
+        there = [files[mark] for mark in saved["files"] if mark in files]
+        said = [PlannedFile(path=files[mark].path, **words) for mark, words in zip(saved["files"], saved["said"], strict=False) if mark in files]
+        return cls(there, plan=PlannedField(files=said) if saved["plan"] else None, lost=[PlannedFile(**one) for one in saved["lost"]],
+                   said=said[0] if said and not saved["plan"] else None, apart=[*saved["apart"]], how=saved["how"], own=saved["own"])
 
 
-def digest_of(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+def _words_of(said: PlannedFile) -> dict[str, Any]:
+    return said.model_dump(mode="json", exclude_none=True, exclude={"path"})
+
+
+def settled(plan: Mapping[str, Any] | None, paths: Mapping[int, str]) -> dict[str, Any]:
+    """A plan of the browser by the numbers of the files. It knows them by their paths, and two files may have one: the first
+    mention of a path means the first file that was announced by it, whether that one has arrived, or holds something, or not.
+    ``paths``: of all files that are not taken out."""
+    by_path = dict[str, list[int]]()
+    for own, path in paths.items():
+        by_path.setdefault(path, []).append(own)
+    turns, laid = ({path: iter(numbers) for path, numbers in by_path.items()} for _ in range(2))
+    fields = []
+    for one in (plan or {}).get("fields", ()):
+        files = [{"file": number, **{name: value for name, value in said.items() if name != "path" and value is not None}} for said in one["files"]
+                 if (number := next(turns.get(said["path"], iter(())), None)) is not None]
+        overlays = [number for path in one.get("overlays", ()) if (number := next(laid.get(path, iter(())), None)) is not None]
+        if files:
+            fields.append({"name": one.get("name"), "sure": one.get("sure", True), "files": files, "overlays": overlays})
+    return {"fields": fields}
 
 
 @dataclass
@@ -104,10 +142,9 @@ class Looked:
     files: list[File] = field(default_factory=list)  # that may hold a picture
     all: list[File] = field(default_factory=list)  # and every other one that lies there: a reader may ask for it
     without: list[dict[str, Any]] = field(default_factory=list)  # files that hold no picture, each with its reason
-    overlooked: int = 0  # files of the system, of which nothing is said
 
     def none(self, file: File, why: str, path: str | None = None, **more: Any) -> None:
-        self.without.append({"why": why, "path": path or file.path, "mark": file.id, **more})
+        self.without.append({"why": why, "path": path or file.path, "mark": file.id, "number": file.number, **more})
 
 
 def _head(place: Path, length: int = 4096) -> bytes:
@@ -150,19 +187,53 @@ def nature(file: File) -> str:
     return "nothing" if _is_text(head) and not ENDING.search(file.name) else "picture"
 
 
+# What a system says when a file cannot be had at this moment: another program holds it, the disk or the network does not answer.
+OF_THE_MOMENT = frozenset(getattr(errno, name) for name in (
+    "EACCES", "EPERM", "EBUSY", "EIO", "EAGAIN", "EINTR", "ETIMEDOUT", "ETXTBSY", "ENFILE", "EMFILE", "ENOLCK", "ESTALE", "EREMOTEIO", "EHOSTDOWN",
+    "EHOSTUNREACH", "ENETDOWN", "ENETUNREACH", "ECONNRESET", "ENOTCONN", "ENODEV", "ENXIO", "ENOENT") if hasattr(errno, name))
+WAITS = (0.05, 0.3, 1.0)  # seconds between the tries
+
+
+def of_the_moment(problem: BaseException) -> bool:
+    """Whether something with a file failed for a reason that has nothing to do with its bytes: it may work another time. A reader
+    that tried several ways tells what each of them said (NoPicture.tried)."""
+    if isinstance(problem, OSError):
+        return problem.errno in OF_THE_MOMENT
+    said = " ".join(getattr(problem, "tried", {}).values())
+    return any(int(number) in OF_THE_MOMENT for number in re.findall(r"\[Errno (\d+)\]", said)) or bool(re.search(r"\[WinError (?:5|21|32|33|55|59|64|1117)\]", said))
+
+
+class Patience:
+    """Tries something again a little later, a few times, when it failed for a reason of the moment. Not for ever: when a disk is
+    gone, thousands of planes would each be waited for."""
+
+    def __init__(self, seconds: float = 20.0):
+        self.left = seconds
+
+    def __call__[Found](self, action: Callable[[], Found]) -> Found:
+        for wait in WAITS:
+            try:
+                return action()
+            except Exception as problem:
+                if not of_the_moment(problem) or isinstance(problem, FileNotFoundError) or self.left < wait:
+                    raise
+                self.left -= wait
+                time.sleep(wait)
+        return action()
+
+
 def look(chosen: Iterable[File], scratch: Path, room: Callable[[int], bool], alive: Callable[[], None] = lambda: None,
-         skipped: Callable[[File], str | None] = lambda _file: None) -> Looked:
+         skipped: Callable[[File], str | None] = lambda _file: None, patience: Patience | None = None) -> Looked:
     """The files that may hold a picture, those in ZIPs among them, and those that hold none. ``scratch``: where a ZIP is
     unpacked; ``room`` says whether so many bytes more may be written there; ``alive`` is called again and again meanwhile.
     ``skipped`` is told of each ZIP and each entry before it is unpacked, and says why it is not: "" when it waits."""
-    looked = Looked()
+    looked, patience = Looked(), patience or Patience()
     waiting = deque((file, 0) for file in chosen)
     folders = set[str]()
     while waiting:
         file, depth = waiting.popleft()
         alive()
-        if SYSTEM.search(file.path):
-            looked.overlooked += 1
+        if SYSTEM.search(file.path):  # nothing is said of those
             continue
         if found := ZARR.match(file.path):
             if found[1] not in folders:
@@ -177,9 +248,9 @@ def look(chosen: Iterable[File], scratch: Path, room: Callable[[int], bool], ali
             looked.files.append(file)
             continue
         try:
-            kind = nature(file)
-        except OSError:  # taken away or held by a program that looks for viruses, or on a broken disk
-            looked.none(file, "damaged", bytes=file.bytes)
+            kind = patience(partial(nature, file))
+        except OSError:  # taken away or held by a program that looks for viruses, or on a disk that does not answer
+            looked.none(file, "held")
             continue
         looked.all.append(file)
         if kind == "zip" and depth < NESTED:
@@ -212,7 +283,10 @@ def _unpacked(archive: File, scratch: Path, room: Callable[[int], bool], looked:
         names = [_entry_name(entry) for entry in entries]
     except MemoryError:
         raise
-    except Exception:  # its list is broken in one way or another
+    except Exception as problem:  # its list is broken in one way or another
+        if of_the_moment(problem):
+            looked.none(archive, "held")
+            return []
         with archive.place.open("rb") as stream:
             stream.seek(max(0, archive.bytes - 70_000))
             whole = b"PK\x05\x06" in stream.read()
@@ -227,12 +301,13 @@ def _unpacked(archive: File, scratch: Path, room: Callable[[int], bool], looked:
         if locked and all(locked):
             looked.none(archive, "password")
             return []
-        if not room(sum(entry.file_size for entry in entries)):
-            looked.none(archive, "disk_full")
+        if not room(needed := sum(entry.file_size for entry in entries)):
+            looked.none(archive, "disk_full", bytes_needed=needed)
             return []
         folder = scratch / f"zip-{digest_of(archive.id)}"
         for entry, name, place, closed in zip(entries, names, places(names), locked, strict=True):
-            file = File(f"{archive.path}/{name}", folder.joinpath(*place.split("/")), entry.file_size, f"{archive.id}/{place}", round=archive.round)
+            file = File(f"{archive.path}/{name}", folder.joinpath(*place.split("/")), entry.file_size, f"{archive.id}/{place}", number=archive.number,
+                        packed=True, copy=archive.copy)
             if closed or (why := skipped(file)):
                 looked.none(file, "password" if closed else str(why))
                 continue
@@ -286,43 +361,64 @@ def stem(name: str) -> str:
     return ENDING.sub("", name) or name
 
 
-def arranged(files: Sequence[File], plan: ImportPlan | None = None, lost: Sequence[str] = ()) -> list[Together]:
-    """The files that are read together, in the order in which they were chosen, a set at its first file. ``lost``: paths of
-    files that were chosen and hold nothing to read."""
-    sets, taken, gone = [], set[int](), set(lost)
-    by_path: dict[str, list[int]] = {}
+def arranged(files: Sequence[File], plan: Mapping[str, Any], lost: Mapping[int, str], images: Sequence[Mapping[str, Any]] = ()) -> list[Together]:
+    """The files that are read together, in the order in which they were chosen, a set at its first file. ``plan``: by the numbers of
+    the files (settled); ``lost``: files that hold nothing to read, by their numbers, with their paths. ``images``: those that are
+    there and stay as they are, each with the ``marks`` of its files, the one that was opened (``by``) and ``together``
+    (Together.kept). They keep their files: a plan may complete one of them with files that are new. It never takes one apart, and
+    joins no two of them."""
+    sets, taken = list[tuple[int, Together]](), set[int]()
+    at = {file.id: number for number, file in enumerate(files)}
+    chosen = {file.number: number for number, file in enumerate(files) if not file.packed}  # nobody saw the names in a ZIP
+    overlays = {number for one in plan["fields"] for number in one["overlays"]}
+    by_place = sorted((file.place.as_posix().casefold(), number) for number, file in enumerate(files))
     for number, file in enumerate(files):
-        by_path.setdefault(file.path, []).append(number)
+        if file.index:
+            beside = _below(by_place, folder.as_posix().casefold()) if (folder := folder_of(file.place)) else []
+            taken |= {number, *beside}
+            sets.append((-1, Together([file, *(files[other] for other in beside)], index=True)))
+    of_image, waiting = dict[int, int](), dict[int, set[int]]()
+    for index, image in enumerate(images):
+        waiting[index] = {at[mark] for mark in image["marks"] if mark in at}
+        of_image.update(dict.fromkeys(waiting[index], index))
 
-    def member(path: str) -> int | None:
-        """The next file of this path that no planned field has yet."""
-        return next((number for number in by_path.get(path, ()) if number not in taken), None)
+    def own(index: int) -> Together:
+        """The files of an image as they were read."""
+        image = images[index]
+        return Together.of_kept(image["together"], {mark: files[at[mark]] for mark in image["together"]["files"] if mark in at}) if image["together"] else Together([files[at[image["by"]]]])
 
-    overlays, lower = {path for one in (plan.fields if plan else ()) for path in one.overlays}, [file.place.as_posix().casefold() for file in files]
-    for number, file in enumerate(files):
-        if not file.index:
-            continue
-        inside = f"{folder.as_posix()}/".casefold() if (folder := folder_of(file.place)) else None
-        beside = [other for other, path in enumerate(lower) if inside and path.startswith(inside)]
-        taken |= {number, *beside}
-        sets.append((-1, Together([file, *(files[other] for other in beside)], index=True)))
-    for one in plan.fields if plan else ():
-        found, missing = [], []
-        for said in one.files:
-            place = member(said.path)
-            if place is not None:
-                taken.add(place)
-                found.append((said, place))
-            elif said.path in gone:
-                missing.append(said)
+    for one in plan["fields"]:
+        found = [(said, place) for said in one["files"] if (place := chosen.get(said["file"])) is not None and place not in taken]
+        whole = {place for _, place in found}
+        there = {of_image[place] for place in whole if place in of_image}
+        completes = [index for index in there if len(there) == 1 and waiting[index] < whole and images[index]["by"] in at]
+        found = [(said, place) for said, place in found if place not in of_image or of_image[place] in completes]
         if found:
-            kept = one.model_copy(update={"files": [said for said, _ in found]})
-            sets.append((min(place for _, place in found), Together([files[place] for _, place in found], plan=kept, lost=missing)))
+            said_ = {place: said_of_file(said, files[place].path) for said, place in found}
+            missing = [said_of_file(said, lost[said["file"]]) for said in one["files"] if said["file"] in lost]
+            taken.update(said_)
+            sets.append((min(said_), Together([files[place] for place in said_], plan=PlannedField(name=one["name"], sure=one["sure"], files=[*said_.values()]),
+                                              lost=missing, completes=[*map(own, completes)])))
+    for index, image in enumerate(images):
+        members = [at[mark] for mark in image["together"]["files"] if mark in at] if image["together"] else []
+        if members and taken.isdisjoint(members):
+            taken.update(members)
+            sets.append((min(members), own(index)))
     for number, file in enumerate(files):
         if number not in taken:
-            late = file.path in overlays or bool(OVERLAID.search(stem(file.name)) or REDUCED.search(stem(file.name)) or PROJECTED.search(file.name))
+            late = file.number in overlays and not file.packed or bool(OVERLAID.search(stem(file.name)) or REDUCED.search(stem(file.name)) or PROJECTED.search(file.name))
             sets.append((number, Together([file], late=late)))
     return [one for _, one in sorted(sets, key=lambda pair: pair[0])]
+
+
+def _below(by_place: Sequence[tuple[str, int]], folder: str) -> list[int]:
+    """The files that lie below a folder, of all files in the order of their places."""
+    first = bisect_left(by_place, (f"{folder}/",))
+    return sorted(number for _, number in by_place[first:bisect_left(by_place, (f"{folder}0",))])  # the sign behind "/"
+
+
+def said_of_file(said: Mapping[str, Any], path: str) -> PlannedFile:
+    return PlannedFile(path=path, **{name: value for name, value in said.items() if name != "file"})
 
 
 def owners_of(file: File) -> list[str] | None:

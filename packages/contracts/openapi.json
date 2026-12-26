@@ -4518,7 +4518,7 @@
       },
       "post": {
         "summary": "Add Import Files",
-        "description": "Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes\nand time of change) keeps its number; one without a time of change is always another file. Answers the asked files in\ntheir order; start the reading again when they have been sent.",
+        "description": "Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes\nand time of change) keeps its number; one without a time of change is always another file. One that gave no picture is\ntaken once more: it has its number, and 0 bytes of it have arrived. Answers the asked files in their order; start the reading\nagain when they have been sent.",
         "operationId": "add_import_files_v1_workspaces__wid__imports__iid__files_post",
         "parameters": [
           {
@@ -4579,6 +4579,62 @@
       }
     },
     "/v1/workspaces/{wid}/imports/{iid}/files/{number}": {
+      "delete": {
+        "summary": "Take Out File",
+        "description": "Take a file out of an import: one that is too large, or that nobody can read. The others stay as they are, and keep their\nnumbers. A reading that has it open goes on with the others.",
+        "operationId": "take_out_file_v1_workspaces__wid__imports__iid__files__number__delete",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "summary": "Receive File",
         "description": "The bytes of a file from `offset` on, at most `piece_bytes` in one request. The answer says how much has arrived;\na piece that is sent twice changes nothing.",
@@ -4661,7 +4717,7 @@
     "/v1/workspaces/{wid}/imports/{iid}/start": {
       "post": {
         "summary": "Start Import",
-        "description": "Read what has arrived. A file that has not arrived whole is listed as such, and read after the next start. Starting\nagain reads what is new and keeps what was read.",
+        "description": "Read what has arrived. A file that has not arrived whole is listed as such, and read after the next start. Starting\nagain reads what is new, tries again what failed, and keeps what was read.",
         "operationId": "start_import_v1_workspaces__wid__imports__iid__start_post",
         "parameters": [
           {
@@ -4710,7 +4766,7 @@
     "/v1/workspaces/{wid}/imports/{iid}/arrangement": {
       "put": {
         "summary": "Change Arrangement",
-        "description": "Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when\nthe new ones are there; results that were saved with them stay.",
+        "description": "Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when\nthe new ones are there, all in one step; results that were saved with them stay. A field that is wanted again is the same\none, with all that was said of it. 409 `import_arrangement_changed` when the import has another `version` by now.",
         "operationId": "change_arrangement_v1_workspaces__wid__imports__iid__arrangement_put",
         "parameters": [
           {
@@ -11601,6 +11657,12 @@
       },
       "ImportArrangement": {
         "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Version",
+            "description": "`version` of the import as the window has it: another one may have changed it meanwhile"
+          },
           "plan": {
             "anyOf": [
               {
@@ -11610,7 +11672,7 @@
                 "type": "null"
               }
             ],
-            "description": "Instead of the plan that was sent"
+            "description": "Instead of the plan that was sent, for the files that are announced by now. It speaks of those that are no field yet, and of those of the fields in `change`: every other field stays as it is, whatever the plan says of its files. It may complete a field with new files"
           },
           "use": {
             "anyOf": [
@@ -11628,10 +11690,24 @@
             ],
             "title": "Use",
             "description": "The ids of all pictures that are used although they were set aside"
+          },
+          "change": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Change",
+            "description": "The fields whose files the plan puts together or takes apart"
           }
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "version"
+        ],
         "title": "ImportArrangement",
         "description": "Which files are one field, and what is used of the pictures that were set aside. What is not given stays."
       },
@@ -11852,6 +11928,11 @@
             ],
             "title": "State"
           },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Counts the changes of the plan and of the pictures that are used. Whoever changes them says which one it has seen"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -11911,6 +11992,7 @@
           "client_import_id",
           "created",
           "state",
+          "version",
           "job_id",
           "progress",
           "fields",
@@ -22799,9 +22881,12 @@
               "empty",
               "cut_off",
               "damaged",
+              "held",
               "failed",
               "memory",
               "time",
+              "too_many_colours",
+              "too_large",
               "password",
               "archive",
               "reader_missing",
@@ -22834,6 +22919,14 @@
             "type": "array",
             "title": "Files"
           },
+          "numbers": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Numbers",
+            "description": "The files of the import that they are, to take one out or to choose it again. A file in a ZIP has the number of that"
+          },
           "needs": {
             "items": {
               "type": "string"
@@ -22845,7 +22938,7 @@
           "kept": {
             "type": "boolean",
             "title": "Kept",
-            "description": "An image of them is there all the same: from an earlier reading, or read in another way than the one that was chosen",
+            "description": "An image of them is there all the same: from an earlier reading, read in another way than the one that was chosen, or without the planes that could not be read now (`held`)",
             "default": false
           }
         },
@@ -22854,7 +22947,8 @@
           "why",
           "reason",
           "next",
-          "files"
+          "files",
+          "numbers"
         ],
         "title": "WithoutPicture",
         "description": "Files that gave no picture, for one reason."

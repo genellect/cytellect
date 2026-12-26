@@ -5,8 +5,11 @@ was entered, an exclusion with its reason, the roles of the colours, the links b
 several become one, that one gets what was decided for all of them; where one becomes several, each of them gets it. What was
 measured does not move: outlines and values belong to the pixels that they were taken from, and saved results keep the old image.
 An analysis that is under way goes on with the new image.
+
+An image may come back: a choice is taken back, or a field is taken apart again. What was said of it is kept while it is gone
+(``said_of``), and is said again then, with the outlines that were made on its pixels.
 """
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import cached_property
@@ -17,6 +20,7 @@ from sqlalchemy import select, update
 
 from .channel_assignments import assignments_at
 from .db import (
+    fields,
     jobs,
     revisions,
     workspace_analysis_runs,
@@ -67,6 +71,68 @@ class Moves:
         return self.heirs[value][0] if isinstance(value, str) and self.heirs.get(value) else value
 
 
+@dataclass
+class Back:
+    """An image that comes back. ``said``: what was said of it when it left. ``same``: it takes the place of the same picture, read in
+    another way: what was decided meanwhile holds for it, and only the outlines are its own."""
+    said: Mapping[str, Any]
+    same: bool
+
+
+def mentions(document: Any, name: str) -> list[dict[str, Any]]:
+    """Where a document speaks of an image, and what it says there."""
+    found = list[dict[str, Any]]()
+
+    def look(value: Any, at: list[str | int]) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == name:
+                    found.append({"at": at, "said": item})
+                else:
+                    look(item, [*at, key])
+        elif isinstance(value, list):
+            if name in value:
+                found.append({"at": at})
+            for number, item in enumerate(value):
+                if isinstance(item, (dict, list)):
+                    look(item, [*at, number])
+        elif value == name:
+            found.append({"at": at, "is": True})
+
+    look(document, [])
+    return found
+
+
+def mentioned(document: Any, name: str, said: Iterable[Mapping[str, Any]]) -> Any:
+    """The document with what it said of an image, as far as it still has the places for that."""
+    document = deepcopy(document)
+    for one in said:
+        *way, last = [*one["at"]] if one.get("is") else [*one["at"], None]
+        place = document
+        for key in way:
+            place = place.get(key) if isinstance(place, dict) else place[key] if isinstance(place, list) and isinstance(key, int) and key < len(place) else None
+        if isinstance(place, dict) and last in place:
+            place[last] = name
+        elif isinstance(place, dict) and "said" in one:
+            place.setdefault(name, one["said"])
+        elif isinstance(place, list) and last is None and "said" not in one and name not in place:
+            place.append(name)
+    return document
+
+
+def said_of(conn, wid: str, names: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """What the documents of a workspace say of each of these images."""
+    entries, roles, links, spec = (_saved(conn, wid, table) or {} for table in (workspace_selections, workspace_channel_assignments, workspace_field_links, workspace_analysis_specs))
+
+    def role(name: str) -> dict[str, Any] | None:
+        group = next((group for group in roles.get("groups", ()) if name in group["field_ids"]), None)
+        return {**group, "field_ids": []} if group else {} if name in roles.get("global_field_ids", ()) else None
+
+    return {name: {"selection": next((entry for entry in entries.get("entries", ()) if entry.get("field_id") == name), None), "role": role(name),
+                   "links": [one for one in links.get("entries", ()) if name in (one["field_id"], one["reference_for_field_id"])],
+                   "settings": mentions(spec.get("spec"), name)} for name in names}
+
+
 def inherited(old: list[Mapping[str, Any]], new: Mapping[str, Any]) -> dict[str, Any]:
     """What the row of a new image takes over from those whose place it takes: the condition and the sample, and a pixel size that
     somebody entered. What was said about the new one meanwhile counts more."""
@@ -79,50 +145,84 @@ def inherited(old: list[Mapping[str, Any]], new: Mapping[str, Any]) -> dict[str,
     return {"metadata": {**new["metadata"], **{name: value for name, value in said.items() if new["metadata"].get(name) is None}}, "image_info": info}
 
 
-def carry_over(conn, wid: str, moves: Moves, rows: Mapping[str, Any]) -> None:
-    """What the documents of a workspace say about its images. ``rows``: the rows of the old and the new ones. Within the
-    transaction of the caller, after the images were changed."""
+def carry_over(conn, wid: str, moves: Moves, rows: Mapping[str, Any], back: Mapping[str, Back] | None = None) -> None:
+    """What the documents of a workspace say about its images. ``rows``: the rows of the old and the new ones; ``back``: those of the new
+    ones that were there before. Within the transaction of the caller, after the images were changed."""
     colours = {name: {channel["channel_id"] for channel in row["image_info"]["channels"]} for name, row in rows.items()}
+    again = {name: one.said for name, one in (back or {}).items() if not one.same}
+    outlines = {name: one.said["selection"] for name, one in (back or {}).items() if one.same and one.said.get("selection")}
     before = {"selection": selection_at(conn, wid), "assignments": assignments_at(conn, wid)}
-
-    def saved(table):
-        return conn.execute(select(table).where(table.c.workspace_id == wid)).mappings().first()
 
     def save(table, **values) -> None:
         conn.execute(update(table).where(table.c.workspace_id == wid).values(**values))
 
-    record = saved(workspace_selections)
+    record = _saved(conn, wid, workspace_selections)
     if record is not None:
-        entries = _selected(moves, deepcopy(record["entries"]))
+        entries = _selected(moves, [*deepcopy(record["entries"]), *(_there(conn, said["selection"]) for said in again.values() if said.get("selection"))])
+        for name, entry in outlines.items():
+            own = next((one for one in entries if one.get("field_id") == name), None)
+            if own is None:
+                entries.append(own := {"id": name, "field_id": name, "revision_id": None, "exclusion_reason": None})
+            own |= {key: value for key, value in _there(conn, entry).items() if key in ("revision_id", "target_revisions")}
         if entries != record["entries"]:
             save(workspace_selections, version=record["version"] + 1, entries=entries)
-    record = saved(workspace_channel_assignments)
+    record = _saved(conn, wid, workspace_channel_assignments)
     if record is not None:
         # The role of a colour holds for the new image when it has the same colours.
         same = Moves({old: [name for name in new if colours[name] == colours[old]] for old, new in moves.heirs.items()})
-        values = {"global_field_ids": same.ids(record["global_field_ids"]),
-                  "groups": [group for one in record["groups"] if (group := {**one, "field_ids": same.ids(one["field_ids"])})["field_ids"]]}
+        everywhere, groups = [*record["global_field_ids"], *(name for name, said in again.items() if said.get("role") == {})], deepcopy(record["groups"])
+        for name, said in again.items():
+            if role := said.get("role"):
+                group = next((one for one in groups if one["id"] == role["id"]), None)
+                if group is None:
+                    groups.append(group := {**role, "field_ids": []})
+                group["field_ids"].append(name)
+        values = {"global_field_ids": same.ids(everywhere),
+                  "groups": [group for one in groups if (group := {**one, "field_ids": same.ids(one["field_ids"])})["field_ids"]]}
         if values != {key: record[key] for key in values}:
             save(workspace_channel_assignments, version=record["version"] + 1, **values)
-    record = saved(workspace_field_links)
+    record = _saved(conn, wid, workspace_field_links)
     if record is not None:
-        entries = _linked(moves, record["entries"])
+        there = {one["field_id"] for one in record["entries"]}
+        links = {one["field_id"]: one for said in again.values() for one in said.get("links", ()) if one["field_id"] not in there}
+        entries = _linked(moves, [*record["entries"], *(one for one in links.values() if _both(conn, wid, one))])
         if entries != record["entries"]:
             save(workspace_field_links, version=record["version"] + 1, entries=entries)
     version = assignments_at(conn, wid)["version"]
 
     def settings(spec: dict[str, Any]) -> dict[str, Any]:
+        for name, said in again.items():
+            spec = mentioned(spec, name, said.get("settings", ()))
         found = moves.document(spec)
         if found.get("backgrounds"):  # an area of background was drawn on the old pixels
             found["backgrounds"] = {name: value for name, value in found["backgrounds"].items() if name in spec["backgrounds"]}
         return {**found, "channel_assignment_version": version} if "channel_assignment_version" in found else found
 
-    record = saved(workspace_analysis_specs)
+    record = _saved(conn, wid, workspace_analysis_specs)
     changed = record["version"] if record is not None else None
     if record is not None and (spec := settings(record["spec"])) != record["spec"]:
         changed = record["version"] + 1
         save(workspace_analysis_specs, version=changed, spec=spec)
     _go_on(conn, wid, moves, rows, before, settings, {record["version"]: changed} if record is not None else {})
+
+
+def _saved(conn, wid: str, table) -> Mapping[str, Any] | None:
+    return conn.execute(select(table).where(table.c.workspace_id == wid)).mappings().first()
+
+
+def _there(conn, entry: Mapping[str, Any]) -> dict[str, Any]:
+    """An entry of a selection without the results that are there no more."""
+    targets = entry.get("target_revisions") or {}
+    known = {*conn.execute(select(revisions.c.id).where(revisions.c.id.in_([one for one in (entry.get("revision_id"), *targets.values()) if one]))).scalars()}
+    left = {target: one for target, one in targets.items() if one in known}
+    return {**{key: value for key, value in entry.items() if key != "target_revisions"}, "revision_id": entry.get("revision_id") if entry.get("revision_id") in known else None,
+            **({"target_revisions": left} if left else {})}
+
+
+def _both(conn, wid: str, link: Mapping[str, Any]) -> bool:
+    """Whether the images of a link are both there."""
+    names = {name for name in (link["field_id"], link["reference_for_field_id"]) if name}
+    return len(names) == len(conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid, fields.c.id.in_(names))).all())
 
 
 def _selected(moves: Moves, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
