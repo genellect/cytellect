@@ -56,6 +56,11 @@ class Image:
         return not self.leaves and not self.out and (self.copy_of is None or self.copy_of.is_in)
 
     @property
+    def made(self) -> bool:
+        """Whether it was made by this job, and not only read once more in another one."""
+        return self.id is None or self.takes or self.new
+
+    @property
     def itself(self) -> Image:
         return self.copy_of or self
 
@@ -242,6 +247,26 @@ class Images:
         return next((image for image in self._by_content.get(seen.content[0], ()) if image.is_in and image is not own and content <= image.content), None) if content else None
 
     # --- what changes ---
+
+    def leaves_for(self, image: Image) -> tuple[str, list[Image]] | None:
+        """Whether an image whose files are arranged anew leaves for one that was made just now, before it had its turn, and that holds or
+        shows it: why, and for which one."""
+        shown = self.why_not(image.seen, image) if image.seen else None
+        if shown is None or shown[0] == "instead" or not (new := shown[2][0]).made:
+            return None
+        image.why, new.takes = shown[0] or image.why, True
+        new.new = new.new and image.new
+        image.heirs += [] if new in image.heirs else [new]
+        return shown[0], [new]
+
+    def stays_as_it_is(self, image: Image) -> None:
+        """The files of an image were to be arranged anew, and it is what it was. What was made just now, before it had its turn, and
+        only shows a part of it, does not come."""
+        image.asked = ""
+        for new, why in self._shown_by(image.seen, image) if image.seen else ():
+            if new.seen and new.made and new.takes and not new.fixed:
+                new.out = True
+                self.laid(new.seen, why, [image])
 
     def add(self, seen: Seen, way: str, lacks: int, passing: bool, used: bool) -> Image:
         """A picture is an image now."""

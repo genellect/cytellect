@@ -1471,6 +1471,7 @@ def _ends_alike(one: Sequence[str], other: Sequence[str]) -> int:
 TIFFS = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 # How many bytes a value of a TIFF has, by the number of its type.
 VALUES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4, 16: 8, 17: 8, 18: 8}
+WHOLE = frozenset({1, 3, 4, 6, 8, 9, 13, 16, 17, 18})  # those of whole numbers
 # What a page has to say so that anybody can read its pixels, as far as it may lie outside of its list of tags: how many bits a
 # value has and what they mean, where the strips or tiles lie, and the tables that they share.
 NEEDED = (258, 273, 324, 339, 347)
@@ -1490,6 +1491,7 @@ class _Skeleton:
         self.named = 8 if big or path.suffix.lower() == ".ndpi" else 4
         self.start = 8 if big else 4  # where the place of the first page stands
         self.entries = dict[int, int]()  # where each tag of the page stands that was read last
+        self.is_page = False  # and whether that is a list of tags, and no pixels that are read as one
 
     def number(self, place: int, length: int) -> int | None:
         """A number of the file, when all of it is there."""
@@ -1516,11 +1518,17 @@ class _Skeleton:
         content = self._stream.read(count * self._tag.size)
         if len(content) < count * self._tag.size:
             return None
-        said, self.entries, entry = {}, {}, page + self._counted
+        said, self.entries, entry, sides, good, before = {}, {}, page + self._counted, dict[int, list[bool]](), 0, -1
         for code, kind, values, place in self._tag.iter_unpack(content):
             length, self.entries[code] = VALUES.get(kind, 1) * values, entry
             entry += self._tag.size
             said[code] = (entry - self._value if length <= self._value else int.from_bytes(place, self._order), length, values)
+            if code in (256, 257):
+                sides.setdefault(code, []).append(kind in WHOLE and values == 1 and any(place[:VALUES[kind]]))
+            good, before = good + (kind in VALUES and code > before), code
+        # A page says how wide and how high it is, each in one number, and its tags stand in their order, with types that there are.
+        # Pixels may hold the marks of both sides by chance, or lead into the list of a page that lies behind them.
+        self.is_page = len(sides) == 2 and all(map(all, sides.values())) and 2 * good > count
         return said, entry
 
 
@@ -1554,7 +1562,7 @@ class _Pages:
                         raise
                     self.broken = True
                     break
-                if page is None or pages and not {256, 257} <= page[0].keys():  # a page says how wide and how high it is
+                if page is None or pages and not form.is_page:
                     self.broken = True
                     break
                 said, named = page

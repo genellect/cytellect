@@ -2819,7 +2819,7 @@ export interface components {
              * @default new
              * @enum {string}
              */
-            matched: "new" | "name" | "wavelength" | "number" | "position";
+            matched: "new" | "name" | "shade" | "wavelength" | "number" | "position";
         };
         /** CommonComparisonPlot */
         CommonComparisonPlot: {

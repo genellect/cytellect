@@ -12,12 +12,12 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis import importing
-from cytellect_analysis.colour_identity import KnownColours
+from cytellect_analysis.colour_identity import Colour, KnownColours
 from cytellect_analysis.import_images import Images
 from cytellect_analysis.import_planes import hue_of, positions, put_together, type_of_sum
 from cytellect_analysis.import_sets import File, arranged, look, settled, stem
 from cytellect_analysis.import_words import axis_note, methods_lines, methods_sentence, reading_lines
-from cytellect_analysis.importing import Reading, common_name, main, named
+from cytellect_analysis.importing import Reading, common_name, main, named, with_gaps
 from cytellect_analysis.open_images import Channel, OutOfRoom, Picture
 from cytellect_analysis.reading_contracts import ImportPlan
 from cytellect_analysis.region_contracts import RegionImageInfo
@@ -205,6 +205,33 @@ def test_planes_that_nobody_explains_are_not_put_together(root):
     assert np.array_equal(film.array("c1", "nine"), stack[1]) and film.info("nine").reading.times.count == 9 and film.info("nine").reading.heights is None
 
 
+def test_heights_whose_numbers_lie_far_apart_are_the_ones_that_there_are(root):
+    """The name of a file may hold a date where others have the number of a height."""
+    assert with_gaps([1, 2, 4]) == [1, 2, 3, 4] and with_gaps([0, 2, 4]) == [0, 2, 4] and with_gaps([7]) == [7] and with_gaps([1, 2, 90]) == [1, 2, 90]
+    far, planes = [1, 2, 20241226153012], numbers(3, 20, 20)
+    assert with_gaps(far) == far and with_gaps([-10 ** 30, 0, 10 ** 30]) == [-10 ** 30, 0, 10 ** 30]
+    for z, plane in zip(far, planes, strict=True):
+        tifffile.imwrite(root / f"p_Z{z:02}.tif", plane, metadata=None)
+    tifffile.imwrite(root / "q.tif", planes[0].T, metadata=None)
+    read = Import(root, plan={"fields": [{"name": "p", "files": [{"path": f"p_Z{z:02}.tif", "z": z, "t": z} for z in far]}]})
+    assert set(read.fields) == {"p", "q"}
+    read = Import(root, plan={"fields": [{"name": "p", "files": [{"path": f"p_Z{z:02}.tif", "z": z} for z in far]}]})
+    assert set(read.fields) == {"p", "q"} and np.array_equal(read.array("c1", "p"), planes.sum(axis=0)) and not read.without
+
+
+def test_a_copy_has_the_very_type_that_was_announced(tmp_path, monkeypatch):
+    """A system may have two types for the same numbers: C int and C long on Windows, C long and C long long here."""
+    one, other = np.dtype("l"), np.dtype("q")
+    assert one == other and one.char != other.char
+    monkeypatch.setattr(importing.readers, "_document", lambda *_: b"")
+    plane = numbers(12, 14, kind=one)
+    picture = Picture(name="a", sizes={**dict.fromkeys("CZT", 1), "Y": 12, "X": 14}, dtype=one, channels=(Channel(),))
+    for number, saved, wanted in ((0, one, other), (1, other, one), (2, np.dtype(np.uint16), other)):
+        np.save(tmp_path / f"{number}.npy", plane.astype(saved))
+        importing.write_copy(tmp_path / f"{number}.tif", [tmp_path / f"{number}.npy"], picture, wanted)
+        assert np.array_equal(tifffile.imread(tmp_path / f"{number}.tif"), plane)
+
+
 # --- red, green and blue ---
 
 def test_red_green_and_blue_are_one_colour_when_they_hold_one(root):
@@ -219,12 +246,29 @@ def test_red_green_and_blue_are_one_colour_when_they_hold_one(root):
     read = Import(root)
     kinds = {name: (field["image_info"]["reading"]["exported"], [channel["label"] for channel in field["image_info"]["channels"]]) for name, field in read.fields.items()}
     assert kinds == {"grey": ("equal", ["c1"]), "violet": ("one_hue", ["Blue"]), "merge": ("three", ["Red", "Green", "Blue"]), "stained": ("three", ["Red", "Green", "Blue"])}
-    assert np.array_equal(read.array("blue", "violet"), grey) and np.array_equal(read.array("green", "merge"), grey.T)
+    ids = {name: [channel.channel_id for channel in read.info(name).channels] for name in ("violet", "merge", "stained")}
+    assert np.array_equal(read.array(ids["violet"][0], "violet"), grey) and np.array_equal(read.array(ids["merge"][1], "merge"), grey.T)
+    assert ids["violet"][0] == ids["merge"][2] and set(ids["merge"]).isdisjoint(ids["stained"])
     assert read.info("stained").reading.bright_ground and not read.info("merge").reading.bright_ground
     assert axis_note(read.fields["merge"]["image_info"]["reading"]) == "書き出した画像の値"
     one = Import(root, forms={read.fields["merge"]["form"]: {"exported": "largest"}})
     assert len(one.info("merge").channels) == 1 and np.array_equal(np.load(next((one.folder / "out" / one.fields["merge"]["folder"]).glob("channel-*.npy"))),
                                                                   np.maximum.reduce([grey, grey.T, dark]))
+
+
+def test_a_photograph_shares_no_colour_with_a_stain_and_an_export_says_that_it_does(root):
+    known = KnownColours()
+    known.identify([Colour("Blue", "DAPI"), Colour("Green", "Alexa Fluor 488"), Colour("Red", "Alexa Fluor 594")])
+    white = np.full((60, 60, 3), 230, np.uint8)
+    white[20:40, 20:40] = (120, 60, 90)
+    white[5:15, 5:15] = (90, 60, 150)
+    Image.fromarray(white).save(root / "stained.png")
+    Image.fromarray(numbers(60, 60, 3, kind=np.uint8, top=90)).save(root / "export.png")
+    read = Import(root, known=known)
+    said = "染色の名前ではなく、表示の色（緑など）で、ほかの画像と色をそろえた"
+    assert [one.channel_id for one in read.info("export").channels] == ["alexa594", "alexa488", "dapi"]
+    assert [one.channel_id for one in read.info("stained").channels] == ["red", "green", "blue"]
+    assert {name: said in reading_lines(field["image_info"]["reading"]) for name, field in read.fields.items()} == {"export": True, "stained": False}
 
 
 def test_a_colour_picture_loses_nothing_by_itself():

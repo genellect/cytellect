@@ -230,6 +230,7 @@ same steps, and in one of them the computer gets in the way. Started again, both
    however that one came there (I12), or shows it. Among files that are read together a rule decides which one is used: the
    joined picture and not its tiles, the stack and not its projection. A picture that is added later and shows what is there
    already is set aside itself (`instead`); when the researcher uses it, those that it shows leave in the same step.
+   When several images are arranged anew in one step, this holds in whatever order they are read.
    A copy stands for its image: what lies beside the copy belongs to that image, so a folder that is chosen again gives no
    image of its tiles. Between two imports, or two folders, names say nothing and only equal bytes tell what belongs together
    ("DMSO" of two days is two samples). So a picture that one import has set aside for an image is set aside in the others, too.
@@ -341,9 +342,12 @@ What decides, in this order:
 
 1. The name and the dye that the file records; for files of one colour, the word in their names. A name is compared by whole
    words, so "NPM1-EGFP" and "GFP-NPM1" are one, and "NPM1-AF488" and "FBL-AF488" are two.
-2. The wavelengths. They tell two colours of one name apart, and match a colour without a name to one of the same light.
-3. The number of the detector ("CH1"), between colours that have no name.
-4. The order in the file, only between colours that nobody names, in fields of as many colours, two or more. The field says
+2. The shade in which a colour is shown ("Green"), when one of the two has no more than that, as a picture that was exported in
+   the colours of the screen, and no wavelength says otherwise. The field says so. A picture on a bright ground (DAB, H&E, a photograph) shares its red, green and
+   blue only with others of its kind, and never with a stain that shines.
+3. The wavelengths. They tell two colours of one name apart, and match a colour without a name to one of the same light.
+4. The number of the detector ("CH1"), between colours that have no name.
+5. The order in the file, only between colours that nobody names, in fields of as many colours, two or more. The field says
    so. A colour that a file names is never matched by its place, and none without a name to one that has a name.
 
 One colour alone has no order: without any record it shares its ID with the other single colours that have none, and the
@@ -377,10 +381,12 @@ more when all others are there, with most of the memory that the computer has fr
 answer names what the computer lacked and never says that the file is broken; it is tried again when the researcher starts the
 import again, and makes way as soon as something else is asked for. It can be taken out while it is read. A name inside a file leads only to files of the same
 import. Bio-Formats, for the formats that no Python library reads, runs once for all files, without network access and with
-the same rule for names. The process ends with the worker, also while a library holds it.
+the same rule for names. The process ends with the worker, also while a library holds it. One waits ahead for the next import; when
+it cannot start, it is tried again after a pause that grows to a minute, and an import that is started meanwhile gets a process at once.
 
 What is broken is named by itself: an entry of a ZIP (`day 2.zip/a.tif`), a picture of a file (`day 1.ome.tif / Tile scan`),
-a file of a set. The others are read. A field whose set lacks one file is made of the rest and says which colour or height it
+a file of a set. The others are read. When files cannot be put together at all, each of them is named, and all other sets are
+read. A field whose set lacks one file is made of the rest and says which colour or height it
 lacks. Of a file that is missing only the name is kept, not where it lay on another computer.
 
 A file without a picture is answered with a reason, its number in the import (`numbers`) and, where something helps, the next

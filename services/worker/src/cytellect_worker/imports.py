@@ -55,6 +55,7 @@ GIVEN = frozenset("""PATH HOME USER LOGNAME SHELL LANG LANGUAGE LC_ALL LC_CTYPE 
     JAVA_HOME OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS NUMEXPR_NUM_THREADS CYTELLECT_ENGINE_ASSETS CYTELLECT_FIJI_EXECUTABLE""".split())
 NOTHING_SAID = RegionFieldMetadata().model_dump(mode="json")  # of an image: neither condition nor sample
 PROGRESS_SECONDS, FOUND_SECONDS, SEEN_SECONDS = 0.5, 2.0, 15.0  # how often the database hears of the progress, and of the longer lists
+LONGEST_PAUSE = 60.0  # seconds before a process that waits ahead is started again; one that lived so long was a good one
 START_SECONDS = 300.0  # for the process to load its libraries: on a busy computer that takes longer than any file
 type Part = tuple[str, int]  # a file, and the number of the picture in it
 
@@ -106,6 +107,7 @@ class Reader:
             [sys.executable, *interpreter_flags(), *self.PROGRAM], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env=environment,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0, start_new_session=sys.platform != "win32")
+        self.started = time.monotonic()
         self.said: queue.Queue[str | None] = queue.Queue()
         self._observed: dict[int, psutil.Process] = {}
         threading.Thread(target=self._listen, daemon=True).start()
@@ -735,7 +737,8 @@ def brief(info) -> dict[str, Any] | None:
     """What tells the colours of a field apart (colour_identity.py)."""
     if info.get("kind") != "region-2d":
         return None
-    return {"channels": info["channels"], "reading": {"colours": (info.get("reading") or {}).get("colours", [])}}
+    reading = info.get("reading") or {}
+    return {"channels": info["channels"], "reading": {"colours": reading.get("colours", []), "bright_ground": bool(reading.get("bright_ground"))}}
 
 
 def read_all(store, settings, job, attempt: Path, ends: Callable[[], bool], reader: Reader | None) -> None:
@@ -820,17 +823,24 @@ def without_rows(store, wid: str, attempt: Path) -> None:
 def import_loop(store, settings, stopped, poll_seconds=0.1) -> None:
     """Read the imports one after the other, beside the analyses, until the worker ends. What fails here, such as a process that
     cannot be started now or a database that cannot be written, costs no analysis: it is tried again a little later, and a job that
-    was taken goes on when its lease has run out."""
-    reader, wait = None, 0.0
+    was taken goes on when its lease has run out. A process that waits ahead and ends soon is started again after a pause, which grows
+    each time. An import does not wait for that: it gets a process of its own at once."""
+    reader, wait, pause, again = None, 0.0, 0.0, 0.0
     try:
         while not stopped.is_set():
             try:
-                if reader is None or reader.process.poll() is not None:
+                now = time.monotonic()
+                if reader is not None and reader.process.poll() is not None:
+                    pause = min(LONGEST_PAUSE, max(1.0, 2 * pause)) if now - reader.started < LONGEST_PAUSE else 0.0
+                    ended, reader, again = reader, None, now + pause
+                    ended.stop()
+                if reader is None and now >= again:
                     reader = Reader(settings)  # ahead: a researcher waits for the first picture
                 job = store.claim_import()
                 if job is not None:
                     ready, reader = reader, None
                     run_import(store, settings, job, stopped.is_set, ready)
+                    pause = again = 0.0
                 elif wait == 0:
                     stopped.wait(poll_seconds)
                 wait = 0.0

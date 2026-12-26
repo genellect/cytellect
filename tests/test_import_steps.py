@@ -2079,3 +2079,55 @@ def test_pictures_without_names_are_counted(bench):
             tif.write(RNG.integers(0, 4000, (side, side)).astype(np.uint16), photometric="minisblack", metadata=None)
     view = chosen(bench, [("day.tif", out.getvalue())])
     assert [one["name"] for one in view["fields"]] == ["day 1", "day 2", "day 3"]
+
+
+# --- a set and a copy of one of its files (rule 3) ---
+
+@pytest.mark.parametrize(("kind", "folder"), [("heights", "other/"), ("colours", "")])
+@pytest.mark.parametrize("change", ["all", "the set", "the copy", "none"])
+@pytest.mark.parametrize("copy_first", [False, True])
+@pytest.mark.parametrize("read_before", [False, True])
+def test_a_set_that_is_completed_takes_the_place_of_a_copy(bench, kind, folder, change, copy_first, read_before):
+    """The file that was missing comes after a copy of it had become an image. Whichever of the two is arranged anew, in whatever order
+    the files were chosen, its plane is there once."""
+    files = [(f"s_{number}.tif", tiff(12, 12)[0]) for number in (1, 2, 3)]
+    copy = (f"{folder}copy of s_1.tif", files[0][1])
+    plan = {"fields": [{"name": "s", "files": [{"path": path, **({"z": number} if kind == "heights" else {"colour": word, "stain": word})}
+                                               for number, ((path, _), word) in enumerate(zip(files, ("DAPI", "GFP", "CD8"), strict=True))]}]}
+    view = chosen(bench, [copy, *files[1:]] if copy_first else [*files[1:], copy], plan=plan)
+    assert set(bench.fields()) == {"s", "copy of s_1"}
+    said(bench, **{name: "treated" for name in bench.fields()})
+    if read_before:
+        view = added(bench, view, files[:1])
+    ids = {name: row["id"] for name, row in bench.fields().items()}
+    named = {"all": [*ids.values()], "the set": [ids["s"]], "the copy": [ids["copy of s_1"]], "none": []}[change]
+    if not read_before:
+        bench.client.post(f"/v1/workspaces/{bench.wid}/imports/{view['id']}/files", headers=HEADERS, json={"files": [{"path": files[0][0], "bytes": len(files[0][1])}]})
+        send(bench.client, bench.wid, view["id"], 3, files[0][1])
+    assert bench.arrange(bench.view(view["id"]), plan=plan, change=named).status_code == 202
+    view = again(bench, view)
+    for _ in range(2):
+        there = bench.fields()
+        planes = [one for row in there.values() for one in pixels(bench, row)]
+        assert len(planes) == len(set(planes))
+        if change in ("all", "the set"):  # else the images that are there stay as they are
+            assert set(there) == {"s"} and there["s"]["metadata"]["condition"] == "treated" and [one["why"] for one in view["aside"]] == ["copy"]
+            info = there["s"]["image_info"]
+            assert (info["reading"]["heights"] or {}).get("count") == 3 if kind == "heights" else len(info["channels"]) == 3
+        view = again(bench, view)
+    view = arranged(bench, view, change=[*bench.fields()], plan=plan)
+    assert set(bench.fields()) == {"s"} and not view["without_picture"]
+
+
+def test_a_joined_picture_that_is_arranged_as_it_was_stays_and_its_tiles_do_not_come_beside_it(bench):
+    """Two tiles were put together as heights by mistake, beside the picture that was joined from them. All are named, and the tiles
+    are taken apart: now they are tiles of it."""
+    files = [(f"t_{number}.tif", tiff(12, side)[0]) for number, side in ((1, 14), (2, 14))] + [("t_stitched.tif", tiff(12, 40)[0])]
+    view = chosen(bench, files, plan={"fields": [{"name": "t", "files": [{"path": files[z][0], "z": z} for z in (0, 1)]}]})
+    before = {name: row["id"] for name, row in bench.fields().items()}
+    assert set(before) == {"t", "t_stitched"}
+    view = arranged(bench, view, change=[*before], plan={"fields": []})
+    for _ in range(2):
+        assert {name: row["id"] for name, row in bench.fields().items()} == {"t_stitched": before["t_stitched"]}
+        assert sorted((one["path"], one["why"]) for one in view["aside"]) == [("t_1.tif", "tiles"), ("t_2.tif", "tiles")]
+        view = again(bench, view)

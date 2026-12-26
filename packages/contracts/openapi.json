@@ -8138,6 +8138,7 @@
             "enum": [
               "new",
               "name",
+              "shade",
               "wavelength",
               "number",
               "position"

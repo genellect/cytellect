@@ -81,9 +81,10 @@ class ColourRead(RegionModel):
     # Light through the sample (bright field, DIC): a picture to look at, not a stain to measure.
     transmitted: bool = Field(default=False, exclude_if=_empty)
     # How it was recognised as the colour of this id in the fields that were there before. ``new``: the first of its kind.
+    # ``shade``: one of the two files, or both, say of it only the colour in which it is shown ("Green").
     # ``number``: both files only count their colours ("CH1"). ``position``: neither of the two names it, and both hold as many
     # colours: that they are the same is taken from their order. Of one colour alone it says that nobody names it, here and there.
-    matched: Literal["new", "name", "wavelength", "number", "position"] = "new"
+    matched: Literal["new", "name", "shade", "wavelength", "number", "position"] = "new"
 
 
 class PlanesNotRead(RegionModel):

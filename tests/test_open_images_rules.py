@@ -344,6 +344,33 @@ def test_a_list_of_pages_that_is_damaged_breaks_off_there(tmp_path, damage, reco
                     file.plane(picture, **at)
 
 
+@pytest.mark.parametrize("held", ["both sides of a page", "a page that lies behind them"])
+def test_pixels_that_read_like_a_list_of_pages_are_none(tmp_path, held):
+    """Pixels may hold the marks of a width and a height by chance, or lead into the list of a later page: never another plane."""
+    planes = numbers(12, 40, 50) + np.uint16(400)  # no other marks by chance
+    entries, first = planes[2].reshape(-1), 2 if held == "a page that lies behind them" else 0
+    entries[first] = 345 if first else 200  # so many entries reach over all tags of the next page
+    if held == "both sides of a page":
+        for at, (code, kind) in enumerate(((256, 1031), (257, 2164), (273, 4))):
+            entries[1 + 6 * at:7 + 6 * at] = (code, kind, 1, 0, 304, 0)
+    with tifffile.TiffWriter(tmp_path / "a.tif") as out:
+        for index, plane in enumerate(planes):
+            out.write(plane, contiguous=False, metadata=None, photometric="minisblack", description=IMAGEJ.format(12, 2, 6) if index == 0 else None)
+    with tifffile.TiffFile(tmp_path / "a.tif") as tif:
+        link, pixels = tif.pages[5].offset + 2 + 12 * len(tif.pages[5].tags), tif.pages[2].dataoffsets[0] + 2 * first
+        assert not first or (tif.pages[3].offset - pixels) % 12 == 0  # the entries of both stand in one row
+    content = bytearray((tmp_path / "a.tif").read_bytes())
+    content[link:link + 4] = struct.pack("<I", pixels)
+    (tmp_path / "a.tif").write_bytes(content)
+    with open_images(tmp_path / "a.tif") as file:
+        for index in range(12):
+            if index < 6:
+                assert np.array_equal(file.plane(file.pictures[0], c=index % 2, z=index // 2), planes[index]), index
+            else:
+                with pytest.raises(MissingPlane):
+                    file.plane(file.pictures[0], c=index % 2, z=index // 2)
+
+
 def test_a_stack_of_metamorph_whose_settings_are_lost_keeps_its_planes(tmp_path):
     """They stand behind the pixels of all planes, and only how many of them there are is left at the front."""
     planes = numbers(5, 30, 40)

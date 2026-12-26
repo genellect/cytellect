@@ -173,8 +173,29 @@ def test_recorded_light_decides_before_the_order():
 def test_exported_colours_are_their_own():
     known = KnownColours()
     known.identify(named("Red", "Green", "Blue"))
-    assert known.identify(named("Blue")) == [("blue", "name")]
+    assert known.identify(named("Blue")) == [("blue", "shade")]
     assert related(Colour(name="Green"), Colour(name="GFP")) == "unknown"
+
+
+def test_the_shade_in_which_a_stain_is_shown_is_said_and_that_of_a_bright_picture_is_none():
+    """A picture that was exported in the colours of the screen goes with the stains that are shown in them, and that is no name. The
+    red of a photograph is no stain, whichever came first."""
+    lif = [Colour("Blue", "DAPI"), Colour("Green", "Alexa Fluor 488"), Colour("Gray", "Alexa Fluor 647")]
+    photograph = [Colour(shade, bright=True) for shade in ("Red", "Green", "Blue")]
+    known = KnownColours()
+    assert ids(known, lif) == ["dapi", "alexa488", "alexa647"]
+    for _ in range(2):  # the second one is no more certain than the first
+        assert known.identify(named("Red", "Green", "Blue")) == [("red", "new" if _ == 0 else "shade"), ("alexa488", "shade"), ("dapi", "shade")]
+    assert known.identify(photograph) == [("red-2", "new"), ("green", "new"), ("blue", "new")]
+    assert ids(known, photograph) == ["red-2", "green", "blue"] and ids(known, lif) == ["dapi", "alexa488", "alexa647"]
+    known = KnownColours()
+    assert ids(known, photograph) == ["red", "green", "blue"] and ids(known, lif) == ["dapi", "alexa488", "alexa647"]
+    # Also as they are saved.
+    saved = [{"channel_id": name, "name": shade} for name, shade in (("red", "Red"), ("green", "Green"), ("blue", "Blue"))]
+    for bright, expected in ((True, ["dapi", "alexa488", "alexa647"]), (False, ["blue", "green", "alexa647"])):
+        known = KnownColours()
+        known.add_field({"channels": saved, "reading": {"colours": saved, "bright_ground": bright}})
+        assert ids(known, lif) == expected
 
 
 def test_what_is_saved_with_a_field_is_enough_to_know_its_colours_again():
