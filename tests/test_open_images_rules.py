@@ -551,7 +551,9 @@ def test_an_olympus_file_whose_small_sectors_follow_themselves_is_told_at_once(g
     for name, entries in (("ring", range(128)), ("unwritten", [0] * 128)):
         (tmp_path / f"{name}.oib").write_bytes(whole[:table] + struct.pack("<128I", *entries) + whole[table + 512:])
     begun = time.monotonic()
-    assert refused(tmp_path / "ring.oib") == "damaged"
+    with pytest.raises(NoPicture) as said, open_images(tmp_path / "ring.oib"):
+        pass
+    assert said.value.why == "damaged" and still_held(tmp_path) == []
     with open_images(FORMATS / "spleen.oib") as right, open_images(tmp_path / "unwritten.oib") as file:
         assert file.cut and file.pictures[0].unnamed == "Z" and [channel.dye for channel in file.pictures[0].channels] == [None]
         assert all(np.array_equal(file.plane(file.pictures[0], z=index), right.plane(right.pictures[0], c=index)) for index in range(2))

@@ -687,9 +687,10 @@ def test_a_real_file_that_was_cut_off_has_its_own_planes_or_none(general, tmp_pa
                     for c, z, t in np.ndindex(*sizes(picture)[:3]):
                         with suppress(MissingPlane):
                             plane = file.plane(picture, c=c, z=z, t=t)
-                            # Of the colours that are left each has its own name, when the record is left, too.
+                            # Of the colours that are left each has its own name, when the record is left, too. Else nobody says which they are.
                             own = [index for index, channel in enumerate(original.channels) if channel == picture.channels[c]] or range(len(planes))
-                            assert any(np.array_equal(plane, planes[index, z, t]) for index in own), (share, c, z, t)
+                            meant = planes.reshape(-1, *plane.shape) if picture.unnamed else [planes[index, z, t] for index in own]
+                            assert any(np.array_equal(plane, one) for one in meant), (share, c, z, t)
         except NoPicture as said:
             assert said.why == "cut_off", (share, said.tried)
 

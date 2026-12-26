@@ -957,11 +957,11 @@ class _Streams:
     """The files within an OIB, which is an OLE file: sectors, tables that say which one follows each, and a list of the streams. Of
     each stream as much is read as is there. ``names``: what a text of its own calls them: "a.oif.files/s_C001.tif"."""
 
-    def __init__(self, path: Path):
-        self.file, self.all, self.names, self._under = _Ending(path), dict[str, tuple[int, int]](), dict[str, str](), list[int]()
-        head = self.file.read(512)
+    def __init__(self, file: _Ending):
+        self.file, self.all, self.names, self._under = file, dict[str, tuple[int, int]](), dict[str, str](), list[int]()
+        head = file.read(512)
         self._side, self._each = 1 << head[30], 1 << head[32]
-        self._follows, self._small = _following(self.file, head)
+        self._follows, self._small = _following(file, head)
         listed, self._least = struct.unpack_from("<I4xI", head, 48)
         content = b"".join(self._read(self._side * (1 + number), self._side, b"\0") for number in self._chain(self._follows, listed))
         for at in range(0, len(content), 128):
@@ -1018,7 +1018,8 @@ class _Oib(ImageFile):
         self._last, self.pictures = ("", np.empty(0)), []
         self.format, self.files = "OIF" if own else "OIB", tuple(map(str, parts))
         self._nameless = self._unnamed = False  # whether some of the names of its planes are lost, or all of them
-        self._streams = None if own else _Streams(path)
+        self._stream = None if own else _Ending(path)
+        self._streams = None if self._stream is None else _Streams(self._stream)
         self._file: Any = OifFile(path) if self._streams is None else self._by_streams(path, self._streams, object.__new__(OifFile))
         planes = [name for series in self._file.series for name in series]
         # Its planes are files of about one length. The one that lies last, or the shortest one, tells whether one breaks off.
@@ -1173,7 +1174,7 @@ class _Oib(ImageFile):
 
     def close(self) -> None:
         with suppress(AttributeError):
-            self._file.close()
+            (self._stream or self._file).close()
 
 
 class _Oir(ImageFile):
