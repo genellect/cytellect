@@ -295,7 +295,7 @@ def test_an_answer_that_breaks_off_is_asked_for_once_more(pc, web, storage):
     storage.cut = 2
     with pytest.raises(AnswerBroken):
         files.field(pc.wid, fid, "ch1.tif")
-    assert not (web.root / "cache/workspaces" / pc.wid / "fields" / fid / "ch1.tif.partial").exists()
+    assert there(web) == ["ch0.tif"]
     assert files.field(pc.wid, fid, "ch1.tif").read_bytes() == GFP
 
 
@@ -501,12 +501,39 @@ def test_a_file_that_comes_slowly_is_not_taken_for_an_old_one(pc, web, monkeypat
 
     def slow(pieces, record, target):
         restore(pieces, record, target)
-        if target.name == "ch0.tif.partial":
+        if target.name.startswith("ch0.tif."):
             os.utime(target, (time.time() - 100, time.time() - 100))
             files.table(pc.wid, pc.table, "table.json")  # Another file needs room meanwhile.
 
     monkeypatch.setattr(window, "restore", slow)
     assert files.field(pc.wid, pc.images["two files"], "ch0.tif").read_bytes() == DAPI
+
+
+def test_two_processes_with_one_folder_do_not_write_into_one_file(pc, web, storage):
+    """Each container has one process. Neither of two would know what the other one is writing."""
+    first, fid = web.files, pc.images["two files"]
+    second, stream = CloudFiles(web, first._objects, first._cache_bytes), first._objects.stream
+    begun, go = threading.Event(), threading.Event()
+
+    class All:  # The first has written all of it when the second begins.
+        def stream(self, key):
+            yield b"".join(stream(key))
+            answers.append(threads.submit(second.field, pc.wid, fid, "ch0.tif"))
+            assert begun.wait(30)
+
+    class Half:
+        def stream(self, key):
+            data = b"".join(stream(key))
+            yield data[:len(data) // 2]
+            begun.set()
+            assert go.wait(30)
+            yield data[len(data) // 2:]
+
+    answers, first._objects, second._objects = [], All(), Half()
+    with ThreadPoolExecutor(1) as threads:
+        assert first.field(pc.wid, fid, "ch0.tif").read_bytes() == DAPI
+        go.set()
+        assert answers[0].result(30).read_bytes() == DAPI and there(web) == ["ch0.tif"]
 
 
 def test_eight_who_ask_at_once_get_one_answer(pc, web, storage):
