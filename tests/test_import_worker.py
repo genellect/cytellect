@@ -81,6 +81,10 @@ class Lab:
     def change(self, body):
         return self.client.put(f"/v1/workspaces/{self.wid}/reading", headers=HEADERS, json=body)
 
+    def arrange(self, view, **more):
+        """Put files together or apart, or use pictures, as a window does that has this view."""
+        return self.client.put(f"/v1/workspaces/{self.wid}/imports/{view['id']}/arrangement", headers=HEADERS, json={"version": view["version"], **more})
+
     def array(self, row, name):
         return np.load(self.store.root / "workspaces" / self.wid / "fields" / row["id"] / name)
 
@@ -232,64 +236,40 @@ def test_files_that_are_put_together_later_leave_one_field(bench):
     view = bench.read(bench.choose([("a_1.tif", one[0]), ("a_2.tif", two[0]), ("b.tif", tiff(20, 20)[0])])["id"])
     before = bench.fields()
     assert list(before) == ["a_1", "a_2", "b"]
-    path = f"/v1/workspaces/{bench.wid}/imports/{view['id']}/arrangement"
     plan = {"fields": [{"name": "a", "files": [{"path": "a_1.tif", "colour": "DAPI", "stain": "DAPI"}, {"path": "a_2.tif", "colour": "GFP"}]}]}
-    assert bench.client.put(path, headers=HEADERS, json={"plan": plan}).json()["state"] == "queued"
+    assert bench.arrange(view, plan=plan, change=[before[name]["id"] for name in ("a_1", "a_2")]).json()["state"] == "queued"
     view = bench.read(view["id"])
     after = bench.fields()
     assert list(after) == ["a", "b"] and [channel["label"] for channel in after["a"]["image_info"]["channels"]] == ["DAPI", "GFP"]
     assert set(view["fields"][0]["replaces"]) == {before[name]["id"] for name in ("a_1", "a_2")}
-    # And apart again.
-    bench.client.put(path, headers=HEADERS, json={"plan": {"fields": []}})
+    # And apart again: they are the same two images as before.
+    bench.arrange(view, plan={"fields": []}, change=[after["a"]["id"]])
     view = bench.read(view["id"])
-    assert list(bench.fields()) == ["a_1", "a_2", "b"] and view["progress"]["fields"] == 3
+    assert {name: row["id"] for name, row in bench.fields().items()} == {name: row["id"] for name, row in before.items()} and list(bench.fields()) == ["a_1", "a_2", "b"]
+    assert view["progress"]["fields"] == 3
 
 
-def row(name, *parts, key=None):
-    """An image of an import: made of these files, each with the number of its picture there."""
-    return {"id": name, "import_id": "i", "import_key": f"usual:{key or f'{parts[0][0]}-{parts[0][1]}'}", "made_of": {"by": parts[0][0], "words": "", "parts": [*parts], "content": []}}
-
-
-def change(there, came, aside=(), failed=()):
-    """What a reading makes of these images, when it made those of ``came`` anew. Every other one is as it was, was set aside, or failed."""
-    put = {name: instead for name, instead in aside}
-    stays = [one for one in there if one["id"] not in put and one["id"] not in failed and not any(worker.parts_of(one) & worker.parts_of(new) for new in came)]
-    fields_ = [{"key": worker.picture_key(one), "parts": one["made_of"]["parts"], "row": one["id"] if one in stays else None, "name": one["id"], "facts": {}} for one in (*stays, *came)]
-    told = {"s": {"record": {}, "fields": fields_, "without": [], "aside": [{"parts": next(one for one in there if one["id"] == name)["made_of"]["parts"], "instead": instead}
-                                                                            for name, instead in put.items()]}}
-    return worker.Change.of({one["id"]: one for one in there}, {worker.picture_key(one): one for one in came}, told, {worker.picture_key(one): one["id"] for one in came})
-
-
-def test_what_becomes_of_the_images_is_decided_by_their_pictures():
-    """Rules 1 and 3: a picture is its files and its number there. New ones stand where those stood whose place they take."""
-    there = [row("1", ("a", 0)), row("2", ("b1", 0), ("b2", 0)), row("3", ("c", 0)), row("4", ("c", 1))]
-    # The second is taken apart, the two pictures of a file are read in another way, and one is new. They came in this order.
-    came = [row("9", ("b2", 0)), row("8", ("b1", 0)), row("7", ("c", 1)), row("6", ("c", 0)), row("5", ("d", 0))]
-    found = change(there, came)
-    assert found.moves.heirs == {"2": ["9", "8"], "3": ["6"], "4": ["7"]} and found.order("1234") == ["1", "9", "8", "6", "7", "5"]
-    assert found.choices({"b1-0": "one way", "c-1": "another"}) == {"b2-0": "one way", "b1-0": "one way", "c-1": "another"}
-    # Two become one: it gets what was decided for both of them, and nothing of what was decided for one.
-    joined = change(there, [row("8", ("a", 0), ("c", 0))])
-    assert joined.moves.heirs == {"1": ["8"], "3": ["8"]} and joined.moves.decided({"1": "x", "3": "x"}) == {"8": "x"}
-    assert not joined.moves.decided({"1": "x"}) and not joined.moves.decided({"1": "x", "3": "y"}) and joined.choices({"a-0": "x"}) == {}
-    # A picture that is set aside for one that is there leaves nothing to another one of its file.
-    aside = change(there, [], aside=[("4", ["a-0"])])
-    assert aside.gone.keys() == {"4"} and aside.moves.heirs == {"4": []} and aside.instead == {"4": "1"}
-    # A part that could not be read again: the image stays, and the new one that would show the other part once more does not come.
-    stuck = change(there, [row("8", ("b1", 0)), row("7", ("c", 0))], failed=["2"])
-    assert [one["id"] for one in stuck.came] == ["7"] and stuck.gone.keys() == {"3"}
+def test_a_new_image_stands_where_those_stood_whose_place_it_takes():
+    """The others move only as far as they have to."""
+    there = [("1", 0), ("2", 1), ("3", 2), ("4", 3)]
+    # One for one: nobody else moves. Two become one: it stands where the first of them stood.
+    assert worker.order_of(there, {"2", "4"}, {"2": ["8"], "4": ["9"]}, ["9", "8"]) == {"8": 1, "9": 3}
+    assert worker.order_of(there, {"1", "3"}, {"1": ["8"], "3": ["8"]}, ["8"]) == {"8": 0}
+    # One becomes three, and all that follow make room.
+    assert worker.order_of(there, {"2"}, {"2": ["7", "8", "9"]}, ["7", "8", "9"]) == {"7": 1, "8": 2, "9": 3, "3": 4, "4": 5}
+    # One that nobody has a place for comes last, and one that only leaves changes nothing.
+    assert worker.order_of(there, {"2"}, {"2": []}, ["9"]) == {"9": 4} and worker.order_of(there, {"4"}, {}, []) == {}
 
 
 def test_what_was_set_aside_can_be_used_and_taken_back(bench):
     content, _ = tiff(20, 20)
     view = bench.read(bench.choose([("a.tif", content), ("copy of a.tif", content)])["id"])
     assert [(one["path"], one["why"], one["of"], one["used"]) for one in view["aside"]] == [("copy of a.tif", "copy", "a", False)]
-    path = f"/v1/workspaces/{bench.wid}/imports/{view['id']}/arrangement"
-    assert bench.client.put(path, headers=HEADERS, json={"use": ["nothing"]}).status_code == 404
-    bench.client.put(path, headers=HEADERS, json={"use": [view["aside"][0]["id"]]})
+    assert bench.arrange(view, use=["nothing"]).status_code == 404
+    bench.arrange(view, use=[view["aside"][0]["id"]])
     view = bench.read(view["id"])
     assert set(bench.fields()) == {"a", "copy of a"} and [one["used"] for one in view["aside"]] == [True]
-    bench.client.put(path, headers=HEADERS, json={"use": []})
+    bench.arrange(view, use=[])
     view = bench.read(view["id"])
     assert set(bench.fields()) == {"a"} and [one["used"] for one in view["aside"]] == [False]
     # The same bytes in another import are the same image, too.
@@ -355,6 +335,94 @@ def test_a_file_that_ends_or_holds_the_reader_costs_only_itself(bench, monkeypat
     assert set(bench.fields()) == set(names) and ids < {row["id"] for row in bench.fields().values()} and not view["without_picture"]
 
 
+def slow_reader(monkeypatch):
+    """A file that never ends, in the real process, with seconds for the minutes. How often one had to be ended, and why."""
+    monkeypatch.setattr(worker.Reader, "PROGRAM", ("-c", READER))
+    monkeypatch.setattr(worker.Limits, "usual", classmethod(lambda cls, _settings: cls(4000, 512, 4)))
+    monkeypatch.setattr(worker.Limits, "wide", classmethod(lambda cls, _settings: cls(4000, 512, 6)))
+    whole, stops = worker.Pass._read, []
+    monkeypatch.setattr(worker.Pass, "_read", lambda self, *more: stops.append(whole(self, *more)) or stops[-1])
+    return stops
+
+
+def test_a_file_that_never_ends_is_tried_again_only_when_the_import_is_started_again(bench, monkeypatch):
+    stops, there = slow_reader(monkeypatch), []
+    finish = worker.Pass.finish
+
+    def finishes(self, last):
+        more = finish(self, last)
+        there.append((last, {row["display_name"]: row["axis_note"] for row in bench.client.get(f"/v1/workspaces/{bench.wid}/region-fields").json()}, len(stops)))
+        return more
+
+    monkeypatch.setattr(worker.Pass, "finish", finishes)
+    view = bench.read(bench.choose([("a.tif", stack()[0]), ("hang.tif", tiff(16, 16)[0]), ("b.tif", stack()[0])])["id"])
+    assert [(one["why"], one["files"], one["kept"]) for one in view["without_picture"]] == [("time", ["hang.tif"], False)] and set(bench.fields()) == {"a", "b"}
+    # The others are there, and what was asked for is done, before it is tried once more with more time.
+    assert there[0][:2] == (False, {"a": "Z 4 枚の合計", "b": "Z 4 枚の合計"}) and [one for one in stops if one] == [("hang.tif", "time")] * 2
+    # Another height, a file that is added, a picture that is used: each step is for the images that it is about.
+    stops.clear()
+    bench.change({"field_id": bench.fields()["a"]["id"], "reading": {"heights": {"mode": "plane", "first": 1}}})
+    view = bench.read(view["id"])
+    assert stops == [None] and {row["axis_note"] for row in bench.fields().values()} == {"Z の 2 枚目"} and [one["why"] for one in view["without_picture"]] == ["time"]
+    # At the next start it is tried again, once, and when all others are done.
+    there.clear()
+    bench.start(view["id"])
+    view = bench.read(view["id"])
+    assert [one for one in stops if one] == [("hang.tif", "time")] and there[0][0] is False and [one["why"] for one in view["without_picture"]] == ["time"]
+
+
+def test_a_file_that_never_ends_is_remembered_when_the_reading_is_cancelled(bench, monkeypatch):
+    stops = slow_reader(monkeypatch)
+    view, whole = bench.choose([("a.tif", stack()[0]), ("hang.tif", tiff(16, 16)[0])]), worker.Pass.run
+
+    def run(self, reader, wide=False, again=""):
+        if wide:  # the researcher has waited long enough
+            with self.store.transaction() as conn:
+                conn.execute(update(jobs).where(jobs.c.id == self.job["id"]).values(state="cancelled"))
+        return whole(self, reader, wide, again)
+
+    monkeypatch.setattr(worker.Pass, "run", run)
+    assert bench.read(view["id"])["state"] == "cancelled" and set(bench.fields()) == {"a"}
+    stops.clear()
+    bench.change({"field_id": bench.fields()["a"]["id"], "reading": {"heights": {"mode": "plane", "first": 1}}})
+    view = bench.read(view["id"])
+    assert view["state"] == "done" and stops == [None] and bench.fields()["a"]["axis_note"] == "Z の 2 枚目"
+    assert [(one["why"], one["files"]) for one in view["without_picture"]] == [("time", ["hang.tif"])]
+
+
+def test_a_file_that_is_taken_out_while_it_is_read_holds_nobody_any_more(bench, monkeypatch):
+    monkeypatch.setattr(worker.Reader, "PROGRAM", ("-c", READER))
+    view = bench.choose([("a.tif", tiff(16, 16)[0]), ("hang.tif", tiff(16, 16)[0]), ("b.tif", tiff(16, 16)[0])])
+    reading = threading.Thread(target=process_one, args=(bench.store, bench.client.app.state.settings))
+    reading.start()
+    try:
+        until = time.monotonic() + 90
+        while bench.view(view["id"])["progress"]["now"] != "hang.tif" and time.monotonic() < until:
+            time.sleep(0.1)
+        answer = bench.client.delete(f"/v1/workspaces/{bench.wid}/imports/{view['id']}/files/1", headers=HEADERS)
+        assert answer.status_code == 200 and answer.json()["state"] == "reading" and answer.json()["progress"]["files"] == 2, answer.text
+    finally:
+        reading.join(120)
+    view = bench.view(view["id"])
+    assert not reading.is_alive() and view["state"] == "done" and set(bench.fields()) == {"a", "b"} and not view["without_picture"] and view["progress"]["read"] == 2
+
+
+def test_what_failed_makes_way_for_what_is_asked_for_meanwhile(bench, monkeypatch):
+    """While a file is tried with more time, another height is chosen: the images come first, and the file after them."""
+    stops, whole, order = slow_reader(monkeypatch), worker.Pass.run, []
+
+    def run(self, reader, wide=False, again=""):
+        order.append("with more" if wide else "as usual")
+        if order == ["as usual", "with more"]:
+            bench.change({"field_id": bench.fields()["a"]["id"], "reading": {"heights": {"mode": "plane", "first": 1}}})
+        return whole(self, reader, wide, again)
+
+    monkeypatch.setattr(worker.Pass, "run", run)
+    view = bench.read(bench.choose([("a.tif", stack()[0]), ("hang.tif", tiff(16, 16)[0])])["id"])
+    assert order == ["as usual", "with more", "as usual", "with more"] and stops[-1] is None
+    assert view["state"] == "done" and bench.fields()["a"]["axis_note"] == "Z の 2 枚目" and [one["why"] for one in view["without_picture"]] == ["time"]
+
+
 def test_the_process_that_reads_ends_with_the_worker(bench, monkeypatch, tmp_path):
     """Also while a library holds it: nobody would stop it any more."""
     monkeypatch.setattr(worker.Reader, "PROGRAM", ("-c", READER))
@@ -365,7 +433,7 @@ def test_the_process_that_reads_ends_with_the_worker(bench, monkeypatch, tmp_pat
         (tmp_path / "attempt" / name).mkdir(parents=True)
     reader = worker.Reader(settings)
     try:
-        reader.ask(reading.request(worker.Limits.usual(settings), (), {}, True))
+        reader.ask(reading.request(worker.Limits.usual(settings), False, ""))
         while "hang.tif" not in str(json.loads(reader.said.get(timeout=60)).get("now")):
             pass
         time.sleep(0.5)
@@ -468,10 +536,10 @@ def test_more_that_is_asked_for_while_an_import_is_read_is_read_as_well(bench, m
     view = bench.choose([("a.tif", stack()[0])])
     finish, asked = worker.Pass.finish, []
 
-    def ask_once_more(self):
+    def ask_once_more(self, last):
         if not asked:
             asked.append(bench.change({"field_id": bench.fields()["a"]["id"], "reading": {"heights": {"mode": "plane", "first": 1}}}).json())
-        return finish(self)
+        return finish(self, last)
 
     monkeypatch.setattr(worker.Pass, "finish", ask_once_more)
     view = bench.read(view["id"])
