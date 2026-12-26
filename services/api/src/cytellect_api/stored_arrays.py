@@ -85,8 +85,8 @@ READER = 1  # of an image that is registered now
 
 def rebuilding(info: Mapping[str, Any], original: str) -> int:
     """How many bytes of memory rebuild_arrays() takes at most (tests/test_stored_arrays.py measures it). The reader has the pixels of
-    a file up to three times, and unpacks them besides."""
-    times = 2 if original == "labels.tif" else 12 if info.get("input_mode") == "display-rgb" else 4
+    a file up to three times, and unpacks them besides: most where they cannot be packed well, and lie in a single strip."""
+    times = 3 if original == "labels.tif" else 14 if info.get("input_mode") == "display-rgb" else 4
     return times * sum(recorded_array(info, name)["bytes"] for name in arrays_of(info, original)) + 1024**2
 
 

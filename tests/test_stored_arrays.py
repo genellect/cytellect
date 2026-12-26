@@ -172,6 +172,31 @@ def test_making_arrays_takes_no_more_memory_than_is_counted_for_it(registered, t
         assert taken <= rebuilding(info, original) <= 4 * taken + 1024**2
 
 
+@pytest.mark.parametrize("what", ["three colours", "four colours", "outlines"])
+def test_a_file_that_is_packed_badly_takes_no_more_memory_than_is_counted_either(tmp_path, what):
+    """Numbers without any order, in one strip: the file, what is unpacked and the array are there at the same time."""
+    original, many = "labels.tif" if what == "outlines" else "ch0.tif", 4 if what == "four colours" else 3
+    if what == "outlines":
+        plane = values = np.random.default_rng(1).integers(0, 2**32, (640, 640), np.uint32)
+    else:
+        values = np.random.default_rng(1).integers(0, 256, (640, 640, many), np.uint8)
+        plane = values[..., :3].max(axis=-1)
+    options = {} if what == "outlines" else {"photometric": "rgb", "extrasamples": [2] * (many - 3)}
+    tifffile.imwrite(tmp_path / original, values, rowsperstrip=640, compression="zlib", **options)
+    np.save(tmp_path / "array.npy", plane)
+    array = {"bytes": (tmp_path / "array.npy").stat().st_size, "sha256": hashlib.sha256((tmp_path / "array.npy").read_bytes()).hexdigest()}
+    info = {"kind": "region-2d", "input_mode": "display-rgb", "shape": [640, 640], "channels": [{"channel_id": "c1"}], "inputs": {"ch0": {}, "labels": {}},
+            "channel_arrays": {"c1": array}, "labels_array": array}
+    [name] = arrays_of(info, original)
+    tracemalloc.start()
+    try:
+        rebuild_arrays(info, original, tmp_path / original, {name: tmp_path / "again"}, READER)
+        taken = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert taken <= rebuilding(info, original) <= 2 * taken + 1024**2
+
+
 # What an import records of a stack of two colours (docs/generic-regions.md, "Imports"). The ids are made of what the files say.
 IMPORTED = {"kind": "region-2d", "input_mode": "native", "shape": [512, 512], "inputs": {"ome": {"sha256": "0" * 64, "bytes": 1}},
             "channels": [{"channel_id": "alexa488-tubulin"}, {"channel_id": "dapi"}, {"channel_id": "c3"}], "reading": {"version": "field-reading/1.0.0"},

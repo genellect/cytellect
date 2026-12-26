@@ -6,6 +6,8 @@ hold synthetic (合成) bytes. The storage is one on this computer (fake_s3.py).
 
 import io
 import json
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -285,6 +287,19 @@ def test_an_array_that_is_kept_as_well_is_not_made_again(pc, web, storage, monke
     assert web.files.field(pc.wid, fid, "channel-dna.npy").read_bytes() == array and got(storage) == ["array0.npy.cyz"]
 
 
+def test_only_the_arrays_that_are_not_kept_are_made_from_an_original(pc, web, monkeypatch):
+    """One colour of a file with two is kept: the other is made, and nothing is written in the place of the first."""
+    fid, made = pc.images["ome"], []
+    row = web.one(fields, id=fid)
+    first, second = (f"channel-{one['channel_id']}.npy" for one in row["image_info"]["channels"])
+    kept = {"key": "labs/1", "codec": "none", **row["image_info"]["channel_arrays"][first.removeprefix("channel-").removesuffix(".npy")]}
+    with web.transaction() as conn:
+        conn.execute(update(fields).where(fields.c.id == fid).values(storage={**row["storage"], first: {**kept, "stored_bytes": kept["bytes"]}}))
+    rebuild = window.rebuild_arrays
+    monkeypatch.setattr(window, "rebuild_arrays", lambda info, original, source, targets, reader: made.append([*targets]) or rebuild(info, original, source, targets, reader))
+    assert web.files.field(pc.wid, fid, second).read_bytes() == on_the_pc(pc, "fields", fid, second) and made == [[second]]
+
+
 def test_what_came_damaged_is_fetched_once_more_and_then_refused(pc, web, storage):
     files, fid = web.files, pc.images["two files"]
     [key] = [key for key in storage.objects if fid in key and key.endswith("ch0.tif.cyz")]
@@ -535,6 +550,33 @@ def test_the_settings_say_where_the_files_are(tmp_path, storage):
         connect_files(store, settings)
         assert type(store.files) is kind
     assert store.files._cache.most == 5
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the containers of the Web service run on Linux")
+def test_a_container_gives_the_memory_of_an_array_back(tmp_path, storage):
+    """What the C library keeps for the next array would stand beside the two limits of the cache."""
+    script = f"""if True:
+        import sys
+        import numpy as np
+        from pathlib import Path
+        from cytellect_api.cloud.files import connect_files
+        from cytellect_api.config import Settings
+        from cytellect_api.db import Store
+        def there():
+            return int(next(line for line in open("/proc/self/status") if line.startswith("VmRSS")).split()[1]) * 1024
+        store, settings = Store(Path(sys.argv[1])), {{"object_endpoint": None}}
+        if sys.argv[2] == "cloud":
+            settings = {storage.settings!r}
+        connect_files(store, Settings(Path(sys.argv[1]), **settings))
+        before = there()
+        for _ in range(3):
+            np.ones(20_000_000, np.uint8)
+        print(there() - before)"""
+
+    def left(kind):
+        return int(subprocess.run([sys.executable, "-c", script, str(tmp_path / kind), kind], capture_output=True, text=True, check=True, timeout=300).stdout)
+
+    assert left("cloud") < 5_000_000 < left("pc")
 
 
 def test_nothing_is_written_where_it_would_be_lost(web, tmp_path):
