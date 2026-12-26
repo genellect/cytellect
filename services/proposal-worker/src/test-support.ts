@@ -120,6 +120,15 @@ export function openPage(html: string, fetcher: typeof fetch) {
 /** An account at Google. `claims` replaces or adds what the ID token says. */
 export interface GoogleAccount { sub: string; email: string; email_verified?: boolean; hd?: string; claims?: Record<string, unknown> }
 
+const newKey = async (kid: string) => {
+  const pair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
+  const { n, e } = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  return { kid, privateKey: pair.privateKey, jwk: { kid, kty: "RSA", alg: "RS256", use: "sig", n, e } };
+};
+/** A key takes a second or more on a busy computer: the tests of a file share Google's. */
+let googleKey: ReturnType<typeof newKey> | undefined;
+
 /**
  * Google as the sign-in sees it: the token endpoint, which checks the code, the client and PKCE, and the published keys. Its
  * `fetch` answers those two addresses; another one is an error.
@@ -128,13 +137,7 @@ export async function fakeGoogle(client = { id: "client.apps.googleusercontent.c
   const encoder = new TextEncoder();
   const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const segment = (value: unknown) => base64url(encoder.encode(JSON.stringify(value)));
-  const newKey = async (kid: string) => {
-    const pair = await crypto.subtle.generateKey(
-      { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
-    const { n, e } = await crypto.subtle.exportKey("jwk", pair.publicKey);
-    return { kid, privateKey: pair.privateKey, jwk: { kid, kty: "RSA", alg: "RS256", use: "sig", n, e } };
-  };
-  const key = await newKey("google-1"), grants = new Map<string, { account: GoogleAccount; address: URL }>(), asked: string[] = [];
+  const key = await (googleKey ??= newKey("google-1")), grants = new Map<string, { account: GoogleAccount; address: URL }>(), asked: string[] = [];
   /** What signs, and the header, for tests that forge a token. */
   const forge: { key: typeof key; header: Record<string, unknown>; status: number } = { key, header: {}, status: 200 };
   const network = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
