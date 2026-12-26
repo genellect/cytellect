@@ -187,8 +187,8 @@ proposal budget remains `MONTHLY_BUDGET_USD`.
 signs in the members of a lab (`labs`, `lab_members`) for the planned Web service, with Google
 (OpenID Connect, authorization code with PKCE; `src/google-login.ts`). The owner registers people
 under **研究室** on `/admin` ([labs](proposal-service.md#labs)). At the first sign-in the Google
-account is tied to the person with its address, if Google itself answers for that address
-(`@gmail.com`, or an organization that Google manages). From then on the account's number (`sub`)
+account is tied to the person with its address, if Google had them prove that address
+(`email_verified`; an account made with a university's address counts). From then on the account's number (`sub`)
 alone counts. Whoever is not registered is told so; nothing is recorded and nobody hears of it.
 When somebody's Google account is another one now, take them out of the lab and add them again. The approval for the cloud features plays no part, but a
 revoked person is refused there too. It is a named entrypoint that `src/worker.ts` exports

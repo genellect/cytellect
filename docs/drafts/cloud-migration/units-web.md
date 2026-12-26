@@ -1261,8 +1261,8 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 | 場合 | すること |
 |---|---|
 | `sub` が登録済み | その人としてログインする。メールアドレスが変わっていてもよい |
-| `sub` は初めてで、`email` が、まだ Google と結び付いていない登録済みの人と一致し、Google がそのアドレスを管理している（`@gmail.com` で終わるか、`email_verified` が真で `hd` がある） | その人に `sub` を結び付けてログインする |
-| そのほか（登録がない、停止した人、研究室に入っていない人、Google がアドレスを管理していない） | `#unknown=<メールアドレス>` へ戻す。人を作らず、何も記録せず、だれにも知らせない |
+| `sub` は初めてで、`email` が、まだ Google と結び付いていない登録済みの人と一致し、Google が本人のものと確かめている（`email_verified` が真）。大学のアドレスで作った Google アカウントでも入れる | その人に `sub` を結び付けてログインする |
+| そのほか（登録がない、停止した人、研究室に入っていない人、Google が確かめていないアドレス） | `#unknown=<メールアドレス>` へ戻す。人を作らず、何も記録せず、だれにも知らせない |
 
 - 使えるのは、W05-1 と同じく、研究室に入っていて、停止していない人だけ。研究室と人は、オーナーが管理ページの「研究室」（[W05-2](#w05-2-オーナーの承認で研究室を作る)）で登録する。
 - 失敗のコード：`sign_in_expired`（`state` の違い、10 分の期限切れ）、`sign_in_cancelled`（Google でやめた。画面には出さない）、`sign_in_failed`（そのほか）、`account_rate_limited`、`account_cloud_unavailable`。

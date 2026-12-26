@@ -75,11 +75,6 @@ async function exchange(to: Google, code: string, verifier: string, fetcher: typ
   return answer.status === 200 && typeof value === "string" ? value : null;
 }
 
-/** Whether Google itself answers for the address: its own mail, or an organization's that it manages. Elsewhere the address was
- * confirmed once, and may belong to somebody else by now. */
-const answersFor = (email: string, claims: Record<string, unknown>) =>
-  claims.email_verified === true && (email.endsWith("@gmail.com") || (typeof claims.hd === "string" && claims.hd !== ""));
-
 /** `unknown`: the address of an account that is not registered, for the screen alone. */
 export type GoogleFinish = { session: string } | { unknown: string } | { failed: string };
 export async function googleFinish(ctx: GoogleContext, input: { code: string; nonce: string; verifier: string }, client: WebClient): Promise<GoogleFinish> {
@@ -97,7 +92,9 @@ export async function googleFinish(ctx: GoogleContext, input: { code: string; no
   if (!claims || !input.nonce || claims.nonce !== input.nonce || typeof subject !== "string" || !subject || subject.length > 255) return { failed: "sign_in_failed" };
   const email = normalizeEmail(claims.email);
   let member = await ctx.auth.identityMember(subject);
-  if (!member && email && answersFor(email, claims)) {
+  // An account that somebody made with the address of their university counts as well: Google had them prove it, and the owner
+  // registered that very address. Only the first account can take it, once.
+  if (!member && email && claims.email_verified === true) {
     await ctx.auth.linkIdentity(subject, email, ctx.now);
     member = await ctx.auth.identityMember(subject);
   }

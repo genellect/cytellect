@@ -93,15 +93,17 @@ describe("a registered person", () => {
     expect([await t.count("user_identities"), await t.count("web_sessions")]).toEqual([1, 1]);
   });
 
-  it("is tied only by an address that Google itself answers for", async () => {
+  it("is tied only by an address that Google had them prove, their university's too", async () => {
     const t = await setup();
     await t.register(GMAIL); await t.register(INSTITUTE);
     const doubtful: GoogleAccount[] = [
-      { ...PERSON, email_verified: false }, { ...COLLEAGUE, hd: undefined }, { ...COLLEAGUE, hd: "" }, { ...COLLEAGUE, email_verified: false },
+      { ...PERSON, email_verified: false }, { ...COLLEAGUE, hd: undefined, email_verified: false }, { ...COLLEAGUE, email_verified: false },
       { ...PERSON, claims: { email_verified: "true" } }, { sub: "9", email: "researcher@gmail.com.example.org" },
     ];
     for (const account of doubtful) expect([account, await t.signIn(account)]).toEqual([account, { unknown: account.email }]);
     expect([await t.count("user_identities"), await t.count("web_sessions")]).toEqual([0, 0]);
+    expect(await t.personOf(await t.signIn({ ...COLLEAGUE, hd: undefined }))).toMatchObject({ email: INSTITUTE });
+    expect(await t.signIn({ ...COLLEAGUE, sub: "3003", hd: undefined })).toEqual({ unknown: INSTITUTE });
   });
 
   it("is one person when two first sign-ins arrive together", async () => {
