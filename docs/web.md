@@ -228,7 +228,8 @@ The public demo replays recorded answers and keeps the requests it was recorded 
 
 Research pixels go directly from browser to API. No Next.js server action, image
 optimization, analytics, service worker, persistent Query cache, or localStorage is used
-(the public demo stores only its guide dismissal and never handles research data).
+(the public demo stores only its guide dismissal and never handles research data; the
+measured public pages store only the choice to leave a browser out of the count).
 Blob URLs are revoked when preview/result components change or unmount. Logout clears
 in-memory queries. All API fetches use `credentials: include` and `cache: no-store`;
 mutation requests add `X-Cytellect-Request: 1`. The server validates Origin.

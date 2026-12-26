@@ -448,16 +448,17 @@ END;
 
 | 場所 | すること |
 |---|---|
-| `api/app.py:168-173`、`api/upload_guard.py:52-57` | Cookie から持ち主を決める。同じ処理が 2 つある |
-| `api/local.py:169-171`、`:225-227`、`:238-240`、`api/desktop.py:33-36` | PC の持ち主の Cookie が生きているかを見る |
-| `api/app.py:179`、`:313`、`api/upload_guard.py:67`、`api/proposals.py:872`、`api/discussions.py:164`、`api/region_cohorts.py:181` | `workspaces.owner` と比べる |
-| `api/app.py:277-288`、`:300-305`、`:330`、`api/local.py:243`、`api/desktop.py:39` | 持ち主を書く |
+| `api/app.py` の `owner()`、`api/upload_guard.py` の `__call__` | Cookie から持ち主を決める。同じ処理が 2 つある |
+| `api/local.py` の `local_session`、`probe`、`bootstrap`、`api/desktop.py` の `connect` | PC の持ち主の Cookie が生きているかを見る |
+| `api/app.py` の `workspace()` と `list_workspaces`、`api/upload_guard.py`、`api/proposals.py` の `draft_proposal`、`api/discussions.py` の `draft_discussion`、`api/region_cohorts.py` の `assemble` | `workspaces.owner` と比べる |
+| `api/app.py` の `redeem`、`logout`、`new_workspace`、`api/local.py` の `bootstrap`、`api/desktop.py` の `connect` | 持ち主を書く |
 
 **変えるもの**
-- `api/principal.py`（新規）、`api/cloud/identity.py`（新規）、`tests/test_cloud_identity.py`（新規）。
+- `api/principal.py`（新規）、`api/cloud/identity.py`（新規）、`tests/test_cloud_identity.py`（新規）、`tests/statements.py`（新規。試験の中で鍵を作り、書類に署名する）。
+- `fixtures/identity-statement.json`（新規）：中継サービスのコードが署名した書類の見本。中継サービス（`relay/web-sessions.test.ts`）は同じ書類をもう一度作り、入口（`services/app-worker/src/index.test.ts`）はそれを渡し、API（`tests/test_cloud_identity.py`）はそれを読む。片方だけを変えると、試験が落ちる。
 - `api/app.py`、`api/upload_guard.py`、`api/local.py`、`api/desktop.py`：上の表の 1 行目と 2 行目を、新しい関数に替える。比べる 6 か所は、文字列の比較のまま変えない。
 - `api/cloud/app.py`：K7 の `install` で、身元を確かめる層を付ける。
-- `api/config.py`：`identity_keys`。K7 の `CLOUD_REQUIRED` に `CYTELLECT_IDENTITY_KEYS` を足す。
+- `api/config.py`：`identity_keys`。K7 の `CLOUD_REQUIRED` に `CYTELLECT_IDENTITY_KEYS` を足す。鍵の形は、`load_keys` でここから確かめる（使えない鍵を、`cytellect cloud check` でも見つけるため）。
 
 **仕様**
 
@@ -478,16 +479,23 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 - `cloud` では、ASGI の層 `IdentityLayer` が、依頼ごとに 1 回だけ書類を確かめ、`scope[PRINCIPAL]` に `Principal` を置く。書類がないか、正しくなければ、何も置かずに通す（`/v1/health`、`/v1/ready`、`/v1/internal/*` は、書類なしで届くため）。`make_principal` が返す関数は、置かれた値を読むだけにする。ヘッダーが 2 つ以上あれば、ないものとして扱う。
 - 層は、`security`、CORS、`UploadGuardMiddleware` の外側、K7 の版と番号を付ける層の内側に置く。K17-1 からは、この層が `with as_lab(<研究室>)` で後の処理を包む。
-- `create_app` は `principal = make_principal(store, settings)` を 1 回だけ作り、`owner()` と `UploadGuardMiddleware(…, principal=principal)` に渡す。`UploadGuardMiddleware` の `principal` は省けるようにし、省いたら `session_owner` を使う（既存の試験 2 つが、直接作っているため）。
-- `api/cloud/identity.py` は、`load_keys(jwks)` と `read_identity(statement, keys, environment, now)` も持つ。確かめることは[契約 §7.3](contracts.md#73-身元の書類)のとおり。加えて、2,048 文字を超える書類、UUID の形でない `sub` と `lab`、整数でない `iat` と `exp` を断る。どれが違ったかは答えない。`CYTELLECT_IDENTITY_KEYS` が、秘密鍵を含むか、Ed25519 でないか、空なら、`cloud_setting_invalid: CYTELLECT_IDENTITY_KEYS` で起動を止める。
-- `app.py:317` の `new_workspace` は、`Principal` を受け取り、`lab_id` と `created_by` も書く。`local` では空のまま。
-- 解析はあるのに持ち主が違う依頼は、`app.py:179` と `upload_guard.py:67` で、答え（404）を変えずに `api.state.refused(<解析の番号>)` を呼ぶ。`local` では何もしない関数。W22 が、`cloud` の時に `event = "cross_lab_refused"` を残す関数へ替える。
+- `create_app` は `principal = make_principal(store, settings)` を 1 回だけ作り、`owner()` と `UploadGuardMiddleware(…, principal=principal)` に渡す。`UploadGuardMiddleware` の `principal` は省けるようにし（既存の試験が、直接作っているため）、省いたら同じ `make_principal` で作る。渡し忘れても、`cloud` で Cookie を読まないようにするため。
+- `api/cloud/identity.py` は、`load_keys(jwks)` と `read_identity(statement, keys, environment, now)` も持つ。確かめることは[契約 §7.3](contracts.md#73-身元の書類)のとおり。どれが違ったかは、答えにも記録にも出さない。加えて、次を断る。
+  - 2,048 文字を超える書類。UUID の形でない `sub` と `lab`（大文字など、中継サービスが書かない書き方も。別の持ち主になるため）。整数でない `iat` と `exp`。
+  - 300 秒より長く続く書類。研究室から外した人が見られる時間を、中継サービスの誤りで延ばさないため。
+  - `access` がある書類。見ることだけを許す印（W07-3）で、読み飛ばすと、書き込みまで許す。W07-3 がこの決まりを替えるまで、何も開かない。
+  - base64url の別の書き方。Python は、余分な文字と、最後の文字の使わないビットを読み飛ばすので、署名の最後の 1 文字を変えても、同じ署名として通る。
+- `CYTELLECT_IDENTITY_KEYS` が、秘密鍵を含むか、Ed25519 でないか、空か、同じ名前の鍵を 2 つ含むなら、`cloud_setting_invalid: CYTELLECT_IDENTITY_KEYS` で起動を止める。
+- `new_workspace` は、`Principal` を受け取り、`lab_id` と `created_by` も書く。`local` では空のまま。
+- 解析はあるのに持ち主が違う依頼は、`app.py` の `workspace()` と `upload_guard.py` で、答え（404）を変えずに `api.state.refused(<解析の番号>)` を呼ぶ。消した解析でも、持ち主が違えば呼ぶ。`local` では何もしない関数。W22 が、`cloud` の時に `event = "cross_lab_refused"` を残す関数へ替える（`create_app` の後で替えてよい。呼ぶたびに読む）。
 
 **手順** 1. `principal.py` を作り、いまの 6 か所を置き換える。既存の試験がそのまま通ることを確かめる。2. `identity.py` と試験を作る。3. 層を付け、研究室の番号を書く。
 
 **試験**
-- `tests/test_cloud_identity.py`：正しい書類で開く。次のどれも 401：署名の 1 文字違い、`alg` が `none` か `HS256`、知らない `kid`、別の環境の `aud`、違う `iss`、31 秒過ぎた期限、31 秒先の `iat`、知らない役割、形の違う番号、2 つのヘッダー。公開鍵が 2 つある時は、どちらの署名も通る。1 回の依頼で、書類を確かめるのは 1 回。書類なしで `/v1/health` が開く。
-- 既存：`tests/test_upload_guard.py`、`tests/test_region_upload_idempotency.py`、`tests/test_analysis_sessions.py`、`tests/test_desktop_owner.py`、`tests/test_local.py`、`tests/test_cloud_boundary.py`（K2-2。`local` が `api/cloud/` を読み込まない）。
+- `tests/test_cloud_identity.py`：中継サービスが書いた見本で開き、研究室と利用者の番号が残る。次のどれも 401：署名のどの 1 文字の違い、`alg` が `none` か `HS256`、知らない `kid`、別の環境の `aud`、違う `iss`、31 秒過ぎた期限、31 秒先の `iat`、知らない役割、形の違う番号、2 つのヘッダーなど。どれも、違う 1 点のほかは正しく署名し、答えはヘッダーと本文まで、書類がない時と同じ。公開鍵が 2 つある時は、どちらの署名も通る。1 回の依頼で、書類を確かめるのは 1 回。
+- 同じファイル：ログインなしで答える窓口の一覧を、`cloud`、自分のサーバー、PC、Docker のそれぞれで固定する。`cloud` では、生きている Cookie があっても、書類がないか誤っていれば、一覧のほかはすべて 401。`local` では、正しい書類があっても、Cookie がなければ 401。Cookie を読む関数の一覧も固定する。
+- 既存：`tests/test_upload_guard.py`、`tests/test_region_upload_idempotency.py`、`tests/test_analysis_sessions.py`、`tests/test_desktop_owner.py`、`tests/test_local.py`、`tests/test_cloud_boundary.py`（K2-2。`local` が `api/cloud/` を読み込まない）。変える前と後で、同じ依頼への答えが、ヘッダーと本文まで同じことも確かめる。
+- 中継サービスと入口：`pnpm --filter @cytellect/proposal-worker test`、`pnpm --filter @cytellect/app-worker test`（見本の書類）。
 - コマンド：`uv run --extra cloud pytest tests/test_cloud_identity.py tests/test_upload_guard.py tests/test_desktop_owner.py tests/test_local.py tests/test_cloud_boundary.py`
 
 **完了の条件** 同じ研究室の人は開け、別の研究室には 404 `workspace_not_found` が返る。PC 版の起動、ログイン、更新が変わらない。
@@ -507,7 +515,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 **変えるもの** `tests/route_access_cases.py`（新規。表だけ）、`tests/test_route_access.py`（新規）、`api/region_enqueue.py:126-131`（答えをそろえる）、`docs/ci.md`。
 
 **仕様**
-- アプリを `cloud` の設定で作る（`Settings(…, runtime="cloud")` を直接作る。DB は SQLite でよい）。鍵は試験の中で作る。K7 が外した窓口は、一覧に出ないので、表にも書かない。解析 1 件、公開画像 1 枚、解析の版、仕事、数値表、会話を 1 つずつ、DB に入れる。
+- アプリを `cloud` の設定で作る（`Settings(…, runtime="cloud")` を直接作る。DB は SQLite でよい。`tests/test_cloud_app.py` の `service()` と `signed_in()` が使える）。鍵は試験の中で作る（`tests/statements.py`）。ログインなしで答える窓口の一覧は、W06-1 の `tests/test_cloud_identity.py` にもあり、増やす時は両方を直す。K7 が外した窓口は、一覧に出ないので、表にも書かない。解析 1 件、公開画像 1 枚、解析の版、仕事、数値表、会話を 1 つずつ、DB に入れる。
 - 表 `CASES` は `(方法, 道の型)` から、本文、問い合わせ、期待を引く。型の一覧は `app.routes` から作り、表と 1 つでも違えば失敗する（足りない行と、なくなった行の両方）。
 - 4 人で依頼する。
 
@@ -1213,7 +1221,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **仕様**
 1. 中継サービス：`labs.closed_at` から 90 日の間は、その研究室の人のログインを受け付け、身元の書類に `"access": "read"` を足す（ふだんは項目を付けない）。`me` の答えに `"closes": "<日付>"` を足す。90 日を過ぎたら 401 `session_required`。すぐに止める時は、`remove_member` を使う。
-2. API：`Principal` に `access`（`full` か `read`）を足す。`read` の人の依頼は、K20-1 の「見るだけ」で許す窓口だけを通し、ほかは 403 `lab_closing` で断る。
+2. API：`Principal` に `access`（`full` か `read`）を足す。`read` の人の依頼は、K20-1 の「見るだけ」で許す窓口だけを通し、ほかは 403 `lab_closing` で断る。W06-1 の API は、`access` のある書類を断るので、API を先に公開し、その後で中継サービスを替える。
 3. 画面：解析の一覧の上に「この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。」。403 `lab_closing` の文も同じ。
 4. 消す：90 日を過ぎたら、オーナーが `cytellect cloud close-lab --lab <番号> --confirm` を動かす。その研究室のすべての解析を、K16-1 の「消す」でゴミ箱に移す。以後は、夜間の処理が、14 日後に本体と DB、30 日以内にバックアップから消す。`--confirm` がなければ、数と大きさだけを出す。自動では動かさない。
 5. 示す：`cytellect cloud purge-report --lab <番号>` は、`purges` から、解析の番号、ゴミ箱に入れた日時、本体から消えた日時、バックアップから消えた日時を JSON で出す。全部に `backup_deleted` があれば `"complete": true`。研究室へ渡す書類の形は、別紙。
