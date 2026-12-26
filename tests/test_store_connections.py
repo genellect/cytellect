@@ -281,6 +281,7 @@ def test_a_read_that_is_left_early_hides_nothing_from_who_comes_next(tmp_path, l
         gc.enable()
 
 
+@pytest.mark.sqlite_only
 def test_a_connection_that_somebody_still_reads_on_is_given_to_nobody_else(tmp_path, monkeypatch):
     store = Store(tmp_path / "data")
     with store.read() as conn:
