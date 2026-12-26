@@ -325,6 +325,7 @@
 
    - 前の道と新しい道で、ループを 2 つ書かない。どちらの道でも、同じ番号を、小さい順に返す。違うのは読む広さだけ。
    - 使い始めるのは K8-2。K8-3 は、囲みを使わない方法のほうが速い。
+   - 2026-12-26：`region_windows` と「画像全体を返す」道は、[どんな画像も開く設計](../open-any-image/plan.md)の R3 で先に消した。核の多い視野で、核ごとに画像の全体を読むと、解析が何時間もかかるため。いまは、どの設定でも `masks.region_boxes` の囲みだけを読む。結果が同じことは、登録した画像の全部で確かめた。`grown` と `inside` は残る
 3. CI。`python-tests` の組み合わせに `paths: [",", "measurement,engine-start,corrections"]` を足し、`CYTELLECT_FAST_PATHS` に入れる。いまの試験の全部が、両方の道で動く。
    - 1 つ目の結果だけを、いまの名前 `python-tests-<番号>` で残し、`python` の仕事がまとめる。2 つ目は `fast-path-tests-<番号>` にする。`python` は `needs.python-tests.result` を見るので、どちらかが落ちればマージできない。
    - 手元では `CYTELLECT_FAST_PATHS=measurement,engine-start,corrections python3 scripts/dev.py check --related` を足して動かす。
@@ -915,7 +916,7 @@ arrivalRuns({save, run, show}): {add(field: string): void; stop(): void; done():
 **始める条件** P1-1 の版を配布してから 14 日たち、`CYTELLECT_FAST_PATHS=,` に戻した報告も、基準との違いの報告もない。1 つでもあれば、その道だけを残して直す。
 
 **変えるもの**
-- 消す：`analysis/options.py`、`tests/test_options.py`、`analysis/region_windows.py` の「画像全体を返す」道、`analysis/background_candidate.py` の前の式、`analysis/engine.py` の `_compiled_bridge`（`engine-cache/` に、橋渡しだけを置く控え）。橋渡しを出力のフォルダーにコンパイルし、JAR を全部渡す起こし方は、準備した部品を作れない時と、部品の置き場所を持たない導入の確認（`install_check`）が使うので残す。
+- 消す：`analysis/options.py`、`tests/test_options.py`、`analysis/background_candidate.py` の前の式、`analysis/engine.py` の `_compiled_bridge`（`engine-cache/` に、橋渡しだけを置く控え）。橋渡しを出力のフォルダーにコンパイルし、JAR を全部渡す起こし方は、準備した部品を作れない時と、部品の置き場所を持たない導入の確認（`install_check`）が使うので残す。
 - 残す：`Correction` がない時に元の TIFF のハッシュ値を計算し直す道（解析の仕事が使う）、Store 版の道。
 - 画面の、6 つの依頼で直す道（`web/lib/workspace/api-adapter.ts` の `editMask` と `correct` の前の形）と、`SessionView.corrections`。`POST …/region-edits` の窓口は、公開デモと、前の版の画面のために残す。
 - `.github/workflows/ci.yml` の 2 つ目の組み合わせ、`infra/` と[契約 §1](contracts.md#1-2-つの実行の形)、[§2](contracts.md#2-設定環境変数)の `CYTELLECT_FAST_PATHS`。

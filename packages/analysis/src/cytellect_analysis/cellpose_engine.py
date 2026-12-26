@@ -23,8 +23,8 @@ from scipy import ndimage as ndi
 
 from .field_bands import band_rows, label_areas, let_go
 from .field_tiles import JoinedNuclei, tiles
-from .masks import validate_label_array
-from .region_windows import grown, region_windows
+from .masks import region_boxes, validate_label_array
+from .region_windows import grown
 from .regions import RegionModel, _array_hash
 from .steps import step_done
 
@@ -438,7 +438,7 @@ def exclude_nuclear_scale_candidates(raw: np.ndarray, nuclei: np.ndarray, maximu
     filtered = raw.copy()
     parent_area = label_areas(nuclei)
     excluded = []
-    for source, window in region_windows(raw).items():
+    for source, window in region_boxes(raw).items():
         pieces, count = ndi.label(raw[window] == source, np.ones((3, 3), bool))
         for component in range(1, count + 1):
             mask = pieces == component
@@ -464,12 +464,12 @@ def bind_nucleolar_candidates(raw: np.ndarray, nuclei: np.ndarray) -> tuple[np.n
     if raw.shape != nuclei.shape:
         raise ValueError("cellpose_parent_shape_invalid")
     labels = np.zeros_like(raw, dtype=np.uint32)
-    states = dict.fromkeys(region_windows(nuclei), "no_candidate")
+    states = dict.fromkeys(region_boxes(nuclei), "no_candidate")
     parents: dict[int, int] = {}
     objects: dict[int, dict] = {}
     review: list[dict] = []
     next_id = 1
-    for source_id, window in region_windows(raw).items():
+    for source_id, window in region_boxes(raw).items():
         # One pixel more on each side: whether a pixel is at the boundary of its nucleus depends on its neighbours.
         window = grown(window, 1, raw.shape)
         # Defensive split: disconnected pixels must never share one object ID.

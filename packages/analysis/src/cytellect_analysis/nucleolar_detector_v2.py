@@ -48,9 +48,10 @@ from scipy import ndimage as ndi
 from skimage.measure import regionprops
 from skimage.restoration import rolling_ball
 
-from .masks import validate_label_array
-from .region_windows import Window, grown, inside, region_windows
+from .masks import region_boxes, validate_label_array
+from .region_windows import Window, grown, inside
 from .regions import RegionModel
+from .steps import step_done
 
 PROTOCOL = "2.0.0"
 # Protocol 2.2.0: minimum parent marker contrast in units of the field noise. The value of
@@ -195,7 +196,7 @@ def detect_nucleoli_v2(nuclear: np.ndarray, marker: np.ndarray | None, nuclei: n
         raise ValueError("compartment_source_shape_or_dtype_invalid")
     if parameters.source == "marker" and marker is None:
         raise ValueError("nucleolar_marker_channel_required")
-    windows = region_windows(nuclei)
+    windows = region_boxes(nuclei)
     plane = nuclear if parameters.source == "dapi_poor" else marker
     assert plane is not None
     signals = _detection_signals(plane, windows, parameters)
@@ -252,6 +253,7 @@ def detect_nucleoli_v2(nuclear: np.ndarray, marker: np.ndarray | None, nuclei: n
             next_id += 1
             kept += 1
         states[parent] = "candidate" if kept else "no_candidate"
+        step_done()
         thresholds[parent]["components_before_filters"] = count
         thresholds[parent]["candidates"] = kept
     info = {

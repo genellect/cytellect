@@ -11,8 +11,7 @@ from skimage.filters import threshold_multiotsu
 from skimage.morphology import disk, h_maxima
 from skimage.segmentation import watershed
 
-from .masks import validate_label_array
-from .region_windows import region_windows
+from .masks import region_boxes, validate_label_array
 
 SUPPORT_POLICY = {
     "protocol_version": "1.0.0",
@@ -45,7 +44,7 @@ def refine_ncl_signal_support(image: np.ndarray, anchors: np.ndarray,
         raise ValueError("cellpose_input_invalid")
     if image.shape != anchors.shape or image.shape != nuclei.shape:
         raise ValueError("cellpose_parent_shape_invalid")
-    for ident, window in region_windows(anchors).items():
+    for ident, window in region_boxes(anchors).items():
         parents = np.unique(nuclei[window][anchors[window] == ident])
         if len(parents) != 1 or not parents[0]:
             raise ValueError("cellpose_refinement_anchor_parent_invalid")

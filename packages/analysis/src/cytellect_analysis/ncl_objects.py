@@ -16,6 +16,7 @@ from skimage.morphology import closing, disk, opening, remove_small_holes
 from .masks import region_boxes, validate_label_array
 from .pixel_values import Brightness, extremes, is_plane
 from .regions import RegionModel
+from .steps import step_done
 
 Level = Annotated[FiniteFloat, Brightness.LEVEL]
 Difference = Annotated[FiniteFloat, Brightness.DIFFERENCE]
@@ -85,6 +86,7 @@ def detect_ncl_objects(signal, parameters: NclObjectDetector, *, nuclei=None, va
     accepted, diagnostics, states = [], {}, {}
     structure = np.ones((3, 3), bool)
     for parent, box in scopes.items():
+        step_done()
         inside = valid[box] if nuclei is None else valid[box] & (nuclei[box] == parent)
         core = (contrast[box] >= p.core_contrast) & (coarse[box] >= p.core_coarse_contrast) & inside
         core = ndi.binary_opening(core, structure=disk(1))

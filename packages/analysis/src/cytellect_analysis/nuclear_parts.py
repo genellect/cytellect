@@ -15,7 +15,7 @@ import numpy as np
 
 from .field_bands import let_go, scratch_plane
 from .masks import region_boxes
-from .region_windows import Window, by_boxes, grown
+from .region_windows import Window, grown
 from .steps import step_done
 
 # The largest side that every detector has always taken as a whole.
@@ -74,8 +74,7 @@ def detect_by_parts(nuclei: np.ndarray, detect: Callable[[Part, Path], tuple[np.
     parts: list[dict[str, Any]] = []
     last = 0
     for number, part in enumerate(nuclear_parts(nuclei)):
-        with by_boxes():
-            labels, info = detect(part, output / f"part-{number + 1}")
+        labels, info = detect(part, output / f"part-{number + 1}")
         put = labels > 0
         nucleoli[part.window][put] = labels[put] + np.uint32(last)
 
