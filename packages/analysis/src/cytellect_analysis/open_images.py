@@ -1061,7 +1061,7 @@ class _Oir(ImageFile):
         # A long recording goes on in "x_00001", "x_00002" and so on.
         further = [one.name for one in path.parent.iterdir() if re.fullmatch(re.escape(path.stem) + r"_\d{5}", one.name)]
         self.absent = tuple(sorted(name for name in further if _beside(name, path, folder or path.parent) is None))
-        listed = _oir_list(path)
+        listed, every = _oir_list(path)
         self._stream, self._lost = _Ending(path, listed), bool(listed)
         self._file = OirFile(self._stream, multifile=not self.absent)
         self._block: tuple[Any, np.ndarray] = (None, np.empty(0))  # the plane that was put together last
@@ -1075,7 +1075,7 @@ class _Oir(ImageFile):
         known = {channel.name: channel for channel in reversed(self._file.channels)}
         chosen, texts = [known.get(name) for name in names] if names else list(self._file.channels[:1]), self._texts(self._file.xml_metadata)
         dyes, (magnification, aperture) = self._dyes(texts), self._optics(texts)
-        if self._lost:  # its settings say how many planes there were to be, when they are not lost, too
+        if self._lost and not every:  # its settings say how many planes there were to be, when they are not lost, too
             spread = [length for _, length in self._file._axis_extents]
             meant = [int(self._file._axis_info.get(name, {}).get("maxSize", 1)) for name in ("TIMELAPSE", "LAMBDA", "ZSTACK")]
             self.cut = not self._file.channels or len(self._file._pixel_map) < math.prod(spread) * len(self._guids) or spread != meant and not self._file.is_linescan
@@ -1088,7 +1088,7 @@ class _Oir(ImageFile):
             magnification=magnification, numerical_aperture=aperture),
             {"E" if axis == "L" else axis: length for axis, length in self._file.sizes.items()}, self._at,
             len(self._file._pixel_map) * (self._file.sizes.get("T", 1) if self._file.is_linescan else 1), colours=self._file.sizes.get("S") == 3)
-        if self._lost and not self.cut:  # the blocks of the last plane lie last
+        if self._lost and not every and not self.cut:  # the blocks of the last plane lie last
             with _tolerant():
                 try:
                     self._joined({}, self._file.is_linescan, "", next(reversed(self._file._pixel_map)))
@@ -1153,23 +1153,27 @@ class _Oir(ImageFile):
         self._stream.close()
 
 
-def _oir_list(path: Path) -> dict[int, bytes]:
+def _oir_list(path: Path) -> tuple[dict[int, bytes], bool]:
     """What to tell the library when an OIR file ends before the list of its blocks: a list of those that are there, as it
-    would stand behind them (``_Ending``). Each block begins with its length, and the next one follows."""
+    would stand behind them (``_Ending``). Each block begins with its length, and the next one follows. And whether these are
+    all: its head says where the list begins."""
     size = path.stat().st_size
     with path.open("rb") as stream:
         head = stream.read(96)
         if len(head) < 96 or struct.unpack_from("<Q", head, 32)[0] <= size:
-            return {}
+            return {}, True
         blocks, place = list[int](), 96
         while place + 8 <= size:
             stream.seek(place)
             behind, kind = struct.unpack("<II", stream.read(8))
-            if not behind or place + 8 + behind > size and kind != 4:  # of pixels it is known how many are missing
+            # An empty block may lie among the others. One without a kind is where nothing was written any more. Of pixels it is known
+            # how many are missing.
+            if not behind and not kind or place + 8 + behind > size and kind != 4:
                 break
             blocks.append(place)
             place += 8 + behind
-    return {32: struct.pack("<QQ", size + 4 + 8 * len(blocks), size), size: b"\xff" * 4 + struct.pack(f"<{len(blocks)}Q", *blocks)}
+    every = place >= struct.unpack_from("<Q", head, 40)[0] and size >= place
+    return {32: struct.pack("<QQ", size + 4 + 8 * len(blocks), size), size: b"\xff" * 4 + struct.pack(f"<{len(blocks)}Q", *blocks)}, every
 
 
 def _beside(name: str, path: Path, folder: Path) -> Path | None:
@@ -1393,12 +1397,14 @@ class _Skeleton:
 
 class _Pages:
     """The list of the pages of a TIFF, each of which names the place of the next one, as far as the file has it. ``broken``: it
-    goes on behind the end of the file; ``open``: right at its end, where some programs leave it. ``back``: it leads back to a
-    page that it had already, as when the last one names itself. It ends there, and the general reader does not notice."""
+    goes on behind the end of the file, or where there is no page; ``open``: right at its end, where some programs leave it.
+    ``back``: it leads back to a page that it had already, as when the last one names itself. It ends there, and the general
+    reader does not notice."""
 
     def __init__(self, path: Path):
         self.starts, self.broken, self.open, self.back = list[int](), False, False, False
         self.planes, self.uses = 1, tuple[int, ...]()  # of the first page: how many planes of MetaMorph lie in one piece behind it, and where its values lie
+        self.reach = 0  # where the last of the lists and of the values that they name ends, but for the pixels
         # What the library is told instead of a name that leads nowhere, so that its list ends there, too (``_Ending``).
         self.other = dict[int, bytes]()
         with path.open("rb") as stream:
@@ -1417,11 +1423,13 @@ class _Pages:
                 except ValueError:
                     if not pages:
                         raise
+                    self.broken = True
                     break
-                if page is None:
+                if page is None or pages and not {256, 257} <= page[0].keys():  # a page says how wide and how high it is
                     self.broken = True
                     break
                 said, named = page
+                self.reach = max(self.reach, named + form.named, *(end for place, length, _ in said.values() if (end := place + length) <= form.size))
                 seen.add(following)
                 pages.append((following, named, all(place + length <= form.size for code in NEEDED if code in said for place, length, _ in [said[code]])))
                 if len(pages) == 1:
@@ -1576,7 +1584,7 @@ class _Plane:
         self._page, self._form, self._size = page, page.keyframe, size
         form = self._form
         if 0 in form.shaped or form._dtype is None:
-            raise ValueError("no_pixels")
+            raise MissingPlane("no_pixels")
         _, depth, self._height, self._width, self._together = form.shaped
         # Of luminance several pixels may share their colour: then a block of them has the light of each, and two values for all.
         self._shared = (1, 1)
@@ -1885,16 +1893,27 @@ class _Tiff(ImageFile):
                 planes = math.prod(said.values()) // (said["channels"] if said["channels"] == page.samplesperpixel else 1)
             elif self._file.is_shaped and pages == 1:
                 planes = math.prod(tifffile.tifffile.shaped_description_metadata(str(page.shaped_description))["shape"]) // math.prod(page.shape)
-        breaks = self._list.broken or self._list.open
         # In one piece: then hardly anything follows a single plane when the record was only copied with it.
         piece = self._set is None and start and self._end - start > page.nbytes + page.nbytes // page.imagelength and (pages == 1 or self._end == self._list.starts[1])
         if planes <= pages or piece and start + planes * page.nbytes <= self._end:
             return
+        if pages > 1 and not piece and self._goes_on():
+            self._list.broken = True
+        breaks = self._list.broken or self._list.open
         if (breaks or piece) and _borne_out(planes, max(pages, (self._end - start) // page.nbytes if start else 1)):
             if self._file.is_imagej and start and start + planes * page.nbytes > self._size:
                 self._told["size"] = self._stream.reach = start + planes * page.nbytes
         else:
             self._copied = pages == 1 or named
+
+    def _goes_on(self) -> bool:
+        """Whether there lies more behind all that the pages name than one of them takes: then the name of the next page is lost,
+        and with it all that follow."""
+        reach, most = self._list.reach, 4096
+        for page in self._file.pages:
+            reach = max([reach, *(place + length for place, length in zip(page.dataoffsets, page.databytecounts, strict=False) if place)])
+            most = max(most, sum(page.databytecounts))
+        return self._size - reach > most
 
     def _series(self) -> Sequence[Any]:
         """The pages by what the file says of them, as long as that fits."""
@@ -1936,8 +1955,8 @@ class _Tiff(ImageFile):
         if start is not None:
             return self._end == self._size < start + planes * series.keyframe.nbytes
         pages = [_page(series, place) for place in range(min(planes, len(series.pages) + 1))]
-        broken = self._list.broken or self._set is not None and self._set.broken
-        if broken and str(series.kind) not in self.COUNTED or (broken or self._list.open) and None in pages:
+        broken, counted = self._list.broken or self._set is not None and self._set.broken, str(series.kind) in self.COUNTED
+        if not counted and (broken or self._goes_on()) or (broken or self._list.open) and None in pages:
             return True
         return any(page is not None and self._ended(page) for page in pages)
 

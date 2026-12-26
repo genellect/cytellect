@@ -221,6 +221,37 @@ def test_only_a_plane_that_the_file_has_can_be_missing(tmp_path):
         assert not file.cut and file.pictures[0].planes == 1
 
 
+@pytest.mark.parametrize("damage", ["no entries", "more entries than can be", "no next page", "a next page where there is none", "zeros over a list"])
+@pytest.mark.parametrize("record", ["ImageJ", "none"])
+def test_a_list_of_pages_that_is_damaged_breaks_off_there(tmp_path, damage, record):
+    """The planes before it are the ones of their colours and heights, those behind it are missing, and it is said."""
+    planes, text = numbers(12, 40, 50), IMAGEJ.format(12, 2, 6)
+    with tifffile.TiffWriter(tmp_path / "a.tif") as out:
+        for index, plane in enumerate(planes):
+            out.write(plane, contiguous=False, metadata=None, photometric="minisblack", description=text if index == 0 and record == "ImageJ" else None)
+    content = bytearray((tmp_path / "a.tif").read_bytes())
+    with tifffile.TiffFile(tmp_path / "a.tif") as tif:
+        start, entries, pixels = tif.pages[5].offset, len(tif.pages[5].tags), tif.pages[2].dataoffsets[0]
+    link, there = start + 2 + 12 * entries, 6 if "next page" in damage else 5
+    if "next page" in damage:
+        content[link:link + 4] = struct.pack("<I", 0 if damage == "no next page" else pixels)
+    elif damage == "zeros over a list":
+        content[start:link + 4] = bytes(link + 4 - start)
+    else:
+        content[start:start + 2] = b"\0\0" if damage == "no entries" else b"\xff\xff"
+    (tmp_path / "a.tif").write_bytes(content)
+    with open_images(tmp_path / "a.tif") as file:
+        picture = file.pictures[0]
+        assert file.cut and (picture.sizes["C"], picture.sizes["Z"], picture.unnamed) == ((2, 6, "") if record == "ImageJ" else (1, there, "Z"))
+        for index in range(12 if record == "ImageJ" else there):
+            at = {"c": index % 2, "z": index // 2} if record == "ImageJ" else {"z": index}
+            if index < there:
+                assert np.array_equal(file.plane(picture, **at), planes[index]), index
+            else:
+                with pytest.raises(MissingPlane):
+                    file.plane(picture, **at)
+
+
 def test_a_stack_of_metamorph_whose_settings_are_lost_keeps_its_planes(tmp_path):
     """They stand behind the pixels of all planes, and only how many of them there are is left at the front."""
     planes = numbers(5, 30, 40)
@@ -255,9 +286,10 @@ def test_strips_that_lie_in_another_order_are_found_where_they_are(tmp_path):
         assert np.array_equal(every_plane(file, file.pictures[0]).reshape(planes.shape), planes)
 
 
-def oir(planes, settings=True):
+def oir(planes, settings=True, meant=None):
     """A file of FV3000: blocks that follow each other, each with its length and its kind: names and pixels of the planes (colours,
-    heights, rows, columns), the settings, and a list of them all at the end."""
+    heights, rows, columns), the settings, and a list of them all at the end. An empty block lies behind the first planes, as in
+    the real files. ``meant``: how many heights the settings speak of."""
     colours, heights, rows, columns = planes.shape
     guids = [f"0000000{9 - colour}-1111-2222-3333-444444444444" for colour in range(colours)]  # in no order
 
@@ -267,7 +299,7 @@ def oir(planes, settings=True):
              f"<base:height>{rows}</base:height><base:depth>2</base:depth><base:bitCounts>12</base:bitCounts><base:colorType>GrayScale</base:colorType>"
              "</commonframe:imageDefinition></lsmframe:frameProperties>").encode()
     channels = "".join(f'<commonphase:channel id="{guid}" order="{index + 1}"><commonphase:name>CH{index + 1}</commonphase:name></commonphase:channel>' for index, guid in enumerate(guids))
-    axis = f'<commonparam:axis enable="true"><commonparam:axis>ZSTACK</commonparam:axis><commonparam:maxSize>{heights}</commonparam:maxSize></commonparam:axis>'
+    axis = f'<commonparam:axis enable="true"><commonparam:axis>ZSTACK</commonparam:axis><commonparam:maxSize>{meant or heights}</commonparam:maxSize></commonparam:axis>'
     more = (f'<?xml version="1.0"?><lsmimage:imageProperties xmlns:lsmimage="a" xmlns:commonphase="b" xmlns:commonparam="c">{channels}{axis}'
             "</lsmimage:imageProperties>").encode()
     blocks = []
@@ -278,8 +310,9 @@ def oir(planes, settings=True):
                 name = f"z{height + 1:03}_0_1_{guid}_{part}".encode()
                 blocks += [block(3, struct.pack("<III", 0, 0, len(name)) + name), block(4, pixels[part * len(pixels) // 2:(part + 1) * len(pixels) // 2])]
         blocks.append(block(1, frame))
-        if height == 0 and settings:
-            blocks.append(block(0, more))
+        if height == 0:
+            blocks += [block(0, more)] if settings else []
+            blocks.append(block(5, b""))
     starts = [96 + sum(map(len, blocks[:index])) for index in range(len(blocks))]
     listed = b"\xff" * 4 + struct.pack(f"<{len(starts)}Q", *starts)
     end = 96 + sum(map(len, blocks))
@@ -303,6 +336,10 @@ def test_an_olympus_file_that_ends_before_its_list_is_read_by_its_blocks(tmp_pat
                     pass
             lying = sum(whole.index(planes[c, z].astype("<u2").tobytes()[each // 2:]) + each // 2 <= length for c, z in np.ndindex(2, 4))
             assert came == lying and file.cut is (came < 8), length
+    # That more heights were set than taken is no sign that any is lost, when only the list at the end breaks off.
+    (tmp_path / "c.oir").write_bytes(oir(planes, meant=21)[:-1])
+    with open_images(tmp_path / "c.oir") as file:
+        assert not file.cut and np.array_equal(every_plane(file, file.pictures[0])[:, :, 0], planes)
     # When the settings are lost, nobody knows which colour is which.
     (tmp_path / "b.oir").write_bytes(oir(planes, settings=False)[:-10])
     with open_images(tmp_path / "b.oir") as file:
