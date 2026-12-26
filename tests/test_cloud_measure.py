@@ -1996,6 +1996,16 @@ def test_a_gpu_server_that_hangs_is_stopped_before_the_providers_limit(hanging, 
     assert one.process.wait(timeout=30) is not None and time.monotonic() - begun < 25
 
 
+@pytest.mark.parametrize("error, code", [(TimeoutError(), "time_limit"), (ConnectionResetError(), "server_ended")])
+def test_a_wait_that_ends_early_by_the_clock_is_a_time_limit_all_the_same(monkeypatch, error, code):
+    """On Windows a wait of one second can end some milliseconds before the clock has moved on by one."""
+    def request(*_, **__):
+        raise error
+    monkeypatch.setattr(tool.http.client.HTTPConnection, "request", request)
+    monkeypatch.setattr(tool.time, "monotonic", lambda: 10.0)
+    assert tool.detections([("A01", b"")], lambda until: {}, 10.01) == {"code": code}
+
+
 def analysis(folder, fiji):
     """The real analysis process of a container, on this machine."""
     return subprocess.Popen(
