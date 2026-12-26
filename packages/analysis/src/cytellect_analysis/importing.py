@@ -1427,7 +1427,7 @@ def main(source: TextIO | None = None, target: TextIO | None = None) -> None:
         known.add_field(info)
     files = [File(one["path"], Path(one["place"]), one["bytes"], one["mark"], number=one["number"], copy=one["copy"]) for one in job["files"]]
     try:
-        images = Images(job["rows"], job["others"], frozenset(job["use"]), job["former"], frozenset(job["copies"]), job["elsewhere"])
+        images = Images(job["rows"], job["others"], frozenset(job["use"]), job["former"], frozenset(job["copies"]), job["set_aside"])
         Reading(job["import_id"], files, Path(job["out"]), Path(job["scratch"]), say, job["plan"], images, job["former"], job["forms"], job["single"], known, job["seen"],
                 {int(number): path for number, path in job["coming"].items()}, job["again"], job["later"], job["lost"], Path(job["within"]), job["keep_free"]).run()
     except OSError as problem:

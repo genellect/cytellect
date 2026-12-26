@@ -1327,6 +1327,31 @@ def test_a_joined_picture_that_waits_in_another_import_waits_also_when_it_is_cho
     assert now.keys() == {"w_1", "w_2", "w_stitched"} and {name: now[name] for name in there} == there
 
 
+@pytest.mark.parametrize("step", ["all are read in another way", "a tile gets another colour"])
+def test_a_joined_picture_waits_also_when_its_tiles_get_new_images(bench, step):
+    """What takes the place of an image that was there is no newer than that."""
+    tiles = [joined(bench, 16, f"w_{number}.tif") for number in (1, 2)]
+    view = added(bench, chosen(bench, tiles), [joined(bench, 40, "w_stitched.tif")])
+    if step == "all are read in another way":
+        bench.change({"field_id": rows(bench)[0]["id"], "scope": "form", "reading": {"axis": "colours"}})
+        view = read(bench, view)
+    else:
+        plan = {"fields": [{"name": "w_1", "files": [{"path": "w_1.tif", "colour": "DAPI"}, {"path": "w_1_GFP.tif", "colour": "GFP"}]}]}
+        view = added(bench, view, [joined(bench, 16, "w_1_GFP.tif")], plan=plan)
+    for _ in range(2):
+        assert sorted(row["display_name"] for row in rows(bench)) == ["w_1", "w_2"] and [(one["path"], one["why"]) for one in view["aside"]] == [("w_stitched.tif", "instead")]
+        view = again(bench, view)
+
+
+def test_a_tile_stays_aside_when_a_plan_says_something_else_of_its_name(bench):
+    """It is to be one of two colours, and the file of the other one gives no picture."""
+    view = chosen(bench, [joined(bench, 16, "w_1.tif"), joined(bench, 17, "w_2.tif"), joined(bench, 40, "w_stitched.tif"), ("x.tif", b"II*\0x")])
+    before = state(bench)
+    view = arranged(bench, view, plan={"fields": [{"name": "x0", "files": [{"path": "x.tif", "colour": "a"}, {"path": "w_1.tif", "colour": "b"}]}]})
+    assert state(bench) == before and before.keys() == {"w_stitched"}
+    assert {(one["path"], one["why"]) for one in view["aside"]} == {("w_1.tif", "tiles"), ("w_2.tif", "tiles")} and [one["files"] for one in view["without_picture"]] == [["x.tif"]]
+
+
 def test_a_tile_that_is_used_beside_its_joined_picture_stays_when_that_is_read_in_another_way(bench):
     def stacked(side):
         out = io.BytesIO()

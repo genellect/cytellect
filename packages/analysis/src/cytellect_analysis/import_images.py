@@ -34,7 +34,7 @@ class Image:
     colours: Sequence[Sequence[Any]] = ()  # number, id and how it was recognised
     asked: Literal["", "change", "back"] = ""  # the researcher wants its files arranged anew, or took back that it is used
     fixed: bool = False  # the researcher uses it beside what shows the same
-    new: bool = False  # made since the reading was asked for
+    new: bool = False  # made since the reading was asked for, and not for one that was there before
     gone: bool = False  # another one takes its place
     stays: bool = False  # it was to leave, and cannot
     out: bool = False  # it was to come, and cannot
@@ -67,11 +67,12 @@ def note[Key](image: Image, index: dict[Key, list[Image]], keys: Iterable[Key]) 
 
 class Images:
     def __init__(self, rows: Iterable[Mapping[str, Any]] = (), others: Iterable[Mapping[str, Any]] = (), use: frozenset[str] = frozenset(),
-                 former: Iterable[Mapping[str, Any]] = (), copies: frozenset[str] = frozenset(), elsewhere: Iterable[Mapping[str, Any]] = ()):
+                 former: Iterable[Mapping[str, Any]] = (), copies: frozenset[str] = frozenset(), set_aside: Iterable[Mapping[str, Any]] = ()):
         """``rows``: the images of this import (told_of in the worker), with those that wait for the end of the reading; ``others``:
         the other ones of the workspace. ``use``: the keys of the pictures that the researcher uses although they were set aside.
         ``former``: images that are gone; an image of another import may have their place. ``copies``: the keys of the pictures that
-        were set aside for images that were there before. ``elsewhere``: what other imports set aside, by what is in it, and for which images."""
+        were set aside for images that were there before. ``set_aside``: what the imports of the
+        workspace set aside before, by what is in it, and for which images."""
         rows, others = [*rows], [*others]
         self.use, self.copies = use, copies
         self.all = list[Image]()
@@ -99,11 +100,11 @@ class Images:
         self._laid = dict[frozenset[Part], tuple[str, Image]]()  # what was set aside for an image, by what is in its files
         there = {image.id: image for image in self.all}
         self._left = {frozenset((mark, number) for mark, number in one["parts"]): (one["left_for"]["why"], there[one["left_for"]["id"]]) for one in former if one["left_for"]}
-        self._elsewhere = dict[Part, list[tuple[frozenset[Part], str, list[tuple[Image, Seen]]]]]()
-        for one in elsewhere:
+        self._set_aside = dict[Part, list[tuple[frozenset[Part], str, list[tuple[Image, Seen]]]]]()
+        for one in set_aside:
             told = frozenset((digest, number) for digest, number in one["content"]), one["why"], [(there[by["id"]], Seen.of_kept(by["made_of"])) for by in one["images"]]
             for part in told[0]:
-                self._elsewhere.setdefault(part, []).append(told)
+                self._set_aside.setdefault(part, []).append(told)
         for image in waiting:
             image.takes = True
             self._take(image)
@@ -224,13 +225,13 @@ class Images:
         before = [*{id(image): image for image in found}.values()]
         if before:
             return "instead", before[0].name, before, len(before)
-        why, there = self._told_elsewhere(seen) if own is None or own.fixed or own.asked == "back" else ("", [])
+        why, there = self._told_before(seen) if own is None or own.fixed or own.asked == "back" else ("", [])
         return (why, there[0][0].name, [image for image, _ in there], len(there) if why == "instead" else 1) if there else None
 
-    def _told_elsewhere(self, seen: Seen) -> tuple[str, list[tuple[Image, Seen]]]:
-        """Why another import set the same bytes aside, and the images that it did that for, as far as they are there."""
+    def _told_before(self, seen: Seen) -> tuple[str, list[tuple[Image, Seen]]]:
+        """Why the same bytes were set aside before, maybe in another import, and the images for which they were, as far as these are there."""
         content = frozenset(seen.content)
-        for told, why, images in self._elsewhere.get(seen.content[0], ()) if content else ():
+        for told, why, images in self._set_aside.get(seen.content[0], ()) if content else ():
             if content <= told and (there := [(image, by) for image, by in images if image.is_in]):
                 return why, there
         return "", []
@@ -274,7 +275,7 @@ class Images:
                     own.why = why
                     self._laid[own.content] = why, new  # its file may lie in another folder, which says nothing of this
                     taken([own])
-        why, there = self._told_elsewhere(seen) if new.fixed else ("", [])
+        why, there = self._told_before(seen) if new.fixed else ("", [])
         for own, by in there if why == "instead" else ():
             if own is not new and not own.fixed and not own.gone and (shown := shown_in(replace(by, home=seen.home), seen, True)):
                 own.why = shown
@@ -284,6 +285,7 @@ class Images:
         for image in found.values():
             image.heirs.append(new)
             new.takes = True
+            new.new = new.new and image.new  # what stands for an image that was there stays like that one
 
     def settle(self, aside: Callable[[Image], bool], covered: Callable[[Part], bool], only: str = "") -> None:
         """Which images leave, and which new ones come. One whose files were arranged anew leaves when all that it is made of is shown

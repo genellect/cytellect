@@ -480,26 +480,23 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         """Take a file out of an import: one that is too large, or that nobody can read. The others stay as they are, and keep their
         numbers. A reading that has it open goes on with the others."""
         workspace(wid, who)
-        with store.read() as conn:
-            record = one_import(conn, wid, iid, imports.c.files, imports.c.choices, imports.c.seen)
-            images = conn.execute(select(fields.c.import_key, fields.c.made_of).where(fields.c.import_id == iid).order_by(*FIELD_ORDER)).mappings().all()
-        if not 0 <= number < len(record["files"]) or number in record["choices"].get("out", []):
-            raise HTTPException(404, "import_file_not_found")
-        file = record["files"][number]
-        if is_used(file["place"], record["seen"], images):
-            raise HTTPException(409, "import_file_has_fields")
-        with store.transaction() as conn:
+        with store.transaction() as conn:  # an image may be made of the file at this moment
             touch(conn, wid)
-            now = one_import(conn, wid, iid, imports.c.choices, imports.c.progress, imports.c.listed)
+            now = one_import(conn, wid, iid, imports.c.files, imports.c.choices, imports.c.seen, imports.c.progress, imports.c.listed)
+            images = conn.execute(select(fields.c.import_key, fields.c.made_of).where(fields.c.import_id == iid).order_by(*FIELD_ORDER)).mappings().all()
+            if not 0 <= number < len(now["files"]) or number in now["choices"].get("out", []):
+                raise HTTPException(404, "import_file_not_found")
+            file = now["files"][number]
+            if is_used(file["place"], now["seen"], images):
+                raise HTTPException(409, "import_file_has_fields")
             out = {*now["choices"].get("out", []), number}
-            if len(out) > len(now["choices"].get("out", [])):
-                progress = {**now["progress"], "files": now["progress"]["files"] - 1, "bytes": now["progress"]["bytes"] - file["bytes"]}
-                conn.execute(update(imports).where(imports.c.id == iid).values(
-                    choices={**now["choices"], "out": sorted(out)}, listed=now["listed"] + 1, progress={**progress, "read": min(progress.get("read", 0), progress["files"])}))
-                conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes - file["bytes"]))
+            progress = {**now["progress"], "files": now["progress"]["files"] - 1, "bytes": now["progress"]["bytes"] - file["bytes"]}
+            conn.execute(update(imports).where(imports.c.id == iid).values(
+                choices={**now["choices"], "out": sorted(out)}, listed=now["listed"] + 1, progress={**progress, "read": min(progress.get("read", 0), progress["files"])}))
+            conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes - file["bytes"]))
             result = import_view(conn, light(conn, wid, iid))
         lists.pop((wid, iid), None)
-        there = {"id": iid, "workspace_id": wid, "files": record["files"]}
+        there = {"id": iid, "workspace_id": wid, "files": now["files"]}
         for path in (arriving_file(store, there, number), import_file(store, there, number)):
             with contextlib.suppress(OSError):  # it is open now (Windows): it is not listed any more, and goes with the import
                 path.unlink(missing_ok=True)

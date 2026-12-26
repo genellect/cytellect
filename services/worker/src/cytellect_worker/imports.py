@@ -230,24 +230,25 @@ class Pass:
                         "used": row["import_key"] is not None and (row["import_id"], picture_key(row)) in self._used} for row in self.rows if row["import_id"] != iid],
             "former": [{**told_of(row), "own": row["import_id"] == iid, "left_for": self._left_for(row), "parts": row["made_of"]["parts"], "content": row["made_of"]["content"],
                         "words": row["made_of"].get("words", ""), "there": self._folder(row["id"]).is_dir()} for row in self.former.values() if not row["made_of"]["read"]["passing"]],
-            "elsewhere": self._elsewhere(),
+            "set_aside": self._set_aside(),
             "copies": [one["id"] for one in self.record["found"].get("aside", ()) if one["why"] in ("copy", "instead")],
             "seen": self.record["seen"], "again": again, "later": {} if wide else self.slow, "lost": self.carried.lost,
             "within": str(below), "out": str(self.attempt / "output"),
             "scratch": str(self.attempt / "scratch"), "keep_free": RESERVE_BYTES, "room": {"heap_mb": limits.heap_mb, "seconds": limits.silence_s}}
 
-    def _elsewhere(self) -> list[dict[str, Any]]:
-        """What other imports of the workspace set aside, with the images that show it: the same bytes are set aside for these here, too."""
+    def _set_aside(self) -> list[dict[str, Any]]:
+        """What the imports of the workspace set aside, with the images that show it: the same bytes are set aside for these again, also in
+        another import, and when the plan says something else of their names. (What waits for images of this import, it finds by itself.)"""
         iid, wid = self.record["id"], self.record["workspace_id"]
         with self.store.read() as conn:
-            saved = conn.execute(select(imports.c.id, imports.c.found).where(imports.c.workspace_id == wid, imports.c.id != iid).order_by(imports.c.id)).all()
-        by_key = {(row["import_id"], picture_key(row)): row for row in self.rows if row["import_id"] not in (None, iid)}
+            saved = conn.execute(select(imports.c.id, imports.c.found).where(imports.c.workspace_id == wid).order_by(imports.c.id)).all()
+        by_key = {(row["import_id"], picture_key(row)): row for row in self.rows if row["import_id"] is not None}
         by_id, told = {row["id"]: row for row in self.rows}, list[dict[str, Any]]()
-        for other, found in saved:
+        for own, found in saved:
             for one in found.get("aside", ()):
-                images = [*(by_key.get((other, key)) for key in one["instead"]), *(by_id.get(fid) for fid in one["others"])]
+                images = [*(by_key.get((own, key)) for key in one["instead"]), *(by_id.get(fid) for fid in one["others"])]
                 there = [{"id": row["id"], "made_of": row["made_of"]} for row in images if row is not None and row["made_of"]]
-                if there and one["content"] and one["why"] not in ("copy", "regions"):
+                if there and one["content"] and one["why"] not in ("copy", "regions", *(("instead",) if own == iid else ())):
                     told.append({"why": one["why"], "content": one["content"], "images": there})
         return told
 
