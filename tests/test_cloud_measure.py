@@ -1992,7 +1992,10 @@ def test_a_gpu_server_that_hangs_is_stopped_before_the_providers_limit(hanging, 
     monkeypatch.setitem(app.CPU, "timeout", 31)  # it stops 30 s before
     begun = time.monotonic()
     answer = one.run(time.time() + 60, asked(A01=97), 4)
-    assert answer == {"code": "server_not_started"} if hanging == "start" else answer["runs"] == [{"code": "time_limit"}] * 4
+    if hanging == "start":
+        assert answer == {"code": "server_not_started"}
+    else:
+        assert answer.get("runs") == [{"code": "time_limit"}] * 4, answer.get("code")
     assert one.process.wait(timeout=30) is not None and time.monotonic() - begun < 25
 
 
