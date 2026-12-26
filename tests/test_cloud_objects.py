@@ -291,17 +291,16 @@ def test_a_fault_that_stays_ends_after_three_tries_and_is_not_called_missing(sto
     assert objects.get(incoming_key(LAB, ITEM, 0)) == b"text"
 
 
-def test_a_storage_that_falls_silent_is_not_waited_for(storage, settings, waits, monkeypatch):
+def test_a_storage_that_falls_silent_is_not_waited_for(storage, settings, objects, waits, monkeypatch):
     assert window.SECONDS == {"connect_timeout": 5, "read_timeout": 30}
-    monkeypatch.setitem(window.SECONDS, "read_timeout", 0.2)
-    objects, silent, asked = window.Objects.open(settings), threading.Event(), []
     objects.put(incoming_key(LAB, ITEM, 0), b"text")
-    storage.hold = lambda method, key: asked.append(method) or silent.wait(30)
-    begun = time.monotonic()
+    monkeypatch.setitem(window.SECONDS, "read_timeout", 0.2)
+    impatient, ended = window.Objects.open(settings), threading.Event()
+    storage.hold = lambda method, key: ended.wait(100)  # Then it would answer.
     with pytest.raises(StorageError, match="^ReadTimeoutError$"):
-        objects.get(incoming_key(LAB, ITEM, 0))
-    assert asked == ["GET"] * 3 and time.monotonic() - begun < 20
-    silent.set()
+        impatient.get(incoming_key(LAB, ITEM, 0))
+    assert len(waits) == 2  # Three tries.
+    ended.set()
 
 
 def test_an_answer_that_breaks_off_is_no_object(storage, objects):

@@ -9,7 +9,8 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   test.skip(process.env.CYTELLECT_COMPARISON_REAL !== "1", "Explicit isolated synthetic comparison acceptance");
   test.setTimeout(1200000);
   const python = process.env.CYTELLECT_TEST_PYTHON!;
-  const output = process.env.CYTELLECT_REAL_OUTPUT!;
+  // Its own folder: the test with the public images keeps its evidence beside it.
+  const output = path.join(process.env.CYTELLECT_REAL_OUTPUT!, "comparison");
   const api = process.env.CYTELLECT_TEST_API_ORIGIN!;
   const origin = process.env.CYTELLECT_WEB_URL!;
   for (const value of [python, output, api, origin, process.env.CYTELLECT_TEST_DATA_DIR]) expect(value).toBeTruthy();
@@ -73,7 +74,8 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   await panel.locator("details").filter({has:page.getByText("実験情報", {exact:true})}).getByRole("button").first().click();
   await page.getByRole("button", {name:"元の結果へ戻る", exact:true}).click();
   await expect(panel.locator('input[aria-label$=" condition"]').first()).toHaveValue("A");
-  expect(writes.filter(value => value.endsWith("/review"))).toHaveLength(0);
+  // The distribution may have been described meanwhile, on a slow computer; the groups are compared once a pair is chosen.
+  expect(writes.filter(value => value.endsWith("/common-statistics"))).toHaveLength(0);
   await panel.getByLabel("A / B", {exact:true}).check();
   // Nothing is confirmed (genellect/cytellect#337): the typed groups and units are described at once.
   await expect(panel.getByRole("checkbox", {name:/確認/})).toHaveCount(0);
@@ -175,6 +177,12 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   await page.getByRole("navigation", {name:"作業の切替"}).getByRole("button", {name:"統計", exact:true}).click();
   await expect(panel.locator('input[aria-label$=" condition"]').first()).toHaveValue("A");
   await expect(panel.locator('input[aria-label$=" experimental_unit"]').first()).toHaveValue("synthetic-unit-0");
-  await expect(panel.getByRole("button", {name:"計算", exact:true})).toBeDisabled();
+  // Opened again, the analysis shows its saved comparison, not a button to calculate it.
+  await expect(panel.getByRole("img", {name:"保存された解析結果のグラフ"})).toBeVisible({timeout:120000});
+  await expect(panel.locator("[data-calculate]")).toHaveCount(0);
+  // The answer about the runs brings the saved test back. Nothing is calculated again.
+  await panel.getByRole("button", {name:"別々に用意した", exact:true}).click();
+  await expect(panel.getByText("Welch t-test", {exact:true}).first()).toBeVisible({timeout:120000});
+  expect(statisticsPosts()).toHaveLength(beforeFigure);
   await writeFile(path.join(output, "receipt.json"), JSON.stringify({recovery_bootstrap: !!resume, scope: "seeded synthetic images with real Fiji/API/browser; independent-unit arithmetic and editable export acceptance; no biological validation", workspace, job: job.id, revision: job.revision_id, counts: result.counts, comparisons: result.comparisons, replay, sizes, input_bytes: (await readFile(files[0])).length}, null, 2));
 });

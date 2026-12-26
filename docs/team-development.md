@@ -59,7 +59,7 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
 - マージを止めるのは、その変更が生んだ指摘だけ。前からある問題は「残る課題」に書く。
 - 止める指摘が残る PR はマージしない。例外は、オーナーがその指摘を認めたときだけ。
 - セキュリティの Medium とアクセシビリティの Major は、直すか、残す理由を PR に 1 行で書く。それより軽い指摘への対応は任意。
-- 誤りの指摘は、再現かコードで示せれば数えない。重さを自分の判断で下げない。
+- 誤りの指摘は、再現かコードで示せれば数えない。
 - 止める指摘を直したとき、または指摘が 5 件以上あったときは、直した差分だけを見直す。見直しは 2 回までで、まだ止める指摘が出るならオーナーに報告する。
 - 同じスキルを使えないツールでは、同じ観点と重さで見る。
 
@@ -165,7 +165,7 @@ These rules apply to everyone contributing to Cytellect. They define how we work
 - Only findings the change itself introduced block the merge. List problems that predate it under remaining issues.
 - Do not merge a PR while a blocking finding remains. The only exception is a finding the owner accepts.
 - Fix a Medium security finding or a Major accessibility finding, or state in one line of the PR why it stays. Acting on lighter findings is optional.
-- A finding shown to be wrong by reproduction or by the code does not count. Do not lower a finding's severity on your own.
+- A finding shown to be wrong by reproduction or by the code does not count.
 - After fixing a blocking finding, or when a review returned five or more findings, review only the fixing diff again. Repeat at most twice; if blocking findings still appear, report to the owner.
 - Tools without these skills review from the same viewpoints with the same severities.
 

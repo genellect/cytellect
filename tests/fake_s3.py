@@ -13,6 +13,7 @@ https://developers.cloudflare.com/r2/buckets/bucket-locks/ and …/r2/api/error-
 What it holds is `storage.objects`, by name, and can be changed there. `storage.asked` lists the requests that were answered.
 """
 
+import contextlib
 import hashlib
 import hmac
 import re
@@ -127,15 +128,16 @@ class _Handler(BaseHTTPRequestHandler):
         except Refused as refused:
             status, headers = refused.status, {"Content-Type": "application/xml"}
             answer = f"<Error><Code>{refused.code}</Code><Message>{refused.code}</Message></Error>".encode()
-        self.send_response(status)
-        for name, value in (headers if status == 204 else {**headers, "Content-Length": str(len(answer))}).items():
-            self.send_header(name, value)
-        self.end_headers()
-        if self.command == "GET" and key and status == 200 and storage.cut:
-            storage.cut -= 1
-            answer, self.close_connection = answer[:len(answer) // 2], True
-        if self.command != "HEAD" and status != 204:
-            self.wfile.write(answer)
+        with contextlib.suppress(ConnectionError):  # Whoever asked may not have waited.
+            self.send_response(status)
+            for name, value in (headers if status == 204 else {**headers, "Content-Length": str(len(answer))}).items():
+                self.send_header(name, value)
+            self.end_headers()
+            if self.command == "GET" and key and status == 200 and storage.cut:
+                storage.cut -= 1
+                answer, self.close_connection = answer[:len(answer) // 2], True
+            if self.command != "HEAD" and status != 204:
+                self.wfile.write(answer)
 
     def _signed(self, path: str, body: bytes) -> None:
         """Refuses a request that is not signed, was signed for something else, or whose time is over."""
